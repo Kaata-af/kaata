@@ -57,7 +57,9 @@ export function revenueModel(data: unknown, days: RevenueDays): RevenueModel {
     throw invalid;
 
   const methods = new Map([
-    ["hesabpay", empty("HesabPay")],
+    ["hesabpay", empty("HesabPay checkout")],
+    ["hesabpay_transfer", empty("HesabPay transfer")],
+    ["atoma_pay", empty("Atoma Pay")],
     ["cash", empty("Cash")],
     ["bank_transfer", empty("Bank transfer")],
     ["other", empty("Other")],

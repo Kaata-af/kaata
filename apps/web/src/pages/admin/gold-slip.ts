@@ -1,12 +1,16 @@
 import { isRtlLanguage, type Lang } from "../../lib/language";
 import { formatBillDate } from "../../lib/customer-dates";
 import type { WebProPlan } from "../../lib/web-pro";
+import type { AdminProStatus } from "./admin-pro";
 import type { BillingDocument } from "./admin-pro-invoices";
 import { fmtDateTimeParts, reportingDay } from "./dates";
+import { activationEnd } from "./gold-activation";
 
 export type GoldDocument =
   | BillingDocument
   | { kind: "grant"; name: string; grantedAt: string; expiresAt: string };
+
+type Recipient = NonNullable<AdminProStatus["gold_transfer_recipient"]>;
 
 const copy = {
   en: {
@@ -29,26 +33,41 @@ const copy = {
     voided: "Voided on",
     started: "Start date",
     through: "Access through",
-    afterPayment: "Set after payment",
+    currentAccess: "Gold active until",
     plan: "Subscription",
     monthly: "Monthly",
     yearly: "Yearly",
     method: "Payment method",
     reference: "Payment reference",
-    methods: { cash: "Cash", bank_transfer: "Bank transfer", other: "Other", hesabpay: "HesabPay" },
+    methods: {
+      cash: "Cash",
+      bank_transfer: "Bank transfer",
+      other: "Other",
+      hesabpay: "HesabPay",
+      hesabpay_transfer: "HesabPay transfer",
+      atoma_pay: "Atoma Pay",
+    },
     currency: "AFN",
     activated: {
-      monthly: "Your monthly Kaata Gold subscription is active ✅",
-      yearly: "Your yearly Kaata Gold subscription is active ✅",
+      monthly: (end: string) =>
+        `Payment received ✅ Your monthly Kaata Gold plan is active until ${end}.`,
+      yearly: (end: string) =>
+        `Payment received ✅ Your yearly Kaata Gold plan is active until ${end}.`,
     },
     received: "We’ve received your Kaata Gold payment ✅",
     thanks: "Thank you for choosing Kaata! We’re glad we can make your work a little easier. 💛🙏",
     help: "Need help, have a suggestion, or just curious about a feature? Reply here anytime.",
-    open: {
-      monthly: "Here’s your invoice for the monthly Kaata Gold plan.",
-      yearly: "Here’s your invoice for the yearly Kaata Gold plan.",
-    },
-    questions: "If you have any questions about payment, just reply here.",
+    access: (end: string) => `Kaata Gold is active on your account until ${end} ✅`,
+    live: "We’ve activated Kaata Gold for you ✅",
+    offer: { monthly: "Monthly Kaata Gold", yearly: "Yearly Kaata Gold" },
+    period: (start: string, end: string) => `Your plan runs from ${start} to ${end}.`,
+    activation: "Activated on",
+    termEnd: "Plan ends",
+    payWith: "HesabPay or Atoma Pay",
+    instructions: "Please send the payment via HesabPay or Atoma Pay to",
+    followUp:
+      "Check the recipient’s name before confirming, then send your receipt here. Thank you! 💛",
+    contact: "Reply here for payment details or send your receipt if you’ve already paid.",
     cancelled: "This Kaata Gold invoice has been cancelled. No payment is needed.",
     gift: (end: string) => `Your complimentary Kaata Gold access is active through ${end} ✅`,
   },
@@ -72,26 +91,41 @@ const copy = {
     voided: "تاریخ لغو",
     started: "تاریخ شروع",
     through: "اعتبار تا",
-    afterPayment: "پس از پرداخت تعیین می‌شود",
+    currentAccess: "اعتبار گولد تا",
     plan: "اشتراک",
     monthly: "ماهانه",
     yearly: "سالانه",
     method: "روش پرداخت",
     reference: "شمارهٔ پیگیری",
-    methods: { cash: "نقدی", bank_transfer: "انتقال بانکی", other: "سایر", hesabpay: "حساب‌پی" },
+    methods: {
+      cash: "نقدی",
+      bank_transfer: "انتقال بانکی",
+      other: "سایر",
+      hesabpay: "حساب‌پی",
+      hesabpay_transfer: "انتقال با حساب‌پی",
+      atoma_pay: "اتوما پی",
+    },
     currency: "افغانی",
     activated: {
-      monthly: "اشتراک ماهانهٔ کاتا گولد شما فعال شد ✅",
-      yearly: "اشتراک سالانهٔ کاتا گولد شما فعال شد ✅",
+      monthly: (end: string) =>
+        `پرداخت شما را دریافت کردیم ✅ بستهٔ ماهانهٔ کاتا گولد شما تا ${end} فعال است.`,
+      yearly: (end: string) =>
+        `پرداخت شما را دریافت کردیم ✅ بستهٔ سالانهٔ کاتا گولد شما تا ${end} فعال است.`,
     },
     received: "پرداخت شما برای کاتا گولد را دریافت کردیم ✅",
     thanks: "تشکر که کاتا را انتخاب کردید! خوشحالیم که کارتان را کمی آسان‌تر می‌کنیم. 💛🙏",
     help: "اگر به کمک نیاز دارید، پیشنهادی دارید یا می‌خواهید دربارهٔ امکانات کاتا بیشتر بدانید، هر وقت خواستید همین‌جا پیام بفرستید.",
-    open: {
-      monthly: "این بل اشتراک ماهانهٔ کاتا گولد شماست.",
-      yearly: "این بل اشتراک سالانهٔ کاتا گولد شماست.",
-    },
-    questions: "اگر دربارهٔ پرداخت سوالی دارید، همین‌جا پیام بفرستید.",
+    access: (end: string) => `کاتا گولد تا ${end} برای شما فعال است ✅`,
+    live: "کاتا گولد را برای‌تان فعال کردیم ✅",
+    offer: { monthly: "بستهٔ ماهانهٔ کاتا گولد", yearly: "بستهٔ سالانهٔ کاتا گولد" },
+    period: (start: string, end: string) => `دورهٔ اشتراک شما از ${start} تا ${end} است.`,
+    activation: "تاریخ فعال‌سازی",
+    termEnd: "پایان دورهٔ اشتراک",
+    payWith: "حساب‌پی یا اتوما پی",
+    instructions: "لطفاً مبلغ بل را از طریق حساب‌پی یا اتوما پی به این شماره بفرستید.",
+    followUp:
+      "پیش از تأیید، نام گیرنده را بررسی کنید و پس از پرداخت، رسید را همین‌جا بفرستید. تشکر 💛",
+    contact: "برای جزئیات پرداخت همین‌جا پیام بدهید. اگر پرداخت کرده‌اید، لطفاً رسید را بفرستید.",
     cancelled: "این بل کاتا گولد لغو شده است. نیازی به پرداخت آن نیست.",
     gift: (end: string) => `دسترسی رایگان شما به کاتا گولد تا ${end} فعال است ✅`,
   },
@@ -115,26 +149,41 @@ const copy = {
     voided: "د لغوه کېدو نېټه",
     started: "د پیل نېټه",
     through: "د لاسرسي وروستۍ نېټه",
-    afterPayment: "له تادیې وروسته ټاکل کېږي",
+    currentAccess: "ګولډ تر دې نېټې فعال دی",
     plan: "ګډون",
     monthly: "میاشتنی",
     yearly: "کلنی",
     method: "د تادیې طریقه",
     reference: "د تادیې شمېره",
-    methods: { cash: "نغدي", bank_transfer: "بانکي لېږد", other: "نور", hesabpay: "حساب‌پي" },
+    methods: {
+      cash: "نغدي",
+      bank_transfer: "بانکي لېږد",
+      other: "نور",
+      hesabpay: "حساب‌پي",
+      hesabpay_transfer: "د حساب‌پي له لارې لېږد",
+      atoma_pay: "اټوما پي",
+    },
     currency: "افغانۍ",
     activated: {
-      monthly: "ستاسو د کاټه ګولډ میاشتنی ګډون فعال شو ✅",
-      yearly: "ستاسو د کاټه ګولډ کلنی ګډون فعال شو ✅",
+      monthly: (end: string) =>
+        `ستاسو پیسې مو ترلاسه کړې ✅ د کاټه ګولډ میاشتنی ګډون مو تر ${end} پورې فعال دی.`,
+      yearly: (end: string) =>
+        `ستاسو پیسې مو ترلاسه کړې ✅ د کاټه ګولډ کلنی ګډون مو تر ${end} پورې فعال دی.`,
     },
     received: "د کاټه ګولډ لپاره مو ستاسو پیسې ترلاسه کړې ✅",
     thanks: "مننه چې کاټه مو غوره کړه! خوښ یو چې ورځنی کار مو لږ اسانوو. 💛🙏",
     help: "که مرستې ته اړتیا لرئ، وړاندیز لرئ یا د کاټې د کومې اسانتیا په اړه پوښتنه لرئ، هر وخت همدلته راته پیغام راولېږئ.",
-    open: {
-      monthly: "دا ستاسو د کاټه ګولډ د میاشتني ګډون بېل دی.",
-      yearly: "دا ستاسو د کاټه ګولډ د کلني ګډون بېل دی.",
-    },
-    questions: "که د تادیې په اړه پوښتنه لرئ، همدلته راته پیغام راولېږئ.",
+    access: (end: string) => `کاټه ګولډ ستاسو لپاره تر ${end} پورې فعال دی ✅`,
+    live: "کاټه ګولډ مو درته فعال کړ ✅",
+    offer: { monthly: "د کاټه ګولډ میاشتنی ګډون", yearly: "د کاټه ګولډ کلنی ګډون" },
+    period: (start: string, end: string) => `ستاسو د ګډون موده له ${start} څخه تر ${end} پورې ده.`,
+    activation: "د فعالېدو نېټه",
+    termEnd: "د ګډون پای",
+    payWith: "حساب‌پي یا اټوما پي",
+    instructions: "مهرباني وکړئ د بېل پیسې د حساب‌پي یا اټوما پي له لارې دې شمېرې ته راولېږئ.",
+    followUp:
+      "له تایید مخکې د ترلاسه کوونکي نوم وګورئ او له تادیې وروسته رسید همدلته راولېږئ. مننه 💛",
+    contact: "د تادیې د معلوماتو لپاره همدلته پیغام راولېږئ. که مو پیسې ورکړې وي، رسید یې راولېږئ.",
     cancelled: "د کاټه ګولډ دا بېل لغوه شوی دی. د دې بېل پیسو ورکولو ته اړتیا نشته.",
     gift: (end: string) => `کاټه ګولډ ته ستاسو وړیا لاسرسی تر ${end} پورې فعال دی ✅`,
   },
@@ -177,16 +226,26 @@ export type GoldSlip = {
   name: string;
   email: string;
   details: Detail[];
+  transfer?: Recipient & { methods: string };
   message: string;
   messageExpiresAt?: number;
+};
+
+export type SlipContext = {
+  // Paid documents describe one specific payment. An unpaid invoice can
+  // independently show the account's current access, including a grant.
+  paidExpiresAt?: string | null;
+  currentAccessUntil?: string | null;
+  activatedAt?: string;
+  recipient?: Recipient;
+  now?: number;
 };
 
 // Only customer-facing fields belong in the preview, printed copy or PNG.
 export function goldSlip(
   data: GoldDocument,
   lang: Lang,
-  paidExpiresAt?: string | null,
-  now = Date.now(),
+  { paidExpiresAt, currentAccessUntil, activatedAt, recipient, now = Date.now() }: SlipContext = {},
 ): GoldSlip {
   const t = copy[lang];
   const dir = isRtlLanguage(lang) ? "rtl" : "ltr";
@@ -219,11 +278,33 @@ export function goldSlip(
   const paidAt = invoice?.paid_at ?? payment?.recorded_at;
   // The original paid term stays on reprints, even after another renewal.
   const through = line.subscription_expires_at ?? paidExpiresAt;
+  const currentEnd = currentAccessUntil ? Date.parse(currentAccessUntil) : 0;
+  const currentAccess =
+    status === "unpaid" && currentAccessUntil && currentEnd > now ? date(currentAccessUntil) : null;
+  // A short access grant and the period being invoiced can end on different
+  // dates. Quote the same calendar term used when recording the transfer.
+  const planEnd =
+    currentAccess && activatedAt ? activationEnd(activatedAt, plan === "monthly" ? 1 : 12) : null;
+  const period =
+    planEnd && activatedAt && Date.parse(planEnd) > now
+      ? { start: date(activatedAt), end: date(planEnd) }
+      : null;
+  const transfer =
+    status === "unpaid" && recipient
+      ? { methods: t.payWith, name: recipient.name, phone: recipient.phone }
+      : undefined;
+  const due = invoice?.due_on ? date(invoice.due_on) : null;
+  const total = billingAmount(status === "void" ? 0 : line.amount_minor, lang);
   const details: Detail[] = [{ label: t.plan, value: t[plan] }];
   if (status === "paid" && through) details.push({ label: t.through, value: date(through) });
-  if (status === "unpaid") details.push({ label: t.through, value: t.afterPayment });
+  if (period) {
+    details.push(
+      { label: t.activation, value: period.start },
+      { label: t.termEnd, value: period.end },
+    );
+  } else if (currentAccess) details.push({ label: t.currentAccess, value: currentAccess });
   details.push({ label: t.issued, value: date(doc.issued_at) });
-  if (invoice?.due_on) details.push({ label: t.due, value: date(invoice.due_on) });
+  if (due) details.push({ label: t.due, value: due });
   if (paidAt) details.push({ label: t.paidOn, value: date(paidAt) });
   if (payment) details.push({ label: t.method, value: t.methods[payment.method] });
   if (payment?.reference)
@@ -233,13 +314,34 @@ export function goldSlip(
     details.push({ label: t.voided, value: date(invoice.voided_at) });
   }
 
-  const expires = paidExpiresAt === undefined ? line.subscription_expires_at : paidExpiresAt;
-  const end = expires ? Date.parse(expires) : 0;
-  const active = status === "paid" && end > now;
+  const end = through ? Date.parse(through) : 0;
+  const active = status === "paid" && paidExpiresAt !== null && end > now;
   let message: string;
   if (status === "void") message = t.cancelled;
-  else if (status === "unpaid") message = [t.open[plan], t.questions].join("\n\n");
-  else message = [active ? t.activated[plan] : t.received, t.thanks, t.help].join("\n\n");
+  else if (status === "unpaid") {
+    const summary = [`${t.offer[plan]} · ${total}`, due && `${t.due} · ${due}`]
+      .filter(Boolean)
+      .join("\n");
+    message = [
+      period
+        ? [t.live, t.period(period.start, period.end)].join("\n")
+        : currentAccess && t.access(currentAccess),
+      summary,
+      transfer
+        ? [t.instructions, (dir === "rtl" ? "\u200e" : "") + transfer.phone, transfer.name].join(
+            "\n",
+          )
+        : t.contact,
+      transfer && t.followUp,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  } else
+    message = [
+      active && through ? t.activated[plan](date(through)) : t.received,
+      t.thanks,
+      t.help,
+    ].join("\n\n");
 
   return {
     lang,
@@ -248,12 +350,20 @@ export function goldSlip(
     number: data.kind === "invoice" ? data.invoice.invoice_number : data.receipt.receipt_number,
     status: t[status],
     totalLabel: status === "paid" ? t.amountPaid : t.amountDue,
-    total: billingAmount(status === "void" ? 0 : line.amount_minor, lang),
+    total,
     customerLabel: invoice ? t.billTo : t.from,
     name: doc.bill_to_name,
     email: doc.bill_to_email,
     details,
+    transfer,
     message,
-    messageExpiresAt: active ? end : undefined,
+    messageExpiresAt:
+      period && planEnd
+        ? Math.min(currentEnd, Date.parse(planEnd))
+        : currentAccess
+          ? currentEnd
+          : active
+            ? end
+            : undefined,
   };
 }

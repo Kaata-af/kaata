@@ -49,7 +49,10 @@ test("complimentary access end dates are interpreted in Kabul and calendar rollo
   assert.equal(proGrantExpiry("2026-12-07", Date.parse(EXPIRES)), null);
 });
 
-test("year shortcuts use Kabul anniversaries and clamp February 29 in non-leap years", () => {
+test("calendar shortcuts match the paid period in Kabul across short months and leap years", () => {
+  const jan31 = Date.parse("2027-01-30T19:30:00Z");
+  assert.equal(proGrantEndDay({ months: 1 }, jan31), "2027-02-28");
+  assert.equal(proGrantEndDay({ days: 30 }, jan31), "2027-03-02");
   const newYear = Date.parse("2027-12-31T19:30:00Z");
   assert.equal(proGrantEndDay({ days: 7 }, newYear), "2028-01-08");
   assert.equal(proGrantEndDay({ years: 1 }, newYear), "2029-01-01");

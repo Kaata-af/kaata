@@ -16,7 +16,7 @@ import (
 const (
 	billingPageSize             = 20
 	providerAdminPaymentColumns = `id::text, plan_id, amount_minor, currency, 'hesabpay' AS method, NULL AS reference,
-	  COALESCE(paid_at, updated_at) AS recorded_at, subscription_expires_at`
+	  COALESCE(paid_at, updated_at) AS recorded_at, subscription_expires_at, NULL::text AS activation_grant_id`
 	// Reprints use the term saved with this payment, even after a renewal.
 	invoiceColumns = `id::text, number, plan_id, amount_minor, currency,
 	  CASE WHEN paid_at IS NOT NULL THEN 'paid' WHEN voided_at IS NOT NULL THEN 'void' ELSE 'unpaid' END,
@@ -199,7 +199,7 @@ func (s *Service) ListBillingPayments(ctx context.Context, accountID string, off
 func scanBillingPayment(row pgx.CollectableRow) (AdminBillingPayment, error) {
 	var payment AdminBillingPayment
 	err := row.Scan(&payment.PaymentID, &payment.PlanID, &payment.AmountMinor, &payment.Currency, &payment.Method,
-		&payment.Reference, &payment.RecordedAt, &payment.SubscriptionExpiresAt, &payment.LinkedInvoiceNumber)
+		&payment.Reference, &payment.RecordedAt, &payment.SubscriptionExpiresAt, &payment.ActivationGrantID, &payment.LinkedInvoiceNumber)
 	return payment, err
 }
 

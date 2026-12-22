@@ -124,6 +124,65 @@ func TestManualPaymentValidatesInput(t *testing.T) {
 	}
 }
 
+func TestLateTransferOnlyUsesEligibleActivation(t *testing.T) {
+	pool := testutil.ConnectTestDB(t)
+	ctx := t.Context()
+	s := NewService(pool, Config{})
+	// February 29 at 01:15 in Kabul. The following year ends on February 28.
+	start := time.Date(2028, 2, 28, 20, 45, 0, 0, time.UTC)
+	now := start
+	s.now = func() time.Time { return now }
+	grant := func(account string) string {
+		t.Helper()
+		id := uuid.NewString()
+		if _, err := s.GrantManualPro(ctx, account, ManualGrantInput{OperationID: id, ExpiresAt: now.AddDate(0, 0, 7)}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	expired, revoked, replaced, web, store := seedAccount(t, pool), seedAccount(t, pool), seedAccount(t, pool), seedAccount(t, pool), seedAccount(t, pool)
+	if _, err := s.RecordManualPayment(ctx, web, ManualPaymentInput{"web_pro_monthly", "cash", "Previous"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO kaata_store_customers(account_id, valid_until) VALUES ($1::uuid, $2)`, store, start.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	expiredID, revokedID, oldID, webID, storeID := grant(expired), grant(revoked), grant(replaced), grant(web), grant(store)
+	now = start.Add(time.Hour)
+	if _, err := s.RevokeManualPro(ctx, revoked, revokedID, RevokeManualGrantInput{OperationID: uuid.NewString()}); err != nil {
+		t.Fatal(err)
+	}
+	now = start.AddDate(0, 0, 10)
+	grant(replaced)
+	now = start.AddDate(0, 2, 0)
+	for _, tc := range []struct{ account, activation, plan string }{
+		{expired, expiredID, "web_pro_monthly"}, // outside the monthly window
+		{expired, revokedID, "web_pro_yearly"},  // different account
+		{replaced, oldID, "web_pro_yearly"},     // even the newer grant has now expired
+		{web, webID, "web_pro_yearly"},          // web and store payments already covered activation
+		{store, storeID, "web_pro_yearly"},
+	} {
+		_, err := s.recordManualPayment(ctx, tc.account, ManualPaymentInput{tc.plan, "atoma_pay", "Late-1"}, &tc.activation)
+		if !errors.Is(err, ErrConflict) {
+			t.Fatalf("ineligible activation %+v returned %v", tc, err)
+		}
+	}
+	want := time.Date(2029, 2, 27, 20, 45, 0, 0, time.UTC)
+	for _, tc := range []struct{ account, activation, reference string }{
+		{expired, expiredID, "Late-1"},
+		{revoked, revokedID, "Late-2"},
+	} {
+		res, err := s.recordManualPayment(ctx, tc.account, ManualPaymentInput{"web_pro_yearly", "atoma_pay", tc.reference}, &tc.activation)
+		if err != nil || res.Duplicate || !res.SubscriptionExpiresAt.Equal(want) || res.Payment.Method != "atoma_pay" {
+			t.Fatalf("late transfer %+v = %+v, %v", tc, res, err)
+		}
+		view, err := s.AdminSubscription(ctx, tc.account)
+		if err != nil || view.ManualGrant != nil || len(view.Payments) != 1 || view.PaidExpiresAt == nil || !view.PaidExpiresAt.Equal(want) {
+			t.Fatalf("late transfer changed grant or payment history: %+v, %v", view, err)
+		}
+	}
+}
+
 func TestManualPaymentConcurrentRenewal(t *testing.T) {
 	pool := testutil.ConnectTestDB(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)

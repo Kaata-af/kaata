@@ -1,6 +1,7 @@
 import { ADMIN_PRO_UUID, adminProRequest, adminProTimestamp } from "./admin-pro-request";
 import { AuthError } from "./api";
 import { reportingDay } from "./dates";
+import { activationEnd } from "./gold-activation";
 
 export type AdminProGrant = {
   id: string;
@@ -37,16 +38,13 @@ function validHistoryReason(value: unknown): value is string {
   );
 }
 
-export function proGrantEndDay(duration: { days: number } | { years: number }, now = Date.now()) {
+export function proGrantEndDay(
+  duration: { days: number } | { months: number } | { years: number },
+  now = Date.now(),
+) {
   if ("days" in duration) return reportingDay(now + duration.days * 86_400_000);
-
-  // Use Kabul's calendar date before adding years, then clamp a leap-day anniversary.
-  const date = new Date(`${reportingDay(now)}T00:00:00Z`);
-  const year = date.getUTCFullYear() + duration.years;
-  const month = date.getUTCMonth();
-  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-  date.setUTCFullYear(year, month, Math.min(date.getUTCDate(), lastDay));
-  return date.toISOString().slice(0, 10);
+  const months = "months" in duration ? duration.months : duration.years * 12;
+  return reportingDay(activationEnd(new Date(now).toISOString(), months));
 }
 
 export function proGrantExpiry(day: string, now = Date.now()): string | null {

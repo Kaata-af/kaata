@@ -13,6 +13,7 @@ import {
   type AdminProStatus,
 } from "./admin-pro";
 import type { BillingAction, BillingRow } from "./billing-directory";
+import { billingMethod } from "./gold-slip";
 import { ErrorCard, fmtDateTime, Skeleton } from "./ui";
 
 const sections = { payments: "Payments", invoices: "Invoices", grants: "Complimentary" };
@@ -236,12 +237,6 @@ function Access({
 
 // Older servers include recent payments in the account status only.
 function RecentPayments({ payments }: { payments: AdminProPayment[] }) {
-  const method = {
-    cash: "Cash",
-    bank_transfer: "Bank transfer",
-    other: "Other",
-    hesabpay: "HesabPay",
-  };
   return (
     <section className="space-y-4 text-sm">
       <h3 className="text-base font-semibold">Recent payments</h3>
@@ -256,7 +251,7 @@ function RecentPayments({ payments }: { payments: AdminProPayment[] }) {
               className="flex flex-wrap justify-between gap-2 py-3"
             >
               <div>
-                {method[payment.method]} · {payment.reference || payment.payment_id}
+                {billingMethod[payment.method]} · {payment.reference || payment.payment_id}
                 <p className="text-neutral-600">{fmtDateTime(payment.recorded_at)}</p>
               </div>
               <strong>{(payment.amount_minor / 100).toLocaleString("en-US")} AFN</strong>

@@ -89,12 +89,16 @@ type Order struct {
 // addMonths clamps the day at month end; January 31 + one month must not
 // silently become March 3 as time.AddDate's normalization would allow.
 func addMonths(start time.Time, months int) time.Time {
-	start = start.UTC()
-	first := time.Date(start.Year(), start.Month()+time.Month(months), 1, start.Hour(), start.Minute(), start.Second(), start.Nanosecond(), time.UTC)
-	lastDay := time.Date(first.Year(), first.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
+	return addCalendarMonths(start.UTC(), months)
+}
+
+func addCalendarMonths(start time.Time, months int) time.Time {
+	zone := start.Location()
+	first := time.Date(start.Year(), start.Month()+time.Month(months), 1, start.Hour(), start.Minute(), start.Second(), start.Nanosecond(), zone)
+	lastDay := time.Date(first.Year(), first.Month()+1, 0, 0, 0, 0, 0, zone).Day()
 	day := start.Day()
 	if day > lastDay {
 		day = lastDay
 	}
-	return time.Date(first.Year(), first.Month(), day, start.Hour(), start.Minute(), start.Second(), start.Nanosecond(), time.UTC)
+	return time.Date(first.Year(), first.Month(), day, start.Hour(), start.Minute(), start.Second(), start.Nanosecond(), zone)
 }

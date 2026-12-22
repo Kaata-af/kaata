@@ -17,6 +17,7 @@ import {
 
 const ACCOUNT = "00000000-0000-4000-8000-000000000001";
 const PAYMENT = "00000000-0000-4000-8000-000000000002";
+const GRANT = "00000000-0000-4000-8000-000000000003";
 const KEY = "synthetic-admin-key";
 const EXPIRY = "2026-12-01T09:30:00Z";
 const payload: ManualProPayment = {
@@ -111,6 +112,22 @@ test("old servers keep offline payments available while the grant API rolls out"
   assert.equal(loaded.paid_expires_at, EXPIRY);
 });
 
+test("Gold transfer instructions come from the authenticated status and require a valid recipient", async () => {
+  const recipient = { name: "Example recipient", phone: "+12025550123" };
+  globalThis.fetch = async () => Response.json({ ...status, gold_transfer_recipient: recipient });
+  assert.deepEqual((await getAdminProStatus(KEY, ACCOUNT)).gold_transfer_recipient, recipient);
+  for (const invalid of [
+    { ...recipient, name: " " },
+    { ...recipient, name: "First\nSecond" },
+    { ...recipient, phone: "2025550123" },
+    { ...recipient, phone: "+0123456789" },
+    { ...recipient, phone: "+1234567890123456" },
+  ]) {
+    globalThis.fetch = async () => Response.json({ ...status, gold_transfer_recipient: invalid });
+    await assert.rejects(() => getAdminProStatus(KEY, ACCOUNT), /Invalid Gold transfer recipient/);
+  }
+});
+
 test("an account cannot load another account's Gold state or use incomplete active data", async () => {
   globalThis.fetch = async () => Response.json({ ...status, account_id: PAYMENT });
   await assert.rejects(() => getAdminProStatus(KEY, ACCOUNT), /Invalid Gold details/);
@@ -136,7 +153,40 @@ test("manual payments require a supported receipt and an account UUID before mak
     () => recordAdminProPayment(KEY, "../other-user", payload),
     AdminProPaymentError,
   );
+  await assert.rejects(
+    () => recordAdminProPayment(KEY, ACCOUNT, { ...payload, activation_grant_id: "bad-id" }),
+    AdminProPaymentError,
+  );
   assert.equal(requests, 0);
+});
+
+test("manual transfers send the chosen activation and verify the server echoed it", async () => {
+  for (const method of ["hesabpay_transfer", "atoma_pay"] as const) {
+    const input = { ...payload, method, activation_grant_id: GRANT };
+    const recorded = { ...payment, method, activation_grant_id: GRANT };
+    globalThis.fetch = async (_url, init) => {
+      assert.deepEqual(JSON.parse(String(init?.body)), input);
+      return Response.json({
+        payment: recorded,
+        subscription_expires_at: EXPIRY,
+        duplicate: false,
+      });
+    };
+    const result = await recordAdminProPayment(KEY, ACCOUNT, input);
+    assert.deepEqual(result.payment, recorded);
+    globalThis.fetch = async () => Response.json({ ...status, payments: [recorded] });
+    assert.deepEqual((await getAdminProStatus(KEY, ACCOUNT)).payments, [recorded]);
+    globalThis.fetch = async () =>
+      Response.json({
+        payment: { ...payment, method },
+        subscription_expires_at: EXPIRY,
+        duplicate: false,
+      });
+    await assert.rejects(
+      () => recordAdminProPayment(KEY, ACCOUNT, input),
+      (error: unknown) => error instanceof AdminProPaymentError && error.kind === "unconfirmed",
+    );
+  }
 });
 
 test("a lost response is unconfirmed and the same explicit receipt retry accepts the original spelling", async () => {

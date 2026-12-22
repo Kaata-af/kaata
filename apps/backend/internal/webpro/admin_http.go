@@ -34,14 +34,24 @@ func (h *Handler) AdminRecordPayment(w http.ResponseWriter, r *http.Request) {
 		writeAdminProError(w, ErrInvalid)
 		return
 	}
-	var input ManualPaymentInput
+	var input struct {
+		ManualPaymentInput
+		ActivationGrantID json.RawMessage `json:"activation_grant_id"`
+	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF {
 		writeAdminProError(w, ErrInvalid)
 		return
 	}
-	payment, err := h.svc.RecordManualPayment(r.Context(), id.String(), input)
+	// A malformed selection, including explicit null, must not silently start
+	// a new period on the payment date. Only omission requests that behavior.
+	var grantID *string
+	if input.ActivationGrantID != nil && (json.Unmarshal(input.ActivationGrantID, &grantID) != nil || grantID == nil) {
+		writeAdminProError(w, ErrInvalid)
+		return
+	}
+	payment, err := h.svc.recordManualPayment(r.Context(), id.String(), input.ManualPaymentInput, grantID)
 	if err != nil {
 		writeAdminProError(w, err)
 		return
@@ -52,11 +62,11 @@ func (h *Handler) AdminRecordPayment(w http.ResponseWriter, r *http.Request) {
 func writeAdminProError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrInvalid):
-		httpx.ErrorCode(w, http.StatusBadRequest, "manual_payment_invalid", "Check the account, plan, payment method and reference.")
+		httpx.ErrorCode(w, http.StatusBadRequest, "manual_payment_invalid", "Check the account, plan, activation, payment method and reference.")
 	case errors.Is(err, ErrNotFound):
 		httpx.ErrorCode(w, http.StatusNotFound, "account_not_found", "This account is unavailable.")
 	case errors.Is(err, ErrConflict):
-		httpx.ErrorCode(w, http.StatusConflict, "manual_payment_conflict", "This payment reference has already been used. Check the receipt before trying again.")
+		httpx.ErrorCode(w, http.StatusConflict, "manual_payment_conflict", "The payment reference is already in use or the selected activation is unavailable. Refresh the account and check the payment.")
 	default:
 		httpx.ErrorCode(w, http.StatusServiceUnavailable, "manual_payment_unavailable", "Kaata Gold could not confirm the request. Use the same reference when retrying a payment.")
 	}

@@ -7,7 +7,13 @@ import {
   adminProTimestamp as timestamp,
 } from "./admin-pro-request";
 
-export const MANUAL_PAYMENT_METHODS = ["cash", "bank_transfer", "other"] as const;
+export const MANUAL_PAYMENT_METHODS = [
+  "hesabpay_transfer",
+  "atoma_pay",
+  "cash",
+  "bank_transfer",
+  "other",
+] as const;
 export type ManualPaymentMethod = (typeof MANUAL_PAYMENT_METHODS)[number];
 export type AdminProPayment = {
   payment_id: string;
@@ -18,6 +24,7 @@ export type AdminProPayment = {
   reference?: string;
   recorded_at: string;
   subscription_expires_at?: string;
+  activation_grant_id?: string;
 };
 export type AdminProStatus = {
   account_id: string;
@@ -27,6 +34,7 @@ export type AdminProStatus = {
   manual_grant: AdminProGrant | null;
   grant_history: AdminProGrant[];
   grants_available: boolean;
+  gold_transfer_recipient?: { name: string; phone: string };
   billing_documents_available?: true;
   plans: WebProPlan[];
   pending_checkout: boolean;
@@ -36,6 +44,7 @@ export type ManualProPayment = {
   plan_id: WebProPlan["id"];
   method: ManualPaymentMethod;
   reference: string;
+  activation_grant_id?: string;
 };
 export type AdminProReceipt = {
   payment: AdminProPayment;
@@ -116,6 +125,10 @@ export function parseAdminProPayment(input: unknown): AdminProPayment {
       (typeof value.reference !== "string" || value.reference.length > 64)) ||
     (manualMethod(value.method) &&
       (typeof value.reference !== "string" || !RECEIPT.test(value.reference))) ||
+    (value.activation_grant_id != null &&
+      (value.method === "hesabpay" ||
+        typeof value.activation_grant_id !== "string" ||
+        !UUID.test(value.activation_grant_id))) ||
     (value.subscription_expires_at != null && !timestamp(value.subscription_expires_at))
   )
     throw new Error("Invalid Gold payment response.");
@@ -132,7 +145,23 @@ export function parseAdminProPayment(input: unknown): AdminProPayment {
     ...(typeof value.subscription_expires_at === "string"
       ? { subscription_expires_at: value.subscription_expires_at }
       : {}),
+    ...(typeof value.activation_grant_id === "string"
+      ? { activation_grant_id: value.activation_grant_id }
+      : {}),
   };
+}
+
+function transferRecipient(input: unknown) {
+  const { name, phone } = record(input);
+  if (
+    typeof name !== "string" ||
+    !name.trim() ||
+    /\p{Cc}/u.test(name) ||
+    typeof phone !== "string" ||
+    !/^\+[1-9]\d{7,14}$/.test(phone)
+  )
+    throw new Error("Invalid Gold transfer recipient.");
+  return { name: name.trim(), phone };
 }
 
 export async function getAdminProStatus(
@@ -183,6 +212,9 @@ export async function getAdminProStatus(
       ? value.grant_history.map(parseAdminProGrant)
       : [],
     grants_available: grantsAvailable,
+    ...(value.gold_transfer_recipient == null
+      ? {}
+      : { gold_transfer_recipient: transferRecipient(value.gold_transfer_recipient) }),
     ...(value.billing_documents_available === true ? { billing_documents_available: true } : {}),
     plans,
     pending_checkout: value.pending_checkout,
@@ -200,6 +232,7 @@ export async function recordAdminProPayment(
     !reference ||
     !isAdminProPlanID(input.plan_id) ||
     !manualMethod(input.method) ||
+    (input.activation_grant_id !== undefined && !UUID.test(input.activation_grant_id)) ||
     !UUID.test(accountID)
   )
     throw new AdminProPaymentError(
@@ -210,7 +243,12 @@ export async function recordAdminProPayment(
   try {
     response = await request(token, accountID, {
       method: "POST",
-      body: JSON.stringify({ plan_id: input.plan_id, method: input.method, reference }),
+      body: JSON.stringify({
+        plan_id: input.plan_id,
+        method: input.method,
+        reference,
+        activation_grant_id: input.activation_grant_id,
+      }),
     });
   } catch (error) {
     if (error instanceof AuthError) throw error;
@@ -222,7 +260,9 @@ export async function recordAdminProPayment(
       if (error?.error_code === "manual_payment_conflict")
         throw new AdminProPaymentError(
           "conflict",
-          "This receipt reference belongs to a different payment. Check the receipt before continuing.",
+          input.activation_grant_id
+            ? "This activation or receipt is no longer available. Check the latest Gold access and payment history."
+            : "This receipt reference belongs to a different payment. Check the receipt before continuing.",
         );
     }
     if ([400, 403, 404, 409, 422, 429].includes(response.status))
@@ -240,6 +280,7 @@ export async function recordAdminProPayment(
       typeof value.duplicate !== "boolean" ||
       payment.plan_id !== input.plan_id ||
       payment.method !== input.method ||
+      payment.activation_grant_id?.toLowerCase() !== input.activation_grant_id?.toLowerCase() ||
       payment.reference?.toLowerCase() !== reference.toLowerCase()
     )
       throw new Error("Mismatched payment confirmation.");

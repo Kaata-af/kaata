@@ -11,18 +11,21 @@ import {
   type ManualPaymentMethod,
   type ManualProPayment,
 } from "./admin-pro";
-import { fmtDateTime, reportingDay } from "./dates";
+import type { AdminProGrant } from "./admin-pro-grants";
+import { fmtDateTime, fmtDateTimeParts, reportingDay } from "./dates";
+import { activationEnd, defaultActivation, eligibleActivation } from "./gold-activation";
+import { billingMethod } from "./gold-slip";
 
-const METHODS: Record<ManualPaymentMethod, string> = {
-  cash: "Cash",
-  bank_transfer: "Bank transfer",
-  other: "Other",
-};
 const AMOUNT = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 const CHOICE =
   "flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg border border-brand-border bg-white px-3 py-2.5 hover:border-neutral-400 has-[:checked]:border-black has-[:checked]:bg-neutral-50 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-black has-[:focus-visible]:ring-offset-2";
 
-type Draft = { planID: string; method: ManualPaymentMethod | ""; reference: string };
+type Draft = {
+  planID: string;
+  method: ManualPaymentMethod | "";
+  reference: string;
+  activation?: { grant: AdminProGrant; active: boolean };
+};
 type Review = { plan: WebProPlan; payment: ManualProPayment };
 
 function planName(plan: WebProPlan) {
@@ -45,15 +48,19 @@ export function AdminRecordPayment(props: GoldEditorProps & { initialPlan?: stri
   const { status, openEditor } = props;
   const { plans } = status;
   const id = useId();
-  const initial: Draft = {
-    planID: plans.length === 1 ? plans[0].id : "",
-    method: "",
-    reference: "",
-  };
-  const [draft, setDraft] = useState<Draft | null>(
-    openEditor && !props.disabled && plans.length
-      ? { ...initial, planID: props.initialPlan ?? initial.planID }
-      : null,
+
+  function selectPlan(planID: string) {
+    const plan = plans.find((item) => item.id === planID);
+    const grant = plan && defaultActivation(status, plan);
+    return { planID, activation: grant ? { grant, active: true } : undefined };
+  }
+
+  function newDraft(planID = plans.length === 1 ? plans[0].id : ""): Draft {
+    return { ...selectPlan(planID), method: "", reference: "" };
+  }
+
+  const [draft, setDraft] = useState<Draft | null>(() =>
+    openEditor && !props.disabled && plans.length ? newDraft(props.initialPlan) : null,
   );
   const [review, setReview] = useState<Review | null>(null);
   const [error, setError] = useState("");
@@ -70,6 +77,22 @@ export function AdminRecordPayment(props: GoldEditorProps & { initialPlan?: stri
     },
   );
 
+  const plan = plans.find((item) => item.id === draft?.planID);
+  const candidate = plan && eligibleActivation(status, plan);
+  const activation = draft?.activation;
+  // Freeze the selection while editing. A refresh must not replace it with a
+  // different grant, or silently move a late payment's start date to today.
+  function activationChanged(now = Date.now()) {
+    if (!activation) return false;
+    const latest = plan && eligibleActivation(status, plan, now);
+    return (
+      latest?.id !== activation.grant.id ||
+      latest.granted_at !== activation.grant.granted_at ||
+      latest.revoked_at !== activation.grant.revoked_at ||
+      (activation.active && Date.parse(latest.expires_at) <= now)
+    );
+  }
+  const stale = activationChanged();
   const planChanged =
     review &&
     !plans.some(
@@ -80,7 +103,8 @@ export function AdminRecordPayment(props: GoldEditorProps & { initialPlan?: stri
         plan.duration_months === review.plan.duration_months,
     );
   const checkCheckout = !!draft && status.pending_checkout && !uncertain;
-  const canConfirm = !blocked && (uncertain || (!planChanged && (!checkCheckout || verified)));
+  const canConfirm =
+    !blocked && (uncertain || (!stale && !planChanged && (!checkCheckout || verified)));
 
   function update(patch: Partial<Draft>) {
     if (!draft) return;
@@ -90,8 +114,7 @@ export function AdminRecordPayment(props: GoldEditorProps & { initialPlan?: stri
 
   function reviewPayment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!draft || blocked || review) return;
-    const plan = plans.find((plan) => plan.id === draft.planID);
+    if (!draft || blocked || review || stale) return;
     const method = draft.method;
     if (!plan || !method) {
       setError("Choose a current Gold plan and payment method.");
@@ -105,7 +128,19 @@ export function AdminRecordPayment(props: GoldEditorProps & { initialPlan?: stri
     // Keep the generated cash reference if the operator goes back to edit.
     update({ reference });
     setVerified(false);
-    setReview({ plan, payment: { method, reference, plan_id: plan.id } });
+    setReview({
+      plan,
+      payment: { method, reference, plan_id: plan.id, activation_grant_id: activation?.grant.id },
+    });
+  }
+
+  function confirmPayment() {
+    if (!canConfirm) return;
+    if (!uncertain && activationChanged()) {
+      setReview(null);
+      return;
+    }
+    confirm();
   }
 
   return (
@@ -126,7 +161,7 @@ export function AdminRecordPayment(props: GoldEditorProps & { initialPlan?: stri
                 ? "No Gold plans are available for this account."
                 : draft
                   ? "Choose the plan and method that match the payment you received."
-                  : "Record an offline payment to activate or extend Gold."}
+                  : "Record a transfer or cash payment to activate or extend Gold."}
             </p>
           )}
         </div>
@@ -136,7 +171,7 @@ export function AdminRecordPayment(props: GoldEditorProps & { initialPlan?: stri
             disabled={blocked || !plans.length}
             onClick={() => {
               save.reset();
-              setDraft(initial);
+              setDraft(newDraft());
               setError("");
             }}
           >
@@ -157,7 +192,13 @@ export function AdminRecordPayment(props: GoldEditorProps & { initialPlan?: stri
         <p role="status" className="flex items-start gap-2 rounded-lg bg-neutral-100 p-3">
           <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0" />
           {save.data.duplicate ? "This receipt was already recorded." : "Payment recorded."} Paid
-          web term through {fmtDateTime(save.data.subscription_expires_at)} Kabul time.
+          web term through{" "}
+          {fmtDateTime(
+            save.data.payment.subscription_expires_at ?? save.data.subscription_expires_at,
+          )}{" "}
+          Kabul time.
+          {status.billing_documents_available &&
+            " If you issued an invoice, use Link payment under Invoices to mark it paid."}
         </p>
       )}
       {review ? (
@@ -173,17 +214,34 @@ export function AdminRecordPayment(props: GoldEditorProps & { initialPlan?: stri
               </div>
               <div className="flex flex-wrap justify-between gap-x-3">
                 <dt className="text-brand-sub">Method</dt>
-                <dd>{METHODS[review.payment.method]}</dd>
+                <dd>{billingMethod[review.payment.method]}</dd>
               </div>
               <div className="flex flex-wrap justify-between gap-x-3">
                 <dt className="text-brand-sub">Receipt</dt>
                 <dd className="break-all">{review.payment.reference}</dd>
               </div>
+              {activation && (
+                <>
+                  <div className="flex flex-wrap justify-between gap-x-3">
+                    <dt className="text-brand-sub">Activated</dt>
+                    <dd>{fmtDateTime(activation.grant.granted_at)}</dd>
+                  </div>
+                  <div className="flex flex-wrap justify-between gap-x-3">
+                    <dt className="text-brand-sub">Paid through</dt>
+                    <dd>
+                      {fmtDateTime(
+                        activationEnd(activation.grant.granted_at, review.plan.duration_months),
+                      )}
+                    </dd>
+                  </div>
+                </>
+              )}
             </dl>
           </div>
           <p className="text-brand-sub">
-            This adds one paid {review.plan.duration_months === 1 ? "month" : "year"} to web Gold.
-            {status.manual_grant && " Complimentary access runs separately."}
+            {activation
+              ? "The paid period starts at the original Gold activation. Dates are in Kabul time. The grant stays unchanged."
+              : `This adds one paid ${review.plan.duration_months === 1 ? "month" : "year"} to web Gold.${status.manual_grant ? " Complimentary access runs separately." : ""}`}
           </p>
           {checkCheckout && (
             <label className="flex cursor-pointer items-start gap-2">
@@ -200,6 +258,9 @@ export function AdminRecordPayment(props: GoldEditorProps & { initialPlan?: stri
           {planChanged && !uncertain && (
             <p role="alert">This plan changed. Go back and review the current price.</p>
           )}
+          {stale && !uncertain && (
+            <p role="alert">Gold access changed. Go back and choose the paid period again.</p>
+          )}
           {save.error && <p role="alert">{save.error.message}</p>}
           <div className="flex flex-wrap justify-end gap-2">
             {!uncertain && (
@@ -215,7 +276,7 @@ export function AdminRecordPayment(props: GoldEditorProps & { initialPlan?: stri
                 Back to edit
               </Button>
             )}
-            <Button type="button" disabled={!canConfirm} onClick={() => canConfirm && confirm()}>
+            <Button type="button" disabled={!canConfirm} onClick={confirmPayment}>
               {busy ? "Recording…" : uncertain ? "Retry same receipt" : "Record payment"}
             </Button>
           </div>
@@ -235,7 +296,7 @@ export function AdminRecordPayment(props: GoldEditorProps & { initialPlan?: stri
                       value={plan.id}
                       checked={draft.planID === plan.id}
                       required
-                      onChange={() => update({ planID: plan.id })}
+                      onChange={() => update(selectPlan(plan.id))}
                     />
                     <span className="flex min-w-0 flex-1 flex-col flex-wrap justify-between gap-x-2 sm:flex-row">
                       <span className="font-medium">{planName(plan)}</span>
@@ -245,11 +306,78 @@ export function AdminRecordPayment(props: GoldEditorProps & { initialPlan?: stri
                 ))}
               </div>
             </fieldset>
+            {(candidate || stale) && (
+              <fieldset className="min-w-0" disabled={busy}>
+                <legend className="mb-1.5 font-medium">Paid period</legend>
+                {stale && (
+                  <p role="alert" className="mb-2">
+                    Gold access changed. Choose the paid period again.
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  {candidate && plan && (
+                    <label className={`${CHOICE} basis-56`}>
+                      <input
+                        type="radio"
+                        className="size-4 shrink-0 accent-black"
+                        name={`${id}-period`}
+                        checked={!!activation && !stale}
+                        onChange={() =>
+                          update({
+                            activation: {
+                              grant: candidate,
+                              active:
+                                !candidate.revoked_at &&
+                                Date.parse(candidate.expires_at) > Date.now(),
+                            },
+                          })
+                        }
+                      />
+                      <span>
+                        <span className="font-medium">
+                          From activation
+                          {candidate.revoked_at
+                            ? " (revoked)"
+                            : Date.parse(candidate.expires_at) <= Date.now()
+                              ? " (expired)"
+                              : ""}
+                        </span>
+                        <span className="block text-[13px] text-brand-sub">
+                          {fmtDateTimeParts(candidate.granted_at).date} –{" "}
+                          {
+                            fmtDateTimeParts(
+                              activationEnd(candidate.granted_at, plan.duration_months),
+                            ).date
+                          }
+                        </span>
+                      </span>
+                    </label>
+                  )}
+                  <label className={`${CHOICE} basis-56`}>
+                    <input
+                      type="radio"
+                      className="size-4 shrink-0 accent-black"
+                      name={`${id}-period`}
+                      checked={!activation}
+                      onChange={() => update({ activation: undefined })}
+                    />
+                    <span>
+                      <span className="font-medium">
+                        {candidate ? "From payment" : "Standard payment"}
+                      </span>
+                      <span className="block text-[13px] text-brand-sub">
+                        Keep the grant separate
+                      </span>
+                    </span>
+                  </label>
+                </div>
+              </fieldset>
+            )}
             <fieldset className="min-w-0" disabled={busy}>
               <legend className="mb-1.5 font-medium">Payment method</legend>
-              <div className="grid gap-2 min-[540px]:grid-cols-3">
+              <div className="flex flex-wrap gap-2">
                 {MANUAL_PAYMENT_METHODS.map((method) => (
-                  <label key={method} className={CHOICE}>
+                  <label key={method} className={`${CHOICE} basis-auto`}>
                     <input
                       type="radio"
                       className="size-4 shrink-0 accent-black"
@@ -261,7 +389,7 @@ export function AdminRecordPayment(props: GoldEditorProps & { initialPlan?: stri
                         update({ method, reference: draft.method ? "" : draft.reference })
                       }
                     />
-                    {METHODS[method]}
+                    {billingMethod[method]}
                   </label>
                 ))}
               </div>
@@ -306,7 +434,7 @@ export function AdminRecordPayment(props: GoldEditorProps & { initialPlan?: stri
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={blocked || !plans.length}>
+              <Button type="submit" disabled={blocked || stale || !plans.length}>
                 Review payment
               </Button>
             </div>

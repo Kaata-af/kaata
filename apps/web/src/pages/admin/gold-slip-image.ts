@@ -117,6 +117,22 @@ function paint(ctx: CanvasRenderingContext2D, slip: GoldSlip, logo: HTMLImageEle
     else text(row.value, end, y, 35, 600, { width: 609, align: alignEnd });
     y += 41;
   }
+  if (slip.transfer) {
+    y += 8;
+    ctx.fillStyle = "#f5f5f5";
+    ctx.beginPath();
+    ctx.roundRect(left, y, right - left, 166, 22);
+    ctx.fill();
+    const inset = start + step * 34;
+    text(slip.transfer.methods, inset, y + 56, 32, 500, { color: muted, width: 920 });
+    text(slip.transfer.name, inset, y + 121, 39, 600, { ltr: true, width: 496 });
+    text(slip.transfer.phone, end - step * 34, y + 121, 40, 600, {
+      ltr: true,
+      width: 398,
+      align: alignEnd,
+    });
+    y += 206;
+  }
   rule(y, true);
   text("kaata.af", start, y + 77, 32, 700, { ltr: true });
   text("hello@kaata.af", end, y + 77, 30, 500, { align: alignEnd, ltr: true, color: muted });

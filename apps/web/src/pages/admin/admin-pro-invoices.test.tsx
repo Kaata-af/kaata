@@ -19,7 +19,7 @@ import {
   type BillingOperation,
 } from "./admin-pro-invoices";
 import { AdminTokenContext, AuthError } from "./api";
-import { billingDateLabel, goldSlip } from "./gold-slip";
+import { billingAmount, billingDateLabel, goldSlip } from "./gold-slip";
 
 const ACCOUNT = "00000000-0000-4000-8000-000000000001";
 const REQUEST = "00000000-0000-4000-8000-000000000002";
@@ -33,6 +33,7 @@ const ISSUED = "2026-11-07T21:00:00Z";
 const PAID = "2026-11-10T12:00:00Z";
 const THROUGH = "2026-12-10T19:30:00Z"; // Dec 11 in Kabul.
 const DUE = "2026-11-14";
+const recipient = { name: "Sample Recipient", phone: "+93700000001" };
 const plan = {
   id: "web_pro_monthly",
   amount_minor: 20000,
@@ -350,6 +351,8 @@ test("the create shortcut opens a blank invoice editor with price, recipient and
   assert.match(html, /Fixture &lt;b&gt;Customer&lt;\/b&gt;/);
   assert.match(html, /200 AFN/);
   assert.match(html, /type="date"[^>]*min="\d{4}-\d\d-\d\d"/);
+  assert.match(html, /Tomorrow/);
+  assert.match(html, /In 2 days/);
   assert.match(html, /type="submit"[^>]*disabled=""[^>]*>Issue invoice/);
   assert.doesNotMatch(html, /checked=""|share invoice|Link payment/);
 });
@@ -370,7 +373,7 @@ test("invoice previews distinguish an unpaid amount, a paid amount, and a void i
   assert.match(unpaidHTML, /Invoice preview/);
   assert.match(unpaidHTML, /Kaata Gold invoice/);
   assert.match(unpaidHTML, /<header dir="ltr"><strong lang="en">/);
-  assert.match(unpaidHTML, /<dt>Access through<\/dt><dd>Set after payment<\/dd>/);
+  assert.doesNotMatch(unpaidHTML, /Access through|Gold active until|Set after payment/);
   assert.ok(unpaidHTML.includes(`aria-label="Invoice ${INVOICE_CODE}"`));
   assert.match(unpaidHTML, /Unpaid/);
   assert.match(unpaidHTML, /Amount due\s*<strong>200 AFN/);
@@ -405,6 +408,127 @@ test("receipt previews show evidence of money received without an amount due", (
   assert.doesNotMatch(html, /Amount due|Due date/);
 });
 
+test("an open invoice shows existing Gold access separately from the money still due", () => {
+  const html = renderToStaticMarkup(
+    <AdminProDocument
+      data={{ kind: "invoice", invoice: open }}
+      currentAccessUntil="2099-01-01T19:29:59Z"
+      recipient={recipient}
+      onClose={() => {}}
+    />,
+  );
+  assert.match(html, />Unpaid</);
+  assert.match(html, /Amount due\s*<strong>200 AFN/);
+  assert.match(html, /<dt>Gold active until<\/dt><dd>Jan 1, 2099<\/dd>/);
+  assert.match(html, /<dt>Due date<\/dt><dd>Nov 14, 2026<\/dd>/);
+  assert.match(html, /Gold is active on your account until Jan 1, 2099/);
+  assert.match(html, /<bdi dir="ltr">Sample Recipient<\/bdi>/);
+  assert.match(html, /<bdi dir="ltr">\+93700000001<\/bdi>/);
+  assert.doesNotMatch(html, /Set after payment|Amount paid|Payment received/);
+});
+
+test("unpaid WhatsApp drafts include the plan, amount, deadline and how to pay without claiming payment", () => {
+  const now = Date.parse(ISSUED);
+  const currentAccessUntil = THROUGH;
+  for (const [lang, method, otherMethod, receiptWord] of [
+    ["en", "HesabPay", "Atoma Pay", "receipt"],
+    ["fa", "حساب‌پی", "اتوما پی", "رسید"],
+    ["ps", "حساب‌پي", "اټوما پي", "رسید"],
+  ] as const) {
+    const invoice = { ...open, plan_id: "web_pro_yearly", amount_minor: 200000 } as const;
+    const data = { kind: "invoice", invoice } as const;
+    const slip = goldSlip(data, lang, { currentAccessUntil, recipient, now });
+    const until = billingDateLabel(THROUGH, lang);
+    assert.equal(slip.details[1].value, until);
+    assert.equal(slip.messageExpiresAt, Date.parse(THROUGH));
+    assert.ok(slip.message.split("\n")[0].includes(until));
+    assert.ok(slip.message.includes(slip.details[0].value));
+    assert.ok(slip.message.includes(billingAmount(invoice.amount_minor, lang)));
+    assert.ok(slip.message.includes(billingDateLabel(DUE, lang)));
+    assert.ok(slip.message.includes(method));
+    assert.ok(slip.message.includes(otherMethod));
+    assert.ok(slip.message.includes(receiptWord));
+    assert.ok(slip.message.includes(recipient.phone) && slip.message.includes(recipient.name));
+    assert.equal(slip.transfer?.name, recipient.name);
+    assert.equal(slip.transfer?.phone, recipient.phone);
+    assert.ok(
+      slip.transfer?.methods.includes(method) && slip.transfer.methods.includes(otherMethod),
+    );
+    assert.doesNotMatch(slip.message, /https?:/);
+    assert.ok(!slip.message.includes(open.bill_to_email));
+    assert.ok(!slip.message.includes(invoice.invoice_number));
+    const expired = goldSlip(data, lang, { currentAccessUntil, now: Date.parse(THROUGH) });
+    assert.equal(expired.messageExpiresAt, undefined);
+    assert.ok(!JSON.stringify(expired).includes(until));
+    assert.doesNotMatch(expired.message, /✅|فعال|is active/);
+    const withoutDue = goldSlip({ kind: "invoice", invoice: { ...invoice, due_on: null } }, lang, {
+      now,
+    });
+    assert.doesNotMatch(withoutDue.message, /undefined|null|مهلت پرداخت|Due date|وروستۍ نېټه|✅/);
+  }
+});
+
+test("a WhatsApp sale quotes the term from activation, even when payment is due later", () => {
+  const activatedAt = "2027-01-30T19:35:00Z"; // January 31 in Kabul
+  const currentAccessUntil = "2027-02-02T19:29:59Z";
+  for (const lang of ["en", "fa", "ps"] as const) {
+    for (const [plan_id, end] of [
+      ["web_pro_monthly", "2027-02-28"],
+      ["web_pro_yearly", "2028-01-31"],
+    ] as const) {
+      const invoice = { ...open, issued_at: activatedAt, plan_id, due_on: "2027-02-01" };
+      const data = { kind: "invoice", invoice } as const;
+      const context = { recipient, activatedAt, currentAccessUntil, now: Date.parse(activatedAt) };
+      const slip = goldSlip(data, lang, context);
+      const later = goldSlip(data, lang, { ...context, now: context.now + 86400000 });
+      assert.equal(later.message, slip.message);
+      assert.ok(
+        slip.message.startsWith(
+          lang === "fa" ? "کاتا گولد" : lang === "ps" ? "کاټه ګولډ" : "We’ve activated",
+        ),
+      );
+      for (const day of ["2027-01-31", end, "2027-02-01"]) {
+        const value = billingDateLabel(day, lang);
+        assert.ok(slip.details.some((row) => row.value === value));
+        assert.ok(slip.message.includes(value));
+      }
+      const expired = goldSlip(data, lang, { ...context, now: Date.parse(currentAccessUntil) });
+      assert.doesNotMatch(expired.message, /✅|فعال|is active/);
+    }
+  }
+});
+
+test("only an unpaid invoice can request a transfer", () => {
+  const context = {
+    recipient,
+    currentAccessUntil: THROUGH,
+    activatedAt: ISSUED,
+    now: Date.parse(PAID),
+  };
+  for (const data of [
+    { kind: "invoice", invoice: paid },
+    { kind: "invoice", invoice: voided },
+    { kind: "receipt", receipt },
+    { kind: "grant", name: "Fixture", grantedAt: ISSUED, expiresAt: THROUGH },
+  ] as const) {
+    const slip = goldSlip(data, "en", context);
+    assert.equal(slip.transfer, undefined);
+    assert.ok(!JSON.stringify(slip).includes(recipient.phone));
+    assert.ok(!slip.message.includes(recipient.name));
+  }
+  for (const method of ["atoma_pay", "hesabpay_transfer"] as const) {
+    const manual = { ...manualPayment, method };
+    const data = { kind: "receipt", receipt: { ...receipt, payment: manual } } as const;
+    assert.equal(documentPaidThrough(data, { payments: [providerPayment] }), null);
+    assert.equal(documentPaidThrough(data, { payments: [manual] }), THROUGH);
+    assert.ok(
+      goldSlip(data, "en", context).details.some(
+        (row) => row.value === (method === "atoma_pay" ? "Atoma Pay" : "HesabPay transfer"),
+      ),
+    );
+  }
+});
+
 test("a new Gold term cannot make an older invoice or another provider's receipt look newly activated", () => {
   const current = { payments: [manualPayment], paid_expires_at: "2028-12-10T12:00:00Z" };
   assert.equal(documentPaidThrough({ kind: "invoice", invoice: paid }, current), THROUGH);
@@ -423,22 +547,25 @@ test("a new Gold term cannot make an older invoice or another provider's receipt
 
 test("Gold slips show the original payment's end date in every language, even on reprints", () => {
   const now = Date.parse(PAID);
-  for (const [lang, label, pending] of [
-    ["en", "Access through", "Set after payment"],
-    ["fa", "اعتبار تا", "پس از پرداخت تعیین می‌شود"],
-    ["ps", "د لاسرسي وروستۍ نېټه", "له تادیې وروسته ټاکل کېږي"],
+  for (const [lang, label] of [
+    ["en", "Access through"],
+    ["fa", "اعتبار تا"],
+    ["ps", "د لاسرسي وروستۍ نېټه"],
   ] as const) {
-    const unpaid = goldSlip({ kind: "invoice", invoice: open }, lang, THROUGH, now);
-    assert.deepEqual(unpaid.details[1], { label, value: pending });
-    const cancelled = goldSlip({ kind: "invoice", invoice: voided }, lang, THROUGH, now);
+    const currentAccessUntil = "2028-01-01T19:29:59Z";
+    const cancelled = goldSlip({ kind: "invoice", invoice: voided }, lang, {
+      currentAccessUntil,
+      now,
+    });
     assert.ok(!cancelled.details.some((row) => row.label === label));
     for (const data of [
       { kind: "invoice", invoice: paid },
       { kind: "receipt", receipt },
     ] as const) {
-      const reprint = goldSlip(data, lang, null, now);
+      const reprint = goldSlip(data, lang, { paidExpiresAt: null, currentAccessUntil, now });
       assert.deepEqual(reprint.details[1], { label, value: billingDateLabel(THROUGH, lang) });
       assert.equal(reprint.messageExpiresAt, undefined);
+      assert.doesNotMatch(JSON.stringify(reprint), /app\/subscription|2028|۲۰۲۸/);
     }
   }
 });
@@ -448,7 +575,11 @@ test("older HesabPay receipts without a saved term never use an unrelated accoun
   const account = { payments: [providerPayment], paid_expires_at: THROUGH };
   const term = documentPaidThrough(data, account);
   assert.equal(term, null);
-  assert.ok(!goldSlip(data, "en", term).details.some(({ label }) => label === "Access through"));
+  assert.ok(
+    !goldSlip(data, "en", { paidExpiresAt: term }).details.some(
+      ({ label }) => label === "Access through",
+    ),
+  );
 });
 
 test("Gold dates use Kabul days and full local Gregorian month names", () => {
@@ -466,35 +597,41 @@ test("slips and WhatsApp messages use the chosen language, actual plan and payme
     ["fa", "ماهانه", "سالانه"],
     ["ps", "میاشتنی", "کلنی"],
   ] as const) {
-    const bill = goldSlip({ kind: "invoice", invoice: paid }, lang, expires, now);
+    const bill = goldSlip({ kind: "invoice", invoice: paid }, lang, {
+      paidExpiresAt: expires,
+      now,
+    });
     assert.equal(bill.dir, lang === "en" ? "ltr" : "rtl");
     assert.equal(bill.number, INVOICE_CODE);
     assert.equal(bill.messageExpiresAt, Date.parse(expires));
+    assert.ok(bill.message.includes(billingDateLabel(expires, lang)));
     assert.ok(bill.message.includes(monthly));
     assert.match(bill.message, /✅[\s\S]*💛🙏/);
     assert.ok(!bill.message.includes(open.bill_to_email));
     const payment = { ...manualPayment, plan_id: "web_pro_yearly" } as const;
-    const proof = goldSlip(
-      { kind: "receipt", receipt: { ...receipt, payment } },
-      lang,
-      expires,
+    const proof = goldSlip({ kind: "receipt", receipt: { ...receipt, payment } }, lang, {
+      paidExpiresAt: expires,
       now,
-    );
+    });
     assert.ok(proof.message.includes(yearly));
     assert.equal(proof.details.at(-1)?.value, "CASH-1042");
     assert.doesNotMatch(proof.message, /CASH-1042/);
-    const unpaid = goldSlip({ kind: "invoice", invoice: open }, lang, expires, now);
-    const cancelled = goldSlip({ kind: "invoice", invoice: voided }, lang, expires, now);
+    const unpaid = goldSlip({ kind: "invoice", invoice: open }, lang, {
+      paidExpiresAt: expires,
+      now,
+    });
+    const cancelled = goldSlip({ kind: "invoice", invoice: voided }, lang, {
+      currentAccessUntil: expires,
+      now,
+    });
     assert.notEqual(cancelled.message, unpaid.message);
     assert.doesNotMatch(JSON.stringify(cancelled), /Duplicate billing request|✅/);
     assert.doesNotMatch(unpaid.message, /✅/);
     assert.equal(unpaid.messageExpiresAt, undefined);
-    const expired = goldSlip(
-      { kind: "invoice", invoice: paid },
-      lang,
-      expires,
-      Date.parse(expires),
-    );
+    const expired = goldSlip({ kind: "invoice", invoice: paid }, lang, {
+      paidExpiresAt: expires,
+      now: Date.parse(expires),
+    });
     assert.doesNotMatch(expired.message, /is active|فعال/);
     assert.equal(expired.messageExpiresAt, undefined);
   }

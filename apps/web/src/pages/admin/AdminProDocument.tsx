@@ -13,7 +13,7 @@ import {
   type ImageChatResult,
 } from "../../lib/whatsapp-image";
 import { WhatsAppGlyph } from "../workspace/WhatsAppGlyph";
-import { goldSlip, type GoldDocument, type GoldSlip } from "./gold-slip";
+import { goldSlip, type GoldDocument, type GoldSlip, type SlipContext } from "./gold-slip";
 import { renderGoldSlip } from "./gold-slip-image";
 import "./AdminProDocument.css";
 
@@ -66,6 +66,15 @@ function DocumentPaper({ slip, title }: { slip: GoldSlip; title: string }) {
           </div>
         ))}
       </dl>
+      {slip.transfer && (
+        <div className="kaata-document-transfer">
+          <strong>{slip.transfer.methods}</strong>
+          <div>
+            <bdi dir="ltr">{slip.transfer.name}</bdi>
+            <bdi dir="ltr">{slip.transfer.phone}</bdi>
+          </div>
+        </div>
+      )}
       <footer>
         <bdi>kaata.af</bdi>
         <bdi>hello@kaata.af</bdi>
@@ -109,11 +118,13 @@ export function AdminProDocument({
   data,
   accountPhone = "",
   paidExpiresAt,
+  currentAccessUntil,
+  activatedAt,
+  recipient,
   onClose,
-}: {
+}: Omit<SlipContext, "now"> & {
   data: GoldDocument;
   accountPhone?: string;
-  paidExpiresAt?: string | null;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -129,8 +140,15 @@ export function AdminProDocument({
   const invalid = !!number.trim() && !phone;
   const [asOf, setAsOf] = useState(Date.now);
   const slip = useMemo(
-    () => goldSlip(data, lang, paidExpiresAt, asOf),
-    [data, lang, paidExpiresAt, asOf],
+    () =>
+      goldSlip(data, lang, {
+        paidExpiresAt,
+        currentAccessUntil,
+        activatedAt,
+        recipient,
+        now: asOf,
+      }),
+    [data, lang, paidExpiresAt, currentAccessUntil, activatedAt, recipient, asOf],
   );
   const { messageExpiresAt } = slip;
   const preview = useSlipImage(slip);
@@ -153,8 +171,8 @@ export function AdminProDocument({
     };
   }, [beforePrint]);
 
-  // A preview can outlive the subscription. Keep paid documents available
-  // with a payment acknowledgment, and retire expired access announcements.
+  // A preview can outlive the subscription. Refresh the slip and message
+  // together when current access ends, or close a standalone grant slip.
   useEffect(() => {
     if (!messageExpiresAt) return;
     let timer: number;

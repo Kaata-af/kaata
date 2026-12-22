@@ -17,6 +17,7 @@ import { fmtDateTime, reportingDay } from "./dates";
 const grantDurations = [
   { label: "+7 days", days: 7 },
   { label: "+30 days", days: 30 },
+  { label: "+1 month", months: 1 },
   { label: "+90 days", days: 90 },
   { label: "+1 year", years: 1 },
   { label: "+2 years", years: 2 },

@@ -11,17 +11,23 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+type GoldTransferRecipient struct {
+	Name  string `json:"name"`
+	Phone string `json:"phone"`
+}
+
 type AdminSubscription struct {
-	AccountID             string         `json:"account_id"`
-	Status                string         `json:"status"`
-	SubscriptionExpiresAt *time.Time     `json:"subscription_expires_at"`
-	PaidExpiresAt         *time.Time     `json:"paid_expires_at"`
-	ManualGrant           *ManualGrant   `json:"manual_grant"`
-	GrantHistory          []ManualGrant  `json:"grant_history"`
-	BillingDocuments      bool           `json:"billing_documents_available"`
-	Plans                 []Plan         `json:"plans"`
-	PendingCheckout       bool           `json:"pending_checkout"`
-	Payments              []AdminPayment `json:"payments"`
+	AccountID             string                `json:"account_id"`
+	Status                string                `json:"status"`
+	SubscriptionExpiresAt *time.Time            `json:"subscription_expires_at"`
+	PaidExpiresAt         *time.Time            `json:"paid_expires_at"`
+	ManualGrant           *ManualGrant          `json:"manual_grant"`
+	GrantHistory          []ManualGrant         `json:"grant_history"`
+	BillingDocuments      bool                  `json:"billing_documents_available"`
+	Plans                 []Plan                `json:"plans"`
+	PendingCheckout       bool                  `json:"pending_checkout"`
+	Payments              []AdminPayment        `json:"payments"`
+	GoldTransferRecipient GoldTransferRecipient `json:"gold_transfer_recipient"`
 }
 
 type AdminPayment struct {
@@ -33,6 +39,7 @@ type AdminPayment struct {
 	Reference             *string    `json:"reference,omitempty"`
 	RecordedAt            time.Time  `json:"recorded_at"`
 	SubscriptionExpiresAt *time.Time `json:"subscription_expires_at,omitempty"`
+	ActivationGrantID     *string    `json:"activation_grant_id,omitempty"`
 }
 
 type ManualPaymentInput struct {
@@ -47,14 +54,14 @@ type ManualPaymentResult struct {
 	Duplicate             bool         `json:"duplicate"`
 }
 
-const adminPaymentColumns = `id::text, plan_id, amount_minor, currency, method, reference, recorded_at, subscription_expires_at`
+const adminPaymentColumns = `id::text, plan_id, amount_minor, currency, method, reference, recorded_at, subscription_expires_at, activation_grant_id::text`
 
 var manualReference = regexp.MustCompile(`^[A-Za-z0-9._/-]{3,64}$`)
 
 func scanAdminPayment(row pgx.Row) (AdminPayment, error) {
 	var payment AdminPayment
 	if err := row.Scan(&payment.PaymentID, &payment.PlanID, &payment.AmountMinor, &payment.Currency,
-		&payment.Method, &payment.Reference, &payment.RecordedAt, &payment.SubscriptionExpiresAt); err != nil {
+		&payment.Method, &payment.Reference, &payment.RecordedAt, &payment.SubscriptionExpiresAt, &payment.ActivationGrantID); err != nil {
 		return AdminPayment{}, err
 	}
 	payment.RecordedAt = payment.RecordedAt.UTC()
@@ -76,7 +83,11 @@ func (s *Service) AdminSubscription(ctx context.Context, accountID string) (Admi
 	}
 	defer tx.Rollback(ctx)
 
-	out := AdminSubscription{BillingDocuments: true, Payments: []AdminPayment{}}
+	out := AdminSubscription{
+		BillingDocuments: true, Payments: []AdminPayment{},
+		// The payment recipient is independent of the public WhatsApp contact.
+		GoldTransferRecipient: GoldTransferRecipient{Name: "Matiullah Safi", Phone: "+93781696644"},
+	}
 	// An expired checkout link can still have a late payment, so keep the
 	// warning until there are no unconfirmed provider orders.
 	err = tx.QueryRow(ctx, `
@@ -133,14 +144,24 @@ func (s *Service) AdminSubscription(ctx context.Context, accountID string) (Admi
 }
 
 func (s *Service) RecordManualPayment(ctx context.Context, accountID string, input ManualPaymentInput) (ManualPaymentResult, error) {
+	return s.recordManualPayment(ctx, accountID, input, nil)
+}
+
+func (s *Service) recordManualPayment(ctx context.Context, accountID string, input ManualPaymentInput, activationGrantID *string) (ManualPaymentResult, error) {
 	plan, ok := planByID(input.PlanID)
 	reference := strings.TrimSpace(input.Reference)
 	id, err := uuid.Parse(accountID)
-	if err != nil || !ok || !manualReference.MatchString(reference) {
+	if err != nil || id == uuid.Nil || !ok || !manualReference.MatchString(reference) {
 		return ManualPaymentResult{}, ErrInvalid
 	}
+	if activationGrantID != nil {
+		grant, err := uuid.Parse(*activationGrantID)
+		if err != nil || grant == uuid.Nil || !strings.EqualFold(grant.String(), *activationGrantID) {
+			return ManualPaymentResult{}, ErrInvalid
+		}
+	}
 	switch input.Method {
-	case "cash", "bank_transfer", "other":
+	case "cash", "bank_transfer", "hesabpay_transfer", "atoma_pay", "other":
 	default:
 		return ManualPaymentResult{}, ErrInvalid
 	}
@@ -150,58 +171,87 @@ func (s *Service) RecordManualPayment(ctx context.Context, accountID string, inp
 		return ManualPaymentResult{}, err
 	}
 	defer tx.Rollback(ctx)
-	// Block account deletion/status changes, while allowing checkout's foreign
-	// key reads to take their compatible key-share locks in either order.
-	err = tx.QueryRow(ctx, `
-		SELECT id::text FROM accounts
-		WHERE id=$1::uuid AND disabled_at IS NULL AND pending_delete_at IS NULL
-		FOR NO KEY UPDATE
-	`, id.String()).Scan(&accountID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ManualPaymentResult{}, ErrNotFound
-	}
-	if err != nil {
+	accountID = id.String()
+	if err := lockActiveAdminAccount(ctx, tx, accountID); err != nil {
 		return ManualPaymentResult{}, err
 	}
 	until, err := lockSubscription(ctx, tx, accountID)
 	if err != nil {
 		return ManualPaymentResult{}, err
 	}
-	now := s.now().UTC().Truncate(time.Microsecond)
-	next := renewalExpiry(now, until, plan.DurationMonths)
-	payment, err := scanAdminPayment(tx.QueryRow(ctx, `
-		INSERT INTO web_pro_manual_payments(id,account_id,plan_id,amount_minor,currency,duration_months,
-		  method,reference,recorded_at,previous_subscription_expires_at,subscription_expires_at)
-		VALUES($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-		ON CONFLICT (LOWER(reference)) DO NOTHING RETURNING `+adminPaymentColumns,
-		uuid.NewString(), accountID, plan.ID, plan.AmountMinor, plan.Currency, plan.DurationMonths, input.Method, reference, now, until, next))
-	duplicate := errors.Is(err, pgx.ErrNoRows)
-	if duplicate {
-		payment, err = scanAdminPayment(tx.QueryRow(ctx, `SELECT `+adminPaymentColumns+`
-			FROM web_pro_manual_payments
-			WHERE LOWER(reference)=$1 AND account_id=$2::uuid AND plan_id=$3 AND method=$4
-		`, strings.ToLower(reference), accountID, plan.ID, input.Method))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ManualPaymentResult{}, ErrConflict
-		}
-		if err != nil {
-			return ManualPaymentResult{}, err
-		}
+	// Check for a retry under the account lock before testing eligibility.
+	// A later renewal or a newer grant cannot invalidate an earlier receipt.
+	payment, err := scanAdminPayment(tx.QueryRow(ctx, `SELECT `+adminPaymentColumns+`
+		FROM web_pro_manual_payments
+		WHERE LOWER(reference)=$1 AND account_id=$2::uuid AND plan_id=$3 AND method=$4
+		  AND activation_grant_id IS NOT DISTINCT FROM $5::uuid
+	`, strings.ToLower(reference), accountID, plan.ID, input.Method, activationGrantID))
+	if err == nil {
 		if until == nil {
 			return ManualPaymentResult{}, errors.New("recorded manual payment has no subscription expiry")
 		}
-		next = until.UTC()
+		return ManualPaymentResult{Payment: payment, SubscriptionExpiresAt: until.UTC(), Duplicate: true}, tx.Commit(ctx)
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return ManualPaymentResult{}, err
+	}
+	now := s.now().UTC().Truncate(time.Microsecond)
+	var next time.Time
+	if activationGrantID != nil {
+		next, err = activationExpiry(ctx, tx, accountID, *activationGrantID, now, until, plan.DurationMonths)
+		if err != nil {
+			return ManualPaymentResult{}, err
+		}
 	} else {
-		if err != nil {
-			return ManualPaymentResult{}, err
-		}
-		_, err = tx.Exec(ctx, `UPDATE web_pro_subscriptions SET valid_until=$2,updated_at=NOW() WHERE account_id=$1::uuid`, accountID, next)
-		if err != nil {
-			return ManualPaymentResult{}, err
-		}
+		next = renewalExpiry(now, until, plan.DurationMonths)
+	}
+	payment, err = scanAdminPayment(tx.QueryRow(ctx, `
+		INSERT INTO web_pro_manual_payments(id,account_id,plan_id,amount_minor,currency,duration_months,
+		  method,reference,recorded_at,previous_subscription_expires_at,subscription_expires_at,activation_grant_id)
+		VALUES($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::uuid)
+		ON CONFLICT DO NOTHING RETURNING `+adminPaymentColumns,
+		uuid.NewString(), accountID, plan.ID, plan.AmountMinor, plan.Currency, plan.DurationMonths, input.Method, reference, now, until, next, activationGrantID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ManualPaymentResult{}, ErrConflict
+	}
+	if err != nil {
+		return ManualPaymentResult{}, err
+	}
+	_, err = tx.Exec(ctx, `UPDATE web_pro_subscriptions SET valid_until=$2,updated_at=NOW() WHERE account_id=$1::uuid`, accountID, next)
+	if err != nil {
+		return ManualPaymentResult{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return ManualPaymentResult{}, err
 	}
-	return ManualPaymentResult{Payment: payment, SubscriptionExpiresAt: next, Duplicate: duplicate}, nil
+	return ManualPaymentResult{Payment: payment, SubscriptionExpiresAt: next}, nil
+}
+
+// The account and web subscription are already locked. The latest grant
+// may have ended while awaiting the transfer. Its original start still
+// determines the purchased period, without altering the grant itself.
+func activationExpiry(ctx context.Context, tx pgx.Tx, accountID, grantID string, now time.Time, paidUntil *time.Time, months int) (time.Time, error) {
+	var grantedAt time.Time
+	var storeUntil *time.Time
+	err := tx.QueryRow(ctx, `
+		SELECT granted_at, (SELECT valid_until FROM kaata_store_customers WHERE account_id=$1::uuid FOR NO KEY UPDATE)
+		FROM web_pro_manual_grants
+		WHERE account_id=$1::uuid AND id=$2::uuid AND id=(
+			SELECT id FROM web_pro_manual_grants WHERE account_id=$1::uuid
+			ORDER BY granted_at DESC, (revoked_at IS NULL AND expires_at>$3) DESC, id DESC LIMIT 1
+		)`, accountID, grantID, now).Scan(&grantedAt, &storeUntil)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, ErrConflict
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	if grantedAt.After(now) || (paidUntil != nil && paidUntil.After(grantedAt)) || (storeUntil != nil && storeUntil.After(grantedAt)) {
+		return time.Time{}, ErrConflict
+	}
+	end := addCalendarMonths(grantedAt.In(billingKabul), months).UTC()
+	if !end.After(now) {
+		return time.Time{}, ErrConflict
+	}
+	return end, nil
 }

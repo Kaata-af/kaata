@@ -14,6 +14,7 @@ import { useAdminToken } from "./api";
 import { fmtDateTime, reportingDay } from "./dates";
 import { AdminProDocument } from "./AdminProDocument";
 import { billingAmount, billingDateLabel, billingMethod, billingPlan } from "./gold-slip";
+import { activationEnd, defaultActivation } from "./gold-activation";
 import { adminProKey, type AdminProStatus } from "./admin-pro";
 import {
   BillingWriteError,
@@ -196,7 +197,7 @@ export function AdminProInvoices({
   accountID: string;
   accountName: string;
   accountPhone?: string;
-  billingStatus?: Pick<AdminProStatus, "payments">;
+  billingStatus?: AdminProStatus;
   plans: WebProPlan[];
   view?: "invoices" | "payments";
   disabled?: boolean;
@@ -300,6 +301,13 @@ export function AdminProInvoices({
     () => (latest ? { kind: "invoice", invoice: latest } : preview),
     [latest, preview],
   );
+  const unpaid =
+    previewDocument?.kind === "invoice" && previewDocument.invoice.status === "unpaid"
+      ? previewDocument.invoice
+      : null;
+  const billedPlan = unpaid && plans.find((plan) => plan.id === unpaid.plan_id);
+  const activation =
+    billedPlan && billingStatus ? defaultActivation(billingStatus, billedPlan) : null;
   const visible = allInvoices.filter((invoice) => filter === "all" || invoice.status === filter);
   const confirmed = uniqueRows(payments.data?.pages, paymentKey);
   const available =
@@ -312,6 +320,8 @@ export function AdminProInvoices({
       : undefined;
   const selectedPlan =
     editor?.kind === "issue" ? plans.find((plan) => plan.id === editor.planID) : undefined;
+  const sale =
+    selectedPlan && billingStatus ? defaultActivation(billingStatus, selectedPlan) : null;
   const outstanding =
     selectedPlan &&
     allInvoices.some(
@@ -520,10 +530,32 @@ export function AdminProInvoices({
                       }}
                     />
                   </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[1, 2].map((days) => (
+                      <Button
+                        key={days}
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={blocked}
+                        onClick={() => {
+                          setEditor({
+                            ...editor,
+                            dueOn: reportingDay(Date.now() + days * 86400000),
+                          });
+                          setFormError("");
+                        }}
+                      >
+                        {days === 1 ? "Tomorrow" : "In 2 days"}
+                      </Button>
+                    ))}
+                  </div>
                   <p className={META}>
                     This creates an unpaid invoice
-                    {selectedPlan ? ` for ${billingAmount(selectedPlan.amount_minor)}` : ""}. Gold
-                    access stays the same.
+                    {selectedPlan ? ` for ${billingAmount(selectedPlan.amount_minor)}` : ""}.{" "}
+                    {sale && selectedPlan
+                      ? `Gold is active. The invoice covers ${billingDateLabel(sale.granted_at)} to ${billingDateLabel(activationEnd(sale.granted_at, selectedPlan.duration_months))}. Use “From activation” when recording this payment.`
+                      : "Gold access stays the same."}
                   </p>
                   {invoices.isPending && (
                     <p role="status" className={META}>
@@ -772,6 +804,13 @@ export function AdminProInvoices({
           data={previewDocument}
           accountPhone={accountPhone}
           paidExpiresAt={documentPaidThrough(previewDocument, billingStatus)}
+          currentAccessUntil={
+            unpaid && billingStatus?.status === "active"
+              ? billingStatus.subscription_expires_at
+              : null
+          }
+          activatedAt={activation?.granted_at}
+          recipient={unpaid ? billingStatus?.gold_transfer_recipient : undefined}
           onClose={() => setPreview(null)}
         />
       )}
