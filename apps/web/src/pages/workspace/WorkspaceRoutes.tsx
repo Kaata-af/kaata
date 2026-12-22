@@ -16,6 +16,7 @@ import {
   WEB_ROUTES,
   WORKSPACE_PATHS,
   workspaceSection,
+  workspaceSettings,
   getWebAuthReturn,
   isRetiredWebAuthPath,
   isWebAuthPath,
@@ -100,13 +101,15 @@ export default function WorkspaceRoutes() {
   const signin = isWebAuthPath(pathname);
   const retiredAuth = isRetiredWebAuthPath(pathname);
   const section = workspaceSection(location.pathname);
-  const workspace = !!section;
+  const settings = workspaceSettings(location.pathname);
+  const workspace = !!section || !!settings;
   const subscription = pathname === WEB_ROUTES.subscription;
   // Opening Gold is an overlay. Keep the previous section (and its drafts)
   // mounted until dismissal. A direct checkout visit starts over the ledger.
-  const [background, setBackground] = useState(section ?? "ledger");
-  if (section && section !== background) setBackground(section);
-  const activeSection = section ?? background;
+  const [background, setBackground] = useState(workspace ? pathname : WEB_ROUTES.workspace);
+  if (workspace && pathname !== background) setBackground(pathname);
+  const activeSection = section ?? workspaceSection(background) ?? "ledger";
+  const activeSettings = subscription ? workspaceSettings(background) : settings;
   const authReturn = getWebAuthReturn(location.search);
 
   // Download the UI in parallel with the profile request. Only the admitted
@@ -182,14 +185,19 @@ export default function WorkspaceRoutes() {
       {session ? (
         <WebProfileGate session={session}>
           {/* Billing is a route modal so visiting it does not discard ledger drafts. */}
-          <Ledger key={session.install_id} session={session} section={activeSection} />
+          <Ledger
+            key={session.install_id}
+            session={session}
+            section={activeSection}
+            settingsRoute={activeSettings}
+          />
           {subscription && (
             // Loading billing must keep the ledger's layout and scroll position.
             <Suspense fallback={null}>
               <Subscription
                 key={session.install_id}
                 session={session}
-                returnPath={WORKSPACE_PATHS[activeSection]}
+                returnPath={activeSettings ? background : WORKSPACE_PATHS[activeSection]}
               />
             </Suspense>
           )}

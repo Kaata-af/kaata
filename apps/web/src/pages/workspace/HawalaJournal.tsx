@@ -3,7 +3,7 @@ import { Settings2 } from "lucide-react";
 import { useI18n } from "../../lib/i18n";
 import { hawalaCopy } from "../../lib/mobile-domain";
 import { useHawalaRows } from "./useHawalaRows";
-import { useHawalaSettings } from "./useHawalaSettings";
+import type { useHawalaSettings } from "./useHawalaSettings";
 import { HawalaSettingsDialog } from "./HawalaSettingsDialog";
 import { type WebLedger } from "../../lib/web-ledger";
 import { localDateValue } from "./model";
@@ -26,6 +26,7 @@ import "./HawalaJournal.css";
 
 type Props = {
   ledger: WebLedger;
+  preferences: ReturnType<typeof useHawalaSettings>;
   initialID?: string;
   canCreate: boolean;
   online: boolean;
@@ -37,6 +38,7 @@ type Props = {
 
 export function HawalaJournal({
   ledger,
+  preferences,
   initialID,
   canCreate,
   canWrite,
@@ -54,7 +56,6 @@ export function HawalaJournal({
     setDialog(null);
     setPreferencesOpen(false);
   }, []);
-  const preferences = useHawalaSettings(ledger.vault_id, online, onDenied);
   const settings = preferences.ready && !preferences.error ? preferences.settings : null;
   useEffect(() => {
     if (!savedSettings) return;

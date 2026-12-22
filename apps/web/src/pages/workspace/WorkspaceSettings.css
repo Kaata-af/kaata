@@ -1,0 +1,323 @@
+.workspace-main.workspace-settings-main {
+  padding: 0;
+}
+
+.workspace-settings-main > .workspace-notice {
+  margin: 12px 16px 0;
+}
+
+.workspace-settings {
+  --settings-inset: 20px;
+  display: grid;
+  grid-template-columns: minmax(195px, 216px) minmax(0, 1fr);
+  min-height: calc(100dvh - 18px);
+}
+
+.workspace-settings-rail {
+  position: sticky;
+  inset-block-start: 8px;
+  align-self: start;
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  min-height: calc(100dvh - 18px);
+  padding: 16px 12px;
+  border-inline-end: 1px solid var(--workspace-line);
+  border-start-start-radius: var(--workspace-pane-radius);
+  border-end-start-radius: var(--workspace-pane-radius);
+  background: #fafafa;
+}
+
+.settings-back,
+.settings-navigation a {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 36px;
+  padding: 6px 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: #404040;
+}
+
+.workspace-settings-rail svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: #636363;
+}
+
+.settings-back:dir(rtl) svg {
+  transform: scaleX(-1);
+}
+
+.settings-back:hover,
+.settings-navigation a:hover,
+.settings-scope a:hover {
+  background: #f0f0f0;
+}
+
+.settings-navigation {
+  display: grid;
+  gap: 3px;
+}
+
+.settings-navigation a[aria-current="page"] {
+  border-color: var(--workspace-line);
+  color: #171717;
+  background: #fff;
+  font-weight: 600;
+  box-shadow: 0 1px 2px #17171708;
+}
+
+.settings-context {
+  display: grid;
+  gap: 9px;
+}
+
+.settings-context > span {
+  padding-inline: 9px;
+  font-size: 0.75rem;
+  color: #525252;
+  font-weight: 600;
+}
+
+.settings-book-name {
+  padding-inline: 9px;
+  color: #525252;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+.settings-scope {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 2px;
+  gap: 3px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 8px;
+  background: #f5f5f5;
+}
+
+.settings-scope a {
+  min-height: 30px;
+  padding: 4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: #525252;
+  text-align: center;
+  font-size: 0.8125rem;
+}
+
+.settings-scope a[aria-current] {
+  border-color: var(--workspace-line);
+  background: #fff;
+  color: #171717;
+  font-weight: 600;
+}
+
+.workspace-settings-content {
+  width: 100%;
+  max-width: 950px;
+  min-width: 0;
+  margin-inline: auto;
+  padding: 32px clamp(18px, 4vw, 44px) 44px;
+}
+
+.workspace-settings-content > h1 {
+  margin-block-end: 22px;
+  color: var(--workspace-ink);
+  font-size: 1.625rem;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.workspace-settings-content > h1:dir(ltr) {
+  letter-spacing: -0.035em;
+}
+
+.settings-card-stack {
+  display: grid;
+  gap: 16px;
+}
+
+.settings-card {
+  min-width: 0;
+  border: 1px solid var(--workspace-line);
+  border-radius: var(--workspace-pane-radius);
+  background: white;
+}
+
+:is(.settings-card, .settings-card-stack)[hidden] {
+  display: none;
+}
+
+.settings-card-body {
+  display: grid;
+  gap: 10px;
+  padding: var(--settings-inset);
+  min-width: 0;
+}
+
+.settings-card-body > h2 {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.settings-card-body > p:not([role="alert"]) {
+  max-width: 70ch;
+  font-size: 0.875rem;
+  color: #525252;
+  line-height: 1.6;
+}
+
+.settings-card :is(.web-credit-field, .hawala-form-section) label,
+.settings-card .web-credit-field {
+  display: grid;
+  gap: 6px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.settings-card
+  :is(.web-credit-field, .hawala-form-section)
+  input:not([type="checkbox"], [type="file"]) {
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 8px;
+  background: #fff;
+  font-size: 0.875rem;
+}
+
+.settings-card :is(.web-credit-field, .hawala-form-section) input:hover:enabled {
+  border-color: #d4d4d4;
+}
+
+.web-credit-inline fieldset,
+.hawala-settings-inline fieldset {
+  display: grid;
+  min-width: 0;
+}
+
+.hawala-settings-inline {
+  --hawala-line: var(--workspace-line);
+  --hawala-muted: var(--workspace-muted);
+  --hawala-gutter: var(--settings-inset);
+  container-type: inline-size;
+}
+
+.hawala-settings-inline .hawala-panel-content {
+  overflow: visible;
+}
+
+.hawala-settings-inline .hawala-panel-end {
+  border-block-start: 0;
+}
+
+.hawala-settings-inline input[type="checkbox"] {
+  accent-color: #171717;
+}
+
+.hawala-settings-inline small {
+  color: #525252;
+  font-size: 0.75rem;
+}
+
+@container (max-width: 600px) {
+  .hawala-settings-inline .hawala-profile {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hawala-settings-inline .hawala-sample {
+    position: static;
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--workspace-line);
+    padding: 14px 0 0;
+  }
+}
+
+.settings-card-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 12px var(--settings-inset);
+  border-block-start: 1px solid var(--workspace-line);
+  border-end-start-radius: calc(var(--workspace-pane-radius) - 1px);
+  border-end-end-radius: calc(var(--workspace-pane-radius) - 1px);
+  background: #fafafa;
+}
+
+.settings-slip-logo {
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  border: 1px solid var(--workspace-line);
+  border-radius: 10px;
+  padding: 4px;
+}
+
+.settings-unavailable {
+  padding: 16px var(--settings-inset);
+  border: 1px solid var(--workspace-line);
+  border-radius: var(--workspace-pane-radius);
+  color: #525252;
+}
+
+@media (max-width: 1024px) {
+  .workspace-settings-rail {
+    inset-block-start: var(--workspace-sticky-offset);
+    min-height: calc(100dvh - var(--workspace-sticky-offset));
+    border-radius: 0;
+  }
+}
+
+@media (max-width: 680px) {
+  .workspace-settings {
+    --settings-inset: 16px;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    min-height: calc(100dvh - var(--workspace-sticky-offset));
+  }
+
+  .workspace-settings-rail {
+    position: static;
+    min-height: 0;
+    gap: 7px;
+    padding: 10px 16px 12px;
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--workspace-line);
+  }
+
+  .settings-back {
+    width: fit-content;
+  }
+
+  .settings-navigation {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .settings-navigation a {
+    min-height: 40px;
+  }
+
+  .settings-context {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+  }
+
+  .settings-book-name {
+    grid-column: 1 / -1;
+  }
+
+  .workspace-settings-content {
+    padding-block-start: 22px;
+  }
+}

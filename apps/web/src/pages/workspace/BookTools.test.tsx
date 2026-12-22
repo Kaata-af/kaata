@@ -7,7 +7,7 @@ import type { WebLedger } from "../../lib/web-ledger";
 import { CreditPanel } from "./CreditPanel";
 import { CurrencySettings } from "./CurrencySettings";
 import { SharedInvitation } from "./SharedInvitation";
-import { WebVaultSettings } from "./WebVaultSettings";
+import { vaultSettingsSections, WebVaultSettings } from "./WebVaultSettings";
 
 const book: WebLedger = {
   vault_id: "sample-shop",
@@ -59,6 +59,43 @@ test("book settings select the first available section and hide team activity wi
   const viewer = settings("viewer");
   assert.match(viewer, /Members/);
   assert.doesNotMatch(viewer, /Team activity|Save name|General/);
+});
+
+test("routed kaata settings expose only the sections available to the current seat", () => {
+  const owner = { ...book, can_manage_bill_settings: true };
+  const vault = { ...owner, members_count: 1 };
+  assert.deepEqual(vaultSettingsSections(vault, owner), [
+    "general",
+    "members",
+    "bills",
+    "activity",
+  ]);
+  assert.deepEqual(vaultSettingsSections(vault, { ...owner, vault_id: "another-book" }), []);
+
+  const restricted = {
+    ...owner,
+    visibility: { hide_members: true, own_entries_only: false, hide_totals: false },
+  };
+  assert.deepEqual(vaultSettingsSections({ ...vault, ...restricted }, restricted), []);
+
+  const editor = { ...owner, role: "editor" as const };
+  assert.deepEqual(vaultSettingsSections({ ...vault, ...editor }, editor), [
+    "general",
+    "members",
+    "activity",
+  ]);
+  const viewer = { ...owner, role: "viewer" as const };
+  const readOnly = render(
+    <WebVaultSettings
+      ledger={viewer}
+      vault={{ ...vault, ...viewer }}
+      section="bills"
+      online
+      onRename={async () => {}}
+    />,
+  );
+  assert.doesNotMatch(readOnly, /<dialog|Save (?:name|bill settings)|Team activity/);
+  assert.match(readOnly, /Kaata name<\/h2>.*?<bdi>Sample shop<\/bdi>/);
 });
 
 test("book tools identify the current kaata and protect the default currency", () => {

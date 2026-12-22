@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { WEB_ROUTES, WORKSPACE_PATHS, type WorkspaceSection } from "../../lib/web-routes";
+import {
+  ACCOUNT_SETTINGS_PATHS,
+  BOOK_SETTINGS_PATHS,
+  WEB_ROUTES,
+  WORKSPACE_PATHS,
+  type BookSettingsSection,
+  type SettingsRoute,
+  type WorkspaceSection,
+} from "../../lib/web-routes";
 import { useToast } from "../../components/Toast";
 import { AppOpening } from "../../components/AppOpening";
 import { useI18n } from "../../lib/i18n";
@@ -46,7 +54,10 @@ import { useWebProStatus, WebProAccess } from "./WebPro";
 import { WebProfilePanel, useProfileFlow } from "./WebProfile";
 import { SharedInvitation } from "./SharedInvitation";
 import { CustomerGroupsDialog } from "./CustomerGroups";
-import { WebVaultSettings } from "./WebVaultSettings";
+import { vaultSettingsSections, WebVaultSettings } from "./WebVaultSettings";
+import { SettingsBookLogo, SettingsUnavailable, WorkspaceSettings } from "./WorkspaceSettings";
+import { HawalaSettingsDialog } from "./HawalaSettingsDialog";
+import { useHawalaSettings } from "./useHawalaSettings";
 import { BalanceOverview } from "./BalanceOverview";
 import { Transactions } from "./Transactions";
 import { HawalaJournal } from "./HawalaJournal";
@@ -104,9 +115,11 @@ function permissionForModal(modal: Exclude<Modal, { kind: "vault" }>): WebLedger
 export default function LedgerWorkspace({
   session,
   section,
+  settingsRoute,
 }: {
   session: WebSession;
   section: WorkspaceSection;
+  settingsRoute?: SettingsRoute;
 }) {
   const { lang } = useI18n();
   const c = workspaceCopy[lang];
@@ -127,7 +140,7 @@ export default function LedgerWorkspace({
   const [groupFilter, setGroupFilter] = useState("");
   const [archivedPeople, setArchivedPeople] = useState(false);
   const [toolsDialog, setToolsDialog] = useState<
-    "groups" | "assign-group" | "vault-settings" | "credit" | "customer-transfer" | null
+    "groups" | "assign-group" | "customer-transfer" | null
   >(null);
   const [personID, setPersonID] = useState<string | null>(null);
   const [hawalaSource, setHawalaSource] = useState<{ scope: string; id: string } | null>(null);
@@ -139,8 +152,6 @@ export default function LedgerWorkspace({
   const [errorCode, setErrorCode] = useState("");
   const [online, setOnline] = useState(navigator.onLine);
   const [modal, setModal] = useState<Modal | null>(null);
-  const [currencySettings, setCurrencySettings] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [pending, setPending] = useState(hasPendingWebWrite);
   const [retrying, setRetrying] = useState(false);
@@ -191,7 +202,7 @@ export default function LedgerWorkspace({
         : "hidden",
   };
   const activeSection = availableSection(section, access);
-  const showLedger = activeSection === "ledger";
+  const showLedger = !settingsRoute && activeSection === "ledger";
   const openHawala =
     transactionAccessAllowed && online && !error
       ? (id: string) => {
@@ -379,7 +390,6 @@ export default function LedgerWorkspace({
     setGroupFilter("");
     setArchivedPeople(false);
     setModal((current) => (current?.kind === "vault" ? current : null));
-    setCurrencySettings(false);
     if (limited) setInvitationOpen(false);
     if (vaultID) void refresh(vaultID, true);
     return () => {
@@ -501,9 +511,16 @@ export default function LedgerWorkspace({
   const awaitingInventory =
     section === "inventory" && inventorySeat === "legacy" && proAccess === "loading";
   useEffect(() => {
-    if (pathname === WEB_ROUTES.subscription || loading || error || awaitingInventory) return;
+    if (
+      settingsRoute ||
+      pathname === WEB_ROUTES.subscription ||
+      loading ||
+      error ||
+      awaitingInventory
+    )
+      return;
     if (section !== "ledger" && showLedger) navigate(WEB_ROUTES.workspace, { replace: true });
-  }, [pathname, section, showLedger, loading, error, awaitingInventory, navigate]);
+  }, [settingsRoute, pathname, section, showLedger, loading, error, awaitingInventory, navigate]);
   const personWritable =
     canWrite &&
     !!person &&
@@ -515,6 +532,58 @@ export default function LedgerWorkspace({
   const canConfigure =
     !limited && canWrite && !!ledger && ["owner", "manager"].includes(ledger.role);
   const canChangeSettings = canConfigure && !!ledger && canActInWebBook(ledger, "vault.settings");
+  const settingsBook = navigationBook && !limited ? selectedVault : undefined;
+  const bookSettingsSections: BookSettingsSection[] =
+    settingsBook && ledger
+      ? [
+          ...vaultSettingsSections(settingsBook, ledger),
+          ...(transactionAccessAllowed ? ["hawala" as const] : []),
+          ...(fullBook && (ledger.role === "owner" || ledger.role === "manager")
+            ? (["currencies", "credit"] as const)
+            : []),
+        ]
+      : settingsBook
+        ? ["general"]
+        : [];
+  const bookSection = settingsRoute?.scope === "book" ? settingsRoute.section : null;
+  const profileSection = settingsRoute?.scope === "account" ? settingsRoute.section : null;
+  // Reading a slip logo is optional workspace chrome. A failed read should
+  // not retrigger the workspace's permission refresh.
+  const slipSettings = useHawalaSettings(transactionAccessAllowed ? vaultID : "", online);
+  const [knownLogos, setKnownLogos] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const slipLogo =
+    transactionAccessAllowed && slipSettings.ready && !slipSettings.error
+      ? slipSettings.settings.logo
+      : "";
+
+  useEffect(() => {
+    if (!vaultID || !transactionAccessAllowed || !slipSettings.ready) return;
+    setKnownLogos((previous) => {
+      if ((previous.get(selectedScope) ?? "") === slipLogo) return previous;
+      const next = new Map(previous);
+      if (slipLogo) next.set(selectedScope, slipLogo);
+      else next.delete(selectedScope);
+      return next;
+    });
+  }, [selectedScope, slipLogo, slipSettings.ready, transactionAccessAllowed, vaultID]);
+
+  const bookLogos = useMemo(() => {
+    const logos = new Map<string, string>();
+    for (const book of vaults) {
+      if (
+        book.archived_at_ms != null ||
+        limitedWebBook(book) ||
+        !transactionAccess(book, []).visible
+      )
+        continue;
+      if (book.role !== "owner" && (!online || !grantsFresh)) continue;
+      const logo = book.vault_id === vaultID ? slipLogo : knownLogos.get(webBookScope(book));
+      if (logo) logos.set(book.vault_id, logo);
+    }
+    return logos;
+  }, [vaults, vaultID, slipLogo, knownLogos, online, grantsFresh]);
+
+  const bookSettingsAvailable = !!bookSection && bookSettingsSections.includes(bookSection);
   const canManageGroups = canWrite && !!ledger && canActInWebBook(ledger, "group.manage");
   const canEditPeople = canWrite && !!ledger && canActInWebBook(ledger, "person.edit");
   const canEditNote = canEditPeople && !!person && person.archived_at == null;
@@ -624,18 +693,154 @@ export default function LedgerWorkspace({
   }, [opening]);
   if (opening && !opened.current) return <AppOpening />;
 
+  const vaultSection =
+    (bookSection === "general" ||
+      bookSection === "members" ||
+      bookSection === "bills" ||
+      bookSection === "activity") &&
+    bookSettingsAvailable
+      ? bookSection
+      : undefined;
+  const bookSettingsContent =
+    bookSection && ledger && settingsBook && selectedVault ? (
+      <WebVaultSettings
+        key={selectedVault.vault_id}
+        section={vaultSection ?? "general"}
+        vault={selectedVault}
+        ledger={ledger}
+        online={online && !error && !pending}
+        onTransactionAccess={async (accountID, allowed) => {
+          if (
+            !canConfigure ||
+            ledger.role !== "owner" ||
+            activeVault.current !== ledger.vault_id ||
+            !isSameWebSession(getWebSession(), session)
+          )
+            throw new Error("Permission unavailable");
+          try {
+            await setTransactionPermission(ledger.vault_id, accountID, allowed);
+            setVaults((books) =>
+              books.map((book) =>
+                book.vault_id === ledger.vault_id && book.role === "owner" && book.members
+                  ? {
+                      ...book,
+                      members: book.members.map((member) =>
+                        member.account_id === accountID
+                          ? { ...member, can_access_transactions: allowed }
+                          : member,
+                      ),
+                    }
+                  : book,
+              ),
+            );
+          } finally {
+            if (activeVault.current === ledger.vault_id) await loadVaults(undefined, true);
+          }
+        }}
+        onInventoryAccess={
+          selectedVault.inventory_access === undefined
+            ? undefined
+            : async (accountID, grant) => {
+                if (
+                  !canConfigure ||
+                  ledger.role !== "owner" ||
+                  activeVault.current !== ledger.vault_id ||
+                  !isSameWebSession(getWebSession(), session)
+                )
+                  throw new Error("Permission unavailable");
+                try {
+                  await setInventoryAccess(ledger.vault_id, accountID, grant);
+                  setVaults((books) =>
+                    books.map((book) =>
+                      book.vault_id === ledger.vault_id && book.role === "owner" && book.members
+                        ? {
+                            ...book,
+                            members: book.members.map((member) =>
+                              member.account_id === accountID
+                                ? { ...member, inventory_access: grant }
+                                : member,
+                            ),
+                          }
+                        : book,
+                    ),
+                  );
+                } finally {
+                  if (activeVault.current === ledger.vault_id) await loadVaults(undefined, true);
+                }
+              }
+        }
+        onSaveBills={
+          canChangeSettings
+            ? async (value) => {
+                const current = () =>
+                  activeVault.current === ledger.vault_id &&
+                  isSameWebSession(getWebSession(), session);
+                if (!current())
+                  throw new WebApiError("The selected kaata changed.", 409, "stale_bills");
+                try {
+                  await updateWebBillSettings(ledger, value);
+                } finally {
+                  if (current()) {
+                    setPending(hasPendingWebWrite());
+                    await refresh(ledger.vault_id);
+                  }
+                }
+              }
+            : undefined
+        }
+        onRename={async (name, expectedName) => {
+          const current = () =>
+            activeVault.current === ledger.vault_id && isSameWebSession(getWebSession(), session);
+          const refreshBook = async () => {
+            if (!current()) return;
+            await loadVaults();
+            if (current()) await refresh(ledger.vault_id);
+          };
+          try {
+            if (!current())
+              throw new WebApiError("The selected kaata changed.", 409, "vault_name_changed");
+            const latest = (await listWebVaults()).vaults.find(
+              (book) => book.vault_id === ledger.vault_id,
+            );
+            if (!current() || !latest || !canRenameWebVault(latest))
+              throw new WebApiError("This kaata cannot be renamed.", 403, "permission_denied");
+            if (latest.name !== name) {
+              if (latest.name !== expectedName)
+                throw new WebApiError("The kaata name changed.", 409, "vault_name_changed");
+              if (latest.vault_trust_anchor_pubkey)
+                await renameWebVault(ledger, name, expectedName);
+              else await renameLegacyWebVault(latest.vault_id, name);
+            }
+            await refreshBook();
+          } catch (cause) {
+            if (cause instanceof Error && "code" in cause && cause.code === "vault_name_changed")
+              await refreshBook();
+            throw cause;
+          } finally {
+            if (current()) setPending(hasPendingWebWrite());
+          }
+        }}
+      />
+    ) : null;
+
   const workspace = (
     <div className="workspace" dir={lang === "en" ? "ltr" : "rtl"}>
       <WorkspaceSidebar
         active={activeSection}
         access={access}
+        settingsMode={!!settingsRoute}
+        settingsActive={!!bookSection}
+        accountActive={!!profileSection}
+        settingsPath={settingsBook ? BOOK_SETTINGS_PATHS.general : undefined}
+        accountPath={ACCOUNT_SETTINGS_PATHS.profile}
+        logos={bookLogos}
         onLedger={() => {
           if (showLedger) setPersonID(null);
         }}
         picker={{
           books: vaults,
           selected: vaultID,
-          switchDisabled: signingOut || (!!modal && modal.kind !== "vault") || currencySettings,
+          switchDisabled: signingOut || (!!modal && modal.kind !== "vault"),
           createDisabled: !online || !supported || loading || pending,
           onSelect: (id) => {
             saveBookChoice(id);
@@ -646,9 +851,9 @@ export default function LedgerWorkspace({
         account={{
           user: { ...session.user, name: profile?.name || session.user.name },
           plan: proAccess === "active" || proAccess === "free" ? proAccess : undefined,
-          profileDisabled: !!modal || currencySettings,
+          profileDisabled: !!modal,
           signOutDisabled: signingOut || retrying,
-          onProfile: () => setProfileOpen(true),
+          onProfile: () => navigate(ACCOUNT_SETTINGS_PATHS.profile),
           onSignOut: () => {
             // An inline save may queue its event before pending state updates.
             const needsConfirmation = hasPendingWebWrite();
@@ -658,24 +863,12 @@ export default function LedgerWorkspace({
           },
         }}
         actions={
-          navigationBook && !limited
+          fullBook && ["owner", "manager"].includes(navigationBook.role)
             ? {
-                settings: {
-                  disabled: !ledger || !selectedVault || !!modal || currencySettings,
-                  open: () => setToolsDialog("vault-settings"),
+                join: {
+                  disabled: !ledger || !online || pending || !!modal,
+                  open: () => setInvitationOpen(true),
                 },
-                ...(fullBook &&
-                  ["owner", "manager"].includes(navigationBook.role) && {
-                    currencies: {
-                      disabled: !canChangeSettings,
-                      open: () => setCurrencySettings(true),
-                    },
-                    credit: { disabled: !canConfigure, open: () => setToolsDialog("credit") },
-                    join: {
-                      disabled: !ledger || !online || pending || !!modal || currencySettings,
-                      open: () => setInvitationOpen(true),
-                    },
-                  }),
               }
             : {}
         }
@@ -683,7 +876,7 @@ export default function LedgerWorkspace({
 
       <WorkspaceBookName.Provider value={ledger?.name || selectedVault?.name || ""}>
         <main
-          className={`workspace-main ${person && showLedger ? "showing-person" : ""}`}
+          className={`workspace-main ${settingsRoute ? "workspace-settings-main" : person && showLedger ? "showing-person" : ""}`}
           id="workspace-main"
           tabIndex={-1}
         >
@@ -702,13 +895,8 @@ export default function LedgerWorkspace({
               )}
             </WorkspaceHeader>
           )}
-          <WebProfilePanel
-            open={profileOpen}
-            onClose={() => setProfileOpen(false)}
-            online={online}
-          />
           {!online && <Notice>{c.offline}</Notice>}
-          {error && <Notice error>{loadMessage}</Notice>}
+          {error && !profileSection && <Notice error>{loadMessage}</Notice>}
           {pending && (
             <Notice>
               {c.pending}{" "}
@@ -722,11 +910,11 @@ export default function LedgerWorkspace({
               </button>
             </Notice>
           )}
-          {!supported && <Notice>{c.crypto}</Notice>}
+          {!supported && !profileSection && <Notice>{c.crypto}</Notice>}
           {ledger?.incomplete_people && !limited && showLedger ? (
             <Notice>{c.sharedNotice}</Notice>
           ) : null}
-          {ledger && limited && (
+          {ledger && limited && !profileSection && (
             <Notice>
               {ledger.visibility?.own_entries_only
                 ? c.ownEntries
@@ -735,13 +923,94 @@ export default function LedgerWorkspace({
                   : c.privateEntries}
             </Notice>
           )}
-          {ledger?.archived_at_ms ? (
+          {profileSection ? null : ledger?.archived_at_ms ? (
             <Notice>{c.archived}</Notice>
           ) : ledger?.role === "viewer" ? (
             <Notice>{c.viewer}</Notice>
           ) : null}
 
-          {limited && !online ? null : loading && !ledger ? (
+          {settingsRoute ? (
+            <WorkspaceSettings
+              route={settingsRoute}
+              bookName={selectedVault?.name}
+              bookSections={bookSettingsSections}
+            >
+              {bookSettingsContent && (
+                <div className="settings-card-stack" hidden={!vaultSection}>
+                  {bookSettingsContent}
+                  {vaultSection === "general" && transactionAccessAllowed && (
+                    <SettingsBookLogo logo={slipLogo} />
+                  )}
+                </div>
+              )}
+              {profileSection ? (
+                <WebProfilePanel section={profileSection} online={online} />
+              ) : loading && !ledger ? (
+                <div className="workspace-loading" role="status">
+                  <span className="workspace-spinner" />
+                  {c.loading}
+                </div>
+              ) : !bookSettingsAvailable ? (
+                <SettingsUnavailable />
+              ) : bookSection === "currencies" && ledger ? (
+                <CurrencySettings
+                  inline
+                  key={selectedScope}
+                  ledger={ledger}
+                  disabled={!canChangeSettings}
+                  onSettled={() => setPending(hasPendingWebWrite())}
+                  onSaved={async () => {
+                    if (activeVault.current === ledger.vault_id) {
+                      await loadVaults(undefined, true);
+                      await refreshCurrentLedger();
+                      toast.push(c.saved, "success");
+                    }
+                  }}
+                />
+              ) : bookSection === "credit" && ledger ? (
+                <CreditPanel
+                  inline
+                  key={selectedScope}
+                  ledger={ledger}
+                  canConfigure={canConfigure}
+                />
+              ) : bookSection === "hawala" ? (
+                slipSettings.error ? (
+                  <Notice error>
+                    {hawalaCopy[lang][slipSettings.error]}{" "}
+                    <button
+                      className="workspace-inline-link"
+                      type="button"
+                      disabled={!online}
+                      onClick={slipSettings.refresh}
+                    >
+                      {c.retry}
+                    </button>
+                  </Notice>
+                ) : slipSettings.ready ? (
+                  <HawalaSettingsDialog
+                    inline
+                    key={selectedScope}
+                    vault={vaultID}
+                    initial={slipSettings.settings}
+                    online={online}
+                    onDenied={onTransactionDenied}
+                    onUpdate={(latest, saved) => {
+                      slipSettings.accept(latest);
+                      if (saved) toast.push(hawalaCopy[lang].settingsSaved, "success");
+                    }}
+                  />
+                ) : online ? (
+                  <div className="workspace-loading" role="status">
+                    <span className="workspace-spinner" />
+                    {c.loading}
+                  </div>
+                ) : (
+                  <SettingsUnavailable />
+                )
+              ) : null}
+            </WorkspaceSettings>
+          ) : limited && !online ? null : loading && !ledger ? (
             <div className="workspace-loading" role="status">
               <span className="workspace-spinner" />
               {c.loading}
@@ -790,6 +1059,7 @@ export default function LedgerWorkspace({
             <HawalaJournal
               key={selectedScope}
               initialID={hawalaSource?.scope === selectedScope ? hawalaSource.id : undefined}
+              preferences={slipSettings}
               ledger={ledger}
               canCreate={allowNewEntry}
               canWrite={canWrite}
@@ -931,154 +1201,6 @@ export default function LedgerWorkspace({
           busy={signingOut}
           onCancel={() => setConfirmSignout(false)}
           onConfirm={() => void loggedOut()}
-        />
-      )}
-      {toolsDialog === "credit" && ledger && !limited && (
-        <CreditPanel
-          key={ledger.vault_id}
-          ledger={ledger}
-          canConfigure={canConfigure}
-          onClose={() => setToolsDialog(null)}
-        />
-      )}
-      {currencySettings && ledger && !limited && (
-        <CurrencySettings
-          key={ledger.vault_id}
-          ledger={ledger}
-          onClose={() => {
-            setCurrencySettings(false);
-            setPending(hasPendingWebWrite());
-          }}
-          onSaved={async () => {
-            setCurrencySettings(false);
-            setPending(hasPendingWebWrite());
-            await loadVaults();
-            if (activeVault.current === ledger.vault_id) await refresh(ledger.vault_id);
-            toast.push(c.saved, "success");
-          }}
-        />
-      )}
-      {toolsDialog === "vault-settings" && ledger && selectedVault && !limited && (
-        <WebVaultSettings
-          key={selectedVault.vault_id}
-          vault={selectedVault}
-          ledger={ledger}
-          online={online && !error && !pending}
-          onTransactionAccess={async (accountID, allowed) => {
-            if (
-              !canConfigure ||
-              ledger.role !== "owner" ||
-              activeVault.current !== ledger.vault_id ||
-              !isSameWebSession(getWebSession(), session)
-            )
-              throw new Error("Permission unavailable");
-            try {
-              await setTransactionPermission(ledger.vault_id, accountID, allowed);
-              setVaults((books) =>
-                books.map((book) =>
-                  book.vault_id === ledger.vault_id && book.role === "owner" && book.members
-                    ? {
-                        ...book,
-                        members: book.members.map((member) =>
-                          member.account_id === accountID
-                            ? { ...member, can_access_transactions: allowed }
-                            : member,
-                        ),
-                      }
-                    : book,
-                ),
-              );
-            } finally {
-              if (activeVault.current === ledger.vault_id) await loadVaults(undefined, true);
-            }
-          }}
-          onInventoryAccess={
-            selectedVault.inventory_access === undefined
-              ? undefined
-              : async (accountID, grant) => {
-                  if (
-                    !canConfigure ||
-                    ledger.role !== "owner" ||
-                    activeVault.current !== ledger.vault_id ||
-                    !isSameWebSession(getWebSession(), session)
-                  )
-                    throw new Error("Permission unavailable");
-                  try {
-                    await setInventoryAccess(ledger.vault_id, accountID, grant);
-                    setVaults((books) =>
-                      books.map((book) =>
-                        book.vault_id === ledger.vault_id && book.role === "owner" && book.members
-                          ? {
-                              ...book,
-                              members: book.members.map((member) =>
-                                member.account_id === accountID
-                                  ? { ...member, inventory_access: grant }
-                                  : member,
-                              ),
-                            }
-                          : book,
-                      ),
-                    );
-                  } finally {
-                    if (activeVault.current === ledger.vault_id) await loadVaults(undefined, true);
-                  }
-                }
-          }
-          onSaveBills={
-            canChangeSettings
-              ? async (value) => {
-                  const current = () =>
-                    activeVault.current === ledger.vault_id &&
-                    isSameWebSession(getWebSession(), session);
-                  if (!current())
-                    throw new WebApiError("The selected kaata changed.", 409, "stale_bills");
-                  try {
-                    await updateWebBillSettings(ledger, value);
-                  } finally {
-                    if (current()) {
-                      setPending(hasPendingWebWrite());
-                      await refresh(ledger.vault_id);
-                    }
-                  }
-                }
-              : undefined
-          }
-          onClose={() => {
-            setToolsDialog(null);
-            setPending(hasPendingWebWrite());
-          }}
-          onRename={async (name, expectedName) => {
-            const current = () =>
-              activeVault.current === ledger.vault_id && isSameWebSession(getWebSession(), session);
-            const refreshBook = async () => {
-              if (!current()) return;
-              await loadVaults();
-              if (current()) await refresh(ledger.vault_id);
-            };
-            try {
-              if (!current())
-                throw new WebApiError("The selected kaata changed.", 409, "vault_name_changed");
-              const latest = (await listWebVaults()).vaults.find(
-                (book) => book.vault_id === ledger.vault_id,
-              );
-              if (!current() || !latest || !canRenameWebVault(latest))
-                throw new WebApiError("This kaata cannot be renamed.", 403, "permission_denied");
-              if (latest.name !== name) {
-                if (latest.name !== expectedName)
-                  throw new WebApiError("The kaata name changed.", 409, "vault_name_changed");
-                if (latest.vault_trust_anchor_pubkey)
-                  await renameWebVault(ledger, name, expectedName);
-                else await renameLegacyWebVault(latest.vault_id, name);
-              }
-              await refreshBook();
-            } catch (cause) {
-              if (cause instanceof Error && "code" in cause && cause.code === "vault_name_changed")
-                await refreshBook();
-              throw cause;
-            } finally {
-              if (current()) setPending(hasPendingWebWrite());
-            }
-          }}
         />
       )}
       {ledger &&

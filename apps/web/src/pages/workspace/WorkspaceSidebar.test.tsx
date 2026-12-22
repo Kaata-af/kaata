@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { I18nProvider } from "../../lib/i18n";
@@ -21,7 +22,12 @@ import { WorkspaceSidebar } from "./WorkspaceSidebar";
 
 const full: SectionAccess = { dashboard: true, transactions: true, inventory: "read" };
 
-function render(active: WorkspaceSection, access: SectionAccess, plan?: "free" | "active") {
+function render(
+  active: WorkspaceSection,
+  access: SectionAccess,
+  plan?: "free" | "active",
+  options?: Partial<ComponentProps<typeof WorkspaceSidebar>>,
+) {
   return renderToStaticMarkup(
     <I18nProvider>
       <MemoryRouter initialEntries={[WORKSPACE_PATHS[active]]}>
@@ -46,11 +52,47 @@ function render(active: WorkspaceSection, access: SectionAccess, plan?: "free" |
             plan,
           }}
           onLedger={() => {}}
+          {...options}
         />
       </MemoryRouter>
     </I18nProvider>,
   );
 }
+
+test("settings mode uses the selected Kaata logo in the compact book switcher and marks only settings as current", () => {
+  const settingsPath = "/app/settings";
+  const logo = "data:image/png;base64,abc";
+  const html = render("ledger", full, undefined, {
+    settingsPath,
+    settingsActive: true,
+    settingsMode: true,
+    logos: new Map([["example", logo]]),
+    picker: {
+      books: [
+        {
+          vault_id: "example",
+          name: "Example Kaata",
+          role: "owner",
+          currency: "AFN",
+          legacy_currency: "AFN",
+          default_entry_currency: "AFN",
+          members_count: 1,
+        },
+      ],
+      selected: "example",
+      switchDisabled: false,
+      createDisabled: false,
+      onSelect() {},
+      onCreate() {},
+    },
+  });
+  assert.match(html, /data-compact="true"/);
+  assert.match(html, /data-nav-books=""[^>]*>.*data:image\/png;base64,abc/);
+  assert.doesNotMatch(html, /nav-collapse/);
+  const current = html.match(/<a [^>]*aria-current="page"[^>]*>/g);
+  assert.equal(current?.length, 1);
+  assert.ok(current[0].includes(`href="${settingsPath}"`));
+});
 
 test("all sections have distinct, reloadable destinations and just one current link", () => {
   for (const [id, path] of Object.entries(WORKSPACE_PATHS)) {

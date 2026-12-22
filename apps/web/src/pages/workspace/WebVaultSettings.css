@@ -33,12 +33,12 @@
   gap: 10px;
   align-items: end;
 }
-.vault-settings-name > button[type="submit"] {
+.vault-settings-name button[type="submit"] {
   grid-column: 2;
   grid-row: 1;
   min-height: 43px;
 }
-.vault-settings-name > :is(p, .workspace-inline-link) {
+.vault-settings-name :is(p, .workspace-inline-link) {
   grid-column: 1/-1;
   margin-block: 0;
 }
@@ -93,10 +93,6 @@
 .vault-settings-member > div {
   flex: 1;
 }
-.vault-settings-member > div > div:first-child {
-  flex-wrap: wrap;
-  gap: 4px 8px;
-}
 .vault-settings-gold,
 .vault-settings-role {
   font-size: 12px;
@@ -142,17 +138,137 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+.vault-settings [hidden] {
+  display: none;
+}
+.vault-settings-inline .vault-settings-name-field {
+  display: grid;
+  gap: 10px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.vault-settings-inline
+  :is(.vault-settings-name-field > input, .vault-settings-bill-language label) {
+  width: min(100%, 420px);
+}
+.vault-settings-inline
+  :is(.vault-settings-name-field > input, .vault-settings-bill-message textarea) {
+  background: #fff;
+  border: 1px solid #d4d4d4;
+  padding: 8px 11px;
+  min-height: 40px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 400;
+}
+.vault-settings-inline .vault-settings-bill-message textarea {
+  width: 100%;
+  resize: vertical;
+}
+.vault-settings-field-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+.vault-settings-bills :is(label, .vault-settings-bill-language, .vault-settings-bill-message) {
+  display: grid;
+  gap: 10px;
+}
+.vault-settings-bills label small {
+  font-size: 13px;
+  font-weight: 400;
+  color: #616161;
+  line-height: 1.65;
+}
+.vault-settings-message-language {
+  display: grid;
+  width: min(100%, 420px);
+  gap: 5px;
+}
+.vault-settings-message-language .report-segments > button {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.vault-settings-inline :is(.vault-settings-name-footer, .vault-settings-bill-actions) {
+  flex-wrap: wrap;
+}
+.vault-settings-inline :is(.vault-settings-name-footer, .vault-settings-bill-actions) > p {
+  margin-block: 0;
+  margin-inline: 0 auto;
+}
+.vault-settings-member-identity {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.vault-settings-inline .vault-settings-members {
+  container-type: inline-size;
+  margin-top: 2px;
+}
+.vault-settings-access-details {
+  padding-inline: 10px;
+  padding-block: 0;
+  border: 1px solid #e5e5e5;
+  border-radius: 8px;
+  color: #525252;
+  font-size: 13px;
+}
+.vault-settings-access-details[open] {
+  padding-block-end: 10px;
+}
+.vault-settings-inline .vault-settings-member:last-child {
+  padding-block-end: 2px;
+}
+.vault-settings-inline .vault-settings-role {
+  padding: 3px 8px;
+  border: 1px solid #e5e5e5;
+  background: #fafafa;
+  border-radius: 6px;
+}
+.vault-settings-inline .vault-settings-member label:has(> input[type="checkbox"]) {
+  accent-color: #171717;
+}
+.vault-settings-inline .vault-settings-bill-actions {
+  border: 1px solid #e5e5e5;
+  border-radius: 10px;
+}
+.vault-settings-bill-actions-dirty {
+  position: sticky;
+  inset-block-end: 12px;
+  z-index: 1;
+}
+@container (min-width: 600px) {
+  .vault-settings-inline .vault-settings-member-overview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+    align-items: start;
+    gap: 16px;
+  }
+  .vault-settings-inline .vault-settings-member-permissions {
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+  }
+  .vault-settings-inline .vault-settings-member-permissions label {
+    margin: 0;
+    min-height: 36px;
+  }
+}
 @media (max-width: 480px) {
   .vault-settings-name {
     grid-template-columns: 1fr;
   }
-  .vault-settings-name > button[type="submit"] {
+  .vault-settings-name button[type="submit"] {
     width: 100%;
     grid-column: auto;
     grid-row: auto;
   }
   .vault-settings .vault-settings-control select {
     width: 100%;
+    font-size: 16px;
+  }
+  .vault-settings-inline
+    :is(.vault-settings-name-field > input, .vault-settings-bill-message textarea) {
     font-size: 16px;
   }
 }

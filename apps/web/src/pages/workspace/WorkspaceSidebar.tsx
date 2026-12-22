@@ -1,5 +1,5 @@
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { ChevronsLeft, Gem, Menu, PanelLeft, X } from "lucide-react";
+import { ChevronsLeft, Gem, Menu, PanelLeft, Settings2, X } from "lucide-react";
 import {
   useEffect,
   useLayoutEffect,
@@ -36,6 +36,12 @@ type SidebarProps = {
   picker: BookPickerProps;
   account: AccountProps;
   onLedger: () => void;
+  settingsPath?: string;
+  accountPath?: string;
+  settingsActive?: boolean;
+  accountActive?: boolean;
+  settingsMode?: boolean;
+  logos?: ReadonlyMap<string, string>;
 };
 
 const compactKey = "kaata_web_nav_compact";
@@ -79,6 +85,9 @@ function Navigation({
   actions,
   account,
   onLedger,
+  settingsPath,
+  settingsActive,
+  accountActive,
   compact,
   dismiss,
 }: Omit<SidebarProps, "picker"> & {
@@ -88,15 +97,23 @@ function Navigation({
   const { lang, t } = useI18n();
   const c = workspaceCopy[lang];
   const copy = navigationCopy[lang];
-  const { links, tools } = navigationItems(lang, access, actions);
+  const navigation = navigationItems(lang, access, actions);
+  const tools = settingsPath
+    ? navigation.tools.filter((tool) => tool.id !== "settings")
+    : navigation.tools;
+  const showingSettings = settingsActive || accountActive;
   function follow(event: MouseEvent<HTMLAnchorElement>, id?: WorkspaceSection) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
       return;
     dismiss?.();
-    if (!id) return;
+    if (!id) {
+      if (!event.currentTarget.hasAttribute("aria-haspopup"))
+        document.getElementById("workspace-main")?.focus({ preventScroll: true });
+      return;
+    }
     if (id === "ledger") onLedger();
     document.getElementById("workspace-main")?.focus({ preventScroll: true });
-    if (id === active) {
+    if (id === active && !showingSettings) {
       event.preventDefault();
       window.scrollTo({ top: 0, behavior: "instant" });
     }
@@ -105,7 +122,7 @@ function Navigation({
     <>
       <div className="nav-body">
         <nav className="workspace-nav" aria-label={c.web}>
-          {links.map(({ id, icon: Icon, label, upgrade, to }) => (
+          {navigation.links.map(({ id, icon: Icon, label, upgrade, to }) => (
             <Hint
               key={id}
               label={upgrade ? label + " · " + t("pricing.pro.name") : label}
@@ -113,7 +130,7 @@ function Navigation({
             >
               <Link
                 to={to}
-                aria-current={active === id && !upgrade ? "page" : undefined}
+                aria-current={active === id && !upgrade && !showingSettings ? "page" : undefined}
                 aria-haspopup={upgrade ? "dialog" : undefined}
                 className="nav-item"
                 data-nav-id={id}
@@ -125,6 +142,20 @@ function Navigation({
               </Link>
             </Hint>
           ))}
+          {settingsPath && (
+            <Hint label={copy.settings} show={compact}>
+              <Link
+                to={settingsPath}
+                aria-current={settingsActive ? "page" : undefined}
+                className="nav-item nav-settings-link"
+                data-nav-id="settings"
+                onClick={(event) => follow(event)}
+              >
+                <Settings2 />
+                <span className="nav-label">{copy.settings}</span>
+              </Link>
+            </Hint>
+          )}
         </nav>
         {tools.length > 0 && (
           <section className="nav-tools" aria-label={copy.tools}>
@@ -177,7 +208,7 @@ function Brand() {
   );
 }
 
-function MobileSidebar({ picker, ...navigation }: SidebarProps) {
+function MobileSidebar({ picker, logos, ...navigation }: SidebarProps) {
   const { t, lang } = useI18n();
   const c = workspaceCopy[lang];
   const current = picker.books.find((book) => book.vault_id === picker.selected);
@@ -208,9 +239,13 @@ function MobileSidebar({ picker, ...navigation }: SidebarProps) {
         <Menu />
       </button>
       <div className="nav-mobile-book">
-        <BookPicker {...picker} />
+        <BookPicker {...picker} logos={logos} settingsPath={navigation.settingsPath} />
       </div>
-      <AccountMenu {...navigation.account} />
+      <AccountMenu
+        {...navigation.account}
+        accountPath={navigation.accountPath}
+        accountActive={navigation.accountActive}
+      />
       <dialog
         id="workspace-drawer"
         aria-label={c.web}
@@ -226,7 +261,7 @@ function MobileSidebar({ picker, ...navigation }: SidebarProps) {
       >
         <div className="nav-rail">
           <div className="nav-top">
-            {current ? <BookName book={current} /> : <Brand />}
+            {current ? <BookName book={current} logo={logos?.get(current.vault_id)} /> : <Brand />}
             <button type="button" className="nav-icon" aria-label={c.close} onClick={dismiss}>
               <X />
             </button>
@@ -244,18 +279,20 @@ export function WorkspaceSidebar(props: SidebarProps) {
     () => window.matchMedia(smallViewport).matches,
     () => false,
   );
-  const [compact, setCompact] = useState(readCompact);
+  const [prefersCompact, setCompact] = useState(readCompact);
   const { lang } = useI18n();
   const text = navigationCopy[lang];
+  const compact = props.settingsMode || prefersCompact;
   useEffect(() => {
     try {
-      localStorage.setItem(compactKey, compact ? "1" : "0");
+      localStorage.setItem(compactKey, prefersCompact ? "1" : "0");
     } catch {
       /* Per-tab state still works. */
     }
-  }, [compact]);
+  }, [prefersCompact]);
   if (mobile) return <MobileSidebar {...props} />;
   const label = compact ? text.expand : text.compact;
+  const book = props.picker.books.find((candidate) => candidate.vault_id === props.picker.selected);
   return (
     <Tooltip.Provider delayDuration={250}>
       <aside
@@ -263,10 +300,11 @@ export function WorkspaceSidebar(props: SidebarProps) {
         aria-label={workspaceCopy[lang].web}
         data-compact={compact}
       >
-        <div className="nav-top">
-          {!compact && (
+        <div className="nav-dock">
+          <Hint show={true} label="Kaata">
             <Link
               to={WEB_ROUTES.workspace}
+              className="nav-icon nav-home"
               aria-label="Kaata"
               onClick={(event) => {
                 if (
@@ -278,30 +316,48 @@ export function WorkspaceSidebar(props: SidebarProps) {
                 )
                   return;
                 props.onLedger();
-                if (props.active === "ledger") window.scrollTo({ top: 0, behavior: "instant" });
+                if (props.active === "ledger" && !props.settingsMode)
+                  window.scrollTo({ top: 0, behavior: "instant" });
               }}
             >
-              <Brand />
+              <BrandLogo />
             </Link>
-          )}
-          <Hint show={true} label={label}>
-            <button
-              type="button"
-              aria-expanded={!compact}
-              className="nav-icon nav-collapse"
-              onClick={() => setCompact((value) => !value)}
-              aria-label={label}
-            >
-              {compact ? <PanelLeft /> : <ChevronsLeft />}
-            </button>
           </Hint>
+          <div className="nav-book-slot">
+            <BookPicker
+              {...props.picker}
+              logos={props.logos}
+              settingsPath={props.settingsPath}
+              dock
+            />
+          </div>
+          <div className="nav-footer">
+            <AccountMenu
+              {...props.account}
+              accountPath={props.accountPath}
+              accountActive={props.accountActive}
+              dock
+            />
+          </div>
         </div>
-        <div className="nav-book-slot">
-          <BookPicker {...props.picker} />
-        </div>
-        <Navigation {...props} compact={compact} />
-        <div className="nav-footer">
-          <AccountMenu {...props.account} />
+        <div className="nav-context">
+          {!props.settingsMode && (
+            <div className="nav-context-header">
+              {!compact && (book ? <BookName book={book} showIcon={false} /> : <Brand />)}
+              <Hint show={true} label={label}>
+                <button
+                  type="button"
+                  aria-expanded={!compact}
+                  className="nav-icon nav-collapse"
+                  onClick={() => setCompact((value) => !value)}
+                  aria-label={label}
+                >
+                  {compact ? <PanelLeft /> : <ChevronsLeft />}
+                </button>
+              </Hint>
+            </div>
+          )}
+          <Navigation {...props} compact={compact} />
         </div>
       </aside>
     </Tooltip.Provider>

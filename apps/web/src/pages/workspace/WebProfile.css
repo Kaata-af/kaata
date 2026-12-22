@@ -170,77 +170,93 @@
 .web-profile-discovery .web-profile-error {
   margin-top: 8px;
 }
-.web-profile-dialog .web-profile-fields input {
-  font-size: 14px;
-  min-height: 40px;
-  border-color: #d4d4d4;
-  border-radius: 8px;
+.web-profile-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 16px;
 }
-.web-profile-dialog:dir(rtl) .web-profile-fields input {
-  text-align: right;
+.web-profile-settings .web-profile-fields,
+.web-profile-account-identifiers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+  gap: 16px 24px;
+  max-inline-size: 680px;
+  margin-block-start: 2px;
 }
-.web-profile-dialog .web-profile-hint {
-  margin-block-start: 6px;
-  line-height: 1.6;
-}
-.web-profile-dialog .web-profile-discovery {
-  border-color: #e5e5e5;
-  margin-block-start: 18px;
-  padding-block-start: 10px;
-}
-.web-profile-dialog .web-profile-discovery-row h3 {
-  font-size: 14px;
-}
-.web-profile-dialog .web-profile-discovery-track {
-  width: 38px;
-}
-.web-profile-dialog .web-profile-discovery-track > span {
-  width: 16px;
-  height: 16px;
-}
-.web-profile-dialog .web-profile-discovery-switch {
-  margin-inline-end: -5px;
-}
-.web-profile-dialog .web-profile-discovery-row + p {
-  margin: 0;
-}
-.web-profile-dialog
-  .web-profile-discovery
-  :is(.web-profile-hint > span, .web-profile-discovery-progress) {
-  display: block;
-  margin-block-start: 5px;
-  color: #404040;
-  font-weight: 500;
-}
-.web-profile-dialog
-  .web-profile-discovery:has(.web-profile-discovery-progress)
-  .web-profile-hint
-  > span {
-  display: none;
-}
-.web-profile-dialog .web-profile-error {
-  margin-block-start: 6px;
-  color: #262626;
+.web-profile-settings .web-profile-fields label,
+.web-profile-account-identifiers dt {
+  margin-block-end: 6px;
   font-size: 13px;
   font-weight: 500;
 }
-.web-profile-dialog .web-profile-fields input[aria-invalid="true"] {
-  border-color: currentColor;
+.web-profile-settings .web-profile-fields input {
+  min-height: 40px;
+  border-radius: 8px;
+  font-size: 14px;
+  border-color: #e5e5e5;
 }
-.web-profile-dialog .workspace-button.primary {
-  position: relative;
+.web-profile-settings .web-profile-fields input[aria-invalid="true"] {
+  border-color: #a3203a;
 }
-.web-profile-dialog .workspace-spinner {
-  position: absolute;
-  border-color: #737373;
-  border-top-color: white;
+.web-profile-settings .web-profile-hint,
+.web-profile-settings .web-profile-error {
+  font-size: 13px;
+  line-height: 1.55;
 }
-.web-profile-dialog .workspace-spinner + span {
-  opacity: 0;
+.web-profile-settings .web-profile-error {
+  margin-block-start: 6px;
+}
+.web-profile-settings .settings-card-footer {
+  margin-block-start: 0;
+}
+.web-profile-account-identifiers {
+  margin-block-end: 0;
+}
+.web-profile-account-identifiers > div {
+  min-inline-size: 0;
+}
+.web-profile-account-identifiers dd {
+  margin: 0;
+  color: #525252;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.web-profile-preference [data-slot="select-trigger"] {
+  width: min(100%, 300px);
+  margin-block-start: 12px;
+}
+.web-profile-preference .web-profile-hint,
+.web-profile-settings .web-profile-discovery > p {
+  max-inline-size: 64ch;
+}
+.web-profile-settings .web-profile-discovery {
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+.web-profile-settings .web-profile-discovery-row {
+  min-height: 32px;
+}
+.web-profile-settings .web-profile-discovery-row h2,
+.web-profile-preference h2 {
+  font-size: 1rem;
+  font-weight: 600;
+}
+.web-profile-settings .web-profile-discovery-track {
+  width: 38px;
+}
+.web-profile-settings .web-profile-discovery-track > span {
+  width: 16px;
+  height: 16px;
+}
+.web-profile-settings .web-profile-discovery .web-profile-hint > span {
+  display: block;
+  margin-block-start: 6px;
 }
 @media (prefers-reduced-motion: reduce) {
-  .web-profile-dialog .workspace-spinner {
-    animation: none;
+  .web-profile-discovery-track {
+    transition: none;
   }
 }
 @media (max-width: 640px) {
@@ -270,12 +286,7 @@
   .web-profile-fields {
     gap: 16px;
   }
-  .web-profile-dialog .web-profile-fields input {
+  .web-profile-settings .web-profile-fields input {
     font-size: 16px;
-    min-height: 44px;
-  }
-  .web-profile-dialog .workspace-dialog-footer .workspace-button {
-    min-height: 44px;
-    padding-inline: 6px;
   }
 }

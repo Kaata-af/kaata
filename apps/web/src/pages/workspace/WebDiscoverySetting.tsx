@@ -9,12 +9,14 @@ export function WebDiscoverySetting({
   session,
   online,
   disabled,
+  standalone,
   onBusyChange,
 }: {
   session: WebSession;
   online: boolean;
   disabled: boolean;
-  onBusyChange: (saving: boolean) => void;
+  standalone?: boolean;
+  onBusyChange?: (saving: boolean) => void;
 }) {
   const { lang } = useI18n();
   const onlineRef = useRef(online);
@@ -39,13 +41,14 @@ export function WebDiscoverySetting({
   }, [flow, online]);
   // Lock the parent dialog's close and submit actions on the same frame as
   // this independent update, including an immediate Escape from the switch.
-  useLayoutEffect(() => onBusyChange(state.saving), [onBusyChange, state.saving]);
+  useLayoutEffect(() => onBusyChange?.(state.saving), [onBusyChange, state.saving]);
   return (
     <WebDiscoveryControl
       state={state}
       lang={lang}
       online={online}
       disabled={disabled}
+      standalone={standalone}
       onChange={(enabled) => void flow.save(enabled)}
       onRetry={() => void flow.load()}
     />
@@ -57,6 +60,7 @@ export function WebDiscoveryControl({
   lang,
   online,
   disabled,
+  standalone,
   onChange,
   onRetry,
 }: {
@@ -64,11 +68,13 @@ export function WebDiscoveryControl({
   lang: Lang;
   online: boolean;
   disabled: boolean;
+  standalone?: boolean;
   onChange: (enabled: boolean) => void;
   onRetry: () => void;
 }) {
   const c = webProfileCopy[lang];
   const id = useId();
+  const Heading = standalone ? "h2" : "h3";
   return (
     <section
       className="web-profile-discovery"
@@ -76,7 +82,7 @@ export function WebDiscoveryControl({
       aria-busy={state.saving}
     >
       <div className="web-profile-discovery-row">
-        <h3 id={`${id}-label`}>{c.discoveryLabel}</h3>
+        <Heading id={`${id}-label`}>{c.discoveryLabel}</Heading>
         {state.enabled !== null && (
           <button
             type="button"

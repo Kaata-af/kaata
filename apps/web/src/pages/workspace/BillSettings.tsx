@@ -102,11 +102,13 @@ export function BillSettings({
   disabled,
   saving,
   onSave,
+  inline = false,
 }: {
   ledger: WebLedger;
   disabled: boolean;
   saving: boolean;
   onSave: (value: WebBillSettingsUpdate) => Promise<void>;
+  inline?: boolean;
 }) {
   const { lang } = useI18n();
   const c = copy[lang];
@@ -164,156 +166,192 @@ export function BillSettings({
     changeMessage(area.value);
   }
 
-  return (
-    <details className="mt-5 border-t border-neutral-200 pt-4">
-      <summary className="cursor-pointer text-sm font-semibold">{c.title}</summary>
-      <form
-        className="mt-3 grid gap-3"
-        onSubmit={async (event) => {
-          event.preventDefault();
-          if (!dirty || blocked || !Object.values(value.messages).every(validBillMessage)) return;
-          setNotice(null);
-          try {
-            await onSave({ ...(draft ? value : saved), customerChanges });
-            setDraft(null);
-            setCustomerChanges([]);
-            setNotice("saved");
-          } catch (error) {
-            setNotice(
-              error instanceof Error && "code" in error && error.code === "stale_bills"
-                ? "stale"
-                : "failed",
-            );
-          }
-        }}
-      >
-        <label>
-          <span className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              className="size-4 shrink-0 accent-black"
-              checked={value.linksEnabled}
-              disabled={blocked}
-              onChange={(event) => change({ ...value, linksEnabled: event.target.checked })}
-            />
-            {c.links}
-          </span>
-          <small>{c.privacy}</small>
-        </label>
-        <label>
-          {c.language}
-          <SelectField
-            dir={dir}
-            aria-label={c.language}
-            value={value.language}
-            disabled={blocked || invalid}
-            onValueChange={(language) => {
-              setEditing(null);
-              change({ ...value, language: language as BillLanguage });
-            }}
-            options={[
-              { value: "auto", label: c.auto },
-              { value: "ask", label: c.ask },
-              ...billLanguageOptions,
-            ]}
-          />
-        </label>
-        {ledger.can_manage_customer_bill_languages === true && (
-          <details
-            className="min-w-0 rounded-lg border border-neutral-200 p-3 text-xs"
-            onToggle={(event) => setShowCustomers(event.currentTarget.open)}
-          >
-            <summary className="cursor-pointer font-medium">{c.byCustomer}</summary>
-            {showCustomers && (
-              <CustomerBillLanguages
-                ledger={ledger}
+  const form = (
+    <form
+      className={inline ? "settings-card-stack vault-settings-bills" : "mt-3 grid gap-3"}
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (!dirty || blocked || !Object.values(value.messages).every(validBillMessage)) return;
+        setNotice(null);
+        try {
+          await onSave({ ...(draft ? value : saved), customerChanges });
+          setDraft(null);
+          setCustomerChanges([]);
+          setNotice("saved");
+        } catch (error) {
+          setNotice(
+            error instanceof Error && "code" in error && error.code === "stale_bills"
+              ? "stale"
+              : "failed",
+          );
+        }
+      }}
+    >
+      <section className={inline ? "settings-card" : "contents"}>
+        <div className={inline ? "settings-card-body" : "contents"}>
+          <label>
+            <span className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                className="size-4 shrink-0 accent-black"
+                checked={value.linksEnabled}
                 disabled={blocked}
-                changes={customerChanges}
-                label={c.byCustomer}
-                ask={c.ask}
-                onChange={(next) => {
-                  setCustomerChanges(next);
-                  setNotice(null);
-                }}
+                onChange={(event) => change({ ...value, linksEnabled: event.target.checked })}
               />
-            )}
-          </details>
-        )}
-        <div role="group" aria-label={c.edit} className="grid grid-cols-3 gap-2">
-          <span className="col-span-3 text-xs font-medium">{c.edit}</span>
-          {billLanguageOptions.map(({ value, label }) => (
-            <button
-              key={value}
-              type="button"
-              lang={value}
-              className={language === value ? "workspace-button primary" : "workspace-button"}
-              disabled={invalid}
-              aria-pressed={language === value}
-              onClick={() => setEditing(value)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <label>
-          {c.message}
-          <textarea
-            key={language}
-            ref={field}
-            dir="auto"
-            lang={language}
-            rows={5}
-            disabled={blocked}
-            value={message}
-            aria-invalid={invalid}
-            onChange={(event) => changeMessage(event.target.value)}
-          />
-          {invalid ? (
-            <span role="alert" className="text-red-700">
-              {c.invalid}
+              <span className={inline ? "vault-settings-field-title" : undefined}>{c.links}</span>
             </span>
-          ) : (
-            <small>{c.help}</small>
+            <small>{c.privacy}</small>
+          </label>
+        </div>
+      </section>
+      <section className={inline ? "settings-card" : "contents"}>
+        <div className={inline ? "settings-card-body vault-settings-bill-language" : "contents"}>
+          <label>
+            <span className={inline ? "vault-settings-field-title" : undefined}>{c.language}</span>
+            <SelectField
+              dir={dir}
+              aria-label={c.language}
+              value={value.language}
+              disabled={blocked || invalid}
+              onValueChange={(language) => {
+                setEditing(null);
+                change({ ...value, language: language as BillLanguage });
+              }}
+              options={[
+                { value: "auto", label: c.auto },
+                { value: "ask", label: c.ask },
+                ...billLanguageOptions,
+              ]}
+            />
+          </label>
+          {ledger.can_manage_customer_bill_languages === true && (
+            <details
+              className="min-w-0 rounded-lg border border-neutral-200 p-3 text-xs"
+              onToggle={(event) => setShowCustomers(event.currentTarget.open)}
+            >
+              <summary className="cursor-pointer font-medium">{c.byCustomer}</summary>
+              {showCustomers && (
+                <CustomerBillLanguages
+                  ledger={ledger}
+                  disabled={blocked}
+                  changes={customerChanges}
+                  label={c.byCustomer}
+                  ask={c.ask}
+                  onChange={(next) => {
+                    setCustomerChanges(next);
+                    setNotice(null);
+                  }}
+                />
+              )}
+            </details>
           )}
-        </label>
-        <div className="flex flex-wrap gap-1">
-          {(["name", "kaata", "balances"] as const).map((token) => (
+        </div>
+      </section>
+      <section className={inline ? "settings-card" : "contents"}>
+        <div className={inline ? "settings-card-body vault-settings-bill-message" : "contents"}>
+          {inline && <h2>{c.message}</h2>}
+          <div
+            role="group"
+            aria-label={c.edit}
+            className={inline ? "vault-settings-message-language" : "grid grid-cols-3 gap-2"}
+          >
+            <span className={inline ? "text-xs font-medium" : "col-span-3 text-xs font-medium"}>
+              {c.edit}
+            </span>
+            <div className={inline ? "report-segments" : "contents"}>
+              {billLanguageOptions.map(({ value, label }) => (
+                <button
+                  key={value}
+                  type="button"
+                  lang={value}
+                  className={
+                    inline
+                      ? undefined
+                      : language === value
+                        ? "workspace-button primary"
+                        : "workspace-button"
+                  }
+                  disabled={invalid}
+                  aria-pressed={language === value}
+                  onClick={() => setEditing(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <label>
+            <span className={inline ? "sr-only" : undefined}>{c.message}</span>
+            <textarea
+              key={language}
+              ref={field}
+              dir="auto"
+              lang={language}
+              rows={5}
+              disabled={blocked}
+              value={message}
+              aria-invalid={invalid}
+              onChange={(event) => changeMessage(event.target.value)}
+            />
+            {invalid ? (
+              <span role="alert" className="text-red-700">
+                {c.invalid}
+              </span>
+            ) : (
+              <small>{c.help}</small>
+            )}
+          </label>
+          <div className="flex flex-wrap gap-1">
+            {(["name", "kaata", "balances"] as const).map((token) => (
+              <button
+                type="button"
+                key={token}
+                className="rounded-full border border-neutral-200 px-2 py-1 text-xs hover:bg-neutral-50"
+                disabled={blocked || length > BILL_MESSAGE_MAX}
+                onClick={() => insert(token)}
+              >
+                + {c[token]}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center justify-between gap-2">
             <button
               type="button"
-              key={token}
-              className="rounded-full border border-neutral-200 px-2 py-1 text-xs hover:bg-neutral-50"
-              disabled={blocked || length > BILL_MESSAGE_MAX}
-              onClick={() => insert(token)}
+              className="workspace-inline-link disabled:opacity-40"
+              disabled={blocked || message === defaultBillTemplate(language)}
+              onClick={() => changeMessage(defaultBillTemplate(language))}
             >
-              + {c[token]}
+              {c.restore}
             </button>
-          ))}
-        </div>
-        <div className="flex items-center justify-between gap-2">
-          <button
-            type="button"
-            className="workspace-inline-link disabled:opacity-40"
-            disabled={blocked || message === defaultBillTemplate(language)}
-            onClick={() => changeMessage(defaultBillTemplate(language))}
-          >
-            {c.restore}
-          </button>
-          <span dir="ltr" className={invalid ? "text-xs text-red-700" : "text-xs text-neutral-500"}>
-            {length}/{BILL_MESSAGE_MAX}
-          </span>
-        </div>
-        {preview && (
-          <details className="rounded-lg bg-neutral-50 p-3 text-xs">
-            <summary className="cursor-pointer font-medium">{c.preview}</summary>
-            <p
-              lang={language}
-              dir="auto"
-              className="mt-2 break-words whitespace-pre-wrap leading-relaxed"
+            <span
+              dir="ltr"
+              className={invalid ? "text-xs text-red-700" : "text-xs text-neutral-500"}
             >
-              {preview}
-            </p>
-          </details>
-        )}
+              {length}/{BILL_MESSAGE_MAX}
+            </span>
+          </div>
+          {preview && (
+            <details className="rounded-lg bg-neutral-50 p-3 text-xs">
+              <summary className="cursor-pointer font-medium">{c.preview}</summary>
+              <p
+                lang={language}
+                dir="auto"
+                className="mt-2 break-words whitespace-pre-wrap leading-relaxed"
+              >
+                {preview}
+              </p>
+            </details>
+          )}
+        </div>
+      </section>
+      <div
+        className={
+          inline
+            ? "settings-card-footer vault-settings-bill-actions" +
+              (dirty ? " vault-settings-bill-actions-dirty" : "")
+            : "contents"
+        }
+      >
         {stale && !saving ? (
           <>
             <p role="alert" className="workspace-form-error">
@@ -345,14 +383,22 @@ export function BillSettings({
             )}
             <button
               type="submit"
-              className={`workspace-button primary justify-self-end${customerChanges.length ? " sticky bottom-0" : ""}`}
+              className={`workspace-button primary justify-self-end${!inline && customerChanges.length ? " sticky bottom-0" : ""}`}
               disabled={!dirty || blocked || invalid}
             >
               {saving ? c.saving : c.save}
             </button>
           </>
         )}
-      </form>
+      </div>
+    </form>
+  );
+  return inline ? (
+    form
+  ) : (
+    <details className="mt-5 border-t border-neutral-200 pt-4">
+      <summary className="cursor-pointer text-sm font-semibold">{c.title}</summary>
+      {form}
     </details>
   );
 }

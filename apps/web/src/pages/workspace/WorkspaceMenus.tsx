@@ -9,6 +9,7 @@ import {
   LogOut,
   Plus,
   Search,
+  Settings2,
   Smartphone,
   Store,
 } from "lucide-react";
@@ -39,6 +40,12 @@ export type AccountProps = {
   onSignOut: () => void;
 };
 
+type AttachedBookPickerProps = BookPickerProps & {
+  logos?: ReadonlyMap<string, string>;
+  settingsPath?: string;
+  dock?: boolean;
+};
+
 // Native buttons retain their Tab order. Arrow keys also move through a long
 // book list without changing the selected book until Enter or Space.
 function stepThrough(event: KeyboardEvent<HTMLDivElement>) {
@@ -65,13 +72,38 @@ function usePanel() {
   return { open, setOpen, button, dismiss };
 }
 
-export function BookName({ book }: { book: WebVault }) {
+function BookIcon({ book, logo }: { book?: WebVault; logo?: string }) {
+  const letters = book && initials(book.name);
+  return (
+    <span className="nav-shop" aria-hidden="true">
+      {letters ? <bdi>{letters}</bdi> : <Store />}
+      {logo && (
+        <img
+          key={logo}
+          src={logo}
+          alt=""
+          onError={(event) => {
+            event.currentTarget.hidden = true;
+          }}
+        />
+      )}
+    </span>
+  );
+}
+
+export function BookName({
+  book,
+  logo,
+  showIcon = true,
+}: {
+  book: WebVault;
+  logo?: string;
+  showIcon?: boolean;
+}) {
   const { lang } = useI18n();
   return (
     <>
-      <span className="nav-shop" aria-hidden="true">
-        <Store />
-      </span>
+      {showIcon && <BookIcon book={book} logo={logo} />}
       <span className="nav-identity">
         <strong>
           <bdi>{book.name}</bdi>
@@ -91,7 +123,10 @@ export function BookPicker({
   createDisabled,
   onSelect,
   onCreate,
-}: BookPickerProps) {
+  logos,
+  settingsPath,
+  dock = false,
+}: AttachedBookPickerProps) {
   const { lang, isRTL } = useI18n();
   const c = workspaceCopy[lang];
   const text = navigationCopy[lang];
@@ -123,12 +158,10 @@ export function BookPicker({
         data-nav-books=""
       >
         {current ? (
-          <BookName book={current} />
+          <BookName book={current} logo={logos?.get(current.vault_id)} />
         ) : (
           <>
-            <span className="nav-shop" aria-hidden="true">
-              <Store />
-            </span>
+            <BookIcon />
             <span className="nav-identity">{c.kaatas}</span>
           </>
         )}
@@ -140,6 +173,7 @@ export function BookPicker({
           dir={isRTL ? "rtl" : "ltr"}
           aria-label={c.kaatas}
           align={isRTL ? "end" : "start"}
+          side={dock ? (isRTL ? "left" : "right") : "bottom"}
           sideOffset={6}
           collisionPadding={10}
           onKeyDown={stepThrough}
@@ -155,6 +189,14 @@ export function BookPicker({
             }
           }}
         >
+          {current && settingsPath && (
+            <div className="nav-book-shortcuts">
+              <Link className="nav-menu-row" to={settingsPath} onClick={panel.dismiss}>
+                <Settings2 />
+                {text.settings}
+              </Link>
+            </div>
+          )}
           <h2>{c.kaatas}</h2>
           {books.length > 5 && (
             <label className="nav-book-search">
@@ -189,7 +231,7 @@ export function BookPicker({
                   aria-current={book.vault_id === selected || undefined}
                   onClick={() => select(book.vault_id)}
                 >
-                  <BookName book={book} />
+                  <BookName book={book} logo={logos?.get(book.vault_id)} />
                   {book.vault_id === selected && <Check />}
                 </button>
               ))}
@@ -224,7 +266,10 @@ export function AccountMenu({
   signOutDisabled,
   onProfile,
   onSignOut,
-}: AccountProps) {
+  accountPath,
+  accountActive = false,
+  dock = false,
+}: AccountProps & { accountPath?: string; accountActive?: boolean; dock?: boolean }) {
   const { lang, isRTL, setLang, t } = useI18n();
   const c = workspaceCopy[lang];
   const text = navigationCopy[lang];
@@ -244,6 +289,7 @@ export function AccountMenu({
         aria-label={name === c.account ? name : `${c.account} · ${name}`}
         title={c.account}
         data-nav-account=""
+        data-current={accountActive || undefined}
       >
         {avatar}
         <span className="nav-identity">
@@ -259,7 +305,7 @@ export function AccountMenu({
           className="nav-popover nav-account-panel"
           dir={isRTL ? "rtl" : "ltr"}
           aria-label={c.account}
-          side="top"
+          side={dock ? (isRTL ? "left" : "right") : "bottom"}
           align={isRTL ? "end" : "start"}
           sideOffset={7}
           collisionPadding={10}
@@ -281,19 +327,33 @@ export function AccountMenu({
             </div>
           </div>
           <div className="nav-menu-separator" />
-          <button
-            className="nav-menu-row"
-            type="button"
-            data-nav-profile=""
-            disabled={profileDisabled}
-            onClick={() => {
-              panel.dismiss();
-              onProfile();
-            }}
-          >
-            <CircleUserRound />
-            {webProfileCopy[lang].title}
-          </button>
+          <h2>{text.accountSettings}</h2>
+          {accountPath && !profileDisabled ? (
+            <Link
+              className="nav-menu-row"
+              to={accountPath}
+              aria-current={accountActive ? "page" : undefined}
+              data-nav-profile=""
+              onClick={panel.dismiss}
+            >
+              <CircleUserRound />
+              {webProfileCopy[lang].title}
+            </Link>
+          ) : (
+            <button
+              className="nav-menu-row"
+              type="button"
+              data-nav-profile=""
+              disabled={profileDisabled}
+              onClick={() => {
+                panel.dismiss();
+                onProfile();
+              }}
+            >
+              <CircleUserRound />
+              {webProfileCopy[lang].title}
+            </button>
+          )}
           <Link
             className="nav-menu-row"
             to={WEB_ROUTES.subscription}
@@ -304,12 +364,6 @@ export function AccountMenu({
             {plan === "free" ? text.upgrade : text.manage}
             {plan === "active" && <span className="nav-plan">{t("pricing.pro.name")}</span>}
           </Link>
-          <Link className="nav-menu-row" to="/download" onClick={panel.dismiss}>
-            <Smartphone />
-            {c.getApp}
-            <ArrowUpRight className="nav-end" />
-          </Link>
-          <div className="nav-menu-separator" />
           <div className="nav-languages" role="group" aria-label={c.language}>
             <span>
               <Globe2 />
@@ -330,6 +384,11 @@ export function AccountMenu({
             </div>
           </div>
           <div className="nav-menu-separator" />
+          <Link className="nav-menu-row" to="/download" onClick={panel.dismiss}>
+            <Smartphone />
+            {c.getApp}
+            <ArrowUpRight className="nav-end" />
+          </Link>
           <button
             className="nav-menu-row"
             type="button"

@@ -24,6 +24,7 @@ export const navigationCopy = {
   en: {
     tools: "Book tools",
     settings: "Kaata settings",
+    accountSettings: "Account settings",
     currencies: "Currencies",
     credit: "Credit limits",
     join: "Join shared account",
@@ -40,6 +41,7 @@ export const navigationCopy = {
   fa: {
     tools: "ابزارهای کاتا",
     settings: "تنظیمات کاتا",
+    accountSettings: "تنظیمات حساب",
     currencies: "واحدهای پول",
     credit: "حد اعتبار",
     join: "پیوستن به حساب مشترک",
@@ -56,6 +58,7 @@ export const navigationCopy = {
   ps: {
     tools: "د کاتا وسایل",
     settings: "د کاتا امستنې",
+    accountSettings: "د حساب امستنې",
     currencies: "د پیسو واحدونه",
     credit: "د پور حدونه",
     join: "له ګډ حساب سره یوځای شئ",

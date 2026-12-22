@@ -271,10 +271,16 @@ export function CurrencySettings({
   ledger,
   onClose,
   onSaved,
+  onSettled,
+  inline = false,
+  disabled = false,
 }: {
   ledger: WebLedger;
-  onClose: () => void;
+  onClose?: () => void;
   onSaved: () => Promise<void>;
+  onSettled?: () => void;
+  inline?: boolean;
+  disabled?: boolean;
 }) {
   const { lang } = useI18n();
   const c = copy[lang];
@@ -289,41 +295,52 @@ export function CurrencySettings({
       enabled.some((code) => isMetal(code) && !baseline.enabled_currencies.includes(code)));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  return (
-    <WorkspaceToolDialog
-      className="currency-settings"
-      title={c.title}
-      subject={ledger.name}
-      closeLabel={c.close}
-      busy={busy}
-      onClose={onClose}
-    >
-      <form
-        onSubmit={async (event) => {
-          event.preventDefault();
-          if (busy || blocked || stale) return;
-          setBusy(true);
-          setError("");
-          try {
-            await updateWebCurrencies(baseline, {
+  const dirty =
+    defaultCurrency !== baseline.default_entry_currency ||
+    enabled.length !== baseline.enabled_currencies.length ||
+    enabled.some((code) => !baseline.enabled_currencies.includes(code));
+  const controlsDisabled = busy || disabled;
+  function reset() {
+    setDefaultCurrency(baseline.default_entry_currency);
+    setEnabled([...baseline.enabled_currencies]);
+    setError("");
+  }
+  const form = (
+    <form
+      className={inline ? "settings-card currency-settings" : undefined}
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (controlsDisabled || blocked || stale || (inline && !dirty)) return;
+        setBusy(true);
+        setError("");
+        try {
+          await updateWebCurrencies(baseline, {
+            default_entry_currency: defaultCurrency,
+            enabled_currencies: enabled,
+          });
+          if (inline)
+            setBaseline({
+              ...baseline,
               default_entry_currency: defaultCurrency,
               enabled_currencies: enabled,
             });
-            await onSaved();
-          } catch (reason) {
-            const changed = reason instanceof WebLedgerError && reason.code === "stale_currencies";
-            setStale(changed);
-            setError(changed ? c.stale : c.error);
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        <fieldset disabled={busy}>
+          await onSaved();
+        } catch (reason) {
+          const changed = reason instanceof WebLedgerError && reason.code === "stale_currencies";
+          setStale(changed);
+          setError(changed ? c.stale : c.error);
+        } finally {
+          onSettled?.();
+          setBusy(false);
+        }
+      }}
+    >
+      <div className={inline ? "settings-card-body" : undefined}>
+        <fieldset disabled={controlsDisabled}>
           <CurrencyPicker
             label={c.default}
             value={defaultCurrency}
-            disabled={busy}
+            disabled={controlsDisabled}
             onChange={(code) => {
               if (!enabled.includes(code) && enabled.length >= 64) {
                 setError(c.limit);
@@ -338,7 +355,7 @@ export function CurrencySettings({
             value={enabled}
             defaultCurrency={defaultCurrency}
             onChange={setEnabled}
-            disabled={busy}
+            disabled={controlsDisabled}
           />
         </fieldset>
         {blocked && <GoldLink />}
@@ -351,7 +368,7 @@ export function CurrencySettings({
           <button
             type="button"
             className="workspace-inline-link"
-            disabled={busy}
+            disabled={controlsDisabled}
             onClick={async () => {
               setBusy(true);
               try {
@@ -371,19 +388,37 @@ export function CurrencySettings({
             {c.reload}
           </button>
         )}
-        <div className="workspace-dialog-footer">
-          <button type="button" className="workspace-button" disabled={busy} onClick={onClose}>
-            {c.cancel}
-          </button>
-          <button
-            type="submit"
-            className="workspace-button primary"
-            disabled={busy || stale || blocked}
-          >
-            {busy ? c.saving : c.save}
-          </button>
-        </div>
-      </form>
+      </div>
+      <div className={inline ? "settings-card-footer" : "workspace-dialog-footer"}>
+        <button
+          type="button"
+          className="workspace-button"
+          disabled={controlsDisabled || (inline && (!dirty || stale))}
+          onClick={inline ? reset : onClose}
+        >
+          {c.cancel}
+        </button>
+        <button
+          type="submit"
+          className="workspace-button primary"
+          disabled={controlsDisabled || stale || blocked || (inline && !dirty)}
+        >
+          {busy ? c.saving : c.save}
+        </button>
+      </div>
+    </form>
+  );
+  if (inline) return form;
+  return (
+    <WorkspaceToolDialog
+      className="currency-settings"
+      title={c.title}
+      subject={ledger.name}
+      closeLabel={c.close}
+      busy={busy}
+      onClose={onClose ?? reset}
+    >
+      {form}
     </WorkspaceToolDialog>
   );
 }

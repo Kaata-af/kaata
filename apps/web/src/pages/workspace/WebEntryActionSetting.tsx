@@ -28,8 +28,10 @@ export function WebEntryActionSetting({ lang, disabled }: { lang: Lang; disabled
   }
 
   return (
-    <div>
-      <label htmlFor={id}>{c.tallyLabels}</label>
+    <div className="web-profile-preference">
+      <h2>
+        <label htmlFor={id}>{c.tallyLabels}</label>
+      </h2>
       <SelectField
         id={id}
         aria-describedby={`${id}-hint`}

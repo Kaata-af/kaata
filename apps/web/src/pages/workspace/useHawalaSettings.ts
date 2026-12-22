@@ -4,7 +4,7 @@ import { hawalaSettings, type HawalaSettings } from "../../lib/mobile-domain";
 import { WebApiError } from "../../lib/web-auth";
 import { requestHawalaSettings } from "../../lib/web-hawala-settings";
 
-export function useHawalaSettings(vault: string, online: boolean, onDenied: () => void) {
+export function useHawalaSettings(vault: string, online: boolean, onDenied?: () => void) {
   const { lang } = useI18n();
   const fallback = lang === "en" ? "miladi" : "shamsi";
   const [attempt, setAttempt] = useState(0);
@@ -24,7 +24,7 @@ export function useHawalaSettings(vault: string, online: boolean, onDenied: () =
   );
   const refresh = useCallback(() => setAttempt((n) => n + 1), []);
   useEffect(() => {
-    if (!online) return;
+    if (!vault || !online) return;
     const controller = new AbortController();
     void requestHawalaSettings(vault, fallback, controller.signal)
       .then((settings) => {
@@ -34,7 +34,7 @@ export function useHawalaSettings(vault: string, online: boolean, onDenied: () =
         if (controller.signal.aborted) return;
         if (cause instanceof WebApiError && [401, 403, 410].includes(cause.status)) {
           setLoaded(undefined);
-          onDenied();
+          onDenied?.();
         }
         setError(
           cause instanceof WebApiError && cause.code === "hawala_upgrade_required"

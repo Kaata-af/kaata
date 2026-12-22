@@ -6,7 +6,7 @@ import { WebApiError } from "../../lib/web-auth";
 import { canManageBills, type WebBillSettingsUpdate } from "../../lib/web-bill-settings";
 import type { WebLedger } from "../../lib/web-ledger";
 import { inventoryGrantsForRole, type InventoryGrant } from "../../lib/web-inventory-access";
-import { canActInWebBook } from "../../lib/web-visibility";
+import { canActInWebBook, limitedWebBook } from "../../lib/web-visibility";
 import { BillSettings } from "./BillSettings";
 import { transactionsCopy } from "./transactions-copy";
 import {
@@ -22,6 +22,7 @@ const copy = {
     name: "Kaata name",
     yourRole: "Your role",
     members: "Members",
+    accessDetails: "How member access works",
     gold: "Kaata Gold",
     noMembers: "Member details are unavailable.",
     accessHint:
@@ -85,9 +86,11 @@ const copy = {
     name: "نام کاتا",
     yourRole: "نقش شما",
     members: "اعضا",
+    accessDetails: "راهنمای دسترسی اعضا",
     gold: "کاتا گولد",
     noMembers: "جزئیات اعضا در دسترس نیست.",
-    accessHint: "دسترسی به روزنامچه شامل دفتر نقدی، بل‌ها، دخل و خرچ و حواله‌ها است. صلاحیت تغییرات به نقش هر عضو بستگی دارد.",
+    accessHint:
+      "دسترسی به روزنامچه شامل دفتر نقدی، بل‌ها، دخل و خرچ و حواله‌ها است. صلاحیت تغییرات به نقش هر عضو بستگی دارد.",
     accessFailed: "تغییر دسترسی تأیید نشد. صفحه را تازه کنید و دوباره کوشش کنید.",
     inventory: "دسترسی به موجودی",
     inventoryHint:
@@ -147,9 +150,11 @@ const copy = {
     name: "د کاټې نوم",
     yourRole: "ستاسو رول",
     members: "غړي",
+    accessDetails: "د غړو د لاسرسي لارښود",
     gold: "کاټه ګولډ",
     noMembers: "د غړو معلومات نشته.",
-    accessHint: "ورځني دفتر ته لاسرسی د نغدو، بېلونو، عاید، لګښتونو او حوالو د لیدلو اجازه ورکوي. د هر غړي رول د هغه د بدلونونو واک ټاکي.",
+    accessHint:
+      "ورځني دفتر ته لاسرسی د نغدو، بېلونو، عاید، لګښتونو او حوالو د لیدلو اجازه ورکوي. د هر غړي رول د هغه د بدلونونو واک ټاکي.",
     accessFailed: "د لاسرسي بدلون تایید نه شو. پاڼه تازه کړئ او بیا هڅه وکړئ.",
     inventory: "زېرمو ته لاسرسی",
     inventoryHint:
@@ -206,10 +211,24 @@ const copy = {
   },
 };
 
+export type VaultSettingsSection = "general" | "members" | "bills" | "activity";
+
+export function vaultSettingsSections(
+  vault: WebVaultSettingsBook,
+  ledger: WebLedger,
+): VaultSettingsSection[] {
+  if (vault.vault_id !== ledger.vault_id || limitedWebBook(ledger)) return [];
+  const sections: VaultSettingsSection[] = ["general", "members"];
+  if (canManageBills(ledger)) sections.push("bills");
+  if (canReadWebVaultAudit(vault.role)) sections.push("activity");
+  return sections;
+}
+
 export function WebVaultSettings({
   vault,
   ledger,
   online,
+  section,
   onSaveBills,
   onTransactionAccess,
   onInventoryAccess,
@@ -219,10 +238,11 @@ export function WebVaultSettings({
   vault: WebVaultSettingsBook;
   ledger: WebLedger;
   online: boolean;
+  section?: VaultSettingsSection;
   onSaveBills?: (value: WebBillSettingsUpdate) => Promise<void>;
   onTransactionAccess?: (accountID: string, allowed: boolean) => Promise<void>;
   onInventoryAccess?: (accountID: string, access: InventoryGrant) => Promise<void>;
-  onClose: () => void;
+  onClose?: () => void;
   onRename: (name: string, expectedName: string) => Promise<void>;
 }) {
   const { lang } = useI18n();
@@ -233,7 +253,8 @@ export function WebVaultSettings({
   const [saving, setSaving] = useState<"name" | "bills" | "access" | null>(null);
   const [accessFailed, setAccessFailed] = useState(false);
   const busy = saving !== null;
-  const [section, setSection] = useState<"general" | "members" | "activity">("general");
+  const [dialogSection, setDialogSection] = useState<"general" | "members" | "activity">("general");
+  const inline = section !== undefined;
   const canRename = canRenameWebVault(vault) && canActInWebBook(ledger, "vault.settings");
   const canReadAudit = canReadWebVaultAudit(vault.role);
   const stale = notice === "stale" || (draft !== null && draft.base !== vault.name);
@@ -244,24 +265,33 @@ export function WebVaultSettings({
     vault.role === "owner" && vault.archived_at_ms == null && onTransactionAccess;
   const manageInventory =
     vault.role === "owner" && vault.archived_at_ms == null && onInventoryAccess;
+  const explainDaybook = manageAccess && members.some((member) => member.role !== "owner");
+  const explainInventory =
+    manageInventory &&
+    members.some((member) => member.role !== "owner" && member.inventory_access !== undefined);
+  const accessNotes = (
+    <>
+      {explainDaybook && <p className="workspace-dialog-description mt-2">{c.accessHint}</p>}
+      {explainInventory && <p className="workspace-dialog-description mt-2">{c.inventoryHint}</p>}
+    </>
+  );
 
-  const hasGeneral = canRename || canManageBills(ledger);
-  const active =
-    (section === "general" && !hasGeneral) || (section === "activity" && !canReadAudit)
+  const hasBills = canManageBills(ledger);
+  const hasGeneral = canRename || hasBills;
+  const sections = inline ? vaultSettingsSections(vault, ledger) : [];
+  const active = inline
+    ? sections.includes(section)
+      ? section
+      : sections[0]
+    : (dialogSection === "general" && !hasGeneral) ||
+        (dialogSection === "activity" && !canReadAudit)
       ? "members"
-      : section;
-  return (
-    <WorkspaceToolDialog
-      className="vault-settings"
-      title={c.title}
-      subject={vault.name}
-      closeLabel={c.close}
-      busy={busy}
-      onClose={() => {
-        if (!submitting.current) onClose();
-      }}
-    >
-      {(hasGeneral || canReadAudit) && (
+      : dialogSection;
+  if (!active) return null;
+
+  const content = (
+    <>
+      {!inline && (hasGeneral || canReadAudit) && (
         <div className="vault-settings-sections" role="group" aria-label={c.title}>
           {(["general", "members", "activity"] as const).map((key) =>
             (key === "general" && !hasGeneral) || (key === "activity" && !canReadAudit) ? null : (
@@ -270,7 +300,7 @@ export function WebVaultSettings({
                 type="button"
                 aria-pressed={active === key}
                 disabled={busy}
-                onClick={() => setSection(key)}
+                onClick={() => setDialogSection(key)}
               >
                 {c[key]}
               </button>
@@ -282,7 +312,7 @@ export function WebVaultSettings({
       <div hidden={active !== "general"}>
         {canRename && (
           <form
-            className="vault-settings-name"
+            className={inline ? "settings-card" : "vault-settings-name"}
             onSubmit={async (event) => {
               event.preventDefault();
               if (!canSave || !draft || submitting.current) return;
@@ -305,7 +335,7 @@ export function WebVaultSettings({
               }
             }}
           >
-            <label>
+            <label className={inline ? "settings-card-body vault-settings-name-field" : undefined}>
               {c.name}
               <input
                 value={draft?.name ?? vault.name}
@@ -320,48 +350,65 @@ export function WebVaultSettings({
                 }}
               />
             </label>
-            {stale ? (
-              <>
-                <p role="alert" className="workspace-form-error">
-                  {c.stale}
-                </p>
-                <button
-                  type="button"
-                  className="workspace-inline-link justify-self-start"
-                  onClick={() => {
-                    setDraft(null);
-                    setNotice(null);
-                  }}
-                >
-                  {c.reload}
-                </button>
-              </>
-            ) : (
-              <>
-                {notice === "renameError" && (
+            <div
+              className={inline ? "settings-card-footer vault-settings-name-footer" : "contents"}
+            >
+              {stale ? (
+                <>
                   <p role="alert" className="workspace-form-error">
-                    {c.renameError}
+                    {c.stale}
                   </p>
-                )}
-                {notice === "saved" && (
-                  <p role="status" className="workspace-dialog-description">
-                    {c.saved}
-                  </p>
-                )}
-                <button
-                  type="submit"
-                  className="workspace-button primary justify-self-end"
-                  disabled={!canSave}
-                >
-                  {saving === "name" ? c.saving : c.save}
-                </button>
-              </>
-            )}
+                  <button
+                    type="button"
+                    className="workspace-inline-link justify-self-start"
+                    onClick={() => {
+                      setDraft(null);
+                      setNotice(null);
+                    }}
+                  >
+                    {c.reload}
+                  </button>
+                </>
+              ) : (
+                <>
+                  {notice === "renameError" && (
+                    <p role="alert" className="workspace-form-error">
+                      {c.renameError}
+                    </p>
+                  )}
+                  {notice === "saved" && (
+                    <p role="status" className="workspace-dialog-description">
+                      {c.saved}
+                    </p>
+                  )}
+                  <button
+                    type="submit"
+                    className="workspace-button primary justify-self-end"
+                    disabled={!canSave}
+                  >
+                    {saving === "name" ? c.saving : c.save}
+                  </button>
+                </>
+              )}
+            </div>
           </form>
         )}
-        {canManageBills(ledger) && (
+        {inline && !canRename && (
+          <section className="settings-card">
+            <div className="settings-card-body">
+              <h2>{c.name}</h2>
+              <p>
+                <bdi>{vault.name}</bdi>
+              </p>
+            </div>
+          </section>
+        )}
+      </div>
+      {hasBills && (
+        <div hidden={active !== (inline ? "bills" : "general")}>
           <BillSettings
             ledger={ledger}
+            inline={inline}
             disabled={busy || !online || !onSaveBills}
             saving={saving === "bills"}
             onSave={async (value) => {
@@ -376,138 +423,175 @@ export function WebVaultSettings({
               }
             }}
           />
-        )}
-      </div>
-      <section hidden={active !== "members"} aria-label={c.members}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold">
-            {c.members}{" "}
-            <span className="font-normal text-neutral-500">
-              {new Intl.NumberFormat(lang).format(vault.members_count)}
-            </span>
-          </h3>
-          <span className="workspace-dialog-description">
-            {c.yourRole} · {c.roles[vault.role]}
-          </span>
         </div>
-        {manageAccess && members.some((member) => member.role !== "owner") && (
-          <p className="workspace-dialog-description mt-2">{c.accessHint}</p>
-        )}
-        {manageInventory &&
-          members.some(
-            (member) => member.role !== "owner" && member.inventory_access !== undefined,
-          ) && <p className="workspace-dialog-description mt-2">{c.inventoryHint}</p>}
-        {accessFailed && (
-          <p className="workspace-form-error" role="alert">
-            {c.accessFailed}
-          </p>
-        )}
-        {members.length ? (
-          <ul className="vault-settings-members">
-            {members.map((member) => (
-              <li key={member.account_id} className="vault-settings-member">
-                <div className="min-w-0 break-words">
-                  <div className="flex items-center gap-2">
-                    {member.is_gold === true && (
-                      <span
-                        role="img"
-                        aria-label={c.gold}
-                        className="vault-settings-gold"
-                        title={c.gold}
-                      >
-                        {c.gold}
-                      </span>
-                    )}
-                    <bdi className="font-medium">{member.name?.trim() || c.unnamed}</bdi>
-                  </div>
-                  {member.email && (
-                    <div className="text-xs text-neutral-600">
-                      <bdi dir="ltr">{member.email}</bdi>
+      )}
+      <section
+        className={inline ? "settings-card" : undefined}
+        hidden={active !== "members"}
+        aria-label={c.members}
+      >
+        <div className={inline ? "settings-card-body" : undefined}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold">
+              {c.members}{" "}
+              <span className="font-normal text-neutral-500">
+                {new Intl.NumberFormat(lang).format(vault.members_count)}
+              </span>
+            </h2>
+            <span className="workspace-dialog-description">
+              {c.yourRole} · {c.roles[vault.role]}
+            </span>
+          </div>
+          {inline && (explainDaybook || explainInventory) ? (
+            <details className="vault-settings-access-details">
+              <summary>{c.accessDetails}</summary>
+              {accessNotes}
+            </details>
+          ) : (
+            accessNotes
+          )}
+          {accessFailed && (
+            <p className="workspace-form-error" role="alert">
+              {c.accessFailed}
+            </p>
+          )}
+          {inline && saving === "access" && (
+            <p role="status" className="workspace-dialog-description">
+              {c.saving}
+            </p>
+          )}
+          {members.length ? (
+            <ul className="vault-settings-members">
+              {members.map((member) => (
+                <li key={member.account_id} className="vault-settings-member">
+                  <div className="vault-settings-member-overview min-w-0 break-words">
+                    <div className="vault-settings-member-identity">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        {member.is_gold === true && (
+                          <span
+                            role="img"
+                            aria-label={c.gold}
+                            className="vault-settings-gold"
+                            title={c.gold}
+                          >
+                            {c.gold}
+                          </span>
+                        )}
+                        <bdi className="font-medium">{member.name?.trim() || c.unnamed}</bdi>
+                      </div>
+                      {member.email && (
+                        <div className="text-xs text-neutral-600">
+                          <bdi dir="ltr">{member.email}</bdi>
+                        </div>
+                      )}
                     </div>
-                  )}
-                  {manageAccess && member.role !== "owner" && (
-                    <label className="vault-settings-control">
-                      <input
-                        type="checkbox"
-                        aria-label={`${transactionsCopy[lang].title} · ${member.name || member.email || c.unnamed}`}
-                        checked={member.can_access_transactions === true}
-                        disabled={busy || !online}
-                        onChange={async (event) => {
-                          if (submitting.current) return;
-                          submitting.current = true;
-                          setSaving("access");
-                          setAccessFailed(false);
-                          try {
-                            await manageAccess(member.account_id, event.target.checked);
-                          } catch {
-                            setAccessFailed(true);
-                          } finally {
-                            submitting.current = false;
-                            setSaving(null);
-                          }
-                        }}
-                      />
-                      {transactionsCopy[lang].title}
-                    </label>
-                  )}
-                  {manageInventory &&
-                    member.role !== "owner" &&
-                    member.inventory_access !== undefined && (
-                      <label className="vault-settings-control">
-                        {c.inventory}
-                        <select
-                          aria-label={`${c.inventory} · ${member.name || member.email || c.unnamed}`}
-                          value={member.inventory_access}
-                          disabled={busy || !online}
-                          onChange={async (event) => {
-                            const grant = inventoryGrantsForRole(member.role).find(
-                              (option) => option === event.currentTarget.value,
-                            );
-                            if (!grant || submitting.current) return;
-                            submitting.current = true;
-                            setSaving("access");
-                            setAccessFailed(false);
-                            try {
-                              await manageInventory(member.account_id, grant);
-                            } catch {
-                              setAccessFailed(true);
-                            } finally {
-                              submitting.current = false;
-                              setSaving(null);
-                            }
-                          }}
-                        >
-                          {member.inventory_access === "legacy" && (
-                            <option value="legacy" disabled>
-                              {c.inventoryGrants.legacy}
-                            </option>
+                    {member.role !== "owner" &&
+                      (manageAccess ||
+                        (manageInventory && member.inventory_access !== undefined)) && (
+                        <div className="vault-settings-member-permissions">
+                          {manageAccess && (
+                            <label className="vault-settings-control">
+                              <input
+                                type="checkbox"
+                                aria-label={`${transactionsCopy[lang].title} · ${member.name || member.email || c.unnamed}`}
+                                checked={member.can_access_transactions === true}
+                                disabled={busy || !online}
+                                onChange={async (event) => {
+                                  if (submitting.current) return;
+                                  submitting.current = true;
+                                  setSaving("access");
+                                  setAccessFailed(false);
+                                  try {
+                                    await manageAccess(member.account_id, event.target.checked);
+                                  } catch {
+                                    setAccessFailed(true);
+                                  } finally {
+                                    submitting.current = false;
+                                    setSaving(null);
+                                  }
+                                }}
+                              />
+                              {transactionsCopy[lang].title}
+                            </label>
                           )}
-                          {inventoryGrantsForRole(member.role).map((grant) => (
-                            <option key={grant} value={grant}>
-                              {c.inventoryGrants[grant]}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    )}
-                </div>
-                <span className="vault-settings-role">{c.roles[member.role]}</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="workspace-dialog-description mt-2">{c.noMembers}</p>
-        )}
+                          {manageInventory && member.inventory_access !== undefined && (
+                            <label className="vault-settings-control">
+                              {c.inventory}
+                              <select
+                                aria-label={`${c.inventory} · ${member.name || member.email || c.unnamed}`}
+                                value={member.inventory_access}
+                                disabled={busy || !online}
+                                onChange={async (event) => {
+                                  const grant = inventoryGrantsForRole(member.role).find(
+                                    (option) => option === event.currentTarget.value,
+                                  );
+                                  if (!grant || submitting.current) return;
+                                  submitting.current = true;
+                                  setSaving("access");
+                                  setAccessFailed(false);
+                                  try {
+                                    await manageInventory(member.account_id, grant);
+                                  } catch {
+                                    setAccessFailed(true);
+                                  } finally {
+                                    submitting.current = false;
+                                    setSaving(null);
+                                  }
+                                }}
+                              >
+                                {member.inventory_access === "legacy" && (
+                                  <option value="legacy" disabled>
+                                    {c.inventoryGrants.legacy}
+                                  </option>
+                                )}
+                                {inventoryGrantsForRole(member.role).map((grant) => (
+                                  <option key={grant} value={grant}>
+                                    {c.inventoryGrants[grant]}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          )}
+                        </div>
+                      )}
+                  </div>
+                  <span className="vault-settings-role">{c.roles[member.role]}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="workspace-dialog-description mt-2">{c.noMembers}</p>
+          )}
+        </div>
       </section>
       {canReadAudit && active === "activity" && (
-        <section aria-label={c.activity}>
-          <VaultAudit
-            key={`${vault.vault_id}:${vault.role}:${vault.name}`}
-            vault={vault}
-            online={online}
-          />
+        <section className={inline ? "settings-card" : undefined} aria-label={c.activity}>
+          <div className={inline ? "settings-card-body" : undefined}>
+            {inline && <h2>{c.activity}</h2>}
+            <VaultAudit
+              key={`${vault.vault_id}:${vault.role}:${vault.name}`}
+              vault={vault}
+              online={online}
+            />
+          </div>
         </section>
       )}
+    </>
+  );
+  return inline ? (
+    <div className="vault-settings vault-settings-inline">{content}</div>
+  ) : (
+    <WorkspaceToolDialog
+      className="vault-settings"
+      title={c.title}
+      subject={vault.name}
+      closeLabel={c.close}
+      busy={busy}
+      onClose={() => {
+        if (!submitting.current) onClose?.();
+      }}
+    >
+      {content}
     </WorkspaceToolDialog>
   );
 }

@@ -1,13 +1,33 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  ACCOUNT_SETTINGS_PATHS,
+  BOOK_SETTINGS_PATHS,
   getWebAuthReturn,
   WEB_ROUTES,
   webAuthPath,
   workspaceSection,
+  workspaceSettings,
   preservesWorkspaceScroll,
   WORKSPACE_PATHS,
 } from "./web-routes";
+
+test("book and personal settings have distinct, exact routes and survive the billing overlay", () => {
+  for (const [scope, paths] of [
+    ["book", BOOK_SETTINGS_PATHS],
+    ["account", ACCOUNT_SETTINGS_PATHS],
+  ] as const) {
+    for (const [section, path] of Object.entries(paths)) {
+      assert.deepEqual(workspaceSettings(path), { scope, section });
+      assert.deepEqual(workspaceSettings(path + "/"), { scope, section });
+      assert.equal(workspaceSettings(path + "/unknown"), undefined);
+      assert.equal(workspaceSection(path), undefined);
+      assert.equal(preservesWorkspaceScroll(path, WEB_ROUTES.subscription), true);
+      assert.equal(preservesWorkspaceScroll(WEB_ROUTES.subscription, path), true);
+      assert.equal(preservesWorkspaceScroll(WEB_ROUTES.workspace, path), false);
+    }
+  }
+});
 
 test("workspace paths resolve exactly and preserve scroll only across billing or the same section", () => {
   for (const [section, path] of Object.entries(WORKSPACE_PATHS)) {

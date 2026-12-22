@@ -192,7 +192,11 @@ type Props = {
   balances?: Balances;
   canConfigure: boolean;
   onSaved?: () => void | Promise<void>;
-} & ({ person: WebPerson; onClose?: never } | { person?: undefined; onClose: () => void });
+} & (
+  | { person: WebPerson; onClose?: never; inline?: never }
+  | { person?: undefined; onClose: () => void; inline?: false }
+  | { person?: undefined; onClose?: never; inline: true }
+);
 
 function creditError(reason: unknown, c: Copy): string {
   if (reason instanceof WebCreditError) {
@@ -241,7 +245,15 @@ function currencyOptions(
     );
 }
 
-export function CreditPanel({ ledger, person, balances, canConfigure, onSaved, onClose }: Props) {
+export function CreditPanel({
+  ledger,
+  person,
+  balances,
+  canConfigure,
+  onSaved,
+  onClose,
+  inline,
+}: Props) {
   const { lang } = useI18n();
   const c = creditCopy[lang];
   const identity = getWebSession();
@@ -307,6 +319,7 @@ export function CreditPanel({ ledger, person, balances, canConfigure, onSaved, o
         policies={policies}
         currencies={currencies}
         allowed={allowed}
+        inline={inline}
         c={c}
         lang={lang}
         onPolicies={(value) => setData({ scope, policies: value })}
@@ -319,6 +332,7 @@ export function CreditPanel({ ledger, person, balances, canConfigure, onSaved, o
         c={c}
         subject={person?.name ?? ledger.name}
         failed={failed}
+        inline={inline}
         onClose={closeEditor}
         onRetry={() => setRetry((value) => value + 1)}
       />
@@ -429,15 +443,34 @@ function CreditLoadingDialog({
   c,
   subject,
   failed,
+  inline,
   onClose,
   onRetry,
 }: {
   c: Copy;
   subject: string;
   failed: boolean;
+  inline?: boolean;
   onClose: () => void;
   onRetry: () => void;
 }) {
+  if (inline)
+    return (
+      <div className="settings-card">
+        <div className="settings-card-body">
+          <p role="status">{failed ? c.loadError : c.loading}</p>
+          {failed && (
+            <button
+              type="button"
+              className="workspace-inline-link justify-self-start"
+              onClick={onRetry}
+            >
+              {c.retry}
+            </button>
+          )}
+        </div>
+      </div>
+    );
   return (
     <WorkspaceToolDialog
       className="web-credit-dialog"
@@ -504,6 +537,7 @@ function CreditDialog({
   policies,
   currencies,
   allowed,
+  inline,
   c,
   lang,
   onPolicies,
@@ -515,6 +549,7 @@ function CreditDialog({
   policies: WebCreditPolicy[];
   currencies: string[];
   allowed: boolean;
+  inline?: boolean;
   c: Copy;
   lang: Lang;
   onPolicies: (policies: WebCreditPolicy[]) => void;
@@ -581,6 +616,17 @@ function CreditDialog({
     else if (Object.values(drafts).some(dirty)) setDiscard(true);
     else onClose();
   }
+  function discardEdits() {
+    if (!inline) {
+      onClose();
+      return;
+    }
+    setDrafts({ [currency]: draftFor(policies, relationship, currency) });
+    setError("");
+    setChanged(false);
+    setSaved(false);
+    setDiscard(false);
+  }
   async function reload() {
     if (saving.current) return;
     saving.current = true;
@@ -606,7 +652,7 @@ function CreditDialog({
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (saving.current || !latestAllowed.current) return;
+    if (saving.current || !latestAllowed.current || (inline && !dirty(draft))) return;
     saving.current = true;
     setBusy(true);
     setError("");
@@ -642,17 +688,10 @@ function CreditDialog({
       if (alive.current) setBusy(false);
     }
   }
-  return (
-    <WorkspaceToolDialog
-      className="web-credit-dialog"
-      title={person ? c.title : c.defaults}
-      subject={person?.name ?? ledger.name}
-      closeLabel={c.close}
-      busy={busy}
-      onClose={close}
-    >
+  const body = (
+    <>
       {discard ? (
-        <div className="web-credit-discard">
+        <div className={inline ? "settings-card-body web-credit-discard" : "web-credit-discard"}>
           <p role="alert">{c.discard}</p>
           <div className="workspace-dialog-footer">
             <button
@@ -663,119 +702,144 @@ function CreditDialog({
             >
               {c.keep}
             </button>
-            <button type="button" className="workspace-button primary" onClick={onClose}>
+            <button type="button" className="workspace-button primary" onClick={discardEdits}>
               {c.discardButton}
             </button>
           </div>
         </div>
       ) : (
         <form onSubmit={submit}>
-          {!person && <p className="web-credit-hint">{c.defaultsHint}</p>}
-          <fieldset disabled={busy || !allowed}>
-            {chooseCurrency && (
-              <div className="web-credit-picker">
-                <label htmlFor="web-credit-currency">{c.currency}</label>
-                {currencies.length > 8 && (
-                  <input
-                    aria-label={c.search}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") event.preventDefault();
-                    }}
-                    type="search"
-                    placeholder={c.search}
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
+          <div className={inline ? "settings-card-body" : undefined}>
+            {!person && <p className="web-credit-hint">{c.defaultsHint}</p>}
+            <fieldset disabled={busy || !allowed}>
+              {chooseCurrency && (
+                <div className="web-credit-picker">
+                  <label htmlFor="web-credit-currency">{c.currency}</label>
+                  {currencies.length > 8 && (
+                    <input
+                      aria-label={c.search}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") event.preventDefault();
+                      }}
+                      type="search"
+                      placeholder={c.search}
+                      value={query}
+                      onChange={(event) => setQuery(event.target.value)}
+                    />
+                  )}
+                  <SelectField
+                    id="web-credit-currency"
+                    dir={lang === "en" ? "ltr" : "rtl"}
+                    aria-label={c.currency}
+                    value={currency}
+                    onValueChange={choose}
+                    disabled={busy || !allowed}
+                    options={[...new Set([currency, ...matches])].map((code) => ({
+                      value: code,
+                      label: `${code} · ${getCurrencyNameForLocale(code, lang)}`,
+                    }))}
                   />
-                )}
-                <SelectField
-                  id="web-credit-currency"
-                  dir={lang === "en" ? "ltr" : "rtl"}
-                  aria-label={c.currency}
-                  value={currency}
-                  onValueChange={choose}
-                  disabled={busy || !allowed}
-                  options={[...new Set([currency, ...matches])].map((code) => ({
-                    value: code,
-                    label: `${code} · ${getCurrencyNameForLocale(code, lang)}`,
-                  }))}
-                />
-                {!matches.length && <small>{c.noCurrencies}</small>}
-              </div>
-            )}
-            <div className="web-credit-amounts">
-              {(["collect", "pay"] as const).map((direction) => (
-                <label className="web-credit-field" key={direction}>
-                  <AmountLabel currency={currency}>
-                    {direction === "collect" ? c.collectCap : c.payCap}
-                  </AmountLabel>
-                  <input
-                    dir="ltr"
-                    inputMode="decimal"
-                    maxLength={32}
-                    value={draft[direction]}
-                    placeholder={c.unlimited}
-                    onChange={(event) => update({ [direction]: event.target.value })}
-                  />
-                </label>
-              ))}
-            </div>
-            <p className="web-credit-hint">{c.amountHint}</p>
-            <label className="web-credit-field">
-              <span>{c.behavior}</span>
-              <SelectField
-                dir={lang === "en" ? "ltr" : "rtl"}
-                aria-label={c.behavior}
-                value={draft.behavior}
-                onValueChange={(value) => update({ behavior: value as Draft["behavior"] })}
-                disabled={busy || !allowed}
-                options={[
-                  { value: "warn", label: c.warn },
-                  { value: "clerks", label: c.clerks },
-                  { value: "staff", label: c.staff },
-                ]}
-              />
-            </label>
-            <p className="web-credit-hint">{c.ownerHint}</p>
-            {person && draft.expected === null && (
-              <p className="web-credit-hint">{c.inheritHint}</p>
-            )}
-          </fieldset>
-          {!allowed && (
-            <p className="workspace-form-error" role="alert">
-              {c.permission}
-            </p>
-          )}
-          {error && (
-            <p className="workspace-form-error" role="alert">
-              {error}{" "}
-              {changed && (
-                <button
-                  type="button"
-                  className="web-credit-link"
-                  disabled={busy}
-                  onClick={() => void reload()}
-                >
-                  {c.reload}
-                </button>
+                  {!matches.length && <small>{c.noCurrencies}</small>}
+                </div>
               )}
-            </p>
-          )}
-          {saved && (
-            <p className="web-credit-success" role="status">
-              {c.saved}
-            </p>
-          )}
-          <p className="web-credit-hint">{c.modeHint}</p>
-          <div className="workspace-dialog-footer">
-            <button type="button" className="workspace-button" disabled={busy} onClick={close}>
+              <div className="web-credit-amounts">
+                {(["collect", "pay"] as const).map((direction) => (
+                  <label className="web-credit-field" key={direction}>
+                    <AmountLabel currency={currency}>
+                      {direction === "collect" ? c.collectCap : c.payCap}
+                    </AmountLabel>
+                    <input
+                      dir="ltr"
+                      inputMode="decimal"
+                      maxLength={32}
+                      value={draft[direction]}
+                      placeholder={c.unlimited}
+                      onChange={(event) => update({ [direction]: event.target.value })}
+                    />
+                  </label>
+                ))}
+              </div>
+              <p className="web-credit-hint">{c.amountHint}</p>
+              <label className="web-credit-field">
+                <span>{c.behavior}</span>
+                <SelectField
+                  dir={lang === "en" ? "ltr" : "rtl"}
+                  aria-label={c.behavior}
+                  value={draft.behavior}
+                  onValueChange={(value) => update({ behavior: value as Draft["behavior"] })}
+                  disabled={busy || !allowed}
+                  options={[
+                    { value: "warn", label: c.warn },
+                    { value: "clerks", label: c.clerks },
+                    { value: "staff", label: c.staff },
+                  ]}
+                />
+              </label>
+              <p className="web-credit-hint">{c.ownerHint}</p>
+              {person && draft.expected === null && (
+                <p className="web-credit-hint">{c.inheritHint}</p>
+              )}
+            </fieldset>
+            {!allowed && (
+              <p className="workspace-form-error" role="alert">
+                {c.permission}
+              </p>
+            )}
+            {error && (
+              <p className="workspace-form-error" role="alert">
+                {error}{" "}
+                {changed && (
+                  <button
+                    type="button"
+                    className="web-credit-link"
+                    disabled={busy}
+                    onClick={() => void reload()}
+                  >
+                    {c.reload}
+                  </button>
+                )}
+              </p>
+            )}
+            {saved && (
+              <p className="web-credit-success" role="status">
+                {c.saved}
+              </p>
+            )}
+            <p className="web-credit-hint">{c.modeHint}</p>
+          </div>
+          <div className={inline ? "settings-card-footer" : "workspace-dialog-footer"}>
+            <button
+              type="button"
+              className="workspace-button"
+              disabled={busy || (inline && !Object.values(drafts).some(dirty))}
+              onClick={close}
+            >
               {c.cancel}
             </button>
-            <button type="submit" className="workspace-button primary" disabled={busy || !allowed}>
+            <button
+              type="submit"
+              className="workspace-button primary"
+              disabled={busy || !allowed || (inline && !dirty(draft))}
+            >
               {busy ? c.saving : c.save}
             </button>
           </div>
         </form>
       )}
+    </>
+  );
+  if (inline)
+    return <div className="settings-card web-credit-dialog web-credit-inline">{body}</div>;
+  return (
+    <WorkspaceToolDialog
+      className="web-credit-dialog"
+      title={person ? c.title : c.defaults}
+      subject={person?.name ?? ledger.name}
+      closeLabel={c.close}
+      busy={busy}
+      onClose={close}
+    >
+      {body}
     </WorkspaceToolDialog>
   );
 }

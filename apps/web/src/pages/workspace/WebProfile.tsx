@@ -21,13 +21,18 @@ import { isSameWebSession, signOut, WebApiError, type WebSession } from "../../l
 import { createWebActivity } from "../../lib/web-activity";
 import type { WebProfile } from "../../lib/web-profile";
 import { createWebProfileFlow, type WebProfileFlow } from "../../lib/web-profile-flow";
+import type { AccountSettingsSection } from "../../lib/web-routes";
 import { webProfileCopy } from "./web-profile-copy";
 import { WebDiscoverySetting } from "./WebDiscoverySetting";
 import { WebEntryActionSetting } from "./WebEntryActionSetting";
-import { WorkspaceToolDialog } from "./WorkspaceToolDialog";
 import "./WebProfile.css";
 
 const ProfileContext = createContext<WebProfileFlow | null>(null);
+const languageOptions = [
+  { value: "en", label: <span lang="en">English</span> },
+  { value: "fa", label: <span lang="fa">دری</span> },
+  { value: "ps", label: <span lang="ps">پښتو</span> },
+];
 
 export function useProfileFlow() {
   const flow = useContext(ProfileContext);
@@ -98,6 +103,7 @@ function ProfileAdmission({ children }: { children: ReactNode }) {
     try {
       const next = await flow.save(values);
       if (next) toast.push(next.has_onboarded ? c.saved : c.kaataNext, "success");
+      return !!next;
     } finally {
       setSaving(false);
     }
@@ -115,11 +121,7 @@ function ProfileAdmission({ children }: { children: ReactNode }) {
             dir={lang === "en" ? "ltr" : "rtl"}
             value={lang}
             onValueChange={(value) => setLang(value as Lang)}
-            options={[
-              { value: "en", label: "English" },
-              { value: "fa", label: "دری" },
-              { value: "ps", label: "پښتو" },
-            ]}
+            options={languageOptions}
           />
           <Button
             type="button"
@@ -154,34 +156,114 @@ function ProfileAdmission({ children }: { children: ReactNode }) {
   );
 }
 
+export type ProfileSettingsSection = AccountSettingsSection;
+
 export function WebProfilePanel({
-  open,
-  onClose,
   online,
+  section,
 }: {
-  open: boolean;
-  onClose: () => void;
   online: boolean;
+  section: ProfileSettingsSection;
 }) {
   const { lang } = useI18n();
   const c = webProfileCopy[lang];
   const toast = useToast();
-  const { flow, profile } = useProfileFlow();
+  const { flow, profile, loading, failed } = useProfileFlow();
+  const editing = section === "profile";
   // An admitted account already has a profile. Keep its editor mounted while
   // refreshing, but don't let stale details overwrite a newer phone edit.
   useLayoutEffect(() => {
-    if (open) void flow.load();
-  }, [flow, open]);
+    if (editing) void flow.load();
+  }, [flow, editing]);
 
   async function save(values: { name: string; phone: string }) {
     const next = await flow.save(values);
-    if (!next) return;
+    if (!next) return false;
     toast.push(next.has_onboarded ? c.saved : c.kaataNext, "success");
-    onClose();
+    return true;
   }
 
-  if (!open || !profile) return null;
-  return <ProfileForm profile={profile} online={online} onSave={save} onClose={onClose} />;
+  if (section === "preferences") return <ProfilePreferences />;
+  if (section === "privacy")
+    return (
+      <div className="settings-card web-profile-settings">
+        <div className="settings-card-body">
+          <WebDiscoverySetting session={flow.session} online={online} disabled={false} standalone />
+        </div>
+      </div>
+    );
+  if (!profile)
+    return <ProfileLoad loading={loading} failed={failed} online={online} onRetry={flow.load} />;
+  return (
+    <div className="web-profile-settings">
+      <ProfileForm profile={profile} online={online} onSave={save} inline />
+      <SignInDetails email={flow.session.user.email} username={flow.session.user.username} />
+    </div>
+  );
+}
+
+function SignInDetails({ email, username }: { email?: string; username?: string }) {
+  const { lang } = useI18n();
+  const c = webProfileCopy[lang];
+  if (!email && !username) return null;
+  return (
+    <div className="settings-card">
+      <div className="settings-card-body">
+        <h2>{c.signInDetails}</h2>
+        <dl className="web-profile-account-identifiers">
+          {email && (
+            <div>
+              <dt>{c.email}</dt>
+              <dd>
+                <bdi dir="ltr">{email}</bdi>
+              </dd>
+            </div>
+          )}
+          {username && (
+            <div>
+              <dt>{c.username}</dt>
+              <dd>
+                <bdi>{username}</bdi>
+              </dd>
+            </div>
+          )}
+        </dl>
+      </div>
+    </div>
+  );
+}
+
+function ProfilePreferences() {
+  const { lang, setLang } = useI18n();
+  const c = webProfileCopy[lang];
+  const language = useId();
+  return (
+    <div className="web-profile-settings">
+      <div className="settings-card">
+        <div className="settings-card-body web-profile-preference">
+          <h2>
+            <label htmlFor={language}>{c.language}</label>
+          </h2>
+          <SelectField
+            id={language}
+            aria-describedby={`${language}-hint`}
+            dir={lang === "en" ? "ltr" : "rtl"}
+            value={lang}
+            onValueChange={(value) => setLang(value as Lang)}
+            options={languageOptions}
+          />
+          <p id={`${language}-hint`} className="web-profile-hint">
+            {c.webLanguageHint}
+          </p>
+        </div>
+      </div>
+      <div className="settings-card">
+        <div className="settings-card-body">
+          <WebEntryActionSetting lang={lang} disabled={false} />
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function ProfileLoad({
@@ -218,12 +300,12 @@ function ProfileForm({
   profile,
   online,
   onSave,
-  onClose,
+  inline = false,
 }: {
   profile: WebProfile;
   online: boolean;
-  onSave: (values: { name: string; phone: string }) => Promise<void>;
-  onClose?: () => void;
+  onSave: (values: { name: string; phone: string }) => Promise<boolean>;
+  inline?: boolean;
 }) {
   const { lang } = useI18n();
   const c = webProfileCopy[lang];
@@ -235,22 +317,28 @@ function ProfileForm({
   const [busy, setBusy] = useState(false);
   const [discoveryBusy, setDiscoveryBusy] = useState(false);
   const { flow, loading, failed } = useProfileFlow();
-  const setup = !onClose;
+  const setup = !inline;
   const refreshPending = !setup && (loading || failed);
-  const { email, username } = flow.session.user;
   const saving = useRef(false);
   const form = useRef<HTMLFormElement>(null);
   const [error, setError] = useState("");
   const [invalid, setInvalid] = useState<"name" | "phone" | null>(null);
+  const dirty = name.trim() !== profile.name || phone.trim() !== profile.phone;
   useLayoutEffect(() => {
     if (!error || busy) return;
     const field = form.current?.querySelector<HTMLInputElement>('input[aria-invalid="true"]');
     field?.focus({ preventScroll: true });
     (field ?? document.getElementById(`${id}-error`))?.scrollIntoView({ block: "nearest" });
   }, [error, busy, id]);
+  function reset() {
+    setName(undefined);
+    setPhone(undefined);
+    setError("");
+    setInvalid(null);
+  }
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (saving.current || discoveryBusy || !online || refreshPending) return;
+    if (saving.current || discoveryBusy || !online || refreshPending || (inline && !dirty)) return;
     setError("");
     setInvalid(null);
     if (Array.from(name.trim()).length < 2 || Array.from(name.trim()).length > 60) {
@@ -266,7 +354,8 @@ function ProfileForm({
     setBusy(true);
     saving.current = true;
     try {
-      await onSave({ name, phone });
+      const saved = await onSave({ name, phone });
+      if (saved && inline) reset();
     } catch (cause) {
       const code = cause instanceof WebApiError ? cause.code : "";
       setInvalid(code === "invalid_name" ? "name" : code === "invalid_phone" ? "phone" : null);
@@ -287,14 +376,9 @@ function ProfileForm({
       {error}
     </p>
   );
-  const editor = (
-    <form
-      ref={form}
-      className="web-profile-form"
-      onSubmit={submit}
-      aria-busy={busy}
-      aria-label={setup ? c.setup : c.title}
-    >
+  const body = (
+    <>
+      {inline && <h2>{c.details}</h2>}
       {setup && (
         <>
           <div className="web-profile-heading">
@@ -357,37 +441,48 @@ function ProfileForm({
             {c.phoneHint}
           </p>
         </div>
-        {!setup && <WebEntryActionSetting lang={lang} disabled={busy} />}
       </div>
-      <WebDiscoverySetting
-        session={flow.session}
-        online={online}
-        disabled={busy || refreshPending}
-        onBusyChange={setDiscoveryBusy}
-      />
+      {!inline && (
+        <WebDiscoverySetting
+          session={flow.session}
+          online={online}
+          disabled={busy || refreshPending}
+          onBusyChange={setDiscoveryBusy}
+        />
+      )}
       {!invalid && validation}
       {!online && !refreshPending && (
         <p className="web-profile-hint" role="status">
           {c.offline}
         </p>
       )}
-      {onClose ? (
-        <div className="workspace-dialog-footer">
+    </>
+  );
+  return (
+    <form
+      ref={form}
+      className={inline ? "settings-card web-profile-form" : "web-profile-form"}
+      onSubmit={submit}
+      aria-busy={busy}
+      aria-label={setup ? c.setup : c.title}
+    >
+      {inline ? <div className="settings-card-body">{body}</div> : body}
+      {inline ? (
+        <div className="settings-card-footer web-profile-actions">
           <button
             type="button"
             className="workspace-button"
-            disabled={busy || discoveryBusy}
-            onClick={onClose}
+            disabled={busy || !dirty}
+            onClick={reset}
           >
-            {c.cancel}
+            {c.discard}
           </button>
           <button
             type="submit"
             className="workspace-button primary"
-            disabled={busy || discoveryBusy || refreshPending || !online}
+            disabled={busy || refreshPending || !online || !dirty}
           >
-            {loading && <span className="workspace-spinner" aria-hidden="true" />}
-            <span>{busy ? c.saving : c.save}</span>
+            {busy ? c.saving : c.save}
           </button>
         </div>
       ) : (
@@ -398,19 +493,5 @@ function ProfileForm({
         </div>
       )}
     </form>
-  );
-
-  if (!onClose) return editor;
-  return (
-    <WorkspaceToolDialog
-      className="web-profile-dialog"
-      title={c.title}
-      subject={email || username || profile.name}
-      closeLabel={c.close}
-      busy={busy || discoveryBusy}
-      onClose={onClose}
-    >
-      {editor}
-    </WorkspaceToolDialog>
   );
 }
