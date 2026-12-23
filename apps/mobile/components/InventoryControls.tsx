@@ -344,6 +344,7 @@ export function ProductEditor({
                   selectTextOnFocus
                   style={LTR_INPUT}
                   keyboardType="decimal-pad"
+                  calculatorPrecision={3}
                   editable={!busy && !original}
                 />
               </View>
@@ -355,6 +356,7 @@ export function ProductEditor({
                   selectTextOnFocus
                   style={LTR_INPUT}
                   keyboardType="decimal-pad"
+                  calculatorPrecision={3}
                 />
               </View>
             </View>

@@ -178,6 +178,7 @@ const shared = {
   let rtl = false;
   const { FormField } = compileUI("../../components/FormField", {
     ...shared,
+    "./CalculatorTextInput": { CalculatorTextInput: "CalculatorTextInput" },
     react: { ...hooks.react, forwardRef: (fn: any) => fn },
     "react-native": {
       ...native,
@@ -251,7 +252,7 @@ const shared = {
     assert.equal(rowStyle.alignItems, "center");
     assert.equal(rowStyle.flexDirection, rtl ? "row-reverse" : "row");
     assert.ok(nodes(inputRow).includes(currency));
-    const input = nodes(inputRow).find((node) => node.type === "Input")!;
+    const input = nodes(inputRow).find((node) => node.type === "CalculatorTextInput")!;
     assert.equal(input.props.accessibilityLabel, "Amount");
     assert.equal(input.props.placeholder, "0");
     assert.equal(flattenStyle(input.props.style).textAlignVertical, "center");

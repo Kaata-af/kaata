@@ -242,6 +242,7 @@ export function InventoryTrade({ product, inventory, kind, close }: Props) {
                       label={stock.qty + " · " + product.unit}
                       value={draft.quantity}
                       keyboardType="decimal-pad"
+                      calculatorPrecision={3}
                       style={LTR_INPUT}
                       editable={!busy}
                       placeholder="0"

@@ -1,4 +1,9 @@
-import { calculationOperand, evaluateCalculation, normalizeCalculationInput } from "./calculator";
+import {
+  calculationDecimal,
+  calculationOperand,
+  evaluateCalculation,
+  normalizeCalculationInput,
+} from "./calculator";
 
 export type CalculatorDraft = {
   expression: string;
@@ -134,13 +139,14 @@ export function calculateDraft(draft: CalculatorDraft): CalculatorDraft {
   return { ...draft, evaluated: true, repeat: repeatOperation(draft.expression) };
 }
 
-export function calculatorKey(draft: CalculatorDraft, key: string): CalculatorDraft {
+export function calculatorKey(draft: CalculatorDraft, key: string, precision = 2): CalculatorDraft {
   if (key === "AC") return calculatorDraft();
   if (key === "=") return calculateDraft(draft);
   let current = draft;
   if (draft.evaluated) {
     const result = evaluateCalculation(draft.expression);
-    const value = result.value ?? draft.expression;
+    const value =
+      result.status === "valid" ? calculationDecimal(result, precision).value : draft.expression;
     // Arithmetic continues the exact answer. Backspace deliberately edits the
     // displayed monetary answer, rather than an invisible rational expression.
     const continuation = result.status === "valid" ? calculationOperand(result) : value;

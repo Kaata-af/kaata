@@ -1261,6 +1261,7 @@ function Adjust({
               style={LTR_INPUT}
               placeholder="0"
               keyboardType="decimal-pad"
+              calculatorPrecision={3}
               onChangeText={(value) => {
                 setQuantity(value);
                 setError("");

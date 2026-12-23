@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
-import { calculationOperand, evaluateCalculation } from "../lib/calculator";
+import { calculationDecimal, calculationOperand, evaluateCalculation } from "../lib/calculator";
 import {
   calculatorDraft,
   calculatorKey,
@@ -25,6 +25,9 @@ type Props = {
   onRecord: (record: CalculatorRecord) => void;
   onClearHistory: () => void;
   onNext: () => void;
+  nextLabel?: string;
+  nextDisabled?: boolean;
+  precision?: number;
   disabled?: boolean;
   visible?: boolean;
   /** Space below the screen header and safe-area insets, including the form. */
@@ -150,11 +153,17 @@ export function EntryCalculator(props: Props) {
       return;
     }
     const current = props.getDraft();
-    const next = calculatorKey(current, key);
+    const next = calculatorKey(current, key, props.precision);
     if (key === "=") {
       const result = evaluateCalculation(next.expression);
       if (result.status === "valid")
-        props.onRecord({ expression: next.expression, result: result.value });
+        props.onRecord({
+          expression: next.expression,
+          result:
+            props.precision === undefined
+              ? result.value
+              : calculationDecimal(result, props.precision).value,
+        });
     }
     change(next);
   };
@@ -257,7 +266,7 @@ export function EntryCalculator(props: Props) {
         {historyOpen ? (
           <View style={[styles.history, { minHeight: Math.max(0, panelHeight - 8) }]}>
             <Text style={[styles.historyTitle, textDir(isRTL)]}>
-              {t("calculator.historyTitle")}
+              {t(props.nextLabel ? "calculator.history" : "calculator.historyTitle")}
             </Text>
             {props.history.length === 0 ? (
               <Text style={[styles.feedback, textDir(isRTL)]}>{t("calculator.historyEmpty")}</Text>
@@ -319,10 +328,10 @@ export function EntryCalculator(props: Props) {
               <View style={styles.keySlot}>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={t("calculator.nextNote")}
-                  disabled={props.disabled}
+                  accessibilityLabel={props.nextLabel ?? t("calculator.nextNote")}
+                  disabled={props.disabled || props.nextDisabled}
                   onPress={() => {
-                    if (canEdit()) props.onNext();
+                    if (canEdit() && !latest.current.nextDisabled) latest.current.onNext();
                   }}
                   style={({ pressed }) => [
                     styles.key,
@@ -331,7 +340,11 @@ export function EntryCalculator(props: Props) {
                     pressed && styles.pressed,
                   ]}
                 >
-                  <Ionicons name="arrow-forward" size={27} color={colors.textEmphasis} />
+                  <Ionicons
+                    name={props.nextLabel ? "checkmark" : "arrow-forward"}
+                    size={27}
+                    color={props.nextDisabled ? colors.textMuted : colors.textEmphasis}
+                  />
                 </Pressable>
               </View>
             </View>

@@ -166,7 +166,10 @@ const sale = picker("out");
 sale.add(usd);
 sale.add(afn);
 assert.equal(sale.field(copy.price + " · USD").value, "");
-sale.field(copy.qty + " · kg").onChangeText("1.5");
+const quantity = sale.field(copy.qty + " · kg");
+assert.equal(quantity.calculatorPrecision, 3);
+assert.equal(sale.field(copy.exchangeRate + " · AFN / USD").calculatorPrecision, 12);
+quantity.onChangeText("1.5");
 sale.quote("۳۲٫۵");
 assert.equal(sale.field(copy.price + " · USD").value, "2");
 assert.deepEqual(sale.apply(), {

@@ -89,6 +89,7 @@ export function MetalWeight({
                   onChangeText={setGrams}
                   placeholder="0.000"
                   keyboardType="decimal-pad"
+                  calculatorPrecision={3}
                 />
                 <FormField
                   label={copy.purity}
@@ -98,6 +99,7 @@ export function MetalWeight({
                   onChangeText={setPurity}
                   placeholder="1–1000"
                   keyboardType="number-pad"
+                  calculatorPrecision={0}
                 />
                 <View style={[s.choices, rowDir(rtl)]}>
                   {metalFinenessChoices(code).map((value) => (

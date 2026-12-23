@@ -504,6 +504,7 @@ function ChooseProducts({
                               }
                               style={LTR_INPUT}
                               keyboardType="decimal-pad"
+                              calculatorPrecision={12}
                               value={rate}
                               maxLength={25}
                               error={
@@ -579,6 +580,7 @@ function ChooseProducts({
                                 label={copy.qty + (product ? " · " + product.unit : "")}
                                 editable={!product?.archived}
                                 keyboardType="decimal-pad"
+                                calculatorPrecision={3}
                                 selectTextOnFocus
                                 value={d.qty}
                                 onChangeText={(qty) => update(d.id, { qty })}

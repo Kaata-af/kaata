@@ -89,7 +89,12 @@ function checkEditor() {
   assert.ok(textVisible(hooks.tree, c.reviewOnly));
   assert.equal(find("OptionSheet", "title", c.frequency)?.props.selected, "monthly");
   assert.equal(find("OptionSheet", "title", c.notification)?.props.selected, "off");
-  find("FormField", "label", c.intervalMonthly)!.props.onChangeText("۳");
+  const interval = () => find("FormField", "label", c.intervalMonthly)!.props;
+  assert.equal(interval().calculatorPrecision, 0);
+  interval().onChangeText("-3");
+  render();
+  assert.equal(recurringDraftProblem(value), "invalidInterval");
+  interval().onChangeText("۳");
   render();
   assert.deepEqual(scheduleFromRecurringDraft(value, 29_500), {
     mode: "repeat",

@@ -575,6 +575,7 @@ export function BillEditor({
                         }
                         style={LTR_INPUT}
                         keyboardType="decimal-pad"
+                        calculatorPrecision={12}
                         editable={!busy}
                         value={rate}
                         maxLength={25}
@@ -691,6 +692,7 @@ export function BillEditor({
                           label={c.quantity}
                           style={LTR_INPUT}
                           keyboardType="decimal-pad"
+                          calculatorPrecision={3}
                           editable={!busy && !frozen}
                           value={item.quantity}
                           maxLength={16}

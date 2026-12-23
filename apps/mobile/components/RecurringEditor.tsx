@@ -187,10 +187,9 @@ export function RecurringEditor({
             <FormField
               label={c[intervalKey]}
               keyboardType="number-pad"
+              calculatorPrecision={0}
               value={value.interval}
-              onChangeText={(interval) =>
-                patch({ interval: toAsciiDigits(interval).replace(/\D/g, "") })
-              }
+              onChangeText={(interval) => patch({ interval: toAsciiDigits(interval) })}
               maxLength={16}
               style={LTR_INPUT}
               editable={!disabled}

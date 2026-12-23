@@ -298,6 +298,7 @@ export function useTallyNotes({
                   <FormField
                     label={t("tallyNotes.numberLabel")}
                     keyboardType="decimal-pad"
+                    calculatorPrecision={6}
                     editable={!busy}
                     maxLength={64}
                     value={draftNumber}

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Keyboard, Platform, StyleSheet, Text, View } from "react-native";
+import { Keyboard, Platform, StyleSheet, Text, View, type TextInputInstance } from "react-native";
 import type { CashDay } from "../lib/cash-book";
 import { cashCopy } from "../lib/cash-copy";
 import { parseCount, previewCount, sameCountBasis } from "../lib/cash-count";
@@ -91,6 +91,8 @@ export function CashCount({
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
   const writing = useRef(false);
+  const openingInput = useRef<TextInputInstance>(null);
+  const countedInput = useRef<TextInputInstance>(null);
   const start = parseCount(opening),
     actual = parseCount(count);
   const valid = start !== undefined && actual !== undefined;
@@ -127,6 +129,8 @@ export function CashCount({
       visible
       animationType={reduced ? "none" : "slide"}
       onRequestClose={leave}
+      // Present the calculator only after this editor's native sheet is ready.
+      onShow={() => (firstField === "opening" ? openingInput : countedInput).current?.focus()}
     >
       <SheetSurface fullScreen style={s.page}>
         <ScreenHeader title={c.count} onBack={leave} isRTL={rtl} backDisabled={busy} />
@@ -137,10 +141,10 @@ export function CashCount({
           <SheetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.form}>
             <Text style={[s.emphasis, dir]}>{formatDate(transactionTime(initial.date))}</Text>
             <FormField
+              ref={openingInput}
               label={amountLabelWithCurrency(c.opening, currency)}
               keyboardType="decimal-pad"
               maxLength={22}
-              autoFocus={firstField === "opening"}
               editable={!busy}
               placeholder={
                 initial.noBaseline || initial.carry === null
@@ -160,10 +164,10 @@ export function CashCount({
               )}
             </View>
             <FormField
+              ref={countedInput}
               label={amountLabelWithCurrency(c.counted, currency)}
               keyboardType="decimal-pad"
               maxLength={22}
-              autoFocus={firstField === "counted"}
               editable={!busy}
               placeholder="—"
               value={count}

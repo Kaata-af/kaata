@@ -7,6 +7,9 @@ import { fonts } from "../lib/fonts";
 import { SETTINGS_DISABLED_OPACITY } from "../lib/design-tokens";
 import { space, TOUCH_MIN } from "../lib/tokens";
 import { useSheetMotionPreference } from "./SheetBackdrop";
+import { CalculatorTextInput } from "./CalculatorTextInput";
+
+export { CalculatorTextInput } from "./CalculatorTextInput";
 
 // Reusable form field that handles validation errors visibly — red border
 // on the input, a small inline error message below it, and a brief shake
@@ -33,6 +36,8 @@ export type FormFieldProps = TextInputProps & {
   accessory?: ReactNode;
   /** A separate control aligned with the input below the field label. */
   trailing?: ReactNode;
+  /** Decimal fields use two places unless their quantity or rate specifies another precision. */
+  calculatorPrecision?: number;
 };
 
 /**
@@ -44,7 +49,19 @@ export type FormFieldProps = TextInputProps & {
 export const LTR_INPUT = { writingDirection: "ltr", textAlign: "left" } as const;
 
 export const FormField = forwardRef<TextInputInstance, FormFieldProps>(function FormField(
-  { label, required, error, hint, style, onChangeText, value, accessory, trailing, ...inputProps },
+  {
+    label,
+    required,
+    error,
+    hint,
+    style,
+    onChangeText,
+    value,
+    accessory,
+    trailing,
+    calculatorPrecision,
+    ...inputProps
+  },
   ref,
 ) {
   const isRTL = useIsRTL();
@@ -54,6 +71,8 @@ export const FormField = forwardRef<TextInputInstance, FormFieldProps>(function 
   const decimalInput =
     !inputProps.multiline &&
     (inputProps.inputMode === "decimal" || inputProps.keyboardType === "decimal-pad");
+  const numeric = !inputProps.multiline && (decimalInput || calculatorPrecision !== undefined);
+  const Input = numeric ? CalculatorTextInput : TextInput;
 
   // One-shot shake — runs on the rising edge of hasError. We track the
   // previous value with a ref so we only animate when error transitions
@@ -84,7 +103,7 @@ export const FormField = forwardRef<TextInputInstance, FormFieldProps>(function 
     <Animated.View
       style={[trailing ? styles.inputArea : null, { transform: [{ translateX: shake }] }]}
     >
-      <TextInput
+      <Input
         ref={ref}
         value={value}
         onChangeText={onChangeText}
@@ -96,6 +115,7 @@ export const FormField = forwardRef<TextInputInstance, FormFieldProps>(function 
         accessibilityLabel={label}
         accessibilityHint={hasError ? undefined : hint}
         {...inputProps}
+        {...(numeric && { calculatorPrecision })}
         accessibilityState={{ ...inputProps.accessibilityState, disabled }}
         style={[
           styles.input,
@@ -108,7 +128,9 @@ export const FormField = forwardRef<TextInputInstance, FormFieldProps>(function 
         ]}
       />
       {accessory ? (
+        // Fabric must keep the same native parent when busy modes change pointer events.
         <View
+          collapsable={false}
           style={[styles.accessory, disabled && styles.accessoryDisabled]}
           pointerEvents={disabled ? "none" : "auto"}
           accessibilityElementsHidden={disabled}

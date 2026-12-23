@@ -974,6 +974,8 @@ function testWeightPicker(locale: "en" | "fa" | "ps", code: "AUM" | "AGM") {
   assert.equal(control(copy.apply), undefined, "an expired form cannot open the calculator");
   allow = true;
   control(copy.open)!.props.onPress();
+  assert.equal(control(copy.grams)!.props.calculatorPrecision, 3);
+  assert.equal(control(copy.purity)!.props.calculatorPrecision, 0);
   control(copy.grams)!.props.onChangeText("۲۵۰٫۳۵۰");
   control(copy.purity)!.props.onChangeText("1001");
   assert.equal(control(copy.apply)!.props.disabled, true);

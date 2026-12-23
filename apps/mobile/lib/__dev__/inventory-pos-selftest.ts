@@ -171,6 +171,7 @@ function checkout() {
   button(`${copy.posCart} · 2`)!.onPress();
   render();
   assert.equal(cartRow(tea, "FormField").value, "2");
+  assert.equal(cartRow(tea, "FormField").calculatorPrecision, 3);
   cartRow(tea, "FormField").onChangeText("0");
   render();
   assert.equal(button(copy.posReview)!.disabled, true);

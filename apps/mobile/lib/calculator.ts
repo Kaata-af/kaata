@@ -45,6 +45,25 @@ export type CalculationResult =
   | (UnavailableCalculation & { status: "incomplete" })
   | (UnavailableCalculation & { status: "error"; code: CalculationErrorCode });
 
+/** Format the exact result for a field's precision. Tally money keeps its
+ * established cents representation and callers can still use the rational. */
+export function calculationDecimal(result: ValidCalculation, precision: number) {
+  const numerator = BigInt(result.exactValue.numerator);
+  const denominator = BigInt(result.exactValue.denominator);
+  const scale = 10n ** BigInt(precision);
+  const scaled = abs(numerator) * scale;
+  const remainder = scaled % denominator;
+  const magnitude = scaled / denominator + (remainder * 2n >= denominator ? 1n : 0n);
+  const whole = magnitude / scale;
+  const fraction = String(magnitude % scale)
+    .padStart(precision, "0")
+    .replace(/0+$/, "");
+  return {
+    value: `${numerator < 0n && magnitude ? "-" : ""}${whole}${fraction ? `.${fraction}` : ""}`,
+    rounded: remainder !== 0n,
+  };
+}
+
 /** Continue arithmetic with the exact result, even when its monetary preview
  * rounded to cents (including a signed sub-cent value displayed as zero).
  * The compact operand uses the same bounded parser syntax as typed input;

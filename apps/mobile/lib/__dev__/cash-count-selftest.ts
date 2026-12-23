@@ -572,6 +572,12 @@ async function checkModal(locale: keyof typeof cashCopy) {
   const field = (label: string) =>
     nodes(hooks.tree).find((n) => n.type === "Input" && n.props.label === `${label} (AFN)`)!.props;
   assert.equal(view().props.sheet, "dismissible");
+  const focused: string[] = [];
+  field(c.opening).ref.current = { focus: () => focused.push("opening") };
+  field(c.counted).ref.current = { focus: () => focused.push("counted") };
+  assert.equal(field(c.counted).autoFocus, undefined);
+  hooks.tree.props.onShow();
+  assert.deepEqual(focused, ["counted"], "The calculator opens after the parent sheet presents");
   assert.equal(button("entry.save").disabled, true);
   field(c.counted).onChangeText("۶۵۶۰");
   const edited = view();

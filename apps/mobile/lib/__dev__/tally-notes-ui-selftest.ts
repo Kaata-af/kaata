@@ -180,6 +180,7 @@ async function main() {
   render();
   assert.equal(button("tallyNotes.save").disabled, false);
   find("FormField").onChangeText("  Record a bag for me  ");
+  assert.equal(numberInput().calculatorPrecision, 6);
   numberInput().onChangeText("3.1234567");
   render();
   assert.equal(numberInput().error, "tallyNotes.invalidNumber");

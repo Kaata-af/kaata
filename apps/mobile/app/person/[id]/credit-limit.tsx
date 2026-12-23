@@ -10,7 +10,6 @@ import {
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -18,6 +17,7 @@ import { LoadingIndicator } from "../../../components/LoadingIndicator";
 import { Button } from "../../../components/Button";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { CurrencyPickerSheet } from "../../../components/CurrencyPickerSheet";
+import { CalculatorTextInput } from "../../../components/FormField";
 import { SelectionMark } from "../../../components/SelectionMark";
 import { ScreenHeader } from "../../../components/SettingsScreen";
 import { useToast } from "../../../components/Toast";
@@ -591,7 +591,7 @@ export default function CreditLimitScreen() {
               <Text style={[styles.label, textDir(isRTL)]}>
                 {amountLabelWithCurrency(t("credit.maxCollect"), selected.currency)}
               </Text>
-              <TextInput
+              <CalculatorTextInput
                 style={[styles.input, textDir(isRTL), controlsDisabled && styles.inputDisabled]}
                 value={draft.collect}
                 onChangeText={(value) => changeDraft({ collect: normalizeAmountInput(value) })}
@@ -608,7 +608,7 @@ export default function CreditLimitScreen() {
               <Text style={[styles.label, textDir(isRTL)]}>
                 {amountLabelWithCurrency(t("credit.maxPay"), selected.currency)}
               </Text>
-              <TextInput
+              <CalculatorTextInput
                 style={[styles.input, textDir(isRTL), controlsDisabled && styles.inputDisabled]}
                 value={draft.pay}
                 onChangeText={(value) => changeDraft({ pay: normalizeAmountInput(value) })}

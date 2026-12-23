@@ -1,0 +1,1 @@
+Sell from Inventory with the new POS and price products in different currencies on one bill. Record cash exchanges and convert private customer balances while keeping the original entries. Use the tally calculator for prices, quantities, exchange rates, and other number fields.

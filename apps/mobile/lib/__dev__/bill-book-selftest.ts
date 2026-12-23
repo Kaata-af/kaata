@@ -629,7 +629,10 @@ async function editorTest(
       ["", "6"],
     );
     assert.equal(get(c.quantity).value, "1.5");
-    get(inventoryCopy[locale].exchangeRate + " · AFN / USD").onChangeText("32.5");
+    assert.equal(get(c.quantity).calculatorPrecision, 3);
+    const quote = get(inventoryCopy[locale].exchangeRate + " · AFN / USD");
+    assert.equal(quote.calculatorPrecision, 12);
+    quote.onChangeText("32.5");
     render();
     const submit = get(c.completeSale).onPress();
     wait.resolve(row.id);

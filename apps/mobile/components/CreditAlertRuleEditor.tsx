@@ -1,8 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useState } from "react";
-import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import { CurrencyPickerSheet } from "./CurrencyPickerSheet";
 import { Button } from "./Button";
+import { CalculatorTextInput } from "./FormField";
 import { colors } from "../lib/colors";
 import { amountLabelWithCurrency, getCurrencyLabel, hasCurrencyChoice } from "../lib/currency";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
@@ -214,7 +215,7 @@ export function CreditAlertRuleEditor(props: {
                         <Text style={[styles.help, textDir(isRTL)]}>
                           {showCurrency ? t("creditAlerts.atLeast") : amountLabel}
                         </Text>
-                        <TextInput
+                        <CalculatorTextInput
                           testID={`credit-alert-amount-${condition.key}`}
                           accessibilityLabel={amountLabel}
                           accessibilityState={{ disabled: props.disabled }}

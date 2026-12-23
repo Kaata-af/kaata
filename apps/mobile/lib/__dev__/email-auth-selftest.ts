@@ -3222,6 +3222,40 @@ componentTest("PasswordField: hidden at first, a labelled show/hide toggle, LTR"
   assert.equal(field.props.accessory.props.accessibilityLabel, "auth.password.hide");
 });
 
+componentTest("Sign-in keeps a native parent around the password accessory while busy", async () => {
+  const hooks = hookStore();
+  const { FormField } = load<{ FormField: (props: Record<string, unknown>) => unknown }>(
+    "../../components/FormField",
+    {
+      "react/jsx-runtime": jsxRuntime,
+      react: hooks.react,
+      "react-native": {
+        Animated: { View: "AnimatedView", Value: class { setValue() {} } },
+        StyleSheet: { create: (style: unknown) => style },
+        Text: "Text",
+        TextInput: "TextInput",
+        View: "View",
+      },
+      "../lib/colors": { colors: {} },
+      "../lib/design-tokens": { SETTINGS_DISABLED_OPACITY: 0.5 },
+      "../lib/direction": { useIsRTL: () => false, rowDir: () => ({}), textDir: () => ({}) },
+      "../lib/fonts": { fonts: {} },
+      "../lib/tokens": { space: {}, TOUCH_MIN: 44 },
+      "./CalculatorTextInput": { CalculatorTextInput: "CalculatorTextInput" },
+      "./SheetBackdrop": { useSheetMotionPreference: () => true },
+    },
+  );
+  for (const editable of [true, false, true]) {
+    const tree = hooks.render(() =>
+      FormField({ editable, secureTextEntry: true, accessory: jsx("PasswordToggle", {}) }),
+    );
+    const wrapper = tree.find((node) => nodes(node.props.children)[0]?.type === "PasswordToggle");
+    assert.equal(wrapper?.props.collapsable, false);
+    assert.equal(wrapper?.props.pointerEvents, editable ? "auto" : "none");
+    assert.equal(wrapper?.props.accessibilityElementsHidden, !editable);
+  }
+});
+
 componentTest(
   "account password setup: a single hint, server feedback and retry with the same code",
   async () => {

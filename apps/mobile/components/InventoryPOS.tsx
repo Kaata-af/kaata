@@ -196,6 +196,7 @@ export function InventoryPOS({
                   label={`${copy.qty} · ${item.unit}`}
                   value={line.quantity}
                   keyboardType="decimal-pad"
+                  calculatorPrecision={3}
                   style={LTR_INPUT}
                   error={parseQuantity(line.quantity) ? undefined : copy.invalidQty}
                   onChangeText={(quantity) =>

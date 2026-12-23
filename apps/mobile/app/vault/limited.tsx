@@ -16,6 +16,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { LoadingIndicator } from "../../components/LoadingIndicator";
 import { Button } from "../../components/Button";
 import { CurrencySelector } from "../../components/CurrencySelector";
+import { CalculatorTextInput } from "../../components/FormField";
 import { ScreenHeader } from "../../components/SettingsScreen";
 import { colors } from "../../lib/colors";
 import { amountLabelWithCurrency, hasCurrencyChoice } from "../../lib/currency";
@@ -387,7 +388,7 @@ function Workspace({ id }: { id: string }) {
                 <>
                   {!showCurrency ? <Text style={[s.label, dir]}>{amountLabel}</Text> : null}
                   <View style={[s.line, rowDir(rtl)]}>
-                    <TextInput
+                    <CalculatorTextInput
                       style={[field, s.amountField, s.flex]}
                       value={amount}
                       onChangeText={setAmount}

@@ -168,7 +168,6 @@ function fixture(
       Switch: "Switch",
       StyleSheet: { create: (style: any) => style, hairlineWidth: 1 },
       Text: "Text",
-      TextInput: "TextInput",
       View: "View",
     },
     "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
@@ -176,6 +175,7 @@ function fixture(
     "../../../components/Button": { Button: "Button" },
     "../../../components/ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
     "../../../components/CurrencyPickerSheet": { CurrencyPickerSheet: "CurrencyPickerSheet" },
+    "../../../components/FormField": { CalculatorTextInput: "TextInput" },
     "../../../components/SelectionMark": { SelectionMark: "SelectionMark" },
     "../../../components/SettingsScreen": { ScreenHeader: "ScreenHeader" },
     "../../../components/Toast": {
