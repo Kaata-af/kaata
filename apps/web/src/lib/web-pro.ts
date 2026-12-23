@@ -6,6 +6,7 @@ import {
   WebApiError,
   type WebSession,
 } from "./web-auth";
+import type { Lang } from "./i18n";
 
 export type WebProPlan = {
   id: "web_pro_monthly" | "web_pro_yearly";
@@ -176,20 +177,54 @@ export async function getWebProStatus(
   return parseWebProStatus(result);
 }
 
-export async function getWebProSalesLink(fallback: string, signal?: AbortSignal): Promise<string> {
+export type WebProSelection = { plan: WebProPlan; renewal: boolean };
+
+// An order read or a refreshed price must never select a new purchase on the customer's behalf.
+export function selectedWebProPlan(
+  offers: readonly WebProPlan[],
+  selected: WebProSelection | undefined,
+  active: boolean,
+  canStartCheckout: boolean,
+) {
+  if (!canStartCheckout || !selected || selected.renewal !== active) return;
+  return offers.find(
+    (offer) => offer.id === selected.plan.id && offer.amount_minor === selected.plan.amount_minor,
+  );
+}
+
+export function webProAmount(minor: number, lang: Lang) {
+  return new Intl.NumberFormat(lang === "en" ? "en" : lang === "fa" ? "fa-AF" : "ps-AF", {
+    numberingSystem: lang === "en" ? "latn" : "arabext",
+    maximumFractionDigits: 2,
+  }).format(minor / 100);
+}
+
+export async function getWebProSalesPhone(signal?: AbortSignal): Promise<string> {
   const contact = record(await webPublicRequest<unknown>("/v1/pro/sales-contact", { signal }));
   if (
     typeof contact.whatsapp_e164 !== "string" ||
-    !/^\+[1-9][0-9]{7,14}$/.test(contact.whatsapp_e164) ||
-    typeof contact.message !== "string"
+    !/^\+[1-9][0-9]{7,14}$/.test(contact.whatsapp_e164)
   )
     invalid();
+  // The legacy admin message has no plan or language context. Only cache the recipient.
+  return contact.whatsapp_e164;
+}
 
-  const query = new URLSearchParams({
-    phone: contact.whatsapp_e164.slice(1),
-    text: contact.message.trim() || fallback,
-  });
-  // Use the direct destination to preserve Unicode in the configured message.
+export function webProSalesLink(phone: string, plan: WebProPlan, active: boolean, lang: Lang) {
+  const amount = webProAmount(plan.amount_minor, lang);
+  const yearly = plan.duration_months === 12;
+  let text: string;
+  if (lang === "fa") {
+    const term = yearly ? "۱۲ ماه" : "۱ ماه";
+    text = `سلام، می‌خواهم کاتا گولد را برای ${term} به قیمت ${amount} افغانی ${active ? "تمدید کنم" : "بخرم"}. لطفاً حسابم را بررسی کنید و فاکتور بفرستید.`;
+  } else if (lang === "ps") {
+    const term = yearly ? "۱۲ میاشتو" : "۱ میاشتې";
+    text = `سلام، غواړم کاټه ګولډ د ${term} لپاره په ${amount} افغانیو ${active ? "نوی کړم" : "واخلم"}. مهرباني وکړئ زما حساب وګورئ او بل راولېږئ.`;
+  } else {
+    const term = yearly ? "12 months" : "1 month";
+    text = `Hi, I’d like to ${active ? "renew" : "buy"} Kaata Gold for ${term} at ${amount} AFN. Please check my account and send an invoice.`;
+  }
+  const query = new URLSearchParams({ phone: phone.slice(1), text });
   return "https://api.whatsapp.com/send/?" + query.toString().replace(/\+/g, "%20");
 }
 

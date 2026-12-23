@@ -467,7 +467,8 @@ async function checkoutTest() {
 }
 async function goldSalesTest() {
   const session = { accountId: "account-a", jwt: "token", bindingVersion: 1 };
-  const localized = "سلام! می‌خواهم کاتا گولد بخرم.";
+  const localized =
+    "سلام، لطفاً برای خرید بستهٔ یک‌ماهه کاتا گولد به ۲۰۰ افغانی برایم فاکتور بفرستید.";
   const recipient = "+93700123456";
   const custom = "سلام! گولد می‌خواهم.\nممنون";
   let eligible = true;
@@ -510,7 +511,14 @@ async function goldSalesTest() {
   assert.equal(await open(), "app");
   read = () => ({ whatsapp_e164: recipient, message: "" });
   assert.equal(await open(), "app");
-  assert.deepEqual(chats, [[recipient, custom], [recipient, localized]]);
+  assert.deepEqual(
+    chats,
+    [
+      [recipient, localized],
+      [recipient, localized],
+    ],
+    "A shared message for older clients must not replace the selected plan or language",
+  );
   eligible = false;
   assert.equal(await open(), "ineligible");
   assert.equal(requests, 2);

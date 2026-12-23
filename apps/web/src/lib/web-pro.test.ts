@@ -10,14 +10,16 @@ import {
 import {
   createWebProCheckout,
   getWebProOrder,
-  getWebProSalesLink,
+  getWebProSalesPhone,
   getWebProStatus,
   parseWebProStatus,
+  selectedWebProPlan,
   validateWebProCheckoutURL,
   WEB_PRO_OFFERS,
   webProAccess,
   webProCanStartCheckout,
   webProReturnOrder,
+  webProSalesLink,
   type WebProStatus,
 } from "./web-pro";
 
@@ -174,9 +176,34 @@ test("checkout destination is exact-host HTTPS and signed URL encoding stays unc
     assert.throws(() => validateWebProCheckoutURL(value, hosts));
 });
 
-test("the Gold sales link uses the configured number and message without account credentials", async () => {
+test("a Gold invoice requires an explicit selection that still matches the displayed price", () => {
+  const [month, year] = WEB_PRO_OFFERS;
+  const monthly = { plan: month, renewal: false };
+  const yearly = { plan: { ...year }, renewal: false };
+  assert.equal(selectedWebProPlan(WEB_PRO_OFFERS, undefined, false, true), undefined);
+  assert.equal(selectedWebProPlan([year], undefined, false, true), undefined);
+  assert.equal(selectedWebProPlan(WEB_PRO_OFFERS, monthly, false, true), month);
+  assert.equal(selectedWebProPlan([year, month], yearly, false, true), year);
+  assert.equal(selectedWebProPlan([month], yearly, false, true), undefined);
+  const repriced = [{ ...month, amount_minor: 22550 }];
+  assert.equal(selectedWebProPlan(repriced, monthly, false, true), undefined);
+  assert.equal(selectedWebProPlan([], yearly, false, true), undefined);
+});
+
+test("a new purchase cannot turn into a renewal or survive an intervening checkout", () => {
+  const plan = WEB_PRO_OFFERS[1];
+  const pending = webProCanStartCheckout(true, "pending");
+  for (const renewal of [false, true]) {
+    const choice = { plan, renewal };
+    assert.equal(selectedWebProPlan(WEB_PRO_OFFERS, choice, renewal, true), plan);
+    assert.equal(selectedWebProPlan(WEB_PRO_OFFERS, choice, !renewal, true), undefined);
+    assert.equal(selectedWebProPlan(WEB_PRO_OFFERS, choice, renewal, pending), undefined);
+  }
+});
+
+test("the Gold sales link keeps the configured number without sharing account credentials or replacing the selected plan", async () => {
   await login();
-  const message = "سلام! I’d like Kaata Gold & its + features. 🤝";
+  const message = "Please activate the yearly plan.";
   globalThis.fetch = (async (url, init) => {
     assert.ok(String(url).endsWith("/v1/pro/sales-contact"));
     assert.equal(init?.credentials, "omit");
@@ -185,23 +212,57 @@ test("the Gold sales link uses the configured number and message without account
     return Response.json({ whatsapp_e164: "+12025550123", message });
   }) as typeof fetch;
 
-  const link = new URL(await getWebProSalesLink("Hello"));
+  const recipient = await getWebProSalesPhone();
+  const link = new URL(webProSalesLink(recipient, WEB_PRO_OFFERS[0], false, "en"));
   assert.equal(link.origin, "https://api.whatsapp.com");
   assert.equal(link.pathname, "/send/");
-  assert.equal(link.searchParams.get("phone"), "12025550123");
-  assert.equal(link.searchParams.get("text"), message);
+  assert.deepEqual(Object.fromEntries(link.searchParams), {
+    phone: "12025550123",
+    text: "Hi, I’d like to buy Kaata Gold for 1 month at 200 AFN. Please check my account and send an invoice.",
+  });
 });
 
-test("the Gold sales link accepts a localized fallback and refuses an invalid contact", async () => {
+test("Gold invoice drafts use the current price, language and renewal intent with the same recipient", async () => {
   globalThis.fetch = (async () =>
     Response.json({ whatsapp_e164: "+12025550123", message: "  " })) as typeof fetch;
-  const fallback = "سلام! غواړم کاټه ګولډ واخلم.";
-  const link = new URL(await getWebProSalesLink(fallback));
-  assert.equal(link.searchParams.get("text"), fallback);
+  const recipient = await getWebProSalesPhone();
+  const [month, year] = WEB_PRO_OFFERS;
+  for (const [lang, buy, renew, monthly, yearly, invoice] of [
+    ["en", "buy", "renew", "1 month at 225.5 AFN", "12 months at 2,000 AFN", "invoice"],
+    [
+      "fa",
+      "بخرم",
+      "تمدید کنم",
+      "۱ ماه به قیمت ۲۲۵٫۵ افغانی",
+      "۱۲ ماه به قیمت ۲٬۰۰۰ افغانی",
+      "فاکتور",
+    ],
+    [
+      "ps",
+      "واخلم",
+      "نوی کړم",
+      "۱ میاشتې لپاره په ۲۲۵٫۵ افغانیو",
+      "۱۲ میاشتو لپاره په ۲٬۰۰۰ افغانیو",
+      "بل",
+    ],
+  ] as const) {
+    for (const active of [true, false]) {
+      for (const plan of [{ ...month, amount_minor: 22550 }, year]) {
+        const link = new URL(webProSalesLink(recipient, plan, active, lang));
+        const draft = link.searchParams.get("text") ?? "";
+        assert.ok(draft.includes(invoice), draft);
+        assert.ok(draft.includes(plan.duration_months === 1 ? monthly : yearly), draft);
+        assert.ok(draft.includes(active ? renew : buy), draft);
+        assert.ok(!draft.includes(active ? buy : renew), draft);
+      }
+    }
+  }
+});
 
+test("an invalid sales number cannot open a WhatsApp invoice request", async () => {
   globalThis.fetch = (async () =>
     Response.json({ whatsapp_e164: "+12025550123@outside.invalid", message: "" })) as typeof fetch;
-  await assert.rejects(getWebProSalesLink(fallback), { code: "invalid_response" });
+  await assert.rejects(getWebProSalesPhone(), { code: "invalid_response" });
 });
 
 test("browser return only identifies an order and never trusts success flags", () => {

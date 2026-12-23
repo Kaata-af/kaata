@@ -232,14 +232,30 @@ test("UI language changes update document language/search copy while Persian soc
     },
     { document, window, navigator: { languages: ["en-US"] } },
   );
-  const render = () => {
-    const tree = app.I18nProvider({ children: null, pathname: window.location.pathname });
+  const render = (visit) => {
+    const tree = app.I18nProvider({ children: null, pathname: window.location.pathname, visit });
     const pending = effects;
     effects = [];
     pending.forEach((effect) => effect());
     return tree.props.value;
   };
   let context = render();
+  for (const lang of ["ps", "fa", "en"]) {
+    const url = new URL(`https://kaata.af/?lang=${lang}#pricing`);
+    context = render({ lang: language.pricingLinkLanguage(url), key: lang });
+    assert.equal(context.lang, lang);
+    assert.equal(document.documentElement.dir, lang === "en" ? "ltr" : "rtl");
+    assert.equal(context.t("pricing.pro.name"), app.TABLES[lang]["pricing.pro.name"]);
+    assert.equal(storage.get("kaata_lang"), "en");
+    assert.equal(render().lang, "en");
+  }
+  const visit = { lang: "ps", key: "visit-1" };
+  render(visit).setLang("fa");
+  assert.equal(render(visit).lang, "fa");
+  assert.equal(storage.get("kaata_lang"), "fa");
+  assert.equal(render({ lang: "ps", key: "visit-2" }).lang, "ps");
+  assert.equal(render().lang, "fa");
+  context = render();
   for (const lang of ["ps", "fa", "en"]) {
     context.setLang(lang);
     context = render();

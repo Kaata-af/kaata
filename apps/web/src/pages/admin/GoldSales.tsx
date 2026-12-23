@@ -52,7 +52,7 @@ export function GoldSales() {
       </a>
       <PageHeader
         title="Sales contact"
-        description="Choose the WhatsApp number and starting message customers see when they ask to buy Gold."
+        description="Choose where customers send WhatsApp requests for Gold invoices."
       />
       <Card>
         {query.isPending && <Skeleton className="h-44" />}
@@ -91,7 +91,7 @@ export function GoldSales() {
               </div>
               <div>
                 <label htmlFor="gold-sales-message" className="mb-1.5 block text-sm font-medium">
-                  Prewritten message
+                  Prewritten message for older apps
                 </label>
                 <textarea
                   id="gold-sales-message"
@@ -104,8 +104,9 @@ export function GoldSales() {
                   onChange={(event) => setDraft({ ...current, message: event.target.value })}
                 />
                 <p id="gold-sales-message-hint" className="mt-1.5 text-xs text-brand-muted">
-                  Up to 500 characters. Leave blank to use the default message in the customer’s app
-                  language.
+                  Only older apps without plan-specific requests use this message. Leave it blank
+                  for their local language default. Newer apps include the selected plan, price and
+                  purchase or renewal request automatically. Limit 500 characters.
                 </p>
               </div>
             </fieldset>

@@ -79,6 +79,7 @@ function fixture(raw: string | null) {
   const block = ({ children }: { children?: React.ReactNode }) =>
     React.createElement("div", null, children);
   const home = evaluateModule("./Home.tsx", browser, {
+    "react-router-dom": { useLocation: () => browser.location },
     "../components/AppOpening": evaluateModule("../components/AppOpening.tsx", browser, {
       "../lib/i18n": { useI18n: () => ({ lang: "en" }) },
       "./BrandLogo": { BrandLogo: block },
@@ -98,12 +99,15 @@ function fixture(raw: string | null) {
     },
     "../components/ShopFeatures": { ShopFeatures: block, TeamAccess: block },
     "../components/Marketing": { DownloadLink: block },
-    "../components/Pricing": { Pricing: block },
+    "../components/Pricing": {
+      Pricing: () => React.createElement("section", { id: "pricing" }),
+    },
     "../components/Hero": {
       Hero: () => React.createElement("h1", null, "Marketing landing hero"),
     },
     "../components/SiteChrome": { SiteFooter: block, SiteHeader: block },
     "../lib/i18n": { useI18n: () => ({ lang: "en", t: (key: string) => key }) },
+    "../lib/language": evaluateModule("../lib/language.ts", browser, {}),
     "../lib/web-auth": auth,
     "../lib/web-routes": routes,
   });
@@ -119,6 +123,25 @@ function fixture(raw: string | null) {
     observation: () => observation,
   };
 }
+
+test("a deliberate Gold banner visit keeps the pricing comparison open even when signed in", () => {
+  for (const lang of ["fa", "ps", "en"]) {
+    const f = fixture(savedSession());
+    f.browser.location.search = `?lang=${lang}`;
+    f.browser.location.hash = "#pricing";
+    assert.match(f.render(), /<section id="pricing"/);
+    f.effects();
+    f.browser.dispatchEvent(new Event("focus"));
+    assert.match(f.render(), /<section id="pricing"/);
+    f.effects();
+    assert.deepEqual(f.destinations, []);
+    f.browser.location.search = "";
+    f.browser.location.hash = "";
+    assert.match(f.render(), /Opening Kaata/);
+    f.effects();
+    assert.deepEqual(f.destinations, ["/app"]);
+  }
+});
 
 test("a valid saved sign-in replaces the whole document once without rendering marketing", () => {
   const f = fixture(savedSession());

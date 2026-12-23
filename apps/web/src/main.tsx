@@ -22,6 +22,7 @@ import "@fontsource/vazirmatn/700.css";
 import { App } from "./App";
 import { MobileHesabPay } from "./pages/MobileHesabPay";
 import { I18nProvider, useI18n } from "./lib/i18n";
+import { pricingLinkLanguage } from "./lib/language";
 import "./globals.css";
 
 // A deploy can replace a lazy route chunk while a tab still has the previous
@@ -113,9 +114,13 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { hasError: bo
 }
 
 function RoutedApp() {
-  const { pathname } = useLocation();
+  const location = useLocation();
+  const lang = pricingLinkLanguage(location);
   return (
-    <I18nProvider pathname={pathname}>
+    <I18nProvider
+      pathname={location.pathname}
+      visit={lang ? { lang, key: location.key } : undefined}
+    >
       <AppErrorBoundary>
         <App />
       </AppErrorBoundary>

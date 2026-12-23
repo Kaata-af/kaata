@@ -1,6 +1,28 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { detectLanguage, isRtlLanguage, languageForLocale } from "./language.ts";
+import {
+  detectLanguage,
+  isRtlLanguage,
+  languageForLocale,
+  pricingLinkLanguage,
+} from "./language.ts";
+
+test("only canonical localized Gold comparison links set a one-visit language", () => {
+  for (const lang of ["en", "fa", "ps"])
+    assert.equal(pricingLinkLanguage(new URL(`https://kaata.af/?lang=${lang}#pricing`)), lang);
+  for (const path of [
+    "/",
+    "/#pricing",
+    "/?lang=ps",
+    "/?lang=fa#product",
+    "/?lang=fa&lang=ps#pricing",
+    "/?lang=de#pricing",
+    "/?lang=fa&next=/app#pricing",
+    "/app?lang=fa#pricing",
+    "/inventory?lang=ps#pricing",
+  ])
+    assert.equal(pricingLinkLanguage(new URL(path, "https://kaata.af")), undefined, path);
+});
 
 test("Pashto, Dari and English locale tags normalize consistently", () => {
   for (const tag of ["ps", "ps-AF", "PS_af", " ps-AF "]) assert.equal(languageForLocale(tag), "ps");

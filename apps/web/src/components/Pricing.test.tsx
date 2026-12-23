@@ -6,6 +6,21 @@ import { I18nProvider, TABLES } from "../lib/i18n";
 import { WEB_ROUTES } from "../lib/web-routes";
 import { Pricing } from "./Pricing";
 
+test("Gold banner visitors see the Gold price and benefits before the long Free list", () => {
+  const html = renderToStaticMarkup(
+    <I18nProvider>
+      <MemoryRouter>
+        <Pricing fromGoldBanner />
+      </MemoryRouter>
+    </I18nProvider>,
+  );
+  assert.match(html, /What does Kaata Gold add\?/);
+  const gold = html.split(/<h3[^>]*>Kaata Free<\/h3>/)[0];
+  assert.match(gold, /Kaata Gold<\/h3>.*200.*2,000.*Manage inventory.*Choose a Gold plan/);
+  assert.ok(gold.includes(WEB_ROUTES.subscription));
+  assert.doesNotMatch(html, /wa\.me|api\.whatsapp\.com/);
+});
+
 test("the public plans distinguish individual dashboards and income from Gold features", () => {
   const html = renderToStaticMarkup(
     <I18nProvider>
@@ -23,6 +38,7 @@ test("the public plans distinguish individual dashboards and income from Gold fe
   assert.match(pro, /4 photos/);
   assert.match(pro, /gold and silver/);
   assert.match(pro, /Manage inventory/);
+  assert.match(pro, /request an invoice on WhatsApp or pay online with HesabPay/);
   assert.doesNotMatch(pro, /Transfer between customer accounts/);
   assert.match(pro, /charts across all your Kaatas/);
   assert.match(pro, /voice note of up to 2 minutes/);

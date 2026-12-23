@@ -57,6 +57,7 @@ const en = {
   // Pricing
   "pricing.eyebrow": "Simple pricing",
   "pricing.title": "Keep your everyday ledger for free.",
+  "pricing.banner.title": "What does Kaata Gold add?",
   "pricing.body":
     "Track customers, share tallies and check each Kaata’s dashboard for free. Gold adds inventory and a dashboard for all your Kaatas.",
   "pricing.free.badge": "Free forever",
@@ -82,14 +83,15 @@ const en = {
   "pricing.pro.month": "month",
   "pricing.pro.year": "year",
   "pricing.pro.or": "or",
-  "pricing.pro.account": "Buy Gold on WhatsApp or pay in Afghanis (AFN) through HesabPay.",
+  "pricing.pro.account":
+    "Choose a plan, then request an invoice on WhatsApp or pay online with HesabPay.",
   "pricing.pro.item1": "Attach up to 4 photos to each tally",
   "pricing.pro.item2": "Record one voice note of up to 2 minutes per tally",
   "pricing.pro.item3": "Keep gold and silver accounts",
   "pricing.pro.item4": "Manage inventory and track stock levels",
   "pricing.pro.item5": "See charts across all your Kaatas in one dashboard",
   "pricing.pro.payment": "Pay in advance for one month or one year. You choose when to renew.",
-  "pricing.pro.cta": "View Kaata Gold",
+  "pricing.pro.cta": "Choose a Gold plan",
   "pricing.pro.viewing":
     "Anyone with access to a tally can open its attachments for free. You can include photos and voice notes when sharing a bill link.",
   "pricing.reassurance.title": "What happens when Gold ends?",
@@ -327,6 +329,7 @@ const fa: Record<keyof typeof en, string> = {
   // Pricing
   "pricing.eyebrow": "قیمت‌گذاری ساده",
   "pricing.title": "حساب‌های روزمره‌تان را رایگان ثبت کنید.",
+  "pricing.banner.title": "کاتا گولد چه امکانات بیشتری دارد؟",
   "pricing.body":
     "ثبت مشتریان، شریک ساختن حساب‌ها و دیدن داشبورد هر کاتا رایگان است. با گولد می‌توانید موجودی را مدیریت کنید و همهٔ کاتاها را یکجا ببینید.",
   "pricing.free.badge": "همیشه رایگان",
@@ -352,14 +355,15 @@ const fa: Record<keyof typeof en, string> = {
   "pricing.pro.month": "ماه",
   "pricing.pro.year": "سال",
   "pricing.pro.or": "یا",
-  "pricing.pro.account": "گولد را در واتساپ بخرید یا از طریق حساب‌پی به افغانی پرداخت کنید.",
+  "pricing.pro.account":
+    "یک بسته را انتخاب کنید، سپس در واتساپ فاکتور بخواهید یا با حساب‌پی آنلاین پرداخت کنید.",
   "pricing.pro.item1": "افزودن تا ۴ عکس به هر ثبت",
   "pricing.pro.item2": "ضبط یک پیام صوتی تا ۲ دقیقه برای هر ثبت",
   "pricing.pro.item3": "حساب طلا و نقره",
   "pricing.pro.item4": "مدیریت موجودی و پیگیری مقدار اجناس",
   "pricing.pro.item5": "داشبورد یکجا با نمودارهای همهٔ کاتاها",
   "pricing.pro.payment": "هزینۀ یک ماه یا یک سال را پیشاپیش می‌پردازید. زمان تمدید با خودتان است.",
-  "pricing.pro.cta": "دیدن کاتا گولد",
+  "pricing.pro.cta": "انتخاب بستهٔ گولد",
   "pricing.pro.viewing":
     "هر کسی که به یک ثبت دسترسی دارد، می‌تواند پیوست‌های آن را رایگان باز کند. هنگام فرستادن لینک بل می‌توانید عکس‌ها و پیام‌های صوتی را هم شریک سازید.",
   "pricing.reassurance.title": "پس از پایان گولد چه می‌شود؟",
@@ -598,6 +602,7 @@ const ps: Record<keyof typeof en, string> = {
   // Pricing
   "pricing.eyebrow": "ساده بیې",
   "pricing.title": "خپل ورځني حسابونه وړیا ثبت کړئ.",
+  "pricing.banner.title": "کاټه ګولډ کومې نورې اسانتیاوې لري؟",
   "pricing.body":
     "پېرودونکي ثبت کړئ، راکړې ورکړې شریکې کړئ او د هرې کاټا ډشبورډ وړیا وګورئ. په ګولډ کې د توکو حساب او د ټولو کاټاګانو ګډ ډشبورډ هم شته.",
   "pricing.free.badge": "د تل لپاره وړیا",
@@ -623,7 +628,8 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.pro.month": "میاشت",
   "pricing.pro.year": "کال",
   "pricing.pro.or": "یا",
-  "pricing.pro.account": "ګولډ په واټس‌اپ کې واخلئ یا د حساب‌پي له لارې په افغانیو پیسې ورکړئ.",
+  "pricing.pro.account":
+    "یو پلان وټاکئ، بیا په واټس‌اپ کې بل وغواړئ یا د حساب‌پي له لارې آنلاین پیسې ورکړئ.",
   "pricing.pro.item1": "له هرې راکړې ورکړې سره تر ۴ انځورونو پورې نښلول",
   "pricing.pro.item2": "د هرې راکړې ورکړې لپاره تر ۲ دقیقو پورې یو غږیز پیغام ثبتول",
   "pricing.pro.item3": "د سرو او سپینو زرو حساب",
@@ -631,7 +637,7 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.pro.item5": "د ټولو کاټاګانو چارټونه په یوه ګډ ډشبورډ کې",
   "pricing.pro.payment":
     "د یوې میاشتې یا یوه کال پیسې مخکې ورکوئ. د ګډون د نوي کولو وخت پخپله ټاکئ.",
-  "pricing.pro.cta": "کاټه ګولډ وګورئ",
+  "pricing.pro.cta": "د ګولډ پلان وټاکئ",
   "pricing.pro.viewing":
     "هر څوک چې راکړه ورکړه لیدلی شي، ضمیمې یې هم وړیا پرانیستلی شي. د بل د لینک لېږلو پر مهال انځورونه او غږیز پیغامونه هم ورسره شریکولی شئ.",
   "pricing.reassurance.title": "د ګولډ له پای وروسته څه کېږي؟",
@@ -861,11 +867,19 @@ const I18nContext = createContext<I18nValue | null>(null);
 export function I18nProvider({
   children,
   pathname = "/",
+  visit,
 }: {
   children: ReactNode;
   pathname?: string;
+  visit?: { lang: Lang; key: string };
 }) {
-  const [lang, setLangState] = useState<Lang>(detectInitialLang);
+  const [preference, setPreference] = useState<{ lang: Lang; chosenOn?: string }>(() => ({
+    lang: detectInitialLang(),
+  }));
+  // A banner only supplies a language for its own history entry. A manual
+  // language change still takes precedence and persists as usual.
+  const visitKey = visit?.key;
+  const lang = visit && preference.chosenOn !== visitKey ? visit.lang : preference.lang;
 
   // Keep the document element in sync so native form controls, text
   // alignment defaults, scrollbars and the title all follow the language.
@@ -892,14 +906,17 @@ export function I18nProvider({
       ?.setAttribute("content", page ? copy[`${page}.sub`] : copy["hero.sub"]);
   }, [lang, pathname]);
 
-  const setLang = useCallback((next: Lang) => {
-    try {
-      window.localStorage.setItem(LANG_KEY, next);
-    } catch {
-      // per-session only
-    }
-    setLangState(next);
-  }, []);
+  const setLang = useCallback(
+    (next: Lang) => {
+      try {
+        window.localStorage.setItem(LANG_KEY, next);
+      } catch {
+        // per-session only
+      }
+      setPreference({ lang: next, chosenOn: visitKey });
+    },
+    [visitKey],
+  );
 
   const value = useMemo<I18nValue>(
     () => ({

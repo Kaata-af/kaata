@@ -35,7 +35,7 @@ const questions = [
   ["pricing.reassurance.title", "pricing.reassurance.body"],
 ] as const;
 
-export function Pricing() {
+export function Pricing({ fromGoldBanner = false }: { fromGoldBanner?: boolean }) {
   const { t } = useI18n();
   return (
     <section
@@ -45,15 +45,15 @@ export function Pricing() {
     >
       <div className="mx-auto max-w-6xl px-5 py-16 sm:px-8 md:py-24">
         <h2 id="pricing-title" className="market-title text-balance text-center">
-          {t("pricing.title")}
+          {t(fromGoldBanner ? "pricing.banner.title" : "pricing.title")}
         </h2>
         <p className="mx-auto mt-4 max-w-2xl text-balance text-center leading-relaxed text-neutral-600 md:text-lg">
           {t("pricing.body")}
         </p>
 
         <div className="mt-10 grid gap-5 md:grid-cols-2 md:gap-y-0">
-          <Plan tier="free" />
-          <Plan tier="pro" />
+          <Plan tier={fromGoldBanner ? "pro" : "free"} />
+          <Plan tier={fromGoldBanner ? "free" : "pro"} />
         </div>
         <ProductComparison />
 

@@ -13,14 +13,12 @@ async function readSalesContact() {
       signal: controller.signal,
     });
     if (!response.ok) throw Error("sales_contact_unavailable");
-    const contact = await response.json();
-    if (
-      typeof contact?.whatsapp_e164 !== "string" ||
-      !/^\+[1-9][0-9]{7,14}$/.test(contact.whatsapp_e164) ||
-      typeof contact.message !== "string"
-    )
+    const phone: unknown = (await response.json())?.whatsapp_e164;
+    if (typeof phone !== "string" || !/^\+[1-9][0-9]{7,14}$/.test(phone))
       throw Error("invalid_sales_contact");
-    return { recipient: contact.whatsapp_e164, message: contact.message.trim() };
+    // The legacy message is shared across all languages and plans. Only the
+    // destination is configurable for a customer-reviewed invoice request.
+    return phone;
   } finally {
     clearTimeout(timer);
   }
@@ -28,14 +26,14 @@ async function readSalesContact() {
 
 export async function openGoldSalesWhatsApp(
   session: SessionSnapshot,
-  defaultMessage: string,
+  invoiceRequest: string,
   canOpen: () => boolean,
 ) {
   if (!(await canCheckout())) return "ineligible";
   if (!canOpen()) return "cancelled";
-  const contact = await readSalesContact();
+  const recipient = await readSalesContact();
   await applyForCurrentSession(session, async () => {});
   if (!canOpen()) return "cancelled";
-  const result = await openWhatsAppChat(contact.recipient, contact.message || defaultMessage, canOpen);
+  const result = await openWhatsAppChat(recipient, invoiceRequest, canOpen);
   return !canOpen() && result === "failed" ? "cancelled" : result;
 }

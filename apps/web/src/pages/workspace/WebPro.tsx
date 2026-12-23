@@ -9,16 +9,19 @@ import { openWebRouteDialog } from "../../lib/web-route-dialog";
 import {
   createWebProCheckout,
   getWebProOrder,
-  getWebProSalesLink,
+  getWebProSalesPhone,
   getWebProStatus,
-  WEB_PRO_OFFERS,
+  selectedWebProPlan,
   webProAccess,
+  webProAmount,
   webProCanStartCheckout,
+  webProSalesLink,
   validateWebProCheckoutURL,
   webProReturnOrder,
   type WebProCheckout,
   type WebProOrder,
   type WebProPlan,
+  type WebProSelection,
   type WebProStatus,
 } from "../../lib/web-pro";
 import { Icon } from "./WorkspaceUI";
@@ -60,13 +63,14 @@ const copies = {
     save: "Save {amount}",
     total: "Total",
     currentPlan: "Current plan",
-    prepaid: "HesabPay plans are prepaid and renew manually.",
+    prepaid: "Pay once for the period you choose. Renew only when you want to.",
     choose: "Choose your plan",
     pay: "Subscribe with HesabPay",
     extend: "Extend with HesabPay",
-    buyWhatsApp: "Buy Gold on WhatsApp",
-    renewWhatsApp: "Renew Gold on WhatsApp",
-    salesMessage: "Hello! I’d like to buy Kaata Gold. Can you help me get started?",
+    buyWhatsApp: "Request an invoice on WhatsApp",
+    renewWhatsApp: "Request a renewal invoice on WhatsApp",
+    salesHint:
+      "Review and send the draft in WhatsApp. We’ll check your Kaata account and send an invoice before you pay.",
     salesLoading: "Loading WhatsApp contact…",
     salesUnavailable: "Couldn’t load the Gold sales contact.",
     salesRetry: "Retry WhatsApp contact",
@@ -75,7 +79,8 @@ const copies = {
     checkoutReady: "Your checkout is ready.",
     secure: "Complete payment on HesabPay’s secure checkout.",
     checkoutPeriod: "Your selected plan",
-    notReady: "HesabPay payments are being set up. Check back later to subscribe.",
+    notReady: "HesabPay is currently unavailable.",
+    noOffers: "No plans are available right now. Please check again later.",
     loading: "Loading subscription…",
     error: "Subscription details could not load. Your web access is still available.",
     checkoutError: "Checkout could not be prepared. Try again or check your subscription status.",
@@ -120,13 +125,14 @@ const copies = {
     save: "{amount} صرفه‌جویی",
     total: "مجموع",
     currentPlan: "اشتراک فعلی",
-    prepaid: "پرداخت از طریق حساب‌پی پیشاپیش است و تمدید خودکار ندارد.",
+    prepaid: "هزینۀ بستۀ انتخابی را یک‌بار می‌پردازید. تمدید خودکار ندارد.",
     choose: "اشتراک خود را انتخاب کنید",
     pay: "خرید اشتراک با حساب‌پی",
     extend: "تمدید از طریق حساب‌پی",
-    buyWhatsApp: "خرید گولد در واتساپ",
-    renewWhatsApp: "تمدید گولد در واتساپ",
-    salesMessage: "سلام! می‌خواهم کاتا گولد بخرم. می‌توانید راهنمایی‌ام کنید؟",
+    buyWhatsApp: "درخواست فاکتور در واتساپ",
+    renewWhatsApp: "درخواست فاکتور تمدید در واتساپ",
+    salesHint:
+      "پیام آماده را در واتساپ بخوانید و بفرستید. پیش از پرداخت، حساب کاتای شما را بررسی می‌کنیم و فاکتور می‌فرستیم.",
     salesLoading: "در حال دریافت شمارۀ واتساپ…",
     salesUnavailable: "شمارۀ فروش گولد دریافت نشد.",
     salesRetry: "دریافت دوبارۀ شمارۀ واتساپ",
@@ -135,7 +141,8 @@ const copies = {
     checkoutReady: "صفحۀ پرداخت شما آماده است.",
     secure: "پرداخت را در صفحۀ امن حساب‌پی تکمیل کنید.",
     checkoutPeriod: "اشتراک انتخاب‌شدۀ شما",
-    notReady: "پرداخت با حساب‌پی در حال آماده‌سازی است. برای خرید اشتراک بعداً سر بزنید.",
+    notReady: "پرداخت با حساب‌پی فعلاً در دسترس نیست.",
+    noOffers: "فعلاً بسته‌ای در دسترس نیست. لطفاً بعداً دوباره بررسی کنید.",
     loading: "اشتراک بارگذاری می‌شود…",
     error: "جزئیات اشتراک بارگذاری نشد. دسترسی شما به وب همچنان باز است.",
     checkoutError: "صفحۀ پرداخت آماده نشد. دوباره کوشش کنید یا وضعیت اشتراک را بررسی کنید.",
@@ -179,13 +186,14 @@ const copies = {
     save: "{amount} سپما",
     total: "ټولټال",
     currentPlan: "اوسنی ګډون",
-    prepaid: "د حساب‌پی له لارې پیسې مخکې ورکوئ او ګډون په خپله نه نوي کېږي.",
+    prepaid: "د ټاکلې مودې لپاره یو ځل پیسې ورکوئ. ګډون په خپله نه نوي کېږي.",
     choose: "خپل ګډون وټاکئ",
     pay: "د حساب‌پی له لارې ګډون",
     extend: "د حساب‌پی له لارې تمدید",
-    buyWhatsApp: "په واټس‌اپ کې ګولډ واخلئ",
-    renewWhatsApp: "په واټس‌اپ کې ګولډ نوی کړئ",
-    salesMessage: "سلام! غواړم کاټه ګولډ واخلم. مرسته راسره کولای شئ؟",
+    buyWhatsApp: "په واټس‌اپ کې بل وغواړئ",
+    renewWhatsApp: "په واټس‌اپ کې د تمدید بل وغواړئ",
+    salesHint:
+      "چمتو شوی پیغام په واټس‌اپ کې ولولئ او واستوئ. له تادیې مخکې به ستاسو د کاټې حساب وګورو او بل به درولېږو.",
     salesLoading: "د واټس‌اپ شمېره رااخیستل کېږي…",
     salesUnavailable: "د ګولډ د پلور شمېره ترلاسه نه شوه.",
     salesRetry: "د واټس‌اپ شمېرې لپاره بیا هڅه وکړئ",
@@ -194,7 +202,8 @@ const copies = {
     checkoutReady: "ستاسو د پیسو پاڼه چمتو ده.",
     secure: "پیسې د حساب‌پی په خوندي پاڼه کې ورکړئ.",
     checkoutPeriod: "ستاسو ټاکل شوی ګډون",
-    notReady: "د حساب‌پی تادیات چمتو کېږي. د ګډون لپاره وروسته بیا راشئ.",
+    notReady: "اوس د حساب‌پی له لارې تادیه نشته.",
+    noOffers: "اوس کوم پلان نشته. مهرباني وکړئ وروسته بیا وګورئ.",
     loading: "ګډون بارېږي…",
     error: "د ګډون معلومات بار نه شول. وېب ته ستاسو لاسرسی لا هم شته.",
     checkoutError: "د پیسو پاڼه چمتو نه شوه. بیا هڅه وکړئ یا د ګډون حالت وګورئ.",
@@ -229,11 +238,7 @@ function expiresAt(value: string, lang: Lang) {
 }
 
 function formatPrice(minor: number, lang: Lang) {
-  const amount = new Intl.NumberFormat(locale(lang), {
-    numberingSystem: lang === "en" ? "latn" : "arabext",
-    maximumFractionDigits: 2,
-  }).format(minor / 100);
-  return `${amount} AFN`;
+  return `${webProAmount(minor, lang)} AFN`;
 }
 
 function ExternalArrow() {
@@ -261,9 +266,9 @@ function PlanOptions({
   onSelect,
 }: {
   offers: readonly WebProPlan[];
-  plan: WebProPlan;
+  plan?: WebProPlan;
   disabled: boolean;
-  onSelect: (id: WebProPlan["id"]) => void;
+  onSelect: (plan: WebProPlan) => void;
 }) {
   const { lang } = useI18n();
   const c = copies[lang];
@@ -276,15 +281,15 @@ function PlanOptions({
         return (
           <label
             key={offer.id}
-            className={`web-pro-plan ${plan.id === offer.id ? "is-selected" : ""}`}
+            className={`web-pro-plan ${plan?.id === offer.id ? "is-selected" : ""}`}
           >
             <input
               type="radio"
               name="web-pro-plan"
               value={offer.id}
-              checked={plan.id === offer.id}
+              checked={plan?.id === offer.id}
               disabled={disabled}
-              onChange={() => onSelect(offer.id)}
+              onChange={() => onSelect(offer)}
             />
             <span className="web-pro-plan-name">
               {yearly ? c.yearly : c.monthly}
@@ -318,29 +323,31 @@ function PlanLoading({ label }: { label: string }) {
 }
 
 function WebProSalesAction({
-  copy,
+  plan,
   active,
   disabled,
 }: {
-  copy: (typeof copies)[Lang];
+  plan: WebProPlan;
   active: boolean;
   disabled: boolean;
 }) {
+  const { lang } = useI18n();
+  const copy = copies[lang];
   const [attempt, setAttempt] = useState(0);
-  const [contact, setContact] = useState<{ attempt: number; href: string | null }>();
+  const [contact, setContact] = useState<{ attempt: number; phone: string | null }>();
 
   useEffect(() => {
     const controller = new AbortController();
-    void getWebProSalesLink(copy.salesMessage, controller.signal).then(
-      (href) => {
-        if (!controller.signal.aborted) setContact({ attempt, href });
+    void getWebProSalesPhone(controller.signal).then(
+      (phone) => {
+        if (!controller.signal.aborted) setContact({ attempt, phone });
       },
       () => {
-        if (!controller.signal.aborted) setContact({ attempt, href: null });
+        if (!controller.signal.aborted) setContact({ attempt, phone: null });
       },
     );
     return () => controller.abort();
-  }, [attempt, copy.salesMessage]);
+  }, [attempt]);
 
   const label = active ? copy.renewWhatsApp : copy.buyWhatsApp;
   if (contact?.attempt !== attempt)
@@ -351,7 +358,7 @@ function WebProSalesAction({
         <ExternalArrow />
       </button>
     );
-  if (!contact.href)
+  if (!contact.phone)
     return (
       <div>
         <p className="web-pro-payment-note" role="status">
@@ -367,17 +374,27 @@ function WebProSalesAction({
         </button>
       </div>
     );
-  if (disabled)
-    return (
-      <button type="button" className="web-pro-primary" disabled>
-        {label} <ExternalArrow />
-      </button>
-    );
-
   return (
-    <a className="web-pro-primary" href={contact.href} target="_blank" rel="noopener noreferrer">
-      {label} <ExternalArrow />
-    </a>
+    <>
+      {disabled ? (
+        <button type="button" className="web-pro-primary" disabled>
+          {label} <ExternalArrow />
+        </button>
+      ) : (
+        <a
+          className="web-pro-primary"
+          href={webProSalesLink(contact.phone, plan, active, lang)}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-describedby="web-pro-sales-hint"
+        >
+          {label} <ExternalArrow />
+        </a>
+      )}
+      <p id="web-pro-sales-hint" className="web-pro-prepaid">
+        {copy.salesHint}
+      </p>
+    </>
   );
 }
 
@@ -434,7 +451,7 @@ export function WebProPage({ session, returnPath }: { session: WebSession; retur
   const location = useLocation();
   const dialog = useRef<HTMLDialogElement>(null);
   const { status, loading, failed, refresh, access } = useWebProStatus(session);
-  const [selected, setSelected] = useState<WebProPlan["id"]>("web_pro_monthly");
+  const [selected, setSelected] = useState<WebProSelection>();
   const [busy, setBusy] = useState(false);
   const [checkoutError, setCheckoutError] = useState("");
   const [returnOrder] = useState(() => webProReturnOrder(location.search));
@@ -447,8 +464,7 @@ export function WebProPage({ session, returnPath }: { session: WebSession; retur
   const requestID = useRef<string | null>(null);
   const checkoutRequest = useRef<AbortController | null>(null);
   const reflectedOrder = useRef<string | null>(null);
-  const offers = status?.plans.length ? status.plans : WEB_PRO_OFFERS;
-  const plan = offers.find((offer) => offer.id === selected) ?? offers[0];
+  const offers = status?.plans ?? [];
   const active = access === "active";
   const store = status?.active_store;
   const storeManaged = !!store || status?.store_pending;
@@ -480,6 +496,16 @@ export function WebProPage({ session, returnPath }: { session: WebSession; retur
       currentOrder?.can_start_new_checkout,
       replacement === trackedOrderID,
     );
+  const plan = selectedWebProPlan(offers, selected, active, canStartCheckout);
+  // Drop the old choice even if a pending order disappears before its lookup
+  // finishes, or a previously withdrawn price becomes available again.
+  useLayoutEffect(() => {
+    if (selected && !plan) {
+      setSelected(undefined);
+      requestID.current = null;
+      setCheckoutError("");
+    }
+  }, [selected, plan]);
   let preparedCheckout: WebProCheckout | null = null;
   if (
     status &&
@@ -544,7 +570,6 @@ export function WebProPage({ session, returnPath }: { session: WebSession; retur
         setMissingOrderID(null);
         if (reflectedOrder.current !== trackedOrderID) {
           reflectedOrder.current = trackedOrderID;
-          setSelected(next.plan_id);
           setReplacement(null);
         }
         if (next.status === "paid") {
@@ -752,13 +777,13 @@ export function WebProPage({ session, returnPath }: { session: WebSession; retur
                         </label>
                       </div>
                     )}
-                    {!review && (
+                    {!review && offers.length > 0 && (
                       <PlanOptions
                         offers={offers}
                         plan={plan}
-                        disabled={busy || !canStartCheckout}
-                        onSelect={(id) => {
-                          setSelected(id);
+                        disabled={busy || loading || failed || !canStartCheckout}
+                        onSelect={(offer) => {
+                          setSelected({ plan: offer, renewal: active });
                           requestID.current = null;
                           setCheckoutError("");
                         }}
@@ -773,7 +798,12 @@ export function WebProPage({ session, returnPath }: { session: WebSession; retur
                         <bdi dir="ltr">{formatPrice(total.amount_minor, lang)}</bdi>
                       </div>
                     )}
-                    {!status.checkout_ready && !failed && !review && (
+                    {!review && !failed && !offers.length && (
+                      <p className="web-pro-payment-note" role="status">
+                        {c.noOffers}
+                      </p>
+                    )}
+                    {plan && !status.checkout_ready && !failed && !review && (
                       <p className="web-pro-payment-note">{c.notReady}</p>
                     )}
                     {checkoutError && (
@@ -781,10 +811,9 @@ export function WebProPage({ session, returnPath }: { session: WebSession; retur
                         {checkoutError}
                       </p>
                     )}
-                    {offerWhatsApp && (
+                    {offerWhatsApp && plan && (
                       <WebProSalesAction
-                        key={lang}
-                        copy={c}
+                        plan={plan}
                         active={active}
                         disabled={loading || busy || failed}
                       />
@@ -812,28 +841,27 @@ export function WebProPage({ session, returnPath }: { session: WebSession; retur
                         <p className="web-pro-prepaid">{c.secure}</p>
                       </>
                     ) : (
-                      !review && (
+                      !review &&
+                      offers.length > 0 && (
                         <>
-                          <button
-                            type="button"
-                            className={
-                              offerWhatsApp
-                                ? "web-pro-primary web-pro-secondary"
-                                : "web-pro-primary"
-                            }
-                            disabled={
-                              !status.checkout_ready ||
-                              loading ||
-                              busy ||
-                              failed ||
-                              !canStartCheckout
-                            }
-                            onClick={() => void prepareCheckout()}
-                          >
-                            <Icon name="subscription" />
-                            {busy ? c.preparing : hasPaidTime ? c.extend : c.pay}
-                          </button>
-                          <p className="web-pro-prepaid">{c.prepaid}</p>
+                          {plan && status.checkout_ready && (
+                            <button
+                              type="button"
+                              className={
+                                offerWhatsApp
+                                  ? "web-pro-primary web-pro-secondary"
+                                  : "web-pro-primary"
+                              }
+                              disabled={loading || busy || failed || !canStartCheckout}
+                              onClick={() => void prepareCheckout()}
+                            >
+                              <Icon name="subscription" />
+                              {busy ? c.preparing : hasPaidTime ? c.extend : c.pay}
+                            </button>
+                          )}
+                          <p className="web-pro-prepaid">
+                            {!plan && status.checkout_ready ? t("pricing.pro.account") : c.prepaid}
+                          </p>
                         </>
                       )
                     )}

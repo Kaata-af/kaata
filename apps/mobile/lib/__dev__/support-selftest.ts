@@ -632,7 +632,11 @@ async function sponsorPlacementChecks() {
   hideAdIndicator = true;
   const firstParty = (await fresh.poll())?.banner.slides[0];
   assert.equal(firstParty?.hide_ad_indicator, true, "A fresh decision can hide the ad indicator");
-  assert.equal(firstParty?.tracking_id, animated?.tracking_id, "Disclosure does not affect tracking");
+  assert.equal(
+    firstParty?.tracking_id,
+    animated?.tracking_id,
+    "Disclosure does not affect tracking",
+  );
   assert.deepEqual(downloads, [[poster]], "Changing disclosure retains cached media");
   for (const value of [false, null, "true", 1, undefined]) {
     hideAdIndicator = value;
@@ -735,6 +739,7 @@ async function sponsorCarouselChecks() {
   language.setLocale("en");
   const hooks = uiHooks();
   const urls: string[] = [];
+  const routes: string[] = [];
   const intervals = new Set<() => void>();
   const timers = new Set<() => void>();
   const events: string[][] = [];
@@ -775,7 +780,11 @@ async function sponsorCarouselChecks() {
     {
       react: { ...hooks.react, useLayoutEffect: hooks.react.useEffect },
       "@expo/vector-icons": { Ionicons: "Icon" },
-      "expo-router": { useIsFocused: () => true },
+      "expo-router": {
+        useIsFocused: () => true,
+        useRouter: () => ({ navigate: (route: string) => routes.push(route) }),
+      },
+      "../constants/env": { SUPPORT_WHATSAPP_E164 },
       "react/jsx-runtime": { jsx, jsxs: jsx },
       "react-native": {
         Platform: { OS: "android" },
@@ -1163,6 +1172,48 @@ async function sponsorCarouselChecks() {
   assert.deepEqual(events.slice(priorEvents), [[slides[1].tracking_id, "impression"]]);
   assert.equal(intervals.size, 0, "The carousel pauses while the player is open");
   players[0].props.onClose();
+  beforeOpen = () => {};
+  const original = slides[1].destination_url;
+  const legacy = [
+    "Salaam alaikum, I want to get the kaata gold subscription!",
+    "سلام! بسته کاتا گولد میخواهم",
+    "سلام! زه د کاتا ګولډ بسته غواړم.",
+  ];
+  const support = `https://wa.me/${SUPPORT_WHATSAPP_E164.slice(1)}?text=`;
+  for (const [i, lang] of (["en", "fa", "ps"] as const).entries()) {
+    language.setLocale(lang);
+    for (const destination of [
+      `https://kaata.af/?lang=${lang}#pricing`,
+      support + encodeURIComponent(legacy[i]),
+    ]) {
+      Object.assign(slides[1], {
+        video_url: undefined,
+        hide_ad_indicator: true,
+        destination_url: destination,
+      });
+      const comparison = hooks.render();
+      assert.equal(link(comparison).props.accessibilityLabel, language.t("sponsorBanner.gold"));
+      assert.ok(nodes(comparison).some((n) => n.props.testID === "home-gold-compare"));
+      await link(comparison).props.onPress();
+      assert.equal(routes.pop(), "/pro");
+      assert.equal(
+        urls.length,
+        priorLinks,
+        "A Gold banner tap must not open WhatsApp or a browser",
+      );
+    }
+  }
+  for (const destination of [
+    support + "Hello",
+    "https://kaata.af.example.invalid/?lang=fa#pricing",
+    "https://wa.me/93700000000?text=" + encodeURIComponent(legacy[0]),
+  ]) {
+    slides[1].destination_url = destination;
+    await link(hooks.render()).props.onPress();
+    assert.equal(urls.at(-1), destination);
+    assert.equal(routes.length, 0, "Other advertiser and support links keep their destination");
+  }
+  slides[1].destination_url = original;
   Object.assign(slides[1], { video_url: undefined, hide_ad_indicator: false });
   assertDisclosure(hooks.render(), "سوداګریز اعلان");
   assert.equal(intervals.size, 1);

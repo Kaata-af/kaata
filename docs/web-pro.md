@@ -19,6 +19,16 @@ Keep the existing `pro` identifiers, product IDs and payment links for compatibi
 
 The latest valid expiry across prepaid web purchases, unrevoked grants and store purchases governs Gold access. A Gold ring can appear wherever someone is already allowed to see the member’s Kaata account identity. Billing details and expiry dates stay private. The ring does not change who appears in searches, the order of results, Home sponsorships or access to balances. The legacy API values `trial` and `trial_open` mean free ledger access and have no deadline.
 
+## From a Gold banner to an invoice
+
+In **Admin → Sponsorships**, set each Kaata Gold image to **Website**. Use [Dari](https://kaata.af/?lang=fa#pricing), [Pashto](https://kaata.af/?lang=ps#pricing) or [English](https://kaata.af/?lang=en#pricing) to match the carousel. Keep the exact query and fragment. These links show the comparison in the chosen language without changing the saved browser preference. A signed-in visitor can read it before opening checkout.
+
+The updated mobile app opens its own Gold screen for these first-party banners and for cached copies of the three old Kaata Gold chat links. A tap is a request to learn about Gold. It should never create a checkout or open a purchase draft.
+
+Customers choose a period before requesting an invoice. The app fills in the term, current AFN price and purchase or renewal in their language. They review and send the draft in WhatsApp. The sales number comes from **Admin → Sales contact**. Leave the shared message empty for older clients. It cannot express a customer's plan or language. The new drafts omit account details.
+
+When answering older messages, ask what the person wanted to do if the only clue is an activation or membership template. Check for a question they added. For a chosen plan, verify the signed-in account, existing Gold access and outstanding orders before billing. Treat a blocked store, a failed status check and an uncertain payment as distinct support issues. An invoice request alone never establishes payment or activation.
+
 ## Mobile rollout
 
 1. Apply migrations `115_receipt_method.sql` and `116_kaata_pro_store.sql` and deploy the API before enabling the clients. Coordinate the upload restriction with the mobile update. Older clients can read existing attachments but cannot explain a new `403 pro_required` response. Blocked mobile files stay local and can be retried after purchase.

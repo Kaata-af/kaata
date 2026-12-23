@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useIsFocused } from "expo-router";
+import { useIsFocused, useRouter } from "expo-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ScrollViewInstance, ViewInstance } from "react-native";
 import {
@@ -13,6 +13,7 @@ import {
   Text,
   View,
 } from "react-native";
+import { SUPPORT_WHATSAPP_E164 } from "../constants/env";
 import { colors } from "../lib/colors";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts } from "../lib/fonts";
@@ -24,6 +25,26 @@ import type { SponsorSlide } from "../lib/sponsor-placement";
 import { space, typography } from "../lib/tokens";
 import { SponsorVideoPlayer } from "./SponsorVideoPlayer";
 import { useToast } from "./Toast";
+
+// The Gold campaign originally pointed straight at a purchase draft.
+// Only these exact first-party links can open the native comparison. Leave
+// all other destinations, including other chats with support, untouched.
+const goldLinks = new Set([
+  ...["en", "fa", "ps"].map((lang) => `https://kaata.af/?lang=${lang}#pricing`),
+  ...[
+    "Salaam alaikum, I want to get the kaata gold subscription!",
+    "سلام! بسته کاتا گولد میخواهم",
+    "سلام! زه د کاتا ګولډ بسته غواړم.",
+  ].map(
+    (draft) => `https://wa.me/${SUPPORT_WHATSAPP_E164.slice(1)}?text=${encodeURIComponent(draft)}`,
+  ),
+]);
+
+function isGoldBanner(slide: SponsorSlide) {
+  return (
+    slide.hide_ad_indicator === true && !slide.video_url && goldLinks.has(slide.destination_url)
+  );
+}
 
 // Leaving a phone idle through more rotation loops adds no impressions.
 function recordImpression(seen: Set<string>, id: string) {
@@ -121,6 +142,7 @@ export function SponsorBanner({
   const isRTL = useIsRTL();
   const reducedMotion = useReducedMotion();
   const focused = useIsFocused();
+  const router = useRouter();
   const canInteract = interactive && focused && appState === "active" && !video;
   const interaction = useRef(canInteract);
   interaction.current = canInteract;
@@ -253,21 +275,23 @@ export function SponsorBanner({
   const adLabel = t("sponsorBanner.sponsored");
   const watchLabel = t("sponsorBanner.watch");
   const showAdIndicator = current.hide_ad_indicator !== true;
-  const showHeader = showAdIndicator || !!current.video_url;
-  // A mixed rotation reserves the header's height without exposing an ad
-  // label on a hidden creative. All-hidden still-image banners have no header.
+  const gold = isGoldBanner(current);
+  const showHeader = showAdIndicator || !!current.video_url || gold;
+  // A mixed rotation reserves the header's height so the list stays still.
   const reserveHeader = available.some(
-    (slide) => slide.hide_ad_indicator !== true || !!slide.video_url,
+    (slide) => slide.hide_ad_indicator !== true || !!slide.video_url || isGoldBanner(slide),
   );
   const host = /^https?:\/\/([^/?#]+)/i.exec(current.destination_url)?.[1] ?? "";
   const whatsapp = /^(?:wa\.me|(?:api\.|www\.)?whatsapp\.com)$/i.test(host);
-  const accessibilityLabel = current.video_url
-    ? showAdIndicator
-      ? `${adLabel}. ${watchLabel}`
-      : watchLabel
-    : showAdIndicator
-      ? adLabel
-      : t(whatsapp ? "sponsorBanner.chat" : "sponsorBanner.visit");
+  const accessibilityLabel = gold
+    ? t("sponsorBanner.gold")
+    : current.video_url
+      ? showAdIndicator
+        ? `${adLabel}. ${watchLabel}`
+        : watchLabel
+      : showAdIndicator
+        ? adLabel
+        : t(whatsapp ? "sponsorBanner.chat" : "sponsorBanner.visit");
   const openAd = async () => {
     if (!interaction.current || transition.current || opening.current || !ready) return;
     const visit = seen.current;
@@ -280,7 +304,8 @@ export function SponsorBanner({
     // Opening the browser can background the app before openURL resolves.
     opening.current = true;
     try {
-      await Linking.openURL(current.destination_url);
+      if (gold) router.navigate("/pro");
+      else await Linking.openURL(current.destination_url);
     } catch {
       toast.push(t("sponsorBanner.openFailed"), "error");
       return;
@@ -302,15 +327,24 @@ export function SponsorBanner({
           accessible action for both the play label and the cover. */}
       {showHeader ? (
         <Pressable
-          testID={showAdIndicator ? "home-sponsor-disclosure" : "home-sponsor-watch-header"}
+          testID={
+            gold
+              ? "home-gold-compare"
+              : showAdIndicator
+                ? "home-sponsor-disclosure"
+                : "home-sponsor-watch-header"
+          }
           style={[styles.disclosure, rowDir(isRTL)]}
-          pointerEvents={current.video_url ? "auto" : "none"}
-          disabled={!ready || !canInteract || !current.video_url}
-          onPress={current.video_url ? openAd : undefined}
+          pointerEvents={current.video_url || gold ? "auto" : "none"}
+          disabled={!ready || !canInteract || !(current.video_url || gold)}
+          onPress={current.video_url || gold ? openAd : undefined}
           accessible={false}
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
         >
+          {gold && (
+            <Text style={[styles.disclosureText, textDir(isRTL)]}>{t("sponsorBanner.gold")}</Text>
+          )}
           {showAdIndicator && (
             <>
               <Ionicons
@@ -340,7 +374,7 @@ export function SponsorBanner({
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
         >
-          <Text style={styles.disclosureText}>{" "}</Text>
+          <Text style={styles.disclosureText}> </Text>
         </View>
       ) : null}
       <View
@@ -354,7 +388,7 @@ export function SponsorBanner({
         <Pressable
           testID="home-sponsor-banner"
           accessible={ready}
-          accessibilityRole={current.video_url ? "button" : "link"}
+          accessibilityRole={current.video_url || gold ? "button" : "link"}
           accessibilityLabel={accessibilityLabel}
           disabled={!ready || !canInteract}
           style={StyleSheet.absoluteFill}
