@@ -80,6 +80,8 @@ export function ConfirmDialog(props: {
   const confirmTextStyle = props.destructive
     ? styles.confirmDestructiveText
     : styles.confirmPrimaryText;
+  const hasThirdAction = !!(props.onTertiary && props.tertiaryLabel);
+  const stacked = props.stacked || hasThirdAction;
 
   return (
     <Modal
@@ -105,7 +107,7 @@ export function ConfirmDialog(props: {
             ) : null}
           </View>
 
-          <View style={[styles.footer, props.stacked ? styles.stacked : rowDir(isRTL)]}>
+          <View style={[styles.footer, stacked ? styles.stacked : rowDir(isRTL)]}>
             <Pressable
               onPress={props.onCancel}
               accessibilityRole="button"
@@ -117,7 +119,7 @@ export function ConfirmDialog(props: {
             >
               <Text style={styles.btnGhostText}>{props.cancelLabel ?? t("common.cancel")}</Text>
             </Pressable>
-            {props.onTertiary && props.tertiaryLabel ? (
+            {hasThirdAction ? (
               <Pressable
                 onPressIn={props.tertiaryDestructive ? notePressStart : undefined}
                 onPress={() => {
