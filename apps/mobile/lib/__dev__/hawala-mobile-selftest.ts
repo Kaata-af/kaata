@@ -2,13 +2,19 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { hawalaCopy } from "../hawala-copy";
 import {
+  hawalaAmounts,
+  hawalaCashDeltas,
+  hawalaEditDraft,
   hawalaInputOf,
   hawalaMessage,
+  hawalaRecord,
   hawalaReceipt,
   hawalaSettings,
   hawalaSample,
   hawalaSlip,
+  hawalaTotals,
   makeHawala,
+  previewHawalaAmounts,
   type HawalaInput,
   type HawalaRecord,
   type HawalaSettings,
@@ -124,7 +130,7 @@ const client = compileUI(
   },
   {
     fetch: async (url: string, init: RequestInit) => {
-      assert.equal((init.headers as Record<string, string>)["X-Kaata-Hawala"], "4");
+      assert.equal((init.headers as Record<string, string>)["X-Kaata-Hawala"], "5");
       const body = init.body as string | undefined;
       if (url.endsWith("/hawala-settings")) {
         assert.equal(url, "https://example.test/v1/vaults/" + vault + "/hawala-settings");
@@ -351,6 +357,99 @@ async function corrections() {
   }
 }
 
+async function commission() {
+  const input: HawalaInput = {
+    ...both,
+    currency: "USD",
+    amount_minor: 15000,
+    commission_minor: 253,
+    commission_payer: "recipient",
+  };
+  const original = { ...input, revision: 20 };
+  const old = { ...cash, id: randomUUID(), number: "2106", revision: 19 };
+  respond = () => ({ records: [old, original], has_more: false });
+  assert.deepEqual(await client.listHawalas(session, vault), [old, original]);
+  assert.deepEqual(hawalaAmounts(input), { sender: 15000, recipient: 14747, commission: 253 });
+  assert.deepEqual(hawalaTotals([original]), [
+    { currency: "USD", sent: 15000n, received: 0n, commission: 253n },
+  ]);
+  const sides = hawalaEditDraft(input, "sides");
+  assert.deepEqual(previewHawalaAmounts(sides), hawalaAmounts(input));
+  assert.deepEqual(makeHawala(sides, ["USD"]), input);
+  assert.deepEqual(makeHawala(hawalaEditDraft(input, "commission"), ["USD"]), input);
+  for (const change of [
+    { commission_minor: 0 },
+    { commission_minor: 1.01 },
+    { commission_minor: 15000 },
+    { commission_payer: undefined },
+  ]) {
+    assert.throws(() => hawalaRecord({ ...original, ...change }));
+  }
+  assert.equal(hawalaSlip(input).amount, "147.47");
+  assert.match(hawalaMessage(input), /147\.47/);
+  assert.match(hawalaReceipt(input), /147\.47 USD/);
+  assert.doesNotMatch(hawalaMessage(input), /150\.00|2\.53/);
+
+  const creation = await client.prepareHawala(
+    session,
+    vault,
+    await client.reviewHawala(session, vault, input),
+  );
+  const postings = (body: string) =>
+    JSON.parse(body).events.map((event: any) => [event.payload.type, event.payload.amount_afn]);
+  assert.deepEqual(postings(creation.body), [["debt", 150], ["payment", 147.47]]);
+  assert.deepEqual(JSON.parse(creation.body).hawala, input);
+  respond = () => ({ hawala: original, duplicates: creation.ids });
+  assert.deepEqual(await client.submitHawala(creation), original);
+
+  const separate = { ...input, commission_payer: "sender" as const };
+  const edit = {
+    id: randomUUID(),
+    action: "edit" as const,
+    expected_revision: original.revision,
+    reason: "Fee collected separately",
+  };
+  const correction = await client.prepareHawala(
+    session,
+    vault,
+    await client.reviewHawala(session, vault, separate, { previous: original, change: edit }),
+  );
+  assert.deepEqual(postings(correction.body), [["debt", 2.53], ["payment", 2.53]]);
+  const edited = { ...separate, revision: 21 };
+  assert.deepEqual(makeHawala(hawalaEditDraft(edited, "sides"), ["USD"]), separate);
+  respond = () => ({ hawala: edited, duplicates: correction.ids });
+  assert.deepEqual(await client.submitHawala(correction), edited);
+
+  const cancel = {
+    ...edit,
+    id: randomUUID(),
+    action: "cancel" as const,
+    expected_revision: edited.revision,
+  };
+  const undo = await client.prepareHawala(
+    session,
+    vault,
+    await client.reviewHawala(session, vault, hawalaInputOf(edited), { previous: edited, change: cancel }),
+  );
+  assert.deepEqual(postings(undo.body), [["payment", 152.53], ["debt", 150]]);
+  const cancelled = { ...edited, revision: 22, cancelled: true };
+  respond = () => ({ hawala: cancelled, duplicates: undo.ids });
+  assert.deepEqual(await client.submitHawala(undo), cancelled);
+  const audit = { actor: "QA", recorded_at_ms: Date.now() };
+  const history = [
+    { ...original, ...audit, action: "create", reason: "" },
+    { ...edited, ...audit, action: "edit", reason: edit.reason },
+    { ...cancelled, ...audit, action: "cancel", reason: cancel.reason },
+  ];
+  respond = () => ({ records: history });
+  assert.deepEqual(await client.hawalaHistory(session, vault, input.id), history);
+
+  const cashInput = { ...input, sender: cash.sender, recipient: cash.recipient };
+  assert.deepEqual(hawalaCashDeltas(null, cashInput), [
+    { currency: "USD", cash_in: 15000, cash_out: 14747 },
+  ]);
+}
+
 async function editor(lang: keyof typeof hawalaCopy) {
   let ledgerRefreshes = 0;
   const cashRefreshes: unknown[][] = [];
@@ -575,6 +674,20 @@ async function editor(lang: keyof typeof hawalaCopy) {
   );
   button(c.back).onPress();
   render();
+  change(c.commission, "30");
+  assert.equal(option("commissionPayer").value, "recipient");
+  await button(c.review).onPress();
+  render();
+  const feeReview = nodes(hooks.tree).find((n) => n.props.input)!;
+  assert.equal(feeReview.props.input.commission_minor, 3000);
+  assert.equal(feeReview.props.input.commission_payer, "recipient");
+  const feeLines = nodes(feeReview.type(feeReview.props)).filter((n) => n.type === "Text");
+  assert.ok(feeLines.some((n) => String(n.props.children).includes("28030")));
+  assert.ok(feeLines.some((n) => String(n.props.children).includes("28000")));
+  assert.match(hawalaMessage(feeReview.props.input), /28000/);
+  button(c.back).onPress();
+  render();
+  change(c.commission, "");
   chooseMethod("sender", "ledger");
   await button(c.review).onPress();
   render();
@@ -1051,6 +1164,8 @@ async function journal(source: "daybook" | "tab" | "link") {
         number: "2109",
         revision: 4,
         recipient: { ...both.recipient, settlement: "cash" },
+        commission_minor: 3000,
+        commission_payer: "recipient",
       },
     ],
     has_more: false,
@@ -1073,6 +1188,7 @@ async function journal(source: "daybook" | "tab" | "link") {
   assert.deepEqual(selectMethod("cash"), ["2107"]);
   assert.deepEqual(selectMethod("ledger"), ["2108"]);
   assert.deepEqual(selectMethod("mixed"), ["2109"]);
+  assert.ok(nodes(visibleList().ListHeaderComponent).some((n) => n.props.children === c.commission));
   const mixed = visibleList().renderItem({ item: visibleList().data[0] });
   assert.ok(
     nodes(mixed).some(
@@ -1173,6 +1289,8 @@ async function slipSettings() {
     )!.props;
   render();
   assert.equal(get("Png").settings.include_contacts, true);
+  assert.equal(get("Option", "amountMode").value, "commission");
+  get("Option", "amountMode").onChange("sides");
   get("Field", c.office).onChangeText("Bad\nline");
   render();
   assert.ok(get("Button", c.save).disabled);
@@ -1202,6 +1320,7 @@ async function slipSettings() {
     office: "Kabul",
     note: "Thank you",
     include_contacts: false,
+    amount_mode: "sides",
   } as const;
   const message = hawalaMessage({ ...hawalaSample, calendar: "shamsi" }, expected);
   const legacy = { ...cash, amount_minor: 1234567 };
@@ -1384,6 +1503,7 @@ async function sourceLink() {
 async function run() {
   await protocol();
   await corrections();
+  await commission();
   for (const lang of ["en", "fa", "ps"] as const) await editor(lang);
   await slipSettings();
   await sharePng();

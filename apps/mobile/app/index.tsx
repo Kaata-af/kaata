@@ -247,6 +247,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   const focused = useIsFocused();
   const [selectedTab, setTab] = useState<HomeTabView>("home");
   const [useCase, setUseCase] = useState<KaataUse>(() => parseKaataUse(null));
+  const [useCaseBusy, setUseCaseBusy] = useState(false);
   const useCaseVersion = useRef(0);
   const savingUseCase = useRef(false);
   const tab = searchPage && selectedTab !== "notifications" ? "search" : selectedTab;
@@ -2316,9 +2317,11 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
 
   const profileProps: ProfileSettingsProps = {
     useCase,
+    useCaseBusy,
     onChangeUseCase: async (next) => {
       if (!currentProfile() || savingUseCase.current) return;
       savingUseCase.current = true;
+      setUseCaseBusy(true);
       try {
         await setAppMeta(KAATA_USE_KEY, next);
         // Reject an older read from a ledger refresh that started before the save.
@@ -2328,6 +2331,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
         if (currentProfile()) toast.push(t("entry.saveFailed"), "error");
       } finally {
         savingUseCase.current = false;
+        if (mounted.current) setUseCaseBusy(false);
       }
     },
     visible: tab === "profile",

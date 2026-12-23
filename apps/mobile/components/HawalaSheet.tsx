@@ -12,8 +12,10 @@ import { withEntryDay } from "../lib/entry-date";
 import { formatTimestamp } from "../lib/format";
 import { hawalaCopy } from "../lib/hawala-copy";
 import {
+  hawalaAmounts,
   hawalaCashDeltas,
   hawalaDate,
+  hawalaEditDraft,
   hawalaEffect,
   hawalaInputOf,
   hawalaMessage,
@@ -23,6 +25,7 @@ import {
   hawalaSettlement,
   hawalaWhatsAppPhone,
   makeHawala,
+  previewHawalaAmounts,
   type HawalaCalendar,
   type HawalaChange,
   type HawalaDraft,
@@ -42,7 +45,7 @@ import {
   type HawalaReview,
 } from "../lib/hawalas";
 import { getLocale } from "../lib/i18n";
-import { fromMinorUnits, toMinorUnits } from "../lib/money";
+import { toMinorUnits } from "../lib/money";
 import { isMetal } from "../lib/receipt-method";
 import { PHONE_SEARCH_MIN_DIGITS, searchContacts, searchPeople } from "../lib/search";
 import { syncActiveVaultNow } from "../lib/sync";
@@ -123,6 +126,7 @@ export function HawalaSheet({
     calendar: settings.calendar,
     currency: "",
     amount: "",
+    amountMode: settings.amount_mode ?? "commission",
     sender: { name: "", phone: "", settlement: "cash" },
     recipient: { name: "", phone: "", settlement: "cash" },
     occurred_at_ms: Date.now(),
@@ -162,6 +166,14 @@ export function HawalaSheet({
   const revoked = intent && !(cancel ? canCancel : canEdit);
   const detail = saved ?? review?.input;
   const live = () => mounted.current && current();
+  const amountPreview = useMemo(() => {
+    if (saved || cancel) return null;
+    try {
+      return previewHawalaAmounts(draft);
+    } catch {
+      return null;
+    }
+  }, [saved, cancel, draft]);
 
   useEffect(() => {
     mounted.current = true;
@@ -250,7 +262,7 @@ export function HawalaSheet({
     if (!saved || saved.cancelled || !live() || !(action === "cancel" ? canCancel : canEdit))
       return;
     reset();
-    setDraft({ ...hawalaInputOf(saved), amount: String(fromMinorUnits(saved.amount_minor)) });
+    setDraft(hawalaEditDraft(saved, settings.amount_mode ?? "commission"));
     setIntent({ previous: saved, action });
   }
 
@@ -835,23 +847,76 @@ export function HawalaSheet({
                   onChangeText={(number) => update({ number })}
                 />
                 <FormField
-                  label={c.amount}
+                  label={draft.amountMode === "sides" ? c.senderAmount : c.amount}
                   required
                   keyboardType="decimal-pad"
-                  value={draft.amount}
+                  value={draft.amountMode === "sides" ? draft.senderAmount ?? "" : draft.amount}
                   style={LTR_INPUT}
-                  onChangeText={(amount) => update({ amount })}
+                  onChangeText={(amount) =>
+                    update(draft.amountMode === "sides" ? { senderAmount: amount } : { amount })
+                  }
                   trailing={
                     <CurrencySelector
                       compact
                       value={draft.currency}
                       allowedCurrencies={currencies}
                       onChange={(currency) => {
-                        if (currency !== draft.currency) update({ currency, amount: "" });
+                        if (currency !== draft.currency) {
+                          update({ currency, amount: "", commission: "", senderAmount: "", recipientAmount: "" });
+                        }
                       }}
                     />
                   }
                 />
+                {draft.amountMode === "sides" ? (
+                  <FormField
+                    label={c.recipientAmount}
+                    required
+                    keyboardType="decimal-pad"
+                    value={draft.recipientAmount ?? ""}
+                    style={LTR_INPUT}
+                    onChangeText={(recipientAmount) => update({ recipientAmount })}
+                  />
+                ) : (
+                  <>
+                    <FormField
+                      label={c.commission}
+                      placeholder={c.optional}
+                      keyboardType="decimal-pad"
+                      value={draft.commission ?? ""}
+                      style={LTR_INPUT}
+                      onChangeText={(commission) => update({ commission })}
+                    />
+                    {!!draft.commission?.trim() && (
+                      <>
+                        <Text style={[s.label, dir]}>{c.commissionPayer}</Text>
+                        <HawalaSlipOptions
+                          kind="commissionPayer"
+                          value={draft.deductCommission === false ? "sender" : "recipient"}
+                          onChange={(payer) => update({ deductCommission: payer === "recipient" })}
+                        />
+                      </>
+                    )}
+                  </>
+                )}
+                {!!amountPreview?.commission && (
+                  <View style={s.message}>
+                    {draft.amountMode === "sides" ? (
+                      <Text style={[s.hint, dir]}>
+                        {c.commission} · {ltrIsolate(money(amountPreview.commission) + " " + draft.currency)}
+                      </Text>
+                    ) : (
+                      <>
+                        <Text style={[s.hint, dir]}>
+                          {c.senderAmount} · {ltrIsolate(money(amountPreview.sender) + " " + draft.currency)}
+                        </Text>
+                        <Text style={[s.hint, dir]}>
+                          {c.recipientAmount} · {ltrIsolate(money(amountPreview.recipient) + " " + draft.currency)}
+                        </Text>
+                      </>
+                    )}
+                  </View>
+                )}
                 <FormField
                   label={c.origin}
                   value={draft.origin}
@@ -1021,6 +1086,7 @@ function HawalaDetails({
   const c = hawalaCopy[getLocale()],
     tr = transferCopy[getLocale()];
   const dir = textDir(useIsRTL());
+  const amounts = hawalaAmounts(input);
   const amount = (minor: bigint | number) => ltrIsolate(money(minor) + " " + input.currency);
   const balance = (value: bigint) =>
     value === 0n
@@ -1034,6 +1100,11 @@ function HawalaDetails({
           {hawalaDate(input, getLocale(), calendar)} · {c[input.calendar ?? calendar]}
         </Text>
         <Text style={[s.amount, dir]}>{amount(input.amount_minor)}</Text>
+        {!!amounts.commission && input.commission_payer && (
+          <Text style={[s.hint, dir]}>
+            {c.commission} · {amount(amounts.commission)} · {c[input.commission_payer]}
+          </Text>
+        )}
         <Text style={[s.label, dir]}>
           {[input.origin, input.destination, input.district]
             .filter(Boolean)
@@ -1048,6 +1119,7 @@ function HawalaDetails({
         {(["sender", "recipient"] as const).map((side) => {
           const party = input[side],
             sender = side === "sender";
+          const sideAmount = amounts[side];
           const account = review?.parties.find((a) => a.side === side);
           const method = hawalaSettlement(party);
           const ledger = method === "ledger";
@@ -1082,7 +1154,7 @@ function HawalaDetails({
               >
                 {incoming ? "↙ " : "↗ "}
                 {ledger && c.ledger + " · "}
-                {flow} · {amount(input.amount_minor)}
+                {flow} · {amount(sideAmount)}
               </Text>
               {party.relationship_id && !ledger && <Text style={[s.hint, dir]}>{c.cashHint}</Text>}
               {before !== undefined && (
@@ -1090,7 +1162,7 @@ function HawalaDetails({
                   {tr.before} · {balance(before)}
                   {"\n"}
                   {tr.after} ·{" "}
-                  {balance(before + BigInt(sender ? input.amount_minor : -input.amount_minor))}
+                  {balance(before + BigInt(sender ? sideAmount : -sideAmount))}
                 </Text>
               )}
             </View>

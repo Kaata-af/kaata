@@ -1,19 +1,27 @@
 import { getCurrencyNameForLocale } from "./currency-catalog";
 import { toAsciiDigits } from "./digits";
 import { formatCalendarDate, type DateLocale } from "./jalali";
-import { fromMinorUnits, parseAmountInput, toMinorUnits } from "./money";
+import {
+  fromMinorUnits,
+  MAX_ENTRY_AMOUNT,
+  normalizeAmountInput,
+  parseAmountInput,
+  toMinorUnits,
+} from "./money";
 import { isMetal } from "./receipt-method";
 import { transactionUUID } from "./transaction-model";
 
-// Journal reads and writes understand settlement independently of identity.
-// The signed ledger format stays compatible with pre-journal phones.
-export const HAWALA_JOURNAL_VERSION = "4";
+// Version 5 adds exact commission amounts without changing the signed entry format.
+export const HAWALA_JOURNAL_VERSION = "5";
+const maxMinor = toMinorUnits(MAX_ENTRY_AMOUNT);
 
 export type HawalaCalendar = "shamsi" | "miladi";
+export type HawalaAmountMode = "commission" | "sides";
 export type HawalaSettings = {
   revision: number;
   format: "image" | "text";
   calendar: HawalaCalendar;
+  amount_mode?: HawalaAmountMode;
   company: string;
   phones: string;
   office: string;
@@ -51,9 +59,10 @@ export function hawalaMethod(row: HawalaInput) {
 }
 
 export function hawalaCashSides(row: HawalaInput & { cancelled?: boolean }) {
+  const { sender, recipient } = hawalaAmounts(row);
   return {
-    cash_in: !row.cancelled && hawalaSettlement(row.sender) === "cash" ? 1 : 0,
-    cash_out: !row.cancelled && hawalaSettlement(row.recipient) === "cash" ? 1 : 0,
+    cash_in: !row.cancelled && hawalaSettlement(row.sender) === "cash" ? sender : 0,
+    cash_out: !row.cancelled && hawalaSettlement(row.recipient) === "cash" ? recipient : 0,
   };
 }
 
@@ -69,10 +78,20 @@ export type HawalaInput = {
   sender: HawalaParty;
   recipient: HawalaParty;
   amount_minor: number;
+  commission_minor?: number;
+  commission_payer?: "sender" | "recipient";
   currency: string;
   occurred_at_ms: number;
 };
-export type HawalaDraft = Omit<HawalaInput, "amount_minor"> & { amount: string };
+type Commission = Pick<HawalaInput, "commission_minor" | "commission_payer">;
+export type HawalaDraft = Omit<HawalaInput, "amount_minor" | keyof Commission> & {
+  amount: string;
+  amountMode?: HawalaAmountMode;
+  commission?: string;
+  deductCommission?: boolean;
+  senderAmount?: string;
+  recipientAmount?: string;
+};
 type HawalaReference = Pick<HawalaInput, "number" | "direction">;
 export type HawalaRecord = HawalaInput & {
   revision: number;
@@ -134,9 +153,64 @@ function reference({ number: value, direction }: HawalaReference): HawalaReferen
   return { number, direction };
 }
 
+// The face amount is the journal volume. Commission changes one settlement
+// leg, and therefore must never create a separate cash movement.
+export function hawalaAmounts(row: Pick<HawalaInput, "amount_minor" | keyof Commission>) {
+  const { amount_minor: amount, commission_minor: fee, commission_payer: payer } = row;
+  if (
+    !Number.isSafeInteger(amount) ||
+    amount <= 0 ||
+    amount > maxMinor ||
+    (fee === undefined
+      ? payer !== undefined
+      : !Number.isSafeInteger(fee) || fee <= 0 || (payer !== "sender" && payer !== "recipient"))
+  )
+    invalid();
+  const commission = fee ?? 0;
+  const sender = amount + (payer === "sender" ? commission : 0);
+  const recipient = amount - (payer === "recipient" ? commission : 0);
+  if (sender > maxMinor || recipient <= 0) invalid();
+  return { sender, recipient, commission };
+}
+
+function draftFee(draft: HawalaDraft): Commission {
+  const text = normalizeAmountInput(draft.commission ?? "");
+  if (!text || /^(?:0+(?:\.0{0,2})?|\.0{1,2})$/.test(text)) return {};
+  const amount = parseAmountInput(text);
+  if (amount === null) invalid();
+  return {
+    commission_minor: toMinorUnits(amount),
+    commission_payer: draft.deductCommission === false ? "sender" : "recipient",
+  };
+}
+
+function enteredSides(draft: HawalaDraft) {
+  const sender = parseAmountInput(draft.senderAmount ?? "");
+  const recipient = parseAmountInput(draft.recipientAmount ?? "");
+  if (sender === null || recipient === null) invalid();
+  const collected = toMinorUnits(sender);
+  const paid = toMinorUnits(recipient);
+  if (paid > collected) invalid();
+  return { sender: collected, recipient: paid, commission: collected - paid };
+}
+
+export function previewHawalaAmounts(draft: HawalaDraft) {
+  if (draft.amountMode === "sides")
+    return draft.senderAmount?.trim() && draft.recipientAmount?.trim() ? enteredSides(draft) : null;
+  if (!draft.amount.trim()) return null;
+  const amount = parseAmountInput(draft.amount);
+  if (amount === null) invalid();
+  return hawalaAmounts({ amount_minor: toMinorUnits(amount), ...draftFee(draft) });
+}
+
 export function makeHawala(draft: HawalaDraft, enabled: readonly string[]): HawalaInput {
   const { number, direction } = reference(draft);
-  const amount = parseAmountInput(draft.amount);
+  const rowAmounts = draft.amountMode === "sides" ? enteredSides(draft) : null;
+  // A separately charged slip keeps its original face amount when edited.
+  const separate = draft.deductCommission === false;
+  const amount = rowAmounts
+    ? fromMinorUnits(separate ? rowAmounts.recipient : rowAmounts.sender)
+    : parseAmountInput(draft.amount);
   const { id, currency, occurred_at_ms } = draft;
   const address = draft.address === undefined ? "" : clean(draft.address, 240, true);
   const { calendar } = draft;
@@ -155,6 +229,17 @@ export function makeHawala(draft: HawalaDraft, enabled: readonly string[]): Hawa
     (sender.relationship_id && sender.relationship_id === recipient.relationship_id)
   )
     invalid();
+  const amount_minor = toMinorUnits(amount);
+  let fee: Commission = {};
+  if (!rowAmounts) {
+    fee = draftFee(draft);
+  } else if (rowAmounts.commission) {
+    fee = {
+      commission_minor: rowAmounts.commission,
+      commission_payer: separate ? "sender" : "recipient",
+    };
+  }
+  hawalaAmounts({ amount_minor, ...fee });
   return {
     id,
     number,
@@ -166,14 +251,39 @@ export function makeHawala(draft: HawalaDraft, enabled: readonly string[]): Hawa
     ...(calendar ? { calendar } : {}),
     sender,
     recipient,
-    amount_minor: toMinorUnits(amount),
+    amount_minor,
+    ...fee,
     currency,
     occurred_at_ms,
   };
 }
 
 export function hawalaInputOf(row: HawalaInput): HawalaInput {
-  return makeHawala({ ...row, amount: String(fromMinorUnits(row.amount_minor)) }, [row.currency]);
+  const { commission } = hawalaAmounts(row);
+  return makeHawala(
+    {
+      ...row,
+      amount: String(fromMinorUnits(row.amount_minor)),
+      amountMode: "commission",
+      commission: commission ? String(fromMinorUnits(commission)) : "",
+      deductCommission: row.commission_payer !== "sender",
+    },
+    [row.currency],
+  );
+}
+
+export function hawalaEditDraft(row: HawalaInput, amountMode: HawalaAmountMode): HawalaDraft {
+  const { amount_minor, commission_minor, commission_payer, ...original } = hawalaInputOf(row);
+  const { sender, recipient } = hawalaAmounts(row);
+  return {
+    ...original,
+    amountMode,
+    amount: String(fromMinorUnits(amount_minor)),
+    commission: commission_minor ? String(fromMinorUnits(commission_minor)) : "",
+    deductCommission: commission_payer !== "sender",
+    senderAmount: String(fromMinorUnits(sender)),
+    recipientAmount: String(fromMinorUnits(recipient)),
+  };
 }
 
 export function sameHawalaInput(a: HawalaInput, b: HawalaInput) {
@@ -278,6 +388,7 @@ export function hawalaPayloads(
   recordedAt: number,
 ): HawalaPosting[] {
   const pair = ledgerAccount(input.sender) && ledgerAccount(input.recipient);
+  const amounts = hawalaAmounts(input);
   return (["sender", "recipient"] as const).flatMap((side): HawalaPosting[] => {
     const relationship_id = ledgerAccount(input[side]);
     if (!relationship_id) return [];
@@ -290,7 +401,7 @@ export function hawalaPayloads(
           ? { transfer_id: input.id, transfer_side: side === "sender" ? "from" : "to" }
           : { bill_balance: true }),
         type: side === "sender" ? "debt" : "payment",
-        amount_afn: fromMinorUnits(input.amount_minor),
+        amount_afn: fromMinorUnits(amounts[side]),
         currency: input.currency,
         note: "حواله #" + input.number,
         occurred_at_ms: input.occurred_at_ms,
@@ -308,29 +419,30 @@ export function hawalaDeltas(previous: HawalaRecord | null, next: HawalaInput | 
     { relationship_id: string; currency: string; amount_minor: number }
   >();
   function apply(input: HawalaInput, factor: number) {
-    const { currency, amount_minor } = input;
+    const { currency } = input;
+    const amounts = hawalaAmounts(input);
     for (const side of ["sender", "recipient"] as const) {
       const relationship_id = ledgerAccount(input[side]);
       if (!relationship_id) continue;
       const key = relationship_id + ":" + currency;
       const delta = changes.get(key) ?? { relationship_id, currency, amount_minor: 0 };
-      delta.amount_minor += factor * (side === "sender" ? amount_minor : -amount_minor);
+      delta.amount_minor += factor * (side === "sender" ? amounts.sender : -amounts.recipient);
       changes.set(key, delta);
     }
   }
   if (previous && !previous.cancelled) apply(previous, -1);
-  if (next) apply(next, 1);
+  if (next && !(next as HawalaRecord).cancelled) apply(next, 1);
   return [...changes.values()].filter((d) => d.amount_minor !== 0);
 }
 
 export function hawalaCashDeltas(previous: HawalaRecord | null, next: HawalaInput | null) {
   const changes = new Map<string, { currency: string; cash_in: number; cash_out: number }>();
   function apply(input: HawalaInput, factor: number) {
-    const { currency, amount_minor } = input;
+    const { currency } = input;
     const change = changes.get(currency) ?? { currency, cash_in: 0, cash_out: 0 };
     const { cash_in, cash_out } = hawalaCashSides(input);
-    change.cash_in += cash_in * factor * amount_minor;
-    change.cash_out += cash_out * factor * amount_minor;
+    change.cash_in += cash_in * factor;
+    change.cash_out += cash_out * factor;
     changes.set(currency, change);
   }
   if (previous && !previous.cancelled) apply(previous, -1);
@@ -359,7 +471,7 @@ export function hawalaChangePayloads(
     invalid();
   const deltas = hawalaDeltas(previous, cancel ? null : input);
   return deltas.map(({ relationship_id, currency, amount_minor }) => {
-    if (Math.abs(amount_minor) > 999_999_999_999) invalid();
+    if (Math.abs(amount_minor) > maxMinor) invalid();
     return {
       entry_id: uuid(),
       relationship_id,
@@ -396,6 +508,7 @@ export function hawalaSettings(raw: unknown, fallback: HawalaCalendar): HawalaSe
   if (
     (s.format !== "text" && s.format !== "image") ||
     (s.calendar !== "shamsi" && s.calendar !== "miladi") ||
+    (s.amount_mode !== undefined && s.amount_mode !== "commission" && s.amount_mode !== "sides") ||
     typeof s.include_contacts !== "boolean" ||
     typeof s.logo !== "string" ||
     s.logo.length > 180000 ||
@@ -406,6 +519,7 @@ export function hawalaSettings(raw: unknown, fallback: HawalaCalendar): HawalaSe
     revision: s.revision,
     format: s.format,
     calendar: s.calendar,
+    ...(s.amount_mode ? { amount_mode: s.amount_mode } : {}),
     include_contacts: s.include_contacts,
     company: clean(s.company, 100, true),
     phones: clean(s.phones, 100, true),
@@ -455,7 +569,7 @@ export function hawalaSlip(row: HawalaInput, preferences?: HawalaSettings) {
     phone: settings.include_contacts ? p.phone : "",
   });
   const calendar = row.calendar ?? settings.calendar;
-  const amount = String(fromMinorUnits(row.amount_minor));
+  const amount = String(fromMinorUnits(hawalaAmounts(row).recipient));
   const [whole, fraction] = amount.split(".");
   return {
     company: settings.company,
@@ -659,12 +773,16 @@ export function hawalaNumber(rows: HawalaRecord[], direction: HawalaInput["direc
 }
 
 export function hawalaTotals(rows: HawalaRecord[]) {
-  const totals = new Map<string, { currency: string; sent: bigint; received: bigint }>();
+  const totals = new Map<
+    string,
+    { currency: string; sent: bigint; received: bigint; commission: bigint }
+  >();
   for (const row of rows) {
     if (row.cancelled) continue;
     const { currency } = row;
-    const sum = totals.get(currency) ?? { currency, sent: 0n, received: 0n };
+    const sum = totals.get(currency) ?? { currency, sent: 0n, received: 0n, commission: 0n };
     sum[row.direction] += BigInt(row.amount_minor);
+    sum.commission += BigInt(hawalaAmounts(row).commission);
     totals.set(currency, sum);
   }
   return [...totals.values()];

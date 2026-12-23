@@ -165,6 +165,12 @@ export function HawalaSettingsSheet({
             contentContainerStyle={s.form}
             pointerEvents={busy ? "none" : "auto"}
           >
+            <Text style={[s.label, dir]}>{c.amountMode}</Text>
+            <HawalaSlipOptions
+              kind="amountMode"
+              value={draft.amount_mode ?? "commission"}
+              onChange={(amount_mode) => update({ amount_mode })}
+            />
             <Text style={[s.label, dir]}>{c.format}</Text>
             <HawalaSlipOptions
               kind="format"

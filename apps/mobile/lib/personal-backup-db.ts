@@ -67,6 +67,7 @@ const TRANSFER_SCHEMA = "059_customer_transfers";
 const RECEIPT_SCHEMA = "060_receipt_method";
 const CASH_SCHEMA = "061_book_cashbook";
 const CASH_EXCHANGE_SCHEMA = "067_cashbook_exchanges";
+const HAWALA_CASH_AMOUNTS_SCHEMA = "068_hawala_cash_amounts";
 const TRANSFER_TRIGGER = "immutable_transfer_entry";
 const TRANSFER_INDEX = "idx_customer_transfer_side";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -393,6 +394,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
   const hasHawalas = migrations.some((row) => row.name === HAWALA_SCHEMA);
   const hasHawalaRecovery = migrations.some((row) => row.name === HAWALA_RECOVERY);
   const hasCashExchanges = migrations.some((row) => row.name === CASH_EXCHANGE_SCHEMA);
+  const hasHawalaCashAmounts = migrations.some((row) => row.name === HAWALA_CASH_AMOUNTS_SCHEMA);
+  const hawalaCashAmountColumns = ["cash_in_minor", "cash_out_minor"];
   const expectedMigrations =
     51 +
     [
@@ -412,6 +415,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       hasHawalas,
       hasHawalaRecovery,
       hasCashExchanges,
+      hasHawalaCashAmounts,
     ].filter(Boolean).length;
   if (
     migrations.length !== expectedMigrations ||
@@ -431,6 +435,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     (hasHawalas && !hasProductPhotos) ||
     (hasHawalaRecovery && !hasHawalas) ||
     (hasCashExchanges && !hasHawalaRecovery) ||
+    (hasHawalaCashAmounts && !hasCashExchanges) ||
     names.has("book_hawala_cash") !== hasHawalas ||
     names.has("book_cashbook") !== hasCash ||
     names.has("book_inventory") !== hasInventory ||
@@ -447,6 +452,15 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     )
   )
     fail("unsupported");
+  if (hasHawalas) {
+    const columns = await db.getAllAsync<{ name: string }>("PRAGMA table_xinfo(book_hawala_cash)");
+    if (
+      hawalaCashAmountColumns.some(
+        (name) => columns.some((column) => column.name === name) !== hasHawalaCashAmounts,
+      )
+    )
+      fail("unsupported");
+  }
   if (hasTallyNotes) {
     const columns = await db.getAllAsync<{ name: string }>("PRAGMA table_xinfo(tally_notes)");
     if (columns.some((column) => column.name === "number_text") !== hasTallyNoteNumbers)
@@ -524,7 +538,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
           .filter((name) => hasProductPhotos || name !== PRODUCT_PHOTOS_SCHEMA)
           .filter((name) => hasHawalas || name !== HAWALA_SCHEMA)
           .filter((name) => hasHawalaRecovery || name !== HAWALA_RECOVERY)
-          .filter((name) => hasCashExchanges || name !== CASH_EXCHANGE_SCHEMA),
+          .filter((name) => hasCashExchanges || name !== CASH_EXCHANGE_SCHEMA)
+          .filter((name) => hasHawalaCashAmounts || name !== HAWALA_CASH_AMOUNTS_SCHEMA),
       )
     )
       fail("unsupported");
@@ -591,6 +606,9 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       // Includes CHECK, FK, UNIQUE, STRICT and table options, not just columns.
       if (item.type === "table") {
         const omittedColumns: Array<{ name: string; definition: string }> = [];
+        if (item.name === "book_hawala_cash" && !hasHawalaCashAmounts)
+          for (const name of hawalaCashAmountColumns)
+            omittedColumns.push({ name, definition: name + " integer" });
         if (item.name === "tally_media_outbox" && !hasBillAttachments)
           omittedColumns.push({ name: "bill_mutation", definition: "bill_mutation text" });
         if (item.name === "entries" && !hasTransfers) {

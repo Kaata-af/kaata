@@ -19,13 +19,24 @@ type Options =
       kind: "format";
       value: HawalaSettings["format"];
       onChange: (value: HawalaSettings["format"]) => void;
+    }
+  | {
+      kind: "amountMode";
+      value: "commission" | "sides";
+      onChange: (value: "commission" | "sides") => void;
+    }
+  | {
+      kind: "commissionPayer";
+      value: "sender" | "recipient";
+      onChange: (value: "sender" | "recipient") => void;
     };
 
 export function HawalaSlipOptions(props: Options) {
   const rtl = useIsRTL();
   const c = hawalaCopy[getLocale()];
-  const option = (key: HawalaCalendar | HawalaSettings["format"], select: () => void) => {
-    const checked = key === props.value;
+  const option = (value: Options["value"], select: () => void) => {
+    const checked = value === props.value;
+    const label = value === "commission" ? c.commissionMode : c[value];
     return (
       <Pressable
         accessibilityRole="radio"
@@ -37,7 +48,7 @@ export function HawalaSlipOptions(props: Options) {
       >
         <Text style={s.label}>
           {checked ? "✓ " : ""}
-          {c[key]}
+          {label}
         </Text>
       </Pressable>
     );
@@ -53,10 +64,20 @@ export function HawalaSlipOptions(props: Options) {
           {option("shamsi", () => props.onChange("shamsi"))}
           {option("miladi", () => props.onChange("miladi"))}
         </>
-      ) : (
+      ) : props.kind === "format" ? (
         <>
           {option("image", () => props.onChange("image"))}
           {option("text", () => props.onChange("text"))}
+        </>
+      ) : props.kind === "amountMode" ? (
+        <>
+          {option("commission", () => props.onChange("commission"))}
+          {option("sides", () => props.onChange("sides"))}
+        </>
+      ) : (
+        <>
+          {option("sender", () => props.onChange("sender"))}
+          {option("recipient", () => props.onChange("recipient"))}
         </>
       )}
     </View>

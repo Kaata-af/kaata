@@ -824,6 +824,9 @@ for (const locale of ["en", "fa"] as const) {
   away.onUpdate({ x: cell * 3, y: -40 });
   away.onDeactivate(toInventory);
   begin().onDeactivate({ ...toInventory, x: cell / 2 });
+  for (const x of [-60, cell * 5 + 60]) {
+    begin().onDeactivate({ ...toInventory, x });
+  }
   f.flush();
   assert.equal(f.position(), 0);
   assert.deepEqual(f.selected, [], "cancel and return-to-Home drags do not reselect Home");

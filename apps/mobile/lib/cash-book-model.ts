@@ -285,7 +285,6 @@ export type HawalaCash = {
   id: string;
   number: string;
   currency: string;
-  amount_minor: number;
   occurred_at_ms: number;
   cash_in: number;
   cash_out: number;
@@ -460,13 +459,14 @@ export function deriveCashBook(
     const keyDate = transactionDay(row.occurred_at_ms);
     if (keyDate > date) continue;
     for (const kind of ["received", "lent"] as const) {
-      if (!(kind === "received" ? row.cash_in : row.cash_out)) continue;
+      const amount = kind === "received" ? row.cash_in : row.cash_out;
+      if (amount <= 0) continue;
       add({
         source: "hawala",
         id: row.id + ":" + kind,
         kind,
         name: "حواله #" + row.number,
-        amount: BigInt(row.amount_minor),
+        amount: BigInt(amount),
         date: keyDate,
         occurredAt: row.occurred_at_ms,
         cash: true,

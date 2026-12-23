@@ -3390,6 +3390,30 @@ async function main() {
     } finally {
       db.setAppMeta = save;
     }
+    const holdPreference = deferred<void>();
+    const writes: string[] = [];
+    db.setAppMeta = async (key: string, value: string) => {
+      writes.push(value);
+      await holdPreference.promise;
+      await save(key, value);
+    };
+    try {
+      const saving = profile().props.onChangeUseCase("inventory");
+      render();
+      assert.equal(profile().props.useCaseBusy, true, "Settings disables the pending layout choice");
+      assert.equal(bar()?.props.useCase, "personal", "The dock waits for a confirmed layout");
+      await profile().props.onChangeUseCase("hawala");
+      assert.deepEqual(writes, ["inventory"]);
+      holdPreference.resolve();
+      await saving;
+      render();
+      assert.equal(profile().props.useCaseBusy, false);
+      assert.equal(bar()?.props.useCase, "inventory");
+    } finally {
+      holdPreference.resolve();
+      db.setAppMeta = save;
+    }
+    await choose("personal");
     showTab("transactions");
     assert.equal(homeNodes().find((node) => node.type === "BooksPage")!.props.hawalaPinned, false);
     await choose("hawala");

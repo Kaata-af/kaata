@@ -51,6 +51,7 @@ const billMediaMigration = "063_bill_attachments";
 const productPhotoMigration = "064_product_photos";
 const hawalaMigration = "065_hawalas";
 const cashExchangeMigration = "067_cashbook_exchanges";
+const hawalaCashAmountsMigration = "068_hawala_cash_amounts";
 const dbSource = readFileSync(require.resolve("../db"), "utf8");
 const hawalaSchema = dbSource.match(/CREATE TRIGGER IF NOT EXISTS immutable_hawala_entry[^`]+/)?.[0];
 assert.ok(hawalaSchema?.includes("book_hawala_cash"));
@@ -58,6 +59,8 @@ const cashSchema = dbSource.match(/CREATE TABLE IF NOT EXISTS book_cashbook [^`]
 assert.ok(cashSchema?.includes("book_cashbook_pending"));
 const cashExchangeSchema = dbSource.match(/async function runMigration067[^`]+`([^`]+)`/)?.[1];
 assert.ok(cashExchangeSchema?.includes("book_cashbook_previous"));
+const hawalaCashAmountsSchema = dbSource.match(/async function runMigration068[^`]+`([^`]+)`/)?.[1];
+assert.ok(hawalaCashAmountsSchema?.includes("cash_out_minor"));
 const settingsSchema = dbSource.match(/CREATE TABLE IF NOT EXISTS vault_settings [^`]+/)?.[0];
 assert.ok(settingsSchema?.includes("idx_vault_settings_vault"));
 const transferSchema = dbSource.match(
@@ -121,7 +124,7 @@ CREATE INDEX idx_tab_failed_ops_scope ON tab_failed_ops(tab_id,vault_id);`
     : ""
 }
 CREATE TABLE customer_groups(id TEXT PRIMARY KEY,vault_id TEXT REFERENCES vaults(id));`;
-function fixture(name: string, account: string | null = null, schemaVersion = 67) {
+function fixture(name: string, account: string | null = null, schemaVersion = 68) {
   const dir = path.join(temporaryRoot, name);
   mkdirSync(dir);
   const dbPath = path.join(dir, "kaata.db");
@@ -154,6 +157,9 @@ function fixture(name: string, account: string | null = null, schemaVersion = 67
   if (schemaVersion < 65)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(hawalaMigration);
   else raw.exec(`ALTER TABLE entries ADD COLUMN hawala_id TEXT; ${hawalaSchema}`);
+  if (schemaVersion < 68)
+    raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(hawalaCashAmountsMigration);
+  else raw.exec(hawalaCashAmountsSchema!);
   if (schemaVersion < 58)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(inventoryMigration);
   else raw.exec(inventorySchema!);
@@ -1046,6 +1052,13 @@ async function main() {
   ok(await restoredHawala.boot(), "hawala postings restore read-only");
   assert.deepEqual(restoredHawala.rows("SELECT hawala_id FROM entries"), [{ hawala_id: TARGET }]);
   assert.throws(() => restoredHawala.sql("UPDATE entries SET receipt_method='cash'"), /read-only/);
+  const beforeHawalaCashAmounts = fixture("before-hawala-cash-amounts", null, 67);
+  beforeHawalaCashAmounts.seed();
+  const restoredLegacyAmounts = fixture("restored-legacy-hawala-cash-amounts");
+  await restoredLegacyAmounts.module.stagePersonalBackupRestore(
+    await exported(beforeHawalaCashAmounts),
+  );
+  ok(await restoredLegacyAmounts.boot(), "schema67 restores without cached commission amounts");
   const beforeCash = fixture("before-cash", null, 60);
   beforeCash.seed();
   const afterCash = fixture("after-cash");
@@ -1511,6 +1524,8 @@ async function main() {
   );
   for (const statement of [
     "DELETE FROM schema_migrations WHERE name='067_cashbook_exchanges'",
+    "DELETE FROM schema_migrations WHERE name='068_hawala_cash_amounts'",
+    "ALTER TABLE book_hawala_cash DROP COLUMN cash_out_minor",
     "DELETE FROM schema_migrations WHERE name='060_receipt_method'",
     "DELETE FROM schema_migrations WHERE name='061_book_cashbook'",
     "DELETE FROM schema_migrations WHERE name='062_tally_pdf'",

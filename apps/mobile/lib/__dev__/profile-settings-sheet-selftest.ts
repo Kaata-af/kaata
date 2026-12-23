@@ -98,6 +98,7 @@ function fixture({ rtl = false, signedIn = true, solo = false, manageable = true
     onDismiss: () => actions.push("close"),
     onOpenAccount: () => actions.push("account"),
     useCase: "personal",
+    useCaseBusy: false,
     onChangeUseCase: (next: string) => actions.push(next),
     onSignOut: () => actions.push("sign-out"),
     onSelectVault: (id: string) => actions.push(id),
@@ -331,6 +332,15 @@ for (const signedIn of [true, false]) {
   assert.equal(form.picker().visible, false);
   assert.deepEqual(form.actions, ["hawala"], "One tap changes the layout once, even offline");
   assert.equal(form.picker().selected, "personal", "Home confirms the persisted choice");
+  const staleOpen = form.row("kaataUse.setting").props.onPress;
+  form.props.useCaseBusy = true;
+  form.render();
+  assert.equal(form.row("kaataUse.setting").props.disabled, true);
+  staleOpen();
+  form.row("kaataUse.setting").props.onPress();
+  form.render();
+  assert.equal(form.picker().visible, false, "The layout picker waits for persistence");
+  form.props.useCaseBusy = false;
   form.props.useCase = "hawala";
   form.render();
   assert.equal(form.row("kaataUse.setting").props.trailing, "kaataUse.hawala");
