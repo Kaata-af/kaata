@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { compileUI } from "./ui-fixture";
-import { checkoutURL, parseStatus, proExpiry } from "../pro-model";
+import { parseStatus, proExpiry } from "../pro-model";
 
 const allowed = ["developers.hesab.com"];
 const id = "f81d4fae-7dec-41d0-a765-00a0c91e6bf6";
-const checkout = "https://developers.hesab.com/checkout/" + id + "?data=fake%2B1%3D";
 const trial = {
   status: "trial",
   subscription_expires_at: null,
@@ -20,15 +18,6 @@ const paid = {
   status: "active",
   subscription_expires_at: new Date(Date.now() + 600000).toISOString(),
 };
-assert.equal(checkoutURL(checkout, allowed), checkout);
-for (const url of [
-  "https://developers.hesab.com.example.com",
-  "http://developers.hesab.com",
-  "https://developers.hesab.com:8080",
-  "https://a@developers.hesab.com",
-  "file:///tmp/evil",
-])
-  assert.throws(() => checkoutURL(url, allowed));
 assert.equal(proExpiry(parseStatus(trial)), 0);
 assert.equal(proExpiry(parseStatus({ ...paid, status: "trial" })), 0);
 assert.throws(() => parseStatus({ ...paid, subscription_expires_at: null }));
@@ -307,70 +296,40 @@ async function storefrontTest() {
   assert.equal(await checking, "unverified");
 }
 
-async function checkoutTest() {
+async function salesEligibilityAndPendingPaymentTest() {
   const session = { accountId: "a", bindingVersion: 0, jwt: "test" };
-  const opened: string[] = [];
-  const posted: unknown[] = [];
-  const display = parseStatus(trial);
-  const plan = display.plans[0];
   const pending = parseStatus({ ...trial, pending_order_id: id });
-  let current = display;
   let availability = "unsupported";
-  let expired = false,
-    wrongAccount = false;
-  let failTab = false,
-    closeTab = false,
-    changeAccountOnTabFailure = false;
-  let link = checkout;
+  let storeChecks = 0;
+  let orderReads = 0;
+  const details = {
+    order_id: id,
+    plan_id: trial.plans[0].id,
+    currency: "AFN",
+    amount_minor: 20000,
+    status: "pending",
+    can_start_new_checkout: false,
+  };
+  let order = { ...details, checkout_url: "https://legacy-payment.example.invalid" };
   function build(os: string, direct = false) {
     return compileUI(
       "../pro-checkout",
       {
-        "react-native": {
-          Platform: { OS: os },
-          Linking: { openURL: async (url: string) => opened.push("system " + url) },
-        },
-        "kaata-storefront": storefront({ hesabPayAvailability: async () => availability }),
-        "expo-crypto": {
-          randomUUID: () => id,
-          CryptoDigestAlgorithm: { SHA256: "sha256" },
-          digestStringAsync: async (algorithm: string, value: string) =>
-            createHash(algorithm).update(value).digest("hex"),
-        },
-        "expo-web-browser": {
-          openBrowserAsync: async (url: string) => {
-            opened.push(url);
-            if (failTab) {
-              if (changeAccountOnTabFailure) wrongAccount = true;
-              throw Error("tab_unavailable");
-            }
-            return { type: closeTab ? "cancel" : "opened" };
+        "react-native": { Platform: { OS: os } },
+        "kaata-storefront": storefront({
+          hesabPayAvailability: async () => {
+            storeChecks++;
+            return availability;
           },
-        },
-        "./auth": {
-          applyForCurrentSession: async () => {
-            if (wrongAccount) throw Error("wrong_account");
-          },
-        },
-        "./i18n": { getLocale: () => "fa" },
+        }),
         "./pro-model": require("../pro-model"),
         "./pro": {
           proRequest: async (auth: unknown, path: string, body?: unknown) => {
+            orderReads++;
             assert.equal(auth, session);
-            if (path === "/v1/web-pro") return current;
-            if (path === "/v1/web-pro/orders/" + id)
-              return {
-                order_id: id,
-                plan_id: plan.id,
-                currency: "AFN",
-                amount_minor: 20000,
-                status: "pending",
-                checkout_url: link,
-                can_start_new_checkout: expired,
-              };
-            assert.equal(path, "/v1/web-pro/checkout");
-            posted.push(body);
-            return { order_id: id, checkout_url: link };
+            assert.equal(path, "/v1/web-pro/orders/" + id);
+            assert.equal(body, undefined, "Legacy payment checks must be read-only");
+            return order;
           },
         },
       },
@@ -380,90 +339,45 @@ async function checkoutTest() {
   const direct = build("android", true);
   const play = build("android");
   const apple = build("ios", true);
-  // The backend tests pin this same vector, including the percent-encoded signature.
-  const proof = "b65470eebfc178fc2fb43f2a6a9cc80f92d373d4a1ceddaf3c2e060aa2cbc41f";
-  const handoff = "https://kaata.af/app/hesabpay#order=" + id + "&lang=fa&proof=" + proof;
   assert.equal(await direct.canCheckout(), true);
-  assert.equal(await direct.checkoutAvailability(), "available");
-  for (const blocked of [play, apple]) {
-    for (const reason of ["unsupported", "unverified"]) {
-      availability = "available";
-      assert.equal(await blocked.checkoutAvailability(), "available");
-      availability = reason;
-      await assert.rejects(
-        blocked.payWithHesabPay(session, display, { plan }),
-        /storefront_changed/,
-      );
-      await assert.rejects(
-        blocked.payWithHesabPay(session, pending, { resume: id }),
-        /storefront_changed/,
-      );
-      assert.equal(await blocked.checkoutAvailability(), reason);
-      assert.equal(await blocked.canCheckout(), false);
-      await assert.rejects(blocked.openGoldPlansOnWeb(session), /storefront_changed/);
-    }
-  }
-  assert.equal(posted.length, 0);
-  await direct.payWithHesabPay(session, display, { plan });
-  assert.deepEqual(posted, [{ plan_id: plan.id, request_id: id }]);
-  assert.deepEqual(opened, [handoff]);
-  availability = "available";
+  assert.equal(storeChecks, 0, "Only the direct Android APK skips the storefront check");
   assert.equal(await build("web", true).checkoutAvailability(), "unverified");
-  await apple.payWithHesabPay(session, display, { plan });
-  assert.equal(opened[1], "system " + handoff);
-  const pay = () => play.payWithHesabPay(session, display, { plan });
-  for (const conflict of [
-    paid,
-    { ...trial, store_pending: true },
-    { ...trial, active_store: "play_store" },
-    { ...trial, plans: [{ ...plan, amount_minor: 30000 }] },
-    pending,
-  ]) {
-    current = parseStatus(conflict);
-    await assert.rejects(pay(), /recheck_status/);
+  for (const store of [play, apple]) {
+    for (const state of ["unsupported", "unverified", "available"]) {
+      availability = state;
+      assert.equal(await store.checkoutAvailability(), state);
+      assert.equal(await store.canCheckout(), state === "available");
+    }
+    assert.deepEqual(
+      Object.keys(store).sort(),
+      ["canCheckout", "checkoutAvailability", "pendingOrder"],
+      "No new-payment or checkout handoff is available to a mobile caller",
+    );
   }
-  assert.throws(() => parseStatus({ ...trial, plans: [{ ...plan, currency: "USD" }] }));
-  assert.equal(posted.length, 2);
-  await play.payWithHesabPay(session, pending, { resume: id });
-  assert.equal(opened[2], handoff);
-  assert.equal(posted.length, 2, "resuming must not create another order");
-  await assert.rejects(play.payWithHesabPay(session, pending, { plan, reviewedOrder: id }));
-  expired = true;
-  await assert.rejects(play.payWithHesabPay(session, pending, { resume: id }));
-  await play.payWithHesabPay(session, pending, { plan, reviewedOrder: id });
-  assert.deepEqual(posted[2], { plan_id: plan.id, request_id: id, replace_order_id: id });
-  current = display;
-  link = "https://developers.hesab.com.example.invalid/checkout/";
-  await assert.rejects(pay(), /invalid_checkout/);
-  link = checkout;
-  wrongAccount = true;
-  await assert.rejects(pay(), /wrong_account/);
-  assert.equal(opened.length, 4);
-
-  wrongAccount = false;
-  current = pending;
-  expired = false;
-  const postedOrders = posted.length;
-  opened.length = 0;
-  failTab = true;
-  await play.payWithHesabPay(session, pending, { resume: id });
-  assert.deepEqual(opened.splice(0), [handoff, "system " + handoff]);
-  assert.equal(posted.length, postedOrders, "Browser fallback reuses the same payment order");
-
-  changeAccountOnTabFailure = true;
-  await assert.rejects(play.payWithHesabPay(session, pending, { resume: id }), /wrong_account/);
-  assert.deepEqual(opened.splice(0), [handoff], "Changed sessions cannot use the fallback");
-  wrongAccount = false;
-  changeAccountOnTabFailure = false;
-  failTab = false;
-  closeTab = true;
-  await play.payWithHesabPay(session, pending, { resume: id });
-  assert.deepEqual(opened.splice(0), [handoff], "Closing a tab never reopens it in a browser");
-  await play.payWithHesabPay(session, pending, { resume: id }, "external");
-  assert.deepEqual(opened.splice(0), ["system " + handoff]);
-  await play.openGoldPlansOnWeb(session);
-  assert.deepEqual(opened.splice(0), ["system https://kaata.af/app/subscription"]);
-  assert.equal(posted.length, postedOrders, "The plans page itself never creates a checkout");
+  availability = "unsupported";
+  assert.equal(await play.pendingOrder(session, parseStatus(trial)), null);
+  assert.equal(orderReads, 0);
+  assert.deepEqual(await play.pendingOrder(session, pending), details);
+  order = { ...order, can_start_new_checkout: true, status: "expired" };
+  assert.deepEqual(await play.pendingOrder(session, pending), {
+    ...details,
+    can_start_new_checkout: true,
+    status: "expired",
+  });
+  for (const invalid of [
+    { ...order, currency: "USD" },
+    { ...order, order_id: "not-the-requested-payment" },
+    { ...order, status: "unknown" },
+    { ...order, plan_id: "unknown" },
+    { ...order, amount_minor: 0 },
+    { ...order, can_start_new_checkout: undefined },
+  ]) {
+    order = invalid as typeof order;
+    await assert.rejects(play.pendingOrder(session, pending), /invalid_order/);
+  }
+  assert.throws(() =>
+    parseStatus({ ...trial, plans: [{ ...trial.plans[0], currency: "USD" }] }),
+  );
 }
 async function goldSalesTest() {
   const session = { accountId: "account-a", jwt: "token", bindingVersion: 1 };
@@ -542,10 +456,10 @@ async function goldSalesTest() {
 
 void test()
   .then(storefrontTest)
-  .then(checkoutTest)
+  .then(salesEligibilityAndPendingPaymentTest)
   .then(goldSalesTest)
   .then(() =>
-    console.log("PASS account-wide Gold, storefront gates, AFN checkout and WhatsApp sales"),
+    console.log("PASS account-wide Gold, storefront gates, previous payments and WhatsApp sales"),
   )
   .catch((e) => {
     console.error(e);

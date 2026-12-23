@@ -18,6 +18,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/matee/kaata-backend/internal/auth"
 	"github.com/matee/kaata-backend/internal/testutil"
 )
 
@@ -387,6 +388,106 @@ func TestConcurrentPaidOrdersExtendExactlyOnce(t *testing.T) {
 	status, err := s.Status(ctx, id)
 	if err != nil || status.SubscriptionExpiresAt == nil || status.SubscriptionExpiresAt.Format(time.RFC3339) != "2026-12-30T12:00:00Z" {
 		t.Fatalf("concurrent renewal=%+v,%v", status, err)
+	}
+}
+
+func TestManualSalesRetiresBothHostedCheckoutRoutes(t *testing.T) {
+	cfg := testConfig()
+	cfg.allowHostedCheckout = false
+	s := NewService(nil, cfg)
+	gateway := &fakeGateway{}
+	s.gateway = gateway
+	h := NewHandler(s)
+	const secret = "manual-sales-handler-fixture"
+	accountID := uuid.NewString()
+	token, err := auth.SignSession(secret, accountID, uuid.NewString(), "google", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Checkout(t.Context(), accountID, "web_pro_monthly", uuid.NewString()); !errors.Is(err, ErrInvoiceRequired) {
+		t.Fatalf("retired service checkout = %v", err)
+	}
+	router := chi.NewRouter()
+	const checkoutPath = "/v1/web-pro/checkout"
+	router.With(auth.RequireSession(secret)).Post(checkoutPath, h.Checkout)
+	router.Post(handoffPath, h.MobileCheckout)
+	for _, tc := range []struct{ path, body string }{
+		{checkoutPath, fmt.Sprintf(`{"plan_id":"web_pro_monthly","request_id":%q}`, uuid.NewString())},
+		{checkoutPath, "{}"},
+		{handoffPath, handoffBody(handoffID, handoffProof)},
+	} {
+		req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+		if tc.path == checkoutPath {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		var result struct {
+			Code        string `json:"error_code"`
+			CheckoutURL string `json:"checkout_url"`
+		}
+		if res.Code != http.StatusGone || json.Unmarshal(res.Body.Bytes(), &result) != nil ||
+			result.Code != "gold_invoice_required" || result.CheckoutURL != "" ||
+			res.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s = %d, %s", tc.path, res.Code, res.Body.String())
+		}
+	}
+	if gateway.createCalls != 0 || gateway.verifyCalls != 0 {
+		t.Fatal("retired requests reached the provider")
+	}
+}
+
+func TestManualSalesPreservesPendingPaymentAndEntitlement(t *testing.T) {
+	pool := testutil.ConnectTestDB(t)
+	ctx := t.Context()
+	accountID := seedAccount(t, pool)
+	now := time.Date(2027, 1, 31, 15, 5, 6, 0, time.UTC)
+	cfg := testConfig()
+	prior := NewService(pool, cfg)
+	prior.now = func() time.Time { return now }
+	prior.gateway = &fakeGateway{now: now}
+	req := uuid.NewString()
+	order, err := prior.Checkout(ctx, accountID, "web_pro_monthly", req)
+	if err != nil || order.CheckoutURL == nil {
+		t.Fatalf("create historical order = %+v, %v", order, err)
+	}
+
+	cfg.allowHostedCheckout = false
+	s := NewService(pool, cfg)
+	s.now = func() time.Time { return now }
+	gateway := &fakeGateway{now: now}
+	s.gateway = gateway
+	status, err := s.Status(ctx, accountID)
+	if err != nil || status.CheckoutReady || len(status.CheckoutHosts) != 0 ||
+		len(status.Plans) != len(Plans()) || status.PendingOrderID == nil || *status.PendingOrderID != order.ID {
+		t.Fatalf("manual sales status = %+v, %v", status, err)
+	}
+	open, err := s.GetOrder(ctx, accountID, order.ID)
+	if err != nil || open.Status != "pending" || open.AmountMinor != order.AmountMinor || open.CheckoutURL != nil {
+		t.Fatalf("prior order status = %+v, %v", open, err)
+	}
+	if _, err := s.Checkout(ctx, accountID, order.PlanID, req); !errors.Is(err, ErrInvoiceRequired) {
+		t.Fatalf("legacy creation replay = %v", err)
+	}
+	var orders int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM web_pro_orders WHERE account_id=$1", accountID).Scan(&orders); err != nil || orders != 1 {
+		t.Fatalf("historical order count = %d, %v", orders, err)
+	}
+
+	payment := paymentFor(order, now, "manual-switch-historical-payment")
+	for range 2 {
+		if code := webhookRequest(s, payment, cfg.WebhookToken); code != http.StatusOK {
+			t.Fatalf("historical payment callback = %d", code)
+		}
+	}
+	status, err = s.Status(ctx, accountID)
+	if err != nil || status.Status != "active" || status.CheckoutReady || status.PendingOrderID != nil ||
+		status.PaidExpiresAt == nil || !status.PaidExpiresAt.Equal(addMonths(now, 1)) {
+		t.Fatalf("historical paid access = %+v, %v", status, err)
+	}
+	paid, err := s.GetOrder(ctx, accountID, order.ID)
+	if err != nil || paid.Status != "paid" || paid.CheckoutURL != nil || gateway.createCalls != 0 {
+		t.Fatalf("reconciled order = %+v, %v", paid, err)
 	}
 }
 

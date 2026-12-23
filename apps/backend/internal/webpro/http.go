@@ -70,6 +70,10 @@ func (h *Handler) Checkout(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !h.svc.cfg.allowHostedCheckout {
+		writeError(w, ErrInvoiceRequired, "")
+		return
+	}
 	var input struct {
 		PlanID         string `json:"plan_id"`
 		RequestID      string `json:"request_id"`
@@ -96,6 +100,8 @@ func (h *Handler) Checkout(w http.ResponseWriter, r *http.Request) {
 func writeError(w http.ResponseWriter, err error, orderID string) {
 	status, code, message := 503, "web_pro_unavailable", "Subscriptions are temporarily unavailable. Your free trial stays open."
 	switch {
+	case errors.Is(err, ErrInvoiceRequired):
+		status, code, message = http.StatusGone, "gold_invoice_required", "Request a Kaata Gold invoice on WhatsApp."
 	case errors.Is(err, ErrInvalid):
 		status, code, message = 400, "invalid_request", "Choose a valid subscription plan."
 	case errors.Is(err, ErrNotFound):

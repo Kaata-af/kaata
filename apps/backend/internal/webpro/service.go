@@ -55,14 +55,16 @@ func (s *Service) Status(ctx context.Context, accountID string) (Status, error) 
 	if err != nil {
 		return Status{}, err
 	}
-	status := statusAt(utcTime(effectiveProExpiry(paid, complimentary)), checkoutReady(s.cfg), now)
+	status := statusAt(utcTime(effectiveProExpiry(paid, complimentary)), s.cfg.allowHostedCheckout && checkoutReady(s.cfg), now)
 	status.PaidExpiresAt = utcTime(paid)
 	status.StoreReady, status.ActiveStore = s.cfg.Store.ready(), store
 	status.StorePending = storePending
 	if store != nil || storePending {
 		status.CheckoutReady = false
 	}
-	status.CheckoutHosts = append([]string{}, s.cfg.CheckoutHosts...)
+	if status.CheckoutReady {
+		status.CheckoutHosts = append([]string{}, s.cfg.CheckoutHosts...)
+	}
 	pending, err := s.pendingOrder(ctx, s.pool, accountID)
 	if err == nil {
 		status.PendingOrderID = &pending.ID
@@ -96,14 +98,15 @@ func (s *Service) GetOrder(ctx context.Context, accountID, id string) (Order, er
 	if err != nil {
 		return Order{}, err
 	}
-	if !livePending(order, s.now()) {
-		// A checkout link can expire while an already-submitted payment is
-		// still settling. Do not turn link expiry into a failed payment.
+	if !s.cfg.allowHostedCheckout || !livePending(order, s.now()) {
+		// Hide retired or expired checkout links without changing the stored
+		// order. An already-submitted payment can still settle.
 		order.CheckoutURL = nil
 	}
 	if order.CheckoutURL != nil && !validCheckoutURL(*order.CheckoutURL, s.cfg.CheckoutHosts) {
 		order.CheckoutURL = nil
 	}
+	// Legacy clients use this flag to show the expired-payment review.
 	order.CanStartNewCheckout = !livePending(order, s.now())
 	return order, nil
 }
@@ -197,6 +200,9 @@ func (s *Service) reserveCheckout(ctx context.Context, accountID, requestID, ori
 }
 
 func (s *Service) Checkout(ctx context.Context, accountID, planID, requestID string, options ...CheckoutOptions) (Order, error) {
+	if !s.cfg.allowHostedCheckout {
+		return Order{}, ErrInvoiceRequired
+	}
 	plan, ok := planByID(planID)
 	if !ok {
 		return Order{}, ErrInvalid

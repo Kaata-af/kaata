@@ -184,7 +184,9 @@ export function notificationChannelDelivery({
   vibration,
 }: Pick<NotificationPolicy, "sound" | "vibration">) {
   return {
-    sound: sound ? "default" : null,
+    // Android channels use the system sound when omitted. Expo treats a string
+    // as a bundled filename; an explicit null makes the channel silent.
+    ...(sound ? {} : { sound: null }),
     enableVibrate: vibration,
     // Android 8.0 can crash while saving a channel with an empty vibration pattern.
     ...(vibration ? { vibrationPattern: [0, 250, 250, 250] } : {}),

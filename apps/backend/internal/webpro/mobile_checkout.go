@@ -80,11 +80,15 @@ func verifyMobileHandoff(order Order, proof string, hosts []string, now time.Tim
 	}, true
 }
 
-// MobileCheckout only resolves a live provider session created by the signed-in
-// checkout flow. The proof does not authorize a payment or grant membership.
+// MobileCheckout is the retired browser entry point for a provider payment.
+// Existing payments are still reconciled through authenticated status and the webhook.
 func (h *Handler) MobileCheckout(w http.ResponseWriter, r *http.Request) {
 	privateResponse(w)
 	s := h.svc
+	if !s.cfg.allowHostedCheckout {
+		writeError(w, ErrInvoiceRequired, "")
+		return
+	}
 	id, proof, ok := readMobileHandoff(http.MaxBytesReader(w, r.Body, 1024))
 	if ok && checkoutReady(s.cfg) {
 		order, err := scanOrder(s.pool.QueryRow(r.Context(), `SELECT `+orderColumns+`

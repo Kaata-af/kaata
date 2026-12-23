@@ -640,7 +640,11 @@ async function main() {
   for (const sound of [0, 1]) {
     const disabled = channelOptions.get(`credit-alerts-s${sound}-v0`);
     const enabled = channelOptions.get(`credit-alerts-s${sound}-v1`);
-    assert.ok(disabled);
+    assert.ok(disabled && enabled);
+    for (const options of [disabled, enabled]) {
+      if (sound) assert.equal(Object.hasOwn(options, "sound"), false);
+      else assert.equal(options.sound, null);
+    }
     assert.equal(disabled.enableVibrate, false);
     assert.equal(Object.hasOwn(disabled, "vibrationPattern"), false);
     assert.equal(enabled?.enableVibrate, true);

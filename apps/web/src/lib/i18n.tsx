@@ -84,7 +84,7 @@ const en = {
   "pricing.pro.year": "year",
   "pricing.pro.or": "or",
   "pricing.pro.account":
-    "Choose a plan, then request an invoice on WhatsApp or pay online with HesabPay.",
+    "Choose a plan, then request an invoice on WhatsApp.",
   "pricing.pro.item1": "Attach up to 4 photos to each tally",
   "pricing.pro.item2": "Record one voice note of up to 2 minutes per tally",
   "pricing.pro.item3": "Keep gold and silver accounts",
@@ -106,7 +106,7 @@ const en = {
     "With Gold you can track stock, keep gold and silver accounts and compare all your Kaatas. You can also add receipt photos and voice notes to tallies.",
   "pricing.faq.q3": "Will I be charged automatically?",
   "pricing.faq.a3":
-    "No. Your ledger stays free. Gold ends when your prepaid period runs out. Renew on WhatsApp or through HesabPay whenever you’re ready.",
+    "No. Your ledger stays free. Gold ends when your prepaid period runs out. Request a renewal invoice on WhatsApp whenever you’re ready.",
 
   // Feature sections
   "feature.summary":
@@ -356,7 +356,7 @@ const fa: Record<keyof typeof en, string> = {
   "pricing.pro.year": "سال",
   "pricing.pro.or": "یا",
   "pricing.pro.account":
-    "یک بسته را انتخاب کنید، سپس در واتساپ فاکتور بخواهید یا با حساب‌پی آنلاین پرداخت کنید.",
+    "یک بسته را انتخاب کنید، سپس در واتساپ فاکتور بخواهید.",
   "pricing.pro.item1": "افزودن تا ۴ عکس به هر ثبت",
   "pricing.pro.item2": "ضبط یک پیام صوتی تا ۲ دقیقه برای هر ثبت",
   "pricing.pro.item3": "حساب طلا و نقره",
@@ -378,7 +378,7 @@ const fa: Record<keyof typeof en, string> = {
     "با گولد می‌توانید موجودی و حساب طلا و نقره را مدیریت کنید و همهٔ کاتاها را مقایسه کنید. عکس رسید و پیام صوتی را هم می‌توانید به ثبت‌ها بیفزایید.",
   "pricing.faq.q3": "آیا به‌طور خودکار از من پول گرفته می‌شود؟",
   "pricing.faq.a3":
-    "نخیر. دفتر حساب شما رایگان می‌ماند. گولد در پایان دورۀ پیش‌پرداخت تمام می‌شود. هر وقت خواستید، آن را در واتساپ یا از طریق حساب‌پی تمدید کنید.",
+    "نخیر. دفتر حساب شما رایگان می‌ماند. گولد در پایان دورۀ پیش‌پرداخت تمام می‌شود. برای تمدید، هر وقت خواستید در واتساپ فاکتور بخواهید.",
 
   // Feature sections
   "feature.summary":
@@ -629,7 +629,7 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.pro.year": "کال",
   "pricing.pro.or": "یا",
   "pricing.pro.account":
-    "یو پلان وټاکئ، بیا په واټس‌اپ کې بل وغواړئ یا د حساب‌پي له لارې آنلاین پیسې ورکړئ.",
+    "یو پلان وټاکئ، بیا په واټس‌اپ کې بل وغواړئ.",
   "pricing.pro.item1": "له هرې راکړې ورکړې سره تر ۴ انځورونو پورې نښلول",
   "pricing.pro.item2": "د هرې راکړې ورکړې لپاره تر ۲ دقیقو پورې یو غږیز پیغام ثبتول",
   "pricing.pro.item3": "د سرو او سپینو زرو حساب",
@@ -652,7 +652,7 @@ const ps: Record<keyof typeof en, string> = {
     "په ګولډ کې د توکو، سرو او سپینو زرو حساب ساتلی شئ او ټولې کاټاګانې پرتله کولی شئ. د رسید انځور او غږیز پیغام هم ورزیاتولی شئ.",
   "pricing.faq.q3": "ایا په خپله به رانه پیسې واخیستل شي؟",
   "pricing.faq.a3":
-    "نه. د حساب کتاب مو وړیا پاتې کېږي. ګولډ د مخکې ورکړې مودې په پای کې ختمېږي. هر وخت چې وغواړئ، په واټس‌اپ یا د حساب‌پي له لارې یې نوی کړئ.",
+    "نه. د حساب کتاب مو وړیا پاتې کېږي. ګولډ د مخکې ورکړې مودې په پای کې ختمېږي. هر وخت چې وغواړئ، د نوي کولو لپاره په واټس‌اپ کې بل وغواړئ.",
   "feature.summary":
     "پور پلور او هره ورکړه ثبت کړئ. کاټه د هر پېرودونکي پاتې حساب د هرې پیسې لپاره جلا ساتي.",
   "feature.open": "د فرهاد حساب وګورئ",
