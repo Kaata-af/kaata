@@ -1,5 +1,5 @@
 import { toAsciiDigits } from "./digits";
-import { catalogPriceText, type CatalogPrice } from "./exchange-rate";
+import { catalogPriceMinor, catalogPriceText, type CatalogPrice } from "./exchange-rate";
 import { formatQuantity, parseQuantity, type Product, type StockLine } from "./inventory-model";
 import { parsePrice, sameStock, stockProblem } from "./inventory-view";
 import { fromMinorUnits, toMinorUnits } from "./money";
@@ -47,6 +47,7 @@ export type DraftLine = {
   price: string;
   productId?: string;
   catalog?: CatalogPrice;
+  catalogCost?: CatalogPrice;
   priceOverride?: boolean;
   // Only a draft uses this compact editor. The saved line has a real,
   // localized description and quantity one, just like any other sale.
@@ -200,6 +201,7 @@ export function addBillProduct(draft: BillDraft, product: Product, key: number, 
     name: product.name,
     quantity,
     catalog: { currency: product.currency, minor: product.price_minor },
+    catalogCost: { currency: product.currency, minor: product.cost_minor },
   };
   return [
     ...keep,
@@ -345,7 +347,20 @@ export function prepareBill(
     if (due > 0 && selected.shared) return { error: "sharedHint" };
   }
   if (original && !billStockMatches(original)) return { error: "unmatchedStock" };
-  const stock = billStock(items);
+  const newCosts = new Map(
+    draft.items.flatMap((line) =>
+      line.productId && line.catalogCost ? [[line.productId, line.catalogCost] as const] : [],
+    ),
+  );
+  const previousStock = new Map(original?.stock?.map((line) => [line.product_id, line]));
+  const stock = billStock(items).map((line) => {
+    const previous = original?.currency === draft.currency && previousStock.get(line.product_id);
+    const cost = newCosts.get(line.product_id);
+    const unitCost = previous
+      ? previous.unit_cost_minor
+      : catalogPriceMinor(cost, draft.currency, cost && draft.rates?.[cost.currency]);
+    return { ...line, ...(unitCost !== undefined && { unit_cost_minor: unitCost }) };
+  });
   try {
     return {
       input: transactionInput({

@@ -23,6 +23,7 @@ import { CalendarDayPicker } from "../components/CalendarDayPicker";
 import { CurrencySelector } from "../components/CurrencySelector";
 import { EmptyState } from "../components/EmptyState";
 import { FormField, LTR_INPUT } from "../components/FormField";
+import { EntrySaveBar } from "../components/EntrySaveBar";
 import { ScreenHeader } from "../components/SettingsScreen";
 import { useToast } from "../components/Toast";
 import { captureCurrentSession } from "../lib/auth";
@@ -753,7 +754,7 @@ function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
                 </>
               )}
             </ScrollView>
-            {!review && <View style={s.actions}>{action}</View>}
+            {!review && <EntrySaveBar>{action}</EntrySaveBar>}
           </>
         )}
       </KeyboardAvoidingView>
@@ -792,12 +793,6 @@ const s = StyleSheet.create({
   divider: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: colors.borderEmphasis },
   amount: { ...typography.heading, lineHeight: undefined },
   date: { gap: space.sm, alignItems: "center", minHeight: TOUCH_MIN },
-  actions: {
-    padding: space.lg,
-    gap: space.sm,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.borderDefault,
-  },
   warning: {
     ...typography.label,
     padding: space.md,

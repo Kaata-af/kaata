@@ -1,6 +1,7 @@
 import { isMetal } from "./receipt-method";
+import { saleCost, type CostCatalog } from "./sale-cost";
 import { transactionUUID, type BookTransaction } from "./transaction-model";
-import { isIncome, needsReview, postedSale, transactionDay } from "./transaction-view";
+import { isIncome, needsReview, postedCashTransaction, transactionDay } from "./transaction-view";
 
 export type CashMovement = {
   source: "private" | "shared" | "transaction" | "hawala" | "exchange";
@@ -35,6 +36,9 @@ export type CashDay = {
   income: bigint;
   exchangeIn: bigint;
   exchangeOut: bigint;
+  sales: bigint;
+  soldCost: bigint | null;
+  estimatedCost: boolean;
   expected: bigint;
   difference: bigint | null;
   unclassified: number;
@@ -53,6 +57,7 @@ export type CashBook = {
   canCreate: boolean;
   canEdit: boolean;
   supportsExchanges: boolean;
+  canShowSaleCost: boolean;
   missing: boolean;
   pending: boolean;
   review: boolean;
@@ -314,6 +319,7 @@ export function deriveCashBook(
   missing: boolean,
   hawalas: HawalaCash[] = [],
   supportsExchanges = false,
+  costCatalog?: CostCatalog,
 ): CashBook {
   const id = cashDayId(currency || "AFN", date);
   const choices = new Set(currencies.filter(cashCurrency));
@@ -342,6 +348,9 @@ export function deriveCashBook(
       income: 0n,
       exchangeIn: 0n,
       exchangeOut: 0n,
+      sales: 0n,
+      soldCost: costCatalog ? 0n : null,
+      estimatedCost: false,
       expected: 0n,
       difference: null,
       unclassified: 0,
@@ -477,21 +486,28 @@ export function deriveCashBook(
     }
   }
   for (const draft of transactions) {
-    if (draft.bill && draft.date <= date && draft.currency === currency) {
+    if (draft.date <= date && draft.currency === currency) {
       if (needsReview(draft)) transactionProblem = true;
       if (draft.posting?.deferred) pending = true;
     }
-    const tx = postedSale(draft);
+    const tx = postedCashTransaction(draft);
     if (!tx) continue;
     if (!cashCurrency(tx.currency)) continue;
     if (!tx.deleted) choices.add(tx.currency);
     if (tx.currency !== currency || tx.date > date) continue;
-    if (needsReview(tx)) {
-      transactionProblem = true;
-      day(tx.date);
-    }
+    if (needsReview(draft)) transactionProblem = true;
     if (tx.status === "pending") pending = true;
-    if (tx.deleted || tx.payment_method === "bank" || tx.payment_method === "other") continue;
+    if (tx.deleted) continue;
+    if (tx.kind === "sale") {
+      const current = day(tx.date);
+      current.sales += BigInt(tx.amount_minor);
+      if (costCatalog && current.soldCost !== null) {
+        const { cost, estimated } = saleCost(tx, costCatalog);
+        current.soldCost = cost === null ? null : current.soldCost + cost;
+        current.estimatedCost ||= estimated;
+      }
+    }
+    if (tx.payment_method === "bank" || tx.payment_method === "other") continue;
     const amount = tx.bill?.paid_minor ?? tx.amount_minor;
     if (!amount) continue;
     add({
@@ -501,7 +517,7 @@ export function deriveCashBook(
       kind: isIncome(tx.kind) ? "income" : "spent",
       amount: BigInt(amount),
       cash: tx.payment_method === "cash" ? true : null,
-      canClassify: !tx.payment_method && !needsReview(tx) && caps.canEdit,
+      canClassify: !tx.payment_method && !needsReview(draft) && !draft.posting?.deferred && caps.canEdit,
       date: tx.date,
       occurredAt: null,
       token: tx.mutation_id,
@@ -553,6 +569,7 @@ export function deriveCashBook(
     canCreate: !!currency && caps.canCreate,
     canEdit: caps.canEdit,
     supportsExchanges,
+    canShowSaleCost: costCatalog !== undefined,
     pending,
     review,
     transactionProblem,

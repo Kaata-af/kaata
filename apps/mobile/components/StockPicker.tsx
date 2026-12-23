@@ -3,7 +3,7 @@ import { useMemo, useRef, useState } from "react";
 import { FlatList, Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
-import { catalogPriceText, parseExchangeRate, type CatalogPrice } from "../lib/exchange-rate";
+import { catalogPriceMinor, catalogPriceText, parseExchangeRate, type CatalogPrice } from "../lib/exchange-rate";
 import { getLocale, t } from "../lib/i18n";
 import { useInventory } from "../lib/inventory";
 import { usePro } from "../lib/pro";
@@ -31,6 +31,7 @@ import { radius, space, TOUCH_MIN } from "../lib/tokens";
 import { formatTransactionAmount } from "../lib/transaction-view";
 import { Button } from "./Button";
 import { FormField, LTR_INPUT } from "./FormField";
+import { EntrySaveBar } from "./EntrySaveBar";
 import {
   inventoryStyles as s,
   priceInput,
@@ -62,6 +63,7 @@ type Props = {
   originalDirection?: Direction;
   originalLines?: StockLine[];
   entryId?: string;
+  captureSaleCost?: boolean;
 };
 
 export function useStockSelection(props: Props) {
@@ -336,7 +338,14 @@ export function StockPicker({
   );
 }
 
-type DraftLine = { id: string; qty: string; price?: string; catalog?: CatalogPrice };
+type DraftLine = {
+  id: string;
+  qty: string;
+  price?: string;
+  catalog?: CatalogPrice;
+  catalogCost?: CatalogPrice;
+  unitCost?: number;
+};
 
 function ChooseProducts({
   selection,
@@ -372,6 +381,10 @@ function ChooseProducts({
     currency: product.currency,
     minor: direction === "out" ? product.price_minor : product.cost_minor,
   });
+  const catalogCost = (product: Product): CatalogPrice | undefined =>
+    selection.captureSaleCost && product.cost_minor > 0
+      ? { currency: product.currency, minor: product.cost_minor }
+      : undefined;
   const [rates, setRates] = useState<Record<string, string>>({});
   const original =
     selection.original?.kind === "private"
@@ -385,8 +398,8 @@ function ChooseProducts({
         id: line.product_id,
         qty: formatQuantity(line.qty_milli),
         ...(priceReview
-          ? { catalog: product && catalog(product) }
-          : { price: priceInput(line.unit_minor) }),
+          ? { catalog: product && catalog(product), catalogCost: product && catalogCost(product) }
+          : { price: priceInput(line.unit_minor), unitCost: line.unit_cost_minor }),
       };
     }),
   );
@@ -401,8 +414,10 @@ function ChooseProducts({
     [search, drafts, products],
   );
   const foreign = new Set(
-    drafts.flatMap(({ catalog }) =>
-      catalog?.minor && catalog.currency !== currency ? [catalog.currency] : [],
+    drafts.flatMap(({ catalog, catalogCost }) =>
+      catalog && (catalog.minor || catalogCost?.minor) && catalog.currency !== currency
+        ? [catalog.currency]
+        : [],
     ),
   );
   const entries = drafts.map((d) => {
@@ -414,13 +429,23 @@ function ChooseProducts({
     const qty = parseQuantity(d.qty),
       price = invalidQuote ? null : parsePrice(priceText);
     const previousLine = original.find((line) => line.product_id === d.id);
+    const unitCost = selection.captureSaleCost
+      ? previousLine && originalDirection === direction && selection.originalCurrency === currency
+        ? previousLine.unit_cost_minor
+        : d.unitCost ?? catalogPriceMinor(d.catalogCost, currency, d.catalogCost && rates[d.catalogCost.currency])
+      : undefined;
     const unavailable =
       !product ||
       (stockProblem(product) && !previousLine) ||
       (product.archived && (!previousLine || previousLine.qty_milli !== qty));
     const line =
       !unavailable && qty && price !== null
-        ? { product_id: d.id, qty_milli: qty, unit_minor: price }
+        ? {
+            product_id: d.id,
+            qty_milli: qty,
+            unit_minor: price,
+            ...(unitCost !== undefined && { unit_cost_minor: unitCost }),
+          }
         : null;
     return { d, product, unavailable, line, foreignCatalog, priceText, invalidQuote };
   });
@@ -433,7 +458,7 @@ function ChooseProducts({
     setDrafts((current) =>
       current.length >= 50 || current.some((d) => d.id === item.id)
         ? current
-        : [{ id: item.id, qty: "1", catalog: catalog(item) }, ...current],
+        : [{ id: item.id, qty: "1", catalog: catalog(item), catalogCost: catalogCost(item) }, ...current],
     );
     setDirty(true);
     setSearch("");
@@ -645,7 +670,7 @@ function ChooseProducts({
               </Pressable>
             )}
           />
-          <View style={s.footer}>
+          <EntrySaveBar>
             {!valid ? (
               <Text style={[s.warn, dir]}>{copy.invalidLine}</Text>
             ) : (
@@ -663,13 +688,12 @@ function ChooseProducts({
             )}
             {drafts.length >= 50 && <Text style={[s.hint, dir]}>{copy.limit}</Text>}
             <Button
-              size="hero"
               fullWidth
               label={copy.apply + (drafts.length ? " · " + drafts.length : "")}
               disabled={!valid || (!lines.length && !drafts.length)}
               onPress={() => apply(validLines)}
             />
-          </View>
+          </EntrySaveBar>
         </SheetKeyboardAvoidingView>
         {create && (
           <ProductEditor

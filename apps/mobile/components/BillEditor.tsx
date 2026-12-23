@@ -61,6 +61,7 @@ import { Button } from "./Button";
 import { CalendarDayPicker } from "./CalendarDayPicker";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CurrencySelector } from "./CurrencySelector";
+import { EntrySaveBar } from "./EntrySaveBar";
 import { FormField, LTR_INPUT } from "./FormField";
 import { LoadingIndicator } from "./LoadingIndicator";
 import { LoadingSkeleton } from "./LoadingSkeleton";
@@ -358,8 +359,10 @@ export function BillEditor({
     draft?.payment ??
     (!original ? "cash" : !original.bill.paid_minor ? "unpaid" : original.payment_method);
   const foreignCurrencies = new Set(
-    draft?.items.flatMap(({ catalog }) =>
-      catalog?.minor && catalog.currency !== draft.currency ? [catalog.currency] : [],
+    draft?.items.flatMap(({ catalog, catalogCost }) =>
+      catalog && (catalog.minor || catalogCost?.minor) && catalog.currency !== draft.currency
+        ? [catalog.currency]
+        : [],
     ),
   );
   const currencySelector =
@@ -374,6 +377,19 @@ export function BillEditor({
         onChange={selectCurrency}
       />
     ) : null;
+  const chooseAccountToSave = needsAccount && !locked;
+  const saveAction = {
+    label: chooseAccountToSave
+      ? c.chooseAccount
+      : original
+        ? t("entry.saveChanges")
+        : mode === "pos"
+          ? c.completeSale
+          : c.save,
+    loading: saving,
+    disabled: media.busy,
+    onPress: chooseAccountToSave ? chooseAccount : save,
+  };
   return (
     <ProtectedModal
       sheet={busy || confirmLeave || upgrade ? "locked" : dirty ? "guarded" : "dismissible"}
@@ -400,6 +416,7 @@ export function BillEditor({
           <SheetKeyboardAvoidingView
             style={s.flex}
             behavior={Platform.OS === "ios" ? "padding" : "height"}
+            saveAction={chooseAccountToSave ? undefined : saveAction}
           >
             <SheetScrollView
               keyboardShouldPersistTaps="handled"
@@ -984,7 +1001,7 @@ export function BillEditor({
               )}
               {locked && values.due === 0 && <Text style={[s.hint, dir]}>{c.willClear}</Text>}
             </SheetScrollView>
-            <View style={s.footer}>
+            <EntrySaveBar>
               {!!error && (
                 <Text accessibilityLiveRegion="polite" style={[s.hint, dir]}>
                   {error}
@@ -1004,25 +1021,9 @@ export function BillEditor({
                     </Text>
                   )}
                 </View>
-                <View style={s.flex}>
-                  <Button
-                    fullWidth
-                    label={
-                      needsAccount && !locked
-                        ? c.chooseAccount
-                        : original
-                          ? t("entry.saveChanges")
-                          : mode === "pos"
-                            ? c.completeSale
-                            : c.save
-                    }
-                    loading={saving}
-                    disabled={media.busy}
-                    onPress={needsAccount && !locked ? chooseAccount : save}
-                  />
-                </View>
               </View>
-            </View>
+              <Button {...saveAction} fullWidth />
+            </EntrySaveBar>
           </SheetKeyboardAvoidingView>
         )}
         {picker === "customer" && customers && !locked && (
@@ -1228,11 +1229,5 @@ const s = StyleSheet.create({
     padding: space.md,
     borderRadius: radius.md,
     backgroundColor: colors.bgMuted,
-  },
-  footer: {
-    padding: space.lg,
-    gap: space.sm,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.borderSubtle,
   },
 });

@@ -325,6 +325,7 @@ assert.equal(quotedSale.input.currency, "USD");
 assert.equal(quotedSale.input.amount_minor, 1675);
 assert.equal(quotedSale.input.bill?.paid_minor, 300);
 assert.equal(quotedSale.input.bill?.customer_id, person.id);
+assert.deepEqual(quotedSale.input.stock?.map((line) => line.unit_cost_minor), [12, 400, 12, 500]);
 assert.deepEqual(
   quotedSale.input.stock?.map(({ qty_milli, unit_minor }) => [qty_milli, unit_minor]),
   [
@@ -375,7 +376,7 @@ mixed.discount = "0.5";
 const withStock = prepareBill(mixed);
 assert.ok("input" in withStock && withStock.input.bill);
 assert.deepEqual(withStock.input.stock, [
-  { product_id: product.id, qty_milli: 1500, unit_minor: 800 },
+  { product_id: product.id, qty_milli: 1500, unit_minor: 800, unit_cost_minor: 400 },
 ]);
 const stockRow: BillRow = { ...row, ...withStock.input, bill: withStock.input.bill };
 assert.equal(stockRow.amount_minor, 1200);
@@ -385,6 +386,7 @@ const changed = startBill("USD", stockRow);
 changed.items[0].quantity = "2";
 const next = prepareBill(changed, stockRow);
 assert.ok("input" in next);
+assert.equal(next.input.stock?.[0].unit_cost_minor, 400, "Editing a quantity preserves its cost snapshot");
 assert.equal(
   inventoryView([product], [{ ...stockRow, ...next.input }]).products[0].on_hand_milli,
   1000,
@@ -640,8 +642,8 @@ async function editorTest(
     assert.equal(saved[0][0].amount_minor, 900);
     assert.equal(saved[0][0].bill.paid_minor, 900);
     assert.deepEqual(saved[0][0].stock, [
-      { product_id: afnProduct.id, qty_milli: 1500, unit_minor: 200 },
-      { product_id: product.id, qty_milli: 1000, unit_minor: 600 },
+      { product_id: afnProduct.id, qty_milli: 1500, unit_minor: 200, unit_cost_minor: 12 },
+      { product_id: product.id, qty_milli: 1000, unit_minor: 600, unit_cost_minor: 400 },
     ]);
     gold = previousGold;
     hooks.unmount();
@@ -976,7 +978,7 @@ async function editorTest(
   assert.equal(saved[0][0].amount_minor, 2100);
   assert.equal(saved[0][0].bill.customer_id, person.id);
   assert.deepEqual(saved[0][0].stock, [
-    { product_id: product.id, qty_milli: 1500, unit_minor: 600 },
+    { product_id: product.id, qty_milli: 1500, unit_minor: 600, unit_cost_minor: 400 },
   ]);
   assert.equal(closes.length, 0);
   wait.resolve(row.id);

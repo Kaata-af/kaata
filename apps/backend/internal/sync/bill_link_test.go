@@ -195,6 +195,7 @@ func TestLinkedBillStockRollbackAndEntitlements(t *testing.T) {
 	in := linkedSale(person)
 	in.Bill.Items[0].ProductID = productID
 	in.Stock = in.Bill.stock()
+	in.Stock[0].UnitCostMinor = newCost(2)
 	ev := billEvent(t, f, in, EventEntryCreated, in.Bill.EntryID)
 	putBill(t, f, id, in, &ev, 403, "pro_required")
 	setGold(t, f, f.ownerAcct, true)
@@ -211,12 +212,19 @@ func TestLinkedBillStockRollbackAndEntitlements(t *testing.T) {
 	putBill(t, f, id, in, &ev, 400, "invalid_transaction")
 	in.Bill.Items[1].ProductID = ""
 	row := putBill(t, f, id, in, &ev, 200, "")
+	if len(row.Stock) != 1 || !row.Stock[0].equal(in.Stock[0]) {
+		t.Fatalf("linked bill lost stock cost: %+v", row.Stock)
+	}
 	setGold(t, f, f.ownerAcct, false)
 	putBill(t, f, id, in, &ev, 200, "")
 	assertBillTotals(t, f, in.Bill.RelationshipID, 19, 1, 1)
 	in.MutationID, in.BaseRevision, in.Bill.PaidMinor = uuid.NewString(), row.Revision, 4
+	in.Stock[0].UnitCostMinor = nil // A legacy client only sends the sale price.
 	amend := billEvent(t, f, in, EventEntryAmended, in.Bill.EntryID)
 	row = putBill(t, f, id, in, &amend, 200, "")
+	if len(row.Stock) != 1 || row.Stock[0].UnitCostMinor == nil || *row.Stock[0].UnitCostMinor != 2 {
+		t.Fatalf("linked bill edit lost stock cost: %+v", row.Stock)
+	}
 	assertBillTotals(t, f, in.Bill.RelationshipID, 25, 2, 2)
 	in.MutationID, in.BaseRevision, in.Deleted = uuid.NewString(), row.Revision, true
 	remove := billEvent(t, f, in, EventEntryDeleted, in.Bill.EntryID)

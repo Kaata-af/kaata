@@ -42,6 +42,7 @@ export type Access = {
   isOwner: boolean;
   canAccessTransactions: boolean;
   canReadInventory: boolean;
+  canReadSaleCosts?: boolean;
   canUseInventory: boolean;
   canManageInventory: boolean;
   inventoryRoleCanUse: boolean;
@@ -55,6 +56,7 @@ export class TransactionAccessError extends Error {}
 
 const stateColumns = "id,account_id,confirmed,pending,sending,problem";
 const cursorKey = (vault: string) => "book_transactions_cursor:" + vault;
+const costVisibilityKey = (vault: string, owner: string) => "book_transaction_costs:" + vault + ":" + owner;
 const stockKey = (vault: string, account: string) => "transaction_stock:" + vault + ":" + account;
 const stockPermissionsKey = (vault: string, account: string) =>
   "inventory_permissions:" + vault + ":" + account;
@@ -122,6 +124,7 @@ export async function bookAccess(
     isOwner: role === "owner",
     canAccessTransactions: access,
     canReadInventory,
+    canReadSaleCosts: (await getAppMetaInTx(db, costVisibilityKey(vault, owner))) !== "0",
     canUseInventory,
     canManageInventory,
     inventoryRoleCanUse,
@@ -440,6 +443,19 @@ export function transactionCursor(session: SessionSnapshot, vault: string) {
   });
 }
 
+// These fields are projected per membership. A grant can reveal costs on
+// transactions whose revision did not change. Replay them on a grant change.
+export function updateTransactionCostVisibility(session: SessionSnapshot, vault: string, visible: boolean) {
+  return store(session, vault, "sync", async (db, caps) => {
+    const key = costVisibilityKey(vault, caps.owner);
+    const value = visible ? "1" : "0";
+    if ((await getAppMetaInTx(db, key)) === value) return false;
+    await setAppMetaInTx(db, key, value);
+    await setAppMetaInTx(db, cursorKey(vault), "0");
+    return true;
+  });
+}
+
 // A verified full seat without cashbook permission can still use the
 // dashboard, transfers and inventory after a previous ledger restriction.
 export function setBookDenied(session: SessionSnapshot, vault: string, denied: boolean) {
@@ -483,20 +499,21 @@ export async function receiveTransactions(
       const local = row ? decodeTransaction(row) : confirmedState(null);
       const next = mergeTransaction(local, remote);
       if (next !== local) {
-        if (local.pending?.posting) {
+        const newer = remote.revision > (local.confirmed?.revision ?? 0);
+        if (newer && local.pending?.posting) {
           const accepted = remote.mutation_id === local.pending.mutation_id && !next.problem;
           await postingStore().finishPosting(db, vault, local, accepted);
           ledgerChanged = true;
         }
         await put(db, vault, row?.account_id || caps.owner, remote.id, next);
-        if (remote.deleted && (local.confirmed?.bill || local.pending?.bill)) {
+        if (newer && remote.deleted && (local.confirmed?.bill || local.pending?.bill)) {
           const removed = await db.runAsync(
             "DELETE FROM tally_media_outbox WHERE vault_id=? AND scope='bill' AND entry_id=?",
             vault,
             remote.id,
           );
           if (removed.changes) mediaChanged = true;
-        } else if (local.pending?.bill && remote.bill && !next.problem && !next.pending) {
+        } else if (newer && local.pending?.bill && remote.bill && !next.problem && !next.pending) {
           const released = await db.runAsync(
             "UPDATE tally_media_outbox SET bill_mutation=NULL WHERE vault_id=? AND scope='bill' AND entry_id=? AND bill_mutation=?",
             vault,
@@ -531,6 +548,7 @@ export function nextTransaction(
   linksAvailable = true,
   skip: readonly string[] = [],
   detailsAvailable = true,
+  costsAvailable = true,
 ) {
   return store(session, vault, "sync", async (db, caps) => {
     if (!caps.canAccessTransactions) return null;
@@ -550,6 +568,9 @@ export function nextTransaction(
           AND NOT EXISTS(SELECT 1 FROM json_each(COALESCE(sending,pending),'$.bill.items') item
             WHERE json_type(item.value,'$.product_id') IS NOT NULL)))
         AND (?=1 OR json_type(COALESCE(sending,pending),'$.stock') IS NULL)
+        AND (?=1 OR NOT EXISTS (SELECT 1
+          FROM json_each(COALESCE(sending,pending),'$.stock') line
+          WHERE json_type(line.value,'$.unit_cost_minor') IS NOT NULL))
         AND NOT EXISTS (
           SELECT 1 FROM json_each(COALESCE(book_transactions.sending,book_transactions.pending),'$.stock') line
           JOIN book_inventory product ON product.vault_id=book_transactions.vault_id
@@ -566,6 +587,7 @@ export function nextTransaction(
       detailsAvailable ? 1 : 0,
       linksAvailable ? 1 : 0,
       stockAvailable ? 1 : 0,
+      costsAvailable ? 1 : 0,
       caps.owner,
       cashAvailable ? 1 : 0,
     );

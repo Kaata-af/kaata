@@ -29,6 +29,7 @@ import { useActiveVaultWriteCaps } from "../lib/use-vault-role";
 import { Button } from "./Button";
 import { CountryPickerSheet } from "./CountryPickerSheet";
 import { FormField, LTR_INPUT } from "./FormField";
+import { EntrySaveBar } from "./EntrySaveBar";
 import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 
 const copy = {
@@ -265,6 +266,8 @@ export function BillAddCustomer(props: Props) {
             {props.allowed ? message : t("entry.roleDenied")}
           </Text>
         )}
+      </SheetScrollView>
+      <EntrySaveBar>
         <Button
           fullWidth
           label={duplicate ? t("peopleSearch.existingContact") : matches ? c.another : c.add}
@@ -277,7 +280,7 @@ export function BillAddCustomer(props: Props) {
           }
           onPress={submit}
         />
-      </SheetScrollView>
+      </EntrySaveBar>
       <CountryPickerSheet
         visible={picking}
         selectedCode={country}

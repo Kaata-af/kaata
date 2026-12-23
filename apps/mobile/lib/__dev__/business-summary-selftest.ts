@@ -42,6 +42,7 @@ async function run() {
   let active = a;
   let gold = true;
   let member = false;
+  let costsDenied = false;
   const session = { jwt: "jwt", bindingVersion: 1, accountId: randomUUID() };
   const books = [a, b, limited, revoked, denied, restricted];
   const now = new Date(2026, 11, 16, 12, 3).getTime();
@@ -161,7 +162,9 @@ async function run() {
           ? session.accountId
           : key === "book_transactions_denied:" + denied + ":" + session.accountId
             ? "1"
-            : null,
+            : costsDenied && key === "book_transaction_costs:" + a + ":" + session.accountId
+              ? "0"
+              : null,
     },
     "./projection": { applyEventMutex: new Mutex() },
     "./transaction-model": require("../transaction-model"),
@@ -750,8 +753,10 @@ async function run() {
   );
   assert.equal(withBill.stock.onHand, null, "missing costs cannot value remaining stock");
   assert.equal(withBill.stock.soldCost, null);
+  assert.equal(withBill.stock.grossProfit, null, "an unknown cost must not look like free stock");
   const free = businessSummary(loaded.books, "AFN", range, false);
   assert.equal(free.stock.products.length, 0);
+  assert.equal(free.stock.grossProfit, null, "an unauthorized report cannot expose costs");
   assert.equal(free.bills.total, 500n);
   const deniedReport = businessSummary(
     loaded.books.map((book) => ({ ...book, canAccessTransactions: false })),
@@ -809,6 +814,9 @@ async function run() {
   assert.equal(sales.stock.available, 1);
   assert.equal(sales.stock.onHand, 144000n, "eight units left at current cost 180");
   assert.equal(sales.stock.soldCost, 36000n, "two units sold at current cost 180");
+  assert.equal(sales.stock.soldCostEstimated, true);
+  assert.equal(sales.stock.grossProfit, 24000n);
+  assert.equal(sales.stock.grossEstimated, true);
   assert.equal(sales.stock.sales, 60000n);
   assert.equal(sales.bills.total, 60000n);
   assert.equal(sales.transactions.sale, 60000n, "stock bill is only one sale");
@@ -819,6 +827,11 @@ async function run() {
   const afterForeignSale = businessSummary((await readSingle()).books, "AFN", range, true);
   assert.equal(afterForeignSale.stock.onHand, 108000n, "six units remain after both sales");
   assert.equal(afterForeignSale.transactions.sale, 60000n, "USD revenue stays out of AFN totals");
+  const legacyForeign = await data.readBusinessSummary(session, a, "USD", now, "gregorian", scope);
+  const legacy = businessSummary(legacyForeign.books, "USD", range, true);
+  assert.equal(legacy.stock.sales, 60000n, "all-stock sales still use the full sale currency");
+  assert.equal(legacy.stock.soldCost, null, "catalog AFN cannot stand in for a legacy USD cost");
+  assert.equal(legacy.stock.grossProfit, null);
   sql.exec("ROLLBACK TO foreign_stock_sale; RELEASE foreign_stock_sale");
   assert.equal(
     sales.transactions.purchase + sales.transactions.expense,
@@ -841,14 +854,19 @@ async function run() {
   assert.equal(businessSummary(valued.books, "AFN", range, false).stock.onHand, 0n);
   const view = uiHooks();
   const page = createScreen(view.react, valued);
-  const amounts = () => {
+  const controls = () => {
     const root = view.render(() => page.DashboardPage({ embedded: true }));
-    const header = nodes(root).find((n) => n.type === "FlatList")!.props.ListHeaderComponent;
-    return nodes(header)
+    return nodes(nodes(root).find((n) => n.type === "FlatList")!.props.ListHeaderComponent);
+  };
+  const amounts = () =>
+    controls()
       .filter((n) => n.props.testID?.startsWith("summary-stock-"))
       .map((n) => n.props.children);
-  };
   assert.deepEqual(amounts(), ["600", "1,440", "360"], "Dari stock section shows all three values");
+  assert.equal(controls().find((n) => n.props.testID === "summary-gross-profit")?.props.children, "240");
+  assert.ok(controls().some((n) => n.props.children === summaryCopy.fa.grossProfitEstimated));
+  controls().find((n) => n.props.testID === "summary-cash-details")?.props.onPress();
+  assert.equal(controls().find((n) => n.props.testID === "summary-cash-exchangeIn")?.props.children, "6,500");
   gold = false;
   assert.deepEqual(amounts(), [], "expiry immediately removes the cost panel");
   gold = true;
@@ -879,6 +897,71 @@ async function run() {
   assert.equal(mixedReport.stock.sales, 0n, "mixed sales cannot be allocated without guessing");
   assert.equal(mixedReport.stock.soldCost, 36000n);
   assert.equal(mixedReport.transactions.sale, 60600n);
+  assert.equal(mixedReport.stock.grossProfit, null, "manual items have no recorded cost");
+
+  const dollarsProduct = { ...priced, id: randomUUID(), name: "Tea", currency: "USD" };
+  inventory.set(a, [{ ...priced, archived: true, cost_minor: 90000 }, dollarsProduct]);
+  const usdLines = [
+    { product_id, qty_milli: 1000, unit_minor: 20000, unit_cost_minor: 10000 },
+    { product_id: dollarsProduct.id, qty_milli: 2000, unit_minor: 2500, unit_cost_minor: 0 },
+  ];
+  const pos = {
+    ...billRecord,
+    id: randomUUID(),
+    currency: "USD",
+    amount_minor: 25000,
+    stock: usdLines,
+    bill: {
+      ...billRecord.bill,
+      discount_minor: 0,
+      paid_minor: 20000,
+      items: usdLines.map(({ product_id, qty_milli, unit_minor }, i) => ({
+        product_id,
+        qty_milli,
+        unit_minor,
+        name: i ? dollarsProduct.name : product.name,
+      })),
+    },
+  };
+  insertDraft.run(a, pos.id, JSON.stringify(pos), null);
+  const purchase = {
+    id: randomUUID(), mutation_id: randomUUID(), revision: 1, date: pos.date,
+    currency: "USD", kind: "purchase", payment_method: "cash", amount_minor: 800,
+    deleted: false, category: "", note: "",
+  };
+  sql.prepare("INSERT INTO book_transactions VALUES(?,?,'',?,?,NULL,'conflict')").run(
+    a, purchase.id, JSON.stringify(purchase),
+    JSON.stringify({ ...purchase, mutation_id: randomUUID(), amount_minor: 1000 }),
+  );
+  const readUSD = () => data.readBusinessSummary(session, a, "USD", now, "gregorian", scope);
+  const usdSummary = await readUSD();
+  const mixedCurrencies = businessSummary(usdSummary.books, "USD", range, true);
+  assert.equal(mixedCurrencies.transactions.sale, 25000n);
+  assert.equal(mixedCurrencies.transactions.purchase, 800n, "only the accepted purchase contributes");
+  assert.equal(mixedCurrencies.review, true);
+  assert.equal(mixedCurrencies.drawer.income, 20000n);
+  assert.equal(mixedCurrencies.drawer.spent, 800n);
+  assert.equal(mixedCurrencies.drawer.exchangeOut, 20000n);
+  assert.equal(mixedCurrencies.bills.due, 5000n);
+  assert.equal(mixedCurrencies.stock.sales, 25000n);
+  assert.equal(mixedCurrencies.stock.soldCost, 10000n, "settlement snapshots survive catalog changes");
+  assert.equal(mixedCurrencies.stock.grossProfit, 15000n);
+  assert.equal(mixedCurrencies.stock.grossEstimated, false);
+  assert.deepEqual(mixedCurrencies.stock.products.map(({ name }) => name), ["Rice", "Tea"]);
+  assert.equal(
+    businessSummary(usdSummary.books.map(({ stock, ...book }) => book), "USD", range, true).stock.grossProfit,
+    null, "inventory write snapshots do not bypass read permissions",
+  );
+  const beforeDenied = inventoryReads;
+  costsDenied = true;
+  const deniedCosts = await readUSD();
+  assert.equal(inventoryReads, beforeDenied, "a fresh cost denial prevents the catalog read");
+  assert.equal(deniedCosts.books[0].stock, undefined);
+  const deniedCash = businessSummary(deniedCosts.books, "USD", range, true);
+  assert.equal(deniedCash.transactions.sale, 25000n);
+  assert.equal(deniedCash.drawer.income, 20000n);
+  assert.equal(deniedCash.stock.grossProfit, null);
+  costsDenied = false;
   sql.exec("ROLLBACK TO stock_example; RELEASE stock_example");
   inventory.set(a, [product]);
   sql.exec("UPDATE tab_links SET last_synced_at=NULL WHERE tab_id='old'");

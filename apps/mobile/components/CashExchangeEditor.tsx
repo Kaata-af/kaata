@@ -13,6 +13,7 @@ import { space, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
 import { transactionDay, transactionTime } from "../lib/transaction-view";
 import { Button } from "./Button";
+import { EntrySaveBar } from "./EntrySaveBar";
 import { CalendarDayPicker } from "./CalendarDayPicker";
 import { CurrencySelector } from "./CurrencySelector";
 import { FormField, LTR_INPUT } from "./FormField";
@@ -115,6 +116,15 @@ export function CashExchangeEditor({
   const choices = [...new Set([start.from, start.to, ...currencies])].filter(Boolean);
   const fromChoices = choices.filter((code) => code !== draft.to);
   const toChoices = choices.filter((code) => code !== draft.from);
+  const saveAction =
+    canEdit && !confirm
+      ? {
+          label: t("entry.save"),
+          onPress: () => void submit("save"),
+          loading: busy,
+          disabled: !valid || (!dirty && !original?.problem),
+        }
+      : undefined;
   return (
     <ProtectedModal
       sheet={dismissal.sheet}
@@ -132,6 +142,7 @@ export function CashExchangeEditor({
         <SheetKeyboardAvoidingView
           style={s.page}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
+          saveAction={saveAction}
         >
           <SheetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.form}>
             <Text style={[s.hint, dir]}>{c.exchangeHelp}</Text>
@@ -257,16 +268,6 @@ export function CashExchangeEditor({
               </View>
             ) : (
               <View style={s.actions}>
-                {canEdit && (
-                  <Button
-                    size="hero"
-                    fullWidth
-                    label={t("entry.save")}
-                    loading={busy}
-                    disabled={!valid || (!dirty && !original?.problem)}
-                    onPress={() => void submit("save")}
-                  />
-                )}
                 {original?.canVoidExchange && (
                   <Button
                     variant="secondary"
@@ -286,6 +287,11 @@ export function CashExchangeEditor({
               </View>
             )}
           </SheetScrollView>
+          {saveAction && (
+            <EntrySaveBar>
+              <Button {...saveAction} fullWidth />
+            </EntrySaveBar>
+          )}
         </SheetKeyboardAvoidingView>
         {dismissal.dialog}
       </SheetSurface>

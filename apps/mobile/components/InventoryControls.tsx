@@ -27,6 +27,7 @@ import { Button } from "./Button";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CurrencySelector } from "./CurrencySelector";
 import { FormField, LTR_INPUT } from "./FormField";
+import { EntrySaveBar } from "./EntrySaveBar";
 import { ProductBarcodeScanner } from "./ProductBarcodeScanner";
 import { ProductThumbnail, useProductPhotoEditor } from "./ProductPhoto";
 import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
@@ -252,6 +253,17 @@ export function ProductEditor({
       setBusy(false);
     }
   };
+  const saveAction = {
+    label: original ? t("entry.saveChanges") : copy.create,
+    loading: submitting,
+    disabled: busy || duplicate || !inventory.canManage ||
+      (!!original && !stockProblem(original) && !dirty),
+    onPress: () => {
+      Keyboard.dismiss();
+      if (original?.server) setConfirm("save");
+      else void submit();
+    },
+  };
   return (
     <ProtectedModal
       sheet={busy || confirm ? "locked" : dirty ? "guarded" : "dismissible"}
@@ -269,6 +281,7 @@ export function ProductEditor({
         <SheetKeyboardAvoidingView
           style={s.grow}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
+          saveAction={original?.server ? undefined : saveAction}
         >
           <SheetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.form}>
             {photo.controls}
@@ -410,30 +423,14 @@ export function ProductEditor({
               </View>
             </View>
           </SheetScrollView>
-          <View style={s.footer}>
+          <EntrySaveBar>
             {!!error && (
               <Text style={[s.warn, dir]} accessibilityLiveRegion="polite">
                 {error}
               </Text>
             )}
-            <Button
-              fullWidth
-              size="hero"
-              label={original ? t("entry.saveChanges") : copy.create}
-              loading={submitting}
-              disabled={
-                busy ||
-                duplicate ||
-                !inventory.canManage ||
-                (!!original && !stockProblem(original) && !dirty)
-              }
-              onPress={() => {
-                Keyboard.dismiss();
-                if (original?.server) setConfirm("save");
-                else void submit();
-              }}
-            />
-          </View>
+            <Button {...saveAction} fullWidth />
+          </EntrySaveBar>
         </SheetKeyboardAvoidingView>
         <ConfirmDialog
           visible={!!confirm}

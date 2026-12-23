@@ -44,7 +44,12 @@ export function prepareTrade(product: Product, kind: TradeKind, draft: TradeDraf
   const qty = parseQuantity(draft.quantity);
   if (!qty) return { after: null, total: null, error: "invalidQty" };
   const price = parsePrice(draft.price);
-  const line = { product_id: product.id, qty_milli: qty, unit_minor: price ?? 0 };
+  const line = {
+    product_id: product.id,
+    qty_milli: qty,
+    unit_minor: price ?? 0,
+    ...(kind === "sale" && product.cost_minor > 0 && { unit_cost_minor: product.cost_minor }),
+  };
   const after = projectedStock(product, undefined, line, kind === "purchase" ? "in" : "out");
   if (!price) return { after, total: null, error: "invalidPrice" };
   const total = stockTotal([line]);

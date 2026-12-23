@@ -22,6 +22,7 @@ import { textDir, useIsRTL } from "../lib/direction";
 import { t } from "../lib/i18n";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { EntryCalculator } from "./EntryCalculator";
+import { EntrySaveBar, useCalculatorSave } from "./EntrySaveBar";
 import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
 import { SheetBackdrop } from "./SheetBackdrop";
@@ -38,7 +39,10 @@ export const CalculatorTextInput = forwardRef<TextInputInstance, CalculatorTextI
   ) {
     const [uncontrolled, setUncontrolled] = useState(defaultValue ?? "");
     const [edit, setEdit] = useState<Edit | null>(null);
+    const [saveValue, setSaveValue] = useState<string | null>(null);
     const active = useRef<Edit | null>(null);
+    const mounted = useRef(false);
+    const formSave = useCalculatorSave();
     const shown = value ?? uncontrolled;
     const disabled = props.editable === false || props.readOnly === true;
     const field = useRef({
@@ -72,12 +76,27 @@ export const CalculatorTextInput = forwardRef<TextInputInstance, CalculatorTextI
       )
         close();
     }, [calculatorPrecision, disabled, shown]);
-    useEffect(
-      () => () => {
+    useEffect(() => {
+      mounted.current = true;
+      return () => {
+        mounted.current = false;
         active.current = null;
-      },
-      [],
-    );
+      };
+    }, []);
+    useEffect(() => {
+      if (saveValue === null) return;
+      setSaveValue(null);
+      // Controlled inputs can reject a change. Save only after the owning
+      // form actually reflects the accepted number, never its previous value.
+      if (formSave && !disabled && shown === saveValue)
+        formSave.request(
+          () =>
+            mounted.current &&
+            !field.current.disabled &&
+            field.current.shown === saveValue &&
+            !active.current,
+        );
+    }, [disabled, formSave, saveValue, shown]);
 
     function open() {
       if (disabled || active.current) return;
@@ -129,7 +148,7 @@ export const CalculatorTextInput = forwardRef<TextInputInstance, CalculatorTextI
               active.current = next;
               setEdit(next);
             }}
-            apply={() => {
+            apply={(saveForm) => {
               const current = active.current;
               const latest = field.current;
               if (
@@ -147,10 +166,13 @@ export const CalculatorTextInput = forwardRef<TextInputInstance, CalculatorTextI
               );
               if (!result) return;
               close();
+              if (saveForm && formSave) setSaveValue(result.value);
               if (result.value === latest.shown) return;
               if (latest.value === undefined) setUncontrolled(result.value);
               latest.onChangeText?.(result.value);
             }}
+            saveLabel={formSave?.label}
+            saving={formSave?.loading}
           />
         )}
       </>
@@ -166,6 +188,8 @@ function NumberCalculator({
   getDraft,
   update,
   apply,
+  saveLabel,
+  saving,
 }: {
   label: string;
   edit: Edit;
@@ -173,11 +197,14 @@ function NumberCalculator({
   close: () => void;
   getDraft: () => CalculatorDraft;
   update: (draft: CalculatorDraft) => void;
-  apply: () => void;
+  apply: (saveForm: boolean) => void;
+  saveLabel?: string;
+  saving?: boolean;
 }) {
   const rtl = useIsRTL();
   const { height } = useWindowDimensions();
   const [history, setHistory] = useState<CalculatorRecord[]>([]);
+  const [saveBarHeight, setSaveBarHeight] = useState<number>();
   const selectionIntent = useRef(false);
   const { draft, precision } = edit;
   const result = calculatorFieldValue(draft.expression, precision, maxLength);
@@ -225,7 +252,7 @@ function NumberCalculator({
               onBlur={() => {
                 selectionIntent.current = false;
               }}
-              onSubmitEditing={apply}
+              onSubmitEditing={() => apply(false)}
               placeholder="0"
               placeholderTextColor={colors.textSubtle}
               style={s.expression}
@@ -236,6 +263,18 @@ function NumberCalculator({
               </Text>
             )}
           </View>
+          <EntrySaveBar
+            onLayout={(event) => {
+              const { height } = event.nativeEvent.layout;
+              if (height > 0) setSaveBarHeight(height);
+            }}
+            action={{
+              label: saveLabel ?? t("common.done"),
+              disabled: !result,
+              loading: saving,
+              onPress: () => apply(!!saveLabel),
+            }}
+          />
           <EntryCalculator
             draft={draft}
             getDraft={getDraft}
@@ -246,12 +285,12 @@ function NumberCalculator({
             history={history}
             onRecord={(record) => setHistory((current) => rememberCalculation(current, record))}
             onClearHistory={() => setHistory([])}
-            onNext={apply}
-            nextLabel={t("common.done")}
+            onNext={() => apply(false)}
+            nextLabel={t("calculator.useAmount")}
             nextDisabled={!result}
             precision={precision}
             availableHeight={height * 0.9}
-            footerHeight={0}
+            footerHeight={saveBarHeight}
           />
         </SheetSurface>
       </View>

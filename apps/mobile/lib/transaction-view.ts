@@ -1,4 +1,5 @@
 import type { BookTransaction, TransactionInput } from "./transaction-model";
+import { stockSource } from "./inventory-model";
 import { fromMinorUnits } from "./money";
 import { filterTallies, noteSearchTerms } from "./tally-search";
 
@@ -30,6 +31,12 @@ export function needsReview(row: BookTransaction): boolean {
 export function postedSale(row: BookTransaction): BookTransaction | null {
   if (!row.bill || (!needsReview(row) && !row.posting?.deferred)) return row;
   return row.server && !row.server.deleted ? { ...row.server, status: "saved" } : null;
+}
+
+export function postedCashTransaction(row: BookTransaction): BookTransaction | null {
+  const posted = stockSource(row);
+  if (posted === row) return row;
+  return posted && !posted.deleted ? { ...posted, status: "saved" } : null;
 }
 
 // Each amount fits safely in a Number. A busy book's cumulative total may not.

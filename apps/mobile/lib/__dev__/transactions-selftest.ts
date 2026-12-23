@@ -473,12 +473,9 @@ async function checkTransactionEditors() {
       assert.equal(saveButton.props.size, undefined, "Cash Save uses the standard unraised button");
       assert.equal(saveButton.props.fullWidth, true);
       const saveBar = nodes(hooks.tree).find(
-        (node) =>
-          node.type === "View" &&
-          Array.isArray(node.props.children) &&
-          node.props.children.includes(saveButton),
+        (node) => node.type === "EntrySaveBar" && nodes(node).includes(saveButton),
       )!;
-      assert.equal(flattenStyle(saveBar.props.style).paddingTop, 10);
+      assert.ok(saveBar, "Cash shares the tally Save bar");
       assert.equal(datePicker, undefined, "Cash uses the date already selected in the cash book");
       assert.equal(fields[1].props.label, transactionCopy.en.cashItem);
       assert.equal(fields[1].props.value, "");
@@ -488,7 +485,8 @@ async function checkTransactionEditors() {
       }
       fields[1].props.onChangeText(item);
     } else {
-      assert.equal(one("Button").size, "hero");
+      assert.equal(one("Button").size, undefined);
+      assert.ok(nodes(hooks.tree).some((node) => node.type === "EntrySaveBar"));
       assert.ok(datePicker);
       assert.equal(fields[1].props.label, transactionCopy.en.category);
       if (options.original) {
@@ -717,6 +715,12 @@ async function main() {
     { kind: "debt" },
   ])
     assert.throws(() => model.transactionInput({ ...sale, ...invalid } as model.TransactionInput));
+  const withCost = model.transactionRecord({ ...example, stock: [{ ...stockLine, unit_cost_minor: 0 }] });
+  const withoutCost = model.transactionRecord({ ...example, stock: [stockLine] });
+  assert.equal(withCost.stock?.[0].unit_cost_minor, 0);
+  assert.throws(() => model.transactionInput({ ...sale, stock: [{ ...stockLine, unit_cost_minor: -1 }] }));
+  assert.equal(model.mergeTransaction(model.confirmedState(withoutCost), withCost).confirmed, withCost);
+  assert.equal(model.mergeTransaction(model.confirmedState(withCost), withoutCost).confirmed, withoutCost);
   const sql = new DatabaseSync(":memory:");
   const schema = readFileSync(require.resolve("../db"), "utf8").match(
     /CREATE TABLE IF NOT EXISTS book_transactions [^`]+/,
@@ -998,6 +1002,10 @@ async function main() {
       "inventory.use",
       "inventory.manage",
     ]);
+    await sync.syncTransactions(vault);
+    await write({ ...sale, stock: [{ ...line, unit_cost_minor: rice.cost_minor }] });
+    assert.equal(await store.nextTransaction(session, vault, true, true, true, [], true, false), null);
+    await write("delete", (await rows())[0]);
     await write({ ...sale, stock: [line] });
     assert.equal(await onHand(), 8500);
     await write({ ...sale, note: "price only" }, (await rows())[0]);

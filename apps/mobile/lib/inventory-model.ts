@@ -2,7 +2,13 @@ import type { TransactionRecord } from "./transaction-model";
 
 // Quantities are integer thousandths, prices are hundredths of a major unit.
 // A line snapshots the price used on that day, independent of future price edits.
-export type StockLine = { product_id: string; qty_milli: number; unit_minor: number };
+export type StockLine = {
+  product_id: string;
+  qty_milli: number;
+  unit_minor: number;
+  /** Cost at the time of sale, in the transaction's currency. */
+  unit_cost_minor?: number;
+};
 export type ProductInput = {
   name: string;
   sku: string;
@@ -87,7 +93,7 @@ export function formatQuantity(milli: number) {
   const fraction = digits.slice(-3).replace(/0+$/, "");
   return (milli < 0 ? "-" : "") + digits.slice(0, -3) + (fraction ? "." + fraction : "");
 }
-export function stockLines(value: unknown): StockLine[] {
+export function stockLines(value: unknown, includeCost = false): StockLine[] {
   if (!Array.isArray(value) || value.length > 50) throw new Error("Invalid stock lines");
   const seen = new Set<string>();
   return value.map((line) => {
@@ -97,19 +103,30 @@ export function stockLines(value: unknown): StockLine[] {
       seen.has(line.product_id) ||
       !quantity(line.qty_milli) ||
       !line.qty_milli ||
-      !money(line.unit_minor)
+      !money(line.unit_minor) ||
+      (includeCost && line.unit_cost_minor !== undefined && !money(line.unit_cost_minor))
     )
       throw new Error("Invalid stock line");
     seen.add(line.product_id);
-    return { product_id: line.product_id, qty_milli: line.qty_milli, unit_minor: line.unit_minor };
+    return {
+      product_id: line.product_id,
+      qty_milli: line.qty_milli,
+      unit_minor: line.unit_minor,
+      ...(includeCost && line.unit_cost_minor !== undefined && { unit_cost_minor: line.unit_cost_minor }),
+    };
   });
 }
+
+export function extendedStockMinor(quantityMilli: number, unitMinor: number): bigint {
+  return (BigInt(quantityMilli) * BigInt(unitMinor) + BigInt(500)) / BigInt(1000);
+}
+
 export function stockTotal(lines: readonly StockLine[]): number {
   // Round each line half up before summing. Leave out-of-range totals to the
   // amount control so a large sale can still be entered at a negotiated price.
   let total = BigInt(0);
   for (const line of lines)
-    total += (BigInt(line.qty_milli) * BigInt(line.unit_minor) + BigInt(500)) / BigInt(1000);
+    total += extendedStockMinor(line.qty_milli, line.unit_minor);
   return total > BigInt(Number.MAX_SAFE_INTEGER) ? Infinity : Number(total);
 }
 
@@ -215,11 +232,10 @@ type StockTransaction = TransactionRecord & {
   server?: TransactionRecord;
 };
 
-// A failed or deferred bill hasn't replaced its accepted movement. The editor
+// A failed or deferred sale or purchase hasn't replaced its accepted movement. The editor
 // uses the same baseline when previewing a correction to avoid a double return.
 export function stockSource(row: StockTransaction): TransactionRecord | undefined {
-  return row.bill &&
-    (row.status === "conflict" || row.status === "blocked" || row.posting?.deferred)
+  return row.status === "conflict" || row.status === "blocked" || row.posting?.deferred
     ? row.server
     : row;
 }

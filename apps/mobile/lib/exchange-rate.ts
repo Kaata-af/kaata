@@ -21,14 +21,19 @@ export function catalogPriceText(
   currency: string,
   rate?: string,
 ) {
-  if (!catalog?.minor) return "";
-  if (catalog.currency === currency) return String(fromMinorUnits(catalog.minor));
+  const amount = catalogPriceMinor(catalog, currency, rate);
+  return amount ? String(fromMinorUnits(amount)) : "";
+}
+
+export function catalogPriceMinor(catalog: CatalogPrice | undefined, currency: string, rate?: string) {
+  if (!catalog?.minor) return undefined;
+  if (catalog.currency === currency) return catalog.minor;
   const quote = rate && parseExchangeRate(rate);
-  if (!quote) return "";
+  if (!quote) return undefined;
   // Quote source units per one entry unit. Round the unit price half up,
   // then calculate the extended line with the existing inventory rounding.
   const amount =
     (BigInt(catalog.minor) * quote.denominator * BigInt(2) + quote.numerator) /
     (quote.numerator * BigInt(2));
-  return amount > BigInt(0) && amount <= maxMinor ? String(fromMinorUnits(Number(amount))) : "";
+  return amount <= maxMinor ? Number(amount) : undefined;
 }

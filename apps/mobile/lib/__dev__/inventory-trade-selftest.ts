@@ -44,7 +44,7 @@ assert.deepEqual(sale.input, {
   payment_method: "cash",
   category: product.category,
   note: "Saturday",
-  stock: [{ product_id: product.id, qty_milli: 500, unit_minor: 125 }],
+  stock: [{ product_id: product.id, qty_milli: 500, unit_minor: 125, unit_cost_minor: 100 }],
 });
 assert.equal(prepareTrade(product, "purchase", draft).after, 3500);
 for (const quantity of ["0", "-1", "", "0.0001", "1000000"]) {
@@ -225,7 +225,7 @@ async function main() {
       category: product.category,
       payment_method: "cash",
       note: "Special price",
-      stock: [{ product_id: product.id, qty_milli: 4000, unit_minor: 230 }],
+      stock: [{ product_id: product.id, qty_milli: 4000, unit_minor: 230, unit_cost_minor: 100 }],
     },
   ]);
 

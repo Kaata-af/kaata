@@ -8,6 +8,7 @@ import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { t, tIn, type LocaleCode } from "../lib/i18n";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { Button } from "./Button";
+import { EntrySaveBar } from "./EntrySaveBar";
 import { FormField } from "./FormField";
 import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { useDraftDismissal } from "./useDraftDismissal";
@@ -209,7 +210,7 @@ export function BillMessageEditor(props: {
             </View>
             <Text style={[styles.example, textDir(lang !== "en")]}>{example}</Text>
           </SheetScrollView>
-          <View style={styles.footer}>
+          <EntrySaveBar>
             {problem && (
               <Text accessibilityRole="alert" style={[styles.error, textDir(rtl)]}>
                 {t(
@@ -221,13 +222,12 @@ export function BillMessageEditor(props: {
             )}
             <Button
               label={t("entry.saveChanges")}
-              size="hero"
               fullWidth
               disabled={!changed.length || invalid || problem === "changed" || saving}
               loading={saving}
               onPress={() => void save()}
             />
-          </View>
+          </EntrySaveBar>
         </SheetKeyboardAvoidingView>
         {dialog}
       </SafeAreaView>
@@ -274,6 +274,5 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     padding: space.lg,
   },
-  footer: { padding: space.lg, gap: space.sm },
   error: { ...typography.bodySm, color: colors.payStrong },
 });

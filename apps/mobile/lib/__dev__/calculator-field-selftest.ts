@@ -31,6 +31,8 @@ let back = 0;
 let value = "32.5";
 let editable = true;
 let precision = 12;
+let rejectsChange = false;
+let formSave: { label: string; request: (valid: () => boolean) => void } | null = null;
 const changes: string[] = [];
 const { CalculatorTextInput } = compileUI("../../components/CalculatorTextInput", {
   react: { ...hooks.react, forwardRef: (factory: unknown) => factory },
@@ -50,6 +52,7 @@ const { CalculatorTextInput } = compileUI("../../components/CalculatorTextInput"
   "../lib/i18n": { t: (key: unknown) => key },
   "../lib/tokens": { radius: {}, space: {}, TOUCH_MIN: 44, typography: {} },
   "./EntryCalculator": { EntryCalculator: "Keypad" },
+  "./EntrySaveBar": { EntrySaveBar: "EntrySaveBar", useCalculatorSave: () => formSave },
   "./ProtectedModal": { ProtectedModal: "ProtectedModal" },
   "./SettingsScreen": { ScreenHeader: "Header" },
   "./SheetBackdrop": { SheetBackdrop: "Backdrop" },
@@ -66,7 +69,7 @@ const render = () =>
         selectTextOnFocus: true,
         onChangeText: (next: string) => {
           changes.push(next);
-          value = next;
+          if (!rejectsChange) value = next;
         },
       },
       null,
@@ -77,6 +80,7 @@ const render = () =>
 const input = () => nodes(hooks.tree).find((node) => node.type === "Input")!.props;
 const keypad = () => nodes(hooks.tree).find((node) => node.type === "Keypad")?.props;
 const modal = () => nodes(hooks.tree).find((node) => node.type === "ProtectedModal")?.props;
+const saveBar = () => nodes(hooks.tree).find((node) => node.type === "EntrySaveBar")!.props.action;
 const open = () => {
   input().onPressIn({});
   render();
@@ -139,6 +143,90 @@ input().onFocus({});
 render();
 assert.equal(modal(), undefined);
 assert.equal(changes.length, 2);
+
+// Save intentionally submits the whole form. The callback must see the new
+// controlled value, while ordinary keypad Enter continues to only apply it.
+const saved: string[] = [];
+formSave = {
+  label: "Save sale",
+  request: (valid) => {
+    if (valid()) saved.push(value);
+  },
+};
+editable = true;
+render();
+open();
+assert.equal(saveBar().label, "Save sale");
+nodes(hooks.tree)
+  .find((node) => node.type === "EntrySaveBar")!
+  .props.onLayout({ nativeEvent: { layout: { height: 74 } } });
+render();
+assert.equal(keypad()!.footerHeight, 74);
+assert.ok(
+  nodes(hooks.tree).findIndex((node) => node.type === "EntrySaveBar") <
+    nodes(hooks.tree).findIndex((node) => node.type === "Keypad"),
+);
+keypad()!.onChange(calculator.calculatorDraft("200*32.5"));
+render();
+saveBar().onPress();
+assert.deepEqual(saved, []);
+render();
+assert.deepEqual(saved, ["6500"]);
+open();
+keypad()!.onChange(calculator.calculatorDraft("900"));
+render();
+rejectsChange = true;
+saveBar().onPress();
+render();
+assert.deepEqual(saved, ["6500"], "A rejected controlled update cannot post the old value");
+rejectsChange = false;
+open();
+keypad()!.onChange(calculator.calculatorDraft("100"));
+render();
+keypad()!.onNext();
+render();
+assert.equal(value, "100");
+assert.deepEqual(saved, ["6500"], "Use amount only updates the field");
+
+const scopeHooks = uiHooks();
+let frame = 0;
+const frames = new Map<number, () => void>();
+const { EntrySaveBar, EntrySaveScope } = compileUI(
+  "../../components/EntrySaveBar",
+  {
+    react: { ...scopeHooks.react, createContext: () => ({ Provider: "SaveProvider" }) },
+    "react/jsx-runtime": { jsx, jsxs: jsx },
+    "react-native": { View: "View" },
+    "../lib/entry-editor-styles": { entryEditorStyles: { saveBar: { paddingTop: 10 } } },
+    "./Button": { Button: "Button" },
+  },
+  {
+    requestAnimationFrame: (run: () => void) => {
+      frames.set(++frame, run);
+      return frame;
+    },
+    cancelAnimationFrame: (id: number) => frames.delete(id),
+  },
+);
+const submitted: string[] = [];
+let action = { label: "Save", onPress: () => submitted.push("old"), disabled: false };
+const scope = () => scopeHooks.render(() => EntrySaveScope({ action }));
+const tick = () => {
+  const pending = [...frames.values()];
+  frames.clear();
+  pending.forEach((run) => run());
+};
+assert.equal(EntrySaveBar({ action }).props.style.paddingTop, 10);
+scope().props.value.request(() => true);
+action = { ...action, onPress: () => submitted.push("new") };
+scope();
+tick();
+assert.deepEqual(submitted, ["new"], "Save uses the rendered form action");
+scope().props.value.request(() => true);
+action = { ...action, disabled: true };
+scope();
+tick();
+assert.deepEqual(submitted, ["new"], "Fresh validation blocks an unsafe Save");
 
 console.log(
   "PASS calculator field precision, native keyboard suppression, cancellation and stale writes",

@@ -67,7 +67,7 @@ func TestInventoryTallyLinksAndLegacyReversals(t *testing.T) {
 	}
 	write(book, owner, "product", productID, sampleProduct(), nil)
 	link := inventoryInput{MutationID: uuid.NewString(), inventoryFields: inventoryFields{Date: "2026-12-16",
-		inventoryTally: &inventoryTally{Direction: "out", Stock: stockLines{{productID, 1000, 15000}}}}}
+		inventoryTally: &inventoryTally{Direction: "out", Stock: stockLines{{ProductID: productID, Quantity: 1000, UnitMinor: 15000}}}}}
 	write(book, clerk, "private", private, link, errInventoryParentMissing)
 	event(1, EventEntryCreated, map[string]any{"entry_id": private, "relationship_id": rel, "type": "debt", "amount_afn": 150, "occurred_at_ms": 1})
 	link.Direction = "in"
@@ -135,7 +135,7 @@ func TestInventoryWire(t *testing.T) {
 		{"adjustment", inventoryInput{MutationID: uuid.NewString(), inventoryFields: inventoryFields{
 			inventoryAdjustment: &inventoryAdjustment{ProductID: item, DeltaMilli: -1, Note: "Spillage"}, Date: "2024-02-29"}}},
 		{"private", inventoryInput{MutationID: uuid.NewString(), inventoryFields: inventoryFields{
-			inventoryTally: &inventoryTally{Direction: "out", Stock: stockLines{{item, 1, 999999999999}}}, Date: "2025-12-31"}}},
+			inventoryTally: &inventoryTally{Direction: "out", Stock: stockLines{{ProductID: item, Quantity: 1, UnitMinor: 999999999999}}}, Date: "2025-12-31"}}},
 		{"shared", inventoryInput{BaseRevision: 1, MutationID: uuid.NewString(), inventoryFields: inventoryFields{
 			inventoryTally: &inventoryTally{Direction: "in", Stock: stockLines{}}, Date: "9999-12-31"}}},
 	}
@@ -160,8 +160,10 @@ func TestInventoryWire(t *testing.T) {
 		{0, "currency", "usd"}, {0, "archived", 1}, {0, "account_id", uuid.NewString()}, {0, "base_revision", -1},
 		{1, "delta_milli", 0}, {1, "delta_milli", -1000000000}, {1, "note", "  "}, {1, "date", "2025-02-29"}, {1, "base_revision", 1},
 		{2, "direction", "gave"}, {2, "voided", true}, {2, "stock", stockLines{}}, {2, "date", "1899-12-31"},
-		{2, "stock", stockLines{{item, 1, 1}, {item, 2, 1}}}, {2, "stock", stockLines{{item, 0, 1}}},
-		{2, "stock", stockLines{{item, 1, -1}}}, {2, "stock", stockLines{{item, 1000000000, 1}}},
+		{2, "stock", stockLines{{ProductID: item, Quantity: 1, UnitMinor: 1}, {ProductID: item, Quantity: 2, UnitMinor: 1}}},
+		{2, "stock", stockLines{{ProductID: item, Quantity: 0, UnitMinor: 1}}},
+		{2, "stock", stockLines{{ProductID: item, Quantity: 1, UnitMinor: -1}}},
+		{2, "stock", stockLines{{ProductID: item, Quantity: 1000000000, UnitMinor: 1}}},
 		{2, "stock", []any{map[string]any{"product_id": item, "qty_milli": 1}}},
 		{3, "stock", nil}, {3, "mutation_id", "bad"},
 	} {
@@ -178,7 +180,7 @@ func TestInventoryWire(t *testing.T) {
 
 	sale := validTransaction()
 	for i := 0; i < 50; i++ {
-		sale.Stock = append(sale.Stock, stockLine{uuid.NewString(), 1, 0})
+		sale.Stock = append(sale.Stock, stockLine{ProductID: uuid.NewString(), Quantity: 1})
 	}
 	raw, _ := json.Marshal(sale)
 	if got, ok := parseTransaction(raw); !ok || !slices.Equal(got.Stock, sale.Stock) {
@@ -187,7 +189,7 @@ func TestInventoryWire(t *testing.T) {
 	if _, ok := parseTransaction(bytes.Replace(raw, []byte(`"qty_milli":1`), []byte(`"qty_milli":2,"qty_milli":1`), 1)); ok {
 		t.Fatal("accepted duplicate quantity")
 	}
-	sale.Stock = append(sale.Stock, stockLine{uuid.NewString(), 1, 0})
+	sale.Stock = append(sale.Stock, stockLine{ProductID: uuid.NewString(), Quantity: 1})
 	raw, _ = json.Marshal(sale)
 	if _, ok := parseTransaction(raw); ok {
 		t.Fatal("accepted too many lines")
@@ -261,7 +263,7 @@ func TestInventoryWorkspaceGrantScopesOperations(t *testing.T) {
 	read(clerk, nil)
 	write(clerk, draft, errInventoryDenied)
 	sale := validTransaction()
-	sale.Stock = stockLines{{product, 1000, 15000}}
+	sale.Stock = stockLines{{ProductID: product, Quantity: 1000, UnitMinor: 15000}}
 	id := uuid.NewString()
 	saveSale := func(want error) {
 		t.Helper()
@@ -409,7 +411,7 @@ func TestInventoryCatalogAndTransactionCompatibility(t *testing.T) {
 		return result.(bookTransaction)
 	}
 	sale := validTransaction()
-	sale.Stock = stockLines{{uuid.NewString(), 1500, 15000}}
+	sale.Stock = stockLines{{ProductID: uuid.NewString(), Quantity: 1500, UnitMinor: 15000}}
 	write(sale, errStockProductMissing)
 	sale.Stock[0].ProductID = id
 	setGold(t, f, owner, false)
@@ -448,7 +450,7 @@ func TestInventoryCatalogAndTransactionCompatibility(t *testing.T) {
 	edit := legacy
 	edit.BaseRevision = 2
 	edit.MutationID = uuid.NewString()
-	edit.Stock = stockLines{{id, 1600, 15000}}
+	edit.Stock = stockLines{{ProductID: id, Quantity: 1600, UnitMinor: 15000}}
 	write(edit, errInventoryConflict)
 	edit.Stock[0].Quantity = 1500
 	edit.Stock[0].UnitMinor = 14500

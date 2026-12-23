@@ -195,7 +195,7 @@ export function transactionInput(data: TransactionInput): TransactionInput {
     !text(note, 500)
   )
     throw new Error("Invalid transaction");
-  const stock = data.stock === undefined ? undefined : stockLines(data.stock);
+  const stock = data.stock === undefined ? undefined : stockLines(data.stock, true);
   if (stock?.length && kind !== "sale" && kind !== "purchase")
     throw new Error("Only sales and purchases can move stock");
   return {
@@ -211,11 +211,12 @@ export function transactionInput(data: TransactionInput): TransactionInput {
   };
 }
 
-function sameFields(a: TransactionInput, b: TransactionInput) {
-  return (
-    JSON.stringify(transactionInput({ ...a, stock: a.stock ?? [] })) ===
-    JSON.stringify(transactionInput({ ...b, stock: b.stock ?? [] }))
-  );
+function sameFields(a: TransactionInput, b: TransactionInput, compareCosts = true) {
+  const fields = (row: TransactionInput) => transactionInput({
+    ...row,
+    stock: compareCosts ? row.stock ?? [] : stockLines(row.stock ?? []),
+  });
+  return JSON.stringify(fields(a)) === JSON.stringify(fields(b));
 }
 
 export function transactionRecord(value: unknown, allowLocal = false): TransactionRecord {
@@ -302,12 +303,22 @@ export function mergeTransaction(
   remote: TransactionRecord,
 ): TransactionState {
   const { confirmed, pending, sending } = state;
-  if (confirmed && remote.revision <= confirmed.revision) return state;
+  if (confirmed && remote.revision <= confirmed.revision) {
+    // Cost visibility can change while the saved transaction stays immutable.
+    if (
+      remote.revision === confirmed.revision &&
+      remote.mutation_id === confirmed.mutation_id &&
+      remote.deleted === confirmed.deleted &&
+      !sameFields(confirmed, remote) && sameFields(confirmed, remote, false)
+    ) return { ...state, confirmed: remote };
+    return state;
+  }
   if (!pending || (pending.deleted && remote.deleted)) return confirmedState(remote);
   const matches = (draft: TransactionRecord) =>
     remote.mutation_id === draft.mutation_id &&
     remote.deleted === draft.deleted &&
-    sameFields(remote, draft);
+    // A cost can be redacted in the acknowledgement after a role change.
+    sameFields(remote, draft, false);
   if (matches(pending)) return confirmedState(remote);
   if (sending && matches(sending) && !remote.deleted) {
     // Only rebase over our own acknowledged change. Deletes must repeat the

@@ -13,6 +13,7 @@ import {
 } from "../lib/metal-weight";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { Button } from "./Button";
+import { EntrySaveBar } from "./EntrySaveBar";
 import { FormField, LTR_INPUT } from "./FormField";
 import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
@@ -125,9 +126,12 @@ export function MetalWeight({
                 ) : grams && purity ? (
                   <Text style={[s.hint, dir]}>{copy.invalid}</Text>
                 ) : null}
+              </SheetScrollView>
+              <EntrySaveBar>
                 <Button
                   label={copy.apply}
                   disabled={!result}
+                  fullWidth
                   onPress={() => {
                     if (result && !disabled) {
                       onApply(result.amount);
@@ -135,8 +139,8 @@ export function MetalWeight({
                     }
                   }}
                 />
-                <Button label={copy.cancel} variant="secondary" onPress={close} />
-              </SheetScrollView>
+                <Button label={copy.cancel} variant="secondary" fullWidth onPress={close} />
+              </EntrySaveBar>
             </SheetKeyboardAvoidingView>
           </SheetSurface>
         </ProtectedModal>

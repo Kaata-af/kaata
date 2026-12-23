@@ -20,6 +20,7 @@ import {
   setInventoryDenied,
   TransactionAccessError,
   transactionCursor,
+  updateTransactionCostVisibility,
 } from "./transaction-store";
 
 type Change = "data" | "refresh" | "failed";
@@ -125,6 +126,12 @@ async function pull(session: SessionSnapshot, vault: string) {
       (page.has_more && !page.transactions.length)
     )
       throw new Error("Invalid transaction page");
+    if (page.can_access_transactions === true && page.supports_stock_costs === true &&
+      typeof page.can_read_inventory === "boolean" &&
+      await updateTransactionCostVisibility(session, vault, page.can_read_inventory) && after > 0) {
+      after = 0;
+      continue;
+    }
     const records: TransactionRecord[] = [];
     const ids = new Set<string>();
     for (const value of page.transactions) {
@@ -158,6 +165,7 @@ async function pull(session: SessionSnapshot, vault: string) {
         supportsHawalas: page.supports_hawalas === true,
         supportsLinks: page.supports_bill_links === true,
         supportsDetails: page.supports_bill_details === true,
+        supportsCosts: page.supports_stock_costs === true,
       };
   }
 }
@@ -282,6 +290,7 @@ async function exchange(vault: string, includeCash: boolean, includeInventory: b
       access.supportsLinks,
       delayed,
       access.supportsDetails,
+      access.supportsCosts,
     );
     if (!next) break;
     if (next === "blocked") continue;

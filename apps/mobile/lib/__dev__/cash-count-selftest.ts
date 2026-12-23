@@ -207,6 +207,7 @@ async function checkPage(locale: keyof typeof cashCopy) {
   const marks: unknown[][] = [];
   const transactions = {
     vaultId: "shop",
+    rows: [],
     ready: false,
     canCreate: true,
     canAccessTransactions: true,
@@ -444,7 +445,7 @@ async function checkPage(locale: keyof typeof cashCopy) {
     header()
       .filter((n) => n.type === "CashLine")
       .map((n) => n.props.value),
-    [125000n, -3500n],
+    [125000n, -3500n, 200000n],
   );
   press(c.setOpening);
   view(book);

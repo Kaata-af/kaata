@@ -202,6 +202,9 @@ export function DashboardPage({
     const cash = cashCopy[locale];
     const inventory = inventoryCopy[locale];
     const { drawer, bills, stock, customers } = report;
+    const grossTone = stock.grossProfit === null || stock.grossProfit === 0n
+      ? s.ink
+      : stock.grossProfit < 0n ? s.red : s.green;
     const cashIn = drawer.received + drawer.income + drawer.exchangeIn;
     const cashOut = drawer.spent + drawer.lent + drawer.exchangeOut;
     const ranking = customers[side];
@@ -473,6 +476,32 @@ export function DashboardPage({
                         </Text>
                       </View>
                     ))}
+                    {!!stock.books && sale > 0n && (
+                      <View style={s.costs}>
+                        <View style={[s.line, row]}>
+                          <Text style={[s.sub, s.flex, dir]}>
+                            {stock.grossEstimated && stock.grossProfit !== null
+                              ? copy.grossProfitEstimated
+                              : copy.grossProfit}
+                          </Text>
+                          <Text
+                            style={[s.value, grossTone]}
+                            adjustsFontSizeToFit
+                            numberOfLines={1}
+                            testID="summary-gross-profit"
+                          >
+                            {stock.grossProfit === null ? "—" : ltrIsolate(amount(stock.grossProfit))}
+                          </Text>
+                        </View>
+                        {stock.grossProfit === null || stock.grossEstimated ? (
+                          <Text style={[s.sub, dir]}>
+                            {stock.grossProfit === null
+                              ? copy.grossCostsMissing
+                              : copy.historicalCosts}
+                          </Text>
+                        ) : null}
+                      </View>
+                    )}
                   </View>
                 )}
                 {!sales && report.unclassified > 0 && (
@@ -816,25 +845,30 @@ export function DashboardPage({
                   />
                 </Pressable>
                 {showCash &&
-                  (["received", "income", "spent", "lent"] as const).map((kind) => (
-                    <View style={[s.line, row]} key={kind}>
-                      <Text style={[s.sub, s.flex, dir]}>{cash[kind]}</Text>
-                      <Text
-                        style={[
-                          s.value,
-                          kind === "income" || kind === "received" ? s.green : s.red,
-                        ]}
-                      >
-                        {ltrIsolate(amount(drawer[kind]))}
-                      </Text>
-                    </View>
-                  ))}
+                  (["received", "income", "exchangeIn", "spent", "lent", "exchangeOut"] as const)
+                    .filter((kind) =>
+                      (kind !== "exchangeIn" && kind !== "exchangeOut") || drawer[kind] > 0n,
+                    )
+                    .map((kind) => {
+                      const incoming = kind === "income" || kind === "received" || kind === "exchangeIn";
+                      return (
+                        <View style={[s.line, row]} key={kind}>
+                          <Text style={[s.sub, s.flex, dir]}>{cash[kind]}</Text>
+                          <Text
+                            style={[s.value, incoming ? s.green : s.red]}
+                            testID={"summary-cash-" + kind}
+                          >
+                            {ltrIsolate(amount(drawer[kind]))}
+                          </Text>
+                        </View>
+                      );
+                    })}
               </View>
             )}
             {gold.active &&
               report.hasTransactionsAccess &&
               !metal &&
-              (stock.out + stock.available > 0 || stock.products.length > 0) && (
+              (stock.out + stock.available > 0 || stock.soldLines > 0) && (
                 <View style={s.panel} testID="summary-inventory">
                   <Pressable
                     accessibilityRole={inActive ? "button" : "text"}
@@ -866,15 +900,20 @@ export function DashboardPage({
                     </View>
                   )}
                   <View style={s.costs}>
-                    <Text style={[s.label, dir]}>
-                      {copy.currentCost + " · " + ltrIsolate(unit)}
-                    </Text>
                     {(["onHand", "soldCost"] as const).map((key) => {
-                      if (key === "soldCost" && !stock.products.length) return null;
+                      const valuation = key === "onHand";
+                      if (!valuation && !stock.soldLines) return null;
                       const value = stock[key];
                       return (
                         <View key={key} style={[s.line, row]}>
-                          <Text style={[s.sub, s.flex, dir]}>{copy[key]}</Text>
+                          <View style={s.flex}>
+                            <Text style={[s.sub, dir]}>
+                              {!valuation && stock.soldCostEstimated && value !== null
+                                ? copy.soldCostEstimated
+                                : copy[key]}
+                            </Text>
+                            {valuation && <Text style={[s.sub, dir]}>{copy.currentCost}</Text>}
+                          </View>
                           <Text
                             style={s.value}
                             adjustsFontSizeToFit

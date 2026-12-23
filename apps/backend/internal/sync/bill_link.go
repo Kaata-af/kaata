@@ -30,10 +30,11 @@ var (
 // transaction. Only the ordinary debt and its short reference reach readers
 // of the customer ledger. No item, stock, price or payment details are copied.
 type billWrite struct {
-	id       string
-	input    transactionInput
-	previous bookTransaction
-	saved    bookTransaction
+	id               string
+	input            transactionInput
+	previous         bookTransaction
+	saved            bookTransaction
+	canReadInventory bool
 }
 
 func (h *Handler) LinkedBill(w http.ResponseWriter, r *http.Request) {
@@ -79,7 +80,7 @@ func (h *Handler) LinkedBill(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeTransactionResponse(w, write.saved, err)
+	writeTransactionResponse(w, write.saved.withVisibleCosts(write.canReadInventory), err)
 }
 
 func validBillEnvelope(in PushInput) bool {
@@ -112,7 +113,11 @@ func prepareLinkedBill(ctx context.Context, tx pgx.Tx, in PushInput, state *cred
 	if signer == nil {
 		return false, errInvalidBill
 	}
-	previous, changed, err := prepareTransaction(ctx, tx, in.VaultID, in.AccountID, b.id, &b.input)
+	b.canReadInventory, err = transactionInventoryRead(ctx, tx, in.VaultID, in.AccountID)
+	if err != nil {
+		return false, err
+	}
+	previous, changed, err := prepareTransaction(ctx, tx, in.VaultID, in.AccountID, b.id, &b.input, b.canReadInventory)
 	if err != nil {
 		return false, err
 	}
@@ -158,8 +163,8 @@ func checkBillChange(ctx context.Context, tx pgx.Tx, vault string, old bookTrans
 		}
 		return nil
 	}
-	if !slices.Equal(b.stock(), next.Stock) {
-		if old.Bill == nil || !slices.Equal(old.Stock, next.Stock) || !slices.Equal(old.Bill.Items, b.Items) {
+	if !slices.EqualFunc(b.stock(), next.Stock, stockLine.sameMovement) {
+		if old.Bill == nil || !slices.EqualFunc(old.Stock, next.Stock, stockLine.sameMovement) || !slices.Equal(old.Bill.Items, b.Items) {
 			return errInvalidBill
 		}
 	}

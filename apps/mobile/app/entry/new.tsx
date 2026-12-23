@@ -18,6 +18,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button } from "../../components/Button";
 import { EntryCalculator } from "../../components/EntryCalculator";
+import { EntrySaveBar } from "../../components/EntrySaveBar";
 import { EntryDateField } from "../../components/EntryDateField";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { RecurringEditor, scheduleFromRecurringDraft, type RecurringDraft } from "../../components/RecurringEditor";
@@ -1262,8 +1263,7 @@ export default function EntryFormScreen({
     (activeField.current === "note" || activeField.current === "bill");
   const KeyboardFrame = Platform.OS === "android" ? AndroidKeyboardFrame : View;
   const saveBar = (
-    <View
-      style={styles.saveBar}
+    <EntrySaveBar
       onLayout={(event) => {
         const { height } = event.nativeEvent.layout;
         if (height > 0) setSaveBarHeight(height);
@@ -1294,7 +1294,7 @@ export default function EntryFormScreen({
         }
         fullWidth
       />
-    </View>
+    </EntrySaveBar>
   );
 
   return (
@@ -1965,7 +1965,6 @@ const styles = StyleSheet.create({
   form: { flex: 1 },
   dock: { flexShrink: 0, backgroundColor: colors.bgDefault },
   dockOverlay: { position: "absolute", bottom: 0, left: 0, right: 0 },
-  saveBar: entryEditorStyles.saveBar,
   // Intrinsic height is essential: stretching this to the viewport would
   // turn iOS's native keyboard inset into a long, empty scrollable tail.
   body: entryEditorStyles.body,

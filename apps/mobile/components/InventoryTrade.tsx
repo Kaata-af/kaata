@@ -23,6 +23,7 @@ import { Button } from "./Button";
 import { CalendarDayPicker } from "./CalendarDayPicker";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { FormField, LTR_INPUT } from "./FormField";
+import { EntrySaveBar } from "./EntrySaveBar";
 import {
   inventoryStyles as s,
   priceInput,
@@ -317,21 +318,20 @@ export function InventoryTrade({ product, inventory, kind, close }: Props) {
               </>
             )}
           </SheetScrollView>
-          <View style={s.footer}>
+          <EntrySaveBar>
             {!!(unavailable || error) && (
               <Text style={[s.warn, dir]} accessibilityLiveRegion="polite">
                 {unavailable || error}
               </Text>
             )}
             <Button
-              size="hero"
               fullWidth
               label={t("entry.save")}
               loading={busy}
               disabled={busy || !!unavailable}
               onPress={review}
             />
-          </View>
+          </EntrySaveBar>
         </SheetKeyboardAvoidingView>
       </SheetSurface>
       <ConfirmDialog

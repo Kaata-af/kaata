@@ -21,7 +21,7 @@ import {
   TransactionAccessError,
   withBookStore,
 } from "./transaction-store";
-import { needsReview, postedSale, transactionDay } from "./transaction-view";
+import { needsReview, postedCashTransaction, transactionDay } from "./transaction-view";
 
 // A period's actual receipts span every phase of a relationship, including
 // private entries before sharing and closed tabs. The carried opening in the
@@ -150,10 +150,10 @@ export function readBusinessSummary(
     for (const { id, name, caps } of access.books) {
       try {
         const drafts = caps.canAccessTransactions ? await readTransactionRows(db, id, caps) : [];
-        // Failed bill postings cannot move cash, change product quantities
-        // or create sales. Keep the review badge over the confirmed value.
+        // Failed revisions cannot move cash, change quantities or create
+        // sales. Keep the review badge over the confirmed value.
         const problems = new Map(drafts.filter(needsReview).map((row) => [row.id, row.status]));
-        const records = drafts.map((row) => postedSale(row) ?? { ...row, deleted: true });
+        const records = drafts.map((row) => postedCashTransaction(row) ?? { ...row, deleted: true });
         const cashRows = caps.canAccessTransactions
           ? await db.getAllAsync<StoredCash>(
               `WITH visible AS (
@@ -249,7 +249,12 @@ export function readBusinessSummary(
           payments = await receipts(db, id, caps.owner, range);
         }
         let stock: SummaryBook["stock"];
-        if (caps.canAccessTransactions && caps.canReadInventory && cashCurrency(currency)) {
+        if (
+          caps.canAccessTransactions &&
+          caps.canReadInventory &&
+          caps.canReadSaleCosts !== false &&
+          cashCurrency(currency)
+        ) {
           const inventory = await readInventoryRows(db, id, caps.owner);
           // Stock follows the product even if a customer paid in another
           // currency. Only the catalog valuation below is currency-specific.
@@ -264,9 +269,14 @@ export function readBusinessSummary(
             onHand: 0n,
           };
           for (const product of products) {
-            if (product.currency !== currency || product.archived) continue;
             stock.products.set(product.id, product.name);
-            stock.costs.set(product.id, product.cost_minor);
+            stock.costs.set(product.id, {
+              currency: product.currency,
+              cost_minor: product.cost_minor,
+            });
+            // Archiving a product or selling it in another currency must not
+            // erase its identity from historical sales.
+            if (product.currency !== currency || product.archived) continue;
             stock.onHand = addCatalogCost(stock.onHand, product.on_hand_milli, product.cost_minor);
             if (product.on_hand_milli <= 0) stock.out++;
             else {
@@ -298,7 +308,13 @@ export function readBusinessSummary(
               amount_minor,
               status: problems.get(id) ?? status,
               deleted,
-              ...(bill && { bill: { customer: bill.customer, paid_minor: bill.paid_minor } }),
+              ...(bill && {
+                bill: {
+                  customer: bill.customer,
+                  paid_minor: bill.paid_minor,
+                  items: bill.items.map(({ product_id }) => ({ product_id })),
+                },
+              }),
               ...(stock &&
                 lines?.length && {
                   stock: lines,

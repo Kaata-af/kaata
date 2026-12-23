@@ -41,6 +41,8 @@ export function compileUI(
     (name: string) => {
       if (name.endsWith("/lib/primary-theme") && !(name in mocks))
         return { usePrimary: () => standardPrimary };
+      if (name.endsWith("/EntrySaveBar") && !(name in mocks))
+        return { EntrySaveBar: "EntrySaveBar", EntrySaveScope: "EntrySaveScope" };
       const loading =
         !(name in mocks) && mockLoadingComponent(name, mocks["react-native"]?.ActivityIndicator);
       if (loading) return loading;

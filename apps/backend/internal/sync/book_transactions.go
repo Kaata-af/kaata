@@ -54,7 +54,7 @@ func (c transactionChange) equal(other transactionChange) bool {
 }
 
 func (c transactionChange) sameDetails(other transactionChange) bool {
-	return c.transactionFields == other.transactionFields && slices.Equal(c.Stock, other.Stock) &&
+	return c.transactionFields == other.transactionFields && slices.EqualFunc(c.Stock, other.Stock, stockLine.equal) &&
 		c.Bill.equal(other.Bill)
 }
 
@@ -69,12 +69,24 @@ type bookTransaction struct {
 	transactionChange
 }
 
+func (v bookTransaction) withVisibleCosts(allowed bool) bookTransaction {
+	if !allowed && v.Stock.hasCosts() {
+		v.Stock = slices.Clone(v.Stock)
+		for i := range v.Stock {
+			v.Stock[i].UnitCostMinor = nil
+		}
+	}
+	return v
+}
+
 type transactionPage struct {
 	CanAccessTransactions bool              `json:"can_access_transactions"`
+	CanReadInventory      bool              `json:"can_read_inventory"`
 	SupportsCashbook      bool              `json:"supports_cashbook"`
 	SupportsHawalas       bool              `json:"supports_hawalas"`
 	SupportsBillLinks     bool              `json:"supports_bill_links"`
 	SupportsBillDetails   bool              `json:"supports_bill_details"`
+	SupportsStockCosts    bool              `json:"supports_stock_costs"`
 	Transactions          []bookTransaction `json:"transactions"`
 	Permissions           []string          `json:"permissions"`
 	HasMore               bool              `json:"has_more"`
@@ -236,20 +248,39 @@ func transactionPermission(input *transactionInput) string {
 
 func (s *Service) bookTransactions(ctx context.Context, vault, account, device, id string, after int64, input *transactionInput) (any, error) {
 	return s.withTransactionAccess(ctx, vault, account, device, transactionPermission(input), func(tx pgx.Tx, permissions []string) (any, bool, error) {
+		canReadInventory, err := transactionInventoryRead(ctx, tx, vault, account)
+		if err != nil {
+			return nil, false, err
+		}
 		if input == nil {
-			page, err := readTransactions(ctx, tx, vault, after, permissions)
+			page, err := readTransactions(ctx, tx, vault, after, permissions, canReadInventory)
 			return page, false, err
 		}
 		change := *input
-		previous, changed, err := prepareTransaction(ctx, tx, vault, account, id, &change)
+		previous, changed, err := prepareTransaction(ctx, tx, vault, account, id, &change, canReadInventory)
 		if err != nil || !changed {
-			return previous, false, err
+			return previous.withVisibleCosts(canReadInventory), false, err
 		}
 		if err := checkBillChange(ctx, tx, vault, previous, change, nil, nil); err != nil {
 			return nil, false, err
 		}
-		return saveTransaction(ctx, tx, vault, account, id, previous, change)
+		saved, changed, err := saveTransaction(ctx, tx, vault, account, id, previous, change)
+		return saved.withVisibleCosts(canReadInventory), changed, err
 	})
+}
+
+func transactionInventoryRead(ctx context.Context, tx pgx.Tx, vault, account string) (bool, error) {
+	access, err := inventoryPermissions(ctx, tx, vault, account, false, false)
+	if err != nil || access.grant != rolepolicy.InventoryLegacy {
+		return access.read, err
+	}
+	if err := gold.Require(ctx, tx, account); err != nil {
+		if errors.Is(err, gold.ErrRequired) {
+			return false, nil
+		}
+		return false, err
+	}
+	return access.read, nil
 }
 
 type transactionWork func(pgx.Tx, []string) (any, bool, error)
@@ -360,8 +391,10 @@ func (v *bookTransaction) columns() []any {
 		&v.Date, &v.Category, &v.Note, &v.Deleted, &v.Stock, &v.PaymentMethod, &v.Bill}
 }
 
-func readTransactions(ctx context.Context, tx pgx.Tx, vault string, after int64, permissions []string) (transactionPage, error) {
-	page := transactionPage{CanAccessTransactions: true, SupportsCashbook: true, SupportsHawalas: true, SupportsBillLinks: true, SupportsBillDetails: true, Transactions: []bookTransaction{}, Permissions: permissions}
+func readTransactions(ctx context.Context, tx pgx.Tx, vault string, after int64, permissions []string, canReadInventory bool) (transactionPage, error) {
+	page := transactionPage{CanAccessTransactions: true, CanReadInventory: canReadInventory,
+		SupportsCashbook: true, SupportsHawalas: true, SupportsBillLinks: true, SupportsBillDetails: true,
+		SupportsStockCosts: true, Transactions: []bookTransaction{}, Permissions: permissions}
 	rows, err := tx.Query(ctx, `SELECT `+transactionColumns+` FROM book_transactions
  WHERE vault_id=$1::uuid AND is_current AND revision>$2 ORDER BY revision LIMIT $3`,
 		vault, after, transactionPageSize+1)
@@ -378,7 +411,7 @@ func readTransactions(ctx context.Context, tx pgx.Tx, vault string, after int64,
 		if err := rows.Scan(v.columns()...); err != nil {
 			return page, err
 		}
-		page.Transactions = append(page.Transactions, v)
+		page.Transactions = append(page.Transactions, v.withVisibleCosts(canReadInventory))
 	}
 	return page, rows.Err()
 }
@@ -387,7 +420,10 @@ func readTransactions(ctx context.Context, tx pgx.Tx, vault string, after int64,
 // commit. With READ COMMITTED, each writer sees the previous commit before
 // choosing the next revision. A sequence alone could commit out of order
 // and leave a phone permanently past an unseen sale.
-func prepareTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, input *transactionInput) (bookTransaction, bool, error) {
+func prepareTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, input *transactionInput, canReadInventory bool) (bookTransaction, bool, error) {
+	if !canReadInventory && input.Stock.hasCosts() {
+		return bookTransaction{}, false, errInventoryDenied
+	}
 	var current bookTransaction
 	var base int64
 	var actor string
@@ -404,12 +440,15 @@ func prepareTransaction(ctx context.Context, tx pgx.Tx, vault, account, id strin
 		input.Stock = current.Stock
 	}
 	if err == nil {
+		if input.Kind == current.Kind && input.Currency == current.Currency {
+			input.Stock = input.Stock.withPreviousCosts(current.Stock)
+		}
 		if input.PaymentMethod == "" {
 			input.PaymentMethod = current.PaymentMethod
 		}
 		if current.Bill != nil && input.Bill == nil {
 			if current.Kind != input.Kind || current.Currency != input.Currency ||
-				current.AmountMinor != input.AmountMinor || !slices.Equal(current.Stock, input.Stock) {
+				current.AmountMinor != input.AmountMinor || !slices.EqualFunc(current.Stock, input.Stock, stockLine.equal) {
 				return bookTransaction{}, false, errTransactionConflict
 			}
 			input.Bill = current.Bill
@@ -435,7 +474,7 @@ func prepareTransaction(ctx context.Context, tx pgx.Tx, vault, account, id strin
 	}
 	// A stock movement can change even if the same lines are sent back,
 	// for example by switching a purchase to a sale or voiding the sale.
-	changesStock := !slices.Equal(input.Stock, current.Stock) || (len(current.Stock) > 0 &&
+	changesStock := !slices.EqualFunc(input.Stock, current.Stock, stockLine.equal) || (len(current.Stock) > 0 &&
 		(input.Deleted || input.Kind != current.Kind || input.Currency != current.Currency))
 	if changesStock {
 		// The surrounding transaction or bill admission already checks the

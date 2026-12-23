@@ -380,6 +380,62 @@ async function run() {
     discount_minor: 0,
     paid_minor: 2000,
   };
+  const afnProduct = randomUUID(), usdProduct = randomUUID();
+  const lines = [
+    { product_id: afnProduct, qty_milli: 1000, unit_minor: 20000, unit_cost_minor: 10000 },
+    { product_id: usdProduct, qty_milli: 1000, unit_minor: 5000, unit_cost_minor: 2000 },
+  ];
+  const mixedSale = {
+    ...sale,
+    id: randomUUID(),
+    revision: 1,
+    mutation_id: randomUUID(),
+    deleted: false,
+    currency: "USD",
+    amount_minor: 25000,
+    stock: lines,
+    bill: { ...bill, paid_minor: 20000, items: lines.map((line) => ({ ...line, name: "Stock" })) },
+  };
+  const purchase = {
+    ...sale,
+    id: randomUUID(),
+    revision: 1,
+    mutation_id: randomUUID(),
+    deleted: false,
+    currency: "USD",
+    kind: "purchase" as const,
+    amount_minor: 8000,
+  };
+  const costs = new Map([
+    [afnProduct, { currency: "AFN", cost_minor: 999900 }],
+    [usdProduct, { currency: "USD", cost_minor: 9000 }],
+  ]);
+  const report = (transactions: Parameters<typeof model.deriveCashBook>[7]) => model.deriveCashBook(
+    "USD", date, ["AFN", "USD"], ["AFN", "USD"],
+    { canCreate: true, canEdit: true, owner: session.accountId },
+    [], [], transactions, false, [], true, costs,
+  );
+  const settled = report([
+    { ...mixedSale, status: "saved" },
+    { ...purchase, status: "conflict", amount_minor: 9900, server: purchase },
+    { ...purchase, status: "blocked", id: randomUUID() },
+  ]);
+  assert.equal(settled.day.income, 20000n);
+  assert.equal(settled.day.spent, 8000n, "Only the confirmed purchase affects the drawer");
+  assert.equal(settled.day.expected, 12000n);
+  assert.equal(settled.day.sales, 25000n);
+  assert.equal(settled.day.soldCost, 12000n, "Catalog edits cannot change saved sale cost");
+  assert.equal(settled.day.estimatedCost, false);
+  assert.equal(settled.transactionProblem, true);
+  const bank = report([{ ...mixedSale, status: "saved", payment_method: "bank" }]);
+  assert.equal(bank.day.income, 0n);
+  assert.equal(bank.day.sales, 25000n);
+  assert.equal(bank.day.soldCost, 12000n);
+  const estimated = report([{ ...mixedSale, status: "saved", stock: [lines[0], { ...lines[1], unit_cost_minor: undefined }] }]);
+  assert.equal(estimated.day.soldCost, 19000n);
+  assert.equal(estimated.day.estimatedCost, true);
+  const unknown = report([{ ...mixedSale, status: "saved", stock: [{ ...lines[0], unit_cost_minor: undefined }, lines[1]] }]);
+  assert.equal(unknown.day.soldCost, null, "A missing foreign cost cannot use another currency's catalog amount");
   for (const edit of [
     { ...sale, kind: "expense" as const, amount_minor: 750 },
     { ...sale, payment_method: "bank" as const },

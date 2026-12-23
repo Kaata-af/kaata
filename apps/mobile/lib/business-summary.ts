@@ -3,6 +3,7 @@ import type { CashDay } from "./cash-book-model";
 import type { StockLine } from "./inventory-model";
 import { toMinorUnits } from "./money";
 import { isMetal, type ReceiptMethod } from "./receipt-method";
+import { saleCost } from "./sale-cost";
 import {
   calendarDay,
   datePresetRange,
@@ -66,14 +67,14 @@ export type SummaryBook = {
     low: number;
     out: number;
     products: Map<string, string>;
-    costs: Map<string, number>;
+    costs: Map<string, { currency: string; cost_minor: number }>;
     onHand: bigint | null;
   };
   transactions: (Pick<
     BookTransaction,
     "id" | "kind" | "date" | "currency" | "amount_minor" | "status" | "deleted"
   > & {
-    bill?: { customer: string; paid_minor: number };
+    bill?: { customer: string; paid_minor: number; items: { product_id?: string }[] };
     stock?: StockLine[];
     stockOnly?: boolean;
   })[];
@@ -169,8 +170,13 @@ export function businessSummary(
     sales: 0n,
     onHand: 0n as bigint | null,
     soldCost: 0n as bigint | null,
+    soldCostEstimated: false,
+    soldLines: 0,
+    grossEstimated: false,
+    books: 0,
     products: [] as Ranked[],
   };
+  let grossCost: bigint | null = 0n;
   const customers = { collect: [] as Ranked[], pay: [] as Ranked[] };
   const hasTransactionsAccess = books.some((book) => book.canAccessTransactions);
   if (hasTransactionsAccess) {
@@ -238,6 +244,7 @@ export function businessSummary(
         : undefined;
     const salesByProduct = new Map<string, bigint>();
     if (inventory) {
+      stock.books++;
       stock.onHand =
         inventory.onHand === null || stock.onHand === null ? null : stock.onHand + inventory.onHand;
       stock.available += inventory.available;
@@ -255,6 +262,14 @@ export function businessSummary(
       transactions[row.kind] += value;
       day[isIncome(row.kind) ? "incoming" : "outgoing"] += value;
       if (row.kind !== "sale") continue;
+      if (includeStock && grossCost !== null) {
+        // The reporting scope includes all sales in the selected currency.
+        // An inaccessible book or a sale without complete costs makes the
+        // gross profit unavailable even when other sales have exact costs.
+        const cost = inventory ? saleCost(row, inventory.costs) : null;
+        grossCost = cost?.cost == null ? null : grossCost + cost.cost;
+        stock.grossEstimated ||= !!cost?.estimated;
+      }
       if (row.bill) {
         const paid = BigInt(row.bill.paid_minor);
         bills.total += value;
@@ -274,11 +289,15 @@ export function businessSummary(
       if (inventory && row.stock?.length) {
         // This subtotal is a subset of sales. A mixed bill's discount cannot
         // reliably be assigned to just its inventory items.
-        if (row.stockOnly && row.stock.every((line) => inventory.products.has(line.product_id)))
-          stock.sales += value;
-        for (const { product_id: id, qty_milli } of row.stock) {
+        if (row.stockOnly) stock.sales += value;
+        stock.soldLines += row.stock.length;
+        if (stock.soldCost !== null) {
+          const cost = saleCost({ currency: row.currency, stock: row.stock }, inventory.costs);
+          stock.soldCost = cost.cost === null ? null : stock.soldCost + cost.cost;
+          stock.soldCostEstimated ||= cost.estimated;
+        }
+        for (const { product_id: id } of row.stock) {
           if (!inventory.products.has(id)) continue;
-          stock.soldCost = addCatalogCost(stock.soldCost, qty_milli, inventory.costs.get(id));
           salesByProduct.set(id, (salesByProduct.get(id) ?? 0n) + 1n);
         }
       }
@@ -320,7 +339,10 @@ export function businessSummary(
     customers,
     bills,
     drawer,
-    stock,
+    stock: {
+      ...stock,
+      grossProfit: stock.books && grossCost !== null ? transactions.sale - grossCost : null,
+    },
     breakdown,
     missing,
     review,

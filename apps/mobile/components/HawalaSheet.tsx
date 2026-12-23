@@ -58,6 +58,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { CurrencySelector } from "./CurrencySelector";
 import { EmptyState } from "./EmptyState";
 import { FormField, LTR_INPUT } from "./FormField";
+import { EntrySaveBar } from "./EntrySaveBar";
 import { HawalaPngPreview, HawalaSlipOptions } from "./HawalaSlipOptions";
 import { LoadingIndicator } from "./LoadingIndicator";
 import { SheetFlatList, SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
@@ -912,10 +913,10 @@ export function HawalaSheet({
                 )}
                 {reasonField}
               </SheetScrollView>
-              <View style={s.footer}>
+              <EntrySaveBar>
                 {feedback}
                 {reviewButton}
-              </View>
+              </EntrySaveBar>
             </>
           )}
         </SheetKeyboardAvoidingView>
@@ -1124,12 +1125,6 @@ const s = StyleSheet.create({
     borderRadius: radius.lg,
     padding: space.lg,
     borderWidth: 1,
-    borderColor: colors.borderDefault,
-  },
-  footer: {
-    padding: space.lg,
-    gap: space.sm,
-    borderTopWidth: StyleSheet.hairlineWidth,
     borderColor: colors.borderDefault,
   },
   choice: {

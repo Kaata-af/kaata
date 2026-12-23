@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -28,11 +29,13 @@ var (
 
 // Stock uses thousandths of a product's fixed unit. A line price is a
 // snapshot in hundredths of the source transaction or tally currency.
-// The product's current suggested price never changes an existing line.
+// The product's current suggested price never changes an existing line. The
+// optional unit cost is in the transaction's settlement currency.
 type stockLine struct {
-	ProductID string `json:"product_id"`
-	Quantity  int64  `json:"qty_milli"`
-	UnitMinor int64  `json:"unit_minor"`
+	ProductID     string `json:"product_id"`
+	Quantity      int64  `json:"qty_milli"`
+	UnitMinor     int64  `json:"unit_minor"`
+	UnitCostMinor *int64 `json:"unit_cost_minor,omitempty"`
 }
 
 type stockLines []stockLine
@@ -48,15 +51,54 @@ func (lines *stockLines) UnmarshalJSON(raw []byte) error {
 		line := &out[i]
 		if !decodeBookObject(item, map[string]any{
 			"product_id": &line.ProductID, "qty_milli": &line.Quantity, "unit_minor": &line.UnitMinor,
-		}) || !ledgerUUID(line.ProductID) || seen[line.ProductID] ||
+			"unit_cost_minor": &line.UnitCostMinor,
+		}, "unit_cost_minor") || !ledgerUUID(line.ProductID) || seen[line.ProductID] ||
 			line.Quantity < 1 || line.Quantity > maxInventoryMilli ||
-			line.UnitMinor < 0 || line.UnitMinor > maxInventoryPrice {
+			line.UnitMinor < 0 || line.UnitMinor > maxInventoryPrice ||
+			(line.UnitCostMinor != nil && (*line.UnitCostMinor < 0 || *line.UnitCostMinor > maxInventoryPrice)) {
 			return errInvalidStock
 		}
 		seen[line.ProductID] = true
 	}
 	*lines = out
 	return nil
+}
+
+func (a stockLine) sameMovement(b stockLine) bool {
+	return a.ProductID == b.ProductID && a.Quantity == b.Quantity && a.UnitMinor == b.UnitMinor
+}
+
+func (a stockLine) equal(b stockLine) bool {
+	if !a.sameMovement(b) {
+		return false
+	}
+	if a.UnitCostMinor == nil || b.UnitCostMinor == nil {
+		return a.UnitCostMinor == b.UnitCostMinor
+	}
+	return *a.UnitCostMinor == *b.UnitCostMinor
+}
+
+func (lines stockLines) hasCosts() bool {
+	return slices.ContainsFunc(lines, func(line stockLine) bool { return line.UnitCostMinor != nil })
+}
+
+// Old clients echo the movement after dropping optional fields. Retain a
+// snapshot for the same product when the transaction kind and currency agree.
+func (lines stockLines) withPreviousCosts(previous stockLines) stockLines {
+	if !previous.hasCosts() {
+		return lines
+	}
+	result := slices.Clone(lines)
+	costs := make(map[string]*int64, len(previous))
+	for _, line := range previous {
+		costs[line.ProductID] = line.UnitCostMinor
+	}
+	for i := range result {
+		if result[i].UnitCostMinor == nil {
+			result[i].UnitCostMinor = costs[result[i].ProductID]
+		}
+	}
+	return result
 }
 
 // The same book lock protects catalog edits, tally links and transactions.
@@ -209,6 +251,6 @@ func parseInventory(kind string, raw []byte) (inventoryInput, bool) {
 			in.DeltaMilli >= -maxInventoryMilli && in.DeltaMilli <= maxInventoryMilli && inventoryText(in.Note, 250, true)
 	}
 	// Deletions are generated only by the source record's database trigger.
-	return in, !in.Voided && (in.Direction == "in" || in.Direction == "out") &&
+	return in, !in.Voided && !in.Stock.hasCosts() && (in.Direction == "in" || in.Direction == "out") &&
 		(in.BaseRevision > 0 || len(in.Stock) > 0)
 }

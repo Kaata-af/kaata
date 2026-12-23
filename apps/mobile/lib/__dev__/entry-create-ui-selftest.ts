@@ -2836,7 +2836,7 @@ async function main() {
     const f = fixture({ os });
     await f.ready();
     const saveBar = nodes(f.hooks.tree).find(
-      (node) => node.type === "View" && node.props.children === f.bodyButton(),
+      (node) => node.type === "EntrySaveBar" && node.props.children === f.bodyButton(),
     )!;
     saveBar.props.onLayout(layoutEvent(86));
     f.keyboardFrame().props.onLayout(layoutEvent(500));

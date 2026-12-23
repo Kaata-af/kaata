@@ -152,7 +152,7 @@ func TestTransactionBillLegacyEditsAndStockClassification(t *testing.T) {
 	}
 	id = uuid.NewString()
 	sale := validTransaction()
-	sale.Stock = stockLines{{productID, 1000, 29}}
+	sale.Stock = stockLines{{ProductID: productID, Quantity: 1000, UnitMinor: 29}}
 	sold := save(sale, nil)
 	setGold(t, f, f.ownerAcct, false)
 	sale.BaseRevision, sale.MutationID, sale.PaymentMethod = sold.Revision, uuid.NewString(), "bank"

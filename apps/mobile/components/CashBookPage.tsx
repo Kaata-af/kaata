@@ -190,6 +190,7 @@ function CashHistory({
                   />
                 </View>
                 <CashLine label={c.net} value={cashChange(item)} signed />
+                {item.sales > 0n && <CashLine label={c.sales} value={item.sales} />}
                 {summary.expected !== null && (
                   <CashLine label={c.expected} value={summary.expected} />
                 )}
@@ -462,7 +463,7 @@ function CashDayView({
     else if (entry.transaction?.bill) {
       router.push({ pathname: "/bill-book", params: { id: entry.id } });
     } else if (entry.transaction) {
-      openEditor({ original: entry.transaction });
+      openEditor({ original: book.rows.find((row) => row.id === entry.id) ?? entry.transaction });
     } else if (entry.canClassify || entry.problem) setMark(entry);
   };
   async function change(run: () => Promise<void>) {
@@ -631,6 +632,24 @@ function CashDayView({
             }} />
         )}
       </View>
+      {day.sales > 0n && (
+        <View style={s.totals} testID="cash-book-sales">
+          <CashLine label={amountLabelWithCurrency(c.sales, currency)} value={day.sales} emphasis />
+          {data.canShowSaleCost && (day.soldCost === null ? (
+            <Text style={[s.note, dir]}>{c.missingSaleCost}</Text>
+          ) : (
+            <>
+              <CashLine label={c.costOfSales} value={day.soldCost} />
+              <CashLine
+                label={day.estimatedCost ? c.estimatedProfit : c.grossProfit}
+                value={day.sales - day.soldCost}
+                emphasis
+                signed
+              />
+            </>
+          ))}
+        </View>
+      )}
       <View style={[s.between, row]}>
         <Text accessibilityRole="header" style={[s.section, dir]}>
           {c.records}

@@ -43,6 +43,7 @@ import { radius, TOUCH_MIN } from "../lib/tokens";
 import { shouldDismissSheet } from "../lib/use-sheet-drag";
 import { useSheetMotionPreference } from "./SheetBackdrop";
 import { SheetHandle } from "./SheetHandle";
+import { EntrySaveScope, type EntrySaveAction } from "./EntrySaveBar";
 
 export type SheetMode = "dismissible" | "guarded" | "locked";
 const ScrollTop = createContext<SharedValue<boolean> | null>(null);
@@ -176,14 +177,18 @@ export function SheetFlatList<T>(
   return <FlatList<T> {...props} {...tracking} />;
 }
 
-export function SheetKeyboardAvoidingView(props: ComponentProps<typeof KeyboardAvoidingView>) {
+export function SheetKeyboardAvoidingView({
+  saveAction,
+  ...props
+}: ComponentProps<typeof KeyboardAvoidingView> & { saveAction?: EntrySaveAction }) {
   const window = useWindowDimensions();
   const frame = useSafeAreaFrame();
   // RN's keyboard coordinates are window-relative, while layout starts at
   // the top of the presented controller. iPad's narrower sheet is centered.
   const extra = Math.max(0, window.height - frame.height);
   const offset = Platform.OS === "ios" ? (frame.width < window.width - 1 ? extra / 2 : extra) : 0;
-  return <KeyboardAvoidingView {...props} keyboardVerticalOffset={offset} />;
+  const view = <KeyboardAvoidingView {...props} keyboardVerticalOffset={offset} />;
+  return <EntrySaveScope action={saveAction}>{view}</EntrySaveScope>;
 }
 
 const styles = StyleSheet.create({

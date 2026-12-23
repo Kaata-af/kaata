@@ -28,6 +28,7 @@ import { CalendarDayPicker } from "./CalendarDayPicker";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CurrencySelector } from "./CurrencySelector";
 import { FormField, LTR_INPUT } from "./FormField";
+import { EntrySaveBar } from "./EntrySaveBar";
 import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
 import { RecurringEditor, scheduleFromRecurringDraft, type RecurringDraft } from "./RecurringEditor";
@@ -95,6 +96,7 @@ export function TransactionEditor(props: {
   const [recurring, setRecurring] = useState<RecurringDraft | null>(null);
   const canRepeat = !original && !cashEntry && !isMetal(currency) && (kind === "income" || kind === "expense");
   const stock = useStockSelection({
+    captureSaleCost: kind === "sale",
     scope: JSON.stringify([book.vaultId, original?.id]),
     direction: kind === "sale" ? "out" : kind === "purchase" ? "in" : null,
     currency,
@@ -243,6 +245,17 @@ export function TransactionEditor(props: {
     }
   }
 
+  const saveAction = editable ? {
+    disabled: locked || stock.invalid || !choices.includes(currency) || (!!original && !review && !dirty),
+    loading: busy,
+    label: recurring ? repeat.saveSchedule : original ? t("entry.saveChanges") : t("entry.save"),
+    onPress: () => {
+      Keyboard.dismiss();
+      if (review && original.server) ask("save");
+      else void apply("save");
+    },
+  } : undefined;
+
   return (
     <ProtectedModal
       sheet={busy || confirmOpen ? "locked" : dirty ? "guarded" : "dismissible"}
@@ -262,6 +275,7 @@ export function TransactionEditor(props: {
         <SheetKeyboardAvoidingView
           style={s.grow}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
+          saveAction={review ? undefined : saveAction}
         >
           <SheetScrollView
             keyboardShouldPersistTaps="handled"
@@ -507,33 +521,15 @@ export function TransactionEditor(props: {
               </Pressable>
             )}
           </SheetScrollView>
-          {(editable || !!error) && (
-            <View style={cashEntry ? entryEditorStyles.saveBar : s.actions}>
+          {(saveAction || !!error) && (
+            <EntrySaveBar>
               {!!error && (
                 <Text accessibilityLiveRegion="polite" style={[s.red, dir]}>
                   {error}
                 </Text>
               )}
-              {editable && (
-                <Button
-                  disabled={
-                    locked ||
-                    stock.invalid ||
-                    !choices.includes(currency) ||
-                    (!!original && !review && !dirty)
-                  }
-                  loading={busy}
-                  label={recurring ? repeat.saveSchedule : original ? t("entry.saveChanges") : t("entry.save")}
-                  size={cashEntry ? undefined : "hero"}
-                  fullWidth
-                  onPress={() => {
-                    Keyboard.dismiss();
-                    if (review && original.server) ask("save");
-                    else void apply("save");
-                  }}
-                />
-              )}
-            </View>
+              {saveAction && <Button {...saveAction} fullWidth />}
+            </EntrySaveBar>
           )}
         </SheetKeyboardAvoidingView>
       </SheetSurface>
@@ -641,12 +637,6 @@ const s = StyleSheet.create({
     minHeight: TOUCH_MIN,
     paddingHorizontal: space.md,
     justifyContent: "center",
-  },
-  actions: {
-    padding: space.lg,
-    gap: space.sm,
-    borderTopWidth: 1,
-    borderTopColor: colors.borderSubtle,
   },
   delete: { alignItems: "center", justifyContent: "center", minHeight: TOUCH_MIN, gap: space.sm },
   red: { ...typography.body, color: colors.danger },

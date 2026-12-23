@@ -29,3 +29,10 @@ Editing a standalone Cashbook transaction or a standalone tally can correct an o
 | Disabled currencies, archived products and revoked roles | Recheck at write time and retain historical values and offline work for review            |
 | Background sync, old clients and backup restore          | Either both sides of an exchange appear or the client reports that it needs an update     |
 | Leave inventory from either tab and come back            | The most recent tab opens, including after app restart                                    |
+
+## Cashbook and save controls follow-up
+
+1. Show daily sales separately from the drawer. Drawer totals use only recorded cash, including partial bill payments and both legs of exchanges in their respective currencies. Bank, account credit and unclassified payments do not move the drawer. A rejected correction uses the last accepted transaction while it awaits review.
+2. Save the product unit cost in the transaction currency when recording a stock sale. Use the same explicit quote and unit rounding as pricing, then extend the cost with the sale quantity. A later product edit or cash exchange cannot reprice that sale. An older item with a current cost in the same currency can contribute to a labelled estimate. If a cost cannot be determined, show that gross profit is unavailable. Use net sales after discounts for gross profit and keep purchases, other expenses and cash transfers outside that calculation.
+3. Reuse the Tally save bar in entry sheets. Keep the primary action visible above the system keyboard and reuse the same control in calculator entry without losing uncommitted input.
+4. Recheck a mixed-currency part-cash sale, bank and unpaid sales, a cash purchase, the later exchange, historic and missing costs, and a rejected transaction correction. Verify the save bar with both keyboards and keep store submission on hold.

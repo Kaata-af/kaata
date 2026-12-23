@@ -498,7 +498,9 @@ assert.equal(handleDismissed, 1, "the handle also offers a tap/screen-reader clo
   }
   panel.unmount();
 
-  const keyboardOffset = () => page.SheetKeyboardAvoidingView({}).props.keyboardVerticalOffset;
+  const keyboardOffset = () =>
+    nodes(page.SheetKeyboardAvoidingView({})).find((node) => node.type === "Avoid")!.props
+      .keyboardVerticalOffset;
   platform.OS = "android";
   assert.equal(keyboardOffset(), 0);
   platform.OS = "ios";

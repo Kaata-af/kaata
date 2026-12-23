@@ -18,6 +18,7 @@ import { Button } from "./Button";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { EmptyState } from "./EmptyState";
 import { FormField, LTR_INPUT } from "./FormField";
+import { EntrySaveBar } from "./EntrySaveBar";
 import type { DockScroll } from "./HomeTabBar";
 import { SamplePack, StockArtwork } from "./InventoryArtwork";
 import { ProductThumbnail } from "./ProductPhoto";
@@ -1222,6 +1223,12 @@ function Adjust({
       setBusy(false);
     }
   };
+  const saveAction = {
+    label: t("entry.save"),
+    loading: busy,
+    disabled: product.archived || !inventory.canManage,
+    onPress: save,
+  };
   return (
     <ProtectedModal
       sheet={sheet}
@@ -1234,6 +1241,7 @@ function Adjust({
         <SheetKeyboardAvoidingView
           style={s.grow}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
+          saveAction={saveAction}
         >
           <SheetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.form}>
             <View style={[local.stack, s.gap]}>
@@ -1303,7 +1311,7 @@ function Adjust({
               />
             )}
           </SheetScrollView>
-          <View style={s.footer}>
+          <EntrySaveBar>
             {!!qty && (
               <Text style={[s.title, dir, after < 0 && local.red]}>
                 {copy.after + "  " + units(product, after)}
@@ -1315,15 +1323,8 @@ function Adjust({
                 {error}
               </Text>
             )}
-            <Button
-              loading={busy}
-              disabled={product.archived || !inventory.canManage}
-              fullWidth
-              size="hero"
-              onPress={save}
-              label={t("entry.save")}
-            />
-          </View>
+            <Button {...saveAction} fullWidth />
+          </EntrySaveBar>
         </SheetKeyboardAvoidingView>
         {dialog}
       </SheetSurface>

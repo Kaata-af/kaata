@@ -13,6 +13,7 @@ import { space, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
 import { formatTransactionAmount, transactionTime } from "../lib/transaction-view";
 import { Button } from "./Button";
+import { EntrySaveBar } from "./EntrySaveBar";
 import { FormField, LTR_INPUT } from "./FormField";
 import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { useDraftDismissal } from "./useDraftDismissal";
@@ -123,6 +124,13 @@ export function CashCount({
     }
   }
 
+  const saveAction = {
+    label: t("entry.save"),
+    onPress: submit,
+    loading: busy,
+    disabled: stale || !valid || (unchanged && !initial.problem),
+  };
+
   return (
     <ProtectedModal
       sheet={sheet}
@@ -137,6 +145,7 @@ export function CashCount({
         <SheetKeyboardAvoidingView
           style={s.grow}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
+          saveAction={saveAction}
         >
           <SheetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.form}>
             <Text style={[s.emphasis, dir]}>{formatDate(transactionTime(initial.date))}</Text>
@@ -199,16 +208,9 @@ export function CashCount({
               </Text>
             )}
           </SheetScrollView>
-          <View style={s.footer}>
-            <Button
-              size="hero"
-              fullWidth
-              loading={busy}
-              disabled={stale || !valid || (unchanged && !initial.problem)}
-              label={t("entry.save")}
-              onPress={submit}
-            />
-          </View>
+          <EntrySaveBar>
+            <Button {...saveAction} fullWidth />
+          </EntrySaveBar>
         </SheetKeyboardAvoidingView>
         {dialog}
       </SheetSurface>
@@ -220,7 +222,6 @@ const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.bgDefault },
   grow: { flex: 1 },
   form: { padding: space.lg, gap: space.sm },
-  footer: { padding: space.lg },
   row: { alignItems: "center", justifyContent: "space-between", gap: space.sm, flexWrap: "wrap" },
   label: { ...typography.body, color: colors.textSubtle, flexShrink: 1 },
   value: { ...typography.numRow, color: colors.textDefault, maxWidth: "100%" },

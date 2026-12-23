@@ -5,13 +5,15 @@ Open the wallet tab on mobile for **Cash book**, **Bill book** and **Income & ex
 ## Count the cash in the shop
 
 1. Choose a day and currency in **Cash book**. Tap **Set opening cash** and enter how much was in the drawer at the start of the day. Use zero for an empty drawer.
-2. Use **Cash in** for cash sales and other income, and **Cash out** for purchases and expenses. A sale entered as a bill already appears here for the cash paid. Enter each sale once.
+2. Use **Cash in** and **Cash out** for standalone cash receipts and expenses. Use POS in **Inventory** or create a bill to record a product sale. Its cash payment appears in the drawer automatically. Enter each sale once.
 3. Record loans and repayments in the customer's account. Open **Show more** and turn on **Cash** when cash changes hands. If you leave the entry unclassified, you can still confirm it in **Cash book**. Until reviewed, these entries stay out of the cash total. Bank payments, account transfers, metals and pending shared entries stay out too.
 4. Tap **Count cash** and enter the amount you physically counted. Kaata shows how much is short or over. **Cash history** lets you check earlier days.
 
 For example, start with 5,000 AFN, sell 2,400 in cash, collect 1,600, spend 440 and lend 2,000. Expected cash is 6,560 AFN. Counting 6,510 leaves a shortage of 50. The next day starts at the actual 6,510. Without a count, Kaata carries the expected balance forward. An explicit opening replaces the carried balance.
 
 If you missed the first opening count, leave it blank and enter the end-of-day count. Kaata subtracts the day's net cash change to estimate the opening amount. **Use as opening cash** is optional. An estimate based on the closing count cannot independently verify a shortage that day.
+
+**Sales** shows the full value after discounts, including sales paid by bank and sales with a remaining balance. **Gross profit** deducts the cost of the goods sold. It is estimated for older sales that use today's cost in the same currency. A sale with an unknown cost leaves gross profit unavailable for the day. Cash exchanges update each currency's drawer on the exchange date.
 
 ## Issue a sales bill
 
@@ -24,7 +26,7 @@ For example, sell two items at 300 AFN each from a stock of ten. Take 100 AFN in
 | Where to look | Result |
 | --- | --- |
 | Income & expenses | One sale for 600 AFN |
-| Cash book | 100 AFN received |
+| Cash book | 100 AFN cash in and 600 AFN in sales |
 | Customer account | One debt of 500 AFN with the bill reference |
 | Inventory | Eight units left if the item came from inventory |
 

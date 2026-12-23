@@ -137,6 +137,7 @@ const deferred: BookTransaction = {
 for (const pending of [
   { ...edit, status: "conflict" as const },
   { ...edit, status: "blocked" as const },
+  { ...edit, bill: undefined, status: "conflict" as const },
   deferred,
 ]) {
   assert.equal(

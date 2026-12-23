@@ -33,6 +33,7 @@ import { BottomSheet } from "./BottomSheet";
 import { Button } from "./Button";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { FormField } from "./FormField";
+import { EntrySaveBar } from "./EntrySaveBar";
 import { ProtectedModal } from "./ProtectedModal";
 import { SheetBackdrop } from "./SheetBackdrop";
 import { useToast } from "./Toast";
@@ -308,35 +309,37 @@ export function useTallyNotes({
                     }}
                     error={number === null ? t("tallyNotes.invalidNumber") : null}
                   />
-                  <View style={[styles.actions, rowDir(isRTL)]}>
-                    <Button
-                      label={t("common.cancel")}
-                      variant="secondary"
-                      onPress={closeComposer}
-                      disabled={busy}
-                    />
-                    <Button
-                      label={t("tallyNotes.save")}
-                      disabled={!normalized || number === null || !canAdd || busy}
-                      loading={busy}
-                      onPress={() => {
-                        if (
-                          !vaultId ||
-                          !personId ||
-                          !normalized ||
-                          number === null ||
-                          focus.current !== owner ||
-                          !composer ||
-                          context.current.composer !== composer
-                        )
-                          return;
-                        void changeNote("add", () =>
-                          addTallyNote(vaultId, personId, normalized, number),
-                        );
-                      }}
-                    />
-                  </View>
                 </ScrollView>
+                <EntrySaveBar>
+                  <Button
+                    label={t("tallyNotes.save")}
+                    fullWidth
+                    disabled={!normalized || number === null || !canAdd || busy}
+                    loading={busy}
+                    onPress={() => {
+                      if (
+                        !vaultId ||
+                        !personId ||
+                        !normalized ||
+                        number === null ||
+                        focus.current !== owner ||
+                        !composer ||
+                        context.current.composer !== composer
+                      )
+                        return;
+                      void changeNote("add", () =>
+                        addTallyNote(vaultId, personId, normalized, number),
+                      );
+                    }}
+                  />
+                  <Button
+                    label={t("common.cancel")}
+                    variant="secondary"
+                    onPress={closeComposer}
+                    disabled={busy}
+                    fullWidth
+                  />
+                </EntrySaveBar>
               </View>
             </SafeAreaView>
           </KeyboardAvoidingView>
@@ -532,5 +535,4 @@ const styles = StyleSheet.create({
     fontSize: 16,
     lineHeight: sansLineHeight(16, 23),
   },
-  actions: { justifyContent: "flex-end", flexWrap: "wrap", gap: 8 },
 });
