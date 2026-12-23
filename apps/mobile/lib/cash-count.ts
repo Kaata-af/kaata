@@ -11,7 +11,7 @@ export function parseCount(raw: string): number | null | undefined {
 }
 
 export function cashChange(day: CashDay) {
-  return day.income + day.received - day.spent - day.lent;
+  return day.income + day.received + day.exchangeIn - day.spent - day.lent - day.exchangeOut;
 }
 
 export function previewCount(day: CashDay, opening: number | null, counted: number | null) {
@@ -40,6 +40,8 @@ export function sameCountBasis(a: CashDay, b: CashDay) {
     a.received === b.received &&
     a.spent === b.spent &&
     a.lent === b.lent &&
+    a.exchangeIn === b.exchangeIn &&
+    a.exchangeOut === b.exchangeOut &&
     a.unclassified === b.unclassified
   );
 }

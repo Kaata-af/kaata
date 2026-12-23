@@ -1,4 +1,5 @@
 import { addAmounts, parseAmountInput, toMinorUnits } from "./money";
+import { isMetal } from "./receipt-method";
 import { transferCopy } from "./transfer-copy";
 
 export type TransferAccount = {
@@ -19,13 +20,20 @@ export type TransferDraft = {
   occurredAtMs: number;
   note: string;
   locale: "en" | "fa" | "ps";
+  /** The leg that reduces the original balance in a same-account conversion. */
+  exchangeSource?: "from" | "to";
 };
 
 export function validateTransfer(draft: TransferDraft, enabledCurrencies: readonly string[]): void {
   if (
     !draft.fromId.trim() ||
     !draft.toId.trim() ||
-    draft.fromId.trim() === draft.toId.trim() ||
+    (draft.fromId.trim() === draft.toId.trim()) !== !!draft.exchangeSource ||
+    (draft.exchangeSource !== undefined &&
+      ((draft.exchangeSource !== "from" && draft.exchangeSource !== "to") ||
+        draft.fromCurrency === draft.toCurrency ||
+        isMetal(draft.fromCurrency) ||
+        isMetal(draft.toCurrency))) ||
     !enabledCurrencies.includes(draft.fromCurrency) ||
     !enabledCurrencies.includes(draft.toCurrency) ||
     !/^[A-Z]{3}$/.test(draft.fromCurrency) ||
@@ -44,6 +52,14 @@ export function validateTransfer(draft: TransferDraft, enabledCurrencies: readon
     !["en", "fa", "ps"].includes(draft.locale)
   )
     throw new Error("Invalid transfer");
+}
+
+// Convert only the outstanding amount. The source direction depends on
+// whether this customer owes the shop or the shop owes the customer.
+export function exchangeFits(draft: TransferDraft, fromBalance: number, toBalance: number) {
+  if (draft.exchangeSource === "from") return fromBalance <= -draft.fromAmount;
+  if (draft.exchangeSource === "to") return toBalance >= draft.toAmount;
+  return true;
 }
 
 // The two entered amounts are authoritative. This rate is display-only.
@@ -70,9 +86,16 @@ export function transferNote(
   side: "from" | "to",
   note: string | null,
   locale: TransferDraft["locale"],
+  exchangeSource?: TransferDraft["exchangeSource"],
 ): string {
   const copy = transferCopy[locale];
-  const label = side === "from" ? copy.transferOut : copy.transferIn;
+  const label = exchangeSource
+    ? side === exchangeSource
+      ? copy.convertFrom
+      : copy.convertTo
+    : side === "from"
+      ? copy.transferOut
+      : copy.transferIn;
   const ref = id.replace(/-/g, "").slice(0, 12).toUpperCase();
   return [`${label} #${ref}`, note?.trim()].filter(Boolean).join(" · ");
 }

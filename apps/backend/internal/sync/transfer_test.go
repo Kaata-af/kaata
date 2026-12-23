@@ -83,6 +83,86 @@ func TestTransferValidation(t *testing.T) {
 	}
 }
 
+func TestCustomerBalanceExchange(t *testing.T) {
+	f := newM2Fixture(t)
+	people := transferContacts(t, f, f.ownerAcct)
+	requireAccepted(t, f.pushAs(t, f.ownerAcct, people...), 2)
+	account := *people[0].RelationshipID
+	entry, date := uuid.NewString(), f.nextPMS()
+	debt := f.membershipEvent(EventEntryCreated, f.anchorDeviceID, f.ownerAcct, entry, map[string]any{
+		"entry_id": entry, "relationship_id": account, "type": "debt", "amount_afn": 200,
+		"currency": "USD", "occurred_at_ms": date, "recorded_at_ms": date,
+	})
+	debt.RelationshipID = &account
+	f.signEvent(t, &debt, f.anchorPriv)
+	requireAccepted(t, f.pushAs(t, f.ownerAcct, debt), 1)
+	makeExchange := func() PushInput {
+		pair := transferEvents(t, f, f.ownerAcct, account, account)
+		changeTransfer(t, f, &pair[0], map[string]any{"balance_exchange": "destination", "amount_afn": 6500})
+		changeTransfer(t, f, &pair[1], map[string]any{"balance_exchange": "source", "currency": "USD", "amount_afn": 200})
+		return PushInput{VaultID: f.vaultID, AccountID: f.ownerAcct, DeviceID: f.anchorDeviceID, Transfer: true, Events: pair}
+	}
+	bad := makeExchange()
+	changeTransfer(t, f, &bad.Events[0], map[string]any{"currency": "USD"})
+	requirePairRejected(t, f, bad, rejectInvalidTransfer, 3)
+	good := makeExchange()
+	body, err := json.Marshal(pushRequest{VaultID: good.VaultID, DeviceID: good.DeviceID, Events: good.Events})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := auth.SignSession(testJWTSecret, good.AccountID, good.DeviceID, "google", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(supportsExchange bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/sync/balance-exchange", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Kaata-Currencies", "1")
+		if supportsExchange {
+			req.Header.Set(balanceExchangeHeader, "1")
+		}
+		out := httptest.NewRecorder()
+		auth.RequireSession(testJWTSecret)(http.HandlerFunc(NewHandler(f.svc).PushBalanceExchange)).ServeHTTP(out, req)
+		return out
+	}
+	if out := post(false); out.Code != http.StatusUpgradeRequired {
+		t.Fatalf("unversioned exchange request returned %d %s", out.Code, out.Body.String())
+	}
+	out := post(true)
+	var posted PushResponse
+	if out.Code != http.StatusOK || json.Unmarshal(out.Body.Bytes(), &posted) != nil {
+		t.Fatalf("exchange returned %d %s", out.Code, out.Body.String())
+	}
+	requireAccepted(t, &posted, 2)
+	retry, err := f.svc.PushEvents(t.Context(), good)
+	if err != nil || len(retry.Duplicates) != 2 {
+		t.Fatalf("exchange retry %+v %v", retry, err)
+	}
+	requirePairRejected(t, f, makeExchange(), rejectTransferConflict, 5)
+	tx, err := f.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	for code, want := range map[string]int64{"USD": 0, "AFN": 650000} {
+		balance, err := CreditBalance(t.Context(), tx, f.vaultID, account, code)
+		if err != nil || balance != want {
+			t.Fatalf("%s balance %d, want %d, error %v", code, balance, want, err)
+		}
+	}
+	legacy := httptest.NewRequest(http.MethodGet, "/v1/sync/pull", nil)
+	legacy.Header.Set("X-Kaata-Currencies", "1")
+	legacy.Header.Set("X-Kaata-Tab-Group", "1")
+	response := httptest.NewRecorder()
+	if NewHandler(f.svc).allowCurrencyClient(response, legacy, f.vaultID, f.ownerAcct) || response.Code != http.StatusUpgradeRequired {
+		t.Fatalf("old client read accepted: %d", response.Code)
+	}
+	legacy.Header.Set(balanceExchangeHeader, "1")
+	if !NewHandler(f.svc).allowCurrencyClient(httptest.NewRecorder(), legacy, f.vaultID, f.ownerAcct) {
+		t.Fatal("current client refused")
+	}
+}
+
 func transferContacts(t *testing.T, f *m2Fixture, actor string) []PushEvent {
 	t.Helper()
 	var people []PushEvent

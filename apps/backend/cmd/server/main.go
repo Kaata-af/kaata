@@ -770,6 +770,8 @@ func main() {
 		pr.With(httpx.RateLimitPerAccount(httpx.SyncPushLimit, httpx.SyncPushWindow)).
 			Post("/v1/sync/transfer", syncH.PushTransfer)
 		pr.With(httpx.RateLimitPerAccount(httpx.SyncPushLimit, httpx.SyncPushWindow)).
+			Post("/v1/sync/balance-exchange", syncH.PushBalanceExchange)
+		pr.With(httpx.RateLimitPerAccount(httpx.SyncPushLimit, httpx.SyncPushWindow)).
 			Post("/v1/sync/hawala", syncH.PushHawala)
 		pr.With(httpx.RateLimitPerAccount(httpx.SyncPushLimit, httpx.SyncPushWindow)).
 			Post("/v1/sync/hawala-change", syncH.PushHawalaChange)

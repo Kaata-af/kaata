@@ -707,6 +707,24 @@ async function run() {
       counted_minor: 0,
     }),
   );
+  const exchangeId = randomUUID();
+  sql.prepare("INSERT INTO book_cashbook VALUES(?,'exchange',?,'',?,NULL,NULL,NULL)").run(
+    a,
+    exchangeId,
+    JSON.stringify({
+      kind: "exchange",
+      id: exchangeId,
+      mutation_id: randomUUID(),
+      revision: 1,
+      from_currency: "USD",
+      to_currency: "AFN",
+      from_minor: 20000,
+      to_minor: 650000,
+      date: transactionDay(now),
+      note: "Market",
+      voided: false,
+    }),
+  );
   const loaded = await readSingle();
   const withBill = businessSummary(loaded.books, "AFN", range, true);
   assert.equal(withBill.review, true);
@@ -715,6 +733,9 @@ async function run() {
   assert.equal(withBill.bills.paid, 125n);
   assert.equal(withBill.bills.due, 375n);
   assert.equal(withBill.drawer.income, 125n);
+  assert.equal(withBill.drawer.exchangeIn, 650000n);
+  assert.equal(withBill.drawer.exchangeOut, 0n);
+  assert.equal(withBill.cashTrend[0].incoming, withBill.drawer.received + withBill.drawer.income + 650000n);
   assert.equal(withBill.drawer.counted, 0n);
   assert.equal(withBill.drawer.counts, 1);
   assert.equal(withBill.transactions.sale, 821n);
@@ -742,6 +763,10 @@ async function run() {
   assert.equal(deniedReport.drawer.books, 0);
   assert.equal(deniedReport.stock.products.length, 0);
   assert.equal(deniedReport.total, 1571n);
+  const dollars = await data.readBusinessSummary(session, a, "USD", now, "gregorian", scope);
+  const usdReport = businessSummary(dollars.books, "USD", range, true);
+  assert.equal(usdReport.drawer.exchangeOut, 20000n);
+  assert.equal(usdReport.transactions.expense + usdReport.transactions.purchase, 0n);
   // When admission is deferred on an edit, all sections must agree on the
   // confirmed version rather than showing a new quantity or cash payment.
   const previous = {

@@ -202,8 +202,8 @@ export function DashboardPage({
     const cash = cashCopy[locale];
     const inventory = inventoryCopy[locale];
     const { drawer, bills, stock, customers } = report;
-    const cashIn = drawer.received + drawer.income;
-    const cashOut = drawer.spent + drawer.lent;
+    const cashIn = drawer.received + drawer.income + drawer.exchangeIn;
+    const cashOut = drawer.spent + drawer.lent + drawer.exchangeOut;
     const ranking = customers[side];
     const visibleSide = ranking.length ? side : side === "pay" ? "collect" : "pay";
     const ranked = customers[visibleSide];

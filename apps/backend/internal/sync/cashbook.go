@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +20,8 @@ import (
 )
 
 var errCashbookConflict = errors.New("cash book or tally changed, refresh before trying again")
+var errCashbookUpgrade = errors.New("update Kaata to sync books with cash exchanges")
+var errCashExchangeCurrency = errors.New("cash exchange currency is disabled in this book")
 
 // Zero is a count. Null means the drawer has not been counted.
 type cashDay struct {
@@ -36,9 +39,20 @@ type cashMark struct {
 	Cash        bool   `json:"cash"`
 }
 
+type cashExchange struct {
+	FromCurrency string `json:"from_currency"`
+	ToCurrency   string `json:"to_currency"`
+	FromMinor    int64  `json:"from_minor"`
+	ToMinor      int64  `json:"to_minor"`
+	Date         string `json:"date"`
+	Note         string `json:"note"`
+	Voided       bool   `json:"voided"`
+}
+
 type cashbookData struct {
 	*cashDay
 	*cashMark
+	*cashExchange
 }
 
 type cashbookInput struct {
@@ -61,6 +75,7 @@ type cashbookPage struct {
 	Permissions           []string         `json:"permissions"`
 	HasMore               bool             `json:"has_more"`
 	StockTallies          *[]string        `json:"stock_tallies,omitempty"`
+	SupportsExchanges     bool             `json:"supports_exchanges,omitempty"`
 }
 
 var nullableCounts = []string{"opening_minor", "counted_minor"}
@@ -74,6 +89,11 @@ func (data *cashbookData) fields(kind string) map[string]any {
 		data.cashMark = new(cashMark)
 		return map[string]any{"direction": &data.Direction, "currency": &data.Currency,
 			"amount_minor": &data.AmountMinor, "occurred_at_ms": &data.OccurredAt, "cash": &data.Cash}
+	case "exchange":
+		data.cashExchange = new(cashExchange)
+		return map[string]any{"from_currency": &data.FromCurrency, "to_currency": &data.ToCurrency,
+			"from_minor": &data.FromMinor, "to_minor": &data.ToMinor, "date": &data.Date,
+			"note": &data.Note, "voided": &data.Voided}
 	}
 	return nil
 }
@@ -95,6 +115,15 @@ func parseCashbook(kind, id string, raw []byte) (cashbookInput, bool) {
 		valid := func(n *int64) bool { return n == nil || (*n >= 0 && *n <= maxInventoryPrice) }
 		return in, err == nil && date.Year() >= 1900 && currencyCodePattern.MatchString(currency) &&
 			!gold.Metal(currency) && valid(in.Opening) && valid(in.Counted)
+	}
+	if kind == "exchange" {
+		date, err := time.Parse(time.DateOnly, in.Date)
+		return in, ledgerUUID(id) && err == nil && date.Year() >= 1900 &&
+			currencyCodePattern.MatchString(in.FromCurrency) && !gold.Metal(in.FromCurrency) &&
+			currencyCodePattern.MatchString(in.ToCurrency) && !gold.Metal(in.ToCurrency) &&
+			in.FromCurrency != in.ToCurrency && in.FromMinor > 0 && in.FromMinor <= maxInventoryPrice &&
+			in.ToMinor > 0 && in.ToMinor <= maxInventoryPrice && inventoryText(in.Note, 500, false) &&
+			(!in.Voided || in.BaseRevision > 0)
 	}
 	return in, ledgerUUID(id) && (in.Direction == "in" || in.Direction == "out") &&
 		currencyCodePattern.MatchString(in.Currency) && !gold.Metal(in.Currency) &&
@@ -139,32 +168,55 @@ func (h *Handler) Cashbook(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	result, err := h.svc.cashbook(r.Context(), vault, claims.AccountID, claims.InstallID, kind, id, after, input)
+	result, err := h.svc.cashbook(r.Context(), vault, claims.AccountID, claims.InstallID, kind, id, after, input,
+		r.URL.Query().Get("exchanges") == "1")
+	if errors.Is(err, errCashbookUpgrade) {
+		httpx.ErrorCode(w, http.StatusUpgradeRequired, "cashbook_upgrade_required", err.Error())
+		return
+	}
+	if errors.Is(err, errCashExchangeCurrency) {
+		httpx.ErrorCode(w, http.StatusUnprocessableEntity, "cashbook_currency_disabled", err.Error())
+		return
+	}
 	writeTransactionResponse(w, result, err)
 }
 
-func (s *Service) cashbook(ctx context.Context, vault, account, device, kind, id string, after int64, in *cashbookInput) (any, error) {
+func (s *Service) cashbook(ctx context.Context, vault, account, device, kind, id string, after int64, in *cashbookInput, exchanges ...bool) (any, error) {
+	supportsExchanges := len(exchanges) != 0 && exchanges[0]
 	var required string
 	if in != nil {
 		required = rolepolicy.EntryAmend
 		if in.BaseRevision == 0 {
 			required = rolepolicy.EntryCreate
+		} else if in.cashExchange != nil && in.Voided {
+			required = rolepolicy.EntryDelete
 		}
 	}
 	return s.withTransactionAccess(ctx, vault, account, device, required, func(tx pgx.Tx, permissions []string) (any, bool, error) {
+		if !supportsExchanges {
+			var active bool
+			err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cashbook_records
+				WHERE vault_id=$1::uuid AND kind='exchange' AND is_current AND data->>'voided'='false')`, vault).Scan(&active)
+			if err != nil {
+				return nil, false, err
+			}
+			if active || kind == "exchange" {
+				return nil, false, errCashbookUpgrade
+			}
+		}
 		if in == nil {
-			page, err := readCashbook(ctx, tx, vault, after, permissions)
+			page, err := readCashbook(ctx, tx, vault, after, permissions, supportsExchanges)
 			return page, false, err
 		}
 		return saveCashbook(ctx, tx, vault, account, kind, id, *in)
 	})
 }
 
-func readCashbook(ctx context.Context, tx pgx.Tx, vault string, after int64, permissions []string) (cashbookPage, error) {
-	page := cashbookPage{CanAccessTransactions: true, Records: []cashbookRecord{}, Permissions: permissions}
+func readCashbook(ctx context.Context, tx pgx.Tx, vault string, after int64, permissions []string, exchanges bool) (cashbookPage, error) {
+	page := cashbookPage{CanAccessTransactions: true, Records: []cashbookRecord{}, Permissions: permissions, SupportsExchanges: exchanges}
 	rows, err := tx.Query(ctx, `SELECT kind,id,revision,mutation_id::text,data FROM cashbook_records
-		WHERE vault_id=$1::uuid AND is_current AND revision>$2 ORDER BY revision LIMIT $3`,
-		vault, after, transactionPageSize+1)
+		WHERE vault_id=$1::uuid AND is_current AND revision>$2 AND ($4 OR kind<>'exchange') ORDER BY revision LIMIT $3`,
+		vault, after, transactionPageSize+1, exchanges)
 	if err != nil {
 		return page, err
 	}
@@ -206,11 +258,13 @@ func saveCashbook(ctx context.Context, tx pgx.Tx, vault, account, kind, id strin
 		return saved, false, err
 	}
 	var base int64
-	var actor, mutation string
-	var same bool
-	err = tx.QueryRow(ctx, `SELECT revision,base_revision,COALESCE(account_id::text,''),mutation_id::text,data=$4::jsonb
+	var actor, mutation, priorFrom, priorTo string
+	var same, voided, sameExchangeAmounts bool
+	err = tx.QueryRow(ctx, `SELECT revision,base_revision,COALESCE(account_id::text,''),mutation_id::text,data=$4::jsonb,
+			COALESCE((data->>'voided')::boolean,false), (data-'voided')=($4::jsonb-'voided'),
+			COALESCE(data->>'from_currency',''), COALESCE(data->>'to_currency','')
 		FROM cashbook_records WHERE vault_id=$1::uuid AND kind=$2 AND id=$3 AND is_current`,
-		vault, kind, id, data).Scan(&saved.Revision, &base, &actor, &mutation, &same)
+		vault, kind, id, data).Scan(&saved.Revision, &base, &actor, &mutation, &same, &voided, &sameExchangeAmounts, &priorFrom, &priorTo)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return saved, false, err
 	}
@@ -220,11 +274,16 @@ func saveCashbook(ctx context.Context, tx pgx.Tx, vault, account, kind, id strin
 		}
 		return saved, false, nil
 	}
-	if saved.Revision != in.BaseRevision {
+	if saved.Revision != in.BaseRevision || voided || (in.cashExchange != nil && in.Voided && !sameExchangeAmounts) {
 		return saved, false, errCashbookConflict
 	}
 	if in.cashMark != nil {
 		if err := checkCashTally(ctx, tx, vault, kind, id, in.cashMark); err != nil {
+			return saved, false, err
+		}
+	}
+	if in.cashExchange != nil && !in.Voided {
+		if err := checkCashExchangeCurrencies(ctx, tx, vault, in.cashExchange, priorFrom, priorTo); err != nil {
 			return saved, false, err
 		}
 	}
@@ -243,4 +302,19 @@ func saveCashbook(ctx context.Context, tx pgx.Tx, vault, account, kind, id strin
 		return saved, false, errCashbookConflict
 	}
 	return saved, err == nil, err
+}
+
+func checkCashExchangeCurrencies(ctx context.Context, tx pgx.Tx, vault string, change *cashExchange, priorFrom, priorTo string) error {
+	allowed, err := explicitBookCurrencies(ctx, tx, vault)
+	if err != nil {
+		return err
+	}
+	if allowed == nil {
+		return nil
+	}
+	allowed = append(allowed, priorFrom, priorTo)
+	if !slices.Contains(allowed, change.FromCurrency) || !slices.Contains(allowed, change.ToCurrency) {
+		return errCashExchangeCurrency
+	}
+	return nil
 }

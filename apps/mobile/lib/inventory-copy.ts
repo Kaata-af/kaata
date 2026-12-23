@@ -25,6 +25,22 @@ const labels = {
   photoFailed: ["Couldn’t sync the photo.", "عکس همگام نشد.", "انځور همغږی نه شو."],
   buy: ["Buy", "خرید", "پېرود"],
   sell: ["Sell", "فروش", "پلور"],
+  pos: ["POS", "صندوق فروش", "د پلور صندوق"],
+  posTitle: ["Point of sale", "صندوق فروش", "د پلور صندوق"],
+  posUnavailable: [
+    "Sales and stock recording access are required to use the point of sale.",
+    "برای استفاده از صندوق فروش، اجازهٔ ثبت فروش و موجودی لازم است.",
+    "د پلور صندوق کارولو لپاره د پلور او زېرمې د ثبت اجازه پکار ده.",
+  ],
+  posCart: ["Cart", "سبد فروش", "د پلور ټوکرۍ"],
+  posAdd: ["Add to cart", "افزودن به سبد", "ټوکرۍ ته زیاتول"],
+  posBrowse: ["Back to products", "بازگشت به اجناس", "بېرته توکو ته"],
+  posReview: ["Review sale", "بررسی فروش", "پلور وڅېړئ"],
+  posCartHint: [
+    "Select or scan a product to add it to the cart.",
+    "برای افزودن به سبد، جنس را انتخاب یا بارکُد آن را اسکن کنید.",
+    "ټوکرۍ ته د زیاتولو لپاره توکی وټاکئ یا یې بارکوډ سکن کړئ.",
+  ],
   atCost: ["At purchase cost", "به قیمت خرید", "د پېر په بیه"],
   partial: ["Partial value", "ارزش بخشی از موجودی", "نیمګړی ارزښت"],
   order: ["Sort products", "ترتیب اجناس", "د توکو ترتیب"],
@@ -113,6 +129,23 @@ const labels = {
     "قیمت معتبر با حداکثر دو رقم اعشاری وارد کنید.",
     "سمه بیه تر دوو اعشاریه ځایونو ولیکئ.",
   ],
+  catalogPrice: ["Catalog price", "قیمت در موجودی", "په زېرمه کې بیه"],
+  exchangeRate: ["Exchange rate", "نرخ تبدیل", "د تبادلې نرخ"],
+  exchangeRateHint: [
+    "Enter the amount in the catalog currency for one unit of the selected currency, or set each unit price directly.",
+    "مقدار پول موجودی را در برابر یک واحد پول انتخاب‌شده وارد کنید، یا قیمت فی واحد هر جنس را مستقیم بنویسید.",
+    "د ټاکل شوي پولي واحد د یوې پیسې په بدل کې د زېرمې د پیسو اندازه ولیکئ، یا د هر توکي بیه په خپله ولیکئ.",
+  ],
+  invalidRate: [
+    "Enter a positive rate with up to 12 decimal places.",
+    "نرخ بیشتر از صفر را با حداکثر ۱۲ رقم اعشار وارد کنید.",
+    "له صفره لوړ نرخ تر ۱۲ اعشاري رقمونو پورې ولیکئ.",
+  ],
+  rateOutOfRange: [
+    "Enter a unit price within the allowed amount range.",
+    "قیمت فی واحد را در حد مجاز وارد کنید.",
+    "د یوه توکي بیه په ټاکلي حد کې ولیکئ.",
+  ],
   onHand: ["In stock", "موجودی فعلی", "شته زېرمه"],
   negative: [
     "Stock will be negative. Check the quantity or record a missing delivery.",
@@ -182,6 +215,11 @@ const labels = {
     "Review product prices in the new currency before saving.",
     "پیش از ذخیره قیمت‌ها را به ارز جدید بررسی کنید.",
     "له خوندي کولو مخکې د توکو بیې په نوي اسعارو کې وګورئ.",
+  ],
+  newDirection: [
+    "Review the product prices after changing between a sale and a purchase.",
+    "پس از تبدیل فروش به خرید یا برعکس، قیمت اجناس را بررسی کنید.",
+    "د پېر او پلور تر منځ له بدلون وروسته د توکو بیې وګورئ.",
   ],
   unmatch: [
     "Only sales and purchases change stock. Remove products to save this type.",

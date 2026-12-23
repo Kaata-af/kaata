@@ -8,6 +8,7 @@ import ts from "typescript";
 import * as ed from "@noble/ed25519";
 import type { SQLiteTx } from "../db-tx";
 import {
+  exchangeFits,
   transferBalances,
   transferRate,
   validateTransfer,
@@ -52,6 +53,14 @@ for (const patch of [
 assert.deepEqual(transferBalances(-0.3, 0.3, 0.1, 0.1), { from: -0.2, to: 0.2 });
 assert.equal(transferRate(1.29, 90.3), "70");
 assert.equal(transferRate(100_000_000, 0.01), "0.0000000001");
+const convert = { ...draft, toId: "a", exchangeSource: "from" as const };
+validateTransfer(convert, codes);
+assert.ok(exchangeFits(convert, -1.29, 0));
+assert.ok(!exchangeFits(convert, -1.28, 0));
+assert.ok(exchangeFits({ ...convert, exchangeSource: "to" }, 0, 90.3));
+assert.ok(!exchangeFits({ ...convert, exchangeSource: "to" }, 0, -90.3));
+assert.throws(() => validateTransfer({ ...convert, toCurrency: "USD" }, codes));
+assert.throws(() => validateTransfer({ ...convert, toId: "b" }, codes));
 for (const lang of ["fa", "ps", "en"] as const)
   assert.ok(transferNote(randomUUID(), "from", "x".repeat(420), lang).length <= 500);
 
@@ -499,6 +508,28 @@ async function run() {
   );
   await sweepVaultNow(vault);
   assert.equal(count("entries"), Number(before) + 4);
+  balance = -200;
+  const converted = await createTransfer(session, vault, {
+    ...convert,
+    fromAmount: 200,
+    toAmount: 6500,
+  });
+  const conversionEvents = sql.prepare(`SELECT event_id FROM event_log
+    WHERE json_extract(payload_json,'$.transfer_id')=? ORDER BY author_seq`)
+    .pluck().all(converted.transferId) as string[];
+  assert.equal(conversionEvents.length, 2);
+  const countConversion = () => sql.prepare("SELECT COUNT(*) FROM entries WHERE transfer_id=?")
+    .pluck().get(converted.transferId);
+  assert.equal(countConversion(), 2);
+  sql.prepare("DELETE FROM entries WHERE transfer_id=?").run(converted.transferId);
+  const remote = sql.prepare("UPDATE event_log SET applied_at=NULL, origin='remote', server_acked_at=? WHERE event_id=?");
+  remote.run(1, conversionEvents[0]);
+  remote.run(null, conversionEvents[1]);
+  await sweepVaultNow(vault);
+  assert.equal(countConversion(), 0);
+  remote.run(1, conversionEvents[1]);
+  await sweepVaultNow(vault);
+  assert.equal(countConversion(), 2);
   console.log(
     "PASS transfer math, eligibility, stale review, atomic signing, paired admission, immutable history and interrupted replica replay",
   );

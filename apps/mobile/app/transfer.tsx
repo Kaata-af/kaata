@@ -103,7 +103,9 @@ function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
     to?: string;
     returnTo?: string;
     currency?: string;
+    convert?: string;
   }>();
+  const conversion = !!params.convert;
   const toast = useToast();
   const locale = getLocale(),
     copy = transferCopy[locale];
@@ -129,8 +131,16 @@ function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
   const [error, setError] = useState("");
   const [picker, setPicker] = useState<Side | null>(null);
   const [search, setSearch] = useState("");
-  const [from, setFrom] = useState<Leg>({ id: params.from ?? "", currency: "", text: "" });
-  const [to, setTo] = useState<Leg>({ id: params.to ?? "", currency: "", text: "" });
+  const [from, setFrom] = useState<Leg>({
+    id: params.convert ?? params.from ?? "",
+    currency: "",
+    text: "",
+  });
+  const [to, setTo] = useState<Leg>({
+    id: params.convert ?? params.to ?? "",
+    currency: "",
+    text: "",
+  });
   const [day, setDay] = useState(Date.now);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [note, setNote] = useState("");
@@ -158,12 +168,17 @@ function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
       ]);
       if (generation.current !== run) return;
       if (!current() || !canCreate) throw new TransferError("access");
-      const currencies = allowMetals ? enabled : enabled.filter((code) => !isMetal(code));
+      const currencies =
+        allowMetals && !conversion ? enabled : enabled.filter((code) => !isMetal(code));
       const defaultCode =
         [params.currency, getCurrentCurrencyCode()].find((c) => c && currencies.includes(c)) ??
-        currencies[0];
+        currencies[0] ??
+        "";
       setFrom((prev) => (prev.currency ? prev : { ...prev, currency: defaultCode }));
-      setTo((prev) => (prev.currency ? prev : { ...prev, currency: defaultCode }));
+      const targetCode = conversion
+        ? (currencies.find((code) => code !== defaultCode) ?? "")
+        : defaultCode;
+      setTo((prev) => (prev.currency ? prev : { ...prev, currency: targetCode }));
       setBook({ accounts, currencies });
       setFailure("");
     } catch (e) {
@@ -173,7 +188,7 @@ function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
       setPicker(null);
       setFailure(e instanceof TransferError ? copy[e.code] : copy.failed);
     }
-  }, [vault, current, params.currency, copy, allowMetals]);
+  }, [vault, current, params.currency, copy, allowMetals, conversion]);
 
   useLedgerRefresh(vault, () => {
     if (focused.current && !writing.current) void load();
@@ -212,10 +227,15 @@ function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
     else router.back();
   }, [picker, review, calendarOpen, router]);
   const finish = useCallback(() => {
-    if (params.returnTo && (params.returnTo === params.from || params.returnTo === params.to)) {
+    if (
+      params.returnTo &&
+      (params.returnTo === params.from ||
+        params.returnTo === params.to ||
+        params.returnTo === params.convert)
+    ) {
       router.dismissTo({ pathname: "/person/[id]", params: { id: params.returnTo } });
     } else router.back();
-  }, [params.from, params.to, params.returnTo, router]);
+  }, [params.from, params.to, params.convert, params.returnTo, router]);
   useFocusEffect(
     useCallback(() => {
       if (savedWhileAway.current) {
@@ -263,18 +283,22 @@ function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
     if (!book || !vault || writing.current || !current()) return;
     Keyboard.dismiss();
     if (!source || !destination) return setError(copy.shared);
-    if (source.id === destination.id) return setError(copy.sameCustomer);
+    if (!conversion && source.id === destination.id) return setError(copy.sameCustomer);
     if (!sent || !received) return setError(t("entry.invalidAmount"));
     if (disabledCode) return setError(t("entry.currency.disabled"));
     if (note.trim().length > 420) return setError(copy.noteLimit);
+    const sourceBalance = source.balances[from.currency] ?? 0;
+    if (conversion && (same || Math.abs(sourceBalance) < sent)) return setError(copy.convertAmount);
+    const sourceIsPayment = conversion && sourceBalance > 0;
     const draft: TransferDraft = review?.draft ?? {
       locale,
       fromId: source.id,
       toId: destination.id,
-      fromAmount: sent,
-      toAmount: received,
-      fromCurrency: from.currency,
-      toCurrency: to.currency,
+      fromAmount: sourceIsPayment ? received : sent,
+      toAmount: sourceIsPayment ? sent : received,
+      fromCurrency: sourceIsPayment ? to.currency : from.currency,
+      toCurrency: sourceIsPayment ? from.currency : to.currency,
+      ...(conversion ? { exchangeSource: sourceIsPayment ? "to" : "from" } : {}),
       note: note.trim(),
       occurredAtMs: withEntryDay(Date.now(), day),
     };
@@ -282,10 +306,10 @@ function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
     try {
       validateTransfer(draft, book.currencies);
       after = transferBalances(
-        source.balances[from.currency] ?? 0,
-        destination.balances[to.currency] ?? 0,
-        sent,
-        received,
+        source.balances[draft.fromCurrency] ?? 0,
+        destination.balances[draft.toCurrency] ?? 0,
+        draft.fromAmount,
+        draft.toAmount,
       );
     } catch {
       return setError(copy.invalid);
@@ -319,7 +343,10 @@ function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
       });
       saved = true;
       if (current()) {
-        toast.push(result.pending ? copy.pending : copy.saved, result.pending ? "info" : "success");
+        toast.push(
+          result.pending ? copy.pending : conversion ? copy.convertSaved : copy.saved,
+          result.pending ? "info" : "success",
+        );
       }
       if (focused.current) finish();
       else savedWhileAway.current = true;
@@ -344,6 +371,25 @@ function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
 
   function accountRow(side: Side, leg: Leg, customer?: TransferAccount) {
     const outgoing = side === "from";
+    if (conversion && book) {
+      return (
+        <View style={s.account}>
+          <CurrencySelector
+            value={leg.currency}
+            label={outgoing ? copy.convertFrom : copy.convertTo}
+            onChange={(code) => changeCurrency(side, code)}
+            disabled={busy}
+            allowedCurrencies={book.currencies.filter(
+              (code) => code !== (outgoing ? to.currency : from.currency),
+            )}
+            onOpen={Keyboard.dismiss}
+          />
+          <Text style={[s.body, dir]}>
+            {balance(customer?.balances[leg.currency] ?? 0, leg.currency)}
+          </Text>
+        </View>
+      );
+    }
     const title = outgoing ? copy.chooseFrom : copy.chooseTo;
     const ink = outgoing ? colors.payText : colors.collectText;
     const reference = customer && customerReference(customer);
@@ -401,7 +447,13 @@ function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
   }
 
   function amountField(side: Side, leg: Leg) {
-    const title = same ? copy.amount : side === "from" ? copy.sourceAmount : copy.destinationAmount;
+    const title = conversion
+      ? copy.amount
+      : same
+        ? copy.amount
+        : side === "from"
+          ? copy.sourceAmount
+          : copy.destinationAmount;
     return (
       <FormField
         label={`${title} (${ltrIsolate(leg.currency)})`}
@@ -431,7 +483,12 @@ function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
       <View style={s.card}>
         <BalanceCardGlass tone={outgoing ? "pay" : "collect"} />
         <Text style={[s.title, dir]}>
-          {copy[side]} · {bidiIsolate(customer.name)}
+          {data.draft.exchangeSource
+            ? side === data.draft.exchangeSource
+              ? copy.convertFrom
+              : copy.convertTo
+            : copy[side]}{" "}
+          · {bidiIsolate(customer.name)}
         </Text>
         <Text style={[s.body, dir]}>{customerReference(customer)}</Text>
         <View style={[row, s.line]}>
@@ -460,7 +517,9 @@ function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
       : copy.chooseTo
     : review
       ? copy.review
-      : copy.title;
+      : conversion
+        ? copy.convert
+        : copy.title;
   const rate =
     !same && sent && received ? (
       <Text style={[s.label, dir]}>
@@ -507,7 +566,9 @@ function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
           ) : (
             <LoadingIndicator style={s.grow} color={colors.textDefault} />
           )
-        ) : book.accounts.length < 2 ? (
+        ) : conversion && (!source || book.currencies.length < 2) ? (
+          <EmptyState title={copy.convertUnavailable} isRTL={rtl} icon="swap-horizontal-outline" />
+        ) : !conversion && book.accounts.length < 2 ? (
           <EmptyState
             title={copy.noAccounts}
             subtitle={copy.privateOnly}
@@ -597,8 +658,8 @@ function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
             >
               {review ? (
                 <>
-                  {reviewCard(review, "from")}
-                  {reviewCard(review, "to")}
+                  {reviewCard(review, review.draft.exchangeSource === "to" ? "to" : "from")}
+                  {reviewCard(review, review.draft.exchangeSource === "to" ? "from" : "to")}
                   {rate}
                   <Text style={[s.body, dir]}>
                     {copy.date} · {formatDate(review.draft.occurredAtMs)}
@@ -614,7 +675,7 @@ function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
               ) : (
                 <>
                   <Text style={[s.body, dir]}>
-                    {copy.intro} {copy.recordOnly}
+                    {conversion ? copy.convertHint : copy.intro} {copy.recordOnly}
                   </Text>
                   <View style={s.card}>
                     <BalanceCardGlass />
@@ -628,8 +689,8 @@ function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
                         style={({ pressed }) => [s.swap, row, pressed && s.pressed]}
                         onPress={() => {
                           Keyboard.dismiss();
-                          setFrom({ ...to, text: same ? from.text : to.text });
-                          setTo({ ...from, text: same ? "" : from.text });
+                          setFrom({ ...to, text: conversion ? "" : same ? from.text : to.text });
+                          setTo({ ...from, text: conversion || same ? "" : from.text });
                           setError("");
                         }}
                       >
@@ -638,7 +699,7 @@ function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
                           size={18}
                           color={colors.textEmphasis}
                         />
-                        <Text style={s.label}>{copy.swap}</Text>
+                        <Text style={s.label}>{conversion ? copy.swapCurrencies : copy.swap}</Text>
                       </Pressable>
                       <View style={s.divider} />
                     </View>

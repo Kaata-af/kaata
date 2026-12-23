@@ -44,6 +44,81 @@ func TestCashbookWire(t *testing.T) {
 			}
 		}
 	}
+	validExchange := prefix + `"from_currency":"USD","to_currency":"AFN","from_minor":20000,"to_minor":650000,"date":"2026-12-17","note":"Market","voided":false}`
+	if in, ok := parseCashbook("exchange", id, []byte(validExchange)); !ok || in.FromMinor != 20000 || in.ToMinor != 650000 {
+		t.Fatal("valid exchange rejected")
+	}
+	for _, change := range [][2]string{{"AFN", "USD"}, {"USD", "XAU"}, {"650000", "0"}, {"20000", "1.5"},
+		{"650000", "1000000000000"}, {"2026-12-17", "2026-02-29"}, {"false", "true"}, {`"voided":false`, `"voided":null`}} {
+		raw := strings.Replace(validExchange, change[0], change[1], 1)
+		if _, ok := parseCashbook("exchange", id, []byte(raw)); ok {
+			t.Errorf("invalid exchange %s", raw)
+		}
+	}
+}
+
+func TestCashbookExchangeLifecycle(t *testing.T) {
+	f := newM2Fixture(t)
+	ctx := t.Context()
+	vault, owner, id := f.vaultID, f.ownerAcct, uuid.NewString()
+	in := cashbookInput{MutationID: uuid.NewString(), cashbookData: cashbookData{cashExchange: &cashExchange{
+		FromCurrency: "USD", ToCurrency: "AFN", FromMinor: 20000, ToMinor: 650000, Date: "2026-12-17", Note: "Market",
+	}}}
+	write := func(want error, compatible bool) cashbookRecord {
+		t.Helper()
+		result, err := f.svc.cashbook(ctx, vault, owner, f.anchorDeviceID, "exchange", id, 0, &in, compatible)
+		if !errors.Is(err, want) {
+			t.Fatalf("cash exchange: got %v, expected %v", err, want)
+		}
+		if err != nil {
+			return cashbookRecord{}
+		}
+		return result.(cashbookRecord)
+	}
+	pull := func(want error, compatible bool) cashbookPage {
+		t.Helper()
+		result, err := f.svc.cashbook(ctx, vault, owner, f.anchorDeviceID, "", "", 0, nil, compatible)
+		if !errors.Is(err, want) {
+			t.Fatalf("cash exchange pull: got %v, expected %v", err, want)
+		}
+		if err != nil {
+			return cashbookPage{}
+		}
+		return result.(cashbookPage)
+	}
+	pull(nil, false)
+	write(errCashbookUpgrade, false)
+	first := write(nil, true)
+	if retry := write(nil, true); retry.Revision != first.Revision {
+		t.Fatal("identical retry created another exchange")
+	}
+	pull(errCashbookUpgrade, false)
+	if page := pull(nil, true); len(page.Records) != 1 || !page.SupportsExchanges ||
+		page.Records[0].FromMinor != 20000 || page.Records[0].ToMinor != 650000 {
+		t.Fatalf("exchange did not sync both legs: %+v", page.Records)
+	}
+	in.BaseRevision, in.MutationID, in.ToMinor = first.Revision, uuid.NewString(), 640000
+	second := write(nil, true)
+	in.MutationID = uuid.NewString()
+	write(errCashbookConflict, true)
+	in.BaseRevision, in.Voided, in.ToMinor = second.Revision, true, 1
+	write(errCashbookConflict, true)
+	in.ToMinor = 640000
+	third := write(nil, true)
+	if !third.Voided || third.Revision <= second.Revision {
+		t.Fatalf("exchange not voided: %+v", third)
+	}
+	write(nil, true)
+	if page := pull(nil, false); len(page.Records) != 0 || page.SupportsExchanges {
+		t.Fatalf("legacy cashbook received the exchange tombstone: %+v", page.Records)
+	}
+	in.BaseRevision, in.MutationID, in.Voided = third.Revision, uuid.NewString(), false
+	write(errCashbookConflict, true)
+	var unrelated int
+	if err := f.pool.QueryRow(ctx, `SELECT (SELECT COUNT(*) FROM book_transactions)
+		+(SELECT COUNT(*) FROM inventory_records)+(SELECT COUNT(*) FROM events)`).Scan(&unrelated); err != nil || unrelated != 0 {
+		t.Fatalf("exchanging cash changed the ledger, stock or turnover: %d, %v", unrelated, err)
+	}
 }
 
 func TestCashbookDayAccessRetriesAndConcurrentCounts(t *testing.T) {

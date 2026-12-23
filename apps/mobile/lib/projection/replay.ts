@@ -41,6 +41,7 @@ import type { RoleGateResult } from "./role-gate";
 import { checkRoleForEvent } from "./role-gate";
 import type { QuarantineReason, TombstoneReason } from "../ingest-types";
 import { captureCreditMutationBaseline, requiresCreditAdmission } from "../credit-admission";
+import { isMetal } from "../receipt-method";
 
 type SQLiteTx = SQLite.SQLiteDatabase;
 
@@ -213,11 +214,14 @@ export async function applyAlreadyIngestedEvent(
       !event.payload.transfer_id ||
       event.payload.transfer_id !== peer.payload.transfer_id ||
       event.payload.transfer_side === peer.payload.transfer_side ||
-      event.payload.relationship_id === peer.payload.relationship_id ||
+      (event.payload.relationship_id === peer.payload.relationship_id
+        ? !validBalanceExchange(event.payload, peer.payload)
+        : !!event.payload.balance_exchange || !!peer.payload.balance_exchange) ||
       event.target_id === peer.target_id ||
       event.device_id !== peer.device_id ||
       (event.actor_account_id !== peer.actor_account_id &&
-        (event.server_acked_at == null || peer.server_acked_at == null ||
+        (event.server_acked_at == null ||
+          peer.server_acked_at == null ||
           (event.actor_account_id != null && peer.actor_account_id != null))))
   )
     return { kind: "quarantined", reason: "missing_prereq" };
@@ -349,4 +353,16 @@ export async function applyAlreadyIngestedEvent(
     return { kind: "quarantined", reason: "applier_throw" };
   }
   return verdict;
+}
+
+function validBalanceExchange(a: EntryCreatedEvent["payload"], b: EntryCreatedEvent["payload"]) {
+  return (
+    ((a.balance_exchange === "source" && b.balance_exchange === "destination") ||
+      (a.balance_exchange === "destination" && b.balance_exchange === "source")) &&
+    !!a.currency &&
+    !!b.currency &&
+    a.currency !== b.currency &&
+    !isMetal(a.currency) &&
+    !isMetal(b.currency)
+  );
 }

@@ -50,11 +50,14 @@ const pdfMigration = "062_tally_pdf";
 const billMediaMigration = "063_bill_attachments";
 const productPhotoMigration = "064_product_photos";
 const hawalaMigration = "065_hawalas";
+const cashExchangeMigration = "067_cashbook_exchanges";
 const dbSource = readFileSync(require.resolve("../db"), "utf8");
 const hawalaSchema = dbSource.match(/CREATE TRIGGER IF NOT EXISTS immutable_hawala_entry[^`]+/)?.[0];
 assert.ok(hawalaSchema?.includes("book_hawala_cash"));
 const cashSchema = dbSource.match(/CREATE TABLE IF NOT EXISTS book_cashbook [^`]+/)?.[0];
 assert.ok(cashSchema?.includes("book_cashbook_pending"));
+const cashExchangeSchema = dbSource.match(/async function runMigration067[^`]+`([^`]+)`/)?.[1];
+assert.ok(cashExchangeSchema?.includes("book_cashbook_previous"));
 const settingsSchema = dbSource.match(/CREATE TABLE IF NOT EXISTS vault_settings [^`]+/)?.[0];
 assert.ok(settingsSchema?.includes("idx_vault_settings_vault"));
 const transferSchema = dbSource.match(
@@ -118,7 +121,7 @@ CREATE INDEX idx_tab_failed_ops_scope ON tab_failed_ops(tab_id,vault_id);`
     : ""
 }
 CREATE TABLE customer_groups(id TEXT PRIMARY KEY,vault_id TEXT REFERENCES vaults(id));`;
-function fixture(name: string, account: string | null = null, schemaVersion = 66) {
+function fixture(name: string, account: string | null = null, schemaVersion = 67) {
   const dir = path.join(temporaryRoot, name);
   mkdirSync(dir);
   const dbPath = path.join(dir, "kaata.db");
@@ -136,6 +139,9 @@ function fixture(name: string, account: string | null = null, schemaVersion = 66
   if (schemaVersion < 61)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(cashMigration);
   else raw.exec(cashSchema!);
+  if (schemaVersion < 67)
+    raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(cashExchangeMigration);
+  else raw.exec(cashExchangeSchema!);
   if (schemaVersion < 59)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(transferMigration);
   else
@@ -743,6 +749,26 @@ async function main() {
     count,
     count,
   );
+  const cashExchange = JSON.stringify({
+    id: INSTALL,
+    mutation_id: TARGET,
+    revision: 0,
+    kind: "exchange",
+    from_currency: "USD",
+    to_currency: "AFN",
+    from_minor: 20000,
+    to_minor: 650000,
+    date: "2026-12-16",
+    note: "Market",
+    voided: false,
+  });
+  source.sql(
+    "INSERT INTO book_cashbook(vault_id,kind,id,account_id,pending,sending) VALUES(?,'exchange',?,'',?,?)",
+    VAULT,
+    INSTALL,
+    cashExchange,
+    cashExchange,
+  );
   const sale = JSON.stringify({
     id: INSTALL,
     mutation_id: TARGET,
@@ -850,9 +876,12 @@ async function main() {
     "restore preserves stock but requires review before upload",
   );
   assert.deepEqual(
-    target.rows("SELECT pending,sending,problem FROM book_cashbook"),
-    [{ pending: count, sending: null, problem: "blocked" }],
-    "restored cash counts retain explicit zero and need review before upload",
+    target.rows("SELECT pending,sending,problem FROM book_cashbook ORDER BY kind"),
+    [
+      { pending: count, sending: null, problem: "blocked" },
+      { pending: cashExchange, sending: null, problem: "blocked" },
+    ],
+    "restored cash counts and both exchange amounts need review before upload",
   );
   assert.deepEqual(
     target.rows("SELECT pending,sending,problem FROM book_transactions"),
@@ -897,6 +926,17 @@ async function main() {
     "portable restore retains the declined invitation status",
   );
   ok(!target.exists("kaata.personal.restore.json"), "successful restore clears pending receipt");
+  const preExchange = fixture("before-cash-exchanges", null, 66);
+  preExchange.seed();
+  preExchange.sql(
+    "INSERT INTO book_cashbook(vault_id,kind,id,account_id,pending) VALUES(?,'day','AFN-2026-12-15','',?)",
+    VAULT,
+    count,
+  );
+  const postExchange = fixture("after-cash-exchanges");
+  await postExchange.module.stagePersonalBackupRestore(await exported(preExchange));
+  await postExchange.boot();
+  assert.deepEqual(postExchange.rows("SELECT pending FROM book_cashbook"), [{ pending: count }]);
   await errorCode(() => target.module.stagePersonalBackupRestore(bytes), "notEmpty");
   const oldSource = fixture("before-tally-notes", null, 51);
   oldSource.seed();
@@ -1470,6 +1510,7 @@ async function main() {
     "invalid",
   );
   for (const statement of [
+    "DELETE FROM schema_migrations WHERE name='067_cashbook_exchanges'",
     "DELETE FROM schema_migrations WHERE name='060_receipt_method'",
     "DELETE FROM schema_migrations WHERE name='061_book_cashbook'",
     "DELETE FROM schema_migrations WHERE name='062_tally_pdf'",

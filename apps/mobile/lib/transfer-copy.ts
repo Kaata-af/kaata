@@ -49,6 +49,14 @@ const en = {
   storage: "Couldn’t save the transfer. Try again.",
   failed: "Couldn’t load customer accounts. Try again.",
   noteLimit: "Use up to 420 characters for the note.",
+  convert: "Convert balance",
+  convertHint: "Record an agreed change of currency for this customer balance.",
+  convertFrom: "Original currency",
+  convertTo: "Replacement currency",
+  convertAmount: "Enter an amount within the outstanding balance and choose a different currency.",
+  convertUnavailable: "Balance conversion needs a private account and two enabled cash currencies.",
+  convertSaved: "Balance conversion recorded",
+  swapCurrencies: "Swap currencies",
 };
 
 export const transferCopy: Record<LocaleCode, typeof en> = {
@@ -102,6 +110,14 @@ export const transferCopy: Record<LocaleCode, typeof en> = {
     storage: "انتقال ذخیره نشد. دوباره تلاش کنید.",
     failed: "حساب‌های مشتریان بارگیری نشد. دوباره تلاش کنید.",
     noteLimit: "یادداشت باید حداکثر ۴۲۰ حرف باشد.",
+    convert: "تبدیل واحد پول بیلانس",
+    convertHint: "تبدیل واحد پول بیلانس این مشتری را مطابق توافق‌تان ثبت کنید.",
+    convertFrom: "واحد پول اصلی",
+    convertTo: "واحد پول جدید",
+    convertAmount: "مبلغی در حد بیلانس باقی‌مانده وارد کنید و واحد پول دیگری را انتخاب کنید.",
+    convertUnavailable: "برای تبدیل بیلانس به حساب خصوصی و دو واحد پول نقد فعال نیاز است.",
+    convertSaved: "تبدیل بیلانس ثبت شد",
+    swapCurrencies: "جابه‌جایی واحدهای پول",
   },
   ps: {
     title: "لېږد",
@@ -152,5 +168,13 @@ export const transferCopy: Record<LocaleCode, typeof en> = {
     storage: "لېږد خوندي نه شو. بیا هڅه وکړئ.",
     failed: "د پېرېدونکو حسابونه پورته نه شول. بیا هڅه وکړئ.",
     noteLimit: "په یادښت کې تر ۴۲۰ تورو پورې ولیکئ.",
+    convert: "د بیلانس اسعار بدلول",
+    convertHint: "د دې پېرېدونکي د بیلانس د اسعارو هوکړه شوی بدلون ثبت کړئ.",
+    convertFrom: "اصلي اسعار",
+    convertTo: "نوي اسعار",
+    convertAmount: "د پاتې بیلانس په حد کې اندازه ولیکئ او بېل اسعار وټاکئ.",
+    convertUnavailable: "د بیلانس بدلول شخصي حساب او دوه فعال نغدي اسعار غواړي.",
+    convertSaved: "د بیلانس بدلون ثبت شو",
+    swapCurrencies: "اسعار سره بدل کړئ",
   },
 };

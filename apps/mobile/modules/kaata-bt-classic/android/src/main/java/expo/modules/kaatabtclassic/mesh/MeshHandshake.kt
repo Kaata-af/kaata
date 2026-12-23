@@ -26,6 +26,8 @@ object MeshHandshake {
   private const val POP_DOMAIN_V3 = "kaata-pop-v3"
   const val ENTRY_CURRENCY_EDIT_CAPABILITY = "entry-currency-edit-v1"
   private const val ENTRY_CURRENCY_EDIT_POP_DOMAIN = "kaata-entry-currency-edit-v1"
+  private const val BALANCE_EXCHANGE_CAPABILITY = "balance-exchange-v1"
+  private const val BALANCE_EXCHANGE_POP_DOMAIN = "kaata-balance-exchange-v1"
   private const val HELLO_RECV_TIMEOUT_MS = 10_000L
   private const val POP_RECV_TIMEOUT_MS = 10_000L
 
@@ -59,6 +61,7 @@ object MeshHandshake {
     val peerBtMac: String?,
     /** Verified feature-specific PoP; Hello capabilities alone are unsigned. */
     val entryCurrencyEdits: Boolean = false,
+    val balanceExchanges: Boolean = false,
   )
 
   /** v3 PoP transcript (see header). */
@@ -89,15 +92,21 @@ object MeshHandshake {
     signature: String?,
     popMessage: ByteArray,
     peerPubkey: ByteArray,
+  ): Boolean = verifiesFeatureSupport(capabilities, signature, popMessage, peerPubkey,
+    ENTRY_CURRENCY_EDIT_CAPABILITY, ENTRY_CURRENCY_EDIT_POP_DOMAIN)
+
+  private fun verifiesFeatureSupport(
+    capabilities: JSONArray?, signature: String?, popMessage: ByteArray, peerPubkey: ByteArray,
+    capability: String, domain: String,
   ): Boolean {
     val advertised = capabilities != null && (0 until capabilities.length()).any {
-      capabilities.optString(it) == ENTRY_CURRENCY_EDIT_CAPABILITY
+      capabilities.optString(it) == capability
     }
     if (!advertised || signature == null) return false
     return try {
       val sig = MeshCrypto.b64UrlDecode(signature)
       sig.size == 64 && MeshCrypto.ed25519Verify(
-        sig, buildEntryCurrencyEditPopMessage(popMessage), peerPubkey,
+        sig, domain.toByteArray(Charsets.UTF_8) + popMessage, peerPubkey,
       )
     } catch (_: Throwable) {
       false
@@ -122,7 +131,8 @@ object MeshHandshake {
       JSONObject().apply {
         put("type", "hello")
         put("v", 3)
-        put("capabilities", JSONArray().put("multi-currency-v1").put(ENTRY_CURRENCY_EDIT_CAPABILITY))
+        put("capabilities", JSONArray().put("multi-currency-v1").put(ENTRY_CURRENCY_EDIT_CAPABILITY)
+          .put(BALANCE_EXCHANGE_CAPABILITY))
         put("pop_nonce", ourNonceB64)
         put("ephemeral_x25519_pubkey", MeshCrypto.b64UrlEncode(ourEph.publicKey))
         put("device_pubkey_b64", p.devicePubkeyB64Std)
@@ -206,6 +216,9 @@ object MeshHandshake {
         put("entry_currency_edit_sig", MeshCrypto.b64UrlEncode(
           MeshCrypto.ed25519Sign(buildEntryCurrencyEditPopMessage(ourPopMessage), p.deviceSeed),
         ))
+        put("balance_exchange_sig", MeshCrypto.b64UrlEncode(MeshCrypto.ed25519Sign(
+          BALANCE_EXCHANGE_POP_DOMAIN.toByteArray(Charsets.UTF_8) + ourPopMessage, p.deviceSeed,
+        )))
       },
     )
     val peerProof =
@@ -226,6 +239,8 @@ object MeshHandshake {
     val entryCurrencyEdits = verifiesEntryCurrencyEditSupport(
       caps, peerProof.strOrNull("entry_currency_edit_sig"), popMsg, claimedPubkeyBytes,
     )
+    val balanceExchanges = verifiesFeatureSupport(caps, peerProof.strOrNull("balance_exchange_sig"),
+      popMsg, claimedPubkeyBytes, BALANCE_EXCHANGE_CAPABILITY, BALANCE_EXCHANGE_POP_DOMAIN)
 
     // --- AEAD: derive + install (ledger traffic encrypted from here) ---------
     val aead =
@@ -246,6 +261,7 @@ object MeshHandshake {
       role = ok.role,
       peerBtMac = peerHello.strOrNull("bt_mac"),
       entryCurrencyEdits = entryCurrencyEdits,
+      balanceExchanges = balanceExchanges,
     )
   }
 }

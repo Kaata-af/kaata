@@ -2,8 +2,8 @@ import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { captureCurrentSession } from "./auth";
-import type { CashBook, CashDay, CashMovement } from "./cash-book-model";
-import { changeCash, readCashBook } from "./cash-book-store";
+import type { CashBook, CashDay, CashExchangeDraft, CashMovement } from "./cash-book-model";
+import { changeCash, changeCashExchange, readCashBook } from "./cash-book-store";
 import {
   getAccountIdSync,
   getActiveVaultIdSyncMaybe,
@@ -186,7 +186,10 @@ export function useCashBook(currency: string, date: string) {
       ? snapshot.data
       : null;
 
-  async function commit(edit: Parameters<typeof changeCash>[3]) {
+  async function commit(edit: Parameters<typeof changeCash>[3] | {
+    exchange: CashExchangeDraft | "void" | "discard";
+    original?: CashMovement;
+  }) {
     if (!data || !vault || !valid() || !focused.current || !data.currency)
       throw new TransactionAccessError();
     const session = await captureCurrentSession();
@@ -198,7 +201,9 @@ export function useCashBook(currency: string, date: string) {
       selected.current.currency !== currency
     )
       throw new TransactionAccessError();
-    if ("row" in edit && edit.row.source === "transaction") {
+    if ("exchange" in edit) {
+      await changeCashExchange(session, vault, edit.exchange, edit.original);
+    } else if ("row" in edit && edit.row.source === "transaction") {
       const row = edit.row.transaction;
       if (!row || !edit.row.canClassify || !("cash" in edit)) throw new TransactionAccessError();
       await writeTransaction(
@@ -236,7 +241,14 @@ export function useCashBook(currency: string, date: string) {
     },
     async discard(row?: CashMovement) {
       if (!data || row?.source === "transaction") throw new TransactionAccessError();
+      if (row?.source === "exchange") return commit({ exchange: "discard", original: row });
       await commit(row ? { discard: true, row } : { discard: true, day: data.day });
+    },
+    async recordExchange(draft: CashExchangeDraft, original?: CashMovement) {
+      await commit({ exchange: draft, original });
+    },
+    async voidExchange(original: CashMovement) {
+      await commit({ exchange: "void", original });
     },
   };
 }

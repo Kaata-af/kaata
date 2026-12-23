@@ -155,6 +155,8 @@ export function businessSummary(
     lent: 0n,
     income: 0n,
     spent: 0n,
+    exchangeIn: 0n,
+    exchangeOut: 0n,
     counted: 0n,
     counts: 0,
     books: 0,
@@ -219,13 +221,15 @@ export function businessSummary(
         drawer.income += day.income;
         drawer.lent += day.lent;
         drawer.spent += day.spent;
+        drawer.exchangeIn += day.exchangeIn;
+        drawer.exchangeOut += day.exchangeOut;
         drawer.review ||= day.problem || day.unclassified > 0;
         if (day.counted !== null && day.date === transactionDay(range.end - 1)) {
           drawer.counted += BigInt(day.counted);
           drawer.counts++;
         }
-        point.incoming += day.received + day.income;
-        point.outgoing += day.spent + day.lent;
+        point.incoming += day.received + day.income + day.exchangeIn;
+        point.outgoing += day.spent + day.lent + day.exchangeOut;
       }
     }
     const inventory =

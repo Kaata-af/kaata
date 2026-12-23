@@ -3,15 +3,18 @@ import { transactionUUID, type BookTransaction } from "./transaction-model";
 import { isIncome, needsReview, postedSale, transactionDay } from "./transaction-view";
 
 export type CashMovement = {
-  source: "private" | "shared" | "transaction" | "hawala";
+  source: "private" | "shared" | "transaction" | "hawala" | "exchange";
   id: string;
   name: string;
-  kind: "received" | "lent" | "income" | "spent";
+  kind: "received" | "lent" | "income" | "spent" | "exchangeIn" | "exchangeOut";
   amount: bigint;
   cash: boolean | null;
   canClassify: boolean;
   problem: boolean;
   transaction?: BookTransaction;
+  exchange?: CashExchange;
+  canEditExchange?: boolean;
+  canVoidExchange?: boolean;
   date: string;
   occurredAt: number | null;
   token: string;
@@ -30,6 +33,8 @@ export type CashDay = {
   lent: bigint;
   spent: bigint;
   income: bigint;
+  exchangeIn: bigint;
+  exchangeOut: bigint;
   expected: bigint;
   difference: bigint | null;
   unclassified: number;
@@ -47,6 +52,7 @@ export type CashBook = {
   canSave: boolean;
   canCreate: boolean;
   canEdit: boolean;
+  supportsExchanges: boolean;
   missing: boolean;
   pending: boolean;
   review: boolean;
@@ -67,7 +73,19 @@ type CashMark = {
   cash: boolean;
 };
 
-export type CashRecord = (CashDayRecord | CashMark) & {
+export type CashExchange = {
+  kind: "exchange";
+  date: string;
+  from_currency: string;
+  to_currency: string;
+  from_minor: number;
+  to_minor: number;
+  note: string;
+  voided: boolean;
+};
+export type CashExchangeDraft = Omit<CashExchange, "kind" | "voided">;
+
+export type CashRecord = (CashDayRecord | CashMark | CashExchange) & {
   id: string;
   mutation_id: string;
   revision: number;
@@ -132,6 +150,20 @@ export function cashRecord(input: unknown, local = false): CashRecord {
       throw new Error("Invalid cash count");
     return { kind, id, mutation_id, revision, opening_minor, counted_minor };
   }
+  if (kind === "exchange") {
+    const { date, from_currency, to_currency, from_minor, to_minor, note, voided } = row;
+    cashDayId(from_currency, date);
+    if (
+      !transactionUUID.test(id) ||
+      !cashCurrency(to_currency) ||
+      from_currency === to_currency ||
+      !validCount(from_minor) || !from_minor ||
+      !validCount(to_minor) || !to_minor ||
+      typeof note !== "string" || Array.from(note).length > 500 || /[\u0000\uD800-\uDFFF]/u.test(note) ||
+      typeof voided !== "boolean"
+    ) throw new Error("Invalid cash exchange");
+    return { kind, id, mutation_id, revision, date, from_currency, to_currency, from_minor, to_minor, note, voided };
+  }
   const { direction, currency, amount_minor, occurred_at_ms, cash } = row;
   if (
     (kind !== "private" && kind !== "shared") ||
@@ -180,6 +212,21 @@ export function decodeCash(row: StoredCash): CashState {
   return { confirmed, pending, sending, problem: row.problem };
 }
 
+export function cashExchangeCurrencies(records: StoredCash[], owner: string): string[] {
+  const currencies = new Set<string>();
+  for (const row of records) {
+    if (row.kind !== "exchange") continue;
+    const { pending, confirmed } = decodeCash(row);
+    const own = !row.account_id || row.account_id === owner;
+    for (const exchange of [confirmed, own ? pending : null]) {
+      if (exchange?.kind !== "exchange" || exchange.voided) continue;
+      currencies.add(exchange.from_currency);
+      currencies.add(exchange.to_currency);
+    }
+  }
+  return [...currencies];
+}
+
 export const cashBase = (confirmed: CashRecord | null): CashState => ({
   confirmed,
   pending: null,
@@ -222,6 +269,7 @@ export type CashSource = {
 };
 export function matchesSource(mark: CashRecord, source: CashSource) {
   return (
+    (mark.kind === "private" || mark.kind === "shared") &&
     mark.kind === source.source &&
     mark.id === source.id &&
     !source.pending &&
@@ -243,9 +291,13 @@ export type HawalaCash = {
   cash_out: number;
 };
 
-type Permissions = { canCreate: boolean; canEdit: boolean; owner: string };
+type Permissions = { canCreate: boolean; canEdit: boolean; canDelete?: boolean; owner: string };
 export function canWriteCash(caps: Permissions, state?: CashState) {
   return state?.confirmed || state?.sending ? caps.canEdit : caps.canCreate;
+}
+export function cashPermission(record: CashRecord) {
+  if (record.kind === "exchange" && record.voided) return "entry.delete";
+  return record.revision ? "entry.amend" : "entry.create";
 }
 
 /** Recompute in business-day order. Counts replace the next day's opening,
@@ -261,6 +313,7 @@ export function deriveCashBook(
   transactions: BookTransaction[],
   missing: boolean,
   hawalas: HawalaCash[] = [],
+  supportsExchanges = false,
 ): CashBook {
   const id = cashDayId(currency || "AFN", date);
   const choices = new Set(currencies.filter(cashCurrency));
@@ -287,6 +340,8 @@ export function deriveCashBook(
       lent: 0n,
       spent: 0n,
       income: 0n,
+      exchangeIn: 0n,
+      exchangeOut: 0n,
       expected: 0n,
       difference: null,
       unclassified: 0,
@@ -306,6 +361,34 @@ export function deriveCashBook(
     const record = state.pending ?? state.confirmed;
     if (!record) continue;
     states.set(key, state);
+    if (record.kind === "exchange") {
+      const confirmed = state.confirmed?.kind === "exchange" ? state.confirmed : null;
+      const effective = state.problem && confirmed && !confirmed.voided ? confirmed : record;
+      choices.add(effective.from_currency);
+      choices.add(effective.to_currency);
+      const outgoing = effective.from_currency === currency;
+      if ((!outgoing && effective.to_currency !== currency) || effective.date > date) continue;
+      if (state.pending) pending = true;
+      if (state.problem) review = true;
+      if (effective.voided && !state.problem) continue;
+      add({
+        source: "exchange",
+        id: effective.id,
+        name: effective.note,
+        kind: outgoing ? "exchangeOut" : "exchangeIn",
+        amount: BigInt(outgoing ? effective.from_minor : effective.to_minor),
+        cash: !state.problem || (!!confirmed && !confirmed.voided),
+        canClassify: false,
+        problem: !!state.problem,
+        exchange: effective,
+        canEditExchange: own && !confirmed?.voided && canWriteCash(caps, state),
+        canVoidExchange: own && !confirmed?.voided && (!!caps.canDelete || (!state.confirmed && !state.sending && caps.canCreate)),
+        date: effective.date,
+        occurredAt: null,
+        token: cashToken(state),
+      });
+      continue;
+    }
     if (record.kind !== "day") continue;
     const code = record.id.slice(0, 3),
       keyDate = record.id.slice(4);
@@ -348,7 +431,7 @@ export function deriveCashBook(
     const key = item.source + ":" + item.id;
     const state = states.get(key),
       mark = state?.pending ?? state?.confirmed;
-    const matches = mark && mark.kind !== "day" && matchesSource(mark, item);
+    const matches = mark && (mark.kind === "private" || mark.kind === "shared") && matchesSource(mark, item);
     const problem = !!(matches && state?.problem);
     if (problem) review = true;
     if (matches && state?.pending) pending = true;
@@ -442,7 +525,9 @@ export function deriveCashBook(
       entry.carriedFrom = carry.date;
       entry.opening = entry.carry!;
     }
-    entry.expected = entry.opening + entry.received + entry.income - entry.spent - entry.lent;
+    const inflow = entry.received + entry.income + entry.exchangeIn;
+    const outflow = entry.spent + entry.lent + entry.exchangeOut;
+    entry.expected = entry.opening + inflow - outflow;
     if (entry.counted !== null) entry.difference = BigInt(entry.counted) - entry.expected;
     if (
       entry.explicitOpening !== null ||
@@ -450,7 +535,9 @@ export function deriveCashBook(
       entry.received ||
       entry.income ||
       entry.spent ||
-      entry.lent
+      entry.lent ||
+      entry.exchangeIn ||
+      entry.exchangeOut
     )
       carry = entry;
   }
@@ -465,6 +552,7 @@ export function deriveCashBook(
     canSave: !!currency && !foreign.has("day:" + id) && canWriteCash(caps, states.get("day:" + id)),
     canCreate: !!currency && caps.canCreate,
     canEdit: caps.canEdit,
+    supportsExchanges,
     pending,
     review,
     transactionProblem,

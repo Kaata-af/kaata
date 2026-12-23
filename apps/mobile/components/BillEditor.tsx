@@ -5,14 +5,17 @@ import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-nat
 import {
   addBillProduct,
   availableBillProducts,
+  BILL_ITEM_LIMIT,
   billCustomers,
   billFailure,
   blankLine,
   calculateBill,
+  changeBillCurrency,
   duplicateBillNumber,
   nextBillNumber,
   hasBillDebt,
   prepareBill,
+  setBillRate,
   startBill,
   type BillCustomer,
   type BillDraft,
@@ -31,6 +34,7 @@ import {
 import { customerReference } from "../lib/customer-reference";
 import { listAllPeopleForSearch } from "../lib/db";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
+import { parseExchangeRate } from "../lib/exchange-rate";
 import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { useInventory } from "../lib/inventory";
@@ -73,6 +77,8 @@ type Props = {
   initialDate?: string;
   initialCurrency?: string;
   initialProduct?: Product;
+  initialProducts?: readonly { product: Product; quantity: string }[];
+  mode?: "pos";
   close: (id?: string, saved?: { date: string; currency: string }) => void;
 };
 
@@ -83,6 +89,8 @@ export function BillEditor({
   initialDate,
   initialCurrency,
   initialProduct,
+  initialProducts,
+  mode,
   close,
 }: Props) {
   const rtl = useIsRTL(),
@@ -122,6 +130,7 @@ export function BillEditor({
   const [suggested] = useState(() => nextBillNumber(book.rows));
   const [showName, setShowName] = useState(false);
   const [showDiscount, setShowDiscount] = useState(false);
+  const [reviewCurrency, setReviewCurrency] = useState(false);
   const walkIn = useRef("");
   const lastPayment = useRef<string | null>(null);
   const [initial, setInitial] = useState<BillDraft>();
@@ -142,28 +151,30 @@ export function BillEditor({
     lastPayment.current = null;
     setShowName(!!original?.bill.customer && !original.bill.customer_id);
     setShowDiscount(false);
+    setReviewCurrency(false);
     let active = true;
     void getEnabledCurrencies(vault)
       .then((codes) => {
         if (!active) return;
         const choices = codes.filter((code) => !isMetal(code));
-        const current =
-          initialCurrency && choices.includes(initialCurrency)
-            ? initialCurrency
-            : getCurrentCurrencyCode();
+        const seed =
+          initialProducts ?? (initialProduct ? [{ product: initialProduct, quantity: "1" }] : []);
+        const current = [initialCurrency, seed[0]?.product.currency, getCurrentCurrencyCode()].find(
+          (code) => code !== undefined && choices.includes(code),
+        );
         const start = startBill(
-          choices.includes(current) ? current : (choices[0] ?? ""),
+          current ?? choices[0] ?? "",
           original,
           billBookCopy[getLocale()].amount,
           suggested,
         );
-        if (!original && initialProduct) {
-          if (!choices.includes(initialProduct.currency)) {
-            setError(t("entry.currency.disabled"));
+        if (!original && seed.length) {
+          for (const [key, { product, quantity }] of seed.entries())
+            start.items = addBillProduct(start, product, key, quantity);
+          if (start.items.filter((line) => line.productId).length !== seed.length) {
+            setError(inventoryCopy[getLocale()].missing);
             return;
           }
-          start.currency = initialProduct.currency;
-          start.items = addBillProduct(start, initialProduct, 0);
         }
         if (
           !original &&
@@ -172,6 +183,7 @@ export function BillEditor({
           transactionDay(transactionTime(initialDate)) === initialDate
         )
           start.date = initialDate;
+        nextKey.current = start.items.length;
         setInitial(start);
         latest.current = start;
         setDraft(start);
@@ -184,7 +196,7 @@ export function BillEditor({
       active = false;
       mounted.current = false;
     };
-  }, [vault, original, initialDate, initialCurrency, initialProduct, suggested]);
+  }, [vault, original, initialDate, initialCurrency, initialProduct, initialProducts, suggested]);
 
   // Check every currency for an open shared account. A typed walk-in name
   // never triggers a directory lookup or silently becomes a customer ID.
@@ -235,6 +247,24 @@ export function BillEditor({
         ),
       });
   };
+  const selectCurrency = (currency: string) => {
+    const current = latest.current;
+    if (
+      original ||
+      !current ||
+      !choices?.includes(currency) ||
+      current.currency === currency ||
+      writing.current
+    )
+      return;
+    setReviewCurrency(
+      current.items.some((line) => !!line.price) ||
+        (!current.percent && !!current.discount) ||
+        !!current.paid,
+    );
+    lastPayment.current = null;
+    update(changeBillCurrency(current, currency));
+  };
   const dirty =
     useMemo(() => JSON.stringify(initial) !== JSON.stringify(draft), [initial, draft]) ||
     !!media.drafts.length;
@@ -283,6 +313,17 @@ export function BillEditor({
     setSaving(true);
     setError("");
     try {
+      if (!original) {
+        const enabled = (await getEnabledCurrencies(vault)).filter((code) => !isMetal(code));
+        if (!mounted.current) return;
+        if (!enabled.includes(prepared.input.currency)) {
+          setChoices(enabled);
+          setError(t("entry.currency.disabled"));
+          setSaving(false);
+          writing.current = false;
+          return;
+        }
+      }
       const id = await book.save(prepared.input, original, media.drafts);
       if (mounted.current)
         close(id, { date: prepared.input.date, currency: prepared.input.currency });
@@ -305,26 +346,32 @@ export function BillEditor({
       ? `${bidiIsolate(draft.customer)} · ${reference}`
       : draft?.customer;
   const hasStock = draft?.items.some((line) => !!line.productId);
+  const quick = draft?.items.length === 1 && draft.items[0].amountOnly;
   const showCurrency =
-    !!draft && !!choices && !original && !hasStock && hasCurrencyChoice(draft.currency, choices);
+    !!draft && !!choices && !original && hasCurrencyChoice(draft.currency, choices);
   const moneyLabel = (label: string) =>
-    draft && !showCurrency ? amountLabelWithCurrency(label, draft.currency) : label;
+    draft && (!quick || !showCurrency) ? amountLabelWithCurrency(label, draft.currency) : label;
   const owing = (values?.due ?? 0) > 0;
   const needsAccount =
     (!!draft?.customerId && !selected) || (owing && (!selected || selected.shared));
   const payment =
     draft?.payment ??
     (!original ? "cash" : !original.bill.paid_minor ? "unpaid" : original.payment_method);
-  const quick = draft?.items.length === 1 && draft.items[0].amountOnly;
+  const foreignCurrencies = new Set(
+    draft?.items.flatMap(({ catalog }) =>
+      catalog?.minor && catalog.currency !== draft.currency ? [catalog.currency] : [],
+    ),
+  );
   const currencySelector =
     showCurrency && draft ? (
       <CurrencySelector
         compact
+        label={c.billCurrency}
         value={draft.currency}
         allowedCurrencies={choices}
         disabled={busy}
         onOpen={Keyboard.dismiss}
-        onChange={(currency) => update({ currency })}
+        onChange={selectCurrency}
       />
     ) : null;
   return (
@@ -336,7 +383,7 @@ export function BillEditor({
     >
       <SheetSurface fullScreen style={s.page}>
         <ScreenHeader
-          title={original ? c.edit : c.create}
+          title={original ? c.edit : mode === "pos" ? c.checkout : c.create}
           isRTL={rtl}
           onBack={leave}
           backDisabled={busy}
@@ -504,6 +551,42 @@ export function BillEditor({
                         : c.stockHint}
                 </Text>
               )}
+              {!quick && currencySelector && (
+                <View style={[s.row, row]}>
+                  <Text style={[s.label, s.flex, dir]}>{c.billCurrency}</Text>
+                  {currencySelector}
+                </View>
+              )}
+              {reviewCurrency && (
+                <Text style={[s.hint, dir]} accessibilityLiveRegion="polite">
+                  {c.reviewCurrencyAmounts}
+                </Text>
+              )}
+              {foreignCurrencies.size > 0 && (
+                <View style={s.card}>
+                  <Text style={[s.hint, dir]}>{stock.exchangeRateHint}</Text>
+                  {[...foreignCurrencies].map((source) => {
+                    const rate = draft.rates?.[source] ?? "";
+                    return (
+                      <FormField
+                        key={source}
+                        label={
+                          stock.exchangeRate + " · " + ltrIsolate(source + " / " + draft.currency)
+                        }
+                        style={LTR_INPUT}
+                        keyboardType="decimal-pad"
+                        editable={!busy}
+                        value={rate}
+                        maxLength={25}
+                        error={rate.trim() && !parseExchangeRate(rate) ? stock.invalidRate : null}
+                        onChangeText={(raw) => {
+                          if (latest.current) update(setBillRate(latest.current, source, raw));
+                        }}
+                      />
+                    );
+                  })}
+                </View>
+              )}
               {draft.items.map((item, index) => {
                 if (quick) return null;
                 const amount = billSubtotal([values.items[index]]);
@@ -513,6 +596,11 @@ export function BillEditor({
                     : undefined;
                 const frozen =
                   !!item.productId && (!product || product.archived || stockProblem(product));
+                const foreignCatalog =
+                  item.catalog?.currency !== draft.currency ? item.catalog : undefined;
+                const quote = foreignCatalog?.minor
+                  ? draft.rates?.[foreignCatalog.currency]
+                  : undefined;
                 const line = values.items[index];
                 const after =
                   product && line.qty_milli
@@ -576,6 +664,16 @@ export function BillEditor({
                           <Text style={[s.hint, dir]}>{stock.negative}</Text>
                         )}
                         {frozen && stockReady && <Text style={[s.hint, dir]}>{stock.missing}</Text>}
+                        {foreignCatalog && (
+                          <Text style={[s.hint, dir]}>
+                            {stock.catalogPrice}{" "}
+                            {ltrIsolate(
+                              (foreignCatalog.minor ? money(foreignCatalog.minor) : "—") +
+                                " " +
+                                foreignCatalog.currency,
+                            )}
+                          </Text>
+                        )}
                       </View>
                     ) : (
                       <FormField
@@ -602,21 +700,31 @@ export function BillEditor({
                       </View>
                       <View style={s.price}>
                         <FormField
-                          label={moneyLabel(c.price)}
+                          label={amountLabelWithCurrency(c.price, draft.currency)}
                           style={LTR_INPUT}
                           keyboardType="decimal-pad"
                           editable={!busy && !frozen}
                           value={item.price}
                           maxLength={24}
                           placeholder="0"
-                          onChangeText={(price) => lineChange(item.key, { price })}
+                          error={
+                            quote && parseExchangeRate(quote) && !item.price && !item.priceOverride
+                              ? stock.rateOutOfRange
+                              : null
+                          }
+                          onChangeText={(price) =>
+                            lineChange(item.key, {
+                              price,
+                              ...(item.catalog ? { priceOverride: !!price.trim() } : {}),
+                            })
+                          }
                         />
                       </View>
                     </View>
                   </View>
                 );
               })}
-              {draft.items.length < 50 && (
+              {draft.items.length < BILL_ITEM_LIMIT && (
                 <View style={[s.actions, row]}>
                   <Pressable
                     accessibilityRole="button"
@@ -676,14 +784,11 @@ export function BillEditor({
                   />
                 </View>
               ) : (
-                <View style={[s.row, row]}>
-                  <View style={s.flex}>
-                    <Text style={[s.hint, dir]}>{moneyLabel(c.subtotal)}</Text>
-                    <Text style={[s.amount, dir]}>
-                      {Number.isFinite(values.subtotal) ? money(values.subtotal) : "—"}
-                    </Text>
-                  </View>
-                  {currencySelector}
+                <View>
+                  <Text style={[s.hint, dir]}>{moneyLabel(c.subtotal)}</Text>
+                  <Text style={[s.amount, dir]}>
+                    {Number.isFinite(values.subtotal) ? money(values.subtotal) : "—"}
+                  </Text>
                 </View>
               )}
               <Pressable
@@ -905,7 +1010,9 @@ export function BillEditor({
                         ? c.chooseAccount
                         : original
                           ? t("entry.saveChanges")
-                          : c.save
+                          : mode === "pos"
+                            ? c.completeSale
+                            : c.save
                     }
                     loading={saving}
                     disabled={media.busy}

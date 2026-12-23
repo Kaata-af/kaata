@@ -202,6 +202,7 @@ import {
 } from "../../lib/tabs/due-reminder";
 import { reminderOwnerScope } from "../../lib/customer-reminders";
 import { recurringCopy } from "../../lib/recurring-copy";
+import { transferCopy } from "../../lib/transfer-copy";
 import { useReminderPing } from "../../lib/use-reminder-ping";
 import type { Entry, PersonWithBalance, Self } from "../../lib/types";
 
@@ -3573,6 +3574,20 @@ export default function PersonDetailScreen() {
                             }),
                         },
                       ]
+                    : []),
+                  ...(canCreatePrivate && !isShared && !openGroupLink
+                    ? [{
+                        label: transferCopy[locale].convert,
+                        icon: "swap-horizontal-outline" as const,
+                        onPress: () => {
+                          if (!screenIsCurrent() || selectionBusyRef.current) return;
+                          dismissSearchKeyboard();
+                          router.push({
+                            pathname: "/transfer",
+                            params: { convert: person.id, returnTo: person.id, currency: selectedCurrency },
+                          });
+                        },
+                      }]
                     : []),
                   {
                     label: t("notificationSettings.contact.title"),

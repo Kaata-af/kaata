@@ -4,5 +4,6 @@ export const WEB_SYNC_HEADERS = {
   "X-Kaata-Hawala": "2",
   "X-Kaata-Currencies": "1",
   "X-Kaata-Entry-Currency-Edit": "1",
+  "X-Kaata-Balance-Exchange": "1",
   "X-Kaata-Tab-Group": "1",
 } as const;

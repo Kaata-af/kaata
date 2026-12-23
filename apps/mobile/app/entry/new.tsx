@@ -1511,7 +1511,10 @@ export default function EntryFormScreen({
                             )
                               return;
                             setSaveError(null);
-                            if (code !== currency && (isFineMetal(code) || isFineMetal(currency))) {
+                            if (
+                              code !== currency &&
+                              (stock.lines.length || isFineMetal(code) || isFineMetal(currency))
+                            ) {
                               changeCalculation(calculatorDraft(""));
                             }
                             setCurrency(code);

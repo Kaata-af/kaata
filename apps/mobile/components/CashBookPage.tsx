@@ -32,6 +32,7 @@ import type { useTransactions, BookTransaction, TransactionInput } from "../lib/
 import { Button } from "./Button";
 import { CalendarDayPicker } from "./CalendarDayPicker";
 import { CashCount, CashLine, Difference } from "./CashCount";
+import { CashExchangeEditor } from "./CashExchangeEditor";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CurrencySelector } from "./CurrencySelector";
 import { EmptyState } from "./EmptyState";
@@ -215,18 +216,21 @@ function MovementRow({ row, open }: { row: CashMovement; open: () => void }) {
     dir = textDir(rtl);
   const c = cashCopy[getLocale()],
     tx = transactionCopy[getLocale()];
-  const incoming = row.kind === "received" || row.kind === "income";
+  const incoming = row.kind === "received" || row.kind === "income" || row.kind === "exchangeIn";
   const ink =
     row.cash !== true ? colors.textSubtle : incoming ? colors.collectText : colors.payText;
-  const editable = !!row.transaction || row.canClassify || row.problem;
-  const label = row.transaction?.bill
+  const editable = !!row.transaction || !!row.exchange || row.canClassify || row.problem;
+  const label = row.exchange ? c.exchange : row.transaction?.bill
     ? billBookCopy[getLocale()].bill + " #" + billNumber(row.id, row.transaction.bill)
     : row.transaction
       ? tx[row.transaction.kind]
       : c[row.kind];
   const question = incoming ? c.receivedQuestion : c.givenQuestion;
   const note = row.cash === null ? question : !row.cash ? c.noncash : row.name ? label : "";
-  const description = [note, row.occurredAt === null ? null : formatTime(row.occurredAt)]
+  const counterpart = row.exchange && (incoming
+    ? money(row.exchange.from_minor) + " " + ltrIsolate(row.exchange.from_currency)
+    : money(row.exchange.to_minor) + " " + ltrIsolate(row.exchange.to_currency));
+  const description = [note, counterpart, row.occurredAt === null ? null : formatTime(row.occurredAt)]
     .filter(Boolean)
     .join("  ");
   return (
@@ -247,7 +251,9 @@ function MovementRow({ row, open }: { row: CashMovement; open: () => void }) {
       >
         <Ionicons
           name={
-            row.cash === null
+            row.exchange
+              ? "swap-horizontal-outline"
+              : row.cash === null
               ? "help"
               : row.cash === false
                 ? "remove"
@@ -381,6 +387,7 @@ function CashDayView({
   const toast = useToast();
   const [history, setHistory] = useState(false);
   const [editor, setEditor] = useState<Editor | null>(null);
+  const [exchange, setExchange] = useState<{ original?: CashMovement } | null>(null);
   const activeEditor = useRef<Editor | null>(null);
   useEffect(
     () => () => {
@@ -400,7 +407,7 @@ function CashDayView({
   const [reviewOpen, setReviewOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [actionHeight, setActionHeight] = useState(ENTRY_ACTION_HEIGHT);
-  const busy = !!(editor || count || history || mark || discard);
+  const busy = !!(editor || exchange || count || history || mark || discard);
   useEffect(() => {
     if (!data.canSave) setCount(null);
   }, [data.canSave]);
@@ -423,13 +430,16 @@ function CashDayView({
           tx?.note,
           tx?.category,
           tx?.bill && billNumber(entry.id, tx.bill),
+          entry.exchange && c.exchange,
+          entry.exchange?.from_currency,
+          entry.exchange?.to_currency,
           formatTransactionAmount(entry.amount).replaceAll(",", ""),
         ]
           .filter(Boolean)
           .join(" "),
       ).includes(term.replaceAll(",", ""));
     });
-  }, [data.rows, reviewing, query]);
+  }, [data.rows, reviewing, query, c.exchange]);
   const summary = previewCount(day, day.explicitOpening, day.counted);
   const warning = needsCashReview(data, day, cash.syncFailed);
   const noStart = summary.expected === null;
@@ -447,7 +457,8 @@ function CashDayView({
   const go = (offset: number) =>
     selectDay(transactionDay(shiftLocalDay(transactionTime(day.date), offset)));
   const open = (entry: CashMovement) => {
-    if (entry.cash !== true && (entry.canClassify || entry.problem)) setMark(entry);
+    if (entry.exchange) setExchange({ original: entry });
+    else if (entry.cash !== true && (entry.canClassify || entry.problem)) setMark(entry);
     else if (entry.transaction?.bill) {
       router.push({ pathname: "/bill-book", params: { id: entry.id } });
     } else if (entry.transaction) {
@@ -546,8 +557,8 @@ function CashDayView({
         >
           <View style={s.grow}>
             <FlowComparison
-              incoming={day.income + day.received}
-              outgoing={day.spent + day.lent}
+              incoming={day.income + day.received + day.exchangeIn}
+              outgoing={day.spent + day.lent + day.exchangeOut}
               inLabel={c.cashIn}
               outLabel={c.cashOut}
             />
@@ -559,13 +570,13 @@ function CashDayView({
           />
         </Pressable>
         {expanded &&
-          (["income", "received", "spent", "lent"] as const).map((key) =>
+          (["income", "received", "exchangeIn", "spent", "lent", "exchangeOut"] as const).map((key) =>
             day[key] > 0 ? (
               <CashLine
                 key={key}
                 label={c[key]}
                 signed
-                value={key === "spent" || key === "lent" ? -day[key] : day[key]}
+                value={key === "spent" || key === "lent" || key === "exchangeOut" ? -day[key] : day[key]}
               />
             ) : null,
           )}
@@ -611,6 +622,13 @@ function CashDayView({
         ) : (
           data.pending &&
           !!getSessionAccountIdSync() && <Text style={[s.note, dir]}>{tx.pending}</Text>
+        )}
+        {data.supportsExchanges && data.canCreate && (
+          <Button variant="secondary" size="pill" label={c.exchange} icon="swap-horizontal-outline"
+            onPress={() => {
+              if (data.enabled.length < 2) toast.push(c.exchangeCurrencies, "error");
+              else setExchange({});
+            }} />
         )}
       </View>
       <View style={[s.between, row]}>
@@ -679,9 +697,9 @@ function CashDayView({
       <View
         testID="cash-book-content"
         style={s.grow}
-        pointerEvents={editor ? "none" : "auto"}
-        accessibilityElementsHidden={!!editor}
-        importantForAccessibility={editor ? "no-hide-descendants" : "auto"}
+        pointerEvents={editor || exchange ? "none" : "auto"}
+        accessibilityElementsHidden={!!(editor || exchange)}
+        importantForAccessibility={editor || exchange ? "no-hide-descendants" : "auto"}
       >
         <FlatList
           {...dockScroll}
@@ -740,6 +758,21 @@ function CashDayView({
             setEditor(null);
             if (saved && (saved.date !== day.date || saved.currency !== currency))
               choose(saved.date, saved.currency);
+          }}
+        />
+      )}
+      {exchange && cash.vaultId && (
+        <CashExchangeEditor
+          day={day.date}
+          currency={currency}
+          currencies={data.enabled}
+          original={exchange.original}
+          save={(draft) => cash.recordExchange(draft, exchange.original)}
+          voidExchange={async () => { if (exchange.original) await cash.voidExchange(exchange.original); }}
+          discard={() => cash.discard(exchange.original)}
+          close={(date, code) => {
+            setExchange(null);
+            if (date && code && (date !== day.date || code !== currency)) choose(date, code);
           }}
         />
       )}

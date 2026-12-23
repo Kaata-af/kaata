@@ -136,12 +136,17 @@ func (h *Handler) PushTransfer(w http.ResponseWriter, r *http.Request) {
 	h.push(w, r, pushTransfer)
 }
 
+func (h *Handler) PushBalanceExchange(w http.ResponseWriter, r *http.Request) {
+	h.push(w, r, pushBalanceExchange)
+}
+
 type pushMode int
 
 const (
 	pushOrdinary pushMode = iota
 	pushReadmission
 	pushTransfer
+	pushBalanceExchange
 )
 
 func (h *Handler) push(w http.ResponseWriter, r *http.Request, mode pushMode) {
@@ -189,9 +194,18 @@ func (h *Handler) push(w http.ResponseWriter, r *http.Request, mode pushMode) {
 		httpx.Error(w, http.StatusBadRequest, "member return approvals require the dedicated route")
 		return
 	}
-	if mode == pushTransfer && len(req.Events) != 2 {
+	paired := mode == pushTransfer || mode == pushBalanceExchange
+	if paired && len(req.Events) != 2 {
 		httpx.Error(w, http.StatusBadRequest, "a transfer requires exactly two entries")
 		return
+	}
+	if paired {
+		for _, event := range req.Events {
+			if isBalanceExchange(event.EventType, event.Payload) != (mode == pushBalanceExchange) {
+				httpx.Error(w, http.StatusBadRequest, "incorrect endpoint for this paired posting")
+				return
+			}
+		}
 	}
 	if !readmission && !h.allowLedgerClient(w, r, req.VaultID, claims.AccountID, true) {
 		return
@@ -200,6 +214,14 @@ func (h *Handler) push(w http.ResponseWriter, r *http.Request, mode pushMode) {
 		for _, event := range req.Events {
 			if isEntryCurrencyEdit(event.EventType, event.Payload) {
 				requireEntryCurrencyEditClient(w, r)
+				return
+			}
+		}
+	}
+	if r.Header.Get(balanceExchangeHeader) != "1" {
+		for _, event := range req.Events {
+			if isBalanceExchange(event.EventType, event.Payload) {
+				requireBalanceExchangeClient(w, r)
 				return
 			}
 		}
@@ -373,7 +395,7 @@ func (h *Handler) push(w http.ResponseWriter, r *http.Request, mode pushMode) {
 		DeviceID:            req.DeviceID,
 		Events:              req.Events,
 		ReadmissionInviteID: req.ReadmissionInviteID,
-		Transfer:            mode == pushTransfer,
+		Transfer:            paired,
 	})
 	if err != nil {
 		switch {

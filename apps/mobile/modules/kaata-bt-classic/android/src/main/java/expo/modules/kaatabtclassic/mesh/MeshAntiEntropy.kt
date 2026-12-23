@@ -29,8 +29,10 @@ object MeshAntiEntropy {
   fun run(
     conn: MeshConnection, db: MeshDb, vaultId: String, deadlineMs: Long,
     peerEntryCurrencyEdits: Boolean = false,
+    peerBalanceExchanges: Boolean = false,
   ): Result {
     requireCurrencyCompatible(peerEntryCurrencyEdits) { db.usesEntryCurrencyEdits(vaultId) }
+    requireBalanceCompatible(peerBalanceExchanges) { db.usesBalanceExchanges(vaultId) }
     // --- vector exchange ---
     val localVector = db.localFrontier(vaultId)
     val frontierJson = JSONObject()
@@ -61,7 +63,7 @@ object MeshAntiEntropy {
     }
     Log.d(TAG, "vector exchange: ours=${localVector.size} peer=${peerVector.size}")
 
-    return runDeltaLoop(conn, db, vaultId, localVector, peerVector, deadlineMs, peerEntryCurrencyEdits)
+    return runDeltaLoop(conn, db, vaultId, localVector, peerVector, deadlineMs, peerEntryCurrencyEdits, peerBalanceExchanges)
   }
 
   /** Shared with the unit fixture; support must come from the signed PoP. */
@@ -76,6 +78,16 @@ object MeshAntiEntropy {
       it.optJSONObject("payload")?.optJSONObject("changes")?.has("currency") == true
   }
 
+  private fun requireBalanceCompatible(peerSupports: Boolean, usesFeature: () -> Boolean) {
+    if (!peerSupports && usesFeature()) {
+      throw MeshHandshake.HandshakeError("Update the other phone before syncing customer balance conversions")
+    }
+  }
+
+  private fun batchUsesBalanceExchanges(events: List<JSONObject>): Boolean = events.any {
+    it.optString("event_type") == "entry_created" && it.optJSONObject("payload")?.has("balance_exchange") == true
+  }
+
   private fun runDeltaLoop(
     conn: MeshConnection,
     db: MeshDb,
@@ -84,6 +96,7 @@ object MeshAntiEntropy {
     peerVector: Map<String, Int>,
     deadlineMs: Long,
     peerEntryCurrencyEdits: Boolean,
+    peerBalanceExchanges: Boolean,
   ): Result {
     var sent = 0
     var received = 0
@@ -102,6 +115,7 @@ object MeshAntiEntropy {
         throw MeshCrypto.MeshCryptoError("anti-entropy exceeded batch budget")
       }
       requireCurrencyCompatible(peerEntryCurrencyEdits) { db.usesEntryCurrencyEdits(vaultId) }
+      requireBalanceCompatible(peerBalanceExchanges) { db.usesBalanceExchanges(vaultId) }
 
       val outBatch: List<JSONObject> =
         if (!localSentDone) {
@@ -112,6 +126,7 @@ object MeshAntiEntropy {
           emptyList()
         }
       requireCurrencyCompatible(peerEntryCurrencyEdits) { batchUsesEntryCurrencyEdits(outBatch) }
+      requireBalanceCompatible(peerBalanceExchanges) { batchUsesBalanceExchanges(outBatch) }
 
       val outArr = org.json.JSONArray()
       outBatch.forEach { outArr.put(it) }
@@ -134,9 +149,13 @@ object MeshAntiEntropy {
 
       val inEvents = inMsg.optJSONArray("events")
       requireCurrencyCompatible(peerEntryCurrencyEdits) { db.usesEntryCurrencyEdits(vaultId) }
+      requireBalanceCompatible(peerBalanceExchanges) { db.usesBalanceExchanges(vaultId) }
       if (inEvents != null) {
         requireCurrencyCompatible(peerEntryCurrencyEdits) {
           batchUsesEntryCurrencyEdits((0 until inEvents.length()).map { inEvents.getJSONObject(it) })
+        }
+        requireBalanceCompatible(peerBalanceExchanges) {
+          batchUsesBalanceExchanges((0 until inEvents.length()).map { inEvents.getJSONObject(it) })
         }
       }
       var inCount = 0

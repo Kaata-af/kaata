@@ -2,7 +2,7 @@ import type { SessionSnapshot } from "./auth";
 import type { Receipt, SummaryBook } from "./business-summary";
 import { addCatalogCost, summaryRange } from "./business-summary";
 import type { Calendar } from "./calendar";
-import { cashCurrency, deriveCashBook, type StoredCash } from "./cash-book-model";
+import { cashCurrency, cashExchangeCurrencies, deriveCashBook, type StoredCash } from "./cash-book-model";
 import { customerFlows, hawalaCashCurrencies, hawalaCashRows } from "./cash-book-store";
 import { getEnabledCurrencies } from "./currency";
 import { effectiveEntryCurrencySql } from "./currency-scope";
@@ -160,7 +160,7 @@ export function readBusinessSummary(
                  SELECT *, COALESCE(CASE WHEN account_id IN ('',?) THEN pending END, confirmed) AS record
                  FROM book_cashbook WHERE vault_id=?
                )
-               SELECT * FROM visible WHERE kind='day' OR (
+               SELECT * FROM visible WHERE kind IN ('day','exchange') OR (
                  json_extract(record,'$.currency')=? AND
                  json_extract(record,'$.occurred_at_ms')>=? AND json_extract(record,'$.occurred_at_ms')<?)`,
               caps.owner,
@@ -175,6 +175,7 @@ export function readBusinessSummary(
             ...(await getEnabledCurrencies(id)),
             ...(await listLedgerCurrencies(id)),
             ...(caps.canAccessTransactions ? await hawalaCashCurrencies(db, id) : []),
+            ...cashExchangeCurrencies(cashRows, caps.owner),
             ...records.filter((r) => !r.deleted).map((r) => r.currency),
             ...cashRows
               .filter(

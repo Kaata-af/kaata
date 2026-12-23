@@ -126,6 +126,7 @@ type entryCreatedPayload struct {
 	EntryID                string      `json:"entry_id"`
 	TransferID             string      `json:"transfer_id,omitempty"`
 	TransferSide           string      `json:"transfer_side,omitempty"`
+	BalanceExchange        string      `json:"balance_exchange,omitempty"`
 	RelationshipID         string      `json:"relationship_id"`
 	Type                   string      `json:"type"`
 	AmountAFN              json.Number `json:"amount_afn"`

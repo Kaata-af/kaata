@@ -378,6 +378,7 @@ async function checkTransactionEditors() {
         gold: true,
         dirty: false,
         invalid: false,
+        lines: [],
         inventory: { products: [] },
       }),
     },

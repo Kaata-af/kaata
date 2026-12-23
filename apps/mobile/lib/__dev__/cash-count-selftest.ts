@@ -240,6 +240,7 @@ async function checkPage(locale: keyof typeof cashCopy) {
       "../lib/tally-date-filter": require("../tally-date-filter"),
       "./CalendarDayPicker": { CalendarDayPicker: "Calendar" },
       "./CashCount": { CashCount: "CashCount", CashLine: "CashLine", Difference: "Difference" },
+      "./CashExchangeEditor": { CashExchangeEditor: "CashExchangeEditor" },
       "./ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
       "./CurrencySelector": { CurrencySelector: "Currency" },
       "./EmptyState": { EmptyState: "EmptyState" },

@@ -27,6 +27,8 @@ export function CalendarDayPicker(props: {
   isRTL: boolean;
   /** Days before this day are not offered. */
   minimum?: number;
+  /** Days after this day are not offered. */
+  maximum?: number;
   disabled?: boolean;
   /** The start of the chosen local day. */
   onChange: (day: number) => void;
@@ -45,7 +47,9 @@ export function CalendarDayPicker(props: {
   const chosen = localDayStart(props.value);
   const today = localDayStart(Date.now());
   const minimum = props.minimum == null ? null : localDayStart(props.minimum);
+  const maximum = props.maximum == null ? null : localDayStart(props.maximum);
   const canGoBack = minimum == null || (days[0] ?? month) > minimum;
+  const canGoForward = maximum == null || (days.at(-1) ?? month) < maximum;
   const disabled = !!props.disabled;
   return (
     <View>
@@ -73,9 +77,9 @@ export function CalendarDayPicker(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("person.date.nextMonth")}
-          accessibilityState={{ disabled }}
-          disabled={disabled}
-          style={styles.icon}
+          accessibilityState={{ disabled: !canGoForward || disabled }}
+          disabled={!canGoForward || disabled}
+          style={[styles.icon, !canGoForward && styles.off]}
           onPress={() => setMonth(adjacentCalendarMonth(month, 1, props.calendar))}
         >
           <Ionicons
@@ -97,7 +101,7 @@ export function CalendarDayPicker(props: {
           {grid.slice(week * 7, week * 7 + 7).map((day, column) => {
             if (day == null) return <View key={column} style={styles.day} />;
             const selected = day === chosen;
-            const unavailable = minimum != null && day < minimum;
+            const unavailable = (minimum != null && day < minimum) || (maximum != null && day > maximum);
             const number = calendarDay(day, props.calendar).day;
             return (
               <Pressable

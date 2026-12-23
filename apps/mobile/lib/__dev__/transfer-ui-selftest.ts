@@ -11,7 +11,11 @@ class TransferError extends Error {
   }
 }
 
-function fixture(locale: TransferDraft["locale"] = "en", currencies = ["AFN", "USD", "XAU"]) {
+function fixture(
+  locale: TransferDraft["locale"] = "en",
+  currencies = ["AFN", "USD", "XAU"],
+  conversion = false,
+) {
   const hooks = uiHooks();
   const copy = transferCopy[locale];
   const state = {
@@ -41,7 +45,8 @@ function fixture(locale: TransferDraft["locale"] = "en", currencies = ["AFN", "U
       Redirect: "Redirect",
       Stack: { Screen: "StackScreen" },
       useRouter: () => ({ back: () => back++, push: (route: unknown) => state.routes.push(route) }),
-      useLocalSearchParams: () => ({ from: "a", currency: "USD" }),
+      useLocalSearchParams: () =>
+        conversion ? { convert: "a", currency: "USD" } : { from: "a", currency: "USD" },
       useFocusEffect: (fn: () => void | (() => void)) => hooks.react.useEffect(fn, [fn]),
     },
     "@expo/vector-icons": { Ionicons: "Ionicons" },
@@ -73,7 +78,8 @@ function fixture(locale: TransferDraft["locale"] = "en", currencies = ["AFN", "U
     "../lib/calendar": { useCalendar: () => "gregory" },
     "../lib/colors": require("../colors"),
     "../lib/currency": {
-      hasCurrencyChoice: (value: string, options: string[]) => options.some((code) => code !== value),
+      hasCurrencyChoice: (value: string, options: string[]) =>
+        options.some((code) => code !== value),
       getEnabledCurrencies: async () => currencies,
       getCurrentCurrencyCode: () => "AFN",
     },
@@ -288,6 +294,30 @@ async function peerDetails() {
 }
 
 async function main() {
+  for (const outstanding of [200, -200]) {
+    const f = fixture("en", ["AFN", "USD"], true);
+    f.state.accounts = [{ id: "a", name: "Ahmad", balances: { USD: outstanding } }];
+    await f.ready();
+    assert.equal(f.get("Header").title, f.copy.convert);
+    f.enter("201");
+    f.id("transfer-to-amount")!.onChangeText("6500");
+    f.render();
+    await f.get("Button").onPress();
+    f.render();
+    assert.ok(f.text().includes(f.copy.convertAmount));
+    f.enter("200");
+    await f.review();
+    f.gate.resolve();
+    await f.get("Button").onPress();
+    assert.equal(f.commits.length, 1);
+    const { fromId, toId, fromCurrency, toCurrency, exchangeSource } = f.commits[0].draft;
+    assert.equal(fromId, toId);
+    assert.deepEqual(
+      [fromCurrency, toCurrency, exchangeSource],
+      outstanding > 0 ? ["AFN", "USD", "to"] : ["USD", "AFN", "from"],
+    );
+    f.hooks.unmount();
+  }
   const single = fixture("en", ["AFN"]);
   await single.ready();
   assert.ok(!nodes(single.hooks.tree).some((node) => node.type === "Currency"));

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -96,7 +97,7 @@ func decodeTransfer(in PushInput) ([2]entryCreatedPayload, bool) {
 		if ev.EventType != EventEntryCreated || ev.SchemaVersion != 1 || !ledgerUUID(ev.EventID) ||
 			(ev.ActorAccountID != nil && *ev.ActorAccountID != in.AccountID) ||
 			!limitedPayload(ev.Payload, "entry_id", "relationship_id", "type", "amount_afn", "currency", "note",
-				"occurred_at_ms", "recorded_at_ms", "transfer_id", "transfer_side") ||
+				"occurred_at_ms", "recorded_at_ms", "transfer_id", "transfer_side", "balance_exchange") ||
 			json.Unmarshal(ev.Payload, leg) != nil || !ledgerUUID(leg.TransferID) ||
 			!ledgerUUID(leg.EntryID) || leg.EntryID != derefStr(ev.TargetID) ||
 			!ledgerUUID(leg.RelationshipID) || leg.RelationshipID != derefStr(ev.RelationshipID) ||
@@ -113,8 +114,18 @@ func decodeTransfer(in PushInput) ([2]entryCreatedPayload, bool) {
 		amounts[i] = minor
 	}
 	x, y := legs[0], legs[1]
+	exchange := x.BalanceExchange != "" || y.BalanceExchange != ""
+	if exchange {
+		if x.RelationshipID != y.RelationshipID || x.Currency == y.Currency || gold.Metal(x.Currency) || gold.Metal(y.Currency) ||
+			!((x.BalanceExchange == "source" && y.BalanceExchange == "destination") ||
+				(x.BalanceExchange == "destination" && y.BalanceExchange == "source")) {
+			return legs, false
+		}
+	} else if x.RelationshipID == y.RelationshipID {
+		return legs, false
+	}
 	return legs, x.TransferID == y.TransferID && x.TransferSide != y.TransferSide &&
-		x.RelationshipID != y.RelationshipID && x.EntryID != y.EntryID &&
+		x.EntryID != y.EntryID &&
 		x.OccurredAtMS == y.OccurredAtMS && *x.RecordedAtMS == *y.RecordedAtMS &&
 		(x.Currency != y.Currency || amounts[0] == amounts[1])
 }
@@ -203,6 +214,15 @@ func prepareTransfer(ctx context.Context, tx pgx.Tx, in PushInput, role string, 
 	if err != nil {
 		return nil, err
 	}
+	if legs[0].BalanceExchange != "" {
+		enabled, err := explicitBookCurrencies(ctx, tx, in.VaultID)
+		if err != nil {
+			return nil, err
+		}
+		if enabled != nil && (!slices.Contains(enabled, legs[0].Currency) || !slices.Contains(enabled, legs[1].Currency)) {
+			return refuse(rejectTransferConflict)
+		}
+	}
 	for i, leg := range legs {
 		rel := p.Relationships[leg.RelationshipID]
 		if rel == nil || p.Users[rel.UserBID] == nil {
@@ -212,7 +232,7 @@ func prepareTransfer(ctx context.Context, tx pgx.Tx, in PushInput, role string, 
 		if rel.VaultID != in.VaultID || rel.ArchivedAt != nil || !visibleCustomer(p.Users[rel.UserBID]) {
 			return refuse(rejectTransferPrivate)
 		}
-		if i == 1 && rel.UserBID == p.Relationships[legs[0].RelationshipID].UserBID {
+		if i == 1 && leg.BalanceExchange == "" && rel.UserBID == p.Relationships[legs[0].RelationshipID].UserBID {
 			return refuse(rejectInvalidTransfer)
 		}
 		// Closed links permit new private rows. Reject a stale offline row
@@ -232,6 +252,16 @@ func prepareTransfer(ctx context.Context, tx pgx.Tx, in PushInput, role string, 
 		if blocked {
 			return refuse(rejectTransferPrivate)
 		}
+		if leg.BalanceExchange == "source" {
+			balance, err := creditBalanceWithProjection(ctx, tx, in.VaultID, leg.RelationshipID, p, leg.Currency)
+			if err != nil {
+				return nil, err
+			}
+			minor, _ := credit.Minor(leg.AmountAFN.String()) // Already validated by decodeTransfer.
+			if (leg.Type == "debt" && balance > -minor) || (leg.Type == "payment" && balance < minor) {
+				return refuse(rejectTransferConflict)
+			}
+		}
 	}
 	return nil, nil
 }
@@ -249,7 +279,7 @@ func linkedEntryGuards(ctx context.Context, tx pgx.Tx, vaultID string, events []
 		var payload map[string]json.RawMessage
 		_ = json.Unmarshal(ev.Payload, &payload)
 		for key, value := range payload {
-			if strings.EqualFold(key, "transfer_id") || strings.EqualFold(key, "transfer_side") || strings.EqualFold(key, "hawala_id") ||
+			if strings.EqualFold(key, "transfer_id") || strings.EqualFold(key, "transfer_side") || strings.EqualFold(key, "balance_exchange") || strings.EqualFold(key, "hawala_id") ||
 				strings.EqualFold(key, "hawala_change_id") || strings.EqualFold(key, "hawala_change_count") {
 				reasons[i] = rejectTransferRequired
 			}

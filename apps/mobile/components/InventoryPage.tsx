@@ -22,6 +22,8 @@ import type { DockScroll } from "./HomeTabBar";
 import { SamplePack, StockArtwork } from "./InventoryArtwork";
 import { ProductThumbnail } from "./ProductPhoto";
 import { InventoryReport } from "./InventoryReport";
+import { InventoryPOS } from "./InventoryPOS";
+import { InventoryTabs } from "./InventoryTabs";
 import { InventoryTrade } from "./InventoryTrade";
 import {
   inventoryStyles as s,
@@ -107,19 +109,28 @@ export function InventoryPage(props: InventoryPageProps) {
     <LiveInventory
       key={gold.account}
       {...props}
+      account={gold.account}
       offerGold={!gold.active && (!gold.unavailable || !!gold.status)}
     />
   ) : (
-    <InventoryBook key={gold.account} {...props} />
+    <InventoryBook key={gold.account} {...props} account={null} />
   );
 }
 
-function LiveInventory({ offerGold, ...props }: InventoryPageProps & { offerGold: boolean }) {
+function LiveInventory({
+  offerGold,
+  ...props
+}: InventoryPageProps & { account: string; offerGold: boolean }) {
   const inventory = useInventory();
   const preview =
     offerGold && inventory.ready && !inventory.products.length && inventory.roleCanUse;
   return (
-    <InventoryBook {...props} inventory={preview ? undefined : inventory} offerGold={offerGold} />
+    <InventoryBook
+      {...props}
+      inventory={preview ? undefined : inventory}
+      vaultId={inventory.vaultId}
+      offerGold={offerGold}
+    />
   );
 }
 
@@ -129,7 +140,14 @@ function InventoryBook({
   dockScroll,
   inventory,
   offerGold,
-}: InventoryPageProps & { inventory?: Inventory; offerGold?: boolean }) {
+  account,
+  vaultId,
+}: InventoryPageProps & {
+  inventory?: Inventory;
+  offerGold?: boolean;
+  account: string | null;
+  vaultId?: string | null;
+}) {
   const rtl = useIsRTL();
   const copy = inventoryCopy[getLocale()];
   const problem =
@@ -139,13 +157,17 @@ function InventoryBook({
     (inventory.offline || inventory.failed || inventory.unavailable);
   const offline = inventory?.offline;
   const denied = inventory?.unavailable && !inventory.failed;
+  const scope = JSON.stringify([account, vaultId ?? null]);
   return (
     <View style={s.page}>
       {header}
       {problem ? (
         <ScrollView
           style={s.grow}
-          contentContainerStyle={[local.statusContent, { paddingBottom: bottomClearance + space.lg }]}
+          contentContainerStyle={[
+            local.statusContent,
+            { paddingBottom: bottomClearance + space.lg },
+          ]}
           showsVerticalScrollIndicator={false}
         >
           <EmptyState
@@ -165,15 +187,27 @@ function InventoryBook({
         </ScrollView>
       ) : !inventory || (inventory.ready && inventory.vaultId) ? (
         <SearchKeyboardFrame style={s.grow} avoidAndroidKeyboard>
-          <View style={s.grow}>
-            <Catalog
-              key={inventory?.vaultId ?? "preview"}
-              inventory={inventory}
-              offerGold={offerGold}
-              bottomClearance={bottomClearance}
-              dockScroll={dockScroll}
-            />
-          </View>
+          <InventoryTabs
+            key={scope}
+            scope={scope}
+            products={
+              <Catalog
+                key={inventory?.vaultId ?? "preview"}
+                inventory={inventory}
+                offerGold={offerGold}
+                bottomClearance={bottomClearance}
+                dockScroll={dockScroll}
+              />
+            }
+            pos={
+              <InventoryPOS
+                inventory={inventory}
+                offerGold={offerGold}
+                bottomClearance={bottomClearance}
+                dockScroll={dockScroll}
+              />
+            }
+          />
         </SearchKeyboardFrame>
       ) : (
         <LoadingSkeleton variant="books" style={s.grow} />

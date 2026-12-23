@@ -173,6 +173,7 @@ const MIGRATION_063 = "063_bill_attachments";
 const MIGRATION_064 = "064_product_photos";
 const MIGRATION_065 = "065_hawalas";
 const MIGRATION_066 = "066_hawala_recovery";
+const MIGRATION_067 = "067_cashbook_exchanges";
 
 // Phase 5 mesh: app_meta keys used by the lib/mesh package. They are NOT
 // referenced from db.ts directly — the table itself is the generic key/value
@@ -638,6 +639,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
     await runMigration064(db, applied.has(MIGRATION_063));
   if (!applied.has(MIGRATION_065)) await runMigration065(db);
   if (!applied.has(MIGRATION_066)) await runMigration066(db);
+  if (!applied.has(MIGRATION_067)) await runMigration067(db);
 }
 
 async function tableExists(db: SQLite.SQLiteDatabase, name: string): Promise<boolean> {
@@ -4136,6 +4138,33 @@ async function runMigration061(db: SQLite.SQLiteDatabase): Promise<void> {
     await db.runAsync(
       "INSERT INTO schema_migrations(name,applied_at) VALUES (?,?)",
       MIGRATION_061,
+      Date.now(),
+    );
+  });
+}
+
+async function runMigration067(db: SQLite.SQLiteDatabase): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    await db.execAsync(`DROP INDEX IF EXISTS book_cashbook_pending;
+    ALTER TABLE book_cashbook RENAME TO book_cashbook_previous;
+    CREATE TABLE book_cashbook (
+      vault_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('day','private','shared','exchange')),
+      id TEXT NOT NULL, account_id TEXT NOT NULL,
+      confirmed TEXT, pending TEXT, sending TEXT,
+      problem TEXT CHECK(problem IN ('conflict','blocked')),
+      PRIMARY KEY(vault_id,kind,id),
+      CHECK(confirmed IS NOT NULL OR pending IS NOT NULL),
+      CHECK(pending IS NOT NULL OR (sending IS NULL AND problem IS NULL))
+    );
+    INSERT INTO book_cashbook(vault_id,kind,id,account_id,confirmed,pending,sending,problem)
+      SELECT vault_id,kind,id,account_id,confirmed,pending,sending,problem
+      FROM book_cashbook_previous ORDER BY rowid;
+    DROP TABLE book_cashbook_previous;
+    CREATE INDEX IF NOT EXISTS book_cashbook_pending ON book_cashbook(account_id,vault_id)
+      WHERE pending IS NOT NULL AND problem IS NULL;`);
+    await db.runAsync(
+      "INSERT INTO schema_migrations(name,applied_at) VALUES (?,?)",
+      MIGRATION_067,
       Date.now(),
     );
   });

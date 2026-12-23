@@ -83,6 +83,30 @@ class MeshDb private constructor(private val db: SQLiteDatabase) {
     return false
   }
 
+  fun usesBalanceExchanges(vaultId: String): Boolean {
+    var hasTransferId = false
+    db.rawQuery("PRAGMA table_info(entries)", null).use { c ->
+      while (c.moveToNext()) {
+        if (c.getString(c.getColumnIndexOrThrow("name")) == "transfer_id") hasTransferId = true
+      }
+    }
+    if (hasTransferId) {
+      db.rawQuery("SELECT 1 FROM entries a JOIN entries b ON b.vault_id=a.vault_id AND b.transfer_id=a.transfer_id " +
+        "AND b.transfer_side<>a.transfer_side AND b.relationship_id=a.relationship_id " +
+        "WHERE a.vault_id=? AND a.transfer_id IS NOT NULL LIMIT 1", arrayOf(vaultId)
+      ).use { c -> if (c.moveToFirst()) return true }
+    }
+    db.rawQuery("SELECT payload_json FROM event_log WHERE vault_id=? AND event_type='entry_created' " +
+      "AND tombstone_reason IS NULL AND rejected_at IS NULL AND payload_json LIKE '%balance_exchange%'", arrayOf(vaultId)
+    ).use { c ->
+      while (c.moveToNext()) {
+        val payload = try { JSONObject(c.getString(0)) } catch (_: Throwable) { continue }
+        if (payload.has("balance_exchange")) return true
+      }
+    }
+    return false
+  }
+
   /**
    * Per-author version-vector frontier for a vault: device_id -> highest
    * CONTIGUOUS relayable author_seq, matching JS computeRelayableVector. Refused

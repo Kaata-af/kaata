@@ -66,6 +66,7 @@ const INVENTORY_SCHEMA = "058_book_inventory";
 const TRANSFER_SCHEMA = "059_customer_transfers";
 const RECEIPT_SCHEMA = "060_receipt_method";
 const CASH_SCHEMA = "061_book_cashbook";
+const CASH_EXCHANGE_SCHEMA = "067_cashbook_exchanges";
 const TRANSFER_TRIGGER = "immutable_transfer_entry";
 const TRANSFER_INDEX = "idx_customer_transfer_side";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -391,6 +392,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
   const hasProductPhotos = migrations.some((row) => row.name === PRODUCT_PHOTOS_SCHEMA);
   const hasHawalas = migrations.some((row) => row.name === HAWALA_SCHEMA);
   const hasHawalaRecovery = migrations.some((row) => row.name === HAWALA_RECOVERY);
+  const hasCashExchanges = migrations.some((row) => row.name === CASH_EXCHANGE_SCHEMA);
   const expectedMigrations =
     51 +
     [
@@ -409,6 +411,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       hasProductPhotos,
       hasHawalas,
       hasHawalaRecovery,
+      hasCashExchanges,
     ].filter(Boolean).length;
   if (
     migrations.length !== expectedMigrations ||
@@ -427,6 +430,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     (hasProductPhotos && !hasBillAttachments) ||
     (hasHawalas && !hasProductPhotos) ||
     (hasHawalaRecovery && !hasHawalas) ||
+    (hasCashExchanges && !hasHawalaRecovery) ||
     names.has("book_hawala_cash") !== hasHawalas ||
     names.has("book_cashbook") !== hasCash ||
     names.has("book_inventory") !== hasInventory ||
@@ -519,7 +523,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
           .filter((name) => hasBillAttachments || name !== BILL_ATTACHMENTS_SCHEMA)
           .filter((name) => hasProductPhotos || name !== PRODUCT_PHOTOS_SCHEMA)
           .filter((name) => hasHawalas || name !== HAWALA_SCHEMA)
-          .filter((name) => hasHawalaRecovery || name !== HAWALA_RECOVERY),
+          .filter((name) => hasHawalaRecovery || name !== HAWALA_RECOVERY)
+          .filter((name) => hasCashExchanges || name !== CASH_EXCHANGE_SCHEMA),
       )
     )
       fail("unsupported");
@@ -537,6 +542,12 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       const prior = known.find((r) => r.name === item.name && r.type === item.type);
       if (!prior) fail("unsupported");
       let expectedSQL = normalizedSQL(prior.sql);
+      if (item.name === "book_cashbook" && !hasCashExchanges) {
+        expectedSQL = expectedSQL.replace(
+          normalizedSQL("CHECK(kind IN ('day','private','shared','exchange'))"),
+          normalizedSQL("CHECK(kind IN ('day','private','shared'))"),
+        );
+      }
       if (item.name === "tally_media_outbox" && !hasProductPhotos) {
         expectedSQL = expectedSQL.replace(
           normalizedSQL("CHECK(scope IN ('private','shared','bill','product'))"),

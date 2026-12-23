@@ -90,6 +90,24 @@ func validateEnabledCurrencies(value string) error {
 	return nil
 }
 
+// A nil list means the book has never restricted its legacy currencies.
+func explicitBookCurrencies(ctx context.Context, tx pgx.Tx, vault string) ([]string, error) {
+	var setting, preferred string
+	err := tx.QueryRow(ctx, `SELECT v.default_entry_currency, COALESCE((
+		SELECT payload->>'value' FROM events WHERE vault_id=v.vault_id AND redacted_at IS NULL
+		AND event_type='vault_setting_set' AND payload->>'key'='enabled_currencies'
+		ORDER BY hlc_physical_ms DESC,hlc_logical DESC,hlc_device_id DESC,server_seq DESC LIMIT 1),'')
+		FROM vaults v WHERE v.vault_id=$1::uuid`, vault).Scan(&preferred, &setting)
+	if err != nil || setting == "" {
+		return nil, err
+	}
+	var enabled []string
+	if err := json.Unmarshal([]byte(setting), &enabled); err != nil {
+		return nil, err
+	}
+	return append(enabled, preferred), nil
+}
+
 func validateCurrencyPayload(event PushEvent) error {
 	if event.EventType == EventPersonDefaultCurrencySet {
 		return validatePersonDefaultCurrencyPushEvent(event)
@@ -168,7 +186,28 @@ func validateCurrencyPayload(event PushEvent) error {
 }
 
 func (h *Handler) CurrencyCapabilities(w http.ResponseWriter, r *http.Request) {
-	httpx.JSON(w, http.StatusOK, map[string]bool{"multi_currency": true, "person_default_currency": true, "person_notes": true, "tally_notes": true, "tally_note_numbers": true, "entry_currency_edit": true, "notification_only_tallies": true, "one_way_tallies": true, "notification_preferences": true, "multi_currency_tabs": true, "people_discovery": true, "vault_account_invites": true, "vault_admin_invites": true, "people_profiles": true, "friendships": true})
+	httpx.JSON(w, http.StatusOK, map[string]bool{"multi_currency": true, "person_default_currency": true, "person_notes": true, "tally_notes": true, "tally_note_numbers": true, "entry_currency_edit": true, "balance_exchange": true, "notification_only_tallies": true, "one_way_tallies": true, "notification_preferences": true, "multi_currency_tabs": true, "people_discovery": true, "vault_account_invites": true, "vault_admin_invites": true, "people_profiles": true, "friendships": true})
+}
+
+const balanceExchangeHeader = "X-Kaata-Balance-Exchange"
+
+func isBalanceExchange(eventType string, raw json.RawMessage) bool {
+	if eventType != EventEntryCreated {
+		return false
+	}
+	var p struct {
+		Side string `json:"balance_exchange"`
+	}
+	return json.Unmarshal(raw, &p) == nil && p.Side != ""
+}
+
+func requireBalanceExchangeClient(w http.ResponseWriter, r *http.Request) bool {
+	if r.Header.Get(balanceExchangeHeader) == "1" {
+		return true
+	}
+	httpx.ErrorCode(w, http.StatusUpgradeRequired, "balance_exchange_upgrade_required",
+		"Update Kaata to sync this book's customer balance conversions.")
+	return false
 }
 
 func isEntryCurrencyEdit(eventType string, raw json.RawMessage) bool {
@@ -196,24 +235,36 @@ func requireEntryCurrencyEditClient(w http.ResponseWriter, r *http.Request) bool
 // Check the fetched payload as well as the initial database guard. A first
 // correction can commit between that guard and the subsequent data read.
 func allowEntryCurrencyEvents(w http.ResponseWriter, r *http.Request, events []PulledEvent) bool {
-	if r.Header.Get("X-Kaata-Entry-Currency-Edit") == "1" {
+	edit := r.Header.Get("X-Kaata-Entry-Currency-Edit") == "1"
+	exchange := r.Header.Get(balanceExchangeHeader) == "1"
+	if edit && exchange {
 		return true
 	}
 	for _, event := range events {
-		if isEntryCurrencyEdit(event.EventType, event.Payload) {
+		if !edit && isEntryCurrencyEdit(event.EventType, event.Payload) {
 			return requireEntryCurrencyEditClient(w, r)
+		}
+		if !exchange && isBalanceExchange(event.EventType, event.Payload) {
+			return requireBalanceExchangeClient(w, r)
 		}
 	}
 	return true
 }
 
 func allowEntryCurrencySnapshot(w http.ResponseWriter, r *http.Request, snapshot *SnapshotResponse) bool {
-	if r.Header.Get("X-Kaata-Entry-Currency-Edit") == "1" {
-		return true
+	var relationships map[string]string
+	if r.Header.Get(balanceExchangeHeader) != "1" {
+		relationships = make(map[string]string)
 	}
 	for _, entry := range snapshot.Entries {
-		if entry.OriginalCurrency != "" {
+		if entry.OriginalCurrency != "" && r.Header.Get("X-Kaata-Entry-Currency-Edit") != "1" {
 			return requireEntryCurrencyEditClient(w, r)
+		}
+		if relationships != nil && entry.TransferID != "" {
+			if relationships[entry.TransferID] == entry.RelationshipID {
+				return requireBalanceExchangeClient(w, r)
+			}
+			relationships[entry.TransferID] = entry.RelationshipID
 		}
 	}
 	return allowEntryCurrencyEvents(w, r, snapshot.Events)
@@ -253,6 +304,7 @@ func (h *Handler) allowLedgerClient(w http.ResponseWriter, r *http.Request, vaul
 	var mixed bool
 	var corrected bool
 	var limited bool
+	var exchanged bool
 	err := h.svc.pool.QueryRow(r.Context(), `
 		SELECT v.legacy_currency,v.currency <> v.legacy_currency OR EXISTS(SELECT 1 FROM events e WHERE e.vault_id=v.vault_id
 		  AND e.event_type IN ('entry_created','entry_settled') AND COALESCE(e.payload->>'currency',v.legacy_currency) <> v.legacy_currency)
@@ -261,12 +313,14 @@ func (h *Handler) allowLedgerClient(w http.ResponseWriter, r *http.Request, vaul
 		 OR EXISTS(SELECT 1 FROM customer_credit_limits p
 		  WHERE p.vault_id=v.vault_id AND p.currency <> v.legacy_currency),
 		 EXISTS(SELECT 1 FROM events e WHERE e.vault_id=v.vault_id AND e.event_type='entry_amended'
-		   AND e.payload->'changes' ? 'currency'), vault_limited(v.vault_id,$2::uuid)
+		   AND e.payload->'changes' ? 'currency'), vault_limited(v.vault_id,$2::uuid),
+		 (NOT $3::boolean AND EXISTS(SELECT 1 FROM events e WHERE e.vault_id=v.vault_id
+		   AND e.event_type='entry_created' AND e.payload ? 'balance_exchange'))
 		FROM vaults v WHERE v.vault_id=$1::uuid AND EXISTS(
 		  SELECT 1 FROM vault_members m JOIN accounts a ON a.id=m.account_id
 		  WHERE m.vault_id=v.vault_id AND m.account_id=$2::uuid
 		  AND m.revoked_at IS NULL AND m.accepted_at IS NOT NULL AND a.pending_delete_at IS NULL)
-	`, vaultID, accountID).Scan(&legacy, &mixed, &corrected, &limited)
+	`, vaultID, accountID, r.Header.Get(balanceExchangeHeader) == "1").Scan(&legacy, &mixed, &corrected, &limited, &exchanged)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Leave missing/inactive membership to the normal service authority.
 		// Never reveal this vault's currency or migration state to outsiders.
@@ -291,6 +345,9 @@ func (h *Handler) allowLedgerClient(w http.ResponseWriter, r *http.Request, vaul
 	}
 	if corrected && r.Header.Get("X-Kaata-Entry-Currency-Edit") != "1" {
 		return requireEntryCurrencyEditClient(w, r)
+	}
+	if exchanged {
+		return requireBalanceExchangeClient(w, r)
 	}
 	if !h.allowSharedGroupClient(w, r, vaultID) {
 		return false

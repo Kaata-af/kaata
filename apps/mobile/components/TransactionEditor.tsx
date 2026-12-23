@@ -100,7 +100,8 @@ export function TransactionEditor(props: {
     currency,
     originalCurrency: original?.currency,
     originalLines: original?.stock,
-    originalDirection: original?.kind === "purchase" ? "in" : "out",
+    originalDirection:
+      original?.kind === "purchase" ? "in" : original?.kind === "sale" ? "out" : undefined,
   });
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [confirm, setAction] = useState<Action>("leave");
@@ -322,7 +323,11 @@ export function TransactionEditor(props: {
                               accessibilityRole="radio"
                               accessibilityState={{ checked: selected }}
                               disabled={busy}
-                              onPress={() => setKind(key)}
+                              onPress={() => {
+                                if (key !== kind && stock.lines.length && (key === "sale" || key === "purchase"))
+                                  setAmount("");
+                                setKind(key);
+                              }}
                               style={[
                                 s.choice,
                                 rowDir(rtl),
@@ -376,7 +381,10 @@ export function TransactionEditor(props: {
                       <CurrencySelector
                         compact
                         value={currency}
-                        onChange={setCurrency}
+                        onChange={(code) => {
+                          if (code !== currency && stock.lines.length) setAmount("");
+                          setCurrency(code);
+                        }}
                         allowedCurrencies={choices}
                         disabled={busy}
                         onOpen={Keyboard.dismiss}

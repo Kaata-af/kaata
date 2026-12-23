@@ -30,7 +30,8 @@ fixture.exec(`CREATE TABLE event_log (
   payload_schema INTEGER, event_sig_b64 TEXT, signer_device_pubkey TEXT,
   author_seq INTEGER, tombstone_reason TEXT, rejected_at INTEGER
 );
-CREATE TABLE entries (id TEXT PRIMARY KEY, vault_id TEXT, currency TEXT, original_currency TEXT, is_deleted INTEGER)`);
+CREATE TABLE entries (id TEXT PRIMARY KEY, vault_id TEXT, currency TEXT, original_currency TEXT,
+  is_deleted INTEGER, transfer_id TEXT, transfer_side TEXT, relationship_id TEXT)`);
 const sqlite = {
   getFirstAsync: async (sql: string, ...args: unknown[]) =>
     fixture.prepare(sql).get(...args) ?? null,
@@ -162,6 +163,7 @@ function addEvent(
 type PeerOptions = {
   kind?: MeshConnection["kind"];
   feature?: "legacy" | "signed" | "unsigned" | "bad-signature" | "replayed" | "stripped";
+  balanceFeature?: "signed" | "unsigned";
   frontier?: Record<string, number>;
   incoming?: WireMeshEvent[];
   onDelta?: () => void;
@@ -184,6 +186,7 @@ function connection(options: PeerOptions = {}) {
     account_id: "peer-account",
     proof_bundle: [],
   };
+  if (options.balanceFeature) peerHello.capabilities.push("balance-exchange-v1");
   let phase = 0;
   const conn = {
     kind: options.kind ?? "memory",
@@ -205,6 +208,11 @@ function connection(options: PeerOptions = {}) {
           v: 3,
           sig: b64(ed.sign(transcript, peerKey)),
         };
+        if (options.balanceFeature === "signed") {
+          proof.balance_exchange_sig = b64(
+            ed.sign(Buffer.concat([Buffer.from("kaata-balance-exchange-v1"), transcript]), peerKey),
+          );
+        }
         if (["signed", "bad-signature", "replayed", "stripped"].includes(options.feature ?? "")) {
           const featureTranscript =
             options.feature === "replayed"
@@ -269,6 +277,31 @@ async function main() {
     ed.verify(new Uint8Array(Buffer.from(paritySignature, "base64url")), parityMessage, peerPub),
   );
   assert.equal(mesh.WIRE_VERSION, 3, "ordinary books retain the existing wire version");
+  reset();
+  addEvent(1);
+  fixture
+    .prepare("UPDATE event_log SET event_type='entry_created',payload_json=?")
+    .run(JSON.stringify({ balance_exchange: "source", currency: "USD" }));
+  const unsigned = connection({ feature: "signed", balanceFeature: "unsigned" });
+  await assert.rejects(
+    mesh.runAntiEntropy(unsigned.conn, { vaultId: VAULT }),
+    /balance conversions/,
+  );
+  assert.ok(!unsigned.sent.some((message) => message.type === "delta"));
+  const supported = connection({ feature: "signed", balanceFeature: "signed" });
+  assert.equal((await mesh.runAntiEntropy(supported.conn, { vaultId: VAULT })).sent, 1);
+  reset();
+  fixture
+    .prepare(
+      `INSERT INTO entries (id,vault_id,currency,transfer_id,transfer_side,relationship_id)
+    VALUES('source',?,'USD','conversion','to','customer'),('destination',?,'AFN','conversion','from','customer')`,
+    )
+    .run(VAULT, VAULT);
+  await assert.rejects(
+    mesh.runAntiEntropy(connection({ feature: "signed" }).conn, { vaultId: VAULT }),
+    /balance conversions/,
+  );
+
   for (const kind of ["memory", "ble", "lan", "btc"] as const) {
     reset();
     addEvent(1);
@@ -348,7 +381,11 @@ async function main() {
     0,
     "other books and refused events do not activate the feature gate",
   );
-  fixture.prepare("INSERT INTO entries VALUES(?,?,?,?,?)").run("ordinary", VAULT, "AFN", "", 0);
+  fixture
+    .prepare(
+      "INSERT INTO entries (id,vault_id,currency,original_currency,is_deleted) VALUES(?,?,?,?,?)",
+    )
+    .run("ordinary", VAULT, "AFN", "", 0);
   await mesh.runAntiEntropy(connection({ feature: "legacy" }).conn, { vaultId: VAULT });
   assert.equal(failures.length, 0, "empty original-currency metadata is not a feature marker");
 
@@ -363,7 +400,9 @@ async function main() {
   for (const deleted of [0, 1]) {
     reset();
     fixture
-      .prepare("INSERT INTO entries VALUES(?,?,?,?,?)")
+      .prepare(
+        "INSERT INTO entries (id,vault_id,currency,original_currency,is_deleted) VALUES(?,?,?,?,?)",
+      )
       .run("restored", VAULT, "AFN", "AFN", deleted);
     await assert.rejects(
       mesh.runAntiEntropy(connection({ feature: "legacy" }).conn, { vaultId: VAULT }),

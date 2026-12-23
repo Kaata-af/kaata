@@ -415,8 +415,19 @@ async function pushBatch(
   )
     await ensureCurrencySyncSupported(baseUrl, jwt);
   const currencyHeaders = await currencyRequestHeaders(db, vaultId);
+  // An older backend returns 404 for conversion instead of refusing its signed pair.
+  const exchange =
+    pairId &&
+    events.some(
+      (event) => !!(event.payload as { balance_exchange?: string } | null)?.balance_exchange,
+    );
+  const route = exchange ? "balance-exchange" : pairId ? "transfer" : "push";
   // A batch may have waited on a writer or on server capability checks.
-  if ((await getSessionJWT()) !== jwt || getSessionAccountIdSync() !== accountId || isLimitedVault(vaultId)) {
+  if (
+    (await getSessionJWT()) !== jwt ||
+    getSessionAccountIdSync() !== accountId ||
+    isLimitedVault(vaultId)
+  ) {
     return { pushed: 0, duplicates: 0, rejected: 0 };
   }
   const controller = new AbortController();
@@ -425,7 +436,7 @@ async function pushBatch(
   let res: Response;
   let responseBody: unknown;
   try {
-    res = await fetch(`${baseUrl}/v1/sync/${pairId ? "transfer" : "push"}`, {
+    res = await fetch(`${baseUrl}/v1/sync/${route}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

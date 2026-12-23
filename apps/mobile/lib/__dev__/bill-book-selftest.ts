@@ -11,15 +11,19 @@ import {
   billStockMatches,
   calculateBill,
   canShareBill,
+  changeBillCurrency,
   listBills,
   prepareBill,
+  setBillRate,
   startBill,
+  type BillDraft,
   type BillPaperSize,
   type BillRow,
 } from "../bill-book";
 import { billBookCopy } from "../bill-book-copy";
 import { ltrIsolate } from "../bidi";
 import { colors } from "../colors";
+import { parseExchangeRate } from "../exchange-rate";
 import { inventoryCopy, inventoryPreviewCopy } from "../inventory-copy";
 import { inventoryView, type Product } from "../inventory-model";
 import { goldPrimary, standardPrimary } from "../primary-theme";
@@ -283,6 +287,87 @@ assert.deepEqual(
   mixed.items,
   "Duplicate products cannot be selected",
 );
+const afnProduct: Product = {
+  ...product,
+  id: randomUUID(),
+  name: "Flour",
+  currency: "AFN",
+  price_minor: 6500,
+};
+const afnSecond: Product = { ...afnProduct, id: randomUUID(), name: "Rice", price_minor: 19500 };
+const eurProduct: Product = {
+  ...product,
+  id: randomUUID(),
+  name: "Tea",
+  currency: "EUR",
+  price_minor: 500,
+};
+let quoted: BillDraft = {
+  ...startBill("USD"),
+  customer: person.name,
+  customerId: person.id,
+  paid: "3",
+};
+quoted.items = addBillProduct(quoted, afnProduct, 0, "1.5");
+quoted.items = addBillProduct(quoted, product, 1);
+assert.deepEqual(prepareBill(quoted, undefined, customers), { error: "invalidItem", line: 1 });
+quoted = setBillRate(quoted, "AFN", "۳۲٫۵");
+quoted.items = addBillProduct(quoted, afnSecond, 2, ".25");
+quoted.items = addBillProduct(quoted, eurProduct, 3);
+quoted = setBillRate(quoted, "EUR", "0.8");
+assert.deepEqual(
+  quoted.items.map((line) => line.price),
+  ["2", "6", "6", "6.25"],
+);
+const quotedSale = prepareBill(quoted, undefined, customers);
+assert.ok("input" in quotedSale);
+assert.equal(quotedSale.input.currency, "USD");
+assert.equal(quotedSale.input.amount_minor, 1675);
+assert.equal(quotedSale.input.bill?.paid_minor, 300);
+assert.equal(quotedSale.input.bill?.customer_id, person.id);
+assert.deepEqual(
+  quotedSale.input.stock?.map(({ qty_milli, unit_minor }) => [qty_milli, unit_minor]),
+  [
+    [1500, 200],
+    [1000, 600],
+    [250, 600],
+    [1000, 625],
+  ],
+);
+assert.equal(afnProduct.price_minor, 6500, "A sale does not reprice the catalog");
+quoted.items[0] = { ...quoted.items[0], price: "3", priceOverride: true };
+quoted = setBillRate(quoted, "AFN", "16.25");
+assert.deepEqual(
+  quoted.items.map((line) => line.price),
+  ["3", "6", "12", "6.25"],
+);
+quoted = setBillRate(quoted, "AFN", "999999999999");
+assert.equal(quoted.items[2].price, "", "Missing or sub-cent prices require an agreed unit price");
+quoted = setBillRate(quoted, "AFN", "0.000000000001");
+assert.equal(quoted.items[2].price, "", "A quote cannot overflow the maximum price");
+assert.equal(parseExchangeRate("0"), null);
+assert.equal(parseExchangeRate("-1"), null);
+assert.equal(parseExchangeRate("1.0000000000001"), null);
+assert.equal(parseExchangeRate("1e10"), null);
+const repriced = changeBillCurrency({ ...quoted, discount: "5" }, "AFN");
+assert.deepEqual(
+  repriced.items.map((line) => line.price),
+  ["65", "", "195", ""],
+);
+assert.equal(repriced.customerId, person.id);
+assert.equal(repriced.discount, "");
+assert.equal(repriced.paid, "");
+assert.equal(repriced.rates, undefined);
+const repricedUnpaid = changeBillCurrency(
+  { ...quoted, paid: "0", discount: "5", percent: true },
+  "AFN",
+);
+assert.equal(repricedUnpaid.paid, "0");
+assert.equal(repricedUnpaid.discount, "5");
+const halfCentProduct = { ...afnProduct, price_minor: 5 };
+const halfCent = startBill("USD");
+halfCent.items = addBillProduct(halfCent, halfCentProduct, 0);
+assert.equal(setBillRate(halfCent, "AFN", "2").items[0].price, "0.03", "Round a half cent up");
 mixed.items[0].quantity = "1.5";
 mixed.items[0].price = "8";
 mixed.items.push({ key: 2, name: "Wrapping", quantity: "1", price: "0.5" });
@@ -380,6 +465,7 @@ const shared = {
     proCopy: () => ({ title: "Kaata Gold", stockRequired: "stock requires Gold" }),
   },
   "../lib/colors": require("../colors"),
+  "../lib/exchange-rate": require("../exchange-rate"),
   "../lib/customer-reference": compileUI("../customer-reference", {
     "./direction": { ltrIsolate },
   }),
@@ -414,11 +500,23 @@ function components(prefix: string, types: Record<string, string>) {
   );
 }
 
-async function editorTest(original?: BillRow, amountOnly = false, singleCurrency = false) {
+async function editorTest(
+  original?: BillRow,
+  amountOnly = false,
+  singleCurrency = false,
+  pos = false,
+) {
   const hooks = uiHooks();
   const pushed: string[] = [];
   let focused = true;
   const media = { busy: false, drafts: [] as unknown[] };
+  let enabled = singleCurrency ? ["AFN"] : ["AFN", "USD", "XAU"];
+  const initialProducts = pos
+    ? [
+        { product: afnProduct, quantity: "1.5" },
+        { product, quantity: "1" },
+      ]
+    : undefined;
   const fixed = (label: string, currency: string) =>
     `${label} (${locale === "en" ? currency : ltrIsolate(currency)})`;
   const { BillEditor } = compileUI("../../components/BillEditor", {
@@ -443,7 +541,7 @@ async function editorTest(original?: BillRow, amountOnly = false, singleCurrency
     "../lib/currency": {
       amountLabelWithCurrency: fixed,
       getCurrentCurrencyCode: () => "AFN",
-      getEnabledCurrencies: async () => (singleCurrency ? ["AFN"] : ["AFN", "USD", "XAU"]),
+      getEnabledCurrencies: async () => enabled,
       hasCurrencyChoice: (currency: string, codes: string[]) =>
         codes.some((code) => code !== currency),
     },
@@ -453,7 +551,7 @@ async function editorTest(original?: BillRow, amountOnly = false, singleCurrency
         vaultId: vault,
         ready: gold,
         canUse: gold,
-        products: gold ? [product] : [],
+        products: gold ? (pos ? [afnProduct, product] : [product]) : [],
       }),
     },
     "../lib/ledger-events": { useLedgerRefresh: () => {} },
@@ -483,6 +581,8 @@ async function editorTest(original?: BillRow, amountOnly = false, singleCurrency
       BillEditor({
         original,
         initialProduct,
+        initialProducts,
+        mode: pos ? "pos" : undefined,
         initialCurrency,
         initialDate,
         book,
@@ -514,6 +614,36 @@ async function editorTest(original?: BillRow, amountOnly = false, singleCurrency
   const c = billBookCopy[locale];
   const stockAction = c.addStock + " · Kaata Gold";
   const hasCurrencySelector = () => editorNodes().some((n) => n.type === "CurrencySelector");
+  if (pos) {
+    const previousGold = gold;
+    gold = true;
+    render();
+    await settleUI();
+    render();
+    assert.equal(get("ScreenHeader").title, c.checkout);
+    assert.equal(get("CurrencySelector").value, "USD");
+    assert.deepEqual(
+      editorNodes()
+        .filter((node) => node.props.label === fixed(c.price, "USD"))
+        .map((node) => node.props.value),
+      ["", "6"],
+    );
+    assert.equal(get(c.quantity).value, "1.5");
+    get(inventoryCopy[locale].exchangeRate + " · AFN / USD").onChangeText("32.5");
+    render();
+    const submit = get(c.completeSale).onPress();
+    wait.resolve(row.id);
+    await submit;
+    assert.equal(saved[0][0].amount_minor, 900);
+    assert.equal(saved[0][0].bill.paid_minor, 900);
+    assert.deepEqual(saved[0][0].stock, [
+      { product_id: afnProduct.id, qty_milli: 1500, unit_minor: 200 },
+      { product_id: product.id, qty_milli: 1000, unit_minor: 600 },
+    ]);
+    gold = previousGold;
+    hooks.unmount();
+    return;
+  }
   if (original) {
     render();
     await settleUI();
@@ -581,11 +711,31 @@ async function editorTest(original?: BillRow, amountOnly = false, singleCurrency
   render("AFN", undefined, product);
   await settleUI();
   render("AFN", undefined, product);
-  assert.equal(hasCurrencySelector(), false, "An inventory item fixes the bill currency");
+  assert.equal(
+    get("CurrencySelector").value,
+    "AFN",
+    "The bill keeps the chosen settlement currency",
+  );
+  assert.equal(get(fixed(c.price, "AFN")).value, "");
+  const rateLabel = inventoryCopy[locale].exchangeRate + " · USD / AFN";
+  get(rateLabel).onChangeText("۰٫۲۵");
+  render("AFN", undefined, product);
+  assert.equal(get(fixed(c.price, "AFN")).value, "24");
+  get("CurrencySelector").onChange("USD");
+  render("AFN", undefined, product);
+  assert.equal(get("CurrencySelector").value, "USD", "A stock line still allows changing currency");
+  assert.ok(has(c.reviewCurrencyAmounts));
   assert.equal(get(fixed(c.price, product.currency)).value, "6");
   assert.equal(get(c.quantity).value, "1");
   assert.ok(has(c.stockHint) && !has(c.item + " 1"));
   assert.equal(saved.length, 0, "Opening a prefilled bill does not sell the product");
+  enabled = ["AFN"];
+  await get(c.save).onPress();
+  render("AFN", undefined, product);
+  assert.equal(saved.length, 0, "A currency disabled while the bill was open cannot post");
+  assert.ok(has("entry.currency.disabled"));
+  assert.deepEqual(get("CurrencySelector").allowedCurrencies, ["AFN"]);
+  enabled = ["AFN", "USD", "XAU"];
   gold = false;
   render("XAU", "2025-02-29");
   await settleUI();
@@ -692,9 +842,9 @@ async function editorTest(original?: BillRow, amountOnly = false, singleCurrency
   assert.equal(get("ProtectedModal").sheet, "guarded");
   get(c.manual).onPress();
   render();
-  assert.equal(get(c.price).value, "۱۲", "Expanding the manual line keeps its price");
+  assert.equal(get(fixed(c.price, "USD")).value, "۱۲", "Expanding the manual line keeps its price");
   get(c.item + " 1").onChangeText("Bread");
-  get(c.price).onChangeText("۱۲");
+  get(fixed(c.price, "USD")).onChangeText("۱۲");
   render();
   assert.equal(get(c.item + " 1").value, "Bread", "Adjacent input events preserve both edits");
   get(c.manual).onPress();
@@ -1419,6 +1569,8 @@ async function inventoryNavigationTest() {
     "./CalendarDayPicker": { CalendarDayPicker: "CalendarDayPicker" },
     "../lib/calendar": { useCalendar: () => "gregorian" },
     "./InventoryTrade": { InventoryTrade: "InventoryTrade" },
+    "./InventoryTabs": { InventoryTabs: ({ products }: { products: unknown }) => products },
+    "./InventoryPOS": { InventoryPOS: "InventoryPOS" },
     "./InventoryArtwork": { StockArtwork: "StockArtwork", SamplePack: "SamplePack" },
     "./ProductPhoto": { ProductThumbnail: "ProductThumbnail" },
     "./LoadingIndicator": { LoadingIndicator: "LoadingIndicator" },
@@ -2009,6 +2161,7 @@ async function main() {
     await editorTest();
     await editorTest(undefined, true);
     await editorTest(undefined, false, true);
+    await editorTest(undefined, false, false, true);
     await editorTest(row);
     await editorTest(legacy);
     await editorTest(stockRow);

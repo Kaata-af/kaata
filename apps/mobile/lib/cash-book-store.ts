@@ -5,6 +5,8 @@ import {
   cashBase,
   cashCurrency,
   cashDayId,
+  cashExchangeCurrencies,
+  cashPermission,
   cashRecord,
   cashToken,
   decodeCash,
@@ -12,6 +14,7 @@ import {
   matchesSource,
   mergeCash,
   type CashDay,
+  type CashExchangeDraft,
   type CashMovement,
   type CashRecord,
   type CashSource,
@@ -38,8 +41,10 @@ import {
   type Access,
 } from "./transaction-store";
 
-const cursorKey = (vault: string) => "book_cashbook_cursor:" + vault;
+// An upgrade must pull exchanges at revisions older clients could not see.
+const cursorKey = (vault: string) => "book_cashbook_exchange_cursor:" + vault;
 const stockKey = (vault: string) => "book_cashbook_stock:" + vault;
+const exchangeKey = (vault: string) => "book_cashbook_supports_exchanges:" + vault;
 const denied = () => new TransactionAccessError();
 const changed = () => new Error("Cash book changed");
 
@@ -206,6 +211,7 @@ async function snapshot(
     ...enabled,
     ...(await listLedgerCurrencies(vault)).filter(cashCurrency),
     ...(await hawalaCashCurrencies(db, vault)),
+    ...cashExchangeCurrencies(records, caps.owner),
   ]);
   for (const row of tx) if (!row.deleted && cashCurrency(row.currency)) choices.add(row.currency);
   for (const row of records) {
@@ -235,6 +241,7 @@ async function snapshot(
     tx,
     missing,
     currency ? await hawalaCashRows(db, vault, currency, end) : [],
+    (await getAppMetaInTx(db, exchangeKey(vault))) === "1",
   );
 }
 
@@ -339,7 +346,7 @@ async function stillMatches(
   db: SQLiteTx,
   vault: string,
   owner: string,
-  mark: Exclude<CashRecord, { kind: "day" }>,
+  mark: Extract<CashRecord, { kind: "private" | "shared" }>,
 ) {
   const sources = await customerFlows(
     db,
@@ -362,7 +369,7 @@ export function changeCash(
     if (!caps.canAccessTransactions || !cashCurrency(currency)) throw denied();
     const row = "row" in edit ? edit.row : null;
     const kind = row ? row.source : "day";
-    if (kind === "transaction" || kind === "hawala") throw denied();
+    if (kind === "transaction" || kind === "hawala" || kind === "exchange") throw denied();
     const id = "day" in edit ? cashDayId(currency, edit.day.date) : edit.row.id;
     const state = await find(db, vault, caps, kind, id);
     const token = "day" in edit ? edit.day.token : edit.row.token;
@@ -398,9 +405,56 @@ export function changeCash(
           : { ...base, opening_minor: edit.opening, counted_minor: edit.counted },
         true,
       );
-      if (next.kind !== "day" && !(await stillMatches(db, vault, caps.owner, next)))
+      if ((next.kind === "private" || next.kind === "shared") && !(await stillMatches(db, vault, caps.owner, next)))
         throw changed();
       await put(db, vault, caps.owner, kind, id, { ...state, pending: next, problem: null });
+    }
+    await markBackupChange(db);
+  });
+}
+
+export function changeCashExchange(
+  session: SessionSnapshot,
+  vault: string,
+  edit: CashExchangeDraft | "void" | "discard",
+  original?: CashMovement,
+) {
+  return withBookStore(session, vault, "write", async (db, caps) => {
+    if (!caps.canAccessTransactions || (original && original.source !== "exchange")) throw denied();
+    const id = original?.id ?? randomUUID().toLowerCase();
+    const state = await find(db, vault, caps, "exchange", id);
+    const current = state.sending ?? state.confirmed ?? state.pending;
+    if ((original && (!current || original.token !== cashToken(state))) ||
+      (current && current.kind !== "exchange")) throw changed();
+    if (edit === "discard") {
+      if (!state.problem || !(caps.canCreate || caps.canEdit || caps.canDelete)) throw denied();
+      await put(db, vault, caps.owner, "exchange", id, cashBase(state.confirmed));
+    } else {
+      if ((await getAppMetaInTx(db, exchangeKey(vault))) !== "1") throw denied();
+      if (edit === "void" && !state.confirmed && !state.sending) {
+        if (!current || !(caps.canCreate || caps.canDelete)) throw denied();
+        await put(db, vault, caps.owner, "exchange", id, cashBase(null));
+      } else {
+        if (current?.voided) throw changed();
+        if (edit === "void") {
+          if (!current || !caps.canDelete) throw denied();
+        } else {
+          if (!canWriteCash(caps, state)) throw denied();
+          const enabled = await getEnabledCurrencies(vault);
+          const choices = new Set([...enabled, current?.from_currency, current?.to_currency]);
+          if (!choices.has(edit.from_currency) || !choices.has(edit.to_currency))
+            throw denied();
+        }
+        const next = cashRecord({
+          ...(edit === "void" ? current : edit),
+          kind: "exchange",
+          voided: edit === "void",
+          id,
+          mutation_id: randomUUID().toLowerCase(),
+          revision: state.confirmed?.revision ?? 0,
+        }, true);
+        await put(db, vault, caps.owner, "exchange", id, { ...state, pending: next, problem: null });
+      }
     }
     await markBackupChange(db);
   });
@@ -420,9 +474,12 @@ export function receiveCash(
   records: CashRecord[],
   pull: boolean,
   stockTallies?: string[],
+  supportsExchanges?: boolean,
 ) {
   return withBookStore(session, vault, "sync", async (db, caps) => {
     if (!caps.canAccessTransactions) throw denied();
+    if (supportsExchanges !== undefined)
+      await setAppMetaInTx(db, exchangeKey(vault), supportsExchanges ? "1" : "0");
     if (stockTallies !== undefined) {
       await setAppMetaInTx(db, stockKey(vault), JSON.stringify(stockTallies));
       // A refused or voided append can never move cash. Only retire
@@ -472,7 +529,7 @@ export function nextCash(session: SessionSnapshot, vault: string, skip: Set<stri
     const row = await db.getFirstAsync<StoredCash>(
       `SELECT * FROM book_cashbook m WHERE vault_id=?
     AND account_id IN ('',?) AND pending IS NOT NULL AND problem IS NULL
-    AND (kind='day'
+    AND (kind IN ('day','exchange')
       OR (kind='private' AND EXISTS (SELECT 1 FROM entries e WHERE e.vault_id=m.vault_id AND e.id=m.id))
       OR (kind='shared' AND EXISTS (SELECT 1 FROM tab_entries e JOIN tab_links l ON l.tab_id=e.tab_id
         WHERE l.vault_id=m.vault_id AND e.id=m.id AND e.status<>'pending'
@@ -485,7 +542,9 @@ export function nextCash(session: SessionSnapshot, vault: string, skip: Set<stri
     if (!row) return null;
     const state = decodeCash(row);
     const request = (state.sending ?? state.pending)!;
-    if (!(request.revision ? caps.canEdit : caps.canCreate)) {
+    const permission = cashPermission(request);
+    const permitted = permission === "entry.delete" ? caps.canDelete : permission === "entry.amend" ? caps.canEdit : caps.canCreate;
+    if (!permitted) {
       await put(db, vault, caps.owner, row.kind, row.id, {
         ...state,
         sending: null,
@@ -515,7 +574,7 @@ export function rejectCash(
     // newer edit, a failed count, or a mark waiting for its parent to sync.
     const obsolete =
       conflict &&
-      request.kind !== "day" &&
+      (request.kind === "private" || request.kind === "shared") &&
       state.pending?.mutation_id === request.mutation_id &&
       !(await stillMatches(db, vault, caps.owner, request));
     await put(

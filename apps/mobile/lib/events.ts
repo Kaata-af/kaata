@@ -73,6 +73,7 @@ export type EntryCreatedEvent = EventEnvelope & {
     hawala_change_count?: number;
     bill_balance?: true;
     transfer_side?: "from" | "to";
+    balance_exchange?: "source" | "destination";
     receipt_method?: ReceiptMethod;
     type: EntryType; // 'debt' = I gave; 'payment' = I received
     amount_afn: number; // Major units, up to two decimals; never rescale old events.

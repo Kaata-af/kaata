@@ -138,6 +138,8 @@ import type { MeshConnection } from "./transport-interface";
 const POP_DOMAIN_V3 = "kaata-pop-v3";
 const ENTRY_CURRENCY_EDIT_CAPABILITY = "entry-currency-edit-v1";
 const ENTRY_CURRENCY_EDIT_POP_DOMAIN = "kaata-entry-currency-edit-v1";
+const BALANCE_EXCHANGE_CAPABILITY = "balance-exchange-v1";
+const BALANCE_EXCHANGE_POP_DOMAIN = "kaata-balance-exchange-v1";
 
 // ---------------------------------------------------------------------------
 // Wire schemas
@@ -245,6 +247,7 @@ export type PopProofMessage = {
   // transcript proves feature support without changing their existing PoP.
   // Hello capabilities alone are unauthenticated and can be changed in transit.
   entry_currency_edit_sig?: string;
+  balance_exchange_sig?: string;
 };
 
 // M3.5: the summary is now a per-author VERSION VECTOR — for each author
@@ -912,6 +915,7 @@ export async function runAntiEntropySession(
 type PeerSession = {
   /** Proven by the feature-specific PoP, never trusted from Hello alone. */
   entryCurrencyEdits: boolean;
+  balanceExchanges: boolean;
   deviceId: string;
   devicePubkeyB64: string;
   accountId: string;
@@ -1034,7 +1038,11 @@ async function handshake(conn: MeshConnection, opts: AntiEntropyOptions): Promis
     v: WIRE_VERSION,
     // Older apps combine all amounts into one currency. Refuse that protocol
     // before exchanging any ledger data; both phones need currency support.
-    capabilities: ["multi-currency-v1", ENTRY_CURRENCY_EDIT_CAPABILITY],
+    capabilities: [
+      "multi-currency-v1",
+      ENTRY_CURRENCY_EDIT_CAPABILITY,
+      BALANCE_EXCHANGE_CAPABILITY,
+    ],
     pop_nonce: ourNonceB64,
     ephemeral_x25519_pubkey: ourEphemeralPubB64,
     ...(ourPairNonce ? { pair_nonce: ourPairNonce } : {}),
@@ -1387,6 +1395,9 @@ async function verifyPeerChain(
     v: WIRE_VERSION,
     sig: bytesToB64Url(ourSigBytes),
     entry_currency_edit_sig: bytesToB64Url(ourCurrencyEditSig),
+    balance_exchange_sig: bytesToB64Url(
+      await signWithDeviceKey(buildFeaturePopMessage(BALANCE_EXCHANGE_POP_DOMAIN, ourPopMessage)),
+    ),
   };
   const [, peerProof] = await Promise.all([
     sendMessage(conn, ourProof),
@@ -1447,6 +1458,25 @@ async function verifyPeerChain(
     } catch {
       // Missing/invalid extension behaves exactly like an older app. Ordinary
       // books can still sync; affected books fail closed before ledger data.
+    }
+  }
+
+  let balanceExchanges = false;
+  if (
+    peerHello.capabilities.includes(BALANCE_EXCHANGE_CAPABILITY) &&
+    peerProof.balance_exchange_sig
+  ) {
+    try {
+      const signature = b64UrlDecode(peerProof.balance_exchange_sig);
+      balanceExchanges =
+        signature.length === 64 &&
+        ed.verify(
+          signature,
+          buildFeaturePopMessage(BALANCE_EXCHANGE_POP_DOMAIN, popMsg),
+          claimedPubkeyBytes,
+        );
+    } catch {
+      // An absent or invalid extension does not authorize exchanging these records.
     }
   }
 
@@ -1599,6 +1629,7 @@ async function verifyPeerChain(
 
   return {
     entryCurrencyEdits,
+    balanceExchanges,
     deviceId: claimedDeviceId,
     devicePubkeyB64: claimedPubkeyB64,
     // On the pair path the bound account is the one we DERIVED from the
@@ -1697,22 +1728,33 @@ function buildPopMessageV3(
 }
 
 function buildEntryCurrencyEditPopMessage(popMessage: Uint8Array): Uint8Array {
-  const domain = new TextEncoder().encode(ENTRY_CURRENCY_EDIT_POP_DOMAIN);
+  return buildFeaturePopMessage(ENTRY_CURRENCY_EDIT_POP_DOMAIN, popMessage);
+}
+
+function buildFeaturePopMessage(feature: string, popMessage: Uint8Array): Uint8Array {
+  const domain = new TextEncoder().encode(feature);
   const out = new Uint8Array(domain.length + popMessage.length);
   out.set(domain);
   out.set(popMessage, domain.length);
   return out;
 }
 
-function refuseOutdatedCurrencyPeer(): never {
+function refuseOutdatedCurrencyPeer(feature = "corrected tally currencies"): never {
   emitMeshFailure({ kind: "peer_outdated" } as unknown as MeshFailureEvent);
-  throw new MeshHandshakeError(
-    "Update the other phone before syncing corrected tally currencies",
-    "transport",
-  );
+  throw new MeshHandshakeError(`Update the other phone before syncing ${feature}`, "transport");
 }
 
 function assertBatchCurrencyCompatible(peer: PeerSession, events: WireMeshEvent[]): void {
+  if (
+    !peer.balanceExchanges &&
+    events.some(
+      (event) =>
+        event.event_type === "entry_created" &&
+        !!(event.payload as { balance_exchange?: unknown } | null)?.balance_exchange,
+    )
+  ) {
+    refuseOutdatedCurrencyPeer("customer balance conversions");
+  }
   if (peer.entryCurrencyEdits) return;
   if (
     events.some((event) => {
@@ -1732,8 +1774,25 @@ function assertBatchCurrencyCompatible(peer: PeerSession, events: WireMeshEvent[
 async function assertPeerCurrencyCompatible(vaultId: string, peer: PeerSession): Promise<void> {
   if (isVaultMeshDisabled(vaultId))
     throw new MeshVMCRevokedError("Limited seats require server-filtered access");
-  if (peer.entryCurrencyEdits) return;
   const db = await getDb();
+  if (!peer.balanceExchanges) {
+    const restored = await db.getFirstAsync(
+      `SELECT 1 FROM entries a JOIN entries b ON b.vault_id=a.vault_id AND b.transfer_id=a.transfer_id
+       AND b.transfer_side<>a.transfer_side AND b.relationship_id=a.relationship_id
+       WHERE a.vault_id=? AND a.transfer_id IS NOT NULL LIMIT 1`,
+      vaultId,
+    );
+    const event =
+      restored ??
+      (await db.getFirstAsync(
+        `SELECT 1 FROM event_log WHERE vault_id=? AND event_type='entry_created'
+       AND tombstone_reason IS NULL AND rejected_at IS NULL
+       AND CASE WHEN json_valid(payload_json) THEN json_type(payload_json,'$.balance_exchange') END IS NOT NULL LIMIT 1`,
+        vaultId,
+      ));
+    if (event) refuseOutdatedCurrencyPeer("customer balance conversions");
+  }
+  if (peer.entryCurrencyEdits) return;
   // A fresh snapshot can contain the corrected projection without the older
   // amendment in its tail. This metadata never clears, even after a revert or
   // delete, so it also protects restored books with no amendment history.

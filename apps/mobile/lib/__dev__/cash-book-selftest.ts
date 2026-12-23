@@ -569,7 +569,7 @@ async function run() {
             has_more: records.length > 1,
           });
         }
-        const [resource, kind, id] = endpoint.split("/");
+        const [resource, kind, id] = endpoint.split("?")[0].split("/");
         assert.equal(resource, "cashbook");
         assert.equal(init.method, "PUT");
         const { base_revision, ...body } = JSON.parse(String(init.body));
@@ -743,6 +743,60 @@ async function run() {
   assert.equal(ready.direction, "out");
   await store.receiveCash(session, vault, [{ ...ready, revision: 5 }], false);
   assert.equal((await read()).day.expected, posted.day.expected - 125n);
+  const draft = {
+    from_currency: "USD",
+    to_currency: "AFN",
+    from_minor: 20000,
+    to_minor: 650000,
+    date: transactionDay(end),
+    note: "Exchange at the market",
+  };
+  await assert.rejects(store.changeCashExchange(session, vault, draft), "old backend stays gated");
+  const migrate = source.match(/async function runMigration067[^`]+`([^`]+)`/)?.[1];
+  assert.ok(migrate);
+  sql.exec(migrate);
+  assert.ok(get(await read(), given), "cash marks survive the exchange schema upgrade");
+  await store.receiveCash(session, vault, [], true, [], true);
+  enabled = ["AFN", "USD", "XAU"];
+  const beforeUsd = (await read(draft.date, "USD")).day;
+  const beforeAfn = (await read(draft.date, "AFN")).day;
+  await assert.rejects(store.changeCashExchange(session, vault, { ...draft, to_currency: "USD" }));
+  await assert.rejects(store.changeCashExchange(session, vault, { ...draft, to_currency: "XAU" }));
+  await assert.rejects(store.changeCashExchange(session, vault, { ...draft, to_currency: "EUR" }));
+  await store.changeCashExchange(session, vault, draft);
+  const usd = await read(draft.date, "USD");
+  const afn = await read(draft.date, "AFN");
+  assert.equal(usd.day.exchangeOut, 20000n);
+  assert.equal(usd.day.expected, beforeUsd.expected - 20000n);
+  assert.equal(afn.day.exchangeIn, 650000n);
+  assert.equal(afn.day.expected, beforeAfn.expected + 650000n);
+  assert.equal(afn.day.income, beforeAfn.income);
+  assert.equal(usd.day.spent, beforeUsd.spent);
+  assert.equal((await read(date, "USD")).day.exchangeOut, 0n);
+  assert.equal((await read(date, "AFN")).day.exchangeIn, 0n);
+  const savedExchange = await store.nextCash(session, vault, skip);
+  assert.ok(savedExchange && savedExchange !== "blocked" && savedExchange.kind === "exchange");
+  assert.deepEqual(await store.nextCash(session, vault, skip), savedExchange, "retry freezes both sides");
+  await store.receiveCash(session, vault, [{ ...savedExchange, revision: 6 }], false);
+  const originalExchange = get(await read(draft.date), savedExchange.id);
+  await store.changeCashExchange(session, vault, { ...draft, to_minor: 655000 }, originalExchange);
+  assert.equal((await read(draft.date)).day.exchangeIn, 655000n);
+  await store.receiveCash(session, vault, [model.cashRecord({
+    ...savedExchange, to_minor: 640000, revision: 7, mutation_id: randomUUID(),
+  })], true);
+  const conflicted = await read(draft.date);
+  assert.equal(conflicted.day.exchangeIn, 640000n, "a rejected edit uses the confirmed exchange");
+  assert.ok(get(conflicted, savedExchange.id).problem);
+  await assert.rejects(store.changeCashExchange(session, vault, "void", originalExchange));
+  await store.changeCashExchange(session, vault, "discard", get(conflicted, savedExchange.id));
+  const confirmedExchange = get(await read(draft.date), savedExchange.id);
+  await store.changeCashExchange(session, vault, "void", confirmedExchange);
+  const voidedExchange = await store.nextCash(session, vault, skip);
+  assert.ok(voidedExchange && voidedExchange !== "blocked" && voidedExchange.kind === "exchange" && voidedExchange.voided);
+  await store.receiveCash(session, vault, [{ ...voidedExchange, revision: 8 }], false);
+  assert.equal((await read(draft.date, "USD")).day.expected, beforeUsd.expected);
+  assert.equal((await read(draft.date, "AFN")).day.expected, beforeAfn.expected);
+  assert.equal((await read(draft.date, "AFN")).day.counted, beforeAfn.counted);
   supported = false;
   await tx.writeTransaction(session, vault, {
     ...sale,
@@ -758,7 +812,7 @@ async function run() {
   await assert.rejects(read(), "cash access revoked while syncing must clear access locally");
   sql.close();
   console.log(
-    "PASS cash book: receipts, marks, bills, carry, counts, isolation, permissions, queues and recovery",
+    "PASS cash book: receipts, marks, bills, carry, counts, exchanges, isolation, permissions, queues and recovery",
   );
 }
 void run().catch((error) => {

@@ -12,6 +12,7 @@ import { isMetal } from "./receipt-method";
 import { unjoinedInvitationSql } from "./tabs/history";
 import { bookAccess, TransactionAccessError, withBookStore } from "./transaction-store";
 import {
+  exchangeFits,
   transferNote,
   transferBalances,
   validateTransfer,
@@ -143,7 +144,8 @@ async function checkDraft(
   const rows = await relationships(tx, vaultId, session, draft);
   const from = rows.find((row) => row.person === draft.fromId);
   const to = rows.find((row) => row.person === draft.toId);
-  if (!from || !to || rows.length !== 2) throw new TransferError("changed");
+  if (!from || !to || rows.length !== (draft.exchangeSource ? 1 : 2))
+    throw new TransferError("changed");
   if (from.shared || to.shared) throw new TransferError("shared");
   return { from, to };
 }
@@ -209,10 +211,12 @@ export async function createTransfer(
           currency: side === "from" ? draft.fromCurrency : draft.toCurrency,
           amountAfn: side === "from" ? draft.fromAmount : draft.toAmount,
           occurredAtMs: draft.occurredAtMs,
-          note: transferNote(transferId, side, draft.note, draft.locale),
+          note: transferNote(transferId, side, draft.note, draft.locale, draft.exchangeSource),
         });
         entry.payload.transfer_id = transferId;
         entry.payload.transfer_side = side;
+        if (draft.exchangeSource)
+          entry.payload.balance_exchange = draft.exchangeSource === side ? "source" : "destination";
         return entry;
       });
       await applyLocalEventsAtomically(events, {
@@ -231,6 +235,7 @@ export async function createTransfer(
           if (
             !from ||
             !to ||
+            !exchangeFits(draft, from.balance, to.balance) ||
             (reviewed && (from.balance !== reviewed.from || to.balance !== reviewed.to))
           )
             throw new TransferError("changed");

@@ -1,5 +1,5 @@
 import type { SessionSnapshot } from "./auth";
-import { cashRecord, type CashRecord } from "./cash-book-model";
+import { cashPermission, cashRecord, type CashRecord } from "./cash-book-model";
 import { cashCursor, nextCash, receiveCash, rejectCash } from "./cash-book-store";
 import { transactionUUID } from "./transaction-model";
 import { TransactionAccessError } from "./transaction-store";
@@ -12,12 +12,13 @@ export async function exchangeCash(session: SessionSnapshot, vault: string, requ
   async function pull() {
     let cursor = await cashCursor(session, vault);
     for (;;) {
-      const page = (await request("?after=" + cursor)) as {
+      const page = (await request("?exchanges=1&after=" + cursor)) as {
         records: unknown[];
         has_more: boolean;
         permissions: string[];
         can_access_transactions: boolean;
         stock_tallies?: string[];
+        supports_exchanges?: boolean;
       };
       if (!page?.can_access_transactions) throw new TransactionAccessError();
       if (
@@ -52,24 +53,25 @@ export async function exchangeCash(session: SessionSnapshot, vault: string, requ
           ))
       )
         throw new Error("Invalid cash book stock exclusions");
-      await receiveCash(session, vault, records, true, stock);
-      if (!page.has_more) return page.permissions;
+      await receiveCash(session, vault, records, true, stock, page.has_more ? undefined : page.supports_exchanges === true);
+      if (!page.has_more) return { permissions: page.permissions, exchanges: page.supports_exchanges === true };
     }
   }
-  let permissions = await pull();
+  let access = await pull();
   const skip = new Set<string>();
   for (let count = 0; count < 100; count++) {
     const record = await nextCash(session, vault, skip);
     if (!record) return;
     if (record === "blocked") continue;
     const { kind, id, revision, ...fields } = record;
-    if (!permissions.includes(revision ? "entry.amend" : "entry.create")) {
+    if (kind === "exchange" && !access.exchanges) throw new Error("Cash exchange sync unavailable");
+    if (!access.permissions.includes(cashPermission(record))) {
       await rejectCash(session, vault, record, false);
       continue;
     }
     try {
       const saved = cashRecord(
-        await request("/" + kind + "/" + id, { ...fields, base_revision: revision }),
+        await request("/" + kind + "/" + id + "?exchanges=1", { ...fields, base_revision: revision }),
       );
       if (
         saved.revision <= revision ||
@@ -90,7 +92,7 @@ export async function exchangeCash(session: SessionSnapshot, vault: string, requ
       )
         throw error;
       await rejectCash(session, vault, record, status === 409);
-      if (status === 409 || status === 403) permissions = await pull();
+      if (status === 409 || status === 403) access = await pull();
     }
   }
 }

@@ -1,4 +1,5 @@
 import { toAsciiDigits } from "./digits";
+import { catalogPriceText, type CatalogPrice } from "./exchange-rate";
 import { formatQuantity, parseQuantity, type Product, type StockLine } from "./inventory-model";
 import { parsePrice, sameStock, stockProblem } from "./inventory-view";
 import { fromMinorUnits, toMinorUnits } from "./money";
@@ -24,6 +25,7 @@ import {
 import type { PersonWithBalance } from "./types";
 
 export type BillRow = BookTransaction & { bill: Bill };
+export const BILL_ITEM_LIMIT = 50;
 export const billPaperSizes = ["58mm", "80mm", "A4", "A5", "A6"] as const;
 export type BillPaperSize = (typeof billPaperSizes)[number];
 
@@ -44,6 +46,8 @@ export type DraftLine = {
   quantity: string;
   price: string;
   productId?: string;
+  catalog?: CatalogPrice;
+  priceOverride?: boolean;
   // Only a draft uses this compact editor. The saved line has a real,
   // localized description and quantity one, just like any other sale.
   amountOnly?: boolean;
@@ -58,6 +62,7 @@ export type BillDraft = {
   date: string;
   currency: string;
   items: DraftLine[];
+  rates?: Record<string, string>;
   discount: string;
   // null tracks the total while adding items. An explicit zero means unpaid.
   paid: string | null;
@@ -148,7 +153,35 @@ export function availableBillProducts(products: readonly Product[], items: reado
   );
 }
 
-export function addBillProduct(draft: BillDraft, product: Product, key: number) {
+export function setBillRate(draft: BillDraft, source: string, rate: string): BillDraft {
+  if (source === draft.currency) return draft;
+  const rates = { ...draft.rates, [source]: rate };
+  const items = draft.items.map((line) =>
+    line.catalog?.currency === source && !line.priceOverride
+      ? { ...line, price: catalogPriceText(line.catalog, draft.currency, rate) }
+      : line,
+  );
+  return { ...draft, rates, items };
+}
+
+export function changeBillCurrency(draft: BillDraft, currency: string): BillDraft {
+  if (currency === draft.currency) return draft;
+  const keepPaid = draft.paid === null || (!!draft.paid.trim() && parsePrice(draft.paid) === 0);
+  return {
+    ...draft,
+    currency,
+    rates: undefined,
+    items: draft.items.map((line) => ({
+      ...line,
+      priceOverride: undefined,
+      price: catalogPriceText(line.catalog, currency),
+    })),
+    discount: draft.percent ? draft.discount : "",
+    paid: keepPaid ? draft.paid : "",
+  };
+}
+
+export function addBillProduct(draft: BillDraft, product: Product, key: number, quantity = "1") {
   if (!availableBillProducts([product], draft.items).length) return draft.items;
   // A blank placeholder is replaced, never overwrite a partially typed line.
   const last = draft.items.at(-1);
@@ -160,17 +193,19 @@ export function addBillProduct(draft: BillDraft, product: Product, key: number) 
     (!last.name || last.amountOnly)
       ? draft.items.slice(0, -1)
       : draft.items.map((line) => (line.amountOnly ? { ...line, amountOnly: false } : line));
-  if (keep.length >= 50) return draft.items;
+  if (keep.length >= BILL_ITEM_LIMIT) return draft.items;
+  const line: DraftLine = {
+    ...blankLine(key),
+    productId: product.id,
+    name: product.name,
+    quantity,
+    catalog: { currency: product.currency, minor: product.price_minor },
+  };
   return [
     ...keep,
     {
-      ...blankLine(key),
-      productId: product.id,
-      name: product.name,
-      price:
-        product.currency === draft.currency && product.price_minor
-          ? String(fromMinorUnits(product.price_minor))
-          : "",
+      ...line,
+      price: catalogPriceText(line.catalog, draft.currency, draft.rates?.[product.currency]),
     },
   ];
 }
@@ -293,7 +328,7 @@ export function prepareBill(
     return draft.items[invalid].amountOnly
       ? { error: "invalidTotal" }
       : { error: "invalidItem", line: invalid + 1 };
-  if (!Number.isFinite(subtotal) || !subtotal || items.length > 50)
+  if (!Number.isFinite(subtotal) || !subtotal || items.length > BILL_ITEM_LIMIT)
     return { error: "invalidTotal" };
   if (discount === null || total === null) return { error: "invalidDiscount" };
   if (paid === null || due === null) return { error: "invalidPaid" };
