@@ -324,7 +324,11 @@ export function TransactionEditor(props: {
                               accessibilityState={{ checked: selected }}
                               disabled={busy}
                               onPress={() => {
-                                if (key !== kind && stock.lines.length && (key === "sale" || key === "purchase"))
+                                if (
+                                  key !== kind &&
+                                  stock.lines.length &&
+                                  (key === "sale" || key === "purchase")
+                                )
                                   setAmount("");
                                 setKind(key);
                               }}

@@ -518,8 +518,8 @@ function ChooseProducts({
                         })}
                       </View>
                     )}
-                    {entries.map(
-                      ({
+                    {entries.map((entry) => {
+                      const {
                         d,
                         product,
                         unavailable,
@@ -527,91 +527,88 @@ function ChooseProducts({
                         foreignCatalog,
                         priceText,
                         invalidQuote,
-                      }) => {
-                        const after =
-                          product && line
-                            ? projectedStock(product, previous, line, direction)
-                            : null;
-                        return (
-                          <View style={s.surface} key={d.id}>
-                            <View style={[s.line, rowDir(rtl)]}>
-                              <View style={s.grow}>
-                                <Text style={[s.title, dir]}>{product?.name ?? copy.missing}</Text>
-                                {unavailable ? (
-                                  <Text style={[s.warn, dir]}>{copy.missing}</Text>
-                                ) : (
-                                  product && (
-                                    <Text style={[s.hint, dir]}>
-                                      {copy.onHand + "  " + units(product)}
-                                    </Text>
-                                  )
-                                )}
-                              </View>
-                              <Pressable
-                                style={s.clear}
-                                accessibilityRole="button"
-                                accessibilityLabel={copy.remove}
-                                onPress={() => {
-                                  setDirty(true);
-                                  setDrafts((list) => list.filter((line) => line.id !== d.id));
-                                }}
-                              >
-                                <Ionicons
-                                  name="close-circle-outline"
-                                  size={22}
-                                  color={colors.textSubtle}
-                                />
-                              </Pressable>
+                      } = entry;
+                      const after =
+                        product && line ? projectedStock(product, previous, line, direction) : null;
+                      return (
+                        <View style={s.surface} key={d.id}>
+                          <View style={[s.line, rowDir(rtl)]}>
+                            <View style={s.grow}>
+                              <Text style={[s.title, dir]}>{product?.name ?? copy.missing}</Text>
+                              {unavailable ? (
+                                <Text style={[s.warn, dir]}>{copy.missing}</Text>
+                              ) : (
+                                product && (
+                                  <Text style={[s.hint, dir]}>
+                                    {copy.onHand + "  " + units(product)}
+                                  </Text>
+                                )
+                              )}
                             </View>
-                            {foreignCatalog && (
-                              <Text style={[s.hint, dir]}>
-                                {copy.catalogPrice}{" "}
-                                {ltrIsolate(
-                                  (foreignCatalog.minor
-                                    ? formatTransactionAmount(foreignCatalog.minor)
-                                    : "—") +
-                                    " " +
-                                    foreignCatalog.currency,
-                                )}
-                              </Text>
-                            )}
-                            <View style={[s.pair, rowDir(rtl)]}>
-                              <View style={s.grow}>
-                                <FormField
-                                  label={copy.qty + (product ? " · " + product.unit : "")}
-                                  editable={!product?.archived}
-                                  keyboardType="decimal-pad"
-                                  selectTextOnFocus
-                                  value={d.qty}
-                                  onChangeText={(qty) => update(d.id, { qty })}
-                                  style={LTR_INPUT}
-                                />
-                              </View>
-                              <View style={s.grow}>
-                                <FormField
-                                  label={copy.price + " · " + currency}
-                                  keyboardType="decimal-pad"
-                                  placeholder="0"
-                                  selectTextOnFocus
-                                  value={priceText}
-                                  error={invalidQuote ? copy.rateOutOfRange : null}
-                                  onChangeText={(price) => update(d.id, { price })}
-                                  style={LTR_INPUT}
-                                />
-                              </View>
-                            </View>
-                            {product && after !== null && (
-                              <Text style={[s.hint, dir, after < 0 && s.warn]}>
-                                {copy.after + "  " + units(product, after)}
-                              </Text>
-                            )}
-                            {after !== null && after < 0 && (
-                              <Text style={[s.warn, dir]}>{copy.negative}</Text>
-                            )}
+                            <Pressable
+                              style={s.clear}
+                              accessibilityRole="button"
+                              accessibilityLabel={copy.remove}
+                              onPress={() => {
+                                setDirty(true);
+                                setDrafts((list) => list.filter((line) => line.id !== d.id));
+                              }}
+                            >
+                              <Ionicons
+                                name="close-circle-outline"
+                                size={22}
+                                color={colors.textSubtle}
+                              />
+                            </Pressable>
                           </View>
-                        );
-                      },
-                    )}
+                          {foreignCatalog && (
+                            <Text style={[s.hint, dir]}>
+                              {copy.catalogPrice}{" "}
+                              {ltrIsolate(
+                                (foreignCatalog.minor
+                                  ? formatTransactionAmount(foreignCatalog.minor)
+                                  : "—") +
+                                  " " +
+                                  foreignCatalog.currency,
+                              )}
+                            </Text>
+                          )}
+                          <View style={[s.pair, rowDir(rtl)]}>
+                            <View style={s.grow}>
+                              <FormField
+                                label={copy.qty + (product ? " · " + product.unit : "")}
+                                editable={!product?.archived}
+                                keyboardType="decimal-pad"
+                                selectTextOnFocus
+                                value={d.qty}
+                                onChangeText={(qty) => update(d.id, { qty })}
+                                style={LTR_INPUT}
+                              />
+                            </View>
+                            <View style={s.grow}>
+                              <FormField
+                                label={copy.price + " · " + currency}
+                                keyboardType="decimal-pad"
+                                placeholder="0"
+                                selectTextOnFocus
+                                value={priceText}
+                                error={invalidQuote ? copy.rateOutOfRange : null}
+                                onChangeText={(price) => update(d.id, { price })}
+                                style={LTR_INPUT}
+                              />
+                            </View>
+                          </View>
+                          {product && after !== null && (
+                            <Text style={[s.hint, dir, after < 0 && s.warn]}>
+                              {copy.after + "  " + units(product, after)}
+                            </Text>
+                          )}
+                          {after !== null && after < 0 && (
+                            <Text style={[s.warn, dir]}>{copy.negative}</Text>
+                          )}
+                        </View>
+                      );
+                    })}
                   </>
                 )}
               </View>
