@@ -26,7 +26,7 @@ const en = {
   sell: "Sell on credit",
   collect: "Record cash payment",
   note: "Free demo. Manage stock with Kaata Gold.",
-  heading: "From the shelf to the cash book",
+  heading: "From the stockroom to the cash book",
   about:
     "Choose the goods in your customer’s kaata. When they pay later, record the amount there too. Kaata updates your cash book automatically.",
   questions: [
@@ -79,7 +79,7 @@ const fa: typeof en = {
   sell: "فروش نسیه",
   collect: "ثبت دریافت نقد",
   note: "نمونه رایگان است. مدیریت موجودی با کاتا گولد.",
-  heading: "از الماری تا روزنامچه",
+  heading: "از گدام تا روزنامچه",
   about:
     "در حساب مشتری، جنس را از موجودی انتخاب کنید. وقتی مشتری بعداً پول می‌دهد، مبلغ را در همان حساب ثبت کنید. کاتا روزنامچه را خودکار به‌روز می‌کند.",
   questions: [
@@ -131,7 +131,7 @@ const ps: typeof en = {
   sell: "په پور پلورل",
   collect: "نغدې پیسې ثبت کړئ",
   note: "بېلګه وړیا ده. توکي په کاټه ګولډ کې اداره کړئ.",
-  heading: "له المارۍ تر ورځني دفتره",
+  heading: "له ګدامه تر ورځني دفتره",
   about:
     "د پېرودونکي په حساب کې توکي له زېرمې وټاکئ. کله چې پېرودونکی وروسته پیسې درکوي، اندازه یې په هماغه حساب کې ثبت کړئ. کاټه په خپله د نغدو کتاب تازه کوي.",
   questions: [
