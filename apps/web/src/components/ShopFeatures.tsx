@@ -14,8 +14,8 @@ export function TeamAccess() {
   const { t } = useI18n();
   const [selected, setSelected] = useState(1);
   return (
-    <section id="how" className="market-section">
-      <div id="members">
+    <section id="members" className="market-section">
+      <div>
         <h2 className="market-title">{t("feature.members.title")}</h2>
         <p className="market-copy">{t("feature.members.body")}</p>
         <div className="market-toggle" role="group" aria-label={t("feature.members.eyebrow")}>

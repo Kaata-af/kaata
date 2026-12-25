@@ -1,6 +1,6 @@
 ---
 name: Kaata Home and Download
-description: The bazaar and ledger on Kaata’s two public marketing pages.
+description: The bazaar and ledger on Kaata’s public marketing pages.
 colors:
   action: "#0c0c0c"
   selected: "#171717"
@@ -54,12 +54,12 @@ components:
 
 **The bazaar**
 
-These guidelines apply only to Home (`/`) and Download (`/download`). Keep the styles inside `.marketing` and leave the workspace, sign-in and other pages independent.
+These guidelines cover Home (`/`), Personal, Inventory, Hawala and Download. Keep the styles inside `.marketing` and leave the workspace, sign-in and other pages independent.
 
-A black ink drawing of the bazaar frames the phone. The open sky gives the headline room. The street draws the eye to a real ledger at the counter.
+A black ink drawing of the bazaar frames the example, or the phone on Download. The open sky gives the headline room. The street draws the eye to the counter.
 
 - Daylight white behind the words and street.
-- One upright phone on Home.
+- One example on each landing page. Home shows it on a phone.
 - Official store badges on Download.
 
 ## Colors
@@ -72,7 +72,7 @@ Use the display style for the English Home headline. Download has a slightly sma
 
 ## Layout
 
-Keep the skyline anchored to the bottom of the hero as translations wrap. Center the phone between the stalls at about 27% of desktop width. Below 768px, crop the two sides of the street independently to retain the shopkeeper and cyclist.
+Keep the skyline anchored to the bottom of the hero as translations wrap. On Download, center the phone between the stalls at about 27% of desktop width. Below 768px, crop the two sides of the street there independently to retain the shopkeeper and cyclist.
 
 Feature sections use two equal columns within 72rem. Stack them below 768px and switch from section to compact spacing. Collapse navigation below 1024px.
 
@@ -86,7 +86,7 @@ Round the ends of actions and role selectors. Keep the device corners proportion
 
 ## Components
 
-- **Home** pairs a filled download link with a quieter video link. The role selector changes the explanation. The balance selector changes the displayed account list.
+- **Landing pages** pair one filled button with a quieter link: the video guide on Home, a WhatsApp chat on the others. The example plays by itself until someone takes it over. The role selector on Inventory changes the explanation. The balance selector on Home changes the displayed account list.
 - **AppScreen** frames native Android captures from `apps/web/src/assets/marketing/` with an iPhone-style status bar. Match the home, collect, pay or person view to the page language. Keep the clock on the left in all languages.
 - **Comparison** starts collapsed. Keep Kaata visible alongside all four alternatives on desktop. On narrow screens let readers select one app at a time.
 - **Download** shows both official store badges. On larger desktop screens, center the QR code over the street. On phones, show the app preview.

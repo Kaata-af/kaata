@@ -4,10 +4,16 @@ import { StaticRouter } from "react-router-dom";
 import { AppOpening } from "./components/AppOpening";
 import { I18nProvider, pageWords } from "./lib/i18n";
 import { canonicalHref, isEnglishPath, languageHref, type Lang } from "./lib/language";
+import { shareImage } from "./lib/share-image";
 import { Download } from "./pages/Download";
 import { Hawala } from "./pages/Hawala";
+import { counterCopy } from "./pages/hawala-copy";
 import { Home } from "./pages/Home";
+import { homeCopy } from "./pages/home-copy";
 import { Inventory } from "./pages/Inventory";
+import { stockCopy } from "./pages/inventory-demo-copy";
+import { Personal } from "./pages/Personal";
+import { personalCopy } from "./pages/personal-copy";
 import { Privacy } from "./pages/Privacy";
 import { Terms } from "./pages/Terms";
 
@@ -23,11 +29,18 @@ function escapeHtml(text: string) {
 }
 
 // Replace the shell's existing tags, so crawlers never see two competing previews.
-function withMetadata(document: string, fields: Record<string, string>) {
+// A list fills the tags that repeat, one after the other.
+type Metadata = Record<string, string | string[]>;
+function withMetadata(document: string, fields: Metadata) {
+  const used = new Map<string, number>();
   return document.replace(
     /(<meta\s+(?:name|property)="([^"]+)"\s+content=")[^"]*"/g,
-    (tag, prefix, key) =>
-      Object.hasOwn(fields, key) ? prefix + escapeHtml(fields[key]) + '"' : tag,
+    (tag, prefix, key) => {
+      if (!Object.hasOwn(fields, key)) return tag;
+      const nth = used.get(key) ?? 0;
+      used.set(key, nth + 1);
+      return prefix + escapeHtml([fields[key]].flat()[nth]) + '"';
+    },
   );
 }
 
@@ -45,8 +58,9 @@ writeFileSync(
 
 const pages = [
   { path: "/", Page: Home },
-  { path: "/hawala", Page: Hawala },
+  { path: "/personal", Page: Personal },
   { path: "/inventory", Page: Inventory },
+  { path: "/hawala", Page: Hawala },
   { path: "/download", Page: Download },
   { path: "/privacy", Page: Privacy, title: "Kaata Privacy Policy" },
   { path: "/terms", Page: Terms, title: "Kaata Terms of Service" },
@@ -89,7 +103,7 @@ for (const { path, Page, title } of pages) {
       {
         description: words.description,
         "og:url": address,
-        ...(path === "/hawala" || path === "/inventory" ? sharePreview(path) : {}),
+        ...(legal ? {} : sharePreview(path, lang)),
       },
     ).replace(root, () => `<div id="root">${content}</div>`);
     for (const folder of [base, also]) {
@@ -101,24 +115,33 @@ for (const { path, Page, title } of pages) {
   }
 }
 
-function sharePreview(path: "/hawala" | "/inventory") {
-  const words = pageWords("fa", path);
-  const { version, alt } = {
-    "/hawala": { version: 1, alt: "kaata. همهٔ حواله‌ها در یک دفتر. رایگان امتحان کنید" },
-    "/inventory": { version: 1, alt: "kaata. موجودی و قرض در یک دفتر. نمونه را امتحان کنید" },
-  }[path];
-  const image = `https://kaata.af/og/kaata-${path.slice(1)}-fa-v${version}.png?v=${version}`;
+// What a link to this page shows on WhatsApp and Facebook, in its own language.
+function sharePreview(path: string, lang: Lang): Metadata {
+  // The Dari download link goes around on WhatsApp the most. It keeps the
+  // general preview from the shell.
+  if (path === "/download" && lang === "fa") return {};
+  const { title, description } = pageWords(lang, path);
+  const [page, headline] =
+    path === "/personal"
+      ? (["personal", personalCopy[lang].title] as const)
+      : path === "/inventory"
+        ? (["inventory", stockCopy[lang].title] as const)
+        : path === "/hawala"
+          ? (["hawala", counterCopy[lang].title] as const)
+          : (["home", homeCopy[lang].title] as const);
+  const image = "https://kaata.af/og/" + shareImage(page, lang);
+  const alt = "kaata. " + headline;
+  const locales: Record<Lang, string> = { fa: "fa_AF", ps: "ps_AF", en: "en_US" };
   return {
-    "og:title": words.title,
-    "og:description": words.description,
+    "og:title": title,
+    "og:description": description,
     "og:image": image,
     "og:image:secure_url": image,
     "og:image:alt": alt,
-    "og:image:width": "960",
-    "og:image:height": "504",
-    "og:image:type": "image/png",
-    "twitter:title": words.title,
-    "twitter:description": words.description,
+    "og:locale": locales[lang],
+    "og:locale:alternate": Object.values(locales).filter((locale) => locale !== locales[lang]),
+    "twitter:title": title,
+    "twitter:description": description,
     "twitter:image": image,
     "twitter:image:alt": alt,
   };

@@ -12,7 +12,7 @@
   --tracking: -0.025em;
   --bar: clamp(4rem, 4.4vw, 4.75rem);
 }
-.marketing:dir(rtl) {
+.marketing[dir="rtl"] {
   --heading: "Vazirmatn", sans-serif;
   --tracking: normal;
 }
@@ -150,7 +150,7 @@
   font-size: clamp(3rem, 5.15vw, 5.7rem);
   letter-spacing: var(--tracking);
 }
-.marketing:dir(rtl) :is(h1, .market-title) {
+.marketing[dir="rtl"] :is(h1, .market-title) {
   line-height: 1.35;
 }
 .market-intro p {
@@ -264,15 +264,10 @@
   bottom: calc(var(--device) * 0.02);
   background: #0a0a0a;
 }
-.market-hero > .market-device,
 .install-mobile {
   margin-top: clamp(2rem, 3vw, 3.6rem);
   height: max(calc(var(--device) * 1.58), 42vw);
   max-height: calc(var(--device) * 1.61);
-}
-.market-hero > .market-device {
-  border-end-start-radius: 0;
-  border-end-end-radius: 0;
 }
 .market-hero .market-device {
   animation: market-rise 650ms cubic-bezier(0.16, 1, 0.3, 1);
@@ -571,7 +566,6 @@
     width: 1.42em;
     height: 1.42em;
   }
-  .market-hero > .market-device,
   .install-mobile {
     margin-top: 2rem;
     height: calc(var(--device) * 1.61);
@@ -663,7 +657,6 @@
   .market-actions .market-download {
     padding-inline: 1.4rem;
   }
-  .market-hero > .market-device,
   .install-mobile {
     margin-top: 1.25rem;
   }

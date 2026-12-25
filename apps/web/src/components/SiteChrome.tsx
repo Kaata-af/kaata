@@ -10,8 +10,8 @@ import {
 } from "../env";
 import { campaignDownloadPath, campaignStoreHref, fireStoreClick } from "../lib/analytics";
 import { useI18n, type Lang } from "../lib/i18n";
+import { landingWorkspace, startingPoint, type LandingPage } from "../lib/landing";
 import { currentPhonePlatform } from "../lib/web-phone";
-import { WEB_ROUTES, WORKSPACE_PATHS } from "../lib/web-routes";
 import { openWhatsAppContact } from "../lib/whatsapp";
 import { BrandLogo } from "./BrandLogo";
 import { Button } from "./ui/button";
@@ -19,10 +19,10 @@ import { SelectField } from "./ui/select-field";
 
 export function SiteHeader({
   marketing = false,
-  product,
+  page,
 }: {
   marketing?: boolean;
-  product?: "hawala" | "inventory";
+  page?: LandingPage;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const header = useRef<HTMLElement>(null);
@@ -48,9 +48,9 @@ export function SiteHeader({
   }, [menuOpen]);
   const scrolled = useScrolled(8);
   const { t, lang, setLang } = useI18n();
-  const [device] = useState(currentPhonePlatform);
-  const phone = product ? null : device;
-  const store = phone === "ios" ? "appstore" : phone === "android" ? "play" : null;
+  const [phone] = useState(currentPhonePlatform);
+  // A phone gets the app, the same way as on the page itself.
+  const start = phone && startingPoint(page ?? "home", phone);
 
   return (
     <header
@@ -94,10 +94,9 @@ export function SiteHeader({
         >
           {(
             [
-              [product ? `/${product}#journal` : "/#product", t("nav.product")],
-              ["/hawala", t("nav.hawala")],
-              ["/inventory", t("nav.inventory")],
-              [product ? `/${product}#${product}-demo` : "/#how", t("nav.how")],
+              ["/personal", t("nav.personal")],
+              ["/inventory", t("nav.shop")],
+              ["/hawala", t("nav.sarraf")],
               ["/#pricing", t("nav.pricing")],
               [campaignDownloadPath(), t("nav.download")],
             ] as const
@@ -106,7 +105,7 @@ export function SiteHeader({
               ref={index === 0 ? firstLink : undefined}
               key={to}
               to={to}
-              aria-current={product && to === `/${product}` ? "page" : undefined}
+              aria-current={to === `/${page}` ? "page" : undefined}
               className="text-neutral-600 hover:text-neutral-900 font-medium transition-colors"
             >
               {label}
@@ -153,22 +152,22 @@ export function SiteHeader({
             size="sm"
             className="site-action h-9 rounded-full px-3 text-xs sm:px-4 sm:text-[13px]"
           >
-            {store ? (
+            {start === "play" || start === "appstore" ? (
               <a
-                href={campaignStoreHref(store)}
+                href={campaignStoreHref(start)}
                 target="_blank"
                 rel="noopener noreferrer"
                 referrerPolicy="no-referrer"
-                onClick={() => fireStoreClick(store)}
+                onClick={() => fireStoreClick(start)}
               >
                 {t(marketing ? "nav.getApp" : "nav.downloadApp")}
               </a>
-            ) : phone ? (
+            ) : start === "download" ? (
               <Link to={campaignDownloadPath()}>
                 {t(marketing ? "nav.getApp" : "nav.downloadApp")}
               </Link>
             ) : (
-              <a href={product ? WORKSPACE_PATHS[product] : WEB_ROUTES.workspace}>
+              <a href={landingWorkspace(page)}>
                 {t("nav.web")}
                 {marketing && (
                   <svg
@@ -277,13 +276,18 @@ export function SiteFooter() {
           </h3>
           <ul className="mt-4 space-y-2.5 text-sm text-neutral-500">
             <li>
-              <Link to="/hawala" className="hover:text-neutral-900 transition-colors">
-                {t("nav.hawala")}
+              <Link to="/personal" className="hover:text-neutral-900 transition-colors">
+                {t("nav.personal")}
               </Link>
             </li>
             <li>
               <Link to="/inventory" className="hover:text-neutral-900 transition-colors">
-                {t("nav.inventory")}
+                {t("nav.shop")}
+              </Link>
+            </li>
+            <li>
+              <Link to="/hawala" className="hover:text-neutral-900 transition-colors">
+                {t("nav.sarraf")}
               </Link>
             </li>
             <li>

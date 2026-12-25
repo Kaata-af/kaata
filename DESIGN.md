@@ -65,9 +65,19 @@ Don't:
   Do:
 - Do keep the status bar and amounts readable inside the phone frame.
 - Do give keyboard focus a dark 2px outline with 4px clearance.
-  Components (8): Home, AppScreen, Comparison, Download, Video guide, Role selector, Example account, Feature disclosure
+  Components (8): Landing pages, AppScreen, Comparison, Download, Video guide, Role selector, Example account, Feature disclosure
   Map: apps/web/src/assets/marketing/
   Full: .impeccable/design-full.md (read a section when you need its detail)
+
+## Landing pages
+
+Home, Personal, Inventory and Hawala share a layout (`components/Landing.tsx`) and a way to show an example (`components/Demo.tsx`). Each has its own reader and its own words. [Landing pages](docs/web-landing-pages.md) has the addresses, the ad links and the rules for the text.
+
+- **First screen:** what the reader gains, one sentence, one black button and a quiet second link. The ink street stands behind the example. Where it reaches the headline, a white glow keeps the words clear of it.
+- **Example:** it starts by itself while it is on screen and stops for good when someone touches it. Every amount can be typed over. The first scene also stands finished in the page as it arrives, and stays that way for people who asked for less motion. The example never changes height while it plays.
+- **Kaata sheets:** two pages of a kaata sit at the sides of the paper they are written from, on the app's graph paper. Green is what comes to you, rose is what you owe, and the cash book stays gray. On a phone both move below the paper, side by side.
+- **Below it:** three gains with a small picture each, three steps, the questions people ask and the same button again.
+- These pages stay light, also for someone who uses the workspace in the dark.
 
 ## Web workspace
 

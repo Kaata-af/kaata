@@ -28,31 +28,29 @@ const en = {
 
   // Header / nav
   "nav.menu": "Menu",
-  "nav.product": "Features",
-  "nav.how": "How it works",
+  "nav.personal": "For yourself",
+  "nav.shop": "For shops",
+  "nav.sarraf": "For sarrafs",
   "nav.download": "Download",
   "nav.getApp": "Get the app",
   "nav.downloadApp": "Download the app",
   "nav.web": "Kaata Web",
-  "nav.hawala": "Hawala",
-  "nav.inventory": "Inventory",
   "nav.pricing": "Pricing",
 
-  "hawala.title": "Kaata — Free Hawala journal",
-  "hawala.sub":
-    "Record hawalas in cash or on account, track commission and share a slip with your customer. Kaata keeps the records and does not send money.",
-
-  "inventory.title": "Kaata Gold — Inventory and credit sales",
+  // Each public page: its browser title, and the line under its headline that
+  // search engines show as well. The rest of a page's text is beside the page.
+  "home.title": "Kaata — A free credit book for shops and homes",
+  "home.sub":
+    "When the shopkeeper writes something in your account, you get a message with the amount. Everyone at home sees it too.",
+  "personal.title": "Kaata — Free notes for personal loans",
+  "personal.sub":
+    "Who did you lend to? Who did you borrow from? Write it once. Kaata keeps the balance with each person.",
+  "inventory.title": "Kaata — Bills, stock and customer credit in one place",
   "inventory.sub":
-    "Try a free demo. Record one credit sale to update stock and the customer’s balance together. Managing your own inventory requires Kaata Gold.",
-
-  // Hero
-  "hero.title": "One ledger for your whole shop.",
-  "hero.screen": "Kaata showing Bahar Market’s sample customer balances",
-  "hero.sub":
-    "Share your shop’s accounts with your team. Choose who can view, add or edit entries.",
-  "hero.guide": "Watch the guide",
-  "hero.cta": "Download for free",
+    "The goods leave your stockroom, the cash goes in your cash book, and the credit goes on that customer’s account.",
+  "hawala.title": "Kaata — A free hawala journal for sarrafs",
+  "hawala.sub":
+    "Write a hawala once. Kaata works out your commission, your cash and your account with every sarraf, and makes the slip for your customer.",
 
   // Pricing
   "pricing.eyebrow": "Simple pricing",
@@ -116,6 +114,7 @@ const en = {
   "feature.open": "See Farhad’s account",
   "feature.back": "Back to balances",
   "feature.title": "From a sale to a settled account.",
+  "feature.home": "Kaata showing Bahar Market’s sample customer balances",
   "feature.person": "Farhad’s example account in Kaata with 14,600 AFN left to collect",
   "feature.offline.eyebrow": "Offline entries",
   "feature.offline.body":
@@ -201,12 +200,8 @@ const en = {
   "comparison.feature.freeNoTrial": "Free ledger with no time limit",
   "comparison.feature.csv": "Export ledger data as CSV",
 
-  // Final CTA
-  "cta.title": "Start your shop’s ledger today.",
-  "cta.sub": "Get Kaata free on your phone. No payment card needed.",
-
   // Footer
-  "footer.tagline": "A shared ledger for shopkeepers. Built in Kabul.",
+  "footer.tagline": "A ledger for homes, shops and sarrafs. Built in Kabul.",
   "footer.product": "Product",
   "footer.download": "Download",
   "footer.how": "How it works",
@@ -302,38 +297,35 @@ const fa: Record<keyof typeof en, string> = {
   "brand.wordmark": "کاتا.",
 
   "nav.menu": "فهرست",
-  "nav.product": "امکانات",
-  "nav.how": "طرز کار",
+  "nav.personal": "برای خودتان",
+  "nav.shop": "برای دکان",
+  "nav.sarraf": "برای صرافی",
   "nav.download": "دانلود",
   "nav.getApp": "دریافت اپ",
   "nav.downloadApp": "دانلود اپ",
   "nav.web": "کاتای وب",
-  "nav.hawala": "حواله",
-  "nav.inventory": "موجودی",
   "nav.pricing": "قیمت‌ها",
 
-  "hawala.title": "کاتا — روزنامچهٔ رایگان حواله",
-  "hawala.sub":
-    "حواله‌ها را نقدی یا در حساب ثبت کنید، کمیشن را حساب کنید و رسید را برای مشتری بفرستید. کاتا پول نمی‌فرستد.",
-
-  "inventory.title": "کاتا گولد — موجودی و فروش قرضی",
+  "home.title": "کاتا — دفتر قرض دکان و خانه، به همیشه رایگان",
+  "home.sub":
+    "دکاندار که چیزی در حساب‌تان بنویسد، همان لحظه در تلفون‌تان پیام می‌آید که چقدر رسید. تمام خانه خبر می‌شود.",
+  "personal.title": "کاتا — دفتر قرض‌های شخصی، به همیشه رایگان",
+  "personal.sub":
+    "به کی دادید، از کی گرفتید؟ یک بار بنویسید. کاتا باقی‌ماندهٔ هر نفر را نگه می‌دارد.",
+  "inventory.title": "کاتا — بل، گدام و قرض مشتری در یک جا",
   "inventory.sub":
-    "در نمونهٔ رایگان ببینید چطور با یک بار ثبت فروش قرضی، موجودی جنس و حساب مشتری تغییر می‌کند. برای مدیریت موجودی به کاتا گولد نیاز دارید.",
-
-  // Hero
-  "hero.title": "یک دفتر حساب برای تمام دکان",
-  "hero.screen": "بیلانس مشتری‌های نمونۀ بهار مارکیت در کاتا",
-  "hero.sub":
-    "حساب‌های دکان را با همکاران‌تان شریک کنید. خودتان تعیین کنید کی حساب‌ها را ببیند، ثبت کند یا تغییر بدهد.",
-  "hero.guide": "ویدیوی راهنما",
-  "hero.cta": "دانلود رایگان",
+    "با هر بل، جنس از گدام کم می‌شود، پول نقد به روزنامچه می‌رود و قرض به حساب همان مشتری.",
+  "hawala.title": "کاتا — دفتر رایگان حواله برای صرافان",
+  "hawala.sub":
+    "حواله را یک بار بنویسید. کاتا کمیشن، پول نقد و حساب هر صراف را جور می‌کند و رسید مشتری را می‌سازد.",
 
   // Pricing
   "pricing.eyebrow": "قیمت‌گذاری ساده",
   "pricing.title": "حساب‌های روزمره‌تان را رایگان ثبت کنید.",
   "pricing.banner.title": "کاتا گولد چه امکانات بیشتری دارد؟",
-  "pricing.body": "مشتریان، بل و روزنامچهٔ شما همیشه رایگان است. گولد حساب گدام را هم نگه می‌دارد.",
-  "pricing.free.badge": "همیشه رایگان",
+  "pricing.body":
+    "مشتریان، بل و روزنامچهٔ شما به همیشه رایگان است. گولد حساب گدام را هم نگه می‌دارد.",
+  "pricing.free.badge": "به همیشه رایگان",
   "pricing.free.name": "کاتا رایگان",
   "pricing.free.currency": "افغانی",
   "pricing.free.period": "بدون محدودیت زمانی",
@@ -389,6 +381,7 @@ const fa: Record<keyof typeof en, string> = {
   "feature.open": "حساب فرهاد را ببینید",
   "feature.back": "برگشت به باقی‌مانده‌ها",
   "feature.title": "از فروش تا تصفیۀ حساب",
+  "feature.home": "بیلانس مشتری‌های نمونۀ بهار مارکیت در کاتا",
   "feature.person": "حساب نمونۀ فرهاد در کاتا با ۱۴٬۶۰۰ افغانی باقی‌ماندۀ قابل وصول",
   "feature.offline.eyebrow": "ثبت بدون انترنت",
   "feature.offline.body":
@@ -476,12 +469,8 @@ const fa: Record<keyof typeof en, string> = {
   "comparison.feature.freeNoTrial": "دفتر حساب رایگان بدون محدودیت زمانی",
   "comparison.feature.csv": "خروجی CSV از معلومات دفتر حساب",
 
-  // Final CTA
-  "cta.title": "دفتر حساب دکان‌تان را امروز باز کنید.",
-  "cta.sub": "حساب‌تان را در تلفون رایگان شروع کنید. به کارت پرداخت نیاز نیست.",
-
   // Footer
-  "footer.tagline": "دفتر حساب مشترک برای دکانداران. ساخت کابل.",
+  "footer.tagline": "دفتر حساب برای خانه، دکان و صرافی. ساخت کابل.",
   "footer.product": "محصول",
   "footer.download": "دانلود",
   "footer.how": "طرز کار",
@@ -577,30 +566,26 @@ const fa: Record<keyof typeof en, string> = {
 const ps: Record<keyof typeof en, string> = {
   "brand.wordmark": "کاټه.",
   "nav.menu": "مېنو",
-  "nav.product": "ځانګړنې",
-  "nav.how": "څنګه کار کوي",
+  "nav.personal": "ستاسو لپاره",
+  "nav.shop": "د دوکان لپاره",
+  "nav.sarraf": "د صرافۍ لپاره",
   "nav.download": "ښکته کول",
   "nav.getApp": "اپ ترلاسه کړئ",
   "nav.downloadApp": "اپ ښکته کړئ",
-  "nav.web": "کاتا وېب",
-  "nav.hawala": "حواله",
-  "nav.inventory": "توکي",
+  "nav.web": "کاټه وېب",
   "nav.pricing": "بیې",
 
-  "hawala.title": "کاټه — د حوالو وړیا ورځنی دفتر",
-  "hawala.sub":
-    "حوالې په نغدو یا په حساب کې ثبت کړئ، کمېشن حساب کړئ او رسید له پېرودونکي سره شریک کړئ. کاټه پیسې نه لېږي.",
-
-  "inventory.title": "کاټه ګولډ — د توکو موجودي او په پور پلور",
+  "home.title": "کاټه — د دوکان او کور لپاره د پور وړیا دفتر",
+  "home.sub":
+    "چې دوکاندار ستاسو په حساب کې څه ولیکي، هماغه شېبه ستاسو موبایل ته پیغام راځي چې څومره شول. ټول کور خبرېږي.",
+  "personal.title": "کاټه — د شخصي پورونو وړیا یادښت",
+  "personal.sub": "چاته مو ورکړل، له چا مو واخیستل؟ یو ځل یې ولیکئ. کاټه د هر کس پاتې پیسې ساتي.",
+  "inventory.title": "کاټه — بل، ګدام او د پېرودونکي پور په یوه ځای کې",
   "inventory.sub":
-    "په وړیا بېلګه کې وګورئ چې د پور پلور په یو ځل ثبت سره د توکو موجودي او د پېرودونکي حساب څنګه بدلېږي. د موجودۍ د مدیریت لپاره کاټه ګولډ ته اړتیا لرئ.",
-
-  "hero.title": "ستاسو د ټول دوکان لپاره یو حساب کتاب",
-  "hero.screen": "په کاټه کې د بهار مارکېټ د بېلګې پېرودونکو پاتې حسابونه",
-  "hero.sub":
-    "د خپل دوکان حسابونه له خپلې ډلې سره شریک کړئ. تاسو ټاکئ چې څوک راکړې ورکړې لیدلای، زیاتولای یا سمولای شي.",
-  "hero.guide": "لارښود وګورئ",
-  "hero.cta": "وړیا یې ښکته کړئ",
+    "له هر بل سره توکي له ګدامه کمېږي، نغدې پیسې ورځني دفتر ته ځي او پور د هماغه پېرودونکي حساب ته.",
+  "hawala.title": "کاټه — د صرافانو لپاره د حوالو وړیا دفتر",
+  "hawala.sub":
+    "حواله یو ځل ولیکئ. کاټه مو کمېشن، نغدې پیسې او له هر صراف سره حساب برابروي او د پېرودونکي رسید جوړوي.",
 
   // Pricing
   "pricing.eyebrow": "ساده بیې",
@@ -661,6 +646,7 @@ const ps: Record<keyof typeof en, string> = {
   "feature.open": "د فرهاد حساب وګورئ",
   "feature.back": "پاتې حسابونو ته ستنېدل",
   "feature.title": "له پلور نه تر حساب پاکولو پورې",
+  "feature.home": "په کاټه کې د بهار مارکېټ د بېلګې پېرودونکو پاتې حسابونه",
   "feature.person": "په کاټه کې د فرهاد د حساب بېلګه، ۱۴٬۶۰۰ افغانۍ یې لا پاتې دي",
   "feature.offline.eyebrow": "بې انټرنېټه ثبت",
   "feature.offline.body":
@@ -743,9 +729,7 @@ const ps: Record<keyof typeof en, string> = {
   "comparison.feature.withoutAccount": "له نوم‌لیکنې پرته پیل",
   "comparison.feature.freeNoTrial": "وړیا حساب کتاب د وخت له محدودیت پرته",
   "comparison.feature.csv": "د حساب معلومات په CSV کې صادرول",
-  "cta.title": "نن د خپل دوکان حساب پیل کړئ.",
-  "cta.sub": "په موبایل کې وړیا حساب کتاب پیل کړئ. د پیسو کارت ته اړتیا نشته.",
-  "footer.tagline": "د دوکاندارانو لپاره ګډ حساب کتاب. په کابل کې جوړه شوې.",
+  "footer.tagline": "د کور، دوکان او صرافۍ لپاره د حساب دفتر. په کابل کې جوړه شوې.",
   "footer.product": "کاټه",
   "footer.download": "ښکته کول",
   "footer.how": "څنګه کار کوي",
@@ -834,21 +818,16 @@ const ps: Record<keyof typeof en, string> = {
 
 export const TABLES = { en, fa, ps };
 
-const PAGE_TITLES: Record<Lang, string> = {
-  en: "Kaata — One ledger for your whole shop",
-  fa: "کاتا — یک دفتر حساب برای تمام دکان",
-  ps: "کاټه — ستاسو د ټول دوکان لپاره یو حساب کتاب",
-};
-
 export type TKey = keyof typeof en;
 
 /** The title and the search description of a public page. */
 export function pageWords(lang: Lang, path: string) {
-  const page = (["download", "hawala", "inventory"] as const).find((slug) => path === "/" + slug);
+  const page =
+    (["personal", "inventory", "hawala", "download"] as const).find(
+      (slug) => path === "/" + slug,
+    ) ?? "home";
   const copy = TABLES[lang];
-  return page
-    ? { title: copy[`${page}.title`], description: copy[`${page}.sub`] }
-    : { title: PAGE_TITLES[lang], description: copy["hero.sub"] };
+  return { title: copy[`${page}.title`], description: copy[`${page}.sub`] };
 }
 
 export function savedLanguage(): string | null {

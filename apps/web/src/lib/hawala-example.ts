@@ -1,65 +1,93 @@
-import { normalizeAmountInput, parseAmountInput } from "../../../mobile/lib/money";
-import { makeHawala, hawalaAmounts, hawalaSlip, hawalaMessage } from "./web-hawala";
+import { ungroup } from "./example-amounts";
+import {
+  hawalaAmounts,
+  hawalaCashDeltas,
+  hawalaDeltas,
+  hawalaSlip,
+  makeHawala,
+} from "./web-hawala";
+import { parseAmountInput } from "../../../mobile/lib/money";
 
-export const exampleCurrencies = ["AFN", "USD", "PKR"];
-export const initialHawala = {
-  sender: "Ahmad",
-  recipient: "Farid",
-  senderAmount: "15,000",
-  recipientAmount: "14,900",
-  currency: "AFN",
-  reversed: false,
+// One day at a counter in Kabul. A colleague in Herat pays out the first
+// hawala and sends the second, so both of them go on that one account.
+export const sampleHawalas = {
+  sent: { number: "1042", pays: "25,000", gets: "24,900" },
+  received: { number: "1043", pays: "10,050", gets: "10,000" },
+} as const;
+export type SampleDirection = keyof typeof sampleHawalas;
+export type SampleAmounts = { pays: string; gets: string };
+
+const colleague = {
+  name: "صراف هرات",
+  phone: "",
+  relationship_id: "00000000-0000-0000-0000-00000000000a",
+  settlement: "ledger" as const,
 };
+const customer = (name: string) => ({ name, phone: "", settlement: "cash" as const });
 
-export type Example = typeof initialHawala;
-
-// Accept correctly grouped amounts when pasting the demo’s formatted figures.
-function ungroup(text: string) {
-  const raw = normalizeAmountInput(text);
-  return /^[1-9]\d{0,2}(?:[,٬]\d{3})+(?:\.\d{0,2})?$/.test(raw) ? raw.replace(/[,٬]/g, "") : raw;
-}
-
-export function calculateExample(fields: Example) {
-  const senderAmount = ungroup(fields.senderAmount);
-  const recipientAmount = ungroup(fields.recipientAmount);
+/** What one hawala does to the till and to the colleague's account. */
+export function sampleHawala(direction: SampleDirection, { pays, gets }: SampleAmounts) {
+  const senderAmount = ungroup(pays);
+  const recipientAmount = ungroup(gets);
   const paid = parseAmountInput(senderAmount);
   const payout = parseAmountInput(recipientAmount);
-  if (!paid) return { error: "senderAmount" } as const;
-  if (!payout) return { error: "recipientAmount" } as const;
+  if (!paid) return { error: "pays" } as const;
+  if (!payout) return { error: "gets" } as const;
   if (payout > paid) return { error: "excess" } as const;
-  for (const side of ["sender", "recipient"] as const) {
-    if (
-      !fields[side].trim() ||
-      fields[side].length > 48 ||
-      /[\p{Cc}\p{Cs}\u2028-\u202e\u2066-\u2069]/u.test(fields[side])
-    )
-      return { error: side } as const;
-  }
+  const sent = direction === "sent";
   // The public example never creates a workspace, reserves a slip number, or writes a record.
   const row = makeHawala(
     {
       id: "00000000-0000-0000-0000-000000000001",
-      number: "DEMO-1042",
-      direction: "sent",
-      origin: fields.reversed ? "هرات" : "کابل",
-      destination: fields.reversed ? "کابل" : "هرات",
+      number: sampleHawalas[direction].number,
+      direction,
+      origin: sent ? "کابل" : "هرات",
+      destination: sent ? "هرات" : "کابل",
       district: "",
-      sender: { name: fields.sender, phone: "" },
-      recipient: { name: fields.recipient, phone: "" },
+      sender: sent ? customer("احمد") : colleague,
+      recipient: sent ? colleague : customer("زهرا"),
       amountMode: "sides",
       amount: "",
       senderAmount,
       recipientAmount,
-      currency: fields.currency,
-      occurred_at_ms: Date.UTC(2026, 10, 14, 8),
+      currency: "AFN",
+      occurred_at_ms: Date.UTC(2026, 11, 26, 8),
     },
-    exampleCurrencies,
+    ["AFN"],
   );
-  return { amounts: hawalaAmounts(row), row };
+  const [cash] = hawalaCashDeltas(null, row);
+  const [account] = hawalaDeltas(null, row);
+  return {
+    commission: hawalaAmounts(row).commission,
+    /** Into the till, or out of it. */
+    cash: cash.cash_in - cash.cash_out,
+    /** Above zero the colleague owes you, below it you owe them. */
+    account: account.amount_minor,
+  };
 }
 
-export const sampleNotice = "نمونهٔ آموزشی کاتا — اعتبار مالی ندارد";
-
-export function exampleSlip(row: ReturnType<typeof makeHawala>) {
-  return { slip: hawalaSlip(row), message: sampleNotice + "\n" + hawalaMessage(row) };
+/** The slip the first customer takes home. It never shows the commission. */
+export function sampleSlip() {
+  const { number, pays, gets } = sampleHawalas.sent;
+  return hawalaSlip(
+    makeHawala(
+      {
+        id: "00000000-0000-0000-0000-000000000001",
+        number,
+        direction: "sent",
+        origin: "کابل",
+        destination: "هرات",
+        district: "",
+        sender: customer("احمد"),
+        recipient: customer("فرید"),
+        amountMode: "sides",
+        amount: "",
+        senderAmount: ungroup(pays),
+        recipientAmount: ungroup(gets),
+        currency: "AFN",
+        occurred_at_ms: Date.UTC(2026, 11, 26, 8),
+      },
+      ["AFN"],
+    ),
+  );
 }

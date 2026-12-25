@@ -8,6 +8,15 @@ import { createElement as el } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { StaticRouter } from "react-router-dom";
 
+const section = (html, id) =>
+  html.match(new RegExp(`<section\\b[^>]*id="${id}"[^>]*>([\\s\\S]*?)</section>`))[1];
+// The text of a piece of the page, the way someone reads it.
+const words = (html) =>
+  html
+    .replace(/<\/?bdi[^>]*>/g, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+
 test("marketing pages render through Vite with localized app captures", async (t) => {
   // Vite's SSR module loader and node:test's scoped getter mocks need Node.
   // Run the same suite when invoked as part of the wider Bun test command.
@@ -25,10 +34,15 @@ test("marketing pages render through Vite with localized app captures", async (t
   });
   t.after(() => vite.close());
   const { Home } = await vite.ssrLoadModule("/src/pages/Home.tsx");
+  const { homeCopy } = await vite.ssrLoadModule("/src/pages/home-copy.ts");
+  const { siteCopy } = await vite.ssrLoadModule("/src/pages/site-copy.ts");
+  const { Personal } = await vite.ssrLoadModule("/src/pages/Personal.tsx");
+  const { personalCopy } = await vite.ssrLoadModule("/src/pages/personal-copy.ts");
   const { Hawala } = await vite.ssrLoadModule("/src/pages/Hawala.tsx");
   const { counterCopy } = await vite.ssrLoadModule("/src/pages/hawala-copy.ts");
   const { Inventory } = await vite.ssrLoadModule("/src/pages/Inventory.tsx");
   const { stockCopy } = await vite.ssrLoadModule("/src/pages/inventory-demo-copy.ts");
+  const { contactHref } = await vite.ssrLoadModule("/src/lib/whatsapp.ts");
   const { Download } = await vite.ssrLoadModule("/src/pages/Download.tsx");
   const { AppScreen } = await vite.ssrLoadModule("/src/components/Marketing.tsx");
   const { I18nProvider, TABLES } = await vite.ssrLoadModule("/src/lib/i18n.tsx");
@@ -45,7 +59,7 @@ test("marketing pages render through Vite with localized app captures", async (t
   assert.equal(linkedIn, "https://www.linkedin.com/company/145638225/");
 
   const location = new URL("https://kaata.af/download?s=bill_share");
-  globalThis.window = { location };
+  globalThis.window = { location, matchMedia: () => ({ matches: false }) };
   t.after(() => delete globalThis.window);
   function render(content) {
     return renderToStaticMarkup(
@@ -62,11 +76,23 @@ test("marketing pages render through Vite with localized app captures", async (t
       location.pathname = "/";
       t.mock.getter(globalThis, "navigator", () => ({ languages: [lang], userAgent: "Desktop" }));
       const html = render(el(Home));
-      assert.ok(html.includes(TABLES[lang]["hero.title"]));
-      const hawalaLink = html.match(/<a\b[^>]*href="\/hawala"[^>]*>([\s\S]*?)<\/a>/);
-      assert.ok(hawalaLink?.[1].includes(TABLES[lang]["nav.hawala"]));
-      const inventoryLink = html.match(/<a\b[^>]*href="\/inventory"[^>]*>([\s\S]*?)<\/a>/);
-      assert.ok(inventoryLink?.[1].includes(TABLES[lang]["nav.inventory"]));
+      const { title, doors, demo } = homeCopy[lang];
+      assert.match(html, new RegExp(`<h1>${title}</h1>`));
+      // The menu names the reader, and the page has a door for each of them.
+      for (const [page, label] of [
+        ["personal", "nav.personal"],
+        ["inventory", "nav.shop"],
+        ["hawala", "nav.sarraf"],
+      ]) {
+        const links = [...html.matchAll(new RegExp(`<a\\b[^>]*href="/${page}"[^>]*>(.*?)</a>`, "g"))];
+        assert.ok(links[0][1].includes(TABLES[lang][label]), page);
+        assert.ok(links.some(([, text]) => text.includes(doors[page].title)), page);
+      }
+      // Flour on top of what was owed before, on everyone's phone at once.
+      const example = section(html, "home-demo");
+      assert.ok(words(example).includes(`${demo.owe} 2,950 ${siteCopy[lang].currency}`));
+      assert.ok(words(example).includes(demo.notice.replace("{amount}", "(−1,700 AFN)")));
+      assert.equal(words(example).split(demo.told).length - 1, demo.family.length);
       assert.ok(html.includes(`dir="${lang === "en" ? "ltr" : "rtl"}"`));
       assert.ok(html.includes('href="/download?s=bill_share"'));
       assert.ok(html.includes(`src="/src/assets/marketing/home-${lang}.webp"`));
@@ -96,51 +122,72 @@ test("marketing pages render through Vite with localized app captures", async (t
     assert.equal(rows.length, COMPARISON_ROWS.length);
   });
 
-  function renderProduct(t, lang, product, Page) {
-    location.pathname = "/" + product;
-    t.mock.getter(globalThis, "navigator", () => ({
-      languages: [lang],
-      userAgent: "Android Mobile",
-    }));
-    const html = render(el(Page));
+  // Every page an ad can open: its own words, a finished example without a
+  // link out of it, and one button for the device that opened it.
+  function renderLanding(t, lang, page, Page, copy) {
+    location.pathname = "/" + page;
+    let html;
+    for (const [userAgent, header, main] of [
+      ["Android Mobile", "https://play.google.com/", "https://play.google.com/"],
+      ["iPhone", ...Array(2).fill(page === "hawala" ? "/app/hawala" : "https://apps.apple.com/")],
+      page === "personal"
+        ? ["Desktop", "/app", "/download?s=bill_share"]
+        : ["Desktop", `/app/${page}`, `/app/${page}`],
+    ]) {
+      t.mock.getter(globalThis, "navigator", () => ({ languages: [lang], userAgent }));
+      html = render(el(Page));
+      const start = html.match(/<a class="market-download" href="([^"]*)"/)[1];
+      const action = html.match(/<a[^>]*class="[^"]*site-action[^"]*"[^>]*>/)[0];
+      assert.ok(start.startsWith(main), `${userAgent}: ${start}`);
+      assert.ok(action.includes(`href="${header}`), `${userAgent}: ${action}`);
+    }
     assert.ok(html.includes(`lang="${lang}" dir="${lang === "en" ? "ltr" : "rtl"}"`));
-    // On phones each product should still open its own web tool instead of a store.
-    const header = html.match(/<header\b[^>]*>([\s\S]*?)<\/header>/)[1];
-    const main = html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/)[1];
-    assert.ok(header.includes(`href="/${product}#${product}-demo"`));
-    assert.ok(header.includes(`href="/app/${product}"`));
-    assert.ok(main.includes(`href="/app/${product}"`));
-    return main;
+    assert.match(html, new RegExp(`<h1>${copy.title}</h1>`));
+    // A question reaches a person, and says which page it is about.
+    assert.ok(html.includes(`href="${contactHref(copy.ask)}"`));
+    for (const { title } of [...copy.gains.points, ...copy.steps.points])
+      assert.ok(html.includes(`<h3>${title}</h3>`), title);
+    const demo = section(html, `${page}-demo`);
+    assert.doesNotMatch(demo, /(?:href|action)=/i);
+    assert.ok(demo.includes(copy.demo.note));
+    return demo;
   }
+  const values = (html) => [...html.matchAll(/<input\b[^>]*value="([^"]*)"/g)].map(([, text]) => text);
 
   for (const lang of ["en", "fa", "ps"]) {
-    await t.test(`Hawala offers a local demo and links to the web journal in ${lang}`, (t) => {
-      const main = renderProduct(t, lang, "hawala", Hawala);
-      assert.ok(main.includes(counterCopy[lang].title));
-      const demo = main.match(/id="hawala-demo"[^>]*>([\s\S]*?)<\/section>/)[1];
-      assert.ok(demo.includes(counterCopy[lang].sample));
-      assert.doesNotMatch(demo, /(?:href|action)="(?:https?:|whatsapp:|tg:)/i);
-      assert.match(demo, /<input\b[^>]*value="15,?000"/);
-      assert.match(demo, /<input\b[^>]*value="14,?900"/);
-      const commission = demo.match(/<output\b[^>]*>([\s\S]*?)<\/output>/)[1];
-      assert.equal(commission.replace(/<[^>]+>/g, "").trim(), "100 AFN");
+    const currency = siteCopy[lang].currency;
+    await t.test(`Hawala shows a sent hawala in the till and on the account in ${lang}`, (t) => {
+      const { demo } = counterCopy[lang];
+      const html = renderLanding(t, lang, "hawala", Hawala, counterCopy[lang]);
+      assert.deepEqual(values(html), ["25,000", "24,900"]);
+      const text = words(html);
+      assert.ok(text.includes(`${demo.commission} 100 ${currency}`));
+      assert.ok(text.includes(`${demo.till} 25,000 ${currency}`));
+      assert.ok(text.includes(`${demo.owe} 24,900 ${currency}`));
     });
 
-    await t.test(`Inventory opens with a sample credit sale in ${lang}`, (t) => {
-      const main = renderProduct(t, lang, "inventory", Inventory);
-      const copy = stockCopy[lang];
-      assert.ok(main.includes(copy.title));
-      const demo = main.match(/id="inventory-demo"[^>]*>([\s\S]*?)<\/section>/)[1];
-      assert.ok(demo.includes(copy.note));
-      for (const item of Object.values(copy.items)) assert.ok(demo.includes(item.name), item.name);
-      const text = demo.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-      const rice = copy.items.rice;
-      assert.ok(text.includes(`1,650 AFN / ${rice.unit}`));
-      assert.ok(text.includes(`2 ${rice.plural}`));
-      assert.ok(text.includes(`${copy.left} 18 ${rice.plural}`));
-      assert.ok(text.includes(`${rice.account} 0 AFN`));
-      assert.ok(text.includes(`${copy.cash} 0 AFN`));
-      assert.ok(text.includes(`${copy.sell} · 3,300 AFN`));
+    await t.test(`Inventory shows a bill paid in part, with both of its pages in ${lang}`, (t) => {
+      const { demo } = stockCopy[lang];
+      const { rice } = demo.items;
+      const html = renderLanding(t, lang, "inventory", Inventory, stockCopy[lang]);
+      // What was paid and what is left can both be typed.
+      assert.deepEqual(values(html), ["2,000", "1,300"]);
+      const text = words(html);
+      assert.ok(text.includes(`1,650 ${currency} / ${rice.unit}`));
+      assert.ok(text.includes(`${demo.stock} 18 16 ${rice.plural}`));
+      assert.ok(text.includes(`${demo.total} 3,300 ${currency}`));
+      assert.ok(text.includes(`${demo.bill} 1042 +2,000 ${demo.today} 7,050 ${currency}`));
+      assert.ok(text.includes(`${demo.bill} 1042 +1,300 ${demo.owes} 3,700 ${currency}`));
+    });
+
+    await t.test(`Personal loans add up on two pages in ${lang}`, (t) => {
+      const { demo } = personalCopy[lang];
+      const html = renderLanding(t, lang, "personal", Personal, personalCopy[lang]);
+      assert.deepEqual(values(html), ["2,000", "760", "500"]);
+      const [, collect, pay] = html.split(/<div class="demo-sheet"/).map(words);
+      assert.ok(collect.includes(`${demo.short.maryam} 2,000 ${demo.short.nargis} 500`));
+      assert.ok(collect.includes(`${demo.total} 2,500 ${currency}`));
+      assert.ok(pay.includes(`${demo.short.shop} 760 ${demo.total} 760 ${currency}`));
     });
   }
 

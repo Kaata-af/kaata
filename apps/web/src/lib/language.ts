@@ -7,8 +7,9 @@ const NAMED_LANGUAGES: Record<string, Lang> = { af: "fa", fa: "fa", ps: "ps", en
 
 export const SITE_PATHS = [
   "/",
-  "/hawala",
+  "/personal",
   "/inventory",
+  "/hawala",
   "/download",
   "/privacy",
   "/terms",

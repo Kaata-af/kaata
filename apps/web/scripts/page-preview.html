@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="{{LANG}}" dir="{{DIR}}">
+  <head>
+    <meta charset="utf-8" />
+    <title>kaata.</title>
+    <style>
+      @font-face {
+        font-family: Vazirmatn;
+        src: url("{{FONT}}") format("woff2");
+        font-weight: 700;
+      }
+      @font-face {
+        font-family: "Vazirmatn Latin";
+        src: url("{{LATIN_FONT}}") format("woff2");
+        font-weight: 700;
+      }
+      @font-face {
+        font-family: "Rethink Sans";
+        src: url("{{HEADING_FONT}}") format("woff2");
+        font-weight: 700;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: white;
+        color: #141414;
+        font:
+          700 32px/1.4 Vazirmatn,
+          "Vazirmatn Latin",
+          sans-serif;
+      }
+      :lang(en) body {
+        font-family: "Rethink Sans", sans-serif;
+        letter-spacing: -0.02em;
+      }
+      main {
+        position: relative;
+        height: 100vh;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 26px;
+      }
+      /* A strip of graph paper on both sides. A square crop shows only what is
+         between them. Plain lines keep the file small. */
+      main::before,
+      main::after {
+        content: "";
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 193px;
+        background:
+          linear-gradient(to right, #ebebeb 1px, transparent 1px) 0 -1px / 24px 24px,
+          linear-gradient(to bottom, #ebebeb 1px, transparent 1px) 0 -1px / 24px 24px;
+      }
+      main::before {
+        left: -1px;
+      }
+      main::after {
+        right: 0;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font:
+          700 42px/1 "Vazirmatn Latin",
+          sans-serif;
+        letter-spacing: -0.04em;
+      }
+      .brand img {
+        width: 52px;
+        height: 52px;
+        border-radius: 12px;
+      }
+      .brand span {
+        /* Centre the Latin letters on the icon, allowing for the font's descenders. */
+        padding-top: 9px;
+      }
+      h1 {
+        margin: 0;
+        width: 472px;
+        text-align: center;
+        text-wrap: balance;
+        line-height: 1.36;
+      }
+      :lang(en) h1 {
+        line-height: 1.1;
+      }
+      .action {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        border-radius: 100px;
+        background: #141414;
+        color: white;
+        padding: 13px 34px;
+        white-space: nowrap;
+      }
+      .action svg {
+        width: 32px;
+        height: 32px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2.5;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      [dir="rtl"] .open {
+        transform: scaleX(-1);
+      }
+      .slip {
+        --paper: #fafafa;
+        --line: #e6e6e6;
+        --edge: #d4d4d4;
+        --ink: #171717;
+        position: absolute;
+        z-index: 1;
+        width: 170px;
+        height: 122px;
+        padding: 14px 16px 0;
+        border: 2px solid var(--edge);
+        border-radius: 20px;
+        color: var(--ink);
+        background:
+          linear-gradient(to right, var(--line) 1px, transparent 1px) -2px -2px / 24px 24px,
+          linear-gradient(to bottom, var(--line) 1px, transparent 1px) -2px -2px / 24px 24px,
+          var(--paper);
+        font-size: 24px;
+        white-space: nowrap;
+      }
+      .slip[data-side="collect"] {
+        --paper: #f0fdf4;
+        --line: #cdf9dd;
+        --edge: #a4eebf;
+        --ink: #0d542b;
+      }
+      .slip[data-side="pay"] {
+        --paper: #fff1f2;
+        --line: #ffdfe1;
+        --edge: #ffc0c8;
+        --ink: #821631;
+      }
+      .slip strong {
+        display: block;
+        direction: ltr;
+        unicode-bidi: isolate;
+        text-align: left;
+        font-size: 38px;
+        line-height: 1.35;
+      }
+      [dir="rtl"] .slip strong {
+        text-align: right;
+      }
+      .slip:first-child {
+        left: 23px;
+        top: 71px;
+      }
+      .slip:nth-child(2) {
+        right: 24px;
+        bottom: 72px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      {{SLIPS}}
+      <div class="brand" dir="ltr" lang="en">
+        <img src="{{LOGO}}" alt="" />
+        <span>kaata.</span>
+      </div>
+      <h1>{{HEADLINE}}</h1>
+      <div class="action">{{ACTION}}</div>
+    </main>
+  </body>
+</html>

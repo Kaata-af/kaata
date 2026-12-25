@@ -1,4 +1,5 @@
 import { stockTotal } from "../../../mobile/lib/inventory-model";
+import { typedMinor } from "./example-amounts";
 
 // The rice example matches the mobile sample inventory. The other two shops
 // show fractional quantities and wholesale lots. Prices are in minor AFN.
@@ -9,9 +10,9 @@ export const products = {
 } as const;
 
 export type Goods = keyof typeof products;
-export type Stage = "ready" | "sold" | "paid";
 
-export function sampleSale(item: Goods, quantity: number, stage: Stage) {
+/** What a bill for these goods comes to, and what it leaves in the stockroom. */
+export function sampleBill(item: Goods, quantity: number) {
   const { opening, step, unitMinor } = products[item];
   if (!Number.isInteger(quantity / step) || quantity < step || quantity > opening) {
     throw new RangeError("Invalid sample quantity");
@@ -19,12 +20,11 @@ export function sampleSale(item: Goods, quantity: number, stage: Stage) {
   const total = stockTotal([
     { product_id: item, qty_milli: quantity * 1000, unit_minor: unitMinor },
   ]);
-  // A cash repayment posts against the debt. Only the sale moves goods.
-  const cash = stage === "paid" ? total : 0;
-  return {
-    total,
-    remaining: stage === "ready" ? opening : opening - quantity,
-    due: stage === "ready" ? 0 : total - cash,
-    cash,
-  };
+  return { total, remaining: opening - quantity };
+}
+
+/** Cash and credit always make up the total, whichever of the two was typed. */
+export function splitBill(total: number, typed: "cash" | "left", text: string) {
+  const part = Math.min(typedMinor(text), total);
+  return typed === "cash" ? { cash: part, left: total - part } : { cash: total - part, left: part };
 }

@@ -10,6 +10,8 @@ Each language (`en`, `fa`, `ps`) has four screens. The home view shows Bahar Mar
 
 ImageGen produced the [bazaar](kaata-bazaar.webp) and [shop team](shop-team.webp) illustrations. The [bazaar prompt](kaata-bazaar.webp.json) and [team prompt](shop-team.webp.json) document their creation. Both are decorative.
 
+Each panorama also has a gray copy 900 pixels wide, with `-small` in its name. Phones load that one, and the main page shows the inventory and hawala copies in its links to those pages. Make the copy again whenever a panorama changes.
+
 The [Hawala counter](hawala-counter.webp) is an ImageGen panorama based on the bazaar drawing. Its [prompt](hawala-counter.webp.json) places the two offices at opposite ends of the street to frame the interactive example.
 
 The [Inventory counter](inventory-counter.webp) frames a credit sale between a grocer and a customer. The [product sheet](inventory-goods.webp) supplies the three illustrated choices, each with a visible text label. See the ImageGen prompts for the [panorama](inventory-counter.webp.json) and [goods](inventory-goods.webp.json).

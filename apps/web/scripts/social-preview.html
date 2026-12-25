@@ -122,39 +122,15 @@
         right: 0;
         transform: scaleX(-1);
       }
-      .product .home-only,
-      .home .product-only {
-        display: none;
-      }
-      main.product {
-        padding-top: 0;
-        gap: 24px;
-      }
-      .product::before {
-        top: 0;
-      }
-      .product .brand {
-        position: static;
-      }
-      .product h1 {
-        font-size: 80px;
-        line-height: 1.34;
-      }
-      .inventory h1 {
-        font-size: 72px;
-      }
-      .product .question {
-        justify-content: center;
-      }
     </style>
   </head>
   <body>
-    <main class="{{PREVIEW}}">
+    <main>
       <div class="brand" dir="ltr" lang="en">
         <img src="{{LOGO}}" alt="" />
         <span>kaata.</span>
       </div>
-      <h1 class="home-only">
+      <h1>
         <span class="question gave">
           <svg viewBox="0 0 24 24"><path d="M12 20V4 M4 12l8-8 8 8" /></svg>
           چند دادید؟
@@ -164,19 +140,11 @@
           چند گرفتید؟
         </span>
       </h1>
-      <div class="action home-only">
+      <div class="action">
         دانلود رایگان کاتا
         <svg viewBox="0 0 24 24">
           <path d="M12 3v12 M6 9l6 6 6-6 M4 16v3q0 2 2 2h12q2 0 2-2v-3" />
         </svg>
-      </div>
-      <h1 class="product-only">
-        <span class="question">{{HEADLINE}}</span>
-        <span class="question">در یک دفتر</span>
-      </h1>
-      <div class="action product-only">
-        {{ACTION}}
-        <svg viewBox="0 0 24 24"><path d="M20 12H4 M12 4l-8 8 8 8" /></svg>
       </div>
     </main>
   </body>

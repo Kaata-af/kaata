@@ -1,0 +1,514 @@
+/* The shopkeeper writes, the phone gets the message, and the family knows. */
+.home-demo {
+  --device: clamp(17.5rem, 23vw, 21rem);
+  --ink: #171717;
+  --quiet: #525252;
+  display: grid;
+  grid-template-columns: 17rem var(--device) 15rem;
+  justify-content: center;
+  align-items: center;
+  margin-top: clamp(1.75rem, 2.8vw, 3.25rem);
+  color: var(--ink);
+  font-size: 0.9375rem;
+  text-align: start;
+}
+/* In every language his page lies next to the shopkeeper in the drawing. */
+[dir="rtl"] .home-demo {
+  direction: ltr;
+}
+[dir="rtl"] .home-demo > * {
+  direction: rtl;
+}
+.landing-home .landing-hero {
+  padding-bottom: 0;
+}
+.home-shop,
+.home-family {
+  border-radius: 1.125rem;
+  padding: 0.75rem 1rem 1rem;
+  box-shadow: 0 20px 44px -20px #00000052;
+}
+.home-shop {
+  margin-right: -1.25rem;
+  padding-right: 2.25rem;
+  transform: rotate(-2deg);
+}
+.home-family {
+  border: 1px solid #e5e5e5;
+  background: white;
+  margin-left: -1.25rem;
+  padding-left: 2.25rem;
+  transform: rotate(2deg) translateY(2.5rem);
+}
+.home-title {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2.5rem;
+}
+.home-title h2 {
+  font: 700 1rem/1.5 var(--heading);
+  letter-spacing: var(--tracking);
+}
+.home-title > svg {
+  width: 1.1rem;
+  height: 1.1rem;
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+.home-title .demo-play {
+  margin-inline: auto -0.625rem;
+  color: inherit;
+}
+.home-title .demo-play:hover {
+  background: #ffffffa6;
+}
+.home-goods {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.125rem;
+}
+.home-goods button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: 3.25rem;
+  padding: 0.25rem 0.875rem;
+  border: 1px solid var(--paper-edge);
+  border-radius: 0.75rem;
+  background: white;
+  color: var(--ink);
+  text-align: start;
+  transition:
+    border-color 160ms,
+    box-shadow 160ms,
+    transform 160ms;
+}
+.home-goods button:hover:enabled {
+  border-color: var(--collect-mark);
+}
+.home-goods button:active:enabled,
+.home-goods button[data-writing] {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+.home-goods button:active:enabled {
+  transform: scale(0.98);
+}
+.home-goods button:disabled {
+  opacity: 0.5;
+}
+.home-goods span {
+  display: grid;
+  line-height: 1.45;
+}
+.home-goods small,
+.home-tap {
+  font-size: 0.75rem;
+  color: var(--quiet);
+}
+.home-goods bdi {
+  font-weight: 700;
+}
+.home-tap {
+  margin-top: 0.625rem;
+  text-align: center;
+  color: var(--paper-ink);
+}
+
+.home-phone {
+  z-index: 1;
+  height: calc(var(--device) * 1.32);
+  overflow: hidden;
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+  align-self: end;
+}
+.home-screen {
+  padding: 0.25rem 0.875rem 100%;
+  text-align: start;
+}
+.home-account {
+  display: grid;
+  place-items: center;
+  height: 4.875rem;
+  font-weight: 700;
+}
+.home-balance {
+  display: grid;
+  gap: 0.125rem;
+  border-radius: 1rem;
+  padding: 0.875rem 1rem;
+  margin-top: 0.5rem;
+}
+.home-balance > span {
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.home-balance strong {
+  font-size: 1.875rem;
+  line-height: 1.35;
+  font-weight: 700;
+}
+.home-balance small {
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.home-screen ul {
+  margin-top: 0.875rem;
+  border: 1px solid #e5e5e5;
+  border-radius: 1rem;
+}
+.home-screen li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: 2.875rem;
+  padding-inline: 0.875rem;
+  font-size: 0.875rem;
+}
+.home-screen li + li {
+  border-top: 1px solid #efefef;
+}
+.home-screen li bdi {
+  font-weight: 700;
+}
+
+.home-notice {
+  position: absolute;
+  z-index: 2;
+  top: calc(var(--device) * 0.135);
+  inset-inline: 0.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 1.125rem;
+  background: white;
+  box-shadow:
+    0 0 0 1px #0000000f,
+    0 12px 28px -10px #0000004d;
+  text-align: start;
+  font-size: 0.8125rem;
+}
+.home-notice > span {
+  width: 2.125rem;
+  height: 2.125rem;
+}
+.home-notice p {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  line-height: 1.55;
+}
+.home-notice p span {
+  flex-basis: 100%;
+  text-wrap: balance;
+}
+.home-notice bdi {
+  white-space: nowrap;
+}
+.home-notice small {
+  color: #737373;
+}
+
+.home-family li {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: 3rem;
+}
+.home-family li + li {
+  border-top: 1px solid #f0f0f0;
+}
+.home-face {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  background: #f0f0f0;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: #404040;
+}
+.home-told {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-inline-start: auto;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--collect-text);
+}
+.home-told svg {
+  width: 0.95rem;
+  height: 0.95rem;
+  stroke-width: 2.75;
+}
+
+/* The three gains. */
+.home-add {
+  display: grid;
+  place-items: center;
+  width: 1.625rem;
+  height: 1.625rem;
+  border-radius: 50%;
+  background: #171717;
+  color: white;
+}
+.home-add svg {
+  width: 0.9rem;
+  height: 0.9rem;
+}
+.gain-card > .home-people {
+  padding-block: 0.875rem;
+}
+.home-people > span {
+  display: grid;
+  justify-items: center;
+  gap: 0.25rem;
+}
+.home-people > span:first-child .home-face {
+  background: #171717;
+  color: white;
+}
+.home-same {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.625rem;
+  width: 17.5rem;
+  max-width: 100%;
+}
+.home-same > div {
+  display: grid;
+  gap: 0.125rem;
+  border-radius: 0.875rem;
+  padding: 0.75rem 0.875rem;
+}
+.home-same bdi {
+  font-size: 1.375rem;
+  font-weight: 700;
+}
+.home-same > p {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+.home-same > p svg {
+  width: 1rem;
+  height: 1rem;
+}
+.home-same > p > span {
+  border: 1px solid #d4d4d4;
+  border-radius: 999px;
+  background: white;
+  padding: 0.2rem 0.75rem;
+}
+.home-same > p > span:last-child {
+  border-color: #171717;
+  background: #171717;
+  color: white;
+}
+
+.landing-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 2.5rem;
+}
+
+/* The pages for one kind of work each. */
+.home-doors {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.5rem;
+  margin-top: 3rem;
+}
+.home-door {
+  display: grid;
+  align-content: start;
+  border: 1px solid #e5e5e5;
+  border-radius: 1.125rem;
+  overflow: hidden;
+  transition:
+    border-color 160ms,
+    box-shadow 160ms;
+}
+.home-door:hover {
+  border-color: #a3a3a3;
+  box-shadow: 0 16px 32px -22px #00000052;
+}
+.home-door strong {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 1.125rem 1.375rem 0;
+  font-size: 1.15rem;
+}
+.home-door strong svg {
+  width: 1.15rem;
+  height: 1.15rem;
+  color: #737373;
+}
+.home-door > span:last-child {
+  padding: 0.25rem 1.375rem 1.375rem;
+  color: #525252;
+  line-height: 1.7;
+  text-wrap: pretty;
+}
+.home-door-picture {
+  height: 12rem;
+  border-bottom: 1px solid #ececec;
+  background: #fafafa center / cover no-repeat;
+}
+.home-door-personal .home-door-picture {
+  display: grid;
+  place-content: center;
+}
+.home-slip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 13rem;
+  padding: 0.75rem 1rem;
+  border-radius: 0.875rem;
+  font-weight: 600;
+  box-shadow: 0 14px 30px -18px #00000052;
+  transform: translateX(-0.75rem) rotate(-3deg);
+}
+.home-slip + .home-slip {
+  transform: translate(0.75rem, -0.125rem) rotate(2deg);
+}
+.home-slip bdi {
+  font-size: 1.375rem;
+  font-weight: 700;
+}
+.home-door-inventory .home-door-picture {
+  background: white url("../assets/marketing/inventory-counter-small.webp") 0% 78% / 235% auto
+    no-repeat;
+}
+.home-door-hawala .home-door-picture {
+  background: white url("../assets/marketing/hawala-counter-small.webp") 0% 78% / 235% auto
+    no-repeat;
+}
+
+@media (max-width: 1023px) {
+  .home-demo {
+    --device: min(18rem, 76vw);
+    grid-template-columns: min(100% - 1.5rem, 25rem);
+    justify-items: center;
+  }
+  .home-shop,
+  .home-family {
+    width: 100%;
+    margin: 0;
+    padding: 0.375rem 0.875rem 0.875rem;
+    transform: none;
+  }
+  /* The three buttons stand side by side, like a till. */
+  .home-goods {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.4rem;
+  }
+  .home-goods button {
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 0.125rem;
+    padding: 0.5rem 0.25rem;
+    text-align: center;
+    font-size: 0.875rem;
+  }
+  .home-tap {
+    display: none;
+  }
+  .home-phone {
+    height: calc(var(--device) * 1.36);
+    margin-top: 0.875rem;
+  }
+  .home-goods span {
+    justify-items: center;
+  }
+  .home-family {
+    position: relative;
+    z-index: 2;
+    margin-top: -3.25rem;
+  }
+  .home-family ul {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .home-family li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 0.45rem;
+    row-gap: 0;
+    align-content: center;
+    font-size: 0.875rem;
+    line-height: 1.4;
+  }
+  .home-family li + li {
+    border-top: 0;
+  }
+  .home-family .home-face {
+    grid-row: span 2;
+  }
+  .home-family li > strong:nth-child(2):last-child {
+    grid-row: span 2;
+    align-self: center;
+  }
+  .home-told {
+    margin: 0;
+    font-size: 0.75rem;
+  }
+  .landing-home .landing-hero {
+    padding-bottom: min(38vw, 20rem);
+  }
+  .home-doors {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 34rem;
+    margin: 2rem auto 0;
+    gap: 1rem;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .home-notice {
+    animation: home-notice 560ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .home-screen li[data-fresh] {
+    animation: demo-line 480ms 260ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  }
+  .home-told {
+    animation: home-told 420ms calc(500ms + var(--turn) * 320ms) cubic-bezier(0.34, 1.56, 0.64, 1)
+      backwards;
+  }
+  .home-goods button[data-writing] {
+    animation: home-writing 700ms ease-in-out;
+  }
+}
+@keyframes home-notice {
+  from {
+    opacity: 0;
+    transform: translateY(-120%);
+  }
+}
+@keyframes home-told {
+  from {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+}
+@keyframes home-writing {
+  40% {
+    transform: scale(0.965);
+  }
+}

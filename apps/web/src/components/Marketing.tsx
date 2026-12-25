@@ -1,5 +1,3 @@
-import { Link } from "react-router-dom";
-import { campaignDownloadPath } from "../lib/analytics";
 import { useI18n } from "../lib/i18n";
 import "./Marketing.css";
 
@@ -15,7 +13,7 @@ export type Screen = "home" | "collect" | "pay" | "person";
 
 // Device chrome is decorative. Keep its clock and indicators in the same
 // positions when the ledger itself is in Dari or Pashto.
-function PhoneStatusBar() {
+export function PhoneStatusBar() {
   return (
     <svg
       viewBox="0 0 393 55"
@@ -57,9 +55,9 @@ function PhoneStatusBar() {
   );
 }
 
-export function AppScreen({ screen = "home", hero = false }: { screen?: Screen; hero?: boolean }) {
+export function AppScreen({ screen = "home" }: { screen?: Screen }) {
   const { t, lang } = useI18n();
-  const label = screen === "person" ? t("feature.person") : t("hero.screen");
+  const label = screen === "person" ? t("feature.person") : t("feature.home");
   return (
     <div className="market-device">
       <div className="market-display" dir="ltr">
@@ -74,30 +72,9 @@ export function AppScreen({ screen = "home", hero = false }: { screen?: Screen; 
               ? `${label} · ${t(`home.tab.${screen}`)}`
               : label
           }
-          fetchPriority={hero ? "high" : "auto"}
-          loading={hero ? "eager" : "lazy"}
+          loading="lazy"
         />
       </div>
     </div>
-  );
-}
-
-export function DownloadLink() {
-  const { t } = useI18n();
-  return (
-    <Link to={campaignDownloadPath()} className="market-download">
-      <svg
-        viewBox="0 0 24 24"
-        aria-hidden="true"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <path d="M12 3v13m-5-5 5 5 5-5M2.5 16v5h19v-5" />
-      </svg>
-      {t("hero.cta")}
-    </Link>
   );
 }

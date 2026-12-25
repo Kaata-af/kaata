@@ -6,7 +6,7 @@ This monorepo contains:
 
 - **`apps/mobile/`** — Expo React Native app. The shopkeeper's tool. v0 ledger is fully offline (SQLite); a single non-blocking phone-home on launch checks for updates and announcements.
 - **`apps/backend/`** — Go API server. Single endpoint in v0: `POST /v1/check-in`. Records anonymous installs and serves update + announcement metadata.
-- **`apps/web/`** — Vite + React SPA. Landing/store pages, customer bills, admin dashboard, and the signed-in `/app` ledger workspace for desktop browsers. Static deployment; see [web workspace](docs/web-workspace.md) for scope, setup and checks.
+- **`apps/web/`** — Vite + React SPA. Landing/store pages, customer bills, admin dashboard, and the signed-in `/app` ledger workspace for desktop browsers. Static deployment; see [web workspace](docs/web-workspace.md) for scope, setup and checks, and [landing pages](docs/web-landing-pages.md) for the public addresses and ad links.
 - **`docs/`** — Operations manual (store delivery, announcements, version comparison, force-update compatibility).
 
 ## Quickstart

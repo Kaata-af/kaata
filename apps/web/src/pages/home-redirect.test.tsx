@@ -97,15 +97,15 @@ function fixture(raw: string | null, base = "") {
         return getSnapshot();
       },
     },
-    "../components/ShopFeatures": { ShopFeatures: block, TeamAccess: block },
-    "../components/Marketing": { DownloadLink: block },
-    "../components/Pricing": {
-      Pricing: () => React.createElement("section", { id: "pricing" }),
+    "./HomeLanding": {
+      HomeLanding: () =>
+        React.createElement(
+          React.Fragment,
+          null,
+          React.createElement("h1", null, "Marketing landing hero"),
+          React.createElement("section", { id: "pricing" }),
+        ),
     },
-    "../components/Hero": {
-      Hero: () => React.createElement("h1", null, "Marketing landing hero"),
-    },
-    "../components/SiteChrome": { SiteFooter: block, SiteHeader: block },
     "../lib/i18n": { useI18n: () => ({ lang: "en", base, t: (key: string) => key }) },
     "../lib/language": evaluateModule("../lib/language.ts", browser, {}),
     "../lib/web-auth": auth,

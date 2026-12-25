@@ -4,10 +4,13 @@
     <loc>https://kaata.af/</loc>
   </url>
   <url>
-    <loc>https://kaata.af/hawala</loc>
+    <loc>https://kaata.af/personal</loc>
   </url>
   <url>
     <loc>https://kaata.af/inventory</loc>
+  </url>
+  <url>
+    <loc>https://kaata.af/hawala</loc>
   </url>
   <url>
     <loc>https://kaata.af/download</loc>
@@ -16,10 +19,13 @@
     <loc>https://kaata.af/ps</loc>
   </url>
   <url>
-    <loc>https://kaata.af/ps/hawala</loc>
+    <loc>https://kaata.af/ps/personal</loc>
   </url>
   <url>
     <loc>https://kaata.af/ps/inventory</loc>
+  </url>
+  <url>
+    <loc>https://kaata.af/ps/hawala</loc>
   </url>
   <url>
     <loc>https://kaata.af/ps/download</loc>
@@ -28,10 +34,13 @@
     <loc>https://kaata.af/en</loc>
   </url>
   <url>
-    <loc>https://kaata.af/en/hawala</loc>
+    <loc>https://kaata.af/en/personal</loc>
   </url>
   <url>
     <loc>https://kaata.af/en/inventory</loc>
+  </url>
+  <url>
+    <loc>https://kaata.af/en/hawala</loc>
   </url>
   <url>
     <loc>https://kaata.af/en/download</loc>

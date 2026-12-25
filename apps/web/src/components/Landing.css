@@ -1,0 +1,291 @@
+.landing-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  text-align: center;
+  padding-bottom: clamp(2.5rem, 4vw, 4.5rem);
+  border-bottom: 1px solid #e5e5e5;
+}
+.landing-hero .market-intro p {
+  max-width: min(66vw, 40em);
+  margin-top: 0.6em;
+}
+
+/* The street keeps its horizon at the bottom, even when a translation adds a
+   line. Its upper edge fades out under the headline. */
+.landing-street {
+  position: absolute;
+  z-index: -1;
+  bottom: 0;
+  left: 50%;
+  width: min(100%, 128rem);
+  max-height: 100%;
+  aspect-ratio: 1902 / 827;
+  transform: translateX(-50%);
+  background: center bottom / 100% auto no-repeat;
+  mask-image: linear-gradient(transparent, black 16%);
+  pointer-events: none;
+}
+.landing-home .landing-street {
+  aspect-ratio: 1600 / 983;
+  background-image: url("../assets/marketing/kaata-bazaar.webp");
+}
+/* This street reaches up to the text. Keep the hills behind it faint. */
+.landing-home .landing-street::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 34% 40% at 50% 14%, #fffffff2 62%, transparent);
+}
+.landing-inventory .landing-street {
+  background-image: url("../assets/marketing/inventory-counter.webp");
+  filter: grayscale(1);
+}
+.landing-hawala .landing-street {
+  background-image: url("../assets/marketing/hawala-counter.webp");
+}
+
+@media (min-width: 1024px) {
+  /* The wider the screen, the higher the street. Its lines fade around the words. */
+  .landing-hero .market-intro :is(h1, p, .market-guide) {
+    filter: drop-shadow(0 0 0.25em white) drop-shadow(0 0 0.35em white) drop-shadow(0 0 0.5em white);
+  }
+}
+@media (min-width: 2049px) {
+  .landing-street {
+    mask-image:
+      linear-gradient(transparent, black 16%),
+      linear-gradient(to right, transparent, black 9%, black 91%, transparent);
+    mask-composite: intersect;
+  }
+}
+
+.landing-section {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 6rem 2rem;
+}
+.landing-section > .market-title {
+  text-align: center;
+}
+.landing-band {
+  background: #fafafa;
+  border-block: 1px solid #e5e5e5;
+}
+
+/* What the reader gains. */
+.landing-gains {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.5rem;
+  margin-top: 3rem;
+}
+.landing-gains > li {
+  border: 1px solid #e5e5e5;
+  border-radius: 1.125rem;
+  background: white;
+  overflow: hidden;
+}
+.landing-gains h3 {
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.55;
+  padding: 1.25rem 1.375rem 0;
+  text-wrap: balance;
+}
+.landing-gains > li > p {
+  color: #525252;
+  line-height: 1.7;
+  padding: 0.375rem 1.375rem 1.5rem;
+  text-wrap: pretty;
+}
+.gain-picture {
+  display: grid;
+  place-content: center;
+  height: 15rem;
+  overflow: hidden;
+  border-bottom: 1px solid #ececec;
+  background: #fafafa;
+  font-size: 0.8125rem;
+  color: #171717;
+  user-select: none;
+}
+.gain-card {
+  width: 16.5rem;
+  max-width: 100%;
+  border: 1px solid #e5e5e5;
+  border-radius: 0.875rem;
+  background: white;
+  padding: 0.25rem 0.875rem;
+  box-shadow: 0 14px 30px -18px #00000040;
+}
+.gain-card > p {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 2.6rem;
+}
+.gain-card > p + p {
+  border-top: 1px solid #f0f0f0;
+}
+.gain-card strong {
+  font-weight: 650;
+  white-space: nowrap;
+}
+.gain-card small,
+.gain-quiet {
+  color: #737373;
+}
+
+.landing-steps {
+  counter-reset: step;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2.5rem;
+  margin-top: 3rem;
+}
+.landing-steps li {
+  counter-increment: step;
+}
+.landing-steps li::before {
+  content: counter(step);
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 1px solid #d4d4d4;
+  border-radius: 50%;
+  background: white;
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+.landing-steps h3 {
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.55;
+  margin-top: 1rem;
+}
+.landing-steps p {
+  color: #525252;
+  line-height: 1.7;
+  margin-top: 0.25rem;
+  text-wrap: pretty;
+}
+
+.landing-questions {
+  display: grid;
+  grid-template-columns: 4fr 5fr;
+  gap: 8%;
+}
+.landing-questions > div > .market-title {
+  text-align: start;
+}
+.landing-questions details {
+  border-block-end: 1px solid #e5e5e5;
+}
+.landing-questions details:first-child {
+  border-block-start: 1px solid #e5e5e5;
+}
+.landing-questions summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  font-weight: 600;
+  font-size: 1.075rem;
+  padding-block: 1.25rem;
+}
+.landing-questions summary::-webkit-details-marker {
+  display: none;
+}
+.landing-questions summary:hover {
+  color: #525252;
+}
+.landing-questions summary svg {
+  flex-shrink: 0;
+  width: 1.15rem;
+  transition: transform 150ms;
+}
+.landing-questions details[open] svg {
+  transform: rotate(180deg);
+}
+.landing-questions details p {
+  color: #525252;
+  line-height: 1.75;
+  padding-bottom: 1.375rem;
+}
+
+@media (max-width: 1023px) {
+  .landing-gains,
+  .landing-steps {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 34rem;
+    margin-inline: auto;
+  }
+  .landing-steps {
+    gap: 0;
+  }
+  /* A line joins the numbers when they stand below each other. */
+  .landing-steps li {
+    position: relative;
+    padding-inline-start: 3.5rem;
+    padding-bottom: 2rem;
+  }
+  .landing-steps li:last-child {
+    padding-bottom: 0;
+  }
+  .landing-steps li::before {
+    position: absolute;
+    inset-inline-start: 0;
+    top: 0;
+    z-index: 1;
+  }
+  .landing-steps li:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    inset-inline-start: 1.125rem;
+    top: 2.25rem;
+    bottom: 0;
+    border-inline-start: 1px solid #d4d4d4;
+  }
+  .landing-steps h3 {
+    margin-top: 0;
+    padding-top: 0.2rem;
+  }
+}
+@media (max-width: 767px) {
+  .landing-hero {
+    padding-bottom: 31vw;
+  }
+  .landing-hero .market-intro p {
+    max-width: 30rem;
+    margin-top: 0.75rem;
+  }
+  .landing-inventory .landing-street {
+    background-image: url("../assets/marketing/inventory-counter-small.webp");
+    filter: none;
+  }
+  .landing-hawala .landing-street {
+    background-image: url("../assets/marketing/hawala-counter-small.webp");
+  }
+  .landing-home .landing-street {
+    background-image: url("../assets/marketing/kaata-bazaar-small.webp");
+  }
+  .landing-home .landing-street::after {
+    display: none;
+  }
+  .landing-section {
+    padding: 3.5rem 1.25rem;
+  }
+  .landing-gains,
+  .landing-steps {
+    margin-top: 2rem;
+  }
+  .landing-questions {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.75rem;
+  }
+}

@@ -96,6 +96,11 @@ test("every public page is written in the language of its address", () => {
     "react/jsx-runtime": require("react/jsx-runtime"),
     react: require("react"),
   });
+  const { homeCopy } = evaluate("../src/pages/home-copy.ts", {});
+  const { personalCopy } = evaluate("../src/pages/personal-copy.ts", {});
+  const { stockCopy } = evaluate("../src/pages/inventory-demo-copy.ts", {});
+  const { counterCopy } = evaluate("../src/pages/hawala-copy.ts", {});
+  const share = evaluate("../src/lib/share-image.ts", {});
   // Exercise the prerender step in memory. The marketing tests cover the page body.
   evaluate("../src/prerender.tsx", {
     "node:fs": {
@@ -108,9 +113,14 @@ test("every public page is written in the language of its address", () => {
     "react-router-dom": {},
     "./lib/i18n": i18n,
     "./lib/language": language,
+    "./lib/share-image": share,
     "./components/AppOpening": {},
+    "./pages/home-copy": { homeCopy },
+    "./pages/personal-copy": { personalCopy },
+    "./pages/inventory-demo-copy": { stockCopy },
+    "./pages/hawala-copy": { counterCopy },
     ...Object.fromEntries(
-      ["Home", "Download", "Hawala", "Inventory", "Privacy", "Terms"].map((name) => [
+      ["Home", "Personal", "Inventory", "Hawala", "Download", "Privacy", "Terms"].map((name) => [
         "./pages/" + name,
         { [name]: name },
       ]),
@@ -122,14 +132,15 @@ test("every public page is written in the language of its address", () => {
   const listed = [...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map(([, url]) => url);
   const served = (url) => documents.get("dist" + servedFile(config, new URL(url)));
   const expected = [];
-  const previews = {
-    "/hawala": ["hawala-fa-v1.png?v=1", "kaata. همهٔ حواله‌ها در یک دفتر. رایگان امتحان کنید"],
-    "/inventory": [
-      "inventory-fa-v1.png?v=1",
-      "kaata. موجودی و قرض در یک دفتر. نمونه را امتحان کنید",
-    ],
-  };
-  for (const path of ["/", "/hawala", "/inventory", "/download"]) {
+  const locales = { fa: "fa_AF", ps: "ps_AF", en: "en_US" };
+  const general = metadata();
+  for (const [path, picture, copy] of [
+    ["/", "home", homeCopy],
+    ["/personal", "personal", personalCopy],
+    ["/inventory", "inventory", stockCopy],
+    ["/hawala", "hawala", counterCopy],
+    ["/download", "home", homeCopy],
+  ]) {
     const plain = "https://kaata.af" + path;
     const inside = path === "/" ? "" : path;
     for (const [base, lang] of [
@@ -153,22 +164,35 @@ test("every public page is written in the language of its address", () => {
         en: "https://kaata.af/en" + inside,
         "x-default": plain,
       });
-      const meta = metadata(readTags(page));
+      const tags = readTags(page);
+      const meta = metadata(tags);
       assert.equal(meta.get("description"), words.description, url);
       assert.equal(meta.get("og:url"), canonical, url);
+      // A shared link shows the page's own picture and words, in its language.
+      // The Dari download link keeps the general ones.
       checkPreviewPng(meta);
-      const own = previews[path];
-      const preview = own ? "https://kaata.af/og/kaata-" + own[0] : image;
+      const own = path !== "/download" || lang !== "fa";
+      const preview = own ? "https://kaata.af/og/" + share.shareImage(picture, lang) : image;
       for (const key of ["og:image", "og:image:secure_url", "twitter:image"])
         assert.equal(meta.get(key), preview, `${url} ${key}`);
-      if (own) {
-        const dari = i18n.pageWords("fa", path);
-        for (const network of ["og", "twitter"]) {
-          assert.equal(meta.get(network + ":title"), dari.title);
-          assert.equal(meta.get(network + ":description"), dari.description);
-          assert.equal(meta.get(network + ":image:alt"), own[1]);
-        }
+      for (const network of ["og", "twitter"]) {
+        const [title, description, alt] = own
+          ? [words.title, words.description, "kaata. " + copy[lang].title]
+          : ["title", "description", "image:alt"].map((key) => general.get(network + ":" + key));
+        assert.equal(meta.get(network + ":title"), title, url);
+        assert.equal(meta.get(network + ":description"), description, url);
+        assert.equal(meta.get(network + ":image:alt"), alt, url);
       }
+      const every = (key) =>
+        tags.filter(({ property }) => property === key).map(({ content }) => content);
+      assert.deepEqual(every("og:locale"), [locales[lang]], url);
+      assert.deepEqual(
+        every("og:locale:alternate").sort(),
+        Object.values(locales)
+          .filter((locale) => locale !== locales[lang])
+          .sort(),
+        url,
+      );
       // With a slash at the end it is the same page.
       if (url !== plain || inside) assert.equal(served(url + "/"), page, url);
       if (canonical === url) expected.push(url);
@@ -203,7 +227,17 @@ test("every public page is written in the language of its address", () => {
     assert.equal(served(url), undefined, url);
 
   const noCache = /@html path (.+)/.exec(config)[1].split(" ");
-  for (const path of ["/", "/hawala", "/download/", "/af", "/fa/hawala", "/ps/", "/en/inventory"])
+  for (const path of [
+    "/",
+    "/personal",
+    "/hawala",
+    "/download/",
+    "/af",
+    "/fa/hawala",
+    "/ps/",
+    "/ps/personal",
+    "/en/inventory",
+  ])
     assert.ok(noCache.some((pattern) => matchesPath(pattern, path)), path);
 });
 
@@ -332,9 +366,9 @@ test("UI language changes update document language/search copy while Persian soc
     assert.equal(document.documentElement.lang, lang);
     assert.equal(document.documentElement.dir, lang === "en" ? "ltr" : "rtl");
     assert.equal(storage.get("kaata_lang"), lang);
-    assert.equal(meta.get("description"), app.TABLES[lang]["hero.sub"]);
+    assert.equal(meta.get("description"), app.TABLES[lang]["home.sub"]);
     assert.ok(document.title.startsWith({ en: "Kaata", fa: "کاتا", ps: "کاټه" }[lang]));
-    for (const slug of ["hawala", "inventory", "download"]) {
+    for (const slug of ["personal", "inventory", "hawala", "download"]) {
       window.location.pathname = `/${slug}/`;
       render();
       assert.equal(document.title, app.TABLES[lang][`${slug}.title`]);
@@ -343,7 +377,7 @@ test("UI language changes update document language/search copy while Persian soc
     }
     window.location.pathname = "/";
     render();
-    assert.equal(meta.get("description"), app.TABLES[lang]["hero.sub"]);
+    assert.equal(meta.get("description"), app.TABLES[lang]["home.sub"]);
     assert.equal(canonical, "https://kaata.af/");
     assert.deepEqual(
       social(),
@@ -406,6 +440,8 @@ test("previously shared previews stay available at their original dimensions", (
     ["kaata-fa-v3.png", 1200, 630],
     ["kaata-bill-fa-v3.png", 1200, 630],
     ["kaata-fa-v4.png", 960, 504],
+    ["kaata-inventory-fa-v1.png", 960, 504],
+    ["kaata-hawala-fa-v1.png", 960, 504],
   ]) {
     const png = readFileSync(new URL("../public/og/" + file, import.meta.url));
     assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");

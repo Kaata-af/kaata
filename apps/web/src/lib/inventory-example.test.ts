@@ -1,49 +1,31 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { products, sampleSale } from "./inventory-example";
+import { products, sampleBill, splitBill } from "./inventory-example";
 
-test("a credit sale moves goods once and the later cash payment only clears the debt", () => {
-  assert.deepEqual(sampleSale("rice", 2, "ready"), {
-    total: 330000,
-    remaining: 18,
-    due: 0,
-    cash: 0,
-  });
-  assert.deepEqual(sampleSale("rice", 2, "sold"), {
-    total: 330000,
-    remaining: 16,
-    due: 330000,
-    cash: 0,
-  });
-  assert.deepEqual(sampleSale("rice", 2, "paid"), {
-    total: 330000,
-    remaining: 16,
-    due: 0,
-    cash: 330000,
-  });
-});
-
-test("fabric by the half-metre and bricks by the lot use the same inventory calculation", () => {
-  assert.deepEqual(sampleSale("cloth", 3.5, "sold"), {
-    total: 84000,
-    remaining: 36.5,
-    due: 84000,
-    cash: 0,
-  });
-  assert.deepEqual(sampleSale("bricks", 1000, "paid"), {
-    total: 600000,
-    remaining: 11000,
-    due: 0,
-    cash: 600000,
-  });
+test("a bill uses the inventory calculation for bags, half metres and lots", () => {
+  assert.deepEqual(sampleBill("rice", 2), { total: 330000, remaining: 16 });
+  assert.deepEqual(sampleBill("cloth", 3.5), { total: 84000, remaining: 36.5 });
+  assert.deepEqual(sampleBill("bricks", 1000), { total: 600000, remaining: 11000 });
 });
 
 test("each example can sell its last unit and cannot sell past its shelf", () => {
   for (const item of ["rice", "cloth", "bricks"] as const) {
     const { opening, step } = products[item];
-    assert.equal(sampleSale(item, opening, "sold").remaining, 0);
+    assert.equal(sampleBill(item, opening).remaining, 0);
     for (const qty of [0, -step, step / 2, NaN, opening + step]) {
-      assert.throws(() => sampleSale(item, qty, "sold"), RangeError);
+      assert.throws(() => sampleBill(item, qty), RangeError);
     }
+  }
+});
+
+test("cash and what is left always make up the total", () => {
+  assert.deepEqual(splitBill(330000, "cash", "2,000"), { cash: 200000, left: 130000 });
+  assert.deepEqual(splitBill(330000, "left", "1300"), { cash: 200000, left: 130000 });
+  assert.deepEqual(splitBill(330000, "cash", "۲٬۰۰۰٫۵۰"), { cash: 200050, left: 129950 });
+  // Nobody pays more than the bill, and an unfinished amount counts as nothing.
+  assert.deepEqual(splitBill(330000, "cash", "5000"), { cash: 330000, left: 0 });
+  assert.deepEqual(splitBill(330000, "left", "99,999"), { cash: 0, left: 330000 });
+  for (const text of ["", "0", ",", "12,34,5", "-20", "abc"]) {
+    assert.deepEqual(splitBill(330000, "cash", text), { cash: 0, left: 330000 }, text);
   }
 });

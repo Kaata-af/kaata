@@ -1,4 +1,5 @@
 import type { MouseEvent } from "react";
+import { WHATSAPP_CONTACT_URL } from "../env";
 import { currentPhonePlatform } from "./web-phone";
 
 // WhatsApp opens straight from the page. Its web addresses (wa.me and
@@ -131,10 +132,15 @@ export function openWhatsAppApp(draft: WhatsAppDraft, keepClipboard = false) {
   return openWhatsApp(draft, keepClipboard);
 }
 
-// Our own contact address. A phone already opens a plain wa.me link in the app.
+/** Our own contact address, with a first line that says what it is about. */
+export const contactHref = (text: string) =>
+  `${WHATSAPP_CONTACT_URL}?text=${encodeURIComponent(text)}`;
+
+// A phone already opens a plain wa.me link in the app.
 export function openWhatsAppContact(event: MouseEvent<HTMLAnchorElement>) {
-  const phone = /^https:\/\/wa\.me\/(\d{7,15})\/?$/.exec(event.currentTarget.href)?.[1];
+  const [, phone, text] =
+    /^https:\/\/wa\.me\/(\d{7,15})\/?(?:\?text=([^&#]+))?$/.exec(event.currentTarget.href) ?? [];
   if (!phone || currentPhonePlatform()) return;
   event.preventDefault();
-  void openWhatsApp({ phone });
+  void openWhatsApp({ phone, text: text && decodeURIComponent(text) });
 }

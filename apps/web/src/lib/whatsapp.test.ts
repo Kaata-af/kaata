@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { MouseEvent } from "react";
 import {
   APP_LINK_LIMIT,
+  contactHref,
   openWhatsApp,
   openWhatsAppApp,
+  openWhatsAppContact,
   openWhatsAppWeb,
   showWhatsAppNotice,
   whatsAppLink,
@@ -176,6 +179,38 @@ test("a phone goes through the browser once, without remembering it", async () =
       assert.deepEqual(tabs, [whatsAppWebLink(draft, true)]);
       assert.equal(saved.size, 0);
       assert.equal(whatsAppNotice(), null);
+    },
+    { userAgent: phone },
+  );
+});
+
+test("a question for us opens our chat with its first line", async () => {
+  const text = "سلام، دربارهٔ کاتا یک سوال دارم. 50% & ?";
+  const href = contactHref(text);
+  assert.match(href, /^https:\/\/wa\.me\/\d+\?text=/);
+  assert.equal(new URL(href).searchParams.get("text"), text);
+  const click = (to: string) => {
+    let stopped = false;
+    openWhatsAppContact({
+      currentTarget: { href: to },
+      preventDefault: () => (stopped = true),
+    } as unknown as MouseEvent<HTMLAnchorElement>);
+    return stopped;
+  };
+  const number = /\d+/.exec(href)![0];
+  await withBrowser(async ({ opened }) => {
+    assert.equal(click(href), true);
+    assert.equal(click(`https://wa.me/${number}`), true);
+    assert.deepEqual(opened, [
+      whatsAppLink({ phone: number, text }),
+      whatsAppLink({ phone: number }),
+    ]);
+  });
+  // A phone follows the link itself. It opens the app there.
+  await withBrowser(
+    async ({ opened }) => {
+      assert.equal(click(href), false);
+      assert.deepEqual(opened, []);
     },
     { userAgent: phone },
   );

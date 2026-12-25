@@ -1,0 +1,248 @@
+/* No street here: a page of graph paper, in the two colors money can have. */
+.landing-personal .landing-street {
+  top: 0;
+  width: 100%;
+  max-height: none;
+  aspect-ratio: auto;
+  mask-image: linear-gradient(transparent 15%, black 70%);
+  background:
+    linear-gradient(to right, #0000000a 1px, transparent 1px) -1px -1px / 24px 24px,
+    linear-gradient(to bottom, #0000000a 1px, transparent 1px) -1px -1px / 24px 24px,
+    linear-gradient(to left, var(--pay-surface), transparent 42%),
+    linear-gradient(to right, var(--collect-surface), transparent 42%),
+    white;
+}
+.landing-personal .landing-hero {
+  padding-bottom: clamp(2.5rem, 4vw, 4.5rem);
+}
+
+.note-paper {
+  display: flex;
+  flex-direction: column;
+}
+.note-paper > .demo-bar {
+  margin-top: auto;
+}
+.note-title {
+  min-height: 2.25rem;
+}
+.note-title > svg {
+  width: 1.2rem;
+  height: 1.2rem;
+  color: #737373;
+}
+.note-rows {
+  min-height: 12.75rem;
+  margin-bottom: 0.5rem;
+}
+.note-rows li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5.5rem auto;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 4.25rem;
+}
+.note-rows li + li {
+  border-top: 1px solid #efefef;
+}
+.note-rows p {
+  display: grid;
+  line-height: 1.55;
+  min-width: 0;
+}
+.note-rows strong {
+  font-weight: 650;
+}
+.note-rows small {
+  font-size: 0.78rem;
+}
+.note-rows :is(strong, small) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.note-rows input {
+  width: 100%;
+  height: 2.625rem;
+  border: 1px solid #d4d4d4;
+  border-radius: 0.625rem;
+  padding-inline: 0.625rem;
+  background: white;
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 700;
+  text-align: start;
+}
+[dir="rtl"] .note-rows input {
+  text-align: right;
+}
+.note-rows input:hover {
+  border-color: #a3a3a3;
+}
+.note-rows input:focus {
+  outline: none;
+  border-color: var(--ink);
+  box-shadow: 0 0 0 3px #17171714;
+}
+.note-way {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  min-width: 5.75rem;
+  min-height: 2.625rem;
+  padding-inline: 0.625rem;
+  border: 1px solid var(--collect-border);
+  border-radius: 0.625rem;
+  background: var(--collect-surface);
+  color: var(--collect-text);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  white-space: nowrap;
+  transition:
+    background-color 200ms,
+    color 200ms,
+    border-color 200ms;
+}
+.note-way[data-side="pay"] {
+  border-color: var(--pay-border);
+  background: var(--pay-surface);
+  color: var(--pay-text);
+}
+.note-way:hover {
+  filter: saturate(1.4) brightness(0.98);
+}
+.note-way svg {
+  width: 0.95rem;
+  height: 0.95rem;
+  stroke-width: 2.5;
+}
+
+.note-reminder {
+  min-height: 15.5rem;
+}
+.note-message {
+  border: 1px solid var(--collect-border);
+  border-radius: 1rem;
+  border-end-end-radius: 0.25rem;
+  background: var(--collect-surface);
+  color: #171717;
+  padding: 0.75rem 1rem;
+  line-height: 1.85;
+  text-align: start;
+}
+.note-reminder .note-message {
+  margin-top: 0.5rem;
+  margin-inline-start: 1.5rem;
+}
+.note-message p:nth-child(3) {
+  font-weight: 700;
+}
+.note-send {
+  margin: 0.875rem 0;
+  font-size: 0.8125rem;
+  color: var(--quiet);
+  text-align: center;
+}
+
+/* The three gains. */
+.note-sides {
+  display: grid;
+  gap: 0.75rem;
+  width: 15rem;
+}
+.note-sides > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 0.875rem;
+  padding: 0.75rem 1rem;
+  font-weight: 600;
+}
+.note-sides strong {
+  font-size: 1.25rem;
+}
+.note-sides small {
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.gain-picture > .note-message {
+  width: 16rem;
+  max-width: 100%;
+  background: white;
+  border-color: #e5e5e5;
+  box-shadow: 0 14px 30px -18px #00000040;
+}
+.note-lock {
+  display: grid;
+  justify-items: center;
+  gap: 0.75rem;
+  color: #525252;
+}
+.note-lock > p {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 700;
+  font-size: 0.9375rem;
+  color: #171717;
+}
+.note-lock > p svg {
+  width: 1rem;
+  height: 1rem;
+}
+.note-lock > svg {
+  width: 4.25rem;
+  height: 4.25rem;
+  padding: 0.75rem;
+  border-radius: 50%;
+  border: 1px solid #e5e5e5;
+  background: white;
+  color: #171717;
+  stroke-width: 1.25;
+  box-shadow: 0 14px 30px -18px #00000052;
+}
+.note-uses {
+  max-width: 38rem;
+  margin: 2.5rem auto 0;
+  color: #525252;
+  text-align: center;
+  text-wrap: balance;
+}
+
+@media (max-width: 767px) {
+  .landing-personal .landing-hero {
+    padding-bottom: 2.25rem;
+  }
+}
+@media (max-width: 479px) {
+  .note-reminder .note-message {
+    margin-inline-start: 0;
+    font-size: 0.875rem;
+  }
+}
+@media (max-width: 400px) {
+  .note-rows li {
+    grid-template-columns: minmax(0, 1fr) 4.75rem auto;
+    gap: 0.4rem;
+  }
+  .note-way {
+    min-width: 5rem;
+    padding-inline: 0.4rem;
+    font-size: 0.78rem;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .note-rows li {
+    animation: demo-line 420ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .note-reminder .note-message {
+    animation: note-sent 520ms 160ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  }
+}
+@keyframes note-sent {
+  from {
+    opacity: 0;
+    transform: translateY(0.75rem) scale(0.97);
+  }
+}

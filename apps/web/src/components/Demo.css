@@ -1,0 +1,390 @@
+/* A paper that fills itself in, with the pages of the kaata it writes to tucked
+   in beside it. A visitor can take over at any moment. */
+.demo {
+  --ink: #171717;
+  --quiet: #525252;
+  --rule: #e5e5e5;
+  --tilt: -1;
+  --begin: left;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 0.375rem;
+  width: min(100% - 1.5rem, 27rem);
+  margin: clamp(1.75rem, 2.65vw, 3rem) auto 0;
+  color: var(--ink);
+  font-size: 0.9375rem;
+  text-align: start;
+}
+[dir="rtl"] .demo {
+  --tilt: 1;
+  --begin: right;
+}
+.demo ::selection {
+  background: #dfdfdf;
+  color: #101010;
+}
+.demo small {
+  font-size: 0.75em;
+  font-weight: 500;
+  color: var(--quiet);
+}
+.demo-paper {
+  grid-column: 1 / -1;
+  position: relative;
+  z-index: 1;
+  background: white;
+  border-radius: 1.125rem;
+  padding: 1.125rem 1.5rem 0;
+  box-shadow:
+    0 0 0 1px #0000000d,
+    0 2px 6px #0000000f,
+    0 20px 48px -14px #00000038;
+}
+.demo-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.demo-row h2 {
+  font: 700 1.25rem/1.4 var(--heading);
+  letter-spacing: var(--tracking);
+}
+.demo-row svg {
+  width: 1.05rem;
+  height: 1.05rem;
+  flex-shrink: 0;
+}
+.demo-total {
+  /* As high without a number as with one. */
+  min-height: calc(2.625rem + 1px);
+  border-top: 1px dashed #cfcfcf;
+  margin-top: 0.875rem;
+  padding-top: 0.75rem;
+  font-weight: 500;
+}
+.demo-total strong {
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+/* Two amounts that always belong together. */
+.demo-amounts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+.demo-amount {
+  display: block;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: #404040;
+  cursor: text;
+}
+.demo-amount > span:first-child {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-bottom: 0.35rem;
+}
+.demo-amount svg {
+  width: 0.95rem;
+  height: 0.95rem;
+  flex-shrink: 0;
+  color: #737373;
+}
+.demo-input {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  border: 1px solid #d4d4d4;
+  border-radius: 0.625rem;
+  background: white;
+  padding-inline: 0.75rem;
+  box-shadow: 0 1px 2px #00000008;
+  transition:
+    border-color 150ms,
+    box-shadow 150ms;
+}
+.demo-input:hover {
+  border-color: #a3a3a3;
+}
+.demo-input:focus-within {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 3px #17171714;
+}
+.demo-input input {
+  width: 100%;
+  min-width: 0;
+  height: 2.875rem;
+  background: transparent;
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--ink);
+  outline: none;
+}
+[dir="rtl"] .demo-input input {
+  text-align: right;
+}
+.demo-input:has([aria-invalid="true"]) {
+  border-color: var(--ink);
+  background: #f5f5f5;
+}
+
+/* The scenes. A line fills up under the one that plays. */
+.demo-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 1.125rem -0.5rem 0;
+  border-top: 1px solid var(--rule);
+}
+.demo-scenes {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.demo-scenes button {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 3rem;
+  padding-inline: 0.35rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: #737373;
+  transition: color 150ms;
+}
+.demo-scenes button:hover,
+.demo-scenes button[aria-pressed="true"] {
+  color: var(--ink);
+}
+.demo-scenes button[aria-pressed="true"] {
+  font-weight: 600;
+}
+.demo-scenes button::before,
+.demo-scenes button::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0.35rem;
+  top: -1px;
+  height: 2px;
+  border-radius: 1px;
+}
+.demo-scenes button[aria-pressed="true"]::after {
+  background: var(--ink);
+}
+.demo-scenes button[data-running]::before {
+  background: #d4d4d4;
+}
+.demo-play {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  color: #737373;
+  transition:
+    background-color 150ms,
+    color 150ms;
+}
+.demo-play:hover {
+  background: #f5f5f5;
+  color: var(--ink);
+}
+.demo-play svg {
+  width: 0.95rem;
+  height: 0.95rem;
+  fill: currentColor;
+  stroke-width: 1.5;
+}
+.demo-note {
+  grid-column: 1 / -1;
+  position: relative;
+  justify-self: center;
+  margin-top: 1rem;
+  padding: 0.3rem 0.875rem;
+  border-radius: 1rem;
+  background: #ffffffd9;
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  color: var(--quiet);
+  text-align: center;
+  text-wrap: balance;
+}
+
+/* Two pages of the kaata, one on each side of the paper. */
+.demo-sheet {
+  margin-top: -1rem;
+  font-size: 0.8125rem;
+  transform: rotate(calc(var(--tilt) * 1deg));
+  transform-origin: top center;
+}
+.demo-sheet[data-place="end"] {
+  transform: rotate(calc(var(--tilt) * -1deg));
+}
+.demo-page {
+  height: 100%;
+  border-radius: 0.875rem;
+  padding: 1.75rem 0.875rem 0.625rem;
+  box-shadow: 0 12px 28px -16px #0000004d;
+}
+.demo-page-title {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 700;
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+.demo-page-title svg {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  opacity: 0.75;
+}
+/* Three lines, whether they are written yet or not. */
+.demo-page ul {
+  min-height: 5.25rem;
+  margin-top: 0.375rem;
+}
+.demo-page li,
+.demo-page-total {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.demo-page li {
+  min-height: 1.75rem;
+  opacity: 0.68;
+}
+.demo-page li > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.demo-page li[data-fresh],
+.demo-page .demo-clear {
+  opacity: 1;
+  font-weight: 600;
+}
+.demo-clear svg {
+  display: inline;
+  width: 0.95rem;
+  height: 0.95rem;
+  margin-inline-end: 0.35rem;
+  vertical-align: -0.15em;
+}
+.demo-page-total {
+  border-top: 1px dashed var(--paper-light);
+  padding-top: 0.375rem;
+  flex-wrap: wrap;
+  column-gap: 0.5rem;
+  row-gap: 0;
+}
+.demo-page-total strong {
+  font-size: 1.0625rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.demo-page small {
+  color: inherit;
+  opacity: 0.75;
+}
+
+@media (min-width: 1200px) {
+  .demo {
+    grid-template-columns: 14.25rem 27rem 14.25rem;
+    column-gap: 0;
+    align-items: end;
+    width: fit-content;
+  }
+  .demo-paper {
+    grid-column: 2;
+  }
+  .demo-paper,
+  .demo-sheet {
+    grid-row: 1;
+  }
+  .demo-sheet {
+    margin: 0 0 1.5rem;
+    transform-origin: bottom center;
+  }
+  .demo-sheet[data-place="start"] {
+    grid-column: 1;
+    margin-inline-end: -1rem;
+    transform: rotate(calc(var(--tilt) * 2deg));
+  }
+  .demo-sheet[data-place="end"] {
+    grid-column: 3;
+    margin-inline-start: -1rem;
+    transform: rotate(calc(var(--tilt) * -2deg));
+  }
+  .demo-page {
+    padding: 0.875rem 1rem 0.75rem;
+  }
+  .demo-sheet[data-place="start"] .demo-page {
+    padding-inline-end: 1.875rem;
+  }
+  .demo-sheet[data-place="end"] .demo-page {
+    padding-inline-start: 1.875rem;
+  }
+}
+@media (max-width: 767px) {
+  .demo-paper {
+    padding: 0.875rem 1.125rem 0;
+  }
+  .demo-bar {
+    margin-top: 0.875rem;
+  }
+}
+@media (max-width: 479px) {
+  /* The paper names the currency. Here a long total would need a second line. */
+  .demo-page-total small {
+    display: none;
+  }
+}
+@media (max-width: 400px) {
+  .demo-page {
+    padding-inline: 0.7rem;
+  }
+  .demo-scenes button {
+    font-size: 0.78rem;
+    padding-inline: 0.2rem;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .demo-page li[data-fresh] {
+    animation: demo-line 480ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .demo-page-total strong,
+  .demo-drop {
+    animation: demo-drop 420ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .demo-scenes button[data-running]::after {
+    transform-origin: var(--begin) center;
+    animation: demo-run var(--run) linear;
+  }
+}
+@keyframes demo-line {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+}
+@keyframes demo-drop {
+  from {
+    opacity: 0.35;
+    transform: translateY(-0.3rem);
+  }
+}
+@keyframes demo-run {
+  from {
+    transform: scaleX(0);
+  }
+}

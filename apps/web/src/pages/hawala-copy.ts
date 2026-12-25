@@ -1,159 +1,251 @@
 import type { Lang } from "../lib/i18n";
 
 const en = {
-  title: "Every hawala in one book.",
-  intro:
-    "Enter what the sender pays and the recipient gets. Kaata calculates your commission and prepares a Dari slip.",
-  start: "Open Hawala for free",
-  demo: "Try a hawala",
-  sample: "This example stays on your device. Kaata doesn’t send money.",
-  reset: "Reset",
-  currency: "Currency",
-  kabul: "Kabul",
-  herat: "Herat",
-  reverse: "Reverse the route",
-  sender: "Sender",
-  recipient: "Recipient",
-  senderAmount: "Sender pays",
-  recipientAmount: "Recipient gets",
-  commission: "Your commission",
-  preview: "Preview slip",
-  edit: "Edit",
-  receipt: "Customer slip",
-  privacy: "Your commission and account balances stay off the slip.",
-  copy: "Copy sample text",
-  copied: "Copied",
-  copyError: "Select the sample text below to copy it.",
-  errors: {
-    sender: "Enter a name for the sender.",
-    recipient: "Enter a name for the recipient.",
-    senderAmount: "Enter a positive sender amount with up to two decimal places.",
-    recipientAmount: "Enter a positive payout with up to two decimal places.",
-    excess: "The recipient can’t get more than the sender pays.",
+  title: "At the end of the day, your books balance",
+  ask: "Hello, I have a question about the hawala journal in Kaata.",
+  demo: {
+    label: "A day at the counter",
+    scenes: ["Sent", "Received", "End of day"],
+    kabul: "Kabul",
+    herat: "Herat",
+    hawala: "Hawala",
+    sent: { who: "Ahmad", pays: "Ahmad pays", gets: "Farid gets" },
+    received: { who: "Zahra", pays: "Sent from Herat", gets: "Zahra gets" },
+    commission: "Your commission",
+    book: "Cash book",
+    till: "In the till",
+    colleague: "Herat sarraf’s kaata",
+    owe: "You owe",
+    owed: "Owes you",
+    day: "Today",
+    closed: "It balances",
+    equation: "The till holds what you owe Herat and your commission.",
+    errors: {
+      pays: "Type what the sender pays.",
+      gets: "Type what the recipient gets.",
+      excess: "The recipient can’t get more than the sender pays.",
+    },
+    note: "An example. Kaata keeps your books. It doesn’t send money.",
   },
-  heading: "Inside your hawala journal",
-  about:
-    "Find a hawala by number, name or route. See what came in, what went out and what you earned in each currency.",
+  pictures: {
+    commission: "Commission today",
+    accounts: ["Herat sarraf", "Mazar sarraf", "Dubai sarraf"],
+    dollar: "USD",
+  },
+  gains: {
+    title: "What it does for your office",
+    points: [
+      {
+        title: "You never work out commission",
+        body: "Type what the sender pays and what the recipient gets. The difference is yours, and it adds up for the day.",
+      },
+      {
+        title: "You know where you stand with every sarraf",
+        body: "Herat, Mazar or Dubai: each sarraf and each currency has its own balance.",
+      },
+      {
+        title: "A slip with your name and logo",
+        body: "A numbered slip in Dari, on WhatsApp or on paper. Your commission is not on it.",
+      },
+    ],
+  },
+  steps: {
+    title: "How it works",
+    points: [
+      { title: "Write the hawala", body: "The sender, the recipient and the two amounts." },
+      {
+        title: "Choose cash or an account",
+        body: "Cash goes in the cash book. The rest goes on the account of the sarraf or the customer.",
+      },
+      {
+        title: "Send the slip",
+        body: "Your customer gets it on WhatsApp while they’re still at the counter.",
+      },
+    ],
+  },
   questions: [
     [
-      "What can I share with a customer?",
-      "Share a numbered Dari slip as an image or text on WhatsApp, or print a copy. Add your office name, logo and phone number. The customer sees the payout. Your commission and balances stay private.",
+      "Is it really free?",
+      "Yes. The hawala journal is free. Sign in to keep your hawalas in your own book. Kaata never moves money.",
     ],
     [
       "Can I record cash and credit together?",
-      "Yes. Choose cash or a saved account for each person. If the sender pays cash and you credit the recipient’s account, Kaata records the cash received and updates that account.",
+      "Yes. Choose cash or a saved account for each person. If the sender pays cash and you credit the recipient’s account, Kaata records the cash and updates that account.",
     ],
     [
-      "How do I track commission?",
-      "Enter both amounts as in the example, or enter a flat fee and choose whether to deduct it or charge it separately. Only the commission counts as income. Check cash received and paid out in the Daybook.",
+      "How is commission counted?",
+      "Enter both amounts as in the example, or enter a flat fee and choose whether to deduct it or charge it separately. Only the commission counts as income.",
     ],
     [
       "Can I correct a hawala?",
-      "Open the record to correct or cancel it. Kaata keeps the reason and the original entry in its history. If you already shared a slip, send the customer an updated copy.",
+      "Yes. Open it to correct or cancel it. Kaata keeps the reason and the first version in its history.",
     ],
     [
-      "Do I need Kaata Gold?",
-      "No. The hawala journal is free. Sign in to Kaata Web to keep records in your own book. Kaata does not transfer money.",
+      "What does my customer see?",
+      "The number, the route, the names and the amount to pay out. Your commission and your balances stay with you.",
     ],
   ],
+  closing: {
+    title: "Write today’s hawalas in Kaata.",
+    body: "It’s free, and your first one takes a minute.",
+  },
 };
 
 const fa: typeof en = {
-  title: "همهٔ حواله‌ها در یک دفتر",
-  intro:
-    "مبلغ پرداختی فرستنده و مبلغ دریافتی گیرنده را بنویسید. کاتا کمیشن شما را حساب می‌کند و رسید را به دری می‌سازد.",
-  start: "دفتر حواله را رایگان باز کنید",
-  demo: "یک حواله را امتحان کنید",
-  sample: "این نمونه در دستگاه شما می‌ماند. کاتا پول نمی‌فرستد.",
-  reset: "از نو",
-  currency: "واحد پول",
-  kabul: "کابل",
-  herat: "هرات",
-  reverse: "جای مبدأ و مقصد را عوض کنید",
-  sender: "فرستنده",
-  recipient: "گیرنده",
-  senderAmount: "پرداخت فرستنده",
-  recipientAmount: "دریافت گیرنده",
-  commission: "کمیشن شما",
-  preview: "دیدن رسید",
-  edit: "ویرایش",
-  receipt: "رسید مشتری",
-  privacy: "کمیشن و بیلانس حساب‌های شما در رسید دیده نمی‌شود.",
-  copy: "کاپی متن نمونه",
-  copied: "کاپی شد",
-  copyError: "برای کاپی کردن، متن نمونه را در پایین انتخاب کنید.",
-  errors: {
-    sender: "نام فرستنده را بنویسید.",
-    recipient: "نام گیرنده را بنویسید.",
-    senderAmount: "مبلغ فرستنده باید بیشتر از صفر و حداکثر دو رقم اعشار داشته باشد.",
-    recipientAmount: "مبلغ گیرنده باید بیشتر از صفر و حداکثر دو رقم اعشار داشته باشد.",
-    excess: "مبلغ گیرنده نمی‌تواند بیشتر از پرداخت فرستنده باشد.",
+  title: "آخر روز، حساب صرافی‌تان جور است",
+  ask: "سلام، دربارهٔ دفتر حوالهٔ کاتا یک سوال دارم.",
+  demo: {
+    label: "یک روز در صرافی",
+    scenes: ["حوالهٔ رفت", "حوالهٔ آمد", "آخر روز"],
+    kabul: "کابل",
+    herat: "هرات",
+    hawala: "حواله",
+    sent: { who: "احمد", pays: "احمد می‌دهد", gets: "فرید می‌گیرد" },
+    received: { who: "زهرا", pays: "از هرات آمد", gets: "زهرا می‌گیرد" },
+    commission: "کمیشن شما",
+    book: "روزنامچه",
+    till: "در صندوق",
+    colleague: "کاتای صراف هرات",
+    owe: "قرض شما",
+    owed: "طلب شما",
+    day: "امروز",
+    closed: "جور است",
+    equation: "پول صندوق برابر است با قرض هرات و کمیشن شما.",
+    errors: {
+      pays: "بنویسید فرستنده چند می‌دهد.",
+      gets: "بنویسید گیرنده چند می‌گیرد.",
+      excess: "گیرنده نمی‌تواند بیشتر از پول فرستنده بگیرد.",
+    },
+    note: "این یک نمونه است. کاتا حساب‌تان را نگه می‌دارد و پول نمی‌فرستد.",
   },
-  heading: "در دفتر حوالهٔ شما",
-  about:
-    "حواله را با نمبر، نام یا مسیر پیدا کنید. دریافتی، پرداختی و عایدتان را برای هر واحد پول جداگانه ببینید.",
+  pictures: {
+    commission: "کمیشن امروز",
+    accounts: ["صراف هرات", "صراف مزار", "صراف دوبی"],
+    dollar: "دالر",
+  },
+  gains: {
+    title: "چه به درد صرافی شما می‌خورد؟",
+    points: [
+      {
+        title: "کمیشن را دیگر نمی‌شمارید",
+        body: "بنویسید فرستنده چند داد و گیرنده چند می‌گیرد. فرقش از شماست و کمیشن تمام روز خودش جمع می‌شود.",
+      },
+      {
+        title: "می‌دانید با هر صراف چند هستید",
+        body: "هرات، مزار یا دوبی؛ حساب هر صراف و هر واحد پول جدا می‌ماند.",
+      },
+      {
+        title: "رسید با نام و لوگوی خودتان",
+        body: "رسید نمبردار دری را در واتساپ بفرستید یا چاپ کنید. کمیشن شما در آن دیده نمی‌شود.",
+      },
+    ],
+  },
+  steps: {
+    title: "طرز کارش ساده است",
+    points: [
+      { title: "حواله را بنویسید", body: "فرستنده، گیرنده و دو مبلغ." },
+      {
+        title: "نقد یا حساب را انتخاب کنید",
+        body: "پول نقد به روزنامچه می‌رود و باقی به حساب صراف یا مشتری.",
+      },
+      { title: "رسید را بفرستید", body: "مشتری هنوز پیش دخل است که رسید در واتساپش می‌رسد." },
+    ],
+  },
   questions: [
     [
-      "چه چیزهایی را با مشتری شریک کرده می‌توانم؟",
-      "رسید نمبردار دری را به شکل عکس یا متن در واتساپ بفرستید یا آن را چاپ کنید. نام، لوگو و شمارهٔ تماس دفترتان را اضافه کنید. مشتری مبلغ پرداخت به گیرنده را می‌بیند. کمیشن و بیلانس شما خصوصی می‌ماند.",
+      "واقعاً رایگان است؟",
+      "بلی. دفتر حواله رایگان است. وارد حساب‌تان شوید تا حواله‌ها در دفتر خودتان بماند. کاتا هیچ وقت پول انتقال نمی‌دهد.",
     ],
     [
       "می‌توانم نقد و حساب را در یک حواله ثبت کنم؟",
-      "بلی. برای هر طرف، نقد یا حساب ثبت‌شده را انتخاب کنید. اگر فرستنده نقد بدهد و مبلغ را به حساب گیرنده بگذارید، کاتا پول نقد دریافتی را ثبت و حساب گیرنده را به‌روز می‌کند.",
+      "بلی. برای هر طرف، نقد یا حساب ثبت‌شده را انتخاب کنید. اگر فرستنده نقد بدهد و مبلغ را به حساب گیرنده بگذارید، کاتا پول نقد را ثبت و حساب گیرنده را تازه می‌کند.",
     ],
     [
       "کمیشن چطور حساب می‌شود؟",
-      "مانند نمونه هر دو مبلغ را بنویسید، یا کمیشن را تعیین کنید و آن را از مبلغ کم کنید یا جداگانه بگیرید. تنها کمیشن به عاید می‌رود. پول نقد دریافتی و پرداختی را در روزنامچه ببینید.",
+      "مانند نمونه هر دو مبلغ را بنویسید، یا کمیشن را تعیین کنید و آن را از مبلغ کم کنید یا جدا بگیرید. تنها کمیشن به عاید می‌رود.",
     ],
     [
       "می‌توانم حواله را اصلاح کنم؟",
-      "حواله را باز کنید تا آن را اصلاح یا لغو کنید. کاتا دلیل و ثبت اصلی را در تاریخچه نگه می‌دارد. اگر رسید را قبلاً فرستاده‌اید، نسخهٔ تازه را به مشتری بفرستید.",
+      "بلی. حواله را باز کنید و آن را اصلاح یا لغو کنید. کاتا دلیل و ثبت اول را در تاریخچه نگه می‌دارد.",
     ],
     [
-      "به کاتا گولد نیاز دارم؟",
-      "نخیر. دفتر حواله رایگان است. برای ثبت حواله‌ها در دفتر خود به کاتای وب وارد شوید. کاتا پول انتقال نمی‌دهد.",
+      "مشتری چه می‌بیند؟",
+      "نمبر، مسیر، نام‌ها و مبلغی را که گیرنده می‌گیرد. کمیشن و بیلانس شما نزد خودتان می‌ماند.",
     ],
   ],
+  closing: {
+    title: "حواله‌های امروز را در کاتا بنویسید.",
+    body: "رایگان است و اولین حواله یک دقیقه وقت می‌گیرد.",
+  },
 };
 
 const ps: typeof en = {
-  title: "ټولې حوالې په یوه دفتر کې",
-  intro:
-    "د لېږونکي د ورکړې او د اخیستونکي د ترلاسه کولو مبلغونه ولیکئ. کاټه مو کمېشن حسابوي او په دري ژبه رسید جوړوي.",
-  start: "د حوالو دفتر وړیا پرانیزئ",
-  demo: "یوه حواله وازمویئ",
-  sample: "دا بېلګه ستاسو پر وسیله پاتې کېږي. کاټه پیسې نه لېږي.",
-  reset: "له سره",
-  currency: "اسعار",
-  kabul: "کابل",
-  herat: "هرات",
-  reverse: "د لېږلو او ترلاسه کولو ځایونه بدل کړئ",
-  sender: "لېږونکی",
-  recipient: "اخیستونکی",
-  senderAmount: "لېږونکی ورکوي",
-  recipientAmount: "اخیستونکی اخلي",
-  commission: "ستاسو کمېشن",
-  preview: "رسید وګورئ",
-  edit: "سمون",
-  receipt: "د پېرودونکي رسید",
-  privacy: "ستاسو کمېشن او د حسابونو بیلانس په رسید کې نه ښکاري.",
-  copy: "د بېلګې متن کاپي کړئ",
-  copied: "کاپي شو",
-  copyError: "د کاپي کولو لپاره لاندې متن وټاکئ.",
-  errors: {
-    sender: "د لېږونکي نوم ولیکئ.",
-    recipient: "د اخیستونکي نوم ولیکئ.",
-    senderAmount: "د لېږونکي مبلغ باید له صفره زیات وي او تر دوو پورې اعشاري رقمونه ولري.",
-    recipientAmount: "د اخیستونکي مبلغ باید له صفره زیات وي او تر دوو پورې اعشاري رقمونه ولري.",
-    excess: "اخیستونکی د لېږونکي له ورکړې زیاتې پیسې نشي اخیستلی.",
+  title: "د ورځې په پای کې مو د صرافۍ حساب برابر وي",
+  ask: "سلام، د کاټې د حوالو د دفتر په اړه یوه پوښتنه لرم.",
+  demo: {
+    label: "په صرافۍ کې یوه ورځ",
+    scenes: ["لېږل شوې", "راغلې", "د ورځې پای"],
+    kabul: "کابل",
+    herat: "هرات",
+    hawala: "حواله",
+    sent: { who: "احمد", pays: "احمد ورکوي", gets: "فرید اخلي" },
+    received: { who: "زهرا", pays: "له هراته راغلې", gets: "زهرا اخلي" },
+    commission: "ستاسو کمېشن",
+    book: "ورځنی دفتر",
+    till: "په صندوق کې",
+    colleague: "د هرات د صراف کاټه",
+    owe: "ستاسو پور",
+    owed: "ستاسو طلب",
+    day: "نن",
+    closed: "برابر دی",
+    equation: "د صندوق پیسې د هرات له پور او ستاسو له کمېشن سره برابرې دي.",
+    errors: {
+      pays: "ولیکئ چې لېږونکی څومره ورکوي.",
+      gets: "ولیکئ چې اخیستونکی څومره اخلي.",
+      excess: "اخیستونکی د لېږونکي له پیسو زیاتې نه شي اخیستی.",
+    },
+    note: "دا یوه بېلګه ده. کاټه مو حساب ساتي او پیسې نه لېږي.",
   },
-  heading: "ستاسو د حوالو دفتر",
-  about:
-    "حواله د شمېرې، نوم یا لارې له مخې ومومئ. د هر اسعارو اخیستل شوې پیسې، ورکړې او عاید جلا وګورئ.",
+  pictures: {
+    commission: "د نن کمېشن",
+    accounts: ["د هرات صراف", "د مزار صراف", "د دوبۍ صراف"],
+    dollar: "ډالر",
+  },
+  gains: {
+    title: "ستاسو د صرافۍ لپاره یې ګټه",
+    points: [
+      {
+        title: "کمېشن نور نه شمېرئ",
+        body: "ولیکئ چې لېږونکي څومره درکړې او اخیستونکی څومره اخلي. توپیر یې ستاسو دی او د ټولې ورځې کمېشن په خپله جمع کېږي.",
+      },
+      {
+        title: "پوهېږئ له هر صراف سره څومره یاست",
+        body: "هرات، مزار یا دوبۍ؛ د هر صراف او هر اسعارو حساب جلا پاتې کېږي.",
+      },
+      {
+        title: "ستاسو د نوم او لوګو رسید",
+        body: "شمېره لرونکی دري رسید په واټساپ کې ولېږئ یا یې چاپ کړئ. ستاسو کمېشن پکې نه ښکاري.",
+      },
+    ],
+  },
+  steps: {
+    title: "کار یې اسانه دی",
+    points: [
+      { title: "حواله ولیکئ", body: "لېږونکی، اخیستونکی او دوه مبلغونه." },
+      {
+        title: "نغدې یا حساب وټاکئ",
+        body: "نغدې پیسې ورځني دفتر ته ځي او پاتې د صراف یا پېرودونکي حساب ته.",
+      },
+      {
+        title: "رسید ولېږئ",
+        body: "پېرودونکی لا ستاسو په مخ کې ولاړ وي چې رسید یې واټساپ ته ورسېږي.",
+      },
+    ],
+  },
   questions: [
     [
-      "له پېرودونکي سره څه شریکولی شم؟",
-      "شمېره لرونکی دري رسید د عکس یا متن په بڼه په واټس‌اپ کې ولېږئ یا یې چاپ کړئ. د دفتر نوم، لوګو او د ټیلیفون شمېره ورزیاته کړئ. پېرودونکی د ورکړې مبلغ ویني. ستاسو کمېشن او بیلانس شخصي پاتې کېږي.",
+      "رښتیا وړیا دی؟",
+      "هو. د حوالو دفتر وړیا دی. خپل حساب ته ننوځئ چې حوالې مو په خپل دفتر کې پاتې شي. کاټه هېڅکله پیسې نه لېږدوي.",
     ],
     [
       "نغدې پیسې او حساب په یوه حواله کې ثبتولی شم؟",
@@ -161,17 +253,21 @@ const ps: typeof en = {
     ],
     [
       "کمېشن څنګه حسابېږي؟",
-      "د بېلګې په څېر دواړه مبلغونه ولیکئ، یا ثابت کمېشن وټاکئ او له مبلغ څخه یې کم کړئ یا یې جلا واخلئ. یوازې کمېشن په عاید کې حسابېږي. د نغدو پیسو راکړه ورکړه په ورځني دفتر کې وګورئ.",
+      "د بېلګې په څېر دواړه مبلغونه ولیکئ، یا ثابت کمېشن وټاکئ او له مبلغ څخه یې کم کړئ یا یې جلا واخلئ. یوازې کمېشن په عاید کې حسابېږي.",
     ],
     [
       "حواله سمولی شم؟",
-      "د سمون یا لغوه کولو لپاره حواله پرانیزئ. کاټه دلیل او اصلي ثبت په تاریخچه کې ساتي. که رسید مو مخکې لېږلی وي، نوې کاپي یې پېرودونکي ته ولېږئ.",
+      "هو. حواله پرانیزئ او سمه یا لغوه یې کړئ. کاټه دلیل او لومړی ثبت په تاریخچه کې ساتي.",
     ],
     [
-      "کاټه ګولډ ته اړتیا لرم؟",
-      "نه. د حوالو دفتر وړیا دی. په خپل دفتر کې د حوالو د ثبت لپاره کاټه وېب ته ننوځئ. کاټه پیسې نه لېږدوي.",
+      "پېرودونکی څه ویني؟",
+      "شمېره، لار، نومونه او هغه مبلغ چې اخیستونکی یې اخلي. ستاسو کمېشن او بیلانس له تاسو سره پاتې کېږي.",
     ],
   ],
+  closing: {
+    title: "د نن حوالې په کاټه کې ولیکئ.",
+    body: "وړیا ده او لومړۍ حواله یوه دقیقه وخت نیسي.",
+  },
 };
 
 export const counterCopy: Record<Lang, typeof en> = { en, fa, ps };
