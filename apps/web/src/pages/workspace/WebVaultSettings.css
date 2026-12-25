@@ -257,8 +257,4 @@
     grid-column: auto;
     grid-row: auto;
   }
-  .vault-settings-inline
-    :is(.vault-settings-name-field > input, .vault-settings-bill-message textarea) {
-    font-size: 16px;
-  }
 }

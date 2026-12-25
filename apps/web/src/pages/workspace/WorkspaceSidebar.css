@@ -599,7 +599,6 @@ html:has(.nav-drawer[open]) {
   }
   .nav-book-search input {
     min-height: 42px;
-    font-size: 16px;
   }
 }
 

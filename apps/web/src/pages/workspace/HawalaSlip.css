@@ -129,7 +129,6 @@
   .hawala-date-parts select {
     height: 42px;
     padding-inline: 8px 20px;
-    font-size: 16px;
   }
 }
 @media (forced-colors: active) {

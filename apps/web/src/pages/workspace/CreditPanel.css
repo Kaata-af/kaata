@@ -141,7 +141,4 @@
   .web-credit-amounts {
     grid-template-columns: 1fr;
   }
-  .web-credit-picker input {
-    font-size: 16px;
-  }
 }

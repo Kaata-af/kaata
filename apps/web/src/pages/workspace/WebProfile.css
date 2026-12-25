@@ -306,7 +306,4 @@
   .web-profile-fields {
     gap: 16px;
   }
-  .web-profile-settings .web-profile-fields input {
-    font-size: 16px;
-  }
 }

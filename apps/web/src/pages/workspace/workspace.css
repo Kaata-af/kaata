@@ -324,7 +324,7 @@
   height: 16px;
   pointer-events: none;
 }
-:is(.workspace, .workspace-dialog) .workspace-search > input {
+:is(.workspace, .workspace-dialog, .nav-popover) .workspace-search > input {
   width: 100%;
   min-width: 0;
   height: 100%;
@@ -427,10 +427,6 @@
   }
   .workspace-select > select {
     min-height: 40px;
-    font-size: 16px;
-  }
-  :is(.workspace, .workspace-dialog) .workspace-search > input {
-    font-size: 16px;
   }
   .workspace-main .workspace-button.icon-only {
     width: 40px;
@@ -1189,6 +1185,14 @@ html:has(.workspace-dialog[open]) {
 }
 :is(.workspace, .workspace-dialog) .workspace-joined > input:focus-visible {
   box-shadow: none;
+}
+/* An iPhone zooms into any field with smaller text and stays zoomed in. Only
+   the two large amounts keep a size of their own. */
+@media (max-width: 639px), (pointer: coarse) {
+  :is(body, #root)
+    :is(input, textarea, select):not(.workspace-entry-amount > input, .transaction-amount input) {
+    font-size: 16px;
+  }
 }
 .workspace-note-history {
   display: grid;
