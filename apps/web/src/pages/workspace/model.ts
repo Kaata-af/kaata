@@ -7,6 +7,7 @@ import {
 import { minorUnits, type PersonBalanceMap } from "../../lib/web-balances";
 import { missingHawalaDescription } from "../../lib/web-hawala-notes";
 import type { Lang } from "../../lib/i18n";
+import { quotePair, quoteUnit } from "./exchange-quote";
 export { balanceMap, minorUnits, type PersonBalanceMap } from "../../lib/web-balances";
 
 export type BalanceFilter = "all" | "collect" | "pay" | "settled";
@@ -48,14 +49,17 @@ export function money(value: bigint): string {
   return `${whole}${magnitude % 100n ? `.${String(magnitude % 100n).padStart(2, "0")}` : ""}`;
 }
 
-// The way people quote a rate: what one unit of the dearer money buys. Only
-// for reading. The two amounts are what gets saved.
+// The way people quote a rate: what one unit of the dearer money buys, and
+// what 1,000 PKR are in afghanis. Only for reading. The two amounts are what
+// gets saved.
 export function quoteRate(from: string, sent: number, to: string, received: number): string {
   if (!(sent > 0 && received > 0)) return "";
-  const [unit, other, exact] =
-    received >= sent ? [from, to, received / sent] : [to, from, sent / received];
+  const pair = [from, to].includes("AFN")
+    ? quotePair(from, to)
+    : { unit: received >= sent ? from : to, count: 1, other: received >= sent ? to : from };
+  const exact = (pair.unit === from ? received / sent : sent / received) * pair.count;
   const rate = Math.round(exact * 1e4) / 1e4;
-  return `1 ${unit} ${Math.abs(rate - exact) < 1e-9 ? "=" : "≈"} ${rate.toLocaleString("en-US", { maximumFractionDigits: 4 })} ${other}`;
+  return `${quoteUnit(pair)} ${Math.abs(rate - exact) < 1e-9 ? "=" : "≈"} ${rate.toLocaleString("en-US", { maximumFractionDigits: 4 })} ${pair.other}`;
 }
 
 function currencyOrder(a: string, b: string, fallback: string): number {

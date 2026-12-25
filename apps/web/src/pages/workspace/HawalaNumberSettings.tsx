@@ -352,7 +352,7 @@ export function HawalaNumberSettings({
               <div className="hawala-number-choice">
                 <span id={id + "-count"}>{c.count}</span>
                 <div
-                  className="hawala-number-counts"
+                  className="workspace-choices"
                   role="radiogroup"
                   aria-labelledby={id + "-count"}
                 >

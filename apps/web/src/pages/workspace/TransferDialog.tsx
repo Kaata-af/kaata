@@ -32,6 +32,7 @@ import {
 } from "./model";
 import { mutationError } from "./WorkspaceModal";
 import { GoldLink, WebProAccess } from "./WebPro";
+import { AmountRate } from "./RateSuggestion";
 import { AmountLabel, Icon } from "./WorkspaceUI";
 import "./TransferDialog.css";
 
@@ -379,6 +380,15 @@ export function TransferDialog({
       {t.rate} <bdi dir="ltr">{rate}</bdi>
     </p>
   );
+  const todaysRate = (
+    <AmountRate
+      from={{ currency: from.currency, minor: Math.round(fromAmount * 100) }}
+      to={{ currency: to.currency, minor: Math.round(toAmount * 100) }}
+      onChange={(side, amount) =>
+        side === "from" ? setFrom({ ...from, amount }) : setTo({ ...to, amount })
+      }
+    />
+  );
   const reviewSides: readonly Side[] =
     review?.draft.exchangeSource === "to" ? ["to", "from"] : ["from", "to"];
   const title = conversion
@@ -521,6 +531,7 @@ export function TransferDialog({
             {conversion ? (
               <>
                 {conversionField("to")}
+                {todaysRate}
                 {rate && rateLine}
               </>
             ) : (
@@ -530,6 +541,7 @@ export function TransferDialog({
                   {amountField("from")}
                   {cross && amountField("to")}
                 </div>
+                {todaysRate}
               </>
             )}
             <label>

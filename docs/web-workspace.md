@@ -7,7 +7,7 @@ The first browser workspace lives at `/app` in the existing Vite application. It
 - Google, Apple, and email sign-in using the same accounts as mobile. The quieter email button opens a separate screen for email/username plus password, account creation with a six-digit email code, and password reset. The reset screens also offer the available Google and Apple sign-in options.
 - List and switch kaatas; create, [delete and restore](#delete-and-restore-a-kaata) a kaata. On phones and tablets, the switcher is at the end of the bar at the top of each page.
 - Search people, add a person, and edit name/phone.
-- All currency balances shown together, with separate totals for each currency and collect/pay/settled filters across currencies. The strip above the people list only chooses which currency's totals are shown in full. It never filters the list, and a person's history includes every currency.
+- All currency balances shown together, with separate totals for each currency and collect/pay/settled filters across currencies. An estimate of everything in one currency is [optional](#market-rates). The strip above the people list only chooses which currency's totals are shown in full. It never filters the list, and a person's history includes every currency.
 - Select several people to add up their balances and remove them together, or several entries of one person to add them up and delete them. People with an open shared account stay in the list. Each request carries up to 50 changes and is saved or refused as a whole.
 - Back closes a menu, a dialog, a selection or the open customer before it leaves the page. The browser's history keeps the customer's ID, so a reload returns to the same customer. The address never contains it.
 - People ordered by recent activity as on mobile: latest remaining entry date, or creation date before the first entry; explicitly settled people follow open accounts.
@@ -149,6 +149,32 @@ A charger costs 8 USD and sells for 12 USD. At 66 AFN for 1 USD, selling two for
 
 An older sale may lack the cost because nobody entered a rate. Edit the sale and enter the rate of that day. Its price stays the same.
 
+## Market rates
+
+Exchange rates are off for every kaata. The owner switches them on under **Settings → Currencies → Exchange rates**, and so can a manager whose role allows changes to the kaata's settings. Until then the workspace shows no prices, and the server asks nobody for them.
+
+| Source                 | Prices                                              |
+| ---------------------- | --------------------------------------------------- |
+| Sarai Shahzada, Kabul  | The money market in Kabul, several times a day      |
+| Khorasan Market, Herat | The money market in Herat, with the dollar in toman |
+| Da Afghanistan Bank    | The central bank's prices, once a day               |
+| World rates            | One middle rate a day for nearly every currency     |
+| My own prices          | Only what you type or paste                         |
+
+Switching them on adds:
+
+- **Rates** in the sidebar, in the ledger, Inventory and Hawala. The page lists what the market pays and asks for each currency of the kaata, and converts an amount. **Show all prices** opens the rest of the board.
+- Today's price below a field for an exchange rate, and below two amounts in different currencies. Tap **Buy** or **Sell** to use it. Kaata never fills in a price by itself, and no saved entry changes.
+- **One total for all currencies**, if you also select that. It adds up what people owe you and what you owe, at the middle between buying and selling. The sign ≈ marks it as an estimate, and the line below says where the prices come from. It names every currency that has no price and isn't in the total.
+
+**Set my prices** on the Rates page takes your own buying and selling prices. They count instead of the market's until you remove them. You can also paste a message with prices from Telegram or WhatsApp, in Dari, Pashto or English. Check what Kaata read before you save. It lists the lines it didn't understand.
+
+A closed market keeps its last prices, and older ones show their date. Kaata works out a price that isn't on the board through the afghani or the dollar. What the market doesn't quote at all comes from the world rates, with that name beside it. A rial is always a tenth of a toman. Gold and silver have no price here.
+
+The server reads the markets from [sarafi.af](https://sarafi.af) and the world rates from [ExchangeRate-API](https://www.exchangerate-api.com), whose terms ask for the link on the Rates page. Neither needs a key, and the requests contain nothing about a kaata. One answer serves every kaata for 15 minutes, or for six hours in the case of the world rates. If a source doesn't answer, its last prices stay in `market_rates` and the page says so. `internal/rates` leaves out prices that contain a typing mistake.
+
+`GET` and `PUT /v1/vaults/{vault_id}/exchange-rates` read and save the choice in `exchange_rate_settings`. A save carries the revision it replaces, so two people can't overwrite each other unseen. The ledger response has `exchange_rates: {revision, source}`, which lets open pages follow a change. Phones don't show market rates yet.
+
 ## Point of sale
 
 Open **Inventory → Point of sale**. It needs [Kaata Gold](web-pro.md) and permission to record sales and stock. Inventory reopens on Products or Point of sale, whichever you used last in that kaata.
@@ -176,6 +202,7 @@ Open a private customer and choose **Convert balance**. Enter the amount to conv
 | `/app/transactions`    | Daybook                                      |
 | `/app/cashbook`        | Cash book                                    |
 | `/app/dashboard`       | Dashboard                                    |
+| `/app/rates`           | Market rates, once they are switched on      |
 | `/app/inventory`       | Products and stock                           |
 | `/app/inventory/pos`   | Point of sale                                |
 | `/app/subscription`    | Optional Kaata Gold plans and payment status |
@@ -198,7 +225,7 @@ Auth history changes cancel pending sign-in, including browser Back, so a late r
 
 The workspace is free. Kaata Gold covers adding photos and voice notes to tallies. On the web it costs 200 AFN monthly or 2,000 AFN yearly, prepaid through HesabPay. See [Kaata Gold](web-pro.md) for mobile plans, payment verification, renewal and deployment checks.
 
-`GET /v1/sync/ledger?vault_id=...` reads current authorization, vault metadata, all events and tab bindings in one repeatable-read transaction. It folds the current event log, including events newer than any persisted snapshot. It does not expose a second source of ledger truth. Reads are authenticated, rate-limited and `no-store`. Exact decimal amounts are returned as strings; UI arithmetic uses integer hundredths, and totals never mix currencies.
+`GET /v1/sync/ledger?vault_id=...` reads current authorization, vault metadata, all events and tab bindings in one repeatable-read transaction. It folds the current event log, including events newer than any persisted snapshot. It does not expose a second source of ledger truth. Reads are authenticated, rate-limited and `no-store`. Exact decimal amounts are returned as strings; UI arithmetic uses integer hundredths, and totals never mix currencies. Only the estimate in [Market rates](#market-rates) does, for a kaata that asked for it.
 
 Writes use the existing device registration, server witness and signed `/v1/sync/push` endpoints. The browser signs Ed25519 events with the same canonical encoding as mobile. Credit checks and role enforcement still run on the server. New kaatas include signed membership/device genesis, shop profile and currency-setting events. Editing reloads the current ledger and checks the prior entry revision; amendments carry only changed fields. Concurrent changes between that check and push retain the existing mobile last-writer-wins behavior, rather than a new compare-and-swap guarantee.
 

@@ -18,6 +18,7 @@ import { validTransactionDate } from "../../lib/web-transactions";
 import { webCashCopy } from "./cashbook-copy";
 import { workspaceCopy } from "./copy";
 import { amountInput, asciiDigits, minorUnits, money, quoteRate } from "./model";
+import { AmountRate } from "./RateSuggestion";
 import { transactionsCopy } from "./transactions-copy";
 import { Icon } from "./WorkspaceUI";
 
@@ -316,6 +317,13 @@ export function CashbookEditor({
               {cash.exchangeSwap}
             </button>
             {exchangeField(cash.exchangeReceived, to, from, setTo)}
+            <AmountRate
+              from={{ currency: from.currency, minor: Math.round(sent * 100) }}
+              to={{ currency: to.currency, minor: Math.round(received * 100) }}
+              onChange={(side, amount) =>
+                side === "from" ? setFrom({ ...from, amount }) : setTo({ ...to, amount })
+              }
+            />
             {rate && (
               <p className="cash-exchange-rate" role="status">
                 {transferCopy[lang].rate} <bdi dir="ltr">{rate}</bdi>

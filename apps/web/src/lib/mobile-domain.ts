@@ -64,6 +64,7 @@ export {
   type BillProblem,
 } from "../../../mobile/lib/bill-draft";
 export { billBookCopy } from "../../../mobile/lib/bill-book-copy";
+export { toAsciiDigits } from "../../../mobile/lib/digits";
 export { catalogPriceMinor, parseExchangeRate } from "../../../mobile/lib/exchange-rate";
 export { sameProductCode } from "../../../mobile/lib/product-barcode";
 export { productSearch, stockProblem } from "../../../mobile/lib/inventory-view";

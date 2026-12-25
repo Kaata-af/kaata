@@ -88,12 +88,15 @@ export function CurrencyPicker({
   codes,
   disabled = false,
   label,
+  placeholder,
 }: {
   value: string;
   onChange: (code: string) => void;
   codes?: readonly string[];
   disabled?: boolean;
   label?: string;
+  // Shown while nothing is chosen.
+  placeholder?: string;
 }) {
   const { lang, t } = useI18n();
   const gold = useContext(WebProAccess) === "active";
@@ -129,8 +132,8 @@ export function CurrencyPicker({
             if (disabled) event.preventDefault();
           }}
         >
-          <bdi>{value}</bdi>
-          <span>{getCurrencyNameForLocale(value, lang)}</span>
+          {value && <bdi>{value}</bdi>}
+          <span>{value ? getCurrencyNameForLocale(value, lang) : placeholder}</span>
           <Icon name="chevron" />
         </summary>
         <div className="workspace-currency-options">

@@ -76,6 +76,10 @@ import { TransferDialog } from "./TransferDialog";
 import { Inventory } from "./Inventory";
 import { InventoryBookSeat, InventoryTransactionAccess } from "./use-inventory";
 import { Dashboard } from "./Dashboard";
+import { Rates } from "./Rates";
+import { RateSettings } from "./RateSettings";
+import { ratesCopy } from "./rates-copy";
+import { ExchangeRatesContext, useExchangeRates } from "./useExchangeRates";
 import { backStack, openPage } from "./back-stack";
 import { useDialogGestures } from "./dialog-gestures";
 import { dashboardCopy } from "./dashboard-model";
@@ -236,9 +240,18 @@ export default function LedgerWorkspace({
       ? (selectedVault.inventory_access ?? "legacy")
       : "hidden";
   const inventoryAccess = inventorySeatAccess(inventorySeat, gold);
+  const bookSection = settingsRoute?.scope === "book" ? settingsRoute.section : null;
+  const exchange = useExchangeRates(
+    vaultID,
+    fullBook ? ledger?.exchange_rates : undefined,
+    bookSection === "currencies",
+    online,
+  );
   const access: SectionAccess = {
     dashboard: fullBook,
     transactions: transactionAccessAllowed,
+    // Only the ledger tells whether they are on. A link to them waits for it.
+    rates: fullBook && (ledger ? exchange.on : section === "rates"),
     inventory: inventoryAccess.read
       ? "read"
       : inventorySeat === "legacy" && proAccess === "free"
@@ -672,7 +685,6 @@ export default function LedgerWorkspace({
       : settingsBook
         ? ["general"]
         : [];
-  const bookSection = settingsRoute?.scope === "book" ? settingsRoute.section : null;
   const profileSection = settingsRoute?.scope === "account" ? settingsRoute.section : null;
   // Reading a slip logo is optional workspace chrome. A failed read should
   // not retrigger the workspace's permission refresh.
@@ -1042,6 +1054,7 @@ export default function LedgerWorkspace({
     hawala: hawalaCopy[lang].journal,
     hawalacash: transactionsCopy[lang].hawalaCash,
     dashboard: dashboardCopy[lang].title,
+    rates: ratesCopy[lang].title,
     inventory: inventoryCopy[lang].title,
     pos: posCopy[lang].pos,
   };
@@ -1208,20 +1221,24 @@ export default function LedgerWorkspace({
               ) : !bookSettingsAvailable ? (
                 <SettingsUnavailable />
               ) : bookSection === "currencies" && ledger ? (
-                <CurrencySettings
-                  inline
-                  key={selectedScope}
-                  ledger={ledger}
-                  disabled={!canChangeSettings}
-                  onSettled={() => setPending(hasPendingWebWrite())}
-                  onSaved={async () => {
-                    if (activeVault.current === ledger.vault_id) {
-                      await loadVaults(undefined, true);
-                      await refreshCurrentLedger();
-                      toast.push(c.saved, "success");
-                    }
-                  }}
-                />
+                <div className="settings-card-stack" key={selectedScope}>
+                  <CurrencySettings
+                    inline
+                    ledger={ledger}
+                    disabled={!canChangeSettings}
+                    onSettled={() => setPending(hasPendingWebWrite())}
+                    onSaved={async () => {
+                      if (activeVault.current === ledger.vault_id) {
+                        await loadVaults(undefined, true);
+                        await refreshCurrentLedger();
+                        toast.push(c.saved, "success");
+                      }
+                    }}
+                  />
+                  {ledger.exchange_rates && (
+                    <RateSettings ledger={ledger} disabled={!canChangeSettings} />
+                  )}
+                </div>
               ) : bookSection === "credit" && ledger ? (
                 <CreditPanel
                   inline
@@ -1305,6 +1322,8 @@ export default function LedgerWorkspace({
               gold={gold}
               online={online}
             />
+          ) : activeSection === "rates" ? (
+            <Rates key={selectedScope} ledger={ledger} online={online} />
           ) : activeSection === "inventory" || activeSection === "pos" ? (
             <Inventory
               key={selectedScope + transactionAccessAllowed + inventorySeat}
@@ -1353,7 +1372,13 @@ export default function LedgerWorkspace({
             />
           ) : (
             <>
-              {summary && hasPeople && <BalanceOverview totals={summary} copy={c} />}
+              {summary && hasPeople && (
+                <BalanceOverview
+                  totals={summary}
+                  copy={c}
+                  canCombine={canChangeSettings && !!ledger.exchange_rates}
+                />
+              )}
               <div className={`workspace-ledger ${person ? "has-selection" : ""}`}>
                 <PeoplePane
                   people={people}
@@ -1587,7 +1612,11 @@ export default function LedgerWorkspace({
       <InventoryTransactionAccess.Provider
         value={transactionAccessAllowed ? selectedVault.role : null}
       >
-        <InventoryBookSeat.Provider value={inventorySeat}>{workspace}</InventoryBookSeat.Provider>
+        <InventoryBookSeat.Provider value={inventorySeat}>
+          <ExchangeRatesContext.Provider value={exchange}>
+            {workspace}
+          </ExchangeRatesContext.Provider>
+        </InventoryBookSeat.Provider>
       </InventoryTransactionAccess.Provider>
     </WebProAccess.Provider>
   );

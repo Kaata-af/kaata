@@ -210,6 +210,9 @@ export type WebLedger = {
   // An older server accepts nothing but its own Dari reference as the note of
   // a hawala, and cannot change it later.
   hawala_notes?: boolean;
+  // Whose exchange rates this kaata shows, if any. An older server doesn't say,
+  // and neither does one that shows somebody only a part of the kaata.
+  exchange_rates?: { revision: number; source: string };
 };
 export type WebEntryInput = {
   receipt_method?: ReceiptMethod | null;

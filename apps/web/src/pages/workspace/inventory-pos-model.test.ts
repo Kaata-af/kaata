@@ -80,18 +80,30 @@ test("a bill starts in its first product's currency, when the Kaata uses it", ()
 });
 
 test("a rate is asked by the dearer money on either bill, and converts exactly", () => {
+  const inAfghanis = { unit: "USD", count: 1, other: "AFN", value: "65.5" };
   const dollars = setPOSRate(cart("USD", flour, tea), "AFN", "65.5");
-  assert.deepEqual(posRate(dollars, "AFN"), { unit: "USD", other: "AFN", value: "65.5" });
+  assert.deepEqual(posRate(dollars, "AFN"), inAfghanis);
   assert.deepEqual(
     dollars.items.map(({ price }) => price),
     ["99.24", "12.5"],
   );
   const afghanis = setPOSRate(cart("AFN", flour, tea), "USD", "65.5");
-  assert.deepEqual(posRate(afghanis, "USD"), { unit: "USD", other: "AFN", value: "65.5" });
+  assert.deepEqual(posRate(afghanis, "USD"), inAfghanis);
   assert.deepEqual(
     afghanis.items.map(({ price }) => price),
     ["6500", "818.75"],
   );
+  // Cheap money is asked by the thousand, as on the boards.
+  const rice = product("Rice", "PKR", 9_500_00);
+  const rupees = setPOSRate(cart("AFN", rice), "PKR", "236");
+  assert.deepEqual(posRate(rupees, "PKR"), {
+    unit: "PKR",
+    count: 1000,
+    other: "AFN",
+    value: "236",
+  });
+  assert.equal(rupees.items[0].price, "2242");
+  assert.equal(posRate(changePOSCurrency(rupees, "PKR"), "AFN").value, "236");
   const rial = { ...newPOSDraft("IRR"), items: afghanis.items.slice(1) };
   assert.equal(setPOSRate(rial, "USD", "1100000").items[0].price, "13750000");
   assert.equal(setPOSRate(afghanis, "USD", "").items[1].price, "");

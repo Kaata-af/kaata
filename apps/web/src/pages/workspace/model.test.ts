@@ -13,6 +13,7 @@ import {
   money,
   personBalances,
   peopleInView,
+  quoteRate,
   sharingBadge,
   statementCSV,
   totals,
@@ -128,6 +129,20 @@ test("explicit tally times preserve untouched milliseconds and reject impossible
   if (now.getHours() < 23) {
     assert.equal(entryTimestamp(localDateValue(), opened, undefined, "23:59"), null);
   }
+});
+
+test("two amounts say their rate like a board in Kabul, and mark a rounded one", () => {
+  assert.equal(quoteRate("USD", 100, "AFN", 6755), "1 USD = 67.55 AFN");
+  assert.equal(quoteRate("AFN", 6755, "USD", 100), "1 USD = 67.55 AFN");
+  // Rupees and toman are counted by the thousand, whichever way they go.
+  assert.equal(quoteRate("AFN", 11_800, "PKR", 50_000), "1,000 PKR = 236 AFN");
+  assert.equal(quoteRate("PKR", 50_000, "AFN", 11_800), "1,000 PKR = 236 AFN");
+  assert.equal(quoteRate("IRT", 1_000_000, "AFN", 235), "1,000 IRT = 0.235 AFN");
+  // Without afghanis, the dearer money of the two is the one.
+  assert.equal(quoteRate("USD", 100, "PKR", 28_450), "1 USD = 284.5 PKR");
+  assert.equal(quoteRate("EUR", 100, "USD", 107.03), "1 EUR = 1.0703 USD");
+  assert.equal(quoteRate("AFN", 1000, "USD", 15), "1 USD ≈ 66.6667 AFN");
+  assert.equal(quoteRate("AFN", 0, "USD", 15), "");
 });
 
 test("ledger totals preserve cents, direction, and currency without adding shared or archived balances", () => {

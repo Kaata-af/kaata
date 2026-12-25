@@ -4,6 +4,7 @@ import {
   BookOpen,
   Boxes,
   ChartColumn,
+  Coins,
   Route,
   ShoppingCart,
   Wallet,
@@ -26,6 +27,7 @@ import { workspaceCopy } from "./copy";
 import { dashboardCopy } from "./dashboard-model";
 import { inventoryCopy } from "./inventory-copy";
 import { posCopy } from "./inventory-pos-copy";
+import { ratesCopy } from "./rates-copy";
 import { transactionsCopy } from "./transactions-copy";
 
 export const navigationCopy = {
@@ -70,6 +72,8 @@ export const navigationCopy = {
 export type SectionAccess = {
   dashboard: boolean;
   transactions: boolean;
+  // Only where somebody has switched the exchange rates on.
+  rates: boolean;
   inventory: "hidden" | "read" | "upgrade";
 };
 
@@ -88,6 +92,7 @@ export const bookkeepingSections: readonly WorkspaceSection[] = [
   "transactions",
   "cashbook",
   "dashboard",
+  "rates",
 ];
 
 // Deep links and rendered links use the same grants. A Gold upsell is
@@ -100,8 +105,8 @@ export function availableSection(
   const allowed =
     workspaceProduct(request) === "inventory"
       ? access.inventory === "read"
-      : request === "dashboard"
-        ? access.dashboard
+      : request === "dashboard" || request === "rates"
+        ? access[request]
         : access.transactions;
   return allowed ? request : "ledger";
 }
@@ -128,6 +133,7 @@ const icons: Record<WorkspaceSection, LucideIcon> = {
   cashbook: Wallet,
   hawala: Route,
   hawalacash: Banknote,
+  rates: Coins,
   inventory: Boxes,
   pos: ShoppingCart,
 };
@@ -144,6 +150,7 @@ export function navigationItems(
     cashbook: cashCopy[lang].title,
     hawala: hawalaCopy[lang].title,
     hawalacash: transactionsCopy[lang].hawalaCash,
+    rates: ratesCopy[lang].title,
     inventory: inventoryCopy[lang].title,
     pos: posCopy[lang].pos,
   };

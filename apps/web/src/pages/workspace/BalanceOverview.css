@@ -132,6 +132,10 @@
   background: #d4d4d4;
 }
 
+.balance-overview > .combined-note {
+  margin-block-start: 8px;
+}
+
 /* A strip with every currency. The white tile slides to the one in full view. */
 .currency-bar {
   display: flex;
@@ -352,9 +356,38 @@
 .currency-sheet li + li {
   border-block-start: 1px solid var(--workspace-line);
 }
+.currency-offer {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 6px;
+  margin-inline: calc(var(--edge) * -1);
+  padding: 11px var(--edge);
+  border-block-start: 1px solid var(--workspace-line);
+  color: #404040;
+  background: #fafafa;
+  font-size: 13px;
+  font-weight: 500;
+}
+.currency-offer svg {
+  width: 14px;
+  height: 14px;
+  color: #737373;
+}
+.currency-offer svg:dir(rtl) {
+  scale: -1 1;
+}
+.workspace .currency-offer:focus-visible {
+  outline: 2px solid #525252;
+  outline-offset: -2px;
+}
 @media (hover: hover) {
   .currency-row:hover {
     background: #fafafa;
+  }
+  .currency-offer:hover {
+    color: var(--workspace-ink);
+    background: #f5f5f5;
   }
 }
 .currency-row:active {
@@ -470,6 +503,10 @@
   .currency-row > .currency-row-name {
     grid-area: name;
     margin: 0;
+  }
+  /* The note above the sheet says it already. */
+  .currency-row-name > [data-about] {
+    display: none;
   }
   .currency-row > .currency-row-amount {
     grid-area: collect;

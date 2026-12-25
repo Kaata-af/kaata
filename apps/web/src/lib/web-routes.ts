@@ -14,6 +14,7 @@ export const WORKSPACE_PATHS = {
   hawala: "/app/hawala",
   hawalacash: "/app/hawala/cash",
   dashboard: "/app/dashboard",
+  rates: "/app/rates",
   inventory: "/app/inventory",
   pos: "/app/inventory/pos",
 } as const;
@@ -31,6 +32,7 @@ const sharedPages: Partial<Record<WorkspaceSection, string>> = {
   cashbook: "cashbook",
   hawalacash: "hawala-cash",
   dashboard: "dashboard",
+  rates: "rates",
 };
 
 // The product a page belongs to when nothing else is open.

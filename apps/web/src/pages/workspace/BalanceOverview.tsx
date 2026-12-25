@@ -1,12 +1,33 @@
 import { ChevronRight } from "lucide-react";
-import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import { Link } from "react-router-dom";
 import { useI18n } from "../../lib/i18n";
 import { getCurrencyNameForLocale, metalUnitLabel } from "../../lib/mobile-domain";
-import { CurrencyBadge, CurrencyRail, netOf, SheetToggle, useIdle, useSwipe } from "./CurrencyRail";
+import { BOOK_SETTINGS_PATHS } from "../../lib/web-routes";
+import { CombinedNote, useCombined } from "./CombinedTotal";
+import {
+  COMBINED,
+  CurrencyBadge,
+  CurrencyRail,
+  netOf,
+  SheetToggle,
+  useIdle,
+  useSwipe,
+  type CurrencyLine,
+} from "./CurrencyRail";
 import { CardAmount, Icon } from "./WorkspaceUI";
 import type { WorkspaceCopy } from "./copy";
 import { money, type CurrencyTotal } from "./model";
 import { PaperWave } from "./PaperWave";
+import { ratesCopy } from "./rates-copy";
 import { RollingNumber } from "./RollingNumber";
 import { useMedia } from "./use-media";
 import "./BalanceOverview.css";
@@ -21,30 +42,57 @@ function readSheetOpen() {
 }
 
 // Every currency at a glance. The strip names them all, the figures below show
-// one of them in full, and the sheet lays them out side by side.
+// one of them in full, and the sheet lays them out side by side. A kaata that
+// asked for one total finds it in front of them.
 export function BalanceOverview({
   totals,
   copy,
+  canCombine = false,
 }: {
   totals: readonly CurrencyTotal[];
   copy: WorkspaceCopy;
+  // Whoever may switch that total on is told that it exists.
+  canCombine?: boolean;
 }) {
   const { lang } = useI18n();
   const id = useId();
   const section = useRef<HTMLElement>(null);
   const figures = useRef<HTMLDivElement>(null);
-  const [currency, setCurrency] = useState("");
+  const [key, setKey] = useState("");
   const [chosen, setChosen] = useState(false);
   const [open, setOpen] = useState(readSheetOpen);
   const [inView, setInView] = useState(false);
   const still = useMedia("(prefers-reduced-motion: reduce)");
-  const many = totals.length > 1;
-  const shown = Math.max(
-    0,
-    totals.findIndex((total) => total.currency === currency),
-  );
-  const total = totals[shown];
-  const playing = useIdle(many && inView && !chosen && !open && !still);
+  const combined = useCombined(totals);
+  const lines = useMemo(() => {
+    const all: CurrencyLine[] = totals.map((total) => ({
+      ...total,
+      key: total.currency,
+      label: metalUnitLabel(total.currency),
+      name: getCurrencyNameForLocale(total.currency, lang),
+    }));
+    const r = ratesCopy[lang];
+    if (combined)
+      all.unshift({
+        ...combined,
+        key: COMBINED,
+        label: r.all.replace("{currency}", combined.currency),
+        name: r.middle,
+      });
+    return all;
+  }, [totals, combined, lang]);
+  const many = lines.length > 1;
+  const shown =
+    combined && !chosen
+      ? 0
+      : Math.max(
+          0,
+          lines.findIndex((line) => line.key === key),
+        );
+  const line = lines[shown];
+  const about = line?.key === COMBINED;
+  // Where one total says it all, nothing needs to turn by itself.
+  const playing = useIdle(many && inView && !chosen && !open && !still && !combined);
   useEffect(() => {
     if (!many || !section.current) return;
     const observer = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting), {
@@ -53,18 +101,17 @@ export function BalanceOverview({
     observer.observe(section.current);
     return () => observer.disconnect();
   }, [many]);
-  const turn = (by: number) =>
-    setCurrency(totals[(shown + by + totals.length) % totals.length].currency);
+  const turn = (by: number) => setKey(lines[(shown + by + lines.length) % lines.length].key);
   function show(index: number) {
     setChosen(true);
-    setCurrency(totals[index].currency);
+    setKey(lines[index].key);
   }
   useSwipe(figures, many, (by) => {
     setChosen(true);
     turn(by);
   });
-  if (!total) return null;
-  const long = totals.some(({ collect, pay }) =>
+  if (!line) return null;
+  const long = lines.some(({ collect, pay }) =>
     [collect, pay, collect - pay].some((amount) => money(amount).length > 12),
   );
   function toggleSheet() {
@@ -81,7 +128,7 @@ export function BalanceOverview({
       {many && (
         <div className="currency-bar">
           <CurrencyRail
-            totals={totals}
+            lines={lines}
             shown={shown}
             playing={playing}
             controls={id}
@@ -101,21 +148,24 @@ export function BalanceOverview({
         className="balance-overview-grid"
         id={id}
         role={many ? "tabpanel" : undefined}
-        aria-label={many ? getCurrencyNameForLocale(total.currency, lang) : undefined}
+        aria-label={many ? (about ? line.label : line.name) : undefined}
         ref={figures}
       >
         <BalanceCard
           label={copy.totalCollect}
-          amounts={[{ currency: total.currency, amount: total.collect }]}
+          amounts={[{ currency: line.currency, amount: line.collect }]}
           side="collect"
+          about={about}
         />
         <BalanceCard
           label={copy.totalPay}
-          amounts={[{ currency: total.currency, amount: total.pay }]}
+          amounts={[{ currency: line.currency, amount: line.pay }]}
           side="pay"
+          about={about}
         />
-        <NetBalance total={total} copy={copy} />
+        <NetBalance line={line} copy={copy} />
       </div>
+      {combined && about && <CombinedNote total={combined} />}
       {many && (
         <div className="currency-sheet" id={id + "-sheet"} data-open={open} inert={!open}>
           <div>
@@ -127,18 +177,23 @@ export function BalanceOverview({
                 <span>{copy.netBalance}</span>
               </div>
               <ul role="list">
-                {totals.map((row, index) => (
-                  <li key={row.currency} style={{ "--at": index } as CSSProperties}>
+                {lines.map((row, index) => (
+                  <li key={row.key} style={{ "--at": index } as CSSProperties}>
                     <CurrencyRow
-                      total={row}
+                      line={row}
                       copy={copy}
-                      name={getCurrencyNameForLocale(row.currency, lang)}
                       pressed={index === shown}
                       onShow={() => show(index)}
                     />
                   </li>
                 ))}
               </ul>
+              {canCombine && !combined && (
+                <Link className="currency-offer" to={BOOK_SETTINGS_PATHS.currencies + "#rates"}>
+                  {ratesCopy[lang].total}
+                  <ChevronRight aria-hidden="true" />
+                </Link>
+              )}
             </div>
           </div>
         </div>
@@ -148,33 +203,32 @@ export function BalanceOverview({
 }
 
 function CurrencyRow({
-  total,
+  line,
   copy,
-  name,
   pressed,
   onShow,
 }: {
-  total: CurrencyTotal;
+  line: CurrencyLine;
   copy: WorkspaceCopy;
-  name: string;
   pressed: boolean;
   onShow: () => void;
 }) {
-  const { net, side } = netOf(total);
+  const { net, side } = netOf(line);
   return (
     <button type="button" className="currency-row" aria-pressed={pressed} onClick={onShow}>
-      <CurrencyBadge code={total.currency} />
+      <CurrencyBadge code={line.key} />
       <span className="currency-row-name">
-        <bdi>{metalUnitLabel(total.currency)}</bdi> <small>{name}</small>
+        <bdi>{line.label}</bdi>{" "}
+        <small data-about={line.key === COMBINED || undefined}>{line.name}</small>
       </span>
-      <span className="currency-row-amount" data-side={total.collect ? "collect" : undefined}>
+      <span className="currency-row-amount" data-side={line.collect ? "collect" : undefined}>
         <span className="sr-only">{copy.totalCollect} </span>
-        <bdi dir="ltr">{money(total.collect)}</bdi>
+        <bdi dir="ltr">{money(line.collect)}</bdi>
       </span>
-      <BalanceBar total={total} />
-      <span className="currency-row-amount" data-side={total.pay ? "pay" : undefined}>
+      <BalanceBar total={line} />
+      <span className="currency-row-amount" data-side={line.pay ? "pay" : undefined}>
         <span className="sr-only">{copy.totalPay} </span>
-        <bdi dir="ltr">{money(total.pay)}</bdi>
+        <bdi dir="ltr">{money(line.pay)}</bdi>
       </span>
       <span className="currency-row-net" data-side={side}>
         <span className="sr-only">
@@ -208,8 +262,8 @@ function BalanceBar({ total: { collect, pay } }: { total: CurrencyTotal }) {
   );
 }
 
-function NetBalance({ total, copy }: { total: CurrencyTotal; copy: WorkspaceCopy }) {
-  const { net, side } = netOf(total);
+function NetBalance({ line, copy }: { line: CurrencyLine; copy: WorkspaceCopy }) {
+  const { net, side } = netOf(line);
   const label =
     side === "collect" ? copy.netCollect : side === "pay" ? copy.netPay : copy.netBalance;
   return (
@@ -218,7 +272,7 @@ function NetBalance({ total, copy }: { total: CurrencyTotal; copy: WorkspaceCopy
       data-side={side}
       data-tint="light"
     >
-      <PaperWave name={side + total.currency} />
+      <PaperWave name={side + line.currency} />
       <div className="balance-overview-heading" key={label}>
         {side !== "even" && (
           <span className="balance-overview-arrow" aria-hidden="true">
@@ -228,13 +282,21 @@ function NetBalance({ total, copy }: { total: CurrencyTotal; copy: WorkspaceCopy
         <span>{label}</span>
       </div>
       <div className="balance-overview-value" dir="ltr">
-        <CardAmount value={money(net)}>
-          <RollingNumber value={money(net)} />
-        </CardAmount>{" "}
-        <span key={total.currency}>{metalUnitLabel(total.currency)}</span>
+        <Figure value={money(net)} about={line.key === COMBINED} />{" "}
+        <span key={line.currency}>{metalUnitLabel(line.currency)}</span>
       </div>
-      <BalanceBar total={total} />
+      <BalanceBar total={line} />
     </div>
+  );
+}
+
+// An estimate never looks like an exact figure.
+function Figure({ value, about }: { value: string; about?: boolean }) {
+  return (
+    <CardAmount value={(about ? "≈ " : "") + value}>
+      {about && "≈ "}
+      <RollingNumber value={value} />
+    </CardAmount>
   );
 }
 
@@ -281,6 +343,7 @@ export function BalanceCard({
   icon,
   signed = side === "net",
   className = "",
+  about,
   waiting,
   detail,
 }: {
@@ -290,6 +353,8 @@ export function BalanceCard({
   icon?: ReactNode;
   signed?: boolean;
   className?: string;
+  // Worked out with exchange rates.
+  about?: boolean;
   // The figure is still being worked out, so a wrong one never shows.
   waiting?: boolean;
   detail?: ReactNode;
@@ -315,9 +380,13 @@ export function BalanceCard({
           const value = sign + money(amount);
           return (
             <div className="balance-overview-value" dir="ltr" key={index}>
-              <CardAmount value={value}>
-                {waiting ? <span className="figure-waiting" /> : <RollingNumber value={value} />}
-              </CardAmount>{" "}
+              {waiting ? (
+                <CardAmount value={value}>
+                  <span className="figure-waiting" />
+                </CardAmount>
+              ) : (
+                <Figure value={value} about={about} />
+              )}{" "}
               <span key={currency}>{metalUnitLabel(currency)}</span>
             </div>
           );

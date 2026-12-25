@@ -33,7 +33,7 @@ import { WorkspaceHeader, WorkspacePageContext, type WorkspacePage } from "./Wor
 import { BookPicker } from "./WorkspaceMenus";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 
-const full: SectionAccess = { dashboard: true, transactions: true, inventory: "read" };
+const full: SectionAccess = { dashboard: true, transactions: true, rates: true, inventory: "read" };
 const redirect = (
   section: WorkspaceSection,
   access: SectionAccess,
@@ -192,6 +192,24 @@ test("no page in the second column leaves the product it is listed under", () =>
   }
 });
 
+test("the rates have a page in every product, but only where somebody switched them on", () => {
+  const off = { ...full, rates: false };
+  for (const product of workspaceProducts) {
+    const path = workspacePath("rates", product);
+    const column = (access: SectionAccess) =>
+      targets(render("ledger", access, "active", { product }));
+    assert.equal(workspacePlace(path)?.product, product);
+    assert.ok(column(full).includes(path), product);
+    assert.ok(!column(off).some((to) => /rates/.test(to)), product);
+    assert.equal(redirect("rates", full, true, product), undefined);
+    // An old link still opens the kaata.
+    assert.equal(redirect("rates", off, true, product), "/app");
+  }
+  assert.equal(availableSection("rates", off), "ledger");
+  for (const lang of ["en", "fa", "ps"] as const)
+    assert.ok(!navigationItems(lang, off).some(({ id }) => id === "rates"));
+});
+
 test("Hawala keeps its own settings beside its pages, and only seats that have them", () => {
   const settings = workspaceSettings(PRODUCT_SETTINGS_PATHS.hawala);
   const html = render("ledger", full, "active", {
@@ -279,7 +297,12 @@ test("all sections have distinct, reloadable destinations and just one current l
 });
 
 test("a limited book has just the ledger, wherever its address came from", () => {
-  const limited: SectionAccess = { dashboard: false, transactions: false, inventory: "hidden" };
+  const limited: SectionAccess = {
+    dashboard: false,
+    transactions: false,
+    rates: false,
+    inventory: "hidden",
+  };
   for (const id of Object.keys(WORKSPACE_PATHS) as WorkspaceSection[]) {
     assert.equal(availableSection(id, limited), "ledger");
     assert.equal(availableSection(id, full), id);
@@ -292,7 +315,7 @@ test("a limited book has just the ledger, wherever its address came from", () =>
   assert.equal(availableSection("inventory", { ...full, inventory: "upgrade" }), "ledger");
   const html = render(
     "ledger",
-    { dashboard: false, transactions: false, inventory: "hidden" },
+    { dashboard: false, transactions: false, rates: false, inventory: "hidden" },
     "active",
   );
   assert.match(html, /Ledger/);

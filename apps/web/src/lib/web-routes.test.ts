@@ -40,7 +40,7 @@ test("workspace paths resolve exactly", () => {
     assert.equal(isWorkspacePath(path), true);
   }
   for (const product of workspaceProducts)
-    for (const section of ["ledger", "transactions", "cashbook", "dashboard"] as const) {
+    for (const section of ["ledger", "transactions", "cashbook", "dashboard", "rates"] as const) {
       const path = workspacePath(section, product);
       assert.deepEqual(workspacePlace(path), { section, product });
       assert.equal(isWorkspacePath(path), true);

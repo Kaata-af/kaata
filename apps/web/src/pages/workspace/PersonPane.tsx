@@ -9,6 +9,7 @@ import {
   type WebLedger,
   type WebPerson,
 } from "../../lib/web-ledger";
+import { PersonTotal } from "./CombinedTotal";
 import { CreditPanel } from "./CreditPanel";
 import { BalanceCheck } from "./BalanceCheck";
 import { customerGroupCopy } from "./CustomerGroups";
@@ -220,6 +221,7 @@ export function PersonPane({
                 </CardAmount>
               </div>
             ))}
+            <PersonTotal balances={balances} />
           </div>
         )}
         {!docked && entryActions}

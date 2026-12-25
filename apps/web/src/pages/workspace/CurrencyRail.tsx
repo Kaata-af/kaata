@@ -9,7 +9,7 @@ import {
   type RefObject,
 } from "react";
 import { useI18n } from "../../lib/i18n";
-import { CURRENCIES, getCurrencyNameForLocale, metalUnitLabel } from "../../lib/mobile-domain";
+import { CURRENCIES } from "../../lib/mobile-domain";
 import type { WorkspaceCopy } from "./copy";
 import { money, type CurrencyTotal } from "./model";
 
@@ -22,7 +22,11 @@ export function CurrencyBadge({ code }: { code: string }) {
     </span>
   );
 }
-export function netOf({ collect, pay }: CurrencyTotal) {
+// One line of the strip and of the sheet: a currency, or all of them in one.
+export const COMBINED = "≈";
+export type CurrencyLine = CurrencyTotal & { key: string; label: string; name: string };
+
+export function netOf({ collect, pay }: Pick<CurrencyTotal, "collect" | "pay">) {
   const net = collect - pay;
   return {
     net,
@@ -55,7 +59,7 @@ export function useIdle(enabled: boolean) {
 }
 
 export function CurrencyRail({
-  totals,
+  lines,
   shown,
   playing,
   controls,
@@ -63,7 +67,7 @@ export function CurrencyRail({
   onShow,
   onNext,
 }: {
-  totals: readonly CurrencyTotal[];
+  lines: readonly CurrencyLine[];
   shown: number;
   playing: boolean;
   controls: string;
@@ -88,7 +92,7 @@ export function CurrencyRail({
     const observer = new ResizeObserver(place);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [shown, totals]);
+  }, [shown, lines]);
   function step(event: KeyboardEvent) {
     const forward = lang === "en" ? "ArrowRight" : "ArrowLeft";
     const by = event.key === forward ? 1 : /^Arrow(Left|Right)$/.test(event.key) ? -1 : 0;
@@ -96,9 +100,9 @@ export function CurrencyRail({
       event.key === "Home"
         ? 0
         : event.key === "End"
-          ? totals.length - 1
+          ? lines.length - 1
           : by
-            ? (shown + by + totals.length) % totals.length
+            ? (shown + by + lines.length) % lines.length
             : -1;
     if (next < 0) return;
     event.preventDefault();
@@ -121,24 +125,24 @@ export function CurrencyRail({
       >
         {playing && <span key={shown} className="currency-time" onAnimationEnd={onNext} />}
       </span>
-      {totals.map((total, index) => {
-        const { net, side } = netOf(total);
+      {lines.map((line, index) => {
+        const { net, side } = netOf(line);
         const label = side === "collect" ? copy.netCollect : side === "pay" ? copy.netPay : "";
         return (
           <button
-            key={total.currency}
+            key={line.key}
             type="button"
             role="tab"
             className="currency-tab"
             aria-selected={index === shown}
             aria-controls={controls}
             tabIndex={index === shown ? 0 : -1}
-            title={getCurrencyNameForLocale(total.currency, lang)}
+            title={line.name}
             style={{ "--at": index } as CSSProperties}
             onClick={() => onShow(index)}
           >
-            <CurrencyBadge code={total.currency} />
-            <bdi className="currency-code">{metalUnitLabel(total.currency)}</bdi>
+            <CurrencyBadge code={line.key} />
+            <bdi className="currency-code">{line.label}</bdi>
             <span className="currency-net" data-side={side}>
               {label && <span className="sr-only">{label} </span>}
               <bdi dir="ltr">
