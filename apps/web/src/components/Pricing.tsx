@@ -2,8 +2,9 @@ import { Link } from "react-router-dom";
 import { campaignDownloadPath } from "../lib/analytics";
 import { useI18n } from "../lib/i18n";
 import { cn } from "../lib/utils";
-import { WEB_PRO_OFFERS } from "../lib/web-pro";
+import { WEB_PRO_OFFERS, webProPrice, webProYearOffer, type WebProPlan } from "../lib/web-pro";
 import { WEB_ROUTES } from "../lib/web-routes";
+import { GoldBars } from "./GoldIcon";
 import { ProductComparison } from "./ProductComparison";
 import { Button } from "./ui/button";
 
@@ -31,6 +32,7 @@ const features = {
 const questions = [
   ["pricing.faq.q1", "pricing.faq.a1"],
   ["pricing.faq.q2", "pricing.faq.a2"],
+  ["pricing.faq.q4", "pricing.faq.a4"],
   ["pricing.faq.q3", "pricing.faq.a3"],
   ["pricing.reassurance.title", "pricing.reassurance.body"],
 ] as const;
@@ -92,9 +94,6 @@ export function Pricing({ fromGoldBanner = false }: { fromGoldBanner?: boolean }
 function Plan({ tier }: { tier: keyof typeof features }) {
   const { t, lang } = useI18n();
   const gold = tier === "pro";
-  const prices = new Intl.NumberFormat(lang === "en" ? "en-US" : `${lang}-AF`, {
-    numberingSystem: lang === "en" ? "latn" : "arabext",
-  });
   return (
     <article
       className={cn(
@@ -108,19 +107,7 @@ function Plan({ tier }: { tier: keyof typeof features }) {
         <div
           className={cn("flex items-center gap-2", gold ? "text-[#ffdb89]" : "text-neutral-950")}
         >
-          {gold && (
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              strokeLinejoin="round"
-              aria-hidden="true"
-              className="size-6 shrink-0"
-            >
-              <path d="M2 9 6 4h12l4 5-10 12L2 9Zm0 0h20M12 21 8 9l4-5 4 5-4 12" />
-            </svg>
-          )}
+          {gold && <GoldBars className="h-auto w-8 shrink-0" />}
           <h3 className="font-[family-name:var(--heading)] text-2xl font-bold ltr:tracking-tight md:text-[1.75rem]">
             {t(`pricing.${tier}.name`)}
           </h3>
@@ -128,28 +115,19 @@ function Plan({ tier }: { tier: keyof typeof features }) {
         <span className="text-sm font-medium">{t(`pricing.${tier}.badge`)}</span>
       </div>
       <p className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
-        {gold ? (
-          WEB_PRO_OFFERS.map((offer, index) => (
-            <span key={offer.id} className="inline-flex flex-wrap items-baseline gap-1.5">
-              {index > 0 && <span className="me-1.5">{t("pricing.pro.or")}</span>}
-              <strong className="text-xl font-semibold tabular-nums text-white ltr:tracking-tight">
-                <bdi>{prices.format(offer.amount_minor / 100)}</bdi> {t("pricing.free.currency")}
-              </strong>
-              <span>
-                / {t(offer.duration_months === 1 ? "pricing.pro.month" : "pricing.pro.year")}
-              </span>
-            </span>
-          ))
-        ) : (
-          <>
-            <strong className="text-xl font-semibold tabular-nums text-neutral-950 ltr:tracking-tight">
-              <bdi>{prices.format(0)}</bdi> {t("pricing.free.currency")}
-            </strong>
-            <span>{t("pricing.free.period")}</span>
-          </>
-        )}
+        <strong
+          className={cn(
+            "text-3xl font-bold ltr:tracking-tight",
+            gold ? "text-white" : "text-neutral-950",
+          )}
+        >
+          {webProPrice(gold ? WEB_PRO_OFFERS[0].amount_minor : 0, lang)}
+        </strong>
+        <span className="text-base">
+          {gold ? `/ ${t("pricing.pro.month")}` : t("pricing.free.period")}
+        </span>
       </p>
-      <p className="mt-2 text-sm leading-relaxed">{t(`pricing.${tier}.body`)}</p>
+      <p className="mt-2 leading-relaxed">{t(`pricing.${tier}.body`)}</p>
       <div className={cn("my-6 border-t pt-6", gold ? "border-[#695431]" : "border-neutral-200")}>
         <ul
           className={cn(
@@ -178,30 +156,76 @@ function Plan({ tier }: { tier: keyof typeof features }) {
         <div className="mt-5 space-y-2 text-sm leading-relaxed">
           {gold ? (
             <>
-              <p>{t("pricing.pro.viewing")}</p>
-              <p>
-                {t("pricing.pro.account")} {t("pricing.pro.payment")}
-              </p>
+              <p>{t("pricing.pro.payment")}</p>
+              <p>{t("pricing.pro.ways")}</p>
             </>
           ) : (
             <p>{t("pricing.free.note")}</p>
           )}
         </div>
       </div>
-      <Button
-        asChild
-        variant="brand"
-        size="lg"
-        className={cn(
-          "h-auto min-h-11 w-full whitespace-normal rounded-full px-4 py-3 text-center font-semibold shadow-none focus-visible:ring-2 focus-visible:ring-offset-2",
-          gold &&
-            "border-[#ffdb89] bg-transparent text-[#ffdb89] hover:bg-[#ffdb89] hover:text-[#1e1d1b] focus-visible:ring-white focus-visible:ring-offset-[#1e1d1b]",
-        )}
-      >
-        <Link reloadDocument={gold} to={gold ? WEB_ROUTES.subscription : campaignDownloadPath()}>
-          {t(`pricing.${tier}.cta`)}
-        </Link>
-      </Button>
+      {gold ? (
+        <div className="grid gap-2.5">
+          {WEB_PRO_OFFERS.map((offer) => (
+            <BuyGold key={offer.id} offer={offer} />
+          ))}
+        </div>
+      ) : (
+        <Button
+          asChild
+          variant="brand"
+          size="lg"
+          className="h-auto min-h-[52px] w-full whitespace-normal rounded-xl px-4 py-3 text-center text-base font-semibold shadow-none focus-visible:ring-2 focus-visible:ring-offset-2"
+        >
+          <Link to={campaignDownloadPath()}>{t("pricing.free.cta")}</Link>
+        </Button>
+      )}
     </article>
+  );
+}
+
+// The period and its price are the button. It opens the payment for exactly that.
+function BuyGold({ offer }: { offer: WebProPlan }) {
+  const { t, lang } = useI18n();
+  const year = offer.duration_months === 12;
+  const deal = year ? webProYearOffer(WEB_PRO_OFFERS)?.monthsPaid : null;
+  return (
+    <Link
+      reloadDocument
+      to={`${WEB_ROUTES.subscription}?plan=${year ? "year" : "month"}`}
+      className={cn(
+        "flex min-h-[52px] items-center justify-between gap-3 rounded-xl border border-[#ffdb89] px-4 py-2.5 font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white",
+        year
+          ? "text-[#ffdb89] hover:bg-[#2c2923]"
+          : "bg-[#ffdb89] text-[#1e1d1b] hover:bg-[#ffe6ab]",
+      )}
+    >
+      <span>
+        {t(year ? "pricing.pro.getYear" : "pricing.pro.getMonth")}
+        {deal && (
+          <small className="block text-[13px] font-medium leading-snug text-[#d8d2c5]">
+            {t("pricing.pro.deal").replace(
+              "{count}",
+              deal.toLocaleString(lang === "en" ? "en" : "fa-AF"),
+            )}
+          </small>
+        )}
+      </span>
+      <span className="flex items-center gap-2 whitespace-nowrap text-lg">
+        {webProPrice(offer.amount_minor, lang)}
+        <svg
+          viewBox="0 0 20 20"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+          className="size-4 rtl:-scale-x-100"
+        >
+          <path d="M4 10h12m-5-5 5 5-5 5" />
+        </svg>
+      </span>
+    </Link>
   );
 }

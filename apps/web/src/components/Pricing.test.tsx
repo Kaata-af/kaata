@@ -18,12 +18,16 @@ test("Gold banner visitors see the Gold price and benefits before the long Free 
   );
   assert.match(html, /What does Kaata Gold add\?/);
   const gold = html.split(/<h3[^>]*>Kaata Free<\/h3>/)[0];
-  assert.match(gold, /Kaata Gold<\/h3>.*200.*2,000.*Manage inventory.*Choose a Gold plan/);
-  assert.ok(gold.includes(WEB_ROUTES.subscription));
+  assert.match(
+    gold,
+    /Kaata Gold<\/h3>.*200 AFN.*Stock that counts itself.*1 month.*200 AFN.*1 year.*2,000 AFN/,
+  );
+  for (const term of ["month", "year"])
+    assert.ok(gold.includes(`href="${WEB_ROUTES.subscription}?plan=${term}"`));
   assert.doesNotMatch(html, /whatsapp:|wa\.me|whatsapp\.com/);
 });
 
-test("terms describe prepaid Gold by WhatsApp invoice at the advertised prices", () => {
+test("terms describe prepaid Gold at the advertised prices and both ways to pay", () => {
   const html = renderToStaticMarkup(
     <I18nProvider>
       <MemoryRouter>
@@ -31,16 +35,12 @@ test("terms describe prepaid Gold by WhatsApp invoice at the advertised prices",
       </MemoryRouter>
     </I18nProvider>,
   );
-  assert.match(
-    html,
-    /Choose a Gold plan in your signed-in account and request an invoice on WhatsApp/,
-  );
+  assert.match(html, /Pay on HesabPay’s page, or write to us on WhatsApp and pay with Atoma Pay/);
   assert.match(html, /200 AFN for one month or 2,000 AFN for one year/);
   assert.match(html, /Gold does not renew automatically/);
-  assert.doesNotMatch(html, /hesabpay|developers\.hesab/i);
 });
 
-test("privacy describes the WhatsApp draft and separate prior payment records", () => {
+test("privacy says what HesabPay and WhatsApp receive", () => {
   const html = renderToStaticMarkup(
     <I18nProvider>
       <MemoryRouter>
@@ -48,15 +48,12 @@ test("privacy describes the WhatsApp draft and separate prior payment records", 
       </MemoryRouter>
     </I18nProvider>,
   );
-  assert.match(html, /choose a plan and open WhatsApp to request an invoice/);
+  assert.match(html, /sends HesabPay the order reference, the plan, the price in Afghanis/);
+  assert.match(html, /does not send your name, email address or anything from your ledger/);
+  assert.match(html, /the first eight characters of your account ID/);
   assert.match(html, /You can edit the message and choose whether to send it/);
-  assert.match(html, /earlier online checkout, Kaata shared the order reference, plan and price/);
-  assert.match(
-    html,
-    /retain payment confirmations and transaction references to reconcile those payments/,
-  );
+  assert.match(html, /retain payment confirmations and transaction references/);
   assert.match(html, /for up to 20 minutes to show you a link back to the app/);
-  assert.doesNotMatch(html, /hesabpay|developers\.hesab/i);
 });
 
 test("the public plans distinguish individual dashboards and income from Gold features", () => {
@@ -74,15 +71,15 @@ test("the public plans distinguish individual dashboards and income from Gold fe
   assert.match(free, /Hawala journal.*WhatsApp.*Telegram/);
   assert.doesNotMatch(pro, /Hawala journal/);
   assert.match(pro, /4 photos/);
-  assert.match(pro, /gold and silver/);
-  assert.match(pro, /Manage inventory/);
-  assert.match(pro, /Choose a plan, then request an invoice on WhatsApp/);
-  assert.match(pro, /Request a renewal invoice on WhatsApp/);
-  assert.doesNotMatch(html, /hesabpay|developers\.hesab/i);
+  assert.match(pro, /Gold and silver accounts/);
+  assert.match(pro, /Stock that counts itself/);
+  assert.match(pro, /Pay with HesabPay, Atoma Pay or another way/);
+  assert.match(pro, /You pay once\. It never renews or takes money by itself/);
+  assert.match(pro, /12 months for the price of 10/);
+  assert.match(pro, /No HesabPay\? Write to us on WhatsApp/);
   assert.doesNotMatch(pro, /Transfer between customer accounts/);
-  assert.match(pro, /charts across all your Kaatas/);
+  assert.match(pro, /Charts of all your kaatas/);
   assert.match(pro, /voice note of up to 2 minutes/);
-  assert.match(pro, /open its attachments for free/);
   assert.ok(pro.includes(WEB_ROUTES.subscription));
   assert.doesNotMatch(html, /trial|ad-free|search priority|gold badge/i);
   assert.equal(TABLES.fa["pricing.pro.name"], "کاتا گولد");

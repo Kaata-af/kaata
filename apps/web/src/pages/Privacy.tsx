@@ -9,7 +9,7 @@ import { SiteFooter, SiteHeader } from "../components/SiteChrome";
 // require a reachable, truthful privacy policy URL once any personal data is
 // collected — this page is that URL (kaata.af/privacy) and must stay accurate to
 // what the app actually does. When you change a data flow, change this page.
-const UPDATED = "23 December 2026";
+const UPDATED = "26 December 2026";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -299,23 +299,25 @@ export function Privacy() {
             see your Kaata identity. Your payment details and membership expiry stay private.
           </p>
           <p>
-            To buy or renew Gold, choose a plan and open WhatsApp to request an invoice. WhatsApp
-            receives a prepared message with your selected period and price when you open the chat.
-            You can edit the message and choose whether to send it. We use the invoice and payment
-            details you share to verify your payment and activate Gold on your account.
+            When you pay for Gold with HesabPay, Kaata sends HesabPay the order reference, the plan,
+            the price in Afghanis and the address to return to. Kaata does not send your name, email
+            address or anything from your ledger. What you enter on HesabPay’s page goes to HesabPay
+            and never to Kaata. We retain payment confirmations and transaction references to
+            reconcile payments and keep your Gold status accurate.
           </p>
           <p>
-            For Gold payments started through earlier online checkout, Kaata shared the order
-            reference, plan and price in Afghanis with the payment processor. We limited what we
-            shared with the processor to purchase information. We retain payment confirmations and
-            transaction references to reconcile those payments and keep your Gold status accurate.
-            Earlier app versions checked your store account’s country for checkout availability.
-            That information stayed on your device.
+            You can also write to us on WhatsApp. When you open the chat, WhatsApp receives a
+            prepared message with your selected period, the price and the first eight characters of
+            your account ID. If you ask about a payment, the message has its order reference too.
+            You can edit the message and choose whether to send it. We use the payment details you
+            share to verify your payment and activate Gold on your account.
           </p>
           <p>
-            That earlier checkout temporarily saved the order reference, language and time in the
-            browser tab’s session storage. Kaata uses that information for up to 20 minutes to show
-            you a link back to the app and clears it on a matching return.
+            Some versions of the phone app check your store account’s country for checkout
+            availability. That information stays on your device. When you pay from the phone app,
+            the browser tab saves the order reference, language and time in its session storage.
+            Kaata uses that information for up to 20 minutes to show you a link back to the app and
+            clears it on a matching return.
           </p>
           <p>
             Kaata Gold lets you attach photos, voice notes and PDFs to tallies and sales bills.

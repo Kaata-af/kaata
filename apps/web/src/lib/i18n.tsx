@@ -59,7 +59,7 @@ const en = {
   "pricing.title": "Keep your everyday ledger for free.",
   "pricing.banner.title": "What does Kaata Gold add?",
   "pricing.body":
-    "Track customers, share tallies and check each Kaata’s dashboard for free. Gold adds inventory and a dashboard for all your Kaatas.",
+    "Your customers, bills and cash book are free forever. Gold also keeps count of your stock.",
   "pricing.free.badge": "Free forever",
   "pricing.free.name": "Kaata Free",
   "pricing.free.currency": "AFN",
@@ -79,21 +79,20 @@ const en = {
   "pricing.free.cta": "Get the free app",
   "pricing.pro.badge": "Optional",
   "pricing.pro.name": "Kaata Gold",
-  "pricing.pro.body": "One membership for the same account on your phone and the web.",
+  "pricing.pro.body":
+    "Write the bill. The goods leave your stock, cash goes into the cash book, and credit onto that customer’s account.",
   "pricing.pro.month": "month",
-  "pricing.pro.year": "year",
-  "pricing.pro.or": "or",
-  "pricing.pro.account":
-    "Choose a plan, then request an invoice on WhatsApp.",
-  "pricing.pro.item1": "Attach up to 4 photos to each tally",
-  "pricing.pro.item2": "Record one voice note of up to 2 minutes per tally",
-  "pricing.pro.item3": "Keep gold and silver accounts",
-  "pricing.pro.item4": "Manage inventory and track stock levels",
-  "pricing.pro.item5": "See charts across all your Kaatas in one dashboard",
-  "pricing.pro.payment": "Pay in advance for one month or one year. You choose when to renew.",
-  "pricing.pro.cta": "Choose a Gold plan",
-  "pricing.pro.viewing":
-    "Anyone with access to a tally can open its attachments for free. You can include photos and voice notes when sharing a bill link.",
+  "pricing.pro.item1": "Up to 4 photos with every entry",
+  "pricing.pro.item2": "A voice note of up to 2 minutes with every entry",
+  "pricing.pro.item3": "Gold and silver accounts by weight",
+  "pricing.pro.item4": "Stock that counts itself with every bill",
+  "pricing.pro.item5": "Charts of all your kaatas on one page",
+  "pricing.pro.payment": "You pay once. It never renews or takes money by itself.",
+  "pricing.pro.ways":
+    "Pay with HesabPay, Atoma Pay or another way. It works on your phone and on the web with the same account.",
+  "pricing.pro.getMonth": "1 month",
+  "pricing.pro.getYear": "1 year",
+  "pricing.pro.deal": "12 months for the price of {count}",
   "pricing.reassurance.title": "What happens when Gold ends?",
   "pricing.reassurance.body":
     "Your tallies and existing attachments stay available. You can keep adding customers, sharing tallies and inviting team members for free.",
@@ -101,12 +100,15 @@ const en = {
   "pricing.faq.q1": "Do I need an account to start?",
   "pricing.faq.a1":
     "You can start a personal ledger on your phone without signing up or adding a card. Sign in for free to use Kaata on the web.",
-  "pricing.faq.q2": "When would Gold be useful?",
+  "pricing.faq.q2": "When do I need Gold?",
   "pricing.faq.a2":
-    "With Gold you can track stock, keep gold and silver accounts and compare all your Kaatas. You can also add receipt photos and voice notes to tallies.",
-  "pricing.faq.q3": "Will I be charged automatically?",
+    "When you sell goods and want to know what is left. Every bill lowers your stock, and you see what is running out. Gold also keeps gold and silver by weight, and adds photos and voice notes to entries.",
+  "pricing.faq.q3": "Will money be taken automatically?",
   "pricing.faq.a3":
-    "No. Your ledger stays free. Gold ends when your prepaid period runs out. Request a renewal invoice on WhatsApp whenever you’re ready.",
+    "No. You pay once, for one month or one year. Gold never renews by itself. When it ends, your ledger stays free.",
+  "pricing.faq.q4": "How do I pay for Gold?",
+  "pricing.faq.a4":
+    "Choose one month or one year and sign in. Pay with HesabPay, and Gold starts by itself. No HesabPay? Write to us on WhatsApp and pay with Atoma Pay or another way. A person from Kaata answers.",
 
   // Feature sections
   "feature.summary":
@@ -330,8 +332,7 @@ const fa: Record<keyof typeof en, string> = {
   "pricing.eyebrow": "قیمت‌گذاری ساده",
   "pricing.title": "حساب‌های روزمره‌تان را رایگان ثبت کنید.",
   "pricing.banner.title": "کاتا گولد چه امکانات بیشتری دارد؟",
-  "pricing.body":
-    "ثبت مشتریان، شریک ساختن حساب‌ها و دیدن داشبورد هر کاتا رایگان است. با گولد می‌توانید موجودی را مدیریت کنید و همهٔ کاتاها را یکجا ببینید.",
+  "pricing.body": "مشتریان، بل و روزنامچهٔ شما همیشه رایگان است. گولد حساب گدام را هم نگه می‌دارد.",
   "pricing.free.badge": "همیشه رایگان",
   "pricing.free.name": "کاتا رایگان",
   "pricing.free.currency": "افغانی",
@@ -351,21 +352,20 @@ const fa: Record<keyof typeof en, string> = {
   "pricing.free.cta": "اپ رایگان را بگیرید",
   "pricing.pro.badge": "اختیاری",
   "pricing.pro.name": "کاتا گولد",
-  "pricing.pro.body": "یک اشتراک برای همان حساب در تلفون و وب.",
+  "pricing.pro.body":
+    "بل را بنویسید. جنس از گدام کم می‌شود، پول نقد به روزنامچه می‌رود و قرض به حساب همان مشتری.",
   "pricing.pro.month": "ماه",
-  "pricing.pro.year": "سال",
-  "pricing.pro.or": "یا",
-  "pricing.pro.account":
-    "یک بسته را انتخاب کنید، سپس در واتساپ فاکتور بخواهید.",
-  "pricing.pro.item1": "افزودن تا ۴ عکس به هر ثبت",
-  "pricing.pro.item2": "ضبط یک پیام صوتی تا ۲ دقیقه برای هر ثبت",
-  "pricing.pro.item3": "حساب طلا و نقره",
-  "pricing.pro.item4": "مدیریت موجودی و پیگیری مقدار اجناس",
-  "pricing.pro.item5": "داشبورد یکجا با نمودارهای همهٔ کاتاها",
-  "pricing.pro.payment": "هزینۀ یک ماه یا یک سال را پیشاپیش می‌پردازید. زمان تمدید با خودتان است.",
-  "pricing.pro.cta": "انتخاب بستهٔ گولد",
-  "pricing.pro.viewing":
-    "هر کسی که به یک ثبت دسترسی دارد، می‌تواند پیوست‌های آن را رایگان باز کند. هنگام فرستادن لینک بل می‌توانید عکس‌ها و پیام‌های صوتی را هم شریک سازید.",
+  "pricing.pro.item1": "تا ۴ عکس با هر ثبت",
+  "pricing.pro.item2": "یک پیام صوتی تا ۲ دقیقه با هر ثبت",
+  "pricing.pro.item3": "حساب طلا و نقره به وزن",
+  "pricing.pro.item4": "گدام با هر بل خودش حساب می‌شود",
+  "pricing.pro.item5": "نمودار همهٔ کاتاها در یک صفحه",
+  "pricing.pro.payment": "یک بار پرداخت می‌کنید. خودکار تمدید نمی‌شود و پولی خودکار کم نمی‌شود.",
+  "pricing.pro.ways":
+    "با حساب‌پی، اتوما پی یا راه دیگر پرداخت کنید. با همان حساب، در تلفون و وب کار می‌کند.",
+  "pricing.pro.getMonth": "۱ ماه",
+  "pricing.pro.getYear": "۱ سال",
+  "pricing.pro.deal": "۱۲ ماه به قیمت {count} ماه",
   "pricing.reassurance.title": "پس از پایان گولد چه می‌شود؟",
   "pricing.reassurance.body":
     "ثبت‌ها و پیوست‌های قبلی شما در دسترس می‌مانند. افزودن مشتری، شریک ساختن ثبت‌ها و دعوت اعضای تیم همچنان رایگان است.",
@@ -375,10 +375,13 @@ const fa: Record<keyof typeof en, string> = {
     "در تلفون می‌توانید دفتر حساب شخصی را بدون ثبت‌نام یا کارت پرداخت شروع کنید. برای استفاده از کاتا در وب، رایگان وارد حساب شوید.",
   "pricing.faq.q2": "گولد چه وقت به کار می‌آید؟",
   "pricing.faq.a2":
-    "با گولد می‌توانید موجودی و حساب طلا و نقره را مدیریت کنید و همهٔ کاتاها را مقایسه کنید. عکس رسید و پیام صوتی را هم می‌توانید به ثبت‌ها بیفزایید.",
-  "pricing.faq.q3": "آیا به‌طور خودکار از من پول گرفته می‌شود؟",
+    "وقتی جنس می‌فروشید و می‌خواهید بدانید چه مانده است. با هر بل، جنس از گدام کم می‌شود و می‌بینید چه چیزی رو به تمام شدن است. گولد حساب طلا و نقره را هم به وزن نگه می‌دارد و به هر ثبت عکس و صدا اضافه می‌کند.",
+  "pricing.faq.q3": "آیا خودکار از من پول گرفته می‌شود؟",
   "pricing.faq.a3":
-    "نخیر. دفتر حساب شما رایگان می‌ماند. گولد در پایان دورۀ پیش‌پرداخت تمام می‌شود. برای تمدید، هر وقت خواستید در واتساپ فاکتور بخواهید.",
+    "نخیر. یک بار برای یک ماه یا یک سال پرداخت می‌کنید. گولد خودکار تمدید نمی‌شود. وقتی تمام شود، دفتر حساب شما رایگان می‌ماند.",
+  "pricing.faq.q4": "پول گولد را چطور پرداخت کنم؟",
+  "pricing.faq.a4":
+    "یک ماه یا یک سال را انتخاب کنید و وارد حساب‌تان شوید. با حساب‌پی پرداخت کنید؛ گولد خودش فعال می‌شود. حساب‌پی ندارید؟ در واتساپ به ما بنویسید و با اتوما پی یا راه دیگر پرداخت کنید. یک نفر از کاتا جواب می‌دهد.",
 
   // Feature sections
   "feature.summary":
@@ -603,20 +606,19 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.eyebrow": "ساده بیې",
   "pricing.title": "خپل ورځني حسابونه وړیا ثبت کړئ.",
   "pricing.banner.title": "کاټه ګولډ کومې نورې اسانتیاوې لري؟",
-  "pricing.body":
-    "پېرودونکي ثبت کړئ، راکړې ورکړې شریکې کړئ او د هرې کاټا ډشبورډ وړیا وګورئ. په ګولډ کې د توکو حساب او د ټولو کاټاګانو ګډ ډشبورډ هم شته.",
+  "pricing.body": "پېرودونکي، بل او ورځنی دفتر مو تل وړیا دي. ګولډ د ګدام حساب هم ساتي.",
   "pricing.free.badge": "د تل لپاره وړیا",
-  "pricing.free.name": "وړیا کاټا",
+  "pricing.free.name": "وړیا کاټه",
   "pricing.free.currency": "افغانۍ",
   "pricing.free.period": "د وخت له محدودیت پرته",
-  "pricing.free.body": "کاټا په انډرایډ، آیفون او وېب کې وړیا وکاروئ.",
+  "pricing.free.body": "کاټه په انډرایډ، آیفون او وېب کې وړیا وکاروئ.",
   "pricing.free.item1": "اتومات شاتړ او همغږي",
   "pricing.free.item2": "څو کاروبارونه له جلا حساب کتاب سره",
   "pricing.free.item3": "د ټیم لاسرسی او واکونه",
   "pricing.free.item4": "بې انټرنېټه شخصي حساب کتاب او بېلابېلې پیسې",
   "pricing.free.item5": "ګډې راکړې ورکړې، تاییدونه، خبرتیاوې او یادونې",
   "pricing.free.item6": "د PDF / CSV حساب پاڼې او په واټس‌اپ کې شریکول",
-  "pricing.free.item7": "عاید او لګښتونه او د هرې کاټا جلا ډشبورډ",
+  "pricing.free.item7": "عاید او لګښتونه او د هرې کاټې جلا ډشبورډ",
   "pricing.free.item8": "د پېرودونکو د حسابونو ترمنځ لېږد",
   "pricing.free.item9": "د حوالو ورځنی دفتر، د رسید چاپ او په واټساپ یا ټیلیګرام کې شریکول",
   "pricing.free.note":
@@ -624,35 +626,36 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.free.cta": "وړیا اپ ترلاسه کړئ",
   "pricing.pro.badge": "اختیاري",
   "pricing.pro.name": "کاټه ګولډ",
-  "pricing.pro.body": "په موبایل او وېب کې د هماغه حساب لپاره یو ګډون.",
+  "pricing.pro.body":
+    "بل ولیکئ. توکي له ګدام کمېږي، نغدې پیسې ورځني دفتر ته ځي او پور د هماغه پېرودونکي حساب ته.",
   "pricing.pro.month": "میاشت",
-  "pricing.pro.year": "کال",
-  "pricing.pro.or": "یا",
-  "pricing.pro.account":
-    "یو پلان وټاکئ، بیا په واټس‌اپ کې بل وغواړئ.",
-  "pricing.pro.item1": "له هرې راکړې ورکړې سره تر ۴ انځورونو پورې نښلول",
-  "pricing.pro.item2": "د هرې راکړې ورکړې لپاره تر ۲ دقیقو پورې یو غږیز پیغام ثبتول",
-  "pricing.pro.item3": "د سرو او سپینو زرو حساب",
-  "pricing.pro.item4": "د توکو د موجودۍ او کچې څارنه",
-  "pricing.pro.item5": "د ټولو کاټاګانو چارټونه په یوه ګډ ډشبورډ کې",
-  "pricing.pro.payment":
-    "د یوې میاشتې یا یوه کال پیسې مخکې ورکوئ. د ګډون د نوي کولو وخت پخپله ټاکئ.",
-  "pricing.pro.cta": "د ګولډ پلان وټاکئ",
-  "pricing.pro.viewing":
-    "هر څوک چې راکړه ورکړه لیدلی شي، ضمیمې یې هم وړیا پرانیستلی شي. د بل د لینک لېږلو پر مهال انځورونه او غږیز پیغامونه هم ورسره شریکولی شئ.",
+  "pricing.pro.item1": "له هر ثبت سره تر ۴ انځورونو",
+  "pricing.pro.item2": "له هر ثبت سره تر ۲ دقیقو یو غږیز پیغام",
+  "pricing.pro.item3": "د سرو او سپینو زرو حساب په وزن",
+  "pricing.pro.item4": "ګدام له هر بل سره په خپله حسابېږي",
+  "pricing.pro.item5": "د ټولو کاټو چارټونه په یوه پاڼه کې",
+  "pricing.pro.payment": "یو ځل پیسې ورکوئ. په خپله نه نوی کېږي او په خپله پیسې نه اخلي.",
+  "pricing.pro.ways":
+    "په حساب‌پی، اتوما پی یا بله لاره پیسې ورکړئ. په همدې حساب، په موبایل او وېب کې کار کوي.",
+  "pricing.pro.getMonth": "۱ میاشت",
+  "pricing.pro.getYear": "۱ کال",
+  "pricing.pro.deal": "۱۲ میاشتې د {count} میاشتو په بیه",
   "pricing.reassurance.title": "د ګولډ له پای وروسته څه کېږي؟",
   "pricing.reassurance.body":
     "راکړې ورکړې او پخوانۍ ضمیمې مو پاتې کېږي. پېرودونکي، د راکړې ورکړې شریکول او د ټیم د غړو رابلل لا هم وړیا دي.",
   "pricing.faq.title": "عامې پوښتنې",
   "pricing.faq.q1": "ایا د پیل لپاره حساب ته اړتیا لرم؟",
   "pricing.faq.a1":
-    "په موبایل کې له نوم لیکنې یا د پیسو له کارت پرته شخصي حساب کتاب پیلولی شئ. په وېب کې د کاټا کارولو لپاره وړیا خپل حساب ته ننوځئ.",
+    "په موبایل کې له نوم لیکنې یا د پیسو له کارت پرته شخصي حساب کتاب پیلولی شئ. په وېب کې د کاټې کارولو لپاره وړیا خپل حساب ته ننوځئ.",
   "pricing.faq.q2": "ګولډ به څه وخت ګټور وي؟",
   "pricing.faq.a2":
-    "په ګولډ کې د توکو، سرو او سپینو زرو حساب ساتلی شئ او ټولې کاټاګانې پرتله کولی شئ. د رسید انځور او غږیز پیغام هم ورزیاتولی شئ.",
+    "کله چې توکي پلورئ او غواړئ پوه شئ چې څه پاتې دي. له هر بل سره توکي له ګدام کمېږي او وینئ چې څه خلاصېږي. ګولډ د سرو او سپینو زرو حساب هم په وزن ساتي او له هر ثبت سره انځور او غږ مني.",
   "pricing.faq.q3": "ایا په خپله به رانه پیسې واخیستل شي؟",
   "pricing.faq.a3":
-    "نه. د حساب کتاب مو وړیا پاتې کېږي. ګولډ د مخکې ورکړې مودې په پای کې ختمېږي. هر وخت چې وغواړئ، د نوي کولو لپاره په واټس‌اپ کې بل وغواړئ.",
+    "نه. د یوې میاشتې یا یوه کال لپاره یو ځل پیسې ورکوئ. ګولډ په خپله نه نوی کېږي. چې پای ته ورسېږي، حساب کتاب مو وړیا پاتې کېږي.",
+  "pricing.faq.q4": "د ګولډ پیسې څنګه ورکړم؟",
+  "pricing.faq.a4":
+    "یوه میاشت یا یو کال وټاکئ او خپل حساب ته ننوځئ. په حساب‌پی پیسې ورکړئ؛ ګولډ په خپله فعالېږي. حساب‌پی نه لرئ؟ په واټساپ کې راته ولیکئ او په اتوما پی یا بله لاره یې ورکړئ. د کاټې یو کس ځواب درکوي.",
   "feature.summary":
     "پور پلور او هره ورکړه ثبت کړئ. کاټه د هر پېرودونکي پاتې حساب د هرې پیسې لپاره جلا ساتي.",
   "feature.open": "د فرهاد حساب وګورئ",
