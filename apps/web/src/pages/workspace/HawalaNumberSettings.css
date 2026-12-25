@@ -1,0 +1,150 @@
+/* How a kaata numbers its hawalas, in settings and over a hawala form */
+.hawala-numbering :is(fieldset, .hawala-form-section) {
+  align-content: start;
+}
+.hawala-number-choice {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+.hawala-numbering :is(.hawala-number-choice, .hawala-calendar-choice) > span {
+  color: #404040;
+  font-size: 13px;
+  font-weight: 500;
+}
+.hawala-numbering .hawala-form-section > div > small {
+  display: block;
+  margin-block-start: 2px;
+}
+.hawala-number-counts {
+  display: grid;
+  overflow: hidden;
+  border: 1px solid var(--hawala-line);
+  border-radius: 10px;
+}
+.hawala-numbering .hawala-number-counts > label {
+  display: flex;
+  align-items: start;
+  gap: 10px;
+  padding: 10px 12px;
+  color: #171717;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background-color 100ms ease;
+}
+.hawala-number-counts > label + label {
+  border-block-start: 1px solid var(--hawala-line);
+}
+.hawala-number-counts > label:is(:hover, :has(> :checked)) {
+  background: #fafafa;
+}
+.hawala-numbering .hawala-number-counts input {
+  flex: none;
+  width: 16px;
+  min-height: 16px;
+  height: 16px;
+  margin: 3px 0 0;
+  padding: 0;
+  accent-color: #171717;
+}
+.hawala-number-counts small {
+  display: block;
+  color: var(--hawala-muted);
+}
+.hawala-number-letters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.hawala-number-next {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+}
+.hawala-number-next > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+.hawala-number-next > li > span {
+  display: flex;
+  align-items: start;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.hawala-number-next svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-block-start: 3px;
+}
+.hawala-number-next .sent svg {
+  color: var(--pay-mark);
+}
+.hawala-number-next .received svg {
+  color: var(--collect-mark);
+}
+.hawala-number-next small {
+  display: block;
+}
+.hawala-number-next strong {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The number in a hawala form */
+.hawala-number {
+  position: relative;
+}
+.hawala-number-settings {
+  position: absolute;
+  inset-block-start: -3px;
+  inset-inline-end: -4px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: #737373;
+}
+.hawala-number-settings:hover {
+  color: #171717;
+  background: #f5f5f5;
+}
+.hawala-number-settings svg {
+  width: 14px;
+  height: 14px;
+}
+.hawala-start > .hawala-number-hint {
+  grid-column: 1 / -1;
+  order: 1;
+  margin-block-start: -8px;
+}
+.hawala-number-hint button {
+  margin-inline-start: 6px;
+  color: #171717;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@container (min-width: 540px) {
+  .hawala-start:has(> [data-wide]) {
+    grid-template-columns: minmax(max-content, 1fr) minmax(0, 1fr) minmax(0, 1.4fr);
+  }
+}
+@container (max-width: 539.98px) {
+  .hawala-start:has(> [data-wide]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hawala-start:has(> [data-wide]) > .hawala-number-hint {
+    order: 0;
+  }
+}

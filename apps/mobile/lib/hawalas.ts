@@ -30,6 +30,7 @@ import {
   type HawalaRecord,
   type HawalaSettings,
 } from "./hawala-model";
+import { hawalaNumbering, type HawalaNumbering } from "./hawala-numbering";
 import { deserializeHLC, serializeHLC, tickLocal } from "./hlc";
 import { getDeviceSigner } from "./mesh/device-key";
 import { fromMinorUnits } from "./money";
@@ -162,11 +163,12 @@ export async function saveHawalaSettings(
 
 // Never advance a sync cursor from the POST response. Another device could
 // have recorded a different hawala between the last page and our submission.
+// The rule is null when this version doesn't know it.
 export async function listHawalas(
   session: SessionSnapshot,
   vault: string,
   after = 0,
-): Promise<HawalaRecord[]> {
+): Promise<{ records: HawalaRecord[]; numbering: HawalaNumbering | null }> {
   const records = new Map<string, HawalaRecord>();
   let cursor = after;
   if (!Number.isSafeInteger(cursor) || cursor < 0) throw new HawalaError("invalid");
@@ -188,7 +190,8 @@ export async function listHawalas(
       records.delete(record.id);
       records.set(record.id, record);
     }
-    if (!page.has_more) return [...records.values()];
+    if (!page.has_more)
+      return { records: [...records.values()], numbering: hawalaNumbering(page.numbering) };
   }
 }
 

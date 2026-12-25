@@ -206,7 +206,7 @@
 }
 .hawala-basics > label > input,
 .hawala-basics .workspace-joined > input,
-.hawala-number > input {
+.hawala-number input {
   font-variant-numeric: tabular-nums;
 }
 .hawala-dialog .hawala-fee-error {

@@ -38,6 +38,7 @@ import {
   type HawalaSettings,
   type HawalaWhatsAppTarget,
 } from "../lib/hawala-model";
+import { usualHawalaNumbering } from "../lib/hawala-numbering";
 import { HawalaError, hawalaHistory, listHawalas, readHawalaSettings } from "../lib/hawalas";
 import { getLocale, t } from "../lib/i18n";
 import { datePresetRange } from "../lib/tally-date-filter";
@@ -133,6 +134,7 @@ function Journal({
   const [entries, setEntries] = useState<HawalaRecord[] | null>(null);
   const heads = useRef(entries);
   heads.current = entries;
+  const [numbering, setNumbering] = useState(usualHawalaNumbering);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState("");
@@ -160,9 +162,12 @@ function Journal({
     setLoading(true);
     try {
       const session = await captureCurrentSession();
-      const [records, preferences] = await Promise.all([
+      const [{ records, numbering }, preferences] = await Promise.all([
         linkedId
-          ? hawalaHistory(session, vault, linkedId).then((rows) => [hawalaRecord(rows.at(-1))])
+          ? hawalaHistory(session, vault, linkedId).then((rows) => ({
+              records: [hawalaRecord(rows.at(-1))],
+              numbering: null,
+            }))
           : listHawalas(session, vault, cursor.current),
         readHawalaSettings(session, vault, fallback).catch((error) => {
           if (error instanceof HawalaError && (error.code === "access" || error.code === "upgrade"))
@@ -173,6 +178,7 @@ function Journal({
       if (run !== generation.current || !latest.current.isCurrent()) return;
       cursor.current = records.at(-1)?.revision ?? cursor.current;
       setEntries((old) => merge(old, records));
+      if (numbering) setNumbering(numbering);
       if (preferences) {
         setSettings((old) => (preferences.revision >= old.revision ? preferences : old));
       } else {
@@ -289,6 +295,7 @@ function Journal({
       <HawalaSheet
         vault={vault}
         entries={entries}
+        numbering={numbering}
         settings={settings}
         initial={editor}
         direction={direction === "received" ? direction : "sent"}

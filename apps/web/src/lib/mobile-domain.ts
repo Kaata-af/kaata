@@ -105,6 +105,7 @@ export {
 } from "../../../mobile/lib/transfer-model";
 export { transferCopy } from "../../../mobile/lib/transfer-copy";
 export * from "./web-hawala";
+export * from "../../../mobile/lib/hawala-numbering";
 export {
   calendarDay,
   calendarMonthDays,

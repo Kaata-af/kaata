@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Settings2 } from "lucide-react";
+import { Hash, Settings2 } from "lucide-react";
 import { useI18n } from "../../lib/i18n";
 import { hawalaCopy } from "../../lib/mobile-domain";
 import { useHawalaRows } from "./useHawalaRows";
 import type { useHawalaSettings } from "./useHawalaSettings";
 import { HawalaSettingsDialog } from "./HawalaSettingsDialog";
+import { hawalaNumberCopy, HawalaNumberSettings } from "./HawalaNumberSettings";
 import { hawalaOwnWords } from "../../lib/web-hawala-notes";
 import { type WebLedger } from "../../lib/web-ledger";
 import { localDateValue } from "./model";
@@ -53,10 +54,12 @@ export function HawalaJournal({
   const t = hawalaCopy[lang];
   const [dialog, setDialog] = useState<string | null>(initialID ?? null);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
+  const [numbersOpen, setNumbersOpen] = useState(false);
   const [savedSettings, setSavedSettings] = useState(false);
   const clearDialog = useCallback(() => {
     setDialog(null);
     setPreferencesOpen(false);
+    setNumbersOpen(false);
   }, []);
   const settings = preferences.ready && !preferences.error ? preferences.settings : null;
   useEffect(() => {
@@ -64,13 +67,8 @@ export function HawalaJournal({
     const timer = window.setTimeout(() => setSavedSettings(false), 3500);
     return () => window.clearTimeout(timer);
   }, [savedSettings]);
-  const { rows, error, reload, mergeLatest } = useHawalaRows(
-    ledger,
-    online,
-    refreshVersion,
-    onDenied,
-    clearDialog,
-  );
+  const { rows, error, reload, mergeLatest, numbering, managesNumbers, acceptNumbering } =
+    useHawalaRows(ledger, online, refreshVersion, onDenied, clearDialog);
   const existing = dialog && dialog !== "new" ? rows?.find((row) => row.id === dialog) : null;
   const [filters, setFilters] = useState(allHawalas);
   const effective = useMemo(
@@ -143,6 +141,20 @@ export function HawalaJournal({
                 <Settings2 />
                 <span className="nav-menu-text">{t.settings}</span>
               </button>
+              {managesNumbers && (
+                <button
+                  type="button"
+                  className="nav-menu-row"
+                  disabled={!online || !!error}
+                  onClick={() => {
+                    close();
+                    setNumbersOpen(true);
+                  }}
+                >
+                  <Hash />
+                  <span className="nav-menu-text">{hawalaNumberCopy[lang].title}</span>
+                </button>
+              )}
               {!!rows?.length && (
                 <button
                   type="button"
@@ -260,6 +272,8 @@ export function HawalaJournal({
       {(dialog === "new" || !!existing) && rows && (
         <HawalaDialog
           settings={settings}
+          numbering={numbering}
+          onNumbers={managesNumbers ? () => setNumbersOpen(true) : undefined}
           ledger={ledger}
           rows={rows}
           existing={existing ?? null}
@@ -278,6 +292,22 @@ export function HawalaJournal({
           }}
           onDenied={denied}
           onLatest={mergeLatest}
+        />
+      )}
+      {/* After the form, because it can open over an unfinished hawala. */}
+      {numbersOpen && rows && (
+        <HawalaNumberSettings
+          ledger={ledger}
+          rows={rows}
+          numbering={numbering}
+          online={online}
+          onDenied={denied}
+          onStale={reload}
+          onClose={() => setNumbersOpen(false)}
+          onSaved={(rule) => {
+            acceptNumbering(rule);
+            setNumbersOpen(false);
+          }}
         />
       )}
     </>

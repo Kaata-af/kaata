@@ -140,6 +140,9 @@ type hawalaListRecord struct {
 type hawalaPage struct {
 	Records []hawalaListRecord `json:"records"`
 	HasMore bool               `json:"has_more"`
+	// The next number follows from the journal and this rule together.
+	Numbering          hawalaNumbering `json:"numbering"`
+	CanManageNumbering bool            `json:"can_manage_numbering,omitempty"`
 }
 
 func supportsHawalaJournal(r *http.Request) bool {
@@ -177,6 +180,13 @@ func (h *Handler) Hawalas(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	result, err := h.svc.withTransactionAccess(ctx, vault, claims.AccountID, claims.InstallID, "", func(tx pgx.Tx, _ []string) (any, bool, error) {
+		page := hawalaPage{Records: []hawalaListRecord{}}
+		if page.Numbering, err = readHawalaNumbering(ctx, tx, vault); err != nil {
+			return nil, false, err
+		}
+		if page.CanManageNumbering, err = managesHawalaNumbers(ctx, tx, vault, claims.AccountID); err != nil {
+			return nil, false, err
+		}
 		// Search old printed slips without exposing audit details. The history
 		// lookup uses the (vault_id, id, revision) index for each page row.
 		rows, err := tx.Query(ctx, `SELECT h.revision,h.data,h.cancelled,
@@ -191,7 +201,6 @@ func (h *Handler) Hawalas(w http.ResponseWriter, r *http.Request) {
 			return nil, false, err
 		}
 		defer rows.Close()
-		page := hawalaPage{Records: []hawalaListRecord{}}
 		for rows.Next() {
 			if len(page.Records) == transactionPageSize {
 				page.HasMore = true
@@ -333,7 +342,7 @@ func validHawalaEnvelope(in PushInput) bool {
 	_, _, validAmounts := h.sideAmounts()
 	if in.Transfer || in.bill != nil || in.ReadmissionInviteID != "" || !ledgerUUID(in.VaultID) ||
 		!ledgerUUID(in.DeviceID) || !ledgerUUID(in.AccountID) || !ledgerUUID(h.ID) ||
-		!billNumberPattern.MatchString(h.Number) || strings.ContainsAny(h.Number, "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩") ||
+		!billNumberPattern.MatchString(h.Number) || strings.ContainsAny(h.Number, persianDigits) ||
 		(h.Direction != "sent" && h.Direction != "received") ||
 		!hawalaText(h.Origin, 80, false) || !hawalaText(h.Destination, 80, true) || !hawalaText(h.District, 80, false) ||
 		!hawalaText(h.Address, 240, false) || (h.Calendar != "" && !validHawalaCalendar(h.Calendar)) ||
@@ -416,7 +425,7 @@ func validHawalaEnvelope(in PushInput) bool {
 
 // Called under the vault write lock. An exact retry must match both the
 // entire journal snapshot and all signed events, even if a party has since
-// been archived. A number can be used once per direction within a book.
+// been archived.
 func prepareHawala(ctx context.Context, tx pgx.Tx, in PushInput, high int64, scopes map[string]bool, state *creditProjection, anchor []byte) (*PushResponse, error) {
 	perms, err := bookPermissions(ctx, tx, in.VaultID, in.AccountID, in.DeviceID, true)
 	if err != nil {
@@ -486,14 +495,9 @@ func prepareHawala(ctx context.Context, tx pgx.Tx, in PushInput, high int64, sco
 			return nil, errInvalidHawala
 		}
 	}
-	var taken bool
-	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM book_hawala_history
-		WHERE vault_id=$1::uuid AND data->>'direction'=$2 AND data->>'number'=$3 AND id<>$4::uuid)`,
-		in.VaultID, h.Direction, h.Number, h.ID).Scan(&taken)
-	if err != nil {
+	if taken, err := hawalaNumberTaken(ctx, tx, in.VaultID, h, old); err != nil {
 		return nil, err
-	}
-	if taken {
+	} else if taken {
 		return nil, errHawalaNumber
 	}
 

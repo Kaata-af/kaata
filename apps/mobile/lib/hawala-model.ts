@@ -319,14 +319,6 @@ export function hawalaRecord(value: unknown): HawalaRecord {
 const sameReference = (a: HawalaReference, b: HawalaReference) =>
   a.direction === b.direction && a.number === b.number;
 
-export function hawalaNumberTaken(rows: HawalaRecord[], input: HawalaInput) {
-  return rows.some(
-    (row) =>
-      row.id !== input.id &&
-      (sameReference(row, input) || row.previous_numbers?.some((old) => sameReference(old, input))),
-  );
-}
-
 // Confirmation and history responses carry a single version. Keep the old
 // slip searchable immediately, then take the full list from the next page.
 export function mergeHawalaHeads(previous: HawalaRecord[], incoming: HawalaRecord[]) {
@@ -689,7 +681,7 @@ export function hawalaReceipt(row: HawalaInput, settings?: HawalaSettings) {
     small{color:#555;margin-inline-end:6px}strong{font-size:22px}footer{border-top:1px dashed #999;margin-top:12px}
     </style></head><body>${s.logo ? `<img alt="" src="${esc(s.logo)}">` : ""}
     <h1>${esc(s.company || s.title)}</h1>
-    <header><bdi>نمبر حواله ${esc(s.number)}</bdi><bdi>${esc(s.date)}</bdi></header>
+    <header><bdi>نمبر حواله <bdi>${esc(s.number)}</bdi></bdi><bdi>${esc(s.date)}</bdi></header>
     <section>مبلغ <strong dir="ltr">${esc(s.displayAmount)} ${esc(s.currency)}</strong> ${esc(s.currencyName)}</section>
     ${contact("از طرف", s.sender)}${contact("برای", s.recipient)}
     <section>${block("از", s.origin)}${block("ولایت", s.destination)}${block("ولسوالی", s.district)}${block("آدرس تحویل", s.address)}</section>

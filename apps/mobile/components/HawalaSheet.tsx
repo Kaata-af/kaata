@@ -19,8 +19,6 @@ import {
   hawalaEffect,
   hawalaInputOf,
   hawalaMessage,
-  hawalaNumber,
-  hawalaNumberTaken,
   hawalaRecord,
   hawalaSettlement,
   hawalaWhatsAppPhone,
@@ -35,6 +33,12 @@ import {
   type HawalaSettings,
   type HawalaWhatsAppTarget,
 } from "../lib/hawala-model";
+import {
+  hawalaNumberUsed,
+  nextHawalaNumber,
+  sameHawalaCount,
+  type HawalaNumbering,
+} from "../lib/hawala-numbering";
 import {
   HawalaError,
   hawalaHistory,
@@ -75,6 +79,7 @@ type Side = "sender" | "recipient";
 type Props = {
   vault: string;
   entries: HawalaRecord[];
+  numbering: HawalaNumbering;
   settings: HawalaSettings;
   initial: "new" | HawalaRecord;
   direction: HawalaInput["direction"];
@@ -94,6 +99,7 @@ type Props = {
 export function HawalaSheet({
   vault,
   entries,
+  numbering,
   settings,
   initial,
   direction,
@@ -119,7 +125,12 @@ export function HawalaSheet({
   const [draft, setDraft] = useState<HawalaDraft>(() => ({
     id: randomUUID(),
     direction,
-    number: hawalaNumber(entries, direction),
+    number: nextHawalaNumber(entries, numbering, {
+      direction,
+      sender: {},
+      recipient: {},
+      occurred_at_ms: Date.now(),
+    }),
     origin: "",
     destination: "",
     district: "",
@@ -132,6 +143,7 @@ export function HawalaSheet({
     recipient: { name: "", phone: "", settlement: "cash" },
     occurred_at_ms: Date.now(),
   }));
+  const numberTyped = useRef(false);
   const calendar = draft.calendar ?? settings.calendar;
   const [review, setReview] = useState<HawalaReview | null>(null);
   const [intent, setIntent] = useState<{
@@ -289,7 +301,15 @@ export function HawalaSheet({
   }
   function update(change: Partial<HawalaDraft>) {
     if (writing.current || review || saved) return;
-    setDraft((old) => ({ ...old, ...change }));
+    if (change.number !== undefined) numberTyped.current = true;
+    setDraft((old) => {
+      const next = { ...old, ...change };
+      // The suggestion follows the direction, the partner and the date until
+      // somebody types a number.
+      if (!intent && !numberTyped.current && !sameHawalaCount(numbering, old, next))
+        next.number = nextHawalaNumber(entries, numbering, next);
+      return next;
+    });
     setError("");
     setDirty(true);
   }
@@ -309,7 +329,7 @@ export function HawalaSheet({
         } catch {
           throw new HawalaError("invalid");
         }
-        if (hawalaNumberTaken(entries, input)) throw new HawalaError("duplicate");
+        if (hawalaNumberUsed(entries, numbering, input)) throw new HawalaError("duplicate");
         const correction = intent
           ? {
               previous: intent.previous,
@@ -828,11 +848,7 @@ export function HawalaSheet({
                         icon={key === "sent" ? "arrow-up-outline" : "arrow-down-outline"}
                         variant={draft.direction === key ? "primary" : "secondary"}
                         onPress={() => {
-                          if (draft.direction !== key)
-                            update({
-                              direction: key,
-                              number: intent ? draft.number : hawalaNumber(entries, key),
-                            });
+                          if (draft.direction !== key) update({ direction: key });
                         }}
                       />
                     </View>

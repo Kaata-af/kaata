@@ -344,8 +344,8 @@ async function exchange(vault: string, includeCash: boolean, includeInventory: b
         const { listHawalas } = require("./hawalas") as typeof import("./hawalas");
         const { hawalaCursor, receiveHawalaCash } =
           require("./cash-book-store") as typeof import("./cash-book-store");
-        const rows = await listHawalas(session, vault, await hawalaCursor(session, vault));
-        if (rows.length) await receiveHawalaCash(session, vault, rows);
+        const { records } = await listHawalas(session, vault, await hawalaCursor(session, vault));
+        if (records.length) await receiveHawalaCash(session, vault, records);
       }
       await exchangeCash(session, vault, (suffix, body) =>
         request(session, vault, suffix, body, "cashbook"),

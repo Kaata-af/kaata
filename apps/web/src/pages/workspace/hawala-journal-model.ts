@@ -221,6 +221,11 @@ export function routeForDraft(
     : { origin: "", destination: latest.destination };
 }
 
+// Spreadsheets would read 0058 as 58 and 2026/05/0012 as a day in May. Written
+// as a formula that is only text, a number stays as it is on the slip.
+const numberCell = (number: string) =>
+  /^(?:0\d|\d+\D)/.test(number) ? `"=""${number}"""` : csvCell(number);
+
 // Export only the visible transfer fields. Contacts, fathers' names and
 // private relationship references stay in the permission-scoped journal.
 export function journalCSV(rows: HawalaRecord[], lang: Lang) {
@@ -269,5 +274,6 @@ export function journalCSV(rows: HawalaRecord[], lang: Lang) {
       decimal(cashOut),
     ]);
   }
-  return "\ufeff" + data.map((row) => row.map(csvCell).join(",")).join("\r\n");
+  const lines = data.map(([number, ...row]) => [numberCell(number), ...row.map(csvCell)].join(","));
+  return "\ufeff" + lines.join("\r\n");
 }

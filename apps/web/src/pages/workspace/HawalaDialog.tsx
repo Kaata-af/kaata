@@ -27,21 +27,25 @@ import {
   hawalaEffect,
   hawalaInputOf,
   type HawalaSettings,
-  hawalaNumber,
-  hawalaNumberTaken,
+  hawalaNumberUsed,
+  hawalaPartner,
   hawalaSettlement,
   hawalaWhatsAppPhone,
   isMetal,
   makeHawala,
+  nextHawalaNumber,
   normalizeHawalaText,
   previewHawalaAmounts,
+  sameHawalaCount,
   sameHawalaInput,
   transferCopy,
   type HawalaChange,
   type HawalaInput,
   type HawalaDraft,
+  type HawalaNumbering,
   type HawalaRecord,
   type HawalaParty,
+  type HawalaToNumber,
 } from "../../lib/mobile-domain";
 import { WebApiError } from "../../lib/web-auth";
 import { loadWebCreditPolicies } from "../../lib/web-credit";
@@ -67,7 +71,7 @@ import {
 } from "../../lib/web-ledger";
 import { isTransferAccount } from "../../lib/web-transfer";
 import { creditCopy } from "./CreditPanel";
-import { entryTimestamp, localDateValue, money, peopleInView } from "./model";
+import { asciiDigits, entryTimestamp, localDateValue, money, peopleInView } from "./model";
 import { EnterKey, Icon } from "./WorkspaceUI";
 import { HawalaActions } from "./HawalaActions";
 import {
@@ -76,6 +80,7 @@ import {
   type HawalaAccountSeed,
 } from "./HawalaAccountDialog";
 import { HawalaCalendarChoice, HawalaDateField } from "./HawalaDateField";
+import { hawalaNumberCopy, HawalaNumberField } from "./HawalaNumberSettings";
 import { validHawalaDay } from "./hawala-journal-model";
 import {
   HawalaImpacts,
@@ -100,6 +105,9 @@ const sides = ["sender", "recipient"] as const;
 type Props = {
   ledger: WebLedger;
   settings: HawalaSettings | null;
+  numbering: HawalaNumbering;
+  // Opens the rule behind the numbers, for someone who may change it.
+  onNumbers?: () => void;
   rows: HawalaRecord[];
   existing: HawalaRecord | null;
   initialDirection: HawalaInput["direction"];
@@ -459,6 +467,8 @@ export function HawalaPartyFields({
 export function HawalaDialog({
   ledger,
   settings,
+  numbering,
+  onNumbers,
   rows,
   existing,
   initialDirection,
@@ -484,7 +494,12 @@ export function HawalaDialog({
     id: existing?.id ?? crypto.randomUUID(),
     calendar: settings?.calendar ?? (lang === "en" ? "miladi" : "shamsi"),
     direction: initialDirection,
-    number: hawalaNumber(rows, initialDirection),
+    number: nextHawalaNumber(rows, numbering, {
+      direction: initialDirection,
+      occurred_at_ms: Date.now(),
+      sender: {},
+      recipient: {},
+    }),
     currency: currencies.includes(ledger.default_entry_currency)
       ? ledger.default_entry_currency
       : (currencies[0] ?? ""),
@@ -502,6 +517,44 @@ export function HawalaDialog({
   const [picker, setPicker] = useState<Side | null>(null);
   const [adding, setAdding] = useState<{ side: Side; seed: HawalaAccountSeed } | null>(null);
   const [date, setDate] = useState(() => localDateValue(draft.occurred_at_ms));
+  const day = validHawalaDay(date, localDateValue())
+    ? new Date(date + "T12:00:00").getTime()
+    : draft.occurred_at_ms;
+  const { direction, sender, recipient } = draft;
+  const toNumber: HawalaToNumber = { direction, sender, recipient, occurred_at_ms: day };
+  // The suggestion follows the direction, the partner and the date, but only
+  // into another count. New rows from a colleague never change it silently.
+  const [suggested, setSuggested] = useState(() => ({
+    revision: numbering.revision,
+    hawala: toNumber,
+    number: draft.number,
+  }));
+  if (
+    !existing &&
+    (suggested.revision !== numbering.revision ||
+      !sameHawalaCount(numbering, suggested.hawala, toNumber))
+  ) {
+    const number = nextHawalaNumber(rows, numbering, toNumber);
+    setSuggested({ revision: numbering.revision, hawala: toNumber, number });
+    // A number that somebody typed stays.
+    if (draft.number === suggested.number) setDraft({ ...draft, number });
+  }
+  const partner = hawalaPartner(toNumber);
+  const numberTaken = useMemo(() => {
+    const number = asciiDigits(draft.number.trim());
+    const party = { relationship_id: partner || undefined };
+    const hawala = { id: draft.id, number, direction, sender: party, recipient: party };
+    return !!number && hawalaNumberUsed(rows, numbering, hawala);
+  }, [rows, numbering, draft.id, draft.number, direction, partner]);
+  const numberCopy = hawalaNumberCopy[lang];
+  const byPartner = numbering.count === "partner";
+  const duplicate = byPartner ? numberCopy.usedWith : t.duplicate;
+  const numberHint =
+    existing || !byPartner || draft.number !== suggested.number
+      ? ""
+      : partner
+        ? numberCopy.nextWith((direction === "sent" ? recipient : sender).name)
+        : numberCopy.choose[direction];
   const calendar = draft.calendar ?? settings?.calendar ?? (lang === "en" ? "miladi" : "shamsi");
   const fee = hawalaCommissionCopy[lang];
   const bySides = draft.amountMode === "sides";
@@ -617,9 +670,7 @@ export function HawalaDialog({
     amount_minor: null,
     ...draftHawalaFace(draft),
     calendar,
-    occurred_at_ms: validHawalaDay(date, localDateValue())
-      ? new Date(date + "T12:00:00").getTime()
-      : draft.occurred_at_ms,
+    occurred_at_ms: day,
   };
 
   useLayoutEffect(() => {
@@ -712,7 +763,7 @@ export function HawalaDialog({
                 },
                 currencies,
               );
-        if (hawalaNumberTaken(rows, input)) return setError(t.duplicate);
+        if (hawalaNumberUsed(rows, numbering, input)) return setError(duplicate);
         if (previous && !cancelling && sameHawalaInput(previous, input))
           return setError(t.noChanges);
         const change: HawalaChange | undefined =
@@ -774,7 +825,7 @@ export function HawalaDialog({
         hawala_upgrade_required: t.upgrade,
         hawala_conflict: t.stale,
         hawala_cancelled: t.stale,
-        hawala_number_taken: t.duplicate,
+        hawala_number_taken: duplicate,
         credit_limit_exceeded: t.credit,
         stale_hawala: t.changed,
         person_read_only: t.changed,
@@ -935,15 +986,7 @@ export function HawalaDialog({
                           type="button"
                           className={direction}
                           aria-pressed={draft.direction === direction}
-                          onClick={() =>
-                            change({
-                              direction,
-                              number:
-                                !correction && draft.number === hawalaNumber(rows, draft.direction)
-                                  ? hawalaNumber(rows, direction)
-                                  : draft.number,
-                            })
-                          }
+                          onClick={() => change({ direction })}
                         >
                           {direction === "sent" ? (
                             <ArrowUpRight aria-hidden="true" />
@@ -955,16 +998,15 @@ export function HawalaDialog({
                       ))}
                     </div>
                   </div>
-                  <label className="hawala-number">
-                    {t.number}
-                    <input
-                      required
-                      dir="auto"
-                      maxLength={32}
-                      value={draft.number}
-                      onChange={(e) => change({ number: e.target.value })}
-                    />
-                  </label>
+                  <HawalaNumberField
+                    value={draft.number}
+                    wide={!!numberHint || suggested.number.length > 9}
+                    hint={numberHint}
+                    used={numberTaken ? duplicate : ""}
+                    next={numberTaken ? nextHawalaNumber(rows, numbering, toNumber) : ""}
+                    onChange={(number) => change({ number })}
+                    onSettings={onNumbers}
+                  />
                   <div className="hawala-when">
                     <HawalaDateField
                       label={t.date}

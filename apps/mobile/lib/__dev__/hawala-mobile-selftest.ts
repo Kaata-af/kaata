@@ -19,6 +19,8 @@ import {
   type HawalaRecord,
   type HawalaSettings,
 } from "../hawala-model";
+import { hawalaNumbering, usualHawalaNumbering } from "../hawala-numbering";
+import { toJalali } from "../jalali";
 import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
 const vault = randomUUID(),
@@ -107,6 +109,7 @@ const client = compileUI(
       },
     },
     "./hawala-model": require("../hawala-model"),
+    "./hawala-numbering": require("../hawala-numbering"),
     "./hlc": require("../hlc"),
     "./money": require("../money"),
     "./transaction-access": {
@@ -144,19 +147,41 @@ const client = compileUI(
   },
 ) as typeof import("../hawalas");
 
+const rule = {
+  revision: 4,
+  count: "partner",
+  restart: "year",
+  calendar: "shamsi",
+  digits: 3,
+  sent: "",
+  received: "",
+};
+
 async function protocol() {
   const r = { ...cash, revision: 1 };
   const next = { ...r, id: randomUUID(), number: "2108", revision: 2 };
   respond = () =>
     requests.length === 1 ? { records: [r], has_more: true } : { records: [next], has_more: false };
-  assert.deepEqual(await client.listHawalas(session, vault), [r, next]);
+  assert.deepEqual(await client.listHawalas(session, vault), {
+    records: [r, next],
+    numbering: null,
+  });
   assert.ok(requests[1].url.endsWith("/hawalas?after=1"));
   const updated = { ...r, revision: 3, destination: "غزنی" };
   respond = () =>
     requests.at(-1)?.url.endsWith("after=0")
       ? { records: [r, next], has_more: true }
-      : { records: [updated], has_more: false };
-  assert.deepEqual(await client.listHawalas(session, vault), [next, updated]);
+      : { records: [updated], has_more: false, numbering: rule };
+  assert.deepEqual(await client.listHawalas(session, vault), {
+    records: [next, updated],
+    numbering: rule,
+  });
+  respond = () => ({ records: [], has_more: false, numbering: { ...rule, count: "province" } });
+  assert.equal(
+    (await client.listHawalas(session, vault)).numbering,
+    null,
+    "A rule from a newer version must not close the journal",
+  );
   respond = () => ({ records: [r], has_more: true });
   await assert.rejects(client.listHawalas(session, vault, 1), { code: "storage" });
   limited = true;
@@ -368,7 +393,7 @@ async function commission() {
   const original = { ...input, revision: 20 };
   const old = { ...cash, id: randomUUID(), number: "2106", revision: 19 };
   respond = () => ({ records: [old, original], has_more: false });
-  assert.deepEqual(await client.listHawalas(session, vault), [old, original]);
+  assert.deepEqual((await client.listHawalas(session, vault)).records, [old, original]);
   assert.deepEqual(hawalaAmounts(input), { sender: 15000, recipient: 14747, commission: 253 });
   assert.deepEqual(hawalaTotals([original]), [
     { currency: "USD", sent: 15000n, received: 0n, commission: 253n },
@@ -450,12 +475,13 @@ async function commission() {
   ]);
 }
 
-async function editor(lang: keyof typeof hawalaCopy) {
-  let ledgerRefreshes = 0;
-  const cashRefreshes: unknown[][] = [];
-  const hooks = uiHooks(),
-    c = hawalaCopy[lang];
-  const { HawalaSheet } = compileUI("../../components/HawalaSheet", {
+function compileSheet(
+  hooks: ReturnType<typeof uiHooks>,
+  lang: keyof typeof hawalaCopy,
+  onLedgerSync = () => {},
+  onCashSync = (..._args: unknown[]) => {},
+) {
+  return compileUI("../../components/HawalaSheet", {
     react: hooks.react,
     "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
     "expo-crypto": { randomUUID },
@@ -485,23 +511,16 @@ async function editor(lang: keyof typeof hawalaCopy) {
     "../lib/format": { formatDate: String, formatTimestamp: String },
     "../lib/hawala-copy": { hawalaCopy },
     "../lib/hawala-model": require("../hawala-model"),
+    "../lib/hawala-numbering": require("../hawala-numbering"),
     "../lib/hawalas": client,
     "../lib/i18n": { getLocale: () => lang },
     "../lib/money": require("../money"),
     "../lib/receipt-method": require("../receipt-method"),
     "../lib/search": require("../search"),
-    "../lib/sync": {
-      syncActiveVaultNow: async () => {
-        ledgerRefreshes++;
-      },
-    },
+    "../lib/sync": { syncActiveVaultNow: async () => onLedgerSync() },
     "../lib/tokens": { space: {}, radius: {}, typography: {} },
     "../lib/transaction-copy": require("../transaction-copy"),
-    "../lib/transaction-sync": {
-      syncTransactions: async (...args: unknown[]) => {
-        cashRefreshes.push(args);
-      },
-    },
+    "../lib/transaction-sync": { syncTransactions: async (...args: unknown[]) => onCashSync(...args) },
     "../lib/transaction-view": { formatTransactionAmount: String },
     "../lib/transfer-copy": require("../transfer-copy"),
     "../lib/transfers": transfers,
@@ -523,12 +542,93 @@ async function editor(lang: keyof typeof hawalaCopy) {
     "./SheetSurface": { SheetSurface: "Surface" },
     "./Toast": { ToastHost: "Toast", useToast: () => ({ push() {} }) },
   });
+}
+
+// The kaata's rule is chosen on the web. The phone follows it.
+async function numbers() {
+  const hooks = uiHooks(),
+    c = hawalaCopy.en;
+  const { HawalaSheet } = compileSheet(hooks, "en");
+  const year = toJalali(Date.now()).jy;
+  const taken = `HRT-${year}/007`;
+  const recipient = { ...cash.recipient, relationship_id: accounts[0].relationshipId };
+  const props = {
+    initial: "new",
+    settings: hawalaSettings({ revision: 0 }, "shamsi"),
+    vault,
+    entries: [{ ...cash, number: taken, recipient, revision: 1 }],
+    numbering: hawalaNumbering(rule)!,
+    direction: "sent",
+    canEdit: true,
+    canCancel: true,
+    current: () => true,
+  };
+  const render = () => hooks.render(() => HawalaSheet(props));
+  const find = (type: string, label?: string) =>
+    nodes(hooks.tree).find((n) => n.type === type && (!label || n.props.label === label))?.props;
+  const number = () => find("Field", c.number)!.value;
+  const pick = (index: number) => {
+    nodes(hooks.tree)
+      .filter((n) => n.props.accessibilityLabel?.startsWith(c.recipient + " · "))
+      .find((n) => [c.choose, c.changeAccount].includes(n.props.label))!
+      .props.onPress();
+    render();
+    find("List")!.renderItem({ item: accounts[index] }).props.onPress();
+    render();
+  };
+  const review = async () => {
+    await find("Button", c.review)!.onPress();
+    render();
+  };
+  const refused = () => nodes(hooks.tree).some((n) => n.props.children === c.duplicate);
+  render();
+  await settleUI();
+  render();
+  assert.equal(number(), year + "/001");
+  pick(0);
+  assert.equal(number(), `HRT-${year}/008`, "A partner's own letters and count go on");
+  find("Button", c.received)!.onPress();
+  render();
+  assert.equal(number(), year + "/001", "The other direction has a count of its own");
+  find("Button", c.sent)!.onPress();
+  render();
+  assert.equal(number(), `HRT-${year}/008`);
+  find("Field", c.number)!.onChangeText(taken);
+  render();
+  find("Field", c.amount)!.onChangeText("100");
+  find("Field", c.destination)!.onChangeText("Herat");
+  render();
+  nodes(hooks.tree)
+    .find((n) => n.type === "Field" && n.props.label === c.name)!
+    .props.onChangeText("Ahmad");
+  render();
+  await review();
+  assert.ok(refused(), "A number is used once with each partner");
+  pick(1);
+  assert.equal(number(), taken, "A typed number stays");
+  await review();
+  assert.ok(!refused(), "Another partner may use the same number");
+  hooks.unmount();
+}
+
+async function editor(lang: keyof typeof hawalaCopy) {
+  let ledgerRefreshes = 0;
+  const cashRefreshes: unknown[][] = [];
+  const hooks = uiHooks(),
+    c = hawalaCopy[lang];
+  const { HawalaSheet } = compileSheet(
+    hooks,
+    lang,
+    () => ledgerRefreshes++,
+    (...args) => cashRefreshes.push(args),
+  );
   const shared: string[] = [];
   const props = {
     initial: "new" as "new" | HawalaRecord,
     settings: hawalaSettings({ revision: 0 }, "shamsi"),
     vault,
     entries: [{ ...cash, revision: 1 }],
+    numbering: usualHawalaNumbering,
     direction: "received",
     canEdit: true,
     canCancel: true,
@@ -981,6 +1081,7 @@ async function journal(source: "daybook" | "tab" | "link") {
     "../lib/format": { formatDate: String },
     "../lib/hawala-copy": { hawalaCopy },
     "../lib/hawala-model": require("../hawala-model"),
+    "../lib/hawala-numbering": require("../hawala-numbering"),
     "../lib/hawalas": client,
     "../lib/i18n": { getLocale: () => "fa", t: String },
     "../lib/tally-date-filter": {},
@@ -1031,6 +1132,7 @@ async function journal(source: "daybook" | "tab" | "link") {
       },
     ],
     has_more: false,
+    numbering: rule,
   });
   if (linked) {
     const audit = { actor: "Ahmad", recorded_at_ms: Date.now() };
@@ -1062,6 +1164,7 @@ async function journal(source: "daybook" | "tab" | "link") {
   const preview = nodes(hooks.tree).find((n) => n.type === "Sheet")!.props;
   assert.equal(preview.initial.id, cash.id);
   assert.equal(preview.settings.format, "image");
+  assert.deepEqual(preview.numbering, rule);
   assert.equal(links.length, 0, "An image preview never opens a text link");
   preview.onClose();
   await settleUI();
@@ -1504,6 +1607,7 @@ async function run() {
   await protocol();
   await corrections();
   await commission();
+  await numbers();
   for (const lang of ["en", "fa", "ps"] as const) await editor(lang);
   await slipSettings();
   await sharePng();
@@ -1512,7 +1616,7 @@ async function run() {
   await journal("link");
   await sourceLink();
   console.log(
-    "PASS mobile hawala create, correction, cancellation, history, source links, credit checks, signed retries, calendars, settings, PNG and text sharing in EN/FA/PS",
+    "PASS mobile hawala numbers, create, correction, cancellation, history, source links, credit checks, signed retries, calendars, settings, PNG and text sharing in EN/FA/PS",
   );
 }
 void run().catch((error) => {

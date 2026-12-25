@@ -9,7 +9,7 @@ import {
   hawalaHistoryRecord,
   hawalaInputOf,
   hawalaNumber,
-  hawalaNumberTaken,
+  hawalaNumberUsed,
   hawalaLink,
   hawalaMessage,
   hawalaMethod,
@@ -26,6 +26,7 @@ import {
   hawalaWhatsAppPhone,
   makeHawala,
   sameHawalaInput,
+  usualHawalaNumbering,
   type HawalaDraft,
 } from "./mobile-domain";
 
@@ -57,9 +58,10 @@ test("old slip numbers stay searchable and reserved in the original direction", 
   });
   const different = { ...input, id: crypto.randomUUID() };
   assert.deepEqual(filterHawalas([row], "۲۱۰۷", "", "all"), [row]);
-  assert.equal(hawalaNumberTaken([row], different), true);
-  assert.equal(hawalaNumberTaken([row], input), false);
-  assert.equal(hawalaNumberTaken([row], { ...different, direction: "received" }), false);
+  const used = (other: typeof input) => hawalaNumberUsed([row], usualHawalaNumbering, other);
+  assert.equal(used(different), true);
+  assert.equal(used(input), false);
+  assert.equal(used({ ...different, direction: "received" }), false);
   assert.equal(hawalaNumber([row], "sent"), "2108");
   assert.equal(hawalaNumber([row], "received"), "0030");
   assert.equal("previous_numbers" in hawalaInputOf(row), false);

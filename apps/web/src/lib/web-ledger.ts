@@ -46,6 +46,7 @@ import {
   HAWALA_JOURNAL_VERSION,
   hawalaChangePayloads,
   hawalaHistoryRecord,
+  hawalaNumbering,
   hawalaPayloads,
   hawalaRecord,
   hawalaSettlement,
@@ -53,6 +54,7 @@ import {
   type HawalaChange,
   type HawalaHistoryRecord,
   type HawalaInput,
+  type HawalaNumbering,
   type HawalaRecord,
   canonicalGroupIds,
   defaultBillTemplate,
@@ -1579,10 +1581,15 @@ export async function readWebHawalas(vaultID: string, after: number, signal: Abo
   const session = currentSession();
   const rows: HawalaRecord[] = [];
   for (;;) {
-    const page = await webRequest<{ records: unknown[]; has_more: boolean }>(
-      `/v1/vaults/${encodeURIComponent(vaultID)}/hawalas?after=${after}`,
-      { signal, headers: journalHeaders },
-    );
+    const page = await webRequest<{
+      records: unknown[];
+      has_more: boolean;
+      numbering?: unknown;
+      can_manage_numbering?: boolean;
+    }>(`/v1/vaults/${encodeURIComponent(vaultID)}/hawalas?after=${after}`, {
+      signal,
+      headers: journalHeaders,
+    });
     assertSession(session);
     if (
       !Array.isArray(page.records) ||
@@ -1596,8 +1603,33 @@ export async function readWebHawalas(vaultID: string, after: number, signal: Abo
       rows.push(row);
       after = row.revision;
     }
-    if (!page.has_more) return rows;
+    if (!page.has_more) {
+      const numbering = hawalaNumbering(page.numbering);
+      return { rows, numbering, managesNumbers: !!numbering && page.can_manage_numbering === true };
+    }
   }
+}
+
+// The rule belongs to the whole kaata. One made from an older rule than the
+// saved one is refused instead of undoing what somebody else just chose.
+export async function saveWebHawalaNumbering(
+  vaultID: string,
+  rule: HawalaNumbering,
+  signal: AbortSignal,
+) {
+  const session = currentSession();
+  const saved = hawalaNumbering(
+    await webRequest<unknown>(`/v1/vaults/${encodeURIComponent(vaultID)}/hawala-numbering`, {
+      method: "PUT",
+      signal,
+      headers: journalHeaders,
+      body: JSON.stringify(rule),
+    }),
+  );
+  assertSession(session);
+  if (!saved || saved.revision <= rule.revision)
+    throw new WebLedgerError("Unconfirmed hawala numbers.", "invalid_response");
+  return saved;
 }
 
 export async function readWebHawalaHistory(

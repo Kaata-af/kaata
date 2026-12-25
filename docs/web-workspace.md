@@ -50,6 +50,23 @@ Notes are limited to 240 characters. If your words and the automatic part are lo
 
 Phones keep showing the first note until an app version that reads the edited one. Installed phones refuse any change to a hawala's signed entry, so the server saves the new wording in `entry_notes`, beside the ledger, through `PUT /v1/vaults/{vault_id}/hawala-notes/{entry_id}`. The ledger and bill responses already contain it. The request carries the note it replaces, so two people can't overwrite each other unseen. The web offers editing only when the ledger response has `hawala_notes: true`.
 
+## Hawala numbers
+
+Sent and received hawalas each go on from their highest number. If you use another system, open **Hawala settings → Hawala numbers**, or select the settings icon beside the number in a new hawala.
+
+| Choice             | What it does                                                                                                                                                                                   |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| How to count       | Sent and received separately, all hawalas together, or each partner separately. The partner is the saved account that pays out a sent hawala, or that sends a received one.                    |
+| Letters in front   | Up to 12 characters for sent and for received hawalas, such as `KBL-`. A partner's letters come from the last number you typed with that account. After `HRT-12`, Kaata goes on with `HRT-13`. |
+| Start again from 1 | Never, every year or every month, in Shamsi or Miladi. The year or month then stands in front, as in `1405/58` or `1405/10/58`.                                                                |
+| Zeros in front     | Fills up short numbers, as in `0058`.                                                                                                                                                          |
+
+**Next numbers** shows the result before you save. The rule belongs to the kaata, so everyone who records hawalas there gets the same numbers. The owner can change it, and so can a manager whose role allows changes to the kaata's settings. Recorded hawalas keep their numbers.
+
+Kaata only suggests the number. If you type another one, the next hawala goes on from it, for example from the last page of a paper book. A number that was already used in the same direction is refused, and one tap takes the next free number. If you count each partner separately, two partners can have the same number.
+
+The rule is stored in `hawala_numbering` and saved with `PUT /v1/vaults/{vault_id}/hawala-numbering`, together with the revision it replaces. The journal response carries it as `numbering`. `apps/mobile/lib/hawala-numbering.ts` works out the next number for web and phone. The year and month always end in a slash, because a hyphen between two numbers turns them around in Dari and Pashto text. In the journal's CSV, a number with zeros or a year in front is written as text, so a spreadsheet can't turn it into a date. Installed phones suggest plain numbers until they get an update that knows the rule.
+
 ## Hawala dates and sharing
 
 Open **Hawala → Hawala settings** to choose Shamsi or Miladi and set your default sharing format. These choices and your business details follow your account for this kaata across web and mobile. New slips use your preferred calendar. You can switch calendars on a hawala without changing the selected day. Earlier records with no calendar use your preference.

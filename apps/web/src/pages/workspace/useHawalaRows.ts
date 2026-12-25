@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { WebApiError } from "../../lib/web-auth";
-import type { HawalaRecord } from "../../lib/mobile-domain";
+import {
+  usualHawalaNumbering,
+  type HawalaNumbering,
+  type HawalaRecord,
+} from "../../lib/mobile-domain";
 import { readWebHawalas, type WebLedger } from "../../lib/web-ledger";
 import { mergeJournalRows } from "./hawala-journal-model";
 
@@ -15,9 +19,16 @@ export function useHawalaRows(
 ) {
   const vault = ledger.vault_id;
   const [rows, setRows] = useState<HawalaRecord[] | null>(null);
+  const [numbering, setNumbering] = useState(usualHawalaNumbering);
+  const [managesNumbers, setManagesNumbers] = useState(false);
   const [error, setError] = useState<"failed" | "upgrade" | null>(null);
   const requestRefresh = useRef<() => void>(() => {});
   const after = useRef(0);
+
+  // An answer that was on its way during a save still has the older rule.
+  const acceptNumbering = useCallback((rule: HawalaNumbering) => {
+    setNumbering((old) => (old.revision > rule.revision ? old : rule));
+  }, []);
 
   useEffect(() => {
     if (!online) return;
@@ -34,10 +45,13 @@ export function useHawalaRows(
       }
       running = true;
       try {
-        const next = await readWebHawalas(vault, after.current, signal);
+        const latest = await readWebHawalas(vault, after.current, signal);
         if (signal.aborted) return;
+        const next = latest.rows;
         if (next.length) after.current = next[next.length - 1].revision;
         setRows((old) => (next.length ? mergeJournalRows(old ?? [], next) : (old ?? [])));
+        if (latest.numbering) acceptNumbering(latest.numbering);
+        setManagesNumbers(latest.managesNumbers);
         setError(null);
       } catch (cause) {
         if (signal.aborted) return;
@@ -65,7 +79,7 @@ export function useHawalaRows(
       requestRefresh.current = () => {};
       controller.abort();
     };
-  }, [online, vault, ledger.role, onDenied, onClear]);
+  }, [online, vault, ledger.role, onDenied, onClear, acceptNumbering]);
 
   useEffect(() => {
     requestRefresh.current();
@@ -80,5 +94,5 @@ export function useHawalaRows(
     setRows((old) => old && mergeJournalRows(old, [record]));
   }, []);
 
-  return { rows, error, reload, mergeLatest };
+  return { rows, error, reload, mergeLatest, numbering, managesNumbers, acceptNumbering };
 }

@@ -327,6 +327,14 @@ test("spreadsheet export respects selected records and excludes private details,
   assert.ok(csv.includes('"\'=A1,""x"""'));
 });
 
+test("a spreadsheet keeps the zeros and the year of a hawala number", () => {
+  const cells = (number: string) => journalCSV([{ ...sent, number }], "en").split("\r\n")[1];
+  for (const number of ["58", "KBL-1405/0058", "کابل-0058"])
+    assert.ok(cells(number).startsWith(`"${number}","2`), number);
+  for (const number of ["0058", "1405/0058", "2026/05/0012", "5-12"])
+    assert.ok(cells(number).startsWith(`"=""${number}""","2`), number);
+});
+
 const senderPays: HawalaRecord = { ...sent, commission_minor: 1050, commission_payer: "sender" };
 const recipientPays: HawalaRecord = {
   ...back,

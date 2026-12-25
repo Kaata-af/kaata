@@ -9,6 +9,8 @@ import {
   hawalaMessage,
   hawalaSettings,
   sameHawalaInput,
+  usualHawalaNumbering,
+  type HawalaNumbering,
   type HawalaSettings,
   type HawalaParty,
   type HawalaRecord,
@@ -77,12 +79,16 @@ function render(
   origin = row.origin,
   ledger = book,
   settings: HawalaSettings | null = safeSettings,
+  numbering: Partial<HawalaNumbering> = {},
+  onNumbers?: () => void,
 ) {
   return renderToStaticMarkup(
     <I18nProvider>
       <ToastProvider>
         <HawalaDialog
           settings={settings}
+          numbering={{ ...usualHawalaNumbering, ...numbering }}
+          onNumbers={onNumbers}
           existing={existing}
           ledger={ledger}
           rows={[row]}
@@ -97,6 +103,27 @@ function render(
     </I18nProvider>,
   );
 }
+
+test("a new hawala is numbered by the kaata's rule", () => {
+  const number = (numbering?: Partial<HawalaNumbering>) =>
+    /class="hawala-number".*?value="([^"]*)"/.exec(
+      render(null, "", book, safeSettings, numbering),
+    )![1];
+  assert.equal(number(), "2108");
+  assert.equal(number({ sent: "KBL-", digits: 5 }), "KBL-02108");
+  assert.match(number({ restart: "year", digits: 4 }), /^14\d\d\/0001$/);
+  // With separate counts the partner's account decides, once it is chosen.
+  assert.equal(number({ count: "partner" }), "2108");
+  const hint = /Choose the recipient’s saved account to go on with its numbers/;
+  assert.match(render(null, "", book, safeSettings, { count: "partner" }), hint);
+  assert.doesNotMatch(render(null), hint);
+  // Only somebody who may change the rule gets the way to it.
+  assert.doesNotMatch(render(null), /hawala-number-settings/);
+  assert.match(
+    render(null, "", book, safeSettings, {}, () => {}),
+    /aria-label="Hawala numbers"/,
+  );
+});
 
 test("only authorized users can change a hawala, cancelled records retain history with no share actions", () => {
   const owner = render(row);

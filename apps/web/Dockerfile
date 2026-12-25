@@ -31,7 +31,8 @@ COPY apps/_shared/brand-palette.json /app/apps/_shared/brand-palette.json
 COPY apps/mobile/lib/currency-catalog.ts apps/mobile/lib/calculator.ts apps/mobile/lib/calculator-input.ts \
      apps/mobile/lib/money.ts apps/mobile/lib/digits.ts apps/mobile/lib/transaction-model.ts apps/mobile/lib/inventory-model.ts \
      apps/mobile/lib/transfer-model.ts apps/mobile/lib/transfer-copy.ts \
-     apps/mobile/lib/hawala-model.ts apps/mobile/lib/hawala-copy.ts apps/mobile/lib/entry-action-presets.ts \
+     apps/mobile/lib/hawala-model.ts apps/mobile/lib/hawala-copy.ts apps/mobile/lib/hawala-numbering.ts \
+     apps/mobile/lib/entry-action-presets.ts \
      apps/mobile/lib/jalali.ts apps/mobile/lib/tally-date-filter.ts \
      apps/mobile/lib/receipt-method.ts apps/mobile/lib/types.ts apps/mobile/lib/balance-check.ts apps/mobile/lib/metal-weight.ts \
      apps/mobile/lib/bill-template.ts apps/mobile/lib/hlc.ts apps/mobile/lib/tally-media-format.ts \

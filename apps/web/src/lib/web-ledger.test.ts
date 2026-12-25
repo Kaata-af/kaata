@@ -4,7 +4,11 @@ import { canonicalWebEvent, webBase64ToBytes } from "./web-ledger-protocol.ts";
 import type { WebLedger, WebPerson } from "./web-ledger.ts";
 import { reviewWebBalanceExchange, reviewWebTransfer } from "./web-transfer.ts";
 import { webBillSettings, type WebBillSettings } from "./web-bill-settings.ts";
-import { defaultBillTemplate } from "./mobile-domain.ts";
+import {
+  defaultBillTemplate,
+  usualHawalaNumbering,
+  type HawalaNumbering,
+} from "./mobile-domain.ts";
 import { hawalaNoteKey } from "./web-hawala-notes.ts";
 
 test("browser keeps its signing identity across reopen and safely retries a lost save response without another person", async () => {
@@ -47,6 +51,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
   const changeAttempts: string[] = [];
   const noteEdits: unknown[] = [];
   let hawalaHistory: unknown[] = [];
+  let numbering: Record<string, unknown> | undefined;
   let notePushCount = 0;
   let renewDuringRead = false;
   const historyEventID = crypto.randomUUID();
@@ -151,7 +156,19 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     }
     if (path === `/v1/vaults/${vaultID}/hawalas`) {
       assert.equal(new Headers(init?.headers).get("X-Kaata-Hawala"), "5");
-      return respond({ records: hawalaHistory.slice(-1), has_more: false });
+      return respond({
+        records: hawalaHistory.slice(-1),
+        has_more: false,
+        ...(numbering ? { numbering, can_manage_numbering: true } : {}),
+      });
+    }
+    if (path === `/v1/vaults/${vaultID}/hawala-numbering`) {
+      assert.equal(init?.method, "PUT");
+      assert.equal(new Headers(init?.headers).get("X-Kaata-Hawala"), "5");
+      if (body.revision !== (numbering?.revision ?? 0))
+        return Response.json({ error_code: "hawala_numbering_conflict" }, { status: 409 });
+      if (body.sent !== "lost") numbering = { ...body, revision: body.revision + 1 };
+      return respond(numbering);
     }
     if (
       path === "/v1/sync/push" ||
@@ -1429,8 +1446,32 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     hawalaHistory = [
       { ...onCredit, revision: 2, ...metadata, action: "edit", reason: "Sender on credit" },
     ];
-    const [current] = await client.readWebHawalas(vaultID, 1, historySignal);
+    const journal = await client.readWebHawalas(vaultID, 1, historySignal);
+    const [current] = journal.rows;
     assert.deepEqual(current, { ...onCredit, revision: 2 });
+    // A server without the rule leaves the usual numbers and no settings.
+    assert.equal(journal.numbering, null);
+    assert.equal(journal.managesNumbers, false);
+
+    // The rule is saved whole and comes back with the journal. One made from
+    // an older rule is refused, and an answer with the old one is not a save.
+    const yearly = { ...usualHawalaNumbering, restart: "year" as const, sent: "KBL-" };
+    const saveRule = (rule: HawalaNumbering) =>
+      client.saveWebHawalaNumbering(vaultID, rule, historySignal);
+    const savedRule = await saveRule(yearly);
+    assert.deepEqual(savedRule, { ...yearly, revision: 1 });
+    const numbered = await client.readWebHawalas(vaultID, 1, historySignal);
+    assert.deepEqual(numbered.numbering, savedRule);
+    assert.equal(numbered.managesNumbers, true);
+    await assert.rejects(saveRule(yearly), { code: "hawala_numbering_conflict", status: 409 });
+    await assert.rejects(saveRule({ ...savedRule, sent: "lost" }), { code: "invalid_response" });
+    // A rule only a newer version knows still opens the journal.
+    numbering = { ...savedRule, count: "currency" };
+    const unknown = await client.readWebHawalas(vaultID, 1, historySignal);
+    assert.equal(unknown.rows.length, 1);
+    assert.equal(unknown.numbering, null);
+    assert.equal(unknown.managesNumbers, false);
+    numbering = undefined;
     await client.changeWebHawala(ledger, current, onCredit, {
       ...cancellation,
       id: crypto.randomUUID(),

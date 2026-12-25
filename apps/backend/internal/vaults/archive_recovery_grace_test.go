@@ -95,6 +95,10 @@ func newArchiveRecoveryFixture(t *testing.T) *archiveRecoveryFixture {
 	 VALUES($1,$2,1,'{"company":"Private office"}')`, f.vault, f.account); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.pool.Exec(t.Context(), `INSERT INTO hawala_numbering(vault_id,revision,data)
+	 VALUES($1,1,'{"count":"partner"}')`, f.vault); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.pool.Exec(t.Context(), `INSERT INTO entry_notes(vault_id,entry_id,note,account_id)
 	 VALUES($1,gen_random_uuid(),'For a private recipient',$2)`, f.vault, f.account); err != nil {
 		t.Fatal(err)
@@ -117,6 +121,7 @@ func archiveRecoverySaved(t *testing.T, f *archiveRecoveryFixture) {
 	 AND (SELECT COUNT(*) FROM book_transactions WHERE vault_id=$1::uuid)=1
 	 AND (SELECT COUNT(*) FROM book_hawalas WHERE vault_id=$1::uuid)=1
 	 AND (SELECT COUNT(*) FROM hawala_settings WHERE vault_id=$1::uuid)=1
+	 AND (SELECT COUNT(*) FROM hawala_numbering WHERE vault_id=$1::uuid)=1
 	 AND (SELECT COUNT(*) FROM entry_notes WHERE vault_id=$1::uuid)=1
 	 AND (SELECT COUNT(*) FROM inventory_records WHERE vault_id=$1::uuid)=1
 	 AND (SELECT COUNT(*) FROM vault_members WHERE vault_id=$1::uuid AND revoked_at IS NULL AND accepted_at IS NOT NULL)=1
@@ -180,6 +185,7 @@ func TestAccountDeletionGraceArchiveHoldSurvivesProvedRecovery(t *testing.T) {
 	if err := f.pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM book_transactions WHERE vault_id=$1)
 	  + (SELECT count(*) FROM book_hawalas WHERE vault_id=$1)
 	  + (SELECT count(*) FROM hawala_settings WHERE vault_id=$1)
+	  + (SELECT count(*) FROM hawala_numbering WHERE vault_id=$1)
 	  + (SELECT count(*) FROM entry_notes WHERE vault_id=$1)`, f.vault).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("purged book kept transactions: %d, %v", count, err)
 	}

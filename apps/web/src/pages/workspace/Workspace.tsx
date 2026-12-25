@@ -64,6 +64,7 @@ import { vaultSettingsSections, WebVaultSettings } from "./WebVaultSettings";
 import { SettingsBookLogo, SettingsUnavailable, WorkspaceSettings } from "./WorkspaceSettings";
 import { DeletedKaata, DeleteKaata } from "./KaataDeletion";
 import { deletionCopy } from "./deletion-copy";
+import { HawalaSettingsCards } from "./HawalaNumberSettings";
 import { HawalaSettingsDialog } from "./HawalaSettingsDialog";
 import { useHawalaSettings } from "./useHawalaSettings";
 import { BalanceOverview } from "./BalanceOverview";
@@ -1228,40 +1229,43 @@ export default function LedgerWorkspace({
                   ledger={ledger}
                   canConfigure={canConfigure}
                 />
-              ) : bookSection === "hawala" ? (
-                slipSettings.error ? (
-                  <Notice error>
-                    {hawalaCopy[lang][slipSettings.error]}{" "}
-                    <button
-                      className="workspace-inline-link"
-                      type="button"
-                      disabled={!online}
-                      onClick={slipSettings.refresh}
-                    >
-                      {c.retry}
-                    </button>
-                  </Notice>
-                ) : slipSettings.ready ? (
-                  <HawalaSettingsDialog
-                    inline
-                    key={selectedScope}
-                    vault={vaultID}
-                    initial={slipSettings.settings}
-                    online={online}
-                    onDenied={onTransactionDenied}
-                    onUpdate={(latest, saved) => {
-                      slipSettings.accept(latest);
-                      if (saved) toast.push(hawalaCopy[lang].settingsSaved, "success");
-                    }}
-                  />
-                ) : online ? (
-                  <div className="workspace-loading" role="status">
-                    <span className="workspace-spinner" />
-                    {c.loading}
-                  </div>
-                ) : (
-                  <SettingsUnavailable />
-                )
+              ) : bookSection === "hawala" && ledger ? (
+                <HawalaSettingsCards
+                  key={selectedScope}
+                  ledger={ledger}
+                  online={online}
+                  refreshVersion={sharedRefreshVersion}
+                  onDenied={onTransactionDenied}
+                  ready={slipSettings.ready || !!slipSettings.error}
+                >
+                  {slipSettings.error ? (
+                    <Notice error>
+                      {hawalaCopy[lang][slipSettings.error]}{" "}
+                      <button
+                        className="workspace-inline-link"
+                        type="button"
+                        disabled={!online}
+                        onClick={slipSettings.refresh}
+                      >
+                        {c.retry}
+                      </button>
+                    </Notice>
+                  ) : slipSettings.ready ? (
+                    <HawalaSettingsDialog
+                      inline
+                      vault={vaultID}
+                      initial={slipSettings.settings}
+                      online={online}
+                      onDenied={onTransactionDenied}
+                      onUpdate={(latest, saved) => {
+                        slipSettings.accept(latest);
+                        if (saved) toast.push(hawalaCopy[lang].settingsSaved, "success");
+                      }}
+                    />
+                  ) : (
+                    <SettingsUnavailable />
+                  )}
+                </HawalaSettingsCards>
               ) : null}
             </WorkspaceSettings>
           ) : limited && !online ? null : loading && !ledger ? (
