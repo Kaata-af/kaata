@@ -211,6 +211,9 @@ func testBillAttachments(t *testing.T, media *testMediaStore, cutover bool) {
 	image["scope"] = "shared"
 	post(409, actor)
 	image["scope"] = "private"
+	row["note"] = "For Ahmad"
+	post(409, actor)
+	row["note"] = "Receipt"
 	count("bill_media_copies", 0)
 	count("shared_ledger_media", 0)
 	count("shared_ledger_snapshots", 1) // Only the unsigned text bill.
@@ -346,6 +349,17 @@ func testBillAttachments(t *testing.T, media *testMediaStore, cutover bool) {
 	if head.Body.Len() != 0 || head.Header().Get("Content-Type") != "audio/mp4" || head.Header().Get("Content-Length") != strconv.Itoa(len(voice)) {
 		t.Fatal("invalid audio metadata")
 	}
+	// Phones share a hawala posting with its signed note and the web app
+	// with the latest wording. Both describe the same entry.
+	exec(`INSERT INTO entry_notes(vault_id,entry_id,note) VALUES($1,$2,'For Ahmad')`, book, entry)
+	body["attachments"] = []object{image}
+	post(200, actor)
+	row["note"] = "For Ahmad"
+	post(200, actor)
+	row["note"] = "For Karim"
+	post(409, actor)
+	row["note"] = "Receipt"
+	body["attachments"] = []object{image, audio}
 	call(204, "DELETE", actor, photoPath, "", nil)
 	post(409, actor)
 	body["attachments"] = []object{audio}
@@ -357,8 +371,8 @@ func testBillAttachments(t *testing.T, media *testMediaStore, cutover bool) {
 	exec(`UPDATE tab_entries SET status='disputed' WHERE id=$1`, sharedID)
 	post(409, actor)
 	exec(`UPDATE tally_attachments SET removed_at=NOW(),media=NULL WHERE id=$1`, voiceID)
-	count("shared_ledger_snapshots", 3)
-	count("shared_ledger_media", 3)
+	count("shared_ledger_snapshots", 5)
+	count("shared_ledger_media", 5)
 	if media != nil {
 		exec(`DELETE FROM tally_attachments WHERE vault_id=$1`, book)
 		count("media_objects WHERE retired_at IS NOT NULL", 3)

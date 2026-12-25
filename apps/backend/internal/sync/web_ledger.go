@@ -96,6 +96,8 @@ type WebLedger struct {
 	IncompletePeople       int                    `json:"incomplete_people"`
 	CreditBalancesComplete bool                   `json:"credit_balances_complete"`
 	ObservedLifecycle      bool                   `json:"observed_lifecycle"`
+	// An older server refuses a hawala posting with the user's own note.
+	HawalaNotes bool `json:"hawala_notes"`
 
 	// An older server can't distinguish a missing override from one it
 	// doesn't know how to read. Only offer edits when explicitly supported.
@@ -150,7 +152,7 @@ type WebLedgerEntry struct {
 	SettledAt      *int64  `json:"settled_at"`
 	DisputedAt     *int64  `json:"disputed_at"`
 
-	// Private web-only display data. Note is the original signed, shareable reference.
+	// Private web-only display data. Note is the wording a customer can see.
 	HawalaDescription *WebHawalaDescription `json:"hawala_description,omitempty"`
 }
 
@@ -202,7 +204,7 @@ func (s *Service) WebLedger(ctx context.Context, accountID, installID, vaultID s
 	if !active {
 		return nil, errLedgerAccountUnavailable
 	}
-	view := &WebLedger{VaultID: vaultID, People: []WebLedgerPerson{}, Entries: []WebLedgerEntry{}, ObservedLifecycle: true}
+	view := &WebLedger{VaultID: vaultID, People: []WebLedgerPerson{}, Entries: []WebLedgerEntry{}, ObservedLifecycle: true, HawalaNotes: true}
 	var archivedAt *time.Time
 	err = tx.QueryRow(ctx, `
 		SELECT name, currency, legacy_currency, default_entry_currency, archived_at
@@ -318,6 +320,9 @@ func (s *Service) WebLedger(ctx context.Context, accountID, installID, vaultID s
 		if err := populateWebHawalaDescriptions(ctx, tx, view, accountID, events); err != nil {
 			return nil, err
 		}
+	}
+	if err := populateEditedNotes(ctx, tx, view); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err

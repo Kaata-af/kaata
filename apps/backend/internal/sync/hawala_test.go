@@ -282,7 +282,7 @@ func TestHawalaRefusalsAreAtomic(t *testing.T) {
 	invalid(bad)
 	for _, fields := range []map[string]any{
 		{"amount_afn": "123.45"}, {"amount_afn": 123.46}, {"type": "debt"}, {"currency": "USD"},
-		{"recorded_at_ms": 1}, {"note": "other person"}, {"transfer_id": uuid.NewString()}, {"hawala_id": uuid.NewString()},
+		{"recorded_at_ms": 1}, {"note": ""}, {"transfer_id": uuid.NewString()}, {"hawala_id": uuid.NewString()},
 		{"transfer_side": "from"}, {"receipt_method": "cash"}, {"backfill_synthetic": true}, {"father_name": "Ali"},
 		{"hawala_change_id": uuid.NewString()}, {"hawala_change_count": 2}, {"settlement": "ledger"},
 		{"address": "Private address"}, {"calendar": "shamsi"},

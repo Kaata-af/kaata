@@ -141,6 +141,10 @@ func lockBill(ctx context.Context, tx pgx.Tx, req *mediaRequest, bill *shared.At
 		if err = req.privateTargets(ctx, tx, targets, vis, false, false); err != nil {
 			return nil, err
 		}
+		edited, err := editedEntryNotes(ctx, tx, req.vault)
+		if err != nil {
+			return nil, err
+		}
 		for _, id := range req.ids.Private {
 			entry := p.Entries[id]
 			if entry == nil || entry.IsDeleted || entry.DeletedAt != nil || entry.DisputedAt != nil {
@@ -148,8 +152,13 @@ func lockBill(ctx context.Context, tx pgx.Tx, req *mediaRequest, bill *shared.At
 			}
 			rel := p.Relationships[entry.RelationshipID]
 			amount, err := entry.AmountAFN.Float64()
+			matches := func(note *string) bool {
+				return bill.MatchesEntry(id, entry.Currency, entry.Type, amount, entry.CreatedAt, note)
+			}
+			// Phones send the signed note, the web app its latest wording.
+			note, changed := edited[id]
 			if rel == nil || rel.UserBID != bill.CustomerID || rel.ArchivedAt != nil || err != nil ||
-				!bill.MatchesEntry(id, entry.Currency, entry.Type, amount, entry.CreatedAt, entry.Note) {
+				(!matches(entry.Note) && !(changed && matches(&note))) {
 				return nil, shared.ErrAttachmentUnavailable
 			}
 		}

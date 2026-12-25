@@ -325,8 +325,9 @@ func hawalaText(value string, max int, required bool) bool {
 }
 
 // Require exactly one signed creation for each ledger side and none for cash.
-// Only the reference may appear in the customer-facing note. In particular
-// the counterparty's name and phone cannot leak into public statements.
+// Clients suggest a note that holds only the reference. The person recording
+// the hawala can write their own words, such as the end recipient's name for a
+// partner's account, because that customer sees the note on a statement.
 func validHawalaEnvelope(in PushInput) bool {
 	h := in.hawala
 	_, _, validAmounts := h.sideAmounts()
@@ -353,18 +354,10 @@ func validHawalaEnvelope(in PushInput) bool {
 	if h.Sender.Relationship != "" && h.Sender.Relationship == h.Recipient.Relationship {
 		return false
 	}
-	note := "حواله #" + h.Number
 	if c := in.hawalaChange; c != nil {
 		if !ledgerUUID(c.ID) || c.ID == h.ID || c.ExpectedRevision <= 0 || c.ExpectedRevision > maxJavaScriptSafeInteger ||
-			!hawalaText(c.Reason, 240, true) || len(in.Events) > maxHawalaChangeLegs {
-			return false
-		}
-		switch c.Action {
-		case "edit":
-			note = "اصلاح " + note
-		case "cancel":
-			note = "لغو " + note
-		default:
+			!hawalaText(c.Reason, 240, true) || len(in.Events) > maxHawalaChangeLegs ||
+			(c.Action != "edit" && c.Action != "cancel") {
 			return false
 		}
 	}
@@ -377,13 +370,13 @@ func validHawalaEnvelope(in PushInput) bool {
 			derefStr(ev.ActorAccountID) != in.AccountID || (ev.AuthorSeq != nil && *ev.AuthorSeq < 1) {
 			return false
 		}
-		var entry, rel, kind, currency, reference, id, transfer, side, changeID string
+		var entry, rel, kind, currency, note, id, transfer, side, changeID string
 		var legacyLock *bool
 		var changeCount int
 		var date, stamp int64
 		var amount json.RawMessage
 		fields := map[string]any{"entry_id": &entry, "relationship_id": &rel, "type": &kind,
-			"amount_afn": &amount, "currency": &currency, "note": &reference, "occurred_at_ms": &date,
+			"amount_afn": &amount, "currency": &currency, "note": &note, "occurred_at_ms": &date,
 			"recorded_at_ms": &stamp, "hawala_id": &id}
 		if pair {
 			fields["transfer_id"], fields["transfer_side"] = &transfer, &side
@@ -401,7 +394,7 @@ func validHawalaEnvelope(in PushInput) bool {
 			!ledgerUUID(entry) || entry != derefStr(ev.TargetID) ||
 			!ledgerUUID(rel) || rel != derefStr(ev.RelationshipID) || (kind != "debt" && kind != "payment") ||
 			!currencyCodePattern.MatchString(currency) || gold.Metal(currency) ||
-			id != h.ID || reference != note || date != h.OccurredAt || stamp <= 0 || stamp > 8_640_000_000_000_000 ||
+			id != h.ID || !hawalaText(note, maxHawalaNote, true) || date != h.OccurredAt || stamp <= 0 || stamp > 8_640_000_000_000_000 ||
 			(i > 0 && stamp != recorded) || seenEvents[ev.EventID] || seenEntries[entry] {
 			return false
 		}

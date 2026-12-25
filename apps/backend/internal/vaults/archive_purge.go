@@ -252,6 +252,9 @@ func purgeOneVault(ctx context.Context, pool *pgxpool.Pool, vaultID string) (pur
 	if _, err := tx.Exec(ctx, `DELETE FROM hawala_settings WHERE vault_id=$1::uuid`, vaultID); err != nil {
 		return purgeResult{}, fmt.Errorf("delete hawala settings: %w", err)
 	}
+	if _, err := tx.Exec(ctx, `DELETE FROM entry_notes WHERE vault_id=$1::uuid`, vaultID); err != nil {
+		return purgeResult{}, fmt.Errorf("delete entry notes: %w", err)
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM inventory_records WHERE vault_id=$1::uuid`, vaultID); err != nil {
 		return purgeResult{}, fmt.Errorf("delete inventory records: %w", err)
 	}

@@ -223,3 +223,50 @@ func TestObservedPersonArchiveAndRestoreKeepsEntries(t *testing.T) {
 		t.Fatalf("restored history changed: %+v", ledger)
 	}
 }
+
+// The web removes a selection of people in one request. Each removal counts on
+// from the one before, and a stranger's change in between refuses the rest.
+func TestObservedArchiveOfSeveralPeopleCountsOnFromOneToTheNext(t *testing.T) {
+	f := newM1Fixture(t)
+	for range 3 {
+		seedCreditContact(t, f)
+	}
+	read := func() *WebLedger {
+		t.Helper()
+		ledger, err := f.svc.WebLedger(t.Context(), f.accountID, f.deviceID, f.vaultID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ledger
+	}
+	remove := func(expected func(int64) int64) *PushResponse {
+		t.Helper()
+		ledger := read()
+		var events []PushEvent
+		for _, person := range ledger.People {
+			if person.ArchivedAt != nil {
+				continue
+			}
+			ev := f.event(nil)
+			ev.EventType, ev.RelationshipID, ev.TargetID = EventPersonArchived, &person.RelationshipID, &person.UserID
+			if len(events) > 0 {
+				ev.HLC = events[len(events)-1].HLC
+				ev.HLC.Logical++
+			}
+			ev.Payload, _ = json.Marshal(map[string]any{"expected_server_seq": ledger.ServerSeq + expected(int64(len(events)))})
+			events = append(events, ev)
+		}
+		return f.push(t, events...)
+	}
+	if got := remove(func(int64) int64 { return 0 }); len(got.Accepted) != 1 || len(got.Rejected) != 2 || got.Rejected[0].Reason != rejectPersonChanged {
+		t.Fatalf("removals did not count on: %+v", got)
+	}
+	if got := remove(func(earlier int64) int64 { return earlier }); len(got.Accepted) != 2 || len(got.Rejected) != 0 {
+		t.Fatalf("a selection was refused: %+v", got)
+	}
+	for _, person := range read().People {
+		if person.ArchivedAt == nil {
+			t.Fatalf("still in the list: %+v", person)
+		}
+	}
+}
