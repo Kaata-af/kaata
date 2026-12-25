@@ -118,6 +118,19 @@
   margin-block-end: -6px;
   margin-inline-end: -8px;
 }
+/* On a phone the word, the sign and the colour already say which way it went. */
+@container transactions (max-width: 39.99rem) {
+  .transaction-list .workspace-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "title amount"
+      "note  tools";
+    padding-inline: 14px;
+  }
+  .transaction-list .workspace-tile {
+    display: none;
+  }
+}
 @container transactions (min-width: 40rem) {
   .transaction-list > .workspace-rows {
     display: grid;

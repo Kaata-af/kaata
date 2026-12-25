@@ -1,4 +1,4 @@
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, Coins, StickyNote } from "lucide-react";
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, BookOpen, Coins, StickyNote } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import { useI18n } from "../../lib/i18n";
 import {
@@ -59,8 +59,23 @@ function RouteList({ view, route, onRoute }: Pick<Props, "view" | "route" | "onR
   );
 }
 
+function Direction({ row }: { row: HawalaRecord }) {
+  const { lang } = useI18n();
+  const sent = row.direction === "sent";
+  return (
+    <span
+      className="hawala-direction"
+      data-side={row.cancelled ? undefined : sent ? "pay" : "collect"}
+    >
+      {sent ? <ArrowUpRight aria-hidden="true" /> : <ArrowDownLeft aria-hidden="true" />}
+      {hawalaCopy[lang][row.direction]}
+    </span>
+  );
+}
+
 // One hawala in the journal or in the Daybook's cash list, which leaves out
-// everything about the people except their names.
+// everything about the people except their names. A narrow row is running text
+// around the amount, so nothing on a phone holds a column of its own.
 export function HawalaRow({
   row,
   calendar,
@@ -84,6 +99,12 @@ export function HawalaRow({
   const fee = hawalaCommissionCopy[lang];
   const amounts = hawalaAmounts(row);
   const charged = !row.cancelled && amounts.commission > 0;
+  // The cash list shows what each side paid, which is often the amount itself.
+  const shown =
+    details ||
+    (["sender", "recipient"] as const).some(
+      (side) => hawalaSettlement(row[side]) === "cash" && amounts[side] === row.amount_minor,
+    );
   const number = <bdi dir="ltr">#{row.number}</bdi>;
   const amount = (minor: number) => (
     <bdi dir="ltr">
@@ -96,6 +117,7 @@ export function HawalaRow({
     return (
       <span className="hawala-row-party">
         <bdi>{name}</bdi>
+        {method === "ledger" && <BookOpen aria-hidden="true" />}
         <small data-method={method}>
           {t[method]}
           {details && charged && <span> · {amount(amounts[side])}</span>}
@@ -110,65 +132,12 @@ export function HawalaRow({
   };
   return (
     <li className="workspace-row hawala-row" data-cancelled={row.cancelled || undefined}>
-      <span
-        className="workspace-tile"
-        data-side={row.cancelled ? undefined : row.direction === "sent" ? "pay" : "collect"}
-        aria-hidden="true"
-      >
-        {row.direction === "sent" ? <ArrowUpRight /> : <ArrowDownLeft />}
-      </span>
-      <div className="hawala-row-ref">
-        {onOpen ? (
-          <button
-            type="button"
-            className="hawala-ref workspace-row-open"
-            aria-label={t.viewHawala + " #" + row.number}
-            onClick={onOpen}
-          >
-            {number}
-          </button>
-        ) : (
-          <strong>{number}</strong>
-        )}
-        <time dateTime={new Date(row.occurred_at_ms).toISOString()}>
-          {hawalaDate(
-            { occurred_at_ms: row.occurred_at_ms, calendar: calendar ?? row.calendar },
-            lang,
-            fallback,
-          )}
-        </time>
-      </div>
+      {children}
       <div className="hawala-row-who">
         {party("sender")}
         <ArrowRight aria-hidden="true" />
         {party("recipient")}
       </div>
-      <div className="hawala-row-route">
-        <span>
-          {row.origin && (
-            <>
-              <bdi>{row.origin}</bdi>
-              <ArrowRight aria-hidden="true" />
-            </>
-          )}
-          <bdi>{row.destination}</bdi>
-        </span>
-        {row.district && (
-          <small>
-            <bdi>{row.district}</bdi>
-          </small>
-        )}
-      </div>
-      {charged && (
-        <small className="hawala-row-fee">
-          {!details && (
-            <>
-              {t.amount} {amount(row.amount_minor)} ·{" "}
-            </>
-          )}
-          {fee.commission} {amount(amounts.commission)} · {commissionMethod(row, lang)}
-        </small>
-      )}
       {!!notes?.size && (
         <small className="hawala-row-note">
           <StickyNote role="img" aria-label={hawalaNoteCopy[lang].note} />
@@ -182,7 +151,56 @@ export function HawalaRow({
           </span>
         </small>
       )}
-      {children}
+      <div className="hawala-row-meta">
+        <div className="hawala-row-ref">
+          {onOpen ? (
+            <button
+              type="button"
+              className="hawala-ref workspace-row-open"
+              aria-label={t.viewHawala + " #" + row.number}
+              onClick={onOpen}
+            >
+              {number}
+            </button>
+          ) : (
+            <strong>{number}</strong>
+          )}
+          {!details && <Direction row={row} />}
+          <time dateTime={new Date(row.occurred_at_ms).toISOString()}>
+            {hawalaDate(
+              { occurred_at_ms: row.occurred_at_ms, calendar: calendar ?? row.calendar },
+              lang,
+              fallback,
+            )}
+          </time>
+        </div>
+        <div className="hawala-row-route">
+          <span>
+            {row.origin && (
+              <>
+                <bdi>{row.origin}</bdi>
+                <ArrowRight aria-hidden="true" />
+              </>
+            )}
+            <bdi>{row.destination}</bdi>
+          </span>
+          {row.district && (
+            <small>
+              <bdi>{row.district}</bdi>
+            </small>
+          )}
+        </div>
+        {charged && (
+          <small className="hawala-row-fee">
+            {!shown && (
+              <>
+                {t.amount} {amount(row.amount_minor)} ·{" "}
+              </>
+            )}
+            {fee.commission} {amount(amounts.commission)} · {commissionMethod(row, lang)}
+          </small>
+        )}
+      </div>
     </li>
   );
 }
@@ -273,7 +291,7 @@ export function HawalaHistory({
                         {money(BigInt(row.amount_minor))} {row.currency}
                       </bdi>
                       <span>
-                        {t[row.direction]}
+                        <Direction row={row} />
                         {row.cancelled && <mark>{t.cancelled}</mark>}
                       </span>
                     </div>

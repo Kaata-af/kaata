@@ -66,26 +66,45 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* A hawala. Phones get three short lines: people, number and date, route. */
+/* A hawala. A narrow row is running text around the amount: who, then the
+   number, date, route and commission, using the width that is there. */
 .hawala-rows,
 .daybook-cash {
   container: hawala-rows / inline-size;
 }
 .hawala-row {
-  grid-template-areas:
-    "tile who   amount"
-    "tile note  amount"
-    "tile ref   amount"
-    "tile route tools"
-    "tile fee   tools";
+  display: flow-root;
 }
-.hawala-row-ref {
-  grid-area: ref;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 8px;
-  min-width: 0;
+.hawala-row > :is(.workspace-row-amount, .hawala-row-cash) {
+  float: inline-end;
+  margin-inline-start: 14px;
+}
+.hawala-row-who {
+  font-size: 15px;
+  font-weight: 500;
+}
+.hawala-row :is(.hawala-row-who, .hawala-row-route) svg {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-inline: 3px;
+  color: #a3a3a3;
+  vertical-align: -2px;
+}
+.hawala-row svg:is(.hawala-row-who > svg, .hawala-row-route svg):dir(rtl) {
+  scale: -1 1;
+}
+.hawala-row .hawala-row-party > svg {
+  margin-inline: 5px 1px;
+  color: #737373;
+}
+.hawala-row-party small {
+  font-weight: 400;
+}
+.hawala-row-meta,
+.hawala-row small {
+  color: var(--workspace-muted);
+  font-size: 13px;
   line-height: 20px;
 }
 .hawala-row-ref > :is(button, strong) {
@@ -94,53 +113,7 @@
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
-.hawala-row-ref > time,
-.hawala-row-route,
-.hawala-row small {
-  color: var(--workspace-muted);
-  font-size: 13px;
-  line-height: 20px;
-}
-.hawala-row-who {
-  grid-area: who;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 6px;
-  min-width: 0;
-  font-size: 15px;
-  font-weight: 500;
-}
-.hawala-row :is(.hawala-row-who, .hawala-row-route) svg {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  color: #a3a3a3;
-}
-.hawala-row svg:is(.hawala-row-who > svg, .hawala-row-route svg):dir(rtl) {
-  scale: -1 1;
-}
-.hawala-row-party small {
-  font-weight: 400;
-}
-.hawala-row-route {
-  grid-area: route;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 8px;
-  min-width: 0;
-}
-.hawala-row-route > span {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 5px;
-}
-.hawala-row > .hawala-row-fee {
-  grid-area: fee;
-}
 .hawala-row > .hawala-row-note {
-  grid-area: note;
   display: flex;
   align-items: start;
   gap: 5px;
@@ -160,8 +133,22 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
-.hawala-row .workspace-row-amount {
-  grid-area: amount;
+/* Which way it went, small and beside its word, as in the list of people. */
+.hawala-direction {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.hawala-direction svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.hawala-direction[data-side="collect"] {
+  color: var(--collect-text);
+}
+.hawala-direction[data-side="pay"] {
+  color: var(--pay-text);
 }
 .hawala-row .workspace-row-amount mark {
   margin-inline-start: 6px;
@@ -177,31 +164,69 @@
 .hawala-row[data-cancelled] .workspace-row-amount > bdi {
   text-decoration: line-through;
 }
-.hawala-row .workspace-row-tools {
-  grid-area: tools;
-  align-self: end;
-  margin-block: -8px -6px;
-  margin-inline-end: -8px;
+.hawala-row-cash {
+  display: grid;
+  gap: 4px;
 }
 .workspace-row-tools .workspace-icon-button:hover {
   background: #eee;
 }
 @container hawala-rows (max-width: 799px) {
-  /* Cash is the usual way, so a narrow row only names the exception. */
+  /* Lines under the amount run the full width, and nothing breaks in two. */
+  .hawala-row > .workspace-row-amount {
+    margin-block-end: -6px;
+  }
+  .hawala-row-ref {
+    display: inline;
+  }
+  .hawala-row :is(.hawala-row-ref > *, .hawala-row-route, .hawala-row-fee) {
+    display: inline-block;
+    max-width: 100%;
+    margin-inline-end: 9px;
+  }
+  .hawala-row-ref > .hawala-direction {
+    display: inline-flex;
+    vertical-align: bottom;
+  }
+  .hawala-row-route > small {
+    margin-inline-start: 5px;
+  }
+  .hawala-row-cash {
+    gap: 0;
+  }
+  /* Plus and minus, as in the Daybook, leave the width to the names. */
+  .hawala-row-cash > [data-side="collect"] > bdi::before {
+    content: "+";
+  }
+  .hawala-row-cash > [data-side="pay"] > bdi::before {
+    content: "−";
+  }
+  .hawala-row-party {
+    display: inline-block;
+    max-width: 100%;
+  }
+  /* A book marks an account. Cash is the usual way and needs no mark. */
   .hawala-row-party small:not([data-method="ledger"]) {
     display: none;
   }
-  .hawala-row-party small {
-    margin-inline-start: 6px;
-    padding: 1px 6px;
-    border-radius: 6px;
-    background: #f5f5f5;
-    font-size: 12px;
+  .hawala-row :is(.hawala-row-party small, .hawala-row-cash > div > span) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
-  .hawala-row-party small > span {
+  /* The row itself opens the slip. Only a text slip can be sent from here. */
+  .hawala-row .workspace-row-tools {
+    float: inline-end;
+    clear: inline-end;
+    margin-block: -4px -8px;
+    margin-inline: 8px -8px;
+  }
+  .hawala-row .hawala-actions > :not(a:first-child) {
     display: none;
   }
-  .hawala-row .workspace-row-tools .hawala-actions > :not(:first-child) {
+  .hawala-row .workspace-row-tools:not(:has(a)) {
     display: none;
   }
 }
@@ -211,25 +236,31 @@
   :is(.hawala-rows, .daybook-cash) > .workspace-rows {
     display: grid;
     grid-template-columns:
-      auto auto minmax(0, 1.2fr) auto minmax(0, 1.2fr) minmax(0, 1fr)
+      auto minmax(0, 1.2fr) auto minmax(0, 1.2fr) minmax(0, 1fr)
       auto auto;
-    column-gap: 14px;
+    column-gap: 16px;
   }
   .hawala-row {
+    display: grid;
     grid-column: 1 / -1;
     grid-template-columns: subgrid;
     grid-template-areas:
-      "tile ref sender arrow recipient route amount tools"
-      "tile ref note   note  note      route amount tools"
-      "tile ref fee    fee   fee       route amount tools";
-    column-gap: 14px;
+      "ref sender arrow recipient route amount tools"
+      "ref note   note  note      route amount tools"
+      "ref fee    fee   fee       route amount tools";
+    column-gap: 16px;
     align-items: start;
     padding: 11px 16px;
   }
-  .hawala-row .workspace-tile {
-    margin-block-start: 5px;
+  .hawala-row > :is(.workspace-row-amount, .hawala-row-cash) {
+    grid-area: amount;
+    margin: 0;
+  }
+  .hawala-row :is(.hawala-row-meta, .hawala-row-who) {
+    display: contents;
   }
   .hawala-row-ref {
+    grid-area: ref;
     display: grid;
     justify-items: start;
   }
@@ -237,9 +268,6 @@
     color: #171717;
     font-size: 14px;
     line-height: 22px;
-  }
-  .hawala-row-who {
-    display: contents;
   }
   .hawala-row-who > :first-child {
     grid-area: sender;
@@ -258,10 +286,20 @@
     font-size: 14px;
     font-weight: 500;
   }
+  .hawala-row .hawala-row-party > svg {
+    display: none;
+  }
   .hawala-row[data-cancelled] .hawala-row-party {
     color: var(--workspace-muted);
   }
+  .hawala-row > .hawala-row-note {
+    grid-area: note;
+  }
+  .hawala-row-fee {
+    grid-area: fee;
+  }
   .hawala-row-route {
+    grid-area: route;
     display: grid;
     justify-items: start;
   }
@@ -271,38 +309,18 @@
     line-height: 22px;
   }
   .hawala-row .workspace-row-tools {
-    align-self: start;
-    margin-block: 5px 0;
+    grid-area: tools;
+    margin-block-start: 5px;
     margin-inline-end: -6px;
   }
-}
 
-/* The Daybook's list of hawala cash: money in and money out, never netted. */
-.daybook-cash .hawala-row {
-  grid-template-rows: auto auto 1fr;
-  grid-template-areas:
-    "tile who   amount"
-    "tile ref   amount"
-    "tile route amount"
-    "tile fee   fee";
-}
-.hawala-row-cash {
-  grid-area: amount;
-  display: grid;
-  align-content: start;
-  gap: 4px;
-}
-.hawala-row-cash > .workspace-row-amount {
-  grid-area: auto;
-}
-@container hawala-rows (min-width: 800px) {
+  /* The Daybook's list of hawala cash: money in and money out, never netted. */
   .daybook-cash .hawala-row {
-    grid-template-rows: auto;
     grid-template-areas:
-      "tile ref sender arrow recipient route in out"
-      "tile ref fee    fee   fee       route in out";
+      "ref sender arrow recipient route in out"
+      "ref fee    fee   fee       route in out";
   }
-  .hawala-row-cash {
+  .daybook-cash .hawala-row-cash {
     display: contents;
   }
   .hawala-row-cash > .workspace-row-amount[data-side="collect"] {

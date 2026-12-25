@@ -400,7 +400,7 @@ test("the Daybook cash report links to the source and never exposes private deta
     </I18nProvider>,
   );
   assert.match(html, /Open hawala #2107/);
-  assert.match(html, /سیلاب<\/bdi><small[^>]*>Ledger/);
+  assert.match(html, /سیلاب<\/bdi><svg[^>]*>.*?<\/svg><small[^>]*>Ledger/);
   assert.match(html, /قمرالله<\/bdi><small[^>]*>Cash/);
   assert.match(html, /28,030 AFN/);
   assert.match(html, /−28,030/);
