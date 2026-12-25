@@ -64,8 +64,19 @@ test("Dari and Pashto keep the amount and currency together in reading order", (
   for (const lang of ["fa", "ps"] as const) {
     const html = render(totals, lang);
     assert.ok(text(html).endsWith(workspaceCopy[lang].netPay + " 1,234 AFN"));
-    assert.match(html, /<div class="balance-overview-value" dir="ltr"><strong>/);
+    assert.match(html, /<div class="balance-overview-value" dir="ltr"><strong /);
   }
+});
+
+test("a card sizes its amount by the digits, and long ones change the sheet for phones", () => {
+  const sizes = (html: string) => [...html.matchAll(/--wide:([\d.]+)/g)].map(([, wide]) => +wide);
+  const usd = { currency: "USD", collect: 5_00n, pay: 0n };
+  const short = render([{ currency: "IRR", collect: 125_000_000_00n, pay: 1_234_00n }, usd]);
+  assert.deepEqual(sizes(short), [10, 4.5, 10], "a comma or point takes half a digit");
+  assert.doesNotMatch(short, /data-long/);
+  const long = render([{ currency: "IRR", collect: 1_213_407_092_00n, pay: 0n }, usd]);
+  assert.deepEqual(sizes(long), [11.5, 1, 11.5]);
+  assert.match(long, /class="currency-sheet-card" data-long="true"/);
 });
 
 test("the same squares of the graph paper light up for a currency every time", () => {

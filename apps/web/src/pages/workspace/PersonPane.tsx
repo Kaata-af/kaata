@@ -22,7 +22,7 @@ import { workspaceCopy } from "./copy";
 import { canCreateInWebBook, hideWebTotals, limitedWebBook } from "../../lib/web-visibility";
 import { money, sharingBadge, type CurrencyBalance } from "./model";
 import { PHONE, useMedia } from "./use-media";
-import { Icon } from "./WorkspaceUI";
+import { CardAmount, Icon } from "./WorkspaceUI";
 import "./PersonPane.css";
 
 export function PersonPane({
@@ -215,9 +215,9 @@ export function PersonPane({
                   {balance !== 0n && <Icon name={balance > 0n ? "down" : "up"} />}
                   {balance > 0n ? c.theyOwe : balance < 0n ? c.youOwe : c.allClear}
                 </span>
-                <strong dir="ltr">
+                <CardAmount value={money(balance)} dir="ltr">
                   {money(balance)} <small>{metalUnitLabel(currency)}</small>
-                </strong>
+                </CardAmount>
               </div>
             ))}
           </div>

@@ -90,6 +90,8 @@
   gap: 8px;
 }
 .shared-balance {
+  --largest: 20px;
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -110,7 +112,6 @@
 }
 .shared-balance > strong {
   max-width: 100%;
-  font-size: 20px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
@@ -321,15 +322,11 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .shared-balance {
+    --largest: 17px;
     padding: 12px;
   }
   .shared-balance:first-child {
+    --largest: 24px;
     grid-column: 1 / -1;
-  }
-  .shared-balance:first-child > strong {
-    font-size: 24px;
-  }
-  .shared-balance:not(:first-child) > strong {
-    font-size: 17px;
   }
 }

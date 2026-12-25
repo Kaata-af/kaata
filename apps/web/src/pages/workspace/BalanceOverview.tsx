@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode 
 import { useI18n } from "../../lib/i18n";
 import { getCurrencyNameForLocale, metalUnitLabel } from "../../lib/mobile-domain";
 import { CurrencyBadge, CurrencyRail, netOf, SheetToggle, useIdle, useSwipe } from "./CurrencyRail";
-import { Icon } from "./WorkspaceUI";
+import { CardAmount, Icon } from "./WorkspaceUI";
 import type { WorkspaceCopy } from "./copy";
 import { money, type CurrencyTotal } from "./model";
 import { PaperWave } from "./PaperWave";
@@ -64,6 +64,9 @@ export function BalanceOverview({
     turn(by);
   });
   if (!total) return null;
+  const long = totals.some(({ collect, pay }) =>
+    [collect, pay, collect - pay].some((amount) => money(amount).length > 12),
+  );
   function toggleSheet() {
     setOpen(!open);
     try {
@@ -116,7 +119,7 @@ export function BalanceOverview({
       {many && (
         <div className="currency-sheet" id={id + "-sheet"} data-open={open} inert={!open}>
           <div>
-            <div className="currency-sheet-card">
+            <div className="currency-sheet-card" data-long={long || undefined}>
               <div className="currency-sheet-head" aria-hidden="true">
                 <span>{copy.currency}</span>
                 <span>{copy.totalCollect}</span>
@@ -225,9 +228,9 @@ function NetBalance({ total, copy }: { total: CurrencyTotal; copy: WorkspaceCopy
         <span>{label}</span>
       </div>
       <div className="balance-overview-value" dir="ltr">
-        <strong>
+        <CardAmount value={money(net)}>
           <RollingNumber value={money(net)} />
-        </strong>{" "}
+        </CardAmount>{" "}
         <span key={total.currency}>{metalUnitLabel(total.currency)}</span>
       </div>
       <BalanceBar total={total} />
@@ -307,20 +310,18 @@ export function BalanceCard({
         <span>{label}</span>
       </div>
       <div className="balance-overview-values">
-        {amounts.map(({ currency, amount }, index) => (
-          <div className="balance-overview-value" dir="ltr" key={index}>
-            <strong>
-              {waiting ? (
-                <span className="figure-waiting" />
-              ) : (
-                <RollingNumber
-                  value={(signed && amount !== 0n ? (amount < 0n ? "−" : "+") : "") + money(amount)}
-                />
-              )}
-            </strong>{" "}
-            <span key={currency}>{metalUnitLabel(currency)}</span>
-          </div>
-        ))}
+        {amounts.map(({ currency, amount }, index) => {
+          const sign = !signed || amount === 0n ? "" : amount < 0n ? "−" : "+";
+          const value = sign + money(amount);
+          return (
+            <div className="balance-overview-value" dir="ltr" key={index}>
+              <CardAmount value={value}>
+                {waiting ? <span className="figure-waiting" /> : <RollingNumber value={value} />}
+              </CardAmount>{" "}
+              <span key={currency}>{metalUnitLabel(currency)}</span>
+            </div>
+          );
+        })}
       </div>
       {detail}
     </div>

@@ -220,10 +220,10 @@
 }
 @container people (min-width: 42rem) {
   .people-pane-results {
-    --balance-width: 31%;
+    --balance-width: 35%;
   }
   .people-pane[data-activity="true"] .people-pane-results {
-    --row: 36px minmax(0, 1fr) minmax(0, 20%) minmax(0, var(--balance-width)) 16px;
+    --row: 36px minmax(0, 1fr) minmax(0, 16%) minmax(0, var(--balance-width)) 16px;
   }
   .people-pane-columns {
     display: grid;

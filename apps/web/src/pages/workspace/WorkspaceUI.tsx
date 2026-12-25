@@ -1,5 +1,5 @@
 import { CornerDownLeft } from "lucide-react";
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, ReactNode } from "react";
 
 const buttonLook = {
   brand: "primary",
@@ -30,6 +30,19 @@ export function EnterKey() {
     <kbd className="workspace-enter" aria-hidden="true">
       <CornerDownLeft />
     </kbd>
+  );
+}
+
+// The amount in a card. The styles pick a size by how many digits wide it is,
+// where a comma or point takes half a digit.
+export function CardAmount({ value, ...props }: HTMLAttributes<HTMLElement> & { value: string }) {
+  const marks = value.replace(/[^,.]/g, "").length;
+  return (
+    <strong
+      className="card-amount"
+      style={{ "--wide": value.length - marks / 2 } as CSSProperties}
+      {...props}
+    />
   );
 }
 

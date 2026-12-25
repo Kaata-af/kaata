@@ -26,7 +26,7 @@ import { inventoryCopy } from "./inventory-copy";
 import { useStockPicker } from "./StockPicker";
 import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
 import { workspaceCopy } from "./copy";
-import { AmountLabel, Button, Icon } from "./WorkspaceUI";
+import { AmountLabel, Button, CardAmount, Icon } from "./WorkspaceUI";
 import { EditNoteButton, EntryNote, OpenHawala, type TransferPeers } from "./EntryNote";
 import {
   CURRENCIES,
@@ -528,10 +528,10 @@ export function SharedTallies({
                   data-side={balance.side}
                 >
                   <p>{card.title}</p>
-                  <strong dir="ltr">
+                  <CardAmount value={balance.amount} dir="ltr">
                     {balance.amount}
                     <small>{metalUnitLabel(tab!.currency)}</small>
-                  </strong>
+                  </CardAmount>
                   <span>{balance.description}</span>
                   <small>{card.help}</small>
                 </div>

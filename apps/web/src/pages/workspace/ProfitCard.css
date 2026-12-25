@@ -35,7 +35,7 @@
   color: #735612;
 }
 /* The narrow card puts label and figure on one line, and this below them. */
-@container (max-width: 600px) {
+@container overview (max-width: 600px) {
   .profit-why {
     flex: 1 0 100%;
   }

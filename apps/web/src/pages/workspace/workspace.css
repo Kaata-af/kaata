@@ -379,6 +379,11 @@
     background-color 150ms ease,
     color 150ms ease;
 }
+/* An amount never breaks in the middle. A long one gets smaller to fit its card,
+   which is a size container and sets --largest. 38px are for the currency. */
+.card-amount {
+  font-size: clamp(15px, (100cqi - 38px) / (var(--wide) * 0.62), var(--largest));
+}
 /* Links to sibling pages. Wide screens list them in the sidebar instead. */
 @media (min-width: 1025px) {
   .small-screens {

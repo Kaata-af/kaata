@@ -1,6 +1,6 @@
 .balance-overview {
   min-width: 0;
-  container-type: inline-size;
+  container: overview / inline-size;
 }
 .balance-overview-grid {
   display: grid;
@@ -11,6 +11,8 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .balance-overview-cell {
+  --largest: 26px;
+  container-type: inline-size;
   position: relative;
   display: grid;
   align-content: start;
@@ -53,7 +55,6 @@
 }
 .balance-overview-cell strong {
   margin-inline-end: 2px;
-  font-size: 26px;
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.3;
@@ -67,25 +68,24 @@
   opacity: 0.14;
 }
 /* Several currencies share the card, so each one takes a smaller line. */
-.balance-overview-value:not(:only-child) strong {
-  font-size: 18px;
+.balance-overview-values:has(> :nth-child(2)) {
+  --largest: 18px;
+}
+.balance-overview-values > :not(:only-child) strong {
   letter-spacing: -0.01em;
   line-height: 1.45;
 }
+/* The bar stands beside the figure where there is room, and else below it. */
 .balance-overview-net {
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   column-gap: 16px;
 }
 .balance-overview-net > .balance-overview-heading {
-  grid-column: 1 / -1;
-}
-.balance-overview-net .balance-overview-value strong {
-  font-size: 26px;
-  letter-spacing: -0.02em;
-  line-height: 1.3;
+  flex: 0 0 100%;
 }
 .balance-overview-net > .balance-bar {
-  width: 136px;
+  flex: 1 0 116px;
 }
 .paper-wave {
   position: absolute;
@@ -293,28 +293,35 @@
   min-height: 0;
   overflow: hidden;
 }
+/* One set of columns for the head and all rows. The longest amounts decide how
+   wide they are, and the bars line up. */
 .currency-sheet-card {
+  --edge: 16px;
+  display: grid;
+  grid-template-columns:
+    32px minmax(0, 1.4fr) minmax(max-content, 1fr) minmax(56px, 1.1fr) minmax(max-content, 1fr)
+    minmax(max-content, 1fr);
+  column-gap: 16px;
   margin-block-start: 8px;
+  padding-inline: var(--edge);
   overflow: clip;
   border: 1px solid var(--workspace-line);
   border-radius: var(--workspace-pane-radius);
   background: #fff;
 }
-.currency-sheet ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
+.currency-sheet :is(ul, li),
 .currency-sheet-head,
 .currency-row {
   display: grid;
-  grid-template-columns:
-    32px minmax(0, 1.4fr) minmax(84px, 1fr) minmax(80px, 1.1fr) minmax(84px, 1fr)
-    minmax(96px, 1fr);
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  column-gap: 16px;
-  width: 100%;
-  padding: 9px 16px;
+  margin-inline: calc(var(--edge) * -1);
+  padding-inline: var(--edge);
+}
+.currency-sheet-head,
+.currency-row {
+  padding-block: 9px;
 }
 .currency-sheet-head {
   border-block-end: 1px solid var(--workspace-line);
@@ -371,6 +378,7 @@
 }
 .currency-row-amount,
 .currency-row-net {
+  white-space: nowrap;
   color: #a3a3a3;
   font-size: 14px;
   font-weight: 500;
@@ -387,29 +395,21 @@
   vertical-align: -1px;
 }
 
-@container (max-width: 880px) {
-  .balance-overview-net > .balance-bar {
-    grid-column: 1 / -1;
-    width: 100%;
-    height: 6px;
-  }
-}
-@container (max-width: 600px) {
+@container overview (max-width: 600px) {
   .balance-overview-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .balance-overview-cell {
+    --largest: 21px;
     gap: 2px;
     padding: 12px 14px;
   }
-  .balance-overview-cell strong {
-    font-size: clamp(16px, 5.6cqi, 21px);
-  }
-  .balance-overview-value:not(:only-child) strong {
-    font-size: 16px;
+  .balance-overview-values:has(> :nth-child(2)) {
+    --largest: 16px;
   }
   /* The third figure is one line below the pair, whatever it holds. */
   .balance-overview-cell:is(.balance-overview-net, [data-side="net"]) {
+    --largest: 17px;
     grid-column: 1 / -1;
     display: flex;
     flex-wrap: wrap;
@@ -423,14 +423,15 @@
     flex-wrap: wrap;
     gap: 0 14px;
   }
-  .balance-overview-cell:is(.balance-overview-net, [data-side="net"]) strong {
-    font-size: 17px;
+  .balance-overview-cell[data-side="net"] .balance-overview-values:has(> :nth-child(2)) {
+    --largest: 15px;
   }
-  .balance-overview-cell[data-side="net"] .balance-overview-value:not(:only-child) strong {
-    font-size: 15px;
+  .balance-overview-net > .balance-overview-heading {
+    flex: 0 1 auto;
   }
   .balance-overview-net > .balance-bar {
-    flex: none;
+    flex: 0 0 100%;
+    height: 6px;
     margin-block-start: 4px;
   }
   .currency-tab {
@@ -451,30 +452,17 @@
   .currency-sheet-head {
     display: none;
   }
-  /* One set of columns for all rows, so the bars line up. */
-  .currency-sheet ul {
-    display: grid;
+  .currency-sheet-card {
+    --edge: 14px;
     grid-template-columns: 32px auto minmax(0, 1fr) auto;
     column-gap: 10px;
-    padding-inline: 14px;
-  }
-  .currency-sheet li {
-    display: grid;
-    grid-column: 1 / -1;
-    grid-template-columns: subgrid;
-    margin-inline: -14px;
-    padding-inline: 14px;
   }
   .currency-row {
-    grid-column: 1 / -1;
-    grid-template-columns: subgrid;
-    margin-inline: -14px;
     grid-template-areas:
       "badge name name net"
       "badge collect bar pay";
-    gap: 3px 10px;
-    width: auto;
-    padding: 11px 14px;
+    row-gap: 3px;
+    padding-block: 11px;
   }
   .currency-row > .currency-badge {
     grid-area: badge;
@@ -498,6 +486,24 @@
   .currency-row > .currency-row-net {
     grid-area: net;
     font-size: 15px;
+  }
+  /* Longer amounts leave no room between them, so the bar gets its own line. */
+  .currency-sheet-card[data-long="true"] {
+    grid-template-columns: 32px minmax(0, 1fr) auto;
+  }
+  [data-long="true"] .currency-row {
+    grid-template-areas:
+      "badge name net"
+      "badge bar bar"
+      "badge sides sides";
+  }
+  [data-long="true"] .currency-row > .currency-row-amount {
+    grid-area: sides;
+    justify-self: start;
+  }
+  [data-long="true"] .currency-row > .balance-bar + .currency-row-amount {
+    grid-area: sides;
+    justify-self: end;
   }
 }
 
