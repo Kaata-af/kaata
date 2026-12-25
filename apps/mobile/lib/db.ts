@@ -52,6 +52,7 @@ import type {
   Self,
   UpdatePersonResult,
 } from "./types";
+import { restorableSince } from "./kaata-deletion";
 import { KAATA_UUID_NAMESPACE, uuidv5 } from "./uuid-v5";
 import { serializeHLC } from "./hlc";
 import { groupIdsFromPayload, storedGroupIds } from "./group-memberships";
@@ -6865,15 +6866,15 @@ export async function setAppMeta(key: string, value: string): Promise<void> {
 //
 // Two distinct entry points, never one with a flag:
 //
-//   listActiveVaults()                 → archived_at IS NULL
-//   listAllVaultsIncludingArchived()   → no filter
+//   listActiveVaults()      → archived_at IS NULL
+//   listRestorableVaults()  → deleted, and I can still bring them back
 //
 // Returning a flagged-union with `archived: boolean` would push the filter
 // to every call site (the v0 mistake we just cleaned up in
 // VaultPickerSheet / ProfileSettingsSheet). The split forces the call site
 // to declare intent at compile time: "I want the picker list" vs "I want
-// the archived-sub-section list". Adding a third surface (e.g. the
-// archived-only view) means a third helper, not a third call-site filter.
+// the deleted Kaatas". Adding a third surface means a third helper, not a
+// third call-site filter.
 // ---------------------------------------------------------------------------
 
 export type VaultListRow = {
@@ -6929,23 +6930,35 @@ export async function listActiveVaults(): Promise<VaultListRow[]> {
   }));
 }
 
-export async function listAllVaultsIncludingArchived(): Promise<VaultListRow[]> {
+// The server erases its copy after 30 days, so a Kaata that reached it leaves
+// this list then. One that never did is only on this phone, and stays. Someone
+// else's deleted Kaata is not mine to restore.
+export async function listRestorableVaults(): Promise<(VaultListRow & { archived_at: number })[]> {
   const db = await getDb();
+  const candidates = await resolveAccountIdCandidates(getAccountIdSync());
+  const mine = candidates.map(() => "?").join(",") || "NULL";
   const rows = await db.getAllAsync<{
     id: string;
     name: string;
     currency: string;
-    archived_at: number | null;
+    archived_at: number;
   }>(
-    `SELECT id, name, currency, archived_at
-       FROM vaults
-      ORDER BY (archived_at IS NULL) DESC, name COLLATE NOCASE`,
+    `SELECT v.id, v.name, v.currency, v.archived_at
+       FROM vaults v
+      WHERE v.archived_at IS NOT NULL
+        AND (v.archived_at > ? OR v.registered_with_server_at IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM vault_members_mirror m
+                         WHERE m.vault_id = v.id AND m.account_id IN (${mine})
+                           AND m.role <> 'owner')
+      ORDER BY v.archived_at DESC`,
+    restorableSince(),
+    ...candidates,
   );
   return rows.filter((r) => !isLimitedVault(r.id)).map((r) => ({
     id: r.id,
     name: r.name,
     currency: r.currency || "AFN",
-    archived: r.archived_at != null,
+    archived: true,
     archived_at: r.archived_at,
   }));
 }

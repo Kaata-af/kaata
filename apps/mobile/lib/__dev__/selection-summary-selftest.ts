@@ -45,6 +45,7 @@ const { summarizeSelectionEntries, summarizeSelectedPeople } = compileUI("../sel
 // regresses to opening storage or starting asynchronous work fails this test.
 const { listAllPeopleForSearch, getPerson } = compileUI("../db", {
   "./kaata-use": require("../kaata-use"),
+  "./kaata-deletion": {},
   "expo-crypto": {},
   "expo-sqlite": {},
   "./db-tx": {

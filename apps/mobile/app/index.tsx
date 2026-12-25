@@ -129,7 +129,7 @@ import {
   getLocalSelf,
   listActiveVaults,
   listAllPeopleForSearch,
-  listAllVaultsIncludingArchived,
+  listRestorableVaults,
   setAppMeta,
 } from "../lib/db";
 import {
@@ -665,10 +665,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       // D-ARCHIVED-VAULT-FILTER: helpers in lib/db.ts return the two slices
       // separately. Loading them in parallel keeps the first paint snappy.
       try {
-        const [active, all] = await Promise.all([
-          listActiveVaults(),
-          listAllVaultsIncludingArchived(),
-        ]);
+        const [active, deleted] = await Promise.all([listActiveVaults(), listRestorableVaults()]);
         if (!current()) return;
         const pickerVaults = await Promise.all(
           active.map(async (r) => ({
@@ -685,9 +682,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
         if (!current()) return;
         setVaults(pickerVaults);
         setArchivedVaults(
-          all
-            .filter((r) => r.archived)
-            .map((r) => ({ id: r.id, name: r.name, currency: r.currency, archived: true })),
+          deleted.map((r) => ({ id: r.id, name: r.name, currency: r.currency, archived: true })),
         );
 
         // Edge case: if the active vault was just archived (e.g. by a remote

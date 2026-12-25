@@ -116,6 +116,10 @@ for (const id of [
   );
 }
 fixture.prepare("INSERT INTO event_log VALUES ('archived-member-outbox', NULL, NULL, NULL)").run();
+// Deleted by its owner, who may restore it on the web or on another phone.
+const DAY = 86_400_000;
+vault.run("deleted-recently", "Own", 1, "own-anchor", Date.now() - 29 * DAY);
+vault.run("deleted-long-ago", "Own", 1, "own-anchor", Date.now() - 31 * DAY);
 fixture.prepare("INSERT INTO app_meta VALUES ('server_archived_probe:archived-probe', '1')").run();
 for (const [id, pubkey, revokedAt] of [
   ["member-local-key", currentPubkey, null],
@@ -311,6 +315,7 @@ async function run(): Promise<void> {
       [
         "archived-member-outbox",
         "archived-probe",
+        "deleted-recently",
         "member-inactive",
         "member-local-key",
         "member-retired-key",

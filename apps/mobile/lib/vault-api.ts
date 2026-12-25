@@ -321,6 +321,10 @@ export async function archiveVault(vaultId: string): Promise<void> {
   await httpThrowing("POST", `/v1/vaults/${encodeURIComponent(vaultId)}/archive`);
 }
 
+export async function unarchiveVault(vaultId: string): Promise<void> {
+  await httpThrowing("POST", `/v1/vaults/${encodeURIComponent(vaultId)}/unarchive`);
+}
+
 export async function leaveVault(vaultId: string): Promise<void> {
   await httpThrowing("POST", `/v1/vaults/${encodeURIComponent(vaultId)}/leave`);
 }

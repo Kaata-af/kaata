@@ -258,6 +258,7 @@ function fixture() {
   });
   const reconcile = compileUI("../sync/reconcile", {
     "./errors": require("../sync/errors"),
+    "../kaata-deletion": require("../kaata-deletion"),
     "expo-network": { getNetworkStateAsync: async () => ({ isConnected: online }) },
     "../auth": auth,
     "../effective-account": {},

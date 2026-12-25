@@ -668,8 +668,7 @@ const libMocks: Record<string, any> = {
     },
     listActiveVaults: async () =>
       activeVaultsOverride ?? (vaultId ? [{ id: vaultId, name: "Shop", currency: "AFN" }] : []),
-    listAllVaultsIncludingArchived: async () =>
-      vaultId ? [{ id: vaultId, name: "Shop", currency: "AFN", archived: false }] : [],
+    listRestorableVaults: async () => [],
     archivePerson: async (
       id: string,
       expectedScope?: { vaultId: string; accountId: string | null },

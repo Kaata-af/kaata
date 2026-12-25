@@ -1161,8 +1161,8 @@ const en = {
   // archived by the user (locally) or via mesh between the screen load
   // and a create-flow tap.
   "entry.noActiveVault": "No active Kaata. Create one to continue.",
-  "entry.vaultArchived": "This Kaata is archived. Restore it or pick another.",
-  "home.fab.blockedArchived": "This Kaata is archived. Restore it or pick another.",
+  "entry.vaultArchived": "This Kaata is deleted. Restore it or pick another.",
+  "home.fab.blockedArchived": "This Kaata is deleted. Restore it or pick another.",
   "entry.saved": "Entry saved",
   "entry.updated": "Entry updated",
   "entry.edit.changed":
@@ -1456,7 +1456,7 @@ const en = {
   "home.noKaata.subtitle": "Set up your shop's kaata to start your ledger.",
   "home.noKaata.create": "Create a kaata",
   "home.noKaata.join": "Join an existing kaata",
-  "home.noKaata.archived": "View archived kaatas ({count})",
+  "home.noKaata.archived": "View deleted kaatas ({count})",
 
   "common.cancel": "Cancel",
   "common.ok": "OK",
@@ -1515,35 +1515,28 @@ const en = {
   "menu.allKaatas.scan.hint": "Join an existing Kaata from another phone",
   "menu.allKaatas.switched": "Switched Kaata",
   "menu.allKaatas.switchFailed": "Could not switch Kaata",
-  "menu.allKaatas.archived.show": "Show archived ({count})",
-  "menu.allKaatas.archived.hide": "Hide archived ({count})",
+  "menu.allKaatas.archived.show": "Show deleted ({count})",
+  "menu.allKaatas.archived.hide": "Hide deleted ({count})",
   // D-VAULTPICKER-CLEANUP / D-ARCHIVED-SCREEN — compact footer-link
   // label rendered in both VaultPickerSheet and ProfileSettingsSheet
-  // when the user has at least one archived Kaata. Routes to
-  // /vault/archived.
-  "menu.allKaatas.archived.view": "Archived ({count})",
-  // D-ARCHIVED-SCREEN — dedicated archived list page.
-  "vaultArchived.title": "Archived",
-  "vaultArchived.empty": "No archived Kaatas yet.",
+  // when the user has at least one deleted Kaata. Routes to
+  // /vault/archived: in code, deleting a Kaata is archiving it.
+  "menu.allKaatas.archived.view": "Deleted ({count})",
+  // D-ARCHIVED-SCREEN — dedicated page of deleted Kaatas. The web says the
+  // same in deletion-copy.ts.
+  "vaultArchived.title": "Deleted Kaatas",
+  "vaultArchived.empty": "No deleted Kaatas.",
   // UX-fix #3: friendlier empty-state subtitle + a CTA so the user
   // isn't stranded with only the back chevron after restoring the
   // last archived row.
-  "vaultArchived.emptySubtitle": "Everything is back in your active Kaatas.",
+  "vaultArchived.emptySubtitle": "A deleted Kaata stays here for 30 days.",
   "vaultArchived.emptyCta": "Back to Kaatas",
   "vaultArchived.restoreButton": "Restore",
-  // UX-fix #2: server-anchored rows surface a distinct affordance so
-  // the user doesn't tap "Restore" only to get an error toast.
-  "vaultArchived.restoreFromCloud": "Restore from cloud",
-  "vaultArchived.serverAnchoredHint": "Stored on the server — restore via cloud backup",
   "vaultArchived.restoredToast": "Restored {name}",
   "vaultArchived.restoreFailed": "Could not restore Kaata",
-  "vaultArchived.unarchiveUnsupported": "Restore from cloud to recover this Kaata",
-  "vaultArchived.archivedAt": "Archived {relative}",
-  "vaultArchived.relative.justNow": "just now",
-  "vaultArchived.relative.minutesAgo": "{n} min ago",
-  "vaultArchived.relative.hoursAgo": "{n} hr ago",
-  "vaultArchived.relative.daysAgo": "{n} d ago",
-  "vaultArchived.relative.monthsAgo": "{n} mo ago",
+  "vaultArchived.daysLeft": "{n} days left to restore",
+  "vaultArchived.lastDay": "Last day to restore",
+  "vaultArchived.onlyHere": "Kept on this phone",
   "members.singular": "{count} member",
   "members.plural": "{count} members",
   // Phase 7 D-TOP-LEFT-SWITCHER — vault picker triggered by tapping the
@@ -1701,7 +1694,7 @@ const en = {
   "account.profile.section": "Your details",
   "account.preferences.section": "Preferences",
   "account.kaatas.section": "Kaatas",
-  "account.archived.row": "Archived kaatas",
+  "account.archived.row": "Deleted kaatas",
   "account.save": "Save changes",
   // Account → Sign-in (docs/kaata-accounts.md §7): how this account signs in.
   "account.signin.section": "Sign-in",
@@ -2194,20 +2187,21 @@ const en = {
   "vaultSettings.toast.saveFailed": "Couldn't save name. Try again.",
   "vaultSettings.toast.currencyUpdated": "Currency updated",
   "vaultSettings.toast.currencyFailed": "Failed to update currency",
-  "vaultSettings.toast.archived": "Kaata archived",
-  "vaultSettings.toast.archiveFailed": "Failed to archive",
-  "vaultSettings.archive.success": "Kaata archived",
+  "vaultSettings.toast.archived": "Kaata deleted",
+  "vaultSettings.toast.archiveFailed": "Couldn't delete. Try again.",
+  "vaultSettings.archive.success": "Kaata deleted. You can restore it for 30 days.",
   // UX-fix: include the OLD vault name so the user reads the toast as a
-  // direct consequence ("Archived X. Switched to Y.") instead of an
+  // direct consequence ("Deleted X. … Switched to Y.") instead of an
   // incidental notification ("Switched to Y."). Both names are
   // interpolated.
-  "vaultSettings.archive.successSwitched": "Archived {old}. Switched to {name}.",
-  "vaultSettings.archive.successNeedNew": "Kaata archived. Create a new Kaata to continue.",
+  "vaultSettings.archive.successSwitched":
+    "Deleted {old}. You can restore it for 30 days. Switched to {name}.",
+  "vaultSettings.archive.successNeedNew": "Kaata deleted. Create a new Kaata to continue.",
   // UX-fix #1 (Phase 7 finalize): when the just-archived vault was the
   // last active one BUT archived vaults exist, the user is routed to
   // /vault/archived first — restoring is a faster recovery than
   // re-creating, and the user just intentionally archived this vault.
-  "vaultSettings.archive.successNeedRestore": "Kaata archived. Restore one to continue.",
+  "vaultSettings.archive.successNeedRestore": "Kaata deleted. You can restore it here for 30 days.",
   "vaultSettings.toast.left": "Left Kaata",
   "vaultSettings.toast.leaveFailed": "Failed to leave",
   "vaultSettings.row.members": "Members",
@@ -2223,24 +2217,24 @@ const en = {
   "vaultSettings.row.audit.viewerEmpty": "Audit log is not available for viewers.",
   "vaultSettings.row.transfer": "Transfer ownership",
   "vaultSettings.row.leave": "Leave Kaata",
-  "vaultSettings.row.archive": "Archive Kaata",
-  "vaultSettings.row.unarchive": "Unarchive Kaata",
-  "vaultSettings.toast.unarchived": "Kaata unarchived",
-  "vaultSettings.toast.unarchiveFailed": "Couldn't unarchive. Try again.",
-  "vaultSettings.confirm.archive.title": "Archive this Kaata?",
+  "vaultSettings.row.archive": "Delete Kaata",
+  "vaultSettings.row.unarchive": "Restore Kaata",
+  "vaultSettings.toast.unarchived": "Kaata restored",
+  "vaultSettings.toast.unarchiveFailed": "Couldn't restore. Try again.",
+  "vaultSettings.confirm.archive.title": "Delete this Kaata?",
   "vaultSettings.confirm.archive.body":
-    "This Kaata will be hidden for everyone with access. Multi-owner Kaatas need all owners to archive before purge. This cannot be undone after the 30-day grace window.",
-  "vaultSettings.confirm.archive.cta": "Archive",
+    "It disappears for everyone who has access. You can restore it for 30 days. After that, its customers and entries are deleted for good.",
+  "vaultSettings.confirm.archive.cta": "Delete",
   "vaultSettings.confirm.leave.title": "Leave this Kaata?",
   "vaultSettings.confirm.leave.body.owner":
-    "You're an owner. If you're the only one, you'll be asked to transfer ownership or archive this Kaata.",
+    "You're an owner. If you're the only one, you'll be asked to transfer ownership or delete this Kaata.",
   "vaultSettings.confirm.leave.body.member":
     "You will lose access to this Kaata's ledger. The owner can re-invite you later.",
   "vaultSettings.confirm.leave.cta": "Leave",
   "vaultSettings.leave.lastOwner.title": "You're the only owner",
   "vaultSettings.leave.lastOwner.body":
-    "If you leave, this Kaata will have no admin. You won't be able to invite people, change settings, or archive it later. Archive it instead, or pass ownership to a member first.",
-  "vaultSettings.leave.lastOwner.archive": "Archive instead",
+    "If you leave, this Kaata will have no admin. You won't be able to invite people, change settings, or delete it later. Delete it instead, or pass ownership to a member first.",
+  "vaultSettings.leave.lastOwner.archive": "Delete instead",
   "vaultSettings.leave.lastOwner.transfer": "Transfer ownership",
   "vaultSettings.leave.lastOwner.cancel": "Cancel",
   "vaultSettings.confirm.transfer.title": "Transfer ownership?",
@@ -2354,7 +2348,7 @@ const en = {
   // Roles v2 Phase B — granting UI.
   "members.sheet.makeManager": "Make admin",
   "members.rolesHelp":
-    "Admins manage staff and credit limits. Only owners appoint admins, transfer ownership or archive this Kaata.",
+    "Admins manage staff and credit limits. Only owners appoint admins, transfer ownership or delete this Kaata.",
   "members.credit.action": "Credit limit permissions",
   "members.credit.title": "Credit permissions · {name}",
   "members.credit.inherit": "Inherit role",
@@ -2407,7 +2401,7 @@ const en = {
   "invite.link.editorDisclosure":
     "Editors can add, edit and delete tallies in this Kaata. In shared accounts they can also accept or reject the other side's tallies (final) and unlink the account.",
   "invite.link.managerDisclosure":
-    "Admins can manage the ledger, staff and credit limits. Only the owner can appoint admins, transfer ownership or archive this Kaata.",
+    "Admins can manage the ledger, staff and credit limits. Only the owner can appoint admins, transfer ownership or delete this Kaata.",
   "invite.link.clerkDisclosure":
     "Clerks can add new tallies but can never change or delete history.",
   "invite.link.ready": "Link ready",
@@ -2491,7 +2485,7 @@ const en = {
   "ownershipAccept.title": "Ownership invitation",
   "ownershipAccept.heading": "Become the owner of {name}",
   "ownershipAccept.body":
-    "{inviter} is offering you ownership of this Kaata. You will manage its members, settings and archiving. They will stay as an Editor. Sign in with the email they invited.",
+    "{inviter} is offering you ownership of this Kaata. You will manage its members and settings, and can delete it. They will stay as an Editor. Sign in with the email they invited.",
   "ownershipAccept.accept": "Accept ownership",
   "ownershipAccept.done": "Ownership invitation accepted for {name}",
   "ownershipAccept.unavailable":
@@ -2547,8 +2541,8 @@ const en = {
   "auditLog.kind.roleChanged": "Role changed",
   "auditLog.kind.memberRevoked": "Member removed",
   "auditLog.kind.memberLeft": "Member left",
-  "auditLog.kind.vaultArchived": "Kaata archived",
-  "auditLog.kind.vaultUnarchived": "Kaata unarchived",
+  "auditLog.kind.vaultArchived": "Kaata deleted",
+  "auditLog.kind.vaultUnarchived": "Kaata restored",
   "auditLog.kind.transferInitiated": "Ownership transfer started",
   "auditLog.kind.transferCompleted": "Ownership transferred",
   // Local-CA event_type → human strings. Previously hardcoded English in
@@ -4129,9 +4123,9 @@ const fa: Partial<Record<Key, string>> = {
   "entry.by.someone": "یکی از اعضا",
   "entry.invalidAmount": "یک مقدار مثبت با حداکثر ۲ رقم اعشار وارد کنید",
   "entry.noActiveVault": "کاتای فعال وجود ندارد. برای ادامه یک کاتا بسازید.",
-  "entry.vaultArchived": "این کاتا بایگانی شده است. آن را بازیابی کنید یا کاتای دیگری انتخاب کنید.",
+  "entry.vaultArchived": "این کاتا حذف شده است. آن را بازیابی کنید یا کاتای دیگری انتخاب کنید.",
   "home.fab.blockedArchived":
-    "این کاتا بایگانی شده است. آن را بازیابی کنید یا کاتای دیگری انتخاب کنید.",
+    "این کاتا حذف شده است. آن را بازیابی کنید یا کاتای دیگری انتخاب کنید.",
   "entry.saved": "ثبت شد",
   "entry.updated": "به‌روزرسانی شد",
   "entry.edit.changed":
@@ -4226,7 +4220,7 @@ const fa: Partial<Record<Key, string>> = {
   "home.noKaata.subtitle": "کاتای دکان خود را بسازید تا دفتر حساب‌تان شروع شود.",
   "home.noKaata.create": "ساختن کاتا",
   "home.noKaata.join": "پیوستن به یک کاتای موجود",
-  "home.noKaata.archived": "کاتاهای بایگانی‌شده ({count})",
+  "home.noKaata.archived": "کاتاهای حذف‌شده ({count})",
 
   // Settings — only "settings.saved" remains (person/edit auto-save toast).
   "settings.saved": "ذخیره شد",
@@ -4438,25 +4432,19 @@ const fa: Partial<Record<Key, string>> = {
   "menu.allKaatas.scan.hint": "از تلفون دیگر به کاتای موجود بپیوندید",
   "menu.allKaatas.switched": "کاتا تغییر کرد",
   "menu.allKaatas.switchFailed": "تغییر کاتا ناکام شد",
-  "menu.allKaatas.archived.show": "نمایش بایگانی شده‌ها ({count})",
-  "menu.allKaatas.archived.hide": "پنهان کردن بایگانی ({count})",
-  "menu.allKaatas.archived.view": "بایگانی شده ({count})",
-  "vaultArchived.title": "بایگانی",
-  "vaultArchived.empty": "هنوز کاتای بایگانی‌شده‌ای وجود ندارد.",
-  "vaultArchived.emptySubtitle": "همه چیز در کاتاهای فعال شما در دسترس است.",
+  "menu.allKaatas.archived.show": "نمایش حذف‌شده‌ها ({count})",
+  "menu.allKaatas.archived.hide": "پنهان کردن حذف‌شده‌ها ({count})",
+  "menu.allKaatas.archived.view": "حذف‌شده ({count})",
+  "vaultArchived.title": "کاتاهای حذف‌شده",
+  "vaultArchived.empty": "کاتای حذف‌شده‌ای وجود ندارد.",
+  "vaultArchived.emptySubtitle": "کاتای حذف‌شده تا ۳۰ روز اینجا می‌ماند.",
   "vaultArchived.emptyCta": "بازگشت به کاتاها",
   "vaultArchived.restoreButton": "بازیابی",
-  "vaultArchived.restoreFromCloud": "بازیابی از فضای ابری",
-  "vaultArchived.serverAnchoredHint": "روی سرور ذخیره شده — از پشتیبان ابری بازیابی کنید",
   "vaultArchived.restoredToast": "{name} بازیابی شد",
   "vaultArchived.restoreFailed": "بازیابی کاتا انجام نشد",
-  "vaultArchived.unarchiveUnsupported": "برای بازیابی این کاتا از فضای ابری استفاده کنید",
-  "vaultArchived.archivedAt": "بایگانی شده {relative}",
-  "vaultArchived.relative.justNow": "هم‌اکنون",
-  "vaultArchived.relative.minutesAgo": "{n} دقیقه پیش",
-  "vaultArchived.relative.hoursAgo": "{n} ساعت پیش",
-  "vaultArchived.relative.daysAgo": "{n} روز پیش",
-  "vaultArchived.relative.monthsAgo": "{n} ماه پیش",
+  "vaultArchived.daysLeft": "{n} روز برای بازیابی مانده",
+  "vaultArchived.lastDay": "آخرین روز بازیابی",
+  "vaultArchived.onlyHere": "در همین تلفون مانده است",
   "members.singular": "{count} عضو",
   "members.plural": "{count} عضو",
   "vaultPicker.manage": "مدیریت کاتای فعلی",
@@ -4581,7 +4569,7 @@ const fa: Partial<Record<Key, string>> = {
   "account.profile.section": "مشخصات شما",
   "account.preferences.section": "ترجیحات",
   "account.kaatas.section": "کاتاها",
-  "account.archived.row": "کاتاهای بایگانی‌شده",
+  "account.archived.row": "کاتاهای حذف‌شده",
   "account.save": "ذخیره تغییرات",
   // Account → Sign-in (see the en table).
   "account.signin.section": "ورود",
@@ -5050,12 +5038,14 @@ const fa: Partial<Record<Key, string>> = {
   "vaultSettings.toast.saveFailed": "نام ذخیره نشد. دوباره امتحان کنید.",
   "vaultSettings.toast.currencyUpdated": "ارز به‌روز شد",
   "vaultSettings.toast.currencyFailed": "به‌روزرسانی ارز ناکام شد",
-  "vaultSettings.toast.archived": "کاتا بایگانی شد",
-  "vaultSettings.toast.archiveFailed": "بایگانی ناکام شد",
-  "vaultSettings.archive.success": "کاتا بایگانی شد",
-  "vaultSettings.archive.successSwitched": "{old} بایگانی شد. به {name} تغییر یافت.",
-  "vaultSettings.archive.successNeedNew": "کاتا بایگانی شد. برای ادامه یک کاتای جدید بسازید.",
-  "vaultSettings.archive.successNeedRestore": "کاتا بایگانی شد. برای ادامه یکی را بازیابی کنید.",
+  "vaultSettings.toast.archived": "کاتا حذف شد",
+  "vaultSettings.toast.archiveFailed": "حذف نشد. دوباره امتحان کنید.",
+  "vaultSettings.archive.success": "کاتا حذف شد. تا ۳۰ روز می‌توانید آن را بازیابی کنید.",
+  "vaultSettings.archive.successSwitched":
+    "{old} حذف شد. تا ۳۰ روز می‌توانید آن را بازیابی کنید. اکنون {name} باز است.",
+  "vaultSettings.archive.successNeedNew": "کاتا حذف شد. برای ادامه یک کاتای جدید بسازید.",
+  "vaultSettings.archive.successNeedRestore":
+    "کاتا حذف شد. تا ۳۰ روز می‌توانید آن را از اینجا بازیابی کنید.",
   "vaultSettings.toast.left": "از کاتا خارج شدید",
   "vaultSettings.toast.leaveFailed": "خروج ناکام شد",
   "vaultSettings.row.members": "اعضا",
@@ -5071,24 +5061,24 @@ const fa: Partial<Record<Key, string>> = {
   "vaultSettings.row.audit.viewerEmpty": "گزارش فعالیت برای بینندگان فعال نیست.",
   "vaultSettings.row.transfer": "انتقال مالکیت",
   "vaultSettings.row.leave": "خروج از کاتا",
-  "vaultSettings.row.archive": "بایگانی کاتا",
-  "vaultSettings.row.unarchive": "خروج کاتا از بایگانی",
-  "vaultSettings.toast.unarchived": "کاتا از بایگانی خارج شد",
-  "vaultSettings.toast.unarchiveFailed": "خروج از بایگانی ناکام شد. دوباره امتحان کنید.",
-  "vaultSettings.confirm.archive.title": "این کاتا بایگانی شود؟",
+  "vaultSettings.row.archive": "حذف کاتا",
+  "vaultSettings.row.unarchive": "بازیابی کاتا",
+  "vaultSettings.toast.unarchived": "کاتا بازیابی شد",
+  "vaultSettings.toast.unarchiveFailed": "بازیابی نشد. دوباره امتحان کنید.",
+  "vaultSettings.confirm.archive.title": "این کاتا حذف شود؟",
   "vaultSettings.confirm.archive.body":
-    "این کاتا برای همه افراد مجاز پنهان می‌شود. کاتاهای چندمالکی باید همه مالکان بایگانی کنند تا پاکسازی شود. پس از ۳۰ روز قابل برگشت نیست.",
-  "vaultSettings.confirm.archive.cta": "بایگانی",
+    "این کاتا برای همهٔ کسانی که به آن دسترسی دارند ناپدید می‌شود. تا ۳۰ روز می‌توانید آن را بازیابی کنید. پس از آن، مشتریان و ثبت‌هایش برای همیشه حذف می‌شوند.",
+  "vaultSettings.confirm.archive.cta": "حذف",
   "vaultSettings.confirm.leave.title": "از این کاتا خارج شوید؟",
   "vaultSettings.confirm.leave.body.owner":
-    "شما مالک هستید. اگر تنها مالک باشید، از شما خواسته می‌شود مالکیت را منتقل کنید یا این کاتا را بایگانی کنید.",
+    "شما مالک هستید. اگر تنها مالک باشید، از شما خواسته می‌شود مالکیت را منتقل کنید یا این کاتا را حذف کنید.",
   "vaultSettings.confirm.leave.body.member":
     "دسترسی شما به دفتر این کاتا قطع می‌شود. مالک می‌تواند بعداً شما را دوباره دعوت کند.",
   "vaultSettings.confirm.leave.cta": "خروج",
   "vaultSettings.leave.lastOwner.title": "شما تنها مالک هستید",
   "vaultSettings.leave.lastOwner.body":
-    "اگر خارج شوید، این کاتا هیچ مدیری نخواهد داشت. نمی‌توانید کسی را دعوت کنید، تنظیمات را تغییر دهید یا بعداً بایگانی کنید. به‌جای آن بایگانی کنید، یا اول مالکیت را به یک عضو منتقل کنید.",
-  "vaultSettings.leave.lastOwner.archive": "بایگانی شود",
+    "اگر خارج شوید، این کاتا هیچ مدیری نخواهد داشت. نمی‌توانید کسی را دعوت کنید، تنظیمات را تغییر دهید یا بعداً آن را حذف کنید. به‌جای آن کاتا را حذف کنید، یا اول مالکیت را به یک عضو منتقل کنید.",
+  "vaultSettings.leave.lastOwner.archive": "کاتا حذف شود",
   "vaultSettings.leave.lastOwner.transfer": "انتقال مالکیت",
   "vaultSettings.leave.lastOwner.cancel": "لغو",
   "vaultSettings.confirm.transfer.title": "مالکیت منتقل شود؟",
@@ -5193,7 +5183,7 @@ const fa: Partial<Record<Key, string>> = {
   "members.sheet.makeViewer": "بیننده کردن",
   "members.sheet.makeManager": "مدیر کردن",
   "members.rolesHelp":
-    "مدیرها کارکنان و حد قرض را مدیریت می‌کنند. تنها مالک می‌تواند مدیر تعیین کند، مالکیت را انتقال دهد یا این کاتا را بایگانی کند.",
+    "مدیرها کارکنان و حد قرض را مدیریت می‌کنند. تنها مالک می‌تواند مدیر تعیین کند، مالکیت را انتقال دهد یا این کاتا را حذف کند.",
   "members.credit.action": "اجازه‌های حد قرض",
   "members.credit.title": "اجازهٔ قرض · {name}",
   "members.credit.inherit": "مطابق نقش",
@@ -5239,7 +5229,7 @@ const fa: Partial<Record<Key, string>> = {
   "invite.link.editorDisclosure":
     "ویرایشگرها می‌توانند در این کاتا ثبت اضافه، ویرایش و حذف کنند. در حساب‌های مشترک، ثبت‌های طرف مقابل را تأیید یا رد (نهایی) و حساب مشترک را قطع هم می‌توانند.",
   "invite.link.managerDisclosure":
-    "مدیر می‌تواند دفتر، اعضا و حد قرض را مدیریت کند. فقط مالک می‌تواند مدیر تعیین کند، مالکیت را انتقال دهد یا این کاتا را بایگانی کند.",
+    "مدیر می‌تواند دفتر، اعضا و حد قرض را مدیریت کند. فقط مالک می‌تواند مدیر تعیین کند، مالکیت را انتقال دهد یا این کاتا را حذف کند.",
   "invite.link.clerkDisclosure":
     "ثبت‌کننده‌ها می‌توانند ثبت تازه اضافه کنند اما هرگز نمی‌توانند سابقه را تغییر دهند یا حذف کنند.",
   "invite.link.ready": "لینک آماده شد",
@@ -5322,7 +5312,7 @@ const fa: Partial<Record<Key, string>> = {
   "ownershipAccept.title": "دعوت برای مالکیت",
   "ownershipAccept.heading": "مالک {name} شوید",
   "ownershipAccept.body":
-    "{inviter} می‌خواهد مالکیت این کاتا را به شما بدهد. شما اعضا، تنظیمات و بایگانی آن را مدیریت خواهید کرد و او به عنوان ویرایشگر می‌ماند. با ایمیلی وارد شوید که برای آن دعوت شده‌اید.",
+    "{inviter} می‌خواهد مالکیت این کاتا را به شما بدهد. شما اعضا و تنظیمات آن را مدیریت خواهید کرد و می‌توانید آن را حذف کنید. او به عنوان ویرایشگر می‌ماند. با ایمیلی وارد شوید که برای آن دعوت شده‌اید.",
   "ownershipAccept.accept": "پذیرفتن مالکیت",
   "ownershipAccept.done": "دعوت مالکیت {name} پذیرفته شد",
   "ownershipAccept.unavailable":
@@ -5374,8 +5364,8 @@ const fa: Partial<Record<Key, string>> = {
   "auditLog.kind.roleChanged": "نقش تغییر کرد",
   "auditLog.kind.memberRevoked": "عضو حذف شد",
   "auditLog.kind.memberLeft": "عضو خارج شد",
-  "auditLog.kind.vaultArchived": "کاتا بایگانی شد",
-  "auditLog.kind.vaultUnarchived": "کاتا از بایگانی خارج شد",
+  "auditLog.kind.vaultArchived": "کاتا حذف شد",
+  "auditLog.kind.vaultUnarchived": "کاتا بازیابی شد",
   "auditLog.kind.transferInitiated": "انتقال مالکیت آغاز شد",
   "auditLog.kind.transferCompleted": "مالکیت منتقل شد",
   "auditLog.kind.local.addedMember": "عضو افزوده شد",
@@ -6434,7 +6424,7 @@ const ps: Record<Key, string> = {
   "account.profile.section": "ستاسو معلومات",
   "account.preferences.section": "غوره توبونه",
   "account.kaatas.section": "کاټې",
-  "account.archived.row": "آرشیف شوې کاټې",
+  "account.archived.row": "ړنګې شوې کاټې",
   "account.save": "بدلونونه خوندي کړئ",
   "account.signin.section": "ننوتل",
   "account.devices.title": "وسیلې",
@@ -6720,7 +6710,7 @@ const ps: Record<Key, string> = {
   "customers.filtered":
     "{direction}: له {total} پېرودونکو څخه {shown} · د پورته ټولو پیسو له ډلې {amount}",
   "customers.noGroupResults": "په دې خوا کې د غوره شویو ډلو پېرودونکي نشته.",
-  "home.fab.blockedArchived": "دا کاټه آرشیف شوې ده. بېرته یې را وګرځوئ یا بله وټاکئ.",
+  "home.fab.blockedArchived": "دا کاټه ړنګه شوې ده. بېرته یې را وګرځوئ یا بله وټاکئ.",
   "home.title": "کاتا.",
   "books.title": "ورځنی دفتر",
   "home.exit.hint": "د وتلو لپاره د بېرته تګ تڼۍ بیا ووهئ.",
@@ -6735,7 +6725,7 @@ const ps: Record<Key, string> = {
   "home.noKaata.subtitle": "د حساب کتاب د پیل لپاره د خپل دوکان کاټه جوړه کړئ.",
   "home.noKaata.create": "کاټه جوړه کړئ",
   "home.noKaata.join": "له شته کاټې سره یوځای شئ",
-  "home.noKaata.archived": "آرشیف شوې کاټې وګورئ ({count})",
+  "home.noKaata.archived": "ړنګې شوې کاټې وګورئ ({count})",
   "common.cancel": "لغوه کړئ",
   "common.ok": "سمه ده",
   "menu.dev.bluetoothTest": "د بلوتوث ازموینه (پراختیا)",
@@ -7261,7 +7251,7 @@ const ps: Record<Key, string> = {
   "entry.by.someone": "بل غړی",
   "entry.invalidAmount": "له صفر څخه لوی مبلغ ولیکئ، تر دوو اعشاري ځایونو پورې",
   "entry.noActiveVault": "فعاله کاټه نشته. د دوام لپاره یوه جوړه کړئ.",
-  "entry.vaultArchived": "دا کاټه آرشیف شوې ده. بېرته یې را وګرځوئ یا بله وټاکئ.",
+  "entry.vaultArchived": "دا کاټه ړنګه شوې ده. بېرته یې را وګرځوئ یا بله وټاکئ.",
   "entry.saved": "راکړه ورکړه خوندي شوه",
   "entry.updated": "راکړه ورکړه تازه شوه",
   "entry.edit.changed":
@@ -7294,8 +7284,8 @@ const ps: Record<Key, string> = {
   "auditLog.kind.roleChanged": "ونډه بدله شوه",
   "auditLog.kind.memberRevoked": "غړی لرې شو",
   "auditLog.kind.memberLeft": "غړی ووت",
-  "auditLog.kind.vaultArchived": "کاټه ارشیف شوه",
-  "auditLog.kind.vaultUnarchived": "کاټه له ارشیفه راوایستل شوه",
+  "auditLog.kind.vaultArchived": "کاټه ړنګه شوه",
+  "auditLog.kind.vaultUnarchived": "کاټه بېرته راوګرځول شوه",
   "auditLog.kind.transferInitiated": "د مالکیت سپارل پیل شول",
   "auditLog.kind.transferCompleted": "مالکیت وسپارل شو",
   "auditLog.kind.local.addedMember": "غړی زیات شو",
@@ -7340,27 +7330,19 @@ const ps: Record<Key, string> = {
   "menu.allKaatas.scan.hint": "له بل ټیلیفون څخه له شته کاټې سره یوځای شئ",
   "menu.allKaatas.switched": "کاټه بدله شوه",
   "menu.allKaatas.switchFailed": "کاټه بدله نه شوه",
-  "menu.allKaatas.archived.show": "آرشیف شوې وښایئ ({count})",
-  "menu.allKaatas.archived.hide": "آرشیف شوې پټې کړئ ({count})",
-  "menu.allKaatas.archived.view": "آرشیف شوې ({count})",
-  "vaultArchived.title": "آرشیف شوې",
-  "vaultArchived.empty": "تراوسه آرشیف شوې کاټې نشته.",
-  "vaultArchived.emptySubtitle": "ټولې کاټې مو بېرته فعالې شوې دي.",
+  "menu.allKaatas.archived.show": "ړنګې شوې وښایئ ({count})",
+  "menu.allKaatas.archived.hide": "ړنګې شوې پټې کړئ ({count})",
+  "menu.allKaatas.archived.view": "ړنګې شوې ({count})",
+  "vaultArchived.title": "ړنګې شوې کاټې",
+  "vaultArchived.empty": "ړنګې شوې کاټې نشته.",
+  "vaultArchived.emptySubtitle": "ړنګه شوې کاټه دلته تر ۳۰ ورځو پورې پاتې کېږي.",
   "vaultArchived.emptyCta": "کاټو ته ستانه شئ",
   "vaultArchived.restoreButton": "بېرته یې را وګرځوئ",
-  "vaultArchived.restoreFromCloud": "له کلاوډ څخه بېرته را وګرځوئ",
-  "vaultArchived.serverAnchoredHint":
-    "په سرور کې ساتل شوې ده؛ د کلاوډ بیک‌اپ له لارې یې بېرته را وګرځوئ",
   "vaultArchived.restoredToast": "{name} بېرته راوګرځول شوه",
   "vaultArchived.restoreFailed": "کاټه بېرته راوګرځول نه شوه",
-  "vaultArchived.unarchiveUnsupported":
-    "د دې کاټې د بېرته راګرځولو لپاره یې له کلاوډ څخه را وګرځوئ",
-  "vaultArchived.archivedAt": "{relative} آرشیف شوې",
-  "vaultArchived.relative.justNow": "همدا اوس",
-  "vaultArchived.relative.minutesAgo": "{n} دقیقې مخکې",
-  "vaultArchived.relative.hoursAgo": "{n} ساعته مخکې",
-  "vaultArchived.relative.daysAgo": "{n} ورځې مخکې",
-  "vaultArchived.relative.monthsAgo": "{n} میاشتې مخکې",
+  "vaultArchived.daysLeft": "د بېرته راګرځولو {n} ورځې پاتې دي",
+  "vaultArchived.lastDay": "د بېرته راګرځولو وروستۍ ورځ",
+  "vaultArchived.onlyHere": "په همدې ټیلیفون کې پاتې ده",
   "vaultPicker.manage": "اوسنۍ کاټه اداره کړئ",
   "menu.sync": "همغږي",
   "menu.sync.never": "تراوسه همغږې شوې نه ده",
@@ -7544,7 +7526,7 @@ const ps: Record<Key, string> = {
   "members.sheet.makeViewer": "کتونکی یې کړئ",
   "members.sheet.makeManager": "سمبالوونکی یې کړئ",
   "members.rolesHelp":
-    "سمبالوونکي کارکوونکي او د پور حدونه سمبالوي. یوازې خاوندان سمبالوونکي ټاکلای، مالکیت سپارلای او دا کاټه ارشیف کولای شي.",
+    "سمبالوونکي کارکوونکي او د پور حدونه سمبالوي. یوازې خاوندان سمبالوونکي ټاکلای، مالکیت سپارلای او دا کاټه ړنګولای شي.",
   "members.credit.action": "د پور د حد واکونه",
   "members.credit.title": "د پور واکونه · {name}",
   "members.credit.inherit": "د ونډې له مخې",
@@ -7579,7 +7561,7 @@ const ps: Record<Key, string> = {
   "ownershipAccept.title": "د مالکیت بلنه",
   "ownershipAccept.heading": "د {name} خاوند شئ",
   "ownershipAccept.body":
-    "{inviter} تاسو ته د دې کاټې مالکیت درسپاري. غړي، امستنې او ارشیف کول به یې تاسو سمبالوئ. هغه به د سمونګر په توګه پاتې شي. په هغه برېښنالیک ننوځئ چې بلنه یې ورته کړې.",
+    "{inviter} تاسو ته د دې کاټې مالکیت درسپاري. غړي او امستنې به یې تاسو سمبالوئ او ړنګولای یې هم شئ. هغه به د سمونګر په توګه پاتې شي. په هغه برېښنالیک ننوځئ چې بلنه یې ورته کړې.",
   "ownershipAccept.accept": "مالکیت ومنئ",
   "ownershipAccept.done": "د {name} د مالکیت بلنه ومنل شوه",
   "ownershipAccept.unavailable":
@@ -7808,7 +7790,7 @@ const ps: Record<Key, string> = {
   "invite.link.editorDisclosure":
     "سمونګر په دې کاټه کې راکړې ورکړې زیاتولای، سمولای او ړنګولای شي. په ګډو حسابونو کې د بل لوري راکړې ورکړې هم منلای یا ردولای شي؛ دا پرېکړه وروستۍ ده. د حساب اړیکه هم پرېکولای شي.",
   "invite.link.managerDisclosure":
-    "مدیران دفتر، غړي او د پور حدونه سمبالولای شي. یوازې خاوند مدیران ټاکلای شي، مالکیت لېږدولای شي یا دا کاټه آرشیف کولای شي.",
+    "مدیران دفتر، غړي او د پور حدونه سمبالولای شي. یوازې خاوند مدیران ټاکلای شي، مالکیت لېږدولای شي یا دا کاټه ړنګولای شي.",
   "invite.link.clerkDisclosure":
     "کارکوونکي نوې راکړې ورکړې زیاتولای شي، خو پخوانۍ مخینه هېڅکله نه شي بدلولای یا ړنګولای.",
   "invite.link.ready": "لینک چمتو دی",
@@ -8145,13 +8127,14 @@ const ps: Record<Key, string> = {
   "vaultSettings.toast.saveFailed": "نوم خوندي نه شو. بیا هڅه وکړئ.",
   "vaultSettings.toast.currencyUpdated": "پیسه بدله شوه",
   "vaultSettings.toast.currencyFailed": "پیسه بدله نه شوه",
-  "vaultSettings.toast.archived": "کاټه آرشیف شوه",
-  "vaultSettings.toast.archiveFailed": "آرشیف کول ناکام شول",
-  "vaultSettings.archive.success": "کاټه آرشیف شوه",
-  "vaultSettings.archive.successSwitched": "{old} آرشیف شوه. {name} ته واوښتئ.",
-  "vaultSettings.archive.successNeedNew": "کاټه آرشیف شوه. د دوام لپاره نوې کاټه جوړه کړئ.",
+  "vaultSettings.toast.archived": "کاټه ړنګه شوه",
+  "vaultSettings.toast.archiveFailed": "ړنګه نه شوه. بیا هڅه وکړئ.",
+  "vaultSettings.archive.success": "کاټه ړنګه شوه. تر ۳۰ ورځو پورې یې بېرته راګرځولای شئ.",
+  "vaultSettings.archive.successSwitched":
+    "{old} ړنګه شوه. تر ۳۰ ورځو پورې یې بېرته راګرځولای شئ. اوس {name} پرانیستې ده.",
+  "vaultSettings.archive.successNeedNew": "کاټه ړنګه شوه. د دوام لپاره نوې کاټه جوړه کړئ.",
   "vaultSettings.archive.successNeedRestore":
-    "کاټه آرشیف شوه. د دوام لپاره یوه کاټه بېرته را وګرځوئ.",
+    "کاټه ړنګه شوه. تر ۳۰ ورځو پورې یې له همدې ځایه بېرته راګرځولای شئ.",
   "vaultSettings.toast.left": "له کاټې ووتئ",
   "vaultSettings.toast.leaveFailed": "وتل ناکام شول",
   "vaultSettings.row.members": "غړي",
@@ -8167,24 +8150,24 @@ const ps: Record<Key, string> = {
   "vaultSettings.row.audit.viewerEmpty": "د فعالیتونو تاریخچه د کتونکو لپاره نه ده چمتو.",
   "vaultSettings.row.transfer": "مالکیت ولېږدوئ",
   "vaultSettings.row.leave": "له کاټې ووځئ",
-  "vaultSettings.row.archive": "کاټه ارشیف کړئ",
-  "vaultSettings.row.unarchive": "کاټه له ارشیفه راوباسئ",
-  "vaultSettings.toast.unarchived": "کاټه له ارشیفه راوایستل شوه",
-  "vaultSettings.toast.unarchiveFailed": "له ارشیفه راوایستل نه شوه. بیا هڅه وکړئ.",
-  "vaultSettings.confirm.archive.title": "دا کاټه ارشیف کړئ؟",
+  "vaultSettings.row.archive": "کاټه ړنګه کړئ",
+  "vaultSettings.row.unarchive": "کاټه بېرته راوګرځوئ",
+  "vaultSettings.toast.unarchived": "کاټه بېرته راوګرځول شوه",
+  "vaultSettings.toast.unarchiveFailed": "بېرته راوګرځول نه شوه. بیا هڅه وکړئ.",
+  "vaultSettings.confirm.archive.title": "دا کاټه ړنګه کړئ؟",
   "vaultSettings.confirm.archive.body":
-    "دا کاټه به له ټولو هغو کسانو پټه شي چې لاسرسی ورته لري. د څو خاوندانو کاټه باید تر بشپړ ړنګېدو مخکې د ټولو خاوندانو له خوا ارشیف شي. د 30 ورځو د مهلت تر تېرېدو وروسته دا کار بېرته نه شي ګرځېدای.",
-  "vaultSettings.confirm.archive.cta": "ارشیف کړئ",
+    "دا کاټه له ټولو هغو کسانو ورکېږي چې لاسرسی ورته لري. تر ۳۰ ورځو پورې یې بېرته راګرځولای شئ. وروسته یې پېرودونکي او ثبتونه د تل لپاره ړنګېږي.",
+  "vaultSettings.confirm.archive.cta": "ړنګه کړئ",
   "vaultSettings.confirm.leave.title": "له دې کاټې ووځئ؟",
   "vaultSettings.confirm.leave.body.owner":
-    "تاسو خاوند یاست. که یوازینی خاوند یاست، درڅخه به وغوښتل شي چې مالکیت بل چا ته وسپارئ یا دا کاټه ارشیف کړئ.",
+    "تاسو خاوند یاست. که یوازینی خاوند یاست، درڅخه به وغوښتل شي چې مالکیت بل چا ته وسپارئ یا دا کاټه ړنګه کړئ.",
   "vaultSettings.confirm.leave.body.member":
     "دې کاټې ته به ستاسو لاسرسی پای ته ورسېږي. خاوند وروسته بیا بلنه درکولای شي.",
   "vaultSettings.confirm.leave.cta": "ووځئ",
   "vaultSettings.leave.lastOwner.title": "تاسو یوازینی خاوند یاست",
   "vaultSettings.leave.lastOwner.body":
-    "که ووځئ، دا کاټه به سمبالوونکی ونه لري. وروسته به نه شئ کولای څوک راوبلئ، امستنې بدلې کړئ یا یې ارشیف کړئ. پر ځای یې ارشیف کړئ، یا لومړی مالکیت یوه غړي ته وسپارئ.",
-  "vaultSettings.leave.lastOwner.archive": "پر ځای یې ارشیف کړئ",
+    "که ووځئ، دا کاټه به سمبالوونکی ونه لري. وروسته به نه شئ کولای څوک راوبلئ، امستنې بدلې کړئ یا یې ړنګه کړئ. پر ځای یې کاټه ړنګه کړئ، یا لومړی مالکیت یوه غړي ته وسپارئ.",
+  "vaultSettings.leave.lastOwner.archive": "پر ځای یې ړنګه کړئ",
   "vaultSettings.leave.lastOwner.transfer": "مالکیت وسپارئ",
   "vaultSettings.leave.lastOwner.cancel": "لغوه کړئ",
   "vaultSettings.confirm.transfer.title": "مالکیت وسپارئ؟",

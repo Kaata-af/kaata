@@ -1,22 +1,18 @@
-// Archived Kaatas — Phase 7 D-ARCHIVED-SCREEN.
+// Deleted Kaatas — Phase 7 D-ARCHIVED-SCREEN.
 //
-// Dedicated landing for all archived vaults, moved out of VaultPickerSheet
-// and ProfileSettingsSheet so the main switching surfaces stay focused
-// on active Kaatas. Entered from a small "Archived (N) >" row in either
-// sheet (only rendered when N >= 1).
+// Dedicated landing for the Kaatas I deleted, moved out of VaultPickerSheet
+// and ProfileSettingsSheet so the main switching surfaces stay focused on
+// active Kaatas. Entered from a small "Deleted (N) >" row in either sheet
+// (only rendered when N >= 1). In code, deleting a Kaata is archiving it.
 //
-// Data model: SELECT id, name, archived_at FROM vaults WHERE archived_at
-// IS NOT NULL ORDER BY archived_at DESC. Restore is routed through
-// vault-router.unarchiveVault() which, for local-CA vaults, emits a
-// vault_setting_set event with key="archived_at" and an empty value;
-// the applier parses "" as null and clears the flag (see
-// lib/projection/vault_settings.ts). Server-anchored vaults currently
-// have no /unarchive endpoint — see unarchiveVault() for the error path.
+// Rows come from listRestorableVaults(): a Kaata can be restored for 30 days,
+// then the server erases it. Restore is routed through
+// vault-router.unarchiveVault().
 //
-// "Restore if there is no active vault" rule: if the user archived
-// their last Kaata and is now restoring one from this screen, set it
-// as the active vault before returning to home. Home's load() would
-// otherwise leave activeVaultId null and prompt the user to create one.
+// "Restore if there is no active vault" rule: if the user deleted their last
+// Kaata and is now restoring one from this screen, set it as the active vault
+// before returning to home. Home's load() would otherwise leave activeVaultId
+// null and prompt the user to create one.
 
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
@@ -29,26 +25,17 @@ import { EmptyState } from "../../components/EmptyState";
 import { ScreenHeader } from "../../components/SettingsScreen";
 import { useToast } from "../../components/Toast";
 import { colors } from "../../lib/colors";
-import { getActiveVaultIdSyncMaybe, getDb, isLimitedVault, setActiveVaultId } from "../../lib/db-tx";
+import { listRestorableVaults } from "../../lib/db";
+import { getActiveVaultIdSyncMaybe, setActiveVaultId } from "../../lib/db-tx";
 import { SETTINGS_ROW_MIN_HEIGHT, SETTINGS_ROW_PADDING_X } from "../../lib/design-tokens";
 import { rowDir, textDir, useIsRTL } from "../../lib/direction";
 import { fonts } from "../../lib/fonts";
 import { t } from "../../lib/i18n";
+import { restoreDaysLeft } from "../../lib/kaata-deletion";
 import { icon } from "../../lib/tokens";
-import { unarchiveVault, UnarchiveNotSupportedError } from "../../lib/vault-router";
+import { unarchiveVault } from "../../lib/vault-router";
 
-type ArchivedRow = {
-  id: string;
-  name: string;
-  archived_at: number;
-  // UX-fix #2: server-anchored rows can't be unarchived from the client
-  // (no backend endpoint). We surface this in-row with a "Restore from
-  // cloud" label + disabled state instead of letting the user tap-and-
-  // fail. Computed from vaults.vault_trust_anchor_pubkey IS NULL during
-  // the initial SELECT so we don't have to round-trip per-row at render
-  // time.
-  serverAnchored: boolean;
-};
+type DeletedRow = Awaited<ReturnType<typeof listRestorableVaults>>[number];
 
 export default function VaultArchivedScreen() {
   const router = useRouter();
@@ -56,31 +43,10 @@ export default function VaultArchivedScreen() {
   const toast = useToast();
 
   const [loaded, setLoaded] = useState(false);
-  const [rows, setRows] = useState<ArchivedRow[]>([]);
+  const [rows, setRows] = useState<DeletedRow[]>([]);
   const [restoringId, setRestoringId] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    const db = await getDb();
-    const res = await db.getAllAsync<{
-      id: string;
-      name: string;
-      archived_at: number;
-      vault_trust_anchor_pubkey: string | null;
-    }>(
-      `SELECT id, name, archived_at, vault_trust_anchor_pubkey
-         FROM vaults
-        WHERE archived_at IS NOT NULL
-        ORDER BY archived_at DESC`,
-    );
-    setRows(
-      res.filter((r) => !isLimitedVault(r.id)).map((r) => ({
-        id: r.id,
-        name: r.name,
-        archived_at: r.archived_at,
-        serverAnchored: r.vault_trust_anchor_pubkey == null || r.vault_trust_anchor_pubkey === "",
-      })),
-    );
-  }, []);
+  const load = useCallback(async () => setRows(await listRestorableVaults()), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -98,8 +64,8 @@ export default function VaultArchivedScreen() {
     };
   }, [load]);
 
-  async function onRestore(row: ArchivedRow) {
-    if (restoringId || isLimitedVault(row.id)) return;
+  async function onRestore(row: DeletedRow) {
+    if (restoringId) return;
     setRestoringId(row.id);
     try {
       await unarchiveVault(row.id);
@@ -123,15 +89,7 @@ export default function VaultArchivedScreen() {
       toast.push(t("vaultArchived.restoredToast", { name: row.name }), "success");
     } catch (err) {
       if (__DEV__) console.warn("[vault/archived] restore failed", err);
-      // vault-router throws a typed error for server-anchored vaults
-      // that have no unarchive endpoint; surface the i18n string. Use
-      // instanceof rather than a message regex so a future error-
-      // message rewrite doesn't silently break the branch.
-      if (err instanceof UnarchiveNotSupportedError) {
-        toast.push(t("vaultArchived.unarchiveUnsupported"), "error");
-      } else {
-        toast.push(t("vaultArchived.restoreFailed"), "error");
-      }
+      toast.push(t("vaultArchived.restoreFailed"), "error");
     } finally {
       setRestoringId(null);
     }
@@ -164,8 +122,8 @@ export default function VaultArchivedScreen() {
 
       {rows.length === 0 ? (
         // UX-fix #3: the user lands here either by restoring the last
-        // archived Kaata (success!) or by deep-link with nothing to
-        // restore. The bare "No archived Kaatas yet." copy stranded the
+        // deleted Kaata (success!) or by deep-link with nothing to
+        // restore. The bare "No deleted Kaatas." copy stranded the
         // user — add a small subtitle + an explicit "Back to Kaatas" CTA
         // so they have a forward path without hunting for the header
         // chevron. Tap dismisses this screen (router.back which lands on
@@ -185,7 +143,7 @@ export default function VaultArchivedScreen() {
               />
             }
             isRTL={isRTL}
-            icon="archive-outline"
+            icon="trash-outline"
           />
         </View>
       ) : (
@@ -194,7 +152,7 @@ export default function VaultArchivedScreen() {
           keyExtractor={(r) => r.id}
           contentContainerStyle={styles.listContent}
           renderItem={({ item }) => (
-            <ArchivedListRow
+            <DeletedListRow
               row={item}
               isRTL={isRTL}
               busy={restoringId === item.id}
@@ -208,32 +166,24 @@ export default function VaultArchivedScreen() {
   );
 }
 
-function ArchivedListRow(props: {
-  row: ArchivedRow;
+function DeletedListRow(props: {
+  row: DeletedRow;
   isRTL: boolean;
   busy: boolean;
   anyBusy: boolean;
   onRestore: () => void;
 }) {
   const { row, isRTL, busy, anyBusy, onRestore } = props;
-  const subLabel = t("vaultArchived.archivedAt", {
-    relative: formatRelative(row.archived_at),
-  });
-  // UX-fix #2: server-anchored rows surface a "Restore from cloud"
-  // affordance instead of a "Restore" button that always fails. Disabled
-  // until the cloud-restore flow exists; the inline subtitle below
-  // doubles as the explanation so the user doesn't have to tap and
-  // see a toast to learn why nothing happens. Local-CA rows behave
-  // exactly as before — primary Restore action, optimistic dropout
-  // from the list on success.
-  const restoreDisabled = anyBusy || row.serverAnchored;
-  const restoreLabel = row.serverAnchored
-    ? t("vaultArchived.restoreFromCloud")
-    : t("vaultArchived.restoreButton");
+  const days = restoreDaysLeft(row.archived_at);
+  const left =
+    days > 1
+      ? t("vaultArchived.daysLeft", { n: days })
+      : // Past the 30 days, only a Kaata the server never had is still listed.
+        t(days === 1 ? "vaultArchived.lastDay" : "vaultArchived.onlyHere");
   return (
     <View style={[styles.row, rowDir(isRTL)]}>
       <Ionicons
-        name="archive-outline"
+        name="trash-outline"
         size={icon.row}
         color={colors.textMuted}
         style={isRTL ? { marginLeft: 14 } : { marginRight: 14 }}
@@ -243,44 +193,19 @@ function ArchivedListRow(props: {
           {row.name}
         </Text>
         <Text style={[styles.rowSub, textDir(isRTL)]} numberOfLines={1}>
-          {row.serverAnchored ? t("vaultArchived.serverAnchoredHint") : subLabel}
+          {left}
         </Text>
       </View>
-      {/* The list CTA. The fill/outline split is LOAD-BEARING and survives the
-          migration: a restorable kaata keeps its filled bgMuted pill (`muted`),
-          a server-anchored one renders as the bordered outline (`secondary`) —
-          "not available from this phone", said by shape rather than by greying
-          it out like a broken control. Collapsing both into one variant plus
-          opacity made the two states indistinguishable. The in-row spinner is
-          `loading`; Button's a11y label defaults to the same restoreLabel. */}
       <Button
-        label={restoreLabel}
+        label={t("vaultArchived.restoreButton")}
         onPress={onRestore}
-        variant={row.serverAnchored ? "secondary" : "muted"}
+        variant="muted"
         size="pill"
-        disabled={restoreDisabled}
+        disabled={anyBusy}
         loading={busy}
       />
     </View>
   );
-}
-
-// Humanized relative formatter — uses the standard wall-clock millisecond
-// call directly per the task contract. Kept local rather than hoisted
-// because audit-log uses its own i18n key namespace (auditLog.*) while
-// this screen uses vaultArchived.* — sharing would just shove a
-// key-switching parameter through the helper.
-function formatRelative(epochMs: number): string {
-  const diff = Date.now() - epochMs;
-  if (diff < 60_000) return t("vaultArchived.relative.justNow");
-  const minutes = Math.floor(diff / 60_000);
-  if (minutes < 60) return t("vaultArchived.relative.minutesAgo", { n: minutes });
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return t("vaultArchived.relative.hoursAgo", { n: hours });
-  const days = Math.floor(hours / 24);
-  if (days < 30) return t("vaultArchived.relative.daysAgo", { n: days });
-  const months = Math.floor(days / 30);
-  return t("vaultArchived.relative.monthsAgo", { n: months });
 }
 
 const styles = StyleSheet.create({

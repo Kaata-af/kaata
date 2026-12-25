@@ -463,8 +463,7 @@ const mocks: Record<string, any> = {
     getAppMeta: async (key: string) => metadata.get(key) ?? null,
     getLocalSelf: async () => ({ id: "self", name: "Self", shop_name: vault }),
     listActiveVaults: async () => (vault ? [{ id: vault, name: vault, currency: "AFN" }] : []),
-    listAllVaultsIncludingArchived: async () =>
-      vault ? [{ id: vault, name: vault, currency: "AFN", archived: false }] : [],
+    listRestorableVaults: async () => [],
     listCurrencyBalanceSummaries: async () => [
       {
         currency: selectedCurrency,

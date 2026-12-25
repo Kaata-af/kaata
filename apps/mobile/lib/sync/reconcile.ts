@@ -44,6 +44,7 @@ import {
   isLimitedVault,
   refreshAccountIdCache,
 } from "../db-tx";
+import { restorableSince } from "../kaata-deletion";
 import { createVaultOnServer, listVaults } from "../vault-api";
 import { SessionExpiredError, SyncTimeoutError, SyncTransientError } from "./errors";
 import { pullEvents } from "./pull";
@@ -324,9 +325,10 @@ export async function ensureVaultRegistered(vaultId: string): Promise<void> {
 // Reconcile registrations, then pull+push every registered or joined vault that still
 // needs it — EXCLUDING the active vault (the scheduler's per-tick syncOnce
 // already covers it, so syncing it here would just double request volume). A
-// vault is swept if it's non-archived OR still has unacked outbox rows (so an
-// archived vault with pending tallies drains to the server before any purge,
-// without re-syncing fully-acked archived vaults forever). Best-effort and
+// vault is swept if it's non-archived, was archived in the last 30 days (its
+// owner can restore it on the web or another phone, and only a pull tells this
+// one) OR still has unacked outbox rows (so an archived vault with pending
+// tallies drains to the server before any purge). Best-effort and
 // self-contained: it swallows per-vault errors so the scheduler can
 // fire-and-forget it without touching its backoff state.
 export async function fullBackupSweep(): Promise<void> {
@@ -389,6 +391,7 @@ export async function fullBackupSweep(): Promise<void> {
           )
           AND (
             v.archived_at IS NULL
+            OR v.archived_at > ?
             OR EXISTS (
               SELECT 1 FROM event_log e
                WHERE e.vault_id = v.id
@@ -403,6 +406,7 @@ export async function fullBackupSweep(): Promise<void> {
            WHERE a.key = 'server_archived_probe:' || v.id AND a.value = '1'
         )`,
     ...memberIds,
+    restorableSince(),
   );
 
   const activeId = getActiveVaultIdSyncMaybe();

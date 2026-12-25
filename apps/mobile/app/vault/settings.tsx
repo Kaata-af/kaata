@@ -49,14 +49,13 @@ import {
   SectionHeader,
 } from "../../components/SettingsScreen";
 import { queuePendingToast, useToast } from "../../components/Toast";
-import { appendVaultSettingSet } from "../../lib/event-log";
 import {
   archiveVaultRouted,
   changeVaultCurrencySettings,
   CurrencySettingsChangedError,
   changeVaultName,
-  isLocalCAVault,
   leaveVaultRouted,
+  unarchiveVault,
 } from "../../lib/vault-router";
 import { colors } from "../../lib/colors";
 import {
@@ -92,7 +91,7 @@ import {
   countArchivedPeople,
   getAppMeta,
   listActiveVaults,
-  listAllVaultsIncludingArchived,
+  listRestorableVaults,
   setAppMeta,
 } from "../../lib/db";
 import { resolveAccountIdCandidates } from "../../lib/effective-account";
@@ -841,11 +840,7 @@ export default function VaultSettingsScreen() {
       // the user just intentionally archived this vault). Only land on
       // /vault/new when the archived list is empty too.
       await clearActiveVaultId();
-      const archivedCount = await db.getFirstAsync<{ n: number }>(
-        `SELECT COUNT(*) AS n FROM vaults WHERE archived_at IS NOT NULL`,
-      );
-      const archivedAvailable = (archivedCount?.n ?? 0) > 0;
-      if (archivedAvailable) {
+      if ((await listRestorableVaults()).length > 0) {
         queuePendingToast(t("vaultSettings.archive.successNeedRestore"), "success");
         router.replace("/vault/archived");
         return;
@@ -863,28 +858,11 @@ export default function VaultSettingsScreen() {
     }
   }
 
-  // Unarchive a previously-archived vault. For local-CA vaults, emit a
-  // vault_setting_set event with key="archived_at" and value="" (the
-  // applier parses "" as null → clears archived_at). For server-anchored
-  // vaults, the operation is presently not supported by the backend so we
-  // surface a clear error toast instead of failing silently.
   async function onUnarchive() {
     if (!vault || !canArchive) return;
     setBusy("archive");
     try {
-      const local = await isLocalCAVault(vault.id);
-      if (!local) {
-        // Server-anchored vaults can't be unarchived from the client
-        // without a backend endpoint that doesn't exist yet. Surface
-        // the limitation rather than failing silently.
-        toast.push(t("vaultSettings.toast.unarchiveFailed"), "error");
-        return;
-      }
-      await appendVaultSettingSet({
-        targetVaultId: vault.id,
-        key: "archived_at",
-        value: "",
-      });
+      await unarchiveVault(vault.id);
       setVault({ ...vault, archived_at: null });
       toast.push(t("vaultSettings.toast.unarchived"), "success");
     } catch (err) {
@@ -987,8 +965,7 @@ export default function VaultSettingsScreen() {
           router.replace("/");
         } else {
           await clearActiveVaultId();
-          const anyArchived = (await listAllVaultsIncludingArchived()).some((v) => v.archived);
-          if (anyArchived) {
+          if ((await listRestorableVaults()).length > 0) {
             router.replace("/vault/archived");
           } else {
             // No kaatas left → home's "no kaatas yet" screen.
@@ -1343,7 +1320,7 @@ export default function VaultSettingsScreen() {
                   prop. */}
               {vault.archived_at == null ? (
                 <NavRow
-                  icon="archive-outline"
+                  icon="trash-outline"
                   label={t("vaultSettings.row.archive")}
                   onPress={() => setArchiveConfirm(true)}
                   isRTL={isRTL}
@@ -1354,7 +1331,7 @@ export default function VaultSettingsScreen() {
                 />
               ) : (
                 <NavRow
-                  icon="archive-outline"
+                  icon="arrow-undo-outline"
                   label={t("vaultSettings.row.unarchive")}
                   onPress={onUnarchive}
                   isRTL={isRTL}

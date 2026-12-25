@@ -29,6 +29,7 @@ import {
   leaveVault as apiLeaveVault,
   patchVault as apiPatchVault,
   transferOwnership as apiTransferOwnership,
+  unarchiveVault as apiUnarchiveVault,
 } from "./vault-api";
 import type { VaultRole } from "./events";
 import {
@@ -283,6 +284,18 @@ export async function changeVaultCurrencySettings(
 }
 
 // ---------- archive ----------
+// The app calls this deleting a Kaata. It can be restored for 30 days.
+
+// No event mirrors the server's answer for a server-anchored vault.
+async function mirrorArchivedAt(vaultId: string, archivedAt: number | null): Promise<void> {
+  const db = await getDb();
+  await db.runAsync(
+    "UPDATE vaults SET archived_at = ?, updated_at = ? WHERE id = ?",
+    archivedAt,
+    Date.now(),
+    vaultId,
+  );
+}
 
 /**
  * Routes vault archival. For local-CA: emit vault_setting_set with key
@@ -306,6 +319,7 @@ export async function archiveVaultRouted(vaultId: string): Promise<VaultOpResult
     return { kind: "local", eventId: event_id };
   }
   await apiArchiveVault(vaultId);
+  await mirrorArchivedAt(vaultId, Date.now());
   return { kind: "server" };
 }
 
@@ -319,22 +333,9 @@ export async function archiveVaultRouted(vaultId: string): Promise<VaultOpResult
  * time, and old VMCs at the pre-archive epoch will stay rejected which
  * is the correct security posture).
  *
- * For server-anchored vaults (vault_trust_anchor_pubkey IS NULL) the
- * backend does not currently expose POST /v1/vaults/:id/unarchive — the
- * archive endpoint is one-way. Throw a typed error so callers can
- * surface a clear "Restore from cloud" hint instead of silently
- * succeeding (which would lie to the user — the row stays archived on
- * the server).
+ * For server-anchored vaults, POST /v1/vaults/:id/unarchive does the same
+ * until the server has erased the vault, 30 days after it was archived.
  */
-export class UnarchiveNotSupportedError extends Error {
-  readonly vaultId: string;
-  constructor(vaultId: string) {
-    super(`unarchive_not_supported: ${vaultId}`);
-    this.name = "UnarchiveNotSupportedError";
-    this.vaultId = vaultId;
-  }
-}
-
 export async function unarchiveVault(vaultId: string): Promise<VaultOpResult> {
   if (await isLocalCAVault(vaultId)) {
     const { event_id } = await appendVaultSettingSet({
@@ -346,7 +347,9 @@ export async function unarchiveVault(vaultId: string): Promise<VaultOpResult> {
     });
     return { kind: "local", eventId: event_id };
   }
-  throw new UnarchiveNotSupportedError(vaultId);
+  await apiUnarchiveVault(vaultId);
+  await mirrorArchivedAt(vaultId, null);
+  return { kind: "server" };
 }
 
 // ---------- leave ----------

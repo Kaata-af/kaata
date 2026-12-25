@@ -207,7 +207,7 @@ export function VaultPickerSheet(props: {
                 <>
                   <View style={styles.sectionGap} />
                   <PickerItem
-                    icon="archive-outline"
+                    icon="trash-outline"
                     iconColor={colors.textMuted}
                     label={t("menu.allKaatas.archived.view", {
                       count: archivedCount,
