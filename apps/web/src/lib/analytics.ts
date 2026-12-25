@@ -28,7 +28,9 @@ const ACQUISITION_SOURCES = new Set(["facebook_ads", "organic_posts", "bill_shar
 type Store = "play" | "appstore";
 
 function canTrack(pathname: string): boolean {
-  return !/^\/(?:app|admin|i|v|v2|v3|t|v1\/(?:shared|tabs))(?:\/|$)/i.test(pathname);
+  return !/^\/(?:(?:af|fa|ps|en)\/)?(?:app|admin|i|v|v2|v3|t|v1\/(?:shared|tabs))(?:\/|$)/i.test(
+    pathname,
+  );
 }
 
 function explicitSource(search: string): string {
@@ -208,10 +210,15 @@ export function fireStoreClick(store: Store): void {
 // Fire-and-forget POST to /v1/visit. sendBeacon is more reliable than
 // fetch — survives page-unload, doesn't race with React unmounts. Fetch
 // (keepalive) is the fallback on the handful of browsers without it.
+//
+// The body is JSON but goes out as plain text. A JSON type makes the browser
+// ask the API first, and sendBeacon always asks with credentials, which the
+// API's open CORS answer may not allow. The browser then dropped every visit
+// without a word, and sendBeacon still said it had been sent.
 function postBeacon(payload: Record<string, string>): void {
   const body = JSON.stringify(payload);
   try {
-    const blob = new Blob([body], { type: "application/json" });
+    const blob = new Blob([body], { type: "text/plain;charset=UTF-8" });
     if (navigator.sendBeacon && navigator.sendBeacon(`${BACKEND_URL}/v1/visit`, blob)) {
       return;
     }
@@ -220,7 +227,7 @@ function postBeacon(payload: Record<string, string>): void {
   }
   fetch(`${BACKEND_URL}/v1/visit`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "text/plain;charset=UTF-8" },
     body,
     keepalive: true,
   }).catch(() => {

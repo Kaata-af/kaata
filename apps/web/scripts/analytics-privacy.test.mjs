@@ -28,6 +28,8 @@ function fixture(pathname, search, referrer = "", providerToken = "") {
   const navigator = {
     sendBeacon(url, body) {
       assert.equal(url, "https://api.example.test/v1/visit");
+      // Any other type asks the API first, and the browser drops the visit.
+      assert.equal(body.type, "text/plain;charset=utf-8");
       beacons.push(body.text().then(JSON.parse));
       return true;
     },
@@ -55,7 +57,19 @@ function fixture(pathname, search, referrer = "", providerToken = "") {
 }
 
 test("capability routes never send marketing beacons or set an acquisition source", () => {
-  for (const route of ["i", "v", "v2", "v3", "V3", "t", "v1/shared", "v1/tabs"]) {
+  for (const route of [
+    "i",
+    "v",
+    "v2",
+    "v3",
+    "V3",
+    "t",
+    "v1/shared",
+    "v1/tabs",
+    "ps/i",
+    "af/v3",
+    "en/app",
+  ]) {
     const app = fixture("/" + route + "/private-capability", "?secret=private-ticket&s=campaign");
     app.exports.fireVisitOnce();
     app.exports.fireStoreClick("play");
@@ -66,7 +80,7 @@ test("capability routes never send marketing beacons or set an acquisition sourc
 });
 
 test("public routes retain the campaign slug and strip other query and referrer details", async () => {
-  for (const pathname of ["/download", "/v2-news/article"]) {
+  for (const pathname of ["/download", "/v2-news/article", "/ps", "/af/hawala"]) {
     const app = fixture(
       pathname,
       "?s=campaign&secret=example-secret",
