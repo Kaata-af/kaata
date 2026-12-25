@@ -1,4 +1,5 @@
 import { Archive, UsersRound } from "lucide-react";
+import type { CSSProperties } from "react";
 import { formatBillDate } from "../../lib/customer-dates";
 import { useI18n } from "../../lib/i18n";
 import { metalUnitLabel } from "../../lib/mobile-domain";
@@ -8,6 +9,9 @@ import { FilterChip, FilterMenu, listCopy, MoreMenu, SearchField } from "./ListT
 import { MenuChoices } from "./MenuSheet";
 import { Icon } from "./WorkspaceUI";
 import { workspaceCopy } from "./copy";
+import { PickMark, SelectButton } from "./SelectionPanel";
+import { selectionCopy } from "./selection-copy";
+import { useHoldToSelect, type Selection } from "./use-selection";
 import {
   money,
   personBalances,
@@ -45,6 +49,8 @@ type PeoplePaneProps = {
   archivedCount: number;
   hasPeople: boolean;
   selectedId: string | null;
+  // Missing while a customer is open, and for anyone who cannot remove people.
+  selection?: Selection;
   canManageGroups: boolean;
   onAdd?: () => void;
   onQueryChange: (query: string) => void;
@@ -71,6 +77,7 @@ export function PeoplePane({
   archivedCount,
   hasPeople,
   selectedId,
+  selection,
   canManageGroups,
   onAdd,
   onQueryChange,
@@ -85,6 +92,8 @@ export function PeoplePane({
   const c = workspaceCopy[lang];
   const groups = customerGroupCopy[lang];
   const showManageGroups = canManageGroups && customerGroups !== undefined;
+  const picking = !!selection?.active;
+  const hold = useHoldToSelect(selection);
   const labels = columns[lang];
   const groupOptions = customerGroups?.length
     ? [
@@ -96,6 +105,43 @@ export function PeoplePane({
   const activeGroup = groupFilter
     ? groupOptions.find((option) => option.value === groupFilter)
     : undefined;
+
+  const hasMore = !archived && (showManageGroups || archivedCount > 0);
+  const moreMenu = (
+    <MoreMenu>
+      {(close) => (
+        <>
+          {showManageGroups && (
+            <button
+              type="button"
+              className="nav-menu-row"
+              onClick={() => {
+                close();
+                onManageGroups();
+              }}
+            >
+              <UsersRound aria-hidden="true" />
+              {groups.manage}
+            </button>
+          )}
+          {archivedCount > 0 && (
+            <button
+              type="button"
+              className="nav-menu-row"
+              onClick={() => {
+                close();
+                onToggleArchived();
+              }}
+            >
+              <Archive aria-hidden="true" />
+              <span className="nav-menu-text">{groups.archived}</span>
+              <small>{archivedCount}</small>
+            </button>
+          )}
+        </>
+      )}
+    </MoreMenu>
+  );
 
   function resetFilters() {
     onFilterChange("all");
@@ -179,40 +225,11 @@ export function PeoplePane({
             )}
           </FilterMenu>
         )}
-        {!archived && (showManageGroups || archivedCount > 0) && (
-          <MoreMenu>
-            {(close) => (
-              <>
-                {showManageGroups && (
-                  <button
-                    type="button"
-                    className="nav-menu-row"
-                    onClick={() => {
-                      close();
-                      onManageGroups();
-                    }}
-                  >
-                    <UsersRound aria-hidden="true" />
-                    {groups.manage}
-                  </button>
-                )}
-                {archivedCount > 0 && (
-                  <button
-                    type="button"
-                    className="nav-menu-row"
-                    onClick={() => {
-                      close();
-                      onToggleArchived();
-                    }}
-                  >
-                    <Archive aria-hidden="true" />
-                    <span className="nav-menu-text">{groups.archived}</span>
-                    <small>{archivedCount}</small>
-                  </button>
-                )}
-              </>
-            )}
-          </MoreMenu>
+        {(selection || hasMore) && (
+          <div className="workspace-more workspace-tools">
+            {selection && <SelectButton selection={selection} className="wide-screens" />}
+            {hasMore && moreMenu}
+          </div>
         )}
         {!archived && activeGroup && (
           <div className="workspace-chips">
@@ -238,19 +255,48 @@ export function PeoplePane({
               </span>
             )}
           </div>
-          <ul className="people-pane-list" role="list">
-            {people.map((person) => {
+          <ul
+            className="people-pane-list"
+            role="list"
+            data-picking={picking || undefined}
+            {...hold}
+          >
+            {people.map((person, row) => {
               const badge = sharingBadge(person);
+              const id = person.relationship_id;
+              const picked = picking && selection.ids.has(id);
               return (
-                <li key={person.relationship_id}>
+                <li
+                  key={id}
+                  data-pick={selection ? id : undefined}
+                  data-picked={picked || undefined}
+                  style={{ "--pick-order": row } as CSSProperties}
+                >
+                  {selection && !picking && (
+                    <button
+                      type="button"
+                      className="pick-handle"
+                      // The list's own Select button does the same with a keyboard.
+                      tabIndex={-1}
+                      aria-label={`${selectionCopy[lang].select} · ${person.name}`}
+                      onClick={() => selection.start(id)}
+                    />
+                  )}
                   <button
                     type="button"
                     className="people-pane-row"
-                    aria-pressed={selectedId === person.relationship_id}
-                    onClick={(event) => onSelect(person.relationship_id, event.currentTarget)}
+                    {...(picking
+                      ? { role: "checkbox", "aria-checked": picked }
+                      : { "aria-pressed": selectedId === id })}
+                    onClick={(event) =>
+                      picking
+                        ? selection.toggle(id, event.shiftKey)
+                        : onSelect(id, event.currentTarget)
+                    }
                   >
-                    <span className="people-pane-avatar" aria-hidden="true">
-                      {Array.from(person.name.trim())[0]?.toLocaleUpperCase(lang)}
+                    <span className="people-pane-avatar pick-slot" aria-hidden="true">
+                      <span>{Array.from(person.name.trim())[0]?.toLocaleUpperCase(lang)}</span>
+                      {selection && <PickMark />}
                     </span>
                     <span className="people-pane-identity">
                       <strong>

@@ -50,6 +50,7 @@
   list-style: none;
 }
 .people-pane-list > li {
+  position: relative;
   content-visibility: auto;
   contain-intrinsic-size: auto 61px;
 }
@@ -69,7 +70,7 @@
 .people-pane-row:active {
   background: #f5f5f5;
 }
-.people-pane-row[aria-pressed="true"] {
+.people-pane-row:is([aria-pressed="true"], [aria-checked="true"]) {
   background: #f5f5f5;
 }
 .people-pane .people-pane-row:focus-visible {
@@ -82,9 +83,14 @@
   height: 16px;
   color: #a3a3a3;
   transform: rotate(-90deg);
+  transition: opacity 160ms ease;
 }
 .people-pane-row:dir(rtl) > svg {
   transform: rotate(90deg);
+}
+/* A tap picks the row now, it no longer opens it. */
+.people-pane-list[data-picking] .people-pane-row > svg {
+  opacity: 0;
 }
 .people-pane-avatar {
   display: grid;

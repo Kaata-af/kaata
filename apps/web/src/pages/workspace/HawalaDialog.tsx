@@ -1,4 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import {
   ArrowDownLeft,
   ArrowLeftRight,
@@ -10,7 +18,7 @@ import {
   Plus,
 } from "lucide-react";
 import { SelectField } from "../../components/ui/select-field";
-import { useI18n } from "../../lib/i18n";
+import { useI18n, type Lang } from "../../lib/i18n";
 import {
   draftHawalaFace,
   hawalaCommissionCopy,
@@ -39,10 +47,21 @@ import { WebApiError } from "../../lib/web-auth";
 import { loadWebCreditPolicies } from "../../lib/web-credit";
 import { canActInWebBook, limitedWebBook } from "../../lib/web-visibility";
 import {
+  cleanHawalaNote,
+  hawalaChangeNotes,
+  hawalaNoteLanguage,
+  hawalaNoteText,
+  hawalaReference,
+  rememberHawalaNoteLanguage,
+  type HawalaNote,
+  type HawalaNotes,
+} from "../../lib/web-hawala-notes";
+import {
   changeWebHawala,
   createWebHawala,
   hasPendingWebWrite,
   WebLedgerError,
+  type WebEntry,
   type WebLedger,
   type WebPerson,
 } from "../../lib/web-ledger";
@@ -64,6 +83,12 @@ import {
   HawalaVersions,
   type HawalaSummaryRow,
 } from "./HawalaDetails";
+import {
+  HawalaAccountNotes,
+  hawalaNoteCopy,
+  HawalaNoteDialog,
+  HawalaNoteField,
+} from "./HawalaNotes";
 import { exceedsHawalaCredit, reviewHawala, type HawalaReview } from "./hawala-review";
 import { workspaceCopy } from "./copy";
 import { PHONE } from "./use-media";
@@ -175,6 +200,7 @@ export function HawalaPartyFields({
   setChoosing,
   onAddAccount,
   onChange,
+  children,
 }: {
   side: Side;
   party: HawalaParty;
@@ -184,6 +210,7 @@ export function HawalaPartyFields({
   setChoosing: (open: boolean) => void;
   onAddAccount?: (seed: HawalaAccountSeed) => void;
   onChange: (party: HawalaParty) => void;
+  children?: ReactNode;
 }) {
   const { lang } = useI18n();
   const t = hawalaCopy[lang];
@@ -421,6 +448,7 @@ export function HawalaPartyFields({
               {!linked ? t.chooseAccountFirst : settlement === "cash" ? t.cashHint : t.ledgerHint}
             </small>
           </div>
+          {children}
         </>
       )}
     </fieldset>
@@ -484,11 +512,31 @@ export function HawalaDialog({
   } catch {
     invalidFee = true;
   }
+  // A note belongs to the customer it was written for. Settling in cash and
+  // back keeps it, and choosing somebody else starts a new one.
+  const [ownNotes, setOwnNotes] = useState<Partial<Record<Side, HawalaNote>>>({});
+  const noteLanguage = useRef<Lang | null>(null);
+  const [editingNote, setEditingNote] = useState<WebEntry | null>(null);
+  const reference = draft.number.trim();
+  function noteFor(side: Side): HawalaNote {
+    const { relationship_id } = draft[side];
+    return (
+      ownNotes[side] ?? {
+        language: hawalaNoteLanguage(
+          ledger,
+          accounts.find((account) => account.relationship_id === relationship_id),
+        ),
+        reference: true,
+        words: "",
+      }
+    );
+  }
   const [review, setReview] = useState<{
     input: HawalaInput;
     book: WebLedger;
     change?: HawalaChange;
     impacts: HawalaReview;
+    notes?: HawalaNotes;
   } | null>(null);
   const [history, setHistory] = useState(false);
   const [confirmedRevision, setConfirmedRevision] = useState(0);
@@ -558,6 +606,11 @@ export function HawalaDialog({
     setTouched(true);
     setDraft((old) => ({ ...old, ...values }));
   }
+  function changeParty(side: Side, party: HawalaParty) {
+    if (party.relationship_id !== draft[side].relationship_id)
+      setOwnNotes((old) => ({ ...old, [side]: undefined }));
+    change({ [side]: party });
+  }
   const shown: HawalaSummaryRow = {
     ...draft,
     amount_minor: null,
@@ -596,6 +649,29 @@ export function HawalaDialog({
       });
     return () => controller.abort();
   }, [review]);
+
+  // Exactly what each account will say, so the review can show it.
+  function notesFor(input: HawalaInput, impacts: HawalaReview): HawalaNotes | undefined {
+    if (ledger.hawala_notes !== true || !impacts.accounts.length) return;
+    if (correction)
+      return hawalaChangeNotes(
+        ledger,
+        correction.previous,
+        input.number,
+        correction.action,
+        impacts.accounts.map((account) => account.relationship_id),
+      );
+    const notes: HawalaNotes = {};
+    for (const side of sides) {
+      const { relationship_id } = input[side];
+      if (!relationship_id || hawalaSettlement(input[side]) !== "ledger") continue;
+      const note = noteFor(side);
+      notes[relationship_id] =
+        cleanHawalaNote(hawalaNoteText(note, input.number)) ||
+        hawalaReference(note.language, input.number);
+    }
+    return notes;
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -650,7 +726,7 @@ export function HawalaDialog({
         const impacts = reviewHawala(ledger, previous, cancelling ? null : input);
         reviewedAt.current = event.timeStamp;
         setCredit(impacts.accounts.length ? "loading" : "ok");
-        setReview({ input, book: ledger, change, impacts });
+        setReview({ input, book: ledger, change, impacts, notes: notesFor(input, impacts) });
       } catch {
         setError(t.invalid);
       }
@@ -676,9 +752,11 @@ export function HawalaDialog({
           review.input,
           review.change,
           confirmed,
+          review.notes,
         );
       } else {
-        await createWebHawala(review.book, review.input, confirmed);
+        await createWebHawala(review.book, review.input, confirmed, review.notes);
+        if (noteLanguage.current) rememberHawalaNoteLanguage(ledger.vault_id, noteLanguage.current);
       }
     } catch (cause) {
       onSettled();
@@ -712,6 +790,15 @@ export function HawalaDialog({
       submitting.current = false;
     }
   }
+  function stepBack() {
+    if (picker) return setPicker(null);
+    if (history) return setHistory(false);
+    if (!review && !correction) return onClose();
+    if (!review || stale) setCorrection(null);
+    setError("");
+    setReview(null);
+    setCredit("ok");
+  }
   function heading() {
     if (history) return t.history;
     if (cancelling) return t.cancelHawala;
@@ -728,12 +815,12 @@ export function HawalaDialog({
       className="workspace-dialog hawala-dialog"
       data-layout={editing ? "edit" : sharing ? "share" : "single"}
       data-keep={saved ? "false" : touched || undefined}
+      data-steps={1 + [picker, history, correction, review].filter(Boolean).length}
+      data-peek={picker || history || review ? "" : undefined}
       aria-labelledby="hawala-title"
       onCancel={(event) => {
         event.preventDefault();
-        if (adding) return;
-        if (picker) setPicker(null);
-        else if (!busy) onClose();
+        if (!adding && !editingNote && !busy) stepBack();
       }}
     >
       <form onSubmit={submit}>
@@ -793,6 +880,18 @@ export function HawalaDialog({
                   <HawalaImpacts
                     review={review.impacts}
                     calendar={details.calendar ?? settings?.calendar}
+                    notes={review.notes}
+                  />
+                )}
+                {saved && (
+                  <HawalaAccountNotes
+                    ledger={ledger}
+                    hawala={saved.id}
+                    onEdit={
+                      canWrite && canEdit && ledger.hawala_notes === true
+                        ? setEditingNote
+                        : undefined
+                    }
                   />
                 )}
                 {!saved && (
@@ -1074,8 +1173,25 @@ export function HawalaDialog({
                         setPicker((current) => (open ? side : current === side ? null : current))
                       }
                       onAddAccount={canAddAccount ? (seed) => setAdding({ side, seed }) : undefined}
-                      onChange={(party) => change({ [side]: party })}
-                    />
+                      onChange={(party) => changeParty(side, party)}
+                    >
+                      {!correction &&
+                        ledger.hawala_notes === true &&
+                        hawalaSettlement(draft[side]) === "ledger" && (
+                          <HawalaNoteField
+                            label={hawalaNoteCopy[lang].field(draft[side].name)}
+                            hint={hawalaNoteCopy[lang].hint(draft[side].name)}
+                            note={noteFor(side)}
+                            number={reference}
+                            onChange={(note) => {
+                              if (note.language !== noteFor(side).language)
+                                noteLanguage.current = note.language;
+                              setTouched(true);
+                              setOwnNotes((old) => ({ ...old, [side]: note }));
+                            }}
+                          />
+                        )}
+                    </HawalaPartyFields>
                   ))}
                 </div>
               </>
@@ -1179,14 +1295,7 @@ export function HawalaDialog({
                   type="button"
                   className="workspace-button"
                   disabled={busy}
-                  onClick={() => {
-                    if (picker) return setPicker(null);
-                    if (!review && !correction) return onClose();
-                    if (!review || stale) setCorrection(null);
-                    setError("");
-                    setReview(null);
-                    setCredit("ok");
-                  }}
+                  onClick={stepBack}
                 >
                   {review || correction || picker ? t.back : t.cancel}
                 </button>
@@ -1221,12 +1330,18 @@ export function HawalaDialog({
           onRefresh={onRefreshAccounts}
           onClose={() => setAdding(null)}
           onSelect={(account) => {
-            change({
-              [adding.side]: chooseHawalaAccount(draft[adding.side], account, adding.seed),
-            });
+            changeParty(adding.side, chooseHawalaAccount(draft[adding.side], account, adding.seed));
             setPicker((current) => (current === adding.side ? null : current));
             setAdding(null);
           }}
+        />
+      )}
+      {editingNote && (
+        <HawalaNoteDialog
+          ledger={ledger}
+          entry={editingNote}
+          onClose={() => setEditingNote(null)}
+          onRefresh={onRefreshAccounts}
         />
       )}
     </dialog>

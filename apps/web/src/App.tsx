@@ -5,7 +5,7 @@ import { AppOpening } from "./components/AppOpening";
 import { fireVisitOnce } from "./lib/analytics";
 import { dismissWebAppleCallback } from "./lib/web-apple";
 import { cancelPendingWebSignIn, getWebSession } from "./lib/web-auth";
-import { WEB_AUTH_ROUTE_EVENT, isWebAuthPath, preservesWorkspaceScroll } from "./lib/web-routes";
+import { WEB_AUTH_ROUTE_EVENT, isWebAuthPath, isWorkspacePath } from "./lib/web-routes";
 import { CustomerView } from "./pages/CustomerView";
 import { DeleteAccount } from "./pages/DeleteAccount";
 import { Download } from "./pages/Download";
@@ -116,12 +116,9 @@ function ScrollManager() {
   const { hash, pathname, key } = useLocation();
   // A second tap on the current menu destination should scroll there again.
   const landingKey = ["/", "/hawala", "/inventory", "/download"].includes(pathname) ? key : null;
-  const previousPath = useRef<string | undefined>(undefined);
 
   useEffect(() => {
-    const previous = previousPath.current;
-    previousPath.current = pathname;
-    if (preservesWorkspaceScroll(previous, pathname)) return;
+    if (isWorkspacePath(pathname)) return;
     if (hash) {
       const el = document.getElementById(hash.slice(1));
       if (el) {

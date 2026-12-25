@@ -1,11 +1,17 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import { backStack, type BackLayer } from "./back-stack";
 
 // Every workspace dialog already owns a cancel handler that knows when a save
-// is running and when to step back first. A tap outside, or a downward drag on
-// a phone, asks through that same handler. Both are refused once something has
-// been typed, so an unfinished entry is never lost to a stray touch. A dialog
-// that knows better says so with data-keep, for example after it has saved.
+// is running and when to step back first. A tap outside, a downward drag on a
+// phone, or Back in the browser asks through that same handler. A tap and a
+// drag are refused once something has been typed, and Back has to be pressed
+// twice, so an unfinished entry is never lost to a stray touch. A dialog that
+// knows better says so with data-keep, for example after it has saved.
 const sheets = "dialog.workspace-dialog[open], .nav-popover";
+// A dialog with a page address of its own marks itself data-page. One with
+// steps says how deep it is with data-steps, and with data-peek when the step
+// on top, such as a review, can close without losing anything.
+const layers = 'dialog[open]:not([data-page]), .nav-popover[data-state="open"]';
 const grips = ".workspace-dialog-heading, .sheet-grip";
 const controls = "button, a, input, select, textarea, label";
 
@@ -23,11 +29,16 @@ type Drag = {
   velocity: number;
 };
 
-function installDialogGestures(document: Document) {
+function installDialogGestures(document: Document, onHeld: () => void) {
   const view = document.defaultView!;
+  const stack = backStack();
   const phone = view.matchMedia("(max-width: 639px)");
+  const touch = view.matchMedia("(max-width: 639px), (hover: none)");
   const still = view.matchMedia("(prefers-reduced-motion: reduce)");
   const edited = new WeakSet<Element>();
+  const warned = new WeakSet<Element>();
+  const open = new Map<HTMLElement, () => void>();
+  let escaped = -1000;
   let pressed: HTMLDialogElement | null = null;
   let drag: Drag | null = null;
 
@@ -63,11 +74,63 @@ function installDialogGestures(document: Document) {
     );
   }
 
+  // The first Back on unsaved work only says so.
+  const guarded = (sheet: HTMLElement) => locked(sheet) && !warned.has(sheet);
+  function hold(sheet: HTMLElement) {
+    warned.add(sheet);
+    nudge(sheet);
+    onHeld();
+  }
+  function layer(sheet: HTMLElement): BackLayer {
+    const steps = () => Number(sheet.dataset.steps) || 1;
+    return {
+      levels: () => steps() + (guarded(sheet) ? 1 : 0),
+      back: () =>
+        guarded(sheet) && sheet.dataset.peek === undefined ? hold(sheet) : requestClose(sheet),
+    };
+  }
+  function watch() {
+    const found = new Set(document.querySelectorAll<HTMLElement>(layers));
+    for (const [sheet, close] of open)
+      if (!found.has(sheet)) {
+        open.delete(sheet);
+        close();
+      }
+    // With a mouse, a menu beside its button closes with the page. On a touch
+    // screen people press Back to close it.
+    for (const sheet of found)
+      if (!open.has(sheet) && (touch.matches || sheet instanceof view.HTMLDialogElement))
+        open.set(sheet, stack.add(layer(sheet)));
+    stack.update();
+  }
+  // Android hands Back to the open dialog itself, as a trusted cancel or, the
+  // second time, by closing it without asking.
+  function cancel(event: Event) {
+    const sheet = event.target;
+    if (!(sheet instanceof view.HTMLDialogElement) || !event.isTrusted) return;
+    if (event.timeStamp - escaped < 100 || !guarded(sheet)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    hold(sheet);
+    stack.update();
+  }
+  function closed(event: Event) {
+    const sheet = event.target;
+    if (sheet instanceof view.HTMLDialogElement && warned.has(sheet) && sheet.isConnected)
+      requestClose(sheet);
+  }
+  function key(event: KeyboardEvent) {
+    if (event.key === "Escape") escaped = event.timeStamp;
+  }
+
   function changed(event: Event) {
     const field = event.target as Element | null;
     if (!field?.closest || field.matches('[type="search"]')) return;
     const dialog = field.closest("dialog");
-    if (dialog) edited.add(dialog);
+    if (!dialog) return;
+    edited.add(dialog);
+    warned.delete(dialog);
+    stack.update();
   }
   function down(event: PointerEvent) {
     const target = event.target as Element | null;
@@ -151,13 +214,31 @@ function installDialogGestures(document: Document) {
     ["pointerup", up],
     ["pointercancel", up],
     ["click", click],
+    ["cancel", cancel],
+    ["close", closed],
+    ["keydown", key],
   ] as [string, EventListener][];
   for (const [type, listener] of listeners) document.addEventListener(type, listener, true);
+  const arrived = () => void stack.arrived();
+  view.addEventListener("popstate", arrived);
+  const observer = new MutationObserver(watch);
+  observer.observe(document.body, {
+    subtree: true,
+    childList: true,
+    attributeFilter: ["open", "data-state", "data-steps", "data-keep"],
+  });
+  watch();
   return () => {
     for (const [type, listener] of listeners) document.removeEventListener(type, listener, true);
+    view.removeEventListener("popstate", arrived);
+    observer.disconnect();
+    for (const close of open.values()) close();
+    open.clear();
   };
 }
 
-export function useDialogGestures() {
-  useEffect(() => installDialogGestures(document), []);
+export function useDialogGestures(onHeld: () => void) {
+  const held = useRef(onHeld);
+  held.current = onHeld;
+  useEffect(() => installDialogGestures(document, () => held.current()), []);
 }

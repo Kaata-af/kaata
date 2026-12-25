@@ -49,6 +49,11 @@
   grid-area: more;
   justify-self: end;
 }
+.workspace-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 /* A currency choice that stays in sight beside the filters. */
 .workspace-toolbar > .workspace-more[data-slot="select-trigger"] {
   width: auto;
@@ -81,6 +86,10 @@
 }
 
 @media (max-width: 639px) {
+  /* Phones keep these in the bar at the bottom. */
+  .workspace-tools > .workspace-button.wide-screens {
+    display: none;
+  }
   .workspace-toolbar > .workspace-more[data-slot="select-trigger"] {
     height: 40px;
   }

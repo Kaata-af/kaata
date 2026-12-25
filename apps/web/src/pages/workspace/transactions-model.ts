@@ -3,7 +3,14 @@ import {
   type TransactionKind,
   validTransactionDate,
 } from "../../lib/web-transactions";
-import { billNumber, hawalaAmounts, hawalaCopy, type HawalaRecord } from "../../lib/mobile-domain";
+import {
+  billNumber,
+  hawalaAmounts,
+  hawalaCopy,
+  saleCost,
+  type CostCatalog,
+  type HawalaRecord,
+} from "../../lib/mobile-domain";
 import { asciiDigits, csvCell, localDateValue, money } from "./model";
 import type { Lang } from "../../lib/i18n";
 import { workspaceCopy } from "./copy";
@@ -109,6 +116,66 @@ export function transactionsInView(
   rows.sort((a, b) => b.date.localeCompare(a.date) || b.revision - a.revision);
   return { rows, moneyIn, moneyOut, net: moneyIn - moneyOut, commission };
 }
+
+// Lines did not always keep what their product cost on the day of the sale.
+export function lacksCosts(row: Transaction) {
+  return (
+    row.kind === "sale" &&
+    !row.deleted &&
+    !!row.stock?.some((line) => line.unit_cost_minor === undefined)
+  );
+}
+
+// What the rows on the page earned, in their one currency. Goods bought for
+// stock still belong to the shop, so their cost counts on the day they sell.
+// A sale of goods whose cost nobody knows stays out until a cost is added:
+// counting its full price would show earnings the shop never had.
+export function profitOf(rows: readonly DaybookRow[], catalog?: CostCatalog) {
+  const total = {
+    sales: 0n,
+    unknown: 0n,
+    unknownSales: 0,
+    needsCost: false,
+    needsRate: false,
+    cost: 0n,
+    estimated: false,
+    income: 0n,
+    commission: 0n,
+    expenses: 0n,
+    purchases: 0n,
+    stocked: 0n,
+  };
+  for (const row of rows) {
+    const amount = BigInt(row.amount_minor);
+    if ("hawalaId" in row) total.commission += amount;
+    else if (row.kind === "income") total.income += amount;
+    else if (row.kind === "expense") total.expenses += amount;
+    else if (row.kind === "purchase") total[row.stock?.length ? "stocked" : "purchases"] += amount;
+    else {
+      total.sales += amount;
+      if (!row.stock?.length) continue;
+      // Leave the bill out: its typed lines have no cost of their own, like a
+      // sale without products, but its products still do.
+      const { cost, estimated } = saleCost({ currency: row.currency, stock: row.stock }, catalog);
+      if (cost === null) {
+        total.unknown += amount;
+        total.unknownSales++;
+        for (const line of row.stock) {
+          if (line.unit_cost_minor !== undefined) continue;
+          const product = catalog?.get(line.product_id);
+          if (!product?.cost_minor) total.needsCost = true;
+          else if (product.currency !== row.currency) total.needsRate = true;
+        }
+      } else {
+        total.cost += cost;
+        total.estimated ||= estimated;
+      }
+    }
+  }
+  const earned = total.sales - total.unknown - total.cost + total.income + total.commission;
+  return { ...total, profit: earned - total.expenses - total.purchases };
+}
+export type Profit = ReturnType<typeof profitOf>;
 
 export function transactionCSV(rows: readonly DaybookRow[], lang: Lang) {
   const c = workspaceCopy[lang];

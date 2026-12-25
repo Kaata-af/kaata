@@ -1,4 +1,13 @@
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 // kaata's toast system. Visual language pulled from the rest of the bundle:
 // Inter weight ladder, generous padding, monochrome cards with a single colored
@@ -48,11 +57,22 @@ export function useToast(): ToastContextValue {
 }
 
 function ToastViewport({ toasts }: { toasts: Toast[] }) {
+  const viewport = useRef<HTMLDivElement>(null);
+  // An open dialog sits in the browser's top layer. Joining it last puts a
+  // message above the dialog it is about.
+  useLayoutEffect(() => {
+    const element = viewport.current;
+    if (!element?.showPopover) return;
+    if (element.matches(":popover-open")) element.hidePopover();
+    if (toasts.length) element.showPopover();
+  }, [toasts]);
   return (
     <div
+      ref={viewport}
+      popover="manual"
       aria-live="polite"
       // A page with its own bar at the bottom of a phone lifts toasts above it.
-      className="fixed z-50 bottom-[var(--toast-bottom,1rem)] left-4 right-4 sm:left-auto sm:right-6 sm:bottom-6 sm:w-auto sm:max-w-sm flex flex-col gap-2 pointer-events-none"
+      className="fixed inset-auto bottom-[var(--toast-bottom,1rem)] left-4 right-4 z-50 m-0 flex h-auto w-auto flex-col gap-2 overflow-visible border-0 bg-transparent p-0 pointer-events-none sm:bottom-6 sm:left-auto sm:right-6 sm:max-w-sm"
     >
       {toasts.map((t) => (
         <ToastItem key={t.id} toast={t} />

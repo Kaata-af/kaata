@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
+import { ToastProvider } from "../../components/Toast";
 import { I18nProvider } from "../../lib/i18n";
 import type { WebLedger, WebPerson } from "../../lib/web-ledger";
 import {
@@ -408,15 +409,17 @@ test("full visibility preserves independent server restrictions on private write
   const render = (canAmend: boolean, canDelete: boolean) =>
     renderToStaticMarkup(
       <I18nProvider>
-        <EntryHistory
-          vaultID={book.vault_id}
-          entries={[{ ...book.entries[0], read_only: false }]}
-          canAmend={canAmend}
-          canDelete={canDelete}
-          hideTotals={false}
-          onEdit={() => {}}
-          onDelete={() => {}}
-        />
+        <ToastProvider>
+          <EntryHistory
+            ledger={book}
+            entries={[{ ...book.entries[0], read_only: false }]}
+            canAmend={canAmend}
+            canDelete={canDelete}
+            hideTotals={false}
+            onEdit={() => {}}
+            onDelete={() => {}}
+          />
+        </ToastProvider>
       </I18nProvider>,
     );
   const deleting = render(false, true);
@@ -431,26 +434,28 @@ test("full visibility preserves independent server restrictions on private write
 test("a transfer reference replaces the controls for independently editing or deleting its leg", () => {
   const html = renderToStaticMarkup(
     <I18nProvider>
-      <EntryHistory
-        vaultID={book.vault_id}
-        entries={[
-          {
-            ...book.entries[0],
-            read_only: false,
-            note: null,
-            transfer_id: "abcdef123456",
-            transfer_side: "from",
-          },
-        ]}
-        canAmend
-        hideTotals={false}
-        onEdit={() => {}}
-        onDelete={() => {}}
-        peers={{
-          linked: new Map([["abcdef123456", { ...person, name: "Recipient" }]]),
-          open: () => {},
-        }}
-      />
+      <ToastProvider>
+        <EntryHistory
+          ledger={book}
+          entries={[
+            {
+              ...book.entries[0],
+              read_only: false,
+              note: null,
+              transfer_id: "abcdef123456",
+              transfer_side: "from",
+            },
+          ]}
+          canAmend
+          hideTotals={false}
+          onEdit={() => {}}
+          onDelete={() => {}}
+          peers={{
+            linked: new Map([["abcdef123456", { ...person, name: "Recipient" }]]),
+            open: () => {},
+          }}
+        />
+      </ToastProvider>
     </I18nProvider>,
   );
   assert.match(html, /Transfer out #ABCDEF123456/);

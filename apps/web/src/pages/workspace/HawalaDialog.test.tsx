@@ -14,7 +14,7 @@ import {
 } from "../../lib/mobile-domain";
 import { hawalaDescription } from "../../lib/web-hawala-description";
 import type { WebEntry, WebLedger, WebPerson } from "../../lib/web-ledger";
-import { EntryNote, OpenHawala } from "./EntryNote";
+import { EditHawalaNote, EditNoteButton, EntryNote, OpenHawala } from "./EntryNote";
 import { exceedsHawalaCredit, reviewHawala } from "./hawala-review";
 import { HawalaActions } from "./HawalaActions";
 import { HawalaDateField, shamsiDays } from "./HawalaDateField";
@@ -325,6 +325,51 @@ test("a linked tally shows the route above its original reference only with jour
     assert.doesNotMatch(html, /Ahmad|Mahmoud|Herat|button/);
     assert.match(html, /#2107/);
   }
+});
+
+test("the note of a hawala can be edited in the account and on the saved hawala, and nothing else can", () => {
+  const button = (allowed: boolean, posting = entry) =>
+    renderToStaticMarkup(
+      <I18nProvider>
+        <EditHawalaNote.Provider value={allowed ? () => {} : undefined}>
+          <EditNoteButton entry={posting} />
+        </EditHawalaNote.Provider>
+      </I18nProvider>,
+    );
+  assert.match(button(true), /aria-label="Edit note · حواله #2107"/);
+  assert.equal(button(false), "");
+  assert.equal(button(true, { ...entry, hawala_id: null }), "");
+  assert.equal(button(true, { ...entry, is_deleted: true }), "");
+
+  const own = { ...entry, note: "حواله #2107 برای نادر شاه" };
+  const posted = { ...book, people: [senderAccount], entries: [own], hawala_notes: true };
+  const saved = render(row, "", posted);
+  assert.match(saved, /Notes in accounts/);
+  assert.match(saved, /حواله #2107 برای نادر شاه/);
+  assert.match(saved, /aria-label="Edit note · سیلاب"/);
+  for (const locked of [
+    { ...posted, hawala_notes: undefined },
+    { ...posted, role: "clerk" as const },
+    { ...posted, permissions: ["entry.create" as const] },
+  ]) {
+    const html = render(row, "", locked);
+    assert.match(html, /حواله #2107 برای نادر شاه/);
+    assert.doesNotMatch(html, /Edit note/);
+  }
+  assert.doesNotMatch(render(row), /Notes in accounts/);
+});
+
+test("the review shows the exact note of every account, and a cash side has none", () => {
+  const review = reviewHawala({ ...book, people: [senderAccount] }, null, row);
+  const impact = (notes?: Record<string, string>) =>
+    renderToStaticMarkup(
+      <I18nProvider>
+        <HawalaImpacts review={review} notes={notes} />
+      </I18nProvider>,
+    );
+  assert.match(impact({ [relationship_id]: "Hawala #2107 for Nadir" }), /Hawala #2107 for Nadir/);
+  assert.doesNotMatch(impact(), /hawala-impact-note/);
+  assert.doesNotMatch(render(null, "", { ...book, hawala_notes: true }), /hawala-note-field/);
 });
 
 test("hawala descriptions distinguish cash and ledger sides independently of posting direction", () => {

@@ -37,8 +37,31 @@
   padding: 10px 12px;
   transition: background-color 150ms ease;
 }
+.entry-history-row {
+  position: relative;
+}
 .entry-history-row + .entry-history-row {
   border-block-start: 1px solid var(--workspace-line);
+}
+/* While selecting, the row is one checkbox. Rows that cannot go step back. */
+.pick-row {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
+.entry-history-row:has(> .pick-row:active),
+.entry-history-row[data-picked] {
+  background: #f5f5f5;
+}
+.entry-history .pick-row:focus-visible {
+  outline: 2px solid #525252;
+  outline-offset: -2px;
+}
+.entry-history[data-picking] .entry-history-tools {
+  visibility: hidden;
+}
+.entry-history[data-picking] .entry-history-row:not([data-pick]) {
+  opacity: 0.45;
 }
 @media (hover: hover) {
   .entry-history-row:hover {

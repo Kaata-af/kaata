@@ -21,18 +21,22 @@ import { BalanceCard, OtherCurrencies } from "./BalanceOverview";
 import { Cashbook, type CashPlace } from "./Cashbook";
 import { FilterChip, FilterMenu, ListFooter, SearchField } from "./ListToolbar";
 import { MenuChoices } from "./MenuSheet";
+import { ProfitCard } from "./ProfitCard";
 import { ReportLoading } from "./ReportControls";
 import { workspaceCopy } from "./copy";
 import { localDateValue, money } from "./model";
 import { useMediaHistory } from "./TallyMedia";
 import { TransactionDialog, type TransactionEditor } from "./TransactionDialog";
 import { HawalaCash } from "./HawalaCash";
+import { useCatalogCosts } from "./use-catalog-costs";
 import { useHawalaRows } from "./useHawalaRows";
 import { transactionsCopy } from "./transactions-copy";
 import {
   allTransactions,
   hawalaIncomeRows,
   incoming,
+  lacksCosts,
+  profitOf,
   transactionCSV,
   transactionsInView,
   type TransactionFilters,
@@ -183,13 +187,30 @@ export function Transactions({
     () => transactionsInView(daybook, currency, filters, today, lang),
     [daybook, currency, filters, today, lang],
   );
+  const needsCatalog = useMemo(
+    () => canReadCosts && [...records.values()].some(lacksCosts),
+    [canReadCosts, records],
+  );
+  const catalog = useCatalogCosts(session, vaultID, needsCatalog && online, refreshVersion);
+  const waiting = needsCatalog && !catalog;
+  const profit = useMemo(
+    () => (canReadCosts && view ? profitOf(view.rows, catalog ?? undefined) : null),
+    [canReadCosts, view, catalog],
+  );
   const others = useMemo(
     () =>
-      [...used].flatMap((code) => {
-        const other = code !== currency && transactionsInView(daybook, code, filters, today, lang);
-        return other && other.rows.length ? [{ currency: code, amount: other.net }] : [];
-      }),
-    [daybook, used, currency, filters, today, lang],
+      waiting
+        ? []
+        : [...used].flatMap((code) => {
+            const other =
+              code !== currency && transactionsInView(daybook, code, filters, today, lang);
+            if (!other || !other.rows.length) return [];
+            const amount = canReadCosts
+              ? profitOf(other.rows, catalog ?? undefined).profit
+              : other.net;
+            return [{ currency: code, amount }];
+          }),
+    [daybook, used, currency, filters, today, lang, canReadCosts, catalog, waiting],
   );
   const hasActions = access.amend || access.delete;
   const filtered = !!(filters.query || filters.kind || filters.period !== "all");
@@ -312,6 +333,7 @@ export function Transactions({
           transactions={records}
           hawalas={journal.rows ?? noHawalas}
           canReadCosts={canReadCosts}
+          catalog={catalog}
           inputsReady={complete}
           inputsFailed={error || !!journal.error}
           online={online}
@@ -544,11 +566,15 @@ export function Transactions({
                           label={t.moneyOut}
                           amounts={[{ currency, amount: view.moneyOut }]}
                         />
-                        <BalanceCard
-                          side="net"
-                          label={t.net}
-                          amounts={[{ currency, amount: view.net }]}
-                        />
+                        {profit ? (
+                          <ProfitCard profit={profit} currency={currency} waiting={waiting} />
+                        ) : (
+                          <BalanceCard
+                            side="net"
+                            label={t.net}
+                            amounts={[{ currency, amount: view.net }]}
+                          />
+                        )}
                       </div>
                     </div>
                   )}

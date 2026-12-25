@@ -196,7 +196,7 @@
     margin-inline: calc(-1 * var(--workspace-gutter));
     padding: 8px var(--workspace-gutter);
     border-block-end: 1px solid var(--workspace-line);
-    background: var(--workspace-card);
+    background: var(--workspace-bar);
   }
 }
 @media (max-width: 639px) {
@@ -219,8 +219,16 @@
     backdrop-filter: blur(12px);
     box-shadow: 0 4px 20px rgb(0 0 0 / 8%);
   }
-  .workspace-main:has(.person-entry-actions) {
+  .workspace-main:has(.person-overview .person-entry-actions) {
     padding-block-end: calc(88px + env(safe-area-inset-bottom));
+  }
+  .dock .person-entry-actions {
+    position: static;
+    padding: 0;
+    border: 0;
+    background: none;
+    backdrop-filter: none;
+    box-shadow: none;
   }
 }
 @media (max-width: 639px) and (prefers-reduced-transparency: reduce) {

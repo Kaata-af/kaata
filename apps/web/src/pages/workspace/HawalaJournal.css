@@ -74,6 +74,7 @@
 .hawala-row {
   grid-template-areas:
     "tile who   amount"
+    "tile note  amount"
     "tile ref   amount"
     "tile route tools"
     "tile fee   tools";
@@ -138,6 +139,27 @@
 .hawala-row > .hawala-row-fee {
   grid-area: fee;
 }
+.hawala-row > .hawala-row-note {
+  grid-area: note;
+  display: flex;
+  align-items: start;
+  gap: 5px;
+  min-width: 0;
+  color: #404040;
+}
+.hawala-row-note svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin-block-start: 4px;
+  color: #a3a3a3;
+}
+.hawala-row-note > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 .hawala-row .workspace-row-amount {
   grid-area: amount;
 }
@@ -198,6 +220,7 @@
     grid-template-columns: subgrid;
     grid-template-areas:
       "tile ref sender arrow recipient route amount tools"
+      "tile ref note   note  note      route amount tools"
       "tile ref fee    fee   fee       route amount tools";
     column-gap: 14px;
     align-items: start;

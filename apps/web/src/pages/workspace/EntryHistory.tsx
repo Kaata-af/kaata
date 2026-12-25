@@ -1,12 +1,13 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { useI18n, type Lang } from "../../lib/i18n";
 import { metalUnitLabel } from "../../lib/mobile-domain";
-import type { WebEntry } from "../../lib/web-ledger";
-import { EntryNote, type TransferPeers } from "./EntryNote";
+import type { WebEntry, WebLedger } from "../../lib/web-ledger";
+import { EditNoteButton, EntryNote, type TransferPeers } from "./EntryNote";
 import { formatBillDate } from "../../lib/customer-dates";
 import { FilterChip, FilterMenu, SearchField } from "./ListToolbar";
 import { MenuChoices } from "./MenuSheet";
 import { Icon } from "./WorkspaceUI";
+import { selectionCopy } from "./selection-copy";
 import {
   EMPTY_HISTORY_FILTERS,
   filterEntryHistory,
@@ -16,7 +17,10 @@ import {
   type HistoryDatePreset,
 } from "../../lib/web-history";
 import { minorUnits, money } from "./model";
+import { EntriesDock } from "./SelectionDocks";
+import { PickMark, SelectButton } from "./SelectionPanel";
 import { useMediaHistory } from "./TallyMedia";
+import { useHoldToSelect, useSelection } from "./use-selection";
 import "./EntryHistory.css";
 
 const en = {
@@ -126,25 +130,34 @@ const ps: Copy = {
   remove: "ثبت ړنګول",
 };
 const copies: Record<Lang, Copy> = { en, fa, ps };
+
+function writable(entry: WebEntry) {
+  return !entry.read_only && !entry.transfer_id && !entry.hawala_id && entry.disputed_at == null;
+}
 const datePresets: HistoryDatePreset[] = ["all", "today", "last7", "last30", "month", "custom"];
 
 export function EntryHistory({
-  vaultID,
+  ledger,
   entries,
+  actions,
   canAmend,
   canDelete = canAmend,
   onEdit,
   onDelete,
+  onDeleted,
   onExport,
   hideTotals,
   peers,
 }: {
-  vaultID: string;
+  ledger: WebLedger;
   entries: readonly WebEntry[];
+  // The buttons for a new entry, when they share the bar at the bottom.
+  actions?: ReactNode;
   canAmend: boolean;
   canDelete?: boolean;
   onEdit: (entry: WebEntry) => void;
   onDelete: (entry: WebEntry) => void;
+  onDeleted?: (saved: boolean) => void;
   onExport?: () => void;
   hideTotals: boolean;
   peers?: TransferPeers;
@@ -157,7 +170,7 @@ export function EntryHistory({
   const active = historyFiltersActive(filters);
   const whole = useMemo(() => entries.filter((entry) => !entry.is_deleted), [entries]);
   const media = useMediaHistory(
-    vaultID,
+    ledger.vault_id,
     "private",
     whole.map((entry) => entry.id),
     entries,
@@ -177,6 +190,22 @@ export function EntryHistory({
     [whole, filters.currency],
   );
   const matches = useMemo(() => filterEntryHistory(entries, filters), [entries, filters]);
+  const removable = useMemo(
+    () => (canDelete ? whole.filter((row) => writable(row) && row.settled_at == null) : []),
+    [whole, canDelete],
+  );
+  const removableIDs = useMemo(() => new Set(removable.map((entry) => entry.id)), [removable]);
+  const canSelect = removable.length > 0 && !hideTotals;
+  const selection = useSelection({
+    enabled: canSelect,
+    rows: useMemo(() => [...removableIDs], [removableIDs]),
+    inView: useMemo(
+      () => matches.map((entry) => entry.id).filter((entry) => removableIDs.has(entry)),
+      [matches, removableIDs],
+    ),
+  });
+  const picking = selection.active;
+  const hold = useHoldToSelect(canSelect ? selection : undefined);
   const current = matches.filter((entry) => entry.settled_at == null);
   const settled = matches.filter((entry) => entry.settled_at != null);
   const countFormatter = useMemo(() => new Intl.NumberFormat(lang), [lang]);
@@ -196,20 +225,47 @@ export function EntryHistory({
   }, [active, filters.query, filters.currency, filters.preset, filters.from, filters.to]);
 
   const rows = (values: readonly WebEntry[]) =>
-    values.map((entry) => {
+    values.map((entry, row) => {
       const date = formatBillDate(entry.created_at, lang, "gregorian");
       const amount = money(minorUnits(String(entry.amount_afn)));
       const amountLabel = `${amount} ${metalUnitLabel(entry.currency)}`;
       const given = entry.type === "debt";
-      const writable =
-        !entry.read_only && !entry.transfer_id && !entry.hawala_id && entry.disputed_at == null;
+      const pickable = canSelect && removableIDs.has(entry.id);
+      const picked = picking && selection.ids.has(entry.id);
+      const name = `${given ? c.given : c.received} · ${date} · ${amountLabel}`;
       return (
-        <li className="entry-history-row" key={entry.id}>
+        <li
+          className="entry-history-row"
+          key={entry.id}
+          data-pick={pickable ? entry.id : undefined}
+          data-picked={picked || undefined}
+          style={{ "--pick-order": row } as CSSProperties}
+        >
+          {pickable && !picking && (
+            <button
+              type="button"
+              className="pick-handle"
+              tabIndex={-1}
+              aria-label={`${selectionCopy[lang].select} · ${name}`}
+              onClick={() => selection.start(entry.id)}
+            />
+          )}
+          {pickable && picking && (
+            <button
+              type="button"
+              className="pick-row"
+              role="checkbox"
+              aria-checked={picked}
+              aria-label={name}
+              onClick={(event) => selection.toggle(entry.id, event.shiftKey)}
+            />
+          )}
           <span
-            className={`entry-history-direction ${given ? "is-given" : "is-received"}`}
+            className={`entry-history-direction pick-slot ${given ? "is-given" : "is-received"}`}
             aria-hidden="true"
           >
             <Icon name={given ? "up" : "down"} />
+            {pickable && <PickMark />}
           </span>
           <strong className="entry-history-title">{given ? c.given : c.received}</strong>
           <time dateTime={new Date(entry.created_at).toISOString()}>{date}</time>
@@ -227,9 +283,10 @@ export function EntryHistory({
               {amount} <small>{metalUnitLabel(entry.currency)}</small>
             </bdi>
           </strong>
-          <div className="entry-history-tools">
+          <div className="entry-history-tools" inert={picking}>
             {media.button(entry.id)}
-            {writable && (canAmend || canDelete) && (
+            <EditNoteButton entry={entry} />
+            {writable(entry) && (canAmend || canDelete) && (
               <div className="entry-history-controls">
                 {canAmend && (
                   <button
@@ -260,8 +317,13 @@ export function EntryHistory({
       );
     });
 
-  return (
-    <section className="entry-history" aria-labelledby={`${id}-title`}>
+  const history = (
+    <section
+      className="entry-history"
+      aria-labelledby={`${id}-title`}
+      data-picking={picking || undefined}
+      {...hold}
+    >
       <header className="workspace-toolbar">
         <div className="workspace-toolbar-heading">
           <h3 id={`${id}-title`}>{c.history}</h3>
@@ -341,17 +403,22 @@ export function EntryHistory({
             )}
           </FilterMenu>
         )}
-        {onExport && (
-          <button
-            type="button"
-            className="workspace-button collapsible workspace-more"
-            disabled={!whole.length}
-            title={c.export}
-            onClick={onExport}
-          >
-            <Icon name="download" />
-            <span className="workspace-button-text">{c.export}</span>
-          </button>
+        {(canSelect || onExport) && (
+          <div className="workspace-more workspace-tools">
+            {canSelect && <SelectButton selection={selection} className="wide-screens" />}
+            {onExport && (
+              <button
+                type="button"
+                className="workspace-button collapsible"
+                disabled={!whole.length}
+                title={c.export}
+                onClick={onExport}
+              >
+                <Icon name="download" />
+                <span className="workspace-button-text">{c.export}</span>
+              </button>
+            )}
+          </div>
         )}
         {active && (
           <div className="workspace-chips">
@@ -459,5 +526,29 @@ export function EntryHistory({
         )}
       </div>
     </section>
+  );
+  return (
+    <>
+      {history}
+      {(canSelect || actions) && (
+        <EntriesDock
+          ledger={ledger}
+          selection={selection}
+          entries={removable}
+          ready={canDelete}
+          rest={
+            actions && (
+              <>
+                {actions}
+                {canSelect && (
+                  <SelectButton selection={selection} className="dock-select" compact />
+                )}
+              </>
+            )
+          }
+          onSettled={(saved) => onDeleted?.(saved)}
+        />
+      )}
+    </>
   );
 }

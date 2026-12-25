@@ -44,6 +44,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
   const exchangeAttempts: string[] = [];
   const hawalaAttempts: string[] = [];
   const changeAttempts: string[] = [];
+  const noteEdits: unknown[] = [];
   let hawalaHistory: unknown[] = [];
   let notePushCount = 0;
   let renewDuringRead = false;
@@ -140,6 +141,12 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     if (path.startsWith(`/v1/vaults/${vaultID}/hawalas/`) && path.endsWith("/history")) {
       assert.equal(new Headers(init?.headers).get("X-Kaata-Hawala"), "5");
       return respond({ records: hawalaHistory });
+    }
+    if (path.startsWith(`/v1/vaults/${vaultID}/hawala-notes/`)) {
+      assert.equal(init?.method, "PUT");
+      assert.equal(new Headers(init?.headers).get("X-Kaata-Hawala"), "5");
+      noteEdits.push([path.split("/").at(-1), body]);
+      return respond({ note: body.note });
     }
     if (path === `/v1/vaults/${vaultID}/hawalas`) {
       assert.equal(new Headers(init?.headers).get("X-Kaata-Hawala"), "5");
@@ -1103,6 +1110,28 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     assert.ok(lifecycle.archived_at);
     await client.restoreWebPerson(ledger, lifecycle);
     assert.equal(lifecycle.archived_at, null);
+    // A selection is one signed request. The fake server checks that every
+    // customer in it counts on from the one before.
+    const pickedIDs = [
+      await client.createWebPerson(ledger, { name: "First of two" }),
+      await client.createWebPerson(ledger, { name: "Second of two" }),
+    ];
+    const picked = ledger.people.filter((row) => pickedIDs.includes(row.relationship_id));
+    for (const type of ["debt", "payment"] as const)
+      await client.createWebEntry(ledger, picked[0], { ...lifecycleEntry, type });
+    const tallies = ledger.entries.filter((row) => row.relationship_id === pickedIDs[0]);
+    assert.equal(tallies.length, 2);
+    await assert.rejects(
+      client.deleteWebEntries(ledger, [tallies[0], { ...tallies[1], current_event_id: "older" }]),
+      /Someone changed/,
+    );
+    assert.ok(tallies.every((row) => !row.is_deleted));
+    await client.deleteWebEntries(ledger, tallies);
+    assert.ok(tallies.every((row) => row.is_deleted));
+    const beforeRemoval = ledger.server_seq;
+    await client.archiveWebPeople(ledger, picked);
+    assert.ok(picked.every((row) => row.archived_at));
+    assert.equal(ledger.server_seq, beforeRemoval + 2);
     assert.equal(
       ledger.entries.filter(
         (row) => row.relationship_id === lifecycleID && row.settled_at === latestRecord,
@@ -1407,6 +1436,41 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     assert.equal(ledger.entries.at(-1)?.type, "payment");
     assert.equal(ledger.entries.at(-1)?.amount_afn, "28130.25");
     assert.equal(ledger.entries.at(-1)?.relationship_id, lifecycleID);
+
+    // The shopkeeper's words are signed with the account they were written
+    // for. Every other entry keeps the one reference older servers accept.
+    const own = { ...pair, id: crypto.randomUUID(), number: "2111" };
+    const words = "حواله #2111 برای نادر شاه، هرات";
+    await client.createWebHawala(ledger, own, undefined, { [recipientID]: words });
+    assert.deepEqual(
+      ledger.entries.slice(-2).map((entry) => [entry.relationship_id, entry.note]),
+      [
+        [lifecycleID, "حواله #2111"],
+        [recipientID, words],
+      ],
+    );
+    await client.changeWebHawala(
+      ledger,
+      { ...own, revision: 1 },
+      own,
+      { ...cancellation, id: crypto.randomUUID(), expected_revision: 1 },
+      undefined,
+      { [recipientID]: "لغو " + words },
+    );
+    assert.deepEqual(
+      ledger.entries.slice(-2).map((entry) => entry.note),
+      ["لغو حواله #2111", "لغو " + words],
+    );
+
+    // A later wording is not an entry. Nothing is signed and no amount moves.
+    const settledEntry = ledger.entries.at(-1)!;
+    const signedEvents = events.size;
+    await client.saveWebHawalaNote(ledger, settledEntry, "Hawala #2111 for Nadir");
+    assert.deepEqual(noteEdits, [
+      [settledEntry.id, { note: "Hawala #2111 for Nadir", previous: "لغو " + words }],
+    ]);
+    assert.equal(events.size, signedEvents);
+    assert.equal(client.hasPendingWebWrite(), false);
 
     // Reuse the signed-event fixture to exercise first use of a newly
     // restricted seat, then revoke its create permission in the fresh read.

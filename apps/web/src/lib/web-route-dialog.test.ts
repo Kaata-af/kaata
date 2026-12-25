@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openWebRouteDialog } from "./web-route-dialog";
-import { preservesWorkspaceScroll } from "./web-routes";
+import { isWorkspacePath } from "./web-routes";
 
 function style() {
   const values = new Map<string, [string, string]>();
@@ -125,20 +125,9 @@ test("cleanup does not focus a control removed while subscription was open", () 
   assert.equal(f.viewport.scrollY, 640);
 });
 
-test("billing navigation preserves ledger scroll while normal page changes still reset", () => {
-  for (const from of ["/app", "/app/", "/app/subscription", "/app/subscription/"]) {
-    for (const to of ["/app", "/app/", "/app/subscription", "/app/subscription/"]) {
-      assert.equal(preservesWorkspaceScroll(from, to), true, `${from} → ${to}`);
-    }
-  }
-  for (const [from, to] of [
-    [undefined, "/app/subscription"],
-    ["/app/sign-in", "/app"],
-    ["/app/subscription", "/app/sign-in"],
-    ["/app", "/download"],
-    ["/", "/app"],
-    ["/app", "/app/unknown"],
-  ]) {
-    assert.equal(preservesWorkspaceScroll(from, to!), false);
-  }
+test("the site leaves the scrolling of workspace pages and billing to the workspace", () => {
+  for (const path of ["/app", "/app/", "/app/subscription", "/app/subscription/"])
+    assert.equal(isWorkspacePath(path), true, path);
+  for (const path of ["/", "/download", "/app/sign-in", "/app/sign-in/email", "/app/unknown"])
+    assert.equal(isWorkspacePath(path), false, path);
 });

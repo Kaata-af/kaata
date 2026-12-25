@@ -16,7 +16,6 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { Link } from "react-router-dom";
 import { BrandLogo } from "../../components/BrandLogo";
 import { useI18n } from "../../lib/i18n";
 import { hawalaCopy } from "../../lib/mobile-domain";
@@ -30,6 +29,7 @@ import {
 } from "../../lib/web-routes";
 import { workspaceCopy } from "./copy";
 import { posCopy } from "./inventory-pos-copy";
+import { opensElsewhere, PageLink } from "./PageLink";
 import { settingsCopy, settingsGroups } from "./settings-navigation";
 import { SMALL_SCREEN, useMedia } from "./use-media";
 import { AccountMenu, BookPicker, type AccountProps, type BookPickerProps } from "./WorkspaceMenus";
@@ -85,10 +85,6 @@ function readCompact() {
 function scrollPageToTop() {
   document.getElementById("workspace-main")?.scrollTo({ top: 0, behavior: "instant" });
   window.scrollTo({ top: 0, behavior: "instant" });
-}
-
-function opensElsewhere(event: MouseEvent) {
-  return event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0;
 }
 
 // One rule for every section link in either column.
@@ -155,7 +151,7 @@ function Rail(props: ColumnProps) {
   return (
     <div className="nav-rail">
       <Hint show={pointer} label="Kaata">
-        <Link
+        <PageLink
           to={WEB_ROUTES.workspace}
           className="nav-home"
           aria-label="Kaata"
@@ -163,11 +159,13 @@ function Rail(props: ColumnProps) {
             if (opensElsewhere(event)) return;
             dismiss?.();
             props.onLedger();
-            if (active === "ledger" && !settings) scrollPageToTop();
+            if (active !== "ledger" || settings) return;
+            event.preventDefault();
+            scrollPageToTop();
           }}
         >
           <BrandLogo className="h-7 w-7" />
-        </Link>
+        </PageLink>
       </Hint>
       <BookPicker
         {...picker}
@@ -186,7 +184,7 @@ function Rail(props: ColumnProps) {
             // The product opens where it was left. A page link opens itself.
             const page = id === "inventory" && !compact ? inventoryPage : id;
             return (
-              <Link
+              <PageLink
                 key={id}
                 to={upgrade ? to : WORKSPACE_PATHS[page]}
                 aria-current={
@@ -203,7 +201,7 @@ function Rail(props: ColumnProps) {
                 </span>
                 <span className="nav-product-label">{label}</span>
                 {upgrade && <span className="nav-sr"> · {t("pricing.pro.name")}</span>}
-              </Link>
+              </PageLink>
             );
           })}
       </div>
@@ -258,7 +256,7 @@ function PanelLink({
   onClick: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
   return (
-    <Link
+    <PageLink
       to={to}
       aria-current={current ? "page" : undefined}
       className="nav-item"
@@ -267,7 +265,7 @@ function PanelLink({
     >
       <Icon />
       <span className="nav-label">{label}</span>
-    </Link>
+    </PageLink>
   );
 }
 
@@ -303,14 +301,14 @@ function Panel(props: ColumnProps) {
       <div className="nav-panel-area" key={settings ? "settings" : product}>
         <div className="nav-panel-header">
           {settings && (
-            <Link
+            <PageLink
               to={WEB_ROUTES.workspace}
               className="nav-back"
               aria-label={settingsCopy[lang].back}
               onClick={(event) => follow(event)}
             >
               <ChevronLeft />
-            </Link>
+            </PageLink>
           )}
           <div className="nav-title">
             <strong>
@@ -421,7 +419,7 @@ function Panel(props: ColumnProps) {
       </div>
       {account.plan === "free" && (
         <div className="nav-panel-footer">
-          <Link
+          <PageLink
             to={WEB_ROUTES.subscription}
             className="nav-upgrade"
             aria-haspopup="dialog"
@@ -429,7 +427,7 @@ function Panel(props: ColumnProps) {
           >
             <Gem />
             {text.upgrade}
-          </Link>
+          </PageLink>
         </div>
       )}
     </div>

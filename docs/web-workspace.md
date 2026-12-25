@@ -5,9 +5,11 @@ The first browser workspace lives at `/app` in the existing Vite application. It
 ## First release
 
 - Google, Apple, and email sign-in using the same accounts as mobile. The quieter email button opens a separate screen for email/username plus password, account creation with a six-digit email code, and password reset. The reset screens also offer the available Google and Apple sign-in options.
-- List and switch kaatas; create a kaata.
+- List and switch kaatas; create a kaata. On phones and tablets, the switcher is at the end of the bar at the top of each page.
 - Search people, add a person, and edit name/phone.
-- All currency balances shown together, with separate totals for each currency and collect/pay/settled filters across currencies. No page currency selector; a person's history includes every currency.
+- All currency balances shown together, with separate totals for each currency and collect/pay/settled filters across currencies. The strip above the people list only chooses which currency's totals are shown in full. It never filters the list, and a person's history includes every currency.
+- Select several people to add up their balances and remove them together, or several entries of one person to add them up and delete them. People with an open shared account stay in the list. Each request carries up to 50 changes and is saved or refused as a whole.
+- Back closes a menu, a dialog, a selection or the open customer before it leaves the page. The browser's history keeps the customer's ID, so a reload returns to the same customer. The address never contains it.
 - People ordered by recent activity as on mobile: latest remaining entry date, or creation date before the first entry; explicitly settled people follow open accounts.
 - Record “I gave” and “I received,” with amount, currency, note and date; edit/delete eligible private entries.
 - Export a person's full private history as a CSV, with currencies kept separate and spreadsheet-formula injection prevented.
@@ -25,6 +27,14 @@ This release deliberately excludes reminders, contact import, shared-account fin
 When creating or editing a hawala, select **+ New account** next to **Sender** or **Recipient**. You can start with a walk-in or search under **Saved account** first. Check the name and optional phone number, then choose **Save and select**. The father’s name stays on the hawala. You need permission to add people to this kaata.
 
 The account is saved immediately, even if you cancel the hawala. Each new account starts with **Cash** selected. Choose **Ledger** on either side to post that side to the account when you confirm the hawala. Creating the account alone leaves all balances unchanged.
+
+## Hawala notes in accounts
+
+When you choose **Ledger** for a side, the account entry gets a note such as “حواله #1042”. Add your own words under **Note in …’s account**, for example the name of the person who finally gets the money. The customer sees this note on their bill. Choose Dari, Pashto or English for the reference. Kaata starts with the customer's bill language, or with your last choice in this browser.
+
+To change a note later, select the pencil beside it in the account's history, or under **Notes in accounts** in the hawala. You need permission to edit entries. The number, the amounts and the slip stay the same. A later correction or cancellation of the hawala repeats your words. The journal's search finds them too.
+
+Phones keep showing the first note until an app version that reads the edited one. Installed phones refuse any change to a hawala's signed entry, so the server saves the new wording in `entry_notes`, beside the ledger, through `PUT /v1/vaults/{vault_id}/hawala-notes/{entry_id}`. The ledger and bill responses already contain it. The request carries the note it replaces, so two people can't overwrite each other unseen. The web offers editing only when the ledger response has `hawala_notes: true`.
 
 ## Hawala dates and sharing
 
@@ -51,7 +61,7 @@ The default **Amount + commission** mode lets you enter an amount and an optiona
 
 The slip and prefilled message show the recipient’s payout. The journal and its CSV keep the amount, commission and method.
 
-**Daybook → Transactions** includes each active hawala’s commission once under **Other income**, on the hawala date and in the original currency. This applies to cash, ledger and mixed settlements. Both examples above add 100 AFN to income and net. The transfer amount stays out of income and expenses. Use the **Hawala commission** filter to see just these entries or export them as CSV.
+**Daybook → Transactions** includes each active hawala’s commission once under **Other income**, on the hawala date and in the original currency. This applies to cash, ledger and mixed settlements. Both examples above add 100 AFN to income and profit. The transfer amount stays out of income and expenses. Use the **Hawala commission** filter to see just these entries or export them as CSV.
 
 Open the linked hawala number to correct a commission. Changing the amount, currency or date updates the existing income. Waiving the commission or cancelling the hawala removes that income. The journal retains the history. Check for commissions you previously entered by hand to avoid counting them twice. Kaata leaves unlinked manual transactions untouched.
 
@@ -92,12 +102,22 @@ Mobile migration 066 restores protected tallies from acknowledged creations. The
 
 A rejected or unconfirmed save keeps the original entry ID. Retrying checks that entry and never adds a second one.
 
+## Profit and exchange rates
+
+The Daybook shows **Profit** beside income and spending. Select **How it’s worked out** to see each figure. [Profit in the web Daybook](transactions.md#profit-in-the-web-daybook) explains what counts.
+
+A product keeps one currency. When you buy or sell it in another one, Kaata asks for the exchange rate as the price of the dearer currency, such as “How much AFN buys 1 USD?”. This works the same way in the Daybook, in customer accounts and at the point of sale. The rate converts the price, and for a sale also the cost. A price you typed stays as it is.
+
+A charger costs 8 USD and sells for 12 USD. At 66 AFN for 1 USD, selling two for afghani adds 1,584 AFN to income and 528 AFN to profit.
+
+An older sale may lack the cost because nobody entered a rate. Edit the sale and enter the rate of that day. Its price stays the same.
+
 ## Point of sale
 
 Open **Inventory → Point of sale**. It needs [Kaata Gold](web-pro.md) and permission to record sales and stock. Inventory reopens on Products or Point of sale, whichever you used last in that kaata.
 
 1. Tap products to fill the cart. Search accepts a name, an SKU or a scanned barcode. The first product sets the bill currency, and you can change it in the cart.
-2. For a product priced in another currency, enter the rate once. Kaata always asks for the price of the dearer currency, such as “How much AFN buys 1 USD?”. The rate stays for the next sale in that tab. You can also type an agreed price on the line.
+2. For a product priced in another currency, enter the rate once. Kaata always asks for the price of the dearer currency, such as “How much AFN buys 1 USD?”. The rate stays for the next sale in that tab. You can also type an agreed price on the line. Enter the rate anyway, because the cost needs it.
 3. Choose full, partial or no payment, and cash or bank. A balance needs a private customer, whom you can add from the cart.
 
 One request saves the sale, the stock movement and any balance due. Cash goes into the Cash book. The unit cost is saved with each line, so a later price change leaves the profit of older sales alone. To change the items or price of a saved sale, delete it in Daybook and sell again. Deleting returns the goods to stock and removes the linked debt.

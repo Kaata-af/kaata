@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowDownLeft, ArrowRight, ArrowUpRight } from "lucide-react";
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, StickyNote } from "lucide-react";
 import { useI18n } from "../../lib/i18n";
 import {
   hawalaAmounts,
@@ -16,6 +16,7 @@ import {
   type HawalaRecord,
 } from "../../lib/mobile-domain";
 import { WebApiError } from "../../lib/web-auth";
+import type { HawalaNotes } from "../../lib/web-hawala-notes";
 import { readWebHawalaHistory } from "../../lib/web-ledger";
 import { localTimeValue, money } from "./model";
 import type { HawalaReview } from "./hawala-review";
@@ -143,9 +144,11 @@ export function HawalaSummary({
 export function HawalaImpacts({
   review,
   calendar,
+  notes,
 }: {
   review: HawalaReview;
   calendar?: HawalaCalendar;
+  notes?: HawalaNotes;
 }) {
   const { lang } = useI18n();
   const t = hawalaCopy[lang];
@@ -183,6 +186,12 @@ export function HawalaImpacts({
             <small>{t.current}</small>
             {balance(after, currency)}
           </span>
+          {notes?.[relationship_id] && (
+            <p className="hawala-impact-note">
+              <StickyNote aria-hidden="true" />
+              <bdi>{notes[relationship_id]}</bdi>
+            </p>
+          )}
         </div>
       ))}
       {!!cash.length && <h3>{t.cashChanges}</h3>}

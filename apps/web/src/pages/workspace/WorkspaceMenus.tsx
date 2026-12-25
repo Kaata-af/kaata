@@ -3,6 +3,7 @@ import * as Tooltip from "@radix-ui/react-tooltip";
 import {
   ArrowUpRight,
   Check,
+  ChevronsUpDown,
   CircleUserRound,
   Gem,
   Globe2,
@@ -15,13 +16,13 @@ import {
   Users,
 } from "lucide-react";
 import { useState, type ReactElement, type ReactNode } from "react";
-import { Link } from "react-router-dom";
 import { useI18n, type Lang } from "../../lib/i18n";
 import type { WebSession } from "../../lib/web-auth";
 import type { WebVault } from "../../lib/web-ledger";
 import { WEB_ROUTES } from "../../lib/web-routes";
 import { workspaceCopy } from "./copy";
 import { MenuSheet, usePanel, type Panel } from "./MenuSheet";
+import { PageLink } from "./PageLink";
 import { settingsCopy } from "./settings-navigation";
 import { webProfileCopy } from "./web-profile-copy";
 import { initials, navigationCopy, roleLabel } from "./workspace-navigation";
@@ -53,6 +54,8 @@ type AttachedBookPickerProps = BookPickerProps &
     logos?: ReadonlyMap<string, string>;
     settingsPath?: string;
     membersPath?: string;
+    // The page header on phones and tablets names the open Kaata.
+    bar?: boolean;
   };
 
 function RailMenu({
@@ -61,6 +64,7 @@ function RailMenu({
   panel,
   trigger,
   className,
+  side,
   align,
   onOpenAutoFocus,
   children,
@@ -70,18 +74,19 @@ function RailMenu({
   panel: Panel;
   trigger: ReactElement;
   className: string;
+  side?: "bottom";
   align: "start" | "end";
   onOpenAutoFocus?: (event: Event) => void;
   children: ReactNode;
 }) {
   const { isRTL } = useI18n();
-  const side = isRTL ? "left" : "right";
+  const beside = isRTL ? "left" : "right";
   const button = <Popover.Trigger asChild>{trigger}</Popover.Trigger>;
   return (
     <MenuSheet
       label={label}
       panel={panel}
-      side={side}
+      side={side ?? beside}
       align={align}
       className={className}
       onOpenAutoFocus={onOpenAutoFocus}
@@ -93,7 +98,7 @@ function RailMenu({
               <Tooltip.Portal>
                 <Tooltip.Content
                   className="nav-hint"
-                  side={side}
+                  side={beside}
                   sideOffset={8}
                   collisionPadding={8}
                 >
@@ -171,6 +176,7 @@ export function BookPicker({
   membersPath,
   hint,
   onNavigate,
+  bar,
 }: AttachedBookPickerProps) {
   const { lang } = useI18n();
   const c = workspaceCopy[lang];
@@ -191,7 +197,8 @@ export function BookPicker({
       label={c.kaatas}
       hint={hint}
       className="nav-books"
-      align="start"
+      side={bar ? "bottom" : undefined}
+      align={bar ? "end" : "start"}
       panel={{
         ...panel,
         change: (open) => {
@@ -203,12 +210,20 @@ export function BookPicker({
         <button
           type="button"
           ref={panel.button}
-          className="nav-book"
+          className={bar ? "nav-book-bar" : "nav-book"}
           aria-label={label}
           disabled={switchDisabled || (!books.length && createDisabled)}
           data-nav-books=""
         >
           <BookIcon book={current} logo={current && logos?.get(current.vault_id)} />
+          {bar && (
+            <>
+              <span className="nav-book-name">
+                <bdi>{current?.name ?? c.kaatas}</bdi>
+              </span>
+              <ChevronsUpDown />
+            </>
+          )}
         </button>
       }
       onOpenAutoFocus={(event) => {
@@ -228,15 +243,15 @@ export function BookPicker({
           </div>
           {settingsPath && (
             <div className="nav-shortcuts">
-              <Link className="nav-shortcut" to={settingsPath} onClick={panel.leave}>
+              <PageLink className="nav-shortcut" to={settingsPath} onClick={panel.leave}>
                 <Settings2 />
                 {settingsCopy[lang].settings}
-              </Link>
+              </PageLink>
               {membersPath && (
-                <Link className="nav-shortcut" to={membersPath} onClick={panel.leave}>
+                <PageLink className="nav-shortcut" to={membersPath} onClick={panel.leave}>
                   <Users />
                   {settingsCopy[lang].members}
-                </Link>
+                </PageLink>
               )}
             </div>
           )}
@@ -364,7 +379,7 @@ export function AccountMenu({
       </div>
       <div className="nav-menu-separator" />
       {accountPath && !profileDisabled ? (
-        <Link
+        <PageLink
           className="nav-menu-row"
           to={accountPath}
           aria-current={accountActive ? "page" : undefined}
@@ -373,7 +388,7 @@ export function AccountMenu({
         >
           <CircleUserRound />
           {webProfileCopy[lang].title}
-        </Link>
+        </PageLink>
       ) : (
         <button
           className="nav-menu-row"
@@ -389,7 +404,7 @@ export function AccountMenu({
           {webProfileCopy[lang].title}
         </button>
       )}
-      <Link
+      <PageLink
         className="nav-menu-row"
         to={WEB_ROUTES.subscription}
         aria-haspopup="dialog"
@@ -398,12 +413,12 @@ export function AccountMenu({
         <Gem />
         {plan === "free" ? text.upgrade : text.manage}
         {plan === "active" && <span className="nav-plan">{t("pricing.pro.name")}</span>}
-      </Link>
-      <Link className="nav-menu-row" to="/download" onClick={panel.leave}>
+      </PageLink>
+      <PageLink className="nav-menu-row" to="/download" onClick={panel.leave}>
         <Smartphone />
         {c.getApp}
         <ArrowUpRight className="nav-end" />
-      </Link>
+      </PageLink>
       <div className="nav-languages" role="group" aria-label={c.language}>
         <span>
           <Globe2 />

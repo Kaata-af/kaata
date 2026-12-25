@@ -8,10 +8,10 @@ import {
   billNumber,
   calculateBill,
   formatQuantity,
-  parseExchangeRate,
   parseQuantity,
   productSearch,
   sameProductCode,
+  setBillRate,
   stockTotal,
   type BillDraft,
   type Product,
@@ -27,6 +27,7 @@ import {
 } from "../../lib/web-transactions";
 import { canCreateInWebBook } from "../../lib/web-visibility";
 import { workspaceCopy } from "./copy";
+import { badRate } from "./exchange-quote";
 import { HawalaAccountDialog, type HawalaAccountSeed } from "./HawalaAccountDialog";
 import { inventoryCopy } from "./inventory-copy";
 import { posCopy } from "./inventory-pos-copy";
@@ -38,17 +39,16 @@ import {
   posCartKey,
   posCurrencies,
   posCustomers,
-  posRate,
   posSaleChange,
   preparePOS,
   readPendingPOS,
   readPOSCart,
   sellable,
-  setPOSRate,
 } from "./inventory-pos-model";
 import { SearchField } from "./ListToolbar";
 import { MenuSheet, usePanel } from "./MenuSheet";
 import { localDateValue, money } from "./model";
+import { RateField } from "./RateField";
 import { SaleSummary } from "./SaleSummary";
 import { transactionsCopy } from "./transactions-copy";
 import { useMedia } from "./use-media";
@@ -244,6 +244,7 @@ export function InventoryPOS({
     if (!canSell || sending.current || initial.unavailable) return;
     let change = pending;
     if (!change) {
+      if (foreign.some((code) => badRate(draft.rates?.[code]))) return setError(p.quoteInvalid);
       const prepared = preparePOS({ ...draft, date: localDateValue() }, byID, currencies, people);
       if ("error" in prepared) {
         setError(prepared.error === "productChanged" ? p.unavailable : b[prepared.error]);
@@ -477,41 +478,19 @@ export function InventoryPOS({
             {reviewCurrency && <small role="status">{b.reviewCurrencyAmounts}</small>}
           </label>
         )}
-        {foreign.map((code) => {
-          const { unit, other, value: rate } = posRate(draft, code);
-          const invalid = !!rate.trim() && !parseExchangeRate(rate);
-          return (
-            <label key={code}>
-              <span>
-                {p.quoteHint.split(/(\{\w+\})/).map((part, index) =>
-                  index % 2 ? (
-                    <bdi key={index} dir="ltr">
-                      {part === "{unit}" ? "1 " + unit : other}
-                    </bdi>
-                  ) : (
-                    part
-                  ),
-                )}
-              </span>
-              <span className="workspace-joined">
-                <input
-                  dir="ltr"
-                  inputMode="decimal"
-                  maxLength={26}
-                  value={rate}
-                  aria-invalid={invalid}
-                  onChange={(event) => {
-                    const value = event.currentTarget.value;
-                    setDraft((current) => setPOSRate(current, code, value));
-                    setError("");
-                  }}
-                />
-                <span dir="ltr">{other}</span>
-              </span>
-              {invalid && <small>{p.quoteInvalid}</small>}
-            </label>
-          );
-        })}
+        {foreign.map((code) => (
+          <RateField
+            key={code}
+            currency={draft.currency}
+            code={code}
+            rate={draft.rates?.[code]}
+            hint={t.rateBoth}
+            onChange={(rate) => {
+              setDraft((current) => setBillRate(current, code, rate));
+              setError("");
+            }}
+          />
+        ))}
         <CustomerChoice
           people={people}
           value={draft.customerId}

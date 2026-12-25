@@ -5,6 +5,7 @@ import { hawalaCopy } from "../../lib/mobile-domain";
 import { useHawalaRows } from "./useHawalaRows";
 import type { useHawalaSettings } from "./useHawalaSettings";
 import { HawalaSettingsDialog } from "./HawalaSettingsDialog";
+import { hawalaOwnWords } from "../../lib/web-hawala-notes";
 import { type WebLedger } from "../../lib/web-ledger";
 import { localDateValue } from "./model";
 import { MoreMenu } from "./ListToolbar";
@@ -80,9 +81,10 @@ export function HawalaJournal({
   const [limit, setLimit] = useState(50);
   const today = localDateValue();
   const currencies = useMemo(() => [...new Set(rows?.map((row) => row.currency))].sort(), [rows]);
+  const notes = useMemo(() => hawalaOwnWords(ledger), [ledger]);
   const view = useMemo(
-    () => journalView(rows ?? [], effective, route, today),
-    [rows, effective, route, today],
+    () => journalView(rows ?? [], effective, route, today, notes),
+    [rows, effective, route, today, notes],
   );
   const direction = filters.direction === "received" ? "received" : "sent";
   function update(values: Partial<JournalFilters>) {
@@ -225,6 +227,7 @@ export function HawalaJournal({
               settings={settings}
               calendar={filters.calendar}
               view={view}
+              notes={notes}
               route={route}
               onRoute={selectRoute}
               onOpen={(row) => setDialog(row.id)}

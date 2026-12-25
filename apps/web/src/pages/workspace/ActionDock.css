@@ -1,0 +1,151 @@
+/* A bar over the bottom of the page. It takes no room of its own, so the page
+   leaves space for it while it shows. */
+.dock {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 9;
+  height: 0;
+  pointer-events: none;
+}
+.dock-bar {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 16px;
+  box-sizing: content-box;
+  width: min(100% - 2px, 680px);
+  margin-inline: auto;
+  overflow: clip;
+  border: 1px solid var(--workspace-line);
+  border-radius: 14px;
+  background: #fff;
+  box-shadow:
+    0 12px 32px -8px rgb(0 0 0 / 18%),
+    0 2px 6px rgb(0 0 0 / 6%);
+  pointer-events: auto;
+}
+.dock:not([data-selecting]) .dock-bar {
+  visibility: hidden;
+  opacity: 0;
+  translate: 0 calc(100% + 24px);
+}
+.dock-size {
+  position: relative;
+}
+.dock-face {
+  padding: 8px;
+}
+/* The face that is out waits just past the edge it came from. */
+.dock-face[inert] {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.dock-rest[inert] {
+  translate: 0 -40px;
+}
+.dock-pick[inert] {
+  translate: 0 40px;
+}
+.dock-rest {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.dock-rest > .workspace-button {
+  min-height: 44px;
+  font-size: 15px;
+}
+.dock-rest .person-entry-actions .workspace-button {
+  min-height: 44px;
+}
+.dock-rest > .dock-select {
+  padding-inline: 16px;
+}
+.dock-rest > .dock-select.icon-only {
+  width: 48px;
+  padding: 0;
+}
+/* Room for the bar below the last row. Padding would push the bar up too. */
+.workspace-main:has(.dock[data-selecting])::after {
+  content: "";
+  flex: none;
+  height: var(--dock-height, 0px);
+}
+@media (min-width: 1025px) {
+  /* The card's own bottom padding holds the bar up by as much. */
+  .dock {
+    inset-block-end: -40px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dock-bar {
+    transition:
+      height 340ms cubic-bezier(0.32, 0.72, 0, 1),
+      translate 340ms cubic-bezier(0.32, 0.72, 0, 1),
+      opacity 180ms ease,
+      visibility 340ms;
+  }
+  .dock-face {
+    transition:
+      translate 300ms cubic-bezier(0.32, 0.72, 0, 1),
+      opacity 180ms ease;
+  }
+  .dock-face[inert] {
+    transition:
+      translate 300ms cubic-bezier(0.32, 0.72, 0, 1),
+      opacity 150ms ease;
+  }
+}
+
+@media (max-width: 639px) {
+  .dock {
+    position: fixed;
+    inset-inline: 8px;
+    inset-block-end: max(8px, env(safe-area-inset-bottom));
+    z-index: 10;
+    height: auto;
+  }
+  .dock-bar {
+    position: relative;
+    inset: auto;
+    width: calc(100% - 2px);
+    background: rgb(255 255 255 / 88%);
+    backdrop-filter: blur(12px);
+    box-shadow: 0 4px 20px rgb(0 0 0 / 8%);
+  }
+  .dock[data-rest]:not([data-selecting]) .dock-bar {
+    visibility: visible;
+    opacity: 1;
+    translate: none;
+  }
+  .dock[data-selecting] .dock-bar {
+    background: rgb(255 255 255 / 96%);
+  }
+  .workspace-main:has(.dock:is([data-rest], [data-selecting])) {
+    padding-block-end: calc(28px + env(safe-area-inset-bottom));
+  }
+  .workspace-main:has(.dock[data-rest])::after {
+    content: "";
+    flex: none;
+    height: var(--dock-height, 60px);
+  }
+  html:has(.dock:is([data-rest], [data-selecting])) {
+    --toast-bottom: calc(var(--dock-height, 60px) + 22px + env(safe-area-inset-bottom));
+    scroll-padding-block-end: calc(var(--dock-height, 60px) + 32px);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .dock-bar {
+    background: #fff;
+    backdrop-filter: none;
+  }
+}
+@media print {
+  .dock {
+    display: none;
+  }
+}

@@ -63,6 +63,20 @@ function view(filters: Partial<JournalFilters> = {}, selected = "") {
   return journalView(rows, { ...allHawalas, ...filters }, selected, today);
 }
 
+test("a hawala is also found by the words its accounts carry, and every word has to match", () => {
+  const notes = new Map([[other.id, new Map([["account", "برای نادر شاه، هرات"]])]]);
+  const find = (query: string, filters: Partial<JournalFilters> = {}, own = notes) =>
+    journalView(rows, { ...allHawalas, query, ...filters }, "", today, own).visible;
+  assert.deepEqual(find("نادر"), [other]);
+  assert.deepEqual(find("نادر وثيق ۰۰۱"), [other]);
+  assert.deepEqual(find("نادر سیلاب"), []);
+  assert.deepEqual(find("نادر", { direction: "received" }), []);
+  assert.deepEqual(find("نادر", { currency: "USD" }), []);
+  assert.deepEqual(find("سیلاب"), [sent, back]);
+  assert.equal(find("  ").length, rows.length);
+  assert.deepEqual(find("نادر", {}, new Map()), []);
+});
+
 test("the month filter follows the selected calendar and custom ranges always use local business dates", () => {
   const dated = (month: number, day: number) => ({
     ...sent,

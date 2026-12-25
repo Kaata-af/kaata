@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import {
   ACCOUNT_SETTINGS_PATHS,
   BOOK_SETTINGS_PATHS,
@@ -44,6 +44,7 @@ import {
   saveLastWebVault,
   renameWebVault,
   updateWebBillSettings,
+  type WebEntry,
   type WebLedger,
   type WebPerson,
 } from "../../lib/web-ledger";
@@ -61,11 +62,13 @@ import { useHawalaSettings } from "./useHawalaSettings";
 import { BalanceOverview } from "./BalanceOverview";
 import { Transactions } from "./Transactions";
 import { HawalaJournal } from "./HawalaJournal";
-import { OpenHawala } from "./EntryNote";
+import { EditHawalaNote, OpenHawala } from "./EntryNote";
+import { HawalaNoteDialog } from "./HawalaNotes";
 import { TransferDialog } from "./TransferDialog";
 import { Inventory } from "./Inventory";
 import { InventoryBookSeat, InventoryTransactionAccess } from "./use-inventory";
 import { Dashboard } from "./Dashboard";
+import { backStack, openPage } from "./back-stack";
 import { useDialogGestures } from "./dialog-gestures";
 import { dashboardCopy } from "./dashboard-model";
 import { inventoryCopy } from "./inventory-copy";
@@ -73,16 +76,23 @@ import { posCopy } from "./inventory-pos-copy";
 import { transactionsCopy } from "./transactions-copy";
 import { PeoplePane } from "./PeoplePane";
 import { PersonPane } from "./PersonPane";
+import { PeopleDock } from "./SelectionDocks";
+import { SelectButton } from "./SelectionPanel";
+import { PHONE, SMALL_SCREEN, useMedia } from "./use-media";
+import { useSelection } from "./use-selection";
 import { WorkspaceHeader, WorkspacePageContext } from "./WorkspaceHeader";
+import { BookPicker, type BookPickerProps } from "./WorkspaceMenus";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import {
   availableSection,
   readBookChoice,
   readInventoryPage,
+  readLedgerPlace,
   rememberBookChoice,
   rememberInventoryPage,
   sectionRedirect,
   workspaceProduct,
+  type LedgerPlace,
   type SectionAccess,
 } from "./workspace-navigation";
 import { mutationError, WorkspaceModal, type Modal } from "./WorkspaceModal";
@@ -133,7 +143,9 @@ export default function LedgerWorkspace({
   const c = workspaceCopy[lang];
   const { profile } = useProfileFlow();
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const location = useLocation();
+  const { pathname } = location;
+  const arrival = useNavigationType();
   const toast = useToast();
   const { push } = toast;
   const { access: proAccess } = useWebProStatus(session);
@@ -146,17 +158,26 @@ export default function LedgerWorkspace({
   const [filter, setFilter] = useState<BalanceFilter>("all");
   const [sort, setSort] = useState<PeopleSort>("recent");
   const [groupFilter, setGroupFilter] = useState("");
-  const [archivedPeople, setArchivedPeople] = useState(false);
+  // Gold opens over the ledger, which keeps its customer underneath.
+  const [ledgerPlace, setLedgerPlace] = useState(() => readLedgerPlace(location.state));
+  if (pathname === WEB_ROUTES.workspace) {
+    const next = readLedgerPlace(location.state);
+    if (next.person !== ledgerPlace.person || next.archived !== ledgerPlace.archived)
+      setLedgerPlace(next);
+  }
+  const personID = ledgerPlace.person ?? null;
+  const archivedPeople = !!ledgerPlace.archived;
+  const here = useRef(location);
+  here.current = location;
   const [toolsDialog, setToolsDialog] = useState<
     "groups" | "assign-group" | "customer-transfer" | "balance-exchange" | null
   >(null);
-  const [personID, setPersonID] = useState<string | null>(null);
   const [hawalaSource, setHawalaSource] = useState<{ scope: string; id: string } | null>(null);
-  useDialogGestures();
+  useDialogGestures(() => push(c.backAgain));
   const [navigationOpen, setNavigationOpen] = useState(false);
   const main = useRef<HTMLElement>(null);
   const personTrigger = useRef<HTMLButtonElement | null>(null);
-  const paneFocus = useRef<"person" | "people" | null>(null);
+  const focusPerson = useRef(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(false);
@@ -218,7 +239,7 @@ export default function LedgerWorkspace({
     transactionAccessAllowed && online && !error
       ? (id: string) => {
           setHawalaSource({ scope: selectedScope, id });
-          navigate(WORKSPACE_PATHS.hawala);
+          openPage(navigate, WORKSPACE_PATHS.hawala);
         }
       : undefined;
 
@@ -236,16 +257,57 @@ export default function LedgerWorkspace({
       rememberInventoryPage(session.account_id, vaultID, activeSection);
   }, [session.account_id, vaultID, settingsRoute, activeSection]);
 
-  // The document scrolls on phones and App returns it to the top. On wide
-  // screens the page card scrolls, and Gold opening over it changes nothing.
-  const place = settingsRoute ? settingsRoute.scope + settingsRoute.section : activeSection;
+  // A page opens at its top, and Back returns to where it was left. The card
+  // scrolls on wide screens and the document on phones. Gold opening over the
+  // page changes nothing.
+  const view = settingsRoute
+    ? settingsRoute.scope + settingsRoute.section
+    : activeSection === "ledger"
+      ? `ledger ${archivedPeople} ${personID}`
+      : activeSection;
+  const offsets = useRef(new Map<string, number>());
+  const entry = useRef(location.key);
   useLayoutEffect(() => {
-    main.current?.scrollTo({ top: 0, behavior: "instant" });
+    entry.current = location.key;
+    const top = arrival === "POP" ? (offsets.current.get(location.key) ?? 0) : 0;
+    main.current?.scrollTo({ top, behavior: "instant" });
+    window.scrollTo({ top, behavior: "instant" });
     setNavigationOpen(false);
-  }, [place]);
+  }, [view]);
+  const rememberOffset = useCallback(() => {
+    offsets.current.set(entry.current, Math.max(main.current?.scrollTop ?? 0, window.scrollY));
+  }, []);
+  useEffect(() => {
+    window.addEventListener("scroll", rememberOffset, { passive: true });
+    return () => window.removeEventListener("scroll", rememberOffset);
+  }, [rememberOffset]);
+
+  // A customer, and the list of removed people, each add a step to the history.
+  // Menus and dialogs close first, so their own steps are gone by then.
+  function showInLedger(next: LedgerPlace, replace = false) {
+    backStack().after(() => {
+      const { pathname: path, state } = here.current;
+      const inside = path === WEB_ROUTES.workspace;
+      const depth = inside ? readLedgerPlace(state).depth + (replace ? 0 : 1) : 0;
+      navigate(WEB_ROUTES.workspace, { replace: replace && inside, state: { ...next, depth } });
+    });
+  }
+  function leaveLedgerPlace(all = false) {
+    backStack().after(() => {
+      const { depth } = readLedgerPlace(here.current.state);
+      if (depth) navigate(all ? -depth : -1);
+      else navigate(WEB_ROUTES.workspace, { replace: true });
+    });
+  }
+  const returnToList = useRef(() => {});
+  returnToList.current = () => {
+    if ((personID || archivedPeople) && pathname === WEB_ROUTES.workspace) leaveLedgerPlace(true);
+  };
 
   const selectVault = useCallback((id: string, background = false) => {
     if (id === activeVault.current) return;
+    // The first kaata to open may already have a customer to return to.
+    if (activeVault.current) returnToList.current();
     // Invalidate old reads immediately, before React renders the new selection.
     activeVault.current = id;
     requestVersion.current++;
@@ -254,10 +316,8 @@ export default function LedgerWorkspace({
     setLoading(!!id);
     setModal((current) => (background && current?.kind === "vault" ? current : null));
     setToolsDialog(null);
-    setArchivedPeople(false);
     setGroupFilter("");
     setHawalaSource(null);
-    setPersonID(null);
     setVaultID(id);
   }, []);
 
@@ -373,9 +433,6 @@ export default function LedgerWorkspace({
       setSharedRefreshVersion((value) => value + 1);
       setError(false);
       setErrorCode("");
-      setPersonID((current) =>
-        next.people.some((person) => person.relationship_id === current) ? current : null,
-      );
     } catch (cause) {
       if (version !== requestVersion.current || id !== activeVault.current) return;
       setError(true);
@@ -412,12 +469,10 @@ export default function LedgerWorkspace({
   }, [scopeChanged, loadVaults]);
   useEffect(() => {
     setLedger(null);
-    setPersonID(null);
     setQuery("");
     setFilter("all");
     setToolsDialog(null);
     setGroupFilter("");
-    setArchivedPeople(false);
     setModal((current) => (current?.kind === "vault" ? current : null));
     if (limited) setInvitationOpen(false);
     if (vaultID) void refresh(vaultID, true);
@@ -516,6 +571,11 @@ export default function LedgerWorkspace({
   const removedPeopleCount = ledger?.people.filter((row) => row.archived_at != null).length ?? 0;
   const hasPeople = !!ledger && ledger.people.length > removedPeopleCount;
   const person = ledger?.people.find((row) => row.relationship_id === personID) ?? null;
+  // A customer can be gone, or belong to the kaata that was open before.
+  const missingPerson = !!ledger && !!personID && !person && pathname === WEB_ROUTES.workspace;
+  useEffect(() => {
+    if (missingPerson) returnToList.current();
+  }, [missingPerson]);
   const canWrite =
     !!ledger &&
     ["owner", "manager", "editor", "clerk"].includes(ledger.role) &&
@@ -568,6 +628,8 @@ export default function LedgerWorkspace({
   const canWritePerson = personWritable && allowNewEntry;
   const canAmendPerson = personWritable && !!ledger && canActInWebBook(ledger, "entry.amend");
   const canDeleteEntry = personWritable && !!ledger && canActInWebBook(ledger, "entry.delete");
+  const [noteEntry, setNoteEntry] = useState<WebEntry | null>(null);
+  const canEditHawalaNotes = canAmendPerson && !!openHawala && ledger?.hawala_notes === true;
   const canConfigure =
     !limited && canWrite && !!ledger && ["owner", "manager"].includes(ledger.role);
   const canChangeSettings = canConfigure && !!ledger && canActInWebBook(ledger, "vault.settings");
@@ -626,6 +688,49 @@ export default function LedgerWorkspace({
   const canManageGroups = canWrite && !!ledger && canActInWebBook(ledger, "group.manage");
   const canEditPeople = canWrite && !!ledger && canActInWebBook(ledger, "person.edit");
   const canEditNote = canEditPeople && !!person && person.archived_at == null;
+  const phone = useMedia(PHONE);
+  const smallScreen = useMedia(SMALL_SCREEN);
+  // The phone's own status bar takes the color of the bar below it.
+  useEffect(() => {
+    const meta = document.querySelector<HTMLMetaElement>("meta[name=theme-color]");
+    if (!meta || !smallScreen) return;
+    const before = meta.content;
+    meta.content = "#f5f5f5";
+    return () => {
+      meta.content = before;
+    };
+  }, [smallScreen]);
+  const activePeople = useMemo(
+    () =>
+      (ledger?.people ?? [])
+        .filter((row) => row.archived_at == null)
+        .map((row) => row.relationship_id),
+    [ledger],
+  );
+  const peopleInList = useMemo(() => people.map((row) => row.relationship_id), [people]);
+  const canSelectPeople =
+    showLedger &&
+    hasPeople &&
+    !person &&
+    !archivedPeople &&
+    canEditPeople &&
+    ledger.observed_lifecycle === true;
+  const peopleSelection = useSelection({
+    enabled: canSelectPeople,
+    rows: activePeople,
+    inView: peopleInList,
+  });
+  const addPerson = showLedger && hasPeople && allowNewPerson && !archivedPeople && (
+    <button
+      type="button"
+      className="workspace-button primary"
+      disabled={!canWrite}
+      onClick={() => setModal({ kind: "person" })}
+    >
+      <Icon name="plus" />
+      {c.newPerson}
+    </button>
+  );
   const modalAllowed =
     modal?.kind === "vault" ||
     (!!ledger &&
@@ -651,27 +756,24 @@ export default function LedgerWorkspace({
   );
   const loadMessage = errorCode === "ledger_amount_unsupported" ? c.unsupportedAmount : c.loadError;
 
+  const shownPerson = useRef(personID);
   useLayoutEffect(() => {
-    const target = paneFocus.current;
-    paneFocus.current = null;
-    if (target === "person") {
-      document.querySelector<HTMLElement>("[data-workspace-person-heading]")?.focus();
-    } else if (target === "people") {
+    const left = shownPerson.current;
+    shownPerson.current = personID;
+    if (personID) {
+      if (focusPerson.current)
+        document.querySelector<HTMLElement>("[data-workspace-person-heading]")?.focus();
+    } else if (left && showLedger) {
       const trigger = personTrigger.current;
-      if (trigger?.isConnected) trigger.focus();
-      else document.getElementById("workspace-search")?.focus();
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
     }
+    focusPerson.current = false;
   }, [personID]);
 
-  function selectPerson(id: string, trigger: HTMLButtonElement) {
+  function openPerson(id: string, trigger: HTMLButtonElement | null, replace = false) {
     personTrigger.current = trigger;
-    paneFocus.current = "person";
-    setPersonID(id);
-  }
-
-  function returnToPeople() {
-    paneFocus.current = "people";
-    setPersonID(null);
+    focusPerson.current = true;
+    showInLedger({ archived: archivedPeople, person: id }, replace);
   }
 
   async function refreshCurrentLedger() {
@@ -912,12 +1014,21 @@ export default function LedgerWorkspace({
     </>
   );
 
+  const picker: BookPickerProps = {
+    books: vaults,
+    selected: vaultID,
+    switchDisabled: signingOut || (!!modal && modal.kind !== "vault"),
+    createDisabled: !online || !supported || loading || pending,
+    onSelect: (id) => {
+      saveBookChoice(id);
+      selectVault(id);
+    },
+    onCreate: () => setModal({ kind: "vault" }),
+  };
+  const settingsPath = settingsBook ? BOOK_SETTINGS_PATHS.general : undefined;
+
   const workspace = (
-    <div
-      className="workspace"
-      dir={lang === "en" ? "ltr" : "rtl"}
-      data-books={vaults.length > 1 ? "many" : undefined}
-    >
+    <div className="workspace" dir={lang === "en" ? "ltr" : "rtl"}>
       <WorkspaceSidebar
         active={activeSection}
         access={access}
@@ -925,30 +1036,20 @@ export default function LedgerWorkspace({
         onOpenChange={setNavigationOpen}
         settings={settingsRoute}
         settingsSections={bookSettingsSections}
-        settingsPath={settingsBook ? BOOK_SETTINGS_PATHS.general : undefined}
+        settingsPath={settingsPath}
         accountPath={ACCOUNT_SETTINGS_PATHS.profile}
         logos={bookLogos}
         inventoryPage={inventoryPage}
         onLedger={() => {
-          if (showLedger) setPersonID(null);
+          if (showLedger) returnToList.current();
         }}
-        picker={{
-          books: vaults,
-          selected: vaultID,
-          switchDisabled: signingOut || (!!modal && modal.kind !== "vault"),
-          createDisabled: !online || !supported || loading || pending,
-          onSelect: (id) => {
-            saveBookChoice(id);
-            selectVault(id);
-          },
-          onCreate: () => setModal({ kind: "vault" }),
-        }}
+        picker={picker}
         account={{
           user: { ...session.user, name: profile?.name || session.user.name },
           plan: proAccess === "active" || proAccess === "free" ? proAccess : undefined,
           profileDisabled: !!modal,
           signOutDisabled: signingOut || retrying,
-          onProfile: () => navigate(ACCOUNT_SETTINGS_PATHS.profile),
+          onProfile: () => openPage(navigate, ACCOUNT_SETTINGS_PATHS.profile),
           onSignOut: () => {
             // An inline save may queue its event before pending state updates.
             const needsConfirmation = hasPendingWebWrite();
@@ -975,31 +1076,32 @@ export default function LedgerWorkspace({
           notices,
           navigationOpen,
           openNavigation: () => setNavigationOpen(true),
+          // Wide screens keep it in the rail, which is always in view.
+          switcher: smallScreen && vaults.length > 0 && (
+            <BookPicker
+              bar
+              {...picker}
+              logos={bookLogos}
+              settingsPath={settingsPath}
+              membersPath={
+                bookSettingsSections.includes("members") ? BOOK_SETTINGS_PATHS.members : undefined
+              }
+            />
+          ),
         }}
       >
         <main
           className={`workspace-main ${settingsRoute ? "workspace-settings-main" : person && showLedger ? "showing-person" : ""}`}
           id="workspace-main"
           ref={main}
+          onScroll={rememberOffset}
           tabIndex={-1}
         >
           {!settingsRoute && (activeSection === "ledger" || !ledger) && (
             <WorkspaceHeader
               id="ledger-heading"
               title={pageTitles[activeSection]}
-              action={
-                showLedger && hasPeople && allowNewPerson && !archivedPeople ? (
-                  <button
-                    type="button"
-                    className="workspace-button primary"
-                    disabled={!canWrite}
-                    onClick={() => setModal({ kind: "person" })}
-                  >
-                    <Icon name="plus" />
-                    {c.newPerson}
-                  </button>
-                ) : undefined
-              }
+              action={phone ? undefined : addPerson}
             />
           )}
           {settingsRoute ? (
@@ -1181,6 +1283,7 @@ export default function LedgerWorkspace({
                     canWrite && allowNewPerson ? () => setModal({ kind: "person" }) : undefined
                   }
                   selectedId={personID}
+                  selection={canSelectPeople ? peopleSelection : undefined}
                   canManageGroups={canManageGroups}
                   onQueryChange={setQuery}
                   onFilterChange={setFilter}
@@ -1188,68 +1291,94 @@ export default function LedgerWorkspace({
                   onGroupChange={setGroupFilter}
                   onManageGroups={() => setToolsDialog("groups")}
                   onToggleArchived={() => {
-                    setArchivedPeople(!archivedPeople);
-                    setPersonID(null);
+                    if (archivedPeople) leaveLedgerPlace(true);
+                    else showInLedger({ archived: true }, !!personID);
                     setQuery("");
                   }}
-                  onSelect={selectPerson}
+                  // Beside the list, the next customer takes this one's place.
+                  onSelect={(id, trigger) => openPerson(id, trigger, !!personID)}
                 />
                 {person && (
                   <OpenHawala.Provider value={openHawala}>
-                    <PersonPane
-                      key={`${session.install_id}:${ledger.vault_id}:${person.relationship_id}`}
-                      ledger={ledger}
-                      person={person}
-                      balances={
-                        hideTotals
-                          ? []
-                          : personBalances(balances, person.relationship_id, defaultCurrency)
-                      }
-                      entries={visibleEntries}
-                      ready={online && !error && !pending}
-                      refreshing={loading || refreshing || retrying}
-                      canWrite={canWritePerson}
-                      canAmend={canAmendPerson}
-                      canDelete={canDeleteEntry}
-                      canEditPerson={canEditPeople && personWritable}
-                      canEditPeople={canEditPeople}
-                      canManageGroups={canManageGroups}
-                      canEditNote={canEditNote}
-                      canConfigure={canConfigure}
-                      canStartShared={canConfigure}
-                      sharedRefreshVersion={sharedRefreshVersion}
-                      onBack={returnToPeople}
-                      onEditPerson={() => setModal({ kind: "person", person })}
-                      onNewEntry={(direction) => setModal({ kind: "entry", person, direction })}
-                      onTransfer={
-                        allowTransfer && isTransferAccount(person)
-                          ? () => openTransfer(person)
-                          : undefined
-                      }
-                      onConvertBalance={
-                        allowBalanceExchange ? () => openTransfer(person, true) : undefined
-                      }
-                      onOpenPeer={selectPerson}
-                      onEditEntry={(entry) =>
-                        setModal({ kind: "entry", person, entry, direction: entry.type })
-                      }
-                      onDeleteEntry={(entry) => setModal({ kind: "delete", entry })}
-                      onExport={exportPerson}
-                      onAssignGroups={() => setToolsDialog("assign-group")}
-                      onPendingChange={setPending}
-                      onNoteSettled={() => setPending(hasPendingWebWrite())}
-                      onChanged={refreshCurrentLedger}
-                      onLifecycleChanged={async () => {
-                        await refreshCurrentLedger();
-                        if (person.archived_at != null && activeVault.current === ledger.vault_id)
-                          setArchivedPeople(false);
-                      }}
-                    />
+                    <EditHawalaNote.Provider value={canEditHawalaNotes ? setNoteEntry : undefined}>
+                      <PersonPane
+                        key={`${session.install_id}:${ledger.vault_id}:${person.relationship_id}`}
+                        ledger={ledger}
+                        person={person}
+                        balances={
+                          hideTotals
+                            ? []
+                            : personBalances(balances, person.relationship_id, defaultCurrency)
+                        }
+                        entries={visibleEntries}
+                        ready={online && !error && !pending}
+                        refreshing={loading || refreshing || retrying}
+                        canWrite={canWritePerson}
+                        canAmend={canAmendPerson}
+                        canDelete={canDeleteEntry}
+                        canEditPerson={canEditPeople && personWritable}
+                        canEditPeople={canEditPeople}
+                        canManageGroups={canManageGroups}
+                        canEditNote={canEditNote}
+                        canConfigure={canConfigure}
+                        canStartShared={canConfigure}
+                        sharedRefreshVersion={sharedRefreshVersion}
+                        onBack={() => leaveLedgerPlace()}
+                        onEditPerson={() => setModal({ kind: "person", person })}
+                        onNewEntry={(direction) => setModal({ kind: "entry", person, direction })}
+                        onTransfer={
+                          allowTransfer && isTransferAccount(person)
+                            ? () => openTransfer(person)
+                            : undefined
+                        }
+                        onConvertBalance={
+                          allowBalanceExchange ? () => openTransfer(person, true) : undefined
+                        }
+                        onOpenPeer={openPerson}
+                        onEditEntry={(entry) =>
+                          setModal({ kind: "entry", person, entry, direction: entry.type })
+                        }
+                        onDeleteEntry={(entry) => setModal({ kind: "delete", entry })}
+                        onExport={exportPerson}
+                        onAssignGroups={() => setToolsDialog("assign-group")}
+                        onPendingChange={setPending}
+                        onNoteSettled={() => setPending(hasPendingWebWrite())}
+                        onChanged={refreshCurrentLedger}
+                        onLifecycleChanged={async () => {
+                          await refreshCurrentLedger();
+                          if (person.archived_at != null && activeVault.current === ledger.vault_id)
+                            showInLedger({ person: person.relationship_id }, true);
+                        }}
+                      />
+                    </EditHawalaNote.Provider>
                   </OpenHawala.Provider>
                 )}
               </div>
               {!limited && !ledger.people.length && (
                 <p className="workspace-phone-hint">{c.phoneHint}</p>
+              )}
+              {!person && (canSelectPeople || (phone && addPerson)) && (
+                <PeopleDock
+                  ledger={ledger}
+                  selection={peopleSelection}
+                  balances={hideTotals ? undefined : balances}
+                  defaultCurrency={defaultCurrency}
+                  ready={canWrite}
+                  rest={
+                    phone && (
+                      <>
+                        {addPerson}
+                        {canSelectPeople && (
+                          <SelectButton selection={peopleSelection} className="dock-select" />
+                        )}
+                      </>
+                    )
+                  }
+                  onSettled={(saved) => {
+                    setPending(hasPendingWebWrite());
+                    if (saved) void refreshCurrentLedger();
+                  }}
+                />
               )}
             </>
           )}
@@ -1266,9 +1395,8 @@ export default function LedgerWorkspace({
           }}
           onJoined={async (relationshipID) => {
             if (activeVault.current === ledger.vault_id) {
-              navigate(WEB_ROUTES.workspace);
               await refresh(ledger.vault_id);
-              setPersonID(relationshipID);
+              openPerson(relationshipID, null);
             }
           }}
         />
@@ -1279,6 +1407,14 @@ export default function LedgerWorkspace({
           busy={signingOut}
           onCancel={() => setConfirmSignout(false)}
           onConfirm={() => void loggedOut()}
+        />
+      )}
+      {noteEntry && ledger && (
+        <HawalaNoteDialog
+          ledger={ledger}
+          entry={noteEntry}
+          onClose={() => setNoteEntry(null)}
+          onRefresh={refreshCurrentLedger}
         />
       )}
       {ledger &&
@@ -1342,11 +1478,8 @@ export default function LedgerWorkspace({
               if (result.vaultID === vaultID) await refresh(vaultID);
             } else {
               await refresh(vaultID);
-              if (result.personID && activeVault.current === vaultID) {
-                personTrigger.current = null;
-                paneFocus.current = "person";
-                setPersonID(result.personID);
-              }
+              if (result.personID && activeVault.current === vaultID)
+                openPerson(result.personID, null, !!personID);
             }
           }}
         />

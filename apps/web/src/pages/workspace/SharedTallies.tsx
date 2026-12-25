@@ -27,7 +27,7 @@ import { useStockPicker } from "./StockPicker";
 import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
 import { workspaceCopy } from "./copy";
 import { AmountLabel, Button, Icon } from "./WorkspaceUI";
-import { EntryNote, OpenHawala, type TransferPeers } from "./EntryNote";
+import { EditNoteButton, EntryNote, OpenHawala, type TransferPeers } from "./EntryNote";
 import {
   CURRENCIES,
   canClassifyReceipt,
@@ -1535,6 +1535,7 @@ function PrivateHistory({
                 </strong>
                 <div className="entry-history-tools">
                   {media.button(entry.id)}
+                  <EditNoteButton entry={entry} />
                   {!entry.read_only &&
                     !entry.transfer_id &&
                     !entry.hawala_id &&

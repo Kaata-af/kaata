@@ -1,5 +1,5 @@
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, Coins } from "lucide-react";
-import type { ReactNode } from "react";
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, Coins, StickyNote } from "lucide-react";
+import { Fragment, type ReactNode } from "react";
 import { useI18n } from "../../lib/i18n";
 import {
   hawalaAmounts,
@@ -11,9 +11,11 @@ import {
   hawalaSettlement,
   type HawalaRecord,
 } from "../../lib/mobile-domain";
+import type { hawalaOwnWords } from "../../lib/web-hawala-notes";
 import { BalanceCard } from "./BalanceOverview";
 import { HawalaActions } from "./HawalaActions";
 import { journalCopy } from "./HawalaFilters";
+import { hawalaNoteCopy } from "./HawalaNotes";
 import { commissionMethod, routeTitle, type journalView } from "./hawala-journal-model";
 import { ListFooter } from "./ListToolbar";
 import { money } from "./model";
@@ -24,6 +26,7 @@ import "./HawalaJournal.css";
 type View = ReturnType<typeof journalView>;
 type Props = {
   view: View;
+  notes?: ReturnType<typeof hawalaOwnWords>;
   settings: HawalaSettings | null;
   calendar?: HawalaCalendar;
   route: string;
@@ -62,6 +65,7 @@ export function HawalaRow({
   row,
   calendar,
   fallback,
+  notes,
   details = false,
   onOpen,
   children,
@@ -69,6 +73,8 @@ export function HawalaRow({
   row: HawalaRecord;
   calendar?: HawalaCalendar;
   fallback?: HawalaCalendar;
+  // The shopkeeper's own words, one text for each account that has any.
+  notes?: ReadonlyMap<string, string>;
   details?: boolean;
   onOpen?: () => void;
   children: ReactNode;
@@ -163,6 +169,19 @@ export function HawalaRow({
           {fee.commission} {amount(amounts.commission)} · {commissionMethod(row, lang)}
         </small>
       )}
+      {!!notes?.size && (
+        <small className="hawala-row-note">
+          <StickyNote role="img" aria-label={hawalaNoteCopy[lang].note} />
+          <span>
+            {[...new Set(notes.values())].map((text, i) => (
+              <Fragment key={text}>
+                {i > 0 && " · "}
+                <bdi>{text}</bdi>
+              </Fragment>
+            ))}
+          </span>
+        </small>
+      )}
       {children}
     </li>
   );
@@ -170,6 +189,7 @@ export function HawalaRow({
 
 export function HawalaHistory({
   view,
+  notes,
   route,
   onRoute,
   onOpen,
@@ -239,6 +259,7 @@ export function HawalaHistory({
                     row={row}
                     calendar={calendar}
                     fallback={settings?.calendar}
+                    notes={notes?.get(row.id)}
                     details
                     onOpen={() => onOpen(row)}
                   >

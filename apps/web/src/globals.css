@@ -83,6 +83,28 @@ html[lang="ps"] body {
     sans-serif;
 }
 
+/* Registered, so a card that changes sides can fade from one color to another. */
+@property --paper {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #fafafa;
+}
+@property --paper-line {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #ececec;
+}
+@property --paper-edge {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #e5e5e5;
+}
+@property --paper-ink {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #171717;
+}
+
 /* Graph paper behind a balance. The lines soften where the text begins. */
 @layer components {
   .money-paper {
@@ -90,6 +112,7 @@ html[lang="ps"] body {
     --paper-line: #ececec;
     --paper-edge: #e5e5e5;
     --paper-ink: #171717;
+    --paper-light: #dedede;
     --paper-fade: right;
     border: 1px solid var(--paper-edge);
     color: var(--paper-ink);
@@ -107,12 +130,28 @@ html[lang="ps"] body {
     --paper-line: var(--collect-line);
     --paper-edge: var(--collect-border);
     --paper-ink: var(--collect-ink);
+    --paper-light: var(--collect-rim);
   }
   .money-paper[data-side="pay"] {
     --paper: var(--pay-surface);
     --paper-line: var(--pay-line);
     --paper-edge: var(--pay-border);
     --paper-ink: var(--pay-ink);
+    --paper-light: var(--pay-rim);
+  }
+  /* The difference between the two sides, in a lighter shade of the side that
+     wins. */
+  .money-paper[data-tint="light"][data-side="collect"] {
+    --paper: #fafffb;
+    --paper-line: #e6faed;
+    --paper-edge: #cdf3da;
+    --paper-light: var(--collect-border);
+  }
+  .money-paper[data-tint="light"][data-side="pay"] {
+    --paper: #fffafa;
+    --paper-line: #ffeced;
+    --paper-edge: #ffdcdf;
+    --paper-light: var(--pay-border);
   }
 }
 

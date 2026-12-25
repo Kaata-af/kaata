@@ -749,6 +749,10 @@
     0 20px 25px -5px rgb(0 0 0 / 10%),
     0 8px 10px -6px rgb(0 0 0 / 10%);
 }
+/* A dialog that opens over another one still has a width of its own. */
+:where(.workspace-dialog .workspace-dialog) {
+  --dialog-width: initial;
+}
 .workspace-dialog::backdrop {
   background: rgb(245 245 245 / 50%);
   backdrop-filter: blur(12px);

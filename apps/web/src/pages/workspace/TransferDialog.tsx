@@ -172,6 +172,12 @@ export function TransferDialog({
     setError("");
   }
 
+  function stepBack() {
+    if (picking) setPicking(null);
+    else if (review) setReview(null);
+    else onClose(false);
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (disabled || submitting.current || picking || !canChoose || !currenciesAllowed) return;
@@ -390,11 +396,12 @@ export function TransferDialog({
     <dialog
       ref={dialog}
       className="workspace-dialog transfer-dialog"
+      data-steps={picking || review ? 2 : undefined}
+      data-peek={picking || review ? "" : undefined}
       aria-labelledby="transfer-title"
       onCancel={(event) => {
         event.preventDefault();
-        if (picking) setPicking(null);
-        else if (!busy) onClose(false);
+        if (!busy) stepBack();
       }}
     >
       <form onSubmit={submit}>
@@ -560,12 +567,7 @@ export function TransferDialog({
         )}
         {metalBlocked && !picking && <GoldLink />}
         <div className="workspace-dialog-footer">
-          <button
-            type="button"
-            className="workspace-button"
-            disabled={busy}
-            onClick={() => (picking ? setPicking(null) : review ? setReview(null) : onClose(false))}
-          >
+          <button type="button" className="workspace-button" disabled={busy} onClick={stepBack}>
             {picking || review ? t.back : c.cancel}
           </button>
           {!picking && (review || canChoose) && (

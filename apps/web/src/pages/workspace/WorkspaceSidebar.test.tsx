@@ -25,9 +25,20 @@ import {
   workspaceProduct,
   workspaceProducts,
 } from "./workspace-navigation";
+import { WorkspaceHeader, WorkspacePageContext, type WorkspacePage } from "./WorkspaceHeader";
+import { BookPicker } from "./WorkspaceMenus";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 
 const full: SectionAccess = { dashboard: true, transactions: true, inventory: "read" };
+const example = {
+  vault_id: "example",
+  name: "Example Kaata",
+  role: "owner" as const,
+  currency: "AFN",
+  legacy_currency: "AFN",
+  default_entry_currency: "AFN",
+  members_count: 1,
+};
 
 function render(
   active: WorkspaceSection,
@@ -74,17 +85,7 @@ test("settings open beside the selected Kaata with one current page and a curren
     settings: { scope: "account", section: "profile" },
     logos: new Map([["example", logo]]),
     picker: {
-      books: [
-        {
-          vault_id: "example",
-          name: "Example Kaata",
-          role: "owner",
-          currency: "AFN",
-          legacy_currency: "AFN",
-          default_entry_currency: "AFN",
-          members_count: 1,
-        },
-      ],
+      books: [example],
       selected: "example",
       switchDisabled: false,
       createDisabled: false,
@@ -106,6 +107,43 @@ test("settings open beside the selected Kaata with one current page and a curren
   const current = html.match(/<a [^>]*aria-current="page"[^>]*>/g);
   assert.equal(current?.length, 1);
   assert.ok(current[0].includes(`href="${ACCOUNT_SETTINGS_PATHS.profile}"`));
+});
+
+test("a small screen has the menu button at one end of its bar and the Kaata switcher at the other", () => {
+  const bar = (page: Partial<WorkspacePage>) =>
+    renderToStaticMarkup(
+      <I18nProvider>
+        <MemoryRouter>
+          <WorkspacePageContext.Provider value={{ book: example.name, ...page }}>
+            <WorkspaceHeader id="page" title="Daybook" action={<button>Add</button>} />
+          </WorkspacePageContext.Provider>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+  const small = bar({
+    openNavigation() {},
+    switcher: (
+      <BookPicker
+        bar
+        books={[example]}
+        selected={example.vault_id}
+        switchDisabled={false}
+        createDisabled={false}
+        onSelect={() => {}}
+        onCreate={() => {}}
+      />
+    ),
+  });
+  const order = ["workspace-nav-toggle", "<h1", ">Add<", "nav-book-bar"];
+  const found = order.map((part) => small.indexOf(part));
+  assert.ok(!found.includes(-1), String(found));
+  assert.deepEqual(
+    found,
+    [...found].sort((a, b) => a - b),
+  );
+  assert.match(small, /aria-label="[^"]+ · Example Kaata"/);
+  // A wide screen shows both beside the page already.
+  assert.doesNotMatch(bar({}), /workspace-nav-toggle|nav-book-bar/);
 });
 
 test("the rail holds the products and the second column keeps bookkeeping one tap away", () => {

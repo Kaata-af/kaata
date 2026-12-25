@@ -1,0 +1,251 @@
+/* What is selected: how many, what they add up to, and what to do with them. */
+.dock-bar {
+  container: dock / inline-size;
+}
+.pick-panel {
+  display: grid;
+  grid-template-areas:
+    "done count all"
+    "totals totals totals"
+    "actions actions actions";
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  color: var(--workspace-ink);
+}
+.pick-done {
+  grid-area: done;
+  border-color: transparent;
+  background: #f5f5f5;
+}
+.pick-count {
+  grid-area: count;
+  display: grid;
+  min-width: 0;
+  padding-inline-start: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.pick-count small {
+  color: var(--workspace-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.pick-all {
+  grid-area: all;
+  min-width: 0;
+}
+.pick-totals {
+  grid-area: totals;
+  max-height: min(38dvh, 224px);
+  margin: 8px -8px 0;
+  padding: 8px 12px 4px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  border-block-start: 1px solid var(--workspace-line);
+}
+.pick-totals table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.pick-totals :is(th, td) {
+  padding: 2px 6px;
+  text-align: end;
+  vertical-align: baseline;
+  overflow-wrap: anywhere;
+}
+.pick-totals :is(th, td):first-child {
+  width: 1%;
+  padding-inline: 0 12px;
+  text-align: start;
+  white-space: nowrap;
+}
+.pick-totals :is(th, td):last-child {
+  padding-inline-end: 0;
+}
+.pick-totals th {
+  color: var(--workspace-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.pick-totals td {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.pick-totals svg {
+  display: inline;
+  width: 12px;
+  height: 12px;
+  margin-inline-end: 3px;
+  vertical-align: -1px;
+  stroke-width: 2;
+}
+.pick-totals [data-side="collect"] {
+  color: var(--collect-text);
+}
+.pick-totals [data-side="pay"] {
+  color: var(--pay-text);
+}
+.pick-totals td:not([data-side]) {
+  color: #a3a3a3;
+}
+.pick-actions {
+  grid-area: actions;
+  display: grid;
+  margin-block-start: 8px;
+}
+.pick-note {
+  padding: 4px 6px;
+  color: var(--workspace-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.pick-remove {
+  color: var(--pay-text);
+}
+@container dock (min-width: 520px) {
+  .pick-panel {
+    grid-template-areas:
+      "done count all actions"
+      "totals totals totals totals";
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  }
+  .pick-actions {
+    margin-block-start: 0;
+  }
+}
+@media (max-width: 639px) {
+  .pick-panel > .workspace-button,
+  .pick-actions > .workspace-button {
+    min-height: 44px;
+  }
+  .pick-done.icon-only {
+    width: 44px;
+  }
+  .pick-count {
+    font-size: 15px;
+  }
+}
+
+.workspace-tools > .workspace-button[aria-pressed="true"] {
+  border-color: #a3a3a3;
+  background: #f5f5f5;
+}
+
+/* A row's picture turns over into a tick. */
+.pick-slot {
+  position: relative;
+}
+.pick-slot > :not(.pick-mark) {
+  transition:
+    opacity 140ms ease,
+    scale 200ms ease;
+}
+.pick-mark {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid #a3a3a3;
+  border-radius: inherit;
+  color: transparent;
+  background: #fff;
+  opacity: 0;
+  scale: 0.72;
+  pointer-events: none;
+  transition:
+    opacity 140ms ease,
+    scale 260ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+.pick-slot .pick-mark svg {
+  width: 62%;
+  height: 62%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 220ms ease 60ms;
+}
+/* While selecting, every row shows it can be picked. The first few answer one
+   after the other. */
+[data-picking] [data-pick] .pick-slot {
+  outline: 1.5px solid #a3a3a3;
+  outline-offset: -1.5px;
+  background: #fff;
+  transition: background-color 180ms ease;
+  transition-delay: calc(min(var(--pick-order, 0), 10) * 22ms);
+}
+[data-pick][data-picked] .pick-mark {
+  border-color: #171717;
+  color: #fff;
+  background: #171717;
+  opacity: 1;
+  scale: 1;
+}
+[data-pick][data-picked] .pick-mark svg {
+  stroke-dashoffset: 0;
+}
+[data-pick][data-picked] .pick-slot > :not(.pick-mark) {
+  opacity: 0;
+  scale: 0.6;
+}
+/* With a mouse the empty box shows first. */
+.pick-handle {
+  display: none;
+}
+@media (hover: hover) and (min-width: 640px) {
+  .pick-handle {
+    position: absolute;
+    display: block;
+    inset-block: 0;
+    inset-inline-start: 0;
+    z-index: 1;
+    width: 60px;
+  }
+  [data-pick]:hover .pick-handle + * .pick-mark,
+  [data-pick]:hover:has(.pick-handle) .pick-mark {
+    opacity: 1;
+    scale: 1;
+  }
+  [data-pick]:has(.pick-handle:hover) .pick-mark {
+    border-color: #171717;
+    color: #a3a3a3;
+  }
+  [data-pick]:has(.pick-handle:hover) .pick-mark svg {
+    stroke-dashoffset: 0;
+  }
+}
+/* A held finger selects the row, not its words. */
+@media (pointer: coarse) {
+  [data-pick] {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pick-mark,
+  .pick-slot .pick-mark svg,
+  .pick-slot > :not(.pick-mark) {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  [data-pick][data-picked] .pick-mark {
+    border-color: SelectedItem;
+    color: SelectedItemText;
+    background: SelectedItem;
+    forced-color-adjust: none;
+  }
+}
+.workspace-dialog-description + .workspace-notice {
+  margin-block-start: 12px;
+}

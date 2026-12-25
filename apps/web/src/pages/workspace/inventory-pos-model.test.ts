@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Product } from "../../lib/mobile-domain";
+import { setBillRate, type BillDraft, type Product } from "../../lib/mobile-domain";
 import type { WebPerson } from "../../lib/web-ledger";
+import { quote, quotedRate } from "./exchange-quote";
 import {
   addPOSProduct,
   changePOSCurrency,
@@ -9,12 +10,10 @@ import {
   pendingPOSKey,
   posCartKey,
   posCustomers,
-  posRate,
   posSaleChange,
   preparePOS,
   readPendingPOS,
   readPOSCart,
-  setPOSRate,
 } from "./inventory-pos-model";
 
 const product = (name: string, currency: string, price_minor: number): Product => ({
@@ -66,6 +65,11 @@ function cart(currency: string, ...products: Product[]) {
   for (const item of products) draft = addPOSProduct(draft, item, enabled);
   return changePOSCurrency(draft, currency);
 }
+
+const posRate = (draft: BillDraft, code: string) =>
+  quote(draft.currency, code, draft.rates?.[code]);
+const setPOSRate = (draft: BillDraft, code: string, typed: string) =>
+  setBillRate(draft, code, quotedRate(draft.currency, code, typed));
 
 test("a bill starts in its first product's currency, when the Kaata uses it", () => {
   assert.equal(addPOSProduct(newPOSDraft("AFN"), tea, enabled).currency, "USD");

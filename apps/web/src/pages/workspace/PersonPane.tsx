@@ -21,6 +21,7 @@ import { WhatsAppReminder } from "./WhatsAppReminder";
 import { workspaceCopy } from "./copy";
 import { canCreateInWebBook, hideWebTotals, limitedWebBook } from "../../lib/web-visibility";
 import { money, sharingBadge, type CurrencyBalance } from "./model";
+import { PHONE, useMedia } from "./use-media";
 import { Icon } from "./WorkspaceUI";
 import "./PersonPane.css";
 
@@ -138,6 +139,30 @@ export function PersonPane({
     heading.current?.focus();
   };
 
+  // On a phone these sit in the bar below the history, which also selects.
+  const docked = useMedia(PHONE) && (!isShared || limited);
+  const entryActions = canCreateInWebBook(ledger, "entry.create") &&
+    (!isShared || person.shared?.private_writable) && (
+      <div className="person-entry-actions">
+        <button
+          type="button"
+          className="workspace-button received"
+          disabled={!canWrite}
+          onClick={() => onNewEntry("payment")}
+        >
+          <Icon name="down" /> {labels.incoming}
+        </button>
+        <button
+          type="button"
+          className="workspace-button gave"
+          disabled={!canWrite}
+          onClick={() => onNewEntry("debt")}
+        >
+          <Icon name="up" /> {labels.outgoing}
+        </button>
+      </div>
+    );
+
   return (
     <section className="workspace-detail" aria-labelledby={headingId}>
       <header className="person-header">
@@ -197,27 +222,7 @@ export function PersonPane({
             ))}
           </div>
         )}
-        {canCreateInWebBook(ledger, "entry.create") &&
-          (!isShared || person.shared?.private_writable) && (
-            <div className="person-entry-actions">
-              <button
-                type="button"
-                className="workspace-button received"
-                disabled={!canWrite}
-                onClick={() => onNewEntry("payment")}
-              >
-                <Icon name="down" /> {labels.incoming}
-              </button>
-              <button
-                type="button"
-                className="workspace-button gave"
-                disabled={!canWrite}
-                onClick={() => onNewEntry("debt")}
-              >
-                <Icon name="up" /> {labels.outgoing}
-              </button>
-            </div>
-          )}
+        {!docked && entryActions}
         {!isShared && !limited && (
           <div className="person-share-actions">
             <WhatsAppReminder ledger={ledger} person={person} balances={balances} ready={ready} />
@@ -329,8 +334,13 @@ export function PersonPane({
       ) : (
         <EntryHistory
           peers={peers}
-          vaultID={ledger.vault_id}
+          ledger={ledger}
           entries={entries}
+          actions={docked ? entryActions : undefined}
+          onDeleted={(saved) => {
+            onNoteSettled();
+            if (saved) void onChanged();
+          }}
           canAmend={canAmend}
           canDelete={canDelete}
           hideTotals={hideTotals}

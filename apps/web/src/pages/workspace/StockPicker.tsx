@@ -1,9 +1,27 @@
 import { useMemo, useState } from "react";
 import { useI18n } from "../../lib/i18n";
-import { formatQuantity, parseQuantity, stockTotal, type StockLine } from "../../lib/mobile-domain";
+import {
+  formatQuantity,
+  parseExchangeRate,
+  parseQuantity,
+  type StockLine,
+} from "../../lib/mobile-domain";
 import type { TallyStock } from "../../lib/web-inventory";
+import { badRate } from "./exchange-quote";
 import { unitPrice, priceText, filterStock } from "./inventory-list";
 import { inventoryCopy } from "./inventory-copy";
+import { RateField } from "./RateField";
+import {
+  amountFor,
+  parseDrafts,
+  ratesFor,
+  repriced,
+  suggestedPrice,
+  withCosts,
+  type Direction,
+  type Rates,
+  type StockDraft,
+} from "./stock-draft";
 import { workspaceCopy } from "./copy";
 import { useInventory } from "./use-inventory";
 import { ProductPhoto, useProductPhotos } from "./ProductPhoto";
@@ -11,30 +29,13 @@ import { GoldLink } from "./WebPro";
 import { Icon } from "./WorkspaceUI";
 import "./Inventory.css";
 
-type Draft = { id: string; quantity: string; price: string };
 type Source =
-  | { kind: "transaction"; original?: StockLine[]; previous: "in" | "out" }
+  | { kind: "transaction"; original?: StockLine[]; previous: Direction }
   | { kind: "private"; entryID?: string }
   | { kind: "shared"; entryID?: string };
 
-function parseDrafts(drafts: Draft[]) {
-  const lines: StockLine[] = [];
-  for (const { id, quantity, price } of drafts) {
-    const qty_milli = parseQuantity(quantity),
-      unit_minor = unitPrice(price);
-    if (!qty_milli || unit_minor === null) return null;
-    lines.push({ product_id: id, qty_milli, unit_minor });
-  }
-  return lines;
-}
-function amountFor(lines: StockLine[] | null) {
-  if (!lines?.length) return null;
-  const amount = stockTotal(lines);
-  return amount > 0 && amount <= 999999999999 ? amount : null;
-}
+const noRates: Rates = {};
 
-// Forms keep raw decimal text until save so an intermediate decimal point
-// and an invalid quantity cannot turn into a different, valid stock change.
 export function useStockPicker({
   vaultID,
   source,
@@ -46,7 +47,7 @@ export function useStockPicker({
 }: {
   vaultID: string;
   source: Source;
-  direction: "in" | "out" | null;
+  direction: Direction | null;
   currency: string;
   amount: string;
   setAmount: (amount: string) => void;
@@ -57,7 +58,10 @@ export function useStockPicker({
     t = inventoryCopy[lang];
   const [selecting, setSelecting] = useState(false);
   const [query, setQuery] = useState("");
-  const [edited, setEdited] = useState<Draft[] | null>(null);
+  const [edited, setEdited] = useState<StockDraft[] | null>(null);
+  // A rate converts into one currency only, so another one starts over.
+  const [quotes, setQuotes] = useState({ currency, rates: noRates });
+  const rates = quotes.currency === currency ? quotes.rates : noRates;
   const entryID = source.kind !== "transaction" ? source.entryID : undefined;
   const txLines = source.kind === "transaction" ? source.original : undefined;
   const active = !!vaultID && !!(selecting || entryID || txLines?.length || edited);
@@ -66,8 +70,8 @@ export function useStockPicker({
   const linked =
     (saved?.kind === "private" || saved?.kind === "shared") && !saved.voided ? saved : null;
   const original = txLines ?? linked?.stock ?? [];
-  const originals = new Map(original.map((line) => [line.product_id, line.qty_milli]));
-  const drafts =
+  const originals = new Map(original.map((line) => [line.product_id, line]));
+  const drafts: StockDraft[] =
     edited ??
     original.map((line) => ({
       id: line.product_id,
@@ -89,6 +93,16 @@ export function useStockPicker({
     [inventory.view, lang, query],
   );
   const hasLines = drafts.length > 0;
+  const sale = source.kind === "transaction" && direction === "out";
+  const quoted = direction ? ratesFor(drafts, originals, items, direction, currency, sale) : [];
+  const needsRate = (draft: StockDraft) => {
+    const code = items.get(draft.id)?.currency;
+    return (
+      !draft.price &&
+      quoted.some((one) => one.code === code && one.price) &&
+      !parseExchangeRate(rates[code!] ?? "")
+    );
+  };
   const allowed =
     inventory.access.use &&
     !inventory.accessDenied &&
@@ -99,6 +113,7 @@ export function useStockPicker({
   const invalid =
     (!allowed && edited !== null) ||
     !lines ||
+    quoted.some(({ code }) => badRate(rates[code])) ||
     (allowed &&
       hasLines &&
       (!direction ||
@@ -127,14 +142,14 @@ export function useStockPicker({
   const before = source.kind === "transaction" ? source.previous : linked?.direction;
   const nextQty = (id: string, qty: number) =>
     (items.get(id)?.on_hand_milli ?? 0) -
-    (before === "out" ? -1 : 1) * (originals.get(id) ?? 0) +
+    (before === "out" ? -1 : 1) * (originals.get(id)?.qty_milli ?? 0) +
     (direction === "out" ? -1 : 1) * qty;
   const negative =
     lines &&
     [...new Set([...originals.keys(), ...lines.map((l) => l.product_id)])].some(
       (id) => nextQty(id, lines.find((l) => l.product_id === id)?.qty_milli ?? 0) < 0,
     );
-  function change(next: Draft[]) {
+  function change(next: StockDraft[]) {
     const previous = amountFor(parseDrafts(drafts));
     const updated = amountFor(parseDrafts(next));
     const automatic =
@@ -145,6 +160,11 @@ export function useStockPicker({
     if (automatic && (next.length || !original.length))
       setAmount(updated ? priceText(updated) : "");
     setEdited(next);
+  }
+  function changeRate(code: string, rate: string) {
+    const next = { ...rates, [code]: rate };
+    setQuotes({ currency, rates: next });
+    if (direction) change(repriced(drafts, items, direction, currency, next));
   }
   function manualAmount(value: string) {
     setManual(!!value);
@@ -236,15 +256,19 @@ export function useStockPicker({
                   inputMode="decimal"
                   maxLength={20}
                   value={d.price}
-                  aria-invalid={unitPrice(d.price) === null}
+                  aria-invalid={unitPrice(d.price) === null && !needsRate(d)}
                   disabled={disabled || !allowed}
                   onChange={(e) =>
-                    change(drafts.map((l) => (l.id === d.id ? { ...l, price: e.target.value } : l)))
+                    change(
+                      drafts.map((l) =>
+                        l.id === d.id ? { ...l, price: e.target.value, suggested: false } : l,
+                      ),
+                    )
                   }
                 />
               </label>
             </div>
-            {p && p.currency !== currency && !d.price && <small>{t.different}</small>}
+            {needsRate(d) && <small>{t.different}</small>}
             {p?.archived && <small>{t.archived}</small>}
             {p && !!qty && (
               <small>
@@ -255,6 +279,18 @@ export function useStockPicker({
           </div>
         );
       })}
+      {quoted.map(({ code, price, cost }) => (
+        <RateField
+          key={code}
+          currency={currency}
+          code={code}
+          rate={rates[code]}
+          hint={price && cost ? t.rateBoth : price ? t.ratePrice : t.rateCost}
+          autoFocus={edited !== null && !rates[code]}
+          disabled={disabled || !allowed}
+          onChange={(rate) => changeRate(code, rate)}
+        />
+      ))}
       {hasLines && !!total && (
         <div className="stock-line-heading">
           <span>
@@ -286,7 +322,7 @@ export function useStockPicker({
           {t.negativeHint}
         </p>
       )}
-      {hasLines && !lines && (
+      {drafts.some((d) => !needsRate(d) && !parseDrafts([d])) && (
         <p className="inventory-error" role="alert">
           {t.invalid}
         </p>
@@ -323,48 +359,39 @@ export function useStockPicker({
                 onChange={(e) => setQuery(e.target.value)}
               />
               <ul>
-                {choices.map((p) => {
-                  const price = direction === "out" ? p.price_minor : p.cost_minor;
-                  return (
-                    <li key={p.id}>
-                      {photoSession && (
-                        <ProductPhoto
-                          thumbnail
-                          vaultID={vaultID}
-                          session={photoSession}
-                          item={photos.rows?.get(p.id)?.items[0]}
-                        />
-                      )}
-                      <button
-                        type="button"
-                        disabled={disabled || drafts.some((d) => d.id === p.id)}
-                        onClick={() => {
-                          change([
-                            ...drafts,
-                            {
-                              id: p.id,
-                              quantity: "1",
-                              price: p.currency === currency ? priceText(price) : "",
-                            },
-                          ]);
-                          setSelecting(false);
-                        }}
-                      >
-                        <span>
-                          <bdi>{p.name}</bdi>{" "}
-                          {p.sku && (
-                            <small>
-                              <bdi>{p.sku}</bdi>
-                            </small>
-                          )}
-                        </span>
-                        <span>
-                          <bdi dir="ltr">{formatQuantity(p.on_hand_milli)}</bdi> <bdi>{p.unit}</bdi>
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
+                {choices.map((p) => (
+                  <li key={p.id}>
+                    {photoSession && (
+                      <ProductPhoto
+                        thumbnail
+                        vaultID={vaultID}
+                        session={photoSession}
+                        item={photos.rows?.get(p.id)?.items[0]}
+                      />
+                    )}
+                    <button
+                      type="button"
+                      disabled={disabled || drafts.some((d) => d.id === p.id)}
+                      onClick={() => {
+                        const price = suggestedPrice(p, direction, currency, rates);
+                        change([...drafts, { id: p.id, quantity: "1", price, suggested: true }]);
+                        setSelecting(false);
+                      }}
+                    >
+                      <span>
+                        <bdi>{p.name}</bdi>{" "}
+                        {p.sku && (
+                          <small>
+                            <bdi>{p.sku}</bdi>
+                          </small>
+                        )}
+                      </span>
+                      <span>
+                        <bdi dir="ltr">{formatQuantity(p.on_hand_milli)}</bdi> <bdi>{p.unit}</bdi>
+                      </span>
+                    </button>
+                  </li>
+                ))}
               </ul>
               {!choices.length && <small>{query ? t.noResults : t.noChoices}</small>}
             </>
@@ -389,21 +416,9 @@ export function useStockPicker({
       {hasLines && source.kind !== "shared" && <small>{t.linked}</small>}
     </div>
   ) : null;
-  // A new sale keeps what each product cost that day, so a later catalog edit
-  // cannot change its profit. The server keeps the cost of earlier lines.
-  const costed = (lines ?? []).map((line) => {
-    const product = items.get(line.product_id);
-    return source.kind === "transaction" &&
-      direction === "out" &&
-      !originals.has(line.product_id) &&
-      product?.currency === currency &&
-      product.cost_minor > 0
-      ? { ...line, unit_cost_minor: product.cost_minor }
-      : line;
-  });
   return {
     picker,
-    lines: costed,
+    lines: sale ? withCosts(lines ?? [], originals, items, currency, rates) : (lines ?? []),
     link,
     manualAmount,
     locked: hasLines || !!linked?.stock.length || checkingLink,

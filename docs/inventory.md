@@ -4,7 +4,7 @@ Open **Inventory** on the phone or in the web workspace. Both have a point of sa
 
 ## When the count changes
 
-Pick products on an entry only when goods actually change hands. The same entry can contain several products. A quantity can include three decimal places, such as 1.250 kg. The picker suggests the sale price for outgoing goods and the cost for incoming goods when the currency matches. Check the amount before saving, especially after a discount or currency change. A manual amount never changes the number of units.
+Pick products on an entry only when goods actually change hands. The same entry can contain several products. A quantity can include three decimal places, such as 1.250 kg. The picker suggests the sale price for outgoing goods and the cost for incoming goods. For a product priced in another currency, enter the exchange rate once. It converts the price, and for a sale also the cost, so [profit](transactions.md#profit-in-the-web-daybook) stays right. Check the amount before saving, especially after a discount. A manual amount never changes the number of units.
 
 | Event | Effect on stock |
 | --- | --- |

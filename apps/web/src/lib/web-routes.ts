@@ -5,8 +5,8 @@ export const WEB_ROUTES = {
   emailSignin: "/app/sign-in/email",
 } as const;
 
-// Only stable section names go in the URL. The current book, customer and
-// any pending edits stay in the mounted workspace.
+// Only stable section names go in the URL. The open customer stays in the
+// browser's history, and the book and any pending edits in the workspace.
 export const WORKSPACE_PATHS = {
   ledger: WEB_ROUTES.workspace,
   transactions: "/app/transactions",
@@ -91,15 +91,12 @@ export function isRetiredWebAuthPath(pathname: string): boolean {
 
 // Opening or closing billing changes the URL while the same ledger stays
 // mounted. It owns document scroll; the subscription owns its dialog scroll.
-export function preservesWorkspaceScroll(from: string | undefined, to: string): boolean {
-  if (!from) return false;
-  const start = from.replace(/\/$/, "");
-  const end = to.replace(/\/$/, "");
-  if (start === WEB_ROUTES.subscription)
-    return end === start || !!workspaceSection(end) || !!workspaceSettings(end);
+// The workspace remembers where each of its own pages was left.
+export function isWorkspacePath(path: string): boolean {
   return (
-    (!!workspaceSection(start) || !!workspaceSettings(start)) &&
-    (end === start || end === WEB_ROUTES.subscription)
+    path.replace(/\/$/, "") === WEB_ROUTES.subscription ||
+    !!workspaceSection(path) ||
+    !!workspaceSettings(path)
   );
 }
 

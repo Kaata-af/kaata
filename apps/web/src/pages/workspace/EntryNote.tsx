@@ -3,6 +3,8 @@ import { useI18n } from "../../lib/i18n";
 import { hawalaCopy, transferCopy, transferNote } from "../../lib/mobile-domain";
 import { hawalaDescription } from "../../lib/web-hawala-description";
 import type { WebEntry, WebPerson } from "../../lib/web-ledger";
+import { hawalaNoteCopy } from "./HawalaNotes";
+import { Icon } from "./WorkspaceUI";
 
 export type TransferPeers = {
   linked: ReadonlyMap<string, WebPerson>;
@@ -13,6 +15,28 @@ export type TransferPeers = {
 // Shared and ordinary histories both render private postings through EntryNote.
 // Only the authorized workspace supplies a way into the private journal.
 export const OpenHawala = createContext<((id: string) => void) | undefined>(undefined);
+export const EditHawalaNote = createContext<((entry: WebEntry) => void) | undefined>(undefined);
+
+// The amount of a hawala follows its journal. Its note is the shopkeeper's.
+export function EditNoteButton({ entry }: { entry: WebEntry }) {
+  const { lang } = useI18n();
+  const edit = useContext(EditHawalaNote);
+  if (!edit || !entry.hawala_id || entry.is_deleted) return null;
+  const label = hawalaNoteCopy[lang].edit;
+  return (
+    <div className="entry-history-controls">
+      <button
+        type="button"
+        className="workspace-icon-button"
+        aria-label={`${label} · ${entry.note ?? ""}`}
+        title={label}
+        onClick={() => edit(entry)}
+      >
+        <Icon name="edit" />
+      </button>
+    </div>
+  );
+}
 
 export function EntryNote({ entry, peers }: { entry: WebEntry; peers?: TransferPeers }) {
   const { lang } = useI18n();

@@ -33,6 +33,7 @@ import {
   type TallyStock,
 } from "./web-inventory";
 import type { InventorySeat } from "./web-inventory-access";
+import type { HawalaNotes } from "./web-hawala-notes";
 import {
   canActInWebBook,
   limitedWebBook,
@@ -169,6 +170,9 @@ export type WebEntry = {
     sender_account: boolean;
     recipient_account: boolean;
     destination?: string;
+    // The number of this entry's own reference, also after its note was
+    // replaced with other words.
+    number?: string;
   };
   transfer_side?: "from" | "to" | null;
 };
@@ -200,6 +204,9 @@ export type WebLedger = {
   can_manage_customer_bill_languages?: boolean;
   bill_language?: BillLanguage;
   bill_messages?: Partial<Record<Lang, string>>;
+  // An older server accepts nothing but its own Dari reference as the note of
+  // a hawala, and cannot change it later.
+  hawala_notes?: boolean;
 };
 export type WebEntryInput = {
   receipt_method?: ReceiptMethod | null;
@@ -1188,6 +1195,34 @@ function assertObservedLifecycle(ledger: WebLedger) {
     );
 }
 
+// The server only takes this while nothing else has changed. In a batch, each
+// change moves its count on by one.
+function lifecycleDrafts(
+  fresh: WebLedger,
+  original: WebPerson,
+  archived: boolean,
+  earlier = 0,
+): EventDraft[] {
+  assertObservedLifecycle(fresh);
+  const person = fresh.people.find((item) => item.relationship_id === original.relationship_id);
+  if (!person || person.user_id !== original.user_id)
+    throw new WebLedgerError("Refresh this person's account before changing it.", "person_changed");
+  if ((person.archived_at != null) === archived) return [];
+  if (archived && !canArchiveWebPerson(person))
+    throw new WebLedgerError(
+      "Close the shared account and resolve pending tallies first.",
+      "person_shared_active",
+    );
+  return [
+    {
+      type: archived ? "person_archived" : "person_unarchived",
+      target: person.user_id,
+      relationship: person.relationship_id,
+      payload: { expected_server_seq: fresh.server_seq + earlier },
+    },
+  ];
+}
+
 async function setWebPersonArchived(ledger: WebLedger, original: WebPerson, archived: boolean) {
   await write(
     ledger,
@@ -1196,33 +1231,10 @@ async function setWebPersonArchived(ledger: WebLedger, original: WebPerson, arch
       relationship: original.relationship_id,
     },
     "person.edit",
-    (fresh) => {
-      assertObservedLifecycle(fresh);
-      const person = fresh.people.find((item) => item.relationship_id === original.relationship_id);
-      if (!person || person.user_id !== original.user_id)
-        throw new WebLedgerError(
-          "Refresh this person's account before changing it.",
-          "person_changed",
-        );
-      if ((person.archived_at != null) === archived)
-        return { result: person.relationship_id, drafts: [] };
-      if (archived && !canArchiveWebPerson(person))
-        throw new WebLedgerError(
-          "Close the shared account and resolve pending tallies first.",
-          "person_shared_active",
-        );
-      return {
-        result: person.relationship_id,
-        drafts: [
-          {
-            type: archived ? "person_archived" : "person_unarchived",
-            target: person.user_id,
-            relationship: person.relationship_id,
-            payload: { expected_server_seq: fresh.server_seq },
-          },
-        ],
-      };
-    },
+    (fresh) => ({
+      result: original.relationship_id,
+      drafts: lifecycleDrafts(fresh, original, archived),
+    }),
   );
 }
 
@@ -1232,6 +1244,29 @@ export function archiveWebPerson(ledger: WebLedger, person: WebPerson): Promise<
 
 export function restoreWebPerson(ledger: WebLedger, person: WebPerson): Promise<void> {
   return setWebPersonArchived(ledger, person, false);
+}
+
+// A selection is saved in a few signed requests. Each one goes through whole,
+// or not at all.
+const BATCH = 50;
+async function inBatches<T>(rows: readonly T[], save: (batch: readonly T[]) => Promise<unknown>) {
+  for (let at = 0; at < rows.length; at += BATCH) await save(rows.slice(at, at + BATCH));
+}
+
+export function archiveWebPeople(ledger: WebLedger, people: readonly WebPerson[]): Promise<void> {
+  return inBatches(people, (batch) =>
+    write(
+      ledger,
+      { action: "people-archive", relationships: batch.map((person) => person.relationship_id) },
+      "person.edit",
+      (fresh) => {
+        const drafts: EventDraft[] = [];
+        for (const person of batch)
+          drafts.push(...lifecycleDrafts(fresh, person, true, drafts.length));
+        return { result: fresh.vault_id, drafts };
+      },
+    ),
+  );
 }
 
 function privateSettlementEntries(ledger: WebLedger, person: WebPerson) {
@@ -1590,8 +1625,9 @@ export function createWebHawala(
   ledger: WebLedger,
   input: HawalaInput,
   onConfirmed?: (record: HawalaRecord) => void,
+  notes?: HawalaNotes,
 ) {
-  return saveHawala(ledger, input, undefined, onConfirmed);
+  return saveHawala(ledger, input, undefined, onConfirmed, notes);
 }
 
 export function changeWebHawala(
@@ -1600,8 +1636,24 @@ export function changeWebHawala(
   input: HawalaInput,
   change: HawalaChange,
   onConfirmed?: (record: HawalaRecord) => void,
+  notes?: HawalaNotes,
 ) {
-  return saveHawala(ledger, input, { previous, change }, onConfirmed);
+  return saveHawala(ledger, input, { previous, change }, onConfirmed, notes);
+}
+
+// Changes only the wording a customer reads. The signed entry, its amount and
+// the copy on every phone stay as they are.
+export async function saveWebHawalaNote(ledger: WebLedger, entry: WebEntry, note: string) {
+  const session = currentSession();
+  await webRequest(
+    `/v1/vaults/${encodeURIComponent(ledger.vault_id)}/hawala-notes/${encodeURIComponent(entry.id)}`,
+    {
+      method: "PUT",
+      headers: journalHeaders,
+      body: JSON.stringify({ note, previous: entry.note ?? "" }),
+    },
+  );
+  assertSession(session);
 }
 
 function saveHawala(
@@ -1609,11 +1661,13 @@ function saveHawala(
   input: HawalaInput,
   correction?: { previous: HawalaRecord; change: HawalaChange },
   onConfirmed?: (record: HawalaRecord) => void,
+  notes?: HawalaNotes,
 ) {
   const change = correction?.change;
-  const operation = correction
-    ? { action: "hawala-change", input, change }
-    : { action: "hawala", input };
+  const operation = {
+    ...(correction ? { action: "hawala-change", input, change } : { action: "hawala", input }),
+    ...(notes ? { notes } : {}),
+  };
   return write(
     ledger,
     operation,
@@ -1691,7 +1745,7 @@ function saveHawala(
         type: "entry_created",
         target: payload.entry_id,
         relationship: payload.relationship_id,
-        payload,
+        payload: { ...payload, note: notes?.[payload.relationship_id] ?? payload.note },
       }));
       return { drafts, result: input.id, hawala: input, change };
     },
@@ -1800,25 +1854,39 @@ export async function updateWebEntry(
   );
 }
 
+function deletionDraft(fresh: WebLedger, original: WebEntry): EventDraft {
+  const entry = writableEntry(fresh, original);
+  return {
+    type: "entry_deleted",
+    target: entry.id,
+    relationship: entry.relationship_id,
+    payload: {},
+  };
+}
+
 export async function deleteWebEntry(ledger: WebLedger, original: WebEntry): Promise<void> {
   await write(
     ledger,
     { action: "entry-delete", id: original.id, revision: original.current_event_id },
     "entry.delete",
-    (fresh) => {
-      const entry = writableEntry(fresh, original);
-      return {
-        result: entry.id,
-        drafts: [
-          {
-            type: "entry_deleted",
-            target: entry.id,
-            relationship: entry.relationship_id,
-            payload: {},
-          },
-        ],
-      };
-    },
+    (fresh) => ({ result: original.id, drafts: [deletionDraft(fresh, original)] }),
+  );
+}
+
+export function deleteWebEntries(ledger: WebLedger, entries: readonly WebEntry[]): Promise<void> {
+  return inBatches(entries, (batch) =>
+    write(
+      ledger,
+      {
+        action: "entries-delete",
+        entries: batch.map((entry) => ({ id: entry.id, revision: entry.current_event_id })),
+      },
+      "entry.delete",
+      (fresh) => ({
+        result: fresh.vault_id,
+        drafts: batch.map((entry) => deletionDraft(fresh, entry)),
+      }),
+    ),
   );
 }
 

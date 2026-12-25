@@ -13,6 +13,7 @@ import {
   type HawalaCalendar,
   type HawalaRecord,
 } from "../../lib/mobile-domain";
+import type { hawalaOwnWords } from "../../lib/web-hawala-notes";
 import { csvCell, localDateValue, money } from "./model";
 
 export type JournalFilters = {
@@ -69,6 +70,29 @@ export function routeTitle(row: HawalaRecord) {
     : row.origin + " ↔ " + row.destination;
 }
 
+// What the shopkeeper wrote in the accounts, keyed by hawala. A middleman often
+// remembers only the person the money was finally for.
+type OwnWords = ReturnType<typeof hawalaOwnWords>;
+
+function searchHawalas(
+  rows: HawalaRecord[],
+  { query, direction }: Pick<JournalFilters, "query" | "direction">,
+  notes?: OwnWords,
+) {
+  const found = new Set(filterHawalas(rows, query, "", direction));
+  const words = normalizeHawalaText(query).split(" ").filter(Boolean);
+  if (!notes?.size || !words.length) return [...found];
+  return rows.filter((row) => {
+    if (found.has(row)) return true;
+    const own = notes.get(row.id);
+    if (!own || (direction !== "all" && row.direction !== direction)) return false;
+    const text = normalizeHawalaText([...own.values()].join(" "));
+    return words.every(
+      (word) => text.includes(word) || filterHawalas([row], word, "", "all").length > 0,
+    );
+  });
+}
+
 type RouteGroup = { key: string; latest: HawalaRecord; count: number };
 const byDate = (a: HawalaRecord, b: HawalaRecord) =>
   b.occurred_at_ms - a.occurred_at_ms || b.revision - a.revision;
@@ -79,8 +103,9 @@ export function journalView(
   filters: JournalFilters,
   selected: string,
   today: string,
+  notes?: OwnWords,
 ) {
-  const { query, direction, method, currency, period, from, to, order } = filters;
+  const { method, currency, period, from, to, order } = filters;
   const invalid =
     period === "custom" &&
     (!validHawalaDay(from, today) || !validHawalaDay(to, today) || from > to);
@@ -95,7 +120,7 @@ export function journalView(
   const groups = new Map<string, RouteGroup>();
   const visible: HawalaRecord[] = [];
   let count = 0;
-  for (const row of invalid ? [] : filterHawalas(rows, query, "", direction)) {
+  for (const row of invalid ? [] : searchHawalas(rows, filters, notes)) {
     if (method !== "all" && hawalaMethod(row) !== method) continue;
     if (currency && currency !== row.currency) continue;
     if (period !== "all") {

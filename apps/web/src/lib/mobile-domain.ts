@@ -80,7 +80,7 @@ export {
 } from "../../../mobile/lib/cash-book-model";
 export { previewCount } from "../../../mobile/lib/cash-count";
 export { cashCopy } from "../../../mobile/lib/cash-copy";
-export { type CostCatalog } from "../../../mobile/lib/sale-cost";
+export { saleCost, type CostCatalog } from "../../../mobile/lib/sale-cost";
 export { transactionTime } from "../../../mobile/lib/transaction-date";
 export {
   inventoryRecord,

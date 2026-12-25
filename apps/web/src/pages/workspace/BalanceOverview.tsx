@@ -1,11 +1,27 @@
 import { ChevronRight } from "lucide-react";
-import { useId, type ReactNode } from "react";
-import { metalUnitLabel } from "../../lib/mobile-domain";
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useI18n } from "../../lib/i18n";
+import { getCurrencyNameForLocale, metalUnitLabel } from "../../lib/mobile-domain";
+import { CurrencyBadge, CurrencyRail, netOf, SheetToggle, useIdle, useSwipe } from "./CurrencyRail";
 import { Icon } from "./WorkspaceUI";
 import type { WorkspaceCopy } from "./copy";
 import { money, type CurrencyTotal } from "./model";
+import { PaperWave } from "./PaperWave";
+import { RollingNumber } from "./RollingNumber";
+import { useMedia } from "./use-media";
 import "./BalanceOverview.css";
 
+const sheetKey = "kaata_web_currency_sheet";
+function readSheetOpen() {
+  try {
+    return localStorage.getItem(sheetKey) === "1";
+  } catch {
+    return false;
+  }
+}
+
+// Every currency at a glance. The strip names them all, the figures below show
+// one of them in full, and the sheet lays them out side by side.
 export function BalanceOverview({
   totals,
   copy,
@@ -13,96 +29,208 @@ export function BalanceOverview({
   totals: readonly CurrencyTotal[];
   copy: WorkspaceCopy;
 }) {
-  const [primary, ...others] = totals;
-  if (!primary) return null;
+  const { lang } = useI18n();
+  const id = useId();
+  const section = useRef<HTMLElement>(null);
+  const figures = useRef<HTMLDivElement>(null);
+  const [currency, setCurrency] = useState("");
+  const [chosen, setChosen] = useState(false);
+  const [open, setOpen] = useState(readSheetOpen);
+  const [inView, setInView] = useState(false);
+  const still = useMedia("(prefers-reduced-motion: reduce)");
+  const many = totals.length > 1;
+  const shown = Math.max(
+    0,
+    totals.findIndex((total) => total.currency === currency),
+  );
+  const total = totals[shown];
+  const playing = useIdle(many && inView && !chosen && !open && !still);
+  useEffect(() => {
+    if (!many || !section.current) return;
+    const observer = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting), {
+      threshold: 0.6,
+    });
+    observer.observe(section.current);
+    return () => observer.disconnect();
+  }, [many]);
+  const turn = (by: number) =>
+    setCurrency(totals[(shown + by + totals.length) % totals.length].currency);
+  function show(index: number) {
+    setChosen(true);
+    setCurrency(totals[index].currency);
+  }
+  useSwipe(figures, many, (by) => {
+    setChosen(true);
+    turn(by);
+  });
+  if (!total) return null;
+  function toggleSheet() {
+    setOpen(!open);
+    try {
+      localStorage.setItem(sheetKey, open ? "0" : "1");
+    } catch {
+      /* The sheet also opens with browser storage disabled. */
+    }
+  }
 
   return (
-    <section className="balance-overview" aria-label={copy.balance}>
-      <div className="balance-overview-grid">
+    <section className="balance-overview" aria-label={copy.balance} ref={section}>
+      {many && (
+        <div className="currency-bar">
+          <CurrencyRail
+            totals={totals}
+            shown={shown}
+            playing={playing}
+            controls={id}
+            copy={copy}
+            onShow={show}
+            onNext={() => turn(1)}
+          />
+          <SheetToggle
+            open={open}
+            controls={id + "-sheet"}
+            label={copy.allCurrencies}
+            onToggle={toggleSheet}
+          />
+        </div>
+      )}
+      <div
+        className="balance-overview-grid"
+        id={id}
+        role={many ? "tabpanel" : undefined}
+        aria-label={many ? getCurrencyNameForLocale(total.currency, lang) : undefined}
+        ref={figures}
+      >
         <BalanceCard
           label={copy.totalCollect}
-          amounts={[{ currency: primary.currency, amount: primary.collect }]}
+          amounts={[{ currency: total.currency, amount: total.collect }]}
           side="collect"
         />
         <BalanceCard
           label={copy.totalPay}
-          amounts={[{ currency: primary.currency, amount: primary.pay }]}
+          amounts={[{ currency: total.currency, amount: total.pay }]}
           side="pay"
         />
-        <NetBalance total={primary} copy={copy} />
+        <NetBalance total={total} copy={copy} />
       </div>
-      {others.length > 0 && (
-        <details className="balance-overview-currencies">
-          <summary>
-            <Icon name="chevron" />
-            {copy.moreCurrencies} <span>({others.length})</span>
-          </summary>
-          <div
-            className="balance-overview-scroll"
-            role="region"
-            aria-label={copy.moreCurrencies}
-            tabIndex={0}
-          >
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">{copy.currency}</th>
-                  <th scope="col">{copy.totalCollect}</th>
-                  <th scope="col">{copy.totalPay}</th>
-                  <th scope="col">{copy.netBalance}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {others.map((total) => (
-                  <tr key={total.currency}>
-                    <th scope="row">
-                      <bdi>{metalUnitLabel(total.currency)}</bdi>
-                    </th>
-                    <td>
-                      <bdi>{money(total.collect)}</bdi>
-                    </td>
-                    <td>
-                      <bdi>{money(total.pay)}</bdi>
-                    </td>
-                    <td>
-                      <NetBalance total={total} copy={copy} compact />
-                    </td>
-                  </tr>
+      {many && (
+        <div className="currency-sheet" id={id + "-sheet"} data-open={open} inert={!open}>
+          <div>
+            <div className="currency-sheet-card">
+              <div className="currency-sheet-head" aria-hidden="true">
+                <span>{copy.currency}</span>
+                <span>{copy.totalCollect}</span>
+                <span>{copy.totalPay}</span>
+                <span>{copy.netBalance}</span>
+              </div>
+              <ul role="list">
+                {totals.map((row, index) => (
+                  <li key={row.currency} style={{ "--at": index } as CSSProperties}>
+                    <CurrencyRow
+                      total={row}
+                      copy={copy}
+                      name={getCurrencyNameForLocale(row.currency, lang)}
+                      pressed={index === shown}
+                      onShow={() => show(index)}
+                    />
+                  </li>
                 ))}
-              </tbody>
-            </table>
+              </ul>
+            </div>
           </div>
-        </details>
+        </div>
       )}
     </section>
   );
 }
 
-function NetBalance({
+function CurrencyRow({
   total,
   copy,
-  compact = false,
+  name,
+  pressed,
+  onShow,
 }: {
   total: CurrencyTotal;
   copy: WorkspaceCopy;
-  compact?: boolean;
+  name: string;
+  pressed: boolean;
+  onShow: () => void;
 }) {
-  const net = total.collect - total.pay;
-  const side = net > 0n ? "collect" : net < 0n ? "pay" : "even";
+  const { net, side } = netOf(total);
+  return (
+    <button type="button" className="currency-row" aria-pressed={pressed} onClick={onShow}>
+      <CurrencyBadge code={total.currency} />
+      <span className="currency-row-name">
+        <bdi>{metalUnitLabel(total.currency)}</bdi> <small>{name}</small>
+      </span>
+      <span className="currency-row-amount" data-side={total.collect ? "collect" : undefined}>
+        <span className="sr-only">{copy.totalCollect} </span>
+        <bdi dir="ltr">{money(total.collect)}</bdi>
+      </span>
+      <BalanceBar total={total} />
+      <span className="currency-row-amount" data-side={total.pay ? "pay" : undefined}>
+        <span className="sr-only">{copy.totalPay} </span>
+        <bdi dir="ltr">{money(total.pay)}</bdi>
+      </span>
+      <span className="currency-row-net" data-side={side}>
+        <span className="sr-only">
+          {side === "collect"
+            ? copy.netCollect
+            : side === "pay"
+              ? copy.netPay
+              : copy.netBalance}{" "}
+        </span>
+        {side !== "even" && <Icon name={side === "collect" ? "down" : "up"} />}
+        <bdi dir="ltr">{money(net)}</bdi>
+      </span>
+    </button>
+  );
+}
+
+// How the two sides weigh against each other.
+function BalanceBar({ total: { collect, pay } }: { total: CurrencyTotal }) {
+  const whole = collect + pay;
+  const share = whole > 0n ? Number((collect * 1000n) / whole) / 10 : 50;
+  return (
+    <span
+      className="balance-bar"
+      aria-hidden="true"
+      data-empty={whole === 0n || undefined}
+      style={{ "--share": `${share}%` } as CSSProperties}
+    >
+      <i hidden={whole > 0n && collect === 0n} />
+      <i hidden={whole > 0n && pay === 0n} />
+    </span>
+  );
+}
+
+function NetBalance({ total, copy }: { total: CurrencyTotal; copy: WorkspaceCopy }) {
+  const { net, side } = netOf(total);
   const label =
     side === "collect" ? copy.netCollect : side === "pay" ? copy.netPay : copy.netBalance;
   return (
     <div
-      className={`${compact ? "" : "balance-overview-cell "}balance-overview-net`}
+      className="balance-overview-cell balance-overview-net money-paper"
       data-side={side}
-      title={compact ? label : undefined}
+      data-tint="light"
     >
-      {side !== "even" && <Icon name={side === "collect" ? "down" : "up"} />}
-      <span className={compact ? "sr-only" : undefined}>{label}</span>
-      <bdi dir="ltr">
-        <strong>{money(net)}</strong>
-        {!compact && <> {metalUnitLabel(total.currency)}</>}
-      </bdi>
+      <PaperWave name={side + total.currency} />
+      <div className="balance-overview-heading" key={label}>
+        {side !== "even" && (
+          <span className="balance-overview-arrow" aria-hidden="true">
+            <Icon name={side === "collect" ? "down" : "up"} />
+          </span>
+        )}
+        <span>{label}</span>
+      </div>
+      <div className="balance-overview-value" dir="ltr">
+        <strong>
+          <RollingNumber value={money(net)} />
+        </strong>{" "}
+        <span key={total.currency}>{metalUnitLabel(total.currency)}</span>
+      </div>
+      <BalanceBar total={total} />
     </div>
   );
 }
@@ -150,6 +278,7 @@ export function BalanceCard({
   icon,
   signed = side === "net",
   className = "",
+  waiting,
   detail,
 }: {
   label: string;
@@ -158,13 +287,17 @@ export function BalanceCard({
   icon?: ReactNode;
   signed?: boolean;
   className?: string;
+  // The figure is still being worked out, so a wrong one never shows.
+  waiting?: boolean;
   detail?: ReactNode;
 }) {
   return (
     <div
-      className={`balance-overview-cell balance-overview-card ${side === "net" ? "" : "money-paper"} ${className}`}
+      className={`balance-overview-cell balance-overview-card money-paper ${className}`}
       data-side={side}
+      aria-busy={waiting || undefined}
     >
+      <PaperWave name={side + amounts.map(({ currency }) => currency).join()} />
       <div className="balance-overview-heading">
         <span className="balance-overview-arrow" aria-hidden="true">
           {icon ?? (
@@ -174,13 +307,18 @@ export function BalanceCard({
         <span>{label}</span>
       </div>
       <div className="balance-overview-values">
-        {amounts.map(({ currency, amount }) => (
-          <div className="balance-overview-value" dir="ltr" key={currency}>
+        {amounts.map(({ currency, amount }, index) => (
+          <div className="balance-overview-value" dir="ltr" key={index}>
             <strong>
-              {signed && amount !== 0n ? (amount < 0n ? "−" : "+") : ""}
-              {money(amount)}
+              {waiting ? (
+                <span className="figure-waiting" />
+              ) : (
+                <RollingNumber
+                  value={(signed && amount !== 0n ? (amount < 0n ? "−" : "+") : "") + money(amount)}
+                />
+              )}
             </strong>{" "}
-            <span>{metalUnitLabel(currency)}</span>
+            <span key={currency}>{metalUnitLabel(currency)}</span>
           </div>
         ))}
       </div>

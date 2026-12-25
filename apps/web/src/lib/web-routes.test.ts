@@ -9,7 +9,7 @@ import {
   webAuthPath,
   workspaceSection,
   workspaceSettings,
-  preservesWorkspaceScroll,
+  isWorkspacePath,
   WORKSPACE_PATHS,
 } from "./web-routes";
 
@@ -23,22 +23,17 @@ test("book and personal settings have distinct, exact routes and survive the bil
       assert.deepEqual(workspaceSettings(path + "/"), { scope, section });
       assert.equal(workspaceSettings(path + "/unknown"), undefined);
       assert.equal(workspaceSection(path), undefined);
-      assert.equal(preservesWorkspaceScroll(path, WEB_ROUTES.subscription), true);
-      assert.equal(preservesWorkspaceScroll(WEB_ROUTES.subscription, path), true);
-      assert.equal(preservesWorkspaceScroll(WEB_ROUTES.workspace, path), false);
+      assert.equal(isWorkspacePath(path), true);
     }
   }
 });
 
-test("workspace paths resolve exactly and preserve scroll only across billing or the same section", () => {
+test("workspace paths resolve exactly", () => {
   for (const [section, path] of Object.entries(WORKSPACE_PATHS)) {
     assert.equal(workspaceSection(path), section);
     assert.equal(workspaceSection(path + "/"), section);
     assert.equal(workspaceSection(path + "//"), undefined);
-    assert.equal(preservesWorkspaceScroll(path, WEB_ROUTES.subscription), true);
-    assert.equal(preservesWorkspaceScroll(WEB_ROUTES.subscription, path), true);
-    for (const other of Object.values(WORKSPACE_PATHS))
-      assert.equal(preservesWorkspaceScroll(path, other), path === other);
+    assert.equal(isWorkspacePath(path), true);
   }
   for (const path of [
     "/app/unknown",

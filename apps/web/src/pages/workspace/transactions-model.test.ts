@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { Transaction } from "../../lib/web-transactions";
 import {
   allTransactions,
+  profitOf,
   transactionCSV,
   transactionsInView,
   type TransactionFilters,
@@ -72,6 +73,91 @@ test("search and kind filters apply to totals, including local digits and labels
   assert.equal(
     transactionsInView(records, "AFN", { ...allTransactions, query: "فروش" }, today, "fa")!.net,
     101n,
+  );
+});
+
+const tea = crypto.randomUUID();
+const cable = crypto.randomUUID();
+const row = (values: Partial<Transaction>) =>
+  ({ ...sale, id: crypto.randomUUID(), ...values }) as Transaction;
+const line = (product_id: string, qty_milli: number, unit_cost_minor?: number) => ({
+  product_id,
+  qty_milli,
+  unit_minor: 500_00,
+  ...(unit_cost_minor !== undefined && { unit_cost_minor }),
+});
+
+test("profit takes the cost of sold goods off a sale instead of adding its whole price", () => {
+  const sold = row({ amount_minor: 1_500_00, stock: [line(tea, 3_000, 320_00)] });
+  assert.equal(profitOf([sold]).profit, 540_00n);
+  assert.equal(profitOf([sold]).cost, 960_00n);
+  // A discount lowers the profit, never the cost. A loss is a loss.
+  assert.equal(profitOf([{ ...sold, amount_minor: 900_00 }]).profit, -60_00n);
+  // 0.333 of a unit rounds half up on each line, as the stock and bills do.
+  const weighed = row({ amount_minor: 200, stock: [line(tea, 333, 100), line(cable, 5, 100)] });
+  assert.equal(profitOf([weighed]).cost, 34n);
+});
+
+test("goods bought for stock wait for their sale, while other purchases count at once", () => {
+  const stocked = row({ kind: "purchase", amount_minor: 9_600_00, stock: [line(tea, 30_000)] });
+  const bags = row({ kind: "purchase", amount_minor: 40_00 });
+  const sold = row({ amount_minor: 1_500_00, stock: [line(tea, 3_000, 320_00)] });
+  const { profit, stocked: waiting, purchases } = profitOf([stocked, bags, sold]);
+  assert.equal(waiting, 9_600_00n);
+  assert.equal(purchases, 40_00n);
+  assert.equal(profit, 500_00n);
+  assert.equal(profitOf([stocked]).profit, 0n);
+});
+
+test("an older sale borrows today's cost price, and an unknown cost keeps the sale out", () => {
+  const old = row({ amount_minor: 1_500_00, stock: [line(tea, 3_000)] });
+  const catalog = new Map([[tea, { currency: "AFN", cost_minor: 300_00 }]]);
+  const estimate = profitOf([old], catalog);
+  assert.equal(estimate.profit, 600_00n);
+  assert.equal(estimate.estimated, true);
+  assert.equal(estimate.unknownSales, 0);
+  const both = row({ amount_minor: 2_000_00, stock: [line(tea, 1_000, 1), line(cable, 1_000)] });
+  for (const [costs, missing] of [
+    [undefined, "cost"],
+    [new Map(), "cost"],
+    [new Map([[cable, { currency: "AFN", cost_minor: 0 }]]), "cost"],
+    // A cost in another currency is no cost here until someone gives a rate.
+    [new Map([[cable, { currency: "USD", cost_minor: 5_00 }]]), "rate"],
+  ] as const) {
+    const { profit, unknown, unknownSales, sales, estimated, needsCost, needsRate } = profitOf(
+      [both, row({ kind: "income", amount_minor: 70_00 })],
+      costs,
+    );
+    assert.deepEqual([needsCost, needsRate], [missing === "cost", missing === "rate"]);
+    assert.equal(profit, 70_00n);
+    assert.equal(unknown, 2_000_00n);
+    assert.equal(unknownSales, 1);
+    assert.equal(sales, 2_000_00n);
+    assert.equal(estimated, false);
+  }
+});
+
+test("a bill with typed lines still takes off the cost of its products", () => {
+  const bill = {
+    customer: "",
+    items: [
+      { name: "Repair", qty_milli: 1_000, unit_minor: 300_00 },
+      { name: "Cable", qty_milli: 1_000, unit_minor: 500_00, product_id: cable },
+    ],
+    discount_minor: 0,
+    paid_minor: 800_00,
+  };
+  const mixed = row({ amount_minor: 800_00, bill, stock: [line(cable, 1_000, 350_00)] });
+  assert.equal(profitOf([mixed]).profit, 450_00n);
+});
+
+test("without stock the profit is what came in minus what went out", () => {
+  const { rows, net } = view();
+  const profit = profitOf(rows);
+  assert.equal(profit.profit, net);
+  assert.deepEqual(
+    [profit.sales, profit.income, profit.purchases, profit.expenses, profit.cost],
+    [101n, 29n, 100n, 31n, 0n],
   );
 });
 

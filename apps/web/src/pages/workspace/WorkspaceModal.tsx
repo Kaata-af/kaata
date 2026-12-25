@@ -472,7 +472,7 @@ export function mutationError(error: unknown, c: WorkspaceCopy): string {
           ? String(error.reason)
           : ""
       : "";
-  if (/stale|conflict/.test(code)) return c.stale;
+  if (/stale|conflict|person_changed|person_shared/.test(code)) return c.stale;
   if (code === "pro_required") {
     refreshWebProDisplays();
     return c.goldRequired;

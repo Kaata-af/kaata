@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { Link, Navigate, useLocation } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { BrandLogo } from "../../components/BrandLogo";
 import { AppOpening } from "../../components/AppOpening";
 import { useI18n } from "../../lib/i18n";
@@ -116,6 +116,17 @@ export default function WorkspaceRoutes() {
       : (section ?? workspaceSection(background) ?? "ledger");
   const activeSettings = subscription ? workspaceSettings(background) : settings;
   const authReturn = getWebAuthReturn(location.search);
+
+  // A page opened from a bookmark, a payment or the sign-in screen has nothing
+  // of Kaata behind it. Back goes to the workspace's first page before it leaves.
+  const navigate = useNavigate();
+  const deeper = !!session && (subscription || (workspace && pathname !== WEB_ROUTES.workspace));
+  useEffect(() => {
+    if (!deeper || window.history.state?.idx) return;
+    const { pathname, search, hash, state } = location;
+    navigate(WEB_ROUTES.workspace, { replace: true });
+    navigate({ pathname, search, hash }, { state });
+  }, [deeper]);
 
   // Download the UI in parallel with the profile request. Only the admitted
   // workspace mounts the ledger and starts reading customer data.

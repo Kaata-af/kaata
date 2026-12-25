@@ -20,6 +20,7 @@ import {
 import { isTransferAccount } from "../../lib/web-transfer";
 import type { WebLedger, WebPerson } from "../../lib/web-ledger";
 import { transactionChange, type TransactionChange } from "../../lib/web-transactions";
+import { turned } from "./exchange-quote";
 
 export function posCurrencies(ledger: WebLedger) {
   return [...new Set([ledger.default_entry_currency, ...ledger.enabled_currencies])].filter(
@@ -29,28 +30,6 @@ export function posCurrencies(ledger: WebLedger) {
 
 export function newPOSDraft(currency: string, rates?: BillDraft["rates"]): BillDraft {
   return { ...startBill(currency), rates, items: [], payment: "cash" };
-}
-
-// People quote a rate by the dearer money: 1 USD is 65 AFN, never 1 AFN is
-// 0.0154 USD. Dearest first. The order of close neighbours makes no difference.
-const DEAREST =
-  "KWD BHD OMR JOD GBP CHF EUR USD SGD CAD AUD NZD AZN GEL ILS TMT PLN QAR AED SAR MYR BRL DKK CNY HKD SEK TJS NOK ZAR THB TRY UAH EGP PHP AFN RUB KGS INR BDT JPY NPR PKR LKR KZT IQD KRW UZS IDR VND LBP IRT IRR".split(
-    " ",
-  );
-const place = (code: string) => (DEAREST.includes(code) ? DEAREST.indexOf(code) : DEAREST.length);
-// A bill keeps its rates per one unit of its own currency.
-const turned = (rate: string) => (rate.startsWith("1/") ? rate.slice(2) : rate && "1/" + rate);
-
-export function posRate(draft: BillDraft, code: string) {
-  const rate = draft.rates?.[code] ?? "";
-  return place(code) < place(draft.currency)
-    ? { unit: code, other: draft.currency, value: turned(rate) }
-    : { unit: draft.currency, other: code, value: rate };
-}
-
-export function setPOSRate(draft: BillDraft, code: string, value: string): BillDraft {
-  const own = posRate(draft, code).unit === draft.currency;
-  return setBillRate(draft, code, own ? value : turned(value));
 }
 
 export function changePOSCurrency(draft: BillDraft, currency: string): BillDraft {

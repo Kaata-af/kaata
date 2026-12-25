@@ -200,6 +200,19 @@ export function initials(name: string) {
   return (first + last).toLocaleUpperCase();
 }
 
+// Which part of the ledger is open. It lives in the browser's history, so Back,
+// Forward and a reload find the same customer. The address never names one.
+export type LedgerPlace = { person?: string; archived?: boolean };
+export function readLedgerPlace(state: unknown): LedgerPlace & { depth: number } {
+  const { person, archived, depth } = (state ?? {}) as Record<string, unknown>;
+  return {
+    person: typeof person === "string" ? person : undefined,
+    archived: archived === true,
+    // How many steps of the ledger lie underneath, down to the plain list.
+    depth: typeof depth === "number" && depth > 0 ? depth : 0,
+  };
+}
+
 // Inventory reopens on the page this person last used in the same book.
 function inventoryPageKey(accountID: string, vaultID: string) {
   return `kaata_inventory_tab:${accountID}:${vaultID}`;

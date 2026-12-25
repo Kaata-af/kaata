@@ -289,7 +289,9 @@ function WebProSalesAction({
   request,
   disabled,
 }: {
-  request: { kind: "invoice"; plan: WebProPlan; active: boolean } | { kind: "payment"; orderID?: string };
+  request:
+    | { kind: "invoice"; plan: WebProPlan; active: boolean }
+    | { kind: "payment"; orderID?: string };
   disabled: boolean;
 }) {
   const { lang } = useI18n();
@@ -310,9 +312,12 @@ function WebProSalesAction({
     return () => controller.abort();
   }, [attempt]);
 
-  const label = request.kind === "payment"
-    ? copy.paymentHelp
-    : request.active ? copy.renewWhatsApp : copy.buyWhatsApp;
+  const label =
+    request.kind === "payment"
+      ? copy.paymentHelp
+      : request.active
+        ? copy.renewWhatsApp
+        : copy.buyWhatsApp;
   if (contact?.attempt !== attempt)
     return (
       <button type="button" className="web-pro-primary" disabled aria-busy="true">
@@ -346,9 +351,11 @@ function WebProSalesAction({
       ) : (
         <a
           className="web-pro-primary"
-          href={request.kind === "invoice"
-            ? webProSalesLink(contact.phone, request.plan, request.active, lang)
-            : webProPaymentHelpLink(contact.phone, lang, request.orderID)}
+          href={
+            request.kind === "invoice"
+              ? webProSalesLink(contact.phone, request.plan, request.active, lang)
+              : webProPaymentHelpLink(contact.phone, lang, request.orderID)
+          }
           target="_blank"
           rel="noopener noreferrer"
           aria-describedby={request.kind === "invoice" ? "web-pro-sales-hint" : undefined}
@@ -357,7 +364,9 @@ function WebProSalesAction({
         </a>
       )}
       {request.kind === "invoice" && (
-        <p id="web-pro-sales-hint" className="web-pro-prepaid">{copy.salesHint}</p>
+        <p id="web-pro-sales-hint" className="web-pro-prepaid">
+          {copy.salesHint}
+        </p>
       )}
     </>
   );
@@ -465,6 +474,12 @@ export function WebProPage({ session, returnPath }: { session: WebSession; retur
     const element = dialog.current;
     return element ? openWebRouteDialog(element) : undefined;
   }, []);
+  // The page underneath is still there, one step back.
+  function leave(event: { preventDefault: () => void }) {
+    event.preventDefault();
+    if (window.history.state?.idx) navigate(-1);
+    else navigate(returnPath, { replace: true });
+  }
   useEffect(() => {
     // Read payment status from the server and remove return metadata from history.
     if (location.search || location.hash) navigate(WEB_ROUTES.subscription, { replace: true });
@@ -513,19 +528,17 @@ export function WebProPage({ session, returnPath }: { session: WebSession; retur
     <dialog
       ref={dialog}
       className="web-pro-page"
+      data-page=""
       dir={lang === "en" ? "ltr" : "rtl"}
       aria-labelledby="web-pro-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        navigate(returnPath, { replace: true });
-      }}
+      onCancel={leave}
     >
       <header className="web-pro-header">
-        <Link to={returnPath} replace className="web-pro-brand">
+        <Link to={returnPath} replace className="web-pro-brand" onClick={leave}>
           <BrandLogo className="h-8 w-8" />
           {t("brand.wordmark")}
         </Link>
-        <Link className="web-pro-back" to={returnPath} replace>
+        <Link className="web-pro-back" to={returnPath} replace onClick={leave}>
           <Icon name="back" />
           {c.back}
         </Link>
@@ -589,10 +602,7 @@ export function WebProPage({ session, returnPath }: { session: WebSession; retur
                 {hasDifferentPending && (
                   <div className="web-pro-payment-note" role="status">
                     <p>{c.pendingOther}</p>
-                    <button
-                      type="button"
-                      onClick={() => setReviewOrderID(status.pending_order_id)}
-                    >
+                    <button type="button" onClick={() => setReviewOrderID(status.pending_order_id)}>
                       {c.reviewPending}
                     </button>
                   </div>
@@ -647,11 +657,17 @@ export function WebProPage({ session, returnPath }: { session: WebSession; retur
                       </p>
                     )}
                     {plan && (
-                      <WebProSalesAction request={{ kind: "invoice", plan, active }} disabled={loading || failed} />
+                      <WebProSalesAction
+                        request={{ kind: "invoice", plan, active }}
+                        disabled={loading || failed}
+                      />
                     )}
                     {review && !hasDifferentPending && (
                       <WebProSalesAction
-                        request={{ kind: "payment", orderID: currentOrder?.order_id ?? status.pending_order_id ?? undefined }}
+                        request={{
+                          kind: "payment",
+                          orderID: currentOrder?.order_id ?? status.pending_order_id ?? undefined,
+                        }}
                         disabled={false}
                       />
                     )}

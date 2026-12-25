@@ -45,6 +45,42 @@ function reports(rows: HawalaRecord[]) {
   return { journal, cash };
 }
 
+test("the journal shows what the accounts say about a hawala, once for the same words", () => {
+  const list = (words: [string, string][]) =>
+    renderToStaticMarkup(
+      <I18nProvider>
+        <HawalaHistory
+          view={journalView([row], allHawalas, "", "")}
+          notes={new Map([[row.id, new Map(words)]])}
+          route=""
+          limit={10}
+          settings={null}
+          onRoute={() => {}}
+          onOpen={() => {}}
+          more={() => {}}
+          reset={() => {}}
+        />
+      </I18nProvider>,
+    );
+  const own = "برای نادر شاه";
+  assert.equal(list([["a", own]]).split(own).length, 2);
+  assert.equal(
+    list([
+      ["a", own],
+      ["b", own],
+    ]).split(own).length,
+    2,
+  );
+  assert.match(
+    list([
+      ["a", own],
+      ["b", "Herat"],
+    ]),
+    /نادر شاه<\/bdi> · <bdi>Herat/,
+  );
+  assert.doesNotMatch(list([]), /hawala-row-note/);
+});
+
 test("the journal and Daybook explain the commission method, principal and actual amounts in all languages", () => {
   const original = Object.getOwnPropertyDescriptor(globalThis, "window");
   try {

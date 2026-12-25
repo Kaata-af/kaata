@@ -40,7 +40,6 @@ import {
   type WebCashbook,
 } from "../../lib/web-cashbook";
 import type { HawalaRecord } from "../../lib/web-hawala";
-import { readInventory } from "../../lib/web-inventory";
 import type { WebLedger, WebVault } from "../../lib/web-ledger";
 import {
   saveTransaction,
@@ -62,6 +61,7 @@ import { workspaceCopy } from "./copy";
 import { localDateValue, money } from "./model";
 import type { TransactionEditor } from "./TransactionDialog";
 import { transactionsCopy } from "./transactions-copy";
+import { lacksCosts } from "./transactions-model";
 import "./Cashbook.css";
 
 // Which drawer is open. A missing date follows the calendar past midnight.
@@ -83,38 +83,6 @@ function cashTotals(day: CashDay) {
   return { cashIn, cashOut, change: cashIn - cashOut };
 }
 
-// Older sales have no cost of their own. Look up today's catalog for those,
-// and only while one of them is part of the figures on the page.
-function useCatalogCosts(
-  session: WebSession,
-  vaultID: string,
-  needed: boolean,
-  refreshVersion: number,
-) {
-  const [costs, setCosts] = useState<CostCatalog | null>(null);
-  const cursor = useRef(0);
-  useEffect(() => {
-    if (!needed) return;
-    const controller = new AbortController();
-    void readInventory({ session, vaultID, signal: controller.signal }, cursor.current).then(
-      ({ after, rows }) => {
-        if (controller.signal.aborted) return;
-        cursor.current = after;
-        setCosts((old) => {
-          const next = new Map(old);
-          for (const row of rows) if (row.kind === "product") next.set(row.id, row);
-          return next;
-        });
-      },
-      () => {
-        // The sales still show. Only their profit waits for the next refresh.
-      },
-    );
-    return () => controller.abort();
-  }, [session, vaultID, needed, refreshVersion]);
-  return costs;
-}
-
 export function Cashbook({
   ledger,
   vault,
@@ -124,6 +92,7 @@ export function Cashbook({
   transactions,
   hawalas,
   canReadCosts,
+  catalog,
   inputsReady,
   inputsFailed,
   online,
@@ -144,6 +113,7 @@ export function Cashbook({
   transactions: ReadonlyMap<string, Transaction>;
   hawalas: readonly HawalaRecord[];
   canReadCosts: boolean;
+  catalog: CostCatalog | null;
   inputsReady: boolean;
   inputsFailed: boolean;
   online: boolean;
@@ -257,16 +227,7 @@ export function Cashbook({
     delete: remove,
   } = transactionAccess(vault, snapshot?.permissions ?? []);
   const needsCatalog =
-    canReadCosts &&
-    online &&
-    rows.some(
-      (row) =>
-        row.kind === "sale" &&
-        !row.deleted &&
-        row.currency === currency &&
-        row.stock?.some((line) => line.unit_cost_minor === undefined),
-    );
-  const catalog = useCatalogCosts(session, vaultID, needsCatalog, refreshVersion);
+    canReadCosts && rows.some((row) => row.currency === currency && lacksCosts(row));
   const costs = useMemo(
     () => (!canReadCosts ? undefined : needsCatalog ? (catalog ?? undefined) : new Map()),
     [canReadCosts, needsCatalog, catalog],
