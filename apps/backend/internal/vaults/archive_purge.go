@@ -16,6 +16,9 @@ import (
 // ==========================================================================
 // Phase 4.1: 30-day archive grace + hard-purge cron.
 //
+// The apps call this "deleting" a Kaata: it can be restored for 30 days, and
+// after that everything recorded in it is gone. Archiving is the internal name.
+//
 // Lifecycle of an archived vault:
 //
 //   t=0   Owner POSTs /v1/vaults/:id/archive
@@ -31,8 +34,8 @@ import (
 //         This cron's tick catches the vault once its owner is active and any
 //         archive_purge_not_before hold has expired. Account recovery retains
 //         saved owned archives until the original deletion request's deadline.
-//         → DELETE FROM events WHERE vault_id = $1
-//         → DELETE FROM vault_snapshots WHERE vault_id = $1
+//         → DELETE FROM events, vault_snapshots and every table in
+//           purgedTables WHERE vault_id = $1
 //         → UPDATE vault_members SET revoked_at = NOW(),
 //                                     revoked_reason = 'vault_purged'
 //                       WHERE vault_id = $1 AND revoked_at IS NULL
@@ -175,6 +178,33 @@ func findPurgeCandidates(ctx context.Context, pool *pgxpool.Pool) ([]string, err
 	return out, nil
 }
 
+// purgedTables hold what people recorded in a Kaata, next to its events and
+// snapshots. A table left out here would keep its rows after the Kaata is gone,
+// so TestPurgeCoversEveryKaataTable fails until a new one is added here or
+// named there as kept. Private entry media, hawala history and queued credit
+// alerts go with their parent rows.
+var purgedTables = []string{
+	// Shared media is sourced by this book even though its money record
+	// survives in the other party's tab.
+	"tally_attachments",
+	"book_transactions",
+	"book_hawalas",
+	"hawala_settings",
+	"entry_notes",
+	"inventory_records",
+	"inventory_clocks",
+	"cashbook_records",
+	"customer_credit_limits",
+	"customer_credit_limit_notifications",
+	"customer_credit_limit_notification_revisions",
+	"customer_credit_alerts",
+	"customer_credit_alert_revisions",
+	"customer_credit_event_refusals",
+	"customer_credit_tab_refusals",
+	"credit_push_subscriptions",
+	"abandoned_shared_invites",
+}
+
 type purgeResult struct {
 	deletedEvents    int64
 	deletedSnapshots int64
@@ -238,28 +268,10 @@ func purgeOneVault(ctx context.Context, pool *pgxpool.Pool, vaultID string) (pur
 		return purgeResult{}, fmt.Errorf("lock vault: %w", err)
 	}
 
-	// Shared media is sourced by this book even though its money record
-	// survives in the other party's tab. Private event media also cascades.
-	if _, err := tx.Exec(ctx, `DELETE FROM tally_attachments WHERE vault_id=$1::uuid`, vaultID); err != nil {
-		return purgeResult{}, fmt.Errorf("delete tally attachments: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM book_transactions WHERE vault_id=$1::uuid`, vaultID); err != nil {
-		return purgeResult{}, fmt.Errorf("delete book transactions: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM book_hawalas WHERE vault_id=$1::uuid`, vaultID); err != nil {
-		return purgeResult{}, fmt.Errorf("delete book hawalas: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM hawala_settings WHERE vault_id=$1::uuid`, vaultID); err != nil {
-		return purgeResult{}, fmt.Errorf("delete hawala settings: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM entry_notes WHERE vault_id=$1::uuid`, vaultID); err != nil {
-		return purgeResult{}, fmt.Errorf("delete entry notes: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM inventory_records WHERE vault_id=$1::uuid`, vaultID); err != nil {
-		return purgeResult{}, fmt.Errorf("delete inventory records: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM inventory_clocks WHERE vault_id=$1::uuid`, vaultID); err != nil {
-		return purgeResult{}, fmt.Errorf("delete inventory clock: %w", err)
+	for _, table := range purgedTables {
+		if _, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE vault_id=$1::uuid`, vaultID); err != nil {
+			return purgeResult{}, fmt.Errorf("delete %s: %w", table, err)
+		}
 	}
 	// 1. Drop the event log. This is what makes the data unrecoverable.
 	delEvents, err := tx.Exec(ctx, `
