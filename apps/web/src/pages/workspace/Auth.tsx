@@ -15,7 +15,7 @@ import {
   type WebSession,
 } from "../../lib/web-auth";
 import { mountGoogleButton } from "../../lib/web-google";
-import { WEB_ROUTES, getWebAuthReturn, webAuthPath } from "../../lib/web-routes";
+import { WEB_ROUTES, getWebAuthReturn, isGoldReturn, webAuthPath } from "../../lib/web-routes";
 import { clearWebEmailAuthPending, EmailAuth } from "./EmailAuth";
 import { MobileAppPrompt } from "./MobileAppPrompt";
 import {
@@ -44,6 +44,7 @@ const en = {
   appleStorage: "Allow this site to use browser storage, then try Apple sign-in again.",
   googleError: "Google sign-in could not load. Please try again.",
   providerHelp: "Use the same account and sign-in method you use on your phone.",
+  goldHelp: "Gold belongs to your account. Sign in with the one you use on your phone.",
   privacy: "Privacy",
   terms: "Terms",
   session: "On a shared computer? Sign out when you’re done.",
@@ -76,6 +77,7 @@ const fa: Copy = {
   appleStorage: "به این سایت اجازۀ ذخیره‌سازی در مرورگر بدهید، سپس دوباره با اپل وارد شوید.",
   googleError: "ورود با گوگل بارگذاری نشد. دوباره کوشش کنید.",
   providerHelp: "در تلفون کاتا دارید؟ از همان روش ورود و حساب استفاده کنید.",
+  goldHelp: "گولد به حساب شما وصل می‌شود. با همان حسابی وارد شوید که در تلفون دارید.",
   privacy: "حریم خصوصی",
   terms: "شرایط استفاده",
   session: "در کمپیوتر مشترک، پس از کار از حساب خارج شوید.",
@@ -106,6 +108,7 @@ const ps: Copy = {
   appleStorage: "دې سایټ ته په براوزر کې د ساتلو اجازه ورکړئ، بیا له اپل سره د ننوتلو هڅه وکړئ.",
   googleError: "د ګوګل ننوتل بار نه شول. بیا هڅه وکړئ.",
   providerHelp: "په ټیلیفون کې کاتا لرئ؟ د ننوتلو هماغه لاره او حساب وکاروئ.",
+  goldHelp: "ګولډ ستاسو له حساب سره نښلول کېږي. په هماغه حساب ننوځئ چې په موبایل کې یې لرئ.",
   privacy: "محرمیت",
   terms: "شرطونه",
   session: "پر ګډ کمپیوټر د کار له پای وروسته ووځئ.",
@@ -161,6 +164,8 @@ export function WorkspaceAuth({
   const [error, setError] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   const busy = pending !== null;
+  // Someone on the way to pay should not be sent to the app instead.
+  const forGold = isGoldReturn(getWebAuthReturn(search));
 
   function changePending(value: typeof pending) {
     pendingRef.current = value;
@@ -349,7 +354,7 @@ export function WorkspaceAuth({
                 <h1 ref={heading} tabIndex={-1} id="web-auth-heading">
                   {copy.heading}
                 </h1>
-                <p className="web-auth-subtitle">{copy.providerHelp}</p>
+                <p className="web-auth-subtitle">{forGold ? copy.goldHelp : copy.providerHelp}</p>
                 {providerOptions}
                 <p className="web-auth-signup">
                   {copy.newHere}{" "}
@@ -371,7 +376,7 @@ export function WorkspaceAuth({
               </p>
             )}
           </section>
-          {!emailMode && <MobileAppPrompt />}
+          {!emailMode && !forGold && <MobileAppPrompt />}
         </div>
       </main>
       <aside className="web-auth-story" aria-labelledby="web-auth-pitch">

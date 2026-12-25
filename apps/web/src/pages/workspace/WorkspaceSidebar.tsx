@@ -1,7 +1,6 @@
 import * as Tooltip from "@radix-ui/react-tooltip";
 import {
   ChevronLeft,
-  Gem,
   Link2,
   PanelLeftClose,
   PanelLeftOpen,
@@ -19,6 +18,7 @@ import {
   type ReactNode,
 } from "react";
 import { BrandLogo } from "../../components/BrandLogo";
+import { GoldIcon } from "../../components/GoldIcon";
 import { useI18n } from "../../lib/i18n";
 import { hawalaCopy } from "../../lib/mobile-domain";
 import {
@@ -303,7 +303,7 @@ function RailLink({
     >
       <span className="nav-product-icon">
         <Icon />
-        {upgrade && <Gem className="nav-product-plan" />}
+        {upgrade && <GoldIcon className="nav-product-plan" />}
       </span>
       <span className="nav-product-label">{label}</span>
       {upgrade && <span className="nav-sr"> · {upgrade}</span>}
@@ -457,7 +457,7 @@ function Panel(props: ColumnProps) {
             aria-haspopup="dialog"
             onClick={follow}
           >
-            <Gem />
+            <GoldIcon />
             {text.upgrade}
           </PageLink>
         </div>

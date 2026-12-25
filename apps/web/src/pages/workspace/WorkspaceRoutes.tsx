@@ -9,6 +9,7 @@ import {
   type WebAppleCallback,
 } from "../../lib/web-apple";
 import { getWebSession, WEB_SESSION_EVENT } from "../../lib/web-auth";
+import { goldSearch } from "./gold-view";
 import { WebProfileGate } from "./WebProfile";
 import { captureSharedInvitation } from "../../lib/web-shared-invite";
 import {
@@ -27,7 +28,7 @@ const Auth = lazy(() => import("./Auth").then((module) => ({ default: module.Wor
 const loadLedger = () => import("./Workspace");
 const Ledger = lazy(loadLedger);
 const Subscription = lazy(() =>
-  import("./WebPro").then((module) => ({ default: module.WebProPage })),
+  import("./GoldPage").then((module) => ({ default: module.GoldPage })),
 );
 const NO_APPLE_RETURN: WebAppleCallback = { status: "none" };
 
@@ -188,6 +189,7 @@ export default function WorkspaceRoutes() {
 
   if (!session && (workspace || subscription)) {
     const returnTo =
+      normalizeWebAuthReturn(pathname + (subscription ? goldSearch(location.search) : "")) ??
       normalizeWebAuthReturn(pathname) ??
       (appleReturn.status !== "none" ? appleReturn.returnTo : undefined);
     return <Redirect to={webAuthPath(WEB_ROUTES.signin, returnTo)} />;

@@ -19,15 +19,27 @@ Keep the existing `pro` identifiers, product IDs and payment links for compatibi
 
 The latest valid expiry across prepaid web purchases, unrevoked grants and store purchases governs Gold access. A Gold ring can appear wherever someone is already allowed to see the member’s Kaata account identity. Billing details and expiry dates stay private. The ring does not change who appears in searches, the order of results, Home sponsorships or access to balances. The legacy API values `trial` and `trial_open` mean free ledger access and have no deadline.
 
-## From a Gold banner to an invoice
+## From a Gold banner to a payment
 
 In **Admin → Sponsorships**, set each Kaata Gold image to **Website**. Use [Dari](https://kaata.af/?lang=fa#pricing), [Pashto](https://kaata.af/?lang=ps#pricing) or [English](https://kaata.af/?lang=en#pricing) to match the carousel. Keep the exact query and fragment. These links show the comparison in the chosen language without changing the saved browser preference. A signed-in visitor can read it before opening checkout.
 
 The updated mobile app opens its own Gold screen for these first-party banners and for cached copies of the three old Kaata Gold chat links. A tap is a request to learn about Gold. It should never create a checkout or open a purchase draft.
 
-Customers choose a period before requesting an invoice. The app fills in the term, current AFN price and purchase or renewal in their language. They review and send the draft in WhatsApp. The sales number comes from **Admin → Sales contact**. Leave the shared message empty for older clients. It cannot express a customer's plan or language. The new drafts omit account details.
+Customers choose a period first and then how to pay. On the web they pay on HesabPay's page and Gold starts by itself. Anyone without HesabPay writes to Kaata on WhatsApp and pays with Atoma Pay or another way. The draft has the period, the current AFN price and whether it is a purchase or a renewal, in the customer's language. They review and send it. The sales number comes from **Admin → Sales contact**. Leave the shared message empty for older clients. It cannot express a customer's plan or language.
 
-When answering older messages, ask what the person wanted to do if the only clue is an activation or membership template. Check for a question they added. For a chosen plan, verify the signed-in account, existing Gold access and outstanding orders before billing. Treat a blocked store, a failed status check and an uncertain payment as distinct support issues. An invoice request alone never establishes payment or activation.
+Web drafts end with an account code: the first eight characters of the account ID. **Admin → Gold & billing** finds the account by it, so nobody has to ask for an email address. A draft about a payment also has the order reference. The code opens nothing by itself. Drafts never carry a checkout link, an email address or a sign-in detail.
+
+When answering older messages, ask what the person wanted to do if the only clue is an activation or membership template. Check for a question they added. For a chosen plan, verify the signed-in account, existing Gold access and outstanding orders before billing. Treat a blocked store, a failed status check and an uncertain payment as distinct support issues. A message alone never establishes payment or activation.
+
+### The Gold page on the web
+
+`/app/subscription` shows one step at a time: the period, the payment, then Gold. The address holds the step, so Back, a reload and a link all work:
+
+- `/app/subscription` shows the two periods and what Gold gives.
+- `/app/subscription?plan=month` or `?plan=year` opens the payment for that period. The pricing section on the landing page links there, and signing in keeps it. Use these links in messages and ads.
+- `/app/subscription?order=<id>` is where HesabPay sends the customer back. `&unpaid=1` marks a cancelled payment. Both only choose the words on the page. The order on the server says whether it was paid.
+
+`gold-view.ts` decides the step and `webProPayStep` in `lib/web-pro.ts` decides what the pay button does while an earlier order is unsettled. The words are in `gold-copy.ts`. Never describe what HesabPay asks for on its own page. Kaata does not control it.
 
 ## Mobile rollout
 
@@ -49,7 +61,7 @@ Open Profile, pull to refresh Home, or tap **Refresh Gold status** to fetch acce
 
 HesabPay's [domain verification](https://docs.hesab.com/quickstart/domain-verification/) can require a browser navigation from the verified merchant origin. After creating or resuming an authenticated checkout, the app opens `https://kaata.af/app/hesabpay` with the order ID, locale and a short-lived proof in the URL fragment. Treat this as sensitive. Never log it. The proof is the lowercase hex SHA-256 digest of the UTF-8 string `kaata.pro.handoff.v1`, the order ID and the original high-entropy signed checkout URL, joined by single LF characters with no trailing newline. Preserve the original URL bytes.
 
-The page clears the fragment before mounting the app. It posts the order ID and proof to `/v1/web-pro/mobile-checkout` without account credentials. The proof grants read access only to the corresponding live pending payment. The page shows the verified plan and AFN amount and sends only the Kaata origin on the user's click to HesabPay. It stores only the order reference, language and time in the same browser tab for up to 20 minutes. A matching return clears the marker and offers a fixed `kaata://pro` link. A missing or expired marker falls back to the ordinary web return. The app checks the authenticated membership on return and briefly polls for delayed confirmation. Only a verified provider callback can add paid time.
+The page clears the fragment before mounting the app. It posts the order ID and proof to `/v1/web-pro/mobile-checkout` without account credentials. The proof grants read access only to the corresponding live pending payment. The page shows the verified plan and AFN amount and sends only the Kaata origin on the user's click to HesabPay. It stores only the order reference, language and time in the same browser tab for up to 20 minutes. A matching return clears the marker and offers a fixed `kaata://pro` link. Going back from HesabPay offers the same link, because the proof is no longer in the address. A missing or expired marker falls back to the ordinary web return. Phone apps from before 23 December 2026 use this handoff as soon as checkout is ready. Later ones ask for Gold on WhatsApp. The app checks the authenticated membership on return and briefly polls for delayed confirmation. Only a verified provider callback can add paid time.
 
 Eligible Android users open the handoff in a Custom Tab, with the system browser as a fallback for the same order if the tab fails to open. Eligible iOS users open it in the system browser. The Gold screen can also open an existing payment in the system browser or take the user directly to the web plans. Web sign-in and sign-up from the plans return to `/app/subscription`.
 
@@ -60,9 +72,10 @@ Both links open `/app/subscription`. Its route dialog preserves the mounted work
 ## Payment flow
 
 - Authenticated `GET /v1/web-pro` returns the free ledger access policy, current subscription, fixed plans, checkout availability, exact allowed checkout hosts and any unresolved order ID.
-- `POST /v1/web-pro/checkout` accepts a server-known plan and a client request UUID. The server snapshots the price and period. An account lock prevents concurrent tabs from opening separate live checkouts. Reusing a request UUID never creates another provider session.
+- `POST /v1/web-pro/checkout` accepts a server-known plan and a client request UUID, and answers with the order and its checkout link. The server snapshots the price and period. An account lock prevents concurrent tabs from opening separate live checkouts. Reusing a request UUID never creates another provider session.
+- Only the account's newest order can be unsettled. While its payment page is open, the same period opens that page again and a different period replaces it. An order that HesabPay never gave a page is replaced without a question. When a page has closed without a confirmation, the customer is asked whether money left their account before a new payment starts.
 - The server calls HesabPay's hosted-checkout API. The API key stays on the backend. The browser receives only the checkout link and order ID. The checkout anchor sends an origin-only referrer, preserving private page paths and the existing authentication-page referrer policy.
-- Return URLs retain the validated initiating site origin. The configured Kaata origin and its supported `www` equivalent are accepted; arbitrary return destinations are rejected. Browser return data never activates Gold.
+- HesabPay returns the customer to the order's address, with `&unpaid=1` after a cancelled payment. Return URLs retain the validated initiating site origin. The configured Kaata origin and its supported `www` equivalent are accepted; arbitrary return destinations are rejected. Browser return data never activates Gold.
 - Authenticated `GET /v1/web-pro/orders/{id}` reads only the current account's order. The UI clears provider return parameters and checks this server record. A checkout-link expiry does not prove payment failed. An explicit new checkout after expiry requires reviewing the unresolved payment first; late verified payments remain fulfillable.
 - Verified payment notifications update the order and subscription atomically. Globally unique transaction IDs and paid-order checks prevent replay from adding time twice. Renewals extend from the later of the current expiry or the server time, using UTC calendar months with month-end clamping.
 
@@ -86,7 +99,7 @@ HESABPAY_WEBHOOK_READY=false
 
 `developers.hesab.com` was observed in a successful response from the official production create-session API. The allowlist matches exact HTTPS hosts; the client validates it too. Sandbox calls use the provider's separate official sandbox API.
 
-Once the deployed receiver is available, register its private `https://api.kaata.af/v1/web-pro/hesabpay/webhook/<token>` URL for `payment_success` and `payment_failure` in the merchant portal. Its signed validation request must pass before setting `HESABPAY_WEBHOOK_READY=true`. The readiness flag enables creating checkouts, independently of the receiver and open workspace access. Verify the merchant's website/domain configuration when completing the provider setup.
+Once the deployed receiver is available, register its private `https://api.kaata.af/v1/web-pro/hesabpay/webhook/<token>` URL for `payment_success` and `payment_failure` in the merchant portal. Its signed validation request must pass before setting `HESABPAY_WEBHOOK_READY=true`. The readiness flag enables creating checkouts, independently of the receiver and open workspace access. Setting it back to `false` closes HesabPay without a new build: the Gold page then offers only WhatsApp, and payments that were already started are still credited. Verify the merchant's website/domain configuration when completing the provider setup.
 
 ### Existing merchant receiver
 

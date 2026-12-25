@@ -13,12 +13,23 @@ import {
   getWebProStatus,
   parseWebProStatus,
   selectedWebProPlan,
+  startWebProCheckout,
+  validateWebProCheckoutURL,
   WEB_PRO_OFFERS,
   webProAccess,
-  webProCanRequestInvoice,
+  webProAccountCode,
+  webProGiftUntil,
+  webProLinkTerm,
+  webProOrderState,
+  webProPaidUntil,
   webProPaymentHelpDraft,
+  webProPayStep,
+  webProPrice,
   webProReturnOrder,
+  webProReturnUnpaid,
   webProSalesDraft,
+  webProYearOffer,
+  type WebProOrder,
   type WebProStatus,
 } from "./web-pro";
 
@@ -45,6 +56,7 @@ const browser = Object.assign(new EventTarget(), {
 Object.defineProperty(globalThis, "window", { configurable: true, value: browser });
 const ORDER = "10000000-0000-4000-8000-000000000001";
 const REQUEST = "20000000-0000-4000-8000-000000000001";
+const ACCOUNT = "0b7bd806-6cb5-4f06-b491-5f8bf3488965";
 const CHECKOUT = "https://developers.hesab.com/checkout/session?token=sample%2Bsignature%3D";
 const hosts = ["developers.hesab.com"];
 function status(overrides: Partial<WebProStatus> = {}): WebProStatus {
@@ -59,6 +71,17 @@ function status(overrides: Partial<WebProStatus> = {}): WebProStatus {
     ...overrides,
   };
 }
+const order = {
+  order_id: ORDER,
+  plan_id: "web_pro_monthly",
+  status: "pending",
+  amount_minor: 20_000,
+  currency: "AFN",
+  created_at: "2026-10-31T00:00:00Z",
+  checkout_expires_at: "2026-10-31T00:15:00Z",
+  checkout_url: CHECKOUT,
+  can_start_new_checkout: false,
+} satisfies WebProOrder;
 async function login(account = "fixture-account") {
   globalThis.fetch = (async (_url, init) => {
     const body = JSON.parse(String(init?.body));
@@ -159,32 +182,130 @@ test("malformed pricing or access responses cannot invent a paid entitlement", (
     assert.throws(() => parseWebProStatus(value));
 });
 
-test("a Gold invoice requires an explicit selection that still matches the displayed price", () => {
+test("checkout destination is exact-host HTTPS and signed URL encoding stays unchanged", () => {
+  assert.equal(validateWebProCheckoutURL(CHECKOUT, hosts), CHECKOUT);
+  for (const value of [
+    "http://developers.hesab.com/checkout",
+    "javascript:alert(1)",
+    "//developers.hesab.com/checkout",
+    "https://developers.hesab.com.evil.test/checkout",
+    "https://evil.test/?next=developers.hesab.com",
+    "https://user:secret@developers.hesab.com/checkout",
+    "https://developers.hesab.com:8443/checkout",
+    "https://developers.hesab.com/checkout#token",
+    " https://developers.hesab.com/checkout",
+    undefined,
+  ])
+    assert.throws(() => validateWebProCheckoutURL(value, hosts));
+});
+
+test("a payment needs an explicit choice that still matches the displayed price", () => {
   const [month, year] = WEB_PRO_OFFERS;
   const monthly = { plan: month, renewal: false };
   const yearly = { plan: { ...year }, renewal: false };
-  assert.equal(selectedWebProPlan(WEB_PRO_OFFERS, undefined, false, true), undefined);
-  assert.equal(selectedWebProPlan([year], undefined, false, true), undefined);
-  assert.equal(selectedWebProPlan(WEB_PRO_OFFERS, monthly, false, true), month);
-  assert.equal(selectedWebProPlan([year, month], yearly, false, true), year);
-  assert.equal(selectedWebProPlan([month], yearly, false, true), undefined);
+  assert.equal(selectedWebProPlan(WEB_PRO_OFFERS, undefined, false), undefined);
+  assert.equal(selectedWebProPlan(WEB_PRO_OFFERS, monthly, false), month);
+  assert.equal(selectedWebProPlan([year, month], yearly, false), year);
+  assert.equal(selectedWebProPlan([month], yearly, false), undefined);
   const repriced = [{ ...month, amount_minor: 22550 }];
-  assert.equal(selectedWebProPlan(repriced, monthly, false, true), undefined);
-  assert.equal(selectedWebProPlan([], yearly, false, true), undefined);
+  assert.equal(selectedWebProPlan(repriced, monthly, false), undefined);
+  assert.equal(selectedWebProPlan([], yearly, false), undefined);
 });
 
-test("a new purchase cannot turn into a renewal or survive an intervening checkout", () => {
+test("a new purchase cannot turn into a renewal, or a renewal into a purchase", () => {
   const plan = WEB_PRO_OFFERS[1];
-  const pending = webProCanRequestInvoice(true, "pending");
   for (const renewal of [false, true]) {
     const choice = { plan, renewal };
-    assert.equal(selectedWebProPlan(WEB_PRO_OFFERS, choice, renewal, true), plan);
-    assert.equal(selectedWebProPlan(WEB_PRO_OFFERS, choice, !renewal, true), undefined);
-    assert.equal(selectedWebProPlan(WEB_PRO_OFFERS, choice, renewal, pending), undefined);
+    assert.equal(selectedWebProPlan(WEB_PRO_OFFERS, choice, renewal), plan);
+    assert.equal(selectedWebProPlan(WEB_PRO_OFFERS, choice, !renewal), undefined);
   }
 });
 
-test("the Gold sales link keeps the configured number without sharing account credentials or replacing the selected plan", async () => {
+test("the year is compared with twelve single months", () => {
+  assert.deepEqual(webProYearOffer(WEB_PRO_OFFERS), { perMonth: 16_700, monthsPaid: 10 });
+  assert.equal(webProPrice(16_700, "fa"), "۱۶۷ افغانی");
+  assert.equal(webProPrice(200_000, "ps"), "۲٬۰۰۰ افغانۍ");
+  assert.equal(webProPrice(22_550, "en"), "225.5 AFN");
+  const [month, year] = WEB_PRO_OFFERS;
+  // A year that is not a whole number of months says only what a month costs.
+  assert.equal(webProYearOffer([month, { ...year, amount_minor: 210_000 }])?.monthsPaid, null);
+  assert.equal(webProYearOffer([month, { ...year, amount_minor: 240_000 }]), null);
+  assert.equal(webProYearOffer([year]), null);
+});
+
+test("the shown end date follows the server: paid time is added to paid time", () => {
+  const [month, year] = WEB_PRO_OFFERS;
+  const at = (value: string) => Date.parse(value);
+  const until = (plan: (typeof WEB_PRO_OFFERS)[number], now: string, paid?: string) =>
+    new Date(webProPaidUntil(status({ paid_expires_at: paid }), plan, at(now))).toISOString();
+  assert.equal(until(month, "2026-12-26T09:30:00Z"), "2027-01-26T09:30:00.000Z");
+  assert.equal(until(month, "2027-01-31T09:30:00Z"), "2027-02-28T09:30:00.000Z");
+  assert.equal(until(month, "2028-01-31T09:30:00Z"), "2028-02-29T09:30:00.000Z");
+  assert.equal(until(year, "2028-02-29T00:00:00Z"), "2029-02-28T00:00:00.000Z");
+  assert.equal(
+    until(month, "2026-12-26T00:00:00Z", "2027-03-10T00:00:00Z"),
+    "2027-04-10T00:00:00.000Z",
+  );
+  assert.equal(
+    until(month, "2026-12-26T00:00:00Z", "2026-12-01T00:00:00Z"),
+    "2027-01-26T00:00:00.000Z",
+  );
+});
+
+test("Gold that was given is named, because paid time does not start after it", () => {
+  const now = Date.parse("2026-12-26T00:00:00Z");
+  const end = "2027-02-24T00:00:00Z";
+  const gift = (paid_expires_at?: string | null, more: Partial<WebProStatus> = {}) =>
+    webProGiftUntil(
+      status({ status: "active", subscription_expires_at: end, paid_expires_at, ...more }),
+      now,
+    );
+  assert.equal(gift(null), Date.parse(end));
+  assert.equal(gift("2027-01-10T00:00:00Z"), Date.parse(end));
+  assert.equal(gift(end), null);
+  assert.equal(gift(null, { active_store: "play_store" }), null);
+  // An older server does not say what was paid. Never guess that it was a gift.
+  assert.equal(gift(undefined), null);
+  assert.equal(webProGiftUntil(status({ paid_expires_at: null }), now), null);
+  assert.equal(webProGiftUntil(null, now), null);
+});
+
+test("an earlier order can be continued, replaced or asked about, never paid twice in silence", () => {
+  const [month, year] = WEB_PRO_OFFERS;
+  const step = (more: Partial<WebProOrder>, plan = month, notCharged = false) =>
+    webProPayStep({ ...order, ...more }, plan, hosts, notCharged);
+  assert.deepEqual(webProPayStep(null, month, hosts, false), { kind: "new" });
+  assert.deepEqual(step({}), { kind: "open", url: CHECKOUT });
+  // Another period, or a price that changed since, gets a payment page of its own.
+  assert.deepEqual(step({}, year), { kind: "new", replaces: ORDER });
+  assert.deepEqual(step({ amount_minor: 15_000 }), { kind: "new", replaces: ORDER });
+  // HesabPay never gave this order a page, so nobody can have paid it.
+  const unopened = { status: "creating", checkout_url: undefined } as const;
+  assert.deepEqual(step(unopened), { kind: "new", replaces: ORDER });
+  // Its page has closed, but the money may be on its way.
+  const ended = { can_start_new_checkout: true, checkout_url: undefined };
+  assert.deepEqual(step(ended), { kind: "ask" });
+  assert.deepEqual(step(ended, year), { kind: "ask" });
+  assert.deepEqual(step(ended, month, true), { kind: "new", replaces: ORDER });
+  assert.deepEqual(step({ status: "paid" }), { kind: "new" });
+  assert.deepEqual(step({ status: "failed" }), { kind: "new" });
+});
+
+test("only the server's order decides what a payment page can still do", () => {
+  const state = (more: Partial<WebProOrder>, allowed = hosts) =>
+    webProOrderState({ ...order, ...more }, allowed);
+  assert.equal(state({}), "open");
+  assert.equal(state({ checkout_url: "https://evil.test/checkout" }), "unopened");
+  assert.equal(state({ checkout_url: undefined }), "unopened");
+  assert.equal(state({ can_start_new_checkout: true }), "ended");
+  assert.equal(state({ status: "expired" }), "ended");
+  // HesabPay is switched off. An open page may still be paid.
+  assert.equal(state({ checkout_url: undefined }, []), "ended");
+  assert.equal(state({ status: "paid", can_start_new_checkout: true }), "paid");
+  assert.equal(state({ status: "failed" }), "failed");
+});
+
+test("the Gold sales link keeps the configured number and shares no sign-in details", async () => {
   await login();
   const message = "Please activate the yearly plan.";
   globalThis.fetch = (async (url, init) => {
@@ -196,64 +317,66 @@ test("the Gold sales link keeps the configured number without sharing account cr
   }) as typeof fetch;
 
   const recipient = await getWebProSalesPhone();
-  assert.deepEqual(webProSalesDraft(recipient, WEB_PRO_OFFERS[0], false, "en"), {
+  assert.deepEqual(webProSalesDraft(recipient, WEB_PRO_OFFERS[0], false, "en", ACCOUNT), {
     phone: "+12025550123",
-    text: "Hi, I’d like to buy Kaata Gold for 1 month at 200 AFN. Please check my account and send an invoice.",
+    text: "Hi, I’d like to get Kaata Gold for 1 month at 200 AFN. Please tell me how to pay.\nMy account code: 0b7bd806",
   });
 });
 
-test("Gold invoice drafts use the current price, language and renewal intent with the same recipient", async () => {
-  globalThis.fetch = (async () =>
-    Response.json({ whatsapp_e164: "+12025550123", message: "  " })) as typeof fetch;
-  const recipient = await getWebProSalesPhone();
+test("Gold drafts use the current price, language and renewal intent with the same recipient", () => {
   const [month, year] = WEB_PRO_OFFERS;
-  for (const [lang, buy, renew, monthly, yearly, invoice] of [
-    ["en", "buy", "renew", "1 month at 225.5 AFN", "12 months at 2,000 AFN", "invoice"],
+  for (const [lang, buy, renew, monthly, yearly, code] of [
+    ["en", "to get", "to renew", "1 month at 225.5 AFN", "1 year at 2,000 AFN", "account code"],
     [
       "fa",
-      "بخرم",
+      "بگیرم",
       "تمدید کنم",
       "۱ ماه به قیمت ۲۲۵٫۵ افغانی",
-      "۱۲ ماه به قیمت ۲٬۰۰۰ افغانی",
-      "فاکتور",
+      "۱ سال به قیمت ۲٬۰۰۰ افغانی",
+      "کد حساب من",
     ],
     [
       "ps",
       "واخلم",
       "نوی کړم",
       "۱ میاشتې لپاره په ۲۲۵٫۵ افغانیو",
-      "۱۲ میاشتو لپاره په ۲٬۰۰۰ افغانیو",
-      "بل",
+      "۱ کال لپاره په ۲٬۰۰۰ افغانیو",
+      "زما د حساب کوډ",
     ],
   ] as const) {
     for (const active of [true, false]) {
       for (const plan of [{ ...month, amount_minor: 22550 }, year]) {
-        const draft = webProSalesDraft(recipient, plan, active, lang).text ?? "";
-        assert.ok(draft.includes(invoice), draft);
+        const draft = webProSalesDraft("+12025550123", plan, active, lang, ACCOUNT).text ?? "";
         assert.ok(draft.includes(plan.duration_months === 1 ? monthly : yearly), draft);
         assert.ok(draft.includes(active ? renew : buy), draft);
         assert.ok(!draft.includes(active ? buy : renew), draft);
+        assert.ok(draft.endsWith(webProAccountCode(ACCOUNT)) && draft.includes(code), draft);
+        assert.ok(!draft.includes(ACCOUNT), draft);
       }
     }
   }
 });
 
-test("an invalid sales number cannot open a WhatsApp invoice request", async () => {
+test("an invalid sales number cannot become a WhatsApp recipient", async () => {
   globalThis.fetch = (async () =>
     Response.json({ whatsapp_e164: "+12025550123@outside.invalid", message: "" })) as typeof fetch;
   await assert.rejects(getWebProSalesPhone(), { code: "invalid_response" });
 });
 
-test("payment support opens a WhatsApp status draft without a checkout link or account data", () => {
-  const orderID = "0b7bd806-6cb5-4f06-b491-5f8bf3488965";
+test("payment help names the account and the order, without a checkout link or an email", () => {
   for (const lang of ["en", "fa", "ps"] as const) {
-    const { phone, text = "" } = webProPaymentHelpDraft("+93700000000", lang, orderID);
+    const { phone, text = "" } = webProPaymentHelpDraft("+93700000000", lang, ACCOUNT, order);
     assert.equal(phone, "+93700000000");
-    assert.match(text, new RegExp(orderID + "$"));
-    assert.doesNotMatch(text, /HesabPay|https?:|@/i);
+    assert.match(text, new RegExp(`${webProAccountCode(ACCOUNT)}\n${ORDER}$`));
+    assert.ok(text.includes(webProPrice(order.amount_minor, lang)));
+    assert.doesNotMatch(text, /https?:|@|token=/i);
   }
-  const generic = webProPaymentHelpDraft("+93700000000", "en", "unverified-order");
-  assert.doesNotMatch(generic.text ?? "", /unverified-order/);
+  const { text } = webProPaymentHelpDraft("+93700000000", "en", ACCOUNT, {
+    ...order,
+    order_id: "unverified-order",
+  });
+  assert.doesNotMatch(text ?? "", /unverified-order/);
+  assert.match(webProPaymentHelpDraft("+93700000000", "en", ACCOUNT).text ?? "", /code: 0b7bd806$/);
 });
 
 test("browser return only identifies an order and never trusts success flags", () => {
@@ -265,20 +388,82 @@ test("browser return only identifies an order and never trusts success flags", (
   assert.equal(webProReturnOrder("?order=../../other-account"), null);
 });
 
-test("unresolved returned payments cannot request a second invoice", () => {
-  assert.equal(webProCanRequestInvoice(false, null), true);
-  for (const value of [null, "creating", "pending", "expired"] as const)
-    assert.equal(webProCanRequestInvoice(true, value), false);
-  assert.equal(webProCanRequestInvoice(true, "paid"), true);
-  assert.equal(webProCanRequestInvoice(true, "failed"), true);
-  assert.equal(
-    webProCanRequestInvoice(true, null, true),
-    true,
-    "authenticated order_not_found can release a forged or unrelated return link",
-  );
+test("a cancelled payment and a period in a link are read only in their exact form", () => {
+  assert.equal(webProReturnUnpaid(`?order=${ORDER}&unpaid=1&success=true`), true);
+  assert.equal(webProReturnUnpaid(`?order=${ORDER}&success=false`), false);
+  assert.equal(webProLinkTerm("?plan=month"), "month");
+  assert.equal(webProLinkTerm("?plan=year&utm_source=ad"), "year");
+  for (const search of ["", "?plan=", "?plan=week", "?plan=month&plan=year"])
+    assert.equal(webProLinkTerm(search), null);
 });
 
-test("old accounts cannot read or accept an in-flight billing response", async () => {
+test("checkout asks for one period, and a lost answer is asked for again under the same ID", async () => {
+  const session = await login();
+  const requests: unknown[] = [];
+  globalThis.fetch = (async (url, init) => {
+    assert.ok(String(url).endsWith("/v1/web-pro/checkout"));
+    assert.equal(new Headers(init?.headers).get("Authorization"), `Bearer ${session.session_jwt}`);
+    assert.equal(init?.credentials, "omit");
+    assert.equal(init?.redirect, "error");
+    requests.push(JSON.parse(String(init?.body)));
+    return requests.length === 1
+      ? Response.json({ error_code: "checkout_pending" }, { status: 503 })
+      : Response.json(order);
+  }) as typeof fetch;
+  await assert.rejects(
+    startWebProCheckout(session, WEB_PRO_OFFERS[0], REQUEST, hosts),
+    WebApiError,
+  );
+  assert.equal(
+    (await startWebProCheckout(session, WEB_PRO_OFFERS[0], REQUEST, hosts)).checkout_url,
+    CHECKOUT,
+  );
+  assert.deepEqual(requests, [
+    { plan_id: "web_pro_monthly", request_id: REQUEST },
+    { plan_id: "web_pro_monthly", request_id: REQUEST },
+  ]);
+});
+
+test("a payment page for another price, period or site never opens", async () => {
+  const session = await login();
+  for (const change of [
+    { amount_minor: 25_000 },
+    { plan_id: "web_pro_yearly" },
+    { status: "paid" },
+    { status: "creating" },
+    { checkout_url: undefined },
+    { checkout_url: "https://developers.hesab.com.evil.test/checkout" },
+    { order_id: "../../other" },
+    { currency: "USD" },
+  ]) {
+    globalThis.fetch = (async () => Response.json({ ...order, ...change })) as typeof fetch;
+    await assert.rejects(
+      startWebProCheckout(session, WEB_PRO_OFFERS[0], REQUEST, hosts),
+      (error: unknown) => error instanceof WebApiError && error.code === "invalid_response",
+      JSON.stringify(change),
+    );
+  }
+});
+
+test("replacing an earlier order names exactly that order", async () => {
+  const session = await login();
+  globalThis.fetch = (async (_url, init) => {
+    assert.deepEqual(JSON.parse(String(init?.body)), {
+      plan_id: "web_pro_monthly",
+      request_id: REQUEST,
+      replace_order_id: ORDER,
+    });
+    return Response.json({ ...order, order_id: REQUEST });
+  }) as typeof fetch;
+  await startWebProCheckout(session, WEB_PRO_OFFERS[0], REQUEST, hosts, ORDER);
+  for (const [request, replaces] of [
+    [REQUEST, "not-an-order"],
+    ["not-a-request", undefined],
+  ] as const)
+    await assert.rejects(startWebProCheckout(session, WEB_PRO_OFFERS[0], request, hosts, replaces));
+});
+
+test("old accounts cannot start a payment or accept an in-flight billing response", async () => {
   const first = await login();
   const second = await login("second-account");
   let sent = false;
@@ -287,6 +472,7 @@ test("old accounts cannot read or accept an in-flight billing response", async (
     return Response.json({});
   }) as typeof fetch;
   await assert.rejects(getWebProStatus(first));
+  await assert.rejects(startWebProCheckout(first, WEB_PRO_OFFERS[0], REQUEST, hosts));
   assert.equal(sent, false);
   let release: ((response: Response) => void) | undefined;
   globalThis.fetch = (() =>
@@ -304,40 +490,31 @@ test("old accounts cannot read or accept an in-flight billing response", async (
   );
 });
 
-test("renewing the same browser credential preserves an in-flight payment status check", async () => {
+test("renewing the same browser credential preserves an in-flight checkout", async () => {
   const session = await login();
   let finish!: (response: Response) => void;
   globalThis.fetch = (() =>
     new Promise<Response>((resolve) => {
       finish = resolve;
     })) as typeof fetch;
-  const loading = getWebProStatus(session);
+  const loading = startWebProCheckout(session, WEB_PRO_OFFERS[0], REQUEST, hosts);
   const claims = JSON.parse(Buffer.from(session.session_jwt.split(".")[1], "base64url").toString());
   const token = `header.${Buffer.from(JSON.stringify({ ...claims, iat: Math.floor(Date.now() / 1000), exp: claims.exp + 3600 })).toString("base64url")}.renewed-signature`;
   assert.equal(refreshWebSession(session, token), true);
-  finish(Response.json(status()));
-  assert.deepEqual(await loading, status());
+  finish(Response.json(order));
+  assert.deepEqual(await loading, order);
 });
 
 test("order reconciliation reads the authenticated matching order and rejects substituted IDs", async () => {
   const session = await login();
-  const order = {
-    order_id: ORDER,
-    plan_id: "web_pro_monthly",
-    status: "paid",
-    amount_minor: 20000,
-    currency: "AFN",
-    created_at: "2026-10-31T00:00:00Z",
-    checkout_expires_at: "2026-10-31T00:15:00Z",
-    can_start_new_checkout: false,
-  };
+  const paid = { ...order, status: "paid" };
   globalThis.fetch = (async (url) => {
     assert.ok(String(url).endsWith(`/v1/web-pro/orders/${ORDER}`));
-    return Response.json({ ...order, checkout_url: CHECKOUT });
+    return Response.json({ ...paid, provider_reference: "private" });
   }) as typeof fetch;
   const resolved = await getWebProOrder(session, ORDER);
   assert.equal(resolved.status, "paid");
-  assert.equal("checkout_url" in resolved, false);
-  globalThis.fetch = (async () => Response.json({ ...order, order_id: REQUEST })) as typeof fetch;
+  assert.equal("provider_reference" in resolved, false);
+  globalThis.fetch = (async () => Response.json({ ...paid, order_id: REQUEST })) as typeof fetch;
   await assert.rejects(getWebProOrder(session, ORDER));
 });

@@ -4,6 +4,7 @@ import {
   ACCOUNT_SETTINGS_PATHS,
   BOOK_SETTINGS_PATHS,
   getWebAuthReturn,
+  isGoldReturn,
   normalizeWebAuthReturn,
   WEB_ROUTES,
   webAuthPath,
@@ -70,6 +71,8 @@ test("workspace paths resolve exactly", () => {
 test("Gold, Hawala and Inventory deep links survive provider and email sign-in", () => {
   for (const destination of [
     WEB_ROUTES.subscription,
+    `${WEB_ROUTES.subscription}?plan=month`,
+    `${WEB_ROUTES.subscription}?plan=year`,
     WORKSPACE_PATHS.hawala,
     WORKSPACE_PATHS.inventory,
   ]) {
@@ -107,6 +110,9 @@ test("sign-in accepts only one canonical Gold, Hawala or Inventory destination",
     "/app/hawala/",
     "/app/../app/hawala",
     "/app/subscription?other=1",
+    "/app/subscription?plan=week",
+    "/app/subscription?plan=month&order=1",
+    "/app/subscription?order=10000000-0000-4000-8000-000000000001",
     "/app/subscription#result",
     "/app/subscription/",
     "/app/../app/subscription",
@@ -117,4 +123,11 @@ test("sign-in accepts only one canonical Gold, Hawala or Inventory destination",
   assert.equal(getWebAuthReturn("?next=/app/subscription&next=/app"), undefined);
   assert.equal(getWebAuthReturn("?next=/app/hawala&next=/app/subscription"), undefined);
   assert.equal(getWebAuthReturn("?next=/app/inventory&next=/app/hawala"), undefined);
+});
+
+test("signing in for Gold is recognised with and without a chosen period", () => {
+  assert.equal(isGoldReturn(WEB_ROUTES.subscription), true);
+  assert.equal(isGoldReturn(`${WEB_ROUTES.subscription}?plan=year`), true);
+  assert.equal(isGoldReturn(WORKSPACE_PATHS.hawala), false);
+  assert.equal(isGoldReturn(undefined), false);
 });

@@ -108,11 +108,18 @@ export function workspaceSection(path: string): WorkspaceSection | undefined {
 
 const authReturns = [
   WEB_ROUTES.subscription,
+  // A period chosen before signing in is still chosen afterwards.
+  `${WEB_ROUTES.subscription}?plan=month`,
+  `${WEB_ROUTES.subscription}?plan=year`,
   WORKSPACE_PATHS.hawala,
   WORKSPACE_PATHS.inventory,
 ] as const;
 export type WebAuthReturn = (typeof authReturns)[number];
 type WebAuthPath = typeof WEB_ROUTES.signin | typeof WEB_ROUTES.emailSignin;
+
+export function isGoldReturn(path: WebAuthReturn | undefined): boolean {
+  return path?.split("?")[0] === WEB_ROUTES.subscription;
+}
 
 export function normalizeWebAuthReturn(value: unknown): WebAuthReturn | undefined {
   return authReturns.find((path) => path === value);

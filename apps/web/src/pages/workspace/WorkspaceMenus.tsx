@@ -5,7 +5,6 @@ import {
   Check,
   ChevronsUpDown,
   CircleUserRound,
-  Gem,
   Globe2,
   LogOut,
   Plus,
@@ -16,6 +15,7 @@ import {
   Users,
 } from "lucide-react";
 import { useState, type ReactElement, type ReactNode } from "react";
+import { GoldIcon } from "../../components/GoldIcon";
 import { useI18n, type Lang } from "../../lib/i18n";
 import type { WebSession } from "../../lib/web-auth";
 import type { WebVault } from "../../lib/web-ledger";
@@ -414,7 +414,7 @@ export function AccountMenu({
         aria-haspopup="dialog"
         onClick={panel.leave}
       >
-        <Gem />
+        <GoldIcon />
         {plan === "free" ? text.upgrade : text.manage}
         {plan === "active" && <span className="nav-plan">{t("pricing.pro.name")}</span>}
       </PageLink>
