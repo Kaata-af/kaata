@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  whatsAppBillURL,
+  whatsAppBillDraft,
   whatsAppReminderBody,
   whatsAppReminderMessage,
-  whatsAppReminderURL,
+  whatsAppReminderDraft,
 } from "./whatsapp-message";
+import { whatsAppLink } from "../../lib/whatsapp";
 
 const billURL = "https://kaata.af/v2/FixtureToken_123";
 const draft = {
@@ -46,12 +47,12 @@ test("the reviewed bill uses its own balances when sharing a custom message", ()
     generated_at: 10,
     currencies: [{ currency: "AUD", currency_code: "AUD", balance: -459, entries: [] }],
   };
-  const raw = new URL(whatsAppBillURL(bill, "en", billURL));
-  assert.equal(raw.searchParams.get("text"), billURL);
+  assert.deepEqual(whatsAppBillDraft(bill, "en", billURL), { text: billURL });
   const template = "Thank you {name} from {kaata}!";
-  const custom = new URL(whatsAppBillURL(bill, "en", billURL, template));
-  assert.equal(custom.searchParams.get("text"), whatsAppReminderMessage({ ...draft, template }));
-  assert.equal(custom.searchParams.has("phone"), false);
+  assert.deepEqual(whatsAppBillDraft(bill, "en", billURL, template), {
+    phone: undefined,
+    text: whatsAppReminderMessage({ ...draft, template }),
+  });
 });
 
 test("a reminder distinguishes fine metal milligrams from ounces", () => {
@@ -80,26 +81,20 @@ test("the direct WhatsApp draft retains the green circle, plus sign and bill lin
     "See the full ledger here:",
     billURL,
   ].join("\n");
-  const raw = whatsAppReminderURL(draft);
-  const url = new URL(raw);
-  assert.equal(url.origin, "https://api.whatsapp.com");
-  assert.equal(url.pathname, "/send/");
-  assert.equal(url.searchParams.get("phone"), "93700000001");
-  assert.match(raw, /%F0%9F%9F%A2/);
-  assert.match(raw, /%2B459%20AUD/);
-  assert.equal(url.searchParams.get("text"), expected);
+  const chat = whatsAppReminderDraft(draft);
+  assert.deepEqual(chat, { phone: "93700000001", text: expected });
+  const link = whatsAppLink(chat);
+  assert.match(link, /^whatsapp:\/\/send\?phone=93700000001&text=/);
+  assert.match(link, /%F0%9F%9F%A2/);
+  assert.match(link, /%2B459%20AUD/);
   assert.equal(whatsAppReminderMessage(draft), expected);
 });
 
-test("the recipient chooser also skips the redirect without changing the draft", () => {
+test("the recipient chooser keeps the draft when a number has no country code", () => {
   for (const phone_e164 of [null, "0700000001", "+93700000001 ext. 2"]) {
-    const chooser = new URL(
-      whatsAppReminderURL({ ...draft, person: { ...draft.person, phone_e164 } }),
-    );
-    assert.equal(chooser.origin, "https://api.whatsapp.com");
-    assert.equal(chooser.pathname, "/send/");
-    assert.equal(chooser.searchParams.has("phone"), false);
-    assert.equal(chooser.searchParams.get("text"), whatsAppReminderMessage(draft));
+    const chooser = whatsAppReminderDraft({ ...draft, person: { ...draft.person, phone_e164 } });
+    assert.deepEqual(chooser, { phone: undefined, text: whatsAppReminderMessage(draft) });
+    assert.match(whatsAppLink(chooser), /^whatsapp:\/\/send\?text=/);
   }
 });
 
@@ -144,9 +139,7 @@ test("custom text reaches WhatsApp and copy intact, with the automatic bill or f
   for (const bill of [draft.bill, { status: "disabled" }, { status: "unavailable" }] as const) {
     const input = { ...draft, bill, body };
     const copied = whatsAppReminderMessage(input);
-    const url = new URL(whatsAppReminderURL(input));
-    assert.equal(url.searchParams.get("phone"), "93700000001");
-    assert.equal(url.searchParams.get("text"), copied);
+    assert.deepEqual(whatsAppReminderDraft(input), { phone: "93700000001", text: copied });
     assert.ok(copied.startsWith(body + "\n\n"));
     assert.ok(!copied.includes("Salaam Sample Customer"));
     assert.equal(copied.includes(billURL), bill.status === "ready");

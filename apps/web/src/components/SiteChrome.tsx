@@ -12,6 +12,7 @@ import { campaignDownloadPath, campaignStoreHref, fireStoreClick } from "../lib/
 import { useI18n, type Lang } from "../lib/i18n";
 import { currentPhonePlatform } from "../lib/web-phone";
 import { WEB_ROUTES, WORKSPACE_PATHS } from "../lib/web-routes";
+import { openWhatsAppContact } from "../lib/whatsapp";
 import { BrandLogo } from "./BrandLogo";
 import { Button } from "./ui/button";
 import { SelectField } from "./ui/select-field";
@@ -324,6 +325,7 @@ export function SiteFooter() {
             <li>
               <a
                 href={WHATSAPP_CONTACT_URL}
+                onClick={openWhatsAppContact}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="hover:text-neutral-900 transition-colors"

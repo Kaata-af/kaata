@@ -20,7 +20,7 @@ test("Gold banner visitors see the Gold price and benefits before the long Free 
   const gold = html.split(/<h3[^>]*>Kaata Free<\/h3>/)[0];
   assert.match(gold, /Kaata Gold<\/h3>.*200.*2,000.*Manage inventory.*Choose a Gold plan/);
   assert.ok(gold.includes(WEB_ROUTES.subscription));
-  assert.doesNotMatch(html, /wa\.me|api\.whatsapp\.com/);
+  assert.doesNotMatch(html, /whatsapp:|wa\.me|whatsapp\.com/);
 });
 
 test("terms describe prepaid Gold by WhatsApp invoice at the advertised prices", () => {
@@ -31,7 +31,10 @@ test("terms describe prepaid Gold by WhatsApp invoice at the advertised prices",
       </MemoryRouter>
     </I18nProvider>,
   );
-  assert.match(html, /Choose a Gold plan in your signed-in account and request an invoice on WhatsApp/);
+  assert.match(
+    html,
+    /Choose a Gold plan in your signed-in account and request an invoice on WhatsApp/,
+  );
   assert.match(html, /200 AFN for one month or 2,000 AFN for one year/);
   assert.match(html, /Gold does not renew automatically/);
   assert.doesNotMatch(html, /hesabpay|developers\.hesab/i);
@@ -48,7 +51,10 @@ test("privacy describes the WhatsApp draft and separate prior payment records", 
   assert.match(html, /choose a plan and open WhatsApp to request an invoice/);
   assert.match(html, /You can edit the message and choose whether to send it/);
   assert.match(html, /earlier online checkout, Kaata shared the order reference, plan and price/);
-  assert.match(html, /retain payment confirmations and transaction references to reconcile those payments/);
+  assert.match(
+    html,
+    /retain payment confirmations and transaction references to reconcile those payments/,
+  );
   assert.match(html, /for up to 20 minutes to show you a link back to the app/);
   assert.doesNotMatch(html, /hesabpay|developers\.hesab/i);
 });

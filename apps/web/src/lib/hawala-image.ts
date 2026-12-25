@@ -1,5 +1,5 @@
 import { hawalaSlip, type HawalaInput, type HawalaSettings } from "./mobile-domain";
-import { downloadSlipImage } from "./whatsapp-image";
+import { downloadSlipImage, shareSlipImage } from "./whatsapp-image";
 import {
   amountBand,
   decodeImage,
@@ -208,20 +208,4 @@ export async function renderHawalaImage(row: HawalaInput, settings: HawalaSettin
   return slipPNG("hawala-" + number, (ctx) => paint(ctx, slip, logo));
 }
 
-export { downloadSlipImage as downloadHawalaImage };
-
-// Call from the click handler with the already prepared file. Many browsers
-// drop transient activation while a canvas or font is loading.
-export async function shareHawalaImage(file: File): Promise<"shared" | "downloaded" | "cancelled"> {
-  const files = [file];
-  try {
-    if (navigator.share && navigator.canShare?.({ files })) {
-      await navigator.share({ files });
-      return "shared";
-    }
-  } catch (err) {
-    if (err instanceof Error && err.name === "AbortError") return "cancelled";
-  }
-  downloadSlipImage(file);
-  return "downloaded";
-}
+export { downloadSlipImage as downloadHawalaImage, shareSlipImage as shareHawalaImage };

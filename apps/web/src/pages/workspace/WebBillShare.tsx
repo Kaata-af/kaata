@@ -16,7 +16,8 @@ import { Ledger } from "../CustomerView";
 import { BillLanguageDialog } from "./BillLanguageDialog";
 import { useBillMediaChoice } from "./BillMediaChoice";
 import { OpenHawala } from "./EntryNote";
-import { whatsAppBillURL } from "./whatsapp-message";
+import { WhatsAppGlyph, WhatsAppLink } from "../../components/WhatsApp";
+import { whatsAppBillDraft } from "./whatsapp-message";
 import { Icon } from "./WorkspaceUI";
 import "./WebBillShare.css";
 
@@ -301,19 +302,18 @@ function BillShareControl({
                     <a className="workspace-button" href={link} target="_blank" rel="noreferrer">
                       {c.open}
                     </a>
-                    <a
+                    <WhatsAppLink
                       className="workspace-button"
-                      href={whatsAppBillURL(
+                      {...whatsAppBillDraft(
                         review.bill,
                         review.language,
                         link,
                         ledger.bill_messages?.[review.language],
                       )}
-                      target="_blank"
-                      rel="noreferrer"
                     >
+                      <WhatsAppGlyph />
                       {c.whatsapp}
-                    </a>
+                    </WhatsAppLink>
                   </div>
                   <p role="status">{copyStatus ? c[copyStatus] : null}</p>
                 </div>

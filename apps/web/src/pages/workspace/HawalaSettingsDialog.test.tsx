@@ -55,7 +55,7 @@ test("hawala settings default to commission entry and restore both amount modes 
         assert.equal(choice.includes(lang === "en" ? "15,100" : "۱۵٬۱۰۰"), mode === "sides");
         assert.match(html, /hawala-message/);
         assert.match(html, /My Exchange/);
-        assert.doesNotMatch(html, /wa\.me|t\.me|role="alert"/);
+        assert.doesNotMatch(html, /whatsapp:|wa\.me|t\.me|role="alert"/);
       }
     }
   } finally {

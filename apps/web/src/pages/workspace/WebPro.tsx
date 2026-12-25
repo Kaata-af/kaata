@@ -1,6 +1,7 @@
 import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { BrandLogo } from "../../components/BrandLogo";
+import { WhatsAppGlyph, WhatsAppLink } from "../../components/WhatsApp";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n, type Lang } from "../../lib/i18n";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
@@ -14,8 +15,8 @@ import {
   webProAccess,
   webProAmount,
   webProCanRequestInvoice,
-  webProPaymentHelpLink,
-  webProSalesLink,
+  webProPaymentHelpDraft,
+  webProSalesDraft,
   webProReturnOrder,
   type WebProOrder,
   type WebProPlan,
@@ -322,8 +323,8 @@ function WebProSalesAction({
     return (
       <button type="button" className="web-pro-primary" disabled aria-busy="true">
         <span className="sr-only">{copy.salesLoading}</span>
+        <WhatsAppGlyph />
         <span aria-hidden="true">{label}</span>
-        <ExternalArrow />
       </button>
     );
   if (!contact.phone)
@@ -346,22 +347,18 @@ function WebProSalesAction({
     <>
       {disabled ? (
         <button type="button" className="web-pro-primary" disabled>
-          {label} <ExternalArrow />
+          <WhatsAppGlyph /> {label}
         </button>
       ) : (
-        <a
+        <WhatsAppLink
           className="web-pro-primary"
-          href={
-            request.kind === "invoice"
-              ? webProSalesLink(contact.phone, request.plan, request.active, lang)
-              : webProPaymentHelpLink(contact.phone, lang, request.orderID)
-          }
-          target="_blank"
-          rel="noopener noreferrer"
+          {...(request.kind === "invoice"
+            ? webProSalesDraft(contact.phone, request.plan, request.active, lang)
+            : webProPaymentHelpDraft(contact.phone, lang, request.orderID))}
           aria-describedby={request.kind === "invoice" ? "web-pro-sales-hint" : undefined}
         >
-          {label} <ExternalArrow />
-        </a>
+          <WhatsAppGlyph /> {label}
+        </WhatsAppLink>
       )}
       {request.kind === "invoice" && (
         <p id="web-pro-sales-hint" className="web-pro-prepaid">

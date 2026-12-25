@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { ToastProvider } from "./components/Toast";
+import { WhatsAppNotice } from "./components/WhatsApp";
 import { AppOpening } from "./components/AppOpening";
 import { fireVisitOnce } from "./lib/analytics";
 import { dismissWebAppleCallback } from "./lib/web-apple";
@@ -49,6 +50,7 @@ export function App() {
     <ToastProvider>
       <ScrollManager />
       <AuthNavigation />
+      <WhatsAppNotice />
       {IS_ADMIN_HOST ? (
         <Suspense fallback={AdminFallback}>
           <Routes>

@@ -16,11 +16,11 @@
 // (applyStateLocally); a 409 means another tab already recorded something or
 // the row's status refuses it (contact stopped, not retryable), and the page
 // refetches instead of retrying. Every chat opens the same way (openChat,
-// 2026-09-30): the tab is created in the click, "opened" is recorded with the
-// row's version, and only then is the tab pointed at wa.me — the page has no
-// wa.me link, so a middle-click cannot open a chat around the record. Opening
+// 2026-09-30): "opened" is recorded with the row's version, and only then does
+// the WhatsApp app open (lib/whatsapp.ts) — the page has no link to a chat, so
+// a middle-click cannot open one around the record. Opening
 // records "opened" only — "sent" is the operator's own confirmation — so a
-// closed tab or a crashed browser cannot mark a message that never went out,
+// closed chat or a crashed browser cannot mark a message that never went out,
 // and the Queue card lists every opened-but-unconfirmed chat until it gets an
 // outcome. Copy message records "opened" the same way once the clipboard
 // write has landed (copyMessage), since a pasted message is an opened chat.
@@ -49,6 +49,8 @@ import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-quer
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { SelectField } from "../../components/ui/select-field";
 import { useToast } from "../../components/Toast";
+import { WhatsAppGlyph } from "../../components/WhatsApp";
+import { openWhatsApp } from "../../lib/whatsapp";
 import {
   ConflictError,
   StaleError,
@@ -146,7 +148,6 @@ import {
   templateFor,
   templateKey,
   templateLanguage,
-  waLink,
   withPreset,
   type Audience,
   type BookSortKey,
@@ -872,29 +873,13 @@ export function Outreach() {
       })
       .finally(endOutcome);
   }
-  // Pop-up rule: a tab opened after an await is a blocked pop-up, so the tab
-  // is created synchronously in the click handler, pointed at about:blank,
-  // and only navigated to wa.me once the server accepted the record. Cutting
-  // `opener` leaves the new tab no handle on the dashboard.
-  function openBlankTab(): Window | null {
-    const tab = window.open("about:blank");
-    if (tab) tab.opener = null;
-    return tab;
-  }
   // Every chat opens through here — a row's WhatsApp button, "Open next",
-  // the strip's "Open chat again" (2026-09-30: always record-then-navigate).
-  // The tab is created synchronously in the click, "opened" is recorded with
-  // the row's version, and only on success is the tab pointed at wa.me; a
-  // refused or failed record closes it, so a row another tab already opened
-  // or sent is never opened twice, and no chat opens unrecorded.
+  // the strip's "Open chat again" (2026-09-30: always record, then open).
+  // "opened" is recorded with the row's version, and only on success does the
+  // app open with the message, so a row another tab already opened or sent is
+  // never opened twice, and no chat opens unrecorded.
   async function openChat(contact: OutreachContact) {
-    if (outcomeFlowRef.current) return;
-    const tab = openBlankTab();
-    if (!tab) {
-      toast.push("Allow pop-ups for this site to open chats.", "error");
-      return;
-    }
-    beginOutcome();
+    if (!beginOutcome()) return;
     try {
       const message = messageFor(contact);
       const opened = await recordOutcome({
@@ -903,11 +888,8 @@ export function Outreach() {
         template_key: message.templateKey,
         expected_version: contact.outreach.version,
       });
-      if (opened instanceof Error) {
-        tab.close();
-        return;
-      }
-      tab.location.href = waLink(contact.phone, message.text);
+      if (opened instanceof Error) return;
+      void openWhatsApp({ phone: contact.phone, text: message.text });
     } finally {
       endOutcome();
     }
@@ -960,19 +942,17 @@ export function Outreach() {
     void openChat(target);
   }
   // "Sent & next" on a pending row. The next target comes from the current
-  // view BEFORE anything opens, so an empty queue opens no tab at all; then
-  // sent is recorded (version-checked, with the template the chat was opened
-  // in: sentTemplateKey), then opened for the target, and only
-  // then is the tab navigated. Any failure closes the tab and never advances;
-  // a sent record that already landed stays — that is the outcome that must
-  // not be lost — and one toast says both halves.
+  // view BEFORE anything opens; then sent is recorded (version-checked, with
+  // the template the chat was opened in: sentTemplateKey), then opened for the
+  // target, and only then does its chat open. A failure never advances; a sent
+  // record that already landed stays — that is the outcome that must not be
+  // lost — and one toast says both halves.
   async function sentAndNext(contact: OutreachContact) {
     if (outcomeFlowRef.current) return;
     const target = nextToOpen(
       sorted.filter((row) => row.phone !== contact.phone),
       now,
     );
-    const tab = target ? openBlankTab() : null;
     beginOutcome();
     try {
       const sent = await recordOutcome({
@@ -981,16 +961,9 @@ export function Outreach() {
         template_key: sentTemplateKey(contact),
         expected_version: contact.outreach.version,
       });
-      if (sent instanceof Error) {
-        tab?.close();
-        return;
-      }
+      if (sent instanceof Error) return;
       if (!target) {
         toast.push("Marked sent — queue empty in this view.", "info");
-        return;
-      }
-      if (!tab) {
-        toast.push("Marked sent — allow pop-ups for this site to open the next chat.", "info");
         return;
       }
       const message = messageFor(target);
@@ -1004,14 +977,13 @@ export function Outreach() {
         true,
       );
       if (opened instanceof Error) {
-        tab.close();
         toast.push(
           `Marked sent · couldn't open the next chat (${describeOutcomeError(opened).text})`,
           "error",
         );
         return;
       }
-      tab.location.href = waLink(target.phone, message.text);
+      void openWhatsApp({ phone: target.phone, text: message.text });
       toast.push(`Marked sent · opened ${target.phone}`, "success");
     } finally {
       endOutcome();
@@ -1764,7 +1736,7 @@ function queueVerdicts(contact: OutreachContact): VerdictButton[] {
 // first, so nothing opened in another tab or before a reload is forgotten.
 // Every button sends the row's version and is disabled while any write is in
 // flight; "Open chat again" is a button like every other open (2026-09-30):
-// it records another "opened" before the tab is pointed at wa.me. The
+// it records another "opened" before the chat opens. The
 // session-wide message language sits in the card's header (2026-09-30): a
 // server setting, so every tab and device writes the same message. A strip
 // row names the language its chat was opened in, which Sent records, and
@@ -1948,7 +1920,7 @@ function QueueCard(props: {
                         title="Records another 'opened', then opens the chat"
                         onClick={() => props.onOpenAgain(contact)}
                       >
-                        <Icon name="whatsapp" className="h-4 w-4" />
+                        <WhatsAppGlyph className="h-4 w-4 shrink-0" />
                         Open chat again
                       </button>
                     ) : null}
@@ -2814,7 +2786,7 @@ function RowActions(props: {
             }
             onClick={props.onOpenChat}
           >
-            <Icon name="whatsapp" className="h-4 w-4" />
+            <WhatsAppGlyph className="h-4 w-4 shrink-0" />
             WhatsApp
           </button>
           <button
@@ -3928,7 +3900,6 @@ type IconName =
   | "clock"
   | "reply"
   | "check"
-  | "whatsapp"
   | "list"
   | "hourglass";
 function Icon(props: { name: IconName; className?: string }) {
@@ -3968,9 +3939,6 @@ function Icon(props: { name: IconName; className?: string }) {
     clock: <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v5l3 2" />,
     reply: <path d="m9 7-5 5 5 5M4 12h10a6 6 0 0 1 6 6v1" />,
     check: <path d="m5 12 4 4L19 6" />,
-    whatsapp: (
-      <path d="M12 3a9 9 0 0 0-7.8 13.5L3 21l4.7-1.2A9 9 0 1 0 12 3Zm-3 5.5c.2-.4.5-.4.8-.4h.5c.2 0 .4 0 .6.4l.8 1.9c.1.2 0 .4-.1.5l-.6.7c-.1.2-.1.3 0 .5a7 7 0 0 0 3.2 2.9c.2.1.4.1.5-.1l.7-.8c.2-.2.3-.2.6-.1l1.9.9c.3.1.4.2.4.4a2.4 2.4 0 0 1-1.7 2c-.5.1-1 .2-3-.6a9.5 9.5 0 0 1-4.1-3.6c-.7-1-1-1.9-.9-2.5a2.7 2.7 0 0 1 .4-2.1Z" />
-    ),
   };
   return (
     <svg

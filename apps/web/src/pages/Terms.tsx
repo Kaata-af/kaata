@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { WHATSAPP_CONTACT_URL } from "../env";
+import { openWhatsAppContact } from "../lib/whatsapp";
 import { SiteFooter, SiteHeader } from "../components/SiteChrome";
 
 // Terms of Service. Plain prose (not i18n keys) so it can be maintained as a
@@ -61,8 +62,8 @@ export function Terms() {
             and expenses. Existing role and sharing permissions still apply.
           </p>
           <p>
-            Choose a Gold plan in your signed-in account and request an invoice on WhatsApp. You
-            pay in advance, either 200 AFN for one month or 2,000 AFN for one year. Review the amount
+            Choose a Gold plan in your signed-in account and request an invoice on WhatsApp. You pay
+            in advance, either 200 AFN for one month or 2,000 AFN for one year. Review the amount
             and period before you pay. Gold does not renew automatically. When Gold ends, you keep
             access to your existing tallies and attachments under the usual account and sharing
             permissions.
@@ -88,10 +89,10 @@ export function Terms() {
             enforce debts, is not a lender, bank, or payment service, and does not move money.
           </p>
           <p>
-            Anyone with a bill link can open a dated copy of the customer’s balance, entries,
-            notes and any photos or voice notes you include. The bill and its included files are{" "}
-            <strong>permanent and cannot be withdrawn</strong> once you create the link. Share
-            bills only with the person they’re meant for.
+            Anyone with a bill link can open a dated copy of the customer’s balance, entries, notes
+            and any photos or voice notes you include. The bill and its included files are{" "}
+            <strong>permanent and cannot be withdrawn</strong> once you create the link. Share bills
+            only with the person they’re meant for.
           </p>
         </Section>
 
@@ -146,6 +147,7 @@ export function Terms() {
             Questions about these terms? Reach us on{" "}
             <a
               href={WHATSAPP_CONTACT_URL}
+              onClick={openWhatsAppContact}
               target="_blank"
               rel="noopener noreferrer"
               className="font-semibold text-neutral-900 underline underline-offset-2 hover:text-neutral-700"

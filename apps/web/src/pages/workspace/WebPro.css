@@ -249,6 +249,11 @@
     background-color 160ms,
     border-color 160ms;
 }
+.web-pro-primary > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
 .web-pro-primary:not(:disabled):hover {
   background: #333;
 }

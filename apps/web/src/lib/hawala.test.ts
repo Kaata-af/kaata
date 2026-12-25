@@ -4,7 +4,6 @@ import {
   filterHawalas,
   hawalaCashDeltas,
   hawalaChangePayloads,
-  hawalaChatLink,
   hawalaDate,
   hawalaDeltas,
   hawalaHistoryRecord,
@@ -149,8 +148,6 @@ test("the sample slip, printed copy and text link share the chosen calendar and 
       assert.deepEqual(url.searchParams.getAll("text"), [text]);
     }
   }
-  assert.equal(hawalaChatLink(row), "https://wa.me/93791234567");
-  assert.equal(hawalaChatLink(row, "sender"), "https://wa.me/93701234567");
   const published = hawalaSlip(row, branded);
   assert.equal(published.displayAmount, "15,000");
   assert.ok(!JSON.stringify(published).includes(row.sender.relationship_id));

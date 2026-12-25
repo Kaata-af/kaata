@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { WHATSAPP_CONTACT_URL } from "../env";
+import { openWhatsAppContact } from "../lib/whatsapp";
 import { SiteFooter, SiteHeader } from "../components/SiteChrome";
 
 // Privacy policy. Kept as plain prose (not i18n keys) so it can be maintained as
@@ -105,10 +106,10 @@ export function Privacy() {
           <ul className="list-disc ps-5 space-y-1.5">
             <li>
               With Google, we use your <strong>Google account identifier and verified email</strong>{" "}
-              to create and authenticate your Kaata account. We receive your name and profile picture
-              to set up your Kaata profile. We keep these details with your Kaata account. The
-              discovery, sharing and deletion sections below explain who can see your profile and
-              how long the information is kept.
+              to create and authenticate your Kaata account. We receive your name and profile
+              picture to set up your Kaata profile. We keep these details with your Kaata account.
+              The discovery, sharing and deletion sections below explain who can see your profile
+              and how long the information is kept.
             </li>
             <li>
               With Apple, we receive the identity information Apple provides to create or recognize
@@ -190,7 +191,8 @@ export function Privacy() {
             reads your Google account email and a Drive account identifier to display and confirm
             which Drive is connected. Kaata keeps the connection details on your device and uses its
             secure storage for saved Drive authorization credentials. The ZIP files stay in your
-            Google Drive until you delete them. They are readable backup files, so keep them private.
+            Google Drive until you delete them. They are readable backup files, so keep them
+            private.
           </p>
           <p>
             Use <strong>Turn off automatic backup</strong> in Backups to remove the saved Drive
@@ -326,26 +328,26 @@ export function Privacy() {
 
         <Section title="Home banner ads">
           <p>
-            In updated versions, Kaata’s server decides which Home ads to show. The app sends
-            your language and uses your sign-in session or, for local-only use, your installation
-            ID. We use the age of the installation, tally counts and days with activity from
-            check-ins. We can limit a banner to selected accounts, choose banners for your account
-            or turn ads off. Gold accounts see no ads. We do not use ledger contents, balances or
-            customer details to choose ads.
+            In updated versions, Kaata’s server decides which Home ads to show. The app sends your
+            language and uses your sign-in session or, for local-only use, your installation ID. We
+            use the age of the installation, tally counts and days with activity from check-ins. We
+            can limit a banner to selected accounts, choose banners for your account or turn ads
+            off. Gold accounts see no ads. We do not use ledger contents, balances or customer
+            details to choose ads.
           </p>
           <p>
-            We measure how many installations see a banner, start a video, reach its end or open
-            an advertiser’s link. The app sends Kaata the banner ID, the type and time of each
-            event, a random event ID to avoid counting retries twice, and a random ID used only for
-            banner reporting on this installation. Reports can arrive up to seven days later when
-            the phone has been offline.
+            We measure how many installations see a banner, start a video, reach its end or open an
+            advertiser’s link. The app sends Kaata the banner ID, the type and time of each event, a
+            random event ID to avoid counting retries twice, and a random ID used only for banner
+            reporting on this installation. Reports can arrive up to seven days later when the phone
+            has been offline.
           </p>
           <p>
             We store a one-way hash of the banner reporting ID and remove events older than 90 days
             during daily cleanup. These reports contain no account details, customer information or
-            ledger entries. Full videos stream from Kaata when you tap to watch. When you follow
-            the advertiser’s link, the destination receives a visit under its
-            own privacy policy. Kaata does not pass your banner reporting ID to the site.
+            ledger entries. Full videos stream from Kaata when you tap to watch. When you follow the
+            advertiser’s link, the destination receives a visit under its own privacy policy. Kaata
+            does not pass your banner reporting ID to the site.
           </p>
         </Section>
 
@@ -361,12 +363,12 @@ export function Privacy() {
 
         <Section title="Connection recovery">
           <p>
-            If an Android phone cannot resolve our API server’s address, Kaata may ask Google
-            Public DNS or Cloudflare’s public DNS service over an encrypted HTTPS connection.
-            These services receive the server hostname and your connection’s IP address, but no
-            Kaata password, sign-in token, customer records, or ledger content. This fallback
-            respects a configured Private DNS provider and VPN connections. It does not change
-            your phone’s network settings.
+            If an Android phone cannot resolve our API server’s address, Kaata may ask Google Public
+            DNS or Cloudflare’s public DNS service over an encrypted HTTPS connection. These
+            services receive the server hostname and your connection’s IP address, but no Kaata
+            password, sign-in token, customer records, or ledger content. This fallback respects a
+            configured Private DNS provider and VPN connections. It does not change your phone’s
+            network settings.
           </p>
         </Section>
 
@@ -412,6 +414,7 @@ export function Privacy() {
             proposal and its contact details, contact us on{" "}
             <a
               href={WHATSAPP_CONTACT_URL}
+              onClick={openWhatsAppContact}
               target="_blank"
               rel="noopener noreferrer"
               className="font-semibold text-neutral-900 underline underline-offset-2 hover:text-neutral-700"
@@ -459,6 +462,7 @@ export function Privacy() {
           <p>
             <a
               href={WHATSAPP_CONTACT_URL}
+              onClick={openWhatsAppContact}
               target="_blank"
               rel="noopener noreferrer"
               className="font-semibold text-neutral-900 underline underline-offset-2 hover:text-neutral-700"
@@ -490,6 +494,7 @@ export function Privacy() {
             question or request, contact us on{" "}
             <a
               href={WHATSAPP_CONTACT_URL}
+              onClick={openWhatsAppContact}
               target="_blank"
               rel="noopener noreferrer"
               className="font-semibold text-neutral-900 underline underline-offset-2 hover:text-neutral-700"

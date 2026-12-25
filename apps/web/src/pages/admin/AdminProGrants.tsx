@@ -4,7 +4,7 @@ import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { ReviewAccount, useGoldEditor, type GoldEditorProps } from "./AdminGoldEditor";
 import { AdminProDocument } from "./AdminProDocument";
-import { WhatsAppGlyph } from "../workspace/WhatsAppGlyph";
+import { WhatsAppGlyph } from "../../components/WhatsApp";
 import {
   changeAdminProGrant,
   proGrantEndDay,

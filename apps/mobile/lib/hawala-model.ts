@@ -657,11 +657,6 @@ export function hawalaLink(
   return hawalaShareLink(input, app, target, false, settings);
 }
 
-export function hawalaChatLink(input: HawalaInput, target: HawalaWhatsAppTarget = "recipient") {
-  const phone = target === "choose" ? null : hawalaWhatsAppPhone(input[target].phone);
-  return "https://wa.me/" + (phone ?? "");
-}
-
 export function hawalaNativeLink(
   input: HawalaInput,
   app: "whatsapp" | "telegram",

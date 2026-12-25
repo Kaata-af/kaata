@@ -1,18 +1,20 @@
-import { CheckCircle2, Download, Printer, X } from "lucide-react";
+import { CheckCircle2, Download, Printer, Share2, X } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { BrandLogo } from "../../components/BrandLogo";
+import { WhatsAppGlyph, WhatsAppLink } from "../../components/WhatsApp";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import type { Lang } from "../../lib/language";
 import { hawalaWhatsAppPhone } from "../../lib/web-hawala";
 import {
+  canShareImage,
   copyImageToWhatsApp,
   downloadSlipImage,
-  whatsappImageLink,
+  shareSlipImage,
+  whatsAppImageDraft,
   type ImageChatResult,
 } from "../../lib/whatsapp-image";
-import { WhatsAppGlyph } from "../workspace/WhatsAppGlyph";
 import { goldSlip, type GoldDocument, type GoldSlip, type SlipContext } from "./gold-slip";
 import { renderGoldSlip } from "./gold-slip-image";
 import "./AdminProDocument.css";
@@ -150,7 +152,7 @@ export function AdminProDocument({
   const [feedback, setFeedback] = useState<ImageChatResult | { status: "pending" }>();
   const pending = useRef<AbortController | null>(null);
   const copying = feedback?.status === "pending";
-  const link = invalid ? null : whatsappImageLink(phone, slip.message);
+  const chat = invalid ? null : whatsAppImageDraft(phone, slip.message);
   const [printing, setPrinting] = useState(false);
   const beforePrint = useCallback(() => flushSync(() => setPrinting(true)), []);
   useEffect(() => {
@@ -194,8 +196,7 @@ export function AdminProDocument({
     setFeedback({ status: "pending" });
     const result = await copyImageToWhatsApp(
       image.file,
-      phone,
-      slip.message,
+      chat,
       controller.signal,
       () => !!dialog.current?.open && (!messageExpiresAt || Date.now() < messageExpiresAt),
     );
@@ -321,6 +322,17 @@ export function AdminProDocument({
                 <WhatsAppGlyph />
                 {copying ? "Copying image…" : "Copy image & open WhatsApp"}
               </Button>
+              {image && canShareImage(image.file) && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full mt-2 h-auto min-h-10 whitespace-normal px-2"
+                  onClick={() => void shareSlipImage(image.file, slip.message)}
+                  disabled={copying}
+                >
+                  <Share2 aria-hidden /> Share image and message together
+                </Button>
+              )}
               <p className="kaata-document-hint" id={hint} role="status">
                 {invalid
                   ? "Enter a valid number with country code, or clear it to choose a contact."
@@ -333,12 +345,10 @@ export function AdminProDocument({
                         : feedback?.status === "busy"
                           ? "Another image is being copied. Try again in a moment."
                           : "Paste the image in WhatsApp, review the message and send."}
-                {link && (copied || denied || failed) && (
+                {chat && (copied || denied || failed) && (
                   <>
                     {" "}
-                    <a href={link} target="_blank" rel="noopener noreferrer">
-                      Open WhatsApp
-                    </a>
+                    <WhatsAppLink {...chat}>Open WhatsApp</WhatsAppLink>
                   </>
                 )}
               </p>

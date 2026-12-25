@@ -607,11 +607,11 @@ since Kabul midnight, also for numbers whose source has been excluded since.
 
 **Opened is not sent.** Opening a chat — a row's WhatsApp button, "Open
 next", "Open chat again" or the second half of "Sent & next" — is always
-recorded before the chat opens: the page creates the tab in the click, records
-`opened` with the row's version, and points the tab at wa.me only after the
-server accepted the record; a refused or failed record closes the tab. The
-page has no wa.me links, only buttons, so a middle-click or "open in new tab"
-cannot open an unrecorded chat. Copy message records `opened` too: the
+recorded before the chat opens: the page records `opened` with the row's
+version, and only after the server accepted the record does the WhatsApp app
+open with the message (`apps/web/src/lib/whatsapp.ts`). The page has no links
+to a chat, only buttons, so a middle-click or "open in new tab" cannot open an
+unrecorded chat. Copy message records `opened` too: the
 clipboard write happens in the click, then `opened` is recorded the same way,
 with the row's version, so a message pasted into WhatsApp by hand lands in the
 strip like an opened chat; a copy the browser refuses records nothing, and a
@@ -623,7 +623,7 @@ Skip for now is offered only for a first contact; any other pending row
 (status not New, or a number already recorded as sent) offers "Close — nothing
 sent" instead, which records the same skip with that reason. "Sent & next"
 picks the next row of the current view before anything opens (an empty view
-opens no tab), records Sent, then opens that row the same way; a failed save
+opens nothing), records Sent, then opens that row the same way; a failed save
 never advances and never opens a chat.
 
 Two paths count a message. The version-checked outcome `sent` (the strip's

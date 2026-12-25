@@ -7,6 +7,7 @@ import {
   type WebSession,
 } from "./web-auth";
 import type { Lang } from "./i18n";
+import type { WhatsAppDraft } from "./whatsapp";
 
 export type WebProPlan = {
   id: "web_pro_monthly" | "web_pro_yearly";
@@ -184,7 +185,12 @@ export async function getWebProSalesPhone(signal?: AbortSignal): Promise<string>
   return contact.whatsapp_e164;
 }
 
-export function webProSalesLink(phone: string, plan: WebProPlan, active: boolean, lang: Lang) {
+export function webProSalesDraft(
+  phone: string,
+  plan: WebProPlan,
+  active: boolean,
+  lang: Lang,
+): WhatsAppDraft {
   const amount = webProAmount(plan.amount_minor, lang);
   const yearly = plan.duration_months === 12;
   let text: string;
@@ -198,22 +204,17 @@ export function webProSalesLink(phone: string, plan: WebProPlan, active: boolean
     const term = yearly ? "12 months" : "1 month";
     text = `Hi, I’d like to ${active ? "renew" : "buy"} Kaata Gold for ${term} at ${amount} AFN. Please check my account and send an invoice.`;
   }
-  const query = new URLSearchParams({ phone: phone.slice(1), text });
-  return "https://api.whatsapp.com/send/?" + query.toString().replace(/\+/g, "%20");
+  return { phone, text };
 }
 
-export function webProPaymentHelpLink(phone: string, lang: Lang, orderID?: string) {
+export function webProPaymentHelpDraft(phone: string, lang: Lang, orderID?: string): WhatsAppDraft {
   const greeting = {
     en: "Hi, could you check the status of my Kaata Gold payment?",
     fa: "سلام، لطفاً وضعیت پرداخت کاتا گولد مرا بررسی کنید.",
     ps: "سلام، مهرباني وکړئ زما د کاټې ګولډ د تادیې حالت وګورئ.",
   }[lang];
   const order = orderID && webProReturnOrder(`?order=${encodeURIComponent(orderID)}`);
-  const query = new URLSearchParams({
-    phone: phone.slice(1),
-    text: order ? `${greeting}\n${order}` : greeting,
-  });
-  return "https://api.whatsapp.com/send/?" + query.toString().replace(/\+/g, "%20");
+  return { phone, text: order ? `${greeting}\n${order}` : greeting };
 }
 
 export function webProReturnOrder(search: string): string | null {

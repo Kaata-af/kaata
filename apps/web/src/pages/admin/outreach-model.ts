@@ -1,7 +1,7 @@
 // Pure model behind the admin Outreach section (2026-09-29; outcomes, the
 // prospect queue and source exclusions added 2026-09-30). React-free so
 // `node --test` can pin it: search/filter/sort/preset predicates, the
-// dial-code and Afghan-carrier tables, template filling and the wa.me link,
+// dial-code and Afghan-carrier tables and template filling,
 // the "open next" picker and the awaiting-outcome strip, the CSV export, the
 // optimistic patch that flips a tick before the server answers and the
 // authoritative patch that takes an outcome's state as-is; since batch 3
@@ -269,7 +269,7 @@ export function balanceSummary(customer: OutreachCustomer | null | undefined): B
   return [...byCurrency.values()];
 }
 
-// ---- messages: audience, language, templates, wa.me ----
+// ---- messages: audience, language, templates ----
 
 export type Audience = "shopkeeper" | "customer";
 export type MessageLanguage = "en" | "fa" | "ps";
@@ -436,9 +436,6 @@ export function fillTemplate(
   }
   if (!linked && vars.link) out.push(vars.link);
   return out.join("\n");
-}
-export function waLink(phone: string, message: string): string {
-  return `https://wa.me/${phone.replace(/\D/g, "")}?text=${encodeURIComponent(message)}`;
 }
 
 export type BuiltMessage = {

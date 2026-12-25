@@ -16,9 +16,9 @@ import {
   WEB_PRO_OFFERS,
   webProAccess,
   webProCanRequestInvoice,
-  webProPaymentHelpLink,
+  webProPaymentHelpDraft,
   webProReturnOrder,
-  webProSalesLink,
+  webProSalesDraft,
   type WebProStatus,
 } from "./web-pro";
 
@@ -196,11 +196,8 @@ test("the Gold sales link keeps the configured number without sharing account cr
   }) as typeof fetch;
 
   const recipient = await getWebProSalesPhone();
-  const link = new URL(webProSalesLink(recipient, WEB_PRO_OFFERS[0], false, "en"));
-  assert.equal(link.origin, "https://api.whatsapp.com");
-  assert.equal(link.pathname, "/send/");
-  assert.deepEqual(Object.fromEntries(link.searchParams), {
-    phone: "12025550123",
+  assert.deepEqual(webProSalesDraft(recipient, WEB_PRO_OFFERS[0], false, "en"), {
+    phone: "+12025550123",
     text: "Hi, I’d like to buy Kaata Gold for 1 month at 200 AFN. Please check my account and send an invoice.",
   });
 });
@@ -231,8 +228,7 @@ test("Gold invoice drafts use the current price, language and renewal intent wit
   ] as const) {
     for (const active of [true, false]) {
       for (const plan of [{ ...month, amount_minor: 22550 }, year]) {
-        const link = new URL(webProSalesLink(recipient, plan, active, lang));
-        const draft = link.searchParams.get("text") ?? "";
+        const draft = webProSalesDraft(recipient, plan, active, lang).text ?? "";
         assert.ok(draft.includes(invoice), draft);
         assert.ok(draft.includes(plan.duration_months === 1 ? monthly : yearly), draft);
         assert.ok(draft.includes(active ? renew : buy), draft);
@@ -251,14 +247,13 @@ test("an invalid sales number cannot open a WhatsApp invoice request", async () 
 test("payment support opens a WhatsApp status draft without a checkout link or account data", () => {
   const orderID = "0b7bd806-6cb5-4f06-b491-5f8bf3488965";
   for (const lang of ["en", "fa", "ps"] as const) {
-    const link = new URL(webProPaymentHelpLink("+93700000000", lang, orderID));
-    assert.equal(link.origin, "https://api.whatsapp.com");
-    assert.equal(link.searchParams.get("phone"), "93700000000");
-    assert.match(link.searchParams.get("text") ?? "", new RegExp(orderID + "$"));
-    assert.doesNotMatch(link.searchParams.get("text") ?? "", /HesabPay|https?:|@/i);
+    const { phone, text = "" } = webProPaymentHelpDraft("+93700000000", lang, orderID);
+    assert.equal(phone, "+93700000000");
+    assert.match(text, new RegExp(orderID + "$"));
+    assert.doesNotMatch(text, /HesabPay|https?:|@/i);
   }
-  const generic = new URL(webProPaymentHelpLink("+93700000000", "en", "unverified-order"));
-  assert.doesNotMatch(generic.searchParams.get("text") ?? "", /unverified-order/);
+  const generic = webProPaymentHelpDraft("+93700000000", "en", "unverified-order");
+  assert.doesNotMatch(generic.text ?? "", /unverified-order/);
 });
 
 test("browser return only identifies an order and never trusts success flags", () => {

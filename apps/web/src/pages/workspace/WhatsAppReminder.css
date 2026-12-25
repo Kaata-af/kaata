@@ -19,6 +19,8 @@
 }
 
 .workspace-reminder-followup {
+  /* Below all the buttons of its row, never between them. */
+  order: 1;
   flex-basis: 100%;
   color: var(--workspace-muted);
   font-size: 12px;

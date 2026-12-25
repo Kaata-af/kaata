@@ -17,7 +17,8 @@ import {
   type ImageChatResult,
   type ImageChatTarget,
 } from "../../lib/hawala-whatsapp-image";
-import { WhatsAppGlyph } from "./WhatsAppGlyph";
+import { WhatsAppGlyph, WhatsAppLink } from "../../components/WhatsApp";
+import { canShareImage } from "../../lib/whatsapp-image";
 import "./HawalaSlip.css";
 
 type Props = {
@@ -67,21 +68,13 @@ function useSlipImage(
   return enabled && preview?.row === row && preview.settings === settings ? preview : undefined;
 }
 
-function supportsFileShare(file: File) {
-  try {
-    return !!navigator.share && !!navigator.canShare?.({ files: [file] });
-  } catch {
-    return false;
-  }
-}
-
 const imageChatCopy = {
   en: {
     action: "Copy image and open WhatsApp",
     hint: "Choose a contact to copy the image and open WhatsApp.",
     paste: "Paste the image with Ctrl+V (⌘V on Mac) or tap Paste. Check the slip and send.",
     pending: "Copying the image…",
-    copied: "Image copied. If the chat didn’t open, use the link below.",
+    copied: "Image copied.",
     failed:
       "Couldn’t copy the image. Allow clipboard access or download the slip and attach it manually.",
     unavailable: "This browser can’t copy images. Download the slip and attach it in WhatsApp.",
@@ -93,7 +86,7 @@ const imageChatCopy = {
     paste:
       "عکس را با \u2066Ctrl+V\u2069 (در مک \u2066⌘V\u2069) یا گزینهٔ «چسپاندن» وارد کنید. رسید را بررسی کنید و بفرستید.",
     pending: "عکس در حال کاپی شدن است…",
-    copied: "عکس کاپی شد. اگر چت باز نشد، از لینک زیر استفاده کنید.",
+    copied: "عکس کاپی شد.",
     failed:
       "عکس کاپی نشد. اجازهٔ دسترسی به کلیپ‌بورد را بدهید یا رسید را دانلود و خودتان ضمیمه کنید.",
     unavailable: "در این مرورگر کاپی عکس ممکن نیست. رسید را دانلود و در واتساپ ضمیمه کنید.",
@@ -105,7 +98,7 @@ const imageChatCopy = {
     paste:
       "انځور د \u2066Ctrl+V\u2069 (په مک کې \u2066⌘V\u2069) یا د «نښلول» له لارې ونښلوئ. رسید وګورئ او ویې لېږئ.",
     pending: "انځور کاپي کېږي…",
-    copied: "انځور کاپي شو. که چټ پرانیستل نه شو، لاندې لینک وکاروئ.",
+    copied: "انځور کاپي شو.",
     failed:
       "انځور کاپي نه شو. کلیپ‌بورډ ته د لاسرسي اجازه ورکړئ یا رسید ډاونلوډ او په خپله یې ضمیمه کړئ.",
     unavailable: "په دې براوزر کې انځور نه کاپي کېږي. رسید ډاونلوډ او په واټساپ کې یې ضمیمه کړئ.",
@@ -187,10 +180,10 @@ function ImageChats({
         {message && message !== "stale" ? copy[message] : copy.hint}
         {(!message || message === "copied") && " " + copy.paste}
         {feedback?.status === "copied" && (
-          <a href={feedback.href} rel="noopener noreferrer" target="_blank">
+          <WhatsAppLink phone={hawalaWhatsAppPhone(row[feedback.target].phone)}>
             {t.openChat} · {t[feedback.target]} · <bdi>{row[feedback.target].name}</bdi> (
             <bdi dir="ltr">+{hawalaWhatsAppPhone(row[feedback.target].phone)}</bdi>)
-          </a>
+          </WhatsAppLink>
         )}
       </small>
     </>
@@ -243,7 +236,7 @@ export function HawalaActions({
         </button>
       </div>
     );
-  const canShare = png && supportsFileShare(png.file);
+  const canShare = png && canShareImage(png.file);
   const recipient = hawalaWhatsAppPhone(row.recipient.phone);
   const sender = compact ? null : hawalaWhatsAppPhone(row.sender.phone);
   const primary = recipient ? "recipient" : "choose";
@@ -290,11 +283,10 @@ export function HawalaActions({
             " · ",
           );
     return (
-      <a
+      <WhatsAppLink
         className={button + (!compact && target === primary ? " primary" : "")}
-        href={hawalaLink(row, "whatsapp", target, settings)}
-        target="_blank"
-        rel="noopener noreferrer"
+        phone={phone}
+        text={hawalaMessage(row, settings)}
         title={label}
         aria-label={label}
       >
@@ -310,7 +302,7 @@ export function HawalaActions({
               </span>
             </span>
           ))}
-      </a>
+      </WhatsAppLink>
     );
   }
   return (

@@ -14,14 +14,14 @@ import { hawalaDescription } from "../../lib/web-hawala-description";
 import { BillLanguageDialog } from "./BillLanguageDialog";
 import { useBillMediaChoice } from "./BillMediaChoice";
 import { OpenHawala } from "./EntryNote";
-import { WhatsAppGlyph } from "./WhatsAppGlyph";
+import { WhatsAppGlyph, WhatsAppLink } from "../../components/WhatsApp";
+import { openWhatsApp, type WhatsAppDraft } from "../../lib/whatsapp";
 import { workspaceCopy } from "./copy";
 import type { CurrencyBalance } from "./model";
 import {
   whatsAppReminderBody,
   whatsAppReminderFooter,
-  whatsAppReminderMessage,
-  whatsAppReminderURL,
+  whatsAppReminderDraft,
   type WhatsAppReminderBill,
 } from "./whatsapp-message";
 import { Icon } from "./WorkspaceUI";
@@ -130,8 +130,6 @@ export function WhatsAppReminder(props: Props) {
   );
 }
 
-type Attempt = { controller: AbortController; tab: Window | null };
-type Draft = { href: string; message: string; opened: boolean };
 type Editor = {
   session: WebSession;
   ledger: WebLedger;
@@ -152,12 +150,12 @@ function ReminderControl({
   const hintId = useId();
   const headingId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
-  const active = useRef<Attempt | null>(null);
+  const active = useRef<AbortController | null>(null);
   const draftField = useRef<HTMLTextAreaElement>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [choosing, setChoosing] = useState(false);
   const [preparing, setPreparing] = useState(false);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [draft, setDraft] = useState<WhatsAppDraft | null>(null);
   const [refreshNeeded, setRefreshNeeded] = useState(false);
   const [mediaFailed, setMediaFailed] = useState(false);
   const [copyStatus, setCopyStatus] = useState<"copied" | "manual" | "">("");
@@ -193,10 +191,9 @@ function ReminderControl({
 
   useLayoutEffect(
     () => () => {
-      const attempt = active.current;
+      const controller = active.current;
       active.current = null;
-      attempt?.controller.abort();
-      attempt?.tab?.close();
+      controller?.abort();
     },
     [],
   );
@@ -233,28 +230,11 @@ function ReminderControl({
       return;
     }
     const controller = new AbortController();
-    const attempt: Attempt = { controller, tab: null };
-    active.current = attempt;
+    active.current = controller;
     setPreparing(true);
     setDraft(null);
     setCopyStatus("");
     setRefreshNeeded(false);
-
-    try {
-      // Reserve the tab during the click so popup blockers cannot swallow the
-      // handoff after the bill request. The fallback link covers blocked tabs.
-      attempt.tab = window.open("about:blank", "_blank");
-      if (attempt.tab) {
-        attempt.tab.opener = null;
-        attempt.tab.document.title = "Kaata";
-        attempt.tab.document.documentElement.lang = lang;
-        attempt.tab.document.documentElement.dir = lang === "en" ? "ltr" : "rtl";
-        attempt.tab.document.body.textContent = c.preparing;
-      }
-    } catch {
-      attempt.tab?.close();
-      attempt.tab = null;
-    }
 
     const timer = window.setTimeout(() => controller.abort(), sendingFiles ? 25_000 : 8_000);
     let bill: WhatsAppReminderBill = { status: linksEnabled ? "unavailable" : "disabled" };
@@ -289,9 +269,8 @@ function ReminderControl({
         (error instanceof WebApiError && [401, 403, 404, 410].includes(error.status));
       // A person who included files must never be handed a silent balance-only fallback.
       if (changed || sendingFiles) {
-        if (active.current === attempt) {
+        if (active.current === controller) {
           active.current = null;
-          attempt.tab?.close();
           setPreparing(false);
           if (changed || !isSameWebSession(getWebSession(), session)) setRefreshNeeded(true);
           else {
@@ -307,33 +286,27 @@ function ReminderControl({
 
     // A timeout may still produce a usable balance-only draft. A customer
     // switch or credential change cancels the handoff entirely.
-    if (active.current !== attempt) return;
+    if (active.current !== controller) return;
     active.current = null;
     setPreparing(false);
-    if (!isSameWebSession(getWebSession(), session)) {
-      attempt.tab?.close();
-      return;
-    }
+    if (!isSameWebSession(getWebSession(), session)) return;
 
-    const input = { lang: language, person, shop: ledger.name, balances, bill, body };
-    const message = whatsAppReminderMessage(input);
-    const href = whatsAppReminderURL(input);
-    let opened = false;
-    try {
-      if (attempt.tab && !attempt.tab.closed) {
-        attempt.tab.location.replace(href);
-        opened = true;
-      }
-    } catch {
-      attempt.tab?.close();
-    }
-    setDraft({ href, message, opened });
+    const next = whatsAppReminderDraft({
+      lang: language,
+      person,
+      shop: ledger.name,
+      balances,
+      bill,
+      body,
+    });
+    setDraft(next);
+    void openWhatsApp(next);
   }
 
   async function copyMessage() {
     if (!draft) return;
     try {
-      await navigator.clipboard.writeText(draft.message);
+      await navigator.clipboard.writeText(draft.text ?? "");
       setCopyStatus("copied");
     } catch {
       setCopyStatus("manual");
@@ -448,11 +421,7 @@ function ReminderControl({
       {draft && (
         <div className="workspace-reminder-followup">
           <div className="workspace-reminder-links">
-            {!draft.opened && (
-              <a href={draft.href} target="_blank" rel="noreferrer">
-                {c.open}
-              </a>
-            )}
+            <WhatsAppLink {...draft}>{c.open}</WhatsAppLink>
             <button type="button" onClick={() => void copyMessage()}>
               {c.copy}
             </button>
@@ -464,7 +433,7 @@ function ReminderControl({
               aria-label={c.message}
               readOnly
               rows={4}
-              value={draft.message}
+              value={draft.text}
             />
           )}
         </div>

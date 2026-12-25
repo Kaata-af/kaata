@@ -84,7 +84,6 @@ import {
   sortBooks,
   sortOutreach,
   templateLanguage,
-  waLink,
   withOutreachDefaults,
   withPreset,
   withStateDefaults,
@@ -1278,18 +1277,6 @@ test("message language: the person's choice, then the session's (Dari by default
   for (const value of ["", "en", "fa", "ps"]) assert.equal(isOutreachLang(value), true, value);
   for (const value of ["de", "auto", "EN", undefined, null, 1])
     assert.equal(isOutreachLang(value), false, String(value));
-});
-
-test("waLink strips the plus and encodes newlines and Persian text", () => {
-  const url = waLink("+93700000001", "سلام.\nhttps://kaata.af/download?s=wa-shop");
-  assert.equal(url.startsWith("https://wa.me/93700000001?text="), true);
-  assert.equal(url.includes("+"), false);
-  assert.equal(url.includes("%0A"), true);
-  assert.equal(url.includes("%D8%B3%D9%84%D8%A7%D9%85"), true);
-  assert.equal(
-    decodeURIComponent(url.split("?text=")[1]),
-    "سلام.\nhttps://kaata.af/download?s=wa-shop",
-  );
 });
 
 test("csv escapes quotes and newlines, keeps Persian, guards formula prefixes and starts with a BOM", () => {

@@ -1,5 +1,5 @@
 import { hawalaWhatsAppPhone, type HawalaInput, type HawalaWhatsAppTarget } from "./mobile-domain";
-import { copyImageToWhatsApp, type ImageChatResult } from "./whatsapp-image";
+import { copyImageToWhatsApp, whatsAppImageDraft, type ImageChatResult } from "./whatsapp-image";
 
 export type { ImageChatResult };
 export type ImageChatTarget = Exclude<HawalaWhatsAppTarget, "choose">;
@@ -9,6 +9,7 @@ export async function copyHawalaImageToChat(
   file: File,
   target: ImageChatTarget,
   signal: AbortSignal,
+  open?: Parameters<typeof copyImageToWhatsApp>[4],
 ): Promise<ImageChatResult> {
   if (signal.aborted || row.cancelled) return { status: "stale" };
   if (target !== "recipient" && target !== "sender") return { status: "failed" };
@@ -16,9 +17,9 @@ export async function copyHawalaImageToChat(
   if (!phone) return { status: "failed" };
   return copyImageToWhatsApp(
     file,
-    phone,
-    "",
+    whatsAppImageDraft(phone, ""),
     signal,
     () => !row.cancelled && hawalaWhatsAppPhone(row[target].phone) === phone,
+    open,
   );
 }

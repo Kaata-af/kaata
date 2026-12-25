@@ -101,7 +101,8 @@ test("only authorized users can change a hawala, cancelled records retain histor
   const html = render(cancelled);
   assert.match(html, /Cancelled/);
   assert.match(html, /History/);
-  assert.doesNotMatch(html, /Edit hawala|Cancel hawala|hawala-message|wa\.me|t\.me|Print|Copy/);
+  assert.doesNotMatch(html, /Edit hawala|Cancel hawala|hawala-message|Print|Copy/);
+  assert.doesNotMatch(html, anyChat);
   assert.deepEqual(recentCashContacts([cancelled], "سیلاب"), []);
   assert.doesNotMatch(render(row, "", { ...book, role: "clerk" }), /Edit hawala|Cancel hawala/);
   assert.doesNotMatch(
@@ -509,10 +510,13 @@ test("new drafts prefill just the chosen route with optional fathers and no prev
   assert.doesNotMatch(html, /سیلاب|قمرالله|رحیم|حبیب|0700|Recent contacts/);
 });
 
+// The links open the app itself. A web address on the way spoils the emoji.
+const anyChat = /whatsapp:|whatsapp\.com|wa\.me|t\.me/;
 function whatsappLinks(html: string) {
+  assert.doesNotMatch(html, /whatsapp\.com|wa\.me/);
   return Array.from(
-    html.matchAll(/href="(https:\/\/wa\.me\/[^"]+)"/g),
-    (match) => new URL(match[1]),
+    html.matchAll(/href="(whatsapp:\/\/send\?[^"]+)"/g),
+    (match) => new URL(match[1].replaceAll("&amp;", "&")),
   );
 }
 
@@ -524,16 +528,17 @@ test("the journal goes to the recipient, while the receipt offers distinct chat 
       </I18nProvider>,
     );
   }
-  const paths = (html: string) => whatsappLinks(html).map((url) => url.pathname);
-  assert.deepEqual(paths(journal(row)), ["/93700200200"]);
-  assert.deepEqual(paths(journal({ ...row, direction: "received" })), ["/93700200200"]);
-  assert.deepEqual(paths(render(row)), ["/93700200200", "/93700100100", "/"]);
+  // No number lets the user choose the chat.
+  const phones = (html: string) => whatsappLinks(html).map((url) => url.searchParams.get("phone"));
+  assert.deepEqual(phones(journal(row)), ["93700200200"]);
+  assert.deepEqual(phones(journal({ ...row, direction: "received" })), ["93700200200"]);
+  assert.deepEqual(phones(render(row)), ["93700200200", "93700100100", null]);
   const missing = { ...row, recipient: { ...row.recipient, phone: "" } };
-  assert.deepEqual(paths(journal(missing)), ["/"]);
-  assert.deepEqual(paths(render(missing)), ["/", "/93700100100"]);
-  assert.deepEqual(paths(render({ ...missing, sender: { ...row.sender, phone: "123" } })), ["/"]);
+  assert.deepEqual(phones(journal(missing)), [null]);
+  assert.deepEqual(phones(render(missing)), [null, "93700100100"]);
+  assert.deepEqual(phones(render({ ...missing, sender: { ...row.sender, phone: "123" } })), [null]);
   const same = { ...row, sender: { ...row.sender, phone: "+93 700 200 200" } };
-  assert.deepEqual(paths(render(same)), ["/93700200200", "/"]);
+  assert.deepEqual(phones(render(same)), ["93700200200", null]);
 });
 
 test("opting out of contacts keeps both fathers and phone numbers out of the public message in all languages", () => {
@@ -557,6 +562,7 @@ test("opting out of contacts keeps both fathers and phone numbers out of the pub
       assert.ok(share.includes(hawalaCopy[lang].whatsappTo));
       assert.ok(share.includes(hawalaCopy[lang].chooseChat));
       assert.ok(share.includes(hawalaCopy[lang].whatsappHint));
+      assert.equal(whatsappLinks(share).length, 3);
       for (const link of whatsappLinks(share)) {
         assert.equal(link.searchParams.get("text"), hawalaMessage(row));
       }
@@ -597,7 +603,8 @@ test("Shamsi dates use real month lengths and match the Miladi business date", (
 test("slips wait for settings, open in image mode by default and honor contact and calendar options in text mode", () => {
   const addressed = { ...row, address: "دوکان ۲۵", calendar: "miladi" as const };
   const waiting = render(addressed, "", book, null);
-  assert.doesNotMatch(waiting, /hawala-message|hawala-share-preview|wa\.me|t\.me|Print|Copy/);
+  assert.doesNotMatch(waiting, /hawala-message|hawala-share-preview|Print|Copy/);
+  assert.doesNotMatch(waiting, anyChat);
   const png = render(addressed, "", book, defaults);
   assert.match(png, /hawala-image-preview/);
   assert.match(png, /Ctrl\+V/);
@@ -612,7 +619,8 @@ test("slips wait for settings, open in image mode by default and honor contact a
   assert.match(noSender, /Copy image and open WhatsApp · Recipient/);
   assert.doesNotMatch(noSender, /Copy image and open WhatsApp · Sender/);
   assert.ok(png.includes(hawalaCopy.en.downloadImage));
-  assert.doesNotMatch(png, /hawala-message|wa\.me|t\.me/);
+  assert.doesNotMatch(png, /hawala-message/);
+  assert.doesNotMatch(png, anyChat);
   assert.ok(png.includes(hawalaDate(addressed, "en")));
   assert.match(png, /دوکان ۲۵/);
   const opts: HawalaSettings = { ...defaults, format: "text", company: "My Exchange" };
@@ -663,5 +671,6 @@ test("settings show the optional logo, identity and sample without sharing or pr
   assert.match(html, /image\/png,image\/jpeg/);
   assert.match(html, /hawala-message/);
   assert.match(html, /My Exchange/);
-  assert.doesNotMatch(html, /wa\.me|t\.me|Print|Copy/);
+  assert.doesNotMatch(html, /Print|Copy/);
+  assert.doesNotMatch(html, anyChat);
 });

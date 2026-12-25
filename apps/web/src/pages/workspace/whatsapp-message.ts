@@ -3,6 +3,7 @@ import { defaultBillTemplate, metalUnitLabel, renderBillTemplate } from "../../l
 import type { MultiCurrencyBill } from "../../lib/shared-ledger";
 import type { WebPerson } from "../../lib/web-ledger";
 import { normalizeWebPhone } from "../../lib/web-ledger-protocol";
+import type { WhatsAppDraft } from "../../lib/whatsapp";
 import { money, type CurrencyBalance } from "./model";
 
 const copy = {
@@ -123,31 +124,26 @@ export function whatsAppReminderMessage(draft: WhatsAppReminder): string {
   return [body, whatsAppReminderFooter(draft.lang, draft.bill)].join("\n\n");
 }
 
-export function whatsAppReminderURL(draft: WhatsAppReminder): string {
+export function whatsAppReminderDraft(draft: WhatsAppReminder): WhatsAppDraft {
   let phone: string | undefined;
   try {
     phone = normalizeWebPhone(draft.person.phone_e164)?.slice(1);
   } catch {
     // A saved number without an international country code must go through the chooser.
   }
-  const query = new URLSearchParams();
-  if (phone) query.set("phone", phone);
-  query.set("text", whatsAppReminderMessage(draft));
-  // wa.me's redirect can turn valid four-byte emoji into U+FFFD.
-  // Use its destination directly for both addressed and unaddressed drafts.
-  return "https://api.whatsapp.com/send/?" + query.toString().replace(/\+/g, "%20");
+  return { phone, text: whatsAppReminderMessage(draft) };
 }
 
 // Preserve the plain-link share when no template is configured. A custom
 // message uses the exact statement reviewed, even after the ledger refreshes.
-export function whatsAppBillURL(
+export function whatsAppBillDraft(
   bill: MultiCurrencyBill,
   lang: Lang,
   url: string,
   template?: string,
-) {
-  if (!template?.trim()) return `https://wa.me/?text=${encodeURIComponent(url)}`;
-  return whatsAppReminderURL({
+): WhatsAppDraft {
+  if (!template?.trim()) return { text: url };
+  return whatsAppReminderDraft({
     lang,
     person: { name: bill.person, phone_e164: null },
     shop: bill.shop,
