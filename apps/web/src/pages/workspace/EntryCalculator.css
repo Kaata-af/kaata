@@ -75,7 +75,7 @@
   color: #737373;
 }
 .entry-calculator-feedback.is-error {
-  color: #a3203a;
+  color: var(--pay-text);
 }
 .entry-calculator-keys {
   display: grid;

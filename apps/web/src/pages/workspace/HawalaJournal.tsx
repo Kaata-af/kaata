@@ -7,7 +7,8 @@ import type { useHawalaSettings } from "./useHawalaSettings";
 import { HawalaSettingsDialog } from "./HawalaSettingsDialog";
 import { type WebLedger } from "../../lib/web-ledger";
 import { localDateValue } from "./model";
-import { ReportLoading, ReportExport } from "./ReportControls";
+import { MoreMenu } from "./ListToolbar";
+import { ReportLoading } from "./ReportControls";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import { Empty, Icon, Notice } from "./WorkspaceUI";
 import { HawalaDialog } from "./HawalaDialog";
@@ -123,42 +124,53 @@ export function HawalaJournal({
   );
 
   return (
-    <section className="workspace-report hawalas" aria-labelledby="hawala-heading">
-      <WorkspaceHeader id="hawala-heading" title={t.journal}>
-        <div className="hawala-toolbar">
-          <button
-            type="button"
-            className="workspace-button hawala-refresh"
-            title={t.refresh}
-            aria-label={t.refresh}
-            disabled={!online}
-            onClick={() => {
-              reload();
-              preferences.refresh();
-            }}
-          >
-            <Icon name="refresh" />
-          </button>
-          <button
-            type="button"
-            className="workspace-button hawala-settings-button"
-            disabled={!online || !settings || !!error}
-            onClick={() => setPreferencesOpen(true)}
-            title={t.settings}
-            aria-label={t.settings}
-          >
-            <Settings2 />
-            <span>{t.settings}</span>
-          </button>
-          {!!rows?.length && (
-            <ReportExport
-              label={workspaceCopy[lang].export}
-              disabled={!canExport}
-              onClick={download}
-            />
+    <>
+      <WorkspaceHeader id="hawala-heading" title={t.journal} action={rows?.length !== 0 && create}>
+        <MoreMenu>
+          {(close) => (
+            <>
+              <button
+                type="button"
+                className="nav-menu-row hawala-settings-button"
+                disabled={!online || !settings || !!error}
+                onClick={() => {
+                  close();
+                  setPreferencesOpen(true);
+                }}
+              >
+                <Settings2 />
+                <span className="nav-menu-text">{t.settings}</span>
+              </button>
+              {!!rows?.length && (
+                <button
+                  type="button"
+                  className="nav-menu-row"
+                  disabled={!canExport}
+                  onClick={() => {
+                    close();
+                    download();
+                  }}
+                >
+                  <Icon name="download" />
+                  <span className="nav-menu-text">{workspaceCopy[lang].export}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="nav-menu-row"
+                disabled={!online}
+                onClick={() => {
+                  close();
+                  reload();
+                  preferences.refresh();
+                }}
+              >
+                <Icon name="refresh" />
+                <span className="nav-menu-text">{t.refresh}</span>
+              </button>
+            </>
           )}
-          {rows?.length !== 0 && create}
-        </div>
+        </MoreMenu>
       </WorkspaceHeader>
       {savedSettings && <Notice>{t.settingsSaved}</Notice>}
       {preferences.error && (
@@ -193,20 +205,18 @@ export function HawalaJournal({
       {!rows ? (
         !error && online && <ReportLoading label={t.loading} />
       ) : !rows.length ? (
-        <div className="report-list">
-          <Empty icon="transfer" title={t.empty} body={t.intro}>
-            {create}
-          </Empty>
-        </div>
+        <Empty icon="transfer" title={t.empty} body={t.intro}>
+          {create}
+        </Empty>
       ) : (
-        <>
+        <section className="workspace-report hawalas" aria-labelledby="hawala-heading">
           <HawalaFilters
             filters={effective}
-            calendarChanged={effective.calendar !== preferences.settings.calendar}
             currencies={currencies}
             today={today}
+            found={view.visible.length}
+            invalid={view.invalid}
             update={update}
-            reset={() => update(allHawalas)}
           />
           {view.invalid ? (
             <Notice error>{transactionsCopy[lang].invalidRange}</Notice>
@@ -226,7 +236,7 @@ export function HawalaJournal({
               }}
             />
           )}
-        </>
+        </section>
       )}
       {preferencesOpen && settings && (
         <HawalaSettingsDialog
@@ -267,6 +277,6 @@ export function HawalaJournal({
           onLatest={mergeLatest}
         />
       )}
-    </section>
+    </>
   );
 }

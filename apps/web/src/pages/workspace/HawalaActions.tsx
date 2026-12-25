@@ -231,7 +231,7 @@ export function HawalaActions({
   const button = compact ? "workspace-icon-button" : "workspace-button";
   if (compact && image)
     return (
-      <div className="report-actions hawala-actions">
+      <div className="hawala-actions">
         <button
           type="button"
           className={button}
@@ -319,8 +319,8 @@ export function HawalaActions({
         <section className="hawala-share-preview" aria-label={t.preview}>
           {!fixedFormat && (
             <div className="hawala-preview-heading">
-              {!previewOnly && <h3>{t.preview}</h3>}
-              <div className="report-segments" role="group" aria-label={t.preview}>
+              <h3>{t.preview}</h3>
+              <div className="workspace-segments" role="group" aria-label={t.preview}>
                 {(["image", "text"] as const).map((mode) => (
                   <button
                     key={mode}
@@ -373,7 +373,7 @@ export function HawalaActions({
         </section>
       )}
       {!previewOnly && (
-        <div className="report-actions hawala-actions">
+        <div className="hawala-actions">
           {image ? (
             <>
               {(recipient || sender) && (

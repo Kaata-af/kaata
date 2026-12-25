@@ -3,6 +3,7 @@ import { useI18n, type Lang } from "../../lib/i18n";
 import { billLanguages } from "../../lib/web-bill-settings";
 import { openWebRouteDialog } from "../../lib/web-route-dialog";
 import { workspaceCopy } from "./copy";
+import { Icon } from "./WorkspaceUI";
 
 const names = { en: "English", fa: "دری", ps: "پښتو" };
 export const billLanguageOptions = billLanguages.map((value) => ({ value, label: names[value] }));
@@ -44,7 +45,7 @@ export function BillLanguageDialog({
           aria-label={workspaceCopy[lang].close}
           onClick={onClose}
         >
-          ×
+          <Icon name="close" />
         </button>
       </div>
       <div className="grid gap-2">

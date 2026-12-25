@@ -20,14 +20,12 @@ export function BalanceOverview({
       <div className="balance-overview-grid">
         <BalanceCard
           label={copy.totalCollect}
-          amount={primary.collect}
-          currency={primary.currency}
+          amounts={[{ currency: primary.currency, amount: primary.collect }]}
           side="collect"
         />
         <BalanceCard
           label={copy.totalPay}
-          amount={primary.pay}
-          currency={primary.currency}
+          amounts={[{ currency: primary.currency, amount: primary.pay }]}
           side="pay"
         />
         <NetBalance total={primary} copy={copy} />
@@ -93,7 +91,11 @@ function NetBalance({
   const label =
     side === "collect" ? copy.netCollect : side === "pay" ? copy.netPay : copy.netBalance;
   return (
-    <div className="balance-overview-net" data-side={side} title={compact ? label : undefined}>
+    <div
+      className={`${compact ? "" : "balance-overview-cell "}balance-overview-net`}
+      data-side={side}
+      title={compact ? label : undefined}
+    >
       {side !== "even" && <Icon name={side === "collect" ? "down" : "up"} />}
       <span className={compact ? "sr-only" : undefined}>{label}</span>
       <bdi dir="ltr">
@@ -106,31 +108,44 @@ function NetBalance({
 
 export function BalanceCard({
   label,
-  amount,
-  currency,
+  amounts,
   side,
+  icon,
+  signed = side === "net",
+  className = "",
   detail,
 }: {
   label: string;
-  amount: bigint;
-  currency: string;
+  amounts: readonly { currency: string; amount: bigint }[];
   side: "collect" | "pay" | "net";
+  icon?: ReactNode;
+  signed?: boolean;
+  className?: string;
   detail?: ReactNode;
 }) {
   return (
-    <div className="balance-overview-card" data-side={side}>
+    <div
+      className={`balance-overview-cell balance-overview-card ${side === "net" ? "" : "money-paper"} ${className}`}
+      data-side={side}
+    >
       <div className="balance-overview-heading">
         <span className="balance-overview-arrow" aria-hidden="true">
-          <Icon name={side === "net" ? "transactions" : side === "collect" ? "down" : "up"} />
+          {icon ?? (
+            <Icon name={side === "net" ? "transactions" : side === "collect" ? "down" : "up"} />
+          )}
         </span>
         <span>{label}</span>
       </div>
-      <div className="balance-overview-value" dir="ltr">
-        <strong>
-          {side === "net" && amount < 0n ? "−" : ""}
-          {money(amount)}
-        </strong>{" "}
-        <span>{metalUnitLabel(currency)}</span>
+      <div className="balance-overview-values">
+        {amounts.map(({ currency, amount }) => (
+          <div className="balance-overview-value" dir="ltr" key={currency}>
+            <strong>
+              {signed && amount !== 0n ? (amount < 0n ? "−" : "+") : ""}
+              {money(amount)}
+            </strong>{" "}
+            <span>{metalUnitLabel(currency)}</span>
+          </div>
+        ))}
       </div>
       {detail}
     </div>

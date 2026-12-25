@@ -1,10 +1,11 @@
 import { useEffect, useId, useMemo, useState } from "react";
-import { SelectField } from "../../components/ui/select-field";
 import { useI18n, type Lang } from "../../lib/i18n";
 import { metalUnitLabel } from "../../lib/mobile-domain";
 import type { WebEntry } from "../../lib/web-ledger";
 import { EntryNote, type TransferPeers } from "./EntryNote";
 import { formatBillDate } from "../../lib/customer-dates";
+import { FilterChip, FilterMenu, SearchField } from "./ListToolbar";
+import { MenuChoices } from "./MenuSheet";
 import { Icon } from "./WorkspaceUI";
 import {
   EMPTY_HISTORY_FILTERS,
@@ -182,6 +183,13 @@ export function EntryHistory({
   const count = (value: number) =>
     (value === 1 ? c.entry : c.entries).replace("{count}", countFormatter.format(value));
   const range = historyDateRange(filters);
+  const searchable = whole.length > 0 || active;
+  const dates =
+    filters.preset === "all"
+      ? ""
+      : filters.preset === "custom" && range.valid && (filters.from || filters.to)
+        ? `${filters.from || "…"} – ${filters.to || "…"}`
+        : c[filters.preset];
 
   useEffect(() => {
     setSettledOpen(active);
@@ -193,7 +201,8 @@ export function EntryHistory({
       const amount = money(minorUnits(String(entry.amount_afn)));
       const amountLabel = `${amount} ${metalUnitLabel(entry.currency)}`;
       const given = entry.type === "debt";
-      const writable = !entry.read_only && !entry.transfer_id && !entry.hawala_id && entry.disputed_at == null;
+      const writable =
+        !entry.read_only && !entry.transfer_id && !entry.hawala_id && entry.disputed_at == null;
       return (
         <li className="entry-history-row" key={entry.id}>
           <span
@@ -202,11 +211,10 @@ export function EntryHistory({
           >
             <Icon name={given ? "up" : "down"} />
           </span>
-          <div className="entry-history-description">
-            <strong>{given ? c.given : c.received}</strong>
-            <time dateTime={new Date(entry.created_at).toISOString()}>{date}</time>
+          <strong className="entry-history-title">{given ? c.given : c.received}</strong>
+          <time dateTime={new Date(entry.created_at).toISOString()}>{date}</time>
+          <div className="entry-history-note">
             <EntryNote entry={entry} peers={peers} />
-            {media.button(entry.id)}
             {(entry.settled_at != null || entry.disputed_at != null) && (
               <div className="entry-history-tags">
                 {entry.settled_at != null && <span>{c.settled}</span>}
@@ -214,15 +222,19 @@ export function EntryHistory({
               </div>
             )}
           </div>
-          <div className="entry-history-end">
-            <strong dir="ltr">
+          <strong className={`entry-history-amount ${given ? "is-given" : "is-received"}`}>
+            <bdi dir="ltr">
               {amount} <small>{metalUnitLabel(entry.currency)}</small>
-            </strong>
+            </bdi>
+          </strong>
+          <div className="entry-history-tools">
+            {media.button(entry.id)}
             {writable && (canAmend || canDelete) && (
               <div className="entry-history-controls">
                 {canAmend && (
                   <button
                     type="button"
+                    className="workspace-icon-button"
                     aria-label={`${c.edit} · ${date} · ${amountLabel}`}
                     title={c.edit}
                     onClick={() => onEdit(entry)}
@@ -233,6 +245,7 @@ export function EntryHistory({
                 {canDelete && (
                   <button
                     type="button"
+                    className="workspace-icon-button"
                     aria-label={`${c.remove} · ${date} · ${amountLabel}`}
                     title={c.remove}
                     onClick={() => onDelete(entry)}
@@ -249,149 +262,172 @@ export function EntryHistory({
 
   return (
     <section className="entry-history" aria-labelledby={`${id}-title`}>
-      <header className="entry-history-heading">
-        <div>
+      <header className="workspace-toolbar">
+        <div className="workspace-toolbar-heading">
           <h3 id={`${id}-title`}>{c.history}</h3>
-          <p>{count(whole.length)}</p>
+          <span className="workspace-tally">
+            <span aria-hidden="true">{whole.length}</span>
+            <span className="sr-only">{count(whole.length)}</span>
+          </span>
         </div>
+        {searchable && (
+          <SearchField
+            label={c.search}
+            value={filters.query}
+            onChange={(query) => setFilters({ ...filters, query })}
+          />
+        )}
+        {searchable && (
+          <FilterMenu count={(filters.currency ? 1 : 0) + (dates ? 1 : 0)}>
+            {(close) => (
+              <>
+                {currencies.length > 1 && (
+                  <MenuChoices
+                    title={c.currency}
+                    value={filters.currency}
+                    options={[
+                      { value: "", label: c.allCurrencies },
+                      ...currencies.map((currency) => ({
+                        value: currency,
+                        label: metalUnitLabel(currency),
+                      })),
+                    ]}
+                    onChange={(currency) => {
+                      setFilters({ ...filters, currency });
+                      close();
+                    }}
+                  />
+                )}
+                <MenuChoices
+                  title={c.dates}
+                  value={filters.preset}
+                  options={datePresets.map((preset) => ({ value: preset, label: c[preset] }))}
+                  onChange={(value) => {
+                    setFilters({ ...filters, preset: value as HistoryDatePreset });
+                    if (value !== "custom") close();
+                  }}
+                />
+                {filters.preset === "custom" && (
+                  <div className="nav-menu-dates">
+                    <label>
+                      {c.from}
+                      <input
+                        type="date"
+                        dir="ltr"
+                        value={filters.from}
+                        onChange={(event) => setFilters({ ...filters, from: event.target.value })}
+                        aria-describedby={`${id}-date-hint`}
+                      />
+                    </label>
+                    <label>
+                      {c.to}
+                      <input
+                        type="date"
+                        dir="ltr"
+                        value={filters.to}
+                        onChange={(event) => setFilters({ ...filters, to: event.target.value })}
+                        aria-describedby={`${id}-date-hint`}
+                      />
+                    </label>
+                    <p id={`${id}-date-hint`}>{c.gregorian}</p>
+                    {!range.valid && (
+                      <p className="nav-menu-error" role="alert">
+                        {c.dateError}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+          </FilterMenu>
+        )}
         {onExport && (
           <button
             type="button"
-            className="workspace-button"
+            className="workspace-button collapsible workspace-more"
             disabled={!whole.length}
+            title={c.export}
             onClick={onExport}
           >
-            <Icon name="download" /> {c.export}
+            <Icon name="download" />
+            <span className="workspace-button-text">{c.export}</span>
           </button>
         )}
-      </header>
-      {!!summary.length && (
-        <details className="entry-history-summary">
-          <summary>
-            {c.whole}
-            <Icon name="chevron" />
-          </summary>
-          <div>
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">{c.currency}</th>
-                  <th scope="col">{c.given}</th>
-                  <th scope="col">{c.received}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {summary.map((row) => (
-                  <tr key={row.currency}>
-                    <th scope="row">
-                      <bdi>{metalUnitLabel(row.currency)}</bdi>
-                    </th>
-                    <td>
-                      <bdi>{money(row.given)}</bdi>
-                      <small>{count(row.givenCount)}</small>
-                    </td>
-                    <td>
-                      <bdi>{money(row.received)}</bdi>
-                      <small>{count(row.receivedCount)}</small>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        {active && (
+          <div className="workspace-chips">
+            <span role="status">
+              {(matches.length === 1 ? c.match : c.matches).replace(
+                "{count}",
+                countFormatter.format(matches.length),
+              )}
+            </span>
+            {filters.currency && (
+              <FilterChip
+                label={metalUnitLabel(filters.currency)}
+                onClear={() => setFilters({ ...filters, currency: "" })}
+              />
+            )}
+            {dates && (
+              <FilterChip
+                label={dates}
+                onClear={() => setFilters({ ...filters, preset: "all", from: "", to: "" })}
+              />
+            )}
+            <button
+              type="button"
+              className="workspace-button ghost small"
+              onClick={() => setFilters({ ...EMPTY_HISTORY_FILTERS })}
+            >
+              {c.clear}
+            </button>
           </div>
-        </details>
-      )}
+        )}
+      </header>
       {!hideTotals && whole.some((entry) => entry.disputed_at != null) && (
         <p className="entry-history-disputed-help">{c.disputedHelp}</p>
       )}
-      {(whole.length > 0 || active) && (
-        <div className="entry-history-filters">
-          <div className="entry-history-filter-bar">
-            <label className="entry-history-search">
-              <span className="sr-only">{c.search}</span>
-              <input
-                type="search"
-                value={filters.query}
-                placeholder={c.search}
-                onChange={(event) => setFilters({ ...filters, query: event.target.value })}
-              />
-            </label>
-            {currencies.length > 1 && (
-              <SelectField
-                dir={lang === "en" ? "ltr" : "rtl"}
-                aria-label={c.currency}
-                value={filters.currency}
-                onValueChange={(value) => setFilters({ ...filters, currency: value })}
-                options={[
-                  { value: "", label: c.allCurrencies },
-                  ...currencies.map((currency) => ({
-                    value: currency,
-                    label: metalUnitLabel(currency),
-                  })),
-                ]}
-              />
-            )}
-            <SelectField
-              dir={lang === "en" ? "ltr" : "rtl"}
-              aria-label={c.dates}
-              value={filters.preset}
-              onValueChange={(value) =>
-                setFilters({ ...filters, preset: value as HistoryDatePreset })
-              }
-              options={datePresets.map((preset) => ({ value: preset, label: c[preset] }))}
-            />
-          </div>
-          {filters.preset === "custom" && (
-            <div className="entry-history-custom">
-              <label>
-                {c.from}
-                <input
-                  type="date"
-                  dir="ltr"
-                  value={filters.from}
-                  onChange={(event) => setFilters({ ...filters, from: event.target.value })}
-                  aria-describedby={`${id}-date-hint`}
-                />
-              </label>
-              <label>
-                {c.to}
-                <input
-                  type="date"
-                  dir="ltr"
-                  value={filters.to}
-                  onChange={(event) => setFilters({ ...filters, to: event.target.value })}
-                  aria-describedby={`${id}-date-hint`}
-                />
-              </label>
-              <p id={`${id}-date-hint`}>{c.gregorian}</p>
-              {!range.valid && (
-                <p className="entry-history-date-error" role="alert">
-                  {c.dateError}
-                </p>
-              )}
-            </div>
-          )}
-          {active && (
-            <div className="entry-history-match-count">
-              <span role="status">
-                {(matches.length === 1 ? c.match : c.matches).replace(
-                  "{count}",
-                  countFormatter.format(matches.length),
-                )}
-              </span>
-              <button type="button" onClick={() => setFilters({ ...EMPTY_HISTORY_FILTERS })}>
-                {c.clear}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
       <div className="entry-history-records">
         {media.dialog}
+        {!!summary.length && (
+          <details className="entry-history-summary">
+            <summary>
+              {c.whole}
+              <Icon name="chevron" />
+            </summary>
+            <div>
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">{c.currency}</th>
+                    <th scope="col">{c.given}</th>
+                    <th scope="col">{c.received}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {summary.map((row) => (
+                    <tr key={row.currency}>
+                      <th scope="row">
+                        <bdi>{metalUnitLabel(row.currency)}</bdi>
+                      </th>
+                      <td>
+                        <bdi>{money(row.given)}</bdi>
+                        <small>{count(row.givenCount)}</small>
+                      </td>
+                      <td>
+                        <bdi>{money(row.received)}</bdi>
+                        <small>{count(row.receivedCount)}</small>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        )}
         {!whole.length ? (
           <p className="entry-history-empty">{c.empty}</p>
         ) : !matches.length ? (
-          <p className="entry-history-empty">{c.noMatches}</p>
+          <p className="entry-history-empty">{range.valid ? c.noMatches : c.dateError}</p>
         ) : (
           <>
             {current.length ? (
@@ -408,7 +444,9 @@ export function EntryHistory({
                 onToggle={(event) => setSettledOpen(event.currentTarget.open)}
               >
                 <summary>
-                  {c.settledHistory} <span>{countFormatter.format(settled.length)}</span>
+                  {c.settledHistory}
+                  <span className="workspace-tally">{settled.length}</span>
+                  <Icon name="chevron" />
                 </summary>
                 {settledOpen && (
                   <ul className="entry-history-list" role="list">

@@ -1,18 +1,18 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
+  ArrowDownLeft,
   ArrowLeftRight,
+  ArrowUpRight,
   Ban,
-  Banknote,
-  ChevronDown,
-  FileText,
+  ChevronRight,
   History,
-  MapPin,
   Pencil,
   Plus,
 } from "lucide-react";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
 import {
+  draftHawalaFace,
   hawalaCommissionCopy,
   hawalaCopy,
   hawalaEditDraft,
@@ -49,7 +49,7 @@ import {
 import { isTransferAccount } from "../../lib/web-transfer";
 import { creditCopy } from "./CreditPanel";
 import { entryTimestamp, localDateValue, money, peopleInView } from "./model";
-import { Icon } from "./WorkspaceUI";
+import { EnterKey, Icon } from "./WorkspaceUI";
 import { HawalaActions } from "./HawalaActions";
 import {
   HawalaAccountDialog,
@@ -58,9 +58,15 @@ import {
 } from "./HawalaAccountDialog";
 import { HawalaCalendarChoice, HawalaDateField } from "./HawalaDateField";
 import { validHawalaDay } from "./hawala-journal-model";
-import { HawalaImpacts, HawalaSummary, HawalaVersions } from "./HawalaDetails";
+import {
+  HawalaImpacts,
+  HawalaSummary,
+  HawalaVersions,
+  type HawalaSummaryRow,
+} from "./HawalaDetails";
 import { exceedsHawalaCredit, reviewHawala, type HawalaReview } from "./hawala-review";
 import { workspaceCopy } from "./copy";
+import { PHONE } from "./use-media";
 import "./HawalaDialog.css";
 
 type Side = "sender" | "recipient";
@@ -183,6 +189,7 @@ export function HawalaPartyFields({
   const t = hawalaCopy[lang];
   const [query, setQuery] = useState("");
   const nameInput = useRef<HTMLInputElement>(null);
+  const contactList = useRef<HTMLDivElement>(null);
   const [suggesting, setSuggesting] = useState(false);
   const linked = !!party.relationship_id;
   const settlement = hawalaSettlement(party);
@@ -196,6 +203,10 @@ export function HawalaPartyFields({
     () => (choosing ? peopleInView(accounts, new Map(), query, "all", lang).slice(0, 40) : []),
     [accounts, query, choosing, lang],
   );
+  // The list opens below its field, which on a phone is often behind the footer.
+  useEffect(() => {
+    contactList.current?.scrollIntoView({ block: "nearest" });
+  }, [contacts.length]);
   function pickAccount() {
     setSuggesting(false);
     setQuery(linked ? "" : party.name);
@@ -221,7 +232,7 @@ export function HawalaPartyFields({
           </button>
         )}
       </legend>
-      <div role="group" aria-label={t[side]} className="report-segments">
+      <div role="group" aria-label={t[side]} className="workspace-segments">
         <button
           type="button"
           aria-pressed={!linked && !choosing}
@@ -273,7 +284,12 @@ export function HawalaPartyFields({
             />
           </label>
           {contacts.length > 0 && (
-            <div className="hawala-contacts" role="group" aria-label={formCopy[lang].recent}>
+            <div
+              ref={contactList}
+              className="hawala-contacts"
+              role="group"
+              aria-label={formCopy[lang].recent}
+            >
               <small>{formCopy[lang].recent}</small>
               {contacts.map((contact) => (
                 <button
@@ -386,7 +402,7 @@ export function HawalaPartyFields({
               role="group"
               aria-label={t[side] + " · " + t.settlement}
               aria-describedby={"hawala-settlement-" + side}
-              className="report-segments"
+              className="workspace-segments"
             >
               {(["cash", "ledger"] as const).map((method) => (
                 <button
@@ -430,7 +446,9 @@ export function HawalaDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
+  const amount = useRef<HTMLInputElement>(null);
   const submitting = useRef(false);
+  const reviewedAt = useRef(0);
   const currencies = ledger.enabled_currencies.filter((c) => !isMetal(c));
   const accounts = useMemo(() => ledger.people.filter(isTransferAccount), [ledger.people]);
   const [draft, setDraft] = useState<HawalaDraft>(() => ({
@@ -450,6 +468,8 @@ export function HawalaDialog({
     sender: { name: "", phone: "", settlement: "cash" },
     recipient: { name: "", phone: "", settlement: "cash" },
   }));
+  // A stray tap outside must not throw away a hawala that was started.
+  const [touched, setTouched] = useState(false);
   const [picker, setPicker] = useState<Side | null>(null);
   const [adding, setAdding] = useState<{ side: Side; seed: HawalaAccountSeed } | null>(null);
   const [date, setDate] = useState(() => localDateValue(draft.occurred_at_ms));
@@ -535,12 +555,25 @@ export function HawalaDialog({
   }
   function change(values: Partial<HawalaDraft>) {
     setError("");
+    setTouched(true);
     setDraft((old) => ({ ...old, ...values }));
   }
+  const shown: HawalaSummaryRow = {
+    ...draft,
+    amount_minor: null,
+    ...draftHawalaFace(draft),
+    calendar,
+    occurred_at_ms: validHawalaDay(date, localDateValue())
+      ? new Date(date + "T12:00:00").getTime()
+      : draft.occurred_at_ms,
+  };
 
   useLayoutEffect(() => {
     const node = dialog.current!;
     node.showModal();
+    // Start with the amount, except on a phone, where the keyboard would
+    // cover half of the form before anyone has seen it.
+    (window.matchMedia(PHONE).matches ? title.current : (amount.current ?? title.current))?.focus();
     return () => node.close();
   }, []);
   useEffect(() => {
@@ -615,6 +648,7 @@ export function HawalaDialog({
               }
             : undefined;
         const impacts = reviewHawala(ledger, previous, cancelling ? null : input);
+        reviewedAt.current = event.timeStamp;
         setCredit(impacts.accounts.length ? "loading" : "ok");
         setReview({ input, book: ledger, change, impacts });
       } catch {
@@ -622,6 +656,8 @@ export function HawalaDialog({
       }
       return;
     }
+    // The second half of a double tap on Review must not also confirm.
+    if (event.timeStamp - reviewedAt.current < 500) return;
     submitting.current = true;
     setBusy(true);
     try {
@@ -684,10 +720,14 @@ export function HawalaDialog({
     if (saved?.revision === confirmedRevision && !saved.cancelled) return t.saved;
     return existing ? t.title : t.new;
   }
+  const sharing = !!settings && !!details && !cancelling && !saved?.cancelled && !history;
+  const editing = phase === "create" || phase === "edit";
   return (
     <dialog
       ref={dialog}
       className="workspace-dialog hawala-dialog"
+      data-layout={editing ? "edit" : sharing ? "share" : "single"}
+      data-keep={saved ? "false" : touched || undefined}
       aria-labelledby="hawala-title"
       onCancel={(event) => {
         event.preventDefault();
@@ -697,10 +737,17 @@ export function HawalaDialog({
       }}
     >
       <form onSubmit={submit}>
-        <div className="workspace-dialog-heading hawala-panel-heading">
-          <h2 id="hawala-title" ref={title} tabIndex={-1}>
-            {heading()}
-          </h2>
+        <div className="workspace-dialog-heading">
+          <div className="workspace-dialog-path">
+            <span className="workspace-dialog-crumb">
+              <Icon name="transfer" />
+              <span>{existing ? <bdi>#{existing.number}</bdi> : t.title}</span>
+            </span>
+            <ChevronRight aria-hidden="true" />
+            <h2 id="hawala-title" ref={title} tabIndex={-1}>
+              {heading()}
+            </h2>
+          </div>
           <button
             type="button"
             className="workspace-icon-button"
@@ -712,94 +759,81 @@ export function HawalaDialog({
           </button>
         </div>
         <div className="hawala-panel-content" ref={content}>
-          {history && saved ? (
-            <HawalaVersions
-              key={saved.revision}
-              vault={ledger.vault_id}
-              row={saved}
-              calendar={settings?.calendar}
-              onDenied={onDenied}
-              onLatest={onLatest}
-            />
-          ) : details ? (
-            <>
-              {saved?.cancelled && <p className="hawala-cancelled-label">{t.cancelled}</p>}
-              {correction && !cancelling && (
-                <>
-                  <strong>{t.previous}</strong>
-                  <HawalaSummary row={correction.previous} calendar={settings?.calendar} />
-                  <strong>{t.current}</strong>
-                </>
-              )}
-              <HawalaSummary
-                row={details}
-                cancelled={saved?.cancelled}
+          <div className="hawala-main">
+            {history && saved ? (
+              <HawalaVersions
+                key={saved.revision}
+                vault={ledger.vault_id}
+                row={saved}
                 calendar={settings?.calendar}
+                onDenied={onDenied}
+                onLatest={onLatest}
               />
-              {review?.change && (
-                <p className="hawala-reason">
-                  {t.reason} · <bdi>{review.change.reason}</bdi>
-                </p>
-              )}
-              {review && (
-                <HawalaImpacts
-                  review={review.impacts}
-                  calendar={details.calendar ?? settings?.calendar}
+            ) : details ? (
+              <>
+                {saved?.cancelled && <p className="hawala-cancelled-label">{t.cancelled}</p>}
+                {correction && !cancelling && (
+                  <>
+                    <h3>{t.previous}</h3>
+                    <HawalaSummary row={correction.previous} calendar={settings?.calendar} />
+                    <h3>{t.current}</h3>
+                  </>
+                )}
+                <HawalaSummary
+                  row={details}
+                  cancelled={saved?.cancelled}
+                  calendar={settings?.calendar}
                 />
-              )}
-              {!saved && (
-                <>
-                  {credit === "loading" && (
-                    <p className="workspace-dialog-description" role="status">
-                      {formCopy[lang].checkingCredit}
-                    </p>
-                  )}
-                  {credit === "over" && (
-                    <p className="workspace-form-error" role="alert">
-                      {transferCopy[lang].creditWarning}
-                    </p>
-                  )}
-                  {credit === "unavailable" && <p role="status">{creditCopy[lang].loadError}</p>}
-                  <p className="workspace-dialog-description">
-                    {cancelling ? t.cancelWarning : correction ? t.changeWarning : t.recordOnly}
+                {review?.change && (
+                  <p className="hawala-reason">
+                    {t.reason} · <bdi>{review.change.reason}</bdi>
                   </p>
-                </>
-              )}
-              {!cancelling &&
-                !saved?.cancelled &&
-                settings &&
-                (saved ? (
-                  <HawalaActions key={details.id} row={details} settings={settings} />
-                ) : (
-                  <details className="hawala-preview-disclosure">
-                    <summary>
-                      {t.preview}
-                      <ChevronDown aria-hidden="true" />
-                    </summary>
-                    <HawalaActions key={details.id} row={details} settings={settings} previewOnly />
-                  </details>
-                ))}
-            </>
-          ) : cancelling && correction ? (
-            <>
-              <HawalaSummary row={correction.previous} calendar={settings?.calendar} />
-              <p className="workspace-dialog-description">{t.cancelWarning}</p>
-            </>
-          ) : (
-            <div className="hawala-form-sections">
-              <section className="hawala-form-section" aria-labelledby="hawala-transfer-details">
-                <h3 id="hawala-transfer-details">
-                  <FileText aria-hidden="true" />
-                  {formCopy[lang].details}
-                </h3>
-                <div className="hawala-pair">
-                  <div className="hawala-calendar-choice">
+                )}
+                {review && (
+                  <HawalaImpacts
+                    review={review.impacts}
+                    calendar={details.calendar ?? settings?.calendar}
+                  />
+                )}
+                {!saved && (
+                  <>
+                    {credit === "loading" && (
+                      <p className="workspace-dialog-description" role="status">
+                        {formCopy[lang].checkingCredit}
+                      </p>
+                    )}
+                    {credit === "over" && (
+                      <p className="workspace-form-error" role="alert">
+                        {transferCopy[lang].creditWarning}
+                      </p>
+                    )}
+                    {credit === "unavailable" && <p role="status">{creditCopy[lang].loadError}</p>}
+                    <p className="workspace-dialog-description">
+                      {cancelling ? t.cancelWarning : correction ? t.changeWarning : t.recordOnly}
+                    </p>
+                  </>
+                )}
+              </>
+            ) : cancelling && correction ? (
+              <>
+                <HawalaSummary row={correction.previous} calendar={settings?.calendar} />
+                <p className="workspace-dialog-description">{t.cancelWarning}</p>
+              </>
+            ) : (
+              <>
+                <section className="hawala-fields hawala-start" aria-label={formCopy[lang].details}>
+                  <div className="hawala-field">
                     <span>{t.direction}</span>
-                    <div className="report-segments" role="group" aria-label={t.direction}>
+                    <div
+                      className="workspace-segments hawala-direction"
+                      role="group"
+                      aria-label={t.direction}
+                    >
                       {(["sent", "received"] as const).map((direction) => (
                         <button
                           key={direction}
                           type="button"
+                          className={direction}
                           aria-pressed={draft.direction === direction}
                           onClick={() =>
                             change({
@@ -811,24 +845,19 @@ export function HawalaDialog({
                             })
                           }
                         >
-                          <Icon name={direction === "sent" ? "up" : "down"} />
+                          {direction === "sent" ? (
+                            <ArrowUpRight aria-hidden="true" />
+                          ) : (
+                            <ArrowDownLeft aria-hidden="true" />
+                          )}
                           {t[direction]}
                         </button>
                       ))}
                     </div>
                   </div>
-                  <HawalaCalendarChoice
-                    value={calendar}
-                    onChange={(value) => {
-                      change({ calendar: value });
-                      if (!validHawalaDay(date, localDateValue()))
-                        setDate(localDateValue(draft.occurred_at_ms));
-                    }}
-                  />
-                  <label>
+                  <label className="hawala-number">
                     {t.number}
                     <input
-                      autoFocus
                       required
                       dir="auto"
                       maxLength={32}
@@ -836,212 +865,255 @@ export function HawalaDialog({
                       onChange={(e) => change({ number: e.target.value })}
                     />
                   </label>
-                  <HawalaDateField
-                    label={t.date}
-                    value={date}
-                    calendar={calendar}
-                    today={localDateValue()}
-                    onChange={setDate}
-                  />
-                </div>
-              </section>
-              <section className="hawala-form-section" aria-labelledby="hawala-form-amounts">
-                <h3 id="hawala-form-amounts">
-                  <Banknote aria-hidden="true" />
-                  {formCopy[lang].amounts}
-                </h3>
-                <div className="hawala-pair hawala-basics">
-                  {bySides ? (
-                    (["senderAmount", "recipientAmount"] as const).map((key) => (
-                      <label key={key}>
-                        {fee[key]}
-                        <input
-                          required
-                          dir="ltr"
-                          placeholder="0.00"
-                          inputMode="decimal"
-                          maxLength={24}
-                          aria-invalid={invalidFee}
-                          value={draft[key] ?? ""}
-                          onChange={(e) => change({ [key]: e.target.value })}
-                        />
-                      </label>
-                    ))
-                  ) : (
-                    <label>
-                      {t.amount}
+                  <div className="hawala-when">
+                    <HawalaDateField
+                      label={t.date}
+                      value={date}
+                      calendar={calendar}
+                      today={localDateValue()}
+                      onChange={(value) => {
+                        setDate(value);
+                        setTouched(true);
+                      }}
+                    />
+                    <HawalaCalendarChoice
+                      value={calendar}
+                      onChange={(value) => {
+                        change({ calendar: value });
+                        if (!validHawalaDay(date, localDateValue()))
+                          setDate(localDateValue(draft.occurred_at_ms));
+                      }}
+                    />
+                  </div>
+                </section>
+                <section
+                  className="hawala-fields hawala-basics"
+                  aria-label={formCopy[lang].amounts}
+                >
+                  <div className="hawala-field">
+                    <label htmlFor="hawala-amount">{bySides ? fee.senderAmount : t.amount}</label>
+                    <div className="workspace-joined">
                       <input
+                        id="hawala-amount"
+                        ref={amount}
                         required
                         dir="ltr"
+                        autoComplete="off"
                         placeholder="0.00"
                         inputMode="decimal"
                         maxLength={24}
-                        value={draft.amount}
-                        onChange={(e) => change({ amount: e.target.value })}
+                        aria-invalid={bySides && invalidFee}
+                        value={(bySides ? draft.senderAmount : draft.amount) ?? ""}
+                        onChange={(e) =>
+                          change({ [bySides ? "senderAmount" : "amount"]: e.target.value })
+                        }
+                      />
+                      <SelectField
+                        dir="ltr"
+                        aria-label={t.currency}
+                        value={draft.currency}
+                        options={currencies.map((value) => ({ value, label: value }))}
+                        onValueChange={(currency) => change({ currency })}
+                      />
+                    </div>
+                  </div>
+                  {bySides ? (
+                    <label>
+                      {fee.recipientAmount}
+                      <input
+                        required
+                        dir="ltr"
+                        autoComplete="off"
+                        placeholder="0.00"
+                        inputMode="decimal"
+                        maxLength={24}
+                        aria-invalid={invalidFee}
+                        value={draft.recipientAmount ?? ""}
+                        onChange={(e) => change({ recipientAmount: e.target.value })}
                       />
                     </label>
-                  )}
-                  <label>
-                    {t.currency}
-                    <SelectField
-                      dir="ltr"
-                      value={draft.currency}
-                      options={currencies.map((value) => ({ value, label: value }))}
-                      onValueChange={(currency) => change({ currency })}
-                    />
-                  </label>
-                  {bySides ? (
-                    <div className="hawala-auto-fee">
-                      <span>{fee.automatic}</span>
-                      <output dir="ltr" aria-label={fee.automatic} aria-live="polite">
-                        {split ? money(BigInt(split.commission)) + " " + draft.currency : "—"}
-                      </output>
-                    </div>
                   ) : (
-                    <>
-                      <label>
-                        {fee.commission} · {draft.currency}
-                        <input
-                          dir="ltr"
-                          placeholder="0.00"
-                          inputMode="decimal"
-                          maxLength={24}
-                          aria-invalid={invalidFee}
-                          value={draft.commission ?? ""}
-                          onChange={(e) => change({ commission: e.target.value })}
-                        />
-                      </label>
-                      <label className="hawala-deduct">
-                        <input
-                          type="checkbox"
-                          checked={draft.deductCommission ?? true}
-                          onChange={(event) => change({ deductCommission: event.target.checked })}
-                        />
-                        {fee.deduct}
-                      </label>
-                    </>
+                    <label>
+                      {fee.commission}
+                      <input
+                        dir="ltr"
+                        autoComplete="off"
+                        placeholder="0.00"
+                        inputMode="decimal"
+                        maxLength={24}
+                        aria-invalid={invalidFee}
+                        value={draft.commission ?? ""}
+                        onChange={(e) => change({ commission: e.target.value })}
+                      />
+                    </label>
                   )}
                   {invalidFee && (
                     <small className="hawala-fee-error" role="alert">
                       {amountError}
                     </small>
                   )}
-                  {bySides && split && <small className="hawala-payout-hint">{fee.slip}</small>}
-                  {!bySides && split && (
-                    <div className="hawala-split" aria-live="polite">
-                      {sides.map((side) => (
-                        <div key={side}>
-                          <span>{side === "sender" ? fee.collect : fee.pay}</span>
-                          <strong
-                            className={side === "sender" ? "hawala-collect" : "hawala-pay"}
-                            dir="ltr"
-                          >
-                            {money(BigInt(split[side]))} {draft.currency}
-                          </strong>
+                  {(bySides ? split : draft.commission?.trim()) && (
+                    <div className="hawala-split">
+                      {bySides ? (
+                        <div className="hawala-auto-fee">
+                          <span>{fee.automatic}</span>
+                          <output dir="ltr" aria-label={fee.automatic} aria-live="polite">
+                            {split && money(BigInt(split.commission)) + " " + draft.currency}
+                          </output>
                         </div>
-                      ))}
-                      <small>{fee.slip}</small>
+                      ) : (
+                        <label className="hawala-deduct">
+                          {fee.deduct}
+                          <input
+                            type="checkbox"
+                            role="switch"
+                            className="workspace-switch"
+                            checked={draft.deductCommission ?? true}
+                            onChange={(event) => change({ deductCommission: event.target.checked })}
+                          />
+                        </label>
+                      )}
+                      {!bySides && split && (
+                        <div className="hawala-legs" aria-live="polite">
+                          {sides.map((side) => (
+                            <div key={side}>
+                              <span>{side === "sender" ? fee.collect : fee.pay}</span>
+                              <strong
+                                className={side === "sender" ? "hawala-collect" : "hawala-pay"}
+                                dir="ltr"
+                              >
+                                {money(BigInt(split[side]))} {draft.currency}
+                              </strong>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {split && <small>{fee.slip}</small>}
                     </div>
                   )}
+                </section>
+                <section className="hawala-route" aria-label={t.route}>
+                  <div className="hawala-places">
+                    {(["origin", "swap", "destination"] as const).map((key) =>
+                      key === "swap" ? (
+                        <button
+                          type="button"
+                          className="workspace-button icon-only hawala-swap"
+                          key={key}
+                          title={formCopy[lang].swap}
+                          aria-label={formCopy[lang].swap}
+                          disabled={!draft.origin.trim() || !draft.destination.trim()}
+                          onClick={() =>
+                            change({
+                              origin: draft.destination,
+                              destination: draft.origin,
+                              district: "",
+                              address: "",
+                            })
+                          }
+                        >
+                          <ArrowLeftRight aria-hidden="true" />
+                        </button>
+                      ) : (
+                        <label key={key}>
+                          {t[key]}
+                          <input
+                            type="text"
+                            dir="auto"
+                            maxLength={80}
+                            required={key === "destination"}
+                            placeholder={key !== "destination" ? t.optional : ""}
+                            list="hawala-places"
+                            value={draft[key]}
+                            onChange={(e) => change({ [key]: e.target.value })}
+                          />
+                        </label>
+                      ),
+                    )}
+                    <datalist id="hawala-places">
+                      {places.map((place) => (
+                        <option key={place} value={place} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <div className="hawala-fields hawala-delivery">
+                    <label>
+                      {t.district}
+                      <input
+                        type="text"
+                        dir="auto"
+                        maxLength={80}
+                        placeholder={t.optional}
+                        value={draft.district}
+                        onChange={(e) => change({ district: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      {t.address}
+                      <input
+                        type="text"
+                        dir="auto"
+                        maxLength={240}
+                        value={draft.address ?? ""}
+                        placeholder={t.optional}
+                        onChange={(e) => change({ address: e.target.value })}
+                      />
+                    </label>
+                  </div>
+                </section>
+                <div className="hawala-parties">
+                  {sides.map((side) => (
+                    <HawalaPartyFields
+                      key={side}
+                      side={side}
+                      party={draft[side]}
+                      accounts={accounts}
+                      rows={rows}
+                      choosing={picker === side}
+                      setChoosing={(open) =>
+                        setPicker((current) => (open ? side : current === side ? null : current))
+                      }
+                      onAddAccount={canAddAccount ? (seed) => setAdding({ side, seed }) : undefined}
+                      onChange={(party) => change({ [side]: party })}
+                    />
+                  ))}
                 </div>
-              </section>
-              <section className="hawala-form-section" aria-labelledby="hawala-form-route">
-                <h3 id="hawala-form-route">
-                  <MapPin aria-hidden="true" />
-                  {t.route}
-                </h3>
-                <div className="hawala-places">
-                  {(["origin", "swap", "destination", "district"] as const).map((key) =>
-                    key === "swap" ? (
-                      <button
-                        type="button"
-                        className="workspace-icon-button hawala-swap"
-                        key={key}
-                        title={formCopy[lang].swap}
-                        aria-label={formCopy[lang].swap}
-                        disabled={!draft.origin.trim() || !draft.destination.trim()}
-                        onClick={() =>
-                          change({
-                            origin: draft.destination,
-                            destination: draft.origin,
-                            district: "",
-                            address: "",
-                          })
-                        }
-                      >
-                        <ArrowLeftRight aria-hidden="true" />
-                      </button>
-                    ) : (
-                      <label key={key}>
-                        {t[key]}
-                        <input
-                          type="text"
-                          dir="auto"
-                          maxLength={80}
-                          required={key === "destination"}
-                          placeholder={key !== "destination" ? t.optional : ""}
-                          list={key === "district" ? undefined : "hawala-places"}
-                          value={draft[key]}
-                          onChange={(e) => change({ [key]: e.target.value })}
-                        />
-                      </label>
-                    ),
-                  )}
-                  <datalist id="hawala-places">
-                    {places.map((place) => (
-                      <option key={place} value={place} />
-                    ))}
-                  </datalist>
-                </div>
-                <label>
-                  {t.address}
-                  <input
-                    type="text"
-                    dir="auto"
-                    maxLength={240}
-                    value={draft.address ?? ""}
-                    placeholder={t.optional}
-                    onChange={(e) => change({ address: e.target.value })}
-                  />
-                </label>
-              </section>
-              <div className="hawala-pair hawala-form-parties">
-                {sides.map((side) => (
-                  <HawalaPartyFields
-                    key={side}
-                    side={side}
-                    party={draft[side]}
-                    accounts={accounts}
-                    rows={rows}
-                    choosing={picker === side}
-                    setChoosing={(open) =>
-                      setPicker((current) => (open ? side : current === side ? null : current))
-                    }
-                    onAddAccount={canAddAccount ? (seed) => setAdding({ side, seed }) : undefined}
-                    onChange={(party) => change({ [side]: party })}
-                  />
-                ))}
-              </div>
-            </div>
+              </>
+            )}
+            {correction && !review && (
+              <label className="hawala-reason">
+                {t.reason}
+                <input
+                  type="text"
+                  dir="auto"
+                  autoComplete="off"
+                  autoFocus={cancelling}
+                  required
+                  maxLength={240}
+                  placeholder={t.reasonHint}
+                  value={reason}
+                  onChange={(event) => {
+                    setReason(event.target.value);
+                    setTouched(true);
+                    setError("");
+                  }}
+                />
+              </label>
+            )}
+          </div>
+          {editing && (
+            <aside className="hawala-side" aria-label={t.preview}>
+              <h3>{t.preview}</h3>
+              <HawalaSummary row={shown} calendar={settings?.calendar} />
+            </aside>
           )}
-          {correction && !review && (
-            <label className="hawala-reason">
-              {t.reason}
-              <input
-                type="text"
-                dir="auto"
-                autoComplete="off"
-                autoFocus={cancelling}
-                required
-                maxLength={240}
-                placeholder={t.reasonHint}
-                value={reason}
-                onChange={(event) => {
-                  setReason(event.target.value);
-                  setError("");
-                }}
-              />
-            </label>
+          {sharing && (
+            <HawalaActions
+              key={details.id}
+              row={details}
+              settings={settings}
+              previewOnly={!saved}
+            />
           )}
         </div>
         <div className="hawala-panel-end">
@@ -1050,7 +1122,9 @@ export function HawalaDialog({
               {stale ? t.stale : error}
             </p>
           )}
-          <div className="workspace-dialog-footer hawala-panel-footer">
+          {/* The keys keep each button its own element. Without them, a pressed
+              "Cancel hawala" turns into the submit button and submits the form. */}
+          <div className="workspace-dialog-footer">
             {saved ? (
               history ? (
                 <button
@@ -1063,15 +1137,18 @@ export function HawalaDialog({
               ) : (
                 <>
                   <button
+                    key="history"
                     type="button"
-                    className="workspace-button"
+                    className="workspace-button collapsible"
+                    title={t.history}
                     onClick={() => setHistory(true)}
                   >
                     <History aria-hidden="true" />
-                    {t.history}
+                    <span className="workspace-button-text">{t.history}</span>
                   </button>
                   {!saved.cancelled && canCancel && (
                     <button
+                      key="cancel-hawala"
                       type="button"
                       className="workspace-button hawala-cancel-action"
                       disabled={!canWrite}
@@ -1083,8 +1160,9 @@ export function HawalaDialog({
                   )}
                   {!saved.cancelled && canEdit && (
                     <button
+                      key="edit"
                       type="button"
-                      className="workspace-button primary hawala-edit-action"
+                      className="workspace-button"
                       disabled={!canWrite}
                       onClick={() => startCorrection("edit")}
                     >
@@ -1097,6 +1175,7 @@ export function HawalaDialog({
             ) : (
               <>
                 <button
+                  key="back"
                   type="button"
                   className="workspace-button"
                   disabled={busy}
@@ -1112,6 +1191,7 @@ export function HawalaDialog({
                   {review || correction || picker ? t.back : t.cancel}
                 </button>
                 <button
+                  key="submit"
                   type="submit"
                   className={`workspace-button ${review && cancelling ? "danger" : "primary"}`}
                   disabled={disabled}
@@ -1125,6 +1205,7 @@ export function HawalaDialog({
                           ? t.saveChanges
                           : t.confirm
                       : t.review}
+                  {!busy && <EnterKey />}
                 </button>
               </>
             )}

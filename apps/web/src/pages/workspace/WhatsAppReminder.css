@@ -33,7 +33,7 @@
 
 .workspace-reminder-links :is(a, button) {
   padding-block: 6px;
-  color: #0a5a46;
+  color: var(--collect-text);
   text-decoration: underline;
   text-underline-offset: 3px;
 }

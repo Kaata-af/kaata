@@ -3,12 +3,12 @@
   /* Neutral controls with direction colors reserved for ledger entries. */
   --workspace-balance-surface: #f5f5f5;
   --workspace-balance-border: #dedede;
-  --workspace-gave-surface: #f8eaec;
-  --workspace-gave-ink: #a3203a;
-  --workspace-gave-border: #f1dade;
-  --workspace-received-surface: #e4eee6;
-  --workspace-received-ink: #0a5a46;
-  --workspace-received-border: #cddfd1;
+  --workspace-gave-surface: var(--pay-surface);
+  --workspace-gave-ink: var(--pay-text);
+  --workspace-gave-border: var(--pay-border);
+  --workspace-received-surface: var(--collect-surface);
+  --workspace-received-ink: var(--collect-text);
+  --workspace-received-border: var(--collect-border);
 }
 :where(.workspace, .workspace-dialog) :where(button, input, select, textarea) {
   font-family: inherit;
@@ -24,8 +24,11 @@
 }
 .workspace button:disabled,
 .workspace-dialog button:disabled {
-  opacity: 0.4;
   cursor: not-allowed;
+}
+:is(.workspace, .workspace-dialog)
+  button:disabled:not(.workspace-button, [role="tab"], [data-slot="select-trigger"]) {
+  opacity: 0.45;
 }
 .workspace-avatar {
   display: inline-flex;
@@ -55,77 +58,220 @@
   border: 1px solid #e5e5e5;
   border-radius: 8px;
   background: #fff;
-  padding: 7px 12px;
-  color: #404040;
-  box-shadow: 0 1px 2px #17171708;
-  font-size: 13px;
+  padding: 6px 12px;
+  color: #171717;
+  font-size: 14px;
   font-weight: 500;
-  line-height: 1.4;
+  line-height: 1.45;
+  -webkit-tap-highlight-color: transparent;
   transition:
     background-color 150ms ease,
     border-color 150ms ease,
     box-shadow 150ms ease;
-}
-.workspace-button:hover:not(:disabled) {
-  background: #f5f5f5;
-  border-color: #d4d4d4;
-}
-.workspace-button:active:not(:disabled) {
-  box-shadow: none;
 }
 .workspace-button svg {
   width: 16px;
   height: 16px;
   flex-shrink: 0;
 }
+/* A tap leaves :hover behind on a touch screen, so only a real pointer gets it. */
+@media (hover: hover) {
+  .workspace-button:hover:not(:disabled) {
+    background: #fafafa;
+  }
+}
+.workspace-button:active:not(:disabled) {
+  background: #f5f5f5;
+}
+.workspace-button[data-state="open"],
+.workspace-button[aria-expanded="true"] {
+  border-color: #a3a3a3;
+  box-shadow: 0 0 0 4px #e5e5e5;
+}
 .workspace-button.primary {
-  color: white;
+  color: #fff;
   background: #171717;
   border-color: #171717;
-  font-weight: 550;
-  box-shadow:
-    0 1px 2px #17171724,
-    inset 0 1px #ffffff1f;
 }
-.workspace-button.primary:hover:not(:disabled) {
-  background: #262626;
-  border-color: #262626;
+@media (hover: hover) {
+  .workspace-button.primary:hover:not(:disabled) {
+    background: #262626;
+    border-color: #262626;
+    box-shadow: 0 0 0 4px #e5e5e5;
+  }
 }
-.workspace-button.gave,
-.workspace-direction-toggle .gave {
-  color: var(--workspace-gave-ink);
-  background: var(--workspace-gave-surface);
-  border-color: var(--workspace-gave-border);
-}
-.workspace-button.received,
-.workspace-direction-toggle .received {
-  color: var(--workspace-received-ink);
-  background: var(--workspace-received-surface);
-  border-color: var(--workspace-received-border);
-}
-.workspace-button.gave:hover:not(:disabled) {
-  background: var(--workspace-gave-border);
-}
-.workspace-button.received:hover:not(:disabled) {
-  background: var(--workspace-received-border);
-}
-.workspace-button.workspace-whatsapp:disabled {
+.workspace-button:disabled {
   color: #737373;
   background: #f5f5f5;
-  border-color: #dedede;
+  border-color: #e5e5e5;
+}
+.workspace-button.primary:active:not(:disabled) {
+  background: #404040;
+}
+.workspace-button.ghost {
+  color: #525252;
+  background: transparent;
+  border-color: transparent;
+}
+@media (hover: hover) {
+  .workspace-button.ghost:hover:not(:disabled) {
+    color: #171717;
+    background: #f5f5f5;
+  }
+}
+.workspace-button.ghost:disabled {
+  color: #a3a3a3;
+}
+.workspace-button.small {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+.workspace-button.icon-only {
+  flex: none;
+  width: 36px;
+  padding: 0;
+}
+@media (max-width: 639px) {
+  /* Secondary actions keep their icon and lose their words on a phone. */
+  .workspace-button.collapsible {
+    flex: none;
+    width: 40px;
+    padding: 0;
+  }
+  .workspace-button.collapsible > .workspace-button-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+.workspace-count {
+  display: grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding-inline: 4px;
+  border-radius: 99px;
+  color: #fff;
+  background: #171717;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+/* Received and gave: a soft, slightly raised tint with the arrow in a solid
+   coin, as on the phone app. A chosen direction in a form looks the same. */
+:is(.workspace-button, .workspace-direction-toggle > button).received {
+  --side-soft: var(--collect-soft);
+  --side-rim: var(--collect-rim);
+  --side-line: var(--collect-line);
+  --side-mark: var(--collect-mark);
+  --side-ink: var(--collect-ink);
+}
+:is(.workspace-button, .workspace-direction-toggle > button).gave {
+  --side-soft: var(--pay-soft);
+  --side-rim: var(--pay-rim);
+  --side-line: var(--pay-line);
+  --side-mark: var(--pay-mark);
+  --side-ink: var(--pay-ink);
+}
+:is(.workspace-button, .workspace-direction-toggle > button):is(.received, .gave):enabled {
+  border-color: var(--side-rim);
+  color: var(--side-ink);
+  background: linear-gradient(rgb(255 255 255 / 75%), transparent) var(--side-soft);
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 5%),
+    inset 0 1px 0 rgb(255 255 255 / 70%);
+}
+@media (hover: hover) {
+  .workspace-button:is(.received, .gave):hover:enabled {
+    background: linear-gradient(rgb(255 255 255 / 30%), transparent) var(--side-soft);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--side-line) 60%, transparent);
+  }
+}
+.workspace-button:is(.received, .gave):active:enabled {
+  background: var(--side-line);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 8%);
+}
+:is(.workspace-button, .workspace-direction-toggle > button):is(.received, .gave) > svg,
+.workspace-direction-toggle > button > svg {
+  width: 22px;
+  height: 22px;
+  padding: 4px;
+  border-radius: 50%;
+  stroke-width: 2.5;
+}
+:is(.workspace-button, .workspace-direction-toggle > button):is(.received, .gave):enabled > svg {
+  color: #fff;
+  background: var(--side-mark);
+}
+.workspace-direction-toggle > button:not(.received, .gave) > svg {
+  color: #737373;
+  background: #f0f0f0;
+}
+/* A native choice, so phones show their own picker, in our own frame. */
+.workspace-select {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+.workspace-select > select {
+  appearance: none;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 36px;
+  padding-block: 6px;
+  padding-inline: 12px 34px;
+  border: 1px solid #e5e5e5;
+  border-radius: 8px;
+  color: #171717;
+  background: #fff;
+  font-size: 14px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+.workspace-select > select:hover:enabled {
+  border-color: #d4d4d4;
+  background: #fafafa;
+}
+.workspace-select > select:disabled {
   cursor: not-allowed;
+  opacity: 0.5;
+}
+.workspace-select > svg {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: 11px;
+  width: 16px;
+  height: 16px;
+  color: #737373;
+  pointer-events: none;
+  translate: 0 -50%;
 }
 .workspace-button.danger {
-  color: white;
-  background: #a3203a;
-  border-color: #a3203a;
-  box-shadow:
-    0 1px 2px #85192e1f,
-    inset 0 1px #ffffff14;
+  color: #fff;
+  background: var(--pay-text);
+  border-color: var(--pay-text);
 }
-.workspace-button.danger:hover:not(:disabled) {
-  background: #8b1b32;
-  border-color: #8b1b32;
+@media (hover: hover) {
+  .workspace-button.danger:hover:not(:disabled) {
+    background: var(--pay-ink);
+    border-color: var(--pay-ink);
+    box-shadow: 0 0 0 4px var(--pay-line);
+  }
+}
+.workspace-button.danger:active:not(:disabled) {
+  background: var(--pay-ink);
+  border-color: var(--pay-ink);
+}
+.workspace-button.danger:disabled {
+  color: #737373;
+  background: #f5f5f5;
+  border-color: #e5e5e5;
 }
 .workspace-icon-button {
   display: inline-flex;
@@ -137,46 +283,204 @@
   color: #737373;
   flex-shrink: 0;
 }
-.workspace-icon-button:hover:not(:disabled) {
-  background: #ebebeb;
-  color: #404040;
+.workspace-icon-button:active:not(:disabled) {
+  background: #f0f0f0;
+}
+@media (hover: hover) {
+  .workspace-icon-button:hover:not(:disabled) {
+    background: #f5f5f5;
+    color: #171717;
+  }
 }
 .workspace-icon-button svg {
   width: 16px;
   height: 16px;
 }
-.workspace-notice {
+.workspace-search {
+  position: relative;
   display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 11px 14px;
+  align-items: center;
+  min-width: 0;
+  height: 36px;
   border: 1px solid #e5e5e5;
   border-radius: 8px;
   color: #737373;
   background: #fff;
-  margin-bottom: 15px;
-  font-size: 12px;
-  line-height: 1.7;
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease;
 }
-.workspace-notice svg {
-  margin-top: 2px;
+.workspace-search:hover {
+  border-color: #d4d4d4;
+}
+.workspace-search:focus-within {
+  border-color: #737373;
+  box-shadow: 0 0 0 4px #e5e5e5;
+}
+.workspace-search > svg {
+  position: absolute;
+  inset-inline-start: 11px;
   width: 16px;
   height: 16px;
+  pointer-events: none;
+}
+:is(.workspace, .workspace-dialog) .workspace-search > input {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding-block: 0;
+  padding-inline: 36px 10px;
+  border: 0;
+  border-radius: inherit;
+  outline: none;
+  color: #171717;
+  background: transparent;
+  box-shadow: none;
+  font-size: 14px;
+}
+.workspace-search > input:placeholder-shown {
+  text-overflow: ellipsis;
+}
+.workspace-search > input::-webkit-search-cancel-button {
+  height: 14px;
+  width: 14px;
+  appearance: none;
+  background: #737373;
+  cursor: pointer;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.workspace-segments {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid #e5e5e5;
+  border-radius: 8px;
+  background: #fafafa;
+}
+.workspace-segments > * {
+  flex: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 30px;
+  padding: 3px 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: #666;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+  text-align: center;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+}
+.workspace-segments svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.workspace-segments > :is(button:not(:disabled), a):hover {
+  color: #171717;
+}
+.workspace-segments > :is([aria-pressed="true"], [aria-current="page"]) {
+  border-color: #e5e5e5;
+  color: #171717;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
+}
+.workspace-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid #e5e5e5;
+  border-radius: 8px;
+  color: #404040;
+  background: #fff;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+@media (hover: hover) {
+  .workspace-chip:hover {
+    background: #fafafa;
+  }
+}
+.workspace-chip svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: #737373;
+}
+@media (max-width: 639px) {
+  .workspace-search {
+    height: 40px;
+  }
+  .workspace-select > select {
+    min-height: 40px;
+    font-size: 16px;
+  }
+  :is(.workspace, .workspace-dialog) .workspace-search > input {
+    font-size: 16px;
+  }
+  .workspace-main .workspace-button.icon-only {
+    width: 40px;
+  }
+  .workspace-main .workspace-button {
+    min-height: 40px;
+  }
+  .workspace-segments > * {
+    min-height: 34px;
+    padding-inline: 6px;
+  }
+}
+.workspace-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid #e5e5e5;
+  border-radius: 10px;
+  color: #525252;
+  background: #fafafa;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.workspace-notice > svg {
   flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin-top: 3px;
+}
+.workspace-notice .workspace-button {
+  min-height: 28px;
+  margin-inline-start: 4px;
+  padding: 2px 10px;
+  font-size: 13px;
 }
 .workspace-notice.error {
-  background: #fff7f7;
-  border-color: #f4d4d7;
-  color: #8e2438;
+  background: var(--pay-surface);
+  border-color: var(--pay-border);
+  color: var(--pay-ink);
 }
 .workspace-group-label {
   max-width: 100%;
-  padding: 4px 8px;
-  border: 1px solid #dedede;
-  border-radius: 12px;
-  background: #f0f0f0;
+  padding: 2px 10px;
+  border: 1px solid #e5e5e5;
+  border-radius: 99px;
   color: #404040;
-  font-size: 11px;
+  background: #fafafa;
+  font-size: 13px;
+  line-height: 1.6;
   overflow-wrap: anywhere;
 }
 .workspace-group-membership legend {
@@ -197,61 +501,53 @@
   accent-color: #171717;
 }
 .workspace-empty {
-  margin: auto;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  min-height: 240px;
+  padding: 40px 24px;
   text-align: center;
-  padding: 48px 25px;
-  max-width: 400px;
-  min-height: 220px;
 }
 .workspace-main > .workspace-empty {
-  width: 100%;
-  max-width: none;
-  min-height: 420px;
-  margin: 0;
-  padding: 64px 28px;
-}
-.workspace-main > .workspace-empty p {
-  max-width: 360px;
+  min-height: min(500px, calc(100dvh - 180px));
+  border: 1px solid #e5e5e5;
+  border-radius: 12px;
 }
 .workspace-empty-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 56px;
-  height: 56px;
-  border: 1px solid #dedede;
-  border-radius: 17px;
-  color: #646464;
-  background: #fafafa;
-  box-shadow: 0 5px 18px #52525208;
-  margin-bottom: 21px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 16px;
+  border: 1px solid #e5e5e5;
+  border-radius: 12px;
+  color: #404040;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
 }
 .workspace-empty-icon svg {
-  width: 25px;
-  height: 25px;
+  width: 20px;
+  height: 20px;
 }
 .workspace-empty h3 {
-  font-weight: 550;
+  color: #171717;
   font-size: 16px;
+  font-weight: 500;
 }
 .workspace-empty p {
-  color: #646464;
+  max-width: 380px;
+  margin-top: 6px;
+  color: #666;
   font-size: 14px;
-  line-height: 1.9;
-  margin-top: 10px;
+  line-height: 1.7;
 }
 .workspace-empty .workspace-button {
-  margin-top: 22px;
+  margin-top: 20px;
 }
 .workspace-phone-hint {
   color: #666;
   font-size: 13px;
-  margin: 17px auto 0;
-  max-width: 52ch;
   text-align: center;
   line-height: 1.8;
 }
@@ -278,59 +574,268 @@
     transform: rotate(360deg);
   }
 }
-.workspace-dialog {
-  border: 0;
-  border-radius: 14px;
-  width: min(460px, calc(100vw - 32px));
-  padding: 24px;
-  color: #262626;
+/* A field and its unit in one frame, like an amount and its currency. The
+   frame sits on the wrapper because the parts may read left to right inside a
+   right-to-left form. */
+.workspace-joined {
+  display: flex;
+  min-width: 0;
+  border: 1px solid #d4d4d4;
+  border-radius: 8px;
   background: #fff;
-  max-height: calc(100dvh - 40px);
+}
+.workspace-joined:hover {
+  border-color: #a3a3a3;
+}
+.workspace-dialog .workspace-joined > input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 7px;
+  color: #171717;
+  background: transparent;
+  font-size: 14px;
+  font-weight: 400;
+}
+.workspace-joined > [data-slot="select-trigger"] {
+  flex: none;
+  width: auto;
+  min-width: 76px;
+  height: auto;
+  min-height: 38px;
+  padding: 7px 10px;
+  border: 0;
+  border-left: 1px solid #e5e5e5;
+  border-radius: 0 7px 7px 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 14px;
+}
+.workspace-joined:dir(rtl) > [data-slot="select-trigger"] {
+  border-right: 1px solid #e5e5e5;
+  border-left: 0;
+  border-radius: 7px 0 0 7px;
+}
+.workspace-joined > [data-slot="select-trigger"]:hover {
+  background: #fafafa;
+}
+.workspace-joined:has(> input:focus-visible) {
+  border-color: #737373;
+  box-shadow: 0 0 0 3px #e5e5e5;
+}
+.workspace-joined:has(> [aria-invalid="true"]),
+.workspace-dialog label > input[aria-invalid="true"] {
+  border-color: var(--pay-mark);
+}
+.workspace-switch {
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 20px;
+  margin: 0;
+  appearance: none;
+  border-radius: 99px;
+  background: #8f8f8f;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+.workspace-switch::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 20%);
+  transition: translate 150ms ease;
+}
+.workspace-switch:checked {
+  background: #171717;
+}
+.workspace-switch:checked::before {
+  translate: 16px;
+}
+.workspace-switch:checked:dir(rtl)::before {
+  translate: -16px;
+}
+.workspace-switch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+/* High contrast drops every tint. The chosen item takes the system's own
+   highlight instead, and an icon takes the color of the text beside it. */
+@media (forced-colors: active) {
+  :is(.workspace, .nav-popover)
+    :is(
+      [aria-pressed="true"],
+      a[aria-current]:not([aria-current="false"]),
+      label:has(> [type="radio"]:checked)
+    ) {
+    color: SelectedItemText;
+    background: SelectedItem;
+  }
+  :is(.workspace, .nav-popover) svg {
+    color: inherit !important;
+  }
+  .workspace-switch {
+    width: 18px;
+    appearance: auto;
+  }
+  .workspace-switch::before,
+  .workspace-select > svg {
+    display: none;
+  }
+  .workspace-select > select {
+    appearance: auto;
+    padding-inline-end: 8px;
+  }
+}
+/* The key that presses this button, for people with a keyboard. */
+.workspace-enter {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-inline-end: -4px;
+  border: 1px solid rgb(255 255 255 / 25%);
+  border-radius: 5px;
+}
+.workspace-button .workspace-enter svg {
+  width: 11px;
+  height: 11px;
+}
+.workspace-button:disabled .workspace-enter {
+  border-color: #d4d4d4;
+}
+@media (max-width: 639px), (pointer: coarse) {
+  .workspace-enter {
+    display: none;
+  }
+}
+/* One modal for the whole workspace: a white card over a softly blurred page.
+   Phones get the same dialog as a sheet that rises from the bottom edge. */
+.workspace-dialog {
+  --dialog-pad: 24px;
+  width: min(var(--dialog-width, 480px), calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  padding: 0 var(--dialog-pad) var(--dialog-pad);
   overflow-y: auto;
   overscroll-behavior: contain;
-  scroll-padding-block: 20px 96px;
+  scroll-padding-block: 80px 96px;
+  scrollbar-width: thin;
+  scrollbar-color: #d4d4d4 transparent;
+  border: 1px solid #e5e5e5;
+  border-radius: 16px;
+  outline: none;
+  color: #171717;
+  background: #fff;
+  font-size: 14px;
   box-shadow:
-    0 24px 80px #26262626,
-    0 2px 8px #2626260d;
+    0 20px 25px -5px rgb(0 0 0 / 10%),
+    0 8px 10px -6px rgb(0 0 0 / 10%);
 }
 .workspace-dialog::backdrop {
-  background: #17171750;
-  backdrop-filter: blur(3px);
+  background: rgb(245 245 245 / 50%);
+  backdrop-filter: blur(12px);
+}
+html:has(.workspace-dialog[open]) {
+  overflow: hidden;
+}
+.workspace-dialog:has(.workspace-dialog-footer) {
+  padding-block-end: 0;
 }
 .workspace-dialog-heading {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 3;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 18px;
+  min-height: 60px;
+  margin-inline: calc(-1 * var(--dialog-pad));
+  margin-block-end: 20px;
+  padding: 12px var(--dialog-pad);
+  border-block-end: 1px solid #e5e5e5;
+  background: #fff;
+}
+.workspace-dialog-heading > :first-child {
+  min-width: 0;
 }
 .workspace-dialog-heading h2 {
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+/* Where this dialog belongs, then what it is. */
+.workspace-dialog-path {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.workspace-dialog-path > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: #a3a3a3;
+}
+.workspace-dialog-path > svg:dir(rtl) {
+  scale: -1 1;
+}
+.workspace-dialog-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #666;
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.workspace-dialog-crumb > svg {
+  width: 16px;
+  height: 16px;
+}
+.workspace-dialog-path h2 {
+  font-size: 16px;
+}
+.workspace-dialog-heading > .workspace-icon-button {
+  margin-inline-end: -8px;
+}
+.workspace-dialog-heading > .workspace-icon-button svg {
+  width: 18px;
+  height: 18px;
 }
 .workspace-dialog fieldset {
   border: none;
   padding: 0;
   display: grid;
-  gap: 15px;
+  gap: 18px;
   min-width: 0;
 }
 .workspace-dialog label {
   display: grid;
   gap: 7px;
   min-width: 0;
-  font-size: 13px;
+  color: #404040;
+  font-size: 14px;
   font-weight: 500;
 }
 .workspace-dialog label > input:not([type="checkbox"], [type="radio"]),
 .workspace-dialog label > [data-slot="select-trigger"],
 .workspace-dialog label > textarea {
-  border: 1px solid #e5e5e5;
-  padding: 10px 12px;
+  border: 1px solid #d4d4d4;
+  padding: 8px 12px;
   min-width: 0;
   min-height: 40px;
   border-radius: 8px;
   width: 100%;
+  color: #171717;
   background: #fff;
   font-size: 14px;
   font-weight: 400;
@@ -342,17 +847,30 @@
     textarea,
     [data-slot="select-trigger"]
   ):hover:enabled {
-  border-color: #d4d4d4;
+  border-color: #a3a3a3;
 }
 .workspace-dialog label > small {
-  color: #737373;
+  color: #666;
   font-size: 12px;
   font-weight: 400;
+  line-height: 1.6;
+}
+/* A search field is a label too, but it draws its own frame. */
+.workspace-dialog label.workspace-search {
+  display: flex;
+  color: #737373;
+}
+.workspace-dialog label.workspace-search > input:not([type="checkbox"]) {
+  min-height: 0;
+  padding-block: 0;
+  padding-inline: 36px 10px;
+  border: 0;
+  background: transparent;
 }
 .workspace-dialog-person {
+  margin-top: 1px;
+  color: #666;
   font-size: 13px;
-  color: #737373;
-  margin-top: 3px;
   overflow-wrap: anywhere;
 }
 .workspace-direction-toggle {
@@ -366,67 +884,66 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 10px;
+  min-height: 40px;
+  padding: 8px 10px;
   border: 1px solid #e5e5e5;
   border-radius: 8px;
-  font-size: 13px;
+  color: #525252;
+  font-size: 14px;
   font-weight: 500;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
 }
-.workspace-direction-toggle button svg {
-  width: 16px;
-  height: 16px;
+@media (hover: hover) {
+  .workspace-direction-toggle button[aria-pressed="false"]:hover:enabled {
+    background: #fafafa;
+  }
 }
 .workspace-method {
   display: grid;
   gap: 7px;
-  font-size: 12px;
+  color: #404040;
+  font-size: 14px;
   font-weight: 500;
 }
-.workspace-method .workspace-direction-toggle {
-  direction: inherit;
-}
 .workspace-method small {
-  font-size: 11px;
+  color: #666;
+  font-size: 12px;
   font-weight: 400;
-  color: #616161;
 }
 .shared-entry-form .workspace-method {
   margin-bottom: 14px;
 }
 .workspace-form-error {
-  color: #a3203a;
-  background: #fff5f5;
-  border: 1px solid #f0d4d8;
-  padding: 12px;
-  border-radius: 7px;
-  font-size: 12px;
-  line-height: 1.8;
-  margin-top: 17px;
+  margin-top: 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--pay-border);
+  border-radius: 8px;
+  color: var(--pay-ink);
+  background: var(--pay-surface);
+  font-size: 13px;
+  line-height: 1.7;
 }
 .workspace-dialog-footer {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 2;
   display: flex;
-  gap: 10px;
   justify-content: flex-end;
-  border-top: 1px solid #ededed;
-  padding-top: 20px;
-  margin-top: 24px;
+  gap: 8px;
+  margin-inline: calc(-1 * var(--dialog-pad));
+  margin-block-start: 24px;
+  padding: 14px var(--dialog-pad);
+  border-block-start: 1px solid #e5e5e5;
+  background: #fafafa;
+}
+.workspace-dialog-footer .workspace-button {
+  min-width: 84px;
 }
 
 .workspace-dialog[data-editor="entry"] {
-  width: min(530px, calc(100% - 24px));
-  padding-bottom: 0;
-}
-.workspace-dialog[data-editor="entry"] .workspace-dialog-footer {
-  position: sticky;
-  bottom: 0;
-  padding: 14px 0 18px;
-  margin-top: 16px;
-  background: white;
-  z-index: 1;
-}
-.workspace-dialog[data-editor] .workspace-dialog-footer button {
-  min-width: 86px;
-  min-height: 40px;
+  --dialog-width: 540px;
 }
 .workspace-entry-date {
   display: grid;
@@ -434,48 +951,147 @@
   gap: 12px;
   align-items: start;
 }
-.workspace-dialog .workspace-entry-amount input {
-  font-size: 22px;
+.workspace-dialog .workspace-entry-amount > input:not([type="checkbox"], [type="radio"]) {
+  min-height: 52px;
+  font-size: 24px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 .workspace-entry-amount + .entry-calculator {
   margin-top: -10px;
 }
-@media (max-width: 560px) {
-  .workspace-dialog[data-editor] {
-    padding: 16px;
+
+@media (max-width: 639px) {
+  .workspace-dialog {
+    --dialog-pad: 16px;
+    position: fixed;
+    inset: auto 0 0;
+    width: 100%;
+    max-width: none;
+    max-height: calc(100dvh - 20px);
+    margin: 0;
+    padding-block-end: max(16px, env(safe-area-inset-bottom));
+    border: 0;
+    border-start-start-radius: 16px;
+    border-start-end-radius: 16px;
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
+    box-shadow: 0 -8px 40px rgb(0 0 0 / 10%);
   }
-  .workspace-dialog[data-editor="entry"] {
-    padding-bottom: 0;
+  .workspace-dialog::backdrop {
+    background: rgb(115 115 115 / 18%);
+    backdrop-filter: blur(8px);
+  }
+  /* The heading is also the grip: drag it down to put the sheet away. */
+  .workspace-dialog-heading {
+    min-height: 0;
+    margin-block-end: 16px;
+    padding-block: 26px 12px;
+    touch-action: none;
+    user-select: none;
+  }
+  .workspace-dialog-heading::before {
+    content: "";
+    position: absolute;
+    inset-block-start: 10px;
+    inset-inline: 0;
+    width: 44px;
+    height: 4px;
+    margin-inline: auto;
+    border-radius: 4px;
+    background: #d4d4d4;
+  }
+  .workspace-dialog-heading > .workspace-icon-button {
+    width: 40px;
+    height: 40px;
+  }
+  .workspace-dialog-footer {
+    padding-block: 12px max(12px, env(safe-area-inset-bottom));
+  }
+  .workspace-dialog-footer .workspace-button {
+    flex: 1;
+    min-height: 44px;
+    font-size: 15px;
+  }
+  .workspace-dialog-footer .workspace-button.collapsible {
+    flex: none;
+    width: 44px;
+    min-width: 44px;
+  }
+  .workspace-dialog label > input:not([type="checkbox"], [type="radio"]),
+  .workspace-dialog label > [data-slot="select-trigger"],
+  .workspace-dialog label > textarea {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .workspace-dialog .workspace-joined > :is(input, [data-slot="select-trigger"]) {
+    min-height: 42px;
+    font-size: 16px;
   }
   .workspace-entry-date {
     gap: 8px;
   }
-  .workspace-dialog label > input,
-  .workspace-dialog label > textarea {
-    font-size: 16px;
+  .workspace-entry-date input {
     padding-inline: 8px;
   }
-  .workspace-dialog[data-editor="entry"] .workspace-dialog-footer button {
-    flex: 1;
+  .workspace-direction-toggle button {
+    min-height: 44px;
   }
 }
-@media (max-width: 374px) {
+@media (max-width: 339px) {
   .workspace-entry-date {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* Landscape phones: give the short window back to the form. */
+@media (max-height: 460px) {
+  .workspace-dialog-heading,
+  .workspace-dialog-footer {
+    position: static;
+  }
+  .workspace-dialog {
+    scroll-padding-block: 12px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-dialog[open] {
+    animation: workspace-dialog-in 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .workspace-dialog[open]::backdrop {
+    animation: workspace-fade-in 200ms ease-out;
+  }
+  @media (max-width: 639px) {
+    .workspace-dialog[open] {
+      animation: workspace-sheet-in 380ms cubic-bezier(0.32, 0.72, 0, 1);
+    }
+  }
+}
+@keyframes workspace-dialog-in {
+  from {
+    opacity: 0;
+    scale: 0.95;
+  }
+}
+@keyframes workspace-sheet-in {
+  from {
+    translate: 0 100%;
+  }
+}
+@keyframes workspace-fade-in {
+  from {
+    opacity: 0;
   }
 }
 @media (prefers-reduced-transparency: reduce) {
   .workspace-dialog::backdrop {
     backdrop-filter: none;
-    background: #17171780;
+    background: rgb(64 64 64 / 60%);
   }
 }
 .workspace-dialog-description {
-  font-size: 13px;
-  color: #737373;
-  line-height: 1.8;
+  color: #525252;
+  font-size: 14px;
+  line-height: 1.7;
 }
 @media (prefers-reduced-motion: reduce) {
   .workspace-spinner {
@@ -486,197 +1102,111 @@
   }
 }
 
-.workspace-person-note {
-  margin: 0 24px 18px;
-  padding: 16px;
-  border: 1px solid #e5e5e5;
-  border-radius: 12px;
-  background: #fafafa;
-}
 .workspace-note-heading {
   display: flex;
-  align-items: start;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
 }
 .workspace-note-heading h3 {
-  font-size: 13px;
+  color: #171717;
+  font-size: 14px;
   font-weight: 600;
+  line-height: 1.5;
 }
 .workspace-note-heading p {
-  font-size: 11px;
   color: #737373;
-  margin-top: 4px;
+  font-size: 13px;
+  line-height: 1.6;
 }
 .workspace-note-heading .workspace-button {
-  font-size: 11px;
-  padding: 7px 10px;
   flex-shrink: 0;
 }
 .workspace-note-text {
+  margin-block: 8px;
+  color: #404040;
+  font-size: 14px;
+  line-height: 1.75;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: 13px;
-  line-height: 1.8;
-  margin: 14px 0 10px;
 }
 .workspace-note-text.empty {
   color: #737373;
 }
 .workspace-note-editor {
   display: grid;
-  gap: 8px;
-  margin-top: 16px;
-  font-size: 12px;
+  gap: 6px;
+  margin-block-start: 12px;
+  color: #404040;
+  font-size: 14px;
+  font-weight: 500;
 }
 .workspace-note-editor textarea {
   width: 100%;
-  resize: vertical;
+  min-height: 105px;
+  padding: 8px 12px;
   border: 1px solid #d4d4d4;
   border-radius: 8px;
-  padding: 10px;
-  min-height: 105px;
-  background: white;
+  background: #fff;
+  font-weight: 400;
+  resize: vertical;
 }
 .workspace-person-note form > small {
   color: #737373;
-  font-size: 11px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 .workspace-note-actions {
   display: flex;
-  justify-content: end;
+  justify-content: flex-end;
   gap: 8px;
-  margin: 10px 0 12px;
+  margin-block: 8px 12px;
 }
 .workspace-inline-link {
-  font-size: 12px;
-  text-decoration: underline;
-  text-underline-offset: 3px;
   color: #525252;
+  font-size: 13px;
+  text-decoration: underline;
+  text-decoration-color: #a3a3a3;
+  text-underline-offset: 3px;
+}
+.workspace-inline-link:hover:not(:disabled) {
+  color: #171717;
+  text-decoration-color: currentColor;
 }
 
-.workspace :is(button, select, input, textarea, a):focus-visible,
-.workspace-dialog :is(button, select, input, textarea, a):focus-visible {
+:is(.workspace, .workspace-dialog) :is(button, select, input, textarea, a):focus-visible {
   outline: 2px solid #525252;
   outline-offset: 2px;
 }
+:is(.workspace, .workspace-dialog)
+  :is(
+    input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]),
+    textarea
+  ):focus-visible {
+  border-color: #737373;
+  outline: none;
+  box-shadow: 0 0 0 3px #e5e5e5;
+}
+:is(.workspace, .workspace-dialog) .workspace-joined > input:focus-visible {
+  box-shadow: none;
+}
 .workspace-note-history {
-  margin-top: 14px;
   display: grid;
   gap: 12px;
+  margin-block-start: 12px;
+  font-size: 13px;
+  line-height: 1.7;
 }
 .workspace-note-history article {
   padding-block-start: 12px;
-  border-top: 1px solid #e5e5e5;
+  border-block-start: 1px solid #e5e5e5;
 }
 .workspace-note-history article p {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  line-height: 1.7;
-  font-size: 12px;
 }
 .workspace-note-history article small {
   display: block;
   color: #737373;
-  font-size: 10px;
-  margin-top: 6px;
-}
-.workspace-control-label {
-  font-weight: 500;
-  font-size: 13px;
-  margin-bottom: 7px;
-}
-.workspace-currency-picker details {
-  border: 1px solid #d4d4d4;
-  border-radius: 8px;
-  background: #fff;
-}
-.workspace-currency-picker summary {
-  padding: 12px;
-  cursor: pointer;
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-.workspace-currency-picker summary[aria-disabled="true"] {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-.workspace-currency-options {
-  border-top: 1px solid #e5e5e5;
-  padding: 10px;
-}
-.workspace-currency-options > input,
-.workspace-enabled-currencies > input {
-  width: 100%;
-  border: 1px solid #d4d4d4;
-  border-radius: 8px;
-  background: white;
-  padding: 10px;
-  font-size: 13px;
-}
-.workspace-currency-list {
-  max-height: 220px;
-  overflow: auto;
-  margin-top: 8px;
-  display: grid;
-  gap: 2px;
-  overscroll-behavior: contain;
-}
-.workspace-currency-list > button {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px;
-  text-align: start;
-  border-radius: 6px;
   font-size: 12px;
-}
-.workspace-currency-list > button[aria-pressed="true"],
-.workspace-currency-list > button:hover {
-  background: #f5f5f5;
-}
-.workspace-currency-list > button bdi {
-  width: 32px;
-  font-weight: 600;
-}
-.workspace-currency-list > button span:nth-child(2) {
-  flex: 1;
-}
-.workspace-dialog .workspace-enabled-currencies {
-  display: block;
-  min-width: 0;
-}
-.workspace-enabled-currencies legend {
-  font-size: 13px;
-  font-weight: 600;
-  margin-block: 10px;
-}
-.workspace-enabled-currencies legend small {
-  color: #737373;
-  font-weight: 400;
-}
-.workspace-enabled-currencies > p {
-  font-size: 11px;
-  color: #737373;
-  line-height: 1.7;
-  margin: 8px 0;
-}
-.workspace-enabled-currencies .workspace-currency-list > label {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 10px;
-  padding: 8px;
-  font-size: 12px;
-  cursor: pointer;
-}
-.workspace-enabled-currencies .workspace-currency-list > label > input {
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  flex-shrink: 0;
-}
-.workspace-enabled-currencies .workspace-currency-list > label bdi {
-  font-weight: 600;
 }

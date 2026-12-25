@@ -32,6 +32,9 @@ export function WebEntryActionSetting({ lang, disabled }: { lang: Lang; disabled
       <h2>
         <label htmlFor={id}>{c.tallyLabels}</label>
       </h2>
+      <p id={`${id}-hint`} className="web-profile-hint">
+        {c.tallyHint}
+      </p>
       <SelectField
         id={id}
         aria-describedby={`${id}-hint`}
@@ -45,9 +48,6 @@ export function WebEntryActionSetting({ lang, disabled }: { lang: Lang; disabled
           return { value, label: `↓ ${incoming} / ↑ ${outgoing}${suffix}` };
         })}
       />
-      <p id={`${id}-hint`} className="web-profile-hint">
-        {c.tallyHint}
-      </p>
       {failed && (
         <p role="alert" className="web-profile-error">
           {c.tallyError}

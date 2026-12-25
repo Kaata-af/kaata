@@ -1,0 +1,253 @@
+/* Heading, segments, search and filters above a list. The list's own
+   container width, not the window, decides how many rows they take. */
+.workspace-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas:
+    "heading heading more"
+    "search search filter";
+  align-items: center;
+  gap: 10px 8px;
+  min-width: 0;
+}
+.workspace-toolbar-heading {
+  grid-area: heading;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 36px;
+}
+.workspace-toolbar-heading :is(h2, h3) {
+  min-width: 0;
+  color: #171717;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.workspace-toolbar-heading .workspace-button:dir(rtl) svg {
+  transform: scaleX(-1);
+}
+.workspace-tally {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 99px;
+  color: #525252;
+  background: #f5f5f5;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.workspace-toolbar > .workspace-search {
+  grid-area: search;
+}
+.workspace-toolbar > .workspace-filter {
+  grid-area: filter;
+}
+.workspace-toolbar > .workspace-more {
+  grid-area: more;
+  justify-self: end;
+}
+/* A currency choice that stays in sight beside the filters. */
+.workspace-toolbar > .workspace-more[data-slot="select-trigger"] {
+  width: auto;
+  font-size: 14px;
+  box-shadow: none;
+}
+.workspace-toolbar > :is(.workspace-segments, .workspace-chips) {
+  grid-column: 1 / -1;
+}
+.workspace-toolbar:not(:has(> .workspace-filter)) > .workspace-search {
+  grid-column-end: -1;
+}
+/* The page title already names the list. */
+.workspace-toolbar.plain {
+  grid-template-areas: "search filter more";
+}
+.workspace-toolbar.plain:not(:has(> .workspace-more)) > .workspace-filter {
+  grid-column-end: -1;
+}
+.workspace-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  color: #666;
+  font-size: 13px;
+}
+.workspace-chips > [role="status"] {
+  margin-inline-end: 4px;
+}
+
+@media (max-width: 639px) {
+  .workspace-toolbar > .workspace-more[data-slot="select-trigger"] {
+    height: 40px;
+  }
+}
+
+@container (min-width: 34rem) {
+  .workspace-toolbar {
+    grid-template-areas:
+      "heading heading heading"
+      "search filter more";
+  }
+  .workspace-toolbar > .workspace-segments {
+    grid-area: 1 / 1 / auto / -1;
+    justify-self: end;
+  }
+  .workspace-toolbar:not(.plain, :has(> .workspace-segments)) {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-areas: "heading search filter more";
+  }
+  .workspace-toolbar.plain:has(> .workspace-segments) {
+    grid-template-areas:
+      "segments segments segments"
+      "search filter more";
+  }
+  .workspace-toolbar.plain > .workspace-segments {
+    grid-area: segments;
+    justify-self: start;
+  }
+  .workspace-toolbar:not(.plain, :has(> .workspace-segments)) > .workspace-search {
+    justify-self: end;
+    width: min(100%, 320px);
+  }
+  .workspace-toolbar:not(.plain) > .workspace-toolbar-heading {
+    margin-inline-end: 8px;
+  }
+}
+@container (min-width: 52rem) {
+  .workspace-toolbar:has(> .workspace-segments) {
+    grid-template-columns: auto auto minmax(160px, 1fr) auto auto;
+    grid-template-areas: "heading segments search filter more";
+  }
+  .workspace-toolbar.plain:has(> .workspace-segments) {
+    grid-template-columns: auto minmax(160px, 1fr) auto auto;
+    grid-template-areas: "segments search filter more";
+  }
+  .workspace-toolbar > .workspace-segments {
+    grid-area: segments;
+  }
+  .workspace-toolbar > .workspace-search {
+    justify-self: end;
+    width: min(100%, 320px);
+  }
+}
+
+/* One card of rows. Pages choose the columns; the look stays the same. */
+.workspace-list {
+  min-width: 0;
+  overflow: clip;
+  border: 1px solid var(--workspace-line);
+  border-radius: var(--workspace-pane-radius);
+  background: #fff;
+}
+.workspace-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.workspace-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  column-gap: 12px;
+  padding: 10px 12px;
+  font-size: 14px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+  transition: background-color 150ms ease;
+}
+.workspace-rows > li + .workspace-row {
+  border-block-start: 1px solid var(--workspace-line);
+}
+@media (hover: hover) {
+  .workspace-row:hover {
+    background: #fafafa;
+  }
+}
+/* The row's own button covers the whole row, below its other controls. */
+.workspace-row-open {
+  text-align: start;
+  -webkit-tap-highlight-color: transparent;
+}
+.workspace-row-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.workspace .workspace-row-open:focus-visible {
+  outline: none;
+}
+.workspace-row:has(.workspace-row-open:focus-visible) {
+  outline: 2px solid #525252;
+  outline-offset: -2px;
+}
+.workspace-row-open:active::after {
+  background: rgb(0 0 0 / 3%);
+}
+.workspace-row-tools {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+.workspace-tile {
+  grid-area: tile;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: #525252;
+  background: #f5f5f5;
+}
+.workspace-tile[data-side="collect"] {
+  color: var(--collect-text);
+  background: var(--collect-surface);
+}
+.workspace-tile[data-side="pay"] {
+  color: var(--pay-text);
+  background: var(--pay-surface);
+}
+.workspace-tile svg {
+  width: 16px;
+  height: 16px;
+}
+.workspace-row-amount {
+  display: grid;
+  align-content: start;
+  justify-items: end;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+.workspace-row-amount[data-side="collect"] > bdi {
+  color: var(--collect-text);
+}
+.workspace-row-amount[data-side="pay"] > bdi {
+  color: var(--pay-text);
+}
+.workspace-row-amount > span {
+  color: var(--workspace-muted);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+}
+.workspace-list-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 7px 16px;
+  border-block-start: 1px solid var(--workspace-line);
+  color: var(--workspace-muted);
+  background: #fafafa;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}

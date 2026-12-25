@@ -234,11 +234,14 @@ export function TransactionDialog({
               ))}
             </div>
             <div className="transaction-amount">
-              <label>
+              <label htmlFor="transaction-amount">
                 <AmountLabel currency={chooseCurrency ? undefined : metalUnitLabel(currency)}>
                   {c.amount}
                 </AmountLabel>
+              </label>
+              <div className="workspace-joined">
                 <input
+                  id="transaction-amount"
                   autoFocus
                   required
                   dir="ltr"
@@ -249,19 +252,17 @@ export function TransactionDialog({
                   value={amount}
                   onChange={(event) => stock.manualAmount(event.target.value)}
                 />
-              </label>
-              {chooseCurrency && (
-                <label>
-                  {c.currency}
+                {chooseCurrency && (
                   <SelectField
                     dir="ltr"
+                    aria-label={c.currency}
                     disabled={locked || stock.locked}
                     value={currency}
                     onValueChange={setCurrency}
                     options={currencies.map((code) => ({ value: code, label: code }))}
                   />
-                </label>
-              )}
+                )}
+              </div>
             </div>
             {stock.picker}
             <label>

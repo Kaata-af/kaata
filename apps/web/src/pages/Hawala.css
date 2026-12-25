@@ -56,10 +56,10 @@
   stroke-width: 2.25;
 }
 .counter-in {
-  color: #0a5a46;
+  color: var(--collect-text);
 }
 .counter-out {
-  color: #a3203a;
+  color: var(--pay-text);
 }
 .counter-fields input,
 .counter-copy textarea {

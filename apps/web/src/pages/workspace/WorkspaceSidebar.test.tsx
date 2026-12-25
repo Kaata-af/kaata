@@ -5,6 +5,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { I18nProvider } from "../../lib/i18n";
 import {
+  ACCOUNT_SETTINGS_PATHS,
+  BOOK_SETTINGS_PATHS,
   WEB_ROUTES,
   WORKSPACE_PATHS,
   workspaceSection,
@@ -17,6 +19,8 @@ import {
   readBookChoice,
   rememberBookChoice,
   sectionRedirect,
+  workspaceProduct,
+  workspaceProducts,
   type SectionAccess,
 } from "./workspace-navigation";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
@@ -60,13 +64,12 @@ function render(
   );
 }
 
-test("settings mode keeps the selected Kaata in the compact switcher and marks the account menu as current", () => {
-  const settingsPath = "/app/settings";
+test("settings open beside the selected Kaata with one current page and a current account menu", () => {
   const logo = "data:image/png;base64,abc";
   const html = render("ledger", full, undefined, {
-    settingsPath,
-    settingsActive: true,
-    settingsMode: true,
+    settingsPath: BOOK_SETTINGS_PATHS.general,
+    settingsSections: ["general", "members"],
+    settings: { scope: "account", section: "profile" },
     logos: new Map([["example", logo]]),
     picker: {
       books: [
@@ -87,11 +90,38 @@ test("settings mode keeps the selected Kaata in the compact switcher and marks t
       onCreate() {},
     },
   });
-  assert.match(html, /data-compact="true"/);
+  assert.match(html, /data-compact="false"/);
   assert.match(html, /data-nav-books=""[^>]*>.*data:image\/png;base64,abc/);
   assert.doesNotMatch(html, /nav-collapse/);
   assert.match(html, /data-nav-account="" data-current="true"/);
-  assert.doesNotMatch(html, /<a [^>]*aria-current="page"[^>]*>/);
+  for (const path of [
+    BOOK_SETTINGS_PATHS.general,
+    BOOK_SETTINGS_PATHS.members,
+    ACCOUNT_SETTINGS_PATHS.preferences,
+  ])
+    assert.ok(html.includes(`href="${path}"`));
+  assert.ok(!html.includes(`href="${BOOK_SETTINGS_PATHS.credit}"`));
+  const current = html.match(/<a [^>]*aria-current="page"[^>]*>/g);
+  assert.equal(current?.length, 1);
+  assert.ok(current[0].includes(`href="${ACCOUNT_SETTINGS_PATHS.profile}"`));
+});
+
+test("the rail holds the products and the second column keeps bookkeeping one tap away", () => {
+  for (const section of Object.keys(WORKSPACE_PATHS) as WorkspaceSection[]) {
+    const [rail, column] = render(section, full, "active").split('class="nav-panel"');
+    const products = rail.match(/<a [^>]*data-nav-product="[^>]*>/g) ?? [];
+    assert.equal(products.length, workspaceProducts.length);
+    for (const [index, product] of workspaceProducts.entries()) {
+      assert.ok(products[index].includes(`data-nav-product="${product}"`));
+      assert.equal(
+        products[index].includes("aria-current"),
+        product === workspaceProduct(section),
+        `${product} on ${section}`,
+      );
+    }
+    for (const page of ["ledger", "transactions", "dashboard"] as const)
+      assert.ok(column.includes(`href="${WORKSPACE_PATHS[page]}"`), `${page} on ${section}`);
+  }
 });
 
 test("all sections have distinct, reloadable destinations and just one current link", () => {

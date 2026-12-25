@@ -40,7 +40,7 @@ export function HawalaCalendarChoice({
   return (
     <div className="hawala-calendar-choice">
       <span>{t.calendar}</span>
-      <div className="report-segments" role="group" aria-label={t.calendar}>
+      <div className="workspace-segments" role="group" aria-label={t.calendar}>
         {(["shamsi", "miladi"] as const).map((item) => (
           <button
             type="button"

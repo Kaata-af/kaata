@@ -152,7 +152,7 @@ export function HawalaSettingsDialog({
       className={inline ? "settings-card hawala-settings-inline" : undefined}
     >
       {!inline && (
-        <div className="workspace-dialog-heading hawala-panel-heading">
+        <div className="workspace-dialog-heading">
           <h2 id="hawala-settings-heading">{t.settings}</h2>
           <button
             type="button"
@@ -172,7 +172,7 @@ export function HawalaSettingsDialog({
             <div className="hawala-amount-choice">
               <span>{entry.label}</span>
               <div
-                className="report-segments"
+                className="workspace-segments"
                 role="group"
                 aria-label={entry.label}
                 aria-describedby="hawala-amount-hint"
@@ -201,7 +201,7 @@ export function HawalaSettingsDialog({
             <h3 id="hawala-settings-slip">{entry.slip}</h3>
             <div className="hawala-calendar-choice">
               <span>{t.format}</span>
-              <div className="report-segments" role="group" aria-label={t.format}>
+              <div className="workspace-segments" role="group" aria-label={t.format}>
                 {(["image", "text"] as const).map((format) => (
                   <button
                     type="button"
@@ -264,15 +264,17 @@ export function HawalaSettingsDialog({
               </label>
             ))}
             <label className="hawala-inclusion">
-              <input
-                type="checkbox"
-                checked={draft.include_contacts}
-                onChange={(e) => change({ include_contacts: e.target.checked })}
-              />
               <span>
                 {t.includeContacts}
                 <small>{t.contactsHint}</small>
               </span>
+              <input
+                type="checkbox"
+                role="switch"
+                className="workspace-switch"
+                checked={draft.include_contacts}
+                onChange={(e) => change({ include_contacts: e.target.checked })}
+              />
             </label>
           </section>
         </fieldset>
@@ -289,11 +291,7 @@ export function HawalaSettingsDialog({
             {error || t.settingsFailed}
           </p>
         )}
-        <div
-          className={
-            inline ? "settings-card-footer" : "workspace-dialog-footer hawala-panel-footer"
-          }
-        >
+        <div className={inline ? "settings-card-footer" : "workspace-dialog-footer"}>
           <button
             type="button"
             className="workspace-button"

@@ -3,12 +3,12 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type FormEvent,
 } from "react";
-import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { MetalWeight } from "./MetalWeight";
 import { isMetal, metalUnitLabel } from "../../lib/mobile-domain";
@@ -26,7 +26,7 @@ import { inventoryCopy } from "./inventory-copy";
 import { useStockPicker } from "./StockPicker";
 import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
 import { workspaceCopy } from "./copy";
-import { AmountLabel, Icon } from "./WorkspaceUI";
+import { AmountLabel, Button, Icon } from "./WorkspaceUI";
 import { EntryNote, OpenHawala, type TransferPeers } from "./EntryNote";
 import {
   CURRENCIES,
@@ -79,6 +79,7 @@ import {
   sharedPeriodCanSettle,
   sharedPeriodHistory,
 } from "./shared-tallies-model";
+import "./EntryHistory.css";
 import "./SharedTallies.css";
 
 type Props = {
@@ -117,7 +118,7 @@ function signedAmount(value: string, c: SharedTalliesCopy) {
   return {
     amount: money(amount),
     description: amount > 0n ? c.collect : amount < 0n ? c.pay : c.clear,
-    sign: amount > 0n ? "positive" : amount < 0n ? "negative" : "zero",
+    side: amount > 0n ? "collect" : amount < 0n ? "pay" : "even",
   };
 }
 function defaultDateTime(now: number) {
@@ -402,15 +403,22 @@ export function SharedTallies({
             </p>
           )}
         </div>
-        <Button
+        <BalanceCheck
+          ledger={ledger}
+          person={person}
+          periods={periods}
+          ready={!unavailable && !ledgerRefreshing && !error && !entryType && !action}
+        />
+        <button
           type="button"
-          variant="ghost"
-          size="sm"
+          className="workspace-button icon-only"
+          aria-label={c.refresh}
+          title={c.refresh}
           disabled={!online || busy || loading}
           onClick={() => void refreshBoth()}
         >
-          {c.refresh}
-        </Button>
+          <Icon name="refresh" />
+        </button>
       </div>
       {pendingInvitation && invitationState && (
         <div className="shared-invite-pending">
@@ -441,12 +449,6 @@ export function SharedTallies({
           )}
         </div>
       )}
-      <BalanceCheck
-        ledger={ledger}
-        person={person}
-        periods={periods}
-        ready={!unavailable && !ledgerRefreshing && !error && !entryType && !action}
-      />
       {!online && (
         <p className="shared-notice" role="status">
           {c.offline}
@@ -477,7 +479,9 @@ export function SharedTallies({
           <div className="shared-selectors">
             {currencies.length > 1 && (
               <div>
-                <label htmlFor={`${id}-currency`}>{c.currency}</label>
+                <label className="sr-only" htmlFor={`${id}-currency`}>
+                  {c.currency}
+                </label>
                 <SelectField
                   id={`${id}-currency`}
                   dir={lang === "en" ? "ltr" : "rtl"}
@@ -494,7 +498,9 @@ export function SharedTallies({
               </div>
             )}
             <div>
-              <label htmlFor={`${id}-period`}>{c.period}</label>
+              <label className="sr-only" htmlFor={`${id}-period`}>
+                {c.period}
+              </label>
               <SelectField
                 id={`${id}-period`}
                 dir={lang === "en" ? "ltr" : "rtl"}
@@ -513,10 +519,14 @@ export function SharedTallies({
             </div>
           </div>
           <div className="shared-balance-grid">
-            {cards.map((card) => {
+            {cards.map((card, index) => {
               const balance = signedAmount(card.value, c);
               return (
-                <div key={card.title} className={`shared-balance ${balance.sign}`}>
+                <div
+                  key={card.title}
+                  className={`shared-balance ${index ? "" : "money-paper"}`}
+                  data-side={balance.side}
+                >
                   <p>{card.title}</p>
                   <strong dir="ltr">
                     {balance.amount}
@@ -540,31 +550,23 @@ export function SharedTallies({
           {access?.append && tab!.closed_at_ms == null && !gold && isMetal(tab!.currency) ? (
             <GoldLink />
           ) : access?.append && tab!.closed_at_ms == null ? (
-            <div className="shared-actions">
-              <Button
-                type="button"
-                variant="brand"
-                disabled={unavailable || !!entryType || !!action}
-                onClick={() => {
-                  setSavedEntryID("");
-                  setEntryType("debt");
-                  setError("");
-                }}
-              >
-                <Icon name="up" /> {labels.outgoing}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={unavailable || !!entryType || !!action}
-                onClick={() => {
-                  setSavedEntryID("");
-                  setEntryType("payment");
-                  setError("");
-                }}
-              >
-                <Icon name="down" /> {labels.incoming}
-              </Button>
+            <div className="person-entry-actions">
+              {(["payment", "debt"] as const).map((type) => (
+                <button
+                  key={type}
+                  type="button"
+                  className={`workspace-button ${type === "debt" ? "gave" : "received"}`}
+                  disabled={unavailable || !!entryType || !!action}
+                  onClick={() => {
+                    setSavedEntryID("");
+                    setEntryType(type);
+                    setError("");
+                  }}
+                >
+                  <Icon name={type === "debt" ? "up" : "down"} />
+                  {type === "debt" ? labels.outgoing : labels.incoming}
+                </button>
+              ))}
             </div>
           ) : (
             <p className="shared-notice">{c.viewOnly}</p>
@@ -573,6 +575,7 @@ export function SharedTallies({
             <SharedEntryForm
               key={tab!.id}
               vaultID={ledger.vault_id}
+              person={person.name}
               tab={tab!}
               type={entryType}
               label={entryType === "debt" ? labels.outgoing : labels.incoming}
@@ -584,10 +587,12 @@ export function SharedTallies({
                 mutationActive &&
                 (gold || !isMetal(tab!.currency))
               }
-              onCancel={() => {
+              onCancel={(uncertain) => {
                 onPendingChange?.(hasPendingWebWrite());
                 setEntryType(null);
                 setError("");
+                // The save may have reached the server after all.
+                if (uncertain) void refreshBoth();
               }}
               onSave={async (request, upload, confirmed) => {
                 let uploaded = false;
@@ -626,28 +631,27 @@ export function SharedTallies({
                 mutate={mutate}
               />
             )}
-          {error && (
+          {error && !entryType && !action && (
             <p className="shared-error" role="alert">
               {error}
             </p>
           )}
           <div className="shared-history-title">
             <h4>{c.history}</h4>
-            <Button
+            <button
               type="button"
-              variant="ghost"
-              size="sm"
+              className="workspace-button collapsible"
               disabled={loading || readError || busy}
               title={c.exportHelp}
               onClick={exportHistory}
             >
-              {c.export}
-            </Button>
+              <Icon name="download" />
+              <span className="workspace-button-text">{c.export}</span>
+            </button>
             {sharedPeriodCanSettle(selected, financial, pending) && (
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
                 disabled={unavailable || !!entryType || !!action}
                 onClick={() => {
                   settlementID.current = crypto.randomUUID();
@@ -660,10 +664,20 @@ export function SharedTallies({
             )}
           </div>
           {action && (
-            <form
-              className="shared-action-confirm"
-              onSubmit={(event) => {
-                event.preventDefault();
+            <SharedActionDialog
+              action={action}
+              tab={tab!}
+              busy={busy}
+              disabled={unavailable}
+              error={error}
+              reason={reason}
+              onReason={setReason}
+              onCancel={() => {
+                setAction(null);
+                setReason("");
+                setError("");
+              }}
+              onConfirm={() => {
                 if (unavailable) return;
                 if (action.kind === "dispute")
                   run((signal) =>
@@ -675,145 +689,156 @@ export function SharedTallies({
                   run((signal) => settleWebTab(tab!, settlementID.current!, signal));
                 else run((signal) => closeWebSharedAccount(tab!, signal));
               }}
-            >
-              <strong>
-                {action.kind === "void"
-                  ? c.confirmWithdraw
-                  : action.kind === "settle"
-                    ? c.settle
-                    : action.kind === "close"
-                      ? c.close
-                      : c.confirmDispute}
-              </strong>
-              <p>
-                {action.kind === "void"
-                  ? c.withdrawHelp
-                  : action.kind === "settle"
-                    ? c.settleHelp
-                    : action.kind === "close"
-                      ? c.closeHelp
-                      : `${money(minorUnits(action.entry.amount))} ${metalUnitLabel(tab!.currency)}`}
-              </p>
-              {action.kind === "dispute" && (
-                <label>
-                  {c.reason}
-                  <Input
-                    value={reason}
-                    disabled={busy}
-                    maxLength={300}
-                    onChange={(event) => setReason(event.target.value)}
-                  />
-                </label>
-              )}
-              <div className="shared-actions">
-                <Button type="submit" variant="brand" disabled={unavailable}>
-                  {busy
-                    ? c.saving
-                    : action.kind === "void"
-                      ? c.withdraw
-                      : action.kind === "settle"
-                        ? c.settle
-                        : action.kind === "close"
-                          ? c.confirmClose
-                          : c.confirmDispute}
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => {
-                    setAction(null);
-                    setReason("");
-                    setError("");
-                  }}
-                >
-                  {c.cancel}
-                </Button>
-              </div>
-            </form>
+            />
           )}
-          <ol className="shared-history">
-            {history.length === 0 && <li className="shared-notice">{c.empty}</li>}
-            {history.map((item) => {
-              if (item.kind === "settlement")
-                return (
-                  <li key={`settlement:${item.settlement.id}`} className="shared-settlement">
-                    <span>{c.settled}</span>
-                    <time>{date(item.settlement.settled_at_ms)}</time>
-                    {item.settlement.actor_name && <small>{item.settlement.actor_name}</small>}
-                  </li>
+          <div className="entry-history shared-history">
+            <ol className="entry-history-list entry-history-records">
+              {history.length === 0 && <li className="entry-history-empty">{c.empty}</li>}
+              {history.map((item) => {
+                if (item.kind === "settlement")
+                  return (
+                    <li key={`settlement:${item.settlement.id}`} className="shared-settlement">
+                      <span>{c.settled}</span>
+                      <time>{date(item.settlement.settled_at_ms)}</time>
+                      {item.settlement.actor_name && <small>{item.settlement.actor_name}</small>}
+                    </li>
+                  );
+                const entry = item.entry;
+                const cancelled = entry.kind === "void" || entry.voided_by_entry_id != null;
+                const gave = (entry.direction === "a_to_b" ? "a" : "b") === tab!.you;
+                const status = cancelled
+                  ? c.voided
+                  : entry.status === "pending"
+                    ? c.pendingStatus
+                    : entry.status === "accepted"
+                      ? c.accepted
+                      : entry.status === "recorded"
+                        ? c.recordedStatus
+                        : c.disputed;
+                const { review: canReview, void: canVoid } = sharedEntryActions(
+                  tab!,
+                  entry,
+                  throughSeq,
                 );
-              const entry = item.entry;
-              const cancelled = entry.kind === "void" || entry.voided_by_entry_id != null;
-              const gave = (entry.direction === "a_to_b" ? "a" : "b") === tab!.you;
-              const status = cancelled
-                ? c.voided
-                : entry.status === "pending"
-                  ? c.pendingStatus
-                  : entry.status === "accepted"
-                    ? c.accepted
-                    : entry.status === "recorded"
-                      ? c.recordedStatus
-                      : c.disputed;
-              const { review: canReview, void: canVoid } = sharedEntryActions(
-                tab!,
-                entry,
-                throughSeq,
-              );
-              return (
-                <li
-                  key={entry.id}
-                  className={`shared-history-entry ${cancelled ? "is-cancelled" : ""}`}
-                >
-                  <div className="shared-entry-summary">
-                    <div>
-                      <strong>
-                        {entry.kind === "opening"
-                          ? entry.status === "pending"
-                            ? c.proposal
-                            : c.opening
-                          : entry.kind === "void"
-                            ? c.void
-                            : gave
-                              ? c.gave
-                              : c.received}
-                      </strong>
-                      <time>{date(entry.occurred_at_ms)}</time>
-                    </div>
-                    <div className={`shared-entry-amount ${gave ? "positive" : "negative"}`}>
-                      <strong dir="ltr">
+                const canStock =
+                  gold &&
+                  !cancelled &&
+                  entry.kind === "entry" &&
+                  entry.created_by === tab!.you &&
+                  tab!.closed_at_ms == null &&
+                  entry.seq > throughSeq &&
+                  ["owner", "editor", "manager"].includes(ledger.role);
+                return (
+                  <li
+                    key={entry.id}
+                    className={`entry-history-row shared-entry ${cancelled ? "is-cancelled" : ""}`}
+                  >
+                    <span
+                      className={`entry-history-direction ${gave ? "is-given" : "is-received"}`}
+                      aria-hidden="true"
+                    >
+                      <Icon name={gave ? "up" : "down"} />
+                    </span>
+                    <strong className="entry-history-title">
+                      {entry.kind === "opening"
+                        ? entry.status === "pending"
+                          ? c.proposal
+                          : c.opening
+                        : entry.kind === "void"
+                          ? c.void
+                          : gave
+                            ? c.gave
+                            : c.received}
+                    </strong>
+                    <time dateTime={new Date(entry.occurred_at_ms).toISOString()}>
+                      {date(entry.occurred_at_ms)}
+                    </time>
+                    <strong className={`entry-history-amount ${gave ? "is-given" : "is-received"}`}>
+                      <bdi dir="ltr">
                         {money(minorUnits(entry.amount))}{" "}
                         <small>{metalUnitLabel(tab!.currency)}</small>
-                      </strong>
-                      <span className={`shared-status status-${cancelled ? "void" : entry.status}`}>
+                      </bdi>
+                    </strong>
+                    <div className="entry-history-tools">
+                      <span
+                        className="shared-status"
+                        data-status={cancelled ? "void" : entry.status}
+                      >
                         {status}
                       </span>
+                      {media.button(entry.id)}
                     </div>
-                  </div>
-                  {entry.note && (
-                    <p className="shared-entry-note" dir="auto">
-                      {entry.note}
-                    </p>
-                  )}
-                  {media.button(entry.id)}
-                  {gold &&
-                    !cancelled &&
-                    entry.kind === "entry" &&
-                    entry.created_by === tab!.you &&
-                    tab!.closed_at_ms == null &&
-                    entry.seq > throughSeq &&
-                    ["owner", "editor", "manager"].includes(ledger.role) && (
-                      <div className="shared-actions">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          disabled={unavailable || !!entryType || !!action}
-                          onClick={() => setEditingStock(entry.id)}
-                        >
-                          <Icon name="inventory" /> {inventoryCopy[lang].title}
-                        </Button>
-                        {editingStock === entry.id && (
+                    <div className="entry-history-note">
+                      {entry.note && <p dir="auto">{entry.note}</p>}
+                      <p className="shared-entry-evidence">
+                        {c.by} · {entry.author_name || partyName(tab!, entry.created_by, c)}
+                        {entry.author_member_role ? ` · ${entry.author_member_role}` : ""}
+                      </p>
+                      {entry.reviewer_name && (
+                        <p className="shared-entry-evidence">
+                          {c.reviewedBy} · {entry.reviewer_name}
+                          {entry.reviewer_member_role ? ` · ${entry.reviewer_member_role}` : ""}
+                        </p>
+                      )}
+                      {entry.dispute_reason && <p dir="auto">{entry.dispute_reason}</p>}
+                    </div>
+                    {(canReview || canVoid || canStock) && (
+                      <div className="shared-actions shared-entry-actions">
+                        {canReview && (
+                          <>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="brand"
+                              disabled={unavailable || !!entryType || !!action}
+                              onClick={() =>
+                                run((signal) =>
+                                  acceptWebTabEntry(tab!, entry.id, entry.rev, signal),
+                                )
+                              }
+                            >
+                              {c.accept}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={unavailable || !!entryType || !!action}
+                              onClick={() => {
+                                setAction({ kind: "dispute", entry });
+                                setError("");
+                              }}
+                            >
+                              {c.dispute}
+                            </Button>
+                          </>
+                        )}
+                        {canVoid && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            disabled={unavailable || !!entryType || !!action}
+                            onClick={() => {
+                              setAction({ kind: "void", entry });
+                              setError("");
+                            }}
+                          >
+                            {c.withdraw}
+                          </Button>
+                        )}
+                        {canStock && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={unavailable || !!entryType || !!action}
+                            onClick={() => setEditingStock(entry.id)}
+                          >
+                            <Icon name="inventory" /> {inventoryCopy[lang].title}
+                          </Button>
+                        )}
+                        {canStock && editingStock === entry.id && (
                           <SharedStockDialog
                             key={entry.id}
                             entry={entry}
@@ -830,70 +855,11 @@ export function SharedTallies({
                         )}
                       </div>
                     )}
-                  <p className="shared-entry-evidence">
-                    {c.by} · {entry.author_name || partyName(tab!, entry.created_by, c)}
-                    {entry.author_member_role ? ` · ${entry.author_member_role}` : ""}
-                  </p>
-                  {entry.reviewer_name && (
-                    <p className="shared-entry-evidence">
-                      {c.reviewedBy} · {entry.reviewer_name}
-                      {entry.reviewer_member_role ? ` · ${entry.reviewer_member_role}` : ""}
-                    </p>
-                  )}
-                  {entry.dispute_reason && (
-                    <p className="shared-entry-note" dir="auto">
-                      {entry.dispute_reason}
-                    </p>
-                  )}
-                  {(canReview || canVoid) && (
-                    <div className="shared-actions">
-                      {canReview && (
-                        <>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="brand"
-                            disabled={unavailable || !!entryType || !!action}
-                            onClick={() =>
-                              run((signal) => acceptWebTabEntry(tab!, entry.id, entry.rev, signal))
-                            }
-                          >
-                            {c.accept}
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={unavailable || !!entryType || !!action}
-                            onClick={() => {
-                              setAction({ kind: "dispute", entry });
-                              setError("");
-                            }}
-                          >
-                            {c.dispute}
-                          </Button>
-                        </>
-                      )}
-                      {canVoid && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          disabled={unavailable || !!entryType || !!action}
-                          onClick={() => {
-                            setAction({ kind: "void", entry });
-                            setError("");
-                          }}
-                        >
-                          {c.withdraw}
-                        </Button>
-                      )}
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
           <PrivateHistory
             peers={peers}
             ledger={ledger}
@@ -905,11 +871,15 @@ export function SharedTallies({
           />
           {access?.manage && tab!.closed_at_ms == null && (
             <details
-              className="shared-management"
+              className="person-details shared-management"
               open={manageOpen}
               onToggle={(event) => setManageOpen(event.currentTarget.open)}
             >
-              <summary>{c.manage}</summary>
+              <summary>
+                <Icon name="settings" />
+                {c.manage}
+                <Icon name="chevron" />
+              </summary>
               <div className="shared-actions">
                 {tab!.you === "a" && webInvitationState(tab!) !== "declined" && (
                   <Button
@@ -1125,6 +1095,7 @@ function SharedStockDialog({
 }
 function SharedEntryForm({
   vaultID,
+  person,
   tab,
   type,
   label,
@@ -1134,6 +1105,7 @@ function SharedEntryForm({
   onCancel,
 }: {
   vaultID: string;
+  person: string;
   tab: WebTab;
   type: "debt" | "payment";
   label: string;
@@ -1144,7 +1116,7 @@ function SharedEntryForm({
     upload: (entryID: string) => Promise<boolean>,
     confirmed: boolean,
   ) => Promise<void>;
-  onCancel: () => void;
+  onCancel: (uncertain: boolean) => void;
 }) {
   const { lang } = useI18n();
   const c = sharedTalliesCopy[lang];
@@ -1174,6 +1146,16 @@ function SharedEntryForm({
   const [linkError, setLinkError] = useState<"partial" | "failedLink" | null>(null);
   const request = useRef<Parameters<typeof onSave>[0] | null>(null);
   const submitting = useRef(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    element?.querySelector<HTMLInputElement>("input")?.focus();
+    return () => element?.close();
+  }, []);
+  function dismiss() {
+    if (!submitting.current && !busy) onCancel(uncertain);
+  }
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (submitting.current || busy || media.busy || media.needsPro || !online) return;
@@ -1241,108 +1223,239 @@ function SharedEntryForm({
     }
   }
   return (
-    <form
-      className="shared-entry-form"
-      onSubmit={submit}
-      aria-label={`${c.add} · ${label}`}
+    <dialog
+      ref={dialog}
+      className="workspace-dialog"
+      data-editor="entry"
+      data-keep={uncertain || confirmed}
+      aria-labelledby={`${id}-title`}
+      onCancel={(event) => {
+        event.preventDefault();
+        dismiss();
+      }}
     >
-      <h4>{label}</h4>
-      <div className="shared-form-fields">
-        <div>
-          <label htmlFor={`${id}-amount`}>
+      <form onSubmit={submit}>
+        <div className="workspace-dialog-heading">
+          <div>
+            <h2 id={`${id}-title`}>{label}</h2>
+            <p className="workspace-dialog-person">
+              <bdi dir="auto">{person}</bdi>
+            </p>
+          </div>
+          <button
+            type="button"
+            className="workspace-icon-button"
+            aria-label={media.c.close}
+            disabled={busy}
+            onClick={dismiss}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
+        <fieldset disabled={busy || uncertain || confirmed}>
+          <label className="workspace-entry-amount">
             <AmountLabel currency={metalUnitLabel(tab.currency)}>{c.amount}</AmountLabel>
+            <input
+              inputMode="decimal"
+              dir="ltr"
+              placeholder="0.00"
+              maxLength={16}
+              autoComplete="off"
+              required
+              value={amount}
+              onChange={(event) => stock.manualAmount(event.target.value)}
+            />
           </label>
-          <Input
-            id={`${id}-amount`}
-            inputMode="decimal"
-            dir="ltr"
-            required
-            value={amount}
-            disabled={busy || uncertain || confirmed}
-            onChange={(event) => stock.manualAmount(event.target.value)}
-          />
+          {gold && (
+            <MetalWeight
+              key={tab.currency}
+              code={tab.currency}
+              amount={amount}
+              disabled={busy || uncertain || confirmed}
+              onApply={stock.manualAmount}
+            />
+          )}
+          {canClassifyReceipt(type, tab.currency, !!stock.lines.length) && (
+            <ReceiptMethodPicker
+              value={method}
+              onChange={setMethod}
+              disabled={busy || uncertain || confirmed}
+            />
+          )}
+          {stock.picker}
+          <label>
+            {c.date}
+            <input
+              type="datetime-local"
+              dir="ltr"
+              required
+              value={occurred}
+              onChange={(event) => setOccurred(event.target.value)}
+            />
+          </label>
+          <label>
+            {c.note}
+            <textarea
+              value={note}
+              rows={2}
+              maxLength={500}
+              onChange={(event) => setNote(event.target.value)}
+            />
+          </label>
+        </fieldset>
+        <div className="shared-form-media">
+          <MediaPicker media={media} disabled={busy || uncertain} retryOnly={confirmed} />
         </div>
-        <div>
-          <label htmlFor={`${id}-date`}>{c.date}</label>
-          <Input
-            id={`${id}-date`}
-            type="datetime-local"
-            dir="ltr"
-            required
-            value={occurred}
-            disabled={busy || uncertain || confirmed}
-            onChange={(event) => setOccurred(event.target.value)}
-          />
+        {confirmed && !busy && (
+          <p role="status" className="workspace-dialog-description">
+            {linkError ? t[linkError] : media.c.savedPartial}
+          </p>
+        )}
+        {uncertain && (
+          <p role="status" className="workspace-dialog-description">
+            {c.uncertain}
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="workspace-form-error">
+            {error}
+          </p>
+        )}
+        <div className="workspace-dialog-footer">
+          <Button type="button" disabled={busy} onClick={dismiss}>
+            {confirmed || uncertain ? media.c.close : c.cancel}
+          </Button>
+          <Button
+            type="submit"
+            variant="brand"
+            disabled={
+              busy ||
+              media.busy ||
+              media.needsPro ||
+              !online ||
+              (linkError === "failedLink" && !media.drafts.length)
+            }
+          >
+            {busy
+              ? c.saving
+              : confirmed
+                ? linkError === "partial"
+                  ? c.retry
+                  : media.c.retry
+                : uncertain
+                  ? c.retry
+                  : c.save}
+          </Button>
         </div>
-      </div>
-      {gold && (
-        <MetalWeight
-          key={tab.currency}
-          code={tab.currency}
-          amount={amount}
-          disabled={busy || uncertain || confirmed}
-          onApply={stock.manualAmount}
-        />
-      )}
-      {canClassifyReceipt(type, tab.currency, !!stock.lines.length) && (
-        <ReceiptMethodPicker
-          value={method}
-          onChange={setMethod}
-          disabled={busy || uncertain || confirmed}
-        />
-      )}
-      {stock.picker}
-      <label htmlFor={`${id}-note`}>{c.note}</label>
-      <Input
-        id={`${id}-note`}
-        value={note}
-        maxLength={500}
-        disabled={busy || uncertain || confirmed}
-        onChange={(event) => setNote(event.target.value)}
-      />
-      <MediaPicker media={media} disabled={busy || uncertain} retryOnly={confirmed} />
-      {confirmed && !busy && (
-        <p role="status" className="shared-notice">
-          {linkError ? t[linkError] : media.c.savedPartial}
-        </p>
-      )}
-      {uncertain && (
-        <p role="status" className="shared-notice">
-          {c.uncertain}
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="shared-error">
-          {error}
-        </p>
-      )}
-      <div className="shared-actions">
-        <Button
-          type="submit"
-          variant="brand"
-          disabled={
-            busy ||
-            media.busy ||
-            media.needsPro ||
-            !online ||
-            (linkError === "failedLink" && !media.drafts.length)
-          }
-        >
-          {busy
-            ? c.saving
-            : confirmed
-              ? linkError === "partial"
-                ? c.retry
-                : media.c.retry
-              : uncertain
-                ? c.retry
-                : c.save}
-        </Button>
-        <Button type="button" variant="ghost" disabled={busy || uncertain} onClick={onCancel}>
-          {confirmed ? media.c.close : c.cancel}
-        </Button>
-      </div>
-    </form>
+      </form>
+    </dialog>
+  );
+}
+
+function SharedActionDialog({
+  action,
+  tab,
+  busy,
+  disabled,
+  error,
+  reason,
+  onReason,
+  onCancel,
+  onConfirm,
+}: {
+  action: ReviewAction;
+  tab: WebTab;
+  busy: boolean;
+  disabled: boolean;
+  error: string;
+  reason: string;
+  onReason: (reason: string) => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const { lang } = useI18n();
+  const c = sharedTalliesCopy[lang];
+  const close = workspaceCopy[lang].close;
+  const id = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    element?.querySelector<HTMLInputElement>("input")?.focus();
+    return () => element?.close();
+  }, []);
+  const text = {
+    dispute: { title: c.confirmDispute, confirm: c.confirmDispute },
+    void: { title: c.confirmWithdraw, confirm: c.withdraw, help: c.withdrawHelp },
+    settle: { title: c.settle, confirm: c.settle, help: c.settleHelp },
+    close: { title: c.close, confirm: c.confirmClose, help: c.closeHelp },
+  }[action.kind] as { title: string; confirm: string; help?: string };
+  return (
+    <dialog
+      ref={dialog}
+      className="workspace-dialog"
+      aria-labelledby={`${id}-title`}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) onCancel();
+      }}
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          onConfirm();
+        }}
+      >
+        <div className="workspace-dialog-heading">
+          <h2 id={`${id}-title`}>{text.title}</h2>
+          <button
+            type="button"
+            className="workspace-icon-button"
+            aria-label={close}
+            disabled={busy}
+            onClick={onCancel}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
+        {text.help && <p className="workspace-dialog-description">{text.help}</p>}
+        {"entry" in action && (
+          <p className="shared-action-amount">
+            <bdi dir="ltr">
+              {money(minorUnits(action.entry.amount))} {metalUnitLabel(tab.currency)}
+            </bdi>
+          </p>
+        )}
+        {action.kind === "dispute" && (
+          <label>
+            {c.reason}
+            <input
+              value={reason}
+              disabled={busy}
+              maxLength={300}
+              onChange={(event) => onReason(event.target.value)}
+            />
+          </label>
+        )}
+        {error && (
+          <p role="alert" className="workspace-form-error">
+            {error}
+          </p>
+        )}
+        <div className="workspace-dialog-footer">
+          <Button type="button" disabled={busy} onClick={onCancel}>
+            {c.cancel}
+          </Button>
+          <Button
+            type="submit"
+            variant={action.kind === "settle" ? "brand" : "destructive"}
+            disabled={disabled}
+          >
+            {busy ? c.saving : text.confirm}
+          </Button>
+        </div>
+      </form>
+    </dialog>
   );
 }
 
@@ -1381,57 +1494,84 @@ function PrivateHistory({
   );
   if (!rows.length) return null;
   return (
-    <details className="shared-private-history">
+    <details className="person-details shared-private-history">
       <summary>
-        {c.privateHistory} · {rows.length}
+        <Icon name="book" />
+        {c.privateHistory}
+        <span className="workspace-tally">{rows.length}</span>
+        <Icon name="chevron" />
       </summary>
-      <p>{c.privateHelp}</p>
       {media.dialog}
-      <ol>
-        {rows.map((entry) => (
-          <li key={entry.id}>
-            <span>
-              {entry.type === "debt" ? c.gave : c.received}
-              <time>{localDateValue(entry.created_at)}</time>
-            </span>
-            <strong dir="ltr">
-              {money(minorUnits(entry.amount_afn))} {metalUnitLabel(currency)}
-            </strong>
-            {entry.disputed_at != null && (
-              <p className="shared-status status-disputed">{c.disputed}</p>
-            )}
-            {entry.settled_at != null && <p className="shared-status">{c.settled}</p>}
-            <EntryNote entry={entry} peers={peers} />
-            {media.button(entry.id)}
-            {!entry.read_only && !entry.transfer_id && !entry.hawala_id && (onEdit || onDelete) && (
-              <div className="shared-actions">
-                {onEdit && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={disabled}
-                    onClick={() => onEdit(entry)}
-                  >
-                    {c.edit}
-                  </Button>
-                )}
-                {onDelete && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={disabled}
-                    onClick={() => onDelete(entry)}
-                  >
-                    {c.remove}
-                  </Button>
-                )}
-              </div>
-            )}
-          </li>
-        ))}
-      </ol>
+      <div className="person-details-content entry-history">
+        <p className="shared-notice">{c.privateHelp}</p>
+        <ol className="entry-history-list entry-history-records">
+          {rows.map((entry) => {
+            const gave = entry.type === "debt";
+            return (
+              <li key={entry.id} className="entry-history-row">
+                <span
+                  className={`entry-history-direction ${gave ? "is-given" : "is-received"}`}
+                  aria-hidden="true"
+                >
+                  <Icon name={gave ? "up" : "down"} />
+                </span>
+                <strong className="entry-history-title">{gave ? c.gave : c.received}</strong>
+                <time>{localDateValue(entry.created_at)}</time>
+                <div className="entry-history-note">
+                  <EntryNote entry={entry} peers={peers} />
+                  {(entry.disputed_at != null || entry.settled_at != null) && (
+                    <div className="entry-history-tags">
+                      {entry.disputed_at != null && (
+                        <span className="is-disputed">{c.disputed}</span>
+                      )}
+                      {entry.settled_at != null && <span>{c.settled}</span>}
+                    </div>
+                  )}
+                </div>
+                <strong className={`entry-history-amount ${gave ? "is-given" : "is-received"}`}>
+                  <bdi dir="ltr">
+                    {money(minorUnits(entry.amount_afn))} <small>{metalUnitLabel(currency)}</small>
+                  </bdi>
+                </strong>
+                <div className="entry-history-tools">
+                  {media.button(entry.id)}
+                  {!entry.read_only &&
+                    !entry.transfer_id &&
+                    !entry.hawala_id &&
+                    (onEdit || onDelete) && (
+                      <div className="entry-history-controls">
+                        {onEdit && (
+                          <button
+                            type="button"
+                            className="workspace-icon-button"
+                            aria-label={c.edit}
+                            title={c.edit}
+                            disabled={disabled}
+                            onClick={() => onEdit(entry)}
+                          >
+                            <Icon name="edit" />
+                          </button>
+                        )}
+                        {onDelete && (
+                          <button
+                            type="button"
+                            className="workspace-icon-button"
+                            aria-label={c.remove}
+                            title={c.remove}
+                            disabled={disabled}
+                            onClick={() => onDelete(entry)}
+                          >
+                            <Icon name="trash" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
     </details>
   );
 }

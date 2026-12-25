@@ -1,11 +1,10 @@
 import * as Popover from "@radix-ui/react-popover";
+import * as Tooltip from "@radix-ui/react-tooltip";
 import {
   ArrowUpRight,
   Check,
-  ChevronRight,
-  ChevronsUpDown,
   CircleUserRound,
-  CreditCard,
+  Gem,
   Globe2,
   LogOut,
   Plus,
@@ -13,14 +12,17 @@ import {
   Settings2,
   Smartphone,
   Store,
+  Users,
 } from "lucide-react";
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useI18n, type Lang } from "../../lib/i18n";
 import type { WebSession } from "../../lib/web-auth";
 import type { WebVault } from "../../lib/web-ledger";
 import { WEB_ROUTES } from "../../lib/web-routes";
 import { workspaceCopy } from "./copy";
+import { MenuSheet, usePanel, type Panel } from "./MenuSheet";
+import { settingsCopy } from "./settings-navigation";
 import { webProfileCopy } from "./web-profile-copy";
 import { initials, navigationCopy, roleLabel } from "./workspace-navigation";
 
@@ -41,36 +43,73 @@ export type AccountProps = {
   onSignOut: () => void;
 };
 
-type AttachedBookPickerProps = BookPickerProps & {
-  logos?: ReadonlyMap<string, string>;
-  settingsPath?: string;
-  dock?: boolean;
+type RailMenuProps = {
+  // Mouse users get the name on hover. Touch opens the menu, which has it.
+  hint?: string;
+  onNavigate?: () => void;
 };
+type AttachedBookPickerProps = BookPickerProps &
+  RailMenuProps & {
+    logos?: ReadonlyMap<string, string>;
+    settingsPath?: string;
+    membersPath?: string;
+  };
 
-// Native buttons retain their Tab order. Arrow keys also move through a long
-// book list without changing the selected book until Enter or Space.
-function stepThrough(event: KeyboardEvent<HTMLDivElement>) {
-  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-  const options = Array.from(
-    event.currentTarget.querySelectorAll<HTMLElement>("button:enabled, a[href], input"),
+function RailMenu({
+  label,
+  hint,
+  panel,
+  trigger,
+  className,
+  align,
+  onOpenAutoFocus,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  panel: Panel;
+  trigger: ReactElement;
+  className: string;
+  align: "start" | "end";
+  onOpenAutoFocus?: (event: Event) => void;
+  children: ReactNode;
+}) {
+  const { isRTL } = useI18n();
+  const side = isRTL ? "left" : "right";
+  const button = <Popover.Trigger asChild>{trigger}</Popover.Trigger>;
+  return (
+    <MenuSheet
+      label={label}
+      panel={panel}
+      side={side}
+      align={align}
+      className={className}
+      onOpenAutoFocus={onOpenAutoFocus}
+      trigger={
+        hint ? (
+          <Tooltip.Root>
+            <Tooltip.Trigger asChild>{button}</Tooltip.Trigger>
+            {!panel.open && (
+              <Tooltip.Portal>
+                <Tooltip.Content
+                  className="nav-hint"
+                  side={side}
+                  sideOffset={8}
+                  collisionPadding={8}
+                >
+                  <bdi>{hint}</bdi>
+                </Tooltip.Content>
+              </Tooltip.Portal>
+            )}
+          </Tooltip.Root>
+        ) : (
+          button
+        )
+      }
+    >
+      {children}
+    </MenuSheet>
   );
-  if (!options.length) return;
-  event.preventDefault();
-  const offset = event.key === "ArrowDown" ? 1 : -1;
-  const focused = options.indexOf(event.target as HTMLElement);
-  const position = focused < 0 ? (offset === 1 ? -1 : 0) : focused;
-  options[(position + offset + options.length) % options.length].focus();
-}
-
-function usePanel() {
-  const [open, setOpen] = useState(false);
-  const button = useRef<HTMLButtonElement>(null);
-  function dismiss() {
-    // Give the next dialog a stable return target before this panel unmounts.
-    button.current?.focus({ preventScroll: true });
-    setOpen(false);
-  }
-  return { open, setOpen, button, dismiss };
 }
 
 function BookIcon({ book, logo }: { book?: WebVault; logo?: string }) {
@@ -129,12 +168,14 @@ export function BookPicker({
   onCreate,
   logos,
   settingsPath,
-  dock = false,
+  membersPath,
+  hint,
+  onNavigate,
 }: AttachedBookPickerProps) {
-  const { lang, isRTL } = useI18n();
+  const { lang } = useI18n();
   const c = workspaceCopy[lang];
   const text = navigationCopy[lang];
-  const panel = usePanel();
+  const panel = usePanel(onNavigate);
   const [query, setQuery] = useState("");
   const current = books.find((book) => book.vault_id === selected);
   const matching = books.filter((book) =>
@@ -146,118 +187,116 @@ export function BookPicker({
     onSelect(id);
   }
   return (
-    <Popover.Root
-      open={panel.open}
-      onOpenChange={(open) => {
-        if (open) setQuery("");
-        panel.setOpen(open);
+    <RailMenu
+      label={c.kaatas}
+      hint={hint}
+      className="nav-books"
+      align="start"
+      panel={{
+        ...panel,
+        change: (open) => {
+          if (open) setQuery("");
+          panel.change(open);
+        },
+      }}
+      trigger={
+        <button
+          type="button"
+          ref={panel.button}
+          className="nav-book"
+          aria-label={label}
+          disabled={switchDisabled || (!books.length && createDisabled)}
+          data-nav-books=""
+        >
+          <BookIcon book={current} logo={current && logos?.get(current.vault_id)} />
+        </button>
+      }
+      onOpenAutoFocus={(event) => {
+        const target = (event.target as HTMLElement).querySelector<HTMLElement>(
+          "input, [aria-current=true]",
+        );
+        if (target) {
+          event.preventDefault();
+          target.focus();
+        }
       }}
     >
-      <Popover.Trigger
-        ref={panel.button}
-        className="nav-book"
-        aria-label={label}
-        title={label}
-        disabled={switchDisabled || (!books.length && createDisabled)}
-        data-nav-books=""
-      >
-        {current ? (
-          <BookName book={current} logo={logos?.get(current.vault_id)} />
-        ) : (
-          <>
-            <BookIcon />
-            <span className="nav-identity">{c.kaatas}</span>
-          </>
-        )}
-        <ChevronsUpDown className="nav-toggle-icon" aria-hidden="true" />
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content
-          className="nav-popover nav-books"
-          dir={isRTL ? "rtl" : "ltr"}
-          aria-label={c.kaatas}
-          align={isRTL ? "end" : "start"}
-          side={dock ? (isRTL ? "left" : "right") : "bottom"}
-          sideOffset={6}
-          collisionPadding={10}
-          onKeyDown={stepThrough}
-          onCloseAutoFocus={(event) => event.preventDefault()}
-          onEscapeKeyDown={panel.dismiss}
-          onOpenAutoFocus={(event) => {
-            const target = (event.target as HTMLElement).querySelector<HTMLElement>(
-              "input, [aria-current=true]",
-            );
-            if (target) {
-              event.preventDefault();
-              target.focus();
-            }
-          }}
-        >
-          {current && settingsPath && (
-            <div className="nav-book-shortcuts">
-              <Link className="nav-menu-row" to={settingsPath} onClick={panel.dismiss}>
+      {current && (
+        <>
+          <div className="nav-person">
+            <BookName book={current} logo={logos?.get(current.vault_id)} />
+          </div>
+          {settingsPath && (
+            <div className="nav-shortcuts">
+              <Link className="nav-shortcut" to={settingsPath} onClick={panel.leave}>
                 <Settings2 />
-                {text.settings}
+                {settingsCopy[lang].settings}
               </Link>
-            </div>
-          )}
-          <h2>{c.kaatas}</h2>
-          {books.length > 5 && (
-            <label className="nav-book-search">
-              <Search />
-              <input
-                type="search"
-                placeholder={text.search}
-                aria-label={text.search}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={(event) => {
-                  if (
-                    event.key === "Enter" &&
-                    !event.nativeEvent.isComposing &&
-                    matching.length === 1
-                  ) {
-                    // Enter must not activate the trigger when focus returns to it.
-                    event.preventDefault();
-                    select(matching[0].vault_id);
-                  }
-                }}
-              />
-            </label>
-          )}
-          {!!books.length && (
-            <div className="nav-book-list">
-              {matching.map((book) => (
-                <button
-                  key={book.vault_id}
-                  type="button"
-                  className="nav-menu-row"
-                  aria-current={book.vault_id === selected || undefined}
-                  onClick={() => select(book.vault_id)}
-                >
-                  <BookName book={book} logo={logos?.get(book.vault_id)} />
-                  {book.vault_id === selected && <Check />}
-                </button>
-              ))}
-              {!matching.length && <p role="status">{text.empty}</p>}
+              {membersPath && (
+                <Link className="nav-shortcut" to={membersPath} onClick={panel.leave}>
+                  <Users />
+                  {settingsCopy[lang].members}
+                </Link>
+              )}
             </div>
           )}
           <div className="nav-menu-separator" />
-          <button
-            className="nav-menu-row"
-            type="button"
-            disabled={createDisabled}
-            onClick={() => {
-              panel.dismiss();
-              onCreate();
+        </>
+      )}
+      <h2>{c.kaatas}</h2>
+      {books.length > 5 && (
+        <label className="nav-book-search">
+          <Search />
+          <input
+            type="search"
+            placeholder={text.search}
+            aria-label={text.search}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (
+                event.key === "Enter" &&
+                !event.nativeEvent.isComposing &&
+                matching.length === 1
+              ) {
+                // Enter must not activate the trigger when focus returns to it.
+                event.preventDefault();
+                select(matching[0].vault_id);
+              }
             }}
-          >
-            <Plus />
-            {c.newKaata}
-          </button>
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
+          />
+        </label>
+      )}
+      {!!books.length && (
+        <div className="nav-book-list">
+          {matching.map((book) => (
+            <button
+              key={book.vault_id}
+              type="button"
+              className="nav-menu-row"
+              aria-current={book.vault_id === selected || undefined}
+              onClick={() => select(book.vault_id)}
+            >
+              <BookName book={book} logo={logos?.get(book.vault_id)} />
+              {book.vault_id === selected && <Check />}
+            </button>
+          ))}
+          {!matching.length && <p role="status">{text.empty}</p>}
+        </div>
+      )}
+      <button
+        className="nav-menu-row nav-create"
+        type="button"
+        disabled={createDisabled}
+        onClick={() => {
+          panel.dismiss();
+          onCreate();
+        }}
+      >
+        <Plus />
+        {c.newKaata}
+      </button>
+    </RailMenu>
   );
 }
 
@@ -272,18 +311,17 @@ export function AccountMenu({
   onSignOut,
   accountPath,
   accountActive = false,
-  workspace,
-  dock = false,
-}: AccountProps & {
-  accountPath?: string;
-  accountActive?: boolean;
-  workspace?: { book: WebVault; logo?: string; path: string; active?: boolean };
-  dock?: boolean;
-}) {
-  const { lang, isRTL, setLang, t } = useI18n();
+  hint,
+  onNavigate,
+}: AccountProps &
+  RailMenuProps & {
+    accountPath?: string;
+    accountActive?: boolean;
+  }) {
+  const { lang, setLang, t } = useI18n();
   const c = workspaceCopy[lang];
   const text = navigationCopy[lang];
-  const panel = usePanel();
+  const panel = usePanel(onNavigate);
   const name = user.name?.trim() || user.username || c.account;
   const contact = user.email || user.username || user.phone;
   const avatar = (
@@ -292,144 +330,112 @@ export function AccountMenu({
     </span>
   );
   return (
-    <Popover.Root open={panel.open} onOpenChange={panel.setOpen}>
-      <Popover.Trigger
-        ref={panel.button}
-        className="nav-account"
-        aria-label={name === c.account ? name : `${c.account} · ${name}`}
-        title={c.account}
-        data-nav-account=""
-        data-current={accountActive || workspace?.active || undefined}
-      >
+    <RailMenu
+      label={c.account}
+      hint={hint}
+      className="nav-account-panel"
+      align="end"
+      panel={panel}
+      trigger={
+        <button
+          type="button"
+          ref={panel.button}
+          className="nav-account"
+          aria-label={name === c.account ? name : `${c.account} · ${name}`}
+          data-nav-account=""
+          data-current={accountActive || undefined}
+        >
+          {avatar}
+        </button>
+      }
+    >
+      <div className="nav-person">
         {avatar}
-        <span className="nav-identity">
+        <div className="nav-identity">
           <strong>
             <bdi>{name}</bdi>
           </strong>
-          <small>{c.account}</small>
-        </span>
-        <ChevronsUpDown className="nav-toggle-icon" aria-hidden="true" />
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content
-          className="nav-popover nav-account-panel"
-          dir={isRTL ? "rtl" : "ltr"}
-          aria-label={c.account}
-          side={dock ? (isRTL ? "left" : "right") : "bottom"}
-          align={isRTL ? "end" : "start"}
-          sideOffset={7}
-          collisionPadding={10}
-          onKeyDown={stepThrough}
-          onEscapeKeyDown={panel.dismiss}
-          onCloseAutoFocus={(event) => event.preventDefault()}
+          {contact && (
+            <small>
+              <bdi>{contact}</bdi>
+            </small>
+          )}
+        </div>
+      </div>
+      <div className="nav-menu-separator" />
+      {accountPath && !profileDisabled ? (
+        <Link
+          className="nav-menu-row"
+          to={accountPath}
+          aria-current={accountActive ? "page" : undefined}
+          data-nav-profile=""
+          onClick={panel.leave}
         >
-          <div className="nav-person">
-            {avatar}
-            <div className="nav-identity">
-              <strong>
-                <bdi>{name}</bdi>
-              </strong>
-              {contact && (
-                <small>
-                  <bdi>{contact}</bdi>
-                </small>
-              )}
-            </div>
-          </div>
-          <div className="nav-menu-separator" />
-          {workspace && (
-            <>
-              <h2>{text.currentKaata}</h2>
-              <Link
-                className="nav-menu-row nav-account-workspace"
-                to={workspace.path}
-                aria-label={`${text.settings} · ${workspace.book.name}`}
-                aria-current={workspace.active ? "page" : undefined}
-                data-nav-workspace-settings=""
-                onClick={panel.dismiss}
-              >
-                <BookName book={workspace.book} logo={workspace.logo} detail={text.settings} />
-                <ChevronRight className="nav-end" />
-              </Link>
-              <div className="nav-menu-separator" />
-            </>
-          )}
-          <h2>{text.accountSettings}</h2>
-          {accountPath && !profileDisabled ? (
-            <Link
-              className="nav-menu-row"
-              to={accountPath}
-              aria-current={accountActive ? "page" : undefined}
-              data-nav-profile=""
-              onClick={panel.dismiss}
-            >
-              <CircleUserRound />
-              {webProfileCopy[lang].title}
-            </Link>
-          ) : (
+          <CircleUserRound />
+          {webProfileCopy[lang].title}
+        </Link>
+      ) : (
+        <button
+          className="nav-menu-row"
+          type="button"
+          data-nav-profile=""
+          disabled={profileDisabled}
+          onClick={() => {
+            panel.leave();
+            onProfile();
+          }}
+        >
+          <CircleUserRound />
+          {webProfileCopy[lang].title}
+        </button>
+      )}
+      <Link
+        className="nav-menu-row"
+        to={WEB_ROUTES.subscription}
+        aria-haspopup="dialog"
+        onClick={panel.leave}
+      >
+        <Gem />
+        {plan === "free" ? text.upgrade : text.manage}
+        {plan === "active" && <span className="nav-plan">{t("pricing.pro.name")}</span>}
+      </Link>
+      <Link className="nav-menu-row" to="/download" onClick={panel.leave}>
+        <Smartphone />
+        {c.getApp}
+        <ArrowUpRight className="nav-end" />
+      </Link>
+      <div className="nav-languages" role="group" aria-label={c.language}>
+        <span>
+          <Globe2 />
+          {c.language}
+        </span>
+        <div>
+          {(Object.keys(languages) as Lang[]).map((value) => (
             <button
-              className="nav-menu-row"
               type="button"
-              data-nav-profile=""
-              disabled={profileDisabled}
-              onClick={() => {
-                panel.dismiss();
-                onProfile();
-              }}
+              key={value}
+              lang={value}
+              aria-pressed={value === lang}
+              onClick={() => setLang(value)}
             >
-              <CircleUserRound />
-              {webProfileCopy[lang].title}
+              {languages[value]}
             </button>
-          )}
-          <Link
-            className="nav-menu-row"
-            to={WEB_ROUTES.subscription}
-            aria-haspopup="dialog"
-            onClick={panel.dismiss}
-          >
-            <CreditCard />
-            {plan === "free" ? text.upgrade : text.manage}
-            {plan === "active" && <span className="nav-plan">{t("pricing.pro.name")}</span>}
-          </Link>
-          <div className="nav-languages" role="group" aria-label={c.language}>
-            <span>
-              <Globe2 />
-              {c.language}
-            </span>
-            <div>
-              {(Object.keys(languages) as Lang[]).map((value) => (
-                <button
-                  type="button"
-                  key={value}
-                  lang={value}
-                  aria-pressed={value === lang}
-                  onClick={() => setLang(value)}
-                >
-                  {languages[value]}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="nav-menu-separator" />
-          <Link className="nav-menu-row" to="/download" onClick={panel.dismiss}>
-            <Smartphone />
-            {c.getApp}
-            <ArrowUpRight className="nav-end" />
-          </Link>
-          <button
-            className="nav-menu-row"
-            type="button"
-            disabled={signOutDisabled}
-            onClick={() => {
-              panel.dismiss();
-              onSignOut();
-            }}
-          >
-            <LogOut />
-            {c.signOut}
-          </button>
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
+          ))}
+        </div>
+      </div>
+      <div className="nav-menu-separator" />
+      <button
+        className="nav-menu-row"
+        type="button"
+        disabled={signOutDisabled}
+        onClick={() => {
+          panel.leave();
+          onSignOut();
+        }}
+      >
+        <LogOut />
+        {c.signOut}
+      </button>
+    </RailMenu>
   );
 }

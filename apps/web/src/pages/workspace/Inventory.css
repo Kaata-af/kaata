@@ -1,169 +1,148 @@
-.inventory-summary strong {
-  color: var(--workspace-muted);
+/* Products: what is on the shelf, then what it sells and costs for. */
+.inventory-filters small {
+  color: #737373;
+  font-size: 12px;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
-  font-size: 0.75rem;
-  font-weight: 500;
 }
-
-.inventory-summary button[aria-pressed="true"] strong {
-  font-weight: 600;
-  color: var(--workspace-ink);
+.inventory-list {
+  container: inventory / inline-size;
 }
-
-.inventory .report-export {
-  margin-inline-start: auto;
+.inventory-list .workspace-row {
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  grid-template-areas:
+    "photo name   stock"
+    "price price tools";
+  gap: 8px 12px;
 }
-
-.inventory-identity {
+.inventory-list .workspace-row > .inventory-photo {
+  grid-area: photo;
+}
+.inventory-name {
+  grid-area: name;
   display: grid;
+  align-content: start;
+  justify-items: start;
   min-width: 0;
-  gap: 3px;
 }
-
-.inventory-identity strong,
-.inventory-balance strong {
+.inventory-name > .workspace-row-open {
+  max-width: 100%;
+  font-size: 15px;
   font-weight: 500;
-  text-align: start;
 }
-
-.inventory-identity span,
-.inventory-cost {
-  font-size: 0.8125rem;
+.inventory-list small {
   color: var(--workspace-muted);
+  font-size: 13px;
+  line-height: 20px;
 }
-
-.inventory-price span,
-.inventory-cost span {
+.inventory-stock {
+  grid-area: stock;
+  display: grid;
+  align-content: start;
+  justify-items: end;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.inventory-stock:not([data-state="inStock"], [data-state="archived"]) > small {
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.inventory-stock[data-state="low"] > small {
+  color: #735612;
+  background: #fff5d9;
+}
+.inventory-stock:is([data-state="out"], [data-state="negative"]) > small {
+  color: #fff;
+  background: #404040;
+}
+.inventory-prices {
+  grid-area: price;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 20px;
+}
+.inventory-prices > div {
+  display: grid;
+  justify-items: start;
+  font-size: 13px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.inventory-prices small {
+  font-size: 12px;
+  line-height: 16px;
+}
+.inventory-list .workspace-row-tools {
+  grid-area: tools;
+  align-self: center;
+  margin-inline-end: -8px;
+}
+.workspace-rows-head {
   display: none;
 }
-
-.inventory-balance strong {
-  display: block;
-}
-
-.inventory-balance span {
-  font-size: 0.75rem;
-  color: var(--workspace-muted);
-}
-
-.inventory-balance:is([data-state="negative"], [data-state="out"], [data-state="low"]) span {
-  display: inline-block;
-  margin-block-start: 3px;
-  padding: 1px 6px;
-  background: #eee;
-  border-radius: 5px;
-  color: var(--workspace-ink);
-  font-weight: 500;
-}
-
-.inventory-balance:is([data-state="negative"], [data-state="out"]) span {
-  background: #404040;
-  color: white;
-}
-
-.inventory-list .report-actions {
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.inventory-list .inventory-history-link {
-  min-height: 36px;
-  color: var(--workspace-muted);
-  padding: 4px 6px;
-  font-weight: 500;
-  font-size: 0.8125rem;
-}
-
-.inventory-list .inventory-history-link:hover {
-  color: var(--workspace-ink);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.inventory-tools .workspace-button {
-  min-height: 34px;
-  padding: 6px 10px;
-}
-
-@container (max-width: 935px) {
-  .inventory-summary {
-    order: 3;
-    flex-basis: 100%;
-  }
-  .inventory-summary button {
-    flex: 1;
+@container inventory (max-width: 759px) {
+  /* Without the buttons, the prices may use the whole line. */
+  .inventory-list .workspace-row:not(:has(> .workspace-row-tools)) {
+    grid-template-areas:
+      "photo name  stock"
+      "price price price";
   }
 }
-
-@container (max-width: 780px) {
-  .inventory-list tr {
+@container inventory (min-width: 760px) {
+  .inventory-list > .workspace-rows {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-areas: "name balance" "price cost" "actions actions";
-    gap: 10px;
-    padding: 14px;
+    grid-template-columns: auto minmax(0, 1fr) auto auto auto auto;
+    column-gap: 24px;
+  }
+  .inventory-list .workspace-row,
+  .inventory-list .workspace-rows-head {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    grid-template-areas: "photo name stock price cost tools";
     align-items: center;
+    gap: 0 24px;
+    padding: 9px 16px;
   }
-  .inventory-name {
-    grid-area: name;
+  .workspace-rows-head {
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 20px;
   }
-  .inventory-list .inventory-balance {
-    grid-area: balance;
+  .workspace-rows-head > :first-child {
+    grid-column: 1 / span 2;
+  }
+  .workspace-rows-head > :not(:first-child) {
     text-align: end;
   }
-  .inventory-price {
+  .inventory-name {
+    margin-inline-start: -10px;
+  }
+  .inventory-name > .workspace-row-open {
+    font-size: 14px;
+  }
+  .inventory-prices {
+    display: contents;
+  }
+  .inventory-prices > div {
     grid-area: price;
+    justify-items: end;
+    color: #404040;
+    font-size: 14px;
   }
-  .inventory-list .inventory-price {
-    text-align: start;
-  }
-  .inventory-cost {
+  .inventory-prices > .inventory-cost {
     grid-area: cost;
   }
-  .inventory-price,
-  .inventory-cost {
-    font-size: 0.8125rem;
-  }
-  .inventory-price span,
-  .inventory-cost span {
-    display: inline;
-    margin-inline-end: 6px;
-    font-size: 0.75rem;
-    color: var(--workspace-muted);
-  }
-  .inventory-tools {
-    grid-area: actions;
-  }
-  .inventory-list .report-actions {
-    justify-content: space-between;
-  }
-  .inventory-list .inventory-history-link {
-    padding-inline: 0;
-    margin-inline-end: auto;
-  }
-  .inventory-tools .workspace-button {
-    min-height: 40px;
-  }
-}
-
-@container (max-width: 510px) {
-  .inventory-summary {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .inventory-summary button {
-    justify-content: space-between;
-    min-height: 38px;
-  }
-  .inventory-list tr {
-    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
-    gap: 8px;
-  }
-  .inventory-price span,
-  .inventory-cost span {
-    display: block;
-    margin-inline-end: 0;
-    margin-bottom: 2px;
+  /* The heading row already names these two columns. */
+  .inventory-prices small {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 
@@ -252,10 +231,6 @@
   height: 46%;
 }
 
-.inventory-result[data-negative="true"] {
-  background: #ffedf0;
-  color: #962437;
-}
 .stock-picker .workspace-button {
   min-height: 32px;
   padding: 6px 10px;
@@ -263,14 +238,20 @@
 }
 .inventory-current,
 .inventory-result {
-  padding: 12px;
-  background: #f0f0f0;
+  padding: 12px 14px;
+  border: 1px solid #e5e5e5;
   border-radius: 10px;
-  font-size: 13px;
+  background: #fafafa;
+  font-size: 14px;
   overflow-wrap: anywhere;
 }
+.inventory-result[data-negative="true"] {
+  border-color: #f5e3b3;
+  color: #735612;
+  background: #fff5d9;
+}
 .inventory-current {
-  margin-bottom: 14px;
+  margin-block-end: 18px;
 }
 .inventory-history {
   max-height: 55dvh;
@@ -286,14 +267,12 @@
   overflow-wrap: anywhere;
 }
 .inventory-history li > strong {
-  color: #962437;
-}
-.inventory-history li > strong[data-in="true"] {
-  color: #404040;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 .inventory-history time {
   display: block;
-  font-size: 12px;
+  width: fit-content;
 }
 .inventory-dialog :is(input, fieldset, label),
 .stock-picker label {
@@ -375,14 +354,14 @@
   background: #ebebeb;
 }
 .stock-picker input[aria-invalid="true"] {
-  border-color: #c44758;
+  border-color: var(--pay-mark);
 }
 .stock-picker small {
   font-size: 12px;
 }
 .inventory-error {
   font-size: 12px;
-  color: #962437;
+  color: var(--pay-text);
 }
 .inventory-more {
   display: flex;
@@ -402,15 +381,5 @@
 @media (max-width: 355px) {
   .inventory-pair {
     grid-template-columns: minmax(0, 1fr);
-  }
-}
-@media (prefers-reduced-transparency: reduce) {
-  .inventory-dialog,
-  .inventory-dialog::backdrop {
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
-  .inventory-dialog {
-    background: white;
   }
 }

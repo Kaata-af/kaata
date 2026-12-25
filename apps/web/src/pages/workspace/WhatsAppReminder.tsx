@@ -24,6 +24,7 @@ import {
   whatsAppReminderURL,
   type WhatsAppReminderBill,
 } from "./whatsapp-message";
+import { Icon } from "./WorkspaceUI";
 import "./WhatsAppReminder.css";
 
 const copy = {
@@ -382,7 +383,7 @@ function ReminderControl({
               aria-label={workspaceCopy[lang].close}
               onClick={() => setEditor(null)}
             >
-              ×
+              <Icon name="close" />
             </button>
           </div>
           <p className="workspace-dialog-person">

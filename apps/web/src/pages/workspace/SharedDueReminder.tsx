@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { useI18n } from "../../lib/i18n";
 import { getWebSession, isSameWebSession } from "../../lib/web-auth";
@@ -12,7 +11,7 @@ import {
 import { localDateValue, localTimeValue } from "./model";
 import { sharedTalliesCopy } from "./shared-tallies-copy";
 import { claimSharedDueOffer, sharedDueTimestamp } from "./shared-tallies-model";
-import { Icon } from "./WorkspaceUI";
+import { Button, Icon } from "./WorkspaceUI";
 
 type Props = {
   tab: WebTab;

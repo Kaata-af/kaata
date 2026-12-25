@@ -17,6 +17,7 @@ import { BillLanguageDialog } from "./BillLanguageDialog";
 import { useBillMediaChoice } from "./BillMediaChoice";
 import { OpenHawala } from "./EntryNote";
 import { whatsAppBillURL } from "./whatsapp-message";
+import { Icon } from "./WorkspaceUI";
 import "./WebBillShare.css";
 
 const copy = {
@@ -275,7 +276,7 @@ function BillShareControl({
               disabled={busy}
               onClick={close}
             >
-              ×
+              <Icon name="close" />
             </button>
           </div>
           {review ? (

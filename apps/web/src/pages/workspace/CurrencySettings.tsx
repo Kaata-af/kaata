@@ -1,4 +1,6 @@
+import { Check } from "lucide-react";
 import { useContext, useRef, useState } from "react";
+import { SearchField } from "./ListToolbar";
 import { WorkspaceToolDialog } from "./WorkspaceToolDialog";
 import { Icon } from "./WorkspaceUI";
 import "./CurrencySettings.css";
@@ -132,17 +134,7 @@ export function CurrencyPicker({
           <Icon name="chevron" />
         </summary>
         <div className="workspace-currency-options">
-          <input
-            type="search"
-            onKeyDown={(event) => {
-              if (event.key === "Enter") event.preventDefault();
-            }}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            aria-label={c.search}
-            placeholder={c.search}
-            disabled={disabled}
-          />
+          <SearchField label={c.search} value={query} disabled={disabled} onChange={setQuery} />
           <div className="workspace-currency-list">
             {[...choices.map((item) => item.code), ...custom].map((code) => (
               <button
@@ -162,19 +154,7 @@ export function CurrencyPicker({
                 <bdi>{code}</bdi>
                 <span>{getCurrencyNameForLocale(code, lang)}</span>
                 {!gold && isMetal(code) && <small>{t("pricing.pro.name")}</small>}
-                {code === value && (
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                  >
-                    <path d="m5 12 4 4L19 6" />
-                  </svg>
-                )}
+                {code === value && <Check aria-hidden="true" />}
               </button>
             ))}
             {!choices.length && !custom.length && <p>{c.none}</p>}
@@ -219,24 +199,17 @@ export function EnabledCurrencies({
         </small>
       </legend>
       <p>{c.hint}</p>
-      <div className="currency-choice-filter" role="group" aria-label={c.enabled}>
-        <button type="button" aria-pressed={!selectedOnly} onClick={() => setSelectedOnly(false)}>
-          {c.all}
-        </button>
-        <button type="button" aria-pressed={selectedOnly} onClick={() => setSelectedOnly(true)}>
-          {c.selectedOnly}
-        </button>
+      <div className="currency-choice-filter">
+        <div className="workspace-segments" role="group" aria-label={c.enabled}>
+          <button type="button" aria-pressed={!selectedOnly} onClick={() => setSelectedOnly(false)}>
+            {c.all}
+          </button>
+          <button type="button" aria-pressed={selectedOnly} onClick={() => setSelectedOnly(true)}>
+            {c.selectedOnly}
+          </button>
+        </div>
+        <SearchField label={c.search} value={query} onChange={setQuery} />
       </div>
-      <input
-        type="search"
-        onKeyDown={(event) => {
-          if (event.key === "Enter") event.preventDefault();
-        }}
-        aria-label={c.search}
-        placeholder={c.search}
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-      />
       <div className="workspace-currency-list">
         {shown.map((code) => (
           <label key={code}>

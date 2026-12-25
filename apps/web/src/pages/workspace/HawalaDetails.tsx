@@ -20,24 +20,33 @@ import { readWebHawalaHistory } from "../../lib/web-ledger";
 import { localTimeValue, money } from "./model";
 import type { HawalaReview } from "./hawala-review";
 
+// A draft may still miss its amounts. The same card then shows what is known,
+// so the review looks exactly like the preview that filled up while typing.
+export type HawalaSummaryRow = Omit<HawalaInput, "amount_minor"> & { amount_minor: number | null };
+
 export function HawalaSummary({
   row,
   cancelled,
   calendar,
 }: {
-  row: HawalaInput;
+  row: HawalaSummaryRow;
   cancelled?: boolean;
   calendar?: HawalaCalendar;
 }) {
   const { lang } = useI18n();
   const t = hawalaCopy[lang];
   const fee = hawalaCommissionCopy[lang];
-  const amounts = hawalaAmounts(row);
+  const { amount_minor } = row;
+  const amounts = amount_minor === null ? null : hawalaAmounts({ ...row, amount_minor });
+  const place = row.origin || row.destination || row.district;
   return (
     <div className="hawala-summary">
-      <div className="hawala-summary-head">
-        <div>
-          <strong className={`hawala-summary-direction ${row.direction}`}>
+      <div
+        className="money-paper hawala-summary-head"
+        data-side={cancelled ? undefined : row.direction === "sent" ? "pay" : "collect"}
+      >
+        <div className="hawala-summary-line">
+          <strong className="hawala-summary-direction">
             {row.direction === "sent" ? (
               <ArrowUpRight aria-hidden="true" />
             ) : (
@@ -51,83 +60,82 @@ export function HawalaSummary({
           </small>
         </div>
         <bdi className="hawala-summary-amount" dir="ltr">
-          {money(BigInt(row.amount_minor))} {row.currency}
+          {amount_minor === null ? "0" : money(BigInt(amount_minor))} <span>{row.currency}</span>
         </bdi>
-      </div>
-      <dl className="hawala-summary-data">
-        <div>
-          <dt>{t.route}</dt>
-          <dd className="hawala-summary-route">
-            {row.origin && (
-              <>
-                <bdi>{row.origin}</bdi>
-                <ArrowRight aria-hidden="true" />
-              </>
-            )}
-            <bdi>{row.destination}</bdi>
+        {place && (
+          <div className="hawala-summary-route">
+            {row.origin && <bdi>{row.origin}</bdi>}
+            {row.origin && row.destination && <ArrowRight aria-hidden="true" />}
+            {row.destination && <bdi>{row.destination}</bdi>}
             {row.district && (
               <small>
                 · <bdi>{row.district}</bdi>
               </small>
             )}
-          </dd>
-        </div>
-        {row.address && (
-          <div>
-            <dt>{t.address}</dt>
-            <dd>
-              <bdi>{row.address}</bdi>
-            </dd>
           </div>
         )}
-        {row.commission_payer && (
-          <div>
-            <dt>
-              {fee.commission} ·{" "}
-              {row.commission_payer === "recipient" ? fee.deducted : fee.separate}
-            </dt>
-            <dd dir="ltr">
-              <bdi>
-                {money(BigInt(amounts.commission))} {row.currency}
-              </bdi>
-            </dd>
-          </div>
-        )}
-      </dl>
-      {(["sender", "recipient"] as const).map((side) => {
-        const party = row[side];
-        const method = hawalaSettlement(party);
-        const effect = t[hawalaEffect(side, party)];
-        return (
-          <div className="hawala-summary-party" key={side}>
-            <span>
-              <small>
-                {t[side]} · {party.relationship_id ? t.savedAccount : t.walkIn}
-              </small>
-              <bdi>{party.name}</bdi>
-              {party.father_name && (
-                <small className="hawala-contact-private">
-                  {t.fatherName} · <bdi>{party.father_name}</bdi>
+      </div>
+      <div className="hawala-summary-parties">
+        {(["sender", "recipient"] as const).map((side) => {
+          const party = row[side];
+          const method = hawalaSettlement(party);
+          const effect = t[hawalaEffect(side, party)];
+          return (
+            <div className="hawala-summary-party" key={side}>
+              <span>
+                <small>
+                  {t[side]} · {party.relationship_id ? t.savedAccount : t.walkIn}
                 </small>
-              )}
-              {party.phone && (
-                <bdi className="hawala-contact-private" dir="ltr">
-                  {party.phone}
+                {party.name.trim() ? <bdi>{party.name}</bdi> : <span aria-hidden="true">—</span>}
+                {party.father_name && (
+                  <small className="hawala-contact-private">
+                    {t.fatherName} · <bdi>{party.father_name}</bdi>
+                  </small>
+                )}
+                {party.phone && (
+                  <small className="hawala-contact-private">
+                    <bdi dir="ltr">{party.phone}</bdi>
+                  </small>
+                )}
+              </span>
+              <span>
+                <small>{t[method]}</small>
+                {!cancelled && <span>{effect}</span>}
+                {amounts && amounts.commission > 0 && (
+                  <strong dir="ltr">
+                    {money(BigInt(amounts[side]))} {row.currency}
+                  </strong>
+                )}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      {(row.address || (amounts && row.commission_payer)) && (
+        <dl className="hawala-summary-data">
+          {row.address && (
+            <div>
+              <dt>{t.address}</dt>
+              <dd>
+                <bdi>{row.address}</bdi>
+              </dd>
+            </div>
+          )}
+          {amounts && row.commission_payer && (
+            <div>
+              <dt>
+                {fee.commission} ·{" "}
+                {row.commission_payer === "recipient" ? fee.deducted : fee.separate}
+              </dt>
+              <dd>
+                <bdi dir="ltr">
+                  {money(BigInt(amounts.commission))} {row.currency}
                 </bdi>
-              )}
-            </span>
-            <span>
-              <small>{t[method]}</small>
-              {!cancelled && effect}
-              {amounts.commission > 0 && (
-                <strong dir="ltr">
-                  {money(BigInt(amounts[side]))} {row.currency}
-                </strong>
-              )}
-            </span>
-          </div>
-        );
-      })}
+              </dd>
+            </div>
+          )}
+        </dl>
+      )}
     </div>
   );
 }
@@ -154,8 +162,8 @@ export function HawalaImpacts({
   }
   return (
     <div className="hawala-impact">
-      {!accounts.length && !cash.length && <strong>{t.noBalanceChange}</strong>}
-      {!!accounts.length && <strong>{t.accountChanges}</strong>}
+      {!accounts.length && !cash.length && <h3>{t.noBalanceChange}</h3>}
+      {!!accounts.length && <h3>{t.accountChanges}</h3>}
       {accounts.map(({ relationship_id, name, currency, before, after }) => (
         <div key={relationship_id + currency}>
           <span>
@@ -177,7 +185,7 @@ export function HawalaImpacts({
           </span>
         </div>
       ))}
-      {!!cash.length && <strong>{t.cashChanges}</strong>}
+      {!!cash.length && <h3>{t.cashChanges}</h3>}
       {cash.map(({ date, cash_in, cash_out, currency }) => (
         <div key={date + currency}>
           <bdi>
@@ -255,12 +263,12 @@ export function HawalaVersions({
 
   if (error)
     return (
-      <p role="alert">
-        {t[error]}{" "}
+      <div className="hawala-history-error" role="alert">
+        <p>{t[error]}</p>
         <button type="button" className="workspace-button" onClick={() => setAttempt(attempt + 1)}>
           {t.retry}
         </button>
-      </p>
+      </div>
     );
   if (!versions) return <p role="status">{t.loading}</p>;
   return (

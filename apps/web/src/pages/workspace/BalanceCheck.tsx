@@ -1,70 +1,113 @@
-import { useId, useMemo, useState } from "react";
-import { Input } from "../../components/ui/input";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Scale } from "lucide-react";
 import { useI18n } from "../../lib/i18n";
 import { balanceCheckCopy, metalUnitLabel } from "../../lib/mobile-domain";
 import type { WebLedger, WebPerson } from "../../lib/web-ledger";
 import type { WebTabResponse } from "../../lib/web-tabs";
 import { limitedWebBook } from "../../lib/web-visibility";
 import { balanceCheckRows, compareReport, type ReportedDirection } from "./balance-check-model";
+import { workspaceCopy } from "./copy";
 import { money } from "./model";
 import { Icon } from "./WorkspaceUI";
 import "./BalanceCheck.css";
 
-export function BalanceCheck({
-  ledger,
-  person,
-  periods,
-  ready,
-}: {
+type Props = {
   ledger: WebLedger;
   person: WebPerson;
   periods?: readonly WebTabResponse[];
   ready: boolean;
-}) {
+};
+
+export function BalanceCheck(props: Props) {
   const { lang } = useI18n();
-  const c = balanceCheckCopy(lang);
+  const { title } = balanceCheckCopy(lang);
   const [open, setOpen] = useState(false);
-  const id = useId();
-  const rows = useMemo(
-    () => (open ? balanceCheckRows(ledger, person, periods) : []),
-    [open, ledger, person, periods],
-  );
-  if (limitedWebBook(ledger) || ledger.archived_at_ms != null || person.archived_at != null)
+  if (
+    limitedWebBook(props.ledger) ||
+    props.ledger.archived_at_ms != null ||
+    props.person.archived_at != null
+  )
     return null;
   return (
-    <div className="balance-check">
+    <>
       <button
         type="button"
-        className="workspace-button"
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
-        onClick={() => setOpen(!open)}
+        className="workspace-button collapsible"
+        title={title}
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
       >
-        {c.title}
-        <Icon name={open ? "close" : "chevron"} />
+        <Scale aria-hidden="true" />
+        <span className="workspace-button-text">{title}</span>
       </button>
-      {open && (
-        <div className="balance-check-body" id={id}>
-          <p>{c.intro}</p>
-          {!rows.length && <p role="status">{c.unavailable}</p>}
-          {rows.map(({ currency, balance }) =>
-            balance === null ? (
-              <p key={currency} role="status">
-                <bdi>{metalUnitLabel(currency)}</bdi> · {c.unavailable}
-              </p>
-            ) : (
-              <CheckRow
-                key={currency + ":" + balance}
-                unit={metalUnitLabel(currency)}
-                balance={balance}
-                ready={ready}
-                c={c}
-              />
-            ),
-          )}
+      {open && <BalanceCheckDialog {...props} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function BalanceCheckDialog({
+  ledger,
+  person,
+  periods,
+  ready,
+  onClose,
+}: Props & { onClose: () => void }) {
+  const { lang } = useI18n();
+  const c = balanceCheckCopy(lang);
+  const { close } = workspaceCopy[lang];
+  const id = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const rows = useMemo(() => balanceCheckRows(ledger, person, periods), [ledger, person, periods]);
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    element?.querySelector<HTMLInputElement>("input")?.focus();
+    return () => element?.close();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="workspace-dialog balance-check"
+      aria-labelledby={id}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      <div className="workspace-dialog-heading">
+        <div>
+          <h2 id={id}>{c.title}</h2>
+          <p className="workspace-dialog-person">
+            <bdi dir="auto">{person.name}</bdi>
+          </p>
         </div>
+        <button
+          type="button"
+          className="workspace-icon-button"
+          aria-label={close}
+          onClick={onClose}
+        >
+          <Icon name="close" />
+        </button>
+      </div>
+      <p className="workspace-dialog-description">{c.intro}</p>
+      {!rows.length && <p role="status">{c.unavailable}</p>}
+      {rows.map(({ currency, balance }) =>
+        balance === null ? (
+          <p key={currency} role="status">
+            <bdi>{metalUnitLabel(currency)}</bdi> · {c.unavailable}
+          </p>
+        ) : (
+          <CheckRow
+            key={currency + ":" + balance}
+            unit={metalUnitLabel(currency)}
+            balance={balance}
+            ready={ready}
+            c={c}
+          />
+        ),
       )}
-    </div>
+    </dialog>
   );
 }
 
@@ -91,23 +134,24 @@ function CheckRow({
           {money(balance)} {unit}
         </bdi>
       </legend>
-      <label htmlFor={id}>
-        {c.theirBalance} · <bdi>{unit}</bdi>
-      </label>
-      <div className="balance-check-controls">
-        <Input
-          id={id}
+      <label>
+        <span>
+          {c.theirBalance} · <bdi>{unit}</bdi>
+        </span>
+        <input
           value={amount}
           inputMode="decimal"
           dir="ltr"
           autoComplete="off"
           placeholder={c.amount}
           aria-invalid={result.state === "invalid"}
-          aria-describedby={id + "-result"}
+          aria-describedby={id}
           onChange={(event) => setAmount(event.target.value)}
         />
+      </label>
+      <div className="balance-check-sides" role="radiogroup">
         {(["theyOwe", "weOwe"] as const).map((side) => (
-          <label key={side}>
+          <label key={side} className={side}>
             <input
               type="radio"
               name={id + "-direction"}
@@ -119,7 +163,7 @@ function CheckRow({
           </label>
         ))}
       </div>
-      <output id={id + "-result"} aria-live="polite" data-state={result.state}>
+      <output id={id} aria-live="polite" data-state={result.state}>
         {result.state === "unavailable" && c.unavailable}
         {result.state === "invalid" && c.invalid}
         {result.state === "direction" && c.chooseDirection}

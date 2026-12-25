@@ -1,117 +1,173 @@
+/* One currency: the choice opens in place, so it also works inside a dialog. */
+.workspace-control-label {
+  margin-block-end: 7px;
+  color: #404040;
+  font-size: 14px;
+  font-weight: 500;
+}
+.workspace-currency-picker details {
+  border: 1px solid #d4d4d4;
+  border-radius: 8px;
+  background: #fff;
+}
 .workspace-currency-picker summary {
   display: flex;
-  list-style: none;
   align-items: center;
   gap: 8px;
-}
-.workspace-currency-picker summary span {
-  flex: 1;
+  min-height: 38px;
+  padding: 7px 12px;
+  border-radius: 7px;
+  font-size: 14px;
+  list-style: none;
+  cursor: pointer;
+  overflow-wrap: anywhere;
 }
 .workspace-currency-picker summary::-webkit-details-marker {
   display: none;
 }
-.workspace-currency-picker summary svg {
-  height: 16px;
-  width: 16px;
-  flex-shrink: 0;
-  color: #616161;
+.workspace-currency-picker summary[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
-.workspace-currency-picker details[open] summary svg {
-  transform: rotate(180deg);
+.workspace-currency-picker details:hover {
+  border-color: #a3a3a3;
 }
 .workspace-currency-picker summary bdi {
   font-weight: 500;
 }
-.workspace-enabled-currencies .currency-choice-filter {
-  display: flex;
-  gap: 16px;
-  margin-bottom: 12px;
-  border-bottom: 1px solid #e5e5e5;
-}
-.currency-choice-filter button {
-  font-size: 13px;
-  font-weight: 500;
-  padding-block: 10px;
-  color: #616161;
-  border-bottom: 2px solid transparent;
-}
-.currency-choice-filter button[aria-pressed="true"] {
-  color: #171717;
-  border-color: currentColor;
-}
-.currency-settings .workspace-enabled-currencies .workspace-currency-list {
-  height: min(220px, 30dvh);
-  align-content: start;
-}
-.currency-settings .workspace-enabled-currencies legend {
-  display: flex;
-  width: 100%;
-  margin: 0;
-  gap: 5px 10px;
-  justify-content: space-between;
-  flex-wrap: wrap;
-}
-.currency-settings .workspace-enabled-currencies legend small,
-.currency-settings .workspace-enabled-currencies > p {
-  color: #616161;
-  font-size: 12px;
-}
-.currency-settings .workspace-enabled-currencies > p {
-  margin: 6px 0;
-}
-.currency-settings .workspace-enabled-currencies .workspace-currency-list > label,
-.currency-settings .workspace-currency-list > button {
-  min-height: 42px;
-  font-size: 13px;
-  font-weight: 400;
-  border-radius: 6px;
-}
-.currency-settings .workspace-currency-list > label:hover {
-  background: #fafafa;
-}
-.currency-settings .workspace-currency-list > label span {
+.workspace-currency-picker summary span {
   flex: 1;
 }
-.currency-settings .workspace-currency-list > label > input[type="checkbox"] {
-  min-height: 0;
-  width: 17px;
-  height: 17px;
-  padding: 0;
+.workspace-currency-picker summary svg {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  color: #737373;
 }
-.currency-settings .workspace-currency-list small {
-  color: #616161;
+.workspace-currency-picker details[open] summary svg {
+  transform: rotate(180deg);
+}
+.workspace-currency-options {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border-block-start: 1px solid #e5e5e5;
+}
+.workspace-currency-list {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  max-height: 232px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #d4d4d4 transparent;
+}
+.workspace-currency-list > button,
+.workspace-enabled-currencies .workspace-currency-list > label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 38px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  color: #171717;
+  font-size: 14px;
+  font-weight: 400;
+  text-align: start;
+  cursor: pointer;
+}
+.workspace-currency-list > :is(label, button:enabled):hover {
+  background: #fafafa;
+}
+.workspace-currency-list > button[aria-pressed="true"] {
+  background: #f5f5f5;
+}
+.workspace-currency-list bdi {
+  min-width: 38px;
+  font-weight: 500;
+}
+.workspace-currency-list span {
+  flex: 1;
+  min-width: 0;
+}
+.workspace-currency-list small {
+  color: #666;
   font-size: 12px;
 }
-.currency-settings .workspace-currency-list bdi {
-  min-width: 38px;
+.workspace-currency-list svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
 }
-.currency-settings .workspace-currency-list > p {
+.workspace-currency-list > label > input[type="checkbox"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  padding: 0;
+  accent-color: #171717;
+}
+.workspace-currency-list > p {
   padding: 20px 8px;
+  color: #666;
   font-size: 13px;
-  color: #616161;
   text-align: center;
+}
+
+/* All the currencies this kaata may use */
+.workspace-enabled-currencies,
+.workspace-dialog .workspace-enabled-currencies {
+  display: block;
+  min-width: 0;
+}
+.workspace-enabled-currencies legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+  width: 100%;
+  color: #404040;
+  font-size: 14px;
+  font-weight: 500;
+}
+.workspace-enabled-currencies legend small {
+  color: #666;
+  font-size: 13px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.workspace-enabled-currencies > p {
+  margin-block: 2px 12px;
+  color: #666;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.currency-choice-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.currency-choice-filter > .workspace-segments {
+  flex: 1 0 200px;
+}
+.currency-choice-filter > .workspace-search {
+  flex: 3 1 220px;
+}
+.workspace-enabled-currencies > .workspace-currency-list {
+  margin-block-start: 8px;
+  padding: 4px;
+  border: 1px solid #e5e5e5;
+  border-radius: 8px;
+}
+.currency-settings .workspace-enabled-currencies > .workspace-currency-list {
+  height: min(292px, 40dvh);
+  max-height: none;
 }
 .settings-card.currency-settings fieldset:not(.workspace-enabled-currencies) {
   display: grid;
   gap: 20px;
   min-width: 0;
-}
-.settings-card.currency-settings .workspace-enabled-currencies {
-  min-width: 0;
-}
-.settings-card.currency-settings .workspace-currency-list > label {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 7px 10px;
-  cursor: pointer;
-}
-.settings-card.currency-settings .workspace-currency-list input {
-  flex: none;
-  accent-color: #171717;
-}
-@media (max-width: 560px) {
-  .currency-settings input[type="search"] {
-    font-size: 16px;
-  }
 }

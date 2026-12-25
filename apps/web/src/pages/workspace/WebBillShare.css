@@ -1,5 +1,5 @@
-.workspace-dialog.workspace-bill-dialog {
-  width: min(620px, calc(100vw - 32px));
+.workspace-bill-dialog {
+  --dialog-width: 640px;
 }
 
 .workspace-bill-paper {
@@ -17,11 +17,14 @@
   display: none;
 }
 
-.workspace-bill-dialog .workspace-dialog-footer,
 .workspace-bill-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.workspace-bill-dialog .workspace-dialog-footer {
+  flex-wrap: wrap;
 }
 
 .workspace-bill-actions {

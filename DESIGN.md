@@ -51,6 +51,7 @@ components:
 # Kaata Home and Download
 
 <!-- impeccable:design-map -->
+
 Name: Kaata Home and Download
 Colors: primary: action #0c0c0c; neutral: selected #171717; neutral: copy #525252; neutral: divider #e5e5e5; neutral: paper #ffffff
 Fonts: Rethink Sans (display); Vazirmatn (rtl-heading); Inter (body)
@@ -58,20 +59,24 @@ Type sizes: display clamp(3rem, 5.15vw, 5.7rem), body 1.1rem
 Spacing: section 6rem, compact 3.5rem
 Radius: pill 999px, qr 1.45rem
 Don't:
+
 - Don't mirror a screenshot to switch languages.
 - Don't tint the street, navigation or selected controls red or green.
-Do:
+  Do:
 - Do keep the status bar and amounts readable inside the phone frame.
 - Do give keyboard focus a dark 2px outline with 4px clearance.
-Components (8): Home, AppScreen, Comparison, Download, Video guide, Role selector, Example account, Feature disclosure
-Map: apps/web/src/assets/marketing/
-Full: .impeccable/design-full.md (read a section when you need its detail)
+  Components (8): Home, AppScreen, Comparison, Download, Video guide, Role selector, Example account, Feature disclosure
+  Map: apps/web/src/assets/marketing/
+  Full: .impeccable/design-full.md (read a section when you need its detail)
 
 ## Web workspace
 
-A neutral rail holds the active book, the workspace sections and account controls. The white canvas gives customer lists, reports and the Hawala journal room to scan. Use Inter for English and Vazirmatn for Dari and Pashto. Align amounts with tabular numerals and isolate their currency codes from surrounding RTL text.
+The workspace follows dub.co's layout and finish in Kaata's neutral colors. Use Inter for English and Vazirmatn for Dari and Pashto. Align amounts with tabular numerals. Isolate currency codes, names, phone numbers and slip numbers such as `#1042` from the RTL text around them.
 
-- Primary actions use `#171717` and a short action label. Use `#fafafa` for secondary surfaces and `#e5e5e5` for fine dividers. Compact controls have an 8 px radius and a 36 px minimum height.
-- Selects share a keyboard-accessible menu with a visible focus state and a check beside the current option. Put a select's menu inside the native dialog when the field is in a drawer.
-- Hawala keeps direction, search and date above the results. Secondary filters expand in place. Routes sit beside the journal on wide screens and move into a select on narrow screens. Totals stay grouped by currency.
-- Use red and green with labels and arrows for sent and received amounts. Keep the soft glass effect on balance surfaces. The Hawala editor uses a scrollable drawer with persistent review and save actions.
+- **Navigation:** a narrow rail holds the open book, the products (Ledger, Inventory, Hawala) and the account. The wider column beside it lists the open product's pages, then Bookkeeping and Book tools. Up to 1024 px the two columns open as a drawer. Mark the open page in gray.
+- **Page:** a white card on a gray desk (`#e5e5e5`) with the title and one main action at the top. The card scrolls inside itself. Up to 1024 px it fills the screen and the document scrolls. Below 640 px the main action floats at the bottom, within reach of the thumb.
+- **Controls:** primary actions use `#171717` and a short label. Use `#fafafa` for secondary surfaces and `#e5e5e5` for fine dividers. Buttons have an 8 px radius and are at least 36 px high. Put hover looks inside `@media (hover: hover)`, because a tap leaves `:hover` behind.
+- **Lists:** rows share one bordered card with a count in its footer. Above it come the segments, search, one Filter menu and a menu for less common actions (`ListToolbar.tsx`). `MenuSheet` shows a menu as a popover, or as a bottom sheet below 640 px.
+- **Dialogs:** adding and editing happen in a native `<dialog>` centered over the blurred page. Below 640 px it's a bottom sheet that drags down to close. Once something is typed, a drag or a tap outside no longer closes it. `useDialogGestures` does this for every `.workspace-dialog`. Render a select's menu inside the dialog that holds the field.
+- **Hawala:** the editor asks for the direction, amount, route and people in that order, with a preview beside it. Nothing is recorded before the review step. Routes sit beside the journal on wide screens and become a row of chips on narrow ones. Totals stay grouped by currency.
+- **Money:** green comes toward the shopkeeper and rose goes away, always with a label or an arrow. Use the `--collect-*` and `--pay-*` steps in `apps/web/src/globals.css`. Both scales share the same lightness, so they read as a pair. Keep the graph paper (`.money-paper`) for a page's main balance. **I received** and **I gave** are pale buttons with a solid round arrow. Stock movements and payment methods stay neutral.

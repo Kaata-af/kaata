@@ -1,7 +1,8 @@
 import { WorkspaceHeader } from "./WorkspaceHeader";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "../../components/Toast";
 import { SelectField } from "../../components/ui/select-field";
+import { formatBillDate } from "../../lib/customer-dates";
 import { useI18n } from "../../lib/i18n";
 import { billNumber, hawalaCopy } from "../../lib/mobile-domain";
 import { inventoryCopy } from "./inventory-copy";
@@ -15,7 +16,9 @@ import {
   type Transaction,
 } from "../../lib/web-transactions";
 import { BalanceCard } from "./BalanceOverview";
-import { ReportLoading, ReportSearch, ReportExport } from "./ReportControls";
+import { FilterChip, FilterMenu, ListFooter, SearchField } from "./ListToolbar";
+import { MenuChoices } from "./MenuSheet";
+import { ReportLoading } from "./ReportControls";
 import { workspaceCopy } from "./copy";
 import { localDateValue, money } from "./model";
 import { useMediaHistory } from "./TallyMedia";
@@ -57,7 +60,6 @@ export function Transactions({
   const { lang } = useI18n();
   const c = workspaceCopy[lang];
   const t = transactionsCopy[lang];
-  const dir = lang === "en" ? "ltr" : "rtl";
   const toast = useToast();
   const vaultID = ledger.vault_id;
   const cursor = useRef(0);
@@ -204,272 +206,339 @@ export function Transactions({
   }
 
   if (!access.visible) return null;
+  const periods = { all: t.all, today: c.today, month: t.month, custom: t.custom };
+  const kinds: Record<string, string> = {
+    "": t.allKinds,
+    ...Object.fromEntries(transactionKinds.map((kind) => [kind, t[kind]])),
+    commission: t.commission,
+  };
+  const day = (date: string) =>
+    formatBillDate(new Date(date + "T12:00:00").getTime(), lang, "gregorian");
   return (
-    <section className="workspace-report transactions" aria-labelledby="transactions-heading">
+    <>
       <WorkspaceHeader
         id="transactions-heading"
         title={t.title}
         hint={cash ? t.hawalaHint : t.hint}
+        action={
+          access.create &&
+          !cash && (
+            <button
+              type="button"
+              className="workspace-button primary"
+              disabled={!writable}
+              onClick={() => setEditor({ action: "create", row: null })}
+            >
+              <Icon name="plus" />
+              {t.add}
+            </button>
+          )
+        }
       >
-        {access.create && !cash && (
+        {!cash && (
           <button
             type="button"
-            className="workspace-button primary"
-            disabled={!writable}
-            onClick={() => setEditor({ action: "create", row: null })}
+            className="workspace-button collapsible"
+            title={c.export}
+            disabled={!view?.rows.length || !complete}
+            onClick={download}
           >
-            <Icon name="plus" />
-            {t.add}
+            <Icon name="download" />
+            <span className="workspace-button-text">{c.export}</span>
           </button>
         )}
       </WorkspaceHeader>
-      <div className="report-segments daybook-tabs" role="group" aria-label={t.title}>
-        <button type="button" aria-pressed={!cash} onClick={() => setCash(false)}>
-          {t.transactions}
-        </button>
-        <button type="button" aria-pressed={cash} onClick={() => setCash(true)}>
-          {t.hawalaCash}
-        </button>
-      </div>
-      {!cash && error && (
-        <Notice error>
-          {t.loadError}{" "}
-          <button type="button" className="workspace-button" disabled={!online} onClick={refresh}>
-            {c.retry}
-          </button>
-        </Notice>
-      )}
-      {!cash && journal.error && (
-        <Notice error>
-          {journal.error === "upgrade" ? hawalaCopy[lang].upgrade : t.commissionError}{" "}
-          <button
-            type="button"
-            className="workspace-button"
-            disabled={!online}
-            onClick={journal.reload}
-          >
-            {c.retry}
-          </button>
-        </Notice>
-      )}
-      {cash ? (
-        <HawalaCash
-          ledger={ledger}
-          online={online}
-          journal={journal}
-          onDenied={onDenied}
-          onOpen={onOpenHawala}
-        />
-      ) : !permissions || (!journal.rows && !journal.error) ? (
-        online && !error && <ReportLoading label={t.loading} />
-      ) : !used.size ? (
-        complete && (
-          <div className="report-list">
-            <Empty
-              icon="transactions"
-              title={t.empty}
-              body={access.create ? t.emptyBody : t.hint}
-            />
+      <section className="workspace-report" aria-labelledby="transactions-heading">
+        <div className="daybook">
+          <div className="workspace-segments daybook-tabs" role="group" aria-label={t.title}>
+            <button type="button" aria-pressed={!cash} onClick={() => setCash(false)}>
+              {t.transactions}
+            </button>
+            <button type="button" aria-pressed={cash} onClick={() => setCash(true)}>
+              {t.hawalaCash}
+            </button>
           </div>
-        )
-      ) : (
-        <>
-          <div className="report-toolbar">
-            <ReportSearch
-              label={t.search}
-              value={filters.query}
-              onChange={(query) => updateFilters({ query })}
-            />
-            <div className="transaction-filters">
-              {currencies.length > 1 && (
-                <SelectField
-                  aria-label={c.currency}
-                  value={currency}
-                  dir="ltr"
-                  onValueChange={(value) => {
-                    setSelected(value);
-                    setLimit(pageSize);
-                  }}
-                  options={currencies.map((value) => ({ value, label: value }))}
-                />
-              )}
-              <SelectField
-                aria-label={t.period}
-                value={filters.period}
-                dir={dir}
-                onValueChange={(period) =>
-                  updateFilters({
-                    period: period as TransactionFilters["period"],
-                    from: filters.from || today.slice(0, 8) + "01",
-                    to: filters.to || today,
-                  })
-                }
-                options={[
-                  { value: "all", label: t.all },
-                  { value: "today", label: c.today },
-                  { value: "month", label: t.month },
-                  { value: "custom", label: t.custom },
-                ]}
-              />
-              <SelectField
-                aria-label={t.type}
-                value={filters.kind}
-                dir={dir}
-                onValueChange={(kind) =>
-                  updateFilters({ kind: kind as TransactionFilters["kind"] })
-                }
-                options={[
-                  { value: "", label: t.allKinds },
-                  ...transactionKinds.map((value) => ({ value, label: t[value] })),
-                  { value: "commission", label: t.commission },
-                ]}
-              />
-            </div>
-            {filtered && (
+          {!cash && error && (
+            <Notice error>
+              {t.loadError}{" "}
               <button
                 type="button"
-                className="workspace-icon-button"
-                aria-label={t.clear}
-                title={t.clear}
-                onClick={() => updateFilters(allTransactions)}
+                className="workspace-button"
+                disabled={!online}
+                onClick={refresh}
               >
-                <Icon name="close" />
+                {c.retry}
               </button>
-            )}
-            <ReportExport
-              label={c.export}
-              disabled={!view?.rows.length || !complete}
-              onClick={download}
+            </Notice>
+          )}
+          {!cash && journal.error && (
+            <Notice error>
+              {journal.error === "upgrade" ? hawalaCopy[lang].upgrade : t.commissionError}{" "}
+              <button
+                type="button"
+                className="workspace-button"
+                disabled={!online}
+                onClick={journal.reload}
+              >
+                {c.retry}
+              </button>
+            </Notice>
+          )}
+          {cash ? (
+            <HawalaCash
+              ledger={ledger}
+              online={online}
+              journal={journal}
+              onDenied={onDenied}
+              onOpen={onOpenHawala}
             />
-            {filters.period === "custom" && (
-              <div className="transaction-range">
-                {(["from", "to"] as const).map((key) => (
-                  <label key={key}>
-                    {t[key]}
-                    <input
-                      dir="ltr"
-                      type="date"
-                      min="1900-01-01"
-                      max="9999-12-31"
-                      value={filters[key]}
-                      onChange={(event) => updateFilters({ [key]: event.target.value })}
-                    />
-                  </label>
-                ))}
+          ) : !permissions || (!journal.rows && !journal.error) ? (
+            online && !error && <ReportLoading label={t.loading} />
+          ) : !used.size ? (
+            complete && (
+              <div className="workspace-list">
+                <Empty
+                  icon="transactions"
+                  title={t.empty}
+                  body={access.create ? t.emptyBody : t.hint}
+                />
               </div>
-            )}
-          </div>
-          {!view ? (
-            <Notice error>{t.invalidRange}</Notice>
+            )
           ) : (
             <>
-              {complete && (
-                <div className="balance-overview-grid">
-                  <BalanceCard
-                    side="collect"
-                    label={t.moneyIn}
-                    amount={view.moneyIn}
-                    currency={currency}
-                    detail={
-                      view.commission > 0n && (
-                        <small className="transaction-commission">
-                          {t.includesCommission}{" "}
-                          <bdi dir="ltr">
-                            {money(view.commission)} {currency}
-                          </bdi>
-                        </small>
-                      )
-                    }
-                  />
-                  <BalanceCard
-                    side="pay"
-                    label={t.moneyOut}
-                    amount={view.moneyOut}
-                    currency={currency}
-                  />
-                  <BalanceCard side="net" label={t.net} amount={view.net} currency={currency} />
-                </div>
-              )}
-              <div className="report-list report-rows transaction-list">
-                {!view.rows.length ? (
-                  <Empty icon="search" title={t.noResults} body={t.tryOther}>
-                    {filtered && (
-                      <button
-                        type="button"
-                        className="workspace-button"
-                        onClick={() => updateFilters(allTransactions)}
-                      >
-                        {t.clear}
-                      </button>
-                    )}
-                  </Empty>
-                ) : (
-                  <>
-                    <table aria-labelledby="transactions-heading">
-                      <thead>
-                        <tr>
-                          <th scope="col">{c.date}</th>
-                          <th scope="col">{t.type}</th>
-                          <th scope="col">{t.category}</th>
-                          <th scope="col">{t.notes}</th>
-                          <th scope="col" className="report-number">
-                            {c.amount}
-                          </th>
-                          {hasActions && (
-                            <th scope="col">
-                              <span className="sr-only">{t.actions}</span>
-                            </th>
+              <header className="workspace-toolbar plain">
+                <SearchField
+                  label={t.search}
+                  value={filters.query}
+                  onChange={(query) => updateFilters({ query })}
+                />
+                <FilterMenu count={Number(filters.period !== "all") + Number(!!filters.kind)}>
+                  {(close) => (
+                    <>
+                      <MenuChoices
+                        title={t.period}
+                        value={filters.period}
+                        options={Object.entries(periods).map(([value, label]) => ({
+                          value,
+                          label,
+                        }))}
+                        onChange={(period) => {
+                          updateFilters({
+                            period: period as TransactionFilters["period"],
+                            from: filters.from || today.slice(0, 8) + "01",
+                            to: filters.to || today,
+                          });
+                          if (period !== "custom") close();
+                        }}
+                      />
+                      {filters.period === "custom" && (
+                        <div className="nav-menu-dates">
+                          {(["from", "to"] as const).map((key) => (
+                            <label key={key}>
+                              {t[key]}
+                              <input
+                                dir="ltr"
+                                type="date"
+                                min="1900-01-01"
+                                max="9999-12-31"
+                                value={filters[key]}
+                                onChange={(event) => updateFilters({ [key]: event.target.value })}
+                              />
+                            </label>
+                          ))}
+                          {!view && (
+                            <p className="nav-menu-error" role="alert">
+                              {t.invalidRange}
+                            </p>
                           )}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {visibleRows.map((row) => {
-                          const linked = "hawalaId" in row;
-                          const signed = incoming(row.kind) ? "+" : "−";
-                          const amount =
-                            signed + money(BigInt(row.amount_minor)) + " " + row.currency;
-                          const label = [t[row.kind], row.date, amount].join(" · ");
-                          return (
-                            <tr key={row.id} data-incoming={incoming(row.kind)}>
-                              <td className="transaction-date">
-                                <time dateTime={row.date} dir="ltr">
-                                  {row.date}
-                                </time>
-                              </td>
-                              <td className="transaction-entry">
-                                <strong>{t[row.kind]}</strong>
-                                {!linked && row.bill && <bdi>#{billNumber(row.id, row.bill)}</bdi>}
-                                {!linked && !!row.stock?.length && (
-                                  <span className="workspace-group-label">
-                                    {inventoryCopy[lang].title} · {row.stock.length}
-                                  </span>
+                        </div>
+                      )}
+                      <MenuChoices
+                        title={t.type}
+                        value={filters.kind}
+                        options={["", ...transactionKinds, "commission"].map((value) => ({
+                          value,
+                          label: kinds[value],
+                        }))}
+                        onChange={(kind) => {
+                          updateFilters({ kind: kind as TransactionFilters["kind"] });
+                          close();
+                        }}
+                      />
+                    </>
+                  )}
+                </FilterMenu>
+                {currencies.length > 1 && (
+                  <SelectField
+                    className="workspace-more"
+                    aria-label={c.currency}
+                    value={currency}
+                    dir="ltr"
+                    onValueChange={(value) => {
+                      setSelected(value);
+                      setLimit(pageSize);
+                    }}
+                    options={currencies.map((value) => ({ value, label: value }))}
+                  />
+                )}
+                {filtered && (
+                  <div className="workspace-chips">
+                    <span role="status">
+                      {view?.rows.length ?? 0} {c.entryCount}
+                    </span>
+                    {filters.period !== "all" && (
+                      <FilterChip
+                        label={
+                          filters.period !== "custom" || !view
+                            ? periods[filters.period]
+                            : filters.from === filters.to
+                              ? day(filters.from)
+                              : day(filters.from) + " – " + day(filters.to)
+                        }
+                        onClear={() => updateFilters({ period: "all", from: "", to: "" })}
+                      />
+                    )}
+                    {filters.kind && (
+                      <FilterChip
+                        label={kinds[filters.kind]}
+                        onClear={() => updateFilters({ kind: "" })}
+                      />
+                    )}
+                    <button
+                      type="button"
+                      className="workspace-button ghost small"
+                      onClick={() => updateFilters(allTransactions)}
+                    >
+                      {t.clear}
+                    </button>
+                  </div>
+                )}
+              </header>
+              {!view ? (
+                <Notice error>{t.invalidRange}</Notice>
+              ) : (
+                <>
+                  {complete && (
+                    <div className="balance-overview" aria-live="polite">
+                      <div className="balance-overview-grid">
+                        <BalanceCard
+                          side="collect"
+                          label={t.moneyIn}
+                          amounts={[{ currency, amount: view.moneyIn }]}
+                          detail={
+                            view.commission > 0n && (
+                              <small className="transaction-commission">
+                                {t.includesCommission}{" "}
+                                <bdi dir="ltr">
+                                  {money(view.commission)} {currency}
+                                </bdi>
+                              </small>
+                            )
+                          }
+                        />
+                        <BalanceCard
+                          side="pay"
+                          label={t.moneyOut}
+                          amounts={[{ currency, amount: view.moneyOut }]}
+                        />
+                        <BalanceCard
+                          side="net"
+                          label={t.net}
+                          amounts={[{ currency, amount: view.net }]}
+                        />
+                      </div>
+                    </div>
+                  )}
+                  <div className="workspace-list transaction-list">
+                    {!view.rows.length ? (
+                      <Empty icon="search" title={t.noResults} body={t.tryOther}>
+                        {filtered && (
+                          <button
+                            type="button"
+                            className="workspace-button"
+                            onClick={() => updateFilters(allTransactions)}
+                          >
+                            {t.clear}
+                          </button>
+                        )}
+                      </Empty>
+                    ) : (
+                      <>
+                        <ul
+                          className="workspace-rows"
+                          role="list"
+                          aria-labelledby="transactions-heading"
+                        >
+                          {visibleRows.map((row, index) => {
+                            const linked = "hawalaId" in row;
+                            const side = incoming(row.kind) ? "collect" : "pay";
+                            const signed = side === "collect" ? "+" : "−";
+                            const amount =
+                              signed + money(BigInt(row.amount_minor)) + " " + row.currency;
+                            const label = [t[row.kind], row.date, amount].join(" · ");
+                            return (
+                              <Fragment key={row.id}>
+                                {row.date !== visibleRows[index - 1]?.date && (
+                                  <li className="transaction-day">
+                                    <time dateTime={row.date}>
+                                      {row.date === today && c.today + " · "}
+                                      {day(row.date)}
+                                    </time>
+                                  </li>
                                 )}
-                                {!linked && row.bill && media.button(row.id)}
-                              </td>
-                              <td className="transaction-category">
-                                {row.category && <bdi>{row.category}</bdi>}
-                              </td>
-                              <td className="transaction-note">
-                                {linked && onOpenHawala ? (
-                                  <button
-                                    type="button"
-                                    className="hawala-ref"
-                                    aria-label={hawalaCopy[lang].viewHawala + " · " + row.note}
-                                    onClick={() => onOpenHawala(row.hawalaId)}
+                                <li className="workspace-row">
+                                  <span
+                                    className="workspace-tile"
+                                    data-side={side}
+                                    aria-hidden="true"
                                   >
-                                    <bdi>{row.note}</bdi>
-                                  </button>
-                                ) : (
-                                  row.note && <bdi>{row.note}</bdi>
-                                )}
-                              </td>
-                              <td className="report-number transaction-value">
-                                <bdi dir="ltr">{amount}</bdi>
-                              </td>
-                              {hasActions && (
-                                <td className="transaction-tools">
-                                  {!linked && (
-                                    <div className="report-actions">
+                                    <Icon name={side === "collect" ? "down" : "up"} />
+                                  </span>
+                                  <div className="transaction-title">
+                                    <strong>{t[row.kind]}</strong>
+                                    {row.category && <bdi>{row.category}</bdi>}
+                                  </div>
+                                  <div className="transaction-note">
+                                    {linked && onOpenHawala ? (
+                                      <button
+                                        type="button"
+                                        className="hawala-ref"
+                                        aria-label={hawalaCopy[lang].viewHawala + " · " + row.note}
+                                        onClick={() => onOpenHawala(row.hawalaId)}
+                                      >
+                                        <bdi>
+                                          {/* "#1042" stays whole inside a right-to-left note. */}
+                                          {row.note.split(/(#\S+)/).map((part, at) =>
+                                            at % 2 ? (
+                                              <bdi key={at} dir="ltr">
+                                                {part}
+                                              </bdi>
+                                            ) : (
+                                              part
+                                            ),
+                                          )}
+                                        </bdi>
+                                      </button>
+                                    ) : (
+                                      row.note && <bdi>{row.note}</bdi>
+                                    )}
+                                    {!linked && (row.bill || !!row.stock?.length) && (
+                                      <span className="transaction-tags">
+                                        {row.bill && <bdi>#{billNumber(row.id, row.bill)}</bdi>}
+                                        {!!row.stock?.length && (
+                                          <span>
+                                            {inventoryCopy[lang].title} · {row.stock.length}
+                                          </span>
+                                        )}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="workspace-row-amount" data-side={side}>
+                                    <bdi dir="ltr">{amount}</bdi>
+                                  </div>
+                                  {!linked && (row.bill || hasActions) && (
+                                    <div className="workspace-row-tools">
+                                      {row.bill && media.button(row.id)}
                                       {access.amend && (
                                         <button
                                           type="button"
@@ -496,32 +565,25 @@ export function Transactions({
                                       )}
                                     </div>
                                   )}
-                                </td>
-                              )}
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                    <div className="transaction-count">
-                      {view.rows.length} {c.entryCount}
-                    </div>
-                    {limit < view.rows.length && (
-                      <button
-                        type="button"
-                        className="workspace-button report-more"
-                        onClick={() => setLimit((n) => n + pageSize)}
-                      >
-                        {t.more}
-                      </button>
+                                </li>
+                              </Fragment>
+                            );
+                          })}
+                        </ul>
+                        <ListFooter
+                          shown={visibleRows.length}
+                          total={view.rows.length}
+                          onMore={() => setLimit((n) => n + pageSize)}
+                        />
+                      </>
                     )}
-                  </>
-                )}
-              </div>
+                  </div>
+                </>
+              )}
             </>
           )}
-        </>
-      )}
+        </div>
+      </section>
       {media.dialog}
       {editor && (
         <TransactionDialog
@@ -538,6 +600,6 @@ export function Transactions({
           onRefresh={refresh}
         />
       )}
-    </section>
+    </>
   );
 }

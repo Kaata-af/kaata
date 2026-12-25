@@ -1,717 +1,843 @@
+/* One hawala. Wide screens show the form beside a live preview; phones get a
+   tall sheet. The heading and the actions stay put while the middle scrolls. */
 .workspace-dialog.hawala-dialog {
-  --hawala-gutter: 24px;
-  --hawala-line: var(--workspace-line, #e5e5e5);
-  --hawala-muted: var(--workspace-muted, #626262);
-  position: fixed;
-  inset-block: 12px;
-  inset-inline: auto 12px;
-  width: min(720px, calc(100vw - 24px));
-  max-width: none;
-  height: calc(100dvh - 24px);
-  max-height: none;
-  margin: 0;
+  --dialog-width: 1024px;
+  --hawala-line: #e5e5e5;
+  --hawala-muted: #666;
   padding: 0;
-  overflow: visible;
-  border-radius: 12px;
-  box-shadow: 0 12px 46px #1717172b;
+  overflow: hidden;
 }
-
-.workspace-dialog.hawala-dialog::backdrop {
-  background: #1717174d;
-  backdrop-filter: none;
+.workspace-dialog.hawala-dialog[data-layout="single"] {
+  --dialog-width: 640px;
 }
-
 .workspace-dialog.hawala-settings-dialog {
-  width: min(850px, calc(100vw - 24px));
+  --dialog-width: 920px;
 }
-
+.hawala-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
 .hawala-dialog > form {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  height: 100%;
-}
-
-.hawala-dialog .hawala-panel-heading {
-  margin: 0;
-  padding: 17px var(--hawala-gutter);
-  border-block-end: 1px solid var(--hawala-line);
-}
-
-.hawala-panel-heading h2 {
-  line-height: 1.3;
-  letter-spacing: -0.02em;
-}
-
-.hawala-panel-heading h2:dir(rtl) {
-  letter-spacing: normal;
-}
-
-.hawala-panel-content {
   min-height: 0;
+}
+.hawala-dialog .workspace-dialog-heading {
+  margin: 0;
+}
+.hawala-dialog .workspace-dialog-footer {
+  position: static;
+  margin: 0;
+}
+.hawala-panel-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 24px;
+  min-height: 0;
+  padding: 24px var(--dialog-pad, 24px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  scroll-padding-block: 20px;
-  padding: 22px var(--hawala-gutter) 28px;
+  scroll-padding-block: 16px;
+  scrollbar-width: thin;
+  scrollbar-color: #d4d4d4 transparent;
 }
-
 .hawala-panel-end {
   border-block-start: 1px solid var(--hawala-line);
   background: #fafafa;
 }
-
-.hawala-dialog > form {
-  border-radius: inherit;
-}
-
-.hawala-panel-end {
-  border-end-start-radius: inherit;
-  border-end-end-radius: inherit;
-}
-
-.hawala-dialog .hawala-panel-footer.workspace-dialog-footer {
-  position: static;
-  flex-wrap: wrap;
-  align-items: center;
-  margin: 0;
+.hawala-panel-end > .workspace-dialog-footer {
   border: 0;
-  padding: 12px var(--hawala-gutter);
-  background: transparent;
 }
-
-.hawala-panel-footer .hawala-edit-action {
-  margin-inline-start: auto;
+.hawala-panel-end > .workspace-form-error {
+  margin: 12px var(--dialog-pad, 24px) 0;
 }
-
-.hawala-panel-end .workspace-form-error {
-  margin: 12px var(--hawala-gutter) 0;
+.hawala-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 20px;
+  min-width: 0;
+  container-type: inline-size;
 }
-
-.hawala-dialog small,
-.hawala-summary-data dt {
+:is(.hawala-dialog, .hawala-settings-inline) h3 {
+  color: #171717;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.hawala-main > h3 {
+  margin-block-end: -12px;
+}
+.hawala-dialog small {
   color: var(--hawala-muted);
   font-size: 12px;
-  line-height: 1.55;
   font-weight: 400;
+  line-height: 1.6;
 }
 
-.hawala-dialog .report-segments > button {
-  flex: 1 1 0;
+/* The preview: a summary that fills in while typing, then the slip itself. */
+.hawala-side,
+.hawala-dialog .hawala-share-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  align-self: start;
+  gap: 12px;
   min-width: 0;
-  white-space: normal;
-  padding: 4px 6px;
-  line-height: 1.35;
+  margin: 0;
+  padding: 16px;
+  border: 1px solid var(--hawala-line);
+  border-radius: 12px;
+  background: #fafafa;
+}
+.hawala-side {
+  display: none;
+}
+@media (min-width: 900px) {
+  .hawala-dialog[data-layout="edit"] .hawala-panel-content {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+  .hawala-side {
+    position: sticky;
+    inset-block-start: 0;
+    display: grid;
+  }
+}
+@media (min-width: 720px) {
+  .hawala-dialog[data-layout="share"] .hawala-panel-content {
+    grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
+    grid-template-rows: auto 1fr;
+  }
+  .hawala-dialog[data-layout="share"] .hawala-share-preview {
+    grid-area: 1 / 2 / span 2;
+  }
+  .hawala-dialog .hawala-actions {
+    grid-column: 1;
+  }
+}
+@media (min-width: 1056px) {
+  .hawala-dialog[data-layout="edit"] .hawala-panel-content {
+    grid-template-columns: minmax(0, 1fr) 340px;
+  }
+}
+@media (max-width: 719px) {
+  /* Sharing is the next step after saving, so it comes before the picture. */
+  .hawala-dialog .hawala-actions {
+    order: 1;
+  }
+  .hawala-dialog .hawala-share-preview {
+    order: 2;
+  }
 }
 
-.hawala-dialog .report-segments svg,
-.hawala-preview-disclosure svg,
-.hawala-form-section h3 svg,
-.hawala-summary svg {
+/* The form */
+.hawala-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
+  min-width: 0;
+}
+.hawala-field,
+.hawala-settlement {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  color: #404040;
+  font-size: 14px;
+  font-weight: 500;
+}
+.hawala-start {
+  grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.3fr);
+}
+.hawala-start > .hawala-field {
+  grid-column: 1 / -1;
+}
+.hawala-dialog .workspace-segments > * {
+  min-height: 34px;
+  padding-inline: 8px;
+}
+.hawala-dialog .workspace-segments svg {
   flex: none;
   width: 16px;
   height: 16px;
 }
-
-.hawala-form-sections,
-.hawala-form-section,
-.hawala-pair,
-.hawala-places {
-  display: grid;
-  gap: 14px;
-  min-width: 0;
+.hawala-direction > .sent[aria-pressed="true"] svg {
+  color: var(--pay-mark);
 }
-
-.hawala-form-sections {
-  gap: 24px;
+.hawala-direction > .received[aria-pressed="true"] svg {
+  color: var(--collect-mark);
 }
-
-.hawala-form-section h3,
-.hawala-preview-heading h3,
-.hawala-sample h3 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-  font-weight: 650;
+.hawala-when {
+  position: relative;
 }
-
-.hawala-form-section h3 svg {
-  color: var(--hawala-muted);
+/* The calendar is a small switch on the date's own label line. */
+.hawala-when .hawala-calendar-choice {
+  position: absolute;
+  inset-block-start: -2px;
+  inset-inline-end: 0;
 }
-
-.hawala-form-section + .hawala-form-section,
-.hawala-form-parties {
-  border-block-start: 1px solid var(--hawala-line);
-  padding-block-start: 19px;
+.hawala-when .hawala-calendar-choice > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
-
-.hawala-pair {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
+.hawala-when .hawala-calendar-choice > .workspace-segments {
+  gap: 0;
+  padding: 0;
+  border: 0;
+  background: none;
 }
-
-.hawala-basics > label:first-child input,
-.hawala-auto-fee output,
-.hawala-split strong,
-.hawala-summary-amount {
+.hawala-when .hawala-calendar-choice button {
+  min-height: 24px;
+  padding: 0 8px;
+  border: 0;
+  font-size: 12px;
+  box-shadow: none;
+}
+.hawala-when .hawala-calendar-choice button[aria-pressed="true"] {
+  background: #f0f0f0;
+}
+.hawala-basics > label > input,
+.hawala-basics .workspace-joined > input,
+.hawala-number > input {
   font-variant-numeric: tabular-nums;
 }
-
-.hawala-basics > label:first-child input {
-  font-weight: 600;
-}
-
-.hawala-auto-fee {
-  display: grid;
-  align-self: end;
-  min-width: 0;
-  gap: 7px;
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.hawala-auto-fee output {
-  display: flex;
-  align-items: center;
-  min-height: 40px;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: #f5f5f5;
-  font-size: 14px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.hawala-payout-hint,
 .hawala-dialog .hawala-fee-error {
   grid-column: 1 / -1;
+  margin-block-start: -6px;
+  color: var(--pay-text);
 }
-
-.hawala-dialog .hawala-fee-error {
-  color: var(--workspace-gave-ink);
-}
-
-.hawala-dialog label.hawala-deduct {
-  display: flex;
-  align-items: center;
-  align-self: end;
-  gap: 9px;
-  min-height: 40px;
-  cursor: pointer;
-}
-
-.hawala-dialog label.hawala-deduct > input,
-.hawala-dialog label.hawala-inclusion > input {
-  width: 17px;
-  height: 17px;
-  min-height: 0;
-  flex: none;
-  accent-color: #171717;
-  cursor: pointer;
-  padding: 0;
-}
-
 .hawala-split {
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 12px;
-  font-size: 13px;
+  gap: 12px;
   padding: 12px 14px;
-  background: #fafafa;
   border: 1px solid var(--hawala-line);
-  border-radius: 8px;
+  border-radius: 10px;
+  background: #fafafa;
+  font-size: 14px;
 }
-
-.hawala-split div {
-  display: grid;
-  gap: 3px;
-  overflow-wrap: anywhere;
-}
-
-.hawala-split strong {
-  justify-self: start;
-  font-size: 15px;
-}
-
-.hawala-split small {
-  grid-column: 1 / -1;
-}
-
-.hawala-collect {
-  color: var(--workspace-received-ink);
-}
-
-.hawala-pay {
-  color: var(--workspace-gave-ink);
-}
-
-.hawala-form-parties {
-  gap: 20px;
-}
-
-.hawala-dialog .hawala-party {
+.hawala-dialog .hawala-deduct,
+.hawala-auto-fee {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 12px;
 }
-
-.hawala-party legend {
-  display: flex;
-  width: 100%;
-  justify-content: space-between;
-  align-items: center;
+.hawala-dialog .hawala-deduct {
+  cursor: pointer;
+}
+.hawala-auto-fee output {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.hawala-legs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.hawala-legs > div {
+  display: grid;
+  gap: 2px;
+  color: #525252;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.hawala-legs strong {
+  justify-self: start;
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.hawala-collect {
+  color: var(--collect-text);
+}
+.hawala-pay {
+  color: var(--pay-text);
+}
+.hawala-route {
+  display: grid;
+  gap: 16px;
+}
+.hawala-places {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: end;
   gap: 8px;
-  font-weight: 650;
-  font-size: 14px;
-  margin-block-end: 11px;
+}
+.hawala-dialog .hawala-swap {
+  width: 40px;
+  min-height: 40px;
+}
+.hawala-delivery {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
 }
 
+/* Who hands the money over, and who collects it */
+.hawala-parties {
+  display: grid;
+  gap: 12px;
+}
+.hawala-dialog .hawala-party {
+  align-content: start;
+  gap: 14px;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--hawala-line);
+  border-radius: 12px;
+}
+.hawala-party > legend {
+  float: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  color: #171717;
+  font-size: 14px;
+  font-weight: 600;
+}
 .hawala-add-account {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  min-height: 32px;
-  padding: 4px 8px;
-  margin-block: -6px;
+  gap: 5px;
+  min-height: 28px;
   margin-inline-end: -8px;
+  padding: 2px 8px;
   border-radius: 6px;
-  font-size: 12px;
+  color: #525252;
+  font-size: 13px;
   font-weight: 500;
-  color: #404040;
 }
-
 .hawala-add-account svg {
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
 }
-
 .hawala-add-account:hover {
-  background: #f5f5f5;
   color: #171717;
+  background: #f5f5f5;
 }
-
-.hawala-dialog .hawala-selected {
-  min-height: 40px;
-  justify-content: space-between;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.hawala-selected svg {
-  flex-shrink: 0;
-}
-
 .hawala-contact-details {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: end;
-  gap: 8px;
+  gap: 7px 12px;
 }
-
 .hawala-contact-details > small {
   grid-column: 1 / -1;
 }
-
-.hawala-settlement {
-  display: grid;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.hawala-pick-back {
-  margin-block-start: 8px;
-}
-
-.hawala-matches {
-  display: grid;
-  max-height: 148px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  margin-block-start: 6px;
-}
-
-.hawala-matches button {
-  display: flex;
+.hawala-dialog .hawala-selected {
   justify-content: space-between;
-  gap: 4px 8px;
-  align-items: center;
-  flex-wrap: wrap;
-  min-height: 36px;
-  padding: 5px 8px;
+  min-height: 40px;
+  border-color: #d4d4d4;
+  font-weight: 400;
   text-align: start;
   overflow-wrap: anywhere;
-  font-size: 13px;
-  border-radius: 6px;
 }
-
-.hawala-matches button:hover,
-.hawala-matches button[aria-pressed="true"],
-.hawala-contacts button:hover,
-.hawala-contacts button:focus-visible {
-  background: #f5f5f5;
+.hawala-selected svg {
+  color: #737373;
 }
-
-.hawala-matches button[aria-pressed="true"] {
-  font-weight: 600;
-}
-
-.hawala-matches button bdi:last-child {
-  color: var(--hawala-muted);
-  font-size: 12px;
-}
-
 .hawala-contact {
   position: relative;
 }
-
 .hawala-contacts {
   position: absolute;
   inset-inline: 0;
-  inset-block-start: calc(100% + 4px);
+  inset-block-start: calc(100% + 6px);
   z-index: 2;
   display: grid;
   max-height: min(220px, 40dvh);
+  scroll-margin-block: 12px;
+  padding: 4px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 4px;
-  border-radius: 8px;
   border: 1px solid var(--hawala-line);
+  border-radius: 10px;
   background: #fff;
-  box-shadow: 0 5px 16px #00000015;
+  box-shadow:
+    0 10px 15px -3px rgb(0 0 0 / 8%),
+    0 4px 6px -4px rgb(0 0 0 / 8%);
 }
-
 .hawala-contacts > small {
   padding: 5px 8px;
 }
-
-.hawala-contacts button {
-  display: grid;
-  gap: 2px;
-  min-height: 40px;
+.hawala-contacts button,
+.hawala-matches button {
   padding: 6px 8px;
   border-radius: 6px;
-  text-align: start;
-  overflow-wrap: anywhere;
   font-size: 14px;
   font-weight: 500;
+  text-align: start;
+  overflow-wrap: anywhere;
 }
-
-.hawala-places {
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: end;
-  gap: 10px;
+.hawala-contacts button {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 1px;
+  min-height: 40px;
 }
-
-.hawala-places > label:last-of-type {
-  grid-column: 1 / -1;
-}
-
-.hawala-dialog .hawala-swap {
-  width: 40px;
-  height: 40px;
+.hawala-matches {
+  display: grid;
+  max-height: 188px;
+  margin-block-start: 8px;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border: 1px solid var(--hawala-line);
+  border-radius: 8px;
+  scrollbar-width: thin;
+}
+.hawala-matches > small {
+  padding: 8px;
+}
+.hawala-matches button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 8px;
+  min-height: 38px;
+}
+.hawala-matches button bdi:last-child {
+  color: var(--hawala-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.hawala-matches button:is(:hover, [aria-pressed="true"]),
+.hawala-contacts button:is(:hover, :focus-visible) {
+  background: #f5f5f5;
+}
+.hawala-pick-back {
+  margin-block-start: 8px;
+}
+.hawala-dialog .hawala-reason {
+  overflow-wrap: anywhere;
 }
 
+/* The same card for a draft, a review, a saved hawala and its old versions */
 .hawala-summary {
   border: 1px solid var(--hawala-line);
   border-radius: 12px;
+  background: #fff;
+  font-size: 14px;
   overflow-wrap: anywhere;
-  margin-block-end: 16px;
 }
-
-.hawala-summary-head,
-.hawala-summary-party {
-  display: flex;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 5px 14px;
-  padding: 12px 14px;
-}
-
 .hawala-summary-head {
-  align-items: center;
-  background: #fafafa;
-  border-start-start-radius: inherit;
-  border-start-end-radius: inherit;
-}
-
-.hawala-summary-head > div,
-.hawala-summary-party span {
   display: grid;
-  gap: 3px;
+  gap: 8px;
+  margin: -1px -1px 0;
+  padding: 14px 16px;
+  border-radius: 12px 12px 0 0;
 }
-
-.hawala-summary-direction,
+.hawala-summary-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 12px;
+}
+.hawala-dialog .hawala-summary-head small {
+  color: inherit;
+  opacity: 0.8;
+}
+.hawala-summary-direction {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 500;
+}
+.hawala-summary-head svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.hawala-summary-amount {
+  justify-self: start;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+.hawala-summary-amount > span {
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
 .hawala-summary-route {
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
-  gap: 0 5px;
+  align-items: center;
+  gap: 0 6px;
 }
-
-.hawala-summary-direction svg {
-  color: var(--workspace-gave-ink);
+.hawala-summary-route svg {
+  width: 14px;
+  height: 14px;
 }
-
-.hawala-summary-direction.received svg {
-  color: var(--workspace-received-ink);
-}
-
 .hawala-summary-route svg:dir(rtl) {
   transform: scaleX(-1);
 }
-
-.hawala-summary-amount {
-  font-size: 18px;
-  font-weight: 650;
+.hawala-summary-parties {
+  display: grid;
+  gap: 16px;
+  padding: 14px 16px;
 }
-
-.hawala-summary-data,
 .hawala-summary-party {
-  border-block-start: 1px solid var(--hawala-line);
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 14px;
+  padding-inline-start: 20px;
 }
-
+/* Sender to recipient, drawn as the route the money takes. */
+.hawala-summary-party::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline-start: 0;
+  width: 9px;
+  height: 9px;
+  border: 2px solid #171717;
+  border-radius: 50%;
+}
+.hawala-summary-party:last-child::before {
+  background: #171717;
+}
+.hawala-summary-party:first-child::after {
+  content: "";
+  position: absolute;
+  inset-block: 18px -17px;
+  inset-inline-start: 4px;
+  border-inline-start: 1px dashed #a3a3a3;
+}
+/* Names and amounts may read the other way round from the page, so the column
+   places them instead of their own direction. */
+.hawala-summary-party > span {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 1px;
+}
+.hawala-summary-party > span:first-child {
+  font-weight: 500;
+}
+.hawala-summary-party > span:last-child {
+  justify-items: end;
+  margin-inline-start: auto;
+  font-size: 13px;
+  text-align: end;
+}
+.hawala-summary-party strong {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
 .hawala-summary-data {
   display: grid;
   gap: 8px;
   margin: 0;
-  padding: 12px 14px;
+  padding: 12px 16px;
+  border-block-start: 1px solid var(--hawala-line);
+  font-size: 13px;
 }
-
 .hawala-summary-data > div {
   display: flex;
-  justify-content: space-between;
-  align-items: baseline;
   flex-wrap: wrap;
-  gap: 4px 12px;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
 }
-
+.hawala-summary-data dt {
+  color: var(--hawala-muted);
+}
 .hawala-summary-data dd {
   margin: 0;
-  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
-
-.hawala-summary-party span:last-child {
-  text-align: end;
-  font-size: 13px;
-  margin-inline-start: auto;
-}
-
 .hawala-cancelled-label {
   width: fit-content;
-  padding: 4px 9px;
-  margin-block-end: 10px;
-  font-size: 12px;
-  font-weight: 600;
+  padding: 3px 9px;
+  border: 1px solid #e5e5e5;
   border-radius: 6px;
-  background: #f5f5f5;
   color: #525252;
+  background: #fafafa;
+  font-size: 12px;
+  font-weight: 500;
 }
-
-.hawala-versions {
-  padding: 0;
-  margin: 0;
-  list-style: none;
-}
-
-.hawala-versions li + li {
-  margin-block-start: 20px;
-  border-block-start: 1px solid var(--hawala-line);
-  padding-block-start: 16px;
-}
-
-.hawala-versions li > div:first-child {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px 12px;
-  justify-content: space-between;
-}
-
-.hawala-versions .hawala-summary {
-  margin-block: 9px 0;
-}
-
 .hawala-impact {
   display: grid;
-  gap: 10px;
+  gap: 12px;
+  padding: 14px 16px;
   border: 1px solid var(--hawala-line);
   border-radius: 12px;
-  padding: 12px 14px;
-  margin-block: 12px;
-  overflow-wrap: anywhere;
   font-size: 14px;
-  background: #fafafa;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
-
 .hawala-impact > div {
   display: grid;
-  gap: 8px;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr));
   align-items: end;
+  gap: 8px 12px;
 }
-
+.hawala-impact > h3:not(:first-child) {
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--hawala-line);
+}
 .hawala-impact small {
   display: block;
 }
 
-.hawala-reason {
+.hawala-history-error {
   display: grid;
-  gap: 6px;
-  margin-block: 16px 0;
-  overflow-wrap: anywhere;
+  justify-items: start;
+  gap: 12px;
 }
-
-.hawala-preview-heading,
-.hawala-preview-disclosure > summary {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.hawala-dialog .hawala-preview-heading .report-segments > button {
-  flex: none;
-  padding-inline: 9px;
-  white-space: nowrap;
-}
-
-.hawala-preview-disclosure {
-  margin-block-start: 16px;
-  border: 1px solid var(--hawala-line);
-  border-radius: 8px;
-  padding-inline: 12px;
-}
-
-.hawala-preview-disclosure > summary {
-  cursor: pointer;
-  min-height: 40px;
-  font-size: 13px;
-  font-weight: 600;
+/* Every version, newest first */
+.hawala-versions {
+  display: grid;
+  gap: 28px;
+  margin: 0;
+  padding: 0;
   list-style: none;
 }
-
-.hawala-preview-disclosure > summary::-webkit-details-marker {
-  display: none;
+.hawala-versions > li {
+  display: grid;
+  gap: 8px;
 }
-
-.hawala-preview-disclosure[open] > summary svg {
-  transform: rotate(180deg);
+.hawala-versions > li > div:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
 }
-
-.hawala-message {
-  padding: 14px;
-  border-radius: 8px;
-  background: #fafafa;
-  border: 1px solid var(--hawala-line);
+.hawala-versions > li > div:first-child > strong {
+  font-weight: 600;
 }
-
-.hawala-message strong {
+.hawala-versions > li > div:first-child > bdi {
+  color: var(--hawala-muted);
   font-size: 13px;
 }
 
-.hawala-message p {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: 1.85;
-  font-size: 14px;
-  margin-block-start: 6px;
-}
-
-.hawala-dialog .hawala-actions {
-  justify-content: start;
+/* Sharing */
+.hawala-preview-heading {
+  display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
 }
-
+.hawala-dialog .hawala-preview-heading .workspace-segments {
+  background: #fff;
+}
+.hawala-dialog .hawala-preview-heading .workspace-segments > * {
+  min-height: 28px;
+}
+.hawala-dialog .hawala-preview-heading [aria-pressed="true"] {
+  background: #f5f5f5;
+  box-shadow: none;
+}
+.hawala-preview-heading .workspace-segments svg {
+  width: 14px;
+  height: 14px;
+}
+.hawala-message {
+  padding: 14px;
+  border: 1px solid var(--hawala-line);
+  border-radius: 10px;
+  background: #fff;
+}
+.hawala-message strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+.hawala-message p {
+  margin-block-start: 6px;
+  font-size: 14px;
+  line-height: 1.85;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.hawala-dialog .hawala-actions {
+  flex-wrap: wrap;
+  align-content: start;
+  justify-content: start;
+  gap: 8px;
+}
 .hawala-chats,
 .hawala-actions > small {
   flex-basis: 100%;
 }
-
 .hawala-chats {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 224px), 1fr));
   gap: 8px;
 }
-
 .hawala-chats .workspace-button {
+  justify-content: flex-start;
+  gap: 10px;
   min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  padding: 8px 12px;
   text-align: start;
-  gap: 8px;
+  overflow-wrap: anywhere;
 }
-
 .hawala-chats svg {
-  flex: none;
   width: 18px;
   height: 18px;
 }
-
 .hawala-chats span span {
   display: block;
   font-size: 12px;
   font-weight: 400;
+  opacity: 0.75;
+}
+
+/* Slip settings: the fields beside a sample of the slip */
+.hawala-profile fieldset {
+  display: grid;
+  gap: 24px;
+  min-width: 0;
+}
+.hawala-form-section {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.hawala-form-section .workspace-segments > * {
+  flex: 1 1 0;
+}
+.hawala-form-section + .hawala-form-section {
+  padding-block-start: 24px;
+  border-block-start: 1px solid var(--hawala-line);
+}
+.hawala-logo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.hawala-logo > :is(img, svg) {
+  width: 48px;
+  height: 48px;
+  padding: 4px;
+  border: 1px solid var(--hawala-line);
+  border-radius: 10px;
+  object-fit: contain;
+}
+.hawala-logo > svg {
+  padding: 13px;
+  color: #737373;
+}
+.hawala-profile label.hawala-inclusion {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 16px;
+  cursor: pointer;
+}
+.hawala-inclusion small {
+  display: block;
   margin-block-start: 2px;
 }
-
-@media (min-width: 561px) {
-  .hawala-form-parties > fieldset + fieldset {
-    border-inline-start: 1px solid var(--hawala-line);
-    padding-inline-start: 16px;
+.hawala-sample {
+  display: grid;
+  align-content: start;
+  align-self: start;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--hawala-line);
+  border-radius: 12px;
+  background: #fafafa;
+}
+.hawala-dialog .hawala-sample .hawala-share-preview {
+  padding: 0;
+  border: 0;
+}
+@media (min-width: 720px) {
+  .hawala-dialog .hawala-profile {
+    grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
+  }
+  .hawala-dialog .hawala-sample {
+    position: sticky;
+    inset-block-start: 0;
   }
 }
 
-@media (min-width: 621px) {
-  .hawala-places {
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) minmax(0, 0.8fr);
+@container (min-width: 540px) {
+  .hawala-start {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.7fr) minmax(0, 1.35fr);
   }
-
-  .hawala-places > label:last-of-type {
+  .hawala-start > .hawala-field {
     grid-column: auto;
   }
-}
-
-@media (max-width: 620px) {
-  .workspace-dialog.hawala-dialog {
-    --hawala-gutter: 16px;
-    inset: 0;
-    width: 100%;
-    height: 100dvh;
-    border-radius: 0;
+  .hawala-parties {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-
-  .hawala-dialog .hawala-panel-footer.workspace-dialog-footer {
-    padding-block-end: calc(12px + env(safe-area-inset-bottom, 0px));
-  }
-}
-
-@media (max-width: 560px) {
-  .hawala-form-parties {
+  /* Two cards side by side leave each one too narrow for a phone number. */
+  .hawala-contact-details {
     grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
   }
-
-  .hawala-form-parties > fieldset + fieldset {
-    margin-block-start: 8px;
+  .hawala-contact-details > small {
+    margin-block-start: -8px;
   }
-
+}
+@container (min-width: 700px) {
+  .hawala-contact-details {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px 12px;
+  }
+  .hawala-contact-details > small {
+    margin-block-start: 0;
+  }
+}
+@container (max-width: 400px) {
+  .hawala-basics {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+    gap: 12px;
+  }
   .hawala-impact > div {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-
-  .hawala-impact > div > bdi {
+  .hawala-impact > div > :first-child {
     grid-column: 1 / -1;
   }
 }
 
-@media (max-width: 440px) {
-  .hawala-form-section > .hawala-pair:not(.hawala-basics) {
-    grid-template-columns: minmax(0, 1fr);
+@media (max-width: 639px) {
+  .hawala-panel-content {
+    gap: 20px;
+    padding-block: 16px 24px;
   }
-
-  .hawala-panel-footer .hawala-edit-action {
-    margin-inline-start: 0;
+  .hawala-dialog .workspace-segments > * {
+    min-height: 38px;
+  }
+  .hawala-dialog .hawala-swap {
+    width: 44px;
+    min-height: 44px;
+  }
+  .hawala-dialog .hawala-selected {
+    min-height: 44px;
+  }
+  .hawala-add-account,
+  .hawala-when .hawala-calendar-choice button {
+    min-height: 28px;
+  }
+  .hawala-when .hawala-calendar-choice {
+    inset-block-start: -4px;
+  }
+  .hawala-actions .workspace-button {
+    min-height: 44px;
+  }
+  .hawala-actions > .workspace-button {
+    flex: auto;
   }
 }
 

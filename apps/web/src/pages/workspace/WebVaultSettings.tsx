@@ -1,3 +1,4 @@
+import { ChevronDown } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { WorkspaceToolDialog } from "./WorkspaceToolDialog";
 import "./WebVaultSettings.css";
@@ -443,7 +444,7 @@ export function WebVaultSettings({
             </span>
           </div>
           {inline && (explainDaybook || explainInventory) ? (
-            <details className="vault-settings-access-details">
+            <details className="settings-more">
               <summary>{c.accessDetails}</summary>
               {accessNotes}
             </details>
@@ -491,8 +492,11 @@ export function WebVaultSettings({
                         <div className="vault-settings-member-permissions">
                           {manageAccess && (
                             <label className="vault-settings-control">
+                              {transactionsCopy[lang].title}
                               <input
                                 type="checkbox"
+                                role="switch"
+                                className="workspace-switch"
                                 aria-label={`${transactionsCopy[lang].title} · ${member.name || member.email || c.unnamed}`}
                                 checked={member.can_access_transactions === true}
                                 disabled={busy || !online}
@@ -511,45 +515,47 @@ export function WebVaultSettings({
                                   }
                                 }}
                               />
-                              {transactionsCopy[lang].title}
                             </label>
                           )}
                           {manageInventory && member.inventory_access !== undefined && (
                             <label className="vault-settings-control">
                               {c.inventory}
-                              <select
-                                aria-label={`${c.inventory} · ${member.name || member.email || c.unnamed}`}
-                                value={member.inventory_access}
-                                disabled={busy || !online}
-                                onChange={async (event) => {
-                                  const grant = inventoryGrantsForRole(member.role).find(
-                                    (option) => option === event.currentTarget.value,
-                                  );
-                                  if (!grant || submitting.current) return;
-                                  submitting.current = true;
-                                  setSaving("access");
-                                  setAccessFailed(false);
-                                  try {
-                                    await manageInventory(member.account_id, grant);
-                                  } catch {
-                                    setAccessFailed(true);
-                                  } finally {
-                                    submitting.current = false;
-                                    setSaving(null);
-                                  }
-                                }}
-                              >
-                                {member.inventory_access === "legacy" && (
-                                  <option value="legacy" disabled>
-                                    {c.inventoryGrants.legacy}
-                                  </option>
-                                )}
-                                {inventoryGrantsForRole(member.role).map((grant) => (
-                                  <option key={grant} value={grant}>
-                                    {c.inventoryGrants[grant]}
-                                  </option>
-                                ))}
-                              </select>
+                              <span className="workspace-select">
+                                <select
+                                  aria-label={`${c.inventory} · ${member.name || member.email || c.unnamed}`}
+                                  value={member.inventory_access}
+                                  disabled={busy || !online}
+                                  onChange={async (event) => {
+                                    const grant = inventoryGrantsForRole(member.role).find(
+                                      (option) => option === event.currentTarget.value,
+                                    );
+                                    if (!grant || submitting.current) return;
+                                    submitting.current = true;
+                                    setSaving("access");
+                                    setAccessFailed(false);
+                                    try {
+                                      await manageInventory(member.account_id, grant);
+                                    } catch {
+                                      setAccessFailed(true);
+                                    } finally {
+                                      submitting.current = false;
+                                      setSaving(null);
+                                    }
+                                  }}
+                                >
+                                  {member.inventory_access === "legacy" && (
+                                    <option value="legacy" disabled>
+                                      {c.inventoryGrants.legacy}
+                                    </option>
+                                  )}
+                                  {inventoryGrantsForRole(member.role).map((grant) => (
+                                    <option key={grant} value={grant}>
+                                      {c.inventoryGrants[grant]}
+                                    </option>
+                                  ))}
+                                </select>
+                                <ChevronDown aria-hidden="true" />
+                              </span>
                             </label>
                           )}
                         </div>

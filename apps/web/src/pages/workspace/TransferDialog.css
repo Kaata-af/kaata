@@ -1,10 +1,6 @@
-.workspace-dialog.transfer-dialog {
-  width: min(500px, calc(100vw - 24px));
-  font-size: 13px;
+.transfer-dialog {
+  --dialog-width: 520px;
   overflow-wrap: anywhere;
-}
-.transfer-dialog .workspace-dialog-heading {
-  margin-block-end: 14px;
 }
 .transfer-dialog fieldset,
 .transfer-dialog label,
@@ -12,7 +8,7 @@
   min-width: 0;
 }
 .transfer-dialog fieldset {
-  gap: 13px;
+  gap: 16px;
 }
 .transfer-account {
   display: grid;
@@ -23,7 +19,8 @@
 .transfer-account > div {
   display: grid;
   gap: 7px;
-  font-size: 12px;
+  color: #404040;
+  font-size: 14px;
   font-weight: 500;
 }
 .transfer-account > :only-child {
@@ -32,6 +29,7 @@
 .transfer-account .workspace-button {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
+  justify-items: start;
   gap: 0 8px;
   text-align: start;
   font-size: 14px !important;
@@ -129,16 +127,7 @@
   color: var(--workspace-received-ink);
 }
 @media (max-width: 420px) {
-  .workspace-dialog.transfer-dialog {
-    padding: 16px;
-  }
   .transfer-amounts {
     grid-auto-flow: row;
-  }
-}
-@media (prefers-reduced-transparency: reduce) {
-  .workspace-dialog.transfer-dialog {
-    background: #fff;
-    backdrop-filter: none;
   }
 }

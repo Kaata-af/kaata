@@ -1,536 +1,380 @@
-.hawala-toolbar,
-.hawala-filter-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.hawala-refresh {
-  width: 36px;
-  padding-inline: 0;
-}
-
-.hawala-filters {
+/* The journal: routes, totals, then one row for each hawala. */
+.hawala-workspace,
+.hawala-results {
   display: grid;
-  gap: 10px;
-  min-width: 0;
-}
-
-.hawala-filter-bar .report-search {
-  flex: 1 1 205px;
-  max-width: none;
-}
-
-.hawala-filter-toggle[aria-expanded="true"] {
-  background: #f5f5f5;
-  border-color: #d4d4d4;
-}
-
-.hawala-filter-options,
-.hawala-range {
-  border: 1px solid var(--workspace-line);
-  border-radius: 10px;
-  background: #fafafa;
-  padding: 12px;
-  gap: 12px;
-}
-
-.hawala-filter-options:not([hidden]) {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
-}
-
-.hawala-filter-options label {
-  min-width: 0;
-  display: grid;
-  gap: 6px;
-  font-size: 0.8125rem;
-  font-weight: 500;
-}
-
-.hawala-range {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 18px;
-}
-
-.hawala-range label {
-  min-width: 0;
-}
-
-.hawala-range input[type="date"] {
-  width: 100%;
-  max-width: 200px;
-  min-height: 36px;
-  border: 1px solid var(--workspace-line);
-  border-radius: 8px;
-  background: #fff;
-  padding-inline: 8px;
-}
-
-.hawala-workspace {
-  display: grid;
-  grid-template-columns: clamp(180px, 20%, 238px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
   gap: 16px;
+  min-width: 0;
 }
 
-.hawala-route-list {
-  position: sticky;
-  inset-block-start: 16px;
-  display: grid;
-  gap: 2px;
-  grid-template-columns: minmax(0, 1fr);
-  max-height: max(310px, calc(100dvh - 165px));
-  overflow-y: auto;
-  scrollbar-width: thin;
-  background: #fafafa;
-  border: 1px solid var(--workspace-line);
-  border-radius: var(--workspace-pane-radius);
-  padding: 8px;
+/* Chips that run off the edge of the screen, to show there are more. */
+.hawala-routes {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  margin-block: -4px;
+  margin-inline: calc(-1 * var(--workspace-gutter));
+  padding-block: 4px;
+  padding-inline: var(--workspace-gutter);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-padding-inline: var(--workspace-gutter);
+  scrollbar-width: none;
 }
-
-.hawala-route-list h2 {
-  padding: 6px 8px 8px;
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: var(--workspace-muted);
+.hawala-routes h2 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
-
-.hawala-route-list button {
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) auto;
-  gap: 8px;
+.hawala-routes button {
+  flex: none;
+  display: flex;
   align-items: center;
-  min-height: 38px;
-  padding: 6px 8px;
-  border: 1px solid transparent;
+  gap: 8px;
+  max-width: 280px;
+  min-height: 34px;
+  padding: 5px 12px;
+  border: 1px solid var(--workspace-line);
   border-radius: 8px;
-  font-size: 0.8125rem;
-  font-weight: 500;
-  text-align: start;
-  overflow-wrap: anywhere;
-}
-
-.hawala-route-list button:focus-visible {
-  outline-offset: -2px;
-}
-
-.hawala-route-list button:hover {
-  background: #f0f0f0;
-}
-
-.hawala-route-list [aria-pressed="true"] {
-  border-color: var(--workspace-line);
-  background: #fff;
-  font-weight: 600;
-  box-shadow: 0 1px 2px #17171708;
-}
-
-.hawala-route-list svg,
-.hawala-names > svg {
-  width: 15px;
-  height: 15px;
-  color: #737373;
-  flex: none;
-}
-
-.hawala-names:dir(rtl) > svg {
-  transform: scaleX(-1);
-}
-
-.hawala-count {
-  display: inline-flex;
-  justify-content: center;
-  align-items: center;
-  min-width: 22px;
-  min-height: 20px;
-  padding-inline: 6px;
-  border-radius: 6px;
-  background: #f0f0f0;
   color: #525252;
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
+  background: #fff;
+  font-size: 13px;
   font-weight: 500;
-  line-height: 1.35;
+  line-height: 1.5;
+  text-align: start;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
 }
-
-.hawala-history {
-  display: grid;
-  gap: 12px;
-  min-width: 0;
-}
-
-.hawala-history-heading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 13px 16px;
-  border-bottom: 1px solid var(--workspace-line);
-}
-
-.hawala-history-heading h2 {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-size: 0.9375rem;
-  font-weight: 600;
-}
-
-.hawala-choose-route[data-slot="select-trigger"] {
-  display: none;
-}
-
-.hawala-totals {
-  border: 1px solid var(--workspace-line);
-  border-radius: var(--workspace-pane-radius);
-  overflow: clip;
+.hawala-routes button:hover {
+  color: #171717;
   background: #fafafa;
 }
-
-.hawala-totals dl {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin: 0;
+.hawala-routes button[aria-pressed="true"] {
+  border-color: #171717;
+  color: #171717;
+  background: #fff;
 }
-
-.hawala-totals dl + dl {
-  border-block-start: 1px solid var(--workspace-line);
-}
-
-.hawala-totals dl > div {
-  min-width: 0;
-  padding: 10px 14px;
-}
-
-.hawala-totals dl > div + div {
-  border-inline-start: 1px solid var(--workspace-line);
-}
-
-.hawala-totals dt {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  color: #525252;
-  font-size: 0.75rem;
-  font-weight: 500;
-}
-
-.hawala-totals dd {
-  margin: 2px 0 0;
-  font-size: 1rem;
-  font-weight: 600;
+.hawala-routes small {
+  color: #737373;
+  font-size: 12px;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
 }
 
-.hawala-totals svg,
-.hawala-rows small svg {
-  width: 14px;
-  height: 14px;
-  flex: none;
+/* A hawala. Phones get three short lines: people, number and date, route. */
+.hawala-rows,
+.daybook-cash {
+  container: hawala-rows / inline-size;
 }
-
-.hawala-totals dl:not(:has(.hawala-commission-total)) {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.hawala-row {
+  grid-template-areas:
+    "tile who   amount"
+    "tile ref   amount"
+    "tile route tools"
+    "tile fee   tools";
 }
-
-.hawala-no-results {
-  display: grid;
-  justify-items: center;
-  padding-block-end: 24px;
+.hawala-row-ref {
+  grid-area: ref;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  min-width: 0;
+  line-height: 20px;
 }
-
-.hawala-no-results .workspace-empty {
-  min-height: 150px;
-  padding-block: 24px 12px;
+.hawala-row-ref > :is(button, strong) {
+  color: #404040;
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
-
-.hawala-received {
-  color: var(--workspace-received-ink);
+.hawala-row-ref > time,
+.hawala-row-route,
+.hawala-row small {
+  color: var(--workspace-muted);
+  font-size: 13px;
+  line-height: 20px;
 }
-
-.hawala-sent {
-  color: var(--workspace-gave-ink);
-}
-
-.hawala-rows small {
+.hawala-row-who {
+  grid-area: who;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 4px;
-  margin-block-start: 3px;
-  color: var(--workspace-muted);
-  font-size: 0.75rem;
+  gap: 0 6px;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+.hawala-row :is(.hawala-row-who, .hawala-row-route) svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: #a3a3a3;
+}
+.hawala-row svg:is(.hawala-row-who > svg, .hawala-row-route svg):dir(rtl) {
+  scale: -1 1;
+}
+.hawala-row-party small {
   font-weight: 400;
-  line-height: 1.5;
 }
-
-.hawala-names {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 15px minmax(0, 1fr);
-  max-width: 390px;
-  justify-content: start;
-  align-items: start;
-  gap: 4px 8px;
-  font-weight: 600;
-}
-
-.hawala-names > svg {
-  margin-block-start: 3px;
-}
-
-.hawala-history-party {
+.hawala-row-route {
+  grid-area: route;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
   min-width: 0;
 }
+.hawala-row-route > span {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 5px;
+}
+.hawala-row > .hawala-row-fee {
+  grid-area: fee;
+}
+.hawala-row .workspace-row-amount {
+  grid-area: amount;
+}
+.hawala-row .workspace-row-amount mark {
+  margin-inline-start: 6px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  color: #525252;
+  background: #f0f0f0;
+  font-size: 12px;
+}
+.hawala-row[data-cancelled] :is(.hawala-row-who, .workspace-row-amount > bdi) {
+  color: var(--workspace-muted);
+}
+.hawala-row[data-cancelled] .workspace-row-amount > bdi {
+  text-decoration: line-through;
+}
+.hawala-row .workspace-row-tools {
+  grid-area: tools;
+  align-self: end;
+  margin-block: -8px -6px;
+  margin-inline-end: -8px;
+}
+.workspace-row-tools .workspace-icon-button:hover {
+  background: #eee;
+}
+@container hawala-rows (max-width: 799px) {
+  /* Cash is the usual way, so a narrow row only names the exception. */
+  .hawala-row-party small:not([data-method="ledger"]) {
+    display: none;
+  }
+  .hawala-row-party small {
+    margin-inline-start: 6px;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: #f5f5f5;
+    font-size: 12px;
+  }
+  .hawala-row-party small > span {
+    display: none;
+  }
+  .hawala-row .workspace-row-tools .hawala-actions > :not(:first-child) {
+    display: none;
+  }
+}
 
-.hawala-history-party small {
-  margin-block-start: 0;
+/* Wide lists: every part gets a column that lines up down the whole list. */
+@container hawala-rows (min-width: 800px) {
+  :is(.hawala-rows, .daybook-cash) > .workspace-rows {
+    display: grid;
+    grid-template-columns:
+      auto auto minmax(0, 1.2fr) auto minmax(0, 1.2fr) minmax(0, 1fr)
+      auto auto;
+    column-gap: 14px;
+  }
+  .hawala-row {
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    grid-template-areas:
+      "tile ref sender arrow recipient route amount tools"
+      "tile ref fee    fee   fee       route amount tools";
+    column-gap: 14px;
+    align-items: start;
+    padding: 11px 16px;
+  }
+  .hawala-row .workspace-tile {
+    margin-block-start: 5px;
+  }
+  .hawala-row-ref {
+    display: grid;
+    justify-items: start;
+  }
+  .hawala-row-ref > :is(button, strong) {
+    color: #171717;
+    font-size: 14px;
+    line-height: 22px;
+  }
+  .hawala-row-who {
+    display: contents;
+  }
+  .hawala-row-who > :first-child {
+    grid-area: sender;
+  }
+  .hawala-row-who > svg {
+    grid-area: arrow;
+    margin-block-start: 4px;
+  }
+  .hawala-row-who > :last-child {
+    grid-area: recipient;
+  }
+  .hawala-row-party {
+    display: grid;
+    justify-items: start;
+    min-width: 0;
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .hawala-row[data-cancelled] .hawala-row-party {
+    color: var(--workspace-muted);
+  }
+  .hawala-row-route {
+    display: grid;
+    justify-items: start;
+  }
+  .hawala-row-route > span {
+    color: #404040;
+    font-size: 14px;
+    line-height: 22px;
+  }
+  .hawala-row .workspace-row-tools {
+    align-self: start;
+    margin-block: 5px 0;
+    margin-inline-end: -6px;
+  }
+}
+
+/* The Daybook's list of hawala cash: money in and money out, never netted. */
+.daybook-cash .hawala-row {
+  grid-template-rows: auto auto 1fr;
+  grid-template-areas:
+    "tile who   amount"
+    "tile ref   amount"
+    "tile route amount"
+    "tile fee   fee";
+}
+.hawala-row-cash {
+  grid-area: amount;
+  display: grid;
+  align-content: start;
+  gap: 4px;
+}
+.hawala-row-cash > .workspace-row-amount {
+  grid-area: auto;
+}
+@container hawala-rows (min-width: 800px) {
+  .daybook-cash .hawala-row {
+    grid-template-rows: auto;
+    grid-template-areas:
+      "tile ref sender arrow recipient route in out"
+      "tile ref fee    fee   fee       route in out";
+  }
+  .hawala-row-cash {
+    display: contents;
+  }
+  .hawala-row-cash > .workspace-row-amount[data-side="collect"] {
+    grid-area: in;
+  }
+  .hawala-row-cash > .workspace-row-amount[data-side="pay"] {
+    grid-area: out;
+  }
 }
 
 .hawala-ref {
+  font-weight: 500;
   text-align: start;
-  font-weight: 600;
   overflow-wrap: anywhere;
 }
-
+.hawala-ref:not(.workspace-row-open) {
+  text-decoration: underline;
+  text-decoration-color: #d4d4d4;
+  text-underline-offset: 3px;
+}
 .hawala-ref:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
-.hawala-rows :is(td, th) {
-  vertical-align: top;
-  padding: 12px 13px;
-}
-
-.hawala-rows td:first-child {
-  width: 108px;
-}
-
-.hawala-rows tbody tr {
-  position: relative;
-}
-
-.hawala-rows td:first-child .hawala-ref::after {
-  position: absolute;
-  inset: 0;
-  content: "";
-}
-
-.hawala-rows td:last-child :is(button, a) {
-  position: relative;
-  z-index: 1;
-}
-
-.hawala-rows tbody tr:has(.hawala-ref:is(:hover, :focus-visible)) {
-  background: #fafafa;
-}
-
-.hawala-rows :is(th:nth-child(3), .hawala-row-amount) {
-  text-align: end;
-}
-
-.hawala-row-amount {
-  width: 128px;
-  font-weight: 600;
-}
-
-.hawala-row-amount small {
-  justify-content: end;
-}
-
-.hawala-row-amount .hawala-sent {
-  color: var(--workspace-gave-ink);
-}
-
-.hawala-row-amount .hawala-received {
-  color: var(--workspace-received-ink);
-}
-
-.hawala-rows td:last-child {
-  width: 152px;
-  text-align: end;
-}
-
-.hawala-rows .hawala-actions {
-  gap: 2px;
-}
-
-.hawala-rows .hawala-actions .workspace-icon-button {
-  width: 30px;
-  height: 34px;
-}
-
-.hawala-rows .hawala-cancelled-label {
-  min-height: 30px;
-  background: #fafafa;
-}
-
-.hawala-rows .report-more {
-  margin: 0;
-}
-
-.hawala-pagination {
-  display: flex;
-  justify-content: center;
-  padding: 12px;
-  border-block-start: 1px solid var(--workspace-line);
-}
-
-.hawala-actions {
-  position: relative;
+@container (min-width: 62rem) {
+  .hawala-workspace:has(> .hawala-routes) {
+    grid-template-columns: 208px minmax(0, 1fr);
+    gap: 24px;
+  }
+  .hawala-routes {
+    position: sticky;
+    inset-block-start: var(--workspace-sticky-offset);
+    display: grid;
+    align-content: start;
+    gap: 2px;
+    max-height: calc(100dvh - var(--workspace-sticky-offset) - 40px);
+    margin: 0;
+    padding: 0;
+    overflow: hidden auto;
+    scrollbar-width: thin;
+    scrollbar-color: #d4d4d4 transparent;
+  }
+  .hawala-routes h2 {
+    position: static;
+    width: auto;
+    height: auto;
+    padding: 4px 10px 8px;
+    clip-path: none;
+    color: #737373;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .hawala-routes button {
+    justify-content: space-between;
+    max-width: none;
+    padding-inline: 10px;
+    border-color: transparent;
+    background: transparent;
+  }
+  .hawala-routes button:hover {
+    background: #fafafa;
+  }
+  .hawala-routes button[aria-pressed="true"] {
+    border-color: transparent;
+    background: #f5f5f5;
+  }
+  .hawala-routes button:focus-visible {
+    outline-offset: -2px;
+  }
 }
 
 .hawala-actions [role="status"] {
   position: absolute;
-  z-index: 2;
-  bottom: 0;
+  inset-block-end: 0;
   inset-inline-end: 0;
-  pointer-events: none;
-  background: #171717;
-  color: white;
-  border-radius: 8px;
-  padding: 8px 12px;
-  font-size: 0.8125rem;
+  z-index: 2;
   width: max-content;
   max-width: 240px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  color: #fff;
+  background: #171717;
+  font-size: 13px;
+  pointer-events: none;
 }
 
 .hawala-print {
   display: none;
 }
-
-@container (max-width: 920px) {
-  .hawala-workspace {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .hawala-route-list {
-    display: none;
-  }
-
-  .hawala-choose-route[data-slot="select-trigger"] {
-    display: inline-flex;
-    max-width: 100%;
-    width: fit-content;
-  }
-}
-
-@container (max-width: 690px) {
-  .hawala-filter-bar .report-search {
-    flex: 1 0 100%;
-    order: -1;
-  }
-
-  .hawala-rows table,
-  .hawala-rows tbody {
-    display: block;
-  }
-
-  .hawala-rows thead {
-    position: absolute;
-    clip-path: inset(50%);
-    height: 1px;
-    width: 1px;
-    overflow: hidden;
-  }
-
-  .hawala-rows tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
-    gap: 8px;
-    padding: 12px;
-    border-block-start: 1px solid var(--workspace-line);
-  }
-
-  .hawala-rows tr td {
-    width: auto;
-    min-width: 0;
-    padding: 0;
-    border: 0;
-  }
-
-  .hawala-rows tr:first-child {
-    border-block-start: 0;
-  }
-
-  .hawala-row-amount {
-    grid-row: 1;
-    grid-column: 2;
-  }
-
-  .hawala-rows td:nth-child(2),
-  .hawala-rows td:last-child {
-    grid-column: 1 / -1;
-  }
-
-  .hawala-rows td:last-child,
-  .hawala-rows .hawala-actions {
-    text-align: start;
-    justify-content: start;
-  }
-
-  .hawala-rows .hawala-actions .workspace-icon-button {
-    width: 40px;
-    height: 40px;
-  }
-
-  .hawala-rows tr:has(.hawala-actions > button:only-child) {
-    grid-template-columns: minmax(0, 1fr) minmax(0, auto) 40px;
-  }
-
-  .hawala-rows td:last-child:has(.hawala-actions > button:only-child) {
-    grid-column: 3;
-    grid-row: 1;
-  }
-}
-
-@container (max-width: 490px) {
-  .hawalas .workspace-header {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
-  }
-
-  .hawala-toolbar .primary {
-    margin-inline-start: auto;
-  }
-
-  .hawala-filter-bar .report-segments {
-    flex-basis: 100%;
-  }
-
-  .hawala-filter-bar .report-segments > button {
-    flex: 1;
-  }
-
-  .hawala-totals dl > div {
-    padding-inline: 10px;
-  }
-
-  .hawala-totals dd {
-    font-size: 0.9375rem;
-  }
-}
-
-@container (max-width: 340px) {
-  .hawala-totals dl {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .hawala-totals dl > .hawala-commission-total {
-    grid-column: 1 / -1;
-    border-inline-start: 0;
-    border-block-start: 1px solid var(--workspace-line);
-  }
-}
-
 @media print {
-  .hawala-actions,
-  .hawala-rows .hawala-history-party small,
-  .hawala-route-list,
-  .hawala-filters {
+  .workspace-row-tools,
+  .hawala-row-party small,
+  .hawala-routes,
+  .workspace-toolbar {
     display: none;
   }
 

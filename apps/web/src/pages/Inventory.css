@@ -126,7 +126,7 @@
   font-weight: 650;
 }
 .sale-receive {
-  color: #0a5a46;
+  color: var(--collect-text);
 }
 
 @media (prefers-reduced-motion: no-preference) {

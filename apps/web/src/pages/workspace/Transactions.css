@@ -1,300 +1,191 @@
-.daybook-tabs {
-  justify-self: start;
-  max-width: 100%;
-}
-
-.daybook-cash-totals {
+/* The Daybook: income and spending, with the cash side of each hawala. */
+.daybook {
   display: grid;
-  gap: 10px;
-  padding: 16px;
-  font-size: 0.875rem;
-  font-variant-numeric: tabular-nums;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px 16px;
 }
-
-.daybook-cash-totals > div {
-  display: grid;
-  grid-template-columns: 4rem repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  align-items: center;
+.daybook > :is(.balance-overview, .workspace-list) {
+  margin-block-start: 4px;
 }
-
-.daybook-cash-totals span {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-  overflow-wrap: anywhere;
-}
-
-.daybook-cash-totals svg {
-  width: 16px;
-  height: 16px;
-}
-
-.daybook-cash-totals bdi,
-.daybook-cash td:nth-child(n + 3) {
-  font-weight: 600;
-}
-
-.daybook-cash small {
-  display: block;
-  color: var(--workspace-muted);
-  font-size: 0.78rem;
-  font-weight: 400;
-  margin-top: 4px;
-}
-
-.daybook-cash table {
-  table-layout: fixed;
-}
-
-.daybook-cash th:nth-child(2) {
-  width: 36%;
-}
-
-.daybook-cash td:nth-child(n + 3) small {
-  display: none;
-}
-
-.daybook-cash button.hawala-ref,
-.transaction-note button.hawala-ref,
-.workspace-detail button.hawala-ref {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-decoration-color: #d4d4d4;
-}
-
-.transactions .balance-overview-card {
-  align-content: start;
+@container (min-width: 52rem) {
+  .daybook {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .daybook > * {
+    grid-column: 1 / -1;
+  }
+  .daybook > .daybook-tabs {
+    grid-column: 1;
+    justify-self: start;
+    align-self: start;
+  }
+  .daybook > .workspace-toolbar {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .daybook > .workspace-toolbar > .workspace-search {
+    justify-self: end;
+    width: min(100%, 320px);
+  }
+  .daybook > .workspace-toolbar > .workspace-chips {
+    justify-content: flex-end;
+  }
 }
 .transaction-commission {
-  font-size: 0.78rem;
+  font-size: 13px;
   line-height: 1.5;
-  overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 .transaction-commission bdi {
   display: inline-block;
   max-width: 100%;
   font-weight: 600;
 }
-.transaction-note button.hawala-ref {
-  color: var(--workspace-ink);
-  text-align: start;
-  overflow-wrap: anywhere;
-  padding-block: 5px;
-}
 
-@container (max-width: 640px) {
-  .daybook-tabs {
-    justify-self: stretch;
-  }
-  .daybook-tabs button {
-    flex: 1;
-  }
-  .daybook-cash-totals > div {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .daybook-cash-totals > div > span:last-child {
-    grid-area: 1 / 2;
-  }
-  .daybook-cash table,
-  .daybook-cash tbody,
-  .daybook-cash td:nth-child(n + 3) small {
-    display: block;
-  }
-  .daybook-cash thead {
-    display: none;
-  }
-  .daybook-cash tr {
-    display: grid;
-    gap: 6px 10px;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    padding: 12px 16px;
-    border-block-start: 1px solid var(--workspace-line);
-  }
-  .daybook-cash td {
-    border: none;
-    padding: 0;
-  }
+/* Entries sit under the day they belong to. */
+.transaction-list {
+  container: transactions / inline-size;
 }
-
-.transaction-filters,
-.transaction-range {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.transaction-day {
+  padding: 8px 12px;
+  color: #525252;
+  background: #fafafa;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+}
+.transaction-day:not(:first-child) {
+  border-block-start: 1px solid var(--workspace-line);
+}
+.transaction-list .workspace-row {
+  grid-template-areas:
+    "tile title amount"
+    "tile note  tools";
+}
+.transaction-title {
+  grid-area: title;
   min-width: 0;
 }
-
-.transaction-range {
-  flex: 1 0 100%;
-  flex-wrap: wrap;
-}
-
-.transaction-range label {
-  display: grid;
-  flex: 0 1 180px;
-  min-width: 0;
-  gap: 5px;
-  font-size: 0.8125rem;
-}
-
-.transactions .report-export {
-  margin-inline-start: auto;
-}
-
-.transaction-list table {
-  table-layout: fixed;
-}
-
-.transaction-list :is(th, td):first-child {
-  width: 126px;
-}
-
-.transaction-list :is(th, td):nth-child(4) {
-  width: 30%;
-}
-
-.transaction-list .transaction-tools,
-.transaction-list th:has(.sr-only) {
-  width: 108px;
-  padding-block: 8px;
-}
-
-.transaction-date,
-.transaction-note,
-.transaction-category {
-  font-size: 0.8125rem;
-  color: var(--workspace-muted);
-}
-
-.transaction-note {
-  white-space: pre-wrap;
-}
-
-.transaction-entry strong {
+.transaction-title > strong {
+  font-size: 15px;
   font-weight: 500;
 }
-
-.transaction-entry > :not(:first-child) {
-  display: inline-flex;
-  margin-inline-start: 6px;
-}
-
-.transaction-value {
-  color: var(--workspace-gave-ink);
-  font-weight: 600;
-}
-
-.transaction-list [data-incoming="true"] .transaction-value {
-  color: var(--workspace-received-ink);
-}
-
-.transaction-count {
-  padding: 14px;
-  border-block-start: 1px solid var(--workspace-line);
+.transaction-title > bdi {
   color: var(--workspace-muted);
-  font-size: 0.8125rem;
 }
-
-@container (max-width: 900px) {
-  .transaction-list :is(th, td):nth-child(4) {
-    width: 21%;
-  }
+.transaction-title > strong:not(:last-child)::after {
+  content: " · ";
+  color: var(--workspace-muted);
 }
-
-@container (max-width: 780px) {
-  .transaction-filters {
-    order: 3;
-    width: 100%;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-  .transaction-range {
-    order: 4;
-  }
-  .transaction-range label {
-    flex: 1 1 150px;
-  }
-  .transaction-filters [data-slot="select-trigger"] {
-    flex: 1 1 auto;
-    gap: 4px;
-    padding-inline: 8px;
-  }
-  .transaction-list tr {
+.transaction-note {
+  grid-area: note;
+  min-width: 0;
+  color: var(--workspace-muted);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-wrap;
+}
+.transaction-note > .hawala-ref {
+  font-weight: 400;
+}
+.transaction-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-block-start: 2px;
+}
+.transaction-tags > * {
+  padding: 1px 7px;
+  border-radius: 6px;
+  color: #525252;
+  background: #f0f0f0;
+  font-size: 12px;
+  line-height: 18px;
+}
+.transaction-list .workspace-row-amount {
+  grid-area: amount;
+}
+.transaction-list .workspace-row-tools {
+  grid-area: tools;
+  align-self: start;
+  margin-block-end: -6px;
+  margin-inline-end: -8px;
+}
+@container transactions (min-width: 40rem) {
+  .transaction-list > .workspace-rows {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(86px, 40%);
-    grid-template-areas: "entry value" "category actions" "date actions" "note note";
-    gap: 3px 8px;
-    padding: 12px 14px;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.5fr) auto auto;
+    column-gap: 14px;
+  }
+  .transaction-list > .workspace-rows > * {
+    grid-column: 1 / -1;
+  }
+  .transaction-list .workspace-row {
+    grid-template-columns: subgrid;
+    grid-template-areas: "tile title note amount tools";
     align-items: center;
+    column-gap: 14px;
+    min-height: 60px;
+    padding: 8px 16px;
   }
-  .transaction-category {
-    grid-area: category;
+  .transaction-day {
+    padding-inline: 16px;
   }
-  .transaction-note {
-    grid-area: note;
+  .transaction-title {
+    display: grid;
+    justify-items: start;
   }
-  .transaction-date {
-    grid-area: date;
+  .transaction-title > strong {
+    font-size: 14px;
   }
-  .transaction-entry {
-    grid-area: entry;
+  .transaction-title > bdi {
+    font-size: 13px;
+    line-height: 20px;
   }
-  .transaction-value {
-    grid-area: value;
+  .transaction-title > strong:not(:last-child)::after {
+    content: none;
   }
-  .transaction-tools {
-    grid-area: actions;
-  }
-  .transaction-list td:empty {
-    display: none;
+  .transaction-list .workspace-row-tools {
+    align-self: center;
+    margin-block: 0;
   }
 }
-.transaction-kinds,
-.transaction-amount {
+
+/* The form */
+.transactions-dialog {
+  overflow-wrap: anywhere;
+}
+.transaction-kinds {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
-
-.transaction-kinds [aria-pressed="true"] {
-  box-shadow: inset 0 0 0 1px currentColor;
+.transaction-kinds > .workspace-button {
+  min-height: 42px;
 }
-
+.transaction-kinds > .workspace-button > svg {
+  width: 22px;
+  height: 22px;
+  padding: 4px;
+  border-radius: 50%;
+  stroke-width: 2.5;
+}
+.transaction-kinds > .workspace-button:not(.received, .gave) > svg {
+  color: #737373;
+  background: #f0f0f0;
+}
 .transaction-amount {
-  grid-template-columns: minmax(0, 1fr) 98px;
-  align-items: end;
-}
-
-.transaction-amount > :only-child {
-  grid-column: 1 / -1;
-}
-
-.transactions-dialog {
-  overflow-wrap: anywhere;
-}
-
-.transactions-dialog :is(fieldset, input, label, [data-slot="select-trigger"]) {
+  display: grid;
+  gap: 7px;
   min-width: 0;
 }
-
-.transactions-dialog .transaction-amount :is(input, [data-slot="select-trigger"]) {
-  height: 44px;
+.transactions-dialog .transaction-amount > .workspace-joined > input {
+  min-height: 46px;
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
-
 .transactions-dialog .workspace-dialog-description {
-  margin-top: 12px;
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  .transactions-dialog,
-  .transactions-dialog::backdrop {
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
-  .transactions-dialog {
-    background: white;
-  }
+  margin-block-start: 12px;
 }

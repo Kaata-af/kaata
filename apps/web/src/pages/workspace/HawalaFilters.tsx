@@ -1,13 +1,12 @@
-import { useId, useState } from "react";
-import { CalendarDays, ListFilter, X } from "lucide-react";
-import { SelectField } from "../../components/ui/select-field";
+import { SlidersHorizontal } from "lucide-react";
 import { useI18n } from "../../lib/i18n";
-import { hawalaCopy } from "../../lib/mobile-domain";
+import { hawalaCopy, hawalaDate } from "../../lib/mobile-domain";
 import { workspaceCopy } from "./copy";
 import { validHawalaDay, type JournalFilters } from "./hawala-journal-model";
-import { ReportSearch } from "./ReportControls";
-import { transactionsCopy } from "./transactions-copy";
 import { HawalaDateField } from "./HawalaDateField";
+import { FilterChip, FilterMenu, SearchField } from "./ListToolbar";
+import { ActionMenu, MenuChoices } from "./MenuSheet";
+import { transactionsCopy } from "./transactions-copy";
 
 export const journalCopy = {
   en: {
@@ -17,10 +16,8 @@ export const journalCopy = {
     oldest: "Oldest first",
     number: "Highest number",
     currencies: "All currencies",
-    actions: "Actions",
-    filters: "Filters",
-    reference: "Reference",
-    transfers: "Transfers",
+    display: "Order and calendar",
+    found: "{count} found",
   },
   fa: {
     routes: "مسیرها",
@@ -29,10 +26,8 @@ export const journalCopy = {
     oldest: "قدیمی‌ترین اول",
     number: "بالاترین نمبر",
     currencies: "تمام واحدهای پول",
-    actions: "عملیات",
-    filters: "فیلترها",
-    reference: "نمبر حواله",
-    transfers: "حواله‌ها",
+    display: "ترتیب و تقویم",
+    found: "{count} حواله پیدا شد",
   },
   ps: {
     routes: "لارې",
@@ -41,58 +36,78 @@ export const journalCopy = {
     oldest: "لومړی پخوانۍ",
     number: "تر ټولو لوړه شمېره",
     currencies: "ټول اسعار",
-    actions: "کړنې",
-    filters: "چاڼګرونه",
-    reference: "د حوالې شمېره",
-    transfers: "حوالې",
+    display: "ترتیب او جنتري",
+    found: "{count} حوالې وموندل شوې",
   },
 };
 
 type Props = {
   filters: JournalFilters;
+  // The Daybook lists only cash, and its own tabs take the place of ours.
   cashbook?: boolean;
-  calendarChanged?: boolean;
   currencies: string[];
   today: string;
+  found: number;
+  invalid: boolean;
   update: (values: Partial<JournalFilters>) => void;
-  reset: () => void;
 };
 
 export function HawalaFilters({
   filters,
   currencies,
   today,
+  found,
+  invalid,
   update,
-  reset,
   cashbook = false,
-  calendarChanged = false,
 }: Props) {
-  const { lang, isRTL } = useI18n();
+  const { lang } = useI18n();
   const t = hawalaCopy[lang];
   const labels = journalCopy[lang];
   const dates = transactionsCopy[lang];
-  const dir = isRTL ? "rtl" : "ltr";
-  const [expanded, setExpanded] = useState(false);
-  const filterID = useId();
   const {
     query,
     direction,
     method,
     period,
+    from,
+    to,
     order,
     currency,
     calendar = lang === "en" ? "miladi" : "shamsi",
   } = filters;
-  const extraCount =
-    Number(method !== "all") +
-    Number(!!currency) +
-    Number(order !== "recent") +
-    Number(calendarChanged);
-  const canClear = !!(query || direction !== "all" || period !== "all" || extraCount);
+  const directions = { all: t.all, sent: t.sent, received: t.received };
+  const methods = { all: t.allMethods, cash: t.cashOnly, ledger: t.ledgerOnly, mixed: t.mixed };
+  const periods = {
+    all: dates.all,
+    today: workspaceCopy[lang].today,
+    month: dates.month,
+    custom: dates.custom,
+  };
+  const options = (values: Record<string, string>) =>
+    Object.entries(values).map(([value, label]) => ({ value, label }));
+  const day = (value: string) =>
+    hawalaDate({ occurred_at_ms: new Date(value + "T12:00:00").getTime(), calendar }, lang);
+  const chips: { label: string; clear: Partial<JournalFilters> }[] = [];
+  if (cashbook && direction !== "all")
+    chips.push({ label: directions[direction], clear: { direction: "all" } });
+  if (period !== "all")
+    chips.push({
+      label:
+        period !== "custom" || invalid
+          ? periods[period]
+          : from === to
+            ? day(from)
+            : day(from) + " – " + day(to),
+      clear: { period: "all", from: "", to: "" },
+    });
+  if (method !== "all") chips.push({ label: methods[method], clear: { method: "all" } });
+  if (currency) chips.push({ label: currency, clear: { currency: "" } });
+
   return (
-    <div className="hawala-filters">
-      <div className="report-toolbar hawala-filter-bar">
-        <div className="report-segments" role="group" aria-label={t.direction}>
+    <header className="workspace-toolbar plain">
+      {!cashbook && (
+        <div className="workspace-segments" role="group" aria-label={t.direction}>
           {(["all", "sent", "received"] as const).map((key) => (
             <button
               type="button"
@@ -100,132 +115,136 @@ export function HawalaFilters({
               aria-pressed={direction === key}
               onClick={() => update({ direction: key })}
             >
-              {t[key]}
+              {directions[key]}
             </button>
           ))}
         </div>
-        <ReportSearch label={t.search} value={query} onChange={(query) => update({ query })} />
-        <SelectField
-          leadingIcon={<CalendarDays />}
-          aria-label={dates.period}
-          dir={dir}
-          value={period}
-          onValueChange={(value) =>
-            update({
-              period: value as JournalFilters["period"],
-              ...(value === "custom" && !filters.from && !filters.to && { from: today, to: today }),
-            })
-          }
-          options={[
-            { value: "all", label: dates.all },
-            { value: "today", label: workspaceCopy[lang].today },
-            { value: "month", label: dates.month },
-            { value: "custom", label: dates.custom },
-          ]}
-        />
-        <button
-          type="button"
-          className="workspace-button hawala-filter-toggle"
-          aria-expanded={expanded}
-          aria-controls={filterID}
-          onClick={() => setExpanded(!expanded)}
-        >
-          <ListFilter />
-          {labels.filters}
-          {extraCount > 0 && <span className="hawala-count">{extraCount}</span>}
-        </button>
-        {canClear && (
+      )}
+      <SearchField label={t.search} value={query} onChange={(query) => update({ query })} />
+      <FilterMenu count={chips.length}>
+        {(close) => {
+          const choose = (values: Partial<JournalFilters>) => {
+            update(values);
+            close();
+          };
+          return (
+            <>
+              {cashbook && (
+                <MenuChoices
+                  title={t.direction}
+                  value={direction}
+                  options={options(directions)}
+                  onChange={(value) => choose({ direction: value as JournalFilters["direction"] })}
+                />
+              )}
+              <MenuChoices
+                title={dates.period}
+                value={period}
+                options={options(periods)}
+                onChange={(value) => {
+                  update({
+                    period: value as JournalFilters["period"],
+                    ...(value === "custom" && !from && !to && { from: today, to: today }),
+                  });
+                  if (value !== "custom") close();
+                }}
+              />
+              {period === "custom" && (
+                <div className="nav-menu-dates hawala-range">
+                  {(["from", "to"] as const).map((key) => (
+                    <HawalaDateField
+                      key={key}
+                      calendar={calendar}
+                      label={dates[key]}
+                      value={filters[key]}
+                      today={today}
+                      onChange={(value) => update({ [key]: value })}
+                    />
+                  ))}
+                  {invalid && (
+                    <p className="nav-menu-error" role="alert">
+                      {dates.invalidRange}
+                    </p>
+                  )}
+                </div>
+              )}
+              <MenuChoices
+                title={t.settlement}
+                value={method}
+                options={options(methods).filter(({ value }) => !cashbook || value !== "ledger")}
+                onChange={(value) => choose({ method: value as JournalFilters["method"] })}
+              />
+              {currencies.length > 1 && (
+                <MenuChoices
+                  title={t.currency}
+                  value={currency}
+                  options={[
+                    { value: "", label: labels.currencies },
+                    ...currencies.map((value) => ({ value, label: value })),
+                  ]}
+                  onChange={(currency) => choose({ currency })}
+                />
+              )}
+            </>
+          );
+        }}
+      </FilterMenu>
+      <ActionMenu
+        className="workspace-more"
+        label={labels.display}
+        icon={<SlidersHorizontal aria-hidden="true" />}
+      >
+        {(close) => (
+          <>
+            <MenuChoices
+              title={labels.sort}
+              value={order}
+              options={(["recent", "oldest", "number"] as const).map((value) => ({
+                value,
+                label: labels[value],
+              }))}
+              onChange={(value) => {
+                update({ order: value as JournalFilters["order"] });
+                close();
+              }}
+            />
+            <MenuChoices
+              title={t.calendar}
+              value={calendar}
+              options={(["shamsi", "miladi"] as const).map((value) => ({
+                value,
+                label: t[value],
+              }))}
+              onChange={(value) => {
+                update({
+                  calendar: value as JournalFilters["calendar"],
+                  // A half-typed date can't be shown in the other calendar.
+                  ...(period === "custom" && {
+                    from: validHawalaDay(from, today) ? from : today,
+                    to: validHawalaDay(to, today) ? to : today,
+                  }),
+                });
+                close();
+              }}
+            />
+          </>
+        )}
+      </ActionMenu>
+      {(!!query || chips.length > 0) && (
+        <div className="workspace-chips">
+          <span role="status">{labels.found.replace("{count}", String(found))}</span>
+          {chips.map(({ label, clear }) => (
+            <FilterChip key={label} label={label} onClear={() => update(clear)} />
+          ))}
           <button
             type="button"
-            className="workspace-icon-button hawala-reset"
-            title={dates.clear}
-            aria-label={dates.clear}
-            onClick={reset}
+            className="workspace-button ghost small"
+            onClick={() => update(Object.assign({ query: "" }, ...chips.map((chip) => chip.clear)))}
           >
-            <X />
+            {dates.clear}
           </button>
-        )}
-      </div>
-      <div className="hawala-filter-options" id={filterID} hidden={!expanded}>
-        <label>
-          {t.settlement}
-          <SelectField
-            aria-label={t.settlement}
-            dir={dir}
-            value={method}
-            onValueChange={(value) => update({ method: value as JournalFilters["method"] })}
-            options={[
-              { value: "all", label: t.allMethods },
-              { value: "cash", label: t.cashOnly },
-              ...(!cashbook ? [{ value: "ledger", label: t.ledgerOnly }] : []),
-              { value: "mixed", label: t.mixed },
-            ]}
-          />
-        </label>
-        <label>
-          {labels.sort}
-          <SelectField
-            aria-label={labels.sort}
-            dir={dir}
-            value={order}
-            onValueChange={(value) => update({ order: value as JournalFilters["order"] })}
-            options={(["recent", "oldest", "number"] as const).map((value) => ({
-              value,
-              label: labels[value],
-            }))}
-          />
-        </label>
-        <label>
-          {t.calendar}
-          <SelectField
-            aria-label={t.calendar}
-            value={calendar}
-            dir={dir}
-            onValueChange={(value) =>
-              update({
-                calendar: value as JournalFilters["calendar"],
-                ...(period === "custom" && {
-                  from: validHawalaDay(filters.from, today) ? filters.from : today,
-                  to: validHawalaDay(filters.to, today) ? filters.to : today,
-                }),
-              })
-            }
-            options={[
-              { value: "shamsi", label: t.shamsi },
-              { value: "miladi", label: t.miladi },
-            ]}
-          />
-        </label>
-        {currencies.length > 1 && (
-          <label>
-            {t.currency}
-            <SelectField
-              aria-label={t.currency}
-              dir={dir}
-              value={currency}
-              onValueChange={(currency) => update({ currency })}
-              options={[
-                { value: "", label: labels.currencies },
-                ...currencies.map((value) => ({ value, label: value })),
-              ]}
-            />
-          </label>
-        )}
-      </div>
-      {period === "custom" && (
-        <div className="hawala-range">
-          {(["from", "to"] as const).map((key) => (
-            <HawalaDateField
-              key={key}
-              calendar={calendar}
-              label={dates[key]}
-              value={filters[key]}
-              today={today}
-              onChange={(value) => update({ [key]: value })}
-            />
-          ))}
         </div>
       )}
-    </div>
+    </header>
   );
 }

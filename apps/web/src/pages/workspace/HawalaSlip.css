@@ -1,153 +1,136 @@
-.hawala-profile {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 28px;
-  align-items: start;
-}
-.hawala-profile fieldset {
-  gap: 12px;
-}
-.hawala-amount-choice .report-segments button {
-  min-width: 0;
-  min-height: 40px;
-  padding-inline: 6px;
-  white-space: normal;
-  line-height: 1.5;
-}
-.hawala-logo {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.hawala-logo > img,
-.hawala-logo > svg {
-  height: 46px;
-  width: 46px;
-  padding: 4px;
-  border: 1px solid var(--workspace-line);
-  border-radius: 8px;
-  object-fit: contain;
-}
-.hawala-logo > svg {
-  padding: 12px;
-  color: var(--workspace-muted);
-}
-.hawala-profile label.hawala-inclusion {
-  display: flex;
-  gap: 10px;
-  align-items: start;
-}
-.hawala-inclusion small {
-  display: block;
-  margin-top: 4px;
-}
-.hawala-profile label.hawala-inclusion > input {
-  margin-top: 2px;
-}
-.hawala-sample {
-  min-width: 0;
-  position: sticky;
-  inset-block-start: 0;
-  border-inline-start: 1px solid var(--workspace-line);
-  padding-inline-start: 20px;
-}
 .hawala-share-preview {
   display: grid;
   gap: 10px;
-  margin-block: 12px;
 }
 .hawala-share-preview > small,
-.hawala-inclusion small,
-.hawala-actions .hawala-image-chat-note {
-  color: var(--workspace-muted);
-  font-size: 0.8125rem;
+.hawala-actions > small {
+  color: #666;
+  font-size: 13px;
   font-weight: 400;
+  line-height: 1.6;
+}
+.hawala-actions {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.hawala-actions > .workspace-icon-button {
+  width: 36px;
+  height: 36px;
+  color: #525252;
 }
 .hawala-image-chat-note {
-  line-height: 1.6;
   overflow-wrap: anywhere;
 }
 .hawala-image-chat-note a {
   display: block;
   width: fit-content;
   max-width: 100%;
-  color: var(--workspace-ink);
+  padding-block: 5px;
+  color: #171717;
   font-weight: 500;
   text-decoration: underline;
   text-underline-offset: 3px;
-  padding-block: 5px;
-}
-.hawala-share-preview .hawala-message {
-  margin: 0;
 }
 .hawala-image-preview {
   display: grid;
   place-items: center;
+  align-content: center;
   gap: 8px;
-  padding: 12px;
-  border-radius: 8px;
-  background: #f5f5f5;
-  border: 1px solid var(--workspace-line);
-  min-height: 110px;
-  color: var(--workspace-muted);
+  min-height: 160px;
+  color: #666;
   font-size: 14px;
 }
 .hawala-image-preview img {
   width: 100%;
-  max-width: 330px;
+  max-width: 340px;
   height: auto;
-  border-radius: 6px;
-  box-shadow: 0 2px 7px #00000010;
+  border-radius: 8px;
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 6%),
+    0 4px 12px rgb(0 0 0 / 6%);
 }
 .hawala-print img {
   max-width: 100%;
   max-height: 90vh;
   object-fit: contain;
 }
+
 .hawala-amount-choice,
 .hawala-calendar-choice,
 .hawala-date-field {
   display: grid;
   gap: 7px;
   min-width: 0;
-  font-size: 13px;
+  color: #404040;
+  font-size: 14px;
   font-weight: 500;
 }
+/* Year, month and day are one control, always in that order. */
 .hawala-date-parts {
   display: grid;
-  grid-template-columns: minmax(63px, 1fr) minmax(80px, 1.35fr) minmax(48px, 0.75fr);
-  gap: 6px;
+  grid-template-columns: minmax(62px, 1fr) minmax(76px, 1.3fr) minmax(50px, 0.8fr);
+  border: 1px solid #d4d4d4;
+  border-radius: 8px;
+  background: #fff;
+}
+.hawala-date-parts:hover {
+  border-color: #a3a3a3;
 }
 .hawala-date-part {
-  min-width: 0;
   position: relative;
+  min-width: 0;
+}
+.hawala-date-part + .hawala-date-part {
+  border-left: 1px solid #e5e5e5;
 }
 .hawala-date-part svg {
   position: absolute;
-  inset-inline-end: 7px;
   inset-block-start: 50%;
-  translate: 0 -50%;
-  height: 13px;
+  inset-inline-end: 7px;
   width: 13px;
-  color: var(--workspace-muted);
+  height: 13px;
+  color: #737373;
   pointer-events: none;
+  translate: 0 -50%;
 }
 .hawala-date-parts select {
   appearance: none;
   width: 100%;
   min-width: 0;
-  height: 40px;
-  font-size: 13px;
-  border: 1px solid var(--workspace-line, #e5e5e5);
-  border-radius: 8px;
-  padding-inline: 6px;
-  padding-inline-end: 22px;
-  background: #fff;
-  cursor: pointer;
+  height: 38px;
+  padding-block: 0;
+  padding-inline: 10px 22px;
+  border-radius: 7px;
+  color: #171717;
+  background: transparent;
+  font-size: 14px;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
-  box-shadow: 0 1px 2px #17171708;
   text-overflow: ellipsis;
+  cursor: pointer;
+}
+.hawala-date-parts select:focus-visible {
+  outline: 2px solid #525252;
+  outline-offset: -2px;
+}
+.nav-menu-dates.hawala-range {
+  grid-template-columns: minmax(0, 1fr);
+}
+.hawala-range .hawala-date-field {
+  gap: 4px;
+  color: #525252;
+  font-size: 13px;
+  font-weight: 400;
+}
+@media (max-width: 639px) {
+  .hawala-date-parts select {
+    height: 42px;
+    padding-inline: 8px 20px;
+    font-size: 16px;
+  }
 }
 @media (forced-colors: active) {
   .hawala-date-part svg {
@@ -158,52 +141,14 @@
     padding-inline-end: 6px;
   }
 }
-.hawala-date-parts select:hover {
-  border-color: #a3a3a3;
-}
-.hawala-date-parts select:focus-visible {
-  outline: 2px solid #262626;
-  outline-offset: 2px;
-}
-.hawala-range .hawala-date-field {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  color: var(--workspace-muted);
-  gap: 8px;
-}
-.hawala-range .hawala-date-parts select {
-  height: 36px;
-  color: var(--workspace-ink);
-}
-@container (max-width: 780px) {
-  .hawala-toolbar .hawala-settings-button span {
-    display: none;
-  }
-  .hawala-toolbar .hawala-settings-button {
-    padding-inline: 10px;
-  }
-}
-@media (max-width: 720px) {
-  .hawala-profile {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 16px;
-  }
-  .hawala-sample {
-    position: static;
-    border-inline-start: 0;
-    border-block-start: 1px solid var(--workspace-line);
-    padding-inline-start: 0;
-    padding-block-start: 16px;
-  }
-}
-@media (max-width: 560px) {
-  .hawala-dialog .hawala-date-parts select {
-    font-size: 16px;
+@media (max-width: 639px) {
+  .hawala-actions > .workspace-icon-button {
+    width: 40px;
+    height: 40px;
   }
 }
 @media (max-width: 420px) {
-  .hawala-amount-choice .report-segments {
+  .hawala-amount-choice .workspace-segments {
     flex-direction: column;
   }
 }

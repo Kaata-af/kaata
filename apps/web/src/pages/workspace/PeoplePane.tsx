@@ -1,10 +1,11 @@
-import { Archive, ArchiveRestore, UsersRound } from "lucide-react";
+import { Archive, UsersRound } from "lucide-react";
 import { formatBillDate } from "../../lib/customer-dates";
-import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
 import { metalUnitLabel } from "../../lib/mobile-domain";
 import type { WebCustomerGroup, WebPerson } from "../../lib/web-ledger";
 import { customerGroupCopy } from "./CustomerGroups";
+import { FilterChip, FilterMenu, listCopy, MoreMenu, SearchField } from "./ListToolbar";
+import { MenuChoices } from "./MenuSheet";
 import { Icon } from "./WorkspaceUI";
 import { workspaceCopy } from "./copy";
 import {
@@ -20,10 +21,14 @@ import "./PeoplePane.css";
 const FILTERS: readonly BalanceFilter[] = ["all", "collect", "pay", "settled"];
 const SORTS: readonly PeopleSort[] = ["recent", "name_asc", "name_desc", "oldest"];
 const columns = {
-  en: { phone: "Phone", last: "Last entry", status: "Status", clear: "Clear filters" },
-  fa: { phone: "تلفون", last: "آخرین ثبت", status: "وضعیت", clear: "پاک کردن فیلترها" },
-  ps: { phone: "ټیلیفون", last: "وروستی ثبت", status: "حالت", clear: "فلټرونه پاک کړئ" },
+  en: { phone: "Phone", last: "Last entry", status: "Status" },
+  fa: { phone: "تلفون", last: "آخرین ثبت", status: "وضعیت" },
+  ps: { phone: "ټیلیفون", last: "وروستی ثبت", status: "حالت" },
 };
+
+function toneOf(balance: bigint) {
+  return balance > 0n ? "collect" : balance < 0n ? "pay" : "settled";
+}
 
 type PeoplePaneProps = {
   people: readonly WebPerson[];
@@ -76,13 +81,21 @@ export function PeoplePane({
   onToggleArchived,
   onSelect,
 }: PeoplePaneProps) {
-  const { lang, isRTL } = useI18n();
+  const { lang } = useI18n();
   const c = workspaceCopy[lang];
   const groups = customerGroupCopy[lang];
-  const dir = isRTL ? "rtl" : "ltr";
-  const showArchivedToggle = archived || archivedCount > 0;
-  const showManageGroups = !archived && canManageGroups && customerGroups !== undefined;
+  const showManageGroups = canManageGroups && customerGroups !== undefined;
   const labels = columns[lang];
+  const groupOptions = customerGroups?.length
+    ? [
+        { value: "", label: groups.all },
+        { value: "ungrouped", label: groups.ungrouped },
+        ...customerGroups.map(({ id, name }) => ({ value: `group:${id}`, label: name })),
+      ]
+    : [];
+  const activeGroup = groupFilter
+    ? groupOptions.find((option) => option.value === groupFilter)
+    : undefined;
 
   function resetFilters() {
     onFilterChange("all");
@@ -98,84 +111,117 @@ export function PeoplePane({
       data-activity={showActivity}
       data-totals={!hideTotals}
     >
-      <div className="people-pane-controls">
-        <div className="people-pane-heading">
+      <div className="workspace-toolbar people-pane-controls">
+        <div className="workspace-toolbar-heading">
+          {archived && (
+            <button
+              type="button"
+              className="workspace-button icon-only"
+              aria-label={groups.active}
+              title={groups.active}
+              onClick={onToggleArchived}
+            >
+              <Icon name="back" />
+            </button>
+          )}
           <h2 id="people-pane-title">{archived ? groups.archived : c.people}</h2>
-          <span className="people-pane-count" aria-live="polite">
+          <span className="workspace-tally" aria-live="polite">
             {people.length}
           </span>
         </div>
-        {(showManageGroups || showArchivedToggle) && (
-          <div className="people-pane-tools">
-            {showManageGroups && (
-              <button type="button" onClick={onManageGroups}>
-                <UsersRound aria-hidden="true" />
-                {groups.manage}
+        {hasPeople && !archived && !hideTotals && (
+          <div className="workspace-segments" role="group" aria-label={c.balance}>
+            {FILTERS.map((item) => (
+              <button
+                key={item}
+                type="button"
+                aria-pressed={filter === item}
+                onClick={() => onFilterChange(item)}
+              >
+                {c[item]}
               </button>
-            )}
-            {showArchivedToggle && (
-              <button type="button" onClick={onToggleArchived}>
-                {archived ? <ArchiveRestore aria-hidden="true" /> : <Archive aria-hidden="true" />}
-                {archived ? groups.active : `${groups.archived} (${archivedCount})`}
-              </button>
-            )}
+            ))}
           </div>
         )}
         {hasPeople && (
-          <label className="people-pane-search" htmlFor="workspace-search">
-            <Icon name="search" />
-            <span className="sr-only">{c.search}</span>
-            <input
-              id="workspace-search"
-              type="search"
-              placeholder={c.search}
-              value={query}
-              onChange={(event) => onQueryChange(event.target.value)}
-            />
-          </label>
+          <SearchField
+            id="workspace-search"
+            label={c.search}
+            value={query}
+            onChange={onQueryChange}
+          />
         )}
         {hasPeople && !archived && (
-          <>
-            {!hideTotals && (
-              <div className="people-pane-filters" role="group" aria-label={c.balance}>
-                {FILTERS.map((item) => (
-                  <button
-                    key={item}
-                    type="button"
-                    aria-pressed={filter === item}
-                    onClick={() => onFilterChange(item)}
-                  >
-                    {c[item]}
-                  </button>
-                ))}
-              </div>
-            )}
-            <div className="people-pane-selects">
-              <SelectField
-                aria-label={groups.sort}
-                dir={dir}
-                value={sort}
-                options={SORTS.map((value) => ({ value, label: groups[value] }))}
-                onValueChange={(value) => onSortChange(value as PeopleSort)}
-              />
-              {!!customerGroups?.length && (
-                <SelectField
-                  aria-label={groups.title}
-                  dir={dir}
-                  value={groupFilter}
-                  options={[
-                    { value: "", label: groups.all },
-                    { value: "ungrouped", label: groups.ungrouped },
-                    ...customerGroups.map(({ id, name }) => ({
-                      value: `group:${id}`,
-                      label: name,
-                    })),
-                  ]}
-                  onValueChange={onGroupChange}
+          <FilterMenu count={activeGroup ? 1 : 0}>
+            {(close) => (
+              <>
+                <MenuChoices
+                  title={groups.sort}
+                  value={sort}
+                  options={SORTS.map((value) => ({ value, label: groups[value] }))}
+                  onChange={(value) => {
+                    onSortChange(value as PeopleSort);
+                    close();
+                  }}
                 />
-              )}
-            </div>
-          </>
+                {groupOptions.length > 0 && (
+                  <MenuChoices
+                    title={groups.title}
+                    value={groupFilter}
+                    options={groupOptions}
+                    onChange={(value) => {
+                      onGroupChange(value);
+                      close();
+                    }}
+                  />
+                )}
+              </>
+            )}
+          </FilterMenu>
+        )}
+        {!archived && (showManageGroups || archivedCount > 0) && (
+          <MoreMenu>
+            {(close) => (
+              <>
+                {showManageGroups && (
+                  <button
+                    type="button"
+                    className="nav-menu-row"
+                    onClick={() => {
+                      close();
+                      onManageGroups();
+                    }}
+                  >
+                    <UsersRound aria-hidden="true" />
+                    {groups.manage}
+                  </button>
+                )}
+                {archivedCount > 0 && (
+                  <button
+                    type="button"
+                    className="nav-menu-row"
+                    onClick={() => {
+                      close();
+                      onToggleArchived();
+                    }}
+                  >
+                    <Archive aria-hidden="true" />
+                    <span className="nav-menu-text">{groups.archived}</span>
+                    <small>{archivedCount}</small>
+                  </button>
+                )}
+              </>
+            )}
+          </MoreMenu>
+        )}
+        {!archived && activeGroup && (
+          <div className="workspace-chips">
+            <FilterChip
+              label={activeGroup.label}
+              icon={<UsersRound aria-hidden="true" />}
+              onClear={() => onGroupChange("")}
+            />
+          </div>
         )}
       </div>
 
@@ -233,11 +279,18 @@ export function PeoplePane({
                     (person.read_only_reason === "shared_tab" && !person.shared) ? null : (
                       <span className="people-pane-balances">
                         {personBalances(balances, person.relationship_id, defaultCurrency).map(
-                          ({ currency, balance }) => {
-                            const tone =
-                              balance > 0n ? "collect" : balance < 0n ? "pay" : "settled";
+                          ({ currency, balance }, index, all) => {
+                            const tone = toneOf(balance);
                             return (
-                              <span className="people-pane-balance" data-tone={tone} key={currency}>
+                              <span
+                                className="people-pane-balance"
+                                data-tone={tone}
+                                // On narrow screens one label covers a run of the same direction.
+                                data-same-after={
+                                  index < all.length - 1 && toneOf(all[index + 1].balance) === tone
+                                }
+                                key={currency}
+                              >
                                 <strong>
                                   <bdi dir="ltr">
                                     {money(balance)} <small>{metalUnitLabel(currency)}</small>
@@ -269,7 +322,7 @@ export function PeoplePane({
           {(!archived || hasPeople) && <span>{hasPeople ? c.noResultsText : c.noPeopleText}</span>}
           {hasPeople && (
             <button className="workspace-button" type="button" onClick={resetFilters}>
-              {labels.clear}
+              {listCopy[lang].clear}
             </button>
           )}
           {!hasPeople && !archived && onAdd && (

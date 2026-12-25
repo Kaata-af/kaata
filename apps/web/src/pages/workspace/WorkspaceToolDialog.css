@@ -1,100 +1,19 @@
-.workspace-dialog.workspace-tool-dialog {
-  --tool-pad: clamp(16px, 4vw, 24px);
-  color: #171717;
-  font-size: 14px;
-  width: min(520px, calc(100% - 24px));
-  max-height: calc(100dvh - 32px);
-  padding: 0 var(--tool-pad);
-  scroll-padding-block: 100px 88px;
-  scrollbar-width: thin;
-  scrollbar-color: #ccc transparent;
+.workspace-tool-dialog {
+  --dialog-width: 540px;
   overflow-wrap: anywhere;
 }
-.workspace-tool-header {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-  padding-block: 21px 16px;
-  border-bottom: 1px solid #ebebeb;
-  background: #fff;
-  margin-bottom: 20px;
-}
-.workspace-tool-header > div {
-  min-width: 0;
-}
-.workspace-tool-header h2 {
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 1.35;
-}
-.workspace-tool-header p {
-  color: #616161;
-  font-weight: 400;
+.workspace-tool-dialog .workspace-dialog-heading p {
+  margin-top: 1px;
+  overflow: hidden;
+  color: #666;
   font-size: 13px;
   line-height: 1.5;
-  margin-top: 3px;
-  overflow: hidden;
-  white-space: nowrap;
   text-overflow: ellipsis;
-}
-.workspace-tool-header .workspace-icon-button {
-  margin-block-start: -6px;
-  margin-inline-end: -8px;
-  height: 40px;
-  width: 40px;
-  color: #525252;
-}
-.workspace-tool-header .workspace-icon-button svg {
-  width: 18px;
-  height: 18px;
+  white-space: nowrap;
 }
 .workspace-tool-dialog .workspace-dialog-footer {
-  position: sticky;
-  bottom: 0;
-  z-index: 1;
-  background: #fff;
-  padding-block: 16px 20px;
-  margin-top: 20px;
   flex-wrap: wrap;
-}
-.workspace-tool-dialog .workspace-button {
-  min-height: 40px;
-}
-.workspace-tool-dialog .workspace-dialog-footer .workspace-button {
-  min-width: 92px;
-}
-.workspace-tool-dialog .workspace-form-error {
-  color: #262626;
-  background: #fafafa;
-  border-color: #e0e0e0;
-  font-size: 13px;
-  font-weight: 500;
 }
 .workspace-tool-dialog :is(input, textarea, select) {
   accent-color: #171717;
-}
-@media (max-width: 480px) {
-  .workspace-tool-dialog .workspace-dialog-footer .workspace-button {
-    flex: 1 0 auto;
-    max-width: 100%;
-  }
-}
-@media (max-height: 500px) {
-  .workspace-tool-dialog .workspace-tool-header,
-  .workspace-tool-dialog .workspace-dialog-footer {
-    position: static;
-  }
-  .workspace-dialog.workspace-tool-dialog {
-    scroll-padding-block: 12px;
-  }
-}
-@media (prefers-reduced-transparency: reduce) {
-  .workspace-dialog.workspace-tool-dialog::backdrop {
-    backdrop-filter: none;
-    background: #404040;
-  }
 }

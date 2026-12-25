@@ -130,45 +130,51 @@ export function PersonPane({
 
   return (
     <section className="workspace-detail" aria-labelledby={headingId}>
-      <div className="person-overview">
-        <button type="button" className="workspace-back" onClick={onBack}>
+      <header className="person-header">
+        <button
+          type="button"
+          className="workspace-button icon-only person-back"
+          aria-label={c.back}
+          title={c.back}
+          onClick={onBack}
+        >
           <Icon name="back" />
-          {c.back}
         </button>
-        <header className="person-overview-header">
-          <div className="workspace-avatar large" aria-hidden="true">
-            {person.name.slice(0, 1)}
-          </div>
-          <div className="person-overview-identity">
-            <h2 ref={heading} id={headingId} data-workspace-person-heading tabIndex={-1}>
-              <bdi dir="auto">{person.name}</bdi>
-            </h2>
-            {(person.phone_e164 || badge) && (
-              <div className="person-overview-meta">
-                {person.phone_e164 && <bdi dir="ltr">{person.phone_e164}</bdi>}
-                {badge && <span className="workspace-group-label">{c[badge]}</span>}
-              </div>
-            )}
-          </div>
-          {canEditPerson && (
-            <button
-              type="button"
-              className="workspace-icon-button"
-              aria-label={c.editPerson}
-              title={c.editPerson}
-              onClick={onEditPerson}
-            >
-              <Icon name="edit" />
-            </button>
+        <div className="workspace-avatar" aria-hidden="true">
+          {Array.from(person.name.trim())[0]?.toLocaleUpperCase(lang)}
+        </div>
+        <div className="person-identity">
+          <h2 ref={heading} id={headingId} data-workspace-person-heading tabIndex={-1}>
+            <bdi dir="auto">{person.name}</bdi>
+          </h2>
+          {(person.phone_e164 || badge) && (
+            <div className="person-meta">
+              {person.phone_e164 && <bdi dir="ltr">{person.phone_e164}</bdi>}
+              {badge && <span>{c[badge]}</span>}
+            </div>
           )}
-        </header>
+        </div>
+        {canEditPerson && (
+          <button
+            type="button"
+            className="workspace-button icon-only"
+            aria-label={c.editPerson}
+            title={c.editPerson}
+            onClick={onEditPerson}
+          >
+            <Icon name="edit" />
+          </button>
+        )}
+      </header>
 
+      <div className="person-overview">
         {!isShared && !hideTotals && (
           <div className="person-balances" aria-label={c.balance}>
             {balances.map(({ currency, balance }) => (
               <div
                 key={currency}
-                className={`person-balance ${balance > 0n ? "collect" : balance < 0n ? "pay" : ""}`}
+                className="money-paper person-balance"
+                data-side={balance > 0n ? "collect" : balance < 0n ? "pay" : "even"}
               >
                 <span>
                   {balance !== 0n && <Icon name={balance > 0n ? "down" : "up"} />}
@@ -271,7 +277,7 @@ export function PersonPane({
               onChanged={onChanged}
               onInvitationCancelled={focusPrivateCustomer}
             />
-            <div className="person-share-actions">
+            <div className="person-lifecycle">
               <PersonLifecycle
                 ledger={ledger}
                 person={person}

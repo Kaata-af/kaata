@@ -240,21 +240,23 @@ function ProfilePreferences() {
   return (
     <div className="web-profile-settings">
       <div className="settings-card">
-        <div className="settings-card-body web-profile-preference">
-          <h2>
-            <label htmlFor={language}>{c.language}</label>
-          </h2>
-          <SelectField
-            id={language}
-            aria-describedby={`${language}-hint`}
-            dir={lang === "en" ? "ltr" : "rtl"}
-            value={lang}
-            onValueChange={(value) => setLang(value as Lang)}
-            options={languageOptions}
-          />
-          <p id={`${language}-hint`} className="web-profile-hint">
-            {c.webLanguageHint}
-          </p>
+        <div className="settings-card-body">
+          <div className="web-profile-preference">
+            <h2>
+              <label htmlFor={language}>{c.language}</label>
+            </h2>
+            <p id={`${language}-hint`} className="web-profile-hint">
+              {c.webLanguageHint}
+            </p>
+            <SelectField
+              id={language}
+              aria-describedby={`${language}-hint`}
+              dir={lang === "en" ? "ltr" : "rtl"}
+              value={lang}
+              onValueChange={(value) => setLang(value as Lang)}
+              options={languageOptions}
+            />
+          </div>
         </div>
       </div>
       <div className="settings-card">

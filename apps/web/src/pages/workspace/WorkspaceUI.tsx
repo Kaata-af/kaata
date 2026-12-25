@@ -1,4 +1,37 @@
-import type { ReactNode } from "react";
+import { CornerDownLeft } from "lucide-react";
+import type { ButtonHTMLAttributes, ReactNode } from "react";
+
+const buttonLook = {
+  brand: "primary",
+  outline: "",
+  ghost: "ghost",
+  destructive: "danger",
+};
+
+export function Button({
+  variant = "outline",
+  size,
+  className = "",
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: keyof typeof buttonLook;
+  size?: "sm" | "icon";
+}) {
+  const look =
+    size === "icon"
+      ? "workspace-icon-button"
+      : `workspace-button ${buttonLook[variant]} ${size === "sm" ? "small" : ""}`;
+  return <button className={`${look} ${className}`.replace(/\s+/g, " ").trim()} {...props} />;
+}
+
+// Enter submits every workspace form. Wide screens show the key on the button.
+export function EnterKey() {
+  return (
+    <kbd className="workspace-enter" aria-hidden="true">
+      <CornerDownLeft />
+    </kbd>
+  );
+}
 
 export function AmountLabel({ children, currency }: { children: ReactNode; currency?: string }) {
   return (

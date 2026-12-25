@@ -5,12 +5,12 @@
 }
 .shared-invitation-dialog form > :is(input, [data-slot="select-trigger"]) {
   font-size: 14px;
-  padding: 10px 12px;
-  min-height: 42px;
+  padding: 8px 12px;
+  min-height: 40px;
   color: #171717;
   background: white;
   border: 1px solid #d4d4d4;
-  border-radius: 9px;
+  border-radius: 8px;
   box-shadow: none;
   min-width: 0;
   width: 100%;
@@ -35,10 +35,11 @@
   margin-top: 6px;
 }
 .shared-invitation-dialog form .workspace-dialog-footer {
-  margin-top: 14px;
+  margin-block-start: 16px;
 }
-@media (max-width: 560px) {
-  .shared-invitation-dialog form > input {
+@media (max-width: 639px) {
+  .shared-invitation-dialog form > :is(input, [data-slot="select-trigger"]) {
+    min-height: 44px;
     font-size: 16px;
   }
 }

@@ -189,18 +189,19 @@ export function BillSettings({
     >
       <section className={inline ? "settings-card" : "contents"}>
         <div className={inline ? "settings-card-body" : "contents"}>
-          <label>
-            <span className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                className="size-4 shrink-0 accent-black"
-                checked={value.linksEnabled}
-                disabled={blocked}
-                onChange={(event) => change({ ...value, linksEnabled: event.target.checked })}
-              />
+          <label className="settings-switch">
+            <span>
               <span className={inline ? "vault-settings-field-title" : undefined}>{c.links}</span>
+              <small>{c.privacy}</small>
             </span>
-            <small>{c.privacy}</small>
+            <input
+              type="checkbox"
+              role="switch"
+              className="workspace-switch"
+              checked={value.linksEnabled}
+              disabled={blocked}
+              onChange={(event) => change({ ...value, linksEnabled: event.target.checked })}
+            />
           </label>
         </div>
       </section>
@@ -226,10 +227,10 @@ export function BillSettings({
           </label>
           {ledger.can_manage_customer_bill_languages === true && (
             <details
-              className="min-w-0 rounded-lg border border-neutral-200 p-3 text-xs"
+              className="settings-more"
               onToggle={(event) => setShowCustomers(event.currentTarget.open)}
             >
-              <summary className="cursor-pointer font-medium">{c.byCustomer}</summary>
+              <summary>{c.byCustomer}</summary>
               {showCustomers && (
                 <CustomerBillLanguages
                   ledger={ledger}
@@ -258,7 +259,7 @@ export function BillSettings({
             <span className={inline ? "text-xs font-medium" : "col-span-3 text-xs font-medium"}>
               {c.edit}
             </span>
-            <div className={inline ? "report-segments" : "contents"}>
+            <div className={inline ? "workspace-segments" : "contents"}>
               {billLanguageOptions.map(({ value, label }) => (
                 <button
                   key={value}
@@ -294,19 +295,19 @@ export function BillSettings({
               onChange={(event) => changeMessage(event.target.value)}
             />
             {invalid ? (
-              <span role="alert" className="text-red-700">
+              <span role="alert" className="vault-settings-invalid">
                 {c.invalid}
               </span>
             ) : (
               <small>{c.help}</small>
             )}
           </label>
-          <div className="flex flex-wrap gap-1">
+          <div className="flex flex-wrap gap-1.5">
             {(["name", "kaata", "balances"] as const).map((token) => (
               <button
                 type="button"
                 key={token}
-                className="rounded-full border border-neutral-200 px-2 py-1 text-xs hover:bg-neutral-50"
+                className="workspace-chip"
                 disabled={blocked || length > BILL_MESSAGE_MAX}
                 onClick={() => insert(token)}
               >
@@ -325,18 +326,18 @@ export function BillSettings({
             </button>
             <span
               dir="ltr"
-              className={invalid ? "text-xs text-red-700" : "text-xs text-neutral-500"}
+              className={invalid ? "vault-settings-invalid" : "text-xs text-neutral-500"}
             >
               {length}/{BILL_MESSAGE_MAX}
             </span>
           </div>
           {preview && (
-            <details className="rounded-lg bg-neutral-50 p-3 text-xs">
-              <summary className="cursor-pointer font-medium">{c.preview}</summary>
+            <details className="settings-more">
+              <summary>{c.preview}</summary>
               <p
                 lang={language}
                 dir="auto"
-                className="mt-2 break-words whitespace-pre-wrap leading-relaxed"
+                className="break-words whitespace-pre-wrap leading-relaxed"
               >
                 {preview}
               </p>

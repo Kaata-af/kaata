@@ -105,7 +105,7 @@
   margin-top: 16px;
   font-size: 12px;
   line-height: 1.8;
-  color: #a3203a;
+  color: var(--pay-text);
 }
 .web-profile-actions {
   display: flex;
@@ -148,21 +148,31 @@
   opacity: 0.55;
 }
 .web-profile-discovery-track {
-  width: 44px;
-  padding: 3px;
-  border-radius: 20px;
-  background: #737373;
-  transition: background 120ms;
+  width: 36px;
+  padding: 2px;
+  border-radius: 99px;
+  background: #8f8f8f;
+  transition: background-color 150ms ease;
 }
 .web-profile-discovery-track > span {
   display: block;
-  width: 20px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 20%);
 }
 .web-profile-discovery-switch[aria-checked="true"] .web-profile-discovery-track {
-  background: #262626;
+  background: #171717;
+}
+@media (forced-colors: active) {
+  .web-profile-discovery-track {
+    padding: 1px;
+    border: 1px solid;
+  }
+  .web-profile-discovery-track > span {
+    background: ButtonText;
+  }
 }
 .web-profile-discovery-switch[aria-checked="true"] .web-profile-discovery-track > span {
   margin-inline-start: auto;
@@ -194,18 +204,17 @@
   min-height: 40px;
   border-radius: 8px;
   font-size: 14px;
-  border-color: #e5e5e5;
+  border-color: #d4d4d4;
+  box-shadow: none;
 }
 .web-profile-settings .web-profile-fields input[aria-invalid="true"] {
-  border-color: #a3203a;
+  border-color: var(--pay-text);
 }
 .web-profile-settings .web-profile-hint,
 .web-profile-settings .web-profile-error {
-  font-size: 13px;
-  line-height: 1.55;
-}
-.web-profile-settings .web-profile-error {
   margin-block-start: 6px;
+  font-size: 13px;
+  line-height: 1.6;
 }
 .web-profile-settings .settings-card-footer {
   margin-block-start: 0;
@@ -223,8 +232,11 @@
   overflow-wrap: anywhere;
 }
 .web-profile-preference [data-slot="select-trigger"] {
-  width: min(100%, 300px);
-  margin-block-start: 12px;
+  width: min(100%, 340px);
+  height: 40px;
+  margin-block-start: 14px;
+  font-size: 14px;
+  box-shadow: none;
 }
 .web-profile-preference .web-profile-hint,
 .web-profile-settings .web-profile-discovery > p {
@@ -243,12 +255,20 @@
   font-size: 1rem;
   font-weight: 600;
 }
+.web-profile-settings .web-profile-discovery-switch {
+  width: 44px;
+  height: 32px;
+  margin-inline-end: -4px;
+}
+/* The same size as every other switch in the workspace. */
 .web-profile-settings .web-profile-discovery-track {
-  width: 38px;
+  width: 36px;
+  padding: 2px;
 }
 .web-profile-settings .web-profile-discovery-track > span {
   width: 16px;
   height: 16px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 20%);
 }
 .web-profile-settings .web-profile-discovery .web-profile-hint > span {
   display: block;

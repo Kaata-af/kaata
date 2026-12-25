@@ -26,6 +26,25 @@
     --input: 0 0% 89.8%;
     --ring: 0 0% 9%;
     --radius: 0.625rem;
+
+    /* Money direction only: green comes toward you, rose goes away. Both
+       scales step through the same lightness, so they always read as a pair. */
+    --collect-surface: #f0fdf4;
+    --collect-soft: #dcfce7;
+    --collect-line: #cdf9dd;
+    --collect-border: #b9f8cf;
+    --collect-rim: #a4eebf;
+    --collect-mark: #00a63e;
+    --collect-text: #016630;
+    --collect-ink: #0d542b;
+    --pay-surface: #fff1f2;
+    --pay-soft: #ffe5e7;
+    --pay-line: #ffdfe1;
+    --pay-border: #ffd0d5;
+    --pay-rim: #ffc0c8;
+    --pay-mark: #e34c67;
+    --pay-text: #a0193a;
+    --pay-ink: #821631;
   }
   * {
     @apply border-border;
@@ -62,6 +81,39 @@ html[lang="ps"] body {
     "Segoe UI",
     Roboto,
     sans-serif;
+}
+
+/* Graph paper behind a balance. The lines soften where the text begins. */
+@layer components {
+  .money-paper {
+    --paper: #fafafa;
+    --paper-line: #ececec;
+    --paper-edge: #e5e5e5;
+    --paper-ink: #171717;
+    --paper-fade: right;
+    border: 1px solid var(--paper-edge);
+    color: var(--paper-ink);
+    background:
+      linear-gradient(to var(--paper-fade), var(--paper), transparent 60%),
+      linear-gradient(to right, var(--paper-line) 1px, transparent 1px) -1px -1px / 12px 12px,
+      linear-gradient(to bottom, var(--paper-line) 1px, transparent 1px) -1px -1px / 12px 12px,
+      var(--paper);
+  }
+  .money-paper:dir(rtl) {
+    --paper-fade: left;
+  }
+  .money-paper[data-side="collect"] {
+    --paper: var(--collect-surface);
+    --paper-line: var(--collect-line);
+    --paper-edge: var(--collect-border);
+    --paper-ink: var(--collect-ink);
+  }
+  .money-paper[data-side="pay"] {
+    --paper: var(--pay-surface);
+    --paper-line: var(--pay-line);
+    --paper-edge: var(--pay-border);
+    --paper-ink: var(--pay-ink);
+  }
 }
 
 /* Selection stays neutral, like other web controls. */

@@ -22,6 +22,7 @@ import { transactionsCopy } from "./transactions-copy";
 
 export const navigationCopy = {
   en: {
+    bookkeeping: "Bookkeeping",
     tools: "Book tools",
     settings: "Kaata settings",
     currentKaata: "Current Kaata",
@@ -40,6 +41,7 @@ export const navigationCopy = {
     clerk: "Clerk",
   },
   fa: {
+    bookkeeping: "حسابداری",
     tools: "ابزارهای کاتا",
     settings: "تنظیمات کاتا",
     currentKaata: "کاتای فعلی",
@@ -58,6 +60,7 @@ export const navigationCopy = {
     clerk: "ثبت‌کننده",
   },
   ps: {
+    bookkeeping: "حسابداري",
     tools: "د کاتا وسایل",
     settings: "د کاتا امستنې",
     currentKaata: "اوسنۍ کاټه",
@@ -84,6 +87,20 @@ export type SectionAccess = {
   transactions: boolean;
   inventory: "hidden" | "read" | "upgrade";
 };
+
+// The narrow rail switches between products. The wider column beside it lists
+// the pages of the open product, with bookkeeping always one tap away.
+export type WorkspaceProduct = Extract<WorkspaceSection, "ledger" | "inventory" | "hawala">;
+export const workspaceProducts: readonly WorkspaceProduct[] = ["ledger", "inventory", "hawala"];
+export const bookkeepingSections: readonly WorkspaceSection[] = [
+  "ledger",
+  "transactions",
+  "dashboard",
+];
+
+export function workspaceProduct(section: WorkspaceSection): WorkspaceProduct {
+  return section === "inventory" || section === "hawala" ? section : "ledger";
+}
 
 // Deep links and rendered links use the same grants. A Gold upsell is
 // visible in the sidebar but never grants access to the inventory itself.

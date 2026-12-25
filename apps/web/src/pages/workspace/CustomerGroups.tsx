@@ -1,5 +1,4 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
@@ -13,6 +12,7 @@ import {
   type WebPerson,
 } from "../../lib/web-ledger";
 import { openWebRouteDialog } from "../../lib/web-route-dialog";
+import { Button, Icon } from "./WorkspaceUI";
 
 export const customerGroupCopy = {
   en: {
@@ -192,7 +192,7 @@ export function CustomerGroupsDialog({
           disabled={busy}
           onClick={onClose}
         >
-          ×
+          <Icon name="close" />
         </Button>
       </div>
       <form onSubmit={save} aria-busy={busy}>

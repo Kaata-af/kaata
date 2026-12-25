@@ -23,12 +23,12 @@ Use **Add item** for a manual line or **Add from inventory** with Gold to deduct
 
 For example, sell two items at 300 AFN each from a stock of ten. Take 100 AFN in cash.
 
-| Where to look | Result |
-| --- | --- |
-| Income & expenses | One sale for 600 AFN |
-| Cash book | 100 AFN cash in and 600 AFN in sales |
-| Customer account | One debt of 500 AFN with the bill reference |
-| Inventory | Eight units left if the item came from inventory |
+| Where to look     | Result                                           |
+| ----------------- | ------------------------------------------------ |
+| Income & expenses | One sale for 600 AFN                             |
+| Cash book         | 100 AFN cash in and 600 AFN in sales             |
+| Customer account  | One debt of 500 AFN with the bill reference      |
+| Inventory         | Eight units left if the item came from inventory |
 
 Open the bill from the linked account entry or stock movement if you have access. Manual lines never change stock. A bank payment stays out of the drawer. A hard credit limit can hold the bill for approval before it affects totals or becomes available to print.
 
@@ -44,10 +44,10 @@ Choose one Kaata for free, or combine accessible Kaatas with Gold. Choose a curr
 
 Open **Income & expenses** in the mobile wallet or the web workspace sidebar. Select **Add transaction**, choose a type, enter the amount and currency, and check the date. A category and note are optional. For example, record rent as an expense and use “Shop rent” as the category.
 
-| Type | Effect |
-| --- | --- |
-| Sale, other income | Adds to money in |
-| Purchase, expense | Adds to money out |
+| Type               | Effect            |
+| ------------------ | ----------------- |
+| Sale, other income | Adds to money in  |
+| Purchase, expense  | Adds to money out |
 
 Net equals money in minus money out for the current currency and filters. It measures the transactions you recorded. It does not calculate accounting profit, stock value, taxes or the amount customers owe. Recording a tally never creates a transaction automatically. Neither customers nor partners on shared tallies receive transaction records through sharing, bills or reminders.
 
@@ -63,7 +63,7 @@ Choose whether to get a private notice on the due date or the day before. The ph
 
 ## Access and recovery
 
-- Income and expenses are free. By default only the owner can see them. On mobile the owner opens **Members**, chooses an accepted member, then selects **Income & expenses access → Allow access**. Choose **Hidden** to revoke it. On the web the owner uses the checkbox beside that member in Kaata settings. Changes require a connection.
+- Income and expenses are free. By default only the owner can see them. On mobile the owner opens **Members**, chooses an accepted member, then selects **Income & expenses access → Allow access**. Choose **Hidden** to revoke it. On the web the owner uses the switch beside that member under **Kaata settings → Members**. Changes require a connection.
 - Access is specific to that membership in that Kaata. Managers also need a grant. Leaving and rejoining resets it. Gold never overrides it. Once granted, viewers can read, clerks can add records, and editors and managers can also correct and delete. Custom roles can further restrict writes. Limited visibility blocks this section even with a grant.
 - On mobile a member needs a fresh access check after launching the app or changing accounts. A denial hides previously synced rows, dashboard totals and linked stock movements while preserving unsent work. Disconnected devices learn of changes when they reconnect. Previously exported copies cannot be recalled.
 - Mobile saves on the phone first. Signed-in phones sync with the server. A new device needs a connection to retrieve the book. Reopen Transactions or pull down to refresh. The web workspace requires a connection to save.

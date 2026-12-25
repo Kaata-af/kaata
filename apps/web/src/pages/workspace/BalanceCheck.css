@@ -1,65 +1,75 @@
-.balance-check {
-  margin-block-start: 12px;
-}
-.balance-check-body {
-  margin-block-start: 10px;
-  border: 1px solid var(--workspace-line);
-  border-radius: 11px;
-  padding: 14px;
-  font-size: 13px;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-}
-.balance-check-body p,
-.balance-check-row > label {
-  color: var(--workspace-muted);
-}
+.workspace-dialog.balance-check > p + p,
 .balance-check-row {
-  margin-top: 14px;
-  min-width: 0;
+  margin-block-start: 20px;
+}
+.workspace-dialog .balance-check-row {
+  gap: 10px;
 }
 .balance-check-row + .balance-check-row {
-  border-top: 1px solid var(--workspace-line);
+  padding-block-start: 20px;
+  border-block-start: 1px solid #e5e5e5;
 }
 .balance-check-row legend {
+  float: inline-start;
+  width: 100%;
+  font-size: 14px;
   font-weight: 600;
-  margin-block-end: 5px;
-  padding-inline-end: 8px;
+  line-height: 1.6;
 }
 .balance-check-row bdi {
-  white-space: normal;
   font-variant-numeric: tabular-nums;
 }
-.balance-check-controls {
+.balance-check-sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.workspace-dialog .balance-check-sides > label {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  margin-block: 6px;
-}
-.balance-check-controls > input {
-  flex: 1 1 10rem;
-  min-width: 0;
-  background: white;
-}
-.balance-check-controls label {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin: 0;
-  min-height: 36px;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 1px solid #e5e5e5;
+  border-radius: 8px;
+  color: #525252;
+  text-align: center;
   cursor: pointer;
-  accent-color: #171717;
 }
-.balance-check-controls svg {
-  width: 14px;
+.balance-check-sides > label:hover {
+  background: #fafafa;
+}
+.balance-check-sides input {
+  position: absolute;
+  opacity: 0;
+}
+.balance-check-sides svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.workspace-dialog .balance-check-sides > label:has(:checked) {
+  border-color: var(--workspace-received-border);
   color: var(--workspace-received-ink);
+  background: var(--workspace-received-surface);
 }
-.balance-check-controls label:last-child svg {
+.workspace-dialog .balance-check-sides > label.weOwe:has(:checked) {
+  border-color: var(--workspace-gave-border);
   color: var(--workspace-gave-ink);
+  background: var(--workspace-gave-surface);
+}
+.balance-check-sides > label:has(:focus-visible) {
+  outline: 2px solid #525252;
+  outline-offset: 2px;
+}
+.balance-check-row output:empty {
+  display: none;
 }
 .balance-check-row output {
+  font-size: 14px;
   font-weight: 600;
+  line-height: 1.6;
 }
 .balance-check-row output[data-state="matches"] {
   color: var(--workspace-received-ink);

@@ -1,3 +1,4 @@
+import { Check } from "lucide-react";
 import { useI18n } from "../../lib/i18n";
 import type { ReceiptMethod } from "../../lib/mobile-domain";
 
@@ -40,17 +41,16 @@ export function ReceiptMethodPicker({
   return (
     <div className="workspace-method" role="group" aria-label={c.label}>
       <span>{c.label}</span>
-      <div className="workspace-direction-toggle">
+      <div className="workspace-segments">
         {receiptMethods.map((method) => (
           <button
             key={method}
             type="button"
             disabled={disabled}
             aria-pressed={value === method}
-            className={value === method ? "received" : ""}
             onClick={() => onChange(value === method ? null : method)}
           >
-            {value === method && <span aria-hidden="true">✓ </span>}
+            {value === method && <Check aria-hidden="true" />}
             {c[method]}
           </button>
         ))}

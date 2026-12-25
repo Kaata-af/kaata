@@ -1,5 +1,4 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Button } from "../../components/ui/button";
 import { useToast } from "../../components/Toast";
 import { canActInWebBook } from "../../lib/web-visibility";
 import { useI18n } from "../../lib/i18n";
@@ -15,6 +14,8 @@ import {
 } from "../../lib/web-ledger";
 import { getWebSession, isSameWebSession } from "../../lib/web-auth";
 import { openWebRouteDialog } from "../../lib/web-route-dialog";
+import { Button, Icon } from "./WorkspaceUI";
+import { workspaceCopy } from "./copy";
 
 const copy = {
   en: {
@@ -299,33 +300,45 @@ function LifecycleDialog({
       }}
     >
       <form
-        className="web-profile-form"
         aria-busy={busy}
         onSubmit={(event) => {
           event.preventDefault();
           if (!busy && enabled) onConfirm();
         }}
       >
-        <h2 id={`${id}-title`}>{title}</h2>
-        <p>
-          <strong dir="auto">{person.name}</strong>
-        </p>
+        <div className="workspace-dialog-heading">
+          <div>
+            <h2 id={`${id}-title`}>{title}</h2>
+            <p className="workspace-dialog-person">
+              <bdi dir="auto">{person.name}</bdi>
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="icon"
+            aria-label={workspaceCopy[lang].close}
+            disabled={busy}
+            onClick={onCancel}
+          >
+            <Icon name="close" />
+          </Button>
+        </div>
         <p className="workspace-dialog-description">{description}</p>
         {error && (
-          <p className="shared-error" role="alert">
+          <p className="workspace-form-error" role="alert">
             {error}
           </p>
         )}
-        <div className="shared-actions">
+        <div className="workspace-dialog-footer">
+          <Button type="button" disabled={busy} onClick={onCancel}>
+            {c.cancel}
+          </Button>
           <Button
             type="submit"
             variant={action.kind === "archive" ? "destructive" : "brand"}
             disabled={busy || !enabled}
           >
             {busy ? c.saving : pending ? c.retry : c[action.kind]}
-          </Button>
-          <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
-            {c.cancel}
           </Button>
         </div>
       </form>

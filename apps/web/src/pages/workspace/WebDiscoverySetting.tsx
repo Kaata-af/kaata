@@ -1,9 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import { Button } from "../../components/ui/button";
 import { useI18n, type Lang } from "../../lib/i18n";
 import { isSameWebSession, type WebSession } from "../../lib/web-auth";
 import { createWebDiscoveryFlow, type WebDiscoveryState } from "../../lib/web-discovery-flow";
 import { webProfileCopy } from "./web-profile-copy";
+import { Button } from "./WorkspaceUI";
 
 export function WebDiscoverySetting({
   session,

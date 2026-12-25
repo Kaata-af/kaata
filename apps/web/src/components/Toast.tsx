@@ -1,12 +1,4 @@
-import {
-  createContext,
-  type ReactNode,
-  useCallback,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from "react";
 
 // kaata's toast system. Visual language pulled from the rest of the bundle:
 // Inter weight ladder, generous padding, monochrome cards with a single colored
@@ -59,7 +51,8 @@ function ToastViewport({ toasts }: { toasts: Toast[] }) {
   return (
     <div
       aria-live="polite"
-      className="fixed z-50 bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:bottom-6 sm:w-auto sm:max-w-sm flex flex-col gap-2.5 pointer-events-none"
+      // A page with its own bar at the bottom of a phone lifts toasts above it.
+      className="fixed z-50 bottom-[var(--toast-bottom,1rem)] left-4 right-4 sm:left-auto sm:right-6 sm:bottom-6 sm:w-auto sm:max-w-sm flex flex-col gap-2 pointer-events-none"
     >
       {toasts.map((t) => (
         <ToastItem key={t.id} toast={t} />
@@ -70,11 +63,8 @@ function ToastViewport({ toasts }: { toasts: Toast[] }) {
 
 function ToastItem({ toast }: { toast: Toast }) {
   const [entered, setEntered] = useState(false);
-  const enteredRef = useRef(false);
 
   useEffect(() => {
-    if (enteredRef.current) return;
-    enteredRef.current = true;
     const t = window.setTimeout(() => setEntered(true), 10);
     return () => window.clearTimeout(t);
   }, []);
@@ -83,7 +73,7 @@ function ToastItem({ toast }: { toast: Toast }) {
   // shouting. The kind shows through the icon + accent, not the whole bg.
   const accent =
     toast.kind === "error"
-      ? "text-red-600"
+      ? "text-[color:var(--pay-mark)]"
       : toast.kind === "success"
         ? "text-neutral-900"
         : "text-neutral-500";
@@ -94,19 +84,17 @@ function ToastItem({ toast }: { toast: Toast }) {
       className={[
         "pointer-events-auto",
         "rounded-xl border border-neutral-200 bg-white",
-        "shadow-[0_18px_38px_-14px_rgba(0,0,0,0.22),_0_4px_10px_-6px_rgba(0,0,0,0.08)]",
+        "shadow-[0_10px_15px_-3px_rgba(0,0,0,0.08),_0_4px_6px_-4px_rgba(0,0,0,0.08)]",
         "transition-all ease-out",
         entered ? "opacity-100 translate-y-0" : "opacity-0 translate-y-3",
       ].join(" ")}
       style={{ transitionDuration: `${ANIMATION_MS}ms` }}
     >
-      <div className="flex items-center gap-3 px-4 py-3.5">
+      <div className="flex items-center gap-2.5 px-4 py-3">
         <div className={`shrink-0 ${accent}`}>
           <ToastIcon kind={toast.kind} />
         </div>
-        <p className="text-[14px] font-semibold text-neutral-900 leading-snug -tracking-[0.005em]">
-          {toast.message}
-        </p>
+        <p className="text-sm font-medium text-neutral-900 leading-snug">{toast.message}</p>
       </div>
     </div>
   );
@@ -116,8 +104,8 @@ function ToastIcon({ kind }: { kind: ToastKind }) {
   if (kind === "success") {
     return (
       <svg
-        width="22"
-        height="22"
+        width="18"
+        height="18"
         viewBox="0 0 20 20"
         fill="none"
         aria-hidden="true"
@@ -137,8 +125,8 @@ function ToastIcon({ kind }: { kind: ToastKind }) {
   if (kind === "error") {
     return (
       <svg
-        width="22"
-        height="22"
+        width="18"
+        height="18"
         viewBox="0 0 20 20"
         fill="none"
         aria-hidden="true"
@@ -156,8 +144,8 @@ function ToastIcon({ kind }: { kind: ToastKind }) {
   }
   return (
     <svg
-      width="22"
-      height="22"
+      width="18"
+      height="18"
       viewBox="0 0 20 20"
       fill="none"
       aria-hidden="true"

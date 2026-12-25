@@ -76,7 +76,7 @@ export function CustomerBillLanguages({
   const offset = current * PAGE_SIZE;
   const limit = changes.length >= MAX_CUSTOMER_LANGUAGE_CHANGES;
   return (
-    <div className="mt-2 grid min-w-0 gap-2">
+    <div className="grid min-w-0 gap-2">
       <p className="leading-relaxed text-neutral-600">{c.hint}</p>
       {(people.length > PAGE_SIZE || query) && (
         <label>
@@ -106,7 +106,7 @@ export function CustomerBillLanguages({
             <span className="grid min-w-0 flex-1 basis-20 gap-0.5">
               <bdi className="break-words font-medium">{person.name}</bdi>
               {person.phone_e164 && (
-                <bdi dir="ltr" className="break-all text-[11px] text-neutral-500">
+                <bdi dir="ltr" className="break-all text-xs text-neutral-500">
                   {person.phone_e164}
                 </bdi>
               )}

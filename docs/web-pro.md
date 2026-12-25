@@ -2,12 +2,12 @@
 
 One Gold membership follows the signed-in account on mobile and web. Each Kaata owner decides what that account can see and do in their book. Membership in a book never hands out another person's Gold benefits.
 
-| Free | Kaata Gold |
-| --- | --- |
-| Customer tallies in regular currencies and access to existing tallies | Gold and silver accounts and new metal entries |
-| [Income & expenses](transactions.md), with owner-controlled member access, and the [dashboard for each Kaata](business-summary.md) | Combined charts and balances across eligible Kaatas |
-| Viewing [saved inventory](inventory.md) with permission | New inventory activity, including products, stock movements and product photos |
-| [Customer transfers](transfers.md) in ordinary currencies and viewing existing attachments | Adding photos or voice notes |
+| Free                                                                                                                               | Kaata Gold                                                                     |
+| ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Customer tallies in regular currencies and access to existing tallies                                                              | Gold and silver accounts and new metal entries                                 |
+| [Income & expenses](transactions.md), with owner-controlled member access, and the [dashboard for each Kaata](business-summary.md) | Combined charts and balances across eligible Kaatas                            |
+| Viewing [saved inventory](inventory.md) with permission                                                                            | New inventory activity, including products, stock movements and product photos |
+| [Customer transfers](transfers.md) in ordinary currencies and viewing existing attachments                                         | Adding photos or voice notes                                                   |
 
 The server checks the acting account's plan for premium writes and file uploads. A Gold editor with Manage stock access can add products to a Free owner's Kaata. The products and their history belong to the Kaata. The Free owner can open the catalog, view photos and inspect stock history after the editor leaves or Gold expires. New stock activity still requires a Gold account with the right Kaata permissions. Each client builds the combined dashboard from the books that account can read.
 
@@ -53,7 +53,7 @@ The page clears the fragment before mounting the app. It posts the order ID and 
 
 Eligible Android users open the handoff in a Custom Tab, with the system browser as a fallback for the same order if the tab fails to open. Eligible iOS users open it in the system browser. The Gold screen can also open an existing payment in the system browser or take the user directly to the web plans. Web sign-in and sign-up from the plans return to `/app/subscription`.
 
-Free accounts see **Upgrade to Kaata Gold** above the account menu at the bottom of the sidebar, or **Get Gold** beside the account menu on small screens. Active members can open **Manage subscription** inside the account menu. This link also works while membership status is loading or unavailable.
+Free accounts see **Upgrade to Kaata Gold** at the bottom of the sidebar's wider column and inside the account menu. On small screens, open the menu button first. Active members can open **Manage subscription** inside the account menu. This link also works while membership status is loading or unavailable.
 
 Both links open `/app/subscription`. Its route dialog preserves the mounted workspace and open drafts. The dialog owns scrolling while open, starts at the top, and restores the workspace's scroll position and focus when closed. Loading the subscription module does not hide the ledger. English, Dari and Pashto show the plans, free access, checkout setup or errors, and server-confirmed subscription expiry.
 

@@ -66,10 +66,13 @@ import { TransferDialog } from "./TransferDialog";
 import { Inventory } from "./Inventory";
 import { InventoryBookSeat, InventoryTransactionAccess } from "./use-inventory";
 import { Dashboard } from "./Dashboard";
+import { useDialogGestures } from "./dialog-gestures";
+import { dashboardCopy } from "./dashboard-model";
 import { inventoryCopy } from "./inventory-copy";
+import { transactionsCopy } from "./transactions-copy";
 import { PeoplePane } from "./PeoplePane";
 import { PersonPane } from "./PersonPane";
-import { WorkspaceBookName, WorkspaceHeader } from "./WorkspaceHeader";
+import { WorkspaceHeader, WorkspacePageContext } from "./WorkspaceHeader";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import {
   availableSection,
@@ -145,6 +148,9 @@ export default function LedgerWorkspace({
   >(null);
   const [personID, setPersonID] = useState<string | null>(null);
   const [hawalaSource, setHawalaSource] = useState<{ scope: string; id: string } | null>(null);
+  useDialogGestures();
+  const [navigationOpen, setNavigationOpen] = useState(false);
+  const main = useRef<HTMLElement>(null);
   const personTrigger = useRef<HTMLButtonElement | null>(null);
   const paneFocus = useRef<"person" | "people" | null>(null);
   const [loading, setLoading] = useState(true);
@@ -215,6 +221,14 @@ export default function LedgerWorkspace({
   useEffect(() => {
     if (activeSection !== "hawala") setHawalaSource(null);
   }, [activeSection]);
+
+  // The document scrolls on phones and App returns it to the top. On wide
+  // screens the page card scrolls, and Gold opening over it changes nothing.
+  const place = settingsRoute ? settingsRoute.scope + settingsRoute.section : activeSection;
+  useLayoutEffect(() => {
+    main.current?.scrollTo({ top: 0, behavior: "instant" });
+    setNavigationOpen(false);
+  }, [place]);
 
   const selectVault = useCallback((id: string, background = false) => {
     if (id === activeVault.current) return;
@@ -831,14 +845,65 @@ export default function LedgerWorkspace({
       />
     ) : null;
 
+  const pageTitles: Record<WorkspaceSection, string> = {
+    ledger: c.ledgerNav,
+    transactions: transactionsCopy[lang].title,
+    hawala: hawalaCopy[lang].journal,
+    dashboard: dashboardCopy[lang].title,
+    inventory: inventoryCopy[lang].title,
+  };
+  const notices = (
+    <>
+      {!online && <Notice>{c.offline}</Notice>}
+      {/* Without a ledger the page itself says so, next to its retry button. */}
+      {error && !profileSection && (ledger || bookSection) && <Notice error>{loadMessage}</Notice>}
+      {pending && (
+        <Notice>
+          {c.pending}{" "}
+          <button
+            type="button"
+            className="workspace-button"
+            disabled={retrying || !online}
+            onClick={() => void retrySave()}
+          >
+            {retrying ? c.saving : c.retry}
+          </button>
+        </Notice>
+      )}
+      {!supported && !profileSection && <Notice>{c.crypto}</Notice>}
+      {ledger?.incomplete_people && !limited && showLedger ? (
+        <Notice>{c.sharedNotice}</Notice>
+      ) : null}
+      {ledger && limited && !profileSection && (
+        <Notice>
+          {ledger.visibility?.own_entries_only
+            ? c.ownEntries
+            : hideTotals
+              ? c.hiddenBalances
+              : c.privateEntries}
+        </Notice>
+      )}
+      {profileSection ? null : ledger?.archived_at_ms ? (
+        <Notice>{c.archived}</Notice>
+      ) : ledger?.role === "viewer" ? (
+        <Notice>{c.viewer}</Notice>
+      ) : null}
+    </>
+  );
+
   const workspace = (
-    <div className="workspace" dir={lang === "en" ? "ltr" : "rtl"}>
+    <div
+      className="workspace"
+      dir={lang === "en" ? "ltr" : "rtl"}
+      data-books={vaults.length > 1 ? "many" : undefined}
+    >
       <WorkspaceSidebar
         active={activeSection}
         access={access}
-        settingsMode={!!settingsRoute}
-        settingsActive={!!bookSection}
-        accountActive={!!profileSection}
+        open={navigationOpen}
+        onOpenChange={setNavigationOpen}
+        settings={settingsRoute}
+        settingsSections={bookSettingsSections}
         settingsPath={settingsBook ? BOOK_SETTINGS_PATHS.general : undefined}
         accountPath={ACCOUNT_SETTINGS_PATHS.profile}
         logos={bookLogos}
@@ -882,68 +947,41 @@ export default function LedgerWorkspace({
         }
       />
 
-      <WorkspaceBookName.Provider value={ledger?.name || selectedVault?.name || ""}>
+      <WorkspacePageContext.Provider
+        value={{
+          book: ledger?.name || selectedVault?.name || "",
+          notices,
+          navigationOpen,
+          openNavigation: () => setNavigationOpen(true),
+        }}
+      >
         <main
           className={`workspace-main ${settingsRoute ? "workspace-settings-main" : person && showLedger ? "showing-person" : ""}`}
           id="workspace-main"
+          ref={main}
           tabIndex={-1}
         >
-          {showLedger && (
-            <WorkspaceHeader id="ledger-heading" title={c.ledgerNav}>
-              {hasPeople && allowNewPerson && !archivedPeople && (
-                <button
-                  type="button"
-                  className="workspace-button primary"
-                  disabled={!canWrite}
-                  onClick={() => setModal({ kind: "person" })}
-                >
-                  <Icon name="plus" />
-                  {c.newPerson}
-                </button>
-              )}
-            </WorkspaceHeader>
+          {!settingsRoute && (activeSection === "ledger" || !ledger) && (
+            <WorkspaceHeader
+              id="ledger-heading"
+              title={pageTitles[activeSection]}
+              action={
+                showLedger && hasPeople && allowNewPerson && !archivedPeople ? (
+                  <button
+                    type="button"
+                    className="workspace-button primary"
+                    disabled={!canWrite}
+                    onClick={() => setModal({ kind: "person" })}
+                  >
+                    <Icon name="plus" />
+                    {c.newPerson}
+                  </button>
+                ) : undefined
+              }
+            />
           )}
-          {!online && <Notice>{c.offline}</Notice>}
-          {error && !profileSection && <Notice error>{loadMessage}</Notice>}
-          {pending && (
-            <Notice>
-              {c.pending}{" "}
-              <button
-                type="button"
-                className="workspace-button"
-                disabled={retrying || !online}
-                onClick={() => void retrySave()}
-              >
-                {retrying ? c.saving : c.retry}
-              </button>
-            </Notice>
-          )}
-          {!supported && !profileSection && <Notice>{c.crypto}</Notice>}
-          {ledger?.incomplete_people && !limited && showLedger ? (
-            <Notice>{c.sharedNotice}</Notice>
-          ) : null}
-          {ledger && limited && !profileSection && (
-            <Notice>
-              {ledger.visibility?.own_entries_only
-                ? c.ownEntries
-                : hideTotals
-                  ? c.hiddenBalances
-                  : c.privateEntries}
-            </Notice>
-          )}
-          {profileSection ? null : ledger?.archived_at_ms ? (
-            <Notice>{c.archived}</Notice>
-          ) : ledger?.role === "viewer" ? (
-            <Notice>{c.viewer}</Notice>
-          ) : null}
-
           {settingsRoute ? (
-            <WorkspaceSettings
-              route={settingsRoute}
-              book={settingsBook}
-              bookLogo={settingsBook ? bookLogos.get(settingsBook.vault_id) : undefined}
-              bookSections={bookSettingsSections}
-            >
+            <WorkspaceSettings route={settingsRoute} bookSections={bookSettingsSections}>
               {bookSettingsContent && (
                 <div className="settings-card-stack" hidden={!vaultSection}>
                   {bookSettingsContent}
@@ -1185,7 +1223,7 @@ export default function LedgerWorkspace({
             </>
           )}
         </main>
-      </WorkspaceBookName.Provider>
+      </WorkspacePageContext.Provider>
       {invitationOpen && ledger && !limited && (
         <SharedInvitation
           key={`${session.install_id}:${ledger.vault_id}`}

@@ -42,12 +42,12 @@ Choose **Hawala settings → How to enter amounts**. Kaata remembers the choice 
 
 With **Sender + recipient amounts**, enter the amount paid by the sender and the amount due to the recipient in the same currency. Kaata calculates the difference as commission. Equal amounts give zero commission. The recipient amount must be positive and cannot exceed the sender amount. For new transfers Kaata records the sender amount as the hawala amount and deducts the commission. Editing a slip originally charged separately preserves that treatment.
 
-The default **Amount + commission** mode lets you enter an amount and an optional flat commission. **Deduct commission from amount** starts checked. With an amount of 15,000 AFN and a commission of 100 AFN, the two options work as follows.
+The default **Amount + commission** mode lets you enter an amount and an optional flat commission. **Deduct commission from amount** starts on. With an amount of 15,000 AFN and a commission of 100 AFN, the two options work as follows.
 
 | Deduct commission | Collect from sender | Pay recipient | Commission |
-| --- | ---: | ---: | ---: |
-| Checked | 15,000 | 14,900 | 100 |
-| Unchecked | 15,100 | 15,000 | 100 |
+| ----------------- | ------------------: | ------------: | ---------: |
+| On                |              15,000 |        14,900 |        100 |
+| Off               |              15,100 |        15,000 |        100 |
 
 The slip and prefilled message show the recipient’s payout. The journal and its CSV keep the amount, commission and method.
 
@@ -63,12 +63,12 @@ Open **Hawala** or follow **Open hawala** from a linked tally. People with acces
 
 Choose the sender and recipient separately. A walk-in pays or receives cash. A saved private customer can use **Cash** or **Ledger**. Selecting a new account starts on Cash. Changing the method keeps the contact details. Check the preview before saving.
 
-| Sender | Recipient | Daybook (روزنامچه) | Kaata balances |
-| --- | --- | --- | --- |
-| Cash | Cash | Receipt less payout equals the commission, or zero without a fee | Unchanged |
-| Cash | Ledger | Cash received | Credit the recipient |
-| Ledger | Cash | Cash paid out | Debit the sender |
-| Ledger | Ledger | No cash movement | Debit the sender and credit the recipient |
+| Sender | Recipient | Daybook (روزنامچه)                                               | Kaata balances                            |
+| ------ | --------- | ---------------------------------------------------------------- | ----------------------------------------- |
+| Cash   | Cash      | Receipt less payout equals the commission, or zero without a fee | Unchanged                                 |
+| Cash   | Ledger    | Cash received                                                    | Credit the recipient                      |
+| Ledger | Cash      | Cash paid out                                                    | Debit the sender                          |
+| Ledger | Ledger    | No cash movement                                                 | Debit the sender and credit the recipient |
 
 For example, if the sender pays 28,030 AFN in cash and the recipient uses their ledger, the drawer gains 28,030 AFN. Changing the sender to Ledger removes that receipt and debits the sender by 28,030 AFN. The recipient keeps their existing credit. A cancellation then reverses both balances. Hawala cash is separate from income and expenses.
 
@@ -84,18 +84,18 @@ Mobile migration 066 restores protected tallies from acknowledged creations. The
 
 ## Routes
 
-| Route                  | Page                                    |
-| ---------------------- | --------------------------------------- |
-| `/app`                 | Authenticated workspace                 |
-| `/app/hawala`          | Hawala journal and history              |
-| `/app/transactions`    | Daybook and hawala cash                 |
+| Route                  | Page                                         |
+| ---------------------- | -------------------------------------------- |
+| `/app`                 | Authenticated workspace                      |
+| `/app/hawala`          | Hawala journal and history                   |
+| `/app/transactions`    | Daybook and hawala cash                      |
 | `/app/subscription`    | Optional Kaata Gold plans and payment status |
-| `/app/sign-in`         | Apple, Google and email options          |
-| `/app/sign-in/email`   | Email sign-in, creation and recovery     |
-| `/app/sign-up`         | Redirect to the provider sign-in screen |
-| `/app/forgot-password` | Redirect to the provider sign-in screen |
+| `/app/sign-in`         | Apple, Google and email options              |
+| `/app/sign-in/email`   | Email sign-in, creation and recovery         |
+| `/app/sign-up`         | Redirect to the provider sign-in screen      |
+| `/app/forgot-password` | Redirect to the provider sign-in screen      |
 
-The provider screen loads separately from the ledger. It uses the existing shadcn Card, Button, Input and Select primitives, with black primary buttons, green/red accents and glass surfaces shared by the workspace and Kaata Gold page. Desktop has a decorative example kaata; narrow layouts prioritize sign-in. An outlined email button sits below Google and Apple and stays available when provider discovery or SDK loading fails. Its separate route contains email/username sign-in and the same signup/code/reset steps as mobile. Session guards replace the current entry when redirecting signed-out visitors to sign-in or signed-in visitors to the workspace; retired auth URLs also use replacement redirects. Unknown `/app/*` routes show a localized 404. Page titles follow the active route and language.
+The provider screen loads separately from the ledger. It uses the existing shadcn Card, Button, Input and Select primitives, with black primary buttons on white and neutral gray surfaces. Desktop shows an illustrated market street beside the form; narrow layouts show only the form. An outlined email button sits below Google and Apple and stays available when provider discovery or SDK loading fails. Its separate route contains email/username sign-in and the same signup/code/reset steps as mobile. Session guards replace the current entry when redirecting signed-out visitors to sign-in or signed-in visitors to the workspace; retired auth URLs also use replacement redirects. Unknown `/app/*` routes show a localized 404. Page titles follow the active route and language.
 
 Email sign-in reuses the existing public email endpoints, a fresh browser install identity and the same persistent Kaata session handling as OAuth. New-password structural rules match mobile; existing-password sign-in leaves validation to the server. Signup/reset start responses remain generic so account existence is not disclosed. Codes expire after 15 minutes, with server-provided resend and throttle delays. A tab may remember only the purpose, email and timing of an unfinished verification; passwords and codes stay in memory and out of storage, URLs and analytics. Reloading a signup code step asks for its password again. Only an explicitly uncertain verification retry may reconcile an already-consumed code by proving the same email/password. Navigation cancels late authentication replies on both sign-in routes.
 

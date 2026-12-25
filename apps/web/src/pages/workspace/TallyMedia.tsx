@@ -20,6 +20,7 @@ import {
 } from "../../lib/web-tally-media";
 import { tallyMediaCopy } from "./tally-media-copy";
 import { refreshWebProDisplays, WebProAccess } from "./WebPro";
+import { Icon } from "./WorkspaceUI";
 import "./TallyMedia.css";
 
 function useMediaCopy() {
@@ -379,7 +380,7 @@ export function MediaPicker({
                     disabled={busy || disabled}
                     onClick={() => remove(item.id)}
                   >
-                    ×
+                    <Icon name="close" />
                   </button>
                 )}
               </div>
@@ -519,7 +520,7 @@ function MediaDialog({
           onClick={close}
           aria-label={c.close}
         >
-          ×
+          <Icon name="close" />
         </button>
       </div>
       {ctx &&
@@ -601,7 +602,7 @@ export function useMediaHistory(
     return (
       <button
         type="button"
-        className="media-chip"
+        className={count ? "media-chip has-files" : "media-chip"}
         aria-label={count ? c.attachments + " · " + count : c.add}
         title={count ? c.attachments : c.add}
         onClick={() => setEntry(id)}
@@ -609,13 +610,7 @@ export function useMediaHistory(
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="m18 10-8 8a4 4 0 0 1-5.66-5.66l9-9a5.5 5.5 0 1 1 7.78 7.78l-9.5 9.5a7 7 0 0 1-9.9-9.9l8-8M8 14l8-8" />
         </svg>
-        {count ? (
-          <span>
-            {c.attachments} · {count}
-          </span>
-        ) : (
-          <span aria-hidden="true">+</span>
-        )}
+        <span aria-hidden="true">{count || "+"}</span>
       </button>
     );
   }

@@ -41,7 +41,7 @@ export function WorkspaceToolDialog({
         if (!busy) onClose();
       }}
     >
-      <header className="workspace-tool-header">
+      <header className="workspace-dialog-heading">
         <div>
           <h2 id={heading}>{title}</h2>
           <p id={heading + "-subject"} title={subject}>

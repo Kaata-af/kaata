@@ -54,13 +54,20 @@ button.media-chip {
   font-weight: 500;
 }
 button.media-chip {
-  padding: 5px 8px;
-  font-size: 12px;
-  min-height: 30px;
-  max-width: 100%;
-  margin-top: 6px;
-  border-radius: 9px;
+  gap: 3px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 4px 6px;
+  border-color: transparent;
+  border-radius: 8px;
   color: #525252;
+  background: transparent;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+button.media-chip.has-files {
+  border-color: #e5e5e5;
+  background: #fff;
 }
 button.media-chip:hover,
 button.media-secondary:not(:disabled):hover {
@@ -113,27 +120,22 @@ button.media-discard {
   min-width: 28px;
   height: 28px;
   color: white;
-  font-size: 19px;
   background: #171717e6;
   border: 1px solid #fff;
   border-radius: 50%;
-  line-height: 1;
+}
+button.media-discard svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.25;
 }
 .media-image .media-discard {
   position: absolute;
   inset-block-start: 3px;
   inset-inline-end: 3px;
 }
-.media-dialog.workspace-dialog {
-  background: #fff;
-  width: min(600px, calc(100vw - 28px));
-  padding: clamp(16px, 4vw, 24px);
-}
-.media-dialog .workspace-dialog-heading {
-  margin-bottom: 16px;
-}
-.media-dialog .workspace-icon-button {
-  font-size: 22px;
+.media-dialog {
+  --dialog-width: 600px;
 }
 .media-full {
   display: block;

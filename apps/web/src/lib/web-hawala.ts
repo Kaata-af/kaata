@@ -13,6 +13,7 @@ import { transactionUUID } from "../../../mobile/lib/transaction-model";
 export * from "../../../mobile/lib/hawala-model";
 type Side = "sender" | "recipient";
 type Commission = { commission_minor?: number; commission_payer?: Side };
+export type HawalaFace = Commission & { amount_minor: number };
 export type HawalaAmountMode = "commission" | "sides";
 export type HawalaSettings = base.HawalaSettings & { amount_mode?: HawalaAmountMode };
 export type HawalaDraft = base.HawalaDraft & {
@@ -170,21 +171,41 @@ export function previewHawalaAmounts(draft: HawalaDraft) {
   return hawalaAmounts({ ...fee, amount_minor: toMinorUnits(amount) });
 }
 
+// New slips take the gross amount as their face value. Preserve the
+// original commission basis when correcting a separately charged slip.
+function sidesRow(draft: HawalaDraft): HawalaFace {
+  const { sender, recipient, commission } = enteredSides(draft);
+  const separate = draft.deductCommission === false;
+  const amount_minor = separate ? recipient : sender;
+  return commission
+    ? {
+        amount_minor,
+        commission_minor: commission,
+        commission_payer: separate ? "sender" : "recipient",
+      }
+    : { amount_minor };
+}
+
+// What a half-filled form already says, for the summary beside it. Anything
+// missing or invalid stays blank there. Saving always goes through makeHawala.
+export function draftHawalaFace(draft: HawalaDraft): HawalaFace | null {
+  try {
+    if (draft.amountMode === "sides") return sidesRow(draft);
+    const amount = parseAmountInput(draft.amount);
+    if (!amount) return null;
+    const face = { amount_minor: toMinorUnits(amount), ...draftFee(draft) };
+    hawalaAmounts(face);
+    return face;
+  } catch {
+    return null;
+  }
+}
+
 export function makeHawala(draft: HawalaDraft, enabled: readonly string[]): HawalaInput {
   if (draft.amountMode === "sides") {
-    const { sender, recipient, commission } = enteredSides(draft);
-    // New slips take the gross amount as their face value. Preserve the
-    // original commission basis when correcting a separately charged slip.
-    const separate = draft.deductCommission === false;
-    const amount = String(fromMinorUnits(separate ? recipient : sender));
-    const row = base.makeHawala({ ...draft, amount }, enabled);
-    return commission
-      ? {
-          ...row,
-          commission_minor: commission,
-          commission_payer: separate ? "sender" : "recipient",
-        }
-      : row;
+    const face = sidesRow(draft);
+    const amount = String(fromMinorUnits(face.amount_minor));
+    return { ...base.makeHawala({ ...draft, amount }, enabled), ...face };
   }
   const row = { ...base.makeHawala(draft, enabled), ...draftFee(draft) };
   hawalaAmounts(row);

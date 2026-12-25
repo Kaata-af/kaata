@@ -1,3 +1,4 @@
+import { Minus, Plus } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
@@ -272,7 +273,7 @@ export function InventoryDialog({
                     {m.date && <time dir="ltr">{m.date}</time>}
                     {m.note && <p dir="auto">{m.note}</p>}
                   </div>
-                  <strong data-in={m.delta_milli > 0} dir="ltr">
+                  <strong dir="ltr">
                     {m.delta_milli > 0 ? "+" : ""}
                     {formatQuantity(m.delta_milli)}
                   </strong>
@@ -294,15 +295,19 @@ export function InventoryDialog({
           <fieldset disabled={locked}>
             {adjust ? (
               <>
-                <div className="workspace-direction-toggle">
+                <div className="workspace-segments">
                   {(["receive", "remove"] as const).map((key) => (
                     <button
                       type="button"
                       key={key}
                       aria-pressed={direction === key}
-                      className={direction === key ? (key === "receive" ? "received" : "gave") : ""}
                       onClick={() => setDirection(key)}
                     >
+                      {key === "receive" ? (
+                        <Plus aria-hidden="true" />
+                      ) : (
+                        <Minus aria-hidden="true" />
+                      )}
                       {t[key]}
                     </button>
                   ))}

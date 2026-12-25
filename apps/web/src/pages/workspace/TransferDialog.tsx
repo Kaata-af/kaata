@@ -60,6 +60,7 @@ export function TransferDialog({
   }
   const dialog = useRef<HTMLDialogElement>(null);
   const submitting = useRef(false);
+  const reviewedAt = useRef(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [openedAt] = useState(Date.now);
@@ -155,6 +156,7 @@ export function TransferDialog({
       if (!fromAmount || !toAmount) return setError(c.amountInvalid);
       try {
         setCredit("loading");
+        reviewedAt.current = event.timeStamp;
         setReview(
           reviewWebTransfer(ledger, {
             fromId: from.id,
@@ -173,6 +175,8 @@ export function TransferDialog({
       }
       return;
     }
+    // The second half of a double tap on Review must not also confirm.
+    if (event.timeStamp - reviewedAt.current < 500) return;
     submitting.current = true;
     setBusy(true);
     try {

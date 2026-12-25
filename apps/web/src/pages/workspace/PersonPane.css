@@ -1,233 +1,241 @@
-.person-details,
-.workspace-detail > .shared-tallies {
+.workspace-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   min-width: 0;
-  border: 1px solid var(--workspace-line);
-  border-radius: var(--workspace-pane-radius);
-  background: var(--workspace-card);
 }
-
-.workspace-detail > .shared-tallies {
-  margin: 0;
-  padding: clamp(15px, 2.2vw, 24px);
-}
-
-.person-overview {
+.workspace-detail > * {
   min-width: 0;
-  padding-block-end: 8px;
-}
-.person-overview .workspace-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 34px;
-  margin-block: -3px 14px;
-  color: var(--workspace-muted);
-  font-size: 0.8125rem;
-  font-weight: 500;
-}
-.workspace-back:hover {
-  color: var(--workspace-ink);
-}
-.workspace-back svg {
-  width: 16px;
-  height: 16px;
-}
-.workspace[dir="rtl"] .workspace-back svg {
-  transform: scaleX(-1);
 }
 
-.person-overview-header {
+.person-header {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
 }
-
-.person-overview-identity {
-  min-width: 0;
+.person-back:dir(rtl) svg {
+  transform: scaleX(-1);
+}
+.person-identity {
   flex: 1;
+  min-width: 0;
 }
-
-.person-overview-header h2 {
-  font-size: 1.375rem;
-  line-height: 1.25;
+.person-identity h2 {
+  color: var(--workspace-ink);
+  font-size: 18px;
   font-weight: 600;
+  line-height: 1.4;
   overflow-wrap: anywhere;
 }
-
-.person-overview-header h2:focus {
-  outline: 0;
+.person-identity h2:focus {
+  outline: none;
 }
-
-.person-overview-meta {
+.person-meta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 10px;
-  margin-block-start: 4px;
+  column-gap: 8px;
   color: var(--workspace-muted);
   font-size: 12px;
+  line-height: 1.5;
+}
+.person-meta > * + * {
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--workspace-line);
 }
 
-.person-overview-header .workspace-icon-button {
-  width: 38px;
-  height: 38px;
-  flex: 0 0 auto;
-  border: 1px solid var(--workspace-line);
-  border-radius: 9px;
+.person-overview {
+  display: grid;
+  gap: 12px;
 }
-
+.person-overview:empty {
+  display: none;
+}
 .person-balances {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
   gap: 8px;
-  margin-block: 15px 12px;
 }
-
 .person-balance {
-  min-width: 0;
   display: grid;
   align-content: center;
   gap: 5px;
-  min-height: 84px;
-  padding: 11px 14px;
-  border: 1px solid var(--workspace-line);
-  border-radius: 11px;
-  background: #fafafa;
+  min-width: 0;
+  min-height: 88px;
+  padding: 12px 16px;
+  border-radius: var(--workspace-pane-radius);
 }
-
-.person-balance.collect {
-  color: #0a5a46;
-  background: #f2faf6;
-  border-color: #d6ebe1;
-}
-
-.person-balance.pay {
-  color: #7e1b30;
-  background: #fff6f7;
-  border-color: #efdee2;
-}
-
 .person-balance > span {
   display: flex;
   align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  font-weight: 550;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 500;
 }
-
 .person-balance > span svg {
+  flex: none;
   width: 14px;
   height: 14px;
-  flex: 0 0 auto;
 }
-
 .person-balance strong {
   width: fit-content;
   max-width: 100%;
-  overflow-wrap: anywhere;
-  font-size: 1.5rem;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.2;
-}
-
-.person-balance strong small {
-  font-size: 12px;
+  font-size: 24px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.person-balance strong:dir(ltr) {
+  letter-spacing: -0.02em;
+}
+.person-balance strong small {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
   white-space: nowrap;
 }
 
+/* Received is on the left and gave on the right in every language. */
 .person-entry-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+  direction: ltr;
 }
-
-.person-overview-header + .person-entry-actions {
-  margin-block-start: 14px;
-}
-
 .person-entry-actions .workspace-button {
-  min-height: 44px;
-  font-size: 0.875rem;
+  min-height: 46px;
+  font-size: 15px;
   font-weight: 600;
+}
+.person-entry-actions .workspace-button > svg {
+  width: 24px;
+  height: 24px;
+  padding: 5px;
+}
+.person-entry-actions .workspace-button:lang(fa),
+.person-entry-actions .workspace-button:lang(ps) {
+  direction: rtl;
 }
 
 .person-share-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
 }
 
-.person-overview > .person-share-actions:not(:empty) {
-  margin-block-start: 12px;
+.person-details {
+  overflow: clip;
+  border: 1px solid var(--workspace-line);
+  border-radius: var(--workspace-pane-radius);
 }
-.person-share-actions > .balance-check {
-  margin: 0;
-}
-.person-share-actions > .balance-check:has(.balance-check-body) {
-  width: 100%;
-}
-
 .person-details > summary {
-  list-style: none;
-  cursor: pointer;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 11px 15px;
-  min-height: 44px;
+  gap: 10px;
+  min-height: 48px;
+  padding: 10px 16px;
   border-radius: inherit;
-  color: var(--workspace-muted);
-  font-size: 13px;
-  font-weight: 600;
+  color: var(--workspace-ink);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  list-style: none;
+  -webkit-tap-highlight-color: transparent;
 }
-
 .person-details > summary::-webkit-details-marker {
   display: none;
 }
-
 .person-details > summary:hover {
-  background: #f5f5f5;
+  background: #fafafa;
 }
-
 .person-details > summary svg {
+  flex: none;
   width: 16px;
   height: 16px;
+  color: #737373;
 }
-
 .person-details > summary svg:last-child {
   margin-inline-start: auto;
+  transition: rotate 150ms ease;
 }
-
 .person-details[open] > summary svg:last-child {
-  transform: rotate(180deg);
+  rotate: 180deg;
 }
-
+.person-details[open] > summary {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
 .person-details-content {
   display: grid;
-  gap: 12px;
+  gap: 16px;
   min-width: 0;
-  padding: 0 14px 14px;
+  padding: 4px 16px 16px;
 }
-
-.person-details-content > .workspace-person-note,
-.person-details-content > .web-credit-panel,
-.person-details-content > .shared-account-start {
-  margin: 0;
+.person-details-content > .workspace-button {
+  justify-self: start;
 }
-
+.person-details-content
+  > :is(.workspace-person-note, .web-credit-panel, .shared-account-start, .person-lifecycle) {
+  padding-block-start: 16px;
+  border-block-start: 1px solid var(--workspace-line);
+}
+.person-details-content > .person-lifecycle:not(:has(button, p)),
 .person-details-content > .person-share-actions:empty {
   display: none;
 }
 
-@media (max-width: 940px) {
-  .person-overview .workspace-back {
-    margin-block: 0 10px;
-    min-height: 40px;
+/* An account that fills the page brings its own page header. */
+@media (max-width: 940px), (min-width: 1025px) and (max-width: 1160px) {
+  .person-header {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 10;
+    min-height: var(--workspace-header-height);
+    margin-inline: calc(-1 * var(--workspace-gutter));
+    padding: 8px var(--workspace-gutter);
+    border-block-end: 1px solid var(--workspace-line);
+    background: var(--workspace-card);
   }
-  .person-overview {
-    padding-top: 0;
+}
+@media (max-width: 639px) {
+  .person-identity h2 {
+    font-size: 17px;
+  }
+  .person-overview > .person-share-actions > .workspace-button:not(.collapsible) {
+    flex: auto;
+  }
+  /* New entries stay within reach of a thumb, however long the history is. */
+  .person-entry-actions {
+    position: fixed;
+    inset-inline: 8px;
+    inset-block-end: max(8px, env(safe-area-inset-bottom));
+    z-index: 10;
+    padding: 8px;
+    border: 1px solid var(--workspace-line);
+    border-radius: 12px;
+    background: rgb(255 255 255 / 88%);
+    backdrop-filter: blur(12px);
+    box-shadow: 0 4px 20px rgb(0 0 0 / 8%);
+  }
+  .workspace-main:has(.person-entry-actions) {
+    padding-block-end: calc(88px + env(safe-area-inset-bottom));
+  }
+}
+@media (max-width: 639px) and (prefers-reduced-transparency: reduce) {
+  .person-entry-actions {
+    background: #fff;
+    backdrop-filter: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .person-details > summary svg:last-child {
+    transition: none;
+  }
+}
+@media print {
+  .person-entry-actions {
+    display: none;
   }
 }

@@ -1,59 +1,30 @@
 .balance-overview {
-  margin-block-end: 26px;
   min-width: 0;
   container-type: inline-size;
 }
-
 .balance-overview-grid {
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  border: 1px solid var(--workspace-line);
-  border-radius: var(--workspace-pane-radius);
-  overflow: hidden;
-  background: white;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
 }
-
-.balance-overview-card,
-.balance-overview-grid > .balance-overview-net {
+.balance-overview-grid:not(:has(> :nth-child(3))) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.balance-overview-cell {
   display: grid;
-  align-content: center;
-  gap: 10px;
+  align-content: start;
+  gap: 4px;
   min-width: 0;
-  padding: 18px 22px;
+  padding: 16px 20px;
+  border-radius: var(--workspace-pane-radius);
 }
-.balance-overview-grid > * + * {
-  border-inline-start: 1px solid var(--workspace-line);
-}
-.balance-overview-card[data-side="collect"] {
-  --balance-ink: #09604a;
-  --balance-icon: #edf6f1;
-}
-.balance-overview-card[data-side="pay"] {
-  --balance-ink: #8e253b;
-  --balance-icon: #f9edf0;
-}
-.balance-overview-grid > .balance-overview-net[data-side="collect"] {
-  --balance-glow: #d2ebde;
-  --balance-base: #f4f9f6;
-}
-.balance-overview-grid > .balance-overview-net[data-side="pay"] {
-  --balance-glow: #f5dce2;
-  --balance-base: #fdf7f8;
-}
-.balance-overview-grid > .balance-overview-net {
-  background:
-    radial-gradient(ellipse at 100% 115%, var(--balance-glow, #ededed), transparent 75%),
-    var(--balance-base, #fafafa);
-}
-.balance-overview-grid > .balance-overview-net:dir(rtl) {
-  background:
-    radial-gradient(ellipse at 0% 115%, var(--balance-glow, #ededed), transparent 75%),
-    var(--balance-base, #fafafa);
+.balance-overview-cell:not(.money-paper) {
+  border: 1px solid var(--workspace-line);
+  background: #fff;
 }
 .balance-overview-heading,
-.balance-overview-grid > .balance-overview-net {
-  font-size: 0.8125rem;
+.balance-overview-cell.balance-overview-net {
+  font-size: 13px;
   font-weight: 500;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -61,69 +32,54 @@
 .balance-overview-heading {
   display: flex;
   align-items: center;
-  gap: 8px;
-  color: var(--workspace-muted);
+  gap: 6px;
 }
-.balance-overview-arrow,
-.balance-overview-grid > .balance-overview-net > svg {
-  width: 24px;
-  height: 24px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border-radius: 6px;
-  color: var(--balance-ink, currentColor);
-  background: var(--balance-icon, #00000008);
-}
-.balance-overview-arrow > svg {
-  width: 14px;
-  height: 14px;
-}
-.balance-overview-grid > .balance-overview-net > svg {
-  padding: 5px;
-}
-.balance-overview-grid > .balance-overview-net {
-  grid-template-columns: auto 1fr;
-  column-gap: 8px;
+.balance-overview-cell.balance-overview-net {
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
+  column-gap: 6px;
 }
-.balance-overview-grid > .balance-overview-net > bdi,
-.balance-overview-grid > .balance-overview-net[data-side="even"] span {
-  grid-column: 1/-1;
+.balance-overview-cell.balance-overview-net > :is(bdi, span:first-child) {
+  grid-column: 1 / -1;
+}
+.balance-overview-cell svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.balance-overview-values {
+  display: grid;
+  min-width: 0;
 }
 .balance-overview-value,
-.balance-overview-grid > .balance-overview-net > bdi {
+.balance-overview-cell.balance-overview-net > bdi {
   justify-self: start;
-  min-width: 0;
   max-width: 100%;
-  font-size: 0.8125rem;
+  font-size: 13px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
-  word-spacing: 2px;
 }
-.balance-overview-value strong,
-.balance-overview-grid > .balance-overview-net strong {
-  font-size: 1.75rem;
+.balance-overview-cell strong {
+  margin-inline-end: 2px;
+  font-size: 26px;
   font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
 }
-.balance-overview-value,
-.balance-overview-grid > .balance-overview-net bdi {
-  color: var(--workspace-ink);
+/* Several currencies share the card, so each one takes a smaller line. */
+.balance-overview-value:not(:only-child) strong {
+  font-size: 18px;
+  letter-spacing: -0.01em;
+  line-height: 1.45;
 }
-.balance-overview-value span {
-  color: var(--workspace-muted);
+.balance-overview-net[data-side="collect"],
+.balance-overview-currencies td:nth-child(2) {
+  color: var(--collect-text);
 }
-.balance-overview-currencies .balance-overview-net {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.balance-overview-currencies .balance-overview-net svg {
-  width: 15px;
-  height: 15px;
+.balance-overview-net[data-side="pay"],
+.balance-overview-currencies td:nth-child(3) {
+  color: var(--pay-text);
 }
 .balance-overview-currencies {
   margin-block-start: 6px;
@@ -135,7 +91,7 @@
   width: fit-content;
   min-height: 32px;
   color: var(--workspace-muted);
-  font-size: 0.8125rem;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   list-style: none;
@@ -143,128 +99,90 @@
 .balance-overview-currencies > summary::-webkit-details-marker {
   display: none;
 }
-.balance-overview-currencies summary svg {
+.balance-overview-currencies > summary:hover {
+  color: var(--workspace-ink);
+}
+.balance-overview-currencies svg {
   width: 15px;
   height: 15px;
 }
-.balance-overview-currencies[open] summary svg {
+.balance-overview-currencies[open] > summary svg {
   transform: rotate(180deg);
-}
-.balance-overview-currencies > summary:hover {
-  color: var(--workspace-ink);
 }
 .balance-overview-scroll {
   margin-block-start: 6px;
   overflow-x: auto;
-  border-radius: 10px;
+  border: 1px solid var(--workspace-line);
+  border-radius: var(--workspace-pane-radius);
 }
-
 .balance-overview-scroll:focus-visible {
   outline: 2px solid #525252;
   outline-offset: 2px;
 }
-
-.balance-overview-scroll table {
+.balance-overview-currencies table {
   width: 100%;
-  border: 1px solid #e5e5e5;
-  border-radius: 10px;
-  border-collapse: separate;
-  border-spacing: 0;
-  background: #fff;
-  color: #262626;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
-
-.balance-overview-currencies th,
-.balance-overview-currencies td {
-  padding: 8px 12px;
+.balance-overview-currencies :is(th, td) {
+  padding: 9px 14px;
+  font-weight: 500;
   text-align: start;
 }
-
+.balance-overview-currencies tbody tr > * {
+  border-block-start: 1px solid var(--workspace-line);
+}
 .balance-overview-currencies bdi {
   white-space: nowrap;
 }
-
-.balance-overview-currencies th {
-  font-weight: 650;
-}
-
-.balance-overview-currencies tbody tr > * {
-  border-block-start: 1px solid #ebebeb;
-}
-
-.balance-overview-currencies tbody td:nth-child(2),
-.balance-overview-net[data-side="collect"] {
-  color: #0a5a46;
-}
-
-.balance-overview-currencies tbody td:nth-child(3),
-.balance-overview-net[data-side="pay"] {
-  color: #7e1b30;
-}
-
-@media (max-width: 1120px) {
-  .balance-overview-card,
-  .balance-overview-grid > .balance-overview-net {
-    padding: 16px;
-  }
-  .balance-overview-value strong,
-  .balance-overview-grid > .balance-overview-net strong {
-    font-size: 1.5rem;
-  }
-}
-@media (max-width: 680px) {
-  .balance-overview {
-    margin-block-end: 18px;
-  }
+.balance-overview-currencies .balance-overview-net {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
 @container (max-width: 600px) {
   .balance-overview-grid {
-    grid-auto-flow: row;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .balance-overview-card {
-    padding: 14px 12px;
-    gap: 6px;
+  .balance-overview-cell {
+    gap: 2px;
+    padding: 12px 14px;
   }
-  .balance-overview-grid > :is(.balance-overview-net, [data-side="net"]) {
-    grid-column: 1/-1;
+  .balance-overview-cell strong {
+    font-size: clamp(16px, 5.6cqi, 21px);
+  }
+  .balance-overview-value:not(:only-child) strong {
+    font-size: 16px;
+  }
+  .balance-overview-cell:is(.balance-overview-net, [data-side="net"]) {
+    grid-column: 1 / -1;
     display: flex;
-    align-items: center;
     flex-wrap: wrap;
-    gap: 6px;
-    padding: 10px 12px;
-    border-inline-start: 0;
-    border-block-start: 1px solid var(--workspace-line);
+    align-items: center;
+    gap: 2px 6px;
+    padding-block: 10px;
   }
-  .balance-overview-grid > :is(.balance-overview-net, [data-side="net"]) > :last-child {
-    margin-inline-start: auto;
-    font-size: 0.75rem;
+  .balance-overview-cell[data-side="net"] {
+    justify-content: space-between;
   }
-  .balance-overview-heading,
-  .balance-overview-grid > .balance-overview-net {
-    gap: 5px;
-    font-size: 0.75rem;
+  /* On the label, because the figure itself always reads left to right. */
+  .balance-overview-cell.balance-overview-net > span {
+    margin-inline-end: auto;
   }
-  .balance-overview-value {
-    font-size: 0.6875rem;
+  /* The third figure is one line below the pair, whatever it holds. */
+  .balance-overview-cell[data-side="net"] .balance-overview-values {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 14px;
   }
-  .balance-overview-value strong {
-    font-size: 1.25rem;
+  .balance-overview-cell:is(.balance-overview-net, [data-side="net"]) strong {
+    font-size: 17px;
   }
-  .balance-overview-grid > :is(.balance-overview-net, [data-side="net"]) strong {
-    font-size: 0.9375rem;
+  .balance-overview-cell[data-side="net"] .balance-overview-value:not(:only-child) strong {
+    font-size: 15px;
   }
-  .balance-overview-currencies th,
-  .balance-overview-currencies td {
-    padding-inline: 6px;
-  }
-}
-@media (prefers-reduced-transparency: reduce) {
-  .balance-overview-grid > .balance-overview-net,
-  .balance-overview-grid > .balance-overview-net:dir(rtl) {
-    background: var(--balance-base, #fafafa);
+  .balance-overview-currencies :is(th, td) {
+    padding-inline: 8px;
   }
 }

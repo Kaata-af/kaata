@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  draftHawalaFace,
   hawalaAmounts,
   hawalaCashDeltas,
   hawalaChangePayloads,
@@ -113,6 +114,42 @@ test("switching entry mode preserves old amounts and fee basis through correctio
     [[credit.sender.relationship_id, "debt", 15.25]],
   );
   assert.deepEqual(hawalaCashDeltas(before, next), []);
+});
+
+test("a half-filled form previews exactly what saving records, and stays blank until it can", () => {
+  const sides: HawalaDraft = {
+    ...draft,
+    amountMode: "sides",
+    senderAmount: "15000",
+    recipientAmount: "14900",
+  };
+  for (const filled of [
+    draft,
+    { ...draft, deductCommission: false },
+    { ...draft, commission: "" },
+    sides,
+    { ...sides, deductCommission: false },
+    { ...sides, recipientAmount: "15000" },
+  ]) {
+    const { amount_minor, commission_minor, commission_payer } = makeHawala(filled, ["AFN"]);
+    const face = draftHawalaFace(filled);
+    assert.ok(face);
+    assert.deepEqual(
+      [face.amount_minor, face.commission_minor, face.commission_payer],
+      [amount_minor, commission_minor, commission_payer],
+    );
+  }
+  for (const unfinished of [
+    { ...draft, amount: "" },
+    { ...draft, amount: "1.234" },
+    { ...draft, commission: "15000" },
+    { ...sides, recipientAmount: "" },
+    { ...sides, senderAmount: "100" },
+  ])
+    assert.equal(draftHawalaFace(unfinished), null);
+  assert.ok(
+    draftHawalaFace({ ...draft, destination: "", recipient: { ...draft.recipient, name: "" } }),
+  );
 });
 
 test("deduct commission by default, preserving face value and cumulative commission", () => {

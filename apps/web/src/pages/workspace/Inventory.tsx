@@ -1,11 +1,14 @@
 import { WorkspaceHeader } from "./WorkspaceHeader";
+import { EllipsisVertical, History } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useI18n } from "../../lib/i18n";
 import { useToast } from "../../components/Toast";
 import { formatQuantity, type InventoryRecord, type Product } from "../../lib/mobile-domain";
 import type { WebLedger } from "../../lib/web-ledger";
 import { limitedWebBook } from "../../lib/web-visibility";
-import { ReportLoading, ReportSearch, ReportExport } from "./ReportControls";
+import { ListFooter, listCopy, SearchField } from "./ListToolbar";
+import { ActionMenu } from "./MenuSheet";
+import { ReportLoading } from "./ReportControls";
 import { workspaceCopy } from "./copy";
 import { inventoryCopy } from "./inventory-copy";
 import { transactionsCopy } from "./transactions-copy";
@@ -82,8 +85,19 @@ export function Inventory({
     window.setTimeout(() => URL.revokeObjectURL(href), 1000);
   }
   if (!allowed || !inventory.access.read) return null;
+  const create = inventory.canManage && (
+    <button
+      type="button"
+      className="workspace-button primary"
+      disabled={!canManage}
+      onClick={() => setEditor({ action: "create", product: null })}
+    >
+      <Icon name="plus" />
+      {t.add}
+    </button>
+  );
   return (
-    <section className="workspace-report inventory" aria-labelledby="inventory-heading">
+    <>
       <WorkspaceHeader
         id="inventory-heading"
         title={t.title}
@@ -96,16 +110,18 @@ export function Inventory({
                 ? t.readOnly
                 : undefined
         }
+        action={products.length > 0 && create}
       >
-        {inventory.canManage && (
+        {products.length > 0 && (
           <button
             type="button"
-            className="workspace-button primary"
-            disabled={!canManage}
-            onClick={() => setEditor({ action: "create", product: null })}
+            className="workspace-button collapsible"
+            title={c.export}
+            disabled={!visible.length || inventory.failed}
+            onClick={download}
           >
-            <Icon name="plus" />
-            {t.add}
+            <Icon name="download" />
+            <span className="workspace-button-text">{c.export}</span>
           </button>
         )}
       </WorkspaceHeader>
@@ -120,15 +136,33 @@ export function Inventory({
       {!inventory.view ? (
         online && !inventory.failed && <ReportLoading label={t.loading} />
       ) : !products.length ? (
-        <div className="report-list">
-          <Empty title={t.empty} body={canManage ? t.emptyHint : t.readOnly} icon="inventory">
-            {inventory.manageRequiresGold && <GoldLink />}
-          </Empty>
-        </div>
+        <Empty title={t.empty} body={canManage ? t.emptyHint : t.readOnly} icon="inventory">
+          {inventory.manageRequiresGold ? <GoldLink /> : create}
+        </Empty>
       ) : (
-        <>
-          <div className="report-toolbar">
-            <ReportSearch
+        <section className="workspace-report" aria-labelledby="inventory-heading">
+          <header className="workspace-toolbar plain">
+            <div
+              className="workspace-segments inventory-filters"
+              role="group"
+              aria-label={t.balance}
+            >
+              {(["active", "low", "out", "archived"] as const).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={filter === key}
+                  onClick={() => {
+                    setFilter(key);
+                    setLimit(50);
+                  }}
+                >
+                  <span>{t[key]}</span>
+                  <small>{filterStock(products, "", key).length}</small>
+                </button>
+              ))}
+            </div>
+            <SearchField
               label={t.search}
               value={query}
               onChange={(value) => {
@@ -136,31 +170,8 @@ export function Inventory({
                 setLimit(50);
               }}
             />
-            <div className="report-segments inventory-summary" role="group" aria-label={t.title}>
-              {(["active", "low", "out", "archived"] as const).map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  aria-pressed={filter === key}
-                  data-filter={key}
-                  onClick={() => {
-                    setFilter(key);
-                    setLimit(50);
-                  }}
-                >
-                  <span>{t[key]}</span>
-                  <strong>{filterStock(products, "", key).length}</strong>
-                </button>
-              ))}
-            </div>
-
-            <ReportExport
-              onClick={download}
-              disabled={!visible.length || inventory.failed}
-              label={c.export}
-            />
-          </div>
-          <div className="report-list report-rows inventory-list">
+          </header>
+          <div className="workspace-list inventory-list">
             {!visible.length ? (
               <Empty title={t.noResults} body="" icon="search">
                 <button
@@ -175,77 +186,67 @@ export function Inventory({
                 </button>
               </Empty>
             ) : (
-              <table aria-labelledby="inventory-heading">
-                <thead>
-                  <tr>
-                    <th scope="col">{t.product}</th>
-                    <th scope="col">{t.balance}</th>
-                    <th scope="col" className="report-number">
-                      {t.price}
-                    </th>
-                    <th scope="col" className="report-number">
-                      {t.cost}
-                    </th>
-                    <th scope="col">
-                      <span className="sr-only">{transactions.actions}</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
+              <>
+                <ul className="workspace-rows" role="list" aria-labelledby="inventory-heading">
+                  <li className="workspace-rows-head" aria-hidden="true">
+                    <span>{t.product}</span>
+                    <span>{t.balance}</span>
+                    <span>{t.price}</span>
+                    <span>{t.cost}</span>
+                  </li>
                   {displayed.map((p) => {
                     const state = stockState(p);
                     return (
-                      <tr key={p.id}>
-                        <td className="inventory-name">
-                          <div className="inventory-item">
-                            {inventory.session && (
-                              <ProductPhoto
-                                thumbnail
-                                vaultID={ledger.vault_id}
-                                session={inventory.session}
-                                item={photos.rows?.get(p.id)?.items[0]}
-                              />
-                            )}
-                            <div className="inventory-identity">
-                              <strong dir="auto">{p.name}</strong>
-                              <span>
-                                {p.sku && <bdi>{p.sku}</bdi>}
-                                {p.sku && p.category ? " · " : ""}
-                                {p.category && <bdi>{p.category}</bdi>}
-                              </span>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="inventory-balance" data-state={state}>
-                          <strong>
+                      <li className="workspace-row" key={p.id}>
+                        {inventory.session && (
+                          <ProductPhoto
+                            thumbnail
+                            vaultID={ledger.vault_id}
+                            session={inventory.session}
+                            item={photos.rows?.get(p.id)?.items[0]}
+                          />
+                        )}
+                        <div className="inventory-name">
+                          <button
+                            type="button"
+                            className="workspace-row-open"
+                            aria-label={p.name + " · " + t.history}
+                            onClick={() => open("history", p)}
+                          >
+                            <bdi>{p.name}</bdi>
+                          </button>
+                          {(p.sku || p.category) && (
+                            <small>
+                              {p.sku && <bdi>{p.sku}</bdi>}
+                              {p.sku && p.category ? " · " : ""}
+                              {p.category && <bdi>{p.category}</bdi>}
+                            </small>
+                          )}
+                        </div>
+                        <div className="inventory-stock" data-state={state}>
+                          <span>
                             <bdi dir="ltr">{formatQuantity(p.on_hand_milli)}</bdi>{" "}
                             <bdi>{p.unit}</bdi>
-                          </strong>
-                          <span>{t[state]}</span>
-                        </td>
-                        {(["price", "cost"] as const).map((key) => (
-                          <td key={key} className={`report-number inventory-${key}`}>
-                            <span>{t[key]}</span>
-                            <bdi dir="ltr">
-                              {money(BigInt(key === "price" ? p.price_minor : p.cost_minor))}{" "}
-                              {p.currency}
-                            </bdi>
-                          </td>
-                        ))}
-                        <td className="inventory-tools">
-                          <div className="report-actions">
-                            <button
-                              type="button"
-                              className="inventory-history-link"
-                              aria-label={t.history + " · " + p.name}
-                              onClick={() => open("history", p)}
-                            >
-                              {t.history}
-                            </button>
-                            {inventory.canManage && !p.archived && (
+                          </span>
+                          <small>{t[state]}</small>
+                        </div>
+                        <div className="inventory-prices">
+                          {(["price", "cost"] as const).map((key) => (
+                            <div key={key} className={"inventory-" + key}>
+                              <bdi dir="ltr">
+                                {money(BigInt(key === "price" ? p.price_minor : p.cost_minor))}{" "}
+                                {p.currency}
+                              </bdi>
+                              <small>{t[key]}</small>
+                            </div>
+                          ))}
+                        </div>
+                        {inventory.canManage && (
+                          <div className="workspace-row-tools">
+                            {!p.archived && (
                               <button
                                 type="button"
-                                className="workspace-button"
+                                className="workspace-button small"
                                 disabled={!canManage}
                                 aria-label={t.adjust + " · " + p.name}
                                 onClick={() => open("adjust", p)}
@@ -253,37 +254,54 @@ export function Inventory({
                                 {t.adjust}
                               </button>
                             )}
-                            {inventory.canManage && (
-                              <button
-                                type="button"
-                                className="workspace-icon-button"
-                                aria-label={c.edit + " · " + p.name}
-                                title={c.edit}
-                                disabled={!canManage}
-                                onClick={() => open("edit", p)}
-                              >
-                                <Icon name="edit" />
-                              </button>
-                            )}
+                            <ActionMenu
+                              className="ghost"
+                              label={listCopy[lang].more + " · " + p.name}
+                              icon={<EllipsisVertical aria-hidden="true" />}
+                            >
+                              {(close) => (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="nav-menu-row"
+                                    onClick={() => {
+                                      close();
+                                      open("history", p);
+                                    }}
+                                  >
+                                    <History />
+                                    <span className="nav-menu-text">{t.history}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="nav-menu-row"
+                                    disabled={!canManage}
+                                    onClick={() => {
+                                      close();
+                                      open("edit", p);
+                                    }}
+                                  >
+                                    <Icon name="edit" />
+                                    <span className="nav-menu-text">{t.edit}</span>
+                                  </button>
+                                </>
+                              )}
+                            </ActionMenu>
                           </div>
-                        </td>
-                      </tr>
+                        )}
+                      </li>
                     );
                   })}
-                </tbody>
-              </table>
+                </ul>
+                <ListFooter
+                  shown={displayed.length}
+                  total={visible.length}
+                  onMore={() => setLimit((n) => n + 50)}
+                />
+              </>
             )}
           </div>
-          {visible.length > limit && (
-            <button
-              className="workspace-button report-more"
-              type="button"
-              onClick={() => setLimit((n) => n + 50)}
-            >
-              {transactions.more}
-            </button>
-          )}
-        </>
+        </section>
       )}
       {editor && inventory.session && inventory.view && (
         <InventoryDialog
@@ -303,6 +321,6 @@ export function Inventory({
           onRefresh={inventory.refresh}
         />
       )}
-    </section>
+    </>
   );
 }

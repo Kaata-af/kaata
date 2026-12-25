@@ -1,0 +1,274 @@
+/* Menus: a small card beside its button, or a bottom sheet on phones. */
+.nav-popover {
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  width: min(var(--menu-width, 288px), var(--radix-popover-content-available-width));
+  max-height: min(560px, var(--radix-popover-content-available-height));
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border: 1px solid #e5e5e5;
+  border-radius: 12px;
+  outline: none;
+  color: #404040;
+  background: #fff;
+  font-size: 14px;
+  box-shadow:
+    0 10px 15px -3px rgb(0 0 0 / 8%),
+    0 4px 6px -4px rgb(0 0 0 / 8%);
+}
+.nav-popover > * {
+  flex: none;
+}
+.nav-popover svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.75;
+}
+.nav-popover :is(button, a) {
+  -webkit-tap-highlight-color: transparent;
+}
+.nav-popover :is(button, a, input):focus-visible {
+  outline: 2px solid #525252;
+  outline-offset: -2px;
+}
+.nav-popover h2 {
+  margin: 4px 8px 6px;
+  color: #737373;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.nav-menu-group + .nav-menu-group {
+  margin-block-start: 6px;
+  margin-inline: -6px;
+  padding: 6px 6px 0;
+  border-block-start: 1px solid #e5e5e5;
+}
+.nav-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  color: #404040;
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 100ms ease;
+}
+.nav-menu-row > svg {
+  color: #525252;
+}
+.nav-menu-row:not(:disabled):is(:hover, :active) {
+  background: #f5f5f5;
+}
+.nav-menu-row:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.nav-menu-row[aria-pressed="true"] {
+  color: #171717;
+  font-weight: 500;
+}
+.nav-menu-row.danger,
+.nav-menu-row.danger > svg {
+  color: var(--pay-text);
+}
+.nav-menu-text {
+  flex: 1;
+  min-width: 0;
+  /* Names in the other writing direction still line up with the rest. */
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
+  overflow-wrap: anywhere;
+}
+.nav-menu-row > small {
+  color: #737373;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.nav-menu-row .nav-end {
+  width: 14px;
+  height: 14px;
+  margin-inline-start: auto;
+  color: #a3a3a3;
+}
+.nav-menu-row .nav-end:dir(rtl) {
+  transform: scaleX(-1);
+}
+.nav-menu-dates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 4px 8px 8px;
+}
+.nav-menu-dates > label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  color: #525252;
+  font-size: 13px;
+}
+.nav-menu-dates input {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 1px solid #d4d4d4;
+  border-radius: 8px;
+  color: #171717;
+  background: #fff;
+  font-size: 13px;
+}
+.nav-menu-dates > p {
+  grid-column: 1 / -1;
+  color: #737373;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.nav-menu-dates > .nav-menu-error {
+  color: var(--pay-text);
+}
+.nav-menu-separator {
+  height: 1px;
+  margin: 6px -6px;
+  background: #e5e5e5;
+}
+.sheet-grip {
+  display: none;
+}
+
+@media (max-width: 1024px) {
+  .nav-menu-row {
+    min-height: 44px;
+  }
+}
+@media (max-width: 639px) {
+  /* The popper positions its wrapper inline, beside the button. */
+  [data-radix-popper-content-wrapper]:has(> .nav-popover) {
+    inset: auto 0 0 !important;
+    z-index: 60 !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    transform: none !important;
+    /* Otherwise the overlay below could not reach past this wrapper. */
+    will-change: auto !important;
+  }
+  [data-radix-popper-content-wrapper]:has(> .nav-popover)::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background: rgb(115 115 115 / 18%);
+    backdrop-filter: blur(8px);
+  }
+  .nav-popover {
+    width: 100%;
+    max-width: none;
+    max-height: min(85dvh, 640px);
+    padding: 0 10px max(14px, env(safe-area-inset-bottom));
+    border: 0;
+    border-radius: 16px 16px 0 0;
+    font-size: 16px;
+    box-shadow: 0 -8px 40px rgb(0 0 0 / 10%);
+  }
+  .sheet-grip {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    display: block;
+    margin-inline: -10px;
+    padding-block: 10px 12px;
+    border-radius: 16px 16px 0 0;
+    background: #fff;
+    touch-action: none;
+  }
+  .sheet-grip::before {
+    content: "";
+    display: block;
+    width: 44px;
+    height: 4px;
+    margin-inline: auto;
+    border-radius: 4px;
+    background: #d4d4d4;
+  }
+  .nav-popover h2 {
+    margin-block: 6px;
+    font-size: 13px;
+  }
+  .nav-menu-row {
+    min-height: 48px;
+    gap: 12px;
+    padding-inline: 10px;
+    font-size: 16px;
+  }
+  .nav-popover svg {
+    width: 18px;
+    height: 18px;
+  }
+  .nav-menu-dates input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .nav-menu-separator {
+    margin-inline: -10px;
+  }
+  .nav-menu-group + .nav-menu-group {
+    margin-inline: -10px;
+    padding-inline: 10px;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  [data-radix-popper-content-wrapper]:has(> .nav-popover)::before {
+    background: rgb(64 64 64 / 60%);
+    backdrop-filter: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .nav-popover {
+    animation: menu-in 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  @media (max-width: 639px) {
+    .nav-popover {
+      animation: menu-sheet-in 340ms cubic-bezier(0.32, 0.72, 0, 1);
+    }
+    .nav-popover[data-state="closed"] {
+      animation: menu-sheet-out 180ms ease-in forwards;
+    }
+    [data-radix-popper-content-wrapper]:has(> .nav-popover)::before {
+      animation: menu-fade-in 200ms ease-out;
+    }
+    [data-radix-popper-content-wrapper]:has(> .nav-popover[data-state="closed"])::before {
+      animation: menu-fade-in 180ms ease-in reverse forwards;
+    }
+  }
+  @keyframes menu-in {
+    from {
+      opacity: 0;
+      translate: 0 2px;
+    }
+  }
+  @keyframes menu-sheet-in {
+    from {
+      translate: 0 100%;
+    }
+  }
+  @keyframes menu-sheet-out {
+    to {
+      translate: 0 100%;
+    }
+  }
+  @keyframes menu-fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+}
