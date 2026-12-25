@@ -332,10 +332,17 @@ export function HomeTabBar({
     setRelease((n) => n + 1);
   };
   // Coordinates are relative to the measured rail, including on wide screens.
-  // Allow the finger to drift a little above/below the pill while scrubbing.
+  // Allow a little drift around the pill while scrubbing, but cancel when
+  // the finger leaves it instead of choosing an end tab.
   const slotAt = (x: number, y: number) => {
     "worklet";
-    if (!Number.isFinite(x) || !(y >= -dragSlop && y <= railHeight + dragSlop)) return -1;
+    if (
+      !Number.isFinite(x) ||
+      x < -dragSlop ||
+      x > railWidth + dragSlop ||
+      !(y >= -dragSlop && y <= railHeight + dragSlop)
+    )
+      return -1;
     return Math.max(0, Math.min(lastSlot, Math.floor(x / itemWidth)));
   };
   const follow = ({ x, y }: { x: number; y: number }) => {

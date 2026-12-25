@@ -120,23 +120,6 @@ export function proCopy() {
       "گفتگو با فروش گولد در واتساپ باز نشد. دوباره تلاش کنید.",
       "په واټس‌اپ کې د ګولډ پلور خبرې خلاصې نه شوې. بیا هڅه وکړئ.",
     ),
-    payOnline: tr(
-      "Pay online with HesabPay",
-      "پرداخت آنلاین با حساب‌پی",
-      "په حساب‌پی آنلاین تادیه وکړئ",
-    ),
-    manual: tr(
-      "Pay once through HesabPay. Gold activates here after your payment is confirmed. No automatic renewal.",
-      "یک‌بار از طریق حساب‌پی پرداخت کنید. پس از تأیید پرداخت، گولد همین‌جا فعال می‌شود. تمدید خودکار ندارد.",
-      "د حساب‌پی له لارې یو ځل پیسې ورکړئ. د تادیې له تایید وروسته ګولډ دلته فعالېږي. ګډون په خپله نه نوي کېږي.",
-    ),
-    pay: tr("Continue to HesabPay", "ادامه با حساب‌پی", "حساب‌پی ته لاړ شئ"),
-    openOnWeb: tr("Continue on the web", "ادامه در وب", "په وېب کې دوام ورکړئ"),
-    browserOpened: tr(
-      "Continue in your browser. Return here to check your Gold status.",
-      "در مرورگر ادامه دهید. برای بررسی وضعیت گولد به این صفحه برگردید.",
-      "په براوزر کې دوام ورکړئ. د ګولډ حالت کتلو لپاره دې پاڼې ته بیا راشئ.",
-    ),
     refresh: tr("Refresh Gold status", "تازه‌کردن وضعیت گولد", "د ګولډ حالت تازه کړئ"),
     checking: tr("Checking membership…", "در حال بررسی اشتراک…", "ګډون کتل کېږي…"),
     checked: tr(
@@ -176,17 +159,17 @@ export function proCopy() {
       "ګډون ونه کتل شو. بیا هڅه وکړئ.",
     ),
     pending: tr(
-      "This checkout is still open. If you’ve already paid, get help before paying again.",
-      "این پرداخت هنوز باز است. اگر قبلاً پرداخت کرده‌اید، پیش از پرداخت دوباره کمک بگیرید.",
-      "دا تادیه لا خلاصه ده. که مخکې مو پیسې ورکړې وي، له بیا تادیې مخکې مرسته وغواړئ.",
+      "A previous payment is awaiting confirmation. Get help before paying again.",
+      "پرداخت قبلی هنوز در انتظار تأیید است. پیش از پرداخت دوباره کمک بگیرید.",
+      "پخوانۍ تادیه لا تایید شوې نه ده. له بیا تادیې مخکې مرسته وغواړئ.",
     ),
     expired: tr(
-      "Your previous payment link expired. If you were charged or aren’t sure, get help before paying again.",
-      "مهلت لینک پرداخت قبلی تمام شده است. اگر پول کسر شده یا مطمئن نیستید، پیش از پرداخت دوباره کمک بگیرید.",
-      "د پخوانۍ تادیې د لینک وخت تېر شوی. که پیسې درڅخه ګرځېدلې وي یا ډاډه نه یاست، له بیا تادیې مخکې مرسته وغواړئ.",
+      "The time to complete your previous payment has passed. If you were charged or aren’t sure, get help before paying again.",
+      "مهلت پرداخت قبلی تمام شده است. اگر پول کسر شده یا مطمئن نیستید، پیش از پرداخت دوباره کمک بگیرید.",
+      "د پخوانۍ تادیې وخت تېر شوی. که پیسې درڅخه ګرځېدلې وي یا ډاډه نه یاست، له بیا تادیې مخکې مرسته وغواړئ.",
     ),
     pendingCheck: tr(
-      "We couldn’t confirm your earlier checkout. If you paid or aren’t sure, get help before trying again.",
+      "We couldn’t confirm your previous payment. If you paid or aren’t sure, get help before trying again.",
       "پرداخت قبلی بررسی نشد. اگر پول پرداخته‌اید یا مطمئن نیستید، پیش از تلاش دوباره کمک بگیرید.",
       "پخوانۍ تادیه مو تایید نه شوه. که پیسې مو ورکړې وي یا ډاډه نه یاست، له بیا هڅې مخکې مرسته وغواړئ.",
     ),
@@ -195,7 +178,7 @@ export function proCopy() {
       "خرید از فروشگاه در حال بررسی است. پیش از پرداخت دوباره، چند دقیقه بعد وضعیت را تازه کنید.",
       "د پلورنځي پېرود کتل کېږي. له بلې تادیې مخکې څو دقیقې وروسته حالت تازه کړئ.",
     ),
-    previous: tr("Previous checkout", "پرداخت قبلی", "پخوانۍ تادیه"),
+    previous: tr("Previous payment", "پرداخت قبلی", "پخوانۍ تادیه"),
     confirm: tr("I wasn’t charged", "پولی از حسابم کسر نشده", "له حسابه مې پیسې نه دي ګرځېدلې"),
     paymentHelp: tr(
       "Get payment help on WhatsApp",
@@ -203,7 +186,7 @@ export function proCopy() {
       "په واټس‌اپ کې د تادیې مرسته",
     ),
     paymentHelpMessage: tr(
-      "Hi, Kaata couldn’t confirm my Gold checkout. Can you check what happened?",
+      "Hi, Kaata couldn’t confirm my previous Gold payment. Can you check what happened?",
       "سلام، کاتا نتوانست پرداخت گولد را تأیید کند. می‌توانید بررسی کنید چه شده؟",
       "سلام، کاټې د ګولډ تادیه تایید نه کړه. کتلای شئ چې څه شوي؟",
     ),
@@ -213,14 +196,14 @@ export function proCopy() {
       "سلام، کاټه وايي چې پلورنځی لا هم د ګولډ پېرود ګوري. څه وکړم؟",
     ),
     expiredHelpMessage: tr(
-      "Hi, my Kaata Gold payment link has expired. Can you check the order before I try again?",
-      "سلام، مهلت لینک پرداخت کاتا گولد تمام شده. پیش از تلاش دوباره می‌توانید سفارش را بررسی کنید؟",
-      "سلام، د کاټه ګولډ د تادیې د لینک وخت تېر شوی. له بیا هڅې مخکې زما غوښتنه کتلای شئ؟",
+      "Hi, the time to complete my previous Gold payment has passed. Can you check whether I was charged?",
+      "سلام، مهلت پرداخت قبلی گولد تمام شده. می‌توانید بررسی کنید که از حسابم پول کسر شده یا نه؟",
+      "سلام، د ګولډ د پخوانۍ تادیې وخت تېر شوی. کتلای شئ چې له حسابه مې پیسې ګرځېدلې که نه؟",
     ),
     pendingHelpMessage: tr(
-      "Hi, Kaata shows an open Gold checkout. Can you check whether the payment went through?",
-      "سلام، در کاتا پرداخت گولد هنوز باز است. می‌توانید بررسی کنید که پرداخت انجام شده یا نه؟",
-      "سلام، په کاټه کې د ګولډ تادیه لا خلاصه ده. کتلای شئ چې تادیه شوې که نه؟",
+      "Hi, my previous Gold payment is still awaiting confirmation. Can you check whether it went through?",
+      "سلام، پرداخت قبلی گولد هنوز در انتظار تأیید است. می‌توانید بررسی کنید که پرداخت انجام شده یا نه؟",
+      "سلام، د ګولډ پخوانۍ تادیه لا تایید شوې نه ده. کتلای شئ چې تادیه شوې که نه؟",
     ),
     availabilityHelp: tr(
       "Ask about availability on WhatsApp",
@@ -249,12 +232,6 @@ export function proCopy() {
             `سلام، کاتا می‌گوید خرید گولد برای منطقهٔ حساب ${storeName} من در دسترس نیست. این یعنی چه؟`,
             `سلام، کاټه وايي چې زما د ${storeName} په سیمه کې د ګولډ پېرود نشته. دا څه مانا لري؟`,
           ),
-    resume: tr("Continue payment", "ادامهٔ پرداخت", "تادیه روانه وساتئ"),
-    retry: tr(
-      "Payment wasn’t confirmed. Check your membership before trying again.",
-      "پرداخت تأیید نشد. پیش از تلاش دوباره اشتراک را بررسی کنید.",
-      "تادیه تایید نه شوه. د بیا هڅې مخکې ګډون وګورئ.",
-    ),
     terms: tr("Terms of use", "شرایط استفاده", "د کارولو شرطونه"),
     privacy: tr("Privacy", "حریم خصوصی", "محرمیت"),
   };

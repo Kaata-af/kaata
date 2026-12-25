@@ -14,7 +14,11 @@ import (
 )
 
 func testConfig() Config {
-	return normalizeConfig(Config{APIKey: "synthetic-test-key", WebhookToken: strings.Repeat("a", 64), WebhookReady: true, CheckoutHosts: []string{"developers.hesab.com"}, WebBaseURL: "https://kaata.af"})
+	return normalizeConfig(Config{
+		APIKey: "synthetic-test-key", WebhookToken: strings.Repeat("a", 64),
+		WebhookReady: true, CheckoutHosts: []string{"developers.hesab.com"},
+		WebBaseURL: "https://kaata.af", allowHostedCheckout: true,
+	})
 }
 
 func TestPlansOpenTrialAndCalendarPeriods(t *testing.T) {

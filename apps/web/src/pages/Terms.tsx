@@ -7,7 +7,7 @@ import { SiteFooter, SiteHeader } from "../components/SiteChrome";
 // single legal document; a Dari translation is tracked separately. Linked from
 // the Play/App Store listings and the site footer. Keep it accurate to what the
 // app actually does — when you change how the service works, change this page.
-const UPDATED = "16 December 2026";
+const UPDATED = "23 December 2026";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -61,10 +61,11 @@ export function Terms() {
             and expenses. Existing role and sharing permissions still apply.
           </p>
           <p>
-            You pay through HesabPay in advance, either 200 AFN for one month or 2,000 AFN for one
-            year. Review the amount and period before you pay. Gold does not renew automatically.
-            When Gold ends, you keep access to your existing tallies and attachments under the usual
-            account and sharing permissions.
+            Choose a Gold plan in your signed-in account and request an invoice on WhatsApp. You
+            pay in advance, either 200 AFN for one month or 2,000 AFN for one year. Review the amount
+            and period before you pay. Gold does not renew automatically. When Gold ends, you keep
+            access to your existing tallies and attachments under the usual account and sharing
+            permissions.
           </p>
         </Section>
 

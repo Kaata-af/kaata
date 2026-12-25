@@ -9,10 +9,8 @@ import {
 } from "../../../mobile/lib/money";
 import { transactionUUID } from "../../../mobile/lib/transaction-model";
 
-// Only the web journal understands commission. Ordinary sync continues to use
-// the older protocol, including on phones without any hawala UI.
+// Ordinary sync remains independent of the journal version.
 export * from "../../../mobile/lib/hawala-model";
-export const HAWALA_JOURNAL_VERSION = "5";
 type Side = "sender" | "recipient";
 type Commission = { commission_minor?: number; commission_payer?: Side };
 export type HawalaAmountMode = "commission" | "sides";
@@ -328,22 +326,3 @@ export function hawalaTotals(rows: HawalaRecord[]) {
     .hawalaTotals(rows)
     .map((total) => ({ ...total, commission: fees.get(total.currency) ?? 0n }));
 }
-
-// A public instruction must always specify the recipient's actual payout.
-// Commission and the amount charged to the sender stay inside the journal.
-function payout(row: HawalaInput) {
-  return { ...row, amount_minor: hawalaAmounts(row).recipient };
-}
-export function hawalaSlip(row: HawalaInput, settings?: base.HawalaSettings) {
-  return base.hawalaSlip(payout(row), settings);
-}
-export function hawalaMessage(row: HawalaInput, settings?: base.HawalaSettings) {
-  return base.hawalaMessage(payout(row), settings);
-}
-export function hawalaReceipt(row: HawalaInput, settings?: base.HawalaSettings) {
-  return base.hawalaReceipt(payout(row), settings);
-}
-export const hawalaLink: typeof base.hawalaLink = (row, ...args) =>
-  base.hawalaLink(payout(row), ...args);
-export const hawalaNativeLink: typeof base.hawalaNativeLink = (row, ...args) =>
-  base.hawalaNativeLink(payout(row), ...args);

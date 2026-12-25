@@ -1392,7 +1392,13 @@ test("ConfirmDialog: non-destructive actions are unchanged; a destructive third 
   withDialogClock(() => {
     // "Different account on this phone?": Keep is safe, Wipe erases the ledger.
     const guarded = props(true);
-    renderDialog(guarded);
+    const nodes = renderDialog(guarded);
+    assert.ok(
+      nodes.some((node) => Array.isArray(node.props.style) && node.props.style.some(
+        (style: { flexDirection?: string } | undefined) => style?.flexDirection === "column-reverse",
+      )),
+      "Three actions stack so Cancel remains available on narrow screens",
+    );
     press(guarded, "keep");
     press(guarded, "wipe");
     assert.deepEqual(calls, ["keep"], "Keep answers at once; Wipe waits");

@@ -61,18 +61,3 @@ export function proExpiry(p: ProStatus) {
     ? Date.parse(p.subscription_expires_at)
     : 0;
 }
-export function checkoutURL(raw: unknown, hosts: string[]) {
-  if (typeof raw !== "string" || raw.length > 8192 || raw.trim() !== raw || !hosts.every(validHost))
-    throw Error("invalid_checkout");
-  const url = new URL(raw);
-  if (
-    url.protocol !== "https:" ||
-    url.username ||
-    url.password ||
-    url.port ||
-    url.hash ||
-    !hosts.includes(url.hostname)
-  )
-    throw Error("invalid_checkout");
-  return raw;
-}

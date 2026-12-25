@@ -174,6 +174,7 @@ const MIGRATION_064 = "064_product_photos";
 const MIGRATION_065 = "065_hawalas";
 const MIGRATION_066 = "066_hawala_recovery";
 const MIGRATION_067 = "067_cashbook_exchanges";
+const MIGRATION_068 = "068_hawala_cash_amounts";
 
 // Phase 5 mesh: app_meta keys used by the lib/mesh package. They are NOT
 // referenced from db.ts directly — the table itself is the generic key/value
@@ -640,6 +641,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
   if (!applied.has(MIGRATION_065)) await runMigration065(db);
   if (!applied.has(MIGRATION_066)) await runMigration066(db);
   if (!applied.has(MIGRATION_067)) await runMigration067(db);
+  if (!applied.has(MIGRATION_068)) await runMigration068(db);
 }
 
 async function tableExists(db: SQLite.SQLiteDatabase, name: string): Promise<boolean> {
@@ -4255,6 +4257,20 @@ async function createHawalaGuards(db: SQLite.SQLiteDatabase) {
         currency TEXT NOT NULL, amount_minor INTEGER NOT NULL, occurred_at_ms INTEGER NOT NULL,
         cash_in INTEGER NOT NULL, cash_out INTEGER NOT NULL,
         PRIMARY KEY(vault_id,id), UNIQUE(vault_id,revision));`);
+}
+
+async function runMigration068(db: SQLite.SQLiteDatabase): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    // Version 4 cached only whether a leg used cash. Its principal was also
+    // its settlement amount. Null continues to identify that historical shape.
+    await db.execAsync(`ALTER TABLE book_hawala_cash ADD COLUMN cash_in_minor INTEGER;
+      ALTER TABLE book_hawala_cash ADD COLUMN cash_out_minor INTEGER;`);
+    await db.runAsync(
+      "INSERT INTO schema_migrations(name,applied_at) VALUES (?,?)",
+      MIGRATION_068,
+      Date.now(),
+    );
+  });
 }
 
 async function runMigration066(db: SQLite.SQLiteDatabase): Promise<void> {

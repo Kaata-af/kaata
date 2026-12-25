@@ -224,6 +224,7 @@ function Journal({
     return filtered.filter((r) => r.occurred_at_ms >= range.start && r.occurred_at_ms < range.end);
   }, [entries, query, route, direction, calendar, period, method]);
   const totals = useMemo(() => hawalaTotals(matches), [matches]);
+  const showCommission = totals.some((total) => total.commission > 0n);
 
   async function share(
     entry: HawalaRecord,
@@ -391,6 +392,7 @@ function Journal({
                     <View style={[s.line, row]}>
                       <Text style={[s.grow, s.label, dir, s.out]}>↗ {c.sent}</Text>
                       <Text style={[s.grow, s.label, dir, s.in]}>↙ {c.received}</Text>
+                      {showCommission && <Text style={[s.grow, s.label, dir]}>{c.commission}</Text>}
                     </View>
                     {totals.map((t) => (
                       <View key={t.currency} style={[s.line, row]}>
@@ -399,6 +401,11 @@ function Journal({
                             {ltrIsolate(money(t[side]) + " " + t.currency)}
                           </Text>
                         ))}
+                        {showCommission && (
+                          <Text style={[s.amount, s.grow, dir]}>
+                            {ltrIsolate(money(t.commission) + " " + t.currency)}
+                          </Text>
+                        )}
                       </View>
                     ))}
                   </View>

@@ -137,11 +137,13 @@ export function receiveHawalaCash(session: SessionSnapshot, vault: string, rows:
       const { cash_in, cash_out } = hawalaCashSides(row);
       await db.runAsync(
         `INSERT INTO book_hawala_cash
-        (vault_id,id,revision,number,currency,amount_minor,occurred_at_ms,cash_in,cash_out)
-        VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(vault_id,id) DO UPDATE SET
+        (vault_id,id,revision,number,currency,amount_minor,occurred_at_ms,cash_in,cash_out,
+          cash_in_minor,cash_out_minor)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(vault_id,id) DO UPDATE SET
           revision=excluded.revision, number=excluded.number, currency=excluded.currency,
           amount_minor=excluded.amount_minor, occurred_at_ms=excluded.occurred_at_ms,
-          cash_in=excluded.cash_in, cash_out=excluded.cash_out
+          cash_in=excluded.cash_in, cash_out=excluded.cash_out,
+          cash_in_minor=excluded.cash_in_minor, cash_out_minor=excluded.cash_out_minor
         WHERE excluded.revision>book_hawala_cash.revision`,
         vault,
         row.id,
@@ -150,6 +152,8 @@ export function receiveHawalaCash(session: SessionSnapshot, vault: string, rows:
         row.currency,
         row.amount_minor,
         row.occurred_at_ms,
+        Number(cash_in > 0),
+        Number(cash_out > 0),
         cash_in,
         cash_out,
       );
@@ -173,7 +177,9 @@ export function hawalaCashRows(
   start = 0,
 ) {
   return db.getAllAsync<HawalaCash>(
-    `SELECT id, number, currency, amount_minor, occurred_at_ms, cash_in, cash_out
+    `SELECT id, number, currency, occurred_at_ms,
+      COALESCE(cash_in_minor, CASE WHEN cash_in THEN amount_minor ELSE 0 END) AS cash_in,
+      COALESCE(cash_out_minor, CASE WHEN cash_out THEN amount_minor ELSE 0 END) AS cash_out
      FROM book_hawala_cash WHERE vault_id=? AND currency=? AND occurred_at_ms>=? AND occurred_at_ms<?
      AND (cash_in OR cash_out)`,
     vault,

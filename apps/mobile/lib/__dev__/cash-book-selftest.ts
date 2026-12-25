@@ -125,8 +125,6 @@ async function run() {
   const save = (day: model.CashDay, opening: number | null, counted: number | null) =>
     change({ day, opening, counted });
   const classify = (row: model.CashMovement, cash: boolean) => change({ row, cash });
-  assert.deepEqual((await read()).currencies, ["AFN", "USD"]);
-  assert.equal((await read(date, "XAU")).currency, "AFN");
   const hawala = {
     id: randomUUID(),
     revision: 1,
@@ -141,6 +139,18 @@ async function run() {
     sender: { name: "سیلاب", phone: "" },
     recipient: { name: "قمرالله", phone: "" },
   };
+  sql
+    .prepare(`INSERT INTO book_hawala_cash
+       (vault_id,id,revision,number,currency,amount_minor,occurred_at_ms,cash_in,cash_out)
+       VALUES(?,?,?,?,?,?,?,?,?)`)
+    .run(vault, hawala.id, hawala.revision, hawala.number, "AFN", hawala.amount_minor, now, 1, 1);
+  const hawalaCashAmounts = source.match(/async function runMigration068[^`]+`([^`]+)`/)?.[1];
+  assert.ok(hawalaCashAmounts);
+  sql.exec(hawalaCashAmounts);
+  assert.deepEqual((await read()).currencies, ["AFN", "USD"]);
+  assert.equal((await read(date, "XAU")).currency, "AFN");
+  assert.equal((await read()).day.received, 2803000n, "v4 flags still read the original amount");
+  assert.equal((await read()).day.lent, 2803000n);
   const mixed = {
     ...hawala,
     id: randomUUID(),
@@ -200,17 +210,25 @@ async function run() {
   assert.equal((await read(date, "USD")).rows.length, 0);
   assert.equal((await read(tomorrow, "USD")).day.expected, -17005n);
   const allCash = { ...paid, revision: 8, sender: linked.sender };
-  await store.receiveHawalaCash(session, vault, [allCash]);
-  const neutral = await read(tomorrow, "USD");
-  assert.equal(neutral.day.received, 17005n);
-  assert.equal(neutral.day.lent, 17005n);
-  assert.equal(neutral.day.expected, 0n);
+  const deducted = { ...allCash, commission_minor: 5, commission_payer: "recipient" as const };
+  await store.receiveHawalaCash(session, vault, [deducted, paid]);
+  const fee = await read(tomorrow, "USD");
+  assert.equal(fee.day.received, 17005n);
+  assert.equal(fee.day.lent, 17000n);
+  assert.equal(fee.day.expected, 5n);
+  assert.deepEqual(fee.rows.map((row) => row.amount).sort(), [17000n, 17005n]);
+  const separatelyPaid = { ...deducted, revision: 9, commission_payer: "sender" as const };
+  await store.receiveHawalaCash(session, vault, [separatelyPaid, deducted]);
+  const editedFee = await read(tomorrow, "USD");
+  assert.equal(editedFee.day.received, 17010n);
+  assert.equal(editedFee.day.lent, 17005n);
+  assert.equal(editedFee.day.expected, 5n);
   await store.receiveHawalaCash(session, vault, [
-    { ...allCash, revision: 9, cancelled: true },
+    { ...separatelyPaid, revision: 10, cancelled: true },
     paid,
   ]);
   assert.equal((await read(tomorrow, "USD")).rows.length, 0);
-  assert.equal(await store.hawalaCursor(session, vault), 9);
+  assert.equal(await store.hawalaCursor(session, vault), 10);
   sql.exec("DELETE FROM book_hawala_cash");
   enabled = ["XAU"];
   historical = ["AGM"];

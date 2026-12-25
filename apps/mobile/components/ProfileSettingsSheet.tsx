@@ -75,6 +75,7 @@ export type ProfileSettingsProps = {
   // Account security, personal preferences and privacy.
   onOpenAccount: () => void;
   useCase: KaataUse;
+  useCaseBusy?: boolean;
   onChangeUseCase: (next: KaataUse) => void;
 
   // Sync
@@ -150,7 +151,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
   // Give each opening its own presentation so a late tap from a closing
   // sheet cannot select twice or change a new account's tabs.
   function openUsePicker() {
-    if (!current()) return;
+    if (!current() || latest.current.useCaseBusy) return;
     setPickerPresentation(++presentation.current);
   }
 
@@ -284,7 +285,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
           trailing={useLabel}
           accessibilityLabel={`${useTitle}, ${useLabel}`}
           accessibilityHint={t("kaataUse.description")}
-          disabled={!active || choosingUse}
+          disabled={!active || choosingUse || props.useCaseBusy}
           onPress={openUsePicker}
           isRTL={isRTL}
         />

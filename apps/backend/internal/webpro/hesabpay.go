@@ -30,6 +30,9 @@ type Config struct {
 	WebBaseURL            string
 	ForeignWebhookURL     string
 	foreignWebhookInvalid bool
+	// Only tests exercise the retired hosted checkout flow. Deployment
+	// configuration can verify and reconcile old payments without enabling it.
+	allowHostedCheckout bool
 }
 
 type gateway interface {

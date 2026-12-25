@@ -7,18 +7,16 @@ import { WebApiError, type WebSession } from "../../lib/web-auth";
 import { WEB_ROUTES } from "../../lib/web-routes";
 import { openWebRouteDialog } from "../../lib/web-route-dialog";
 import {
-  createWebProCheckout,
   getWebProOrder,
   getWebProSalesPhone,
   getWebProStatus,
   selectedWebProPlan,
   webProAccess,
   webProAmount,
-  webProCanStartCheckout,
+  webProCanRequestInvoice,
+  webProPaymentHelpLink,
   webProSalesLink,
-  validateWebProCheckoutURL,
   webProReturnOrder,
-  type WebProCheckout,
   type WebProOrder,
   type WebProPlan,
   type WebProSelection,
@@ -65,8 +63,6 @@ const copies = {
     currentPlan: "Current plan",
     prepaid: "Pay once for the period you choose. Renew only when you want to.",
     choose: "Choose your plan",
-    pay: "Subscribe with HesabPay",
-    extend: "Extend with HesabPay",
     buyWhatsApp: "Request an invoice on WhatsApp",
     renewWhatsApp: "Request a renewal invoice on WhatsApp",
     salesHint:
@@ -74,36 +70,26 @@ const copies = {
     salesLoading: "Loading WhatsApp contact…",
     salesUnavailable: "Couldn’t load the Gold sales contact.",
     salesRetry: "Retry WhatsApp contact",
-    preparing: "Preparing checkout…",
-    continue: "Continue to HesabPay",
-    checkoutReady: "Your checkout is ready.",
-    secure: "Complete payment on HesabPay’s secure checkout.",
-    checkoutPeriod: "Your selected plan",
-    notReady: "HesabPay is currently unavailable.",
+    paymentDetails: "Payment details",
+    paymentHelp: "Ask about this payment on WhatsApp",
     noOffers: "No plans are available right now. Please check again later.",
     loading: "Loading subscription…",
     error: "Subscription details could not load. Your web access is still available.",
-    checkoutError: "Checkout could not be prepared. Try again or check your subscription status.",
-    checkoutPending:
-      "Your checkout is still being prepared. Check your subscription status before trying again.",
     refresh: "Check status",
     retry: "Try again",
     expires: "Gold is active until {date}.",
-    paymentPending: "Waiting for HesabPay to confirm your payment.",
+    paymentPending: "Your payment is still awaiting confirmation.",
     paymentConfirmed: "Payment confirmed. Your Gold subscription is active.",
-    paymentFailed: "This payment was not completed. You can try again.",
+    paymentFailed: "This payment was not completed. You can request an invoice below.",
     paymentExpired:
-      "This checkout link has expired. A payment already started may still be confirmed. Check status before making another payment.",
+      "This payment link has expired. If you already paid, ask us to check before paying again.",
     paymentUnknown:
       "We could not check this payment yet. Keep using your kaatas and check status again shortly.",
     paymentNotFound:
       "This payment link does not match a payment for your account. You can choose a plan below.",
     pendingOther:
-      "Another payment for your account is still awaiting confirmation. Review it before starting another checkout.",
+      "Another payment for your account is still awaiting confirmation. Review its status before paying again.",
     reviewPending: "Review earlier payment",
-    replaceWarning:
-      "The earlier checkout has expired, but an already-started payment may still be confirmed. Check HesabPay before starting another payment.",
-    replaceAcknowledge: "I checked HesabPay and wasn’t charged.",
     phone:
       "When Gold ends, you can still view saved inventory and attachments where your Kaata permissions allow it.",
   },
@@ -127,8 +113,6 @@ const copies = {
     currentPlan: "اشتراک فعلی",
     prepaid: "هزینۀ بستۀ انتخابی را یک‌بار می‌پردازید. تمدید خودکار ندارد.",
     choose: "اشتراک خود را انتخاب کنید",
-    pay: "خرید اشتراک با حساب‌پی",
-    extend: "تمدید از طریق حساب‌پی",
     buyWhatsApp: "درخواست فاکتور در واتساپ",
     renewWhatsApp: "درخواست فاکتور تمدید در واتساپ",
     salesHint:
@@ -136,36 +120,26 @@ const copies = {
     salesLoading: "در حال دریافت شمارۀ واتساپ…",
     salesUnavailable: "شمارۀ فروش گولد دریافت نشد.",
     salesRetry: "دریافت دوبارۀ شمارۀ واتساپ",
-    preparing: "آماده‌سازی پرداخت…",
-    continue: "ادامه در حساب‌پی",
-    checkoutReady: "صفحۀ پرداخت شما آماده است.",
-    secure: "پرداخت را در صفحۀ امن حساب‌پی تکمیل کنید.",
-    checkoutPeriod: "اشتراک انتخاب‌شدۀ شما",
-    notReady: "پرداخت با حساب‌پی فعلاً در دسترس نیست.",
+    paymentDetails: "جزئیات پرداخت",
+    paymentHelp: "در واتساپ دربارهٔ این پرداخت بپرسید",
     noOffers: "فعلاً بسته‌ای در دسترس نیست. لطفاً بعداً دوباره بررسی کنید.",
     loading: "اشتراک بارگذاری می‌شود…",
     error: "جزئیات اشتراک بارگذاری نشد. دسترسی شما به وب همچنان باز است.",
-    checkoutError: "صفحۀ پرداخت آماده نشد. دوباره کوشش کنید یا وضعیت اشتراک را بررسی کنید.",
-    checkoutPending:
-      "صفحۀ پرداخت هنوز آماده می‌شود. پیش از کوشش دوباره، وضعیت اشتراک را بررسی کنید.",
     refresh: "بررسی وضعیت",
     retry: "کوشش دوباره",
     expires: "اشتراک گولد تا {date} فعال است.",
-    paymentPending: "منتظر تأیید پرداخت شما از طرف حساب‌پی هستیم.",
+    paymentPending: "پرداخت شما هنوز در انتظار تأیید است.",
     paymentConfirmed: "پرداخت تأیید شد. اشتراک گولد شما فعال است.",
-    paymentFailed: "این پرداخت تکمیل نشد. می‌توانید دوباره کوشش کنید.",
+    paymentFailed: "این پرداخت تکمیل نشد. می‌توانید در پایین فاکتور درخواست کنید.",
     paymentExpired:
-      "مهلت این پیوند پرداخت پایان یافته است. پرداختی که آغاز شده، ممکن است هنوز تأیید شود. پیش از پرداخت دوباره، وضعیت را بررسی کنید.",
+      "مهلت این پیوند پرداخت پایان یافته است. اگر پرداخت کرده‌اید، پیش از پرداخت دوباره از ما بخواهید آن را بررسی کنیم.",
     paymentUnknown:
       "هنوز نتوانستیم این پرداخت را بررسی کنیم. از کاتاهای‌تان استفاده کنید و کمی بعد وضعیت را دوباره بررسی کنید.",
     paymentNotFound:
       "این پیوند به پرداختی برای حساب شما مربوط نیست. می‌توانید اشتراک دلخواه را در پایین انتخاب کنید.",
     pendingOther:
-      "پرداخت دیگری برای حساب شما هنوز در انتظار تأیید است. پیش از باز کردن صفحۀ پرداخت تازه، آن را بررسی کنید.",
+      "پرداخت دیگری برای حساب شما هنوز در انتظار تأیید است. پیش از پرداخت دوباره، وضعیت آن را بررسی کنید.",
     reviewPending: "بررسی پرداخت قبلی",
-    replaceWarning:
-      "مهلت صفحۀ پرداخت قبلی پایان یافته، اما پرداختی که آغاز شده ممکن است هنوز تأیید شود. پیش از پرداخت دوباره، حساب‌پی را بررسی کنید.",
-    replaceAcknowledge: "حساب‌پی را بررسی کردم و پولی از حسابم کم نشده است.",
     phone:
       "پس از پایان گولد، اگر صلاحیت آن را در کاتا دارید، همچنان می‌توانید موجودی و پیوست‌های ذخیره‌شده را ببینید.",
   },
@@ -188,8 +162,6 @@ const copies = {
     currentPlan: "اوسنی ګډون",
     prepaid: "د ټاکلې مودې لپاره یو ځل پیسې ورکوئ. ګډون په خپله نه نوي کېږي.",
     choose: "خپل ګډون وټاکئ",
-    pay: "د حساب‌پی له لارې ګډون",
-    extend: "د حساب‌پی له لارې تمدید",
     buyWhatsApp: "په واټس‌اپ کې بل وغواړئ",
     renewWhatsApp: "په واټس‌اپ کې د تمدید بل وغواړئ",
     salesHint:
@@ -197,33 +169,24 @@ const copies = {
     salesLoading: "د واټس‌اپ شمېره رااخیستل کېږي…",
     salesUnavailable: "د ګولډ د پلور شمېره ترلاسه نه شوه.",
     salesRetry: "د واټس‌اپ شمېرې لپاره بیا هڅه وکړئ",
-    preparing: "د پیسو پاڼه چمتو کېږي…",
-    continue: "په حساب‌پی کې دوام",
-    checkoutReady: "ستاسو د پیسو پاڼه چمتو ده.",
-    secure: "پیسې د حساب‌پی په خوندي پاڼه کې ورکړئ.",
-    checkoutPeriod: "ستاسو ټاکل شوی ګډون",
-    notReady: "اوس د حساب‌پی له لارې تادیه نشته.",
+    paymentDetails: "د تادیې جزئیات",
+    paymentHelp: "په واټس‌اپ کې د دې تادیې په اړه وپوښتئ",
     noOffers: "اوس کوم پلان نشته. مهرباني وکړئ وروسته بیا وګورئ.",
     loading: "ګډون بارېږي…",
     error: "د ګډون معلومات بار نه شول. وېب ته ستاسو لاسرسی لا هم شته.",
-    checkoutError: "د پیسو پاڼه چمتو نه شوه. بیا هڅه وکړئ یا د ګډون حالت وګورئ.",
-    checkoutPending: "د پیسو پاڼه لا چمتو کېږي. تر بیا هڅې مخکې د ګډون حالت وګورئ.",
     refresh: "حالت وګورئ",
     retry: "بیا هڅه",
     expires: "ګولډ تر {date} پورې فعال دی.",
-    paymentPending: "د حساب‌پی له خوا ستاسو د تادیې تایید ته په تمه یو.",
+    paymentPending: "ستاسو تادیه لا هم تایید ته په تمه ده.",
     paymentConfirmed: "پیسې تایید شوې. ستاسو ګولډ ګډون فعال دی.",
-    paymentFailed: "دا تادیه بشپړه نه شوه. بیا هڅه کولی شئ.",
+    paymentFailed: "دا تادیه بشپړه نه شوه. لاندې د بل غوښتنه کولی شئ.",
     paymentExpired:
-      "د دې تادیې د تړوني موده پای ته رسېدلې. پیل شوې تادیه لا هم تایید کېدای شي. تر بلې تادیې مخکې حالت وګورئ.",
+      "د دې تادیې د تړوني موده پای ته رسېدلې. که مخکې مو پیسې ورکړې وي، تر بیا تادیې مخکې له موږ د کتنې غوښتنه وکړئ.",
     paymentUnknown: "دا تادیه مو لا ونه کتله. خپلې کاتاګانې وکاروئ او لږ وروسته حالت بیا وګورئ.",
     paymentNotFound: "دا تړونی ستاسو د حساب له تادیې سره سمون نه خوري. لاندې خپل ګډون ټاکلی شئ.",
     pendingOther:
-      "ستاسو د حساب بله تادیه لا هم تایید ته په تمه ده. د نوې تادیې د پاڼې تر پرانیستلو مخکې هغه وګورئ.",
+      "ستاسو د حساب بله تادیه لا هم تایید ته په تمه ده. تر بلې تادیې مخکې یې حالت وګورئ.",
     reviewPending: "پخوانۍ تادیه وګورئ",
-    replaceWarning:
-      "د پخوانۍ تادیې د پاڼې موده پای ته رسېدلې، خو پیل شوې تادیه لا هم تایید کېدای شي. تر بلې تادیې مخکې حساب‌پی وګورئ.",
-    replaceAcknowledge: "حساب‌پی مې وکوت او پیسې رانه نه دي ګرځېدلې.",
     phone: "د ګولډ له پای وروسته، که په کاټه کې یې اجازه لرئ، خوندي شوې زېرمه او ضمیمې لیدلی شئ.",
   },
 };
@@ -323,12 +286,10 @@ function PlanLoading({ label }: { label: string }) {
 }
 
 function WebProSalesAction({
-  plan,
-  active,
+  request,
   disabled,
 }: {
-  plan: WebProPlan;
-  active: boolean;
+  request: { kind: "invoice"; plan: WebProPlan; active: boolean } | { kind: "payment"; orderID?: string };
   disabled: boolean;
 }) {
   const { lang } = useI18n();
@@ -349,7 +310,9 @@ function WebProSalesAction({
     return () => controller.abort();
   }, [attempt]);
 
-  const label = active ? copy.renewWhatsApp : copy.buyWhatsApp;
+  const label = request.kind === "payment"
+    ? copy.paymentHelp
+    : request.active ? copy.renewWhatsApp : copy.buyWhatsApp;
   if (contact?.attempt !== attempt)
     return (
       <button type="button" className="web-pro-primary" disabled aria-busy="true">
@@ -383,17 +346,19 @@ function WebProSalesAction({
       ) : (
         <a
           className="web-pro-primary"
-          href={webProSalesLink(contact.phone, plan, active, lang)}
+          href={request.kind === "invoice"
+            ? webProSalesLink(contact.phone, request.plan, request.active, lang)
+            : webProPaymentHelpLink(contact.phone, lang, request.orderID)}
           target="_blank"
           rel="noopener noreferrer"
-          aria-describedby="web-pro-sales-hint"
+          aria-describedby={request.kind === "invoice" ? "web-pro-sales-hint" : undefined}
         >
           {label} <ExternalArrow />
         </a>
       )}
-      <p id="web-pro-sales-hint" className="web-pro-prepaid">
-        {copy.salesHint}
-      </p>
+      {request.kind === "invoice" && (
+        <p id="web-pro-sales-hint" className="web-pro-prepaid">{copy.salesHint}</p>
+      )}
     </>
   );
 }
@@ -452,108 +417,56 @@ export function WebProPage({ session, returnPath }: { session: WebSession; retur
   const dialog = useRef<HTMLDialogElement>(null);
   const { status, loading, failed, refresh, access } = useWebProStatus(session);
   const [selected, setSelected] = useState<WebProSelection>();
-  const [busy, setBusy] = useState(false);
-  const [checkoutError, setCheckoutError] = useState("");
   const [returnOrder] = useState(() => webProReturnOrder(location.search));
-  const [localOrderID, setLocalOrderID] = useState<string | null>(null);
+  const [reviewOrderID, setReviewOrderID] = useState<string | null>(null);
   const [order, setOrder] = useState<WebProOrder | null>(null);
   const [failedOrderID, setFailedOrderID] = useState<string | null>(null);
   const [missingOrderID, setMissingOrderID] = useState<string | null>(null);
-  const [replacement, setReplacement] = useState<string | null>(null);
   const [orderRetry, setOrderRetry] = useState(0);
-  const requestID = useRef<string | null>(null);
-  const checkoutRequest = useRef<AbortController | null>(null);
-  const reflectedOrder = useRef<string | null>(null);
   const offers = status?.plans ?? [];
   const active = access === "active";
   const store = status?.active_store;
   const storeManaged = !!store || status?.store_pending;
-  const paidExpiry = status?.paid_expires_at;
-  const hasPaidTime =
-    paidExpiry === undefined ? active : !!paidExpiry && Date.parse(paidExpiry) > Date.now();
   const trackedOrderID = storeManaged
     ? null
-    : (localOrderID ?? returnOrder ?? status?.pending_order_id);
+    : (reviewOrderID ?? returnOrder ?? status?.pending_order_id);
   const currentOrder = order?.order_id === trackedOrderID ? order : null;
   const orderMissing = !!trackedOrderID && missingOrderID === trackedOrderID;
   const orderFailed =
     !!trackedOrderID &&
     (failedOrderID === trackedOrderID ||
       (orderMissing &&
-        (localOrderID === trackedOrderID || status?.pending_order_id === trackedOrderID)));
+        (reviewOrderID === trackedOrderID || status?.pending_order_id === trackedOrderID)));
   const orderNotFound = orderMissing && !orderFailed;
   const hasDifferentPending =
     !storeManaged && !!status?.pending_order_id && status.pending_order_id !== trackedOrderID;
-  const canStartCheckout =
+  const canRequestInvoice =
     !!status &&
     !storeManaged &&
     !orderFailed &&
     !hasDifferentPending &&
-    webProCanStartCheckout(
-      !!trackedOrderID,
-      currentOrder?.status ?? null,
-      orderNotFound,
-      currentOrder?.can_start_new_checkout,
-      replacement === trackedOrderID,
-    );
-  const plan = selectedWebProPlan(offers, selected, active, canStartCheckout);
+    webProCanRequestInvoice(!!trackedOrderID, currentOrder?.status ?? null, orderNotFound);
+  const plan = selectedWebProPlan(offers, selected, active, canRequestInvoice);
   // Drop the old choice even if a pending order disappears before its lookup
   // finishes, or a previously withdrawn price becomes available again.
   useLayoutEffect(() => {
-    if (selected && !plan) {
-      setSelected(undefined);
-      requestID.current = null;
-      setCheckoutError("");
-    }
+    if (selected && !plan) setSelected(undefined);
   }, [selected, plan]);
-  let preparedCheckout: WebProCheckout | null = null;
-  if (
-    status &&
-    !storeManaged &&
-    !orderFailed &&
-    !orderNotFound &&
-    !hasDifferentPending &&
-    !currentOrder?.can_start_new_checkout &&
-    !["paid", "failed", "expired"].includes(currentOrder?.status ?? "")
-  ) {
-    const checkoutURL = currentOrder?.checkout_url;
-    if (trackedOrderID && checkoutURL) {
-      try {
-        preparedCheckout = {
-          order_id: trackedOrderID,
-          checkout_url: validateWebProCheckoutURL(checkoutURL, status.checkout_hosts),
-        };
-      } catch {
-        /* Leave an invalid provider link unavailable. */
-      }
-    }
-  }
   // An existing order may predate a price change or the withdrawal of an offer.
   // Never show today's default price for a checkout that already has a total.
   const orderPlan = currentOrder
     ? { id: currentOrder.plan_id, amount_minor: currentOrder.amount_minor }
     : null;
-  const review = !canStartCheckout && !!trackedOrderID;
-  const replaceable =
-    !orderFailed &&
-    !hasDifferentPending &&
-    currentOrder?.can_start_new_checkout &&
-    !["paid", "failed"].includes(currentOrder.status);
+  const review = !canRequestInvoice && !!trackedOrderID;
   const waitingForOrder = review && !orderPlan && !orderFailed && !hasDifferentPending;
   const total = review ? orderPlan : plan;
-  const offerWhatsApp = canStartCheckout && !preparedCheckout;
 
   useLayoutEffect(() => {
     const element = dialog.current;
-    const close = element ? openWebRouteDialog(element) : undefined;
-    return () => {
-      checkoutRequest.current?.abort();
-      close?.();
-    };
+    return element ? openWebRouteDialog(element) : undefined;
   }, []);
   useEffect(() => {
-    // HesabPay may append result metadata. It is neither payment proof nor
-    // content for our UI, and does not need to remain in browser history.
+    // Read payment status from the server and remove return metadata from history.
     if (location.search || location.hash) navigate(WEB_ROUTES.subscription, { replace: true });
   }, [location.search, location.hash, navigate]);
   useEffect(() => {
@@ -568,13 +481,8 @@ export function WebProPage({ session, returnPath }: { session: WebSession; retur
         setOrder(next);
         setFailedOrderID(null);
         setMissingOrderID(null);
-        if (reflectedOrder.current !== trackedOrderID) {
-          reflectedOrder.current = trackedOrderID;
-          setReplacement(null);
-        }
         if (next.status === "paid") {
           await refresh();
-          setLocalOrderID(null);
           refreshWebProDisplays();
         } else if (["creating", "pending"].includes(next.status) && ++attempts < 10) {
           timer = setTimeout(() => void check(), 3000);
@@ -596,46 +504,6 @@ export function WebProPage({ session, returnPath }: { session: WebSession; retur
       clearTimeout(timer);
     };
   }, [session, trackedOrderID, orderRetry, refresh]);
-
-  async function prepareCheckout() {
-    if (!status?.checkout_ready || loading || failed || busy || !plan || !canStartCheckout) return;
-    setBusy(true);
-    setCheckoutError("");
-    const controller = new AbortController();
-    checkoutRequest.current = controller;
-    requestID.current ??= crypto.randomUUID();
-    try {
-      const result = await createWebProCheckout(
-        session,
-        plan,
-        requestID.current,
-        status.checkout_hosts,
-        controller.signal,
-        replacement === trackedOrderID && currentOrder?.can_start_new_checkout
-          ? (trackedOrderID ?? undefined)
-          : undefined,
-      );
-      if (!controller.signal.aborted) {
-        // Creation returns a URL but no price. Wait for the order read so the
-        // term, total and link always come from the same confirmed order.
-        requestID.current = null;
-        setLocalOrderID(result.order_id);
-        setReplacement(null);
-        void refresh();
-      }
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        setCheckoutError(
-          error instanceof WebApiError && error.code === "checkout_pending"
-            ? c.checkoutPending
-            : c.checkoutError,
-        );
-        void refresh();
-      }
-    } finally {
-      if (!controller.signal.aborted) setBusy(false);
-    }
-  }
 
   function checkStatus() {
     refreshWebProDisplays();
@@ -695,7 +563,7 @@ export function WebProPage({ session, returnPath }: { session: WebSession; retur
             {storeManaged || (failed && !status) || hasDifferentPending
               ? c.manage
               : review
-                ? c.checkoutPeriod
+                ? c.paymentDetails
                 : c.choose}
           </h2>
           {!failed && (!status || waitingForOrder) ? (
@@ -703,7 +571,7 @@ export function WebProPage({ session, returnPath }: { session: WebSession; retur
           ) : (
             status && (
               <>
-                {trackedOrderID && !replaceable && (
+                {trackedOrderID && (
                   <div className="web-pro-payment-note" role="status">
                     {orderNotFound
                       ? c.paymentNotFound
@@ -715,9 +583,7 @@ export function WebProPage({ session, returnPath }: { session: WebSession; retur
                             ? c.paymentExpired
                             : currentOrder?.status === "failed"
                               ? c.paymentFailed
-                              : preparedCheckout && trackedOrderID !== returnOrder
-                                ? c.checkoutReady
-                                : c.paymentPending}
+                              : c.paymentPending}
                   </div>
                 )}
                 {hasDifferentPending && (
@@ -725,10 +591,7 @@ export function WebProPage({ session, returnPath }: { session: WebSession; retur
                     <p>{c.pendingOther}</p>
                     <button
                       type="button"
-                      onClick={() => {
-                        setLocalOrderID(status.pending_order_id);
-                        setReplacement(null);
-                      }}
+                      onClick={() => setReviewOrderID(status.pending_order_id)}
                     >
                       {c.reviewPending}
                     </button>
@@ -761,32 +624,12 @@ export function WebProPage({ session, returnPath }: { session: WebSession; retur
                   </p>
                 ) : (
                   <>
-                    {trackedOrderID && replaceable && (
-                      <div className="web-pro-payment-note">
-                        <p>{c.replaceWarning}</p>
-                        <label className="web-pro-replace">
-                          <input
-                            type="checkbox"
-                            checked={replacement === trackedOrderID}
-                            onChange={(event) => {
-                              setReplacement(event.target.checked ? trackedOrderID : null);
-                              requestID.current = null;
-                            }}
-                          />
-                          {c.replaceAcknowledge}
-                        </label>
-                      </div>
-                    )}
                     {!review && offers.length > 0 && (
                       <PlanOptions
                         offers={offers}
                         plan={plan}
-                        disabled={busy || loading || failed || !canStartCheckout}
-                        onSelect={(offer) => {
-                          setSelected({ plan: offer, renewal: active });
-                          requestID.current = null;
-                          setCheckoutError("");
-                        }}
+                        disabled={loading || failed || !canRequestInvoice}
+                        onSelect={(offer) => setSelected({ plan: offer, renewal: active })}
                       />
                     )}
                     {total && (
@@ -803,68 +646,16 @@ export function WebProPage({ session, returnPath }: { session: WebSession; retur
                         {c.noOffers}
                       </p>
                     )}
-                    {plan && !status.checkout_ready && !failed && !review && (
-                      <p className="web-pro-payment-note">{c.notReady}</p>
+                    {plan && (
+                      <WebProSalesAction request={{ kind: "invoice", plan, active }} disabled={loading || failed} />
                     )}
-                    {checkoutError && (
-                      <p className="web-pro-payment-note" role="alert">
-                        {checkoutError}
-                      </p>
-                    )}
-                    {offerWhatsApp && plan && (
+                    {review && !hasDifferentPending && (
                       <WebProSalesAction
-                        plan={plan}
-                        active={active}
-                        disabled={loading || busy || failed}
+                        request={{ kind: "payment", orderID: currentOrder?.order_id ?? status.pending_order_id ?? undefined }}
+                        disabled={false}
                       />
                     )}
-                    {preparedCheckout ? (
-                      <>
-                        {loading || failed ? (
-                          <button
-                            type="button"
-                            className="web-pro-primary"
-                            disabled
-                            aria-busy={loading}
-                          >
-                            {c.continue} <ExternalArrow />
-                          </button>
-                        ) : (
-                          <a
-                            className="web-pro-primary"
-                            href={preparedCheckout.checkout_url}
-                            referrerPolicy="origin"
-                          >
-                            {c.continue} <ExternalArrow />
-                          </a>
-                        )}
-                        <p className="web-pro-prepaid">{c.secure}</p>
-                      </>
-                    ) : (
-                      !review &&
-                      offers.length > 0 && (
-                        <>
-                          {plan && status.checkout_ready && (
-                            <button
-                              type="button"
-                              className={
-                                offerWhatsApp
-                                  ? "web-pro-primary web-pro-secondary"
-                                  : "web-pro-primary"
-                              }
-                              disabled={loading || busy || failed || !canStartCheckout}
-                              onClick={() => void prepareCheckout()}
-                            >
-                              <Icon name="subscription" />
-                              {busy ? c.preparing : hasPaidTime ? c.extend : c.pay}
-                            </button>
-                          )}
-                          <p className="web-pro-prepaid">
-                            {!plan && status.checkout_ready ? t("pricing.pro.account") : c.prepaid}
-                          </p>
-                        </>
-                      )
-                    )}
+                    {!review && offers.length > 0 && <p className="web-pro-prepaid">{c.prepaid}</p>}
                   </>
                 )}
               </>

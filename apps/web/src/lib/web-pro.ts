@@ -27,8 +27,6 @@ export type WebProStatus = {
   pending_order_id: string | null;
   plans: WebProPlan[];
 };
-export type WebProCheckout = { checkout_url: string; order_id: string };
-
 export function webProAccess(status: WebProStatus | null, failed: boolean, now = Date.now()) {
   if (!status) return failed ? "unavailable" : "loading";
   return status.status === "active" &&
@@ -46,12 +44,9 @@ export type WebProOrder = {
   currency: "AFN";
   created_at: string;
   checkout_expires_at: string | null;
-  checkout_url?: string;
-  can_start_new_checkout: boolean;
 };
 
-// Display-only offers while the billing service loads. The server owns the
-// actual amount and period used to create every checkout.
+// Display-only offers. Confirm the current plan and price with the API before requesting an invoice.
 export const WEB_PRO_OFFERS: readonly WebProPlan[] = [
   { id: "web_pro_monthly", amount_minor: 20_000, currency: "AFN", duration_months: 1 },
   { id: "web_pro_yearly", amount_minor: 200_000, currency: "AFN", duration_months: 12 },
@@ -137,27 +132,6 @@ export function parseWebProStatus(input: unknown): WebProStatus {
   return { ...value, plans, pending_order_id: value.pending_order_id ?? null } as WebProStatus;
 }
 
-/** Keep the provider's signed URL byte-for-byte after validating its destination. */
-export function validateWebProCheckoutURL(value: unknown, allowedHosts: readonly string[]): string {
-  if (typeof value !== "string" || value.length > 8192 || value.trim() !== value) invalid();
-  try {
-    const url = new URL(value);
-    if (
-      url.protocol !== "https:" ||
-      url.username ||
-      url.password ||
-      url.port ||
-      url.hash ||
-      !allowedHosts.includes(url.hostname) ||
-      !allowedHosts.every(checkoutHost)
-    )
-      invalid();
-    return value;
-  } catch {
-    invalid();
-  }
-}
-
 function currentSession(session: WebSession) {
   if (!isSameWebSession(getWebSession(), session))
     throw new WebApiError(
@@ -184,9 +158,9 @@ export function selectedWebProPlan(
   offers: readonly WebProPlan[],
   selected: WebProSelection | undefined,
   active: boolean,
-  canStartCheckout: boolean,
+  canRequestInvoice: boolean,
 ) {
-  if (!canStartCheckout || !selected || selected.renewal !== active) return;
+  if (!canRequestInvoice || !selected || selected.renewal !== active) return;
   return offers.find(
     (offer) => offer.id === selected.plan.id && offer.amount_minor === selected.plan.amount_minor,
   );
@@ -228,48 +202,18 @@ export function webProSalesLink(phone: string, plan: WebProPlan, active: boolean
   return "https://api.whatsapp.com/send/?" + query.toString().replace(/\+/g, "%20");
 }
 
-export async function createWebProCheckout(
-  session: WebSession,
-  plan: WebProPlan,
-  requestID: string,
-  allowedHosts: readonly string[],
-  signal?: AbortSignal,
-  replaceOrderID?: string,
-): Promise<WebProCheckout> {
-  currentSession(session);
-  if (
-    !WEB_PRO_OFFERS.some((offer) => offer.id === plan.id) ||
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestID) ||
-    !allowedHosts.length ||
-    !allowedHosts.every(checkoutHost)
-  )
-    invalid();
-  if (
-    replaceOrderID &&
-    webProReturnOrder(`?order=${encodeURIComponent(replaceOrderID)}`) !== replaceOrderID
-  )
-    invalid();
-  const result = record(
-    await webRequest<unknown>("/v1/web-pro/checkout", {
-      method: "POST",
-      signal,
-      body: JSON.stringify({
-        plan_id: plan.id,
-        request_id: requestID,
-        ...(replaceOrderID ? { replace_order_id: replaceOrderID } : {}),
-      }),
-    }),
-  );
-  currentSession(session);
-  if (
-    typeof result.order_id !== "string" ||
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(result.order_id)
-  )
-    invalid();
-  return {
-    order_id: result.order_id,
-    checkout_url: validateWebProCheckoutURL(result.checkout_url, allowedHosts),
-  };
+export function webProPaymentHelpLink(phone: string, lang: Lang, orderID?: string) {
+  const greeting = {
+    en: "Hi, could you check the status of my Kaata Gold payment?",
+    fa: "سلام، لطفاً وضعیت پرداخت کاتا گولد مرا بررسی کنید.",
+    ps: "سلام، مهرباني وکړئ زما د کاټې ګولډ د تادیې حالت وګورئ.",
+  }[lang];
+  const order = orderID && webProReturnOrder(`?order=${encodeURIComponent(orderID)}`);
+  const query = new URLSearchParams({
+    phone: phone.slice(1),
+    text: order ? `${greeting}\n${order}` : greeting,
+  });
+  return "https://api.whatsapp.com/send/?" + query.toString().replace(/\+/g, "%20");
 }
 
 export function webProReturnOrder(search: string): string | null {
@@ -279,20 +223,12 @@ export function webProReturnOrder(search: string): string | null {
     : null;
 }
 
-export function webProCanStartCheckout(
+export function webProCanRequestInvoice(
   hasReturnOrder: boolean,
   orderStatus: WebProOrder["status"] | null,
   orderNotFound = false,
-  replacementAllowed = false,
-  replacementAcknowledged = false,
 ): boolean {
-  return (
-    !hasReturnOrder ||
-    orderNotFound ||
-    orderStatus === "paid" ||
-    orderStatus === "failed" ||
-    (replacementAllowed && replacementAcknowledged)
-  );
+  return !hasReturnOrder || orderNotFound || orderStatus === "paid" || orderStatus === "failed";
 }
 
 export async function getWebProOrder(
@@ -311,11 +247,6 @@ export async function getWebProOrder(
     !Number.isSafeInteger(value.amount_minor) ||
     (value.amount_minor as number) <= 0 ||
     value.currency !== "AFN" ||
-    !(
-      value.can_start_new_checkout === undefined ||
-      typeof value.can_start_new_checkout === "boolean"
-    ) ||
-    !(value.checkout_url === undefined || typeof value.checkout_url === "string") ||
     typeof value.created_at !== "string" ||
     !Number.isFinite(Date.parse(value.created_at)) ||
     !(
@@ -325,5 +256,13 @@ export async function getWebProOrder(
     )
   )
     invalid();
-  return { ...value, can_start_new_checkout: value.can_start_new_checkout === true } as WebProOrder;
+  return {
+    order_id: orderID,
+    plan_id: value.plan_id as WebProOrder["plan_id"],
+    status: value.status as WebProOrder["status"],
+    amount_minor: value.amount_minor as number,
+    currency: value.currency,
+    created_at: value.created_at,
+    checkout_expires_at: value.checkout_expires_at,
+  };
 }

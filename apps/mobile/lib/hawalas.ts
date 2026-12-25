@@ -152,7 +152,11 @@ export async function saveHawalaSettings(
     "PUT",
   );
   const saved = hawalaSettings(result, draft.calendar);
-  if (saved.revision <= draft.revision) throw new HawalaError("storage");
+  if (
+    saved.revision <= draft.revision ||
+    (clean.amount_mode !== undefined && saved.amount_mode !== clean.amount_mode)
+  )
+    throw new HawalaError("storage");
   return saved;
 }
 

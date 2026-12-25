@@ -8,7 +8,7 @@ import { SiteFooter, SiteHeader } from "../components/SiteChrome";
 // require a reachable, truthful privacy policy URL once any personal data is
 // collected — this page is that URL (kaata.af/privacy) and must stay accurate to
 // what the app actually does. When you change a data flow, change this page.
-const UPDATED = "20 December 2026";
+const UPDATED = "23 December 2026";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -297,21 +297,23 @@ export function Privacy() {
             see your Kaata identity. Your payment details and membership expiry stay private.
           </p>
           <p>
-            If you installed Kaata from the App Store or Google Play, the app checks your store
-            account’s country on your device to see whether it can offer HesabPay checkout. Kaata
-            does not save that country or send it to our servers.
+            To buy or renew Gold, choose a plan and open WhatsApp to request an invoice. WhatsApp
+            receives a prepared message with your selected period and price when you open the chat.
+            You can edit the message and choose whether to send it. We use the invoice and payment
+            details you share to verify your payment and activate Gold on your account.
           </p>
           <p>
-            When you prepay for Gold, we send your order reference, plan and price in Afghanis to
-            HesabPay. We use its payment confirmation and transaction reference to activate Gold on
-            the same account in the app and on the web. We do not share your ledger or attachments
-            with HesabPay.
+            For Gold payments started through earlier online checkout, Kaata shared the order
+            reference, plan and price in Afghanis with the payment processor. We limited what we
+            shared with the processor to purchase information. We retain payment confirmations and
+            transaction references to reconcile those payments and keep your Gold status accurate.
+            Earlier app versions checked your store account’s country for checkout availability.
+            That information stayed on your device.
           </p>
           <p>
-            When you continue from the app to HesabPay, Kaata temporarily saves the order reference,
-            language and time in that browser tab’s session storage. This helps us show you a link
-            back to the app when you return. The marker is valid for 20 minutes and is removed on a
-            matching return. It contains no payment link or sign-in credentials.
+            That earlier checkout temporarily saved the order reference, language and time in the
+            browser tab’s session storage. Kaata uses that information for up to 20 minutes to show
+            you a link back to the app and clears it on a matching return.
           </p>
           <p>
             Kaata Gold lets you attach photos, voice notes and PDFs to tallies and sales bills.

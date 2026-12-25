@@ -376,42 +376,49 @@ function audit(directory: string) {
 }
 audit(join(mobile, "components"));
 audit(join(mobile, "app"));
-assert.equal(guardedConsumers.size, 34, "every existing sensitive modal host uses the common gate");
 for (const host of [
+  "app/recurring.tsx",
   "components/BalanceCheck.tsx",
   "components/BillEditor.tsx",
   "components/BillMessageEditor.tsx",
   "components/BillPicker.tsx",
+  "components/BottomSheet.tsx",
+  "components/CalculatorTextInput.tsx",
   "components/CashBookPage.tsx",
   "components/CashCount.tsx",
+  "components/CashExchangeEditor.tsx",
+  "components/ConfirmDialog.tsx",
+  "components/CountryPickerSheet.tsx",
+  "components/CurrencyPickerSheet.tsx",
   "components/CustomerBillLanguages.tsx",
+  "components/CustomerListSheet.tsx",
+  "components/CustomerNoteCard.tsx",
+  "components/EnabledCurrenciesSheet.tsx",
+  "components/EntryDateField.tsx",
+  "components/HawalaSettingsSheet.tsx",
+  "components/HawalaSheet.tsx",
   "components/InventoryControls.tsx",
   "components/InventoryPage.tsx",
   "components/InventoryReport.tsx",
   "components/InventoryTrade.tsx",
-  "components/ProductBarcodeScanner.tsx",
+  "components/LinkAccountDialog.tsx",
   "components/MetalWeight.tsx",
   "components/NotificationDropdown.tsx",
+  "components/NotificationTimePicker.tsx",
+  "components/OptionSheet.tsx",
+  "components/ProductBarcodeScanner.tsx",
+  "components/SponsorVideoPlayer.tsx",
   "components/StockPicker.tsx",
+  "components/TallyDateFilterSheet.tsx",
   "components/TallyMediaPicker.tsx",
+  "components/TallyNotes.tsx",
   "components/TallyPartyPicker.tsx",
   "components/TransactionEditor.tsx",
+  "components/VaultPickerSheet.tsx",
   "components/WhatsAppMessageEditor.tsx",
 ]) {
   assert.ok(guardedConsumers.has(host), `${host} must keep private drafts behind App Lock`);
 }
-assert.ok(
-  guardedConsumers.has("components/SponsorVideoPlayer.tsx"),
-  "the video player uses the same lock protection",
-);
-assert.ok(
-  guardedConsumers.has("components/CustomerNoteCard.tsx"),
-  "private note history uses the same lock protection",
-);
-assert.ok(
-  guardedConsumers.has("components/TallyNotes.tsx"),
-  "the tally note composer uses the same lock protection",
-);
 console.log(
   "PASS protected modals: Android windows hidden, iOS presentations retained without private children, deferred native readiness replayed once after unlock, stale/unmount callbacks blocked, controlled drafts preserved and all sensitive modal imports audited",
 );

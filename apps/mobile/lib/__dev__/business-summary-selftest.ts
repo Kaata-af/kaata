@@ -28,7 +28,7 @@ async function run() {
  CREATE TABLE book_inventory(vault_id TEXT,kind TEXT,id TEXT,pending TEXT,confirmed TEXT,account_id TEXT);
  CREATE TABLE book_transactions(vault_id TEXT,id TEXT,account_id TEXT,confirmed TEXT,pending TEXT,sending TEXT,problem TEXT);
  CREATE TABLE book_cashbook(vault_id TEXT,kind TEXT,id TEXT,account_id TEXT,confirmed TEXT,pending TEXT,sending TEXT,problem TEXT);
- CREATE TABLE book_hawala_cash(vault_id TEXT,id TEXT,number TEXT,currency TEXT,amount_minor INTEGER,occurred_at_ms INTEGER,cash_in INTEGER,cash_out INTEGER);
+ CREATE TABLE book_hawala_cash(vault_id TEXT,id TEXT,number TEXT,currency TEXT,amount_minor INTEGER,occurred_at_ms INTEGER,cash_in INTEGER,cash_out INTEGER,cash_in_minor INTEGER,cash_out_minor INTEGER);
  ALTER TABLE entries ADD COLUMN field_hlcs TEXT;
  ALTER TABLE tab_entries ADD COLUMN removal_state TEXT;
  INSERT INTO users VALUES('p','Farid');`);
