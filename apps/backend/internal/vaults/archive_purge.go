@@ -191,6 +191,7 @@ var purgedTables = []string{
 	"book_hawalas",
 	"hawala_settings",
 	"hawala_numbering",
+	"exchange_rate_settings",
 	"entry_notes",
 	"inventory_records",
 	"inventory_clocks",

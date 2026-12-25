@@ -122,6 +122,7 @@ type Service struct {
 	// In-process like the caches above — single-replica deploy assumption.
 	live       *liveBroker
 	creditPush *creditPushClient
+	rates      rateBoards
 }
 
 func NewService(pool *pgxpool.Pool) *Service {

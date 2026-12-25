@@ -184,7 +184,7 @@ func (h *Handler) Hawalas(w http.ResponseWriter, r *http.Request) {
 		if page.Numbering, err = readHawalaNumbering(ctx, tx, vault); err != nil {
 			return nil, false, err
 		}
-		if page.CanManageNumbering, err = managesHawalaNumbers(ctx, tx, vault, claims.AccountID); err != nil {
+		if page.CanManageNumbering, err = managesVaultSettings(ctx, tx, vault, claims.AccountID); err != nil {
 			return nil, false, err
 		}
 		// Search old printed slips without exposing audit details. The history

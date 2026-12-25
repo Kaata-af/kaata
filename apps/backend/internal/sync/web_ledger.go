@@ -98,10 +98,18 @@ type WebLedger struct {
 	ObservedLifecycle      bool                   `json:"observed_lifecycle"`
 	// An older server refuses a hawala posting with the user's own note.
 	HawalaNotes bool `json:"hawala_notes"`
+	// Which rates this kaata follows, so that the web asks for them only then.
+	// An older server says nothing.
+	ExchangeRates *webRateChoice `json:"exchange_rates,omitempty"`
 
 	// An older server can't distinguish a missing override from one it
 	// doesn't know how to read. Only offer edits when explicitly supported.
 	CanManageCustomerBillLanguages bool `json:"can_manage_customer_bill_languages,omitempty"`
+}
+
+type webRateChoice struct {
+	Revision int64  `json:"revision"`
+	Source   string `json:"source"`
 }
 
 type WebLedgerPerson struct {
@@ -311,6 +319,11 @@ func (s *Service) WebLedger(ctx context.Context, accountID, installID, vaultID s
 			}
 		}
 		view.CanManageCustomerBillLanguages = view.CanManageBillSettings
+		exchange, err := readRateSettings(ctx, tx, vaultID)
+		if err != nil {
+			return nil, err
+		}
+		view.ExchangeRates = &webRateChoice{Revision: exchange.Revision, Source: exchange.Source}
 		if err := populateWebLedger(view, &projection, events, linked); err != nil {
 			return nil, err
 		}

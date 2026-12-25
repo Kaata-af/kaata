@@ -64,8 +64,8 @@ func readHawalaNumbering(ctx context.Context, tx pgx.Tx, vault string) (hawalaNu
 	return n, err
 }
 
-// The rule belongs to the whole kaata, like its other settings.
-func managesHawalaNumbers(ctx context.Context, tx pgx.Tx, vault, account string) (bool, error) {
+// Settings that belong to the whole kaata are for its owner and managers.
+func managesVaultSettings(ctx context.Context, tx pgx.Tx, vault, account string) (bool, error) {
 	var role string
 	err := tx.QueryRow(ctx, `SELECT role FROM vault_members WHERE vault_id=$1::uuid AND account_id=$2::uuid
 		AND accepted_at IS NOT NULL AND revoked_at IS NULL`, vault, account).Scan(&role)
@@ -94,7 +94,7 @@ func (h *Handler) HawalaNumbering(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	result, err := h.svc.withBookAccess(ctx, vault, claims.AccountID, claims.InstallID, true, "", func(tx pgx.Tx, _ []string) (any, bool, error) {
-		allowed, err := managesHawalaNumbers(ctx, tx, vault, claims.AccountID)
+		allowed, err := managesVaultSettings(ctx, tx, vault, claims.AccountID)
 		if err != nil {
 			return nil, false, err
 		}

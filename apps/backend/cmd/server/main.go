@@ -26,6 +26,7 @@ import (
 	"github.com/matee/kaata-backend/internal/mail"
 	"github.com/matee/kaata-backend/internal/mediastore"
 	"github.com/matee/kaata-backend/internal/mesh"
+	"github.com/matee/kaata-backend/internal/rates"
 	"github.com/matee/kaata-backend/internal/shared"
 	"github.com/matee/kaata-backend/internal/sponsors"
 	syncapi "github.com/matee/kaata-backend/internal/sync"
@@ -295,6 +296,7 @@ func main() {
 	// slow snapshot replay can't starve user-facing request connections.
 	syncSvc := syncapi.NewService(pool)
 	syncSvc.SetMediaStore(mediaStore)
+	syncSvc.SetRates(rates.NewService(pool))
 	if requireObjects {
 		syncSvc.RequireObjectMedia()
 	}
@@ -681,6 +683,9 @@ func main() {
 		pr.With(httpx.RateLimitPerAccount(60, time.Minute)).Put("/v1/vaults/{vault_id}/hawala-numbering", syncH.HawalaNumbering)
 		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Put("/v1/vaults/{vault_id}/hawala-notes/{entry_id}", syncH.HawalaNote)
 		pr.With(httpx.RateLimitPerAccount(300, time.Minute)).Put(cashbook+"/{kind}/{id}", syncH.Cashbook)
+		const exchangeRates = "/v1/vaults/{vault_id}/exchange-rates"
+		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get(exchangeRates, syncH.ExchangeRates)
+		pr.With(httpx.RateLimitPerAccount(60, time.Minute)).Put(exchangeRates, syncH.ExchangeRates)
 		const inventory = "/v1/vaults/{vault_id}/inventory"
 		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get(inventory, syncH.Inventory)
 		pr.With(httpx.RateLimitPerAccount(300, time.Minute)).Put(inventory+"/{kind}/{id}", syncH.Inventory)
