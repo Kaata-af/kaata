@@ -55,7 +55,7 @@ func (s *Service) Status(ctx context.Context, accountID string) (Status, error) 
 	if err != nil {
 		return Status{}, err
 	}
-	status := statusAt(utcTime(effectiveProExpiry(paid, complimentary)), s.cfg.allowHostedCheckout && checkoutReady(s.cfg), now)
+	status := statusAt(utcTime(effectiveProExpiry(paid, complimentary)), checkoutReady(s.cfg), now)
 	status.PaidExpiresAt = utcTime(paid)
 	status.StoreReady, status.ActiveStore = s.cfg.Store.ready(), store
 	status.StorePending = storePending
@@ -98,15 +98,16 @@ func (s *Service) GetOrder(ctx context.Context, accountID, id string) (Order, er
 	if err != nil {
 		return Order{}, err
 	}
-	if !s.cfg.allowHostedCheckout || !livePending(order, s.now()) {
-		// Hide retired or expired checkout links without changing the stored
-		// order. An already-submitted payment can still settle.
+	if !checkoutReady(s.cfg) || !livePending(order, s.now()) {
+		// Hide the link while checkout is switched off or the link has expired,
+		// without changing the stored order. A payment that was already
+		// submitted can still settle.
 		order.CheckoutURL = nil
 	}
 	if order.CheckoutURL != nil && !validCheckoutURL(*order.CheckoutURL, s.cfg.CheckoutHosts) {
 		order.CheckoutURL = nil
 	}
-	// Legacy clients use this flag to show the expired-payment review.
+	// Clients ask the customer to review an expired payment before another one.
 	order.CanStartNewCheckout = !livePending(order, s.now())
 	return order, nil
 }
@@ -145,8 +146,21 @@ func renewalExpiry(now time.Time, until *time.Time, months int) time.Time {
 	return addMonths(now, months)
 }
 
+// pendingOrder is the payment the customer still has to settle. A newer order
+// is only created after the customer has set the earlier one aside, so older
+// unpaid orders hold nothing up. A late payment for one is still honoured.
 func (s *Service) pendingOrder(ctx context.Context, q rowQuerier, accountID string) (Order, error) {
-	return scanOrder(q.QueryRow(ctx, `SELECT `+orderColumns+` FROM web_pro_orders WHERE account_id=$1::uuid AND status IN ('creating','pending') ORDER BY (COALESCE(checkout_expires_at,created_at+INTERVAL '15 minutes')>$2) DESC,created_at DESC,id DESC LIMIT 1`, accountID, s.now()))
+	return scanOrder(q.QueryRow(ctx, `SELECT `+orderColumns+` FROM (
+		SELECT * FROM web_pro_orders WHERE account_id=$1::uuid ORDER BY created_at DESC,id DESC LIMIT 1
+	) newest WHERE status IN ('creating','pending')`, accountID))
+}
+
+// payingNow reports whether the customer may have this order's payment page
+// open for the plan they are asking for again. Another period is a deliberate
+// change of mind, and a session the provider never confirmed has no page.
+func payingNow(pending Order, plan Plan, now time.Time) bool {
+	return livePending(pending, now) &&
+		(pending.Status == "creating" || (pending.CheckoutURL != nil && pending.PlanID == plan.ID))
 }
 
 func (s *Service) reserveCheckout(ctx context.Context, accountID, requestID, origin, replaces string, plan Plan) (Order, bool, error) {
@@ -175,7 +189,7 @@ func (s *Service) reserveCheckout(ctx context.Context, accountID, requestID, ori
 	}
 	pending, err := s.pendingOrder(ctx, tx, accountID)
 	if err == nil {
-		if livePending(pending, s.now()) || replaces != pending.ID {
+		if replaces != pending.ID || payingNow(pending, plan, s.now()) {
 			return pending, false, ErrPending
 		}
 	} else if !errors.Is(err, ErrNotFound) {
@@ -200,9 +214,6 @@ func (s *Service) reserveCheckout(ctx context.Context, accountID, requestID, ori
 }
 
 func (s *Service) Checkout(ctx context.Context, accountID, planID, requestID string, options ...CheckoutOptions) (Order, error) {
-	if !s.cfg.allowHostedCheckout {
-		return Order{}, ErrInvoiceRequired
-	}
 	plan, ok := planByID(planID)
 	if !ok {
 		return Order{}, ErrInvalid

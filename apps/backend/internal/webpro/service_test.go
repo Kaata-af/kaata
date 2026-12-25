@@ -300,6 +300,83 @@ func TestLostCheckoutResponseRemainsPendingWithoutNewSession(t *testing.T) {
 	}
 }
 
+func TestChoosingAnotherPeriodReplacesAnUnpaidCheckout(t *testing.T) {
+	pool := testutil.ConnectTestDB(t)
+	ctx := t.Context()
+	id := seedAccount(t, pool)
+	now := time.Date(2027, 1, 10, 8, 0, 0, 0, time.UTC)
+	s := NewService(pool, testConfig())
+	s.now = func() time.Time { return now }
+	gw := &fakeGateway{now: now}
+	s.gateway = gw
+	year, err := s.Checkout(ctx, id, "web_pro_yearly", uuid.NewString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	named := CheckoutOptions{ReplaceOrderID: year.ID}
+	if held, err := s.Checkout(ctx, id, "web_pro_yearly", uuid.NewString(), named); !errors.Is(err, ErrPending) || held.ID != year.ID {
+		t.Fatalf("a second page opened for the same period: %+v, %v", held, err)
+	}
+	if held, err := s.Checkout(ctx, id, "web_pro_monthly", uuid.NewString()); !errors.Is(err, ErrPending) || held.ID != year.ID {
+		t.Fatalf("another tab replaced an open checkout by accident: %+v, %v", held, err)
+	}
+	month, err := s.Checkout(ctx, id, "web_pro_monthly", uuid.NewString(), named)
+	if err != nil || month.ID == year.ID || month.AmountMinor != 20000 || month.CheckoutURL == nil || gw.createCalls != 2 {
+		t.Fatalf("change of period = %+v, %v", month, err)
+	}
+	status, err := s.Status(ctx, id)
+	if err != nil || status.PendingOrderID == nil || *status.PendingOrderID != month.ID {
+		t.Fatalf("pending after the change = %+v, %v", status, err)
+	}
+	// Once the month is paid, the abandoned year asks nothing of the customer.
+	if err := s.fulfill(ctx, paymentFor(month, now, "synthetic-month")); err != nil {
+		t.Fatal(err)
+	}
+	status, err = s.Status(ctx, id)
+	if err != nil || status.PendingOrderID != nil || status.SubscriptionExpiresAt == nil || !status.SubscriptionExpiresAt.Equal(addMonths(now, 1)) {
+		t.Fatalf("after paying = %+v, %v", status, err)
+	}
+	// Money that still arrives for the year is not lost. It adds its own time.
+	for range 2 {
+		if err := s.fulfill(ctx, paymentFor(year, now, "synthetic-year")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status, err = s.Status(ctx, id)
+	if err != nil || !status.SubscriptionExpiresAt.Equal(addMonths(addMonths(now, 1), 12)) {
+		t.Fatalf("after both payments = %+v, %v", status, err)
+	}
+}
+
+func TestACheckoutPageThatNeverOpenedCanBeTriedAgain(t *testing.T) {
+	pool := testutil.ConnectTestDB(t)
+	ctx := t.Context()
+	id := seedAccount(t, pool)
+	now := time.Date(2027, 1, 10, 8, 0, 0, 0, time.UTC)
+	s := NewService(pool, testConfig())
+	s.now = func() time.Time { return now }
+	gw := &fakeGateway{now: now, createErr: ErrUnavailable}
+	s.gateway = gw
+	lost, err := s.Checkout(ctx, id, "web_pro_monthly", uuid.NewString())
+	if !errors.Is(err, ErrPending) || lost.ID == "" {
+		t.Fatalf("provider outage = %+v, %v", lost, err)
+	}
+	gw.createErr = nil
+	now = now.Add(20 * time.Second)
+	again, err := s.Checkout(ctx, id, "web_pro_monthly", uuid.NewString(), CheckoutOptions{ReplaceOrderID: lost.ID})
+	if err != nil || again.ID == lost.ID || again.CheckoutURL == nil {
+		t.Fatalf("retry after the outage = %+v, %v", again, err)
+	}
+	// A request that is still talking to the provider keeps its place.
+	if _, err := pool.Exec(ctx, `UPDATE web_pro_orders SET status='creating',checkout_url=NULL WHERE id=$1::uuid`, again.ID); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := s.Checkout(ctx, id, "web_pro_yearly", uuid.NewString(), CheckoutOptions{ReplaceOrderID: again.ID}); !errors.Is(err, ErrPending) || held.ID != again.ID {
+		t.Fatalf("a checkout in progress was replaced: %+v, %v", held, err)
+	}
+}
+
 func TestConcurrentTabsReserveOneHostedCheckout(t *testing.T) {
 	pool := testutil.ConnectTestDB(t)
 	ctx := context.Background()
@@ -391,30 +468,33 @@ func TestConcurrentPaidOrdersExtendExactlyOnce(t *testing.T) {
 	}
 }
 
-func TestManualSalesRetiresBothHostedCheckoutRoutes(t *testing.T) {
+func TestClosedCheckoutRefusesBothRoutes(t *testing.T) {
 	cfg := testConfig()
-	cfg.allowHostedCheckout = false
+	cfg.WebhookReady = false
 	s := NewService(nil, cfg)
 	gateway := &fakeGateway{}
 	s.gateway = gateway
 	h := NewHandler(s)
-	const secret = "manual-sales-handler-fixture"
+	const secret = "closed-checkout-handler-fixture"
 	accountID := uuid.NewString()
 	token, err := auth.SignSession(secret, accountID, uuid.NewString(), "google", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Checkout(t.Context(), accountID, "web_pro_monthly", uuid.NewString()); !errors.Is(err, ErrInvoiceRequired) {
-		t.Fatalf("retired service checkout = %v", err)
+	if _, err := s.Checkout(t.Context(), accountID, "web_pro_monthly", uuid.NewString()); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("closed service checkout = %v", err)
 	}
 	router := chi.NewRouter()
 	const checkoutPath = "/v1/web-pro/checkout"
 	router.With(auth.RequireSession(secret)).Post(checkoutPath, h.Checkout)
 	router.Post(handoffPath, h.MobileCheckout)
-	for _, tc := range []struct{ path, body string }{
-		{checkoutPath, fmt.Sprintf(`{"plan_id":"web_pro_monthly","request_id":%q}`, uuid.NewString())},
-		{checkoutPath, "{}"},
-		{handoffPath, handoffBody(handoffID, handoffProof)},
+	for _, tc := range []struct {
+		path, body, code string
+		status           int
+	}{
+		{checkoutPath, fmt.Sprintf(`{"plan_id":"web_pro_monthly","request_id":%q}`, uuid.NewString()), "web_pro_unavailable", http.StatusServiceUnavailable},
+		{checkoutPath, "{}", "invalid_request", http.StatusBadRequest},
+		{handoffPath, handoffBody(handoffID, handoffProof), "mobile_checkout_unavailable", http.StatusNotFound},
 	} {
 		req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
 		if tc.path == checkoutPath {
@@ -426,33 +506,33 @@ func TestManualSalesRetiresBothHostedCheckoutRoutes(t *testing.T) {
 			Code        string `json:"error_code"`
 			CheckoutURL string `json:"checkout_url"`
 		}
-		if res.Code != http.StatusGone || json.Unmarshal(res.Body.Bytes(), &result) != nil ||
-			result.Code != "gold_invoice_required" || result.CheckoutURL != "" ||
+		if res.Code != tc.status || json.Unmarshal(res.Body.Bytes(), &result) != nil ||
+			result.Code != tc.code || result.CheckoutURL != "" ||
 			res.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("%s = %d, %s", tc.path, res.Code, res.Body.String())
 		}
 	}
 	if gateway.createCalls != 0 || gateway.verifyCalls != 0 {
-		t.Fatal("retired requests reached the provider")
+		t.Fatal("a closed checkout reached the provider")
 	}
 }
 
-func TestManualSalesPreservesPendingPaymentAndEntitlement(t *testing.T) {
+func TestClosingCheckoutKeepsStartedPaymentsAndGold(t *testing.T) {
 	pool := testutil.ConnectTestDB(t)
 	ctx := t.Context()
 	accountID := seedAccount(t, pool)
 	now := time.Date(2027, 1, 31, 15, 5, 6, 0, time.UTC)
 	cfg := testConfig()
-	prior := NewService(pool, cfg)
-	prior.now = func() time.Time { return now }
-	prior.gateway = &fakeGateway{now: now}
+	open := NewService(pool, cfg)
+	open.now = func() time.Time { return now }
+	open.gateway = &fakeGateway{now: now}
 	req := uuid.NewString()
-	order, err := prior.Checkout(ctx, accountID, "web_pro_monthly", req)
+	order, err := open.Checkout(ctx, accountID, "web_pro_monthly", req)
 	if err != nil || order.CheckoutURL == nil {
-		t.Fatalf("create historical order = %+v, %v", order, err)
+		t.Fatalf("create order = %+v, %v", order, err)
 	}
 
-	cfg.allowHostedCheckout = false
+	cfg.WebhookReady = false
 	s := NewService(pool, cfg)
 	s.now = func() time.Time { return now }
 	gateway := &fakeGateway{now: now}
@@ -460,30 +540,35 @@ func TestManualSalesPreservesPendingPaymentAndEntitlement(t *testing.T) {
 	status, err := s.Status(ctx, accountID)
 	if err != nil || status.CheckoutReady || len(status.CheckoutHosts) != 0 ||
 		len(status.Plans) != len(Plans()) || status.PendingOrderID == nil || *status.PendingOrderID != order.ID {
-		t.Fatalf("manual sales status = %+v, %v", status, err)
+		t.Fatalf("closed checkout status = %+v, %v", status, err)
 	}
-	open, err := s.GetOrder(ctx, accountID, order.ID)
-	if err != nil || open.Status != "pending" || open.AmountMinor != order.AmountMinor || open.CheckoutURL != nil {
-		t.Fatalf("prior order status = %+v, %v", open, err)
+	started, err := s.GetOrder(ctx, accountID, order.ID)
+	if err != nil || started.Status != "pending" || started.AmountMinor != order.AmountMinor || started.CheckoutURL != nil {
+		t.Fatalf("started order = %+v, %v", started, err)
 	}
-	if _, err := s.Checkout(ctx, accountID, order.PlanID, req); !errors.Is(err, ErrInvoiceRequired) {
-		t.Fatalf("legacy creation replay = %v", err)
+	if _, err := s.Checkout(ctx, accountID, order.PlanID, req); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("creation while closed = %v", err)
 	}
 	var orders int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM web_pro_orders WHERE account_id=$1", accountID).Scan(&orders); err != nil || orders != 1 {
-		t.Fatalf("historical order count = %d, %v", orders, err)
+		t.Fatalf("order count = %d, %v", orders, err)
+	}
+	// Opening checkout again brings the same payment link back.
+	resumed, err := open.GetOrder(ctx, accountID, order.ID)
+	if err != nil || resumed.CheckoutURL == nil || *resumed.CheckoutURL != *order.CheckoutURL {
+		t.Fatalf("reopened order = %+v, %v", resumed, err)
 	}
 
-	payment := paymentFor(order, now, "manual-switch-historical-payment")
+	payment := paymentFor(order, now, "payment-while-checkout-is-closed")
 	for range 2 {
 		if code := webhookRequest(s, payment, cfg.WebhookToken); code != http.StatusOK {
-			t.Fatalf("historical payment callback = %d", code)
+			t.Fatalf("payment callback = %d", code)
 		}
 	}
 	status, err = s.Status(ctx, accountID)
 	if err != nil || status.Status != "active" || status.CheckoutReady || status.PendingOrderID != nil ||
 		status.PaidExpiresAt == nil || !status.PaidExpiresAt.Equal(addMonths(now, 1)) {
-		t.Fatalf("historical paid access = %+v, %v", status, err)
+		t.Fatalf("paid access = %+v, %v", status, err)
 	}
 	paid, err := s.GetOrder(ctx, accountID, order.ID)
 	if err != nil || paid.Status != "paid" || paid.CheckoutURL != nil || gateway.createCalls != 0 {

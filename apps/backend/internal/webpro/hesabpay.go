@@ -30,9 +30,6 @@ type Config struct {
 	WebBaseURL            string
 	ForeignWebhookURL     string
 	foreignWebhookInvalid bool
-	// Only tests exercise the retired hosted checkout flow. Deployment
-	// configuration can verify and reconcile old payments without enabling it.
-	allowHostedCheckout bool
 }
 
 type gateway interface {
@@ -90,6 +87,9 @@ func normalizeConfig(cfg Config) Config {
 	return cfg
 }
 
+// checkoutReady is the one switch for paying online. Setting
+// HESABPAY_WEBHOOK_READY=false closes the hosted checkout without a new build.
+// Payments that already started are still confirmed by the webhook.
 func checkoutReady(cfg Config) bool {
 	return cfg.APIKey != "" && cfg.WebhookToken != "" && cfg.WebhookReady && !cfg.foreignWebhookInvalid && len(cfg.CheckoutHosts) > 0 && cfg.WebBaseURL != "" && (cfg.Environment == "production" || cfg.Environment == "sandbox")
 }
@@ -192,12 +192,14 @@ type paymentItem struct {
 }
 
 func (h *hesabPay) Create(ctx context.Context, order Order, returnURL string) (checkoutSession, error) {
+	// A customer who cancels comes back with a mark, so the page can say so at
+	// once. It only chooses the first words: the webhook alone proves a payment.
 	input := struct {
 		UserID     string        `json:"user_id"`
 		Items      []paymentItem `json:"items"`
 		SuccessURL string        `json:"redirect_success_url"`
 		FailureURL string        `json:"redirect_failure_url"`
-	}{order.ID, []paymentItem{{order.ID, order.itemName, moneyNumber(order.AmountMinor)}}, returnURL, returnURL}
+	}{order.ID, []paymentItem{{order.ID, order.itemName, moneyNumber(order.AmountMinor)}}, returnURL, returnURL + "&unpaid=1"}
 	var out struct {
 		Success    bool   `json:"success"`
 		StatusCode int    `json:"status_code"`

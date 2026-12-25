@@ -17,7 +17,7 @@ func testConfig() Config {
 	return normalizeConfig(Config{
 		APIKey: "synthetic-test-key", WebhookToken: strings.Repeat("a", 64),
 		WebhookReady: true, CheckoutHosts: []string{"developers.hesab.com"},
-		WebBaseURL: "https://kaata.af", allowHostedCheckout: true,
+		WebBaseURL: "https://kaata.af",
 	})
 }
 
@@ -121,6 +121,13 @@ func TestHesabPayHostedContractAndVerification(t *testing.T) {
 			if _, ok := input["pin"]; ok {
 				t.Error("checkout must not receive a wallet PIN")
 			}
+			back := "https://kaata.af/app/subscription?order=" + order.ID
+			for field, want := range map[string]string{"redirect_success_url": back, "redirect_failure_url": back + "&unpaid=1"} {
+				var got string
+				if json.Unmarshal(input[field], &got) != nil || got != want {
+					t.Errorf("%s = %q", field, got)
+				}
+			}
 			var items []paymentItem
 			if json.Unmarshal(input["items"], &items) != nil || len(items) != 1 || items[0].ID != order.ID || items[0].Price.String() != "200.00" {
 				t.Error("wrong exact invoice")
@@ -152,7 +159,7 @@ func TestHesabPayHostedContractAndVerification(t *testing.T) {
 		t.Fatal("unverified signature accepted")
 	}
 	response["user_id"] = uuid.NewString()
-	if _, err = h.Create(context.Background(), order, "https://kaata.af"); err == nil {
+	if _, err = h.Create(context.Background(), order, "https://kaata.af/app/subscription?order="+order.ID); err == nil {
 		t.Fatal("wrong provider order accepted")
 	}
 	if calls != 4 {

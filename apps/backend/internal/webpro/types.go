@@ -8,13 +8,12 @@ import (
 )
 
 var (
-	ErrUnavailable     = errors.New("Kaata Gold checkout unavailable")
-	ErrInvoiceRequired = errors.New("Kaata Gold requires a manual invoice")
-	ErrInvalid         = errors.New("invalid Kaata Gold request")
-	ErrConflict        = errors.New("Kaata Gold request conflicts with existing order")
-	ErrPending         = errors.New("Kaata Gold checkout is still being confirmed")
-	ErrNotFound        = errors.New("Kaata Gold order not found")
-	ErrVerification    = errors.New("payment could not be verified")
+	ErrUnavailable  = errors.New("Kaata Gold checkout unavailable")
+	ErrInvalid      = errors.New("invalid Kaata Gold request")
+	ErrConflict     = errors.New("Kaata Gold request conflicts with existing order")
+	ErrPending      = errors.New("Kaata Gold checkout is still being confirmed")
+	ErrNotFound     = errors.New("Kaata Gold order not found")
+	ErrVerification = errors.New("payment could not be verified")
 )
 
 type Plan struct {
