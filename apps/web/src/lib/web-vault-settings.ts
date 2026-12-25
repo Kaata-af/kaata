@@ -94,6 +94,20 @@ export async function renameLegacyWebVault(vaultID: string, name: string): Promi
   }
 }
 
+/** Older kaatas without a local anchor have no signed settings to carry this. */
+export async function setLegacyWebVaultDeleted(vaultID: string, deleted: boolean): Promise<void> {
+  const session = getWebSession();
+  const result = await webRequest<{ vault_id?: string; status?: string }>(
+    `${vaultPath(vaultID)}/${deleted ? "archive" : "unarchive"}`,
+    { method: "POST" },
+  );
+  if (!isSameWebSession(getWebSession(), session))
+    throw new WebApiError("Your account changed.", 401, "session_expired");
+  // Several owners have to agree before such a kaata is deleted.
+  if (result?.vault_id !== vaultID || (deleted && result.status !== "archived"))
+    throw new WebApiError("The change could not be confirmed.", 502, "invalid_response");
+}
+
 export async function getWebVaultAudit(
   vaultID: string,
   cursor: number | null,

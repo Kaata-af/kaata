@@ -29,6 +29,7 @@ import {
 } from "../../lib/web-routes";
 import { workspaceCopy } from "./copy";
 import { posCopy } from "./inventory-pos-copy";
+import { bookDetail } from "./KaataDeletion";
 import { opensElsewhere, PageLink } from "./PageLink";
 import { settingsCopy, settingsGroups } from "./settings-navigation";
 import { SMALL_SCREEN, useMedia } from "./use-media";
@@ -38,7 +39,6 @@ import {
   inventorySections,
   navigationCopy,
   navigationItems,
-  roleLabel,
   workspaceProduct,
   workspaceProducts,
   type BookActions,
@@ -319,13 +319,7 @@ function Panel(props: ColumnProps) {
                   : links.find((link) => link.id === product)?.label}
             </strong>
             {book && (
-              <small>
-                {settings || product !== "ledger"
-                  ? bookName
-                  : book.archived_at_ms
-                    ? text.archived
-                    : roleLabel(lang, book.role)}
-              </small>
+              <small>{settings || product !== "ledger" ? bookName : bookDetail(book, lang)}</small>
             )}
           </div>
           {onCompact && !settings && (

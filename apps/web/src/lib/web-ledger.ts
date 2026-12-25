@@ -1916,6 +1916,35 @@ export async function renameWebVault(ledger: WebLedger, input: string, expectedN
   });
 }
 
+// Deleting is a signed setting, as on the phone, so every phone learns of it.
+// The server counts the 30 days by its own clock. The time in the value is for
+// the phones, and an empty value brings the kaata back.
+function setWebVaultDeleted(ledger: WebLedger, deleted: boolean) {
+  return write(
+    ledger,
+    { action: deleted ? "vault-delete" : "vault-restore" },
+    deleted ? "vault.delete" : "vault.restore",
+    (fresh) => ({
+      result: fresh.vault_id,
+      drafts: [
+        {
+          type: "vault_setting_set",
+          target: fresh.vault_id,
+          payload: { key: "archived_at", value: deleted ? String(Date.now()) : "" },
+        },
+      ],
+    }),
+  );
+}
+
+export async function deleteWebVault(ledger: WebLedger): Promise<void> {
+  await setWebVaultDeleted(ledger, true);
+}
+
+export async function restoreWebVault(ledger: WebLedger): Promise<void> {
+  await setWebVaultDeleted(ledger, false);
+}
+
 function groupChanged(): never {
   throw new WebLedgerError("Customer groups changed. Refresh and try again.", "group_changed");
 }

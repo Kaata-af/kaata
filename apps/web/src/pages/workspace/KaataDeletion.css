@@ -1,0 +1,42 @@
+.kaata-delete {
+  border-color: var(--pay-border);
+}
+.kaata-delete > .settings-card-footer {
+  border-color: var(--pay-border);
+  background: var(--pay-surface);
+}
+/* Every page of a deleted kaata starts with this. */
+.kaata-deleted {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 10px 10px 14px;
+  border: 1px solid var(--pay-border);
+  border-radius: 10px;
+  color: var(--pay-ink);
+  background: var(--pay-surface);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.kaata-deleted:dir(rtl) {
+  padding-inline: 14px 10px;
+}
+.kaata-deleted > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.kaata-deleted > p {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.nav-book-list > h3 {
+  padding: 10px 8px 4px;
+  color: var(--workspace-muted, #737373);
+  font-size: 12px;
+  font-weight: 500;
+}
+.nav-menu-row[data-deleted] .nav-shop {
+  opacity: 0.5;
+}

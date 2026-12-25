@@ -43,6 +43,8 @@ import {
   listWebVaults,
   saveLastWebVault,
   renameWebVault,
+  deleteWebVault,
+  restoreWebVault,
   updateWebBillSettings,
   type WebEntry,
   type WebLedger,
@@ -57,6 +59,8 @@ import { SharedInvitation } from "./SharedInvitation";
 import { CustomerGroupsDialog } from "./CustomerGroups";
 import { vaultSettingsSections, WebVaultSettings } from "./WebVaultSettings";
 import { SettingsBookLogo, SettingsUnavailable, WorkspaceSettings } from "./WorkspaceSettings";
+import { DeletedKaata, DeleteKaata } from "./KaataDeletion";
+import { deletionCopy } from "./deletion-copy";
 import { HawalaSettingsDialog } from "./HawalaSettingsDialog";
 import { useHawalaSettings } from "./useHawalaSettings";
 import { BalanceOverview } from "./BalanceOverview";
@@ -101,6 +105,7 @@ import {
   canRenameWebVault,
   renameLegacyWebVault,
   setInventoryAccess,
+  setLegacyWebVaultDeleted,
   setTransactionPermission,
   type WebVaultSettingsBook,
 } from "../../lib/web-vault-settings";
@@ -366,8 +371,10 @@ export default function LedgerWorkspace({
         setLoading(true);
       }
       try {
-        const { vaults: books, last_web_vault_id: saved } = await listWebVaults();
+        const { vaults: listed, last_web_vault_id: saved } = await listWebVaults();
         if (version !== booksVersion.current) return;
+        // Only its owner can still open a deleted kaata, and restore it.
+        const books = listed.filter((book) => !book.archived_at_ms || book.role === "owner");
         supportsSyncedBook.current = saved !== undefined;
         setVaults(books);
         setGrantsFresh(navigator.onLine);
@@ -375,16 +382,21 @@ export default function LedgerWorkspace({
         const findBook = (id?: string | null) => books.find((book) => book.vault_id === id);
         const requested = current === opening ? findBook(preferred) : undefined;
         const active = requested ?? findBook(current);
-        const synced = active ? undefined : findBook(saved);
+        // Never start in a deleted kaata while another one is open.
+        const remembered = (id?: string | null) => {
+          const book = findBook(id);
+          return book?.archived_at_ms ? undefined : book;
+        };
+        const synced = active ? undefined : remembered(saved);
         const local =
           active || synced
             ? undefined
-            : findBook(readBookChoice(session.account_id, session.install_id));
+            : remembered(readBookChoice(session.account_id, session.install_id));
         const next =
           active ??
           synced ??
           local ??
-          findBook(session.default_vault_id) ??
+          remembered(session.default_vault_id) ??
           books.find((book) => !book.archived_at_ms) ??
           books[0];
         if (requested && requested.vault_id !== current) saveBookChoice(requested.vault_id);
@@ -814,6 +826,49 @@ export default function LedgerWorkspace({
     }
   }
 
+  async function saveDeletion(deleted: boolean) {
+    const book = ledger;
+    if (!book) return;
+    // Phones learn of it from a signed setting, which a few old kaatas lack. A
+    // phone can add the missing key at any time, so ask for the latest listing.
+    const latest = (await listWebVaults()).vaults.find((row) => row.vault_id === book.vault_id);
+    if (!latest) throw new WebApiError("This kaata is unavailable.", 404, "vault_unavailable");
+    if (!latest.vault_trust_anchor_pubkey) await setLegacyWebVaultDeleted(book.vault_id, deleted);
+    else if (deleted) await deleteWebVault(book);
+    else await restoreWebVault(book);
+  }
+  function leaveDeletedBook(deleted: boolean) {
+    setPending(hasPendingWebWrite());
+    if (!deleted) return;
+    toast.push(
+      deletionCopy[lang].deleted.replace("{name}", () => ledger?.name ?? ""),
+      "success",
+    );
+    const next = vaults.find((book) => !book.archived_at_ms && book.vault_id !== vaultID);
+    if (next) {
+      saveBookChoice(next.vault_id);
+      selectVault(next.vault_id);
+    } else void refresh(vaultID);
+    openPage(navigate, WEB_ROUTES.workspace);
+    void loadVaults(undefined, true);
+  }
+  async function restoreBook() {
+    try {
+      await saveDeletion(false);
+      toast.push(
+        deletionCopy[lang].restored.replace("{name}", () => ledger?.name ?? ""),
+        "success",
+      );
+    } catch (cause) {
+      // The page offers to check a save that was never confirmed.
+      if (!hasPendingWebWrite()) toast.push(mutationError(cause, c), "error");
+    } finally {
+      setPending(hasPendingWebWrite());
+      await loadVaults(undefined, true);
+      await refresh(vaultID);
+    }
+  }
+
   function exportPerson() {
     if (!person || !ledger || limited) return;
     const url = URL.createObjectURL(
@@ -1007,7 +1062,11 @@ export default function LedgerWorkspace({
         </Notice>
       )}
       {profileSection ? null : ledger?.archived_at_ms ? (
-        <Notice>{c.archived}</Notice>
+        <DeletedKaata
+          deletedAt={ledger.archived_at_ms}
+          disabled={!online || !supported || pending}
+          onRestore={restoreBook}
+        />
       ) : ledger?.role === "viewer" ? (
         <Notice>{c.viewer}</Notice>
       ) : null}
@@ -1112,6 +1171,16 @@ export default function LedgerWorkspace({
                   {vaultSection === "general" && transactionAccessAllowed && (
                     <SettingsBookLogo logo={slipLogo} />
                   )}
+                  {vaultSection === "general" &&
+                    ledger &&
+                    canActInWebBook(ledger, "vault.delete") && (
+                      <DeleteKaata
+                        name={ledger.name}
+                        disabled={!canWrite}
+                        onDelete={() => saveDeletion(true)}
+                        onDone={leaveDeletedBook}
+                      />
+                    )}
                 </div>
               )}
               {profileSection ? (

@@ -29,6 +29,8 @@ type ToastContextValue = {
 
 const ToastContext = createContext<ToastContextValue | null>(null);
 const TOAST_DURATION_MS = 3000;
+// A longer message stays until it can be read.
+const READING_MS = 60;
 const ANIMATION_MS = 220;
 
 export function ToastProvider({ children }: { children: ReactNode }) {
@@ -37,9 +39,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const push = useCallback((message: string, kind: ToastKind = "info") => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     setToasts((prev) => [...prev, { id, message, kind }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, TOAST_DURATION_MS);
+    window.setTimeout(
+      () => setToasts((prev) => prev.filter((t) => t.id !== id)),
+      Math.max(TOAST_DURATION_MS, message.length * READING_MS),
+    );
   }, []);
 
   return (

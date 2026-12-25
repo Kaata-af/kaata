@@ -5,7 +5,7 @@ The first browser workspace lives at `/app` in the existing Vite application. It
 ## First release
 
 - Google, Apple, and email sign-in using the same accounts as mobile. The quieter email button opens a separate screen for email/username plus password, account creation with a six-digit email code, and password reset. The reset screens also offer the available Google and Apple sign-in options.
-- List and switch kaatas; create a kaata. On phones and tablets, the switcher is at the end of the bar at the top of each page.
+- List and switch kaatas; create, [delete and restore](#delete-and-restore-a-kaata) a kaata. On phones and tablets, the switcher is at the end of the bar at the top of each page.
 - Search people, add a person, and edit name/phone.
 - All currency balances shown together, with separate totals for each currency and collect/pay/settled filters across currencies. The strip above the people list only chooses which currency's totals are shown in full. It never filters the list, and a person's history includes every currency.
 - Select several people to add up their balances and remove them together, or several entries of one person to add them up and delete them. People with an open shared account stay in the list. Each request carries up to 50 changes and is saved or refused as a whole.
@@ -21,6 +21,16 @@ The first browser workspace lives at `/app` in the existing Vite application. It
 - English, Dari, Pashto, RTL, desktop and narrow layouts.
 
 This release deliberately excludes reminders, contact import, shared-account financial actions/history, member administration, combined credit-alert rule configuration, settlement actions and offline browser editing. People ever linked to a mutual tab are clearly labeled and their incomplete local balances are excluded from totals; their internal team notes and credit settings remain available. Use the phone app for the excluded features. Archived kaatas are view-only for their owner; archived people are hidden. Settled chapters remain visible and immutable.
+
+## Delete and restore a kaata
+
+The owner deletes a kaata under **Settings → General → Delete kaata**. Everyone loses access right away. The owner's switcher lists it under **Deleted**, with the days left to restore it. Open it there and select **Restore** to bring it back for everyone.
+
+After 30 days, counted by the server's clock, the server erases everything recorded in the kaata: customers, entries, files, stock, hawalas, the cash book and credit limits. `purgedTables` in `archive_purge.go` lists the tables. A test fails when a new table with a `vault_id` is missing there. The empty kaata, its former members and the audit log stay.
+
+In code, deleting is archiving. The web signs the setting `archived_at`, as the phone does, so every phone learns of it. An older kaata without its own signing key uses `POST /v1/vaults/{vault_id}/archive` and `/unarchive`.
+
+Installed phones stop checking a kaata once it is deleted. They notice a restore on the web only while the app is open. Otherwise, select **Restore** on the phone too. The next app version keeps checking for the full 30 days, and calls this deleting instead of archiving.
 
 ## Sender and recipient accounts on web
 

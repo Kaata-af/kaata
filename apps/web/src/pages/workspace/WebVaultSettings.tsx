@@ -67,7 +67,7 @@ const copy = {
     otherActivity: "Kaata activity",
     actions: {
       vault_settings_updated: "Settings changed",
-      vault_archived: "Kaata archived",
+      vault_archived: "Kaata deleted",
       vault_unarchived: "Kaata restored",
       role_changed: "Role changed",
       invite_issued: "Invitation sent",
@@ -131,8 +131,8 @@ const copy = {
     otherActivity: "فعالیت کاتا",
     actions: {
       vault_settings_updated: "تنظیمات تغییر کرد",
-      vault_archived: "کاتا بایگانی شد",
-      vault_unarchived: "کاتا از بایگانی خارج شد",
+      vault_archived: "کاتا حذف شد",
+      vault_unarchived: "کاتا بازیابی شد",
       role_changed: "نقش تغییر کرد",
       invite_issued: "دعوت ارسال شد",
       invite_accepted: "دعوت پذیرفته شد",
@@ -195,7 +195,7 @@ const copy = {
     otherActivity: "د کاټې فعالیت",
     actions: {
       vault_settings_updated: "تنظیمات بدل شول",
-      vault_archived: "کاټه ارشیف شوه",
+      vault_archived: "کاټه ړنګه شوه",
       vault_unarchived: "کاټه بېرته راوګرځول شوه",
       role_changed: "رول بدل شو",
       invite_issued: "بلنه ولېږل شوه",

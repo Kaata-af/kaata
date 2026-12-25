@@ -14,7 +14,9 @@ export type WebLedgerPermission =
   | "entry.delete"
   | "person.edit"
   | "group.manage"
-  | "vault.settings";
+  | "vault.settings"
+  | "vault.delete"
+  | "vault.restore";
 
 export function hideWebTotals(book: Book | null | undefined): boolean {
   return !!(book?.visibility?.own_entries_only || book?.visibility?.hide_totals);
@@ -43,6 +45,11 @@ export function canCreateInWebBook(ledger: WebLedger, permission: WebCreatePermi
 }
 
 export function canActInWebBook(ledger: WebLedger, permission: WebLedgerPermission): boolean {
+  // Deleting a kaata is up to its owner, and so is bringing it back.
+  if (permission === "vault.delete" || permission === "vault.restore")
+    return (
+      ledger.role === "owner" && (ledger.archived_at_ms == null) === (permission === "vault.delete")
+    );
   if (ledger.archived_at_ms != null) return false;
   const create = permission === "entry.create" || permission === "person.add";
   if (limitedWebBook(ledger)) {

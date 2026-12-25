@@ -5,6 +5,7 @@ export {
   entryActionLabels,
   type EntryActionPreset,
 } from "../../../mobile/lib/entry-action-presets";
+export { restoreDaysLeft, restoreDeadline } from "../../../mobile/lib/kaata-deletion";
 export {
   BILL_MESSAGE_MAX,
   defaultBillTemplate,

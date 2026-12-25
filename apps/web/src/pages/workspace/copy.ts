@@ -46,7 +46,6 @@ const en = {
   ownEntries: "You can see only the entries you recorded for private customers.",
   hiddenBalances: "You can see private entries. Balances are hidden.",
   privateEntries: "You can see entries for private customers.",
-  archived: "This kaata is archived. You can view its history here.",
   crypto:
     "This browser cannot securely sign changes. Use an updated Chrome, Edge, Firefox, or Safari over HTTPS.",
   noPeople: "Your book starts with a person",
@@ -171,7 +170,6 @@ const fa: Copy = {
   ownEntries: "فقط ثبت‌های خودتان برای مشتریان خصوصی را می‌بینید.",
   hiddenBalances: "ثبت‌های خصوصی را می‌بینید. مانده‌حساب‌ها پنهان اند.",
   privateEntries: "ثبت‌های مشتریان خصوصی را می‌بینید.",
-  archived: "این کاتا آرشیف شده است. تاریخچهٔ آن را اینجا دیده می‌توانید.",
   crypto:
     "این مرورگر نمی‌تواند تغییرات را امن امضا کند. از نسخهٔ تازهٔ Chrome، Edge، Firefox یا Safari با HTTPS استفاده کنید.",
   noPeople: "کاتای شما با یک شخص آغاز می‌شود",
@@ -294,7 +292,6 @@ const ps: Copy = {
   ownEntries: "تاسو یوازې د شخصي پېرودونکو لپاره خپلې ثبت شوې معاملې لیدلی شئ.",
   hiddenBalances: "تاسو شخصي معاملې لیدلی شئ. د حساب پاتې شونې پټې دي.",
   privateEntries: "تاسو د شخصي پېرودونکو معاملې لیدلی شئ.",
-  archived: "دا کاتا آرشیف شوې ده. تاریخچه یې دلته لیدلی شئ.",
   crypto:
     "دا براوزر بدلونونه په خوندي ډول نشي لاسلیک کولی. تازه Chrome، Edge، Firefox یا Safari له HTTPS سره وکاروئ.",
   noPeople: "ستاسو کاتا له یوه کس پیلېږي",

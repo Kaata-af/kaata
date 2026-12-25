@@ -21,11 +21,13 @@ import type { WebSession } from "../../lib/web-auth";
 import type { WebVault } from "../../lib/web-ledger";
 import { WEB_ROUTES } from "../../lib/web-routes";
 import { workspaceCopy } from "./copy";
+import { deletionCopy } from "./deletion-copy";
+import { bookDetail } from "./KaataDeletion";
 import { MenuSheet, usePanel, type Panel } from "./MenuSheet";
 import { PageLink } from "./PageLink";
 import { settingsCopy } from "./settings-navigation";
 import { webProfileCopy } from "./web-profile-copy";
-import { initials, navigationCopy, roleLabel } from "./workspace-navigation";
+import { initials, navigationCopy } from "./workspace-navigation";
 
 export type BookPickerProps = {
   books: readonly WebVault[];
@@ -155,10 +157,7 @@ export function BookName({
         <strong>
           <bdi>{book.name}</bdi>
         </strong>
-        <small>
-          {detail ??
-            (book.archived_at_ms ? navigationCopy[lang].archived : roleLabel(lang, book.role))}
-        </small>
+        <small>{detail ?? bookDetail(book, lang)}</small>
       </span>
     </>
   );
@@ -192,6 +191,20 @@ export function BookPicker({
     panel.dismiss();
     onSelect(id);
   }
+  const row = (book: WebVault) => (
+    <button
+      key={book.vault_id}
+      type="button"
+      className="nav-menu-row"
+      data-deleted={book.archived_at_ms ? true : undefined}
+      aria-current={book.vault_id === selected || undefined}
+      onClick={() => select(book.vault_id)}
+    >
+      <BookName book={book} logo={logos?.get(book.vault_id)} />
+      {book.vault_id === selected && <Check />}
+    </button>
+  );
+  const deleted = matching.filter((book) => book.archived_at_ms);
   return (
     <RailMenu
       label={c.kaatas}
@@ -284,18 +297,9 @@ export function BookPicker({
       )}
       {!!books.length && (
         <div className="nav-book-list">
-          {matching.map((book) => (
-            <button
-              key={book.vault_id}
-              type="button"
-              className="nav-menu-row"
-              aria-current={book.vault_id === selected || undefined}
-              onClick={() => select(book.vault_id)}
-            >
-              <BookName book={book} logo={logos?.get(book.vault_id)} />
-              {book.vault_id === selected && <Check />}
-            </button>
-          ))}
+          {matching.filter((book) => !book.archived_at_ms).map(row)}
+          {!!deleted.length && <h3>{deletionCopy[lang].group}</h3>}
+          {deleted.map(row)}
           {!matching.length && <p role="status">{text.empty}</p>}
         </div>
       )}

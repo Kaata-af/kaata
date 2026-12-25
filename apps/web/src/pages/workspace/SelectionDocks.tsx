@@ -14,7 +14,8 @@ import {
 import { ActionDock } from "./ActionDock";
 import { workspaceCopy } from "./copy";
 import { totals, type PersonBalanceMap } from "./model";
-import { SelectionConfirm, SelectionPanel } from "./SelectionPanel";
+import { ConfirmDelete } from "./ConfirmDelete";
+import { SelectionPanel } from "./SelectionPanel";
 import { counted, selectionCopy } from "./selection-copy";
 import type { Selection } from "./use-selection";
 import { Icon } from "./WorkspaceUI";
@@ -85,7 +86,7 @@ export function PeopleDock({
         />
       </ActionDock>
       {removing && (
-        <SelectionConfirm
+        <ConfirmDelete
           title={counted(removing.length, t.removeOne, t.removeMany)}
           body={t.removeHelp}
           note={note}
@@ -146,7 +147,7 @@ export function EntriesDock({
         />
       </ActionDock>
       {deleting && (
-        <SelectionConfirm
+        <ConfirmDelete
           title={counted(deleting.length, t.deleteOne, t.deleteMany)}
           body={t.deleteHelp}
           confirm={t.delete}

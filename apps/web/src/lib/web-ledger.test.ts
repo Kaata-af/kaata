@@ -404,6 +404,9 @@ test("browser keeps its signing identity across reopen and safely retries a lost
             ledger.bill_messages ??= {};
             if (event.payload.value === "") delete ledger.bill_messages[language];
             else ledger.bill_messages[language] = event.payload.value;
+          } else if (event.payload.key === "archived_at") {
+            assert.match(event.payload.value, /^\d*$/);
+            ledger.archived_at_ms = event.payload.value ? Date.now() : null;
           } else assert.fail("Unexpected book setting");
         }
         accepted.push({ event_id: event.event_id, server_seq: ledger.server_seq });
@@ -1508,6 +1511,24 @@ test("browser keeps its signing identity across reopen and safely retries a lost
       code: "signing_key_missing",
     });
     ledger.device_pubkey = publicKey;
+
+    // Deleting signs one setting that phones know too. A deleted kaata takes
+    // nothing but its restoration, and both are up to the owner.
+    const beforeDeletion = events.size;
+    ledger.role = "manager";
+    await assert.rejects(client.deleteWebVault(ledger), { code: "permission_denied" });
+    ledger.role = "owner";
+    await assert.rejects(client.restoreWebVault(ledger), { code: "permission_denied" });
+    await client.deleteWebVault(ledger);
+    assert.ok(ledger.archived_at_ms);
+    await assert.rejects(client.createWebPerson(ledger, { name: "Too late" }), /permission/);
+    await assert.rejects(client.deleteWebVault(ledger), { code: "permission_denied" });
+    assert.equal(events.size, beforeDeletion + 1);
+    await client.restoreWebVault(ledger);
+    assert.equal(ledger.archived_at_ms, null);
+    assert.equal(events.size, beforeDeletion + 2);
+    assert.equal(client.hasPendingWebWrite(), false);
+
     await assert.rejects(
       client.createWebVault({
         name: "Refused kaata",

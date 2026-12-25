@@ -90,8 +90,7 @@ export function formatQamariDate(
   const yearStart = 354 * (y - 1) + Math.floor((3 + 11 * y) / 30);
   const monthIndex = Math.min(11, Math.ceil((days - 29 - yearStart) / 29.5));
   const day = days - yearStart - Math.ceil(29.5 * monthIndex) + 1;
-  const num = (value: number) =>
-    lang !== "en" ? String(value).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]) : String(value);
+  const num = (value: number | string) => localDigits(value, lang);
   return `${num(day)} ${{ en: QAMARI_MONTHS_EN, fa: QAMARI_MONTHS_FA, ps: QAMARI_MONTHS_PS }[lang][monthIndex]} ${num(y)}`;
 }
 
@@ -158,6 +157,13 @@ const GREGORIAN_MONTHS: Record<Lang, readonly string[]> = {
   ],
 };
 
+/** The digits of a date or a count of days. Browsers have none for Pashto. */
+export function localDigits(value: number | string, lang: Lang): string {
+  return lang === "en"
+    ? String(value)
+    : String(value).replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)]);
+}
+
 /** Language supplies vocabulary; the bill's frozen calendar supplies arithmetic.
  * Viewer settings never reinterpret an existing bill. */
 export function formatBillDate(
@@ -166,8 +172,7 @@ export function formatBillDate(
   calendar: BillCalendar,
   qamariOffset = 0,
 ): string {
-  const num = (value: number | string) =>
-    lang === "en" ? String(value) : String(value).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
+  const num = (value: number | string) => localDigits(value, lang);
   const dt = new Date(ms);
   if (!Number.isFinite(dt.getTime())) return "";
   if (calendar === "qamari") {

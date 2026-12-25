@@ -44,6 +44,7 @@
 !apps/mobile/lib/cash-count.ts
 !apps/mobile/lib/cash-copy.ts
 !apps/mobile/lib/sale-cost.ts
+!apps/mobile/lib/kaata-deletion.ts
 
 # Keep local dependencies, generated output and private environment files out.
 **/node_modules
