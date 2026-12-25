@@ -15,6 +15,7 @@ type WebHawalaDescription struct {
 	SenderAccount    bool   `json:"sender_account"`
 	RecipientAccount bool   `json:"recipient_account"`
 	Destination      string `json:"destination,omitempty"`
+	District         string `json:"district,omitempty"`
 	// The number this posting's own reference carries, also after the
 	// shopkeeper replaced the whole note.
 	Number string `json:"number,omitempty"`
@@ -42,6 +43,7 @@ func describeWebHawala(entry *WebLedgerEntry, action string, current, previous *
 		SenderAccount:    snapshot.Sender.Relationship != "" && snapshot.Sender.method() == "ledger",
 		RecipientAccount: snapshot.Recipient.Relationship != "" && snapshot.Recipient.method() == "ledger",
 		Destination:      snapshot.Destination,
+		District:         snapshot.District,
 		Number:           current.Number,
 	}
 }

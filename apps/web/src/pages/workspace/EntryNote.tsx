@@ -1,9 +1,9 @@
 import { createContext, useContext } from "react";
 import { useI18n } from "../../lib/i18n";
 import { hawalaCopy, transferCopy, transferNote } from "../../lib/mobile-domain";
-import { hawalaDescription } from "../../lib/web-hawala-description";
+import { missingHawalaDescription, readHawalaNote } from "../../lib/web-hawala-notes";
 import type { WebEntry, WebPerson } from "../../lib/web-ledger";
-import { hawalaNoteCopy } from "./HawalaNotes";
+import { HawalaNoteAccess, hawalaNoteCopy, HawalaNoteLanguage } from "./HawalaNotes";
 import { Icon } from "./WorkspaceUI";
 
 export type TransferPeers = {
@@ -15,13 +15,12 @@ export type TransferPeers = {
 // Shared and ordinary histories both render private postings through EntryNote.
 // Only the authorized workspace supplies a way into the private journal.
 export const OpenHawala = createContext<((id: string) => void) | undefined>(undefined);
-export const EditHawalaNote = createContext<((entry: WebEntry) => void) | undefined>(undefined);
 
 // The amount of a hawala follows its journal. Its note is the shopkeeper's.
 export function EditNoteButton({ entry }: { entry: WebEntry }) {
   const { lang } = useI18n();
-  const edit = useContext(EditHawalaNote);
-  if (!edit || !entry.hawala_id || entry.is_deleted) return null;
+  const tools = useContext(HawalaNoteAccess);
+  if (!tools || !entry.hawala_id || entry.is_deleted) return null;
   const label = hawalaNoteCopy[lang].edit;
   return (
     <div className="entry-history-controls">
@@ -30,7 +29,7 @@ export function EditNoteButton({ entry }: { entry: WebEntry }) {
         className="workspace-icon-button"
         aria-label={`${label} · ${entry.note ?? ""}`}
         title={label}
-        onClick={() => edit(entry)}
+        onClick={() => tools.edit(entry)}
       >
         <Icon name="edit" />
       </button>
@@ -43,13 +42,25 @@ export function EntryNote({ entry, peers }: { entry: WebEntry; peers?: TransferP
   const open = useContext(OpenHawala);
   const id = entry.hawala_id;
   if (id && open && !entry.is_deleted) {
-    const description = hawalaDescription(entry, lang);
+    const description = missingHawalaDescription(entry, lang);
+    const read = readHawalaNote(entry.note ?? "", lang, entry.hawala_description);
+    // A bare number is only a name for the link.
+    const bare = read?.follows === "number" && !read.words.trim();
     return (
       <>
         {description && <p dir="auto">{description}</p>}
-        <button className="hawala-ref" type="button" onClick={() => open(id)}>
-          <bdi>{entry.note}</bdi> · {hawalaCopy[lang].viewHawala}
-        </button>
+        {entry.note && !bare && <p dir="auto">{entry.note}</p>}
+        <div className="hawala-note-links">
+          <button className="hawala-ref" type="button" onClick={() => open(id)}>
+            {bare && (
+              <>
+                <bdi>{entry.note}</bdi> ·{" "}
+              </>
+            )}
+            {hawalaCopy[lang].viewHawala}
+          </button>
+          <HawalaNoteLanguage entry={entry} />
+        </div>
       </>
     );
   }

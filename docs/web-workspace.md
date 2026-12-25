@@ -40,9 +40,13 @@ The account is saved immediately, even if you cancel the hawala. Each new accoun
 
 ## Hawala notes in accounts
 
-When you choose **Ledger** for a side, the account entry gets a note such as “حواله #1042”. Add your own words under **Note in …’s account**, for example the name of the person who finally gets the money. The customer sees this note on their bill. Choose Dari, Pashto or English for the reference. Kaata starts with the customer's bill language, or with your last choice in this browser.
+When you choose **Ledger** for a side, the account entry gets a note that tells the whole story, such as “Hawala #1042 · From Karim’s account to Ahmad in cash · Herat, Injil”. **Note in …’s account** shows it while you fill in the form, and it follows the number, the names and the place. Add your own words at the end, for example who finally gets the money, or replace the text. An empty field saves the automatic note. The customer sees this note on their bill. Commission, phone numbers and fathers’ names never go into it.
 
-To change a note later, select the pencil beside it in the account's history, or under **Notes in accounts** in the hawala. You need permission to edit entries. The number, the amounts and the slip stay the same. A later correction or cancellation of the hawala repeats your words. The journal's search finds them too.
+The buttons above the field write the note in Dari, Pashto or English. Your own words stay as you typed them. Kaata starts with the customer's bill language, or with your last choice in this browser.
+
+To change the language of a saved note, select the language beside it in the account's history or under **Notes in accounts** in the hawala. Each choice shows the text it saves. The pencil opens the note for editing. You need permission to edit entries. The number, the amounts and the slip stay the same. A later correction or cancellation of the hawala repeats what the account already says. The journal's search finds your own words too.
+
+Notes are limited to 240 characters. If your words and the automatic part are longer together, Kaata leaves the names and the place out of the note, never your words. Hawalas from the phone app still get a note with only the number. The web shows their names and place above it in the history, and one tap on a language adds them to the note.
 
 Phones keep showing the first note until an app version that reads the edited one. Installed phones refuse any change to a hawala's signed entry, so the server saves the new wording in `entry_notes`, beside the ledger, through `PUT /v1/vaults/{vault_id}/hawala-notes/{entry_id}`. The ledger and bill responses already contain it. The request carries the note it replaces, so two people can't overwrite each other unseen. The web offers editing only when the ledger response has `hawala_notes: true`.
 

@@ -325,9 +325,9 @@ func hawalaText(value string, max int, required bool) bool {
 }
 
 // Require exactly one signed creation for each ledger side and none for cash.
-// Clients suggest a note that holds only the reference. The person recording
-// the hawala can write their own words, such as the end recipient's name for a
-// partner's account, because that customer sees the note on a statement.
+// Phones write a note that holds only the reference. The web suggests one with
+// the names and the place too, and the person recording the hawala can write
+// their own words, because that customer sees the note on a statement.
 func validHawalaEnvelope(in PushInput) bool {
 	h := in.hawala
 	_, _, validAmounts := h.sideAmounts()

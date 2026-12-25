@@ -5,7 +5,7 @@ import {
   type WebPerson,
 } from "../../lib/web-ledger";
 import { minorUnits, type PersonBalanceMap } from "../../lib/web-balances";
-import { hawalaDescription } from "../../lib/web-hawala-description";
+import { missingHawalaDescription } from "../../lib/web-hawala-notes";
 import type { Lang } from "../../lib/i18n";
 export { balanceMap, minorUnits, type PersonBalanceMap } from "../../lib/web-balances";
 
@@ -299,7 +299,7 @@ const statementCopy = {
 };
 
 export function statementEntryNote(entry: WebEntry, locale: Lang, includeHawalaDetails: boolean) {
-  const description = includeHawalaDetails ? hawalaDescription(entry, locale) : null;
+  const description = includeHawalaDetails ? missingHawalaDescription(entry, locale) : null;
   return description ? [description, entry.note].filter(Boolean).join("\n") : entry.note;
 }
 

@@ -368,6 +368,13 @@ test("reviewed hawala descriptions travel with the bill and require access at pu
   const publish = () =>
     createWebBillLink(session, book.vault_id, customer.relationship_id, "fa", reviewed, signal);
   assert.equal(await publish(), link);
+  // A note that already names both people is not said twice.
+  const note = "حواله #35 · از حساب احمد به حساب محمود · هرات";
+  const whole = ledger([{ ...linked, note }]);
+  const [row] = buildWebBill(whole, customer.relationship_id, "en", 50, false, true).currencies[0]
+    .entries;
+  assert.equal(row.note, note);
+  assert.equal(row.description, undefined);
   delete linked.hawala_description;
   await assert.rejects(publish(), { message: "stale" });
   assert.equal(published, 1);

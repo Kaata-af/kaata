@@ -69,8 +69,8 @@ import { useHawalaSettings } from "./useHawalaSettings";
 import { BalanceOverview } from "./BalanceOverview";
 import { Transactions } from "./Transactions";
 import { HawalaJournal } from "./HawalaJournal";
-import { EditHawalaNote, OpenHawala } from "./EntryNote";
-import { HawalaNoteDialog } from "./HawalaNotes";
+import { OpenHawala } from "./EntryNote";
+import { HawalaNoteAccess, HawalaNoteDialog } from "./HawalaNotes";
 import { TransferDialog } from "./TransferDialog";
 import { Inventory } from "./Inventory";
 import { InventoryBookSeat, InventoryTransactionAccess } from "./use-inventory";
@@ -1386,7 +1386,13 @@ export default function LedgerWorkspace({
                 />
                 {person && (
                   <OpenHawala.Provider value={openHawala}>
-                    <EditHawalaNote.Provider value={canEditHawalaNotes ? setNoteEntry : undefined}>
+                    <HawalaNoteAccess.Provider
+                      value={
+                        canEditHawalaNotes
+                          ? { ledger, edit: setNoteEntry, refresh: refreshCurrentLedger }
+                          : undefined
+                      }
+                    >
                       <PersonPane
                         key={`${session.install_id}:${ledger.vault_id}:${person.relationship_id}`}
                         ledger={ledger}
@@ -1436,7 +1442,7 @@ export default function LedgerWorkspace({
                             showInLedger({ person: person.relationship_id }, true);
                         }}
                       />
-                    </EditHawalaNote.Provider>
+                    </HawalaNoteAccess.Provider>
                   </OpenHawala.Provider>
                 )}
               </div>

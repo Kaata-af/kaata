@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { ToastProvider } from "../../components/Toast";
 import { I18nProvider } from "../../lib/i18n";
 import {
   hawalaCopy,
@@ -13,8 +14,9 @@ import {
   type HawalaRecord,
 } from "../../lib/mobile-domain";
 import { hawalaDescription } from "../../lib/web-hawala-description";
+import { hawalaNoteKey, type HawalaNote } from "../../lib/web-hawala-notes";
 import type { WebEntry, WebLedger, WebPerson } from "../../lib/web-ledger";
-import { EditHawalaNote, EditNoteButton, EntryNote, OpenHawala } from "./EntryNote";
+import { EditNoteButton, EntryNote, OpenHawala } from "./EntryNote";
 import { exceedsHawalaCredit, reviewHawala } from "./hawala-review";
 import { HawalaActions } from "./HawalaActions";
 import { HawalaDateField, shamsiDays } from "./HawalaDateField";
@@ -28,6 +30,7 @@ import {
   recentCashContacts,
 } from "./HawalaDialog";
 import { HawalaImpacts } from "./HawalaDetails";
+import { HawalaNoteAccess, HawalaNoteField, HawalaNoteLanguage } from "./HawalaNotes";
 import { hawalaAccountSeed } from "./HawalaAccountDialog";
 
 const row: HawalaRecord = {
@@ -77,18 +80,20 @@ function render(
 ) {
   return renderToStaticMarkup(
     <I18nProvider>
-      <HawalaDialog
-        settings={settings}
-        existing={existing}
-        ledger={ledger}
-        rows={[row]}
-        initialDirection="sent"
-        initialRoute={{ origin, destination: row.destination }}
-        canWrite
-        onClose={() => {}}
-        onRefreshAccounts={async () => {}}
-        onSettled={() => {}}
-      />
+      <ToastProvider>
+        <HawalaDialog
+          settings={settings}
+          existing={existing}
+          ledger={ledger}
+          rows={[row]}
+          initialDirection="sent"
+          initialRoute={{ origin, destination: row.destination }}
+          canWrite
+          onClose={() => {}}
+          onRefreshAccounts={async () => {}}
+          onSettled={() => {}}
+        />
+      </ToastProvider>
     </I18nProvider>,
   );
 }
@@ -332,9 +337,11 @@ test("the note of a hawala can be edited in the account and on the saved hawala,
   const button = (allowed: boolean, posting = entry) =>
     renderToStaticMarkup(
       <I18nProvider>
-        <EditHawalaNote.Provider value={allowed ? () => {} : undefined}>
+        <HawalaNoteAccess.Provider
+          value={allowed ? { ledger: book, edit() {}, refresh: async () => {} } : undefined}
+        >
           <EditNoteButton entry={posting} />
-        </EditHawalaNote.Provider>
+        </HawalaNoteAccess.Provider>
       </I18nProvider>,
     );
   assert.match(button(true), /aria-label="Edit note · حواله #2107"/);
@@ -360,6 +367,86 @@ test("the note of a hawala can be edited in the account and on the saved hawala,
   assert.doesNotMatch(render(row), /Notes in accounts/);
 });
 
+const wholeNote = "حواله #2107 · از حساب سیلاب به قمرالله به‌صورت نقدی · خوست";
+const wholeDetails = {
+  sender: "سیلاب",
+  recipient: "قمرالله",
+  sender_account: true,
+  recipient_account: false,
+  destination: "خوست",
+};
+
+test("the note field shows the whole note and its three languages at once", () => {
+  const field = (note: HawalaNote, number: string | null = "2107") =>
+    renderToStaticMarkup(
+      <I18nProvider>
+        <HawalaNoteField
+          label="Note in Ali’s account"
+          note={note}
+          source={number === null ? null : { number, about: wholeDetails }}
+          onChange={() => {}}
+        />
+      </I18nProvider>,
+    );
+  const html = field({ language: "fa", follows: "all", words: " برای نادر" });
+  assert.ok(html.includes(">" + wholeNote + " برای نادر</textarea>"));
+  assert.match(html, /role="group" aria-label="Note language"/);
+  assert.match(html, /aria-pressed="true">دری</);
+  assert.equal(html.match(/aria-pressed="false">(پښتو|English)</g)?.length, 2);
+  // A note without the automatic part belongs to no language, yet any brings it back.
+  const own = field({ language: "fa", follows: "nothing", words: "پول نادر" });
+  assert.equal(own.match(/aria-pressed="false"/g)?.length, 3);
+  // An empty field shows what it saves.
+  const empty = field({ language: "fa", follows: "nothing", words: "" });
+  assert.ok(empty.includes(`placeholder="${wholeNote}"`));
+  assert.match(empty, /dir="rtl"/);
+  assert.doesNotMatch(field({ language: "fa", follows: "nothing", words: "x" }, null), /<button/);
+});
+
+test("a whole note is shown once, beside its language and the way to the hawala", () => {
+  const line = (posting: WebEntry, allowed = true, open = true) =>
+    renderToStaticMarkup(
+      <I18nProvider>
+        <ToastProvider>
+          <OpenHawala.Provider value={open ? () => {} : undefined}>
+            <HawalaNoteAccess.Provider
+              value={allowed ? { ledger: book, edit() {}, refresh: async () => {} } : undefined}
+            >
+              <EntryNote entry={posting} />
+            </HawalaNoteAccess.Provider>
+          </OpenHawala.Provider>
+        </ToastProvider>
+      </I18nProvider>,
+    );
+  const posting = { ...entry, note: wholeNote, hawala_description: wholeDetails };
+  const html = line(posting);
+  assert.equal(html.split("سیلاب").length, 2);
+  assert.match(html, /<button class="hawala-ref"[^>]*>Open hawala<\/button>/);
+  assert.match(html, /aria-label="Note language · دری"/);
+  // The shopkeeper's own words keep the private line above them.
+  const own = line({
+    ...posting,
+    note: "پول نادر",
+    hawala_description: { ...wholeDetails, number: "2107" },
+  });
+  assert.match(own, /From سیلاب’s account to قمرالله in cash · خوست<\/p><p dir="auto">پول نادر/);
+  assert.match(own, /aria-label="Note language"/);
+  assert.doesNotMatch(line(posting, false), /Note language/);
+  const guest = line(posting, false, false);
+  assert.ok(guest.startsWith(`<p dir="auto">${wholeNote}</p><div popover="manual"`));
+  // An entry that isn't part of a hawala has no such choice.
+  assert.equal(
+    renderToStaticMarkup(
+      <I18nProvider>
+        <HawalaNoteAccess.Provider value={{ ledger: book, edit() {}, refresh: async () => {} }}>
+          <HawalaNoteLanguage entry={{ ...entry, hawala_id: null }} />
+        </HawalaNoteAccess.Provider>
+      </I18nProvider>,
+    ),
+    "",
+  );
+});
+
 test("the review shows the exact note of every account, and a cash side has none", () => {
   const review = reviewHawala({ ...book, people: [senderAccount] }, null, row);
   const impact = (notes?: Record<string, string>) =>
@@ -368,7 +455,8 @@ test("the review shows the exact note of every account, and a cash side has none
         <HawalaImpacts review={review} notes={notes} />
       </I18nProvider>,
     );
-  assert.match(impact({ [relationship_id]: "Hawala #2107 for Nadir" }), /Hawala #2107 for Nadir/);
+  const key = hawalaNoteKey(relationship_id, "AFN");
+  assert.match(impact({ [key]: "Hawala #2107 for Nadir" }), /Hawala #2107 for Nadir/);
   assert.doesNotMatch(impact(), /hawala-impact-note/);
   assert.doesNotMatch(render(null, "", { ...book, hawala_notes: true }), /hawala-note-field/);
 });

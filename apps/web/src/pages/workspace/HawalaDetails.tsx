@@ -16,7 +16,7 @@ import {
   type HawalaRecord,
 } from "../../lib/mobile-domain";
 import { WebApiError } from "../../lib/web-auth";
-import type { HawalaNotes } from "../../lib/web-hawala-notes";
+import { hawalaNoteKey, type HawalaNotes } from "../../lib/web-hawala-notes";
 import { readWebHawalaHistory } from "../../lib/web-ledger";
 import { localTimeValue, money } from "./model";
 import type { HawalaReview } from "./hawala-review";
@@ -168,7 +168,7 @@ export function HawalaImpacts({
       {!accounts.length && !cash.length && <h3>{t.noBalanceChange}</h3>}
       {!!accounts.length && <h3>{t.accountChanges}</h3>}
       {accounts.map(({ relationship_id, name, currency, before, after }) => (
-        <div key={relationship_id + currency}>
+        <div key={hawalaNoteKey(relationship_id, currency)}>
           <span>
             <bdi>{name}</bdi>
             <small>
@@ -186,10 +186,10 @@ export function HawalaImpacts({
             <small>{t.current}</small>
             {balance(after, currency)}
           </span>
-          {notes?.[relationship_id] && (
+          {notes?.[hawalaNoteKey(relationship_id, currency)] && (
             <p className="hawala-impact-note">
               <StickyNote aria-hidden="true" />
-              <bdi>{notes[relationship_id]}</bdi>
+              <bdi>{notes[hawalaNoteKey(relationship_id, currency)]}</bdi>
             </p>
           )}
         </div>

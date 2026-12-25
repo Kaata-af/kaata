@@ -10,7 +10,7 @@ import {
 } from "./web-auth";
 import { sameBillSettings, webBillSettings, type WebBillSettings } from "./web-bill-settings";
 import { getWebLedger, onlyUnusedInvitations, type WebLedger, type WebPerson } from "./web-ledger";
-import { hawalaDescription } from "./web-hawala-description";
+import { billHawalaDescription } from "./web-hawala-notes";
 import { webAmountMinor } from "./web-ledger-protocol";
 import { fetchTallyMedia, type MediaItem } from "./web-tally-media";
 
@@ -113,7 +113,7 @@ export function buildWebBill(
       throw new WebBillError("invalid");
     }
     section.balance += entry.type === "debt" ? minor : -minor;
-    const description = includeHawalaDetails ? hawalaDescription(entry, locale) : null;
+    const description = includeHawalaDetails ? billHawalaDescription(entry, locale) : null;
     section.entries.push({
       ...(includeEntryIDs ? { id: entry.id } : {}),
       currency: entry.currency,

@@ -33,7 +33,7 @@ import {
   type TallyStock,
 } from "./web-inventory";
 import type { InventorySeat } from "./web-inventory-access";
-import type { HawalaNotes } from "./web-hawala-notes";
+import { hawalaNoteKey, type HawalaNotes } from "./web-hawala-notes";
 import {
   canActInWebBook,
   limitedWebBook,
@@ -170,6 +170,7 @@ export type WebEntry = {
     sender_account: boolean;
     recipient_account: boolean;
     destination?: string;
+    district?: string;
     // The number of this entry's own reference, also after its note was
     // replaced with other words.
     number?: string;
@@ -1745,7 +1746,10 @@ function saveHawala(
         type: "entry_created",
         target: payload.entry_id,
         relationship: payload.relationship_id,
-        payload: { ...payload, note: notes?.[payload.relationship_id] ?? payload.note },
+        payload: {
+          ...payload,
+          note: notes?.[hawalaNoteKey(payload.relationship_id, payload.currency)] ?? payload.note,
+        },
       }));
       return { drafts, result: input.id, hawala: input, change };
     },

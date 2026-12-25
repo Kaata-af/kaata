@@ -429,6 +429,55 @@
   gap: 16px;
   min-width: 0;
 }
+.hawala-note-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+/* The languages sit on the label's own line, like the calendar beside a date. */
+.hawala-note-languages {
+  display: flex;
+  margin-inline: -8px;
+}
+.hawala-note-languages button {
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: #666;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 100ms ease;
+}
+.hawala-note-languages button:hover {
+  color: #171717;
+}
+.hawala-note-languages button[aria-pressed="true"] {
+  color: #171717;
+  background: #f0f0f0;
+}
+.hawala-note-field textarea {
+  field-sizing: content;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  max-height: 180px;
+  padding: 8px 12px;
+  resize: none;
+  border: 1px solid #d4d4d4;
+  border-radius: 8px;
+  color: #171717;
+  background: #fff;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.6;
+}
+.hawala-note-field textarea:hover:enabled {
+  border-color: #a3a3a3;
+}
 .hawala-note-field > small {
   color: #666;
   font-size: 12px;
@@ -904,8 +953,12 @@
     min-height: 44px;
   }
   .hawala-add-account,
+  .hawala-note-languages button,
   .hawala-when .hawala-calendar-choice button {
     min-height: 28px;
+  }
+  .hawala-note-field textarea {
+    min-height: 44px;
   }
   .hawala-when .hawala-calendar-choice {
     inset-block-start: -4px;

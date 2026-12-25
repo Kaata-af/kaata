@@ -5,6 +5,7 @@ import type { WebLedger, WebPerson } from "./web-ledger.ts";
 import { reviewWebBalanceExchange, reviewWebTransfer } from "./web-transfer.ts";
 import { webBillSettings, type WebBillSettings } from "./web-bill-settings.ts";
 import { defaultBillTemplate } from "./mobile-domain.ts";
+import { hawalaNoteKey } from "./web-hawala-notes.ts";
 
 test("browser keeps its signing identity across reopen and safely retries a lost save response without another person", async () => {
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -1440,11 +1441,13 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     assert.equal(ledger.entries.at(-1)?.amount_afn, "28130.25");
     assert.equal(ledger.entries.at(-1)?.relationship_id, lifecycleID);
 
-    // The shopkeeper's words are signed with the account they were written
-    // for. Every other entry keeps the one reference older servers accept.
+    // The shopkeeper's words are signed with the account and currency they
+    // were written for. Every other entry keeps the one reference older
+    // servers accept.
     const own = { ...pair, id: crypto.randomUUID(), number: "2111" };
     const words = "حواله #2111 برای نادر شاه، هرات";
-    await client.createWebHawala(ledger, own, undefined, { [recipientID]: words });
+    const place = hawalaNoteKey(recipientID, own.currency);
+    await client.createWebHawala(ledger, own, undefined, { [place]: words });
     assert.deepEqual(
       ledger.entries.slice(-2).map((entry) => [entry.relationship_id, entry.note]),
       [
@@ -1458,7 +1461,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
       own,
       { ...cancellation, id: crypto.randomUUID(), expected_revision: 1 },
       undefined,
-      { [recipientID]: "لغو " + words },
+      { [place]: "لغو " + words },
     );
     assert.deepEqual(
       ledger.entries.slice(-2).map((entry) => entry.note),

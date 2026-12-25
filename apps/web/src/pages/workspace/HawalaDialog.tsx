@@ -47,12 +47,12 @@ import { WebApiError } from "../../lib/web-auth";
 import { loadWebCreditPolicies } from "../../lib/web-credit";
 import { canActInWebBook, limitedWebBook } from "../../lib/web-visibility";
 import {
-  cleanHawalaNote,
   hawalaChangeNotes,
+  hawalaDetails,
+  hawalaNoteKey,
   hawalaNoteLanguage,
-  hawalaNoteText,
-  hawalaReference,
   rememberHawalaNoteLanguage,
+  savedHawalaNote,
   type HawalaNote,
   type HawalaNotes,
 } from "../../lib/web-hawala-notes";
@@ -85,6 +85,7 @@ import {
 } from "./HawalaDetails";
 import {
   HawalaAccountNotes,
+  HawalaNoteAccess,
   hawalaNoteCopy,
   HawalaNoteDialog,
   HawalaNoteField,
@@ -517,7 +518,7 @@ export function HawalaDialog({
   const [ownNotes, setOwnNotes] = useState<Partial<Record<Side, HawalaNote>>>({});
   const noteLanguage = useRef<Lang | null>(null);
   const [editingNote, setEditingNote] = useState<WebEntry | null>(null);
-  const reference = draft.number.trim();
+  const noteSource = { number: draft.number.trim(), about: hawalaDetails(draft) };
   function noteFor(side: Side): HawalaNote {
     const { relationship_id } = draft[side];
     return (
@@ -526,7 +527,7 @@ export function HawalaDialog({
           ledger,
           accounts.find((account) => account.relationship_id === relationship_id),
         ),
-        reference: true,
+        follows: "all",
         words: "",
       }
     );
@@ -657,18 +658,18 @@ export function HawalaDialog({
       return hawalaChangeNotes(
         ledger,
         correction.previous,
-        input.number,
-        correction.action,
-        impacts.accounts.map((account) => account.relationship_id),
+        cancelling ? null : input,
+        impacts.accounts,
       );
     const notes: HawalaNotes = {};
+    const source = { number: input.number, about: hawalaDetails(input) };
     for (const side of sides) {
       const { relationship_id } = input[side];
       if (!relationship_id || hawalaSettlement(input[side]) !== "ledger") continue;
-      const note = noteFor(side);
-      notes[relationship_id] =
-        cleanHawalaNote(hawalaNoteText(note, input.number)) ||
-        hawalaReference(note.language, input.number);
+      notes[hawalaNoteKey(relationship_id, input.currency)] = savedHawalaNote(
+        noteFor(side),
+        source,
+      );
     }
     return notes;
   }
@@ -884,15 +885,15 @@ export function HawalaDialog({
                   />
                 )}
                 {saved && (
-                  <HawalaAccountNotes
-                    ledger={ledger}
-                    hawala={saved.id}
-                    onEdit={
+                  <HawalaNoteAccess.Provider
+                    value={
                       canWrite && canEdit && ledger.hawala_notes === true
-                        ? setEditingNote
+                        ? { ledger, edit: setEditingNote, refresh: onRefreshAccounts }
                         : undefined
                     }
-                  />
+                  >
+                    <HawalaAccountNotes ledger={ledger} hawala={saved.id} />
+                  </HawalaNoteAccess.Provider>
                 )}
                 {!saved && (
                   <>
@@ -1182,7 +1183,7 @@ export function HawalaDialog({
                             label={hawalaNoteCopy[lang].field(draft[side].name)}
                             hint={hawalaNoteCopy[lang].hint(draft[side].name)}
                             note={noteFor(side)}
-                            number={reference}
+                            source={noteSource}
                             onChange={(note) => {
                               if (note.language !== noteFor(side).language)
                                 noteLanguage.current = note.language;

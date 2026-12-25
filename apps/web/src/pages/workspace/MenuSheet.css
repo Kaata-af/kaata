@@ -179,6 +179,10 @@
     font-size: 16px;
     box-shadow: 0 -8px 40px rgb(0 0 0 / 10%);
   }
+  /* A message about the last action would lie over the choices. */
+  html:has(.nav-popover) {
+    --toast-top: max(1rem, env(safe-area-inset-top));
+  }
   .sheet-grip {
     position: sticky;
     inset-block-start: 0;

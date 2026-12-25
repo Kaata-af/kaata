@@ -74,8 +74,9 @@ function ToastViewport({ toasts }: { toasts: Toast[] }) {
       ref={viewport}
       popover="manual"
       aria-live="polite"
-      // A page with its own bar at the bottom of a phone lifts toasts above it.
-      className="fixed inset-auto bottom-[var(--toast-bottom,1rem)] left-4 right-4 z-50 m-0 flex h-auto w-auto flex-col gap-2 overflow-visible border-0 bg-transparent p-0 pointer-events-none sm:bottom-6 sm:left-auto sm:right-6 sm:max-w-sm"
+      // A page with its own bar at the bottom of a phone lifts toasts above it,
+      // and an open bottom sheet sends them to the top.
+      className="fixed inset-auto top-[var(--toast-top,auto)] bottom-[var(--toast-bottom,1rem)] left-4 right-4 z-50 m-0 flex h-auto w-auto flex-col gap-2 overflow-visible border-0 bg-transparent p-0 pointer-events-none sm:bottom-6 sm:left-auto sm:right-6 sm:max-w-sm"
     >
       {toasts.map((t) => (
         <ToastItem key={t.id} toast={t} />

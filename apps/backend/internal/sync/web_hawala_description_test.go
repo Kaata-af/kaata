@@ -17,8 +17,8 @@ func TestWebHawalaDescriptionHistory(t *testing.T) {
 	original := hawalaRequest(t, f, a, b)
 	h := saveTestHawala(t, f, original, 1).hawalaInput
 	want := map[string]WebHawalaDescription{
-		original.Events[0].EventID: {"Ali", "Farid", true, true, "خوست", h.Number},
-		original.Events[1].EventID: {"Ali", "Farid", true, true, "خوست", h.Number},
+		original.Events[0].EventID: {"Ali", "Farid", true, true, "خوست", "", h.Number},
+		original.Events[1].EventID: {"Ali", "Farid", true, true, "خوست", "", h.Number},
 	}
 
 	// A metadata-only correction doesn't rewrite earlier postings. The next
@@ -26,28 +26,28 @@ func TestWebHawalaDescriptionHistory(t *testing.T) {
 	h.Recipient.Name, h.Destination = "Before move", "کابل"
 	saveTestHawala(t, f, hawalaCorrection(t, f, h, 1, "edit"), 2)
 	h.Recipient.Name, h.Recipient.Settlement, h.Currency = "After move", "cash", "USD"
-	h.Destination, h.Number = "هرات", h.Number+"-2"
+	h.Destination, h.District, h.Number = "هرات", "انجیل", h.Number+"-2"
 	move := hawalaCorrection(t, f, h, 2, "edit", testHawalaLeg{a, "AFN", -12345},
 		testHawalaLeg{b, "AFN", 12345}, testHawalaLeg{a, "USD", 12345})
 	saveTestHawala(t, f, move, 3)
-	want[move.Events[0].EventID] = WebHawalaDescription{"Ali", "Before move", true, true, "کابل", h.Number}
-	want[move.Events[1].EventID] = WebHawalaDescription{"Ali", "Before move", true, true, "کابل", h.Number}
-	want[move.Events[2].EventID] = WebHawalaDescription{"Ali", "After move", true, false, "هرات", h.Number}
+	want[move.Events[0].EventID] = WebHawalaDescription{"Ali", "Before move", true, true, "کابل", "", h.Number}
+	want[move.Events[1].EventID] = WebHawalaDescription{"Ali", "Before move", true, true, "کابل", "", h.Number}
+	want[move.Events[2].EventID] = WebHawalaDescription{"Ali", "After move", true, false, "هرات", "انجیل", h.Number}
 
 	h.AmountMinor, h.Recipient.Name = 12000, "Reduced"
 	reduce := hawalaCorrection(t, f, h, 3, "edit", testHawalaLeg{a, "USD", -345})
 	saveTestHawala(t, f, reduce, 4)
-	want[reduce.Events[0].EventID] = WebHawalaDescription{"Ali", "Reduced", true, false, "هرات", h.Number}
+	want[reduce.Events[0].EventID] = WebHawalaDescription{"Ali", "Reduced", true, false, "هرات", "انجیل", h.Number}
 
 	// Two linked contacts switch payment methods in the same currency.
 	h.Sender.Settlement, h.Recipient.Settlement, h.Recipient.Name = "cash", "ledger", "On account"
 	switchSides := hawalaCorrection(t, f, h, 4, "edit", testHawalaLeg{a, "USD", -12000}, testHawalaLeg{b, "USD", -12000})
 	saveTestHawala(t, f, switchSides, 5)
-	want[switchSides.Events[0].EventID] = WebHawalaDescription{"Ali", "Reduced", true, false, "هرات", h.Number}
-	want[switchSides.Events[1].EventID] = WebHawalaDescription{"Ali", "On account", false, true, "هرات", h.Number}
+	want[switchSides.Events[0].EventID] = WebHawalaDescription{"Ali", "Reduced", true, false, "هرات", "انجیل", h.Number}
+	want[switchSides.Events[1].EventID] = WebHawalaDescription{"Ali", "On account", false, true, "هرات", "انجیل", h.Number}
 	cancel := hawalaCorrection(t, f, h, 5, "cancel", testHawalaLeg{b, "USD", 12000})
 	saveTestHawala(t, f, cancel, 6)
-	want[cancel.Events[0].EventID] = WebHawalaDescription{"Ali", "On account", false, true, "هرات", h.Number}
+	want[cancel.Events[0].EventID] = WebHawalaDescription{"Ali", "On account", false, true, "هرات", "انجیل", h.Number}
 
 	// Opening a later shared period moves one customer's private postings
 	// into the other array. It does not turn them into shared entries.
