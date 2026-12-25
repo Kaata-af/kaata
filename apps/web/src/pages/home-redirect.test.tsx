@@ -43,7 +43,7 @@ function savedSession(expires = Date.now() + 86_400_000): string {
   });
 }
 
-function fixture(raw: string | null) {
+function fixture(raw: string | null, base = "") {
   const values = new Map<string, string>();
   if (raw !== null) values.set("kaata_web_session_v2", raw);
   const storage = (map: Map<string, string>) => ({
@@ -106,7 +106,7 @@ function fixture(raw: string | null) {
       Hero: () => React.createElement("h1", null, "Marketing landing hero"),
     },
     "../components/SiteChrome": { SiteFooter: block, SiteHeader: block },
-    "../lib/i18n": { useI18n: () => ({ lang: "en", t: (key: string) => key }) },
+    "../lib/i18n": { useI18n: () => ({ lang: "en", base, t: (key: string) => key }) },
     "../lib/language": evaluateModule("../lib/language.ts", browser, {}),
     "../lib/web-auth": auth,
     "../lib/web-routes": routes,
@@ -140,6 +140,15 @@ test("a deliberate Gold banner visit keeps the pricing comparison open even when
     assert.match(f.render(), /Opening Kaata/);
     f.effects();
     assert.deepEqual(f.destinations, ["/app"]);
+  }
+});
+
+test("an address with a language shows its page to someone who is signed in", () => {
+  for (const base of ["/af", "/ps", "/en"]) {
+    const f = fixture(savedSession(), base);
+    assert.match(f.render(), /Marketing landing hero/);
+    f.effects();
+    assert.deepEqual(f.destinations, []);
   }
 });
 

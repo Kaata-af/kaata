@@ -190,9 +190,8 @@ function BuyGold({ offer }: { offer: WebProPlan }) {
   const year = offer.duration_months === 12;
   const deal = year ? webProYearOffer(WEB_PRO_OFFERS)?.monthsPaid : null;
   return (
-    <Link
-      reloadDocument
-      to={`${WEB_ROUTES.subscription}?plan=${year ? "year" : "month"}`}
+    <a
+      href={`${WEB_ROUTES.subscription}?plan=${year ? "year" : "month"}`}
       className={cn(
         "flex min-h-[52px] items-center justify-between gap-3 rounded-xl border border-[#ffdb89] px-4 py-2.5 font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white",
         year
@@ -226,6 +225,6 @@ function BuyGold({ offer }: { offer: WebProPlan }) {
           <path d="M4 10h12m-5-5 5 5-5 5" />
         </svg>
       </span>
-    </Link>
+    </a>
   );
 }

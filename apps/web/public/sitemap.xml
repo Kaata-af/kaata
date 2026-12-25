@@ -12,4 +12,28 @@
   <url>
     <loc>https://kaata.af/download</loc>
   </url>
+  <url>
+    <loc>https://kaata.af/ps</loc>
+  </url>
+  <url>
+    <loc>https://kaata.af/ps/hawala</loc>
+  </url>
+  <url>
+    <loc>https://kaata.af/ps/inventory</loc>
+  </url>
+  <url>
+    <loc>https://kaata.af/ps/download</loc>
+  </url>
+  <url>
+    <loc>https://kaata.af/en</loc>
+  </url>
+  <url>
+    <loc>https://kaata.af/en/hawala</loc>
+  </url>
+  <url>
+    <loc>https://kaata.af/en/inventory</loc>
+  </url>
+  <url>
+    <loc>https://kaata.af/en/download</loc>
+  </url>
 </urlset>

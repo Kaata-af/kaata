@@ -31,7 +31,7 @@ const AdminFallback = <div className="p-6 text-sm text-neutral-400">Loading dash
 // path has been retired now that the subdomain is live — on the public host
 // /admin is just a 404 like any other unknown path, so the dashboard surface
 // (and its recharts chunk) is never reachable from the marketing origin.
-const IS_ADMIN_HOST =
+export const IS_ADMIN_HOST =
   typeof window !== "undefined" && window.location.hostname.split(".")[0] === "admin";
 
 export function App() {
@@ -115,12 +115,13 @@ function AuthNavigation() {
 // Hash present → smooth-scroll to the matching element (accounting for the
 // sticky header via `scroll-mt-*` on the targets). No hash → top.
 function ScrollManager() {
-  const { hash, pathname, key } = useLocation();
+  const { hash, pathname, key, state } = useLocation();
   // A second tap on the current menu destination should scroll there again.
   const landingKey = ["/", "/hawala", "/inventory", "/download"].includes(pathname) ? key : null;
 
   useEffect(() => {
-    if (isWorkspacePath(pathname)) return;
+    // Reading on in another language keeps your place on the page.
+    if (isWorkspacePath(pathname) || state?.sameSpot) return;
     if (hash) {
       const el = document.getElementById(hash.slice(1));
       if (el) {
@@ -130,7 +131,7 @@ function ScrollManager() {
       }
     }
     window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
-  }, [hash, pathname, landingKey]);
+  }, [hash, pathname, landingKey, state]);
 
   return null;
 }

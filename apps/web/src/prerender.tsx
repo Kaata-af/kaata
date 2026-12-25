@@ -2,7 +2,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { StaticRouter } from "react-router-dom";
 import { AppOpening } from "./components/AppOpening";
-import { I18nProvider, TABLES } from "./lib/i18n";
+import { I18nProvider, pageWords } from "./lib/i18n";
+import { canonicalHref, isEnglishPath, languageHref, type Lang } from "./lib/language";
 import { Download } from "./pages/Download";
 import { Hawala } from "./pages/Hawala";
 import { Home } from "./pages/Home";
@@ -10,8 +11,9 @@ import { Inventory } from "./pages/Inventory";
 import { Privacy } from "./pages/Privacy";
 import { Terms } from "./pages/Terms";
 
-// Anonymous readers can see the public pages before JavaScript loads. The SPA
-// still mounts normally to pick up the visitor's language, device and session.
+// Anonymous readers can see the public pages before JavaScript loads, in the
+// language of the address. The SPA still mounts normally to pick up the
+// visitor's saved language, device and session.
 const root = '<div id="root"></div>';
 const shell = readFileSync("dist/index.html", "utf8");
 if (!shell.includes(root)) throw new Error("The built HTML is missing the Kaata root element");
@@ -41,62 +43,83 @@ writeFileSync(
   shell.replace(root, () => `<div id="root">${opening}</div>`),
 );
 
-mkdirSync("dist/_public", { recursive: true });
-for (const { location, file, Page, title } of [
-  { location: "/", file: "home", Page: Home },
-  { location: "/hawala", file: "hawala", Page: Hawala, title: TABLES.en["hawala.title"] },
-  {
-    location: "/inventory",
-    file: "inventory",
-    Page: Inventory,
-    title: TABLES.en["inventory.title"],
-  },
-  { location: "/download", file: "download", Page: Download, title: TABLES.en["download.title"] },
-  { location: "/privacy", file: "privacy", Page: Privacy, title: "Kaata Privacy Policy" },
-  { location: "/terms", file: "terms", Page: Terms, title: "Kaata Terms of Service" },
-]) {
-  const content = renderToStaticMarkup(
-    <StaticRouter location={location}>
-      <I18nProvider pathname={location}>
-        <Page />
-      </I18nProvider>
-    </StaticRouter>,
-  );
-  let document = title
-    ? shell
-        .replace(/<title>.*?<\/title>/, () => `<title>${escapeHtml(title)}</title>`)
+const pages = [
+  { path: "/", Page: Home },
+  { path: "/hawala", Page: Hawala },
+  { path: "/inventory", Page: Inventory },
+  { path: "/download", Page: Download },
+  { path: "/privacy", Page: Privacy, title: "Kaata Privacy Policy" },
+  { path: "/terms", Page: Terms, title: "Kaata Terms of Service" },
+];
+// The plain address is in Dari. /fa isn't one of ours, but people try it.
+const editions: { base: string; lang: Lang; also?: string }[] = [
+  { base: "", lang: "fa" },
+  { base: "/af", lang: "fa", also: "/fa" },
+  { base: "/ps", lang: "ps" },
+  { base: "/en", lang: "en" },
+];
+
+for (const { path, Page, title } of pages) {
+  const legal = isEnglishPath(path);
+  for (const { base, also, ...edition } of editions) {
+    const lang = legal && !base ? "en" : edition.lang;
+    const content = renderToStaticMarkup(
+      <StaticRouter basename={base || "/"} location={languageHref(base, path)}>
+        <I18nProvider pathname={path} base={base} initial={lang}>
+          <Page />
+        </I18nProvider>
+      </StaticRouter>,
+    );
+    const words = pageWords(lang, path);
+    const address = canonicalHref(base, path);
+    const others = legal
+      ? []
+      : Object.entries({ fa: "", ps: "/ps", en: "/en", "x-default": "" }).map(
+          ([code, other]) =>
+            `<link rel="alternate" hreflang="${code}" href="${canonicalHref(other, path)}" />`,
+        );
+    const document = withMetadata(
+      shell
+        .replace('<html lang="en">', `<html lang="${lang}" dir="${lang === "en" ? "ltr" : "rtl"}">`)
+        .replace(/<title>.*?<\/title>/, () => `<title>${escapeHtml(title ?? words.title)}</title>`)
         .replace(
-          'rel="canonical" href="https://kaata.af/"',
-          `rel="canonical" href="https://kaata.af${location}"`,
-        )
-    : shell;
-  if (Page === Download) {
-    document = withMetadata(document, { description: TABLES.en["download.sub"] });
-  } else if (file === "hawala" || file === "inventory") {
-    const { version, alt } = {
-      hawala: { version: 1, alt: "kaata. همهٔ حواله‌ها در یک دفتر. رایگان امتحان کنید" },
-      inventory: { version: 1, alt: "kaata. موجودی و قرض در یک دفتر. نمونه را امتحان کنید" },
-    }[file];
-    const image = `https://kaata.af/og/kaata-${file}-fa-v${version}.png?v=${version}`;
-    document = withMetadata(document, {
-      description: TABLES.en[`${file}.sub`],
-      "og:url": `https://kaata.af${location}`,
-      "og:title": TABLES.fa[`${file}.title`],
-      "og:description": TABLES.fa[`${file}.sub`],
-      "og:image": image,
-      "og:image:secure_url": image,
-      "og:image:alt": alt,
-      "og:image:width": "960",
-      "og:image:height": "504",
-      "og:image:type": "image/png",
-      "twitter:title": TABLES.fa[`${file}.title`],
-      "twitter:description": TABLES.fa[`${file}.sub`],
-      "twitter:image": image,
-      "twitter:image:alt": alt,
-    });
+          '<link rel="canonical" href="https://kaata.af/" />',
+          [`<link rel="canonical" href="${address}" />`, ...others].join("\n    "),
+        ),
+      {
+        description: words.description,
+        "og:url": address,
+        ...(path === "/hawala" || path === "/inventory" ? sharePreview(path) : {}),
+      },
+    ).replace(root, () => `<div id="root">${content}</div>`);
+    for (const folder of [base, also]) {
+      if (folder === undefined) continue;
+      const target = `dist/_public${languageHref(folder, path === "/" ? "" : path)}`;
+      mkdirSync(target, { recursive: true });
+      writeFileSync(`${target}/index.html`, document);
+    }
   }
-  writeFileSync(
-    `dist/_public/${file}.html`,
-    document.replace(root, () => `<div id="root">${content}</div>`),
-  );
+}
+
+function sharePreview(path: "/hawala" | "/inventory") {
+  const words = pageWords("fa", path);
+  const { version, alt } = {
+    "/hawala": { version: 1, alt: "kaata. همهٔ حواله‌ها در یک دفتر. رایگان امتحان کنید" },
+    "/inventory": { version: 1, alt: "kaata. موجودی و قرض در یک دفتر. نمونه را امتحان کنید" },
+  }[path];
+  const image = `https://kaata.af/og/kaata-${path.slice(1)}-fa-v${version}.png?v=${version}`;
+  return {
+    "og:title": words.title,
+    "og:description": words.description,
+    "og:image": image,
+    "og:image:secure_url": image,
+    "og:image:alt": alt,
+    "og:image:width": "960",
+    "og:image:height": "504",
+    "og:image:type": "image/png",
+    "twitter:title": words.title,
+    "twitter:description": words.description,
+    "twitter:image": image,
+    "twitter:image:alt": alt,
+  };
 }

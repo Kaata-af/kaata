@@ -2,7 +2,6 @@
 import { mobilePayment } from "./lib/mobile-hesabpay";
 import { Component, StrictMode, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, useLocation } from "react-router-dom";
 // Self-hosted fonts (Fontsource) — bundled and served from kaata.af itself.
 // The previous render-blocking fonts.googleapis.com stylesheet white-screened
 // the page when Google was slow or unreachable, a real failure mode on
@@ -21,8 +20,8 @@ import "@fontsource/vazirmatn/600.css";
 import "@fontsource/vazirmatn/700.css";
 import { App } from "./App";
 import { MobileHesabPay } from "./pages/MobileHesabPay";
-import { I18nProvider, useI18n } from "./lib/i18n";
-import { pricingLinkLanguage } from "./lib/language";
+import { openAddress, Site } from "./Site";
+import { useI18n } from "./lib/i18n";
 import "./globals.css";
 
 // A deploy can replace a lazy route chunk while a tab still has the previous
@@ -60,10 +59,10 @@ const errorCopy = {
     home: "رفتن به صفحهٔ اصلی کاتا",
   },
   ps: {
-    title: "کاتا پرانیستل نه شو",
+    title: "کاټه پرانیستل نه شوه",
     body: "د دې پاڼې په پرانیستلو کې ستونزه وشوه. پاڼه تازه کړئ.",
     refresh: "پاڼه تازه کړئ",
-    home: "د کاتا کورپاڼې ته لاړ شئ",
+    home: "د کاټې کورپاڼې ته لاړ شئ",
   },
 } as const;
 
@@ -113,33 +112,20 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { hasError: bo
   }
 }
 
-function RoutedApp() {
-  const location = useLocation();
-  const lang = pricingLinkLanguage(location);
-  return (
-    <I18nProvider
-      pathname={location.pathname}
-      visit={lang ? { lang, key: location.key } : undefined}
-    >
-      <AppErrorBoundary>
-        <App />
-      </AppErrorBoundary>
-    </I18nProvider>
-  );
-}
-
 const root = createRoot(document.getElementById("root")!);
 if (mobilePayment) {
   document.documentElement.lang = mobilePayment.lang;
   document.documentElement.dir = mobilePayment.lang === "en" ? "ltr" : "rtl";
   document.title = "Kaata Gold";
   root.render(<MobileHesabPay payment={mobilePayment} />);
-} else {
+} else if (openAddress()) {
   root.render(
     <StrictMode>
-      <BrowserRouter>
-        <RoutedApp />
-      </BrowserRouter>
+      <Site>
+        <AppErrorBoundary>
+          <App />
+        </AppErrorBoundary>
+      </Site>
     </StrictMode>,
   );
 }

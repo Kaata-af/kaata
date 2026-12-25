@@ -1,5 +1,5 @@
 import { QRCodeSVG } from "qrcode.react";
-import { Link } from "react-router-dom";
+import { useHref } from "react-router-dom";
 import { DownloadDemo } from "../components/DownloadDemo";
 import { AppScreen } from "../components/Marketing";
 import { SiteFooter, SiteHeader } from "../components/SiteChrome";
@@ -14,6 +14,8 @@ export function Download() {
   const ios = typeof navigator !== "undefined" && /iPad|iPhone|iPod/.test(navigator.userAgent);
   const platforms = ios ? ["ios", "android"] : ["android", "ios"];
   const phone = currentPhonePlatform();
+  // The phone opens this page in the language of the computer.
+  const scan = useHref(campaignDownloadPath());
 
   return (
     <div className="marketing" lang={lang} dir={isRTL ? "rtl" : "ltr"}>
@@ -35,7 +37,7 @@ export function Download() {
           {!phone && (
             <figure className="install-qr">
               <QRCodeSVG
-                value={`https://kaata.af${campaignDownloadPath()}`}
+                value={`https://kaata.af${scan}`}
                 size={180}
                 level="M"
                 marginSize={4}
@@ -52,7 +54,7 @@ export function Download() {
         <div className="market-close">
           <h2 className="market-title">{t("download.web")}</h2>
           <p className="mb-7 mt-4 text-neutral-600">{t("download.webBody")}</p>
-          <Link reloadDocument className="market-download" to={WEB_ROUTES.workspace}>
+          <a className="market-download" href={WEB_ROUTES.workspace}>
             {t("nav.web")}
             <svg
               viewBox="0 0 24 24"
@@ -66,7 +68,7 @@ export function Download() {
             >
               <path d="M6 18 18 6M6 6h12v12" />
             </svg>
-          </Link>
+          </a>
         </div>
       </main>
       <SiteFooter />

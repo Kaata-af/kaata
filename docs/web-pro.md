@@ -21,7 +21,7 @@ The latest valid expiry across prepaid web purchases, unrevoked grants and store
 
 ## From a Gold banner to a payment
 
-In **Admin → Sponsorships**, set each Kaata Gold image to **Website**. Use [Dari](https://kaata.af/?lang=fa#pricing), [Pashto](https://kaata.af/?lang=ps#pricing) or [English](https://kaata.af/?lang=en#pricing) to match the carousel. Keep the exact query and fragment. These links show the comparison in the chosen language without changing the saved browser preference. A signed-in visitor can read it before opening checkout.
+In **Admin → Sponsorships**, set each Kaata Gold image to **Website**. Use [Dari](https://kaata.af/?lang=fa#pricing), [Pashto](https://kaata.af/?lang=ps#pricing) or [English](https://kaata.af/?lang=en#pricing) to match the carousel. Keep the exact query and fragment. These links show the comparison in the chosen language without changing a language someone already picked. On a first visit the link's language also becomes theirs, so the payment that follows is in it too. A signed-in visitor can read it before opening checkout.
 
 The updated mobile app opens its own Gold screen for these first-party banners and for cached copies of the three old Kaata Gold chat links. A tap is a request to learn about Gold. It should never create a checkout or open a purchase draft.
 

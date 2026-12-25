@@ -163,19 +163,14 @@ export function SiteHeader({
               >
                 {t(marketing ? "nav.getApp" : "nav.downloadApp")}
               </a>
+            ) : phone ? (
+              <Link to={campaignDownloadPath()}>
+                {t(marketing ? "nav.getApp" : "nav.downloadApp")}
+              </Link>
             ) : (
-              <Link
-                reloadDocument={!phone}
-                to={
-                  phone
-                    ? campaignDownloadPath()
-                    : product
-                      ? WORKSPACE_PATHS[product]
-                      : WEB_ROUTES.workspace
-                }
-              >
-                {t(phone ? (marketing ? "nav.getApp" : "nav.downloadApp") : "nav.web")}
-                {marketing && !phone && (
+              <a href={product ? WORKSPACE_PATHS[product] : WEB_ROUTES.workspace}>
+                {t("nav.web")}
+                {marketing && (
                   <svg
                     className="rtl:-scale-x-100"
                     viewBox="0 0 24 24"
@@ -189,7 +184,7 @@ export function SiteHeader({
                     <path d="M6 18 18 6M6 6h12v12" />
                   </svg>
                 )}
-              </Link>
+              </a>
             )}
           </Button>
           {marketing && (

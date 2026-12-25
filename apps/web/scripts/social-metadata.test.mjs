@@ -88,10 +88,11 @@ function evaluate(file, dependencies, globals = {}) {
   return exports;
 }
 
-test("Hawala and Inventory each serve a searchable document and dedicated Dari preview", () => {
+test("every public page is written in the language of its address", () => {
   const documents = new Map();
+  const language = evaluate("../src/lib/language.ts", {});
   const i18n = evaluate("../src/lib/i18n.tsx", {
-    "./language": evaluate("../src/lib/language.ts", {}),
+    "./language": language,
     "react/jsx-runtime": require("react/jsx-runtime"),
     react: require("react"),
   });
@@ -106,6 +107,7 @@ test("Hawala and Inventory each serve a searchable document and dedicated Dari p
     "react-dom/server": { renderToStaticMarkup: () => "" },
     "react-router-dom": {},
     "./lib/i18n": i18n,
+    "./lib/language": language,
     "./components/AppOpening": {},
     ...Object.fromEntries(
       ["Home", "Download", "Hawala", "Inventory", "Privacy", "Terms"].map((name) => [
@@ -115,59 +117,125 @@ test("Hawala and Inventory each serve a searchable document and dedicated Dari p
     ),
   });
 
-  const { en, fa } = i18n.TABLES;
-  const sitemap = readFileSync(new URL("../public/sitemap.xml", import.meta.url), "utf8");
   const config = readFileSync(new URL("../Caddyfile", import.meta.url), "utf8");
-  const htmlPaths = /@html path (.+)/.exec(config)[1];
-  for (const [slug, alt] of Object.entries({
-    hawala: "kaata. همهٔ حواله‌ها در یک دفتر. رایگان امتحان کنید",
-    inventory: "kaata. موجودی و قرض در یک دفتر. نمونه را امتحان کنید",
-  })) {
-    const page = documents.get(`dist/_public/${slug}.html`);
-    const pageTags = readTags(page);
-    const preview = `https://kaata.af/og/kaata-${slug}-fa-v1.png?v=1`;
-    const url = `https://kaata.af/${slug}`;
-    assert.ok(page.includes(`<title>${en[`${slug}.title`]}</title>`));
-    assert.ok(page.includes(`rel="canonical" href="${url}"`));
-    for (const [key, value] of Object.entries({
-      description: en[`${slug}.sub`],
-      "og:url": url,
-      "og:title": fa[`${slug}.title`],
-      "og:description": fa[`${slug}.sub`],
-      "og:image": preview,
-      "og:image:secure_url": preview,
-      "og:image:alt": alt,
-      "og:image:width": "960",
-      "og:image:height": "504",
-      "og:image:type": "image/png",
-      "twitter:title": fa[`${slug}.title`],
-      "twitter:description": fa[`${slug}.sub`],
-      "twitter:image": preview,
-      "twitter:image:alt": alt,
-    })) {
-      const values = pageTags
-        .filter((tag) => (tag.property ?? tag.name) === key)
-        .map((tag) => tag.content);
-      assert.deepEqual(values, [value], `${slug} ${key}`);
+  const sitemap = readFileSync(new URL("../public/sitemap.xml", import.meta.url), "utf8");
+  const listed = [...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map(([, url]) => url);
+  const served = (url) => documents.get("dist" + servedFile(config, new URL(url)));
+  const expected = [];
+  const previews = {
+    "/hawala": ["hawala-fa-v1.png?v=1", "kaata. همهٔ حواله‌ها در یک دفتر. رایگان امتحان کنید"],
+    "/inventory": [
+      "inventory-fa-v1.png?v=1",
+      "kaata. موجودی و قرض در یک دفتر. نمونه را امتحان کنید",
+    ],
+  };
+  for (const path of ["/", "/hawala", "/inventory", "/download"]) {
+    const plain = "https://kaata.af" + path;
+    const inside = path === "/" ? "" : path;
+    for (const [base, lang] of [
+      ["", "fa"],
+      ["/af", "fa"],
+      ["/fa", "fa"],
+      ["/ps", "ps"],
+      ["/en", "en"],
+    ]) {
+      const url = base ? "https://kaata.af" + base + inside : plain;
+      const page = served(url);
+      const canonical = lang === "fa" ? plain : url;
+      const words = i18n.pageWords(lang, path);
+      assert.ok(page.includes(`<html lang="${lang}" dir="${lang === "en" ? "ltr" : "rtl"}">`), url);
+      assert.ok(page.includes(`<title>${words.title}</title>`), url);
+      assert.ok(page.includes(`<link rel="canonical" href="${canonical}" />`), url);
+      const alternates = [...page.matchAll(/hreflang="(.*?)" href="(.*?)"/g)];
+      assert.deepEqual(Object.fromEntries(alternates.map(([, code, href]) => [code, href])), {
+        fa: plain,
+        ps: "https://kaata.af/ps" + inside,
+        en: "https://kaata.af/en" + inside,
+        "x-default": plain,
+      });
+      const meta = metadata(readTags(page));
+      assert.equal(meta.get("description"), words.description, url);
+      assert.equal(meta.get("og:url"), canonical, url);
+      checkPreviewPng(meta);
+      const own = previews[path];
+      const preview = own ? "https://kaata.af/og/kaata-" + own[0] : image;
+      for (const key of ["og:image", "og:image:secure_url", "twitter:image"])
+        assert.equal(meta.get(key), preview, `${url} ${key}`);
+      if (own) {
+        const dari = i18n.pageWords("fa", path);
+        for (const network of ["og", "twitter"]) {
+          assert.equal(meta.get(network + ":title"), dari.title);
+          assert.equal(meta.get(network + ":description"), dari.description);
+          assert.equal(meta.get(network + ":image:alt"), own[1]);
+        }
+      }
+      // With a slash at the end it is the same page.
+      if (url !== plain || inside) assert.equal(served(url + "/"), page, url);
+      if (canonical === url) expected.push(url);
     }
-    checkPreviewPng(metadata(pageTags));
-    assert.ok(
-      config
-        .replace(/\s+/g, " ")
-        .includes(`@public_${slug} { host kaata.af www.kaata.af path /${slug} /${slug}/ }`),
-    );
-    assert.ok(config.includes(`rewrite @public_${slug} /_public/${slug}.html`));
-    assert.ok(htmlPaths.includes(`/${slug} /${slug}/`));
-    assert.ok(sitemap.includes(`<loc>${url}</loc>`));
+    // Links from before the addresses had a language.
+    for (const lang of ["ps", "en"])
+      assert.equal(served(`${plain}?s=ad&lang=${lang}`), served(`https://kaata.af/${lang}${inside}`));
+    assert.equal(served(plain + "?lang=fa&fbclid=1"), served(plain));
   }
-  assert.equal(documents.get("dist/_public/home.html"), html);
-  assert.ok(documents.get("dist/_public/download.html").includes(en["download.sub"]));
-  for (const file of ["home", "download", "privacy", "terms"]) {
-    const other = metadata(readTags(documents.get(`dist/_public/${file}.html`)));
-    assert.equal(other.get("og:image"), image);
-    assert.equal(other.get("twitter:image"), image);
+  assert.deepEqual(listed.sort(), expected.sort());
+
+  for (const [path, title] of [
+    ["/privacy", "Kaata Privacy Policy"],
+    ["/terms", "Kaata Terms of Service"],
+  ]) {
+    assert.ok(served("https://kaata.af" + path).includes('<html lang="en" dir="ltr">'));
+    for (const base of ["", "/af", "/ps", "/en"]) {
+      const page = served("https://kaata.af" + base + path);
+      assert.ok(page.includes(`<title>${title}</title>`));
+      assert.ok(page.includes(`rel="canonical" href="https://kaata.af${path}"`));
+      assert.ok(!page.includes("hreflang"));
+    }
   }
+  // Anything that isn't built, and the whole admin host, gets the plain shell.
+  for (const url of [
+    "https://kaata.af/af/unknown",
+    "https://kaata.af/ps/app",
+    "https://kaata.af/i/token",
+    "https://admin.kaata.af/",
+    "http://localhost/",
+  ])
+    assert.equal(served(url), undefined, url);
+
+  const noCache = /@html path (.+)/.exec(config)[1].split(" ");
+  for (const path of ["/", "/hawala", "/download/", "/af", "/fa/hawala", "/ps/", "/en/inventory"])
+    assert.ok(noCache.some((pattern) => matchesPath(pattern, path)), path);
 });
+
+const matchesPath = (pattern, path) =>
+  pattern.endsWith("*")
+    ? path.toLowerCase().startsWith(pattern.slice(0, -1))
+    : path.toLowerCase() === pattern;
+
+// Follows the rules for public pages in the Caddyfile: the first matching
+// rewrite wins, and joining it with the site root removes double slashes.
+function servedFile(config, url) {
+  const rules = config.slice(config.indexOf("# Everything else:"));
+  const matchers = new Map(
+    [...rules.matchAll(/@(\w+) \{([^}]*)\}/g)].map(([, name, body]) => [
+      name,
+      body
+        .trim()
+        .split(/\n\s*/)
+        .map((line) => line.split(" ")),
+    ]),
+  );
+  for (const [, name, target] of rules.matchAll(/rewrite @(\w+) (\S+)/g)) {
+    const matches = matchers.get(name).every(([kind, ...values]) => {
+      if (kind === "host") return values.includes(url.hostname);
+      if (kind === "path") return values.some((pattern) => matchesPath(pattern, url.pathname));
+      assert.equal(kind, "query");
+      const [key, value] = values[0].split("=");
+      return url.searchParams.getAll(key).includes(value);
+    });
+    if (matches) return target.replace("{path}", url.pathname).replace(/\/+/g, "/");
+  }
+}
 
 test("UI language changes update document language/search copy while Persian social metadata stays fixed", () => {
   const meta = metadata();

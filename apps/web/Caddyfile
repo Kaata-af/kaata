@@ -83,36 +83,31 @@
 	# The admin host and remaining routes still use the SPA shell.
 	handle {
 		root * /srv
-		@public_home {
+		# The build writes every public page once per language: kaata.af/ps/hawala
+		# is /_public/ps/hawala/index.html. The plain address is the Dari page.
+		# Whatever wasn't built, such as a mistyped page, falls through to the SPA.
+		@english_link {
+			host kaata.af www.kaata.af
+			path / /hawala /hawala/ /inventory /inventory/ /download /download/
+			query lang=en
+		}
+		@pashto_link {
+			host kaata.af www.kaata.af
+			path / /hawala /hawala/ /inventory /inventory/ /download /download/
+			query lang=ps
+		}
+		@home {
 			host kaata.af www.kaata.af
 			path /
 		}
-		@public_hawala {
+		@pages {
 			host kaata.af www.kaata.af
-			path /hawala /hawala/
+			path /hawala /hawala/ /inventory /inventory/ /download /download/ /privacy /privacy/ /terms /terms/ /af /af/* /fa /fa/* /ps /ps/* /en /en/*
 		}
-		@public_inventory {
-			host kaata.af www.kaata.af
-			path /inventory /inventory/
-		}
-		@public_download {
-			host kaata.af www.kaata.af
-			path /download /download/
-		}
-		@public_privacy {
-			host kaata.af www.kaata.af
-			path /privacy /privacy/
-		}
-		@public_terms {
-			host kaata.af www.kaata.af
-			path /terms /terms/
-		}
-		rewrite @public_home /_public/home.html
-		rewrite @public_hawala /_public/hawala.html
-		rewrite @public_inventory /_public/inventory.html
-		rewrite @public_download /_public/download.html
-		rewrite @public_privacy /_public/privacy.html
-		rewrite @public_terms /_public/terms.html
+		rewrite @english_link /_public/en{path}/index.html
+		rewrite @pashto_link /_public/ps{path}/index.html
+		rewrite @home /_public/index.html
+		rewrite @pages /_public{path}/index.html
 		try_files {path} /index.html
 		file_server
 
@@ -126,7 +121,7 @@
 		# HTML must always be revalidated: a heuristically-cached stale page
 		# would reference hashed chunks a later deploy has deleted and
 		# white-screen until a hard refresh. Hashed assets stay immutable below.
-		@html path / /index.html /hawala /hawala/ /inventory /inventory/ /download /download/ /privacy /privacy/ /terms /terms/ /_public/*
+		@html path / /index.html /hawala /hawala/ /inventory /inventory/ /download /download/ /privacy /privacy/ /terms /terms/ /af /af/* /fa /fa/* /ps /ps/* /en /en/* /_public/*
 		header @html Cache-Control "no-cache"
 
 		# Aggressive cache for hashed asset files (Vite emits content-hashed names).

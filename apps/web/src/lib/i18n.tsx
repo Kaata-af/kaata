@@ -7,7 +7,7 @@ import {
   useMemo,
   useState,
 } from "react";
-import { detectLanguage, isRtlLanguage, type Lang } from "./language";
+import { canonicalHref, detectLanguage, isRtlLanguage, isSitePath, type Lang } from "./language";
 export type { Lang } from "./language";
 
 // Tiny home-rolled i18n for the funnel site, mirroring the mobile app's
@@ -15,9 +15,9 @@ export type { Lang } from "./language";
 // no framework. Persian follows the same Afghan-Dari vocabulary rules as
 // mobile — تلفون not تلفن, دکان not مغازه, کاتا for the product.
 //
-// Language resolution: localStorage("kaata_lang") → browser language
-// (ps → ps; fa/prs → fa) → en. The choice persists; the <html> element's lang/dir
-// follow the active language so the whole page flips to RTL for Dari and Pashto.
+// The language comes from the address (kaata.af/ps), then the saved choice, then
+// Dari. Site.tsx decides this for each visit. A choice persists, and the <html>
+// element's lang/dir follow it so the whole page flips to RTL for Dari and Pashto.
 
 const LANG_KEY = "kaata_lang";
 
@@ -842,24 +842,41 @@ const PAGE_TITLES: Record<Lang, string> = {
 
 export type TKey = keyof typeof en;
 
-function detectInitialLang(): Lang {
-  let stored: string | null = null;
+/** The title and the search description of a public page. */
+export function pageWords(lang: Lang, path: string) {
+  const page = (["download", "hawala", "inventory"] as const).find((slug) => path === "/" + slug);
+  const copy = TABLES[lang];
+  return page
+    ? { title: copy[`${page}.title`], description: copy[`${page}.sub`] }
+    : { title: PAGE_TITLES[lang], description: copy["hero.sub"] };
+}
+
+export function savedLanguage(): string | null {
   try {
-    stored = window.localStorage.getItem(LANG_KEY);
+    return window.localStorage.getItem(LANG_KEY);
   } catch {
-    // Storage can be unavailable; browser detection still works.
+    // Storage can be unavailable; the page still picks a language.
+    return null;
   }
-  const languages =
-    typeof navigator !== "undefined"
-      ? navigator.languages?.length
-        ? navigator.languages
-        : [navigator.language]
-      : [];
-  return detectLanguage(stored, languages);
+}
+
+export function saveLanguage(lang: Lang) {
+  try {
+    window.localStorage.setItem(LANG_KEY, lang);
+  } catch {
+    // per-session only
+  }
+}
+
+export function browserLanguages(): readonly string[] {
+  if (typeof navigator === "undefined") return [];
+  return navigator.languages?.length ? navigator.languages : [navigator.language];
 }
 
 type I18nValue = {
   lang: Lang;
+  /** The language part of the address, such as "/ps", or "" without one. */
+  base: string;
   setLang: (lang: Lang) => void;
   isRTL: boolean;
   t: (key: TKey, vars?: Record<string, string | number>) => string;
@@ -871,13 +888,20 @@ export function I18nProvider({
   children,
   pathname = "/",
   visit,
+  base = "",
+  initial,
+  onChoose,
 }: {
   children: ReactNode;
+  /** The page without the language part of its address. */
   pathname?: string;
   visit?: { lang: Lang; key: string };
+  base?: string;
+  initial?: Lang;
+  onChoose?: (lang: Lang) => void;
 }) {
   const [preference, setPreference] = useState<{ lang: Lang; chosenOn?: string }>(() => ({
-    lang: detectInitialLang(),
+    lang: initial ?? detectLanguage(savedLanguage(), browserLanguages()),
   }));
   // A banner only supplies a language for its own history entry. A manual
   // language change still takes precedence and persists as usual.
@@ -892,38 +916,31 @@ export function I18nProvider({
     // Workspace routes own their page-specific titles, including on language
     // changes. A parent language effect must not overwrite the auth page title.
     const path = pathname.toLowerCase().replace(/\/$/, "") || "/";
-    const page = (["download", "hawala", "inventory"] as const).find((slug) => path === "/" + slug);
-    const copy = TABLES[lang];
-    if (!/^\/app(?:\/|$)/.test(path)) {
-      document.title = page ? copy[`${page}.title`] : PAGE_TITLES[lang];
-    }
-    if (page || path === "/" || path === "/privacy" || path === "/terms") {
+    const { title, description } = pageWords(lang, path);
+    if (!/^\/app(?:\/|$)/.test(path)) document.title = title;
+    if (isSitePath(path)) {
       document
         .querySelector('link[rel="canonical"]')
-        ?.setAttribute("href", `https://kaata.af${path}`);
+        ?.setAttribute("href", canonicalHref(base, path));
     }
-    // Social previews keep the Dari copy from the prerendered document.
+    // Social previews keep the copy from the prerendered document.
     // Page title and search description still follow the visitor's UI language.
-    document
-      .querySelector('meta[name="description"]')
-      ?.setAttribute("content", page ? copy[`${page}.sub`] : copy["hero.sub"]);
-  }, [lang, pathname]);
+    document.querySelector('meta[name="description"]')?.setAttribute("content", description);
+  }, [lang, pathname, base]);
 
   const setLang = useCallback(
     (next: Lang) => {
-      try {
-        window.localStorage.setItem(LANG_KEY, next);
-      } catch {
-        // per-session only
-      }
+      saveLanguage(next);
       setPreference({ lang: next, chosenOn: visitKey });
+      onChoose?.(next);
     },
-    [visitKey],
+    [visitKey, onChoose],
   );
 
   const value = useMemo<I18nValue>(
     () => ({
       lang,
+      base,
       setLang,
       isRTL: isRtlLanguage(lang),
       t: (key, vars) => {
@@ -936,7 +953,7 @@ export function I18nProvider({
         return s;
       },
     }),
-    [lang, setLang],
+    [lang, base, setLang],
   );
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;

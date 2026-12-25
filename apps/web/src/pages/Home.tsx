@@ -26,10 +26,11 @@ const hasWebSession = () => !!getWebSession();
 const noServerSession = () => false;
 
 export function Home() {
-  const { t, lang, isRTL } = useI18n();
+  const { t, lang, isRTL, base } = useI18n();
   const signedIn = useSyncExternalStore(subscribeToSessionChange, hasWebSession, noServerSession);
   const pricingVisit = pricingLinkLanguage(useLocation());
-  const openWorkspace = signedIn && !pricingVisit;
+  // kaata.af reopens the workspace. An address with a language asks for the page.
+  const openWorkspace = signedIn && !pricingVisit && !base;
   const redirected = useRef(false);
   useEffect(() => {
     if (!openWorkspace || redirected.current) return;
