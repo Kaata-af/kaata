@@ -1,4 +1,4 @@
-import { validateTransfer, type TransferDraft } from "./mobile-domain";
+import { isMetal, validateTransfer, type TransferDraft } from "./mobile-domain";
 import { balanceMap, minorUnits } from "./web-balances";
 import { effectiveWebCreditPolicy, type WebCreditPolicy } from "./web-credit";
 import type { WebLedger, WebPerson } from "./web-ledger";
@@ -21,9 +21,42 @@ export function isTransferAccount(person: WebPerson): boolean {
   );
 }
 
+export function canWebBalanceExchange(ledger: WebLedger, person: WebPerson): boolean {
+  return (
+    canWebTransfer(ledger) &&
+    isTransferAccount(person) &&
+    ledger.enabled_currencies.filter((currency) => !isMetal(currency)).length >= 2
+  );
+}
+
 export type WebTransferReview = ReturnType<typeof reviewWebTransfer>;
 
-export function reviewWebTransfer(ledger: WebLedger, draft: TransferDraft) {
+export function reviewWebBalanceExchange(
+  ledger: WebLedger,
+  input: Omit<TransferDraft, "toId" | "exchangeSource">,
+) {
+  const balances = balanceMap(ledger.entries, ledger.people);
+  const source = balances.get(input.fromId)?.get(input.fromCurrency) ?? 0n;
+  const draft: TransferDraft =
+    source > 0n
+      ? {
+          ...input,
+          toId: input.fromId,
+          fromCurrency: input.toCurrency,
+          toCurrency: input.fromCurrency,
+          fromAmount: input.toAmount,
+          toAmount: input.fromAmount,
+          exchangeSource: "to",
+        }
+      : { ...input, toId: input.fromId, exchangeSource: "from" };
+  return reviewWebTransfer(ledger, draft, balances);
+}
+
+export function reviewWebTransfer(
+  ledger: WebLedger,
+  draft: TransferDraft,
+  balances = balanceMap(ledger.entries, ledger.people),
+) {
   if (!canWebTransfer(ledger))
     throw new WebLedgerError("Cannot transfer in this kaata.", "permission_denied");
   try {
@@ -31,7 +64,6 @@ export function reviewWebTransfer(ledger: WebLedger, draft: TransferDraft) {
   } catch {
     throw new WebLedgerError("Invalid transfer.", "invalid_transfer");
   }
-  const balances = balanceMap(ledger.entries, ledger.people);
   function account(id: string, currency: string, amount: number, direction: bigint) {
     const person = ledger.people.find((row) => row.relationship_id === id);
     if (!person || !isTransferAccount(person))
@@ -46,8 +78,20 @@ export function reviewWebTransfer(ledger: WebLedger, draft: TransferDraft) {
   }
   const from = account(draft.fromId, draft.fromCurrency, draft.fromAmount, 1n);
   const to = account(draft.toId, draft.toCurrency, draft.toAmount, -1n);
-  if (from.person.user_id === to.person.user_id)
+  if (draft.exchangeSource) {
+    const source = draft.exchangeSource === "from" ? from : to;
+    if (
+      draft.exchangeSource === "from"
+        ? source.before > -source.amount
+        : source.before < source.amount
+    )
+      throw new WebLedgerError(
+        "Enter an amount within the outstanding balance.",
+        "invalid_balance_exchange",
+      );
+  } else if (from.person.user_id === to.person.user_id) {
     throw new WebLedgerError("Choose two different customers.", "invalid_transfer");
+  }
   return { vaultID: ledger.vault_id, draft: { ...draft }, from, to };
 }
 

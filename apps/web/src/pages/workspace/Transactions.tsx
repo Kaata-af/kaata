@@ -1,10 +1,12 @@
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { useToast } from "../../components/Toast";
 import { SelectField } from "../../components/ui/select-field";
 import { formatBillDate } from "../../lib/customer-dates";
 import { useI18n } from "../../lib/i18n";
-import { billNumber, hawalaCopy } from "../../lib/mobile-domain";
+import { billNumber, cashCopy, hawalaCopy } from "../../lib/mobile-domain";
+import { WORKSPACE_PATHS } from "../../lib/web-routes";
 import { inventoryCopy } from "./inventory-copy";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
 import type { WebLedger, WebVault } from "../../lib/web-ledger";
@@ -15,7 +17,8 @@ import {
   transactionKinds,
   type Transaction,
 } from "../../lib/web-transactions";
-import { BalanceCard } from "./BalanceOverview";
+import { BalanceCard, OtherCurrencies } from "./BalanceOverview";
+import { Cashbook, type CashPlace } from "./Cashbook";
 import { FilterChip, FilterMenu, ListFooter, SearchField } from "./ListToolbar";
 import { MenuChoices } from "./MenuSheet";
 import { ReportLoading } from "./ReportControls";
@@ -35,10 +38,16 @@ import {
   type TransactionFilters,
 } from "./transactions-model";
 import { Empty, Icon, Notice } from "./WorkspaceUI";
+import type { HawalaRecord } from "../../lib/web-hawala";
 import "./Transactions.css";
 
 const pageSize = 50;
+const noHawalas: readonly HawalaRecord[] = [];
+
+// The Daybook and the Cash book read the same transactions and hawalas, so one
+// mounted component serves both pages and neither starts over when switching.
 export function Transactions({
+  page,
   ledger,
   vault,
   onDenied,
@@ -46,8 +55,10 @@ export function Transactions({
   online,
   canWrite,
   onOpenHawala,
+  onLedgerChanged,
   refreshVersion,
 }: {
+  page: "transactions" | "cashbook";
   ledger: WebLedger;
   vault: WebVault;
   onDenied: () => void;
@@ -55,6 +66,8 @@ export function Transactions({
   online: boolean;
   canWrite: boolean;
   onOpenHawala?: (id: string) => void;
+  // A sale can leave or remove a balance on a customer's account.
+  onLedgerChanged: () => void;
   refreshVersion: number;
 }) {
   const { lang } = useI18n();
@@ -65,12 +78,15 @@ export function Transactions({
   const cursor = useRef(0);
   const [records, setRecords] = useState(new Map<string, Transaction>());
   const [permissions, setPermissions] = useState<string[] | null>(null);
+  const [canReadCosts, setCanReadCosts] = useState(false);
+  const readsCosts = useRef(false);
   const [error, setError] = useState(false);
   const requestRefresh = useRef<() => void>(() => {});
   const [editor, setEditor] = useState<TransactionEditor | null>(null);
   const [filters, setFilters] = useState(allTransactions);
   const [selected, setSelected] = useState("");
-  const [cash, setCash] = useState(false);
+  const [hawalaView, setHawalaView] = useState(false);
+  const [place, setPlace] = useState<CashPlace>({ currency: ledger.default_entry_currency });
   const [limit, setLimit] = useState(pageSize);
   const today = localDateValue();
   const access = transactionAccess(vault, permissions ?? []);
@@ -79,6 +95,9 @@ export function Transactions({
   // cursors separate and never send a commission through the manual editor.
   const journal = useHawalaRows(ledger, online && access.visible, refreshVersion, onDenied);
   const complete = !!permissions && !error && !!journal.rows && !journal.error;
+  // Shops without hawalas never see the word here.
+  const hasHawalas = !!journal.rows?.length;
+  const cash = page === "transactions" && hawalaView && hasHawalas;
   const daybook = useMemo(
     () => [...records.values(), ...hawalaIncomeRows(journal.rows ?? [], lang)],
     [records, journal.rows, lang],
@@ -99,15 +118,18 @@ export function Transactions({
       }
       running = true;
       try {
-        const page = await readTransactions(
-          { session, vaultID, signal },
-          cursor.current,
-          vault.role === "owner",
-        );
+        const ctx = { session, vaultID, signal };
+        let next = await readTransactions(ctx, cursor.current, vault.role === "owner");
+        // A new grant shows or hides costs on sales that did not change.
+        const restart = next.canReadCosts !== readsCosts.current && cursor.current > 0;
+        if (restart) next = await readTransactions(ctx, 0, vault.role === "owner");
         if (signal.aborted) return;
-        if (page.rows.length) setRecords((old) => mergeTransactions(old, page.rows));
-        cursor.current = page.after;
-        setPermissions(page.permissions);
+        if (next.rows.length || restart)
+          setRecords((old) => mergeTransactions(restart ? new Map() : old, next.rows));
+        cursor.current = next.after;
+        readsCosts.current = next.canReadCosts;
+        setCanReadCosts(next.canReadCosts);
+        setPermissions(next.permissions);
         setError(false);
       } catch (cause) {
         if (signal.aborted) return;
@@ -161,6 +183,14 @@ export function Transactions({
     () => transactionsInView(daybook, currency, filters, today, lang),
     [daybook, currency, filters, today, lang],
   );
+  const others = useMemo(
+    () =>
+      [...used].flatMap((code) => {
+        const other = code !== currency && transactionsInView(daybook, code, filters, today, lang);
+        return other && other.rows.length ? [{ currency: code, amount: other.net }] : [];
+      }),
+    [daybook, used, currency, filters, today, lang],
+  );
   const hasActions = access.amend || access.delete;
   const filtered = !!(filters.query || filters.kind || filters.period !== "all");
   // Itemized sales have their own permissions and files, independent of any
@@ -179,6 +209,10 @@ export function Transactions({
     setFilters((old) => ({ ...old, ...changes }));
     setLimit(pageSize);
   }
+  function pickCurrency(code: string) {
+    setSelected(code);
+    setLimit(pageSize);
+  }
   function refresh() {
     requestRefresh.current();
   }
@@ -187,11 +221,13 @@ export function Transactions({
     setEditor(null);
     if (!row.deleted) {
       setSelected(row.currency);
+      setPlace({ date: row.date === today ? undefined : row.date, currency: row.currency });
       if (!transactionsInView([row], row.currency, filters, today, lang)?.rows.length)
         updateFilters(allTransactions);
     }
     toast.push(row.deleted ? c.deleted : c.saved, "success");
     refresh();
+    if (row.bill?.entry_id) onLedgerChanged();
   }
   function download() {
     if (!complete || !view?.rows.length) return;
@@ -210,16 +246,96 @@ export function Transactions({
   const kinds: Record<string, string> = {
     "": t.allKinds,
     ...Object.fromEntries(transactionKinds.map((kind) => [kind, t[kind]])),
-    commission: t.commission,
+    ...(hasHawalas && { commission: t.commission }),
   };
   const day = (date: string) =>
     formatBillDate(new Date(date + "T12:00:00").getTime(), lang, "gregorian");
+  // The sidebar lists these pages on wide screens. Phones keep them in reach.
+  const tabs = (
+    <nav className="workspace-segments daybook-tabs" aria-label={t.title}>
+      <Link
+        to={WORKSPACE_PATHS.transactions}
+        aria-current={page === "transactions" && !cash ? "page" : undefined}
+        onClick={() => setHawalaView(false)}
+      >
+        {t.transactions}
+      </Link>
+      <Link
+        to={WORKSPACE_PATHS.cashbook}
+        className="small-screens"
+        aria-current={page === "cashbook" ? "page" : undefined}
+      >
+        {cashCopy[lang].title}
+      </Link>
+      {hasHawalas && (
+        <Link
+          to={WORKSPACE_PATHS.transactions}
+          className={page === "cashbook" ? "small-screens" : undefined}
+          aria-current={cash ? "page" : undefined}
+          onClick={() => setHawalaView(true)}
+        >
+          {t.hawalaCash}
+        </Link>
+      )}
+    </nav>
+  );
+  const dialog = editor && (
+    <TransactionDialog
+      key={editor.action + (editor.row?.id ?? "")}
+      editor={editor}
+      ledger={ledger}
+      session={session}
+      canWrite={canWrite && online && access[editor.action]}
+      defaultCurrency={enabled.includes(currency) ? currency : ledger.default_entry_currency}
+      enabled={enabled}
+      categories={categories}
+      records={records}
+      onClose={() => setEditor(null)}
+      onSaved={saved}
+      onRefresh={refresh}
+      onDelete={
+        editor.action === "amend" && access.delete
+          ? () => setEditor({ action: "delete", row: editor.row })
+          : undefined
+      }
+    />
+  );
+  if (page === "cashbook")
+    return (
+      <>
+        <Cashbook
+          ledger={ledger}
+          vault={vault}
+          session={session}
+          place={place}
+          onPlace={setPlace}
+          transactions={records}
+          hawalas={journal.rows ?? noHawalas}
+          canReadCosts={canReadCosts}
+          inputsReady={complete}
+          inputsFailed={error || !!journal.error}
+          online={online}
+          canWrite={canWrite}
+          refreshVersion={refreshVersion}
+          refreshInputs={() => {
+            refresh();
+            journal.reload();
+          }}
+          tabs={tabs}
+          onTransactionSaved={(row) => setRecords((old) => mergeTransactions(old, [row]))}
+          onEditTransaction={setEditor}
+          onOpenHawala={onOpenHawala}
+          onDenied={onDenied}
+        />
+        {dialog}
+      </>
+    );
   return (
     <>
       <WorkspaceHeader
         id="transactions-heading"
         title={t.title}
-        hint={cash ? t.hawalaHint : t.hint}
+        hint={cash ? t.hawalaHint : hasHawalas ? t.hint : t.hintPlain}
         action={
           access.create &&
           !cash && (
@@ -250,14 +366,7 @@ export function Transactions({
       </WorkspaceHeader>
       <section className="workspace-report" aria-labelledby="transactions-heading">
         <div className="daybook">
-          <div className="workspace-segments daybook-tabs" role="group" aria-label={t.title}>
-            <button type="button" aria-pressed={!cash} onClick={() => setCash(false)}>
-              {t.transactions}
-            </button>
-            <button type="button" aria-pressed={cash} onClick={() => setCash(true)}>
-              {t.hawalaCash}
-            </button>
-          </div>
+          {tabs}
           {!cash && error && (
             <Notice error>
               {t.loadError}{" "}
@@ -356,10 +465,7 @@ export function Transactions({
                       <MenuChoices
                         title={t.type}
                         value={filters.kind}
-                        options={["", ...transactionKinds, "commission"].map((value) => ({
-                          value,
-                          label: kinds[value],
-                        }))}
+                        options={Object.entries(kinds).map(([value, label]) => ({ value, label }))}
                         onChange={(kind) => {
                           updateFilters({ kind: kind as TransactionFilters["kind"] });
                           close();
@@ -374,10 +480,7 @@ export function Transactions({
                     aria-label={c.currency}
                     value={currency}
                     dir="ltr"
-                    onValueChange={(value) => {
-                      setSelected(value);
-                      setLimit(pageSize);
-                    }}
+                    onValueChange={pickCurrency}
                     options={currencies.map((value) => ({ value, label: value }))}
                   />
                 )}
@@ -449,6 +552,7 @@ export function Transactions({
                       </div>
                     </div>
                   )}
+                  {complete && <OtherCurrencies totals={others} copy={c} onPick={pickCurrency} />}
                   <div className="workspace-list transaction-list">
                     {!view.rows.length ? (
                       <Empty icon="search" title={t.noResults} body={t.tryOther}>
@@ -476,6 +580,9 @@ export function Transactions({
                             const amount =
                               signed + money(BigInt(row.amount_minor)) + " " + row.currency;
                             const label = [t[row.kind], row.date, amount].join(" · ");
+                            const about = [!linked && row.bill?.customer, row.category].filter(
+                              Boolean,
+                            );
                             return (
                               <Fragment key={row.id}>
                                 {row.date !== visibleRows[index - 1]?.date && (
@@ -496,7 +603,13 @@ export function Transactions({
                                   </span>
                                   <div className="transaction-title">
                                     <strong>{t[row.kind]}</strong>
-                                    {row.category && <bdi>{row.category}</bdi>}
+                                    {about.length > 0 && (
+                                      <span>
+                                        {about.map((part, at) => (
+                                          <bdi key={at}>{part}</bdi>
+                                        ))}
+                                      </span>
+                                    )}
                                   </div>
                                   <div className="transaction-note">
                                     {linked && onOpenHawala ? (
@@ -585,21 +698,7 @@ export function Transactions({
         </div>
       </section>
       {media.dialog}
-      {editor && (
-        <TransactionDialog
-          editor={editor}
-          vaultID={vaultID}
-          session={session}
-          canWrite={canWrite && online && access[editor.action]}
-          defaultCurrency={enabled.includes(currency) ? currency : ledger.default_entry_currency}
-          enabled={enabled}
-          categories={categories}
-          records={records}
-          onClose={() => setEditor(null)}
-          onSaved={saved}
-          onRefresh={refresh}
-        />
-      )}
+      {dialog}
     </>
   );
 }

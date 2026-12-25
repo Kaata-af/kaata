@@ -10,9 +10,11 @@ export const WEB_ROUTES = {
 export const WORKSPACE_PATHS = {
   ledger: WEB_ROUTES.workspace,
   transactions: "/app/transactions",
+  cashbook: "/app/cashbook",
   hawala: "/app/hawala",
   dashboard: "/app/dashboard",
   inventory: "/app/inventory",
+  pos: "/app/inventory/pos",
 } as const;
 export type WorkspaceSection = keyof typeof WORKSPACE_PATHS;
 

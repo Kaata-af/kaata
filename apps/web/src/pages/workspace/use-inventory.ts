@@ -131,12 +131,21 @@ export function useInventory(vaultID: string, enabled: boolean, refreshVersion =
         : old,
     );
   }
+  function applySale(row: Transaction) {
+    setData((old) =>
+      old?.vaultID === vaultID && !old.transactionStockMilli
+        ? { ...old, transactions: mergeTransactions(old.transactions, [row]) }
+        : old,
+    );
+  }
   return {
     access,
     manageRequiresGold: plan === "free" && inventorySeatAccess(seat, true).manage,
     useRequiresGold: plan === "free" && inventorySeatAccess(seat, true).use,
     view,
     records: current?.inventory,
+    // Only when this seat can read them. An empty book is not the same thing.
+    transactions: current?.transactionStockMilli ? undefined : current?.transactions,
     permissions: current?.permissions ?? [],
     canUse:
       access.use &&
@@ -157,6 +166,7 @@ export function useInventory(vaultID: string, enabled: boolean, refreshVersion =
     accessDenied: failure === "access",
     session,
     apply,
+    applySale,
     refresh: () => request.current(),
   };
 }

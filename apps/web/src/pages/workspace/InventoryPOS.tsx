@@ -1,0 +1,1028 @@
+import { Check, ChevronsUpDown, Minus, Plus, ShoppingCart, UserPlus } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { SelectField } from "../../components/ui/select-field";
+import { useI18n } from "../../lib/i18n";
+import {
+  BILL_ITEM_LIMIT,
+  billBookCopy,
+  billNumber,
+  calculateBill,
+  formatQuantity,
+  parseExchangeRate,
+  parseQuantity,
+  productSearch,
+  sameProductCode,
+  stockTotal,
+  type BillDraft,
+  type Product,
+} from "../../lib/mobile-domain";
+import { WebApiError, type WebSession } from "../../lib/web-auth";
+import type { WebLedger, WebPerson } from "../../lib/web-ledger";
+import { WebLedgerError } from "../../lib/web-ledger-protocol";
+import { saveLinkedSale } from "../../lib/web-linked-bill";
+import {
+  saveTransaction,
+  type Transaction,
+  type TransactionChange,
+} from "../../lib/web-transactions";
+import { canCreateInWebBook } from "../../lib/web-visibility";
+import { workspaceCopy } from "./copy";
+import { HawalaAccountDialog, type HawalaAccountSeed } from "./HawalaAccountDialog";
+import { inventoryCopy } from "./inventory-copy";
+import { posCopy } from "./inventory-pos-copy";
+import {
+  addPOSProduct,
+  changePOSCurrency,
+  newPOSDraft,
+  pendingPOSKey,
+  posCartKey,
+  posCurrencies,
+  posCustomers,
+  posRate,
+  posSaleChange,
+  preparePOS,
+  readPendingPOS,
+  readPOSCart,
+  sellable,
+  setPOSRate,
+} from "./inventory-pos-model";
+import { SearchField } from "./ListToolbar";
+import { MenuSheet, usePanel } from "./MenuSheet";
+import { localDateValue, money } from "./model";
+import { SaleSummary } from "./SaleSummary";
+import { transactionsCopy } from "./transactions-copy";
+import { useMedia } from "./use-media";
+import { GoldLink, refreshWebProDisplays } from "./WebPro";
+import { WorkspaceHeader } from "./WorkspaceHeader";
+import { Empty, Icon, Notice } from "./WorkspaceUI";
+import * as Popover from "@radix-ui/react-popover";
+import "./InventoryPOS.css";
+
+const pageSize = 60;
+// Below this the cart no longer fits beside the products and opens as a sheet.
+const NARROW = "(max-width: 759px)";
+
+type Props = {
+  ledger: WebLedger;
+  session: WebSession;
+  products: Product[];
+  records?: ReadonlyMap<string, Transaction>;
+  canSell: boolean;
+  canWrite: boolean;
+  upgrade: boolean;
+  tabs: ReactNode;
+  // What to do in a shop that has nothing to sell yet.
+  start: ReactNode;
+  photo: (id: string) => ReactNode;
+  onShown: (ids: string[]) => void;
+  onSaved: (row: Transaction) => void;
+  onDenied: () => void;
+  onRefresh: () => void;
+  onRefreshLedger: () => Promise<void>;
+};
+
+export function InventoryPOS({
+  ledger,
+  session,
+  products,
+  records,
+  canSell,
+  canWrite,
+  upgrade,
+  tabs,
+  start,
+  photo,
+  onShown,
+  onSaved,
+  onDenied,
+  onRefresh,
+  onRefreshLedger,
+}: Props) {
+  const { lang } = useI18n();
+  const c = workspaceCopy[lang];
+  const t = inventoryCopy[lang];
+  const p = posCopy[lang];
+  const b = billBookCopy[lang];
+  const narrow = useMedia(NARROW);
+  const currencies = posCurrencies(ledger);
+  const pendingKey = pendingPOSKey(session.account_id, ledger.vault_id);
+  const cartKey = posCartKey(session.account_id, ledger.vault_id);
+  const [initial] = useState(() => {
+    try {
+      const pending = readPendingPOS(window.sessionStorage, pendingKey);
+      return {
+        pending,
+        unavailable: false,
+        draft: readPOSCart(window.sessionStorage, cartKey, currencies),
+      };
+    } catch {
+      return { pending: null, unavailable: true, draft: newPOSDraft(currencies[0] ?? "") };
+    }
+  });
+  const [draft, setDraft] = useState(initial.draft);
+  const [pending, setPending] = useState(initial.pending);
+  const [receipt, setReceipt] = useState<Transaction | null>(null);
+  const [replaced, setReplaced] = useState(false);
+  const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("");
+  const [limit, setLimit] = useState(pageSize);
+  const [busy, setBusy] = useState(false);
+  const [reviewCurrency, setReviewCurrency] = useState(false);
+  const [discounting, setDiscounting] = useState(!!initial.draft.discount);
+  const [cartOpen, setCartOpen] = useState(false);
+  const [adding, setAdding] = useState<HawalaAccountSeed | null>(null);
+  const sending = useRef<AbortController | null>(null);
+  useEffect(() => () => sending.current?.abort(), []);
+  useEffect(() => {
+    try {
+      if (draft.items.length) window.sessionStorage.setItem(cartKey, JSON.stringify(draft));
+      else window.sessionStorage.removeItem(cartKey);
+    } catch {
+      /* The cart still works until this page closes. */
+    }
+  }, [cartKey, draft]);
+
+  // A scanner types into the search field, so have it ready at a real keyboard.
+  const search = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (window.matchMedia("(hover: hover)").matches)
+      search.current?.querySelector("input")?.focus({ preventScroll: true });
+  }, []);
+
+  const catalog = useMemo(() => products.filter(sellable), [products]);
+  const byID = useMemo(() => new Map(catalog.map((product) => [product.id, product])), [catalog]);
+  const categories = useMemo(
+    () =>
+      [...new Set(catalog.map((product) => product.category.trim()).filter(Boolean))].sort((a, z) =>
+        a.localeCompare(z, lang),
+      ),
+    [catalog, lang],
+  );
+  const matches = useMemo(
+    () =>
+      productSearch(
+        category ? catalog.filter((product) => product.category.trim() === category) : catalog,
+        query,
+      ),
+    [catalog, category, query],
+  );
+  const shown = matches.slice(0, limit);
+  const shownKey = shown.map((product) => product.id).join(",");
+  useEffect(() => onShown(shownKey ? shownKey.split(",") : []), [shownKey, onShown]);
+  const people = useMemo(
+    () => posCustomers(ledger.people).sort((a, z) => a.name.localeCompare(z.name, lang)),
+    [ledger.people, lang],
+  );
+  const { items, subtotal, total, paid, due, discount } = calculateBill(draft);
+  // Costs follow the same rate as prices, so profit stays in one currency.
+  const foreign = [
+    ...new Set(
+      draft.items.flatMap(({ catalog: price, catalogCost: cost }) =>
+        price && (price.minor || cost?.minor) && price.currency !== draft.currency
+          ? [price.currency]
+          : [],
+      ),
+    ),
+  ];
+  const mode = draft.paid === null ? "full" : draft.payment === "unpaid" ? "unpaid" : "partial";
+  const blocked = !canSell || !!pending || busy || initial.unavailable;
+  const amount = (minor: number, code = draft.currency) => (
+    <bdi dir="ltr">
+      {money(BigInt(minor))} {code}
+    </bdi>
+  );
+
+  function confirm(row: Transaction, submitted: TransactionChange) {
+    try {
+      window.sessionStorage.removeItem(pendingKey);
+    } catch {
+      setError(p.storage);
+      return;
+    }
+    setReceipt(row);
+    setReplaced(row.mutation_id !== submitted.mutation_id || row.deleted);
+    setPending(null);
+    setError("");
+    setDraft(newPOSDraft(draft.currency, draft.rates));
+    setDiscounting(false);
+    setReviewCurrency(false);
+    onSaved(row);
+  }
+  // A refresh can bring the sale back before its own answer does.
+  useEffect(() => {
+    const row = pending && records?.get(pending.id);
+    if (canSell && !busy && pending && row) confirm(row, pending);
+  }, [pending, records, canSell, busy]);
+
+  function update(patch: Partial<BillDraft>) {
+    setDraft((current) => ({ ...current, ...patch }));
+    setError("");
+  }
+  function revise(id: string, patch: Partial<BillDraft["items"][number]>) {
+    setDraft((current) => ({
+      ...current,
+      items: current.items.map((line) => (line.productId === id ? { ...line, ...patch } : line)),
+    }));
+    setError("");
+  }
+  function step(id: string, quantity: string, by: number) {
+    const next = (parseQuantity(quantity) ?? 0) + by * 1000;
+    if (next <= 0) update({ items: draft.items.filter((line) => line.productId !== id) });
+    else if (parseQuantity(formatQuantity(next))) revise(id, { quantity: formatQuantity(next) });
+  }
+  function add(product: Product) {
+    if (blocked || sending.current) return;
+    // The next product after a finished sale starts the next sale.
+    setReceipt(null);
+    setDraft((current) => addPOSProduct(current, product, currencies));
+    setError("");
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!canSell || sending.current || initial.unavailable) return;
+    let change = pending;
+    if (!change) {
+      const prepared = preparePOS({ ...draft, date: localDateValue() }, byID, currencies, people);
+      if ("error" in prepared) {
+        setError(prepared.error === "productChanged" ? p.unavailable : b[prepared.error]);
+        return;
+      }
+      change = posSaleChange(prepared.input, records?.values());
+      try {
+        window.sessionStorage.setItem(pendingKey, JSON.stringify(change));
+      } catch {
+        setError(p.storage);
+        return;
+      }
+      setPending(change);
+    }
+    const controller = new AbortController();
+    sending.current = controller;
+    setBusy(true);
+    setError("");
+    try {
+      const ctx = { session, vaultID: ledger.vault_id, signal: controller.signal };
+      const row = await (change.bill!.entry_id
+        ? saveLinkedSale(ctx, ledger, change)
+        : saveTransaction(ctx, change));
+      if (!controller.signal.aborted) confirm(row, change);
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      let rejected: string | undefined;
+      if (cause instanceof WebApiError) {
+        if (cause.code === "pro_required") refreshWebProDisplays();
+        else if (cause.status === 401 || cause.status === 403) onDenied();
+        if ([400, 401, 403, 404, 409, 422, 426].includes(cause.status)) {
+          const messages = new Map([
+            ["credit_limit_exceeded", b.creditLimit],
+            ["bill_requires_private_customer", b.choosePrivate],
+            ["customer_missing", b.customerUnavailable],
+            ["product_missing", p.unavailable],
+            ["pro_required", c.goldRequired],
+          ]);
+          rejected =
+            messages.get(cause.code) ??
+            (cause.status === 403 ? c.forbidden : cause.status === 409 ? t.conflict : c.saveError);
+        }
+      } else if (cause instanceof WebLedgerError) {
+        if (cause.code === "permission_denied") {
+          onDenied();
+          rejected = c.forbidden;
+        } else if (cause.code === "stale_person" || cause.code === "person_read_only") {
+          rejected = b.customerUnavailable;
+        }
+      }
+      // Only a first attempt can be taken back. A retry may already be saved.
+      if (!pending && rejected) {
+        try {
+          window.sessionStorage.removeItem(pendingKey);
+          setPending(null);
+        } catch {
+          setError(p.storage);
+          return;
+        }
+        setError(rejected);
+      }
+      onRefresh();
+    } finally {
+      sending.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+
+  const header = (action?: ReactNode) => (
+    <WorkspaceHeader id="inventory-heading" title={p.pos} action={action} />
+  );
+  if ((!canSell || !catalog.length) && !pending && !receipt)
+    return (
+      <>
+        {header()}
+        <section className="workspace-report" aria-labelledby="inventory-heading">
+          {tabs}
+          <div className="workspace-list">
+            {canSell ? (
+              <Empty icon="inventory" title={t.empty} body={start ? t.emptyHint : ""}>
+                {start}
+              </Empty>
+            ) : (
+              <Empty icon="inventory" title={p.pos} body={upgrade ? p.gold : p.denied}>
+                {upgrade && <GoldLink />}
+              </Empty>
+            )}
+          </div>
+        </section>
+      </>
+    );
+
+  const count = draft.items.length;
+  const line = (item: BillDraft["items"][number], index: number) => {
+    const id = item.productId!;
+    const product = byID.get(id);
+    const quantity = parseQuantity(item.quantity);
+    const value =
+      items[index].unit_minor && quantity
+        ? stockTotal([{ ...items[index], product_id: id }])
+        : null;
+    const listed = item.catalog;
+    return (
+      <li key={id}>
+        <div className="pos-line-name">
+          <strong>
+            <bdi>{item.name}</bdi>
+            {product?.unit && (
+              <small>
+                {" · "}
+                <bdi>{product.unit}</bdi>
+              </small>
+            )}
+          </strong>
+          <span>{value === null || !Number.isFinite(value) ? "—" : amount(value)}</span>
+        </div>
+        <div className="pos-line-fields">
+          <div className="pos-stepper" role="group" aria-label={b.quantity + " · " + item.name}>
+            <button
+              type="button"
+              aria-label={quantity && quantity <= 1000 ? b.remove : p.less}
+              onClick={() => step(id, item.quantity, -1)}
+            >
+              {quantity && quantity <= 1000 ? <Icon name="trash" /> : <Minus />}
+            </button>
+            <input
+              required
+              dir="ltr"
+              inputMode="decimal"
+              maxLength={18}
+              aria-label={b.quantity + " · " + item.name}
+              value={item.quantity}
+              aria-invalid={!quantity}
+              onChange={(event) => revise(id, { quantity: event.currentTarget.value })}
+            />
+            <button
+              type="button"
+              aria-label={p.add + " · " + item.name}
+              onClick={() => step(id, item.quantity, 1)}
+            >
+              <Plus />
+            </button>
+          </div>
+          <span className="workspace-joined">
+            <input
+              required
+              dir="ltr"
+              inputMode="decimal"
+              maxLength={20}
+              placeholder="0.00"
+              aria-label={b.price + " · " + item.name}
+              value={item.price}
+              onChange={(event) =>
+                revise(id, { price: event.currentTarget.value, priceOverride: true })
+              }
+            />
+            <span>{draft.currency}</span>
+          </span>
+        </div>
+        {!product && <small role="status">{p.unavailable}</small>}
+        {!!listed?.minor && listed.currency !== draft.currency && (
+          <small>
+            {t.price} · {amount(listed.minor, listed.currency)}
+          </small>
+        )}
+        {product && quantity && product.on_hand_milli < quantity ? (
+          <small className="pos-short">{t.negativeHint}</small>
+        ) : null}
+      </li>
+    );
+  };
+
+  const checkout = receipt ? (
+    <div className="pos-done">
+      <span className="pos-done-mark" aria-hidden="true">
+        <Check />
+      </span>
+      <p className="sr-only" role="status">
+        {p.complete}
+      </p>
+      {replaced ? <p>{p.alreadyFiled}</p> : <SaleSummary sale={receipt} />}
+      <button
+        type="button"
+        className="workspace-button primary"
+        onClick={() => {
+          setReceipt(null);
+          setCartOpen(false);
+          setQuery("");
+        }}
+      >
+        {p.newSale}
+      </button>
+    </div>
+  ) : pending ? (
+    <form className="pos-done" onSubmit={(event) => void submit(event)}>
+      <h2>
+        {b.bill} <bdi dir="ltr">#{billNumber(pending.id, pending.bill)}</bdi> ·{" "}
+        {amount(pending.amount_minor, pending.currency)}
+      </h2>
+      <p role="status">{busy ? c.saving : error || p.pending}</p>
+      <button type="submit" className="workspace-button primary" disabled={busy || !canSell}>
+        {p.checkSale}
+      </button>
+    </form>
+  ) : !count ? (
+    <div className="pos-blank">
+      <ShoppingCart aria-hidden="true" />
+      <p>{p.empty}</p>
+    </div>
+  ) : (
+    <form className="pos-checkout" onSubmit={(event) => void submit(event)}>
+      <fieldset disabled={blocked}>
+        {initial.unavailable && <Notice error>{p.storage}</Notice>}
+        {count >= BILL_ITEM_LIMIT && <p role="status">{p.limit}</p>}
+        <ul className="pos-lines">{draft.items.map(line)}</ul>
+        {currencies.length > 1 && (
+          <label>
+            {b.billCurrency}
+            <SelectField
+              dir="ltr"
+              value={draft.currency}
+              options={currencies.map((code) => ({ value: code, label: code }))}
+              disabled={blocked}
+              onValueChange={(code) => {
+                if (code === draft.currency) return;
+                setDraft((current) => changePOSCurrency(current, code));
+                setReviewCurrency(true);
+                setError("");
+              }}
+            />
+            {reviewCurrency && <small role="status">{b.reviewCurrencyAmounts}</small>}
+          </label>
+        )}
+        {foreign.map((code) => {
+          const { unit, other, value: rate } = posRate(draft, code);
+          const invalid = !!rate.trim() && !parseExchangeRate(rate);
+          return (
+            <label key={code}>
+              <span>
+                {p.quoteHint.split(/(\{\w+\})/).map((part, index) =>
+                  index % 2 ? (
+                    <bdi key={index} dir="ltr">
+                      {part === "{unit}" ? "1 " + unit : other}
+                    </bdi>
+                  ) : (
+                    part
+                  ),
+                )}
+              </span>
+              <span className="workspace-joined">
+                <input
+                  dir="ltr"
+                  inputMode="decimal"
+                  maxLength={26}
+                  value={rate}
+                  aria-invalid={invalid}
+                  onChange={(event) => {
+                    const value = event.currentTarget.value;
+                    setDraft((current) => setPOSRate(current, code, value));
+                    setError("");
+                  }}
+                />
+                <span dir="ltr">{other}</span>
+              </span>
+              {invalid && <small>{p.quoteInvalid}</small>}
+            </label>
+          );
+        })}
+        <CustomerChoice
+          people={people}
+          value={draft.customerId}
+          disabled={blocked}
+          attention={due !== null && due > 0 && !draft.customerId}
+          onChange={(person) =>
+            update({ customerId: person?.user_id, customer: person?.name ?? "" })
+          }
+          onAdd={
+            canWrite && canCreateInWebBook(ledger, "person.add")
+              ? (name) => setAdding({ name, phone: "" })
+              : undefined
+          }
+        />
+        <div className="pos-choice" role="group" aria-label={b.payment}>
+          <span>{b.payment}</span>
+          <div className="workspace-segments">
+            {(["full", "partial", "unpaid"] as const).map((choice) => (
+              <button
+                key={choice}
+                type="button"
+                aria-pressed={mode === choice}
+                onClick={() =>
+                  update({
+                    payment:
+                      choice === "unpaid" ? "unpaid" : draft.payment === "bank" ? "bank" : "cash",
+                    paid: choice === "full" ? null : choice === "unpaid" ? "0" : "",
+                  })
+                }
+              >
+                {choice === "partial" ? p.partial : b[choice]}
+              </button>
+            ))}
+          </div>
+        </div>
+        {mode === "partial" && (
+          <label>
+            {b.advance}
+            <span className="workspace-joined">
+              <input
+                autoFocus
+                required
+                dir="ltr"
+                inputMode="decimal"
+                maxLength={20}
+                placeholder="0.00"
+                value={draft.paid ?? ""}
+                onChange={(event) => update({ paid: event.currentTarget.value })}
+              />
+              <span dir="ltr">{draft.currency}</span>
+            </span>
+          </label>
+        )}
+        {mode !== "unpaid" && (
+          <div className="pos-choice" role="group" aria-label={p.method}>
+            <span>{p.method}</span>
+            <div className="workspace-segments">
+              {(["cash", "bank"] as const).map((choice) => (
+                <button
+                  key={choice}
+                  type="button"
+                  aria-pressed={(draft.payment === "bank" ? "bank" : "cash") === choice}
+                  onClick={() => update({ payment: choice })}
+                >
+                  {choice === "cash" ? b.cash : p.bank}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {discounting ? (
+          <label>
+            {b.discount}
+            <span className="workspace-joined">
+              <input
+                autoFocus
+                dir="ltr"
+                inputMode="decimal"
+                maxLength={20}
+                placeholder="0"
+                value={draft.discount}
+                aria-invalid={discount === null || total === null}
+                onChange={(event) => update({ discount: event.currentTarget.value })}
+              />
+              <SelectField
+                dir="ltr"
+                aria-label={b.discount + " · " + c.currency}
+                value={draft.percent ? "percent" : "amount"}
+                disabled={blocked}
+                onValueChange={(value) => update({ percent: value === "percent" })}
+                options={[
+                  { value: "amount", label: draft.currency },
+                  { value: "percent", label: "%" },
+                ]}
+              />
+            </span>
+          </label>
+        ) : (
+          <button
+            type="button"
+            className="workspace-inline-link pos-discount"
+            onClick={() => setDiscounting(true)}
+          >
+            {p.discount}
+          </button>
+        )}
+      </fieldset>
+      <footer className="pos-total">
+        <dl>
+          {!!discount && Number.isFinite(subtotal) && (
+            <>
+              <div>
+                <dt>{b.subtotal}</dt>
+                <dd>{amount(subtotal)}</dd>
+              </div>
+              <div>
+                <dt>{b.discount}</dt>
+                <dd>
+                  <bdi dir="ltr">
+                    −{money(BigInt(discount))} {draft.currency}
+                  </bdi>
+                </dd>
+              </div>
+            </>
+          )}
+          <div className="pos-total-sum">
+            <dt>{b.total}</dt>
+            <dd>{total === null ? "—" : amount(total)}</dd>
+          </div>
+          {!!due && (
+            <>
+              <div>
+                <dt>{b.paid}</dt>
+                <dd>{amount(paid ?? 0)}</dd>
+              </div>
+              <div>
+                <dt>{b.due}</dt>
+                <dd>{amount(due)}</dd>
+              </div>
+            </>
+          )}
+        </dl>
+        {!!due && !draft.customerId && <p>{b.choosePrivate}</p>}
+        {error && (
+          <p className="workspace-form-error" role="alert">
+            {error}
+          </p>
+        )}
+        <button className="workspace-button primary" type="submit" disabled={blocked}>
+          {busy ? c.saving : b.completeSale}
+        </button>
+      </footer>
+    </form>
+  );
+  const cartTitle = (
+    <>
+      {receipt ? p.complete : p.cart}
+      {!receipt && count > 0 && <span className="workspace-tally">{count}</span>}
+    </>
+  );
+  const clear = !receipt && !pending && count > 0 && (
+    <button
+      type="button"
+      className="workspace-button ghost small"
+      disabled={blocked}
+      onClick={() => {
+        setDraft(newPOSDraft(draft.currency, draft.rates));
+        setDiscounting(false);
+        setReviewCurrency(false);
+        setError("");
+      }}
+    >
+      {p.clear}
+    </button>
+  );
+
+  return (
+    <>
+      {header(
+        narrow && (count > 0 || pending || receipt) && (
+          <button
+            type="button"
+            className="workspace-button primary pos-open"
+            aria-haspopup="dialog"
+            onClick={() => setCartOpen(true)}
+          >
+            <ShoppingCart aria-hidden="true" />
+            <span>{receipt ? p.complete : pending ? p.checkSale : p.cart}</span>
+            {!receipt && !pending && (
+              <>
+                <span className="workspace-count">{count}</span>
+                {total !== null && <span className="pos-open-total">{amount(total)}</span>}
+              </>
+            )}
+          </button>
+        ),
+      )}
+      <section className="workspace-report" aria-labelledby="inventory-heading">
+        {tabs}
+        <div className="pos">
+          <div className="pos-products">
+            <div
+              ref={search}
+              className="pos-search"
+              onKeyDown={(event) => {
+                if (event.key !== "Enter" || !query.trim()) return;
+                // A barcode scanner types the code and presses Enter.
+                const exact = [...matches, ...catalog].find((product) =>
+                  sameProductCode(product.sku, query),
+                );
+                const product = exact ?? (matches.length === 1 ? matches[0] : undefined);
+                if (!product) return;
+                add(product);
+                setQuery("");
+              }}
+            >
+              <SearchField
+                label={p.scan}
+                value={query}
+                onChange={(value) => {
+                  setQuery(value);
+                  setLimit(pageSize);
+                }}
+              />
+            </div>
+            {categories.length > 1 && (
+              <div
+                className="pos-categories"
+                role="group"
+                aria-label={transactionsCopy[lang].category}
+              >
+                {["", ...categories].map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={category === value}
+                    onClick={() => {
+                      setCategory(value);
+                      setLimit(pageSize);
+                    }}
+                  >
+                    <bdi>{value || p.all}</bdi>
+                  </button>
+                ))}
+              </div>
+            )}
+            {shown.length ? (
+              <ul className="pos-tiles" role="list">
+                {shown.map((product) => {
+                  const inCart = draft.items.find((item) => item.productId === product.id);
+                  return (
+                    <li key={product.id}>
+                      <button
+                        type="button"
+                        disabled={blocked || (!inCart && count >= BILL_ITEM_LIMIT)}
+                        aria-label={`${p.add} · ${product.name}`}
+                        data-in-cart={!!inCart || undefined}
+                        onClick={() => add(product)}
+                      >
+                        {photo(product.id)}
+                        <strong>
+                          <bdi>{product.name}</bdi>
+                        </strong>
+                        <span>
+                          {product.price_minor > 0 && amount(product.price_minor, product.currency)}
+                        </span>
+                        <small data-short={product.on_hand_milli <= 0 || undefined}>
+                          {p.stock.split("{count}").flatMap((part, index) =>
+                            index
+                              ? [
+                                  <bdi key="count" dir="ltr">
+                                    {formatQuantity(product.on_hand_milli)}
+                                  </bdi>,
+                                  part,
+                                ]
+                              : [part],
+                          )}
+                        </small>
+                        {inCart && (
+                          <span className="pos-badge">
+                            <bdi dir="ltr">{inCart.quantity}</bdi>
+                          </span>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <div className="workspace-list">
+                <Empty title={t.noResults} body="" icon="search" />
+              </div>
+            )}
+            {matches.length > limit && (
+              <button
+                type="button"
+                className="workspace-button"
+                onClick={() => setLimit((value) => value + pageSize)}
+              >
+                {transactionsCopy[lang].more}
+              </button>
+            )}
+          </div>
+          {!narrow && (
+            <aside className="pos-cart workspace-form" aria-labelledby="pos-cart">
+              <header>
+                <h2 id="pos-cart">{cartTitle}</h2>
+                {clear}
+              </header>
+              {checkout}
+            </aside>
+          )}
+        </div>
+      </section>
+      {narrow && cartOpen && (count > 0 || pending || receipt) && (
+        <CartSheet
+          title={cartTitle}
+          extra={clear}
+          busy={busy}
+          onClose={() => {
+            setCartOpen(false);
+            setReceipt(null);
+          }}
+        >
+          {checkout}
+        </CartSheet>
+      )}
+      {adding && (
+        <HawalaAccountDialog
+          side="customer"
+          seed={adding}
+          ledger={ledger}
+          canAdd={canWrite}
+          onRefresh={onRefreshLedger}
+          onClose={() => setAdding(null)}
+          onSelect={(person) => {
+            update({ customerId: person.user_id, customer: person.name });
+            setAdding(null);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function CartSheet({
+  title,
+  extra,
+  busy,
+  onClose,
+  children,
+}: {
+  title: ReactNode;
+  extra: ReactNode;
+  busy: boolean;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const close = workspaceCopy[useI18n().lang].close;
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const node = dialog.current!;
+    node.showModal();
+    return () => node.close();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="workspace-dialog pos-sheet"
+      aria-labelledby="pos-sheet-title"
+      // The cart is kept, so a drag or a tap outside never loses anything.
+      data-keep={busy}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) onClose();
+      }}
+    >
+      <div className="workspace-dialog-heading">
+        <h2 id="pos-sheet-title">{title}</h2>
+        {extra}
+        <button
+          type="button"
+          className="workspace-icon-button"
+          aria-label={close}
+          disabled={busy}
+          onClick={onClose}
+        >
+          <Icon name="close" />
+        </button>
+      </div>
+      {children}
+    </dialog>
+  );
+}
+
+// Everyone with a private account, plus walk-in customers and new ones.
+function CustomerChoice({
+  people,
+  value,
+  disabled,
+  attention,
+  onChange,
+  onAdd,
+}: {
+  people: readonly WebPerson[];
+  value?: string;
+  disabled: boolean;
+  attention: boolean;
+  onChange: (person: WebPerson | null) => void;
+  onAdd?: (name: string) => void;
+}) {
+  const { lang } = useI18n();
+  const b = billBookCopy[lang];
+  const p = posCopy[lang];
+  const panel = usePanel();
+  const [query, setQuery] = useState("");
+  const chosen = people.find((person) => person.user_id === value);
+  const term = query.trim().toLocaleLowerCase(lang);
+  const digits = term.replace(/\D/g, "");
+  const matches = people.filter(
+    (person) =>
+      person.name.toLocaleLowerCase(lang).includes(term) ||
+      (digits.length > 2 && person.phone_e164?.includes(digits.replace(/^0+/, ""))),
+  );
+  const choose = (person: WebPerson | null) => {
+    panel.dismiss();
+    onChange(person);
+  };
+  return (
+    <div className="pos-choice">
+      <span>{b.customer}</span>
+      <MenuSheet
+        label={b.chooseAccount}
+        panel={{
+          ...panel,
+          change: (open) => {
+            if (open) setQuery("");
+            panel.change(open);
+          },
+        }}
+        align="start"
+        className="pos-customers"
+        trigger={
+          <Popover.Trigger asChild>
+            <button
+              type="button"
+              ref={panel.button}
+              className="workspace-button pos-customer"
+              data-attention={attention || undefined}
+              disabled={disabled}
+            >
+              <bdi>{chosen?.name ?? b.walkIn}</bdi>
+              <ChevronsUpDown aria-hidden="true" />
+            </button>
+          </Popover.Trigger>
+        }
+      >
+        <SearchField label={b.accountSearch} value={query} onChange={setQuery} />
+        <div className="pos-customer-list">
+          {!term && (
+            <button
+              type="button"
+              className="nav-menu-row"
+              aria-pressed={!chosen}
+              onClick={() => choose(null)}
+            >
+              <span className="nav-menu-text">{b.walkIn}</span>
+              {!chosen && <Check />}
+            </button>
+          )}
+          {matches.slice(0, 80).map((person) => (
+            <button
+              key={person.user_id}
+              type="button"
+              className="nav-menu-row"
+              aria-pressed={person.user_id === value}
+              onClick={() => choose(person)}
+            >
+              <span className="nav-menu-text">
+                <bdi>{person.name}</bdi>
+                {person.phone_e164 && (
+                  <small>
+                    <bdi dir="ltr">{person.phone_e164}</bdi>
+                  </small>
+                )}
+              </span>
+              {person.user_id === value && <Check />}
+            </button>
+          ))}
+        </div>
+        {onAdd && (
+          <button
+            type="button"
+            className="nav-menu-row nav-create"
+            onClick={() => {
+              panel.dismiss();
+              onAdd(query.trim());
+            }}
+          >
+            <UserPlus />
+            <span className="nav-menu-text">
+              {p.newCustomer}
+              {query.trim() && (
+                <small>
+                  <bdi>{query.trim()}</bdi>
+                </small>
+              )}
+            </span>
+          </button>
+        )}
+      </MenuSheet>
+    </div>
+  );
+}

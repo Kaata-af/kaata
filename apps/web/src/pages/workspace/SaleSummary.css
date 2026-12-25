@@ -1,0 +1,62 @@
+/* A receipt: the bill, its lines, then the totals. */
+.sale-summary {
+  display: grid;
+  min-width: 0;
+  border: 1px solid var(--workspace-line);
+  border-radius: 12px;
+  background: #fff;
+  font-size: 14px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+.sale-summary > * {
+  margin: 0;
+  padding: 12px 16px;
+}
+.sale-summary > * + * {
+  border-block-start: 1px dashed #d4d4d4;
+}
+.sale-summary > p {
+  display: grid;
+}
+.sale-summary > p strong {
+  font-weight: 600;
+}
+.sale-summary > p span,
+.sale-summary small,
+.sale-summary dt {
+  color: var(--workspace-muted);
+}
+.sale-summary > p span,
+.sale-summary small {
+  font-size: 13px;
+}
+.sale-summary ul,
+.sale-summary dl {
+  display: grid;
+  gap: 6px;
+}
+.sale-summary ul {
+  list-style: none;
+}
+.sale-summary li,
+.sale-summary dl > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sale-summary li > bdi,
+.sale-summary dd {
+  flex: none;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.sale-summary-total {
+  color: var(--workspace-ink);
+  font-size: 16px;
+  font-weight: 600;
+}
+.sale-summary-total dt {
+  color: inherit;
+}

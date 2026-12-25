@@ -1,9 +1,18 @@
 import { useContext, useEffect, useRef, useState, type FormEvent } from "react";
-import { isMetal, metalUnitLabel } from "../../lib/mobile-domain";
+import {
+  billBookCopy,
+  cashCopy,
+  isMetal,
+  metalUnitLabel,
+  type ReceiptMethod,
+} from "../../lib/mobile-domain";
 import { GoldLink, refreshWebProDisplays, WebProAccess } from "./WebPro";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
+import type { WebLedger } from "../../lib/web-ledger";
+import { WebLedgerError } from "../../lib/web-ledger-protocol";
+import { saveLinkedSale } from "../../lib/web-linked-bill";
 import {
   confirmsTransaction,
   saveTransaction,
@@ -19,16 +28,24 @@ import { amountInput, localDateValue, minorUnits, money } from "./model";
 import { transactionsCopy } from "./transactions-copy";
 import { incoming } from "./transactions-model";
 import { AmountLabel, Icon } from "./WorkspaceUI";
+import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
+import { SaleSummary } from "./SaleSummary";
 import { useStockPicker } from "./StockPicker";
 import { inventoryCopy } from "./inventory-copy";
+import { posCopy } from "./inventory-pos-copy";
 
 export type TransactionEditor =
-  | { action: "create"; row: null }
+  | {
+      action: "create";
+      row: null;
+      // The Cash book starts an entry on the day and in the drawer it shows.
+      preset?: { kind: TransactionKind; date: string; currency: string };
+    }
   | { action: "amend" | "delete"; row: Transaction };
 
 export function TransactionDialog({
   editor,
-  vaultID,
+  ledger,
   session,
   canWrite,
   defaultCurrency,
@@ -38,9 +55,10 @@ export function TransactionDialog({
   onClose,
   onSaved,
   onRefresh,
+  onDelete,
 }: {
   editor: TransactionEditor;
-  vaultID: string;
+  ledger: WebLedger;
   session: WebSession;
   canWrite: boolean;
   defaultCurrency: string;
@@ -50,6 +68,7 @@ export function TransactionDialog({
   onClose: () => void;
   onSaved: (row: Transaction) => void;
   onRefresh: () => void;
+  onDelete?: () => void;
 }) {
   const { lang } = useI18n();
   const c = workspaceCopy[lang];
@@ -57,13 +76,22 @@ export function TransactionDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const sending = useRef<AbortController | null>(null);
   const { row, action } = editor;
+  const preset = editor.action === "create" ? editor.preset : undefined;
+  const vaultID = ledger.vault_id;
   const deleting = action === "delete";
-  const [kind, setKind] = useState<TransactionKind>(row?.kind ?? "sale");
-  const [currency, setCurrency] = useState(row?.currency ?? defaultCurrency);
+  // A bill fixes what was sold and for how much. A balance left on a
+  // customer's account also fixes the day, because its tally carries it.
+  const billed = !!row?.bill;
+  const linked = !!row?.bill?.entry_id;
+  const [kind, setKind] = useState<TransactionKind>(row?.kind ?? preset?.kind ?? "sale");
+  const [currency, setCurrency] = useState(row?.currency ?? preset?.currency ?? defaultCurrency);
+  const [method, setMethod] = useState<ReceiptMethod | null>(
+    row ? (row.payment_method ?? null) : "cash",
+  );
   const [amount, setAmount] = useState(
     row ? money(BigInt(row.amount_minor)).replaceAll(",", "") : "",
   );
-  const [date, setDate] = useState(() => row?.date ?? localDateValue());
+  const [date, setDate] = useState(() => row?.date ?? preset?.date ?? localDateValue());
   const [category, setCategory] = useState(row?.category ?? "");
   const [note, setNote] = useState(row?.note ?? "");
   const [busy, setBusy] = useState(false);
@@ -84,7 +112,7 @@ export function TransactionDialog({
   const disabled = !canWrite || stale || busy;
   const locked = disabled || !!retry;
   const stock = useStockPicker({
-    vaultID: deleting ? "" : vaultID,
+    vaultID: deleting || billed ? "" : vaultID,
     source: {
       kind: "transaction",
       original: row?.stock,
@@ -115,7 +143,8 @@ export function TransactionDialog({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (disabled || sending.current || needsGold) return;
-    if (!deleting && !retry && stock.invalid) return setError(inventoryCopy[lang].invalid);
+    if (!deleting && !billed && !retry && stock.invalid)
+      return setError(inventoryCopy[lang].invalid);
     const normalized = amountInput(amount);
     if (!normalized) return setError(c.amountInvalid);
     if (!validTransactionDate(date)) return setError(t.invalidDate);
@@ -135,7 +164,11 @@ export function TransactionDialog({
                 date,
                 category: category.trim(),
                 note: note.trim(),
-                ...(stock.lines.length || row?.stock?.length ? { stock: stock.lines } : {}),
+                ...(method && !isMetal(currency) ? { payment_method: method } : {}),
+                // Left out, the server keeps the products the bill names.
+                ...(!billed && (stock.lines.length || row?.stock?.length)
+                  ? { stock: stock.lines }
+                  : {}),
               },
         );
     } catch {
@@ -147,12 +180,20 @@ export function TransactionDialog({
     setBusy(true);
     setError("");
     try {
-      const saved = await saveTransaction({ session, vaultID, signal: controller.signal }, change);
+      const ctx = { session, vaultID, signal: controller.signal };
+      const saved = await (deleting && linked
+        ? saveLinkedSale(ctx, ledger, change)
+        : saveTransaction(ctx, change));
       if (!controller.signal.aborted) onSaved(saved);
     } catch (cause) {
       if (controller.signal.aborted) return;
       const status = cause instanceof WebApiError ? cause.status : 0;
-      if (cause instanceof WebApiError && cause.code === "pro_required") {
+      if (cause instanceof WebLedgerError || (linked && deleting && status === 422)) {
+        // The customer's own tally refused, for example after settling up.
+        setRetry(null);
+        setError(billBookCopy[lang].balanceLocked);
+        onRefresh();
+      } else if (cause instanceof WebApiError && cause.code === "pro_required") {
         setError(c.goldRequired);
         refreshWebProDisplays();
       } else if (status === 409) {
@@ -189,7 +230,15 @@ export function TransactionDialog({
     >
       <form onSubmit={submit}>
         <div className="workspace-dialog-heading">
-          <h2 id="transaction-title">{deleting ? t.deleteTitle : row ? t.edit : t.add}</h2>
+          <h2 id="transaction-title">
+            {deleting
+              ? t.deleteTitle
+              : row
+                ? t.edit
+                : preset
+                  ? cashCopy[lang][incoming(preset.kind) ? "cashIn" : "cashOut"]
+                  : t.add}
+          </h2>
           <button
             type="button"
             className="workspace-icon-button"
@@ -202,82 +251,110 @@ export function TransactionDialog({
         </div>
         {deleting && row ? (
           <>
-            <strong>
-              {t[row.kind]} ·{" "}
-              <bdi dir="ltr">
-                {money(BigInt(row.amount_minor))} {row.currency}
-              </bdi>{" "}
-              · <bdi dir="ltr">{row.date}</bdi>
-            </strong>
+            {billed ? (
+              <SaleSummary sale={row} />
+            ) : (
+              <strong>
+                {t[row.kind]} ·{" "}
+                <bdi dir="ltr">
+                  {money(BigInt(row.amount_minor))} {row.currency}
+                </bdi>{" "}
+                · <bdi dir="ltr">{row.date}</bdi>
+              </strong>
+            )}
             {row.category && <p dir="auto">{row.category}</p>}
             {row.note && <p dir="auto">{row.note}</p>}
             <p className="workspace-dialog-description">{t.deleteHint}</p>
             {!!row.stock?.length && (
               <p className="workspace-dialog-description">{inventoryCopy[lang].deleteHint}</p>
             )}
+            {linked && (
+              <p className="workspace-dialog-description">{billBookCopy[lang].removeDebt}</p>
+            )}
           </>
         ) : (
           <fieldset disabled={locked}>
-            <div className="transaction-kinds" role="group" aria-label={t.type}>
-              {transactionKinds.map((value) => (
-                <button
-                  key={value}
-                  type="button"
-                  className={`workspace-button ${kind === value ? (incoming(value) ? "received" : "gave") : ""}`}
-                  aria-pressed={kind === value}
-                  disabled={stock.locked && kind !== value}
-                  onClick={() => setKind(value)}
-                >
-                  <Icon name={incoming(value) ? "down" : "up"} />
-                  {t[value]}
-                </button>
-              ))}
-            </div>
-            <div className="transaction-amount">
-              <label htmlFor="transaction-amount">
-                <AmountLabel currency={chooseCurrency ? undefined : metalUnitLabel(currency)}>
-                  {c.amount}
-                </AmountLabel>
-              </label>
-              <div className="workspace-joined">
+            {billed && row && (
+              <>
+                <SaleSummary sale={row} />
+                <small>{t.billed}</small>
+              </>
+            )}
+            {!billed && (
+              <>
+                <div className="transaction-kinds" role="group" aria-label={t.type}>
+                  {transactionKinds.map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      className={`workspace-button ${kind === value ? (incoming(value) ? "received" : "gave") : ""}`}
+                      aria-pressed={kind === value}
+                      disabled={stock.locked && kind !== value}
+                      onClick={() => setKind(value)}
+                    >
+                      <Icon name={incoming(value) ? "down" : "up"} />
+                      {t[value]}
+                    </button>
+                  ))}
+                </div>
+                <div className="transaction-amount">
+                  <label htmlFor="transaction-amount">
+                    <AmountLabel currency={chooseCurrency ? undefined : metalUnitLabel(currency)}>
+                      {c.amount}
+                    </AmountLabel>
+                  </label>
+                  <div className="workspace-joined">
+                    <input
+                      id="transaction-amount"
+                      autoFocus
+                      required
+                      dir="ltr"
+                      type="text"
+                      inputMode="decimal"
+                      maxLength={24}
+                      placeholder="0.00"
+                      value={amount}
+                      onChange={(event) => stock.manualAmount(event.target.value)}
+                    />
+                    {chooseCurrency && (
+                      <SelectField
+                        dir="ltr"
+                        aria-label={c.currency}
+                        disabled={locked || stock.locked}
+                        value={currency}
+                        onValueChange={setCurrency}
+                        options={currencies.map((code) => ({ value: code, label: code }))}
+                      />
+                    )}
+                  </div>
+                </div>
+                {stock.picker}
+              </>
+            )}
+            {!isMetal(currency) && (!row?.bill || row.bill.paid_minor > 0) && (
+              <ReceiptMethodPicker
+                label={posCopy[lang].method}
+                hint={t.methodHint}
+                value={method}
+                disabled={locked}
+                onChange={(next) => setMethod(next ?? method)}
+              />
+            )}
+            {!linked && (
+              <label>
+                {c.date}
                 <input
-                  id="transaction-amount"
-                  autoFocus
                   required
                   dir="ltr"
-                  type="text"
-                  inputMode="decimal"
-                  maxLength={24}
-                  placeholder="0.00"
-                  value={amount}
-                  onChange={(event) => stock.manualAmount(event.target.value)}
+                  type="date"
+                  min="1900-01-01"
+                  max="9999-12-31"
+                  value={date}
+                  onChange={(event) => setDate(event.target.value)}
                 />
-                {chooseCurrency && (
-                  <SelectField
-                    dir="ltr"
-                    aria-label={c.currency}
-                    disabled={locked || stock.locked}
-                    value={currency}
-                    onValueChange={setCurrency}
-                    options={currencies.map((code) => ({ value: code, label: code }))}
-                  />
-                )}
-              </div>
-            </div>
-            {stock.picker}
-            <label>
-              {c.date}
-              <input
-                required
-                dir="ltr"
-                type="date"
-                min="1900-01-01"
-                max="9999-12-31"
-                value={date}
-                onChange={(event) => setDate(event.target.value)}
-              />
-              {lang !== "en" && <small>{c.dateHint}</small>}
-            </label>
+                {lang !== "en" && <small>{c.dateHint}</small>}
+              </label>
+            )}
             <label>
               {t.optional}
               <input
@@ -314,6 +391,17 @@ export function TransactionDialog({
           </p>
         )}
         <div className="workspace-dialog-footer">
+          {onDelete && !locked && (
+            <button
+              type="button"
+              className="workspace-button collapsible footer-remove"
+              title={c.delete}
+              onClick={onDelete}
+            >
+              <Icon name="trash" />
+              <span className="workspace-button-text">{c.delete}</span>
+            </button>
+          )}
           <button type="button" onClick={onClose} disabled={busy} className="workspace-button">
             {stale ? c.close : c.cancel}
           </button>

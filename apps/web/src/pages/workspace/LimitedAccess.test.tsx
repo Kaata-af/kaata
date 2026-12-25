@@ -182,10 +182,7 @@ test("only an active owner can set income and inventory access within each membe
     assert.doesNotMatch(render({ ...book, role }), /Daybook/);
     assert.doesNotMatch(render({ ...book, role }), /Inventory access ·/);
   }
-  assert.doesNotMatch(
-    render({ ...book, role: "owner", archived_at_ms: 100 }),
-    /Daybook/,
-  );
+  assert.doesNotMatch(render({ ...book, role: "owner", archived_at_ms: 100 }), /Daybook/);
 });
 
 test("customer languages list existing preferences first and keep large books searchable", () => {
@@ -330,6 +327,39 @@ test("the transfer draft offers private accounts and review before recording", (
   assert.match(metalOnly, /type="submit"[^>]*disabled=""[^>]*>Review transfer/);
 });
 
+test("the balance conversion draft keeps one customer and requires two cash denominations", () => {
+  function render(enabled_currencies: string[]) {
+    return renderToStaticMarkup(
+      <MemoryRouter>
+        <I18nProvider>
+          <WebProAccess.Provider value="active">
+            <TransferDialog
+              ledger={{ ...book, enabled_currencies, people: [person] }}
+              initialFrom={person}
+              conversion
+              canWrite
+              onRefresh={async () => {}}
+              onClose={() => {}}
+            />
+          </WebProAccess.Provider>
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+  }
+  const draft = render(["AFN", "USD", "AUM"]);
+  assert.match(draft, /Convert balance/);
+  assert.match(draft, /Private customer/);
+  assert.match(draft, /Original currency · Amount/);
+  assert.match(draft, /Replacement currency · Amount/);
+  assert.match(draft, /No cash moves/);
+  assert.match(draft, /type="submit"[^>]*>Review</);
+  assert.doesNotMatch(draft, /Choose destination account|Record conversion|AUM|Swap accounts/);
+  assert.equal(draft.match(/inputMode="decimal"/gi)?.length, 2);
+  const unavailable = render(["AFN", "AUM"]);
+  assert.match(unavailable, /two enabled cash currencies/);
+  assert.doesNotMatch(unavailable, /type="submit"|Kaata Gold/);
+});
+
 test("a one-currency tally shows its unit in Amount and preserves historical choices on edit", () => {
   const render = (ledger: WebLedger, currency?: string) =>
     renderToStaticMarkup(
@@ -351,7 +381,10 @@ test("a one-currency tally shows its unit in Amount and preserves historical cho
   const single = render(book);
   assert.match(single, /Amount <bdi dir="ltr">\(AFN\)<\/bdi>/);
   assert.doesNotMatch(single, /workspace-currency-picker/);
-  assert.match(render({ ...book, enabled_currencies: ["AFN", "USD"] }), /workspace-currency-picker/);
+  assert.match(
+    render({ ...book, enabled_currencies: ["AFN", "USD"] }),
+    /workspace-currency-picker/,
+  );
   const historical = render(book, "USD");
   assert.match(historical, /workspace-currency-picker/);
   assert.match(historical, /<summary[^>]*><bdi>USD<\/bdi>/);

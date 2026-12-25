@@ -21,6 +21,8 @@ const copy = {
   en: {
     sender: "New sender account",
     recipient: "New recipient account",
+    customer: "New customer",
+    saleHint: "The customer stays in your Kaata even if you don’t finish the sale.",
     hint: "The account stays in your Kaata even if you cancel the hawala. Saving it won’t change any balances.",
     phone: "Use an Afghan mobile number or include the country code.",
     save: "Save and select",
@@ -29,6 +31,8 @@ const copy = {
   fa: {
     sender: "حساب جدید فرستنده",
     recipient: "حساب جدید گیرنده",
+    customer: "مشتری جدید",
+    saleHint: "حتی اگر فروش را تمام نکنید، مشتری در کاتای شما می‌ماند.",
     hint: "حتی اگر حواله را لغو کنید، حساب در کاتای شما می‌ماند. ثبت حساب بیلانس را تغییر نمی‌دهد.",
     phone: "شمارهٔ موبایل افغانستان یا شماره با کد کشور را بنویسید.",
     save: "ثبت و انتخاب",
@@ -37,6 +41,8 @@ const copy = {
   ps: {
     sender: "د لېږونکي نوی حساب",
     recipient: "د اخیستونکي نوی حساب",
+    customer: "نوی پېرېدونکی",
+    saleHint: "که پلور بشپړ نه هم کړئ، پېرېدونکی مو په کاتا کې پاتې کېږي.",
     hint: "که حواله لغوه هم کړئ، حساب مو په کاتا کې پاتې کېږي. د حساب ثبتول بیلانس نه بدلوي.",
     phone: "د افغانستان د موبایل شمېره یا د هېواد له کوډ سره شمېره ولیکئ.",
     save: "ثبت او ټاکل",
@@ -78,7 +84,7 @@ export function HawalaAccountDialog({
   onClose,
   onSelect,
 }: {
-  side: "sender" | "recipient";
+  side: "sender" | "recipient" | "customer";
   seed: HawalaAccountSeed;
   ledger: WebLedger;
   canAdd: boolean;
@@ -211,7 +217,9 @@ export function HawalaAccountDialog({
             />
             <small>{t.phone}</small>
           </label>
-          <p className="workspace-dialog-description">{t.hint}</p>
+          <p className="workspace-dialog-description">
+            {side === "customer" ? t.saleHint : t.hint}
+          </p>
         </fieldset>
         {!busy && (save || error || !canAdd) && (
           <p className="workspace-form-error" role="alert">

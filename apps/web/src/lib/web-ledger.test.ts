@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { canonicalWebEvent, webBase64ToBytes } from "./web-ledger-protocol.ts";
 import type { WebLedger, WebPerson } from "./web-ledger.ts";
-import { reviewWebTransfer } from "./web-transfer.ts";
+import { reviewWebBalanceExchange, reviewWebTransfer } from "./web-transfer.ts";
 import { webBillSettings, type WebBillSettings } from "./web-bill-settings.ts";
 import { defaultBillTemplate } from "./mobile-domain.ts";
 
@@ -38,8 +38,10 @@ test("browser keeps its signing identity across reopen and safely retries a lost
   let personPushCount = 0;
   let loseNoteResponse = true;
   let loseTransferResponse = true;
+  let loseExchangeResponse = true;
   let rejectTransfer = "";
   const transferAttempts: string[] = [];
+  const exchangeAttempts: string[] = [];
   const hawalaAttempts: string[] = [];
   const changeAttempts: string[] = [];
   let hawalaHistory: unknown[] = [];
@@ -146,6 +148,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     if (
       path === "/v1/sync/push" ||
       path === "/v1/sync/transfer" ||
+      path === "/v1/sync/balance-exchange" ||
       path === "/v1/sync/hawala" ||
       path === "/v1/sync/hawala-change"
     ) {
@@ -164,11 +167,39 @@ test("browser keeps its signing identity across reopen and safely retries a lost
         for (const event of body.events) assert.equal(event.payload.hawala_id, body.hawala.id);
       } else assert.equal(body.hawala, undefined);
       const transfer = path === "/v1/sync/transfer";
-      if (transfer) {
+      const exchange = path === "/v1/sync/balance-exchange";
+      if (transfer || exchange) {
         assert.equal(body.events.length, 2);
         assert.ok(body.events[0].payload.transfer_id);
         assert.equal(body.events[0].payload.transfer_id, body.events[1].payload.transfer_id);
-        transferAttempts.push(String(init?.body));
+        if (exchange) {
+          const [replacement, source] = body.events;
+          assert.equal(new Headers(init?.headers).get("X-Kaata-Balance-Exchange"), "1");
+          assert.equal(replacement.relationship_id, source.relationship_id);
+          assert.deepEqual(
+            [
+              replacement.payload.type,
+              replacement.payload.balance_exchange,
+              replacement.payload.currency,
+              replacement.payload.amount_afn,
+            ],
+            ["debt", "destination", "AFN", 6500],
+          );
+          assert.deepEqual(
+            [
+              source.payload.type,
+              source.payload.balance_exchange,
+              source.payload.currency,
+              source.payload.amount_afn,
+            ],
+            ["payment", "source", "USD", 200],
+          );
+          assert.equal(replacement.payload.receipt_method, undefined);
+          assert.equal(source.payload.receipt_method, undefined);
+          exchangeAttempts.push(String(init?.body));
+        } else {
+          transferAttempts.push(String(init?.body));
+        }
         if (rejectTransfer)
           return respond({
             accepted: [],
@@ -188,7 +219,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
       for (const event of body.events) {
         assert.equal(
           !!event.payload.transfer_id,
-          transfer || (!!body.hawala && !body.change && body.events.length === 2),
+          transfer || exchange || (!!body.hawala && !body.change && body.events.length === 2),
           "only atomic transfers use the transfer endpoint",
         );
         const key = await crypto.subtle.importKey(
@@ -389,6 +420,10 @@ test("browser keeps its signing identity across reopen and safely retries a lost
       if (transfer && loseTransferResponse) {
         loseTransferResponse = false;
         throw new TypeError("transfer response lost after commit");
+      }
+      if (exchange && loseExchangeResponse) {
+        loseExchangeResponse = false;
+        throw new TypeError("conversion response lost after commit");
       }
       if (body.hawala) {
         if (body.change) {
@@ -1137,7 +1172,48 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     assert.equal(client.hasPendingWebWrite(), false);
     assert.equal(ledger.entries.length, priorEntries + 2);
 
+    rejectTransfer = "";
+    const exchangeID = await client.createWebPerson(ledger, { name: "Currency Conversion" });
+    const exchangePerson = ledger.people.find((person) => person.relationship_id === exchangeID)!;
+    const originalID = await client.createWebEntry(ledger, exchangePerson, {
+      ...lifecycleEntry,
+      type: "debt",
+      amount: "250",
+      currency: "USD",
+      note: "Original invoice",
+    });
+    const beforeConversion = ledger.entries.length;
+    const originalEntry = { ...ledger.entries.find((row) => row.id === originalID) };
+    const conversion = reviewWebBalanceExchange(ledger, {
+      fromId: exchangeID,
+      fromCurrency: "USD",
+      toCurrency: "AFN",
+      fromAmount: 200,
+      toAmount: 6500,
+      occurredAtMs: lifecycleEntry.occurred_at_ms,
+      locale: "en",
+      note: "",
+    });
+    await assert.rejects(client.createWebTransfer(ledger, conversion), /Cannot reach/);
+    assert.equal(client.hasPendingWebWrite(), true);
+    assert.equal(await client.retryPendingWebWrite(), vaultID);
+    assert.equal(client.hasPendingWebWrite(), false);
+    assert.equal(exchangeAttempts.length, 2);
+    assert.equal(exchangeAttempts[0], exchangeAttempts[1]);
+    assert.equal(ledger.entries.length, beforeConversion + 2);
+    assert.deepEqual(
+      ledger.entries.find((row) => row.id === originalID),
+      originalEntry,
+    );
+    for (const leg of ledger.entries.slice(beforeConversion))
+      await assert.rejects(client.deleteWebEntry(ledger, leg), { code: "entry_read_only" });
+    await assert.rejects(client.createWebTransfer(ledger, conversion), {
+      code: "invalid_balance_exchange",
+    });
+    assert.equal(exchangeAttempts.length, 2);
+
     // Cash-only writes are real mutations even without an entry to sign.
+    const beforeHawala = ledger.entries.length;
     const cash = {
       id: crypto.randomUUID(),
       number: "2107",
@@ -1155,7 +1231,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     assert.equal(await client.retryPendingWebWrite(), vaultID);
     assert.equal(hawalaAttempts[0], hawalaAttempts[1]);
     assert.deepEqual(JSON.parse(hawalaAttempts[1]).hawala, cash);
-    assert.equal(ledger.entries.length, priorEntries + 2);
+    assert.equal(ledger.entries.length, beforeHawala);
     const mixed = {
       ...cash,
       id: crypto.randomUUID(),
@@ -1181,7 +1257,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     await assert.rejects(client.createWebHawala(ledger, pair), /Cannot reach/);
     await client.retryPendingWebWrite();
     assert.equal(hawalaAttempts[3], hawalaAttempts[4]);
-    assert.equal(ledger.entries.length, priorEntries + 5);
+    assert.equal(ledger.entries.length, beforeHawala + 3);
     assert.equal(ledger.entries.at(-1)?.type, "payment");
     assert.equal(ledger.entries.at(-1)?.transfer_id, pair.id);
     await assert.rejects(client.createWebHawala(ledger, { ...cash, number: "taken" }), {
@@ -1221,7 +1297,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     assert.deepEqual(edit.change, correction);
     assert.deepEqual(edit.hawala, revised);
     assert.doesNotMatch(JSON.stringify(edit.events), /father_name|amount correction|transfer_id/);
-    assert.equal(ledger.entries.length, priorEntries + 7);
+    assert.equal(ledger.entries.length, beforeHawala + 5);
     assert.deepEqual(
       ledger.entries.slice(-2).map((e) => [e.type, e.amount_afn, e.hawala_id]),
       [
@@ -1268,7 +1344,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     });
     assert.deepEqual(confirmation, cancelled);
     assert.deepEqual(JSON.parse(changeAttempts.at(-1)!).hawala, details);
-    assert.equal(ledger.entries.length, priorEntries + 9);
+    assert.equal(ledger.entries.length, beforeHawala + 7);
     const metadata = { actor: "Owner", recorded_at_ms: Date.now() };
     hawalaHistory = [
       { ...previous, ...metadata, action: "create", reason: "" },

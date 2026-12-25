@@ -45,6 +45,7 @@ export function PersonPane({
   onEditPerson,
   onNewEntry,
   onTransfer,
+  onConvertBalance,
   onOpenPeer,
   onEditEntry,
   onDeleteEntry,
@@ -75,6 +76,7 @@ export function PersonPane({
   onEditPerson: () => void;
   onNewEntry: (type: WebEntry["type"]) => void;
   onTransfer?: () => void;
+  onConvertBalance?: () => void;
   onOpenPeer?: (id: string, trigger: HTMLButtonElement) => void;
   onEditEntry: (entry: WebEntry) => void;
   onDeleteEntry: (entry: WebEntry) => void;
@@ -102,7 +104,15 @@ export function PersonPane({
       (row) => row.relationship_id === person.relationship_id && row.transfer_id && !row.is_deleted,
     );
     if (!transfers.length) return;
-    const references = new Set(transfers.map((row) => row.transfer_id));
+    const currenciesByTransfer = new Map<string, string>();
+    const balanceExchanges = new Set<string>();
+    for (const row of transfers) {
+      if (!row.transfer_id) continue;
+      const earlier = currenciesByTransfer.get(row.transfer_id);
+      if (earlier && earlier !== row.currency) balanceExchanges.add(row.transfer_id);
+      currenciesByTransfer.set(row.transfer_id, row.currency);
+    }
+    const references = currenciesByTransfer;
     const customers = new Map(
       ledger.people.filter(isTransferAccount).map((row) => [row.relationship_id, row]),
     );
@@ -118,7 +128,7 @@ export function PersonPane({
       const peer = customers.get(row.relationship_id);
       if (peer) linked.set(row.transfer_id, peer);
     }
-    return { linked, open: onOpenPeer };
+    return { linked, balanceExchanges, open: onOpenPeer };
   }, [limited, isShared, onOpenPeer, entries, ledger, person.relationship_id]);
   const assignedGroups = ledger.customer_groups?.filter((group) =>
     person.group_ids?.includes(group.id),
@@ -235,6 +245,17 @@ export function PersonPane({
                 onClick={onTransfer}
               >
                 <Icon name="transfer" /> {transferCopy[lang].title}
+              </button>
+            )}
+            {onConvertBalance && (
+              <button
+                className="workspace-button"
+                type="button"
+                aria-haspopup="dialog"
+                disabled={!canWrite}
+                onClick={onConvertBalance}
+              >
+                <Icon name="transfer" /> {transferCopy[lang].convert}
               </button>
             )}
             {assignedGroups?.length || (ledger.customer_groups?.length && canManageGroups) ? (

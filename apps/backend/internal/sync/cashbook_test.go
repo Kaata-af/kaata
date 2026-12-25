@@ -66,7 +66,7 @@ func TestCashbookExchangeLifecycle(t *testing.T) {
 	}}}
 	write := func(want error, compatible bool) cashbookRecord {
 		t.Helper()
-		result, err := f.svc.cashbook(ctx, vault, owner, f.anchorDeviceID, "exchange", id, 0, &in, compatible)
+		result, err := f.svc.cashbook(ctx, vault, owner, f.anchorDeviceID, "exchange", id, 0, &in, cashbookReadOptions{exchanges: compatible})
 		if !errors.Is(err, want) {
 			t.Fatalf("cash exchange: got %v, expected %v", err, want)
 		}
@@ -77,7 +77,7 @@ func TestCashbookExchangeLifecycle(t *testing.T) {
 	}
 	pull := func(want error, compatible bool) cashbookPage {
 		t.Helper()
-		result, err := f.svc.cashbook(ctx, vault, owner, f.anchorDeviceID, "", "", 0, nil, compatible)
+		result, err := f.svc.cashbook(ctx, vault, owner, f.anchorDeviceID, "", "", 0, nil, cashbookReadOptions{exchanges: compatible})
 		if !errors.Is(err, want) {
 			t.Fatalf("cash exchange pull: got %v, expected %v", err, want)
 		}
@@ -197,7 +197,7 @@ func TestCashbookDayAccessRetriesAndConcurrentCounts(t *testing.T) {
 		go func() {
 			count := int64(100 + i)
 			next := cashbookInput{BaseRevision: 2, MutationID: uuid.NewString(), cashbookData: cashbookData{cashDay: &cashDay{Opening: &opening, Counted: &count}}}
-			_, err := f.svc.cashbook(ctx, vault, owner, f.anchorDeviceID, "day", day, 0, &next)
+			_, err := f.svc.cashbook(ctx, vault, owner, f.anchorDeviceID, "day", day, 0, &next, cashbookReadOptions{})
 			errs <- err
 		}()
 	}
@@ -210,7 +210,7 @@ func TestCashbookDayAccessRetriesAndConcurrentCounts(t *testing.T) {
 		SELECT $1,3+n,'day','USD-' || to_char(DATE '2025-01-01'+n,'YYYY-MM-DD'),0,gen_random_uuid(),$2,
 			'{"opening_minor":0,"counted_minor":null}'::jsonb FROM generate_series(1,250) n`, vault, owner)
 	do(200, viewer, "?after=0", nil, `"has_more":true`)
-	first, err := f.svc.cashbook(ctx, vault, viewer, f.anchorDeviceID, "", "", 0, nil)
+	first, err := f.svc.cashbook(ctx, vault, viewer, f.anchorDeviceID, "", "", 0, nil, cashbookReadOptions{})
 	if err != nil || first.(cashbookPage).StockTallies != nil {
 		t.Fatalf("incomplete page returned stock snapshot: %v", err)
 	}
@@ -245,7 +245,7 @@ func TestCashbookMarksMatchLiveTally(t *testing.T) {
 	mark := cashbookInput{MutationID: uuid.NewString(), cashbookData: cashbookData{cashMark: &cashMark{Direction: "out", Currency: "AFN", AmountMinor: 15000, OccurredAt: 100, Cash: true}}}
 	write := func(kind, id string, want error) {
 		t.Helper()
-		_, err := f.svc.cashbook(ctx, book, owner, f.anchorDeviceID, kind, id, 0, &mark)
+		_, err := f.svc.cashbook(ctx, book, owner, f.anchorDeviceID, kind, id, 0, &mark, cashbookReadOptions{})
 		if !errors.Is(err, want) {
 			t.Fatalf("%s mark: got %v, expected %v", kind, err, want)
 		}
@@ -273,6 +273,7 @@ func TestCashbookMarksMatchLiveTally(t *testing.T) {
 		"amount_afn": 145, "type": "debt", "occurred_at_ms": 101, "transfer_id": uuid.NewString(), "transfer_side": "out"})
 	write("private", private, errCashbookConflict)
 	private = uuid.NewString()
+	receipt := private
 	event(5, EventEntryCreated, map[string]any{"entry_id": private, "relationship_id": rel,
 		"amount_afn": 145, "type": "payment", "occurred_at_ms": 101, "receipt_method": "cash"})
 	mark.Direction = "in"
@@ -298,13 +299,33 @@ func TestCashbookMarksMatchLiveTally(t *testing.T) {
 	write("shared", shared, errCashbookConflict)
 	mark.Currency = "AFN"
 	write("shared", shared, nil)
-	result, err := f.svc.cashbook(ctx, book, owner, f.anchorDeviceID, "", "", 0, nil)
+	event(7, EventPersonAdded, map[string]any{"user_id": uuid.NewString(), "name": "Cash customer"})
+	event(8, EventEntryCreated, map[string]any{"entry_id": uuid.NewString(), "relationship_id": rel,
+		"amount_afn": 50, "type": "debt", "occurred_at_ms": 101, "bill_balance": true})
+	result, err := f.svc.cashbook(ctx, book, owner, f.anchorDeviceID, "", "", 0, nil, cashbookReadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	page := result.(cashbookPage)
 	if len(page.Records) != 2 || page.Records[0].Revision != 2 || page.Records[1].ID != shared || page.Records[1].Cash {
 		t.Fatalf("unexpected marks: %+v", page.Records)
+	}
+	if page.Sources != nil {
+		t.Fatal("cash sources require an explicit reader opt-in")
+	}
+	result, err = f.svc.cashbook(ctx, book, owner, f.anchorDeviceID, "", "", 3, nil, cashbookReadOptions{sources: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page = result.(cashbookPage)
+	if page.Sources == nil || len(*page.Sources) != 2 {
+		t.Fatalf("expected only the receipt and shared tally, got %+v", page.Sources)
+	}
+	privateRow, sharedRow := (*page.Sources)[0], (*page.Sources)[1]
+	if privateRow.Source != "private" || privateRow.ID != receipt || privateRow.Name != "Cash customer" ||
+		privateRow.Method == nil || *privateRow.Method != "cash" || privateRow.AmountMinor != 14500 || privateRow.Direction != "in" ||
+		sharedRow.Source != "shared" || sharedRow.ID != shared || sharedRow.Direction != "in" || sharedRow.Pending != 0 || sharedRow.Method != nil {
+		t.Fatalf("incorrect cash sources: %+v", *page.Sources)
 	}
 	exec(`INSERT INTO inventory_records(vault_id,revision,base_revision,mutation_id,account_id,kind,id,data)
 		VALUES($1,2,0,gen_random_uuid(),$2,'shared',$3,'{"direction":"in","voided":false,"stock":[{"unit_minor":300}]}'::jsonb),
@@ -313,7 +334,7 @@ func TestCashbookMarksMatchLiveTally(t *testing.T) {
 		book, owner, shared)
 	stockSnapshot := func(want string) {
 		t.Helper()
-		result, err := f.svc.cashbook(ctx, book, owner, f.anchorDeviceID, "", "", 3, nil)
+		result, err := f.svc.cashbook(ctx, book, owner, f.anchorDeviceID, "", "", 3, nil, cashbookReadOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}

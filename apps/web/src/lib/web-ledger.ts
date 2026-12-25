@@ -507,14 +507,14 @@ async function signDrafts(
   identity: Identity,
   vaultID: string,
   frontier: WebHLC,
-  drafts: EventDraft[],
+  drafts: (EventDraft & { eventID?: string })[],
 ): Promise<SignedPushEvent[]> {
   const events: SignedPushEvent[] = [];
   let hlc = frontier;
   for (const draft of drafts) {
     hlc = nextWebHLC(hlc, session.install_id);
     const event: SignableWebEvent = {
-      event_id: crypto.randomUUID(),
+      event_id: draft.eventID ?? crypto.randomUUID(),
       event_type: draft.type,
       vault_id: vaultID,
       target_id: draft.target,
@@ -562,13 +562,18 @@ async function pushEvents(
   const transfer = events.some(
     ({ payload }) => payload && typeof payload === "object" && "transfer_id" in payload,
   );
+  const exchange = events.some(
+    ({ payload }) => payload && typeof payload === "object" && "balance_exchange" in payload,
+  );
   const route = change
     ? "/v1/sync/hawala-change"
     : hawala
       ? "/v1/sync/hawala"
-      : transfer
-        ? "/v1/sync/transfer"
-        : "/v1/sync/push";
+      : exchange
+        ? "/v1/sync/balance-exchange"
+        : transfer
+          ? "/v1/sync/transfer"
+          : "/v1/sync/push";
   const result = await webRequest<PushResult>(route, {
     method: "POST",
     headers: hawala ? journalHeaders : WEB_SYNC_HEADERS,
@@ -715,6 +720,34 @@ function writablePerson(ledger: WebLedger, relationshipID: string): WebPerson {
       "person_read_only",
     );
   return person;
+}
+
+export function signWebBillBalance(
+  session: WebSession,
+  vaultID: string,
+  eventID: string,
+  customerID: string,
+  draft: EventDraft & { relationship: string },
+) {
+  const permission = draft.type === "entry_deleted" ? "entry.delete" : "entry.create";
+  return serialized(async () => {
+    assertSession(session);
+    let ledger = await getWebLedger(vaultID);
+    assertCanWrite(ledger, permission);
+    const identity = await getIdentity(session, ledger.device_registered);
+    ledger = await admitDevice(session, identity, ledger);
+    assertCanWrite(ledger, permission);
+    const customer = writablePerson(ledger, draft.relationship);
+    if (customer.user_id !== customerID)
+      throw new WebLedgerError(
+        "This customer changed. Refresh and review the sale.",
+        "stale_person",
+      );
+    const [event] = await signDrafts(session, identity, vaultID, ledger.hlc_last, [
+      { ...draft, eventID },
+    ]);
+    return event;
+  });
 }
 
 function writableEntry(ledger: WebLedger, original: WebEntry): WebEntry {
@@ -1684,7 +1717,7 @@ export async function createWebTransfer(
           type: side === "from" ? "debt" : "payment",
           amount: String(side === "from" ? draft.fromAmount : draft.toAmount),
           currency,
-          note: transferNote(transferID, side, draft.note, draft.locale),
+          note: transferNote(transferID, side, draft.note, draft.locale, draft.exchangeSource),
           occurred_at_ms: draft.occurredAtMs,
         },
         fresh.enabled_currencies,
@@ -1700,6 +1733,9 @@ export async function createWebTransfer(
           recorded_at_ms: recordedAt,
           transfer_id: transferID,
           transfer_side: side,
+          ...(draft.exchangeSource
+            ? { balance_exchange: draft.exchangeSource === side ? "source" : "destination" }
+            : {}),
         },
       };
     });

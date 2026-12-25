@@ -51,11 +51,44 @@ export {
   type TransactionRecord,
 } from "../../../mobile/lib/transaction-model";
 export {
+  addBillProduct,
+  BILL_ITEM_LIMIT,
+  calculateBill,
+  changeBillCurrency,
+  nextBillNumber,
+  prepareBill,
+  setBillRate,
+  startBill,
+  type BillDraft,
+  type BillProblem,
+} from "../../../mobile/lib/bill-draft";
+export { billBookCopy } from "../../../mobile/lib/bill-book-copy";
+export { catalogPriceMinor, parseExchangeRate } from "../../../mobile/lib/exchange-rate";
+export { sameProductCode } from "../../../mobile/lib/product-barcode";
+export { productSearch, stockProblem } from "../../../mobile/lib/inventory-view";
+export {
+  cashCurrency,
+  cashDayId,
+  cashRecord,
+  deriveCashBook,
+  type CashBook,
+  type CashDay,
+  type CashExchange,
+  type CashMovement,
+  type CashRecord,
+  type CashSource,
+} from "../../../mobile/lib/cash-book-model";
+export { previewCount } from "../../../mobile/lib/cash-count";
+export { cashCopy } from "../../../mobile/lib/cash-copy";
+export { type CostCatalog } from "../../../mobile/lib/sale-cost";
+export { transactionTime } from "../../../mobile/lib/transaction-date";
+export {
   inventoryRecord,
   inventoryView,
   parseTransactionStock,
   parseQuantity,
   formatQuantity,
+  stockLines,
   stockTotal,
   type Product,
   type InventoryInput,

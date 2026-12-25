@@ -75,6 +75,24 @@ test("search and kind filters apply to totals, including local digits and labels
   );
 });
 
+test("a sale is found by its customer or its bill number", () => {
+  const bill = { number: "17", customer: "Zahra", items: [], discount_minor: 0, paid_minor: 101 };
+  const found = (query: string) =>
+    transactionsInView(
+      [
+        { ...sale, bill },
+        { ...sale, revision: 2 },
+      ],
+      "AFN",
+      { ...allTransactions, query },
+      today,
+      "en",
+    )!.rows.length;
+  assert.equal(found("zahra"), 1);
+  assert.equal(found("#17"), 1);
+  assert.equal(found("#18"), 0);
+});
+
 test("CSV uses separate in and out columns and keeps notes and categories inert", () => {
   const csv = transactionCSV(
     [{ ...sale, note: "=1+2", category: '@Tea "3"' }, records[1], records[5]],

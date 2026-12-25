@@ -212,6 +212,28 @@ test("transaction edits distinguish an omitted response from a failed unlink", (
   assert.deepEqual(transactionChange(original, null).stock, stock);
 });
 
+test("a save is confirmed when the server keeps what the edit left out", () => {
+  // Made on the phone: paid in cash, with the cost of each product.
+  const costed = stock.map((line) => ({ ...line, unit_cost_minor: 1 }));
+  const phone: Transaction = { ...initial, payment_method: "cash", stock: costed };
+  const { kind, amount_minor, currency, date, category } = phone;
+  const fields = { kind, amount_minor, currency, date, category };
+  const edit = transactionChange(phone, { ...fields, note: "Corrected on the web", stock });
+  const answer = {
+    ...phone,
+    note: "Corrected on the web",
+    mutation_id: edit.mutation_id,
+    revision: phone.revision + 1,
+  };
+  assert.ok(confirmsTransaction(answer, edit));
+  assert.ok(confirmsTransaction({ ...answer, stock }, edit), "costs hidden from this seat");
+  assert.equal(confirmsTransaction({ ...answer, note: "" }, edit), false);
+  const paid = transactionChange(phone, { ...fields, note: "", payment_method: "bank" });
+  const other = { ...phone, note: "", mutation_id: paid.mutation_id, revision: phone.revision + 1 };
+  assert.equal(confirmsTransaction(other, paid), false);
+  assert.ok(confirmsTransaction({ ...other, payment_method: "bank" }, paid));
+});
+
 test("stock-only retry after a lost confirmation never creates a second loan", async () => {
   const { session } = context();
   const id = crypto.randomUUID();

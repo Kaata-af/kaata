@@ -76,6 +76,12 @@ type cashbookPage struct {
 	HasMore               bool             `json:"has_more"`
 	StockTallies          *[]string        `json:"stock_tallies,omitempty"`
 	SupportsExchanges     bool             `json:"supports_exchanges,omitempty"`
+	Sources               *[]cashSource    `json:"sources,omitempty"`
+}
+
+type cashbookReadOptions struct {
+	exchanges bool
+	sources   bool
 }
 
 var nullableCounts = []string{"opening_minor", "counted_minor"}
@@ -168,8 +174,9 @@ func (h *Handler) Cashbook(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	query := r.URL.Query()
 	result, err := h.svc.cashbook(r.Context(), vault, claims.AccountID, claims.InstallID, kind, id, after, input,
-		r.URL.Query().Get("exchanges") == "1")
+		cashbookReadOptions{exchanges: query.Get("exchanges") == "1", sources: query.Get("include_sources") == "1"})
 	if errors.Is(err, errCashbookUpgrade) {
 		httpx.ErrorCode(w, http.StatusUpgradeRequired, "cashbook_upgrade_required", err.Error())
 		return
@@ -181,8 +188,7 @@ func (h *Handler) Cashbook(w http.ResponseWriter, r *http.Request) {
 	writeTransactionResponse(w, result, err)
 }
 
-func (s *Service) cashbook(ctx context.Context, vault, account, device, kind, id string, after int64, in *cashbookInput, exchanges ...bool) (any, error) {
-	supportsExchanges := len(exchanges) != 0 && exchanges[0]
+func (s *Service) cashbook(ctx context.Context, vault, account, device, kind, id string, after int64, in *cashbookInput, options cashbookReadOptions) (any, error) {
 	var required string
 	if in != nil {
 		required = rolepolicy.EntryAmend
@@ -193,7 +199,7 @@ func (s *Service) cashbook(ctx context.Context, vault, account, device, kind, id
 		}
 	}
 	return s.withTransactionAccess(ctx, vault, account, device, required, func(tx pgx.Tx, permissions []string) (any, bool, error) {
-		if !supportsExchanges {
+		if !options.exchanges {
 			var active bool
 			err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cashbook_records
 				WHERE vault_id=$1::uuid AND kind='exchange' AND is_current AND data->>'voided'='false')`, vault).Scan(&active)
@@ -205,18 +211,18 @@ func (s *Service) cashbook(ctx context.Context, vault, account, device, kind, id
 			}
 		}
 		if in == nil {
-			page, err := readCashbook(ctx, tx, vault, after, permissions, supportsExchanges)
+			page, err := readCashbook(ctx, tx, vault, after, permissions, options)
 			return page, false, err
 		}
 		return saveCashbook(ctx, tx, vault, account, kind, id, *in)
 	})
 }
 
-func readCashbook(ctx context.Context, tx pgx.Tx, vault string, after int64, permissions []string, exchanges bool) (cashbookPage, error) {
-	page := cashbookPage{CanAccessTransactions: true, Records: []cashbookRecord{}, Permissions: permissions, SupportsExchanges: exchanges}
+func readCashbook(ctx context.Context, tx pgx.Tx, vault string, after int64, permissions []string, options cashbookReadOptions) (cashbookPage, error) {
+	page := cashbookPage{CanAccessTransactions: true, Records: []cashbookRecord{}, Permissions: permissions, SupportsExchanges: options.exchanges}
 	rows, err := tx.Query(ctx, `SELECT kind,id,revision,mutation_id::text,data FROM cashbook_records
 		WHERE vault_id=$1::uuid AND is_current AND revision>$2 AND ($4 OR kind<>'exchange') ORDER BY revision LIMIT $3`,
-		vault, after, transactionPageSize+1, exchanges)
+		vault, after, transactionPageSize+1, options.exchanges)
 	if err != nil {
 		return page, err
 	}
@@ -246,6 +252,11 @@ func readCashbook(ctx context.Context, tx pgx.Tx, vault string, after int64, per
 	err = tx.QueryRow(ctx, `SELECT ARRAY(SELECT kind||':'||id::text FROM inventory_records
 		WHERE vault_id=$1::uuid AND `+cashStockFilter+` ORDER BY kind,id)`, vault).Scan(&keys)
 	page.StockTallies = &keys
+	if err == nil && options.sources {
+		var sources []cashSource
+		sources, err = readCashSources(ctx, tx, vault, keys)
+		page.Sources = &sources
+	}
 	return page, err
 }
 

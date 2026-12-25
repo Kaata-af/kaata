@@ -8,6 +8,7 @@ import {
 import type { WebVault } from "./web-ledger";
 import { limitedWebBook } from "./web-visibility";
 import {
+  stockLines,
   transactionInput,
   transactionRecord,
   transactionUUID,
@@ -24,6 +25,7 @@ type TransactionPage = {
   transactions: Transaction[];
   has_more: boolean;
   permissions: string[];
+  can_read_inventory?: boolean;
 };
 type Context = { session: WebSession; vaultID: string; signal: AbortSignal };
 
@@ -93,7 +95,14 @@ export async function readTransactions(ctx: Context, after: number, owner = fals
       rows.push(row);
       after = row.revision;
     }
-    if (!page.has_more) return { after, rows, permissions: page.permissions };
+    // The server leaves product costs out of the rows for anyone else.
+    if (!page.has_more)
+      return {
+        after,
+        rows,
+        permissions: page.permissions,
+        canReadCosts: page.can_read_inventory === true,
+      };
   }
 }
 
@@ -123,14 +132,27 @@ export function transactionChange(
   };
 }
 
+// The server keeps the payment method, bill and products that an edit leaves
+// out. It also keeps what the products cost, and hides that from seats without
+// inventory access. None of this makes the answer another transaction.
+function savedFields(row: TransactionInput, kept: TransactionInput) {
+  return JSON.stringify(
+    transactionInput({
+      ...row,
+      payment_method: row.payment_method ?? kept.payment_method,
+      bill: row.bill ?? kept.bill,
+      stock: stockLines(row.stock ?? kept.stock ?? []),
+    }),
+  );
+}
+
 export function confirmsTransaction(saved: Transaction, change: TransactionChange) {
   return (
     saved.id === change.id &&
     saved.mutation_id === change.mutation_id &&
     saved.deleted === change.deleted &&
     saved.revision > change.base_revision &&
-    JSON.stringify(transactionInput({ ...saved, stock: saved.stock ?? [] })) ===
-      JSON.stringify(transactionInput({ ...change, stock: change.stock ?? [] }))
+    savedFields(saved, saved) === savedFields(change, saved)
   );
 }
 

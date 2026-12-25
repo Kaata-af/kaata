@@ -55,7 +55,7 @@ The slip and prefilled message show the recipient’s payout. The journal and it
 
 Open the linked hawala number to correct a commission. Changing the amount, currency or date updates the existing income. Waiving the commission or cancelling the hawala removes that income. The journal retains the history. Check for commissions you previously entered by hand to avoid counting them twice. Kaata leaves unlinked manual transactions untouched.
 
-**Daybook → Hawala cash** shows actual receipts, payouts and net cash. In the first example, if both sides settle in cash the drawer gains 100 AFN. The income row describes the same 100 AFN and creates no additional receipt. If both sides settle by ledger, cash stays unchanged and the fee still counts as income. Older phones can keep syncing account entries. Refresh an older browser tab if it encounters a commission it cannot display.
+**Daybook → Hawala cash** appears once the kaata has a hawala. It shows actual receipts, payouts and net cash. In the first example, if both sides settle in cash the drawer gains 100 AFN. The income row describes the same 100 AFN and creates no additional receipt. If both sides settle by ledger, cash stays unchanged and the fee still counts as income. Older phones can keep syncing account entries. Refresh an older browser tab if it encounters a commission it cannot display.
 
 ## Hawala settlement and corrections
 
@@ -82,6 +82,32 @@ On Android builds 107 and 111, standalone postings use the existing signed `bill
 
 Mobile migration 066 restores protected tallies from acknowledged creations. The next compatible pull also repairs older snapshot-only links. If a local change was rejected, check the journal and enter any intended correction there. Keep local app data intact when upgrading.
 
+## Cash book
+
+**Cash book** shows one day of the drawer in one currency, with the same calculation as the phone. It lists opening cash, cash in and out, sales, gross profit and the last physical count. If another currency moved that day, a line under the total names it and opens it.
+
+- **Exchange cash** records both amounts in one dated entry. For 200 USD exchanged for 6,500 AFN, the USD drawer loses 200 and the AFN drawer gains 6,500. The original sale keeps its figures.
+- Web Daybook entries save a payment method and start on Cash. An entry without a method stays outside the total. This includes everything recorded on the web before the Cash book existed. Choose **Review** and mark each entry, or all of them, as cash.
+- Select an entry to open its sale, exchange, hawala or customer tally.
+
+A rejected or unconfirmed save keeps the original entry ID. Retrying checks that entry and never adds a second one.
+
+## Point of sale
+
+Open **Inventory → Point of sale**. It needs [Kaata Gold](web-pro.md) and permission to record sales and stock. Inventory reopens on Products or Point of sale, whichever you used last in that kaata.
+
+1. Tap products to fill the cart. Search accepts a name, an SKU or a scanned barcode. The first product sets the bill currency, and you can change it in the cart.
+2. For a product priced in another currency, enter the rate once. Kaata always asks for the price of the dearer currency, such as “How much AFN buys 1 USD?”. The rate stays for the next sale in that tab. You can also type an agreed price on the line.
+3. Choose full, partial or no payment, and cash or bank. A balance needs a private customer, whom you can add from the cart.
+
+One request saves the sale, the stock movement and any balance due. Cash goes into the Cash book. The unit cost is saved with each line, so a later price change leaves the profit of older sales alone. To change the items or price of a saved sale, delete it in Daybook and sell again. Deleting returns the goods to stock and removes the linked debt.
+
+If the reply is lost, the tab keeps the sale and locks the cart. **Check sale** sends the same sale again, so it can't be recorded twice.
+
+## Change the currency of a balance
+
+Open a private customer and choose **Convert balance**. Enter the amount to convert and the agreed amount in the new currency, then review both balances. Kaata records two linked tallies in opposite directions. No cash or stock moves. To exchange money that's already in the drawer, use **Exchange cash** in the Cash book.
+
 ## Routes
 
 | Route                  | Page                                         |
@@ -89,6 +115,10 @@ Mobile migration 066 restores protected tallies from acknowledged creations. The
 | `/app`                 | Authenticated workspace                      |
 | `/app/hawala`          | Hawala journal and history                   |
 | `/app/transactions`    | Daybook and hawala cash                      |
+| `/app/cashbook`        | Cash book                                    |
+| `/app/dashboard`       | Dashboard                                    |
+| `/app/inventory`       | Products and stock                           |
+| `/app/inventory/pos`   | Point of sale                                |
 | `/app/subscription`    | Optional Kaata Gold plans and payment status |
 | `/app/sign-in`         | Apple, Google and email options              |
 | `/app/sign-in/email`   | Email sign-in, creation and recovery         |
@@ -131,7 +161,7 @@ Live messages contain invalidation hints, not ledger data. Visible tabs reload t
 
 ## Deployment
 
-Deploy backend and web from the same commit, backend first. The ledger parity features need no database migration; optional Kaata Gold adds migration `076_web_pro.sql`. Keep the existing mesh signer configured: witnessed admission of another device needs it.
+Deploy backend and web from the same commit, backend first. The web Cash book asks the API for the source of each cash entry (`include_sources=1`). Until the API supports it, the page says that Kaata is updating. The ledger parity features need no database migration; optional Kaata Gold adds migration `076_web_pro.sql`. Keep the existing mesh signer configured: witnessed admission of another device needs it.
 
 - Existing backend `SESSION_JWT_SECRET` and database configuration continue to apply. Browser sign-in uses the configured Apple and Google providers.
 - Set web build argument `VITE_BACKEND_URL` to the API origin.

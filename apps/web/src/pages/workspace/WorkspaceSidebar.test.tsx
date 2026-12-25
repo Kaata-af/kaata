@@ -17,11 +17,13 @@ import {
   initials,
   navigationItems,
   readBookChoice,
+  readInventoryPage,
   rememberBookChoice,
+  rememberInventoryPage,
+  type SectionAccess,
   sectionRedirect,
   workspaceProduct,
   workspaceProducts,
-  type SectionAccess,
 } from "./workspace-navigation";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 
@@ -119,8 +121,36 @@ test("the rail holds the products and the second column keeps bookkeeping one ta
         `${product} on ${section}`,
       );
     }
-    for (const page of ["ledger", "transactions", "dashboard"] as const)
+    for (const page of ["ledger", "transactions", "cashbook", "dashboard"] as const)
       assert.ok(column.includes(`href="${WORKSPACE_PATHS[page]}"`), `${page} on ${section}`);
+    assert.equal(
+      column.includes(`href="${WORKSPACE_PATHS.pos}"`),
+      workspaceProduct(section) === "inventory",
+    );
+  }
+});
+
+test("Inventory reopens on the page last used, separately for each account and book", () => {
+  const prior = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const saved = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => saved.set(key, value),
+    },
+  });
+  try {
+    assert.equal(readInventoryPage("user", "book"), "inventory");
+    rememberInventoryPage("user", "book", "pos");
+    assert.equal(readInventoryPage("user", "book"), "pos");
+    assert.equal(readInventoryPage("user", "another-book"), "inventory");
+    assert.equal(readInventoryPage("another-user", "book"), "inventory");
+    rememberInventoryPage("user", "book", "inventory");
+    assert.equal(readInventoryPage("user", "book"), "inventory");
+  } finally {
+    if (prior) Object.defineProperty(globalThis, "localStorage", prior);
+    else Reflect.deleteProperty(globalThis, "localStorage");
   }
 });
 
@@ -150,7 +180,10 @@ test("a limited book has just the ledger and no tool launchers", () => {
     "active",
   );
   assert.match(html, /Ledger/);
-  assert.doesNotMatch(html, /Inventory|Dashboard|Daybook|Hawala|Transfer|Book tools/);
+  assert.doesNotMatch(
+    html,
+    /Inventory|Point of sale|Dashboard|Daybook|Cash book|Hawala|Transfer|Book tools/,
+  );
 });
 
 test("Daybook is the second section in all three languages and keeps the transactions URL", () => {

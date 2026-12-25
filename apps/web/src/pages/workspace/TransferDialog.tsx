@@ -1,7 +1,9 @@
 import { useContext, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { SelectField } from "../../components/ui/select-field";
+import { formatBillDate } from "../../lib/customer-dates";
 import { useI18n } from "../../lib/i18n";
-import { isMetal, metalUnitLabel, transferCopy, transferRate } from "../../lib/mobile-domain";
+import { isMetal, metalUnitLabel, transactionTime, transferCopy } from "../../lib/mobile-domain";
+import { balanceMap } from "../../lib/web-balances";
 import { loadWebCreditPolicies } from "../../lib/web-credit";
 import {
   createWebTransfer,
@@ -12,6 +14,7 @@ import {
 } from "../../lib/web-ledger";
 import {
   isTransferAccount,
+  reviewWebBalanceExchange,
   reviewWebTransfer,
   transferOverLimit,
   type WebTransferReview,
@@ -25,6 +28,7 @@ import {
   localDateValue,
   money,
   peopleInView,
+  quoteRate,
 } from "./model";
 import { mutationError } from "./WorkspaceModal";
 import { GoldLink, WebProAccess } from "./WebPro";
@@ -36,12 +40,14 @@ type Side = "from" | "to";
 export function TransferDialog({
   ledger,
   initialFrom,
+  conversion = false,
   canWrite,
   onRefresh,
   onClose,
 }: {
   ledger: WebLedger;
   initialFrom: WebPerson | null;
+  conversion?: boolean;
   canWrite: boolean;
   onRefresh: () => Promise<void>;
   onClose: (saved: boolean) => void;
@@ -50,7 +56,9 @@ export function TransferDialog({
   const c = workspaceCopy[lang];
   const t = transferCopy[lang];
   const gold = useContext(WebProAccess) === "active";
-  const currencies = ledger.enabled_currencies.filter((currency) => gold || !isMetal(currency));
+  const currencies = ledger.enabled_currencies.filter(
+    (currency) => (!conversion && gold) || !isMetal(currency),
+  );
   const defaultCurrency = currencies.includes(ledger.default_entry_currency)
     ? ledger.default_entry_currency
     : (currencies[0] ?? "");
@@ -58,6 +66,18 @@ export function TransferDialog({
     const preferred = defaultPersonEntryCurrency(ledger, person);
     return currencies.includes(preferred) ? preferred : defaultCurrency;
   }
+  const originalBalances = useMemo(
+    () =>
+      conversion && initialFrom
+        ? balanceMap(ledger.entries, ledger.people).get(initialFrom.relationship_id)
+        : undefined,
+    [conversion, initialFrom, ledger.entries, ledger.people],
+  );
+  const preferredCurrency = initialFrom ? currencyFor(initialFrom) : defaultCurrency;
+  const originalCurrency =
+    conversion && !originalBalances?.get(preferredCurrency)
+      ? (currencies.find((code) => originalBalances?.get(code)) ?? preferredCurrency)
+      : preferredCurrency;
   const dialog = useRef<HTMLDialogElement>(null);
   const submitting = useRef(false);
   const reviewedAt = useRef(0);
@@ -72,10 +92,16 @@ export function TransferDialog({
   const [query, setQuery] = useState("");
   const [from, setFrom] = useState(() => ({
     id: initialFrom?.relationship_id ?? "",
-    currency: initialFrom ? currencyFor(initialFrom) : defaultCurrency,
+    currency: originalCurrency,
     amount: "",
   }));
-  const [to, setTo] = useState(() => ({ id: "", currency: defaultCurrency, amount: "" }));
+  const [to, setTo] = useState(() => ({
+    id: conversion ? (initialFrom?.relationship_id ?? "") : "",
+    currency: conversion
+      ? (currencies.find((code) => code !== originalCurrency) ?? "")
+      : defaultCurrency,
+    amount: "",
+  }));
   const accounts = useMemo(() => ledger.people.filter(isTransferAccount), [ledger.people]);
   const source = accounts.find((row) => row.relationship_id === from.id);
   const destination = accounts.find((row) => row.relationship_id === to.id);
@@ -93,14 +119,15 @@ export function TransferDialog({
         : [],
     [accounts, excluded, lang, picking, query],
   );
+  const canChoose = conversion ? !!source && currencies.length >= 2 : accounts.length >= 2;
   const cross = from.currency !== to.currency;
   const fromAmount = Number(amountInput(from.amount));
   const toAmount = cross ? Number(amountInput(to.amount)) : fromAmount;
-  const rate = cross && transferRate(fromAmount, toAmount);
+  const rate = cross && quoteRate(from.currency, fromAmount, to.currency, toAmount);
   const disabled = busy || !canWrite || (!!review && credit === "loading");
   const currenciesAllowed = currencies.includes(from.currency) && currencies.includes(to.currency);
   const metalBlocked =
-    !gold && (!currencies.length || isMetal(from.currency) || isMetal(to.currency));
+    !conversion && !gold && (!currencies.length || isMetal(from.currency) || isMetal(to.currency));
 
   useEffect(() => {
     const node = dialog.current!;
@@ -127,8 +154,8 @@ export function TransferDialog({
   }, [review]);
 
   function swap() {
-    setFrom({ ...to, amount: cross ? to.amount : from.amount });
-    setTo({ ...from, amount: cross ? from.amount : "" });
+    setFrom({ ...to, amount: conversion ? "" : cross ? to.amount : from.amount });
+    setTo({ ...from, amount: conversion || !cross ? "" : from.amount });
     setError("");
   }
 
@@ -147,7 +174,7 @@ export function TransferDialog({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (disabled || submitting.current || picking || !currenciesAllowed) return;
+    if (disabled || submitting.current || picking || !canChoose || !currenciesAllowed) return;
     setError("");
     if (!review) {
       const occurredAtMs = entryTimestamp(date, openedAt);
@@ -157,21 +184,23 @@ export function TransferDialog({
       try {
         setCredit("loading");
         reviewedAt.current = event.timeStamp;
+        const draft = {
+          fromId: from.id,
+          fromCurrency: from.currency,
+          toCurrency: to.currency,
+          fromAmount,
+          toAmount,
+          occurredAtMs,
+          note: note.trim(),
+          locale: lang,
+        };
         setReview(
-          reviewWebTransfer(ledger, {
-            fromId: from.id,
-            toId: to.id,
-            fromCurrency: from.currency,
-            toCurrency: to.currency,
-            fromAmount,
-            toAmount,
-            occurredAtMs,
-            note: note.trim(),
-            locale: lang,
-          }),
+          conversion
+            ? reviewWebBalanceExchange(ledger, draft)
+            : reviewWebTransfer(ledger, { ...draft, toId: to.id }),
         );
       } catch {
-        setError(t.invalid);
+        setError(conversion ? t.convertAmount : t.invalid);
       }
       return;
     }
@@ -192,20 +221,77 @@ export function TransferDialog({
       setReview(null);
       setError(
         code === "transfer_requires_private_accounts"
-          ? t.shared
-          : code === "stale_transfer" || code === "transfer_conflict"
-            ? t.changed
-            : code === "invalid_transfer"
-              ? t.invalid
-              : code === "credit_limit_exceeded"
-                ? t.credit
-                : mutationError(cause, c),
+          ? conversion
+            ? t.convertUnavailable
+            : t.shared
+          : code === "invalid_balance_exchange"
+            ? t.convertAmount
+            : code === "stale_transfer" || code === "transfer_conflict"
+              ? t.changed
+              : code === "invalid_transfer"
+                ? t.invalid
+                : code === "credit_limit_exceeded"
+                  ? t.credit
+                  : mutationError(cause, c),
       );
       await onRefresh();
     } finally {
       submitting.current = false;
       setBusy(false);
     }
+  }
+
+  // One customer, so each side is only an amount in a currency.
+  function conversionField(side: Side) {
+    const [value, setValue, other] = side === "from" ? [from, setFrom, to] : [to, setTo, from];
+    const label = side === "from" ? t.convertFrom : t.convertTo;
+    const outstanding = originalBalances?.get(value.currency) ?? 0n;
+    return (
+      <div className="transfer-conversion">
+        <label>
+          {label}
+          <span className="workspace-joined">
+            <input
+              dir="ltr"
+              inputMode="decimal"
+              aria-label={label + " · " + t.amount}
+              placeholder="0.00"
+              maxLength={24}
+              value={value.amount}
+              onChange={(event) => setValue({ ...value, amount: event.target.value })}
+            />
+            <SelectField
+              dir="ltr"
+              aria-label={label + " · " + t.currency}
+              value={value.currency}
+              onValueChange={(currency) => {
+                if (currency !== value.currency) setValue({ ...value, currency, amount: "" });
+              }}
+              disabled={disabled}
+              options={currencies
+                .filter((code) => code !== other.currency)
+                .map((code) => ({ value: code, label: code }))}
+            />
+          </span>
+        </label>
+        {side === "from" && (
+          <small>
+            {balance(outstanding, value.currency)}
+            {outstanding !== 0n && (
+              <button
+                type="button"
+                className="workspace-inline-link"
+                onClick={() =>
+                  setValue({ ...value, amount: money(outstanding).replaceAll(",", "") })
+                }
+              >
+                {t.convertAll}
+              </button>
+            )}
+          </small>
+        )}
+      </div>
+    );
   }
 
   function accountField(side: Side) {
@@ -282,13 +368,24 @@ export function TransferDialog({
     );
   }
 
-  const title = picking
-    ? picking === "from"
-      ? t.chooseFrom
-      : t.chooseTo
-    : review
-      ? t.review
-      : t.title;
+  const rateLine = (
+    <p className="transfer-rate">
+      {t.rate} <bdi dir="ltr">{rate}</bdi>
+    </p>
+  );
+  const reviewSides: readonly Side[] =
+    review?.draft.exchangeSource === "to" ? ["to", "from"] : ["from", "to"];
+  const title = conversion
+    ? review
+      ? t.convertReview
+      : t.convert
+    : picking
+      ? picking === "from"
+        ? t.chooseFrom
+        : t.chooseTo
+      : review
+        ? t.review
+        : t.title;
   return (
     <dialog
       ref={dialog}
@@ -302,7 +399,14 @@ export function TransferDialog({
     >
       <form onSubmit={submit}>
         <div className="workspace-dialog-heading">
-          <h2 id="transfer-title">{title}</h2>
+          <div>
+            <h2 id="transfer-title">{title}</h2>
+            {conversion && source && (
+              <p className="workspace-dialog-person">
+                <bdi>{source.name}</bdi>
+              </p>
+            )}
+          </div>
           <button
             type="button"
             className="workspace-icon-button"
@@ -338,20 +442,33 @@ export function TransferDialog({
         ) : review ? (
           <div className="transfer-review">
             <p>
-              <bdi>{ledger.name}</bdi> · <bdi dir="ltr">{date}</bdi>
+              <bdi>{ledger.name}</bdi> ·{" "}
+              <bdi>{formatBillDate(transactionTime(date), lang, "gregorian")}</bdi>
             </p>
-            {(["from", "to"] as const).map((side) => {
+            {reviewSides.map((side) => {
               const { person, currency, amount, before, after } = review[side];
               return (
-                <section key={side} className={"transfer-" + side}>
-                  <strong>
-                    {t[side]} · <bdi>{person.name}</bdi>{" "}
-                    {person.phone_e164 && <bdi dir="ltr">{person.phone_e164}</bdi>}
-                  </strong>
+                <section key={side} className={conversion ? "transfer-even" : "transfer-" + side}>
+                  {!conversion && (
+                    <strong>
+                      {t[side]} · <bdi>{person.name}</bdi>{" "}
+                      {person.phone_e164 && <bdi dir="ltr">{person.phone_e164}</bdi>}
+                    </strong>
+                  )}
                   <div>
                     <span>
-                      <Icon name={side === "from" ? "up" : "down"} />{" "}
-                      {side === "from" ? t.gave : t.received}
+                      {conversion ? (
+                        side === review.draft.exchangeSource ? (
+                          t.convertFrom
+                        ) : (
+                          t.convertTo
+                        )
+                      ) : (
+                        <>
+                          <Icon name={side === "from" ? "up" : "down"} />{" "}
+                          {side === "from" ? t.gave : t.received}
+                        </>
+                      )}
                     </span>
                     <strong dir="ltr">
                       {money(amount)} {currency}
@@ -374,31 +491,40 @@ export function TransferDialog({
               </p>
             )}
             {credit === "unavailable" && <p role="status">{creditCopy[lang].loadError}</p>}
-            <p className="workspace-dialog-description">{t.reverseHint}</p>
+            {!conversion && <p className="workspace-dialog-description">{t.reverseHint}</p>}
           </div>
-        ) : accounts.length < 2 ? (
+        ) : !canChoose ? (
           <p className="workspace-dialog-description">
-            {t.noAccounts} {t.privateOnly}
+            {conversion ? t.convertUnavailable : `${t.noAccounts} ${t.privateOnly}`}
           </p>
         ) : (
           <fieldset disabled={disabled}>
             <p className="workspace-dialog-description">
-              {t.intro} {t.privateOnly}
+              {conversion ? t.convertHint : `${t.intro} ${t.privateOnly}`}
             </p>
-            {accountField("from")}
+            {conversion ? conversionField("from") : accountField("from")}
             <button
               className="workspace-button transfer-swap"
               type="button"
               disabled={!source && !destination}
               onClick={swap}
             >
-              <Icon name="transactions" /> {t.swap}
+              <Icon name="transactions" /> {conversion ? t.swapCurrencies : t.swap}
             </button>
-            {accountField("to")}
-            <div className="transfer-amounts">
-              {amountField("from")}
-              {cross && amountField("to")}
-            </div>
+            {conversion ? (
+              <>
+                {conversionField("to")}
+                {rate && rateLine}
+              </>
+            ) : (
+              <>
+                {accountField("to")}
+                <div className="transfer-amounts">
+                  {amountField("from")}
+                  {cross && amountField("to")}
+                </div>
+              </>
+            )}
             <label>
               {c.date}
               <input
@@ -421,16 +547,11 @@ export function TransferDialog({
             </label>
           </fieldset>
         )}
-        {!picking && rate && (
-          <p className="transfer-rate">
-            {t.rate}{" "}
-            <bdi dir="ltr">
-              1 {from.currency} ≈ {rate} {to.currency}
-            </bdi>
-          </p>
-        )}
+        {!picking && rate && (!conversion || review) && rateLine}
         {!picking && (
-          <p className="workspace-dialog-description transfer-disclaimer">{t.recordOnly}</p>
+          <p className="workspace-dialog-description transfer-disclaimer">
+            {conversion ? t.convertRecordOnly : t.recordOnly}
+          </p>
         )}
         {!!error && !picking && (
           <p className="workspace-form-error" role="alert">
@@ -447,13 +568,21 @@ export function TransferDialog({
           >
             {picking || review ? t.back : c.cancel}
           </button>
-          {!picking && (review || accounts.length >= 2) && (
+          {!picking && (review || canChoose) && (
             <button
               type="submit"
               className="workspace-button primary"
               disabled={disabled || !currenciesAllowed}
             >
-              {busy ? c.saving : review ? t.confirm : t.review}
+              {busy
+                ? c.saving
+                : review
+                  ? conversion
+                    ? t.convertConfirm
+                    : t.confirm
+                  : conversion
+                    ? t.convertCheck
+                    : t.review}
             </button>
           )}
         </div>

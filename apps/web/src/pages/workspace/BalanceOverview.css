@@ -186,3 +186,35 @@
     padding-inline: 8px;
   }
 }
+
+/* The same figures in the shop's other currencies, one tap away. */
+.other-currencies {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.other-currencies > span {
+  margin-inline-end: 4px;
+  color: var(--workspace-muted);
+  font-size: 13px;
+}
+.other-currencies b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.other-currencies [data-side="collect"] {
+  color: var(--collect-text);
+}
+.other-currencies [data-side="pay"] {
+  color: var(--pay-text);
+}
+.other-currencies svg {
+  width: 14px;
+  height: 14px;
+  margin-inline: -2px -4px;
+  color: #a3a3a3;
+}
+.other-currencies svg:dir(rtl) {
+  scale: -1 1;
+}

@@ -23,22 +23,26 @@ import { hawalaCopy } from "../../lib/mobile-domain";
 import {
   BOOK_SETTINGS_PATHS,
   WEB_ROUTES,
+  WORKSPACE_PATHS,
   type BookSettingsSection,
   type SettingsRoute,
   type WorkspaceSection,
 } from "../../lib/web-routes";
 import { workspaceCopy } from "./copy";
+import { posCopy } from "./inventory-pos-copy";
 import { settingsCopy, settingsGroups } from "./settings-navigation";
 import { SMALL_SCREEN, useMedia } from "./use-media";
 import { AccountMenu, BookPicker, type AccountProps, type BookPickerProps } from "./WorkspaceMenus";
 import {
   bookkeepingSections,
+  inventorySections,
   navigationCopy,
   navigationItems,
   roleLabel,
   workspaceProduct,
   workspaceProducts,
   type BookActions,
+  type InventorySection,
   type SectionAccess,
 } from "./workspace-navigation";
 import "./WorkspaceSidebar.css";
@@ -49,6 +53,8 @@ type SidebarProps = {
   actions: BookActions;
   picker: BookPickerProps;
   account: AccountProps;
+  // Where the rail reopens Inventory: the products or the point of sale.
+  inventoryPage?: InventorySection;
   onLedger: () => void;
   settings?: SettingsRoute;
   settingsSections?: readonly BookSettingsSection[];
@@ -134,13 +140,14 @@ function Hint({
 
 function Rail(props: ColumnProps) {
   const { access, account, actions, active, compact, dismiss, onCompact, picker, settings } = props;
+  const { inventoryPage = "inventory" } = props;
   const { lang, t } = useI18n();
   const text = navigationCopy[lang];
   const follow = useFollow(props);
   const { links } = navigationItems(lang, access, actions);
   // A collapsed sidebar has no second column, so its rail carries every page.
   const order: readonly WorkspaceSection[] = compact
-    ? [...bookkeepingSections, "inventory", "hawala"]
+    ? [...bookkeepingSections, ...inventorySections, "hawala"]
     : workspaceProducts;
   const current = compact ? active : workspaceProduct(active);
   const book = picker.books.find((candidate) => candidate.vault_id === picker.selected);
@@ -175,26 +182,30 @@ function Rail(props: ColumnProps) {
       <div className="nav-products">
         {order
           .flatMap((id) => links.filter((link) => link.id === id))
-          .map(({ id, icon: Icon, label, upgrade, to }) => (
-            <Link
-              key={id}
-              to={to}
-              aria-current={
-                !settings && !upgrade && id === current ? (compact ? "page" : "true") : undefined
-              }
-              aria-haspopup={upgrade ? "dialog" : undefined}
-              className="nav-product"
-              data-nav-product={id}
-              onClick={(event) => follow(event, upgrade ? undefined : id)}
-            >
-              <span className="nav-product-icon">
-                <Icon />
-                {upgrade && <Gem className="nav-product-plan" />}
-              </span>
-              <span className="nav-product-label">{label}</span>
-              {upgrade && <span className="nav-sr"> · {t("pricing.pro.name")}</span>}
-            </Link>
-          ))}
+          .map(({ id, icon: Icon, label, upgrade, to }) => {
+            // The product opens where it was left. A page link opens itself.
+            const page = id === "inventory" && !compact ? inventoryPage : id;
+            return (
+              <Link
+                key={id}
+                to={upgrade ? to : WORKSPACE_PATHS[page]}
+                aria-current={
+                  !settings && !upgrade && id === current ? (compact ? "page" : "true") : undefined
+                }
+                aria-haspopup={upgrade ? "dialog" : undefined}
+                className="nav-product"
+                data-nav-product={id}
+                onClick={(event) => follow(event, upgrade ? undefined : page)}
+              >
+                <span className="nav-product-icon">
+                  <Icon />
+                  {upgrade && <Gem className="nav-product-plan" />}
+                </span>
+                <span className="nav-product-label">{label}</span>
+                {upgrade && <span className="nav-sr"> · {t("pricing.pro.name")}</span>}
+              </Link>
+            );
+          })}
       </div>
       <div className="nav-rail-end">
         {compact && onCompact && (
@@ -354,7 +365,11 @@ function Panel(props: ColumnProps) {
               ) : (
                 <>
                   <PanelGroup>
-                    {page(product, product === "hawala" ? hawalaCopy[lang].journal : undefined)}
+                    {page(
+                      product,
+                      product === "hawala" ? hawalaCopy[lang].journal : posCopy[lang].products,
+                    )}
+                    {product === "inventory" && page("pos")}
                     {product === "hawala" && props.settingsSections?.includes("hawala") && (
                       <PanelLink
                         id="hawala-settings"

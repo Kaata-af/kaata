@@ -1,6 +1,6 @@
 # Inventory
 
-Open **Inventory** on the phone or in the web workspace. The owner and members with Inventory access can read the saved catalog. Adding a product requires Manage stock access and the person's [Kaata Gold](web-pro.md) membership. Add an item with a name, a unit and the quantity already on hand. An SKU identifies a single product in the book, including archived products.
+Open **Inventory** on the phone or in the web workspace. Both have a point of sale beside the products. The owner and members with Inventory access can read the saved catalog. Adding a product requires Manage stock access and the person's [Kaata Gold](web-pro.md) membership. Add an item with a name, a unit and the quantity already on hand. An SKU identifies a single product in the book, including archived products.
 
 ## When the count changes
 

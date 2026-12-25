@@ -7,13 +7,16 @@ const maxMinor = BigInt(toMinorUnits(MAX_ENTRY_AMOUNT));
 
 export function parseExchangeRate(raw: string) {
   const normalized = toAsciiDigits(raw).trim().replace(/[٫,]/g, ".");
-  const match = /^(?:(\d{1,12})(?:\.(\d{0,12}))?|\.(\d{1,12}))$/.exec(normalized);
+  // "1/65" is the same quote seen from the other currency, and stays exact.
+  const match = /^(1\/)?(?:(\d{1,12})(?:\.(\d{0,12}))?|\.(\d{1,12}))$/.exec(normalized);
   if (!match) return null;
-  const fraction = match[2] ?? match[3] ?? "";
-  const numerator = BigInt((match[1] ?? "0") + fraction);
-  return numerator > BigInt(0)
-    ? { numerator, denominator: BigInt(10) ** BigInt(fraction.length) }
-    : null;
+  const fraction = match[3] ?? match[4] ?? "";
+  const quoted = BigInt((match[2] ?? "0") + fraction);
+  const scale = BigInt(10) ** BigInt(fraction.length);
+  if (quoted <= BigInt(0)) return null;
+  return match[1]
+    ? { numerator: scale, denominator: quoted }
+    : { numerator: quoted, denominator: scale };
 }
 
 export function catalogPriceText(

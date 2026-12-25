@@ -8,16 +8,19 @@ import {
   Link2,
   Route,
   Settings2,
+  ShoppingCart,
+  Wallet,
   type LucideIcon,
 } from "lucide-react";
 import type { Lang } from "../../lib/i18n";
-import { hawalaCopy } from "../../lib/mobile-domain";
+import { cashCopy, hawalaCopy } from "../../lib/mobile-domain";
 import { readWebBrowserValue, writeWebBrowserValue } from "../../lib/web-browser-storage";
 import type { WebRole } from "../../lib/web-ledger";
 import { WORKSPACE_PATHS, WEB_ROUTES, type WorkspaceSection } from "../../lib/web-routes";
 import { workspaceCopy } from "./copy";
 import { dashboardCopy } from "./dashboard-model";
 import { inventoryCopy } from "./inventory-copy";
+import { posCopy } from "./inventory-pos-copy";
 import { transactionsCopy } from "./transactions-copy";
 
 export const navigationCopy = {
@@ -95,10 +98,14 @@ export const workspaceProducts: readonly WorkspaceProduct[] = ["ledger", "invent
 export const bookkeepingSections: readonly WorkspaceSection[] = [
   "ledger",
   "transactions",
+  "cashbook",
   "dashboard",
 ];
+export const inventorySections = ["inventory", "pos"] as const satisfies WorkspaceSection[];
+export type InventorySection = (typeof inventorySections)[number];
 
 export function workspaceProduct(section: WorkspaceSection): WorkspaceProduct {
+  if (section === "pos") return "inventory";
   return section === "inventory" || section === "hawala" ? section : "ledger";
 }
 
@@ -109,8 +116,12 @@ export function availableSection(
   access: SectionAccess,
 ): WorkspaceSection {
   if (request === "ledger") return request;
-  if (request === "hawala") return access.transactions ? request : "ledger";
-  const allowed = request === "inventory" ? access.inventory === "read" : access[request];
+  const allowed =
+    workspaceProduct(request) === "inventory"
+      ? access.inventory === "read"
+      : request === "dashboard"
+        ? access.dashboard
+        : access.transactions;
   return allowed ? request : "ledger";
 }
 
@@ -119,10 +130,11 @@ export function sectionRedirect(
   access: SectionAccess,
   hasBook: boolean,
 ) {
+  const product = workspaceProduct(requested);
   // Keep the requested tool while a new account creates its first Kaata.
-  if (!hasBook && (requested === "hawala" || requested === "inventory")) return;
+  if (!hasBook && product !== "ledger") return;
   if (requested === availableSection(requested, access)) return;
-  if (requested === "inventory" && access.inventory === "upgrade") return WEB_ROUTES.subscription;
+  if (product === "inventory" && access.inventory === "upgrade") return WEB_ROUTES.subscription;
   return WEB_ROUTES.workspace;
 }
 
@@ -130,8 +142,10 @@ const icons: Record<WorkspaceSection | BookTool, LucideIcon> = {
   ledger: BookOpen,
   dashboard: ChartColumn,
   transactions: ArrowLeftRight,
+  cashbook: Wallet,
   hawala: Route,
   inventory: Boxes,
+  pos: ShoppingCart,
   settings: Settings2,
   currencies: Coins,
   credit: Gauge,
@@ -145,8 +159,10 @@ export function navigationItems(lang: Lang, access: SectionAccess, actions: Book
     ledger: workspaceCopy[lang].ledgerNav,
     dashboard: dashboardCopy[lang].title,
     transactions: transactionsCopy[lang].title,
+    cashbook: cashCopy[lang].title,
     hawala: hawalaCopy[lang].title,
     inventory: inventoryCopy[lang].title,
+    pos: posCopy[lang].pos,
   };
   const links = (Object.keys(WORKSPACE_PATHS) as WorkspaceSection[])
     .filter(
@@ -182,6 +198,28 @@ export function initials(name: string) {
   const first = Array.from(parts[0])[0] ?? "";
   const last = parts.length > 1 ? Array.from(parts[parts.length - 1])[0] : "";
   return (first + last).toLocaleUpperCase();
+}
+
+// Inventory reopens on the page this person last used in the same book.
+function inventoryPageKey(accountID: string, vaultID: string) {
+  return `kaata_inventory_tab:${accountID}:${vaultID}`;
+}
+
+export function readInventoryPage(accountID: string, vaultID: string): InventorySection {
+  try {
+    const saved = localStorage.getItem(inventoryPageKey(accountID, vaultID));
+    return saved === "pos" ? "pos" : "inventory";
+  } catch {
+    return "inventory";
+  }
+}
+
+export function rememberInventoryPage(accountID: string, vaultID: string, page: InventorySection) {
+  try {
+    localStorage.setItem(inventoryPageKey(accountID, vaultID), page);
+  } catch {
+    /* Inventory also works with browser storage disabled. */
+  }
 }
 
 function bookChoiceKey(accountID: string) {

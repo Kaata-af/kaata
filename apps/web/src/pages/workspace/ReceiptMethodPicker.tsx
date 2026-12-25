@@ -28,10 +28,14 @@ const receiptMethodCopy = {
 };
 
 export function ReceiptMethodPicker({
+  label,
+  hint,
   value,
   onChange,
   disabled,
 }: {
+  label?: string;
+  hint?: string;
   value: ReceiptMethod | null;
   onChange: (method: ReceiptMethod | null) => void;
   disabled: boolean;
@@ -39,8 +43,8 @@ export function ReceiptMethodPicker({
   const { lang } = useI18n();
   const c = receiptMethodCopy[lang];
   return (
-    <div className="workspace-method" role="group" aria-label={c.label}>
-      <span>{c.label}</span>
+    <div className="workspace-method" role="group" aria-label={label ?? c.label}>
+      <span>{label ?? c.label}</span>
       <div className="workspace-segments">
         {receiptMethods.map((method) => (
           <button
@@ -55,7 +59,7 @@ export function ReceiptMethodPicker({
           </button>
         ))}
       </div>
-      <small>{c.hint}</small>
+      <small>{hint ?? c.hint}</small>
     </div>
   );
 }

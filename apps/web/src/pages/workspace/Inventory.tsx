@@ -1,10 +1,13 @@
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import { EllipsisVertical, History } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { useI18n } from "../../lib/i18n";
 import { useToast } from "../../components/Toast";
 import { formatQuantity, type InventoryRecord, type Product } from "../../lib/mobile-domain";
 import type { WebLedger } from "../../lib/web-ledger";
+import { WORKSPACE_PATHS } from "../../lib/web-routes";
+import { bookToolAccess } from "../../lib/web-transactions";
 import { limitedWebBook } from "../../lib/web-visibility";
 import { ListFooter, listCopy, SearchField } from "./ListToolbar";
 import { ActionMenu } from "./MenuSheet";
@@ -14,36 +17,55 @@ import { inventoryCopy } from "./inventory-copy";
 import { transactionsCopy } from "./transactions-copy";
 import { localDateValue, money } from "./model";
 import { filterStock, inventoryCSV, stockState, type Filter } from "./inventory-list";
-import { useInventory } from "./use-inventory";
+import { InventoryTransactionAccess, useInventory } from "./use-inventory";
 import { InventoryDialog, type ProductEditor } from "./InventoryDialog";
+import { InventoryPOS } from "./InventoryPOS";
+import { posCopy } from "./inventory-pos-copy";
+import { inventorySections, type InventorySection } from "./workspace-navigation";
 import { ProductPhoto, useProductPhotos } from "./ProductPhoto";
 import { GoldLink } from "./WebPro";
 import { Empty, Icon, Notice } from "./WorkspaceUI";
 import "./Inventory.css";
 
+// Products and the point of sale work from the same loaded stock.
 export function Inventory({
+  page,
   ledger,
   refreshVersion,
   online,
   canWrite,
+  onCheckout,
+  onDenied,
 }: {
+  page: InventorySection;
   ledger: WebLedger;
   refreshVersion: number;
   online: boolean;
   canWrite: boolean;
+  onCheckout: () => Promise<void>;
+  onDenied: () => void;
 }) {
   const { lang } = useI18n();
   const c = workspaceCopy[lang],
     t = inventoryCopy[lang],
     transactions = transactionsCopy[lang];
   const toast = useToast();
+  const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("active");
   const [limit, setLimit] = useState(50);
   const [editor, setEditor] = useState<ProductEditor | null>(null);
+  const [tiles, setTiles] = useState<string[]>([]);
+  const selling = page === "pos";
   const allowed = ledger.archived_at_ms == null && !limitedWebBook(ledger);
   const inventory = useInventory(ledger.vault_id, allowed && online, refreshVersion);
   const canManage = inventory.canManage && canWrite && !inventory.failed && online;
+  const saleAccess = bookToolAccess(
+    ledger,
+    inventory.permissions,
+    !!useContext(InventoryTransactionAccess),
+  );
+  const canSell = saleAccess.create && inventory.canUse && canWrite && !inventory.failed && online;
   const products = useMemo(
     () =>
       [...(inventory.view?.products ?? [])].sort(
@@ -57,7 +79,7 @@ export function Inventory({
   const photos = useProductPhotos(
     ledger.vault_id,
     allowed && inventory.access.read && inventory.view ? inventory.session : null,
-    displayed.map((row) => row.id).concat(product ? [product.id] : []),
+    selling ? tiles : displayed.map((row) => row.id).concat(product ? [product.id] : []),
     refreshVersion,
   );
   const open = (action: "history" | "adjust" | "edit", product: Product) =>
@@ -85,34 +107,105 @@ export function Inventory({
     window.setTimeout(() => URL.revokeObjectURL(href), 1000);
   }
   if (!allowed || !inventory.access.read) return null;
+  // The sidebar lists both pages on wide screens. Phones keep them in reach.
+  const tabs = (
+    <nav className="workspace-segments small-screens" aria-label={t.title}>
+      {inventorySections.map((section) => (
+        <Link
+          key={section}
+          to={WORKSPACE_PATHS[section]}
+          aria-current={section === page ? "page" : undefined}
+        >
+          {posCopy[lang][section === "pos" ? "pos" : "products"]}
+        </Link>
+      ))}
+    </nav>
+  );
+  const failure = inventory.failed && (
+    <Notice error>
+      {inventory.accessDenied ? t.accessDenied : t.error}{" "}
+      <button className="workspace-button" onClick={inventory.refresh}>
+        {c.retry}
+      </button>
+    </Notice>
+  );
   const create = inventory.canManage && (
     <button
       type="button"
       className="workspace-button primary"
       disabled={!canManage}
-      onClick={() => setEditor({ action: "create", product: null })}
+      onClick={() => {
+        if (selling) navigate(WORKSPACE_PATHS.inventory);
+        setEditor({ action: "create", product: null });
+      }}
     >
       <Icon name="plus" />
       {t.add}
     </button>
   );
+  if (selling && inventory.view && inventory.session)
+    return (
+      <>
+        <InventoryPOS
+          ledger={ledger}
+          session={inventory.session}
+          products={products}
+          records={inventory.transactions}
+          canSell={canSell}
+          canWrite={canWrite && online}
+          upgrade={saleAccess.create && inventory.useRequiresGold}
+          tabs={
+            <>
+              {tabs}
+              {failure}
+            </>
+          }
+          start={create}
+          photo={(id) => {
+            const item = photos.rows?.get(id)?.items[0];
+            return (
+              item && (
+                <ProductPhoto
+                  thumbnail
+                  vaultID={ledger.vault_id}
+                  session={inventory.session!}
+                  item={item}
+                />
+              )
+            );
+          }}
+          onShown={setTiles}
+          onSaved={(row) => {
+            inventory.applySale(row);
+            inventory.refresh();
+            toast.push(posCopy[lang].complete, "success");
+            if (row.bill?.entry_id) void onCheckout();
+          }}
+          onDenied={onDenied}
+          onRefresh={inventory.refresh}
+          onRefreshLedger={onCheckout}
+        />
+      </>
+    );
   return (
     <>
       <WorkspaceHeader
         id="inventory-heading"
-        title={t.title}
+        title={selling ? posCopy[lang].pos : t.title}
         hint={
-          inventory.manageRequiresGold
-            ? t.goldReadOnly
-            : inventory.canManage
-              ? t.hint
-              : inventory.view || inventory.failed
-                ? t.readOnly
-                : undefined
+          selling
+            ? undefined
+            : inventory.manageRequiresGold
+              ? t.goldReadOnly
+              : inventory.canManage
+                ? t.hint
+                : inventory.view || inventory.failed
+                  ? t.readOnly
+                  : undefined
         }
-        action={products.length > 0 && create}
+        action={!selling && products.length > 0 && create}
       >
-        {products.length > 0 && (
+        {!selling && products.length > 0 && (
           <button
             type="button"
             className="workspace-button collapsible"
@@ -125,22 +218,23 @@ export function Inventory({
           </button>
         )}
       </WorkspaceHeader>
-      {inventory.failed && (
-        <Notice error>
-          {inventory.accessDenied ? t.accessDenied : t.error}{" "}
-          <button className="workspace-button" onClick={inventory.refresh}>
-            {c.retry}
-          </button>
-        </Notice>
-      )}
+      {inventory.view && failure}
       {!inventory.view ? (
-        online && !inventory.failed && <ReportLoading label={t.loading} />
+        failure ? (
+          <section className="workspace-report" aria-labelledby="inventory-heading">
+            {tabs}
+            {failure}
+          </section>
+        ) : (
+          online && <ReportLoading label={t.loading} />
+        )
       ) : !products.length ? (
         <Empty title={t.empty} body={canManage ? t.emptyHint : t.readOnly} icon="inventory">
           {inventory.manageRequiresGold ? <GoldLink /> : create}
         </Empty>
       ) : (
         <section className="workspace-report" aria-labelledby="inventory-heading">
+          {tabs}
           <header className="workspace-toolbar plain">
             <div
               className="workspace-segments inventory-filters"

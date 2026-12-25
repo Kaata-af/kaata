@@ -1,7 +1,13 @@
 import { isMetal } from "./receipt-method";
 import { saleCost, type CostCatalog } from "./sale-cost";
-import { transactionUUID, type BookTransaction } from "./transaction-model";
-import { isIncome, needsReview, postedCashTransaction, transactionDay } from "./transaction-view";
+import { transactionDay } from "./transaction-date";
+import {
+  isIncome,
+  needsReview,
+  postedCashTransaction,
+  transactionUUID,
+  type BookTransaction,
+} from "./transaction-model";
 
 export type CashMovement = {
   source: "private" | "shared" | "transaction" | "hawala" | "exchange";

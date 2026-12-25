@@ -3,7 +3,7 @@ import {
   type TransactionKind,
   validTransactionDate,
 } from "../../lib/web-transactions";
-import { hawalaAmounts, hawalaCopy, type HawalaRecord } from "../../lib/mobile-domain";
+import { billNumber, hawalaAmounts, hawalaCopy, type HawalaRecord } from "../../lib/mobile-domain";
 import { asciiDigits, csvCell, localDateValue, money } from "./model";
 import type { Lang } from "../../lib/i18n";
 import { workspaceCopy } from "./copy";
@@ -88,6 +88,7 @@ export function transactionsInView(
     const amount = BigInt(row.amount_minor);
     if (q) {
       const formatted = money(amount);
+      const bill = "hawalaId" in row ? undefined : row.bill;
       if (
         ![
           transactionsCopy[lang][row.kind],
@@ -95,6 +96,7 @@ export function transactionsInView(
           row.note,
           formatted,
           formatted.replaceAll(",", ""),
+          bill ? bill.customer + "\n#" + billNumber(row.id, bill) : "",
         ].some((value) => asciiDigits(value).toLowerCase().includes(q))
       )
         continue;

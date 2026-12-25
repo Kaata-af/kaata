@@ -48,6 +48,16 @@ export function money(value: bigint): string {
   return `${whole}${magnitude % 100n ? `.${String(magnitude % 100n).padStart(2, "0")}` : ""}`;
 }
 
+// The way people quote a rate: what one unit of the dearer money buys. Only
+// for reading. The two amounts are what gets saved.
+export function quoteRate(from: string, sent: number, to: string, received: number): string {
+  if (!(sent > 0 && received > 0)) return "";
+  const [unit, other, exact] =
+    received >= sent ? [from, to, received / sent] : [to, from, sent / received];
+  const rate = Math.round(exact * 1e4) / 1e4;
+  return `1 ${unit} ${Math.abs(rate - exact) < 1e-9 ? "=" : "≈"} ${rate.toLocaleString("en-US", { maximumFractionDigits: 4 })} ${other}`;
+}
+
 function currencyOrder(a: string, b: string, fallback: string): number {
   return a === b ? 0 : a === fallback ? -1 : b === fallback ? 1 : a.localeCompare(b);
 }

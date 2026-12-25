@@ -1,6 +1,6 @@
 # Cash book, bill book and income & expenses
 
-Open the wallet tab on mobile for **Cash book**, **Bill book** and **Income & expenses**. These are free for the owner. Members need the owner's **Income & expenses** permission in that Kaata.
+Open the wallet tab on mobile for **Cash book**, **Bill book** and **Income & expenses**. The web workspace has the Cash book, the Daybook for income and expenses, and a [point of sale](web-workspace.md#point-of-sale) in Inventory. These are free for the owner. Members need the owner's **Income & expenses** permission in that Kaata.
 
 ## Count the cash in the shop
 

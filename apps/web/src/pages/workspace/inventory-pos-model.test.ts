@@ -1,0 +1,203 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Product } from "../../lib/mobile-domain";
+import type { WebPerson } from "../../lib/web-ledger";
+import {
+  addPOSProduct,
+  changePOSCurrency,
+  newPOSDraft,
+  pendingPOSKey,
+  posCartKey,
+  posCustomers,
+  posRate,
+  posSaleChange,
+  preparePOS,
+  readPendingPOS,
+  readPOSCart,
+  setPOSRate,
+} from "./inventory-pos-model";
+
+const product = (name: string, currency: string, price_minor: number): Product => ({
+  id: crypto.randomUUID(),
+  mutation_id: crypto.randomUUID(),
+  revision: 1,
+  kind: "product",
+  name,
+  currency,
+  price_minor,
+  cost_minor: 0,
+  sku: "",
+  category: "",
+  unit: "kg",
+  opening_milli: 10_000,
+  on_hand_milli: 10_000,
+  low_milli: 0,
+  archived: false,
+  status: "saved",
+});
+const flour = product("Flour", "AFN", 650_000);
+const tea = product("Tea", "USD", 1_250);
+const catalog = new Map([
+  [flour.id, flour],
+  [tea.id, tea],
+]);
+const enabled = ["AFN", "USD"];
+const customer: WebPerson = {
+  user_id: crypto.randomUUID(),
+  relationship_id: crypto.randomUUID(),
+  name: "Zahra",
+  phone_e164: null,
+  archived_at: null,
+  default_entry_currency: "AFN",
+  read_only: false,
+  read_only_reason: null,
+};
+
+function storage() {
+  const values = new Map<string, string>();
+  return {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  };
+}
+
+function cart(currency: string, ...products: Product[]) {
+  let draft = newPOSDraft(currency);
+  for (const item of products) draft = addPOSProduct(draft, item, enabled);
+  return changePOSCurrency(draft, currency);
+}
+
+test("a bill starts in its first product's currency, when the Kaata uses it", () => {
+  assert.equal(addPOSProduct(newPOSDraft("AFN"), tea, enabled).currency, "USD");
+  assert.equal(addPOSProduct(newPOSDraft("AFN"), tea, enabled).items[0].price, "12.5");
+  assert.equal(addPOSProduct(newPOSDraft("AFN"), tea, ["AFN"]).currency, "AFN");
+  const started = addPOSProduct(newPOSDraft("USD"), flour, enabled);
+  assert.equal(addPOSProduct(started, tea, enabled).currency, "AFN");
+});
+
+test("a rate is asked by the dearer money on either bill, and converts exactly", () => {
+  const dollars = setPOSRate(cart("USD", flour, tea), "AFN", "65.5");
+  assert.deepEqual(posRate(dollars, "AFN"), { unit: "USD", other: "AFN", value: "65.5" });
+  assert.deepEqual(
+    dollars.items.map(({ price }) => price),
+    ["99.24", "12.5"],
+  );
+  const afghanis = setPOSRate(cart("AFN", flour, tea), "USD", "65.5");
+  assert.deepEqual(posRate(afghanis, "USD"), { unit: "USD", other: "AFN", value: "65.5" });
+  assert.deepEqual(
+    afghanis.items.map(({ price }) => price),
+    ["6500", "818.75"],
+  );
+  const rial = { ...newPOSDraft("IRR"), items: afghanis.items.slice(1) };
+  assert.equal(setPOSRate(rial, "USD", "1100000").items[0].price, "13750000");
+  assert.equal(setPOSRate(afghanis, "USD", "").items[1].price, "");
+
+  // The rate stays when the bill changes its currency, and for the next sale.
+  assert.equal(posRate(changePOSCurrency(afghanis, "USD"), "AFN").value, "65.5");
+  assert.equal(changePOSCurrency(afghanis, "USD").items[0].price, "99.24");
+  assert.equal(changePOSCurrency(afghanis, "AFN"), afghanis);
+  const next = addPOSProduct(newPOSDraft("AFN", afghanis.rates), tea, enabled);
+  assert.equal(next.currency, "USD");
+  assert.equal(addPOSProduct(next, flour, enabled).items[1].price, "99.24");
+});
+
+test("mixed POS prices, money, and stock lines use one settlement currency", () => {
+  let draft = cart("USD", flour, tea);
+  assert.deepEqual(
+    draft.items.map(({ price }) => price),
+    ["", "12.5"],
+  );
+  assert.ok("error" in preparePOS(draft, catalog, enabled, []));
+  draft = setPOSRate(draft, "AFN", "65");
+  draft.items[1] = { ...draft.items[1], quantity: "1.25" };
+  const prepared = preparePOS(draft, catalog, enabled, []);
+  assert.ok("input" in prepared);
+  assert.equal(prepared.input.currency, "USD");
+  assert.equal(prepared.input.amount_minor, 11563);
+  assert.equal(prepared.input.bill?.paid_minor, 11563);
+  assert.deepEqual(prepared.input.stock, [
+    { product_id: flour.id, qty_milli: 1000, unit_minor: 10000 },
+    { product_id: tea.id, qty_milli: 1250, unit_minor: 1250 },
+  ]);
+  assert.equal(posSaleChange(prepared.input).bill?.entry_id, undefined);
+  assert.ok("error" in preparePOS(draft, new Map([[tea.id, tea]]), enabled, []));
+  assert.ok("error" in preparePOS(draft, catalog, ["AFN"], []));
+});
+
+test("partial checkout binds a private customer and keeps the original retry IDs", () => {
+  let draft = cart("USD", tea);
+  draft = { ...draft, paid: "5", customerId: customer.user_id, customer: customer.name };
+  assert.ok("error" in preparePOS(draft, catalog, enabled, []));
+  const archived = { ...customer, archived_at: 1 };
+  const shared = { ...customer, read_only: true, read_only_reason: "shared_tab" as const };
+  assert.deepEqual(posCustomers([archived, shared, customer]), [customer]);
+  const prepared = preparePOS(draft, catalog, enabled, [customer]);
+  assert.ok("input" in prepared);
+  const sale = posSaleChange(prepared.input);
+  assert.equal(sale.bill?.paid_minor, 500);
+  assert.equal(sale.bill?.customer_id, customer.user_id);
+  assert.equal(sale.bill?.relationship_id, customer.relationship_id);
+  assert.ok(sale.bill?.entry_id);
+  const journal = storage(),
+    key = pendingPOSKey("account", "vault");
+  journal.setItem(key, JSON.stringify(sale));
+  assert.deepEqual(readPendingPOS(journal, key), sale);
+  assert.equal(readPendingPOS(journal, pendingPOSKey("another-account", "vault")), null);
+
+  const converted = changePOSCurrency({ ...draft, discount: "1" }, "AFN");
+  assert.equal(converted.paid, "");
+  assert.equal(converted.discount, "");
+  assert.equal(converted.items[0].price, "");
+  assert.equal(converted.items[0].quantity, "1");
+});
+
+test("a repeated product adds quantity up to the shared line limit", () => {
+  let draft = cart("AFN", flour, flour);
+  assert.equal(draft.items[0].quantity, "2");
+  for (let i = 0; i < 50; i++)
+    draft = addPOSProduct(draft, product(`Product ${i}`, "AFN", 100), enabled);
+  assert.equal(draft.items.length, 50);
+  assert.equal(addPOSProduct(draft, flour, enabled).items[0].quantity, "3");
+});
+
+test("a sale saves what each product cost in the currency it was sold for", () => {
+  const costed = { ...flour, cost_minor: 520_000 };
+  const products = new Map([
+    [costed.id, costed],
+    [tea.id, { ...tea, cost_minor: 900 }],
+  ]);
+  const draft = setPOSRate(cart("USD", ...products.values()), "AFN", "65");
+  const prepared = preparePOS(draft, products, enabled, []);
+  assert.ok("input" in prepared);
+  assert.deepEqual(
+    prepared.input.stock?.map((line) => line.unit_cost_minor),
+    [8_000, 900],
+  );
+});
+
+test("bill numbers count up from the highest one and fall back to the sale's own ID", () => {
+  const prepared = preparePOS(cart("USD", tea), catalog, enabled, []);
+  assert.ok("input" in prepared);
+  const bill = prepared.input.bill!;
+  const earlier = [{ bill: { ...bill, number: "7" } }, { bill: { ...bill, number: "A-90" } }, {}];
+  assert.equal(posSaleChange(prepared.input, earlier).bill?.number, "8");
+  assert.equal(posSaleChange(prepared.input, []).bill?.number, "1");
+  const alone = posSaleChange(prepared.input);
+  assert.equal(alone.bill?.number, alone.id.replaceAll("-", "").slice(0, 10).toUpperCase());
+});
+
+test("a cart comes back after leaving the page, but only one this book can still use", () => {
+  const saved = storage();
+  const key = posCartKey("account", "vault");
+  const draft = { ...cart("USD", tea), discount: "2", customerId: "someone" };
+  saved.setItem(key, JSON.stringify(draft));
+  assert.deepEqual(readPOSCart(saved, key, enabled), draft);
+  assert.equal(readPOSCart(saved, posCartKey("account", "other"), enabled).items.length, 0);
+  // The sale currency was switched off since.
+  assert.equal(readPOSCart(saved, key, ["AFN"]).currency, "AFN");
+  assert.equal(readPOSCart(saved, key, ["AFN"]).items.length, 0);
+  for (const broken of ["{", "null", "[]", '{"currency":"USD","items":[{}]}']) {
+    saved.setItem(key, broken);
+    assert.deepEqual(readPOSCart(saved, key, enabled), newPOSDraft("AFN"));
+  }
+});

@@ -1,43 +1,18 @@
-import type { BookTransaction, TransactionInput } from "./transaction-model";
-import { stockSource } from "./inventory-model";
+import {
+  isIncome,
+  postedSale,
+  type BookTransaction,
+  type TransactionInput,
+} from "./transaction-model";
 import { fromMinorUnits } from "./money";
 import { filterTallies, noteSearchTerms } from "./tally-search";
+import { transactionTime } from "./transaction-date";
 
 type Kind = TransactionInput["kind"];
 
-// A transaction is a business day. No UTC conversion when a phone changes zone.
-export function transactionDay(ms: number): string {
-  const d = new Date(ms);
-  return [d.getFullYear(), d.getMonth() + 1, d.getDate()]
-    .map((part) => String(part).padStart(2, "0"))
-    .join("-");
-}
+export { transactionDay, transactionTime } from "./transaction-date";
 
-export function transactionTime(day: string): number {
-  const [year, month, date] = day.split("-").map(Number);
-  return new Date(year, month - 1, date, 12).getTime();
-}
-
-export function isIncome(kind: Kind): boolean {
-  return kind === "sale" || kind === "income";
-}
-
-export function needsReview(row: BookTransaction): boolean {
-  return row.status === "blocked" || row.status === "conflict";
-}
-
-// A rejected bill (or a credit sale awaiting admission) has no local debt.
-// Keep the draft visible for correction but total only the accepted sale.
-export function postedSale(row: BookTransaction): BookTransaction | null {
-  if (!row.bill || (!needsReview(row) && !row.posting?.deferred)) return row;
-  return row.server && !row.server.deleted ? { ...row.server, status: "saved" } : null;
-}
-
-export function postedCashTransaction(row: BookTransaction): BookTransaction | null {
-  const posted = stockSource(row);
-  if (posted === row) return row;
-  return posted && !posted.deleted ? { ...posted, status: "saved" } : null;
-}
+export { isIncome, needsReview, postedCashTransaction, postedSale } from "./transaction-model";
 
 // Each amount fits safely in a Number. A busy book's cumulative total may not.
 export function transactionTotals(rows: readonly BookTransaction[], currency: string) {

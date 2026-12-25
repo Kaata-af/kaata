@@ -35,7 +35,11 @@ COPY apps/mobile/lib/currency-catalog.ts apps/mobile/lib/calculator.ts apps/mobi
      apps/mobile/lib/jalali.ts apps/mobile/lib/tally-date-filter.ts \
      apps/mobile/lib/receipt-method.ts apps/mobile/lib/types.ts apps/mobile/lib/balance-check.ts apps/mobile/lib/metal-weight.ts \
      apps/mobile/lib/bill-template.ts apps/mobile/lib/hlc.ts apps/mobile/lib/tally-media-format.ts \
-     apps/mobile/lib/group-name.ts apps/mobile/lib/group-memberships.ts /app/apps/mobile/lib/
+     apps/mobile/lib/group-name.ts apps/mobile/lib/group-memberships.ts \
+     apps/mobile/lib/bill-draft.ts apps/mobile/lib/bill-book-copy.ts apps/mobile/lib/transaction-date.ts \
+     apps/mobile/lib/exchange-rate.ts apps/mobile/lib/product-barcode.ts apps/mobile/lib/inventory-view.ts \
+     apps/mobile/lib/cash-book-model.ts apps/mobile/lib/cash-count.ts apps/mobile/lib/cash-copy.ts \
+     apps/mobile/lib/sale-cost.ts /app/apps/mobile/lib/
 COPY apps/mobile/lib/tabs/types.ts /app/apps/mobile/lib/tabs/
 RUN bun run build
 

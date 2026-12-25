@@ -379,6 +379,12 @@
     background-color 150ms ease,
     color 150ms ease;
 }
+/* Links to sibling pages. Wide screens list them in the sidebar instead. */
+@media (min-width: 1025px) {
+  .small-screens {
+    display: none !important;
+  }
+}
 .workspace-segments svg {
   flex: none;
   width: 16px;
@@ -583,7 +589,7 @@
 .workspace-joined:hover {
   border-color: #a3a3a3;
 }
-.workspace-dialog .workspace-joined > input {
+:is(.workspace-dialog, .workspace-form) .workspace-joined > input {
   flex: 1;
   width: 100%;
   min-width: 0;
@@ -615,6 +621,14 @@
   border-left: 0;
   border-radius: 7px 0 0 7px;
 }
+.workspace-joined > span {
+  flex: none;
+  align-self: center;
+  padding-inline: 10px 12px;
+  color: #666;
+  font-size: 14px;
+  font-weight: 400;
+}
 .workspace-joined > [data-slot="select-trigger"]:hover {
   background: #fafafa;
 }
@@ -623,7 +637,7 @@
   box-shadow: 0 0 0 3px #e5e5e5;
 }
 .workspace-joined:has(> [aria-invalid="true"]),
-.workspace-dialog label > input[aria-invalid="true"] {
+:is(.workspace-dialog, .workspace-form) label > input[aria-invalid="true"] {
   border-color: var(--pay-mark);
 }
 .workspace-switch {
@@ -807,14 +821,14 @@ html:has(.workspace-dialog[open]) {
   width: 18px;
   height: 18px;
 }
-.workspace-dialog fieldset {
+:is(.workspace-dialog, .workspace-form) fieldset {
   border: none;
   padding: 0;
   display: grid;
   gap: 18px;
   min-width: 0;
 }
-.workspace-dialog label {
+:is(.workspace-dialog, .workspace-form) label {
   display: grid;
   gap: 7px;
   min-width: 0;
@@ -822,9 +836,9 @@ html:has(.workspace-dialog[open]) {
   font-size: 14px;
   font-weight: 500;
 }
-.workspace-dialog label > input:not([type="checkbox"], [type="radio"]),
-.workspace-dialog label > [data-slot="select-trigger"],
-.workspace-dialog label > textarea {
+:is(.workspace-dialog, .workspace-form) label > input:not([type="checkbox"], [type="radio"]),
+:is(.workspace-dialog, .workspace-form) label > [data-slot="select-trigger"],
+:is(.workspace-dialog, .workspace-form) label > textarea {
   border: 1px solid #d4d4d4;
   padding: 8px 12px;
   min-width: 0;
@@ -836,7 +850,7 @@ html:has(.workspace-dialog[open]) {
   font-size: 14px;
   font-weight: 400;
 }
-.workspace-dialog
+:is(.workspace-dialog, .workspace-form)
   label
   > :is(
     input:not([type="checkbox"], [type="radio"]),
@@ -845,23 +859,28 @@ html:has(.workspace-dialog[open]) {
   ):hover:enabled {
   border-color: #a3a3a3;
 }
-.workspace-dialog label > small {
+:is(.workspace-dialog, .workspace-form) label > small {
   color: #666;
   font-size: 12px;
   font-weight: 400;
   line-height: 1.6;
 }
 /* A search field is a label too, but it draws its own frame. */
-.workspace-dialog label.workspace-search {
+:is(.workspace-dialog, .workspace-form) label.workspace-search {
   display: flex;
   color: #737373;
 }
-.workspace-dialog label.workspace-search > input:not([type="checkbox"]) {
+:is(.workspace-dialog, .workspace-form) label.workspace-search > input:not([type="checkbox"]) {
   min-height: 0;
   padding-block: 0;
   padding-inline: 36px 10px;
   border: 0;
   background: transparent;
+}
+/* Taking something back sits apart from saving it. */
+.workspace-dialog-footer > .footer-remove {
+  margin-inline-end: auto;
+  color: var(--pay-text);
 }
 .workspace-dialog-person {
   margin-top: 1px;
@@ -1014,13 +1033,15 @@ html:has(.workspace-dialog[open]) {
     width: 44px;
     min-width: 44px;
   }
-  .workspace-dialog label > input:not([type="checkbox"], [type="radio"]),
-  .workspace-dialog label > [data-slot="select-trigger"],
-  .workspace-dialog label > textarea {
+  :is(.workspace-dialog, .workspace-form) label > input:not([type="checkbox"], [type="radio"]),
+  :is(.workspace-dialog, .workspace-form) label > [data-slot="select-trigger"],
+  :is(.workspace-dialog, .workspace-form) label > textarea {
     min-height: 44px;
     font-size: 16px;
   }
-  .workspace-dialog .workspace-joined > :is(input, [data-slot="select-trigger"]) {
+  :is(.workspace-dialog, .workspace-form)
+    .workspace-joined
+    > :is(input, [data-slot="select-trigger"]) {
     min-height: 42px;
     font-size: 16px;
   }

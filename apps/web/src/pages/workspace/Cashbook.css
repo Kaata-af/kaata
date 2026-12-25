@@ -1,0 +1,520 @@
+/* The Cash book: one drawer, one day, and how its total came about. */
+.cashbook {
+  container-type: inline-size;
+}
+.cashbook > * + * {
+  margin-block-start: 16px;
+}
+.daybook > .cashbook {
+  grid-column: 1 / -1;
+}
+
+/* Which day and drawer, then what can be done with it. */
+.cash-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.cash-day {
+  display: flex;
+  min-width: 0;
+}
+.cash-day > * {
+  border-radius: 0;
+}
+.cash-day > * + * {
+  margin-inline-start: -1px;
+}
+.cash-day > :first-child {
+  border-start-start-radius: 8px;
+  border-end-start-radius: 8px;
+}
+.cash-day > :last-child {
+  border-start-end-radius: 8px;
+  border-end-end-radius: 8px;
+}
+.cash-day > button:dir(rtl) svg {
+  scale: -1 1;
+}
+.cash-day > button:disabled {
+  background: #fff;
+}
+.cash-day > label {
+  position: relative;
+  min-width: 0;
+  cursor: pointer;
+}
+.cash-day > label > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The browser's own date field covers the readable date and opens on a tap. */
+.cash-day input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 16px;
+}
+.cash-day input::-webkit-calendar-picker-indicator {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.cash-day > label:has(:focus-visible) {
+  z-index: 1;
+  outline: 2px solid #525252;
+  outline-offset: 2px;
+}
+.cash-currency.cash-currency {
+  width: auto;
+  height: 36px;
+  font-size: 14px;
+  box-shadow: none;
+}
+.cash-history-open {
+  margin-inline-start: auto;
+}
+
+/* Cash in on the left, cash out on the right, in every language. */
+.cash-entry-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  direction: ltr;
+}
+.cash-entry-pair .workspace-button > svg {
+  width: 20px;
+  height: 20px;
+  padding: 4px;
+}
+.cash-entry-pair .workspace-button:is(:lang(fa), :lang(ps)) {
+  direction: rtl;
+}
+
+/* The arithmetic behind the total, written out like a receipt. */
+.cash-side {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 16px;
+  align-items: start;
+  min-width: 0;
+}
+.cash-card {
+  min-width: 0;
+  border: 1px solid var(--workspace-line);
+  border-radius: var(--workspace-pane-radius);
+  background: #fff;
+}
+.cash-card > * {
+  padding: 12px 16px;
+}
+.cash-card > * + * {
+  border-block-start: 1px solid var(--workspace-line);
+}
+.cash-card h2 {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.cash-card h2:has(> span) {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+.cash-card h2 > span {
+  font-variant-numeric: tabular-nums;
+}
+.cash-card > p {
+  color: var(--workspace-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+.cash-card dl {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+}
+.cash-card dl > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 14px;
+  line-height: 20px;
+}
+.cash-card dt {
+  min-width: 0;
+  color: #525252;
+  overflow-wrap: anywhere;
+}
+.cash-card dt small {
+  display: block;
+  color: var(--workspace-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+.cash-card dd {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.cash-card dd > .workspace-icon-button {
+  width: 28px;
+  height: 28px;
+  margin-block: -4px;
+  margin-inline-end: -8px;
+}
+.cash-card dd > .workspace-icon-button svg {
+  width: 14px;
+  height: 14px;
+}
+.cash-card [data-side="collect"] > dd {
+  color: var(--collect-text);
+}
+.cash-card [data-side="pay"] > dd {
+  color: var(--pay-text);
+}
+.cash-card dl > .cash-card-total:not(:first-child) {
+  margin-block-start: 1px;
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--workspace-line);
+}
+.cash-card-total > * {
+  font-weight: 600;
+}
+.cash-card-total > dt {
+  color: var(--workspace-ink);
+}
+.cash-card [data-difference] > * {
+  color: #735612;
+}
+
+/* Entries of the day. Anything unclear waits behind one line at the top. */
+.cash-entries {
+  container: cash-entries / inline-size;
+}
+.cash-review {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-block-end: 1px solid var(--workspace-line);
+  color: #525252;
+  background: #fafafa;
+  font-size: 13px;
+  line-height: 20px;
+}
+.cash-review > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: #737373;
+}
+.cash-review > span {
+  flex: 1;
+  min-width: 0;
+}
+.cash-review > button {
+  flex: none;
+}
+.cash-entries .workspace-row {
+  grid-template-areas:
+    "tile title amount"
+    "tile answer answer";
+  align-items: center;
+}
+.cash-entries .workspace-tile {
+  align-self: start;
+  margin-block-start: 5px;
+}
+.cash-entry-title {
+  grid-area: title;
+  display: grid;
+  justify-items: start;
+  min-width: 0;
+}
+.cash-entry-title > :first-child {
+  font-size: 15px;
+  font-weight: 500;
+}
+.cash-entry-title > small {
+  color: var(--workspace-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+.cash-entry-title > small > span + span::before {
+  content: " · ";
+}
+.cash-entries .workspace-row-amount {
+  grid-area: amount;
+}
+.cash-entries .workspace-row:not([data-cash="true"]) .workspace-row-amount {
+  color: var(--workspace-muted);
+  font-weight: 500;
+}
+.cash-entry-answer {
+  grid-area: answer;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block: 6px 2px;
+}
+.cash-entries .workspace-row:not(:has(> .cash-entry-answer)) {
+  grid-template-columns: 32px minmax(0, 1fr) auto 16px;
+  grid-template-areas: "tile title amount answer";
+  column-gap: 10px;
+}
+.cash-entries .workspace-row:not(:has(> .cash-entry-answer)) .workspace-tile {
+  align-self: center;
+  margin: 0;
+}
+.cash-entries .workspace-row-tools {
+  grid-area: answer;
+}
+.cash-entries .workspace-row-tools > .workspace-button {
+  margin-inline: -12px;
+}
+.cash-entry-open {
+  width: 16px;
+  height: 16px;
+  color: #a3a3a3;
+}
+.cash-entry-open:dir(rtl) {
+  scale: -1 1;
+}
+@container cash-entries (min-width: 36rem) {
+  .cash-entries .workspace-row.workspace-row {
+    grid-template-columns: 32px minmax(0, 1fr) auto auto;
+    grid-template-areas: "tile title amount answer";
+    column-gap: 12px;
+    min-height: 60px;
+    padding-inline: 16px;
+  }
+  .cash-entries .workspace-tile {
+    align-self: center;
+    margin: 0;
+  }
+  .cash-entry-title > :first-child {
+    font-size: 14px;
+  }
+  .cash-entry-answer {
+    margin: 0;
+  }
+  .cash-entries .workspace-row-tools {
+    min-width: 16px;
+  }
+}
+
+/* The full date matters more than its icon. */
+@container (max-width: 345px) {
+  .cash-day > label > svg {
+    display: none;
+  }
+}
+/* Wide enough for the entries and the drawer side by side. */
+@container (min-width: 56rem) {
+  .cash-side {
+    float: inline-end;
+    width: 340px;
+    margin-inline-start: 16px;
+  }
+  .cash-entries {
+    overflow: hidden;
+  }
+}
+@media (max-width: 639px) {
+  .cash-bar > .workspace-button:not(.cash-history-open) {
+    flex: 1 1 auto;
+  }
+  .cash-day {
+    flex: 1 1 236px;
+  }
+  .cash-day > label {
+    flex: 1;
+  }
+  .cash-currency.cash-currency {
+    height: 40px;
+  }
+  .cash-history-open {
+    margin-inline-start: 0;
+    padding-inline: 11px;
+  }
+  .cash-history-open > .workspace-button-text {
+    display: none;
+  }
+  .cash-entry-pair .workspace-button {
+    min-height: 46px;
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .cash-entry-pair .workspace-button > svg {
+    width: 24px;
+    height: 24px;
+    padding: 5px;
+  }
+}
+
+/* Counting and exchanging */
+.cash-dialog {
+  --dialog-width: 440px;
+}
+.cash-dialog .workspace-joined > input {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.cash-dialog .cash-exchange-swap {
+  justify-self: center;
+  margin-block: -4px;
+  min-height: 34px;
+  padding-block: 6px;
+  border-radius: 20px;
+}
+.cash-exchange-rate {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  color: #525252;
+  background: #f5f5f5;
+  font-size: 13px;
+}
+.cash-exchange-rate bdi {
+  color: #171717;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.cash-exchange-pair {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 12px;
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.cash-exchange-pair svg {
+  width: 18px;
+  height: 18px;
+  color: #737373;
+}
+.cash-preview {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 12px;
+  border-radius: 10px;
+  background: #f5f5f5;
+  font-size: 14px;
+}
+.cash-preview:empty {
+  display: none;
+}
+.cash-preview > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+}
+.cash-preview dt {
+  color: #525252;
+}
+.cash-preview dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.cash-preview svg {
+  width: 18px;
+  height: 18px;
+}
+.cash-preview [data-difference] > * {
+  color: #735612;
+}
+
+/* Earlier days */
+.cash-history {
+  --dialog-width: 520px;
+}
+.cash-history > .workspace-dialog-heading {
+  margin-block-end: 0;
+}
+.cash-history ul {
+  margin: 0 calc(-1 * var(--dialog-pad));
+  padding: 0;
+  list-style: none;
+}
+.cash-history li + li {
+  border-block-start: 1px solid var(--workspace-line);
+}
+.cash-history li > button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 12px;
+  width: 100%;
+  padding: 11px var(--dialog-pad);
+  text-align: start;
+  -webkit-tap-highlight-color: transparent;
+}
+.cash-history li > button:active {
+  background: #f5f5f5;
+}
+@media (hover: hover) {
+  .cash-history li > button:hover {
+    background: #fafafa;
+  }
+}
+.cash-history li strong {
+  font-size: 14px;
+  font-weight: 500;
+}
+.cash-history li button > span {
+  grid-column: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  color: var(--workspace-muted);
+  font-size: 13px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.cash-history li button > span bdi {
+  color: #404040;
+}
+.cash-history [data-difference],
+.cash-history [data-difference] > bdi {
+  color: #735612 !important;
+}
+.cash-history li svg {
+  grid-area: 1 / 2 / span 2;
+  width: 16px;
+  height: 16px;
+  color: #a3a3a3;
+}
+.cash-history li svg:dir(rtl) {
+  scale: -1 1;
+}
+.cash-history > .workspace-button {
+  display: flex;
+  margin: 12px auto 0;
+}

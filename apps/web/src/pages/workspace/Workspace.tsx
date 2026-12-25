@@ -16,8 +16,8 @@ import { createWebLive } from "../../lib/web-live";
 import { createWebRefresh } from "../../lib/web-refresh";
 import { transactionAccess } from "../../lib/web-transactions";
 import { inventorySeatAccess } from "../../lib/web-inventory-access";
-import { canWebTransfer, isTransferAccount } from "../../lib/web-transfer";
-import { hawalaCopy, transferCopy } from "../../lib/mobile-domain";
+import { canWebBalanceExchange, canWebTransfer, isTransferAccount } from "../../lib/web-transfer";
+import { cashCopy, hawalaCopy, transferCopy } from "../../lib/mobile-domain";
 import {
   canActInWebBook,
   canCreateInWebBook,
@@ -69,6 +69,7 @@ import { Dashboard } from "./Dashboard";
 import { useDialogGestures } from "./dialog-gestures";
 import { dashboardCopy } from "./dashboard-model";
 import { inventoryCopy } from "./inventory-copy";
+import { posCopy } from "./inventory-pos-copy";
 import { transactionsCopy } from "./transactions-copy";
 import { PeoplePane } from "./PeoplePane";
 import { PersonPane } from "./PersonPane";
@@ -77,8 +78,11 @@ import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import {
   availableSection,
   readBookChoice,
+  readInventoryPage,
   rememberBookChoice,
+  rememberInventoryPage,
   sectionRedirect,
+  workspaceProduct,
   type SectionAccess,
 } from "./workspace-navigation";
 import { mutationError, WorkspaceModal, type Modal } from "./WorkspaceModal";
@@ -144,7 +148,7 @@ export default function LedgerWorkspace({
   const [groupFilter, setGroupFilter] = useState("");
   const [archivedPeople, setArchivedPeople] = useState(false);
   const [toolsDialog, setToolsDialog] = useState<
-    "groups" | "assign-group" | "customer-transfer" | null
+    "groups" | "assign-group" | "customer-transfer" | "balance-exchange" | null
   >(null);
   const [personID, setPersonID] = useState<string | null>(null);
   const [hawalaSource, setHawalaSource] = useState<{ scope: string; id: string } | null>(null);
@@ -221,6 +225,16 @@ export default function LedgerWorkspace({
   useEffect(() => {
     if (activeSection !== "hawala") setHawalaSource(null);
   }, [activeSection]);
+
+  // Inventory reopens on Products or Point of sale, whichever was last in use.
+  const inventoryPage =
+    activeSection === "inventory" || activeSection === "pos"
+      ? activeSection
+      : readInventoryPage(session.account_id, vaultID);
+  useEffect(() => {
+    if (vaultID && !settingsRoute && (activeSection === "inventory" || activeSection === "pos"))
+      rememberInventoryPage(session.account_id, vaultID, activeSection);
+  }, [session.account_id, vaultID, settingsRoute, activeSection]);
 
   // The document scrolls on phones and App returns it to the top. On wide
   // screens the page card scrolls, and Gold opening over it changes nothing.
@@ -517,14 +531,19 @@ export default function LedgerWorkspace({
     setGrantsFresh(false);
     automaticRefresh.current?.request();
   }, []);
-  function openTransfer(customer: WebPerson) {
+  const allowBalanceExchange = !!ledger && !!person && canWebBalanceExchange(ledger, person);
+  const convertingBalance = toolsDialog === "balance-exchange";
+  function openTransfer(customer: WebPerson, conversion = false) {
     if (!allowTransfer || !canWrite || !isTransferAccount(customer)) return;
-    setToolsDialog("customer-transfer");
+    if (conversion && (!ledger || !canWebBalanceExchange(ledger, customer))) return;
+    setToolsDialog(conversion ? "balance-exchange" : "customer-transfer");
   }
   // Resolve deep links against the current seat only after the book and
   // any legacy inventory entitlement have loaded. Never redirect an overlay.
   const awaitingInventory =
-    section === "inventory" && inventorySeat === "legacy" && proAccess === "loading";
+    workspaceProduct(section) === "inventory" &&
+    inventorySeat === "legacy" &&
+    proAccess === "loading";
   const redirect = sectionRedirect(section, access, !!vaultID);
   useEffect(() => {
     if (
@@ -848,9 +867,11 @@ export default function LedgerWorkspace({
   const pageTitles: Record<WorkspaceSection, string> = {
     ledger: c.ledgerNav,
     transactions: transactionsCopy[lang].title,
+    cashbook: cashCopy[lang].title,
     hawala: hawalaCopy[lang].journal,
     dashboard: dashboardCopy[lang].title,
     inventory: inventoryCopy[lang].title,
+    pos: posCopy[lang].pos,
   };
   const notices = (
     <>
@@ -907,6 +928,7 @@ export default function LedgerWorkspace({
         settingsPath={settingsBook ? BOOK_SETTINGS_PATHS.general : undefined}
         accountPath={ACCOUNT_SETTINGS_PATHS.profile}
         logos={bookLogos}
+        inventoryPage={inventoryPage}
         onLedger={() => {
           if (showLedger) setPersonID(null);
         }}
@@ -1094,13 +1116,16 @@ export default function LedgerWorkspace({
               gold={gold}
               online={online}
             />
-          ) : activeSection === "inventory" ? (
+          ) : activeSection === "inventory" || activeSection === "pos" ? (
             <Inventory
               key={selectedScope + transactionAccessAllowed + inventorySeat}
+              page={activeSection}
               ledger={ledger}
               online={online}
               canWrite={canWrite}
               refreshVersion={sharedRefreshVersion}
+              onCheckout={refreshCurrentLedger}
+              onDenied={onTransactionDenied}
             />
           ) : activeSection === "hawala" ? (
             <HawalaJournal
@@ -1119,9 +1144,12 @@ export default function LedgerWorkspace({
                 if (!awaitingConfirmation) await refreshCurrentLedger();
               }}
             />
-          ) : activeSection === "transactions" && selectedVault ? (
+          ) : (activeSection === "transactions" || activeSection === "cashbook") &&
+            selectedVault ? (
             <Transactions
               key={selectedScope}
+              page={activeSection}
+              onLedgerChanged={() => void refreshCurrentLedger()}
               onOpenHawala={openHawala}
               ledger={ledger}
               vault={selectedVault}
@@ -1198,6 +1226,9 @@ export default function LedgerWorkspace({
                           ? () => openTransfer(person)
                           : undefined
                       }
+                      onConvertBalance={
+                        allowBalanceExchange ? () => openTransfer(person, true) : undefined
+                      }
                       onOpenPeer={selectPerson}
                       onEditEntry={(entry) =>
                         setModal({ kind: "entry", person, entry, direction: entry.type })
@@ -1270,11 +1301,12 @@ export default function LedgerWorkspace({
         allowTransfer &&
         person &&
         isTransferAccount(person) &&
-        toolsDialog === "customer-transfer" && (
+        (toolsDialog === "customer-transfer" || (convertingBalance && allowBalanceExchange)) && (
           <TransferDialog
-            key={ledger.vault_id}
+            key={ledger.vault_id + ":" + person.relationship_id + ":" + toolsDialog}
             ledger={ledger}
             initialFrom={person}
+            conversion={convertingBalance}
             canWrite={canWrite}
             onRefresh={refreshCurrentLedger}
             onClose={(saved) => {
@@ -1282,7 +1314,10 @@ export default function LedgerWorkspace({
               if (activeVault.current !== ledger.vault_id) return;
               setToolsDialog(null);
               if (saved) {
-                toast.push(transferCopy[lang].saved, "success");
+                toast.push(
+                  convertingBalance ? transferCopy[lang].convertSaved : transferCopy[lang].saved,
+                  "success",
+                );
                 void refreshCurrentLedger();
               }
             }}

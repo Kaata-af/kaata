@@ -6,6 +6,7 @@ import type { WebEntry, WebPerson } from "../../lib/web-ledger";
 
 export type TransferPeers = {
   linked: ReadonlyMap<string, WebPerson>;
+  balanceExchanges?: ReadonlySet<string>;
   open: (id: string, trigger: HTMLButtonElement) => void;
 };
 
@@ -28,7 +29,8 @@ export function EntryNote({ entry, peers }: { entry: WebEntry; peers?: TransferP
       </>
     );
   }
-  if (entry.hawala_id || !entry.transfer_id) return entry.note && <p dir="auto">{entry.note}</p>;
+  if (entry.hawala_id || !entry.transfer_id || peers?.balanceExchanges?.has(entry.transfer_id))
+    return entry.note && <p dir="auto">{entry.note}</p>;
   const side = entry.transfer_side ?? (entry.type === "debt" ? "from" : "to");
   const peer = peers?.linked.get(entry.transfer_id);
   const t = transferCopy[lang];

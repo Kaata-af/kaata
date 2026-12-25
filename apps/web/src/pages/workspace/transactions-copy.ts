@@ -52,6 +52,9 @@ const en = {
   stale:
     "This transaction changed on another device. Close this window and review the latest record.",
   loading: "Loading transactions…",
+  hintPlain: "Record sales, purchases, income and expenses.",
+  methodHint: "Cash goes into the Cash book.",
+  billed: "This sale has a bill. To change its items or price, delete it and sell again.",
 };
 type Copy = Record<keyof typeof en, string>;
 export const transactionsCopy: Record<Lang, Copy> = {
@@ -106,6 +109,9 @@ export const transactionsCopy: Record<Lang, Copy> = {
     uncertain: "ثبت تأیید نشد. اینجا دوباره تلاش کنید یا پیش از ثبت دوباره تاریخچه را ببینید.",
     stale: "این معامله در دستگاه دیگری تغییر کرده است. این پنجره را ببندید و آخرین ثبت را ببینید.",
     loading: "معاملات باز می‌شود…",
+    hintPlain: "خرید، فروش، درآمد و مصرف را اینجا ثبت کنید.",
+    methodHint: "پول نقد در دفتر نقدی حساب می‌شود.",
+    billed: "این فروش بل دارد. برای تغییر اجناس یا قیمت، آن را حذف و دوباره ثبت کنید.",
   },
   ps: {
     title: "ورځنی دفتر",
@@ -157,5 +163,8 @@ export const transactionsCopy: Record<Lang, Copy> = {
     uncertain: "ثبت تایید نه شو. دلته بیا هڅه وکړئ یا د بیا ثبتولو مخکې تاریخچه وګورئ.",
     stale: "دا راکړه ورکړه په بله وسیله بدله شوې. دا کړکۍ وتړئ او وروستی ثبت وګورئ.",
     loading: "راکړې ورکړې پرانیستل کېږي…",
+    hintPlain: "پېرود، پلور، عاید او لګښتونه دلته ثبت کړئ.",
+    methodHint: "نغدې پیسې د نغدو په کتاب کې حسابېږي.",
+    billed: "دا پلور بل لري. د توکو یا بیې د بدلولو لپاره یې ړنګ کړئ او بیا یې ثبت کړئ.",
   },
 };

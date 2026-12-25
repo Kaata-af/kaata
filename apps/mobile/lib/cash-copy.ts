@@ -1,4 +1,4 @@
-import type { LocaleCode } from "./i18n";
+type LocaleCode = "en" | "fa" | "ps";
 
 const en = {
   title: "Cash book",
@@ -33,7 +33,8 @@ const en = {
   exchangeSwap: "Swap currencies",
   exchangeHelp: "Enter the amounts that changed hands. Both drawers update on the exchange date.",
   exchangeInvalid: "Enter a positive amount with up to two decimal places.",
-  exchangeCurrencies: "Enable at least two money currencies in Kaata settings to record an exchange.",
+  exchangeCurrencies:
+    "Enable at least two money currencies in Kaata settings to record an exchange.",
   exchangeVoid: "Void exchange",
   exchangeVoidConfirm: "Reverse both sides of this exchange in the cash book?",
   records: "Entries",
@@ -99,7 +100,8 @@ export const cashCopy: Record<LocaleCode, typeof en> = {
     exchangeGiven: "نقدی که دادید",
     exchangeReceived: "نقدی که گرفتید",
     exchangeSwap: "جابه‌جایی واحدهای پول",
-    exchangeHelp: "مبلغ‌های رد و بدل‌شده را وارد کنید. موجودی هر دو ارز در تاریخ تبادله به‌روز می‌شود.",
+    exchangeHelp:
+      "مبلغ‌های رد و بدل‌شده را وارد کنید. موجودی هر دو ارز در تاریخ تبادله به‌روز می‌شود.",
     exchangeInvalid: "یک مبلغ مثبت با حداکثر دو رقم اعشار وارد کنید.",
     exchangeCurrencies: "برای ثبت تبادله، حداقل دو واحد پول را در تنظیمات کاتا فعال کنید.",
     exchangeVoid: "باطل کردن تبادله",

@@ -1,5 +1,3 @@
-import type { LocaleCode } from "./i18n";
-
 const en = {
   title: "Bill book",
   create: "New bill",
@@ -99,7 +97,7 @@ const en = {
   discard: "Discard changes",
 };
 
-export const billBookCopy: Record<LocaleCode, typeof en> = {
+export const billBookCopy: Record<"en" | "fa" | "ps", typeof en> = {
   en,
   fa: {
     title: "دفتر بل‌ها",

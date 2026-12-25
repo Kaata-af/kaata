@@ -34,6 +34,16 @@
 !apps/mobile/lib/hlc.ts
 !apps/mobile/lib/metal-weight.ts
 !apps/mobile/lib/group-memberships.ts
+!apps/mobile/lib/bill-draft.ts
+!apps/mobile/lib/bill-book-copy.ts
+!apps/mobile/lib/transaction-date.ts
+!apps/mobile/lib/exchange-rate.ts
+!apps/mobile/lib/product-barcode.ts
+!apps/mobile/lib/inventory-view.ts
+!apps/mobile/lib/cash-book-model.ts
+!apps/mobile/lib/cash-count.ts
+!apps/mobile/lib/cash-copy.ts
+!apps/mobile/lib/sale-cost.ts
 
 # Keep local dependencies, generated output and private environment files out.
 **/node_modules

@@ -4,9 +4,11 @@ import type { TransferDraft } from "./mobile-domain";
 import { WEB_DEFAULT_CREDIT_ID } from "./web-credit";
 import type { WebLedger, WebPerson, WebSharedBinding } from "./web-ledger";
 import {
+  canWebBalanceExchange,
   canWebTransfer,
   checkWebTransfer,
   isTransferAccount,
+  reviewWebBalanceExchange,
   reviewWebTransfer,
   transferOverLimit,
 } from "./web-transfer";
@@ -162,4 +164,95 @@ test("released private accounts use full recorded balances after shared history 
   );
   tab.closed_at_ms = null;
   assert.equal(isTransferAccount(released), false);
+});
+
+test("balance conversion reduces the outstanding source and posts the replacement to the same customer", () => {
+  const input = {
+    fromId: "a",
+    fromCurrency: "USD",
+    toCurrency: "AFN",
+    fromAmount: 200,
+    toAmount: 6500,
+    note: "",
+    locale: "en" as const,
+    occurredAtMs: 1,
+  };
+  const row = { ...ledger.entries[0], amount_afn: "250", currency: "USD", type: "debt" as const };
+  const receivable = { ...ledger, people: [ledger.people[0]], entries: [row] };
+  assert.ok(canWebBalanceExchange(receivable, receivable.people[0]));
+  const review = reviewWebBalanceExchange(receivable, input);
+  assert.equal(review.draft.exchangeSource, "to");
+  assert.deepEqual(
+    [review.to.before, review.to.after, review.from.before, review.from.after],
+    [25000n, 5000n, 0n, 650000n],
+  );
+  assert.equal(review.from.person.relationship_id, review.to.person.relationship_id);
+
+  const payable = {
+    ...receivable,
+    entries: [{ ...row, type: "payment" as const, amount_afn: "200" }],
+  };
+  const full = reviewWebBalanceExchange(payable, input);
+  assert.equal(full.draft.exchangeSource, "from");
+  assert.deepEqual(
+    [full.from.before, full.from.after, full.to.before, full.to.after],
+    [-20000n, 0n, 0n, -650000n],
+  );
+
+  assert.throws(() => reviewWebBalanceExchange(payable, { ...input, fromAmount: 200.01 }), {
+    code: "invalid_balance_exchange",
+  });
+  assert.throws(() => reviewWebBalanceExchange({ ...payable, entries: [] }, input), {
+    code: "invalid_balance_exchange",
+  });
+  assert.throws(() => reviewWebBalanceExchange(payable, { ...input, toCurrency: "USD" }), {
+    code: "invalid_transfer",
+  });
+  assert.throws(
+    () =>
+      reviewWebBalanceExchange(
+        {
+          ...payable,
+          enabled_currencies: ["AFN", "USD", "AUM"],
+        },
+        { ...input, toCurrency: "AUM" },
+      ),
+    { code: "invalid_transfer" },
+  );
+  assert.throws(() => reviewWebBalanceExchange({ ...payable, role: "viewer" }, input), {
+    code: "permission_denied",
+  });
+  assert.throws(
+    () =>
+      reviewWebBalanceExchange(
+        {
+          ...payable,
+          people: [{ ...payable.people[0], read_only: true }],
+        },
+        input,
+      ),
+    { code: "transfer_requires_private_accounts" },
+  );
+  assert.throws(
+    () =>
+      checkWebTransfer(
+        {
+          ...receivable,
+          entries: [{ ...row, amount_afn: "240" }],
+        },
+        review,
+      ),
+    { code: "stale_transfer" },
+  );
+  assert.throws(
+    () =>
+      checkWebTransfer(
+        {
+          ...receivable,
+          enabled_currencies: ["USD"],
+        },
+        review,
+      ),
+    { code: "invalid_transfer" },
+  );
 });

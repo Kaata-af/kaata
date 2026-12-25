@@ -389,9 +389,21 @@ export function useStockPicker({
       {hasLines && source.kind !== "shared" && <small>{t.linked}</small>}
     </div>
   ) : null;
+  // A new sale keeps what each product cost that day, so a later catalog edit
+  // cannot change its profit. The server keeps the cost of earlier lines.
+  const costed = (lines ?? []).map((line) => {
+    const product = items.get(line.product_id);
+    return source.kind === "transaction" &&
+      direction === "out" &&
+      !originals.has(line.product_id) &&
+      product?.currency === currency &&
+      product.cost_minor > 0
+      ? { ...line, unit_cost_minor: product.cost_minor }
+      : line;
+  });
   return {
     picker,
-    lines: lines ?? [],
+    lines: costed,
     link,
     manualAmount,
     locked: hasLines || !!linked?.stock.length || checkingLink,

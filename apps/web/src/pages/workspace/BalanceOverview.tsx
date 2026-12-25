@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
+import { useId, type ReactNode } from "react";
 import { metalUnitLabel } from "../../lib/mobile-domain";
 import { Icon } from "./WorkspaceUI";
 import type { WorkspaceCopy } from "./copy";
@@ -102,6 +103,42 @@ function NetBalance({
         <strong>{money(net)}</strong>
         {!compact && <> {metalUnitLabel(total.currency)}</>}
       </bdi>
+    </div>
+  );
+}
+
+// A shop with two currencies must never read one of them as the whole.
+export function OtherCurrencies({
+  totals,
+  copy,
+  onPick,
+}: {
+  totals: readonly { currency: string; amount: bigint }[];
+  copy: WorkspaceCopy;
+  onPick: (currency: string) => void;
+}) {
+  const id = useId();
+  if (!totals.length) return null;
+  return (
+    <div className="other-currencies" role="group" aria-labelledby={id}>
+      <span id={id}>{copy.moreCurrencies}</span>
+      {totals.map(({ currency, amount }) => (
+        <button
+          key={currency}
+          type="button"
+          className="workspace-button small"
+          onClick={() => onPick(currency)}
+        >
+          <bdi dir="ltr">
+            {metalUnitLabel(currency)}{" "}
+            <b data-side={amount > 0n ? "collect" : amount < 0n ? "pay" : undefined}>
+              {amount > 0n ? "+" : amount < 0n ? "−" : ""}
+              {money(amount)}
+            </b>
+          </bdi>
+          <ChevronRight aria-hidden="true" />
+        </button>
+      ))}
     </div>
   );
 }
