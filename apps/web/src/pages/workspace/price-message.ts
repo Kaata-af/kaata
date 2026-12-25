@@ -88,8 +88,11 @@ const known = [...words.keys(), ...kinds, ...counts.keys()]
   .sort((a, b) => b.length - a.length)
   .map((word) => word.replace(/[$.*+?()[\]{}|\\^]/g, "\\$&"))
   .join("|");
+// The last part passes over every other word, so nothing is found inside one.
+// Looking backwards would say this more plainly, but Safari on iOS 15 can't read
+// such an expression, and Kaata then doesn't open at all.
 const pieces = new RegExp(
-  `(\\p{RI}\\p{RI})|(?<!\\p{L})(${known}|[a-z]{6}|[a-z]{3})(?!\\p{L})|(\\d+(?:[.,/]\\d+)*)`,
+  `(\\p{RI}\\p{RI})|(${known}|[a-z]{6}|[a-z]{3})(?!\\p{L})|(\\d+(?:[.,/]\\d+)*)|\\p{L}+`,
   "gu",
 );
 // Dates, times, phone numbers, percentages and how far a price moved.
@@ -127,8 +130,11 @@ function numbersIn(text: string): string[] {
 
 function piecesOf(line: string): Piece[] {
   const found: Piece[] = [];
-  for (const match of plain(line).replace(noise, " ").replace(/\s+/g, " ").matchAll(pieces)) {
+  const text = plain(line).replace(noise, " ").replace(/\s+/g, " ");
+  for (const match of text.matchAll(pieces)) {
     const [, flag, word, digits] = match;
+    // A sign that touches a word belongs to it, as in "US$".
+    if (word ? /\p{L}/u.test(text[match.index - 1] ?? "") : !flag && !digits) continue;
     const last = found.at(-1);
     const money = (code: string | undefined, kind = false) => {
       if (code) found.push({ money: code, flag: !!flag, kind });
