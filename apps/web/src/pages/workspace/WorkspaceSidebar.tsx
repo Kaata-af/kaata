@@ -2,8 +2,10 @@ import * as Tooltip from "@radix-ui/react-tooltip";
 import {
   ChevronLeft,
   Gem,
+  Link2,
   PanelLeftClose,
   PanelLeftOpen,
+  Settings,
   Settings2,
   type LucideIcon,
 } from "lucide-react";
@@ -21,10 +23,14 @@ import { useI18n } from "../../lib/i18n";
 import { hawalaCopy } from "../../lib/mobile-domain";
 import {
   BOOK_SETTINGS_PATHS,
+  PRODUCT_SETTINGS_PATHS,
   WEB_ROUTES,
   WORKSPACE_PATHS,
+  workspacePath,
+  workspaceProducts,
   type BookSettingsSection,
   type SettingsRoute,
+  type WorkspaceProduct,
   type WorkspaceSection,
 } from "../../lib/web-routes";
 import { workspaceCopy } from "./copy";
@@ -36,12 +42,9 @@ import { SMALL_SCREEN, useMedia } from "./use-media";
 import { AccountMenu, BookPicker, type AccountProps, type BookPickerProps } from "./WorkspaceMenus";
 import {
   bookkeepingSections,
-  inventorySections,
   navigationCopy,
   navigationItems,
-  workspaceProduct,
-  workspaceProducts,
-  type BookActions,
+  productSections,
   type InventorySection,
   type SectionAccess,
 } from "./workspace-navigation";
@@ -49,8 +52,11 @@ import "./WorkspaceSidebar.css";
 
 type SidebarProps = {
   active: WorkspaceSection;
+  // The product around that page. The second column lists its pages.
+  product: WorkspaceProduct;
   access: SectionAccess;
-  actions: BookActions;
+  // Joins a customer account that another kaata shared.
+  join?: { disabled: boolean; open: () => void };
   picker: BookPickerProps;
   account: AccountProps;
   // Where the rail reopens Inventory: the products or the point of sale.
@@ -59,6 +65,8 @@ type SidebarProps = {
   settings?: SettingsRoute;
   settingsSections?: readonly BookSettingsSection[];
   settingsPath?: string;
+  // The page that the settings were opened from.
+  backPath?: string;
   accountPath?: string;
   logos?: ReadonlyMap<string, string>;
   // Phones and tablets open the same two columns over the page.
@@ -87,23 +95,52 @@ function scrollPageToTop() {
   window.scrollTo({ top: 0, behavior: "instant" });
 }
 
-// One rule for every section link in either column.
-function useFollow({ active, settings, onLedger, dismiss }: ColumnProps) {
-  return (event: MouseEvent<HTMLAnchorElement>, id?: WorkspaceSection) => {
+// One rule for every link in either column. The page that is already open
+// scrolls back to its top, and the ledger also closes its customer.
+function useFollow({ active, product, settings, onLedger, dismiss }: ColumnProps) {
+  const here = settings ? undefined : workspacePath(active, product);
+  return (event: MouseEvent<HTMLAnchorElement>) => {
     if (opensElsewhere(event)) return;
     dismiss?.();
-    if (!id) {
-      if (!event.currentTarget.hasAttribute("aria-haspopup"))
-        document.getElementById("workspace-main")?.focus({ preventScroll: true });
-      return;
-    }
-    if (id === "ledger") onLedger();
+    if (event.currentTarget.hasAttribute("aria-haspopup")) return;
     document.getElementById("workspace-main")?.focus({ preventScroll: true });
-    if (id === active && !settings) {
-      event.preventDefault();
-      scrollPageToTop();
-    }
+    if (event.currentTarget.pathname !== here) return;
+    event.preventDefault();
+    if (active === "ledger") onLedger();
+    scrollPageToTop();
   };
+}
+
+// The pages of the open product, then the bookkeeping that every product has.
+function usePages({ access, active, product, settings, settingsSections }: ColumnProps) {
+  const { lang } = useI18n();
+  const links = navigationItems(lang, access, product);
+  const names: Partial<Record<WorkspaceSection, string>> = {
+    hawala: hawalaCopy[lang].journal,
+    inventory: posCopy[lang].products,
+  };
+  // Elsewhere the hawala cash is a tab of the Daybook.
+  const open = active === "hawalacash" && product !== "hawala" ? "transactions" : active;
+  const page = (id: WorkspaceSection) =>
+    links
+      .filter((link) => link.id === id && !link.upgrade)
+      .map(({ icon, label, to }) => ({
+        id: id as string,
+        icon,
+        label: names[id] ?? label,
+        to,
+        current: !settings && id === open,
+      }));
+  const own = productSections[product].flatMap(page);
+  if (product === "hawala" && settingsSections?.includes("hawala"))
+    own.push({
+      id: "hawala-settings",
+      icon: Settings2,
+      label: hawalaCopy[lang].settings,
+      to: PRODUCT_SETTINGS_PATHS.hawala,
+      current: settings?.product === "hawala",
+    });
+  return { own, shared: bookkeepingSections.flatMap(page) };
 }
 
 function Hint({
@@ -135,19 +172,22 @@ function Hint({
 }
 
 function Rail(props: ColumnProps) {
-  const { access, account, actions, active, compact, dismiss, onCompact, picker, settings } = props;
+  const { access, account, compact, dismiss, onCompact, picker, product, settings } = props;
   const { inventoryPage = "inventory" } = props;
   const { lang, t } = useI18n();
   const text = navigationCopy[lang];
   const follow = useFollow(props);
-  const { links } = navigationItems(lang, access, actions);
-  // A collapsed sidebar has no second column, so its rail carries every page.
-  const order: readonly WorkspaceSection[] = compact
-    ? [...bookkeepingSections, ...inventorySections, "hawala"]
-    : workspaceProducts;
-  const current = compact ? active : workspaceProduct(active);
+  const links = navigationItems(lang, access);
+  const { own, shared } = usePages(props);
   const book = picker.books.find((candidate) => candidate.vault_id === picker.selected);
   const pointer = !dismiss;
+  const inSettings = !!settings && !settings.product;
+  // A collapsed sidebar has no second column, so the rail lists the product's
+  // other pages. The ledger and the product's first page are above them already,
+  // and the journal's menu has the slip settings.
+  const above = ["ledger", product, "hawala-settings"];
+  const pages = compact ? [...own, ...shared].filter(({ id }) => !above.includes(id)) : [];
+  const onPage = pages.some(({ current }) => current);
   return (
     <div className="nav-rail">
       <Hint show={pointer} label="Kaata">
@@ -155,14 +195,7 @@ function Rail(props: ColumnProps) {
           to={WEB_ROUTES.workspace}
           className="nav-home"
           aria-label="Kaata"
-          onClick={(event) => {
-            if (opensElsewhere(event)) return;
-            dismiss?.();
-            props.onLedger();
-            if (active !== "ledger" || settings) return;
-            event.preventDefault();
-            scrollPageToTop();
-          }}
+          onClick={follow}
         >
           <BrandLogo className="h-7 w-7" />
         </PageLink>
@@ -178,33 +211,33 @@ function Rail(props: ColumnProps) {
         onNavigate={dismiss}
       />
       <div className="nav-products">
-        {order
+        {workspaceProducts
           .flatMap((id) => links.filter((link) => link.id === id))
-          .map(({ id, icon: Icon, label, upgrade, to }) => {
+          .map(({ id, icon, label, upgrade, to }) => {
             // The product opens where it was left. A page link opens itself.
             const page = id === "inventory" && !compact ? inventoryPage : id;
+            const open = !inSettings && !upgrade && id === product;
             return (
-              <PageLink
+              <RailLink
                 key={id}
+                id={id}
+                icon={icon}
+                label={label}
                 to={upgrade ? to : WORKSPACE_PATHS[page]}
-                aria-current={
-                  !settings && !upgrade && id === current ? (compact ? "page" : "true") : undefined
-                }
-                aria-haspopup={upgrade ? "dialog" : undefined}
-                className="nav-product"
-                data-nav-product={id}
-                onClick={(event) => follow(event, upgrade ? undefined : page)}
-              >
-                <span className="nav-product-icon">
-                  <Icon />
-                  {upgrade && <Gem className="nav-product-plan" />}
-                </span>
-                <span className="nav-product-label">{label}</span>
-                {upgrade && <span className="nav-sr"> · {t("pricing.pro.name")}</span>}
-              </PageLink>
+                current={open && (compact && !onPage ? "page" : "true")}
+                upgrade={upgrade ? t("pricing.pro.name") : undefined}
+                onClick={follow}
+              />
             );
           })}
       </div>
+      {pages.length > 0 && (
+        <div className="nav-products nav-pages">
+          {pages.map(({ current, ...page }) => (
+            <RailLink key={page.id} {...page} current={current && "page"} onClick={follow} />
+          ))}
+        </div>
+      )}
       <div className="nav-rail-end">
         {compact && onCompact && (
           <Hint label={text.expand}>
@@ -219,6 +252,16 @@ function Rail(props: ColumnProps) {
             </button>
           </Hint>
         )}
+        {props.settingsPath && (
+          <RailLink
+            id="settings"
+            icon={Settings}
+            label={settingsCopy[lang].settings}
+            to={props.settingsPath}
+            current={inSettings && settings.scope === "book" && "true"}
+            onClick={follow}
+          />
+        )}
         <AccountMenu
           {...account}
           accountPath={props.accountPath}
@@ -228,6 +271,43 @@ function Rail(props: ColumnProps) {
         />
       </div>
     </div>
+  );
+}
+
+function RailLink({
+  current,
+  icon: Icon,
+  id,
+  label,
+  to,
+  upgrade,
+  onClick,
+}: {
+  current: "page" | "true" | false;
+  icon: LucideIcon;
+  id: string;
+  label: string;
+  to: string;
+  // The plan that opens this product, when the seat does not have it yet.
+  upgrade?: string;
+  onClick: (event: MouseEvent<HTMLAnchorElement>) => void;
+}) {
+  return (
+    <PageLink
+      to={to}
+      aria-current={current || undefined}
+      aria-haspopup={upgrade ? "dialog" : undefined}
+      className="nav-product"
+      data-nav-product={id}
+      onClick={onClick}
+    >
+      <span className="nav-product-icon">
+        <Icon />
+        {upgrade && <Gem className="nav-product-plan" />}
+      </span>
+      <span className="nav-product-label">{label}</span>
+      {upgrade && <span className="nav-sr"> · {upgrade}</span>}
+    </PageLink>
   );
 }
 
@@ -270,54 +350,37 @@ function PanelLink({
 }
 
 function Panel(props: ColumnProps) {
-  const { access, account, actions, active, dismiss, onCompact, picker, settings } = props;
+  const { access, account, dismiss, join, onCompact, picker, product } = props;
   const { lang } = useI18n();
   const text = navigationCopy[lang];
   const follow = useFollow(props);
-  const { links, tools } = navigationItems(lang, access, actions);
+  const { own, shared } = usePages(props);
   const book = picker.books.find((candidate) => candidate.vault_id === picker.selected);
-  const product = workspaceProduct(active);
   const bookName = book ? <bdi>{book.name}</bdi> : null;
+  // A product's own settings open beside its pages instead.
+  const settings = props.settings?.product ? undefined : props.settings;
+  const title = settings
+    ? settingsCopy[lang].settings
+    : product === "ledger"
+      ? (bookName ?? "Kaata")
+      : navigationItems(lang, access).find((link) => link.id === product)?.label;
 
-  function page(id: WorkspaceSection, label?: string) {
-    const link = links.find((candidate) => candidate.id === id && !candidate.upgrade);
-    if (!link) return null;
-    return (
-      <PanelLink
-        key={id}
-        id={id}
-        icon={link.icon}
-        label={label ?? link.label}
-        to={link.to}
-        current={id === active}
-        onClick={(event) => follow(event, id)}
-      />
-    );
-  }
-
-  const bookkeeping = bookkeepingSections.map((id) => page(id));
   return (
     <div className="nav-panel">
       <div className="nav-panel-area" key={settings ? "settings" : product}>
         <div className="nav-panel-header">
           {settings && (
             <PageLink
-              to={WEB_ROUTES.workspace}
+              to={props.backPath ?? WEB_ROUTES.workspace}
               className="nav-back"
               aria-label={settingsCopy[lang].back}
-              onClick={(event) => follow(event)}
+              onClick={follow}
             >
               <ChevronLeft />
             </PageLink>
           )}
           <div className="nav-title">
-            <strong>
-              {settings
-                ? settingsCopy[lang].settings
-                : product === "ledger"
-                  ? (bookName ?? "Kaata")
-                  : links.find((link) => link.id === product)?.label}
-            </strong>
+            <strong>{title}</strong>
             {book && (
               <small>{settings || product !== "ledger" ? bookName : bookDetail(book, lang)}</small>
             )}
@@ -345,66 +408,41 @@ function Panel(props: ColumnProps) {
                     key={item.id}
                     {...item}
                     current={settings.scope === group.scope && settings.section === item.id}
-                    onClick={(event) => follow(event)}
+                    onClick={follow}
                   />
                 ))}
               </PanelGroup>
             ))
           ) : (
             <>
-              {product === "ledger" ? (
-                <PanelGroup>{bookkeeping}</PanelGroup>
-              ) : (
-                <>
-                  <PanelGroup>
-                    {page(
-                      product,
-                      product === "hawala" ? hawalaCopy[lang].journal : posCopy[lang].products,
-                    )}
-                    {product === "inventory" && page("pos")}
-                    {product === "hawala" && props.settingsSections?.includes("hawala") && (
-                      <PanelLink
-                        id="hawala-settings"
-                        icon={Settings2}
-                        label={hawalaCopy[lang].settings}
-                        to={BOOK_SETTINGS_PATHS.hawala}
-                        onClick={(event) => follow(event)}
-                      />
-                    )}
-                  </PanelGroup>
-                  <PanelGroup label={text.bookkeeping}>{bookkeeping}</PanelGroup>
-                </>
+              {own.length > 0 && (
+                <PanelGroup>
+                  {own.map((page) => (
+                    <PanelLink key={page.id} {...page} onClick={follow} />
+                  ))}
+                </PanelGroup>
               )}
-              {(props.settingsPath || tools.length > 0) && (
-                <PanelGroup label={text.tools}>
-                  {tools
-                    .filter((tool) => tool.id !== "settings" || !props.settingsPath)
-                    .map(({ id, icon: Icon, label, disabled, open }) => (
-                      <button
-                        key={id}
-                        type="button"
-                        className="nav-item"
-                        data-book-tool={id}
-                        aria-haspopup="dialog"
-                        disabled={disabled}
-                        onClick={() => {
-                          dismiss?.();
-                          open();
-                        }}
-                      >
-                        <Icon />
-                        <span className="nav-label">{label}</span>
-                      </button>
-                    ))}
-                  {props.settingsPath && (
-                    <PanelLink
-                      id="settings"
-                      icon={Settings2}
-                      label={text.settings}
-                      to={props.settingsPath}
-                      onClick={(event) => follow(event)}
-                    />
-                  )}
+              <PanelGroup label={own.length ? text.bookkeeping : undefined}>
+                {shared.map((page) => (
+                  <PanelLink key={page.id} {...page} onClick={follow} />
+                ))}
+              </PanelGroup>
+              {join && product === "ledger" && (
+                <PanelGroup>
+                  <button
+                    type="button"
+                    className="nav-item"
+                    data-nav-join=""
+                    aria-haspopup="dialog"
+                    disabled={join.disabled}
+                    onClick={() => {
+                      dismiss?.();
+                      join.open();
+                    }}
+                  >
+                    <Link2 />
+                    <span className="nav-label">{text.join}</span>
+                  </button>
                 </PanelGroup>
               )}
             </>
@@ -417,7 +455,7 @@ function Panel(props: ColumnProps) {
             to={WEB_ROUTES.subscription}
             className="nav-upgrade"
             aria-haspopup="dialog"
-            onClick={(event) => follow(event)}
+            onClick={follow}
           >
             <Gem />
             {text.upgrade}
@@ -504,7 +542,7 @@ export function WorkspaceSidebar({ open, onOpenChange, ...props }: SidebarProps)
   }, [small, open, onOpenChange]);
   if (small) return <Drawer {...props} open={open} onOpenChange={onOpenChange} />;
   // Settings keep their list of sections in the second column.
-  const compact = prefersCompact && !props.settings;
+  const compact = prefersCompact && (!props.settings || !!props.settings.product);
   return (
     <Tooltip.Provider delayDuration={100}>
       <aside className="workspace-sidebar" data-compact={compact}>

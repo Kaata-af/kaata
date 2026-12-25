@@ -12,11 +12,42 @@ export const WORKSPACE_PATHS = {
   transactions: "/app/transactions",
   cashbook: "/app/cashbook",
   hawala: "/app/hawala",
+  hawalacash: "/app/hawala/cash",
   dashboard: "/app/dashboard",
   inventory: "/app/inventory",
   pos: "/app/inventory/pos",
 } as const;
 export type WorkspaceSection = keyof typeof WORKSPACE_PATHS;
+
+// The products share their bookkeeping. A shared page has an address inside
+// each product, so the sidebar stays on the product it was opened from, also
+// after a reload or in a new tab.
+export type WorkspaceProduct = Extract<WorkspaceSection, "ledger" | "inventory" | "hawala">;
+export type WorkspacePlace = { section: WorkspaceSection; product: WorkspaceProduct };
+export const workspaceProducts: readonly WorkspaceProduct[] = ["ledger", "inventory", "hawala"];
+const sharedPages: Partial<Record<WorkspaceSection, string>> = {
+  ledger: "ledger",
+  transactions: "transactions",
+  cashbook: "cashbook",
+  hawalacash: "hawala-cash",
+  dashboard: "dashboard",
+};
+
+// The product a page belongs to when nothing else is open.
+export function workspaceProduct(section: WorkspaceSection): WorkspaceProduct {
+  if (section === "inventory" || section === "pos") return "inventory";
+  return section === "hawala" || section === "hawalacash" ? "hawala" : "ledger";
+}
+
+export function workspacePath(
+  section: WorkspaceSection,
+  product: WorkspaceProduct = workspaceProduct(section),
+): string {
+  const page = sharedPages[section];
+  return page && product !== workspaceProduct(section)
+    ? `${WORKSPACE_PATHS[product]}/${page}`
+    : WORKSPACE_PATHS[section];
+}
 
 export const BOOK_SETTINGS_PATHS = {
   general: "/app/settings",
@@ -34,14 +65,21 @@ export const ACCOUNT_SETTINGS_PATHS = {
   privacy: "/app/account/privacy",
 } as const;
 
+// The same settings beside the pages of the product they belong to.
+export const PRODUCT_SETTINGS_PATHS = {
+  hawala: "/app/hawala/settings",
+} as const;
+
 export type BookSettingsSection = keyof typeof BOOK_SETTINGS_PATHS;
 export type AccountSettingsSection = keyof typeof ACCOUNT_SETTINGS_PATHS;
 export type SettingsRoute =
-  | { scope: "book"; section: BookSettingsSection }
-  | { scope: "account"; section: AccountSettingsSection };
+  | { scope: "book"; section: BookSettingsSection; product?: WorkspaceProduct }
+  | { scope: "account"; section: AccountSettingsSection; product?: undefined };
 
 export function workspaceSettings(path: string): SettingsRoute | undefined {
   const normalized = path.replace(/\/$/, "");
+  if (normalized === PRODUCT_SETTINGS_PATHS.hawala)
+    return { scope: "book", section: "hawala", product: "hawala" };
   for (const section of Object.keys(BOOK_SETTINGS_PATHS) as BookSettingsSection[]) {
     if (BOOK_SETTINGS_PATHS[section] === normalized) return { scope: "book", section };
   }
@@ -50,11 +88,20 @@ export function workspaceSettings(path: string): SettingsRoute | undefined {
   }
 }
 
+const places = new Map<string, WorkspacePlace>(
+  (Object.keys(WORKSPACE_PATHS) as WorkspaceSection[]).flatMap((section) =>
+    (sharedPages[section] ? workspaceProducts : [workspaceProduct(section)]).map(
+      (product) => [workspacePath(section, product), { section, product }] as const,
+    ),
+  ),
+);
+
+export function workspacePlace(path: string): WorkspacePlace | undefined {
+  return places.get(path.replace(/\/$/, ""));
+}
+
 export function workspaceSection(path: string): WorkspaceSection | undefined {
-  const normalized = path.replace(/\/$/, "");
-  return (Object.keys(WORKSPACE_PATHS) as WorkspaceSection[]).find(
-    (id) => WORKSPACE_PATHS[id] === normalized,
-  );
+  return workspacePlace(path)?.section;
 }
 
 const authReturns = [

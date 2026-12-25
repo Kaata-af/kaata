@@ -73,6 +73,11 @@
   width: 100%;
   justify-items: center;
 }
+/* A collapsed sidebar lists the open product's pages under the products. */
+.nav-pages {
+  padding-block-start: 12px;
+  border-block-start: 1px solid rgb(23 23 23 / 10%);
+}
 .nav-product {
   display: grid;
   justify-items: center;
@@ -114,6 +119,9 @@
 .nav-product[aria-current] .nav-product-icon {
   background: #fff;
 }
+.nav-products:has(+ .nav-pages [aria-current]) [aria-current] .nav-product-icon {
+  background: none;
+}
 .nav-product[aria-current] .nav-product-label {
   font-weight: 600;
 }
@@ -126,6 +134,7 @@
 }
 .nav-rail-end {
   display: grid;
+  justify-items: center;
   gap: 8px;
   margin-block-start: auto;
 }

@@ -7,9 +7,15 @@ import { I18nProvider } from "../../lib/i18n";
 import {
   ACCOUNT_SETTINGS_PATHS,
   BOOK_SETTINGS_PATHS,
+  PRODUCT_SETTINGS_PATHS,
   WEB_ROUTES,
   WORKSPACE_PATHS,
-  workspaceSection,
+  workspacePath,
+  workspacePlace,
+  workspaceProduct,
+  workspaceProducts,
+  workspaceSettings,
+  type WorkspaceProduct,
   type WorkspaceSection,
 } from "../../lib/web-routes";
 import {
@@ -22,14 +28,18 @@ import {
   rememberInventoryPage,
   type SectionAccess,
   sectionRedirect,
-  workspaceProduct,
-  workspaceProducts,
 } from "./workspace-navigation";
 import { WorkspaceHeader, WorkspacePageContext, type WorkspacePage } from "./WorkspaceHeader";
 import { BookPicker } from "./WorkspaceMenus";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 
 const full: SectionAccess = { dashboard: true, transactions: true, inventory: "read" };
+const redirect = (
+  section: WorkspaceSection,
+  access: SectionAccess,
+  hasBook = true,
+  product: WorkspaceProduct = workspaceProduct(section),
+) => sectionRedirect({ section, product }, access, hasBook);
 const example = {
   vault_id: "example",
   name: "Example Kaata",
@@ -51,8 +61,8 @@ function render(
       <MemoryRouter initialEntries={[WORKSPACE_PATHS[active]]}>
         <WorkspaceSidebar
           active={active}
+          product={workspaceProduct(active)}
           access={access}
-          actions={{}}
           picker={{
             books: [],
             selected: "",
@@ -146,25 +156,84 @@ test("a small screen has the menu button at one end of its bar and the Kaata swi
   assert.doesNotMatch(bar({}), /workspace-nav-toggle|nav-book-bar/);
 });
 
-test("the rail holds the products and the second column keeps bookkeeping one tap away", () => {
-  for (const section of Object.keys(WORKSPACE_PATHS) as WorkspaceSection[]) {
-    const [rail, column] = render(section, full, "active").split('class="nav-panel"');
+const places = (Object.keys(WORKSPACE_PATHS) as WorkspaceSection[]).flatMap((section) =>
+  workspaceProducts
+    .filter((product) => workspacePlace(workspacePath(section, product))?.product === product)
+    .map((product) => ({ section, product })),
+);
+const targets = (html: string) => [...html.matchAll(/<a [^>]*href="([^"]*)"/g)].map(([, to]) => to);
+
+test("no page in the second column leaves the product it is listed under", () => {
+  assert.deepEqual(new Set(places.map(({ product }) => product)), new Set(workspaceProducts));
+  for (const { section, product } of places) {
+    const where = `${section} in ${product}`;
+    const [rail, column] = render(section, full, "active", {
+      product,
+      settingsSections: ["general", "hawala"],
+    }).split('class="nav-panel"');
     const products = rail.match(/<a [^>]*data-nav-product="[^>]*>/g) ?? [];
-    assert.equal(products.length, workspaceProducts.length);
-    for (const [index, product] of workspaceProducts.entries()) {
-      assert.ok(products[index].includes(`data-nav-product="${product}"`));
-      assert.equal(
-        products[index].includes("aria-current"),
-        product === workspaceProduct(section),
-        `${product} on ${section}`,
-      );
-    }
-    for (const page of ["ledger", "transactions", "cashbook", "dashboard"] as const)
-      assert.ok(column.includes(`href="${WORKSPACE_PATHS[page]}"`), `${page} on ${section}`);
-    assert.equal(
-      column.includes(`href="${WORKSPACE_PATHS.pos}"`),
-      workspaceProduct(section) === "inventory",
+    assert.deepEqual(
+      products.map((link) => link.match(/data-nav-product="([^"]*)"/)?.[1]),
+      [...workspaceProducts],
     );
+    for (const [index, id] of workspaceProducts.entries())
+      assert.equal(products[index].includes("aria-current"), id === product, `${id}: ${where}`);
+
+    for (const path of targets(column))
+      assert.equal(
+        workspacePlace(path)?.product ?? workspaceSettings(path)?.product,
+        product,
+        `${path} from ${where}`,
+      );
+    for (const page of ["ledger", "transactions", "cashbook", "dashboard"] as const)
+      assert.ok(targets(column).includes(workspacePath(page, product)), `${page} from ${where}`);
+    assert.equal(targets(column).includes(WORKSPACE_PATHS.pos), product === "inventory");
+    assert.equal(targets(column).includes(PRODUCT_SETTINGS_PATHS.hawala), product === "hawala");
+  }
+});
+
+test("Hawala keeps its own settings beside its pages, and only seats that have them", () => {
+  const settings = workspaceSettings(PRODUCT_SETTINGS_PATHS.hawala);
+  const html = render("ledger", full, "active", {
+    product: "hawala",
+    settings,
+    settingsPath: BOOK_SETTINGS_PATHS.general,
+    settingsSections: ["general", "hawala"],
+  });
+  const current = html.match(/<a [^>]*aria-current="[^>]*>/g) ?? [];
+  assert.equal(current.length, 2);
+  assert.ok(current[0].includes('data-nav-product="hawala"'));
+  assert.ok(current[1].includes(`href="${PRODUCT_SETTINGS_PATHS.hawala}"`));
+  // The settings of the whole kaata have a column of their own.
+  assert.match(html, /<a [^>]*data-nav-product="settings"/);
+  assert.ok(!html.includes(`href="${BOOK_SETTINGS_PATHS.hawala}"`));
+  assert.ok(!render("hawala", full, "active").includes(PRODUCT_SETTINGS_PATHS.hawala));
+});
+
+test("a collapsed sidebar still reaches every page of the open product", () => {
+  const prior = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: { getItem: () => "1", setItem() {} },
+  });
+  try {
+    for (const { section, product } of places) {
+      const html = render(section, full, "active", {
+        product,
+        settingsSections: ["hawala"],
+      });
+      assert.match(html, /data-compact="true"/);
+      assert.ok(!html.includes('class="nav-panel"'));
+      const found = targets(html);
+      for (const id of workspaceProducts) assert.ok(found.includes(WORKSPACE_PATHS[id]));
+      for (const page of ["transactions", "cashbook", "dashboard"] as const)
+        assert.ok(found.includes(workspacePath(page, product)), `${page} in ${product}`);
+      assert.equal(found.includes(WORKSPACE_PATHS.pos), product === "inventory");
+      assert.equal(html.match(/<a [^>]*aria-current="page"/g)?.length, 1, `${section} ${product}`);
+    }
+  } finally {
+    if (prior) Object.defineProperty(globalThis, "localStorage", prior);
+    else Reflect.deleteProperty(globalThis, "localStorage");
   }
 });
 
@@ -193,23 +262,32 @@ test("Inventory reopens on the page last used, separately for each account and b
 });
 
 test("all sections have distinct, reloadable destinations and just one current link", () => {
-  for (const [id, path] of Object.entries(WORKSPACE_PATHS)) {
-    const section = workspaceSection(path);
-    assert.ok(section);
-    assert.equal(section, id);
-    const html = render(section, full, "active");
+  const seen = new Set<string>();
+  for (const { section, product } of places) {
+    const path = workspacePath(section, product);
+    assert.ok(!seen.has(path), path);
+    seen.add(path);
+    assert.deepEqual(workspacePlace(path), { section, product });
+    const html = render(section, full, "active", { product });
     const current = html.match(/<a [^>]*aria-current="page"[^>]*>/g);
     assert.equal(current?.length, 1);
-    assert.ok(current[0].includes('href="' + path + '"'));
+    // Outside Hawala, the hawala cash is a tab of the Daybook.
+    const listed = section === "hawalacash" && product !== "hawala" ? "transactions" : section;
+    assert.ok(current[0].includes('href="' + workspacePath(listed, product) + '"'));
     assert.equal(html.includes('href="#workspace-main"'), false);
   }
 });
 
-test("a limited book has just the ledger and no tool launchers", () => {
+test("a limited book has just the ledger, wherever its address came from", () => {
   const limited: SectionAccess = { dashboard: false, transactions: false, inventory: "hidden" };
   for (const id of Object.keys(WORKSPACE_PATHS) as WorkspaceSection[]) {
     assert.equal(availableSection(id, limited), "ledger");
     assert.equal(availableSection(id, full), id);
+  }
+  for (const { section, product } of places) {
+    const own = section === "ledger" && product === "ledger";
+    assert.equal(redirect(section, limited, true, product), own ? undefined : "/app");
+    assert.equal(redirect(section, full, true, product), undefined);
   }
   assert.equal(availableSection("inventory", { ...full, inventory: "upgrade" }), "ledger");
   const html = render(
@@ -220,14 +298,14 @@ test("a limited book has just the ledger and no tool launchers", () => {
   assert.match(html, /Ledger/);
   assert.doesNotMatch(
     html,
-    /Inventory|Point of sale|Dashboard|Daybook|Cash book|Hawala|Transfer|Book tools/,
+    /Inventory|Point of sale|Dashboard|Daybook|Cash book|Hawala|Transfer|Join/,
   );
 });
 
 test("Daybook is the second section in all three languages and keeps the transactions URL", () => {
   const titles = { en: "Daybook", fa: "روزنامچه", ps: "ورځنی دفتر" };
   for (const lang of ["en", "fa", "ps"] as const) {
-    const { links } = navigationItems(lang, full, {});
+    const links = navigationItems(lang, full);
     assert.equal(links[1].label, titles[lang]);
     assert.equal(links[1].to, "/app/transactions");
     assert.ok(links.some((link) => link.id === "hawala"));
@@ -244,20 +322,25 @@ test("free transaction readers can open the hawala journal without an upgrade", 
 test("Hawala waits for a first book, then respects its transaction grant", () => {
   const unavailable = { ...full, transactions: false };
   assert.equal(availableSection("hawala", unavailable), "ledger");
-  assert.equal(sectionRedirect("hawala", unavailable, false), undefined);
-  assert.equal(sectionRedirect("hawala", unavailable, true), WEB_ROUTES.workspace);
-  assert.equal(sectionRedirect("hawala", full, true), undefined);
+  assert.equal(redirect("hawala", unavailable, false), undefined);
+  assert.equal(redirect("hawala", unavailable), WEB_ROUTES.workspace);
+  assert.equal(redirect("hawala", full), undefined);
+  // The dashboard is still theirs, only not inside Hawala.
+  assert.equal(redirect("dashboard", unavailable, true, "hawala"), WORKSPACE_PATHS.dashboard);
+  assert.equal(redirect("cashbook", unavailable, true, "hawala"), WEB_ROUTES.workspace);
 });
 
 test("Inventory waits for a first book, then follows the sidebar's catalog or Gold access", () => {
   const hidden: SectionAccess = { ...full, inventory: "hidden" };
   const upgrade: SectionAccess = { ...full, inventory: "upgrade" };
-  assert.equal(sectionRedirect("inventory", hidden, false), undefined);
-  assert.equal(sectionRedirect("inventory", hidden, true), WEB_ROUTES.workspace);
-  assert.equal(sectionRedirect("inventory", full, true), undefined);
+  assert.equal(redirect("inventory", hidden, false), undefined);
+  assert.equal(redirect("inventory", hidden), WEB_ROUTES.workspace);
+  assert.equal(redirect("inventory", full), undefined);
   assert.equal(availableSection("inventory", upgrade), "ledger");
-  assert.equal(sectionRedirect("inventory", upgrade, true), WEB_ROUTES.subscription);
-  assert.equal(sectionRedirect("ledger", upgrade, true), undefined);
+  assert.equal(redirect("inventory", upgrade), WEB_ROUTES.subscription);
+  assert.equal(redirect("ledger", upgrade), undefined);
+  for (const access of [hidden, upgrade])
+    assert.equal(redirect("cashbook", access, true, "inventory"), WORKSPACE_PATHS.cashbook);
 });
 
 test("a free seat with inventory visibility opens the real section", () => {
@@ -274,7 +357,7 @@ test("only an upgradeable inventory seat gets a labeled billing link", () => {
   assert.match(nav, /href="\/app\/subscription".*Inventory.*Kaata Gold/);
   assert.match(nav, /Dashboard/);
   assert.doesNotMatch(nav, /Transfer/);
-  const item = navigationItems("en", { ...full, inventory: "upgrade" }, {}).links.find(
+  const item = navigationItems("en", { ...full, inventory: "upgrade" }).find(
     (link) => link.id === "inventory",
   );
   assert.equal(item?.to, WEB_ROUTES.subscription);
@@ -289,24 +372,19 @@ test("active or unknown membership has no upgrade prompt, menus stay closed init
   }
 });
 
-test("the same navigation model retains tool order and disabled states across languages", () => {
-  const action = { open() {}, disabled: false };
+test("every page has a name in each language, and joining an account belongs to the ledger", () => {
   for (const lang of ["en", "ps", "fa"] as const) {
-    const { links, tools } = navigationItems(lang, full, {
-      join: action,
-      settings: action,
-      credit: { ...action, disabled: true },
-    });
+    const links = navigationItems(lang, full);
     assert.deepEqual(
       links.map((link) => link.id),
       Object.keys(WORKSPACE_PATHS),
     );
-    assert.deepEqual(
-      tools.map((item) => item.id),
-      ["settings", "credit", "join"],
-    );
-    assert.equal(tools[1].disabled, true);
-    for (const item of [...links, ...tools]) assert.ok(item.label);
+    for (const item of links) assert.ok(item.label);
+  }
+  const join = { open() {}, disabled: true };
+  for (const product of workspaceProducts) {
+    const html = render("ledger", full, "active", { product, join });
+    assert.equal(/<button [^>]*data-nav-join="" [^>]*disabled=""/.test(html), product === "ledger");
   }
 });
 

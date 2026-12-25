@@ -52,9 +52,15 @@ Open **Hawala → Hawala settings** to choose Shamsi or Miladi and set your defa
 
 Enter the delivery address separately from your office address. The slip shows the destination province, district and delivery instructions. Add a company name, logo, phone numbers, office address or footer note in settings if you want them on your slips. Preview the sample before saving. The logo appears on images. Both formats include fathers’ names and phone numbers when supplied unless you turn that option off. Review the preview before sharing. Private balances, settlement methods and correction notes stay out of the slip.
 
-**Slip image** is the default. On web, select the sender or recipient under the slip. Kaata copies the preview to the clipboard and opens the WhatsApp chat for the displayed number. Paste with Ctrl+V, ⌘V or the device’s Paste command. Check the image and recipient before pressing Send. If the browser blocks the new tab, use the chat link under the confirmation. If copying fails, use **Share image** or download the PNG and attach it manually.
+**Slip image** is the default. On web, select the sender or recipient under the slip. Kaata copies the preview to the clipboard and opens the WhatsApp chat for the displayed number. Paste with Ctrl+V, ⌘V or the device’s Paste command. Check the image and recipient before pressing Send. If copying fails, use **Share image** or download the PNG and attach it manually.
 
 **Text** opens WhatsApp with the message filled in, or lets you use Telegram or copy the text. You can change the format for a single slip without changing your default. Both formats use Dari for the recipient.
+
+## Opening WhatsApp
+
+Every WhatsApp button opens the app itself with a `whatsapp://send` link (`apps/web/src/lib/whatsapp.ts`). Links such as `wa.me` load a web page first, and its redirects can turn emoji into question marks. If the app doesn't open within a few seconds, a card offers to try again, to use WhatsApp Web or to copy the message. A computer that once chose WhatsApp Web keeps using it until you select **Use the app instead**.
+
+Windows can cut a long app link short. Above 2,000 characters Kaata copies the message, opens the chat and asks you to paste it.
 
 ## Hawala commission on web
 
@@ -144,7 +150,9 @@ Open a private customer and choose **Convert balance**. Enter the amount to conv
 | ---------------------- | -------------------------------------------- |
 | `/app`                 | Authenticated workspace                      |
 | `/app/hawala`          | Hawala journal and history                   |
-| `/app/transactions`    | Daybook and hawala cash                      |
+| `/app/hawala/cash`     | Cash side of every hawala                    |
+| `/app/hawala/settings` | Hawala settings beside the journal           |
+| `/app/transactions`    | Daybook                                      |
 | `/app/cashbook`        | Cash book                                    |
 | `/app/dashboard`       | Dashboard                                    |
 | `/app/inventory`       | Products and stock                           |
@@ -154,6 +162,8 @@ Open a private customer and choose **Convert balance**. Enter the amount to conv
 | `/app/sign-in/email`   | Email sign-in, creation and recovery         |
 | `/app/sign-up`         | Redirect to the provider sign-in screen      |
 | `/app/forgot-password` | Redirect to the provider sign-in screen      |
+
+Inventory and Hawala share the ledger's bookkeeping. Each opens those pages at an address of its own, such as `/app/hawala/cashbook` or `/app/inventory/ledger`, so the sidebar stays on that product, also after a reload. `workspacePath` and `workspacePlace` in `web-routes.ts` translate between a page and its addresses. A person without access to the product lands on the same page in the ledger.
 
 The provider screen loads separately from the ledger. It uses the existing shadcn Card, Button, Input and Select primitives, with black primary buttons on white and neutral gray surfaces. Desktop shows an illustrated market street beside the form; narrow layouts show only the form. An outlined email button sits below Google and Apple and stays available when provider discovery or SDK loading fails. Its separate route contains email/username sign-in and the same signup/code/reset steps as mobile. Session guards replace the current entry when redirecting signed-out visitors to sign-in or signed-in visitors to the workspace; retired auth URLs also use replacement redirects. Unknown `/app/*` routes show a localized 404. Page titles follow the active route and language.
 

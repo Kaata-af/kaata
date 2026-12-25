@@ -6,7 +6,7 @@ import { SelectField } from "../../components/ui/select-field";
 import { formatBillDate } from "../../lib/customer-dates";
 import { useI18n } from "../../lib/i18n";
 import { billNumber, cashCopy, hawalaCopy } from "../../lib/mobile-domain";
-import { WORKSPACE_PATHS } from "../../lib/web-routes";
+import { workspacePath, type WorkspaceProduct } from "../../lib/web-routes";
 import { inventoryCopy } from "./inventory-copy";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
 import type { WebLedger, WebVault } from "../../lib/web-ledger";
@@ -48,10 +48,11 @@ import "./Transactions.css";
 const pageSize = 50;
 const noHawalas: readonly HawalaRecord[] = [];
 
-// The Daybook and the Cash book read the same transactions and hawalas, so one
-// mounted component serves both pages and neither starts over when switching.
+// The Daybook, the Cash book and the hawala cash read the same transactions and
+// hawalas, so one mounted component serves all three and none starts over.
 export function Transactions({
   page,
+  product,
   ledger,
   vault,
   onDenied,
@@ -62,7 +63,8 @@ export function Transactions({
   onLedgerChanged,
   refreshVersion,
 }: {
-  page: "transactions" | "cashbook";
+  page: "transactions" | "cashbook" | "hawalacash";
+  product: WorkspaceProduct;
   ledger: WebLedger;
   vault: WebVault;
   onDenied: () => void;
@@ -89,7 +91,6 @@ export function Transactions({
   const [editor, setEditor] = useState<TransactionEditor | null>(null);
   const [filters, setFilters] = useState(allTransactions);
   const [selected, setSelected] = useState("");
-  const [hawalaView, setHawalaView] = useState(false);
   const [place, setPlace] = useState<CashPlace>({ currency: ledger.default_entry_currency });
   const [limit, setLimit] = useState(pageSize);
   const today = localDateValue();
@@ -101,7 +102,7 @@ export function Transactions({
   const complete = !!permissions && !error && !!journal.rows && !journal.error;
   // Shops without hawalas never see the word here.
   const hasHawalas = !!journal.rows?.length;
-  const cash = page === "transactions" && hawalaView && hasHawalas;
+  const cash = page === "hawalacash";
   const daybook = useMemo(
     () => [...records.values(), ...hawalaIncomeRows(journal.rows ?? [], lang)],
     [records, journal.rows, lang],
@@ -271,33 +272,23 @@ export function Transactions({
   };
   const day = (date: string) =>
     formatBillDate(new Date(date + "T12:00:00").getTime(), lang, "gregorian");
-  // The sidebar lists these pages on wide screens. Phones keep them in reach.
+  // The sidebar lists these pages on wide screens, except that only Hawala has
+  // the hawala cash there. Phones keep all of them in reach.
+  const listed = page === "cashbook" || product === "hawala";
+  const tab = (id: typeof page, label: string, small: boolean) => (
+    <Link
+      to={workspacePath(id, product)}
+      className={small ? "small-screens" : undefined}
+      aria-current={page === id ? "page" : undefined}
+    >
+      {label}
+    </Link>
+  );
   const tabs = (
     <nav className="workspace-segments daybook-tabs" aria-label={t.title}>
-      <Link
-        to={WORKSPACE_PATHS.transactions}
-        aria-current={page === "transactions" && !cash ? "page" : undefined}
-        onClick={() => setHawalaView(false)}
-      >
-        {t.transactions}
-      </Link>
-      <Link
-        to={WORKSPACE_PATHS.cashbook}
-        className="small-screens"
-        aria-current={page === "cashbook" ? "page" : undefined}
-      >
-        {cashCopy[lang].title}
-      </Link>
-      {hasHawalas && (
-        <Link
-          to={WORKSPACE_PATHS.transactions}
-          className={page === "cashbook" ? "small-screens" : undefined}
-          aria-current={cash ? "page" : undefined}
-          onClick={() => setHawalaView(true)}
-        >
-          {t.hawalaCash}
-        </Link>
-      )}
+      {tab("transactions", t.transactions, listed)}
+      {tab("cashbook", cashCopy[lang].title, true)}
+      {(hasHawalas || cash) && tab("hawalacash", t.hawalaCash, listed)}
     </nav>
   );
   const dialog = editor && (
@@ -356,7 +347,7 @@ export function Transactions({
     <>
       <WorkspaceHeader
         id="transactions-heading"
-        title={t.title}
+        title={cash ? t.hawalaCash : t.title}
         hint={cash ? t.hawalaHint : hasHawalas ? t.hint : t.hintPlain}
         action={
           access.create &&

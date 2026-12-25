@@ -5,8 +5,11 @@ import {
   BOOK_SETTINGS_PATHS,
   WEB_ROUTES,
   WORKSPACE_PATHS,
+  workspacePath,
+  workspaceSection,
   type BookSettingsSection,
   type SettingsRoute,
+  type WorkspaceProduct,
   type WorkspaceSection,
 } from "../../lib/web-routes";
 import { useToast } from "../../components/Toast";
@@ -95,7 +98,6 @@ import {
   rememberBookChoice,
   rememberInventoryPage,
   sectionRedirect,
-  workspaceProduct,
   type LedgerPlace,
   type SectionAccess,
 } from "./workspace-navigation";
@@ -138,10 +140,13 @@ function permissionForModal(modal: Exclude<Modal, { kind: "vault" }>): WebLedger
 export default function LedgerWorkspace({
   session,
   section,
+  product,
   settingsRoute,
 }: {
   session: WebSession;
   section: WorkspaceSection;
+  // The product that a page shared by all of them was opened from.
+  product: WorkspaceProduct;
   settingsRoute?: SettingsRoute;
 }) {
   const { lang } = useI18n();
@@ -165,7 +170,8 @@ export default function LedgerWorkspace({
   const [groupFilter, setGroupFilter] = useState("");
   // Gold opens over the ledger, which keeps its customer underneath.
   const [ledgerPlace, setLedgerPlace] = useState(() => readLedgerPlace(location.state));
-  if (pathname === WEB_ROUTES.workspace) {
+  const inLedger = workspaceSection(pathname) === "ledger";
+  if (inLedger) {
     const next = readLedgerPlace(location.state);
     if (next.person !== ledgerPlace.person || next.archived !== ledgerPlace.archived)
       setLedgerPlace(next);
@@ -265,11 +271,16 @@ export default function LedgerWorkspace({
   // A page opens at its top, and Back returns to where it was left. The card
   // scrolls on wide screens and the document on phones. Gold opening over the
   // page changes nothing.
+  const page = workspacePath(activeSection, product);
   const view = settingsRoute
     ? settingsRoute.scope + settingsRoute.section
     : activeSection === "ledger"
-      ? `ledger ${archivedPeople} ${personID}`
-      : activeSection;
+      ? `${page} ${archivedPeople} ${personID}`
+      : page;
+  // Settings lead back to the page they were opened from.
+  const lastPage = useRef<string>(WEB_ROUTES.workspace);
+  if (!settingsRoute) lastPage.current = page;
+  else if (settingsRoute.product) lastPage.current = pathname;
   const offsets = useRef(new Map<string, number>());
   const entry = useRef(location.key);
   useLayoutEffect(() => {
@@ -289,24 +300,28 @@ export default function LedgerWorkspace({
 
   // A customer, and the list of removed people, each add a step to the history.
   // Menus and dialogs close first, so their own steps are gone by then.
+  const ledgerPath = workspacePath("ledger", product);
   function showInLedger(next: LedgerPlace, replace = false) {
     backStack().after(() => {
       const { pathname: path, state } = here.current;
-      const inside = path === WEB_ROUTES.workspace;
+      const inside = workspaceSection(path) === "ledger";
       const depth = inside ? readLedgerPlace(state).depth + (replace ? 0 : 1) : 0;
-      navigate(WEB_ROUTES.workspace, { replace: replace && inside, state: { ...next, depth } });
+      navigate(inside ? path : ledgerPath, {
+        replace: replace && inside,
+        state: { ...next, depth },
+      });
     });
   }
   function leaveLedgerPlace(all = false) {
     backStack().after(() => {
       const { depth } = readLedgerPlace(here.current.state);
       if (depth) navigate(all ? -depth : -1);
-      else navigate(WEB_ROUTES.workspace, { replace: true });
+      else navigate(ledgerPath, { replace: true });
     });
   }
   const returnToList = useRef(() => {});
   returnToList.current = () => {
-    if ((personID || archivedPeople) && pathname === WEB_ROUTES.workspace) leaveLedgerPlace(true);
+    if ((personID || archivedPeople) && inLedger) leaveLedgerPlace(true);
   };
 
   const selectVault = useCallback((id: string, background = false) => {
@@ -584,7 +599,7 @@ export default function LedgerWorkspace({
   const hasPeople = !!ledger && ledger.people.length > removedPeopleCount;
   const person = ledger?.people.find((row) => row.relationship_id === personID) ?? null;
   // A customer can be gone, or belong to the kaata that was open before.
-  const missingPerson = !!ledger && !!personID && !person && pathname === WEB_ROUTES.workspace;
+  const missingPerson = !!ledger && !!personID && !person && inLedger;
   useEffect(() => {
     if (missingPerson) returnToList.current();
   }, [missingPerson]);
@@ -613,10 +628,8 @@ export default function LedgerWorkspace({
   // Resolve deep links against the current seat only after the book and
   // any legacy inventory entitlement have loaded. Never redirect an overlay.
   const awaitingInventory =
-    workspaceProduct(section) === "inventory" &&
-    inventorySeat === "legacy" &&
-    proAccess === "loading";
-  const redirect = sectionRedirect(section, access, !!vaultID);
+    product === "inventory" && inventorySeat === "legacy" && proAccess === "loading";
+  const redirect = sectionRedirect({ section, product }, access, !!vaultID);
   useEffect(() => {
     if (
       settingsRoute ||
@@ -1026,6 +1039,7 @@ export default function LedgerWorkspace({
     transactions: transactionsCopy[lang].title,
     cashbook: cashCopy[lang].title,
     hawala: hawalaCopy[lang].journal,
+    hawalacash: transactionsCopy[lang].hawalaCash,
     dashboard: dashboardCopy[lang].title,
     inventory: inventoryCopy[lang].title,
     pos: posCopy[lang].pos,
@@ -1090,12 +1104,14 @@ export default function LedgerWorkspace({
     <div className="workspace" dir={lang === "en" ? "ltr" : "rtl"}>
       <WorkspaceSidebar
         active={activeSection}
+        product={product}
         access={access}
         open={navigationOpen}
         onOpenChange={setNavigationOpen}
         settings={settingsRoute}
         settingsSections={bookSettingsSections}
         settingsPath={settingsPath}
+        backPath={lastPage.current}
         accountPath={ACCOUNT_SETTINGS_PATHS.profile}
         logos={bookLogos}
         inventoryPage={inventoryPage}
@@ -1117,15 +1133,13 @@ export default function LedgerWorkspace({
             else void loggedOut();
           },
         }}
-        actions={
+        join={
           fullBook && ["owner", "manager"].includes(navigationBook.role)
             ? {
-                join: {
-                  disabled: !ledger || !online || pending || !!modal,
-                  open: () => setInvitationOpen(true),
-                },
+                disabled: !ledger || !online || pending || !!modal,
+                open: () => setInvitationOpen(true),
               }
-            : {}
+            : undefined
         }
       />
 
@@ -1315,11 +1329,14 @@ export default function LedgerWorkspace({
                 if (!awaitingConfirmation) await refreshCurrentLedger();
               }}
             />
-          ) : (activeSection === "transactions" || activeSection === "cashbook") &&
+          ) : (activeSection === "transactions" ||
+              activeSection === "cashbook" ||
+              activeSection === "hawalacash") &&
             selectedVault ? (
             <Transactions
               key={selectedScope}
               page={activeSection}
+              product={product}
               onLedgerChanged={() => void refreshCurrentLedger()}
               onOpenHawala={openHawala}
               ledger={ledger}

@@ -14,8 +14,7 @@ import { captureSharedInvitation } from "../../lib/web-shared-invite";
 import {
   WEB_AUTH_ROUTE_EVENT,
   WEB_ROUTES,
-  WORKSPACE_PATHS,
-  workspaceSection,
+  workspacePlace,
   workspaceSettings,
   getWebAuthReturn,
   isRetiredWebAuthPath,
@@ -101,19 +100,20 @@ export default function WorkspaceRoutes() {
   const pathname = location.pathname.replace(/\/$/, "");
   const signin = isWebAuthPath(pathname);
   const retiredAuth = isRetiredWebAuthPath(pathname);
-  const section = workspaceSection(location.pathname);
+  const place = workspacePlace(location.pathname);
   const settings = workspaceSettings(location.pathname);
-  const workspace = !!section || !!settings;
+  const workspace = !!place || !!settings;
   const subscription = pathname === WEB_ROUTES.subscription;
   // Opening Gold is an overlay. Keep the previous section (and its drafts)
   // mounted until dismissal. A direct checkout visit starts over the ledger.
   const [background, setBackground] = useState(workspace ? pathname : WEB_ROUTES.workspace);
   if (workspace && pathname !== background) setBackground(pathname);
   // Closing a locked Inventory deep link must not reopen the Gold dialog.
-  const activeSection =
-    subscription && location.state?.inventoryUpgrade === true
-      ? "ledger"
-      : (section ?? workspaceSection(background) ?? "ledger");
+  const locked = subscription && location.state?.inventoryUpgrade === true;
+  const activePlace = (locked ? undefined : (place ?? workspacePlace(background))) ?? {
+    section: "ledger",
+    product: workspaceSettings(background)?.product ?? "ledger",
+  };
   const activeSettings = subscription ? workspaceSettings(background) : settings;
   const authReturn = getWebAuthReturn(location.search);
 
@@ -202,7 +202,8 @@ export default function WorkspaceRoutes() {
           <Ledger
             key={session.install_id}
             session={session}
-            section={activeSection}
+            section={activePlace.section}
+            product={activePlace.product}
             settingsRoute={activeSettings}
           />
           {subscription && (
@@ -211,7 +212,7 @@ export default function WorkspaceRoutes() {
               <Subscription
                 key={session.install_id}
                 session={session}
-                returnPath={activeSettings ? background : WORKSPACE_PATHS[activeSection]}
+                returnPath={locked && !activeSettings ? WEB_ROUTES.workspace : background}
               />
             </Suspense>
           )}

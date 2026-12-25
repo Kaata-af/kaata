@@ -7,9 +7,13 @@ import {
   normalizeWebAuthReturn,
   WEB_ROUTES,
   webAuthPath,
+  workspacePath,
+  workspacePlace,
+  workspaceProducts,
   workspaceSection,
   workspaceSettings,
   isWorkspacePath,
+  PRODUCT_SETTINGS_PATHS,
   WORKSPACE_PATHS,
 } from "./web-routes";
 
@@ -35,8 +39,26 @@ test("workspace paths resolve exactly", () => {
     assert.equal(workspaceSection(path + "//"), undefined);
     assert.equal(isWorkspacePath(path), true);
   }
+  for (const product of workspaceProducts)
+    for (const section of ["ledger", "transactions", "cashbook", "dashboard"] as const) {
+      const path = workspacePath(section, product);
+      assert.deepEqual(workspacePlace(path), { section, product });
+      assert.equal(isWorkspacePath(path), true);
+    }
+  assert.equal(workspacePath("cashbook", "hawala"), "/app/hawala/cashbook");
+  assert.equal(workspacePath("ledger", "inventory"), "/app/inventory/ledger");
+  assert.deepEqual(workspaceSettings(PRODUCT_SETTINGS_PATHS.hawala), {
+    scope: "book",
+    section: "hawala",
+    product: "hawala",
+  });
+  assert.equal(isWorkspacePath(PRODUCT_SETTINGS_PATHS.hawala), true);
   for (const path of [
     "/app/unknown",
+    "/app/ledger",
+    "/app/hawala/pos",
+    "/app/hawala/inventory",
+    "/app/inventory/settings",
     "/app/dashboard/private",
     "/app/sign-in",
     "/app/subscription",

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useI18n } from "../../lib/i18n";
+import { hawalaCopy } from "../../lib/mobile-domain";
 import {
   BOOK_SETTINGS_PATHS,
   type BookSettingsSection,
@@ -33,10 +34,17 @@ export function WorkspaceSettings({
       ?.querySelector("[aria-current]")
       ?.scrollIntoView({ block: "nearest", inline: "center", behavior: "instant" });
   }, [active]);
-  const group = settingsGroups(lang, bookSections).find(({ scope }) => scope === route.scope);
+  // Beside a product's own pages there is only its own section.
+  const group = route.product
+    ? undefined
+    : settingsGroups(lang, bookSections).find(({ scope }) => scope === route.scope);
   return (
     <>
-      <WorkspaceHeader id="workspace-settings-heading" title={c[active]} headingRef={heading} />
+      <WorkspaceHeader
+        id="workspace-settings-heading"
+        title={route.product === "hawala" ? hawalaCopy[lang].settings : c[active]}
+        headingRef={heading}
+      />
       {group && (
         <nav className="settings-tabs" aria-label={group.label} ref={tabs}>
           {group.items.map(({ id, icon: Icon, label, to }) => (

@@ -1,13 +1,10 @@
 import {
   ArrowLeftRight,
+  Banknote,
   BookOpen,
   Boxes,
   ChartColumn,
-  Coins,
-  Gauge,
-  Link2,
   Route,
-  Settings2,
   ShoppingCart,
   Wallet,
   type LucideIcon,
@@ -16,7 +13,15 @@ import type { Lang } from "../../lib/i18n";
 import { cashCopy, hawalaCopy } from "../../lib/mobile-domain";
 import { readWebBrowserValue, writeWebBrowserValue } from "../../lib/web-browser-storage";
 import type { WebRole } from "../../lib/web-ledger";
-import { WORKSPACE_PATHS, WEB_ROUTES, type WorkspaceSection } from "../../lib/web-routes";
+import {
+  WEB_ROUTES,
+  WORKSPACE_PATHS,
+  workspacePath,
+  workspaceProduct,
+  type WorkspacePlace,
+  type WorkspaceProduct,
+  type WorkspaceSection,
+} from "../../lib/web-routes";
 import { workspaceCopy } from "./copy";
 import { dashboardCopy } from "./dashboard-model";
 import { inventoryCopy } from "./inventory-copy";
@@ -26,12 +31,6 @@ import { transactionsCopy } from "./transactions-copy";
 export const navigationCopy = {
   en: {
     bookkeeping: "Bookkeeping",
-    tools: "Book tools",
-    settings: "Kaata settings",
-    currentKaata: "Current Kaata",
-    accountSettings: "Account settings",
-    currencies: "Currencies",
-    credit: "Credit limits",
     join: "Join shared account",
     upgrade: "Upgrade to Kaata Gold",
     manage: "Manage subscription",
@@ -44,12 +43,6 @@ export const navigationCopy = {
   },
   fa: {
     bookkeeping: "حسابداری",
-    tools: "ابزارهای کاتا",
-    settings: "تنظیمات کاتا",
-    currentKaata: "کاتای فعلی",
-    accountSettings: "تنظیمات حساب",
-    currencies: "واحدهای پول",
-    credit: "حد اعتبار",
     join: "پیوستن به حساب مشترک",
     upgrade: "ارتقا به کاتا گولد",
     manage: "مدیریت اشتراک",
@@ -62,12 +55,6 @@ export const navigationCopy = {
   },
   ps: {
     bookkeeping: "حسابداري",
-    tools: "د کاتا وسایل",
-    settings: "د کاتا امستنې",
-    currentKaata: "اوسنۍ کاټه",
-    accountSettings: "د حساب امستنې",
-    currencies: "د پیسو واحدونه",
-    credit: "د پور حدونه",
     join: "له ګډ حساب سره یوځای شئ",
     upgrade: "کاټه ګولډ ته لوړول",
     manage: "د ګډون اداره",
@@ -80,8 +67,6 @@ export const navigationCopy = {
   },
 };
 
-export type BookTool = "settings" | "currencies" | "credit" | "join";
-export type BookActions = Partial<Record<BookTool, { disabled: boolean; open: () => void }>>;
 export type SectionAccess = {
   dashboard: boolean;
   transactions: boolean;
@@ -89,22 +74,21 @@ export type SectionAccess = {
 };
 
 // The narrow rail switches between products. The wider column beside it lists
-// the pages of the open product, with bookkeeping always one tap away.
-export type WorkspaceProduct = Extract<WorkspaceSection, "ledger" | "inventory" | "hawala">;
-export const workspaceProducts: readonly WorkspaceProduct[] = ["ledger", "inventory", "hawala"];
+// the pages of the open product, then the bookkeeping that they all share. No
+// link in that column leaves the product.
+export const inventorySections = ["inventory", "pos"] as const satisfies WorkspaceSection[];
+export type InventorySection = (typeof inventorySections)[number];
+export const productSections: Record<WorkspaceProduct, readonly WorkspaceSection[]> = {
+  ledger: [],
+  inventory: inventorySections,
+  hawala: ["hawala", "hawalacash"],
+};
 export const bookkeepingSections: readonly WorkspaceSection[] = [
   "ledger",
   "transactions",
   "cashbook",
   "dashboard",
 ];
-export const inventorySections = ["inventory", "pos"] as const satisfies WorkspaceSection[];
-export type InventorySection = (typeof inventorySections)[number];
-
-export function workspaceProduct(section: WorkspaceSection): WorkspaceProduct {
-  if (section === "pos") return "inventory";
-  return section === "inventory" || section === "hawala" ? section : "ledger";
-}
 
 // Deep links and rendered links use the same grants. A Gold upsell is
 // visible in the sidebar but never grants access to the inventory itself.
@@ -123,45 +107,47 @@ export function availableSection(
 }
 
 export function sectionRedirect(
-  requested: WorkspaceSection,
+  { section, product }: WorkspacePlace,
   access: SectionAccess,
   hasBook: boolean,
 ) {
-  const product = workspaceProduct(requested);
   // Keep the requested tool while a new account creates its first Kaata.
   if (!hasBook && product !== "ledger") return;
-  if (requested === availableSection(requested, access)) return;
-  if (product === "inventory" && access.inventory === "upgrade") return WEB_ROUTES.subscription;
-  return WEB_ROUTES.workspace;
+  if (section !== availableSection(section, access))
+    return workspaceProduct(section) === "inventory" && access.inventory === "upgrade"
+      ? WEB_ROUTES.subscription
+      : WEB_ROUTES.workspace;
+  // A shared page is still theirs when the product around it is not.
+  if (product !== availableSection(product, access)) return workspacePath(section, "ledger");
 }
 
-const icons: Record<WorkspaceSection | BookTool, LucideIcon> = {
+const icons: Record<WorkspaceSection, LucideIcon> = {
   ledger: BookOpen,
   dashboard: ChartColumn,
   transactions: ArrowLeftRight,
   cashbook: Wallet,
   hawala: Route,
+  hawalacash: Banknote,
   inventory: Boxes,
   pos: ShoppingCart,
-  settings: Settings2,
-  currencies: Coins,
-  credit: Gauge,
-  join: Link2,
 };
 
-export const bookTools: readonly BookTool[] = ["settings", "currencies", "credit", "join"];
-
-export function navigationItems(lang: Lang, access: SectionAccess, actions: BookActions) {
+export function navigationItems(
+  lang: Lang,
+  access: SectionAccess,
+  product: WorkspaceProduct = "ledger",
+) {
   const labels: Record<WorkspaceSection, string> = {
     ledger: workspaceCopy[lang].ledgerNav,
     dashboard: dashboardCopy[lang].title,
     transactions: transactionsCopy[lang].title,
     cashbook: cashCopy[lang].title,
     hawala: hawalaCopy[lang].title,
+    hawalacash: transactionsCopy[lang].hawalaCash,
     inventory: inventoryCopy[lang].title,
     pos: posCopy[lang].pos,
   };
-  const links = (Object.keys(WORKSPACE_PATHS) as WorkspaceSection[])
+  return (Object.keys(WORKSPACE_PATHS) as WorkspaceSection[])
     .filter(
       (id) =>
         id === availableSection(id, access) ||
@@ -174,14 +160,9 @@ export function navigationItems(lang: Lang, access: SectionAccess, actions: Book
         label: labels[id],
         icon: icons[id],
         upgrade,
-        to: upgrade ? WEB_ROUTES.subscription : WORKSPACE_PATHS[id],
+        to: upgrade ? WEB_ROUTES.subscription : workspacePath(id, product),
       };
     });
-  const tools = bookTools.flatMap((id) => {
-    const action = actions[id];
-    return action ? [{ id, label: navigationCopy[lang][id], icon: icons[id], ...action }] : [];
-  });
-  return { links, tools };
 }
 
 export function roleLabel(lang: Lang, role: WebRole) {
