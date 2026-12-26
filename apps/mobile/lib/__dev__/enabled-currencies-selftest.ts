@@ -198,7 +198,6 @@ function fixture() {
     "./currency-catalog": require("../currency-catalog"),
   }) as typeof import("../currency");
   const router = compileUI("../vault-router", {
-    "./pro": { hasGold: () => gold },
     "./auth": auth,
     "./db-tx": dbTx,
     "./effective-account": {},
@@ -299,10 +298,7 @@ function fixture() {
     },
     { __DEV__: false },
   );
-  let gold = true;
   const Sheet = compileUI("../../components/EnabledCurrenciesSheet", {
-    "../lib/pro": { usePro: () => ({ active: gold, ready: true }) },
-    "../lib/pro-copy": { proCopy: () => ({ title: "Kaata Gold" }) },
     "../lib/receipt-method": require("../receipt-method"),
     "../lib/currency-settings": settings,
     react: { ...sheetHooks.react, memo },
@@ -487,7 +483,6 @@ function fixture() {
     sheetMounted: () => nodes(hooks.tree).some((node) => node.type === Sheet),
     sheetTree,
     renderSheet,
-    setGold: (value: boolean) => { gold = value; },
     rowRenders,
     listResets,
     nativeScroll,
@@ -527,13 +522,6 @@ function fixture() {
 
 function checkSearchAndLimit() {
   const picker = fixture();
-  assert.equal(settings.addsMetal(["AFN", "XAG"], "AFN"), true);
-  assert.equal(settings.addsMetal(["USD", "XAG", "AUM"], "XAG", {
-    defaultCurrency: "XAG", enabledValue: '["AFN","AUM"]',
-  }), false);
-  assert.equal(settings.addsMetal(["USD", "AUM"], "AUM", {
-    defaultCurrency: "USD", enabledValue: '["USD","AUM"]',
-  }), true);
   let selected: readonly string[] = Object.freeze(["AFN", "USD"]);
   const initialSelection = selected;
   const toggles: string[] = [];
@@ -623,12 +611,7 @@ function checkSearchAndLimit() {
   search("troy ounce");
   assert.ok(checkbox("XAU") && checkbox("XAG"), "gold and silver are independently selectable");
   assert.equal(checkbox("XAU").props.disabled, false);
-  picker.setGold(false);
-  tree = picker.renderSheet(props);
-  assert.equal(checkbox("XAG").props.disabled, true);
-  checkbox("XAG").props.onPress();
-  assert.deepEqual(toggles, []);
-  picker.setGold(true);
+  assert.equal(checkbox("XAG").props.disabled, false);
   search("A$");
   assert.ok(checkbox("AUD"), "Symbol search still finds a currency without displaying it twice");
   search("Historical unit");

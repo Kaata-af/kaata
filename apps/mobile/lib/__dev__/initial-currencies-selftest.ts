@@ -198,7 +198,6 @@ function fixture() {
     return required(name);
   }) as typeof import("../projection");
   const helper = compileUI("../vault-initial-currencies", {
-    "./pro": { hasGold: () => false },
     "expo-crypto": crypto,
     "./db-tx": dbTx,
     "./currency-settings": require("../currency-settings"),
@@ -381,14 +380,14 @@ async function main() {
   await snapshotCurrencyRecovery();
   {
     const f = fixture();
-    for (const currencies of [[], ["USD"], ["AFN", "AFN"], ["AFN", "usd"], ["AFN", "AUM"]]) {
+    for (const currencies of [[], ["USD"], ["AFN", "AFN"], ["AFN", "usd"]]) {
       await assert.rejects(f.create("Owner", "Shop", null, "AFN", currencies));
       assert.equal(f.count("users"), 0);
       assert.equal(f.count("vaults"), 0);
     }
     assert.equal(f.counts().signerReads, 0, "invalid draft fails before key preparation");
     assert.equal(f.counts().transactions, 0);
-    await f.create("Owner", "Shop", null, "AFN", ["USD", "AFN", "AUD"], "hawala");
+    await f.create("Owner", "Shop", null, "AFN", ["USD", "AFN", "AUM"], "hawala");
     const layout = f.sql.prepare("SELECT value FROM app_meta WHERE key='kaata_use'");
     assert.equal((layout.get() as { value: string }).value, "hawala");
     assert.equal(f.counts().transactions, 1);
@@ -397,7 +396,7 @@ async function main() {
     assert.equal(f.count("users"), 1);
     assert.deepEqual(f.values(), {
       default_entry_currency: "AFN",
-      enabled_currencies: '["USD","AFN","AUD"]',
+      enabled_currencies: '["USD","AFN","AUM"]',
     });
     const saved = f.sql.prepare("SELECT * FROM event_log ORDER BY author_seq").all() as any[];
     assert.deepEqual(
@@ -448,7 +447,7 @@ async function main() {
       );
     assert.deepEqual(f.values(), {
       default_entry_currency: "AFN",
-      enabled_currencies: '["USD","AFN","AUD"]',
+      enabled_currencies: '["USD","AFN","AUM"]',
     });
     assert.equal(
       (f.sql.prepare("SELECT default_entry_currency FROM vaults").get() as any)

@@ -420,7 +420,6 @@ function Membership({ state, checkout }: { state: ReturnType<typeof usePro>; che
           <Text style={[s.result, dir]}>{c.included}</Text>
           {(
             [
-              ["scale-outline", c.metals],
               ["cube-outline", c.stock],
               ["bar-chart-outline", c.combined],
               ["attach-outline", c.media],

@@ -26,9 +26,6 @@ import { ltrIsolate, rowDir, textDir } from "../lib/direction";
 import { getLocale, t } from "../lib/i18n";
 import { searchCurrencies } from "../lib/currency-catalog";
 import { MAX_ENABLED_CURRENCIES } from "../lib/currency-settings";
-import { usePro } from "../lib/pro";
-import { isMetal } from "../lib/receipt-method";
-import { proCopy } from "../lib/pro-copy";
 import { icon } from "../lib/tokens";
 import {
   SETTINGS_ROW_MIN_HEIGHT,
@@ -44,7 +41,6 @@ const CurrencyChoiceRow = memo(function CurrencyChoiceRow(props: {
   primaryColor: string;
   label: string;
   checked: boolean;
-  locked: boolean;
   isDefault: boolean;
   disabled: boolean;
   isRTL: boolean;
@@ -102,9 +98,9 @@ const CurrencyChoiceRow = memo(function CurrencyChoiceRow(props: {
           accessibilityLabel={props.defaultActionLabel}
           accessibilityState={{
             selected: props.isDefault,
-            disabled: props.disabled || props.locked,
+            disabled: props.disabled,
           }}
-          disabled={props.disabled || props.locked}
+          disabled={props.disabled}
           onPress={() => props.onSetDefault(props.code)}
           style={styles.defaultButton}
         >
@@ -112,7 +108,7 @@ const CurrencyChoiceRow = memo(function CurrencyChoiceRow(props: {
             name={props.isDefault ? "star" : "star-outline"}
             size={icon.row}
             color={
-              props.disabled || props.locked
+              props.disabled
                 ? colors.textMuted
                 : props.isDefault
                   ? props.primaryColor
@@ -142,9 +138,6 @@ export function EnabledCurrenciesSheet(props: {
 }) {
   const primary = usePrimary();
   const [query, setQuery] = useState("");
-  const gold = usePro();
-  const hasGold = useRef(gold.active);
-  hasGold.current = gold.active;
   const [limitAttempted, setLimitAttempted] = useState(false);
   const listRef = useRef<FlatListInstance | null>(null);
   const selection = useRef({
@@ -188,7 +181,6 @@ export function EnabledCurrenciesSheet(props: {
     )
       return;
     const codes = selection.current.codes;
-    if (!codes.has(code) && isMetal(code) && !hasGold.current) return;
     if (!codes.has(code) && codes.size >= MAX_ENABLED_CURRENCIES) {
       setLimitAttempted(true);
       return;
@@ -205,7 +197,6 @@ export function EnabledCurrenciesSheet(props: {
       !current.visible ||
       current.saving ||
       current.conflicted ||
-      (isMetal(code) && !hasGold.current) ||
       !selection.current.codes.has(code) ||
       selection.current.defaultCurrency === code
     )
@@ -219,16 +210,14 @@ export function EnabledCurrenciesSheet(props: {
     ({ item }: { item: CurrencyOption }) => {
       const checked = selectedCodes.has(item.code);
       const isDefault = item.code === props.defaultCurrency;
-      const locked = isMetal(item.code) && !gold.active;
       return (
         <CurrencyChoiceRow
           code={item.code}
           primaryColor={primary.color}
-          label={locked && gold.ready ? item.label + " · " + proCopy().title : item.label}
-          locked={locked}
+          label={item.label}
           checked={checked}
           isDefault={isDefault}
-          disabled={blocked || isDefault || (!checked && (atLimit || locked))}
+          disabled={blocked || isDefault || (!checked && atLimit)}
           isRTL={props.isRTL}
           defaultLabel={defaultLabel}
           defaultActionLabel={t("vaultSettings.currencies.setDefault", { currency: item.label })}
@@ -240,8 +229,6 @@ export function EnabledCurrenciesSheet(props: {
     [
       selectedCodes,
       primary.color,
-      gold.active,
-      gold.ready,
       props.defaultCurrency,
       props.isRTL,
       blocked,

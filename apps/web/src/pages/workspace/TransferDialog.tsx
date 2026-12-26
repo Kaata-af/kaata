@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { SelectField } from "../../components/ui/select-field";
 import { formatBillDate } from "../../lib/customer-dates";
 import { useI18n } from "../../lib/i18n";
@@ -32,7 +32,6 @@ import {
   quoteRate,
 } from "./model";
 import { mutationError } from "./WorkspaceModal";
-import { GoldLink, WebProAccess } from "./WebPro";
 import { AmountRate } from "./RateSuggestion";
 import { AmountLabel, Icon } from "./WorkspaceUI";
 import "./TransferDialog.css";
@@ -58,10 +57,9 @@ export function TransferDialog({
   const { lang } = useI18n();
   const c = workspaceCopy[lang];
   const t = transferCopy[lang];
-  const gold = useContext(WebProAccess) === "active";
-  const currencies = ledger.enabled_currencies.filter(
-    (currency) => (!conversion && gold) || !isMetal(currency),
-  );
+  const currencies = conversion
+    ? ledger.enabled_currencies.filter((currency) => !isMetal(currency))
+    : ledger.enabled_currencies;
   const defaultCurrency = currencies.includes(ledger.default_entry_currency)
     ? ledger.default_entry_currency
     : (currencies[0] ?? "");
@@ -129,8 +127,6 @@ export function TransferDialog({
   const rate = cross && quoteRate(from.currency, fromAmount, to.currency, toAmount);
   const disabled = busy || !canWrite || (!!review && credit === "loading");
   const currenciesAllowed = currencies.includes(from.currency) && currencies.includes(to.currency);
-  const metalBlocked =
-    !conversion && !gold && (!currencies.length || isMetal(from.currency) || isMetal(to.currency));
 
   useEffect(() => {
     const node = dialog.current!;
@@ -579,7 +575,6 @@ export function TransferDialog({
             {error}
           </p>
         )}
-        {metalBlocked && !picking && <GoldLink />}
         <div className="workspace-dialog-footer">
           <button type="button" className="workspace-button" disabled={busy} onClick={stepBack}>
             {picking || review ? t.back : c.cancel}

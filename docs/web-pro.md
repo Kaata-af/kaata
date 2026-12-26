@@ -4,10 +4,10 @@ One Gold membership follows the signed-in account on mobile and web. Each Kaata 
 
 | Free                                                                                                                               | Kaata Gold                                                                     |
 | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| Customer tallies in regular currencies and access to existing tallies                                                              | Gold and silver accounts and new metal entries                                 |
-| [Income & expenses](transactions.md), with owner-controlled member access, and the [dashboard for each Kaata](business-summary.md) | Combined charts and balances across eligible Kaatas                            |
-| Viewing [saved inventory](inventory.md) with permission                                                                            | New inventory activity, including products, stock movements and product photos |
-| [Customer transfers](transfers.md) in ordinary currencies and viewing existing attachments                                         | Adding photos or voice notes                                                   |
+| Customer tallies in every currency, and gold and silver accounts by weight                                                         | Combined charts and balances across eligible Kaatas                            |
+| [Income & expenses](transactions.md), with owner-controlled member access, and the [dashboard for each Kaata](business-summary.md) | New inventory activity, including products, stock movements and product photos |
+| Viewing [saved inventory](inventory.md) with permission                                                                            | Adding photos or voice notes                                                   |
+| [Customer transfers](transfers.md) and viewing existing attachments                                                                |                                                                                |
 
 The server checks the acting account's plan for premium writes and file uploads. A Gold editor with Manage stock access can add products to a Free owner's Kaata. The products and their history belong to the Kaata. The Free owner can open the catalog, view photos and inspect stock history after the editor leaves or Gold expires. New stock activity still requires a Gold account with the right Kaata permissions. Each client builds the combined dashboard from the books that account can read.
 

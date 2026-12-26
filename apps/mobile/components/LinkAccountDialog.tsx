@@ -44,7 +44,6 @@ import {
 import type { TabLink, TabRecordingMode } from "../lib/tabs/types";
 import { radius, TOUCH_MIN, typography } from "../lib/tokens";
 import { getCurrentCurrencyCode, getCurrencyLabel } from "../lib/currency";
-import { proCopy } from "../lib/pro-copy";
 import { getAccountIdSync, getActiveVaultIdSyncMaybe } from "../lib/db-tx";
 import { getDiscoveredPersonIds, sendPeopleRequest } from "../lib/people-connections";
 import { applyForCurrentSession, captureCurrentSession, type SessionSnapshot } from "../lib/auth";
@@ -384,8 +383,6 @@ export function LinkAccountDialog(props: {
               : invitationFailureKey(err instanceof TabApiError ? err.code : undefined),
           ),
         );
-      } else if (err instanceof TabApiError && err.code === "pro_required") {
-        setError(proCopy().metalRequired);
       } else if (err instanceof TabAuthUnavailableError) {
         props.onDismiss();
         // Let this native Modal disappear before presenting the sign-in route.

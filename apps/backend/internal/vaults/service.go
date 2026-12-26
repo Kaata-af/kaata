@@ -18,7 +18,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/matee/kaata-backend/internal/admininvite"
 	"github.com/matee/kaata-backend/internal/connectionnotice"
-	"github.com/matee/kaata-backend/internal/gold"
 	"github.com/matee/kaata-backend/internal/ownership"
 	"github.com/matee/kaata-backend/internal/rolepolicy"
 )
@@ -145,20 +144,6 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (CreateResult, err
 
 	if err := lockActiveAccounts(ctx, tx, in.AccountID); err != nil {
 		return CreateResult{}, err
-	}
-	if gold.Metal(currency) {
-		// Re-registering a book on a new device is still possible after
-		// expiry. On conflict the insert below never changes its currency.
-		var registered bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM vaults
-		 WHERE vault_id=$1::uuid AND owner_account_id=$2::uuid)`, in.VaultID, in.AccountID).Scan(&registered); err != nil {
-			return CreateResult{}, err
-		}
-		if !registered {
-			if err := gold.Require(ctx, tx, in.AccountID); err != nil {
-				return CreateResult{}, err
-			}
-		}
 	}
 
 	// Phase 7: include vault_trust_anchor_pubkey ($6). pgx encodes a nil
@@ -597,11 +582,6 @@ func (s *Service) Update(ctx context.Context, in UpdateInput) (UpdateResult, err
 	newCurrency := oldCurrency
 	if in.Currency != nil {
 		newCurrency = *in.Currency
-	}
-	if newCurrency != oldCurrency && gold.Metal(newCurrency) {
-		if err := gold.Require(ctx, tx, in.AccountID); err != nil {
-			return UpdateResult{}, err
-		}
 	}
 
 	var newEpoch int64

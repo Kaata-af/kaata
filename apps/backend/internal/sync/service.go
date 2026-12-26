@@ -17,7 +17,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/matee/kaata-backend/internal/auth"
 	"github.com/matee/kaata-backend/internal/credit"
-	"github.com/matee/kaata-backend/internal/gold"
 	"github.com/matee/kaata-backend/internal/mediastore"
 	"github.com/matee/kaata-backend/internal/rolepolicy"
 
@@ -441,8 +440,6 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 	}
 
 	nowMS := time.Now().UnixMilli()
-	var checkedGold bool
-	var goldErr error
 
 	for i := range ordered {
 		if atomicPosting && len(rejected) != 0 {
@@ -779,33 +776,6 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 						CurrentRole: eventRole, RequiredRole: RequiredRoleFor(ev.EventType)})
 				}
 				continue
-			}
-		}
-		if !atomicPosting {
-			metal, err := usesMetal(ctx, tx, in.VaultID, legacyCurrency, ev, vss)
-			if err != nil {
-				return nil, err
-			}
-			if metal {
-				if !checkedGold {
-					// The push handler binds financial authors to the session.
-					goldErr = gold.Require(ctx, tx, in.AccountID)
-					checkedGold = true
-				}
-				if errors.Is(goldErr, gold.ErrRequired) {
-					match, err := creditDuplicateMatches(ctx, tx, in.VaultID, ev)
-					if err != nil {
-						return nil, err
-					}
-					if match {
-						duplicates = append(duplicates, ev.EventID)
-					} else {
-						rejected = append(rejected, RejectedEvent{EventID: ev.EventID, Reason: gold.RequiredCode})
-					}
-					continue
-				} else if goldErr != nil {
-					return nil, goldErr
-				}
 			}
 		}
 		privateShared, err := privateSharedGroupMutation(ctx, tx, in.VaultID, ev, sharedScopes, creditState)

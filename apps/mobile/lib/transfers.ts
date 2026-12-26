@@ -6,9 +6,7 @@ import { entryCurrencyMatchesSql } from "./currency-scope";
 import { getPerson, listAllPeopleForSearch, listLedgerCurrencies } from "./db";
 import { getActiveVaultIdSyncMaybe, type SQLiteTx } from "./db-tx";
 import { preparePrivateEntry } from "./event-log";
-import { hasGold } from "./pro";
 import { applyLocalEventsAtomically, AtomicEventRejectionError } from "./projection";
-import { isMetal } from "./receipt-method";
 import { unjoinedInvitationSql } from "./tabs/history";
 import { bookAccess, TransactionAccessError, withBookStore } from "./transaction-store";
 import {
@@ -134,7 +132,6 @@ async function checkDraft(
   vaultId: string,
   draft: TransferDraft,
 ) {
-  checkTransferCurrencies(draft);
   const enabled = await getEnabledCurrencies(vaultId);
   try {
     validateTransfer(draft, enabled);
@@ -148,11 +145,6 @@ async function checkDraft(
     throw new TransferError("changed");
   if (from.shared || to.shared) throw new TransferError("shared");
   return { from, to };
-}
-
-function checkTransferCurrencies({ fromCurrency, toCurrency }: TransferDraft) {
-  if ((isMetal(fromCurrency) || isMetal(toCurrency)) && !hasGold())
-    throw new TransferError("access");
 }
 
 export async function transferCreditWarning(
@@ -199,10 +191,7 @@ export async function createTransfer(
     const transferId = randomUUID();
     let pending = false;
     const firstId = await applyForUnchangedLocalSession(session, async () => {
-      const guard = () => {
-        checkBook(vaultId);
-        checkTransferCurrencies(draft);
-      };
+      const guard = () => checkBook(vaultId);
       guard();
       const events = (["from", "to"] as const).map((side) => {
         const entry = preparePrivateEntry({

@@ -285,7 +285,7 @@ function fixture({
       "../../lib/gold-checkout-intent": {
         goldCheckoutRoute: () => ({ pathname: "/pro", params: { checkout: "entry-intent" } }),
       },
-      "../../lib/pro-copy": { proCopy: () => ({ title: "Kaata Gold", metalRequired: "Metal requires Gold" }) },
+      "../../lib/pro-copy": { proCopy: () => ({ title: "Kaata Gold" }) },
       "../../components/TallyMediaPicker": { TallyMediaPicker: "TallyMediaPicker" },
       "../../components/StockPicker": {
         StockPicker: "StockPicker",
@@ -1064,16 +1064,17 @@ async function main() {
     await f.ready();
     currencyField(f).props.onChange(code);
     f.render();
-    assert.equal(nodes(f.hooks.tree).some((node) => node.type === "MetalWeight"), false);
-    assert.equal(f.button().props.label, "Kaata Gold");
+    f.input().props.onChangeText("3");
+    f.render();
+    assert.equal(f.button().props.label, "entry.save");
     await f.button().props.onPress();
-    assert.deepEqual(f.writes, []);
-    assert.deepEqual(f.routes, [{ pathname: "/pro", params: { checkout: "entry-intent" } }]);
+    assert.equal(f.writes[0][2], 3);
+    assert.equal(f.writes[0][4].currency, code, "gold and silver accounts are free");
     f.hooks.unmount();
     cases++;
   }
   for (const code of ["AUM", "AGM"]) {
-    const f = fixture({ enabledCurrencies: ["AFN", code, "XAU"] });
+    const f = fixture({ enabledCurrencies: ["AFN", code, "XAU"], gold: false });
     f.transitions.type();
     await f.ready();
     assert.equal(nodes(f.hooks.tree).some((node) => node.type === "MetalWeight"), false);

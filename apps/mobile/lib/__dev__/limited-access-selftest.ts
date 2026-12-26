@@ -112,7 +112,6 @@ async function check() {
   const posted: any[] = [];
   let dropResponse = true;
   let denied = false;
-  let gold = false;
   const ledger = compileUI(
     "../limited-ledger",
     {
@@ -124,7 +123,6 @@ async function check() {
       "./hlc": hlc,
       "./limited-access": access,
       "./receipt-method": require("../receipt-method"),
-      "./pro": { hasGold: () => gold },
       "./mesh/device-key": { ensureDeviceKey: async () => ({ pubkey_b64: "key" }) },
       "./money": money,
       "./vault-api": {
@@ -198,7 +196,6 @@ async function check() {
     note: "",
   };
   await assert.rejects(ledger.saveLimitedChange(view, { ...input, amount: "10000000000" }));
-  await assert.rejects(ledger.saveLimitedChange(view, { ...input, currency: "XAG" }), /pro_required/);
   await assert.rejects(ledger.saveLimitedChange(view, { ...input, relationship: "unlisted" }));
   assert.equal(posted.length, 0);
   await assert.rejects(ledger.saveLimitedChange(view, input), /timeout/);
@@ -211,7 +208,6 @@ async function check() {
   assert.equal(posted[1].payload.receipt_method, undefined);
   await ledger.saveLimitedChange(view, { ...input, type: "payment" });
   assert.equal(posted[2].payload.receipt_method, "cash");
-  gold = true;
   view.ledger.enabled_currencies.push("XAG");
   await ledger.saveLimitedChange(view, { ...input, type: "payment", currency: "XAG" });
   assert.equal(posted[3].payload.receipt_method, "other", "silver stays noncash");

@@ -509,8 +509,6 @@ func prepareTransaction(ctx context.Context, tx pgx.Tx, vault, account, id strin
 		if !access.use {
 			return bookTransaction{}, false, errInventoryDenied
 		}
-	}
-	if changesStock || (!input.Deleted && (gold.Metal(input.Currency) || gold.Metal(current.Currency))) {
 		if err := gold.Require(ctx, tx, account); err != nil {
 			return bookTransaction{}, false, err
 		}

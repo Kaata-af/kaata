@@ -281,26 +281,18 @@ func TestTransferHTTPAndReadModels(t *testing.T) {
 	requirePairRejected(t, f, in, rejectTransferConflict, 4)
 }
 
-func TestTransferMetalCurrencyRequiresGold(t *testing.T) {
+func TestTransferMetalCurrencyIsFree(t *testing.T) {
 	f := newM2Fixture(t)
 	in := transferInput(t, f)
-	for i, currency := range []string{"AUM", "AGM"} {
-		original := in.Events[i]
-		changeTransfer(t, f, &in.Events[i], map[string]any{"currency": currency})
-		requirePairRejected(t, f, in, "pro_required", 2)
-		in.Events[i] = original
-	}
 	changeTransfer(t, f, &in.Events[0], map[string]any{"currency": "AUM"})
-	setGold(t, f, f.ownerAcct, true)
 	got, err := f.svc.PushEvents(t.Context(), in)
 	if err != nil {
 		t.Fatal(err)
 	}
 	requireAccepted(t, got, 2)
-	setGold(t, f, f.ownerAcct, false)
 	retry, err := f.svc.PushEvents(t.Context(), in)
 	if err != nil || len(retry.Duplicates) != 2 || retry.VaultServerSeqHigh != 4 {
-		t.Fatalf("retry after expiry %+v %v", retry, err)
+		t.Fatalf("retry %+v %v", retry, err)
 	}
 }
 

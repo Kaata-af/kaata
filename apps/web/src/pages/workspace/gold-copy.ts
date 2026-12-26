@@ -32,8 +32,8 @@ export const goldCopy = {
     includes: "What Gold gives you",
     features: {
       stock: ["Stock that counts itself", "Every bill lowers it, so you know what is left."],
-      media: ["Photos and voice", "Up to 4 photos and a 2-minute voice note with every entry."],
-      metal: ["Gold and silver", "Keep these accounts by weight, beside your money."],
+      photos: ["Photos", "Up to 4 photos with every entry."],
+      voice: ["Voice notes", "Up to 2 minutes with every entry."],
       charts: ["All your kaatas together", "Charts of every kaata on one page."],
     },
     free: "Your kaata, bills and cash book stay free, with or without Gold.",
@@ -133,8 +133,8 @@ export const goldCopy = {
     includes: "گولد به شما چه می‌دهد؟",
     features: {
       stock: ["گدام خودش حساب می‌شود", "با هر بل کم می‌شود؛ همیشه می‌دانید چه مانده است."],
-      media: ["عکس و صدا", "تا ۴ عکس و یک پیام صوتی ۲ دقیقه‌ای با هر ثبت."],
-      metal: ["طلا و نقره", "حساب آن را به وزن، در کنار پول نگه دارید."],
+      photos: ["عکس", "تا ۴ عکس با هر ثبت."],
+      voice: ["پیام صوتی", "تا ۲ دقیقه با هر ثبت."],
       charts: ["همهٔ کاتاها یکجا", "نمودار همهٔ کاتاها در یک صفحه."],
     },
     free: "کاتا، بل و روزنامچهٔ شما با گولد یا بی گولد رایگان می‌ماند.",
@@ -234,8 +234,8 @@ export const goldCopy = {
     includes: "ګولډ تاسو ته څه درکوي؟",
     features: {
       stock: ["ګدام په خپله حسابېږي", "له هر بل سره کمېږي؛ تل پوهېږئ چې څه پاتې دي."],
-      media: ["انځور او غږ", "له هر ثبت سره تر ۴ انځورونو او یو ۲ دقیقه‌یي غږیز پیغام."],
-      metal: ["سره او سپین زر", "حساب یې په وزن، د پیسو تر څنګ وساتئ."],
+      photos: ["انځورونه", "له هر ثبت سره تر ۴ انځورونو."],
+      voice: ["غږیز پیغام", "له هر ثبت سره تر ۲ دقیقو."],
       charts: ["ټولې کاټې یو ځای", "د ټولو کاټو چارټونه په یوه پاڼه کې."],
     },
     free: "ستاسو کاټه، بل او ورځنی دفتر له ګولډ سره یا بې ګولډه وړیا پاتې کېږي.",

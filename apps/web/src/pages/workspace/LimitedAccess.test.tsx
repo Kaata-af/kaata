@@ -281,11 +281,11 @@ test("a limited clerk can record entries without balances, exports, or customer 
 });
 
 test("the transfer draft offers private accounts and review before recording", () => {
-  function render(ledger: WebLedger, access: "free" | "active" = "free") {
+  function render(ledger: WebLedger) {
     return renderToStaticMarkup(
       <MemoryRouter>
         <I18nProvider>
-          <WebProAccess.Provider value={access}>
+          <WebProAccess.Provider value="free">
             <TransferDialog
               ledger={ledger}
               initialFrom={ledger.people[0]}
@@ -319,14 +319,11 @@ test("the transfer draft offers private accounts and review before recording", (
     enabled_currencies: ["AUM", "AFN"],
   };
   const free = render(metalsBook);
-  assert.match(free, /Amount <bdi dir="ltr">\(AFN\)<\/bdi>/);
-  assert.doesNotMatch(free, /AUM|Kaata Gold/);
-  const active = render(metalsBook, "active");
-  assert.match(active, /Amount for destination <bdi dir="ltr">\(Au mg\)<\/bdi>/);
-  assert.equal(active.match(/aria-label="[^"]+ · Currency"/g)?.length, 2);
+  assert.match(free, /Amount for destination <bdi dir="ltr">\(Au mg\)<\/bdi>/);
+  assert.equal(free.match(/aria-label="[^"]+ · Currency"/g)?.length, 2);
   const metalOnly = render({ ...metalsBook, enabled_currencies: ["AUM"] });
-  assert.match(metalOnly, /Kaata Gold/);
-  assert.match(metalOnly, /type="submit"[^>]*disabled=""[^>]*>Review transfer/);
+  assert.doesNotMatch(metalOnly, /Kaata Gold/);
+  assert.match(metalOnly, /Amount <bdi dir="ltr">\(Au mg\)<\/bdi>/);
 });
 
 test("the balance conversion draft keeps one customer and requires two cash denominations", () => {

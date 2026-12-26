@@ -224,7 +224,6 @@ function fixture() {
     },
   };
   const module = compileUI("../tabs/groups", {
-    "../pro": { hasGold: () => false },
     "../receipt-method": require("../receipt-method"),
     "expo-crypto": { randomUUID, getRandomBytesAsync: async (count: number) => randomBytes(count) },
     "../auth": auth,
@@ -697,12 +696,9 @@ async function main() {
   {
     const f = fixture();
     f.addRecordedCurrency("AUM");
-    await assert.rejects(
-      f.module.linkContactGroup("person", { myLabel: "Owner" }),
-      (error: any) => error.code === "pro_required",
-    );
-    assert.equal(f.sent.length, 0);
-    assert.equal(f.meta.size, 0);
+    await f.module.linkContactGroup("person", { myLabel: "Owner" });
+    assert.equal(f.sent.length, 1, "recorded gold is shared without a subscription");
+    assert.ok(JSON.stringify(f.sent[0]).includes("AUM"));
   }
   {
     const f = fixture();

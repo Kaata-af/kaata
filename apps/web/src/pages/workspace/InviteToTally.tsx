@@ -1,6 +1,5 @@
-import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../lib/i18n";
-import { isMetal } from "../../lib/mobile-domain";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
 import { addDiscoveredWebPerson, hasPendingWebWrite, type WebPerson } from "../../lib/web-ledger";
 import {
@@ -15,7 +14,6 @@ import {
   type WebTabGroupDraft,
   type WebTabRecordingMode,
 } from "../../lib/web-tabs";
-import { workspaceCopy } from "./copy";
 import { FormDialog } from "./FormDialog";
 import { SearchField } from "./ListToolbar";
 import { peopleInView } from "./model";
@@ -24,8 +22,6 @@ import { profileFailure, unanswered } from "./profile-failure";
 import type { OpenKaata } from "./ProfileInKaata";
 import { sharedAccountCanStart } from "./shared-tallies-model";
 import { sharedTalliesCopy } from "./shared-tallies-copy";
-import { GoldLink, WebProAccess } from "./WebPro";
-import { Notice } from "./WorkspaceUI";
 
 const MODES = ["review", "notify", "notify_one_way"] as const;
 const MATCHES = 6;
@@ -77,9 +73,6 @@ export function InviteToTally({
     customer ??
     (existing ? ledger.people.find((row) => row.relationship_id === chosen) : undefined);
   const link = openInvitation(target);
-  const gold = useContext(WebProAccess) === "active";
-  const needsGold =
-    !gold && !link && !started && ledger.enabled_currencies.some((currency) => isMetal(currency));
   // Another person's shared tally can't become this one's.
   const customers = useMemo(
     () => ledger.people.filter((row) => row.archived_at == null && sharedAccountCanStart(row)),
@@ -94,7 +87,7 @@ export function InviteToTally({
   const locked = busy || started;
 
   async function send() {
-    if (work.current || needsGold || (existing && !target)) return;
+    if (work.current || (existing && !target)) return;
     const controller = new AbortController();
     const { signal } = controller;
     work.current = controller;
@@ -153,17 +146,12 @@ export function InviteToTally({
       title={c.shareTitle.replace("{name}", `\u2068${name}\u2069`)}
       submit={c.sendInvitation}
       busy={busy}
-      disabled={needsGold || (existing && !target)}
+      disabled={existing && !target}
       error={error}
       onSubmit={() => void send()}
       onClose={onClose}
     >
       <p className="workspace-dialog-description">{c.shareHelp}</p>
-      {needsGold && (
-        <Notice>
-          {workspaceCopy[lang].goldRequired} <GoldLink />
-        </Notice>
-      )}
       {!link && (
         <fieldset className="profile-form" disabled={locked}>
           {!customer && customers.length > 0 && (

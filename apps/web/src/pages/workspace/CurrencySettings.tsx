@@ -1,17 +1,11 @@
 import { Check } from "lucide-react";
-import { useContext, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { SearchField } from "./ListToolbar";
 import { WorkspaceToolDialog } from "./WorkspaceToolDialog";
 import { Icon } from "./WorkspaceUI";
 import "./CurrencySettings.css";
 import { useI18n } from "../../lib/i18n";
-import {
-  CURRENCIES,
-  getCurrencyNameForLocale,
-  isMetal,
-  searchCurrencies,
-} from "../../lib/mobile-domain";
-import { GoldLink, WebProAccess } from "./WebPro";
+import { CURRENCIES, getCurrencyNameForLocale, searchCurrencies } from "../../lib/mobile-domain";
 import {
   getWebLedger,
   updateWebCurrencies,
@@ -98,8 +92,7 @@ export function CurrencyPicker({
   // Shown while nothing is chosen.
   placeholder?: string;
 }) {
-  const { lang, t } = useI18n();
-  const gold = useContext(WebProAccess) === "active";
+  const { lang } = useI18n();
   const c = copy[lang];
   const [query, setQuery] = useState("");
   const details = useRef<HTMLDetailsElement>(null);
@@ -143,7 +136,7 @@ export function CurrencyPicker({
               <button
                 type="button"
                 key={code}
-                disabled={disabled || (!gold && isMetal(code))}
+                disabled={disabled}
                 aria-pressed={code === value}
                 onClick={() => {
                   onChange(code);
@@ -156,7 +149,6 @@ export function CurrencyPicker({
               >
                 <bdi>{code}</bdi>
                 <span>{getCurrencyNameForLocale(code, lang)}</span>
-                {!gold && isMetal(code) && <small>{t("pricing.pro.name")}</small>}
                 {code === value && <Check aria-hidden="true" />}
               </button>
             ))}
@@ -179,8 +171,7 @@ export function EnabledCurrencies({
   onChange: (codes: string[]) => void;
   disabled?: boolean;
 }) {
-  const { lang, t } = useI18n();
-  const gold = useContext(WebProAccess) === "active";
+  const { lang } = useI18n();
   const c = copy[lang];
   const [query, setQuery] = useState("");
   const [selectedOnly, setSelectedOnly] = useState(false);
@@ -221,7 +212,6 @@ export function EnabledCurrencies({
               checked={value.includes(code)}
               disabled={
                 disabled ||
-                (!gold && isMetal(code) && !value.includes(code)) ||
                 code === defaultCurrency ||
                 (!value.includes(code) && value.length >= 64)
               }
@@ -234,7 +224,6 @@ export function EnabledCurrencies({
             <bdi>{code}</bdi>
             <span>{getCurrencyNameForLocale(code, lang)}</span>
             {code === defaultCurrency && <small>{c.currentDefault}</small>}
-            {!gold && isMetal(code) && <small>{t("pricing.pro.name")}</small>}
           </label>
         ))}
         {!shown.length && <p role="status">{c.none}</p>}
@@ -264,11 +253,6 @@ export function CurrencySettings({
   const [baseline, setBaseline] = useState(ledger);
   const [stale, setStale] = useState(false);
   const [enabled, setEnabled] = useState([...ledger.enabled_currencies]);
-  const gold = useContext(WebProAccess) === "active";
-  const blocked =
-    !gold &&
-    ((defaultCurrency !== baseline.default_entry_currency && isMetal(defaultCurrency)) ||
-      enabled.some((code) => isMetal(code) && !baseline.enabled_currencies.includes(code)));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const dirty =
@@ -286,7 +270,7 @@ export function CurrencySettings({
       className={inline ? "settings-card currency-settings" : undefined}
       onSubmit={async (event) => {
         event.preventDefault();
-        if (controlsDisabled || blocked || stale || (inline && !dirty)) return;
+        if (controlsDisabled || stale || (inline && !dirty)) return;
         setBusy(true);
         setError("");
         try {
@@ -334,7 +318,6 @@ export function CurrencySettings({
             disabled={controlsDisabled}
           />
         </fieldset>
-        {blocked && <GoldLink />}
         {error && (
           <p role="alert" className="workspace-form-error">
             {error}
@@ -377,7 +360,7 @@ export function CurrencySettings({
         <button
           type="submit"
           className="workspace-button primary"
-          disabled={controlsDisabled || stale || blocked || (inline && !dirty)}
+          disabled={controlsDisabled || stale || (inline && !dirty)}
         >
           {busy ? c.saving : c.save}
         </button>

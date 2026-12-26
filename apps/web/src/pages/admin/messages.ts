@@ -71,9 +71,9 @@ const WORDS: Record<MessageKind, Record<MessageLang, string>> = {
     ps: "سلام {name}. موږ د کاټه ټیم یو. ستاسو د کاټه ګولډ بل ({amount}) لا نه دی ورکړل شوی. که مو پیسې ورکړې وي، مهرباني وکړئ رسید یې همدلته راولېږئ. که نه، د پیسو ورکولو لار درته وایم.",
   },
   welcome: {
-    en: "Salaam {name}. This is the Kaata team. Thank you for getting Kaata Gold. What would you like to set up first: your stock, photos with your entries, or gold and silver accounts? Write to me here whenever something is not clear.",
-    fa: "سلام {name}. از تیم کاتا هستیم. تشکر که کاتا گولد را گرفتید. اول کدامش را راه بیندازیم: گدام، عکس برای حساب‌ها، یا حساب طلا و نقره؟ هر وقت چیزی روشن نبود، همین‌جا بنویسید.",
-    ps: "سلام {name}. موږ د کاټه ټیم یو. مننه چې کاټه ګولډ مو واخیست. لومړی کوم یو پیل کړو: ګدام، له حسابونو سره عکسونه، که د سرو او سپینو زرو حساب؟ هر وخت چې څه روښانه نه وو، همدلته راته ولیکئ.",
+    en: "Salaam {name}. This is the Kaata team. Thank you for getting Kaata Gold. What would you like to set up first: your stock, or photos with your entries? Write to me here whenever something is not clear.",
+    fa: "سلام {name}. از تیم کاتا هستیم. تشکر که کاتا گولد را گرفتید. اول کدامش را راه بیندازیم: گدام یا عکس برای حساب‌ها؟ هر وقت چیزی روشن نبود، همین‌جا بنویسید.",
+    ps: "سلام {name}. موږ د کاټه ټیم یو. مننه چې کاټه ګولډ مو واخیست. لومړی کوم یو پیل کړو: ګدام که له حسابونو سره عکسونه؟ هر وخت چې څه روښانه نه وو، همدلته راته ولیکئ.",
   },
   gold_quiet: {
     en: "Salaam {name}. This is the Kaata team. You have Kaata Gold, but it looks like you have not used it for a while. Is something not working or missing? Write to me here, I would like to help.",
@@ -106,9 +106,9 @@ const WORDS: Record<MessageKind, Record<MessageLang, string>> = {
     ps: "سلام {name}. موږ د کاټه ټیم یو. تاسو نږدې هره ورځ خپل ورځنی دفتر په کاټه کې لیکئ، مننه. له کاټه ګولډ سره هر بل د ګدام حساب هم ساتي او له حسابونو سره عکس اېښودلی شئ. غواړئ دروښیم چې څنګه کار کوي؟",
   },
   lead_hawala: {
-    en: "Salaam {name}. This is the Kaata team. You write your hawalas in Kaata almost every day, thank you. With Kaata Gold you can keep a photo or a voice note with every entry, and gold and silver by weight. Shall I show you how it works?",
-    fa: "سلام {name}. از تیم کاتا هستیم. شما تقریباً هر روز حواله‌ها را در کاتا می‌نویسید، تشکر. با کاتا گولد می‌توانید برای هر حساب عکس یا صدا بگذارید و حساب طلا و نقره را به وزن بگیرید. می‌خواهید نشان بدهم چطور کار می‌کند؟",
-    ps: "سلام {name}. موږ د کاټه ټیم یو. تاسو نږدې هره ورځ حوالې په کاټه کې لیکئ، مننه. له کاټه ګولډ سره له هر حساب سره عکس یا غږ اېښودلی شئ او د سرو او سپینو زرو حساب په وزن ساتلی شئ. غواړئ دروښیم چې څنګه کار کوي؟",
+    en: "Salaam {name}. This is the Kaata team. You write your hawalas in Kaata almost every day, thank you. With Kaata Gold you can keep a photo or a voice note with every entry. Shall I show you how it works?",
+    fa: "سلام {name}. از تیم کاتا هستیم. شما تقریباً هر روز حواله‌ها را در کاتا می‌نویسید، تشکر. با کاتا گولد می‌توانید برای هر حساب عکس یا صدا بگذارید. می‌خواهید نشان بدهم چطور کار می‌کند؟",
+    ps: "سلام {name}. موږ د کاټه ټیم یو. تاسو نږدې هره ورځ حوالې په کاټه کې لیکئ، مننه. له کاټه ګولډ سره له هر حساب سره عکس یا غږ اېښودلی شئ. غواړئ دروښیم چې څنګه کار کوي؟",
   },
 };
 

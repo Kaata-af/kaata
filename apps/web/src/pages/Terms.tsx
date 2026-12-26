@@ -8,7 +8,7 @@ import { SiteFooter, SiteHeader } from "../components/SiteChrome";
 // single legal document; a Dari translation is tracked separately. Linked from
 // the Play/App Store listings and the site footer. Keep it accurate to what the
 // app actually does — when you change how the service works, change this page.
-const UPDATED = "26 December 2026";
+const UPDATED = "27 December 2026";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -55,9 +55,9 @@ export function Terms() {
 
         <Section title="Optional Kaata Gold membership">
           <p>
-            Gold covers gold and silver entries, inventory, a combined dashboard across Kaatas, and
-            adding photos or voice notes to tallies. One membership covers your signed-in account on
-            mobile and web. Transfers between customer accounts, each Kaata’s own dashboard, and
+            Gold covers inventory, a combined dashboard across Kaatas, and adding photos or voice
+            notes to tallies. One membership covers your signed-in account on mobile and web. Gold
+            and silver entries, transfers between customer accounts, each Kaata’s own dashboard, and
             income and expense records are free. The owner decides which members can access income
             and expenses. Existing role and sharing permissions still apply.
           </p>

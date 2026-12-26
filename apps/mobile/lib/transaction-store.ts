@@ -16,7 +16,6 @@ import { restrictedVisibility } from "./limited-access";
 import type { OccurrencePosting } from "./event-log";
 import { parseTransactionStock } from "./inventory-model";
 import { hasGold } from "./pro";
-import { isMetal } from "./receipt-method";
 import type { MediaDraft } from "./tally-media";
 import { readCurrentTallyNoteRole } from "./tally-note-policy";
 import { canAccessTransactions, grantKey, grantLasts } from "./transaction-access";
@@ -378,13 +377,7 @@ export async function writeTransaction(
         JSON.stringify(before?.stock) !== JSON.stringify(after?.stock));
     if (edit !== "discard" && stockChange && !caps.canUseInventory)
       throw new TransactionAccessError();
-    if (
-      edit !== "discard" &&
-      after &&
-      !hasGold() &&
-      (stockChange ||
-        (!after.deleted && (isMetal(after.currency) || (before && isMetal(before.currency)))))
-    )
+    if (edit !== "discard" && after && !hasGold() && stockChange)
       throw new TransactionAccessError();
     if (stockChange && typeof edit !== "string" && next.pending?.stock?.length) {
       const { requireProducts } =

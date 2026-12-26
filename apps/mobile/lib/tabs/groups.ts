@@ -11,8 +11,6 @@ import {
 } from "../db";
 import { getAccountIdSync, getActiveVaultIdSyncMaybe, getDb, setActiveVaultId } from "../db-tx";
 import { toMinorUnits } from "../money";
-import { isMetal } from "../receipt-method";
-import { hasGold } from "../pro";
 import { ENTRY_NOTE_MAX_LENGTH } from "../types";
 import {
   createTabGroup,
@@ -130,11 +128,8 @@ async function candidateCurrencies(vaultId: string, relationshipId: string): Pro
     vaultId,
     relationshipId,
   );
-  // Do not open an unused metal book for a free member simply because
-  // the owner enabled metals. Never silently drop a customer's history.
   const enabled = await getEnabledCurrencies(vaultId);
-  const allowed = hasGold() ? enabled : enabled.filter((code) => !isMetal(code));
-  return [...new Set([...allowed, ...recorded.map((row) => row.currency)])]
+  return [...new Set([...enabled, ...recorded.map((row) => row.currency)])]
     .map(requireCurrencyCode)
     .sort();
 }
@@ -371,8 +366,6 @@ export async function linkContactGroup(
     await atScope(session, vaultId, async () => {});
     if (!body) {
       const currencies = await candidateCurrencies(vaultId, relationshipId);
-      if (!hasGold() && (!currencies.length || currencies.some(isMetal)))
-        groupError("pro_required", "Metal accounts require Kaata Gold", 403);
       const receipts = new Map<string, Awaited<ReturnType<typeof prepareSharedHistory>>>();
       for (const currency of currencies) {
         receipts.set(
@@ -816,8 +809,6 @@ export async function ensureContactGroupCurrency(
     const cached = await cacheGroup(current, session, vaultId, source.relationship_id);
     return cached.links.find((link) => link.currency === currency)!;
   }
-  if (isMetal(currency) && !hasGold())
-    groupError("pro_required", "Metal accounts require Kaata Gold", 403);
   if (await currencyOpening(personId, currency, source.role))
     groupError(
       "shared_account_currency_history",

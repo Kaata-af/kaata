@@ -20,8 +20,8 @@ import { outboxEnabled, outboxStopped, waitsForLimit } from "../../lib/web-outbo
 import { CurrencyPicker, EnabledCurrencies } from "./CurrencySettings";
 import { EntryCalculator } from "./EntryCalculator";
 import { MetalWeight } from "./MetalWeight";
-import { isFineMetal, isMetal, metalUnitLabel } from "../../lib/mobile-domain";
-import { GoldLink, refreshWebProDisplays, WebProAccess } from "./WebPro";
+import { isFineMetal, metalUnitLabel } from "../../lib/mobile-domain";
+import { refreshWebProDisplays, WebProAccess } from "./WebPro";
 import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
 import { canClassifyReceipt, receiptForTally, type ReceiptMethod } from "../../lib/mobile-domain";
 import { MediaPicker, useMediaDrafts } from "./TallyMedia";
@@ -85,10 +85,6 @@ export function WorkspaceModal({
   const [direction, setDirection] = useState(modal.kind === "entry" ? modal.direction : "debt");
   const [enabledCurrencies, setEnabledCurrencies] = useState([code]);
   const gold = useContext(WebProAccess) === "active";
-  const metalBlocked =
-    !gold &&
-    ((modal.kind === "entry" && (isMetal(code) || (!!entry && isMetal(entry.currency)))) ||
-      (modal.kind === "vault" && enabledCurrencies.some(isMetal)));
   const { lang } = useI18n();
   const labels = useWebEntryLabels(lang, c);
   const t = inventoryCopy[lang];
@@ -140,7 +136,7 @@ export function WorkspaceModal({
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (submitting.current || busy || media.busy || media.needsPro || metalBlocked) return;
+    if (submitting.current || busy || media.busy || media.needsPro) return;
     submitting.current = true;
     setError("");
     setBusy(true);
@@ -220,7 +216,7 @@ export function WorkspaceModal({
   }
 
   const currencies = [...new Set([code, ...(ledger?.enabled_currencies ?? [])])];
-  const chooseCurrency = currencies.some((next) => next !== code && (gold || !isMetal(next)));
+  const chooseCurrency = currencies.length > 1;
   return (
     <dialog
       ref={dialog}
@@ -427,7 +423,6 @@ export function WorkspaceModal({
             )}
           </fieldset>
         )}
-        {metalBlocked && <GoldLink />}
         {confirmedID && !busy && (
           <p role="status" className="workspace-dialog-description">
             {stockError ? (stockError.retryable ? t.partial : t.failedLink) : media.c.savedPartial}
@@ -449,7 +444,6 @@ export function WorkspaceModal({
               busy ||
               media.busy ||
               media.needsPro ||
-              metalBlocked ||
               (!!stockError && !stockError.retryable && !media.drafts.length)
             }
           >

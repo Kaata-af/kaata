@@ -5,7 +5,7 @@ import {
   ChartNoAxesColumn,
   Check,
   LoaderCircle,
-  Scale,
+  Mic,
   Send,
   ShieldCheck,
 } from "lucide-react";
@@ -275,7 +275,7 @@ function PlanCard({
   );
 }
 
-const featureIcons = { stock: Boxes, media: Camera, metal: Scale, charts: ChartNoAxesColumn };
+const featureIcons = { stock: Boxes, charts: ChartNoAxesColumn, photos: Camera, voice: Mic };
 
 function PlansView({
   status,

@@ -20,13 +20,7 @@ const features = {
     "pricing.free.item6",
     "pricing.free.item1",
   ],
-  pro: [
-    "pricing.pro.item4",
-    "pricing.pro.item5",
-    "pricing.pro.item3",
-    "pricing.pro.item1",
-    "pricing.pro.item2",
-  ],
+  pro: ["pricing.pro.item3", "pricing.pro.item4", "pricing.pro.item1", "pricing.pro.item2"],
 } as const;
 
 const questions = [

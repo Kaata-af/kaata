@@ -72,7 +72,8 @@ test("the public plans distinguish individual dashboards and income from Gold fe
   assert.match(free, /Hawala journal.*WhatsApp.*Telegram/);
   assert.doesNotMatch(pro, /Hawala journal/);
   assert.match(pro, /4 photos/);
-  assert.match(pro, /Gold and silver accounts/);
+  assert.match(free, /gold and silver by weight/);
+  assert.doesNotMatch(pro, /gold and silver/i);
   assert.match(pro, /Stock that counts itself/);
   assert.match(pro, /Pay with HesabPay, Atoma Pay or another way/);
   assert.match(pro, /You pay once\. It never renews or takes money by itself/);
@@ -88,6 +89,6 @@ test("the public plans distinguish individual dashboards and income from Gold fe
   for (const table of Object.values(TABLES))
     assert.deepEqual(
       Object.keys(table).filter((key) => key.startsWith("pricing.pro.item")),
-      Array.from({ length: 5 }, (_, i) => "pricing.pro.item" + (i + 1)),
+      Array.from({ length: 4 }, (_, i) => "pricing.pro.item" + (i + 1)),
     );
 });

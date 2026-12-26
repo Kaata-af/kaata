@@ -191,7 +191,6 @@ function fixture({
           return gate ? gate.promise : override;
         },
       },
-      "../../../lib/pro": { usePro: () => ({ active: false }) },
       "../../../lib/receipt-method": require("../receipt-method"),
       "../../../lib/currency": {
         getEnabledCurrencies: async () => enabled,
@@ -447,7 +446,7 @@ async function main() {
     await f.ready();
     assert.deepEqual(
       f.open().props.options.map((o: any) => o.key),
-      ["kaata-default", "AFN", "USD"],
+      ["kaata-default", "AFN", "XAU", "USD", "AGM"],
     );
     f.hooks.unmount();
   }

@@ -94,10 +94,10 @@ function unchanged(review: Review, book: Book) {
 
 export default function TransferScreen() {
   const gold = usePro();
-  return <CustomerTransfer key={gold.account} allowMetals={gold.active} />;
+  return <CustomerTransfer key={gold.account} />;
 }
 
-function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
+function CustomerTransfer() {
   const router = useRouter();
   const params = useLocalSearchParams<{
     from?: string;
@@ -169,8 +169,7 @@ function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
       ]);
       if (generation.current !== run) return;
       if (!current() || !canCreate) throw new TransferError("access");
-      const currencies =
-        allowMetals && !conversion ? enabled : enabled.filter((code) => !isMetal(code));
+      const currencies = conversion ? enabled.filter((code) => !isMetal(code)) : enabled;
       const defaultCode =
         [params.currency, getCurrentCurrencyCode()].find((c) => c && currencies.includes(c)) ??
         currencies[0] ??
@@ -189,7 +188,7 @@ function CustomerTransfer({ allowMetals }: { allowMetals: boolean }) {
       setPicker(null);
       setFailure(e instanceof TransferError ? copy[e.code] : copy.failed);
     }
-  }, [vault, current, params.currency, copy, allowMetals, conversion]);
+  }, [vault, current, params.currency, copy, conversion]);
 
   useLedgerRefresh(vault, () => {
     if (focused.current && !writing.current) void load();

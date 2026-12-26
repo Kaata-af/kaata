@@ -1,13 +1,11 @@
 package vaults
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/matee/kaata-backend/internal/auth"
-	"github.com/matee/kaata-backend/internal/gold"
 )
 
 func TestTransactionPermissionOwnerOnly(t *testing.T) {
@@ -83,26 +81,16 @@ func TestTransactionPermissionOwnerOnly(t *testing.T) {
 	checkSwitch(false)
 }
 
-func TestMetalBookGoldAndRegistrationRetry(t *testing.T) {
+func TestMetalBookIsFree(t *testing.T) {
 	f := newCreditPermissionsFixture(t)
 	ctx := t.Context()
 	in := CreateInput{VaultID: uuid.NewString(), AccountID: f.owner, Name: "Metals", Currency: "XAU"}
-	if _, err := f.svc.Create(ctx, in); !errors.Is(err, gold.ErrRequired) {
-		t.Fatalf("free metal registration: %v", err)
+	for _, attempt := range []string{"first", "repeated"} {
+		if _, err := f.svc.Create(ctx, in); err != nil {
+			t.Fatalf("%s metal registration: %v", attempt, err)
+		}
 	}
-	if _, err := f.svc.Update(ctx, UpdateInput{VaultID: f.vault, AccountID: f.owner, Currency: &in.Currency}); !errors.Is(err, gold.ErrRequired) {
-		t.Fatalf("free metal default: %v", err)
-	}
-	if _, err := f.pool.Exec(ctx, `INSERT INTO web_pro_subscriptions(account_id,valid_until) VALUES ($1,NOW()+INTERVAL '1 month')`, f.owner); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.svc.Create(ctx, in); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.pool.Exec(ctx, `UPDATE web_pro_subscriptions SET valid_until=NOW()-INTERVAL '1 day' WHERE account_id=$1`, f.owner); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.svc.Create(ctx, in); err != nil {
-		t.Fatalf("retry after expiration: %v", err)
+	if _, err := f.svc.Update(ctx, UpdateInput{VaultID: f.vault, AccountID: f.owner, Currency: &in.Currency}); err != nil {
+		t.Fatalf("metal default: %v", err)
 	}
 }

@@ -111,14 +111,10 @@ export function TransactionDialog({
   // The same version gets a revision once the server has it.
   const stale = conflict || !!(row && row.mutation_id !== current?.mutation_id && !retry && !busy);
   const gold = useContext(WebProAccess) === "active";
-  const currencies = [...new Set(row ? [row.currency, ...enabled] : enabled)].filter(
-    (code) => gold || !isMetal(code) || code === currency,
-  );
+  const currencies = [...new Set(row ? [row.currency, ...enabled] : enabled)];
   const chooseCurrency =
     currencies.length > 1 || (currencies.length === 1 && currencies[0] !== currency);
-  const needsGold =
-    !gold &&
-    (deleting ? !!row?.stock?.length : isMetal(currency) || (!!row && isMetal(row.currency)));
+  const needsGold = !gold && deleting && !!row?.stock?.length;
   const disabled = !canWrite || stale || busy;
   const locked = disabled || !!retry;
   const stock = useStockPicker({

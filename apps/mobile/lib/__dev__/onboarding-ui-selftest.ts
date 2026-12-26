@@ -852,8 +852,8 @@ async function main() {
     assert.equal(largeGroup.meta.get("pending_tab_currency"), codes[0]);
     assert.deepEqual(
       largeGroup.currencySheet().props.selected,
-      codes.filter((code) => !["XAU", "XAG", "AUM", "AGM"].includes(code)).slice(0, 64),
-      "only supported free invitation codes use a slot in the 64-currency limit",
+      codes.slice(0, 64),
+      "only supported invitation codes use a slot in the 64-currency limit",
     );
     largeGroup.hooks.unmount();
   }

@@ -30,19 +30,14 @@ export function proCopy() {
       "که ګولډ لرئ، ډاډ ترلاسه کړئ چې په هماغه حساب ننوتلي یاست، بیا حالت تازه کړئ.",
     ),
     comparison: tr(
-      "Track customer balances and expenses for free. Gold adds stock tracking, attachments, precious metal accounts and combined charts.",
-      "حساب مشتری‌ها و دخل و خرچ رایگان است. گولد مدیریت موجودی، پیوست‌ها، حساب طلا و نقره و نمودارهای یکجا را اضافه می‌کند.",
-      "د پېرودونکو حسابونه، عاید او لګښتونه وړیا دي. ګولډ د توکو د زېرمې مدیریت، ضمیمې، د سرو او سپینو زرو حسابونه او ګډ چارټونه هم لري.",
+      "Track customer balances and expenses for free. Gold adds stock tracking, attachments and combined charts.",
+      "حساب مشتری‌ها و دخل و خرچ رایگان است. گولد مدیریت موجودی، پیوست‌ها و نمودارهای یکجا را اضافه می‌کند.",
+      "د پېرودونکو حسابونه، عاید او لګښتونه وړیا دي. ګولډ د توکو د زېرمې مدیریت، ضمیمې او ګډ چارټونه هم لري.",
     ),
     same: tr(
       "Gold follows your account across devices. Each Kaata owner controls team access.",
       "گولد در همهٔ دستگاه‌ها به حساب شما وصل است. مالک هر کاتا دسترسی اعضا را تعیین می‌کند.",
       "ګولډ په ټولو وسیلو کې ستاسو له حساب سره تړلی دی. د هرې کاټې مالک د غړو لاسرسی ټاکي.",
-    ),
-    metals: tr(
-      "Keep gold and silver accounts",
-      "حساب طلا و نقره را ثبت کنید",
-      "د سرو او سپینو زرو حسابونه وساتئ",
     ),
     stock: tr(
       "Add products, update stock, and record purchases and sales",
@@ -53,11 +48,6 @@ export function proCopy() {
       "See charts for all your Kaatas together",
       "نمودارهای همهٔ کاتاها را یکجا ببینید",
       "د ټولو کاټو چارټونه یوځای وګورئ",
-    ),
-    metalRequired: tr(
-      "Gold and silver accounts require Kaata Gold.",
-      "برای حساب طلا و نقره به کاتا گولد نیاز دارید.",
-      "د سرو او سپینو زرو د حساب لپاره کاټه ګولډ ته اړتیا ده.",
     ),
     stockRequired: tr(
       "Changing stock requires Kaata Gold.",

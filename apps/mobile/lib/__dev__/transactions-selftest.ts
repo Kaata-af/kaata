@@ -347,7 +347,6 @@ async function checkTransactionEditors() {
         key === "entry.amount.labelTemplate" ? `Amount (${params?.code})` : key,
     },
     "../lib/money": require("../money"),
-    "../lib/pro-copy": { proCopy: () => ({ metalRequired: "Gold" }) },
     "../lib/recurring-copy": require("../recurring-copy"),
     "../lib/receipt-method": { isMetal: require("../receipt-method").isMetal },
     "../lib/cash-copy": require("../cash-copy"),
@@ -907,7 +906,6 @@ async function main() {
   );
   try {
     gold = false;
-    await assert.rejects(write({ ...sale, currency: "XAU" }));
     assert.deepEqual((await store.readTransactions(session, vault, true)).inventory, []);
     gold = true;
     const transactionId = await write(sale);

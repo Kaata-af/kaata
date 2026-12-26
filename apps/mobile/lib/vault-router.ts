@@ -131,9 +131,6 @@ export async function changeVaultCurrency(
   expected?: { session?: SessionSnapshot; shouldContinue?: () => boolean },
 ): Promise<VaultOpResult> {
   if (!/^[A-Z]{3}$/.test(newCurrency)) throw new Error("Invalid currency code");
-  const { addsMetal } = require("./currency-settings") as typeof import("./currency-settings");
-  if (addsMetal([], newCurrency) && !(await import("./pro")).hasGold())
-    throw new Error("pro_required");
   const session = expected?.session ?? (await captureCurrentSession());
   return applyForUnchangedLocalSession(session, async () => {
     if (expected?.shouldContinue?.() === false) throw new Error("Currency settings changed scope");
@@ -169,7 +166,7 @@ export async function changeVaultEnabledCurrencies(
     previous?: { enabledValue: string | null; defaultCurrency: string };
   },
 ): Promise<VaultOpResult> {
-  const { addsMetal, requireEnabledCurrencies, settingCurrency } =
+  const { requireEnabledCurrencies, settingCurrency } =
     require("./currency-settings") as typeof import("./currency-settings");
   const codes = requireEnabledCurrencies(currencies);
   const session = expected?.session ?? (await captureCurrentSession());
@@ -204,14 +201,6 @@ export async function changeVaultEnabledCurrencies(
         )
           throw new CurrencySettingsChangedError();
         if (!codes.includes(defaultCode)) throw new Error("The default currency must stay enabled");
-        if (
-          addsMetal(codes, defaultCode, {
-            enabledValue: row?.enabled_value ?? null,
-            defaultCurrency: defaultCode,
-          }) &&
-          !(await import("./pro")).hasGold()
-        )
-          throw new Error("pro_required");
       },
     });
     return local ? { kind: "local", eventId: event_id } : { kind: "server" };
@@ -229,7 +218,7 @@ export async function changeVaultCurrencySettings(
     previous?: { enabledValue: string | null; defaultCurrency: string };
   },
 ): Promise<VaultOpResult> {
-  const { addsMetal, requireEnabledCurrencies, settingCurrency } =
+  const { requireEnabledCurrencies, settingCurrency } =
     require("./currency-settings") as typeof import("./currency-settings");
   const { requireCurrencyCode } = require("./currency-scope") as typeof import("./currency-scope");
   const defaultCurrency = changes.defaultCurrency;
@@ -269,14 +258,6 @@ export async function changeVaultCurrencySettings(
             defaultCode !== previous.defaultCurrency)
         )
           throw new CurrencySettingsChangedError();
-        if (
-          addsMetal(codes, defaultCurrency, {
-            enabledValue: row.enabled_value,
-            defaultCurrency: defaultCode,
-          }) &&
-          !(await import("./pro")).hasGold()
-        )
-          throw new Error("pro_required");
       },
     });
     return local ? { kind: "local", eventId: event_id } : { kind: "server" };

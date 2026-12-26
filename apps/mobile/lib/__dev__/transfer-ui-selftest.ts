@@ -19,7 +19,6 @@ function fixture(
   const hooks = uiHooks();
   const copy = transferCopy[locale];
   const state = {
-    gold: true,
     account: "owner",
     canCreate: true,
     canAddPerson: true,
@@ -113,7 +112,7 @@ function fixture(
       },
     },
     "../lib/money": require("../money"),
-    "../lib/pro": { usePro: () => ({ account: state.account, active: state.gold, ready: true }) },
+    "../lib/pro": { usePro: () => ({ account: state.account }) },
     "../lib/receipt-method": require("../receipt-method"),
     "../lib/search": require("../search"),
     "../lib/tokens": { space: {}, radius: {}, typography: {}, TOUCH_MIN: 44 },
@@ -328,12 +327,10 @@ async function main() {
   assert.ok(single.text().includes("AFN"));
   single.hooks.unmount();
 
-  const free = fixture();
-  free.state.gold = false;
-  await free.ready();
-  assert.ok(free.id("transfer-from"));
-  assert.deepEqual(free.get("Currency").allowedCurrencies, ["AFN", "USD"]);
-  free.hooks.unmount();
+  const metals = fixture();
+  await metals.ready();
+  assert.deepEqual(metals.get("Currency").allowedCurrencies, ["AFN", "USD", "XAU"]);
+  metals.hooks.unmount();
   await peerDetails();
   for (const locale of ["en", "fa", "ps"] as const) {
     const f = fixture(locale);

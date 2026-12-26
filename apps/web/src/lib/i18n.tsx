@@ -66,7 +66,7 @@ const en = {
   "pricing.free.item1": "Automatic backups and sync",
   "pricing.free.item2": "Multiple businesses with separate ledgers",
   "pricing.free.item3": "Team access and permissions",
-  "pricing.free.item4": "Offline personal ledgers and multiple currencies",
+  "pricing.free.item4": "Offline personal ledgers, many currencies, and gold and silver by weight",
   "pricing.free.item5": "Shared tallies, approvals, notifications and reminders",
   "pricing.free.item6": "PDF / CSV statements and WhatsApp sharing",
   "pricing.free.item7": "Income and expenses, plus a dashboard for each Kaata",
@@ -82,9 +82,8 @@ const en = {
   "pricing.pro.month": "month",
   "pricing.pro.item1": "Up to 4 photos with every entry",
   "pricing.pro.item2": "A voice note of up to 2 minutes with every entry",
-  "pricing.pro.item3": "Gold and silver accounts by weight",
-  "pricing.pro.item4": "Stock that counts itself with every bill",
-  "pricing.pro.item5": "Charts of all your kaatas on one page",
+  "pricing.pro.item3": "Stock that counts itself with every bill",
+  "pricing.pro.item4": "Charts of all your kaatas on one page",
   "pricing.pro.payment": "You pay once. It never renews or takes money by itself.",
   "pricing.pro.ways":
     "Pay with HesabPay, Atoma Pay or another way. It works on your phone and on the web with the same account.",
@@ -100,7 +99,7 @@ const en = {
     "You can start a personal ledger on your phone without signing up or adding a card. Sign in for free to use Kaata on the web.",
   "pricing.faq.q2": "When do I need Gold?",
   "pricing.faq.a2":
-    "When you sell goods and want to know what is left. Every bill lowers your stock, and you see what is running out. Gold also keeps gold and silver by weight, and adds photos and voice notes to entries.",
+    "When you sell goods and want to know what is left. Every bill lowers your stock, and you see what is running out. Gold also adds photos and voice notes to entries.",
   "pricing.faq.q3": "Will money be taken automatically?",
   "pricing.faq.a3":
     "No. You pay once, for one month or one year. Gold never renews by itself. When it ends, your ledger stays free.",
@@ -333,7 +332,7 @@ const fa: Record<keyof typeof en, string> = {
   "pricing.free.item1": "نسخۀ پشتیبان خودکار و همگام‌سازی",
   "pricing.free.item2": "چندین کاروبار با دفترهای حساب جداگانه",
   "pricing.free.item3": "دسترسی اعضای تیم و صلاحیت‌های‌شان",
-  "pricing.free.item4": "دفتر حساب شخصی بدون انترنت و چندین واحد پول",
+  "pricing.free.item4": "دفتر حساب شخصی بدون انترنت، چندین واحد پول و حساب طلا و نقره به وزن",
   "pricing.free.item5": "ثبت‌های مشترک، تأییدها، اعلان‌ها و یادآوری‌ها",
   "pricing.free.item6": "صورت‌حساب PDF / CSV و اشتراک‌گذاری در واتساپ",
   "pricing.free.item7": "دخل و خرچ و داشبورد جداگانه برای هر کاتا",
@@ -349,9 +348,8 @@ const fa: Record<keyof typeof en, string> = {
   "pricing.pro.month": "ماه",
   "pricing.pro.item1": "تا ۴ عکس با هر ثبت",
   "pricing.pro.item2": "یک پیام صوتی تا ۲ دقیقه با هر ثبت",
-  "pricing.pro.item3": "حساب طلا و نقره به وزن",
-  "pricing.pro.item4": "گدام با هر بل خودش حساب می‌شود",
-  "pricing.pro.item5": "نمودار همهٔ کاتاها در یک صفحه",
+  "pricing.pro.item3": "گدام با هر بل خودش حساب می‌شود",
+  "pricing.pro.item4": "نمودار همهٔ کاتاها در یک صفحه",
   "pricing.pro.payment": "یک بار پرداخت می‌کنید. خودکار تمدید نمی‌شود و پولی خودکار کم نمی‌شود.",
   "pricing.pro.ways":
     "با حساب‌پی، اتوما پی یا راه دیگر پرداخت کنید. با همان حساب، در تلفون و وب کار می‌کند.",
@@ -367,7 +365,7 @@ const fa: Record<keyof typeof en, string> = {
     "در تلفون می‌توانید دفتر حساب شخصی را بدون ثبت‌نام یا کارت پرداخت شروع کنید. برای استفاده از کاتا در وب، رایگان وارد حساب شوید.",
   "pricing.faq.q2": "گولد چه وقت به کار می‌آید؟",
   "pricing.faq.a2":
-    "وقتی جنس می‌فروشید و می‌خواهید بدانید چه مانده است. با هر بل، جنس از گدام کم می‌شود و می‌بینید چه چیزی رو به تمام شدن است. گولد حساب طلا و نقره را هم به وزن نگه می‌دارد و به هر ثبت عکس و صدا اضافه می‌کند.",
+    "وقتی جنس می‌فروشید و می‌خواهید بدانید چه مانده است. با هر بل، جنس از گدام کم می‌شود و می‌بینید چه چیزی رو به تمام شدن است. با گولد می‌توانید به هر ثبت عکس و صدا هم اضافه کنید.",
   "pricing.faq.q3": "آیا خودکار از من پول گرفته می‌شود؟",
   "pricing.faq.a3":
     "نخیر. یک بار برای یک ماه یا یک سال پرداخت می‌کنید. گولد خودکار تمدید نمی‌شود. وقتی تمام شود، دفتر حساب شما رایگان می‌ماند.",
@@ -600,7 +598,8 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.free.item1": "اتومات شاتړ او همغږي",
   "pricing.free.item2": "څو کاروبارونه له جلا حساب کتاب سره",
   "pricing.free.item3": "د ټیم لاسرسی او واکونه",
-  "pricing.free.item4": "بې انټرنېټه شخصي حساب کتاب او بېلابېلې پیسې",
+  "pricing.free.item4":
+    "بې انټرنېټه شخصي حساب کتاب، بېلابېلې پیسې او د سرو او سپینو زرو حساب په وزن",
   "pricing.free.item5": "ګډې راکړې ورکړې، تاییدونه، خبرتیاوې او یادونې",
   "pricing.free.item6": "د PDF / CSV حساب پاڼې او په واټس‌اپ کې شریکول",
   "pricing.free.item7": "عاید او لګښتونه او د هرې کاټې جلا ډشبورډ",
@@ -616,9 +615,8 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.pro.month": "میاشت",
   "pricing.pro.item1": "له هر ثبت سره تر ۴ انځورونو",
   "pricing.pro.item2": "له هر ثبت سره تر ۲ دقیقو یو غږیز پیغام",
-  "pricing.pro.item3": "د سرو او سپینو زرو حساب په وزن",
-  "pricing.pro.item4": "ګدام له هر بل سره په خپله حسابېږي",
-  "pricing.pro.item5": "د ټولو کاټو چارټونه په یوه پاڼه کې",
+  "pricing.pro.item3": "ګدام له هر بل سره په خپله حسابېږي",
+  "pricing.pro.item4": "د ټولو کاټو چارټونه په یوه پاڼه کې",
   "pricing.pro.payment": "یو ځل پیسې ورکوئ. په خپله نه نوی کېږي او په خپله پیسې نه اخلي.",
   "pricing.pro.ways":
     "په حساب‌پی، اتوما پی یا بله لاره پیسې ورکړئ. په همدې حساب، په موبایل او وېب کې کار کوي.",
@@ -634,7 +632,7 @@ const ps: Record<keyof typeof en, string> = {
     "په موبایل کې له نوم لیکنې یا د پیسو له کارت پرته شخصي حساب کتاب پیلولی شئ. په وېب کې د کاټې کارولو لپاره وړیا خپل حساب ته ننوځئ.",
   "pricing.faq.q2": "ګولډ به څه وخت ګټور وي؟",
   "pricing.faq.a2":
-    "کله چې توکي پلورئ او غواړئ پوه شئ چې څه پاتې دي. له هر بل سره توکي له ګدام کمېږي او وینئ چې څه خلاصېږي. ګولډ د سرو او سپینو زرو حساب هم په وزن ساتي او له هر ثبت سره انځور او غږ مني.",
+    "کله چې توکي پلورئ او غواړئ پوه شئ چې څه پاتې دي. له هر بل سره توکي له ګدام کمېږي او وینئ چې څه خلاصېږي. په ګولډ کې له هر ثبت سره انځور او غږ هم ورزیاتولی شئ.",
   "pricing.faq.q3": "ایا په خپله به رانه پیسې واخیستل شي؟",
   "pricing.faq.a3":
     "نه. د یوې میاشتې یا یوه کال لپاره یو ځل پیسې ورکوئ. ګولډ په خپله نه نوی کېږي. چې پای ته ورسېږي، حساب کتاب مو وړیا پاتې کېږي.",

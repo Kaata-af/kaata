@@ -44,7 +44,6 @@ import { TransferError, type TransferAccount } from "../../lib/transfers";
 import { isMetal, receiptForTally } from "../../lib/receipt-method";
 import { usePro } from "../../lib/pro";
 import { goldCheckoutRoute } from "../../lib/gold-checkout-intent";
-import { proCopy } from "../../lib/pro-copy";
 import { StockPicker, useStockSelection } from "../../components/StockPicker";
 import { MetalWeight } from "../../components/MetalWeight";
 import { isFineMetal } from "../../lib/metal-weight";
@@ -192,9 +191,6 @@ export default function EntryFormScreen({
   });
   const [mediaBusy, setMediaBusy] = useState(false);
   const [currency, setCurrency] = useState<string>(editingEntry?.currency ?? DEFAULT_CURRENCY);
-  const metalLocked =
-    !gold.active &&
-    (isMetal(currency) || (!!editingEntry?.currency && isMetal(editingEntry.currency)));
   const [enabledCurrencies, setEnabledCurrencies] = useState<readonly string[]>([]);
   const currencyOptions =
     editingEntry?.currency && !enabledCurrencies.includes(editingEntry.currency)
@@ -696,10 +692,6 @@ export default function EntryFormScreen({
     const result = evaluateCalculation(expression);
     const parsedAmount = result.canApply ? parseAmountInput(result.amount) : null;
     const noteOnly = canSaveNote && expression.trim() === "" && note.trim() !== "";
-    if (!noteOnly && metalLocked) {
-      if (gold.ready) router.push(goldCheckoutRoute());
-      return;
-    }
     if (parsedAmount === null && !noteOnly) {
       setAmountError(t("entry.invalidAmount"));
       return;
@@ -1274,10 +1266,6 @@ export default function EntryFormScreen({
         label={
           recurring
             ? repeat.saveSchedule
-            : metalLocked && !noteOnly
-            ? gold.ready
-              ? proCopy().title
-              : proCopy().checking
             : party
               ? transfer.review
               : t(noteOnly ? "tallyNotes.save" : editingEntry ? "entry.saveChanges" : "entry.save")
@@ -1291,7 +1279,7 @@ export default function EntryFormScreen({
           stock.invalid ||
           audienceChanged ||
           (!noteOnly &&
-            (!currencyWritable || (metalLocked ? !gold.ready : !calculationResult.canApply)))
+            (!currencyWritable || !calculationResult.canApply))
         }
         fullWidth
       />
@@ -1578,11 +1566,6 @@ export default function EntryFormScreen({
                 ) : null}
               </View>
 
-              {metalLocked && !noteOnly && gold.ready && (
-                <Text style={[styles.calculationHint, textDir(isRTL)]}>
-                  {proCopy().metalRequired}
-                </Text>
-              )}
               <View
                 onLayout={(event) => {
                   noteField.current = event.nativeEvent.layout;
@@ -1685,7 +1668,7 @@ export default function EntryFormScreen({
                       incoming={type === "payment"}
                       allowParty={allowParty}
                       party={party}
-                      disabled={busy || mediaBusy || !currencyWritable || metalLocked}
+                      disabled={busy || mediaBusy || !currencyWritable}
                       onCash={(next) => {
                         if (!prepareForPicker()) return;
                         setPartyHint(false);
@@ -1720,7 +1703,7 @@ export default function EntryFormScreen({
                       {transfer.shared}
                     </Text>
                   ) : null}
-                  {gold.active && isFineMetal(currency) && (
+                  {isFineMetal(currency) && (
                     <MetalWeight
                       key={JSON.stringify([renderAttempt, currency])}
                       code={currency}
@@ -1904,7 +1887,7 @@ export default function EntryFormScreen({
           </View>
         </View>
       </KeyboardFrame>
-      {choosingParty && scope.vaultId && allowParty && !metalLocked && (
+      {choosingParty && scope.vaultId && allowParty && (
         <TallyPartyPicker
           vault={scope.vaultId}
           personId={personId}
@@ -1912,7 +1895,7 @@ export default function EntryFormScreen({
           selectedId={party?.id}
           onClose={() => setChoosingParty(false)}
           onExchange={
-            enabledCurrencies.filter((code) => gold.active || !isMetal(code)).length > 1
+            enabledCurrencies.length > 1
               ? () => {
                   if (hasEvidence || !prepareForPicker()) return;
                   setChoosingParty(false);

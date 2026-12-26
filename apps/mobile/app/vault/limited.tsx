@@ -29,9 +29,6 @@ import {
 } from "../../lib/db-tx";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../../lib/direction";
 import { getEntryActionLabels, useEntryActionPreset } from "../../lib/entry-action-labels";
-import { isMetal } from "../../lib/receipt-method";
-import { usePro } from "../../lib/pro";
-import { proCopy } from "../../lib/pro-copy";
 import { formatAmount, formatTimestamp } from "../../lib/format";
 import { getLocale, t } from "../../lib/i18n";
 import {
@@ -85,7 +82,6 @@ export default function LimitedScreen() {
 function Workspace({ id }: { id: string }) {
   const primary = usePrimary();
   const router = useRouter();
-  const gold = usePro();
   const rtl = useIsRTL();
   const dir = textDir(rtl);
   const entryActionLabels = getEntryActionLabels(useEntryActionPreset());
@@ -192,9 +188,7 @@ function Workspace({ id }: { id: string }) {
       }
     } catch (error) {
       if (mounted.current) {
-        if (error instanceof LimitedWriteRejected && error.message === "pro_required")
-          setMessage(proCopy().metalRequired);
-        else if (error instanceof LimitedWriteRejected && error.message === "credit_limit_exceeded")
+        if (error instanceof LimitedWriteRejected && error.message === "credit_limit_exceeded")
           setMessage(t("credit.blocked"));
         else if (error instanceof LimitedWriteRejected)
           setMessage(
@@ -416,16 +410,10 @@ function Workspace({ id }: { id: string }) {
                     placeholder={t("entry.note.label")}
                     accessibilityLabel={t("entry.note.label")}
                   />
-                  {isMetal(chosen) && !gold.active && (
-                    <Text style={[s.hint, dir]}>
-                      {gold.ready ? proCopy().metalRequired : proCopy().checking}
-                    </Text>
-                  )}
                   <Button
                     label={t("entry.save")}
                     disabled={
                       busy ||
-                      (isMetal(chosen) && !gold.active) ||
                       !parseAmountInput(amount) ||
                       !allowed.includes(chosen)
                     }

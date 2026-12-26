@@ -6127,7 +6127,6 @@ export async function createEntryDetailed(
   if (expected?.occurredAtMs !== undefined && !isValidEntryDate(expected.occurredAtMs))
     throw new Error("Invalid entry date");
   const currency = requireCurrencyCode(expected?.currency ?? getLedgerCurrencyCode());
-  if (isMetal(currency) && !(await import("./pro")).hasGold()) throw new Error("pro_required");
   const { captureCurrentSession, applyForUnchangedLocalSession, SessionChangedError } =
     await import("./auth");
   const session = expected?.session ?? (await captureCurrentSession());
@@ -6399,8 +6398,6 @@ export async function updateEntry(
   }
   if (current.is_deleted === 1 || current.hawala_id) throw new EntryEditChangedError();
   const currency = requireCurrencyCode(currencyCode ?? current.currency);
-  if ((isMetal(currency) || isMetal(current.currency)) && !(await import("./pro")).hasGold())
-    throw new Error("pro_required");
   const currencyChanged = currency !== current.currency;
   if (
     expected &&

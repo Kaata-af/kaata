@@ -19,7 +19,7 @@ import {
 } from "../../lib/mobile-domain";
 import { MetalWeight } from "./MetalWeight";
 
-test("both kinds of metal and adding stock are available only during an active Gold membership", () => {
+test("gold and silver are free, and adding stock needs an active Gold membership", () => {
   const metals = ["XAU", "XAG", "AUM", "AGM"];
   function Composer() {
     const stock = useStockPicker({
@@ -62,7 +62,7 @@ test("both kinds of metal and adding stock are available only during an active G
       )?.[0];
       for (const control of [button, checkbox]) {
         assert.ok(control, code);
-        assert.equal(control.includes("disabled"), plan !== "active", code);
+        assert.equal(control.includes("disabled"), false, code);
       }
     }
   }

@@ -8,7 +8,6 @@ import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direc
 import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { fromMinorUnits, parseAmountInput, toMinorUnits } from "../lib/money";
-import { proCopy } from "../lib/pro-copy";
 import { recurringCopy } from "../lib/recurring-copy";
 import { isMetal } from "../lib/receipt-method";
 import { cashCopy } from "../lib/cash-copy";
@@ -116,10 +115,7 @@ export function TransactionEditor(props: {
   const editable = original ? book.canEdit && !original.deleted && !removed : book.canCreate;
   const deleteTarget = original?.server ?? original;
   const lockedStock = !stock.gold && !!deleteTarget?.stock?.length;
-  const lockedMetal =
-    !stock.gold && (isMetal(currency) || (!!original && isMetal(original.currency)));
-  const locked =
-    lockedMetal || (lockedStock && (kind !== start.kind || currency !== start.currency));
+  const locked = lockedStock && (kind !== start.kind || currency !== start.currency);
   const deletable = original && book.canDelete && !removed && !lockedStock;
   const title = cashEntry
     ? isIncome(kind)
@@ -428,7 +424,6 @@ export function TransactionEditor(props: {
                     disabled={busy}
                   />
                 )}
-                {lockedMetal && <Text style={[s.hint, dir]}>{proCopy().metalRequired}</Text>}
                 {!cashEntry && (
                   <View style={s.date}>
                     <Text style={[s.label, dir]}>{copy.date}</Text>
