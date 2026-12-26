@@ -54,6 +54,7 @@ import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { useInventory } from "../lib/inventory";
 import { usePro } from "../lib/pro";
+import { goldCheckoutRoute } from "../lib/gold-checkout-intent";
 import { inventoryCopy, inventoryPreviewCopy } from "../lib/inventory-copy";
 import { inventoryPinsKey, loadInventoryPins, setInventoryPin } from "../lib/inventory-pins";
 import { inventoryPreview } from "../lib/inventory-preview";
@@ -417,7 +418,7 @@ function Catalog({
         setUpgrade(false);
         setOpen(null);
         setReport(null);
-        router.push("/pro");
+        router.push(goldCheckoutRoute());
       }}
     />
   );

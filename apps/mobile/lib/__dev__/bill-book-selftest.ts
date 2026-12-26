@@ -463,6 +463,9 @@ const shared = {
   "../lib/inventory-model": require("../inventory-model"),
   "../lib/inventory-view": require("../inventory-view"),
   "../lib/pro": { usePro: () => ({ active: gold }) },
+  "../lib/gold-checkout-intent": {
+    goldCheckoutRoute: () => ({ pathname: "/pro", params: { checkout: "bill-intent" } }),
+  },
   "../lib/pro-copy": {
     proCopy: () => ({ title: "Kaata Gold", stockRequired: "stock requires Gold" }),
   },
@@ -826,7 +829,7 @@ async function editorTest(
   get(stockAction).onPress();
   render();
   prompt()!.onConfirm();
-  assert.deepEqual(pushed, ["/pro"]);
+  assert.deepEqual(pushed, [{ pathname: "/pro", params: { checkout: "bill-intent" } }]);
   focused = false;
   render();
   assert.equal(get("ProtectedModal").visible, false);
@@ -1558,6 +1561,9 @@ async function inventoryNavigationTest() {
       useRouter: () => ({ push: (path: any) => routes.push(path) }),
     },
     "../lib/pro": { usePro: () => gold },
+    "../lib/gold-checkout-intent": {
+      goldCheckoutRoute: () => ({ pathname: "/pro", params: { checkout: "inventory-intent" } }),
+    },
     "../lib/primary-theme": { usePrimary: () => (gold.active ? goldPrimary : standardPrimary) },
     "../lib/inventory": {
       useInventory: () => {
@@ -1766,7 +1772,7 @@ async function inventoryNavigationTest() {
   detailAction(copy.edit)();
   free.render();
   prompt()!.onConfirm();
-  assert.deepEqual(routes.splice(0), ["/pro"]);
+  assert.deepEqual(routes.splice(0), [{ pathname: "/pro", params: { checkout: "inventory-intent" } }]);
   free.renderStandalone();
   assert.ok(free.find("ScreenHeader") && free.find("SafeAreaView") && !free.find("Redirect"));
   assert.ok(!prompt() && !free.find("ProtectedModal"));
@@ -1832,7 +1838,7 @@ async function inventoryNavigationTest() {
   assert.ok(!find("InventoryTrade"));
   livePrompt()!.onConfirm();
   render();
-  assert.deepEqual(routes.splice(0), ["/pro"]);
+  assert.deepEqual(routes.splice(0), [{ pathname: "/pro", params: { checkout: "inventory-intent" } }]);
   assert.equal(list(0).data[0].id, product.id);
   inventory.roleCanManage = true;
   inventory.canCreate = true;

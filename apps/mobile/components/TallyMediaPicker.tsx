@@ -3,6 +3,7 @@ import { File } from "expo-file-system";
 import { requireOptionalNativeModule } from "expo-modules-core";
 import { useFocusEffect, useRouter } from "expo-router";
 import { usePro } from "../lib/pro";
+import { goldCheckoutRoute } from "../lib/gold-checkout-intent";
 import { proCopy } from "../lib/pro-copy";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -954,7 +955,7 @@ function MediaControls(props: PickerProps & { filePicker: FilePicker }) {
             icon="attach"
             label={proCopy().attach}
             disabled={disabled || busy}
-            onPress={() => router.push("/pro")}
+            onPress={() => router.push(goldCheckoutRoute())}
           />
         )
       ) : (

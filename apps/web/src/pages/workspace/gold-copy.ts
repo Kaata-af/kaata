@@ -100,8 +100,8 @@ export const goldCopy = {
     help: "Ask us on WhatsApp",
     storePending:
       "The payment you started on your phone is waiting for confirmation. Look again in a few minutes.",
-    store:
-      "You bought Gold in {store}. Renew or cancel it there. It already works on the web as well.",
+    store: "Your Gold membership is active. Manage renewals through your original subscription.",
+    manageMembership: "Manage membership",
   },
   fa: {
     name: "کاتا گولد",
@@ -201,7 +201,8 @@ export const goldCopy = {
     retry: "کوشش دوباره",
     help: "در واتساپ از ما بپرسید",
     storePending: "پرداختی که در تلفون شروع کردید، منتظر تأیید است. چند دقیقه بعد دوباره ببینید.",
-    store: "شما گولد را از {store} خریده‌اید. تمدید یا لغو آن هم در همان‌جاست. در وب هم فعال است.",
+    store: "عضویت گولد شما فعال است. تمدید یا لغو را از طریق اشتراک اصلی مدیریت کنید.",
+    manageMembership: "مدیریت عضویت",
   },
   ps: {
     name: "کاټه ګولډ",
@@ -301,7 +302,7 @@ export const goldCopy = {
     help: "په واټساپ کې له موږ وپوښتئ",
     storePending:
       "هغه تادیه چې په موبایل کې مو پیل کړې، تایید ته په تمه ده. څو دقیقې وروسته بیا وګورئ.",
-    store:
-      "تاسو ګولډ له {store} اخیستی دی. نوی کول یا لغوه کول یې هم هلته دي. په وېب کې هم فعال دی.",
+    store: "ستاسو د ګولډ غړیتوب فعال دی. غړیتوب له خپلې اصلي ګډون لارې اداره کړئ.",
+    manageMembership: "د غړیتوب اداره کول",
   },
 };

@@ -7,6 +7,7 @@ import { colors } from "../lib/colors";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { getLocale } from "../lib/i18n";
 import { inventoryCopy, inventoryPreviewCopy } from "../lib/inventory-copy";
+import { goldCheckoutRoute } from "../lib/gold-checkout-intent";
 import { formatQuantity, parseQuantity, type Product } from "../lib/inventory-model";
 import { productSearch, stockProblem } from "../lib/inventory-view";
 import { sameProductCode } from "../lib/product-barcode";
@@ -135,7 +136,7 @@ export function InventoryPOS({
             <Button
               label={inventoryPreviewCopy[locale].upgrade}
               variant="secondary"
-              onPress={() => router.push("/pro")}
+              onPress={() => router.push(goldCheckoutRoute())}
             />
           ) : undefined
         }

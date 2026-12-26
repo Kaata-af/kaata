@@ -262,6 +262,7 @@ function screen(mode: "editor" | "list" | "detail", id?: string, files?: Map<str
     "../lib/app-lock-privacy": {},
     "../lib/reduced-motion": { useReducedMotion: () => false },
     "../lib/pro": {},
+    "../lib/gold-checkout-intent": {},
     "../lib/pro-copy": {},
     "./GoldFeatureButton": {},
     "./ProtectedModal": {},

@@ -875,9 +875,7 @@ export function GoldPage({ session, returnPath }: { session: WebSession; returnP
                 ? c.failed
                 : view === "store-pending"
                   ? c.storePending
-                  : fill(c.store, {
-                      store: status?.active_store === "app_store" ? "App Store" : "Google Play",
-                    })}
+                  : c.store}
             </p>
             {active && status?.subscription_expires_at && (
               <p className="gold-small">
@@ -896,7 +894,7 @@ export function GoldPage({ session, returnPath }: { session: WebSession; returnP
                       : "https://play.google.com/store/account/subscriptions"
                   }
                 >
-                  {status?.active_store === "app_store" ? "App Store" : "Google Play"}
+                  {c.manageMembership}
                   <ArrowUpRight aria-hidden="true" />
                 </a>
               ) : (

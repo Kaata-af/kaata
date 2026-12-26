@@ -49,6 +49,9 @@ function pickerFixture(hooks: ReturnType<typeof uiHooks>, capture: Record<string
       useFocusEffect: (fn: () => void) => hooks.react.useEffect(fn, [fn]),
     },
     "../lib/pro": { usePro: () => pro },
+    "../lib/gold-checkout-intent": {
+      goldCheckoutRoute: () => ({ pathname: "/pro", params: { checkout: "media-intent" } }),
+    },
     "../lib/i18n": { getLocale: () => "en", t: (v: string) => v },
     "../lib/tally-media-capture": capture,
     "../lib/app-lock-privacy": {
@@ -94,7 +97,7 @@ async function picker() {
   const [offer] = buttons();
   assert.match(offer.accessibilityLabel, /Photos, PDF & voice notes · Kaata Gold/);
   offer.onPress();
-  assert.deepEqual(pushes, ["/pro"]);
+  assert.deepEqual(pushes, [{ pathname: "/pro", params: { checkout: "media-intent" } }]);
   pro.active = true;
   assert.deepEqual(
     buttons().map((b) => b.accessibilityLabel),

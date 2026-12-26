@@ -357,6 +357,9 @@ async function run() {
         useLocalSearchParams: () => ({ currency: "USD" }),
       },
       "../lib/pro": { usePro: () => ({ active: gold, ready: true }) },
+      "../lib/gold-checkout-intent": {
+        goldCheckoutRoute: () => ({ pathname: "/pro", params: { checkout: "summary-intent" } }),
+      },
       "../components/FlowComparison": { FlowComparison: "Comparison" },
       "../lib/jalali": require("../jalali"),
       "../lib/tally-date-filter": require("../tally-date-filter"),
@@ -547,7 +550,7 @@ async function run() {
   assert.equal(total(), "15.71");
   control("summary-all-kaatas").onPress();
   hooks.render();
-  assert.equal(upgrade, "/pro");
+  assert.deepEqual(upgrade, { pathname: "/pro", params: { checkout: "summary-intent" } });
   assert.equal(total(), "15.71");
   gold = true;
   hooks.render();

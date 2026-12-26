@@ -34,7 +34,6 @@ export function proCopy() {
       "حساب مشتری‌ها و دخل و خرچ رایگان است. گولد مدیریت موجودی، پیوست‌ها، حساب طلا و نقره و نمودارهای یکجا را اضافه می‌کند.",
       "د پېرودونکو حسابونه، عاید او لګښتونه وړیا دي. ګولډ د توکو د زېرمې مدیریت، ضمیمې، د سرو او سپینو زرو حسابونه او ګډ چارټونه هم لري.",
     ),
-    choose: tr("Choose how long you want Gold", "مدت گولد را انتخاب کنید", "د ګولډ موده وټاکئ"),
     same: tr(
       "Gold follows your account across devices. Each Kaata owner controls team access.",
       "گولد در همهٔ دستگاه‌ها به حساب شما وصل است. مالک هر کاتا دسترسی اعضا را تعیین می‌کند.",
@@ -94,36 +93,14 @@ export function proCopy() {
       }).format(minor / 100);
       return amount + tr(" AFN", " افغانی", " افغانۍ");
     },
-    buyWhatsApp: tr(
-      "Request invoice on WhatsApp",
-      "درخواست فاکتور در واتساپ",
-      "په واټس‌اپ کې بېل وغواړئ",
-    ),
-    renewWhatsApp: tr(
-      "Request renewal invoice on WhatsApp",
-      "درخواست فاکتور تمدید در واتساپ",
-      "په واټس‌اپ کې د نوي کولو بېل وغواړئ",
-    ),
-    invoiceHint: tr(
-      "Review and send the draft in WhatsApp. We’ll check your Kaata account and send an invoice before you pay.",
-      "پیام آماده را در واتساپ بخوانید و بفرستید. پیش از پرداخت، حساب کاتای شما را بررسی می‌کنیم و فاکتور می‌فرستیم.",
-      "په واټس‌اپ کې پیغام وګورئ او ویې لېږئ. مخکې له تادیې مو د کاټې حساب ګورو او بېل درلېږو.",
-    ),
-    invoiceRequest: (renew: boolean, months: 1 | 12, price: string) =>
-      tr(
-        `Hello, please send me an invoice to ${renew ? "renew" : "buy"} Kaata Gold for ${months === 1 ? "one month" : "one year"} at ${price}.`,
-        `سلام، لطفاً برای ${renew ? "تمدید" : "خرید"} بستهٔ ${months === 1 ? "یک‌ماهه" : "یک‌ساله"} کاتا گولد به ${price} برایم فاکتور بفرستید.`,
-        `سلام، مهرباني وکړئ د کاټه ګولډ د ${months === 1 ? "یوې میاشتې" : "یوه کال"} لپاره د ${renew ? "نوي کولو" : "پېرودلو"} بېل راولېږئ. بیه یې ${price} ده.`,
-      ),
-    noOffers: tr(
-      "Prices are unavailable. Refresh to try again.",
-      "قیمت‌ها در دسترس نیست. وضعیت را دوباره تازه کنید.",
-      "بیې نه ښکاري. حالت بیا تازه کړئ.",
-    ),
-    salesUnavailable: tr(
-      "Couldn’t open Gold sales on WhatsApp. Try again.",
-      "گفتگو با فروش گولد در واتساپ باز نشد. دوباره تلاش کنید.",
-      "په واټس‌اپ کې د ګولډ پلور خبرې خلاصې نه شوې. بیا هڅه وکړئ.",
+    checkout: tr("Get Kaata Gold", "خرید کاتا گولد", "کاټه ګولډ واخلئ"),
+    renew: tr("Renew Kaata Gold", "تمدید کاتا گولد", "کاټه ګولډ نوی کړئ"),
+    reviewCheckout: tr("Review payment", "بررسی پرداخت", "تادیه وګورئ"),
+    openOnWeb: tr("Open Gold checkout", "بازکردن صفحهٔ پرداخت گولد", "د ګولډ د تادیې پاڼه پرانیزئ"),
+    webSignInHint: tr(
+      "Before paying, sign in on the website with this Kaata account.",
+      "پیش از پرداخت، در وب‌سایت با همین حساب کاتا وارد شوید.",
+      "له تادیې مخکې په وېب‌پاڼه کې په همدې کاټه حساب ننوځئ.",
     ),
     refresh: tr("Refresh Gold status", "تازه‌کردن وضعیت گولد", "د ګولډ حالت تازه کړئ"),
     checking: tr("Checking membership…", "در حال بررسی اشتراک…", "ګډون کتل کېږي…"),
@@ -137,20 +114,15 @@ export function proCopy() {
       "این حساب از طرح رایگان استفاده می‌کند.",
       "دا حساب وړیا پلان کاروي.",
     ),
-    appleUnavailable: tr(
-      "Buying Gold in the app isn’t available for your App Store region.",
-      "خرید گولد در برنامه برای منطقهٔ حساب اپ استور شما در دسترس نیست.",
-      "ستاسو د اپ سټور د سیمې لپاره په اپ کې د ګولډ پېرود نشته.",
+    checkoutUnavailable: tr(
+      "Gold checkout is unavailable from this app.",
+      "پرداخت گولد از این برنامه در دسترس نیست.",
+      "په دې اپ کې د ګولډ د تادیې پاڼه نشته.",
     ),
-    playUnavailable: tr(
-      "Buying Gold in the app isn’t available for your Google Play region.",
-      "خرید گولد در برنامه برای منطقهٔ حساب گوگل پلی شما در دسترس نیست.",
-      "ستاسو د ګوګل پلی د سیمې لپاره په اپ کې د ګولډ پېرود نشته.",
-    ),
-    storeUnknown: tr(
-      "We couldn’t check purchase availability. Check your connection and store sign-in, then refresh.",
-      "امکان خرید بررسی نشد. اتصال اینترنت و ورود به حساب فروشگاه را بررسی کنید و دوباره تلاش کنید.",
-      "د پېرود امکانات ونه کتل شول. انټرنېټ او د پلورنځي حساب وګورئ، بیا حالت تازه کړئ.",
+    checkoutUnknown: tr(
+      "Couldn’t check if Gold checkout is available. Check your connection and try again.",
+      "دسترسی به پرداخت گولد بررسی نشد. اینترنت را بررسی و دوباره تلاش کنید.",
+      "د ګولډ د تادیې شتون ونه کتل شو. انټرنېټ وګورئ او بیا هڅه وکړئ.",
     ),
     linkError: tr(
       "Couldn’t open this link. Please try again.",
@@ -178,13 +150,12 @@ export function proCopy() {
       "پرداخت قبلی بررسی نشد. اگر پول پرداخته‌اید یا مطمئن نیستید، پیش از تلاش دوباره کمک بگیرید.",
       "پخوانۍ تادیه مو تایید نه شوه. که پیسې مو ورکړې وي یا ډاډه نه یاست، له بیا هڅې مخکې مرسته وغواړئ.",
     ),
-    storePending: tr(
-      "A store purchase is being checked. Refresh in a few minutes before trying another payment.",
-      "خرید از فروشگاه در حال بررسی است. پیش از پرداخت دوباره، چند دقیقه بعد وضعیت را تازه کنید.",
-      "د پلورنځي پېرود کتل کېږي. له بلې تادیې مخکې څو دقیقې وروسته حالت تازه کړئ.",
+    purchasePending: tr(
+      "A previous purchase is being checked. Refresh in a few minutes before trying another payment.",
+      "خرید قبلی در حال بررسی است. پیش از پرداخت دوباره، چند دقیقه بعد وضعیت را تازه کنید.",
+      "پخوانی پېرود کتل کېږي. له بلې تادیې مخکې څو دقیقې وروسته حالت تازه کړئ.",
     ),
     previous: tr("Previous payment", "پرداخت قبلی", "پخوانۍ تادیه"),
-    confirm: tr("I wasn’t charged", "پولی از حسابم کسر نشده", "له حسابه مې پیسې نه دي ګرځېدلې"),
     paymentHelp: tr(
       "Get payment help on WhatsApp",
       "راهنمایی پرداخت در واتساپ",
@@ -195,10 +166,10 @@ export function proCopy() {
       "سلام، کاتا نتوانست پرداخت گولد را تأیید کند. می‌توانید بررسی کنید چه شده؟",
       "سلام، کاټې د ګولډ تادیه تایید نه کړه. کتلای شئ چې څه شوي؟",
     ),
-    storeHelpMessage: tr(
-      "Hi, Kaata says the store is still checking my Gold purchase. What should I do?",
-      "سلام، کاتا می‌گوید خرید گولد از فروشگاه هنوز در حال بررسی است. چه کار کنم؟",
-      "سلام، کاټه وايي چې پلورنځی لا هم د ګولډ پېرود ګوري. څه وکړم؟",
+    purchaseHelpMessage: tr(
+      "Hi, my previous Gold purchase is still being checked. Can you look it up?",
+      "سلام، خرید قبلی گولد هنوز در حال بررسی است. لطفاً آن را بررسی کنید.",
+      "سلام، زما پخوانی ګولډ پېرود لا هم کتل کېږي. و یې ګورئ؟",
     ),
     expiredHelpMessage: tr(
       "Hi, the time to complete my previous Gold payment has passed. Can you check whether I was charged?",
@@ -225,18 +196,11 @@ export function proCopy() {
       "سلام، صفحهٔ کاتا گولد نتوانست وضعیت اشتراکم را نشان بدهد. چطور این مشکل را حل کنم؟",
       "سلام، د کاټه ګولډ پاڼه زما د ګډون حالت نه شي ښودلی. دا ستونزه څنګه حل کړم؟",
     ),
-    availabilityMessage: (storeName: string, unknown: boolean) =>
-      unknown
-        ? tr(
-            `Hi, Kaata couldn’t check whether Gold is available in ${storeName}. What should I check?`,
-            `سلام، کاتا نتوانست دسترسی به گولد را در ${storeName} بررسی کند. چه چیز را بررسی کنم؟`,
-            `سلام، کاټې په ${storeName} کې د ګولډ شتون ونه شو کتلای. څه وګورم؟`,
-          )
-        : tr(
-            `Hi, Kaata says Gold purchases aren’t available in my ${storeName} region. What does that mean?`,
-            `سلام، کاتا می‌گوید خرید گولد برای منطقهٔ حساب ${storeName} من در دسترس نیست. این یعنی چه؟`,
-            `سلام، کاټه وايي چې زما د ${storeName} په سیمه کې د ګولډ پېرود نشته. دا څه مانا لري؟`,
-          ),
+    availabilityMessage: tr(
+      "Hi, I can’t open Gold checkout from Kaata. Can you help?",
+      "سلام، صفحهٔ پرداخت گولد از کاتا باز نمی‌شود. لطفاً راهنمایی کنید.",
+      "سلام، د ګولډ د تادیې پاڼه له کاټې نه پرانیستل کېږي. مرسته کولی شئ؟",
+    ),
     terms: tr("Terms of use", "شرایط استفاده", "د کارولو شرطونه"),
     privacy: tr("Privacy", "حریم خصوصی", "محرمیت"),
   };

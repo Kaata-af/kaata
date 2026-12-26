@@ -43,6 +43,7 @@ import { faDigits, formatCalendarDate } from "../lib/jalali";
 import { calendarDay } from "../lib/tally-date-filter";
 import type { Calendar } from "../lib/calendar";
 import { usePro } from "../lib/pro";
+import { goldCheckoutRoute } from "../lib/gold-checkout-intent";
 import { space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
 import { formatTransactionAmount as amount, transactionTime } from "../lib/transaction-view";
@@ -114,7 +115,7 @@ export function DashboardPage({
   const selectScope = (next?: string) => {
     setPicker(false);
     if (next === all && !gold.active) {
-      if (gold.ready) router.push("/pro");
+      if (gold.ready) router.push(goldCheckoutRoute());
       return;
     }
     if (embedded && next !== undefined && next !== all) {

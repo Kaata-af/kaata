@@ -351,7 +351,7 @@ async function salesEligibilityAndPendingPaymentTest() {
     assert.deepEqual(
       Object.keys(store).sort(),
       ["canCheckout", "checkoutAvailability", "pendingOrder"],
-      "No new-payment or checkout handoff is available to a mobile caller",
+      "The mobile order reader exposes read-only payment details",
     );
   }
   availability = "unsupported";
@@ -379,87 +379,110 @@ async function salesEligibilityAndPendingPaymentTest() {
     parseStatus({ ...trial, plans: [{ ...trial.plans[0], currency: "USD" }] }),
   );
 }
-async function goldSalesTest() {
-  const session = { accountId: "account-a", jwt: "token", bindingVersion: 1 };
-  const localized =
-    "سلام، لطفاً برای خرید بستهٔ یک‌ماهه کاتا گولد به ۲۰۰ افغانی برایم فاکتور بفرستید.";
-  const recipient = "+93700123456";
-  const custom = "سلام! گولد می‌خواهم.\nممنون";
-  let eligible = true;
+async function goldCheckoutTest() {
+  const session = { accountId: "account-a", jwt: "app-bearer", bindingVersion: 1 };
+  const code = "a".repeat(64);
+  let availability = "available";
   let focused = true;
   let signedIn = true;
-  let responseOkay = true;
-  let read = () => ({ whatsapp_e164: recipient, message: custom });
+  let request = () => ({ code });
   let requests = 0;
-  const chats: string[][] = [];
-  const api = compileUI(
-    "../gold-sales",
-    {
-      "./api": { getBackendUrl: async () => "https://api.example.invalid" },
-      "./auth": {
-        applyForCurrentSession: async (expected: unknown) => {
-          assert.equal(expected, session);
-          if (!signedIn) throw Error("session_changed");
-        },
-      },
-      "./pro-checkout": { canCheckout: async () => eligible },
-      "./support": {
-        openWhatsAppChat: async (number: string, text: string, canOpen: () => boolean) => {
-          assert.ok(canOpen());
-          chats.push([number, text]);
-          return "app";
-        },
+  const destinations: string[] = [];
+  const api = compileUI("../gold-checkout", {
+    "./auth": {
+      applyForCurrentSession: async (expected: unknown, work: () => Promise<unknown>) => {
+        assert.equal(expected, session);
+        if (!signedIn) throw Error("session_changed");
+        return work();
       },
     },
-    {
-      fetch: async (url: string, options: RequestInit) => {
+    "./pro-checkout": { checkoutAvailability: async () => availability },
+    "./pro": {
+      proRequest: async (expected: unknown, path: string, body: unknown) => {
         requests++;
-        assert.equal(url, "https://api.example.invalid/v1/pro/sales-contact");
-        assert.deepEqual(options.headers, { "Cache-Control": "no-cache" });
-        return { ok: responseOkay, json: async () => read() };
+        assert.equal(expected, session);
+        assert.equal(path, "/v1/auth/browser-handoff");
+        assert.deepEqual(body, {});
+        return request();
       },
     },
-  ) as typeof import("../gold-sales");
-  const open = () => api.openGoldSalesWhatsApp(session, localized, () => focused);
+    "react-native": {
+      Linking: { openURL: async (url: string) => destinations.push(url) },
+    },
+  }) as typeof import("../gold-checkout");
+  const open = (browser = false) => api.openGoldCheckout(session, "fa", () => focused, browser);
 
-  assert.equal(await open(), "app");
-  read = () => ({ whatsapp_e164: recipient, message: "" });
-  assert.equal(await open(), "app");
-  assert.deepEqual(
-    chats,
-    [
-      [recipient, localized],
-      [recipient, localized],
-    ],
-    "A shared message for older clients must not replace the selected plan or language",
-  );
-  eligible = false;
-  assert.equal(await open(), "ineligible");
-  assert.equal(requests, 2);
-  eligible = true;
-  responseOkay = false;
-  await assert.rejects(open(), /sales_contact_unavailable/);
-  responseOkay = true;
-  read = () => ({ whatsapp_e164: "https://example.invalid", message: custom });
-  await assert.rejects(open(), /invalid_sales_contact/);
-  read = () => {
+  assert.equal(await open(), "opened");
+  assert.deepEqual(destinations, ["https://kaata.af/app/checkout-from-app#code=" + code + "&lang=fa"]);
+  assert.doesNotMatch(destinations[0], /app-bearer|account-a/);
+  for (const state of ["unverified", "unsupported"]) {
+    availability = state;
+    assert.equal(await open(), state);
+    assert.equal(await open(true), state);
+  }
+  assert.equal(requests, 1, "Ineligible builds may not request a code or open the browser");
+  availability = "available";
+
+  for (const status of [401, 403, 404]) {
+    request = () => { throw Error("pro_request_" + status); };
+    assert.equal(await open(), "sign_in_on_web");
+  }
+  assert.equal(destinations.length, 1, "A fallback browser session needs another informed press");
+  assert.equal(await open(true), "opened");
+  assert.equal(destinations[1], "https://kaata.af/app/checkout-from-app#lang=fa");
+  assert.equal(requests, 4, "Normal website sign-in carries no app auth data");
+  for (const value of [code.toUpperCase(), "https://another.example/" + code, code.slice(1)]) {
+    request = () => ({ code: value });
+    await assert.rejects(open(), /invalid_checkout_handoff/);
+  }
+  request = () => { throw Error("pro_request_500"); };
+  await assert.rejects(open(), /pro_request_500/);
+  request = () => {
     focused = false;
-    return { whatsapp_e164: recipient, message: custom };
+    return { code };
   };
   assert.equal(await open(), "cancelled");
   focused = true;
   signedIn = false;
-  read = () => ({ whatsapp_e164: recipient, message: custom });
+  request = () => ({ code });
   await assert.rejects(open(), /session_changed/);
-  assert.equal(chats.length, 2);
+  assert.equal(destinations.length, 2);
+}
+
+function goldIntentTest() {
+  let account: string | null = "account-a";
+  let now = 1000;
+  let marker = 0;
+  const intent = compileUI(
+    "../gold-checkout-intent",
+    {
+      "./db-tx": { getSessionAccountIdSync: () => account },
+      "expo-crypto": { randomUUID: () => String(++marker) },
+    },
+    { Date: { now: () => now } },
+  ) as typeof import("../gold-checkout-intent");
+  assert.equal(intent.takeGoldCheckoutIntent("external-link", "account-a"), false);
+  const first = intent.goldCheckoutRoute();
+  assert.equal(first.pathname, "/pro");
+  assert.equal(intent.takeGoldCheckoutIntent(first.params.checkout, "account-a"), true);
+  assert.equal(intent.takeGoldCheckoutIntent(first.params.checkout, "account-a"), false);
+  const wrongAccount = intent.goldCheckoutRoute();
+  assert.equal(intent.takeGoldCheckoutIntent(wrongAccount.params.checkout, "account-b"), false);
+  const expired = intent.goldCheckoutRoute();
+  now += 60_000;
+  assert.equal(intent.takeGoldCheckoutIntent(expired.params.checkout, "account-a"), false);
+  account = null;
+  const guest = intent.goldCheckoutRoute();
+  assert.equal(intent.takeGoldCheckoutIntent(guest.params.checkout, "account-a"), false);
 }
 
 void test()
   .then(storefrontTest)
   .then(salesEligibilityAndPendingPaymentTest)
-  .then(goldSalesTest)
+  .then(goldCheckoutTest)
+  .then(goldIntentTest)
   .then(() =>
-    console.log("PASS account-wide Gold, storefront gates, previous payments and WhatsApp sales"),
+    console.log("PASS account-wide Gold, storefront gates, previous payments and secure browser checkout"),
   )
   .catch((e) => {
     console.error(e);

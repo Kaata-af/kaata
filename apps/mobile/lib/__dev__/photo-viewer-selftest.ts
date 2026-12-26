@@ -130,6 +130,7 @@ function fixture(
       },
       "../lib/i18n": { getLocale: () => "en", t: (key: string) => key },
       "../lib/pro": {},
+      "../lib/gold-checkout-intent": {},
       "../lib/pro-copy": {},
       "../lib/tally-media-capture": {},
       "../lib/app-lock-privacy": {

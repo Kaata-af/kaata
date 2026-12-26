@@ -8,7 +8,7 @@ import { isAppAddress, showAppearance, useDark } from "./lib/appearance";
 import { watchSignUps } from "./lib/link-signup";
 import { dismissWebAppleCallback } from "./lib/web-apple";
 import { cancelPendingWebSignIn, getWebSession } from "./lib/web-auth";
-import { WEB_AUTH_ROUTE_EVENT, isWebAuthPath, isWorkspacePath } from "./lib/web-routes";
+import { WEB_AUTH_ROUTE_EVENT, WEB_ROUTES, isWebAuthPath, isWorkspacePath } from "./lib/web-routes";
 import { CustomerView } from "./pages/CustomerView";
 import { DeleteAccount } from "./pages/DeleteAccount";
 import { Download } from "./pages/Download";
@@ -25,6 +25,7 @@ import { Terms } from "./pages/Terms";
 // in the public marketing bundle. Only loaded when an admin route is hit.
 const Admin = lazy(() => import("./pages/Admin"));
 const WorkspaceRoutes = lazy(() => import("./pages/workspace/WorkspaceRoutes"));
+const AppCheckout = lazy(() => import("./pages/AppCheckout"));
 const AdminFallback = <div className="p-6 text-sm text-neutral-400">Loading dashboard…</div>;
 
 // The operator dashboard lives ONLY on its own subdomain (admin.kaata.af):
@@ -71,6 +72,14 @@ export function App() {
           <Route path="/inventory" element={<Inventory />} />
           <Route path="/hawala" element={<Hawala />} />
           <Route path="/download" element={<Download />} />
+          <Route
+            path={WEB_ROUTES.appCheckout}
+            element={
+              <Suspense fallback={<AppOpening />}>
+                <AppCheckout />
+              </Suspense>
+            }
+          />
           <Route
             path="/app/*"
             element={

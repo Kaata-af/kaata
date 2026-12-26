@@ -2,6 +2,7 @@ export const WEB_ROUTES = {
   workspace: "/app",
   people: "/app/people",
   subscription: "/app/subscription",
+  appCheckout: "/app/checkout-from-app",
   signin: "/app/sign-in",
   emailSignin: "/app/sign-in/email",
 } as const;
@@ -189,8 +190,10 @@ export function isRetiredWebAuthPath(pathname: string): boolean {
 // mounted. It owns document scroll; the subscription owns its dialog scroll.
 // The workspace remembers where each of its own pages was left.
 export function isWorkspacePath(path: string): boolean {
+  const normalized = path.replace(/\/$/, "");
   return (
-    path.replace(/\/$/, "") === WEB_ROUTES.subscription ||
+    normalized === WEB_ROUTES.subscription ||
+    normalized === WEB_ROUTES.appCheckout ||
     !!workspacePeople(path) ||
     !!workspaceSection(path) ||
     !!workspaceSettings(path)

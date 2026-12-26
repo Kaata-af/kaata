@@ -17,6 +17,7 @@ import { SUPPORT_WHATSAPP_E164 } from "../constants/env";
 import { colors } from "../lib/colors";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts } from "../lib/fonts";
+import { goldCheckoutRoute } from "../lib/gold-checkout-intent";
 import { t } from "../lib/i18n";
 import { useReducedMotion } from "../lib/reduced-motion";
 import { recordSponsorEvent } from "../lib/sponsor-analytics";
@@ -27,7 +28,7 @@ import { SponsorVideoPlayer } from "./SponsorVideoPlayer";
 import { useToast } from "./Toast";
 
 // The Gold campaign originally pointed straight at a purchase draft.
-// Only these exact first-party links can open the native comparison. Leave
+// Only these exact first-party links can start the Gold checkout flow. Leave
 // all other destinations, including other chats with support, untouched.
 const goldLinks = new Set([
   ...["en", "fa", "ps"].map((lang) => `https://kaata.af/?lang=${lang}#pricing`),
@@ -304,7 +305,7 @@ export function SponsorBanner({
     // Opening the browser can background the app before openURL resolves.
     opening.current = true;
     try {
-      if (gold) router.navigate("/pro");
+      if (gold) router.navigate(goldCheckoutRoute());
       else await Linking.openURL(current.destination_url);
     } catch {
       toast.push(t("sponsorBanner.openFailed"), "error");

@@ -141,6 +141,9 @@ function checkout() {
     "@expo/vector-icons": { Ionicons: "Ionicons" },
     "expo-router": { useRouter: () => ({ push: (route: object) => routes.push(route) }) },
     "../lib/bill-book": { BILL_ITEM_LIMIT },
+    "../lib/gold-checkout-intent": {
+      goldCheckoutRoute: () => ({ pathname: "/pro", params: { checkout: "pos-intent" } }),
+    },
     "../lib/inventory-model": require("../inventory-model"),
     "../lib/inventory-view": require("../inventory-view"),
     "../lib/product-barcode": require("../product-barcode"),
@@ -226,6 +229,11 @@ function checkout() {
   render();
   assert.equal(routes.length, 1, "Never open the receipt after a scope change");
   assert.equal(button(copy.posReview), undefined, "A posted cart is still cleared");
+  hooks.render(() => InventoryPOS({ bottomClearance: 0 }));
+  const upgrade = find("EmptyState")!.action;
+  assert.equal(upgrade.props.label, inventoryPreviewCopy.en.upgrade);
+  upgrade.props.onPress();
+  assert.deepEqual(routes.at(-1), { pathname: "/pro", params: { checkout: "pos-intent" } });
 }
 
 void preferences().then(() => {

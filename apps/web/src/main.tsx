@@ -1,5 +1,6 @@
-// First import: remove mobile checkout details before any other application code.
+// Remove mobile checkout details before the rest of the site opens.
 import { mobilePayment } from "./lib/mobile-hesabpay";
+import "./lib/mobile-gold-handoff";
 import { Component, StrictMode, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 // Self-hosted fonts (Fontsource) — bundled and served from kaata.af itself.

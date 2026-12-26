@@ -44,6 +44,7 @@ import { projectedStock, sameStock, stockProblem } from "../lib/inventory-view";
 import { useLedgerRefresh } from "../lib/ledger-events";
 import { fromMinorUnits } from "../lib/money";
 import { usePro } from "../lib/pro";
+import { goldCheckoutRoute } from "../lib/gold-checkout-intent";
 import { proCopy } from "../lib/pro-copy";
 import { isMetal } from "../lib/receipt-method";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
@@ -1087,7 +1088,7 @@ export function BillEditor({
             onCancel={() => setUpgrade(false)}
             onConfirm={() => {
               setUpgrade(false);
-              if (focused && !gold && !writing.current) router.push("/pro");
+              if (focused && !gold && !writing.current) router.push(goldCheckoutRoute());
             }}
           />
         )}

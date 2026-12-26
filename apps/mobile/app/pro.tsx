@@ -1,6 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect, useRouter } from "expo-router";
-import * as SecureStore from "expo-secure-store";
+import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AppState,
@@ -21,15 +20,17 @@ import { colors } from "../lib/colors";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts, sansLineHeight } from "../lib/fonts";
 import { formatDate } from "../lib/format";
-import { openGoldSalesWhatsApp } from "../lib/gold-sales";
+import { openGoldCheckout } from "../lib/gold-checkout";
+import { takeGoldCheckoutIntent } from "../lib/gold-checkout-intent";
+import { getLocale } from "../lib/i18n";
 import { refreshPro, usePro } from "../lib/pro";
 import { checkoutAvailability, pendingOrder } from "../lib/pro-checkout";
 import { proCopy } from "../lib/pro-copy";
-import type { Plan, ProStatus } from "../lib/pro-model";
+import type { ProStatus } from "../lib/pro-model";
 import { openSupportWhatsApp } from "../lib/support";
 
-type Action = "load" | "status" | "sales" | "help";
-type Feedback = "checked" | "error" | "linkError" | "salesUnavailable";
+type Action = "load" | "status" | "checkout" | "browser" | "help";
+type Feedback = "checked" | "error" | "linkError" | "webSignIn";
 
 // Older servers omit paid_expires_at. Only treat a confirmed grant that
 // extends beyond any paid time as complimentary.
@@ -42,25 +43,24 @@ function hasComplimentaryAccess(status?: ProStatus) {
 
 export default function ProScreen() {
   const state = usePro();
-  return <Membership key={state.account ?? "guest"} state={state} />;
+  const { checkout } = useLocalSearchParams<{ checkout?: string }>();
+  return <Membership key={state.account ?? "guest"} state={state} checkout={checkout} />;
 }
 
-function Membership({ state }: { state: ReturnType<typeof usePro> }) {
+function Membership({ state, checkout }: { state: ReturnType<typeof usePro>; checkout?: string }) {
   const router = useRouter();
+  const isFocused = useIsFocused();
   const rtl = useIsRTL();
   const dir = textDir(rtl);
   const row = rowDir(rtl);
   const c = proCopy();
   const { account, active, status } = state;
-  const reviewKey = account ? `pro.reviewed-checkout.${account}` : null;
   const [availability, setAvailability] =
     useState<Awaited<ReturnType<typeof checkoutAvailability>>>("unverified");
   const [contact, setContact] = useState("");
-  const [selected, setSelected] = useState<{ plan: Plan; renew: boolean }>();
   const [working, setWorking] = useState<Action | null>(account ? "load" : null);
   const [notice, setNotice] = useState<Feedback | null>(null);
   const [pending, setPending] = useState<Awaited<ReturnType<typeof pendingOrder>>>(null);
-  const [acknowledgedOrder, setAcknowledgedOrder] = useState<string>();
   const [wake, setWake] = useState(0);
   const live = useRef(false);
   const focused = useRef<symbol | null>(null);
@@ -75,37 +75,15 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
     store === "app_store"
       ? "https://apps.apple.com/account/subscriptions"
       : "https://play.google.com/store/account/subscriptions";
-  const manageLocally = store === (Platform.OS === "ios" ? "app_store" : "play_store");
-  const options = status?.plans ?? [];
-  // Never turn a default, a changed quote or a newly active membership
-  // into a purchase or renewal request the customer didn't select.
-  const plan = options.find(
-    (option) =>
-      selected?.renew === active &&
-      option.id === selected.plan.id &&
-      option.amount_minor === selected.plan.amount_minor,
-  );
   const failed = notice === "error" || state.unavailable;
   // Access and orders are independent. An abandoned checkout can predate a
   // complimentary grant, and must never make that account look unpaid.
   const complimentary = active && hasComplimentaryAccess(status);
-  const salesAllowed =
-    availability === "available" && !store && !status?.store_pending && !complimentary;
-  // Only an expired payment can be acknowledged. Missing details must
-  // keep customers from accidentally paying twice.
-  const acknowledged = prior?.can_start_new_checkout && acknowledgedOrder === waiting;
-  const unresolved = !!waiting && !acknowledged;
-  const showPlans = salesAllowed && !!status && !checking && !failed && !unresolved;
-  const canBuy = showPlans && !!plan;
-  const saleQuote = canBuy && plan ? `${plan.id}:${plan.amount_minor}:${active}` : null;
-  const currentSaleQuote = useRef(saleQuote);
-  currentSaleQuote.current = saleQuote;
-  const showOrder = unresolved && !complimentary && !store && !status?.store_pending;
-  const canAcknowledge =
-    salesAllowed && !checking && !failed && showOrder && !!prior?.can_start_new_checkout;
+  const showCheckout = availability === "available" && !checking && !store && !complimentary;
+  const showOrder = !!waiting && !complimentary && !store && !status?.store_pending;
   const paymentHelp = !complimentary && ((!store && !!waiting) || status?.store_pending);
   const paymentMessage = status?.store_pending
-    ? c.storeHelpMessage
+    ? c.purchaseHelpMessage
     : prior?.can_start_new_checkout
       ? c.expiredHelpMessage
       : prior?.status === "pending"
@@ -113,27 +91,22 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
         : c.paymentHelpMessage;
   const availabilityHelp = !!status && availability !== "available" && !store && !failed;
   const showHelp = !checking && (paymentHelp || (!active && (failed || availabilityHelp)));
-  const primaryHelp = paymentHelp && !canBuy && !canAcknowledge && !(active && store);
+  const primaryHelp = paymentHelp && !showCheckout && !(active && store);
   const showInfo =
     !active &&
     !status?.store_pending &&
     !store &&
-    !salesAllowed &&
+    !showCheckout &&
     !checking &&
     !failed &&
     !!status;
-  const info =
-    availability === "unverified"
-      ? c.storeUnknown
-      : Platform.OS === "ios"
-        ? c.appleUnavailable
-        : c.playUnavailable;
+  const info = availability === "unverified" ? c.checkoutUnknown : c.checkoutUnavailable;
   const checked = active ? c.checked : c.free;
   let result: string | null = null;
   if (notice === "linkError") result = c.linkError;
-  else if (notice === "salesUnavailable") result = c.salesUnavailable;
+  else if (notice === "webSignIn") result = c.webSignInHint;
   else if (failed) result = c.error;
-  else if (status?.store_pending && !active) result = c.storePending;
+  else if (status?.store_pending && !active) result = c.purchasePending;
   else if (showOrder)
     result = prior?.can_start_new_checkout
       ? c.expired
@@ -146,7 +119,7 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
     if (
       !account ||
       running.current ||
-      (action === "sales" && !canBuy) ||
+      ((action === "checkout" || action === "browser") && !showCheckout) ||
       (action === "help" && !showHelp)
     )
       return;
@@ -163,22 +136,15 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
         live.current &&
         openedInFocus !== null &&
         openedInFocus === focused.current &&
-        AppState.currentState === "active" &&
-        (action !== "sales" || saleQuote === currentSaleQuote.current);
-      if (action === "sales") {
+        AppState.currentState === "active";
+      if (action === "checkout" || action === "browser") {
         try {
-          if (!plan || !canOpen()) return;
-          const request = c.invoiceRequest(
-            active,
-            plan.duration_months,
-            c.price(plan.amount_minor),
-          );
-          const handoff = await openGoldSalesWhatsApp(session, request, canOpen);
+          const handoff = await openGoldCheckout(session, getLocale(), canOpen, action === "browser");
           if (!canOpen()) return;
-          if (handoff === "ineligible") setAvailability("unverified");
-          if (handoff === "failed") setNotice("salesUnavailable");
+          if (handoff === "sign_in_on_web") setNotice("webSignIn");
+          if (handoff === "unsupported" || handoff === "unverified") setAvailability(handoff);
         } catch {
-          if (canOpen()) setNotice("salesUnavailable");
+          if (canOpen()) setNotice("linkError");
         }
         return;
       }
@@ -189,10 +155,7 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
             ? paymentMessage
             : failed
               ? c.statusHelpMessage
-              : c.availabilityMessage(
-                  Platform.OS === "ios" ? "App Store" : "Google Play",
-                  availability === "unverified",
-                ),
+              : c.availabilityMessage,
           canOpen,
         ).catch(() => "failed");
         if (handoff === "failed" && canOpen()) setNotice("linkError");
@@ -223,15 +186,7 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
           // Payment settled between the membership and order reads.
           await refreshPro(session);
           if (!live.current) return;
-        } else {
-          const savedReview =
-            order?.can_start_new_checkout && reviewKey
-              ? await SecureStore.getItemAsync(reviewKey).catch(() => null)
-              : null;
-          if (!live.current) return;
-          if (order && savedReview === order.order_id) setAcknowledgedOrder(order.order_id);
-          setPending(order);
-        }
+        } else setPending(order);
       }
       if (action !== "load") setNotice("checked");
     } catch {
@@ -277,7 +232,7 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
         setAvailability("unverified");
         return;
       }
-      // Re-read membership and storefront when the user returns to the app,
+      // Re-read membership and checkout availability when the user returns,
       // even if a previous read is finishing.
       setWake((value) => value + 1);
       if (running.current) reload.current = true;
@@ -294,10 +249,9 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
     }
   }, [status, state.unavailable]);
   useEffect(() => {
-    if (selected && (!plan || unresolved || store || status?.store_pending || complimentary)) {
-      setSelected(undefined);
-    }
-  }, [selected, plan, unresolved, store, status?.store_pending, complimentary]);
+    if (!account || busy || !isFocused || !takeGoldCheckoutIntent(checkout, account)) return;
+    if (showCheckout) void run("checkout");
+  }, [account, busy, checkout, isFocused, showCheckout]);
   useEffect(() => {
     if (
       !account ||
@@ -318,12 +272,6 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
     void Linking.openURL(url).catch(() => {
       if (live.current) setNotice("linkError");
     });
-  }
-  function acknowledge() {
-    if (!canAcknowledge || !prior || !reviewKey || running.current) return;
-    setNotice(null);
-    setAcknowledgedOrder(prior.order_id);
-    void SecureStore.setItemAsync(reviewKey, prior.order_id).catch(() => {});
   }
   return (
     <SafeAreaView style={s.page}>
@@ -381,9 +329,7 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
               <Button
                 variant="primary"
                 size="hero"
-                label={
-                  manageLocally ? c.manage : store === "app_store" ? "App Store" : "Google Play"
-                }
+                label={c.manage}
                 onPress={() => open(manageURL)}
               />
             )}
@@ -413,48 +359,25 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
                 {result}
               </Text>
             )}
-            {canAcknowledge && (
-              <Button variant="primary" label={c.confirm} disabled={busy} onPress={acknowledge} />
-            )}
-            {showPlans && !options.length && <Text style={[s.small, dir]}>{c.noOffers}</Text>}
-            {showPlans && options.length > 0 && (
-              <View style={s.options}>
-                <Text style={[s.result, dir]}>{c.choose}</Text>
-                {options.map((o) => {
-                  const checked = plan?.id === o.id;
-                  return (
-                    <Pressable
-                      key={o.id}
-                      accessibilityRole="radio"
-                      accessibilityState={{ checked, disabled: busy }}
-                      disabled={busy}
-                      style={[s.plan, row, checked && s.selected]}
-                      onPress={() => setSelected({ plan: o, renew: active })}
-                    >
-                      <Ionicons
-                        name={checked ? "radio-button-on" : "radio-button-off"}
-                        size={20}
-                        color={colors.textEmphasis}
-                      />
-                      <Text style={[s.text, dir]}>
-                        {o.duration_months === 1 ? c.month : c.year}
-                      </Text>
-                      <Text style={[s.price, dir]}>{c.price(o.amount_minor)}</Text>
-                    </Pressable>
-                  );
-                })}
-                <Text style={[s.small, dir]}>{c.invoiceHint}</Text>
-                <Button
-                  label={active ? c.renewWhatsApp : c.buyWhatsApp}
-                  size="hero"
-                  icon="logo-whatsapp"
-                  loading={working === "sales"}
-                  showLabelWhileLoading
-                  disabled={busy || !canBuy}
-                  fullWidth
-                  onPress={() => void run("sales")}
-                />
-              </View>
+            {showCheckout && (
+              <Button
+                label={
+                  notice === "webSignIn"
+                    ? c.openOnWeb
+                    : waiting || status?.store_pending
+                      ? c.reviewCheckout
+                      : active
+                        ? c.renew
+                        : c.checkout
+                }
+                size="hero"
+                icon="open-outline"
+                loading={working === "checkout" || working === "browser"}
+                showLabelWhileLoading
+                disabled={busy}
+                fullWidth
+                onPress={() => void run(notice === "webSignIn" ? "browser" : "checkout")}
+              />
             )}
             {showHelp && (
               <Button
@@ -582,17 +505,6 @@ const s = StyleSheet.create({
     lineHeight: 23,
     color: colors.textEmphasis,
   },
-  price: { fontFamily: fonts.sansSemi, fontSize: 16, color: colors.textEmphasis, flexShrink: 1 },
-  options: { gap: 10 },
-  plan: {
-    gap: 10,
-    borderRadius: 14,
-    padding: 15,
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: colors.borderDefault,
-  },
-  selected: { borderColor: colors.textEmphasis, backgroundColor: colors.bgMuted },
   links: { justifyContent: "center", gap: 20 },
   link: { minHeight: 44, justifyContent: "center" },
 });

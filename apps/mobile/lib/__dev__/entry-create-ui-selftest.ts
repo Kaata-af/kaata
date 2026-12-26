@@ -282,6 +282,9 @@ function fixture({
       "../../lib/metal-weight": require("../metal-weight"),
       "../../lib/receipt-method": require("../receipt-method"),
       "../../lib/pro": { usePro: () => ({ active: gold, ready: true }) },
+      "../../lib/gold-checkout-intent": {
+        goldCheckoutRoute: () => ({ pathname: "/pro", params: { checkout: "entry-intent" } }),
+      },
       "../../lib/pro-copy": { proCopy: () => ({ title: "Kaata Gold", metalRequired: "Metal requires Gold" }) },
       "../../components/TallyMediaPicker": { TallyMediaPicker: "TallyMediaPicker" },
       "../../components/StockPicker": {
@@ -1065,7 +1068,7 @@ async function main() {
     assert.equal(f.button().props.label, "Kaata Gold");
     await f.button().props.onPress();
     assert.deepEqual(f.writes, []);
-    assert.deepEqual(f.routes, ["/pro"]);
+    assert.deepEqual(f.routes, [{ pathname: "/pro", params: { checkout: "entry-intent" } }]);
     f.hooks.unmount();
     cases++;
   }
@@ -2005,7 +2008,11 @@ async function main() {
     assert.equal(add()!.props.label, "Add item");
     add()!.props.onPress();
     flow(f).props.onParty();
-    assert.deepEqual(f.routes, ["/pro"], "Only the inventory action opens Gold");
+    assert.deepEqual(
+      f.routes,
+      [{ pathname: "/pro", params: { checkout: "entry-intent" } }],
+      "Only the inventory action opens Gold",
+    );
     f.render();
     const picker = nodes(f.hooks.tree).find((n) => n.type === "TallyPartyPicker")!;
     picker.props.onClose();

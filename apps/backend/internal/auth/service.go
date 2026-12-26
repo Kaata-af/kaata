@@ -192,6 +192,7 @@ func upsertPendingVault(
 // GoogleSignInResult is the response shape for POST /v1/auth/google.
 type GoogleSignInResult struct {
 	SessionJWT        string  `json:"session_jwt"`
+	InstallID         string  `json:"install_id,omitempty"`
 	AccountID         string  `json:"account_id"`
 	DefaultVaultID    *string `json:"default_vault_id"`
 	DeletionCancelled bool    `json:"deletion_cancelled,omitempty"`

@@ -845,6 +845,9 @@ async function sponsorCarouselChecks() {
         "./bidi": require("../bidi"),
       }),
       "../lib/fonts": { fonts: { sansSemi: "SemiBold" } },
+      "../lib/gold-checkout-intent": {
+        goldCheckoutRoute: () => ({ pathname: "/pro", params: { checkout: "sponsor-intent" } }),
+      },
       "../lib/i18n": language,
       "../lib/reduced-motion": { useReducedMotion: () => reducedMotion },
       "../lib/sponsor-analytics": {
@@ -1195,11 +1198,11 @@ async function sponsorCarouselChecks() {
       assert.equal(link(comparison).props.accessibilityLabel, language.t("sponsorBanner.gold"));
       assert.ok(nodes(comparison).some((n) => n.props.testID === "home-gold-compare"));
       await link(comparison).props.onPress();
-      assert.equal(routes.pop(), "/pro");
+      assert.deepEqual(routes.pop(), { pathname: "/pro", params: { checkout: "sponsor-intent" } });
       assert.equal(
         urls.length,
         priorLinks,
-        "A Gold banner tap must not open WhatsApp or a browser",
+        "Only the Gold screen can start the browser handoff",
       );
     }
   }

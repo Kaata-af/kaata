@@ -1,5 +1,6 @@
 import { BACKEND_URL } from "../env";
 import { dropAccountSteps } from "./web-account-steps";
+import { isDirectoryID } from "./web-routes";
 import { clearSharedInvitation } from "./web-shared-invite";
 import {
   readWebBrowserValue,
@@ -401,6 +402,55 @@ export function webBrowserID(): string {
     // See above.
   }
   return memoryBrowser;
+}
+
+export async function identifyAppCheckout(code: string, signal: AbortSignal) {
+  const identity = await webPublicRequest<{ account_id?: unknown; label?: unknown }>(
+    "/v1/auth/browser-handoff/identify",
+    {
+      method: "POST",
+      body: JSON.stringify({ code }),
+      signal,
+      referrerPolicy: "no-referrer",
+    },
+  );
+  if (
+    !isDirectoryID(identity?.account_id) ||
+    typeof identity.label !== "string" ||
+    !identity.label.trim() ||
+    identity.label.length > 180
+  )
+    throw new WebApiError("The checkout account could not be read.", 502, "invalid_response");
+  return { accountID: identity.account_id, label: identity.label };
+}
+
+export async function signInFromAppCheckout(
+  code: string,
+  accountID: string,
+  signal: AbortSignal,
+): Promise<WebSession> {
+  if (getWebSession())
+    throw new WebApiError("This browser is already signed in.", 409, "signin_cancelled");
+  const previousSession = storedSessionValue();
+  const generation = ++authenticationGeneration;
+  const result = await webPublicRequest<unknown>("/v1/auth/browser-handoff/redeem", {
+    method: "POST",
+    body: JSON.stringify({ code, browser_id: webBrowserID() }),
+    signal,
+    referrerPolicy: "no-referrer",
+  });
+  if (
+    signal.aborted ||
+    generation !== authenticationGeneration ||
+    previousSession !== storedSessionValue() ||
+    getWebSession()
+  )
+    throw new WebApiError("This sign-in attempt has ended.", 409, "signin_cancelled");
+  const session = parseWebSession(JSON.stringify(result));
+  if (session?.account_id !== accountID || !isDirectoryID(session.install_id))
+    throw new WebApiError("The sign-in response was incomplete.", 502, "invalid_response");
+  saveSession(session);
+  return session;
 }
 
 export function validateWebAppleStartURL(value: string): string {

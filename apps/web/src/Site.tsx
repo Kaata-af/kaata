@@ -14,6 +14,7 @@ import {
   type Lang,
 } from "./lib/language";
 import { getWebSession } from "./lib/web-auth";
+import { mobileGoldHandoff } from "./lib/mobile-gold-handoff";
 
 /** Puts the address in its one form. False when another document has to load. */
 export function openAddress(): boolean {
@@ -29,6 +30,7 @@ export function openAddress(): boolean {
   if (!savedLanguage() && (lang || !isEnglishPath(location.pathname)))
     saveLanguage(
       lang ??
+        mobileGoldHandoff?.lang ??
         pricingLinkLanguage(location) ??
         (getWebSession() ? detectLanguage : visitorLanguage)(null, browserLanguages()),
     );

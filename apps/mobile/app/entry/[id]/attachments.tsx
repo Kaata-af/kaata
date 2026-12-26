@@ -21,6 +21,7 @@ import {
 import { rowDir, textDir, useIsRTL } from "../../../lib/direction";
 import { t } from "../../../lib/i18n";
 import { usePro } from "../../../lib/pro";
+import { goldCheckoutRoute } from "../../../lib/gold-checkout-intent";
 import { proCopy } from "../../../lib/pro-copy";
 import { discardDraft } from "../../../lib/tally-media-capture";
 import {
@@ -213,7 +214,7 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
             onPress={() =>
               pro.active
                 ? void perform(() => retryTallyMedia(access.session, vault, target))
-                : router.push("/pro")
+                : router.push(goldCheckoutRoute())
             }
           />
         </View>

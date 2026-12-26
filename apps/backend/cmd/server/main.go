@@ -426,6 +426,9 @@ func main() {
 	r.With(httpx.RateLimitPerIP(googleSignInLimit, googleSignInWindow)).
 		Post("/v1/auth/google", authH.GoogleSignIn)
 	r.Get("/v1/auth/providers", authH.Providers)
+	browserHandoff := r.With(middleware.SetHeader("Cache-Control", "no-store"), httpx.RateLimitPerIP(30, time.Minute))
+	browserHandoff.Post("/v1/auth/browser-handoff/identify", authH.IdentifyBrowserHandoff)
+	browserHandoff.Post("/v1/auth/browser-handoff/redeem", authH.RedeemBrowserHandoff)
 	// Sign in with Apple (App Store guideline 4.8). Same per-IP cap as Google —
 	// it is likewise an account-creation + token-validation surface.
 	r.With(httpx.RateLimitPerIP(googleSignInLimit, googleSignInWindow)).
@@ -647,6 +650,7 @@ func main() {
 	r.Group(func(pr chi.Router) {
 		pr.Use(authenticator.Middleware())
 		pr.Post("/v1/auth/signout", authH.SignOut)
+		pr.With(httpx.RateLimitPerAccount(10, time.Minute)).Post("/v1/auth/browser-handoff", authH.CreateBrowserHandoff)
 		pr.With(httpx.RateLimitPerAccount(60, time.Minute)).
 			Post("/v1/account/web-activity", authH.WebActivity)
 		// Which link brought an account that was just opened in a browser.

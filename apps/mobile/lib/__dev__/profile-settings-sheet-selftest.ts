@@ -74,13 +74,13 @@ function fixture({ rtl = false, signedIn = true, solo = false, manageable = true
   let keyboardDismissed = 0;
   let goldRefreshes = 0;
   const membership = { active: false };
-  const actions: string[] = [];
+  const actions: unknown[] = [];
   const props = {
     visible: true,
     focused: true,
     header: jsx("TabHeader", { title: "Profile" }),
     bottomClearance: 98,
-    onNavigate: (path: string) => actions.push(path),
+    onNavigate: (path: unknown) => actions.push(path),
     localName: "Local shopkeeper",
     signedInUser: signedIn
       ? { id: "account-a", name: "Matee", email: "matee@example.invalid" }
@@ -117,6 +117,9 @@ function fixture({ rtl = false, signedIn = true, solo = false, manageable = true
       },
       "../lib/pro-copy": {
         proCopy: () => ({ title: "Kaata Gold", hint: "Photos and voice", checked: "Gold active" }),
+      },
+      "../lib/gold-checkout-intent": {
+        goldCheckoutRoute: () => ({ pathname: "/pro", params: { checkout: "profile-intent" } }),
       },
       react: hooks.react,
       "react/jsx-runtime": { jsx, jsxs: jsx },
@@ -384,7 +387,7 @@ for (const invalidation of ["account", "vault", "live", "blur", "unmount"] as co
 for (const [label, expected] of [
   ["menu.account.settings", "account"],
   ["menu.account.signOut", "sign-out"],
-  ["Kaata Gold", "/pro"],
+  ["Kaata Gold", { pathname: "/pro", params: { checkout: "profile-intent" } }],
   ["menu.thisKaata.settings", "manage"],
   ["menu.allKaatas.add", "add"],
   ["menu.allKaatas.archived.view", "archived"],
@@ -548,6 +551,8 @@ for (const rtl of [false, true]) {
   assert.equal(bars().filled, true);
   assert.equal(bars().color, require("../colors").colors.gold);
   assert.equal(form.row("Kaata Gold").props.hint, "Gold active");
+  form.row("Kaata Gold").props.onPress();
+  assert.deepEqual(form.actions, ["/pro"], "An active membership opens the management screen");
   const preferred = nodes(frame).find((node) => node.type === "Image")!;
   assert.equal(preferred.props.source.uri, "https://example.invalid/gold-" + rtl);
   preferred.props.onError();

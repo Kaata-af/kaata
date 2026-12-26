@@ -5,6 +5,7 @@ import {
   clearWebSession,
   createWebAuthNonce,
   getWebSession,
+  identifyAppCheckout,
   isSameWebSession,
   loadWebAuthProviders,
   parseWebSession,
@@ -13,6 +14,7 @@ import {
   signInWithApple,
   signInWithEmail,
   signInWithGoogle,
+  signInFromAppCheckout,
   startWebEmailReset,
   startWebEmailSignup,
   verifyWebEmailReset,
@@ -138,6 +140,71 @@ after(() => {
   globalThis.fetch = originalFetch;
   if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
   else Reflect.deleteProperty(globalThis, "window");
+});
+
+const checkoutAccount = "11111111-1111-4111-8111-111111111111";
+const checkoutInstall = "22222222-2222-4222-8222-222222222222";
+const checkoutTicket = "01".repeat(32);
+
+test("checking an app checkout identity leaves the browser signed out until confirmation", async () => {
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    assert.equal(new Headers(init?.headers).get("Authorization"), null);
+    assert.equal(init?.referrerPolicy, "no-referrer");
+    assert.equal(init?.credentials, "omit");
+    const sent = JSON.parse(init?.body as string);
+    assert.equal(sent.code, checkoutTicket);
+    if (url.endsWith("/identify")) {
+      assert.deepEqual(Object.keys(sent), ["code"]);
+      return Response.json({ account_id: checkoutAccount, label: "Mina ••23" });
+    }
+    assert.ok(url.endsWith("/redeem"));
+    assert.deepEqual(Object.keys(sent), ["code", "browser_id"]);
+    assert.equal(sent.browser_id, webBrowserID());
+    return Response.json(session(checkoutInstall, checkoutAccount));
+  };
+  const { signal } = new AbortController();
+  assert.deepEqual(await identifyAppCheckout(checkoutTicket, signal), {
+    accountID: checkoutAccount,
+    label: "Mina ••23",
+  });
+  assert.equal(getWebSession(), null);
+  const opened = await signInFromAppCheckout(checkoutTicket, checkoutAccount, signal);
+  assert.equal(opened.install_id, checkoutInstall);
+  assert.deepEqual(getWebSession(), opened);
+});
+
+test("app checkout sign-in preserves an existing or intervening browser account", async () => {
+  const browser = session();
+  storage.set("kaata_web_session_v2", JSON.stringify(browser));
+  let requests = 0;
+  globalThis.fetch = async () => {
+    requests++;
+    storage.set("kaata_web_session_v2", JSON.stringify(browser));
+    return Response.json(session(checkoutInstall, checkoutAccount));
+  };
+  const { signal } = new AbortController();
+  await assert.rejects(signInFromAppCheckout(checkoutTicket, checkoutAccount, signal));
+  assert.equal(requests, 0);
+  assert.deepEqual(getWebSession(), browser);
+  clearWebSession();
+  await assert.rejects(signInFromAppCheckout(checkoutTicket, checkoutAccount, signal));
+  assert.equal(requests, 1);
+  assert.deepEqual(getWebSession(), browser);
+});
+
+test("app checkout sign-in requires the confirmed account and preserves two-step verification", async () => {
+  const { signal } = new AbortController();
+  globalThis.fetch = async () => Response.json(session(checkoutInstall, "other-account"));
+  await assert.rejects(signInFromAppCheckout(checkoutTicket, checkoutAccount, signal), {
+    code: "invalid_response",
+  });
+  assert.equal(getWebSession(), null);
+  globalThis.fetch = async () => Response.json({ error_code: "mfa_required" }, { status: 403 });
+  await assert.rejects(signInFromAppCheckout(checkoutTicket, checkoutAccount, signal), {
+    code: "mfa_required",
+  });
+  assert.equal(getWebSession(), null);
 });
 
 test("cached auth rejects expiry, corruption, and a JWT bound to another account/install", () => {

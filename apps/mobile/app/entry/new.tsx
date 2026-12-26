@@ -43,6 +43,7 @@ import { transferCopy } from "../../lib/transfer-copy";
 import { TransferError, type TransferAccount } from "../../lib/transfers";
 import { isMetal, receiptForTally } from "../../lib/receipt-method";
 import { usePro } from "../../lib/pro";
+import { goldCheckoutRoute } from "../../lib/gold-checkout-intent";
 import { proCopy } from "../../lib/pro-copy";
 import { StockPicker, useStockSelection } from "../../components/StockPicker";
 import { MetalWeight } from "../../components/MetalWeight";
@@ -696,7 +697,7 @@ export default function EntryFormScreen({
     const parsedAmount = result.canApply ? parseAmountInput(result.amount) : null;
     const noteOnly = canSaveNote && expression.trim() === "" && note.trim() !== "";
     if (!noteOnly && metalLocked) {
-      if (gold.ready) router.push("/pro");
+      if (gold.ready) router.push(goldCheckoutRoute());
       return;
     }
     if (parsedAmount === null && !noteOnly) {
@@ -1740,7 +1741,7 @@ export default function EntryFormScreen({
                         label={billBookCopy[locale].addItem}
                         disabled={busy || mediaBusy || !currencyWritable || !gold.ready}
                         onPress={() => {
-                          if (prepareForPicker()) router.push("/pro");
+                          if (prepareForPicker()) router.push(goldCheckoutRoute());
                         }}
                       />
                     ) : (

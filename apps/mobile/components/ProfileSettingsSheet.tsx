@@ -15,6 +15,7 @@ import {
 import { getCurrencySymbol } from "../lib/currency";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts } from "../lib/fonts";
+import { goldCheckoutRoute } from "../lib/gold-checkout-intent";
 import { SOLO_STORE_MODE } from "../constants/env";
 import { t } from "../lib/i18n";
 import { KAATA_USES, type KaataUse } from "../lib/kaata-use";
@@ -88,6 +89,7 @@ export type ProfileSettingsProps = {
   onNavigate: (
     path:
       | "/pro"
+      | ReturnType<typeof goldCheckoutRoute>
       | "/sign-in"
       | "/guide"
       | "/profile-edit"
@@ -276,7 +278,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
             label={membership.title}
             hint={gold ? membership.checked : membership.hint}
             hintLines={2}
-            onPress={chained(() => navigate("/pro"))}
+            onPress={chained(() => navigate(gold ? "/pro" : goldCheckoutRoute()))}
             isRTL={isRTL}
             isLast
           />
