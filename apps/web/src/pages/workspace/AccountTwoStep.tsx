@@ -46,7 +46,9 @@ export function TurnOnTwoStep({
     (cause) =>
       cause instanceof WebApiError && cause.code === "mfa_off"
         ? c.setupOver
-        : securityError(cause, lang),
+        : isUnanswered(cause)
+          ? c.unsureEnable
+          : securityError(cause, lang),
     () => setCode(""),
   );
   // A phone can't scan its own screen.

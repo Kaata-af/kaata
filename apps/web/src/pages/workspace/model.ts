@@ -110,12 +110,19 @@ export function peopleInView(
   query: string,
   filter: BalanceFilter,
   locale = "en",
-  options: { archived?: boolean; group?: string | null; sort?: PeopleSort } = {},
+  options: {
+    archived?: boolean;
+    group?: string | null;
+    sort?: PeopleSort;
+    hiddenSettledIds?: ReadonlySet<string>;
+  } = {},
 ): WebPerson[] {
   const needle = asciiDigits(query).trim().toLocaleLowerCase(locale);
   return people
     .filter((person) => {
       if ((person.archived_at != null) !== !!options.archived) return false;
+      if (!needle && !options.archived && person.is_settled === true &&
+        options.hiddenSettledIds?.has(person.relationship_id)) return false;
       if (options.group === null && person.group_ids?.length) return false;
       if (typeof options.group === "string" && !person.group_ids?.includes(options.group))
         return false;

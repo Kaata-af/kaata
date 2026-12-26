@@ -20,6 +20,7 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { EmailAuthFlow } from "../../components/EmailAuthFlow";
 import { NinjaIcon } from "../../components/NinjaIcon";
 import { OnboardingHeader, OnboardingIntro, onboardingStyles } from "../../components/Onboarding";
+import { SecondStep } from "../../components/SecondStep";
 import { recoverAllVaults, type RecoveryProgress } from "../../lib/recovery";
 import { RestoreProgress, restoreProgressLabel } from "../../components/RestoreProgress";
 import { useToast } from "../../components/Toast";
@@ -37,6 +38,7 @@ import {
   readEmailFlowPending,
   refreshAppleSignInAvailability,
   resetRetiredInstall,
+  SecondStepError,
   type SessionUser,
   signInWithApple,
   signInWithGoogle,
@@ -86,6 +88,10 @@ import { useOnboardingKeyboardScroll } from "../../lib/use-onboarding-keyboard-s
 // retains the choices beneath it, as does a code step the app was killed on.
 // The code is in the inbox; Android often kills the app while they read it.
 // Play's review instructions name "Continue with email": keep it visible.
+//
+// An account with two-step verification wants a code after any of the three.
+// components/SecondStep takes the place of the choices or the email form, which
+// stay mounted but hidden, so Back finds what was typed.
 
 const IS_EXPO_GO = Constants.executionEnvironment === "storeClient";
 
@@ -109,8 +115,12 @@ function describeSignInFailure(err: unknown): {
   /** A known state, not a fault: nothing to report. */
   known: boolean;
 } {
-  if (err instanceof Error && "reason" in err && err.reason === "account_deletion_expired") {
+  const reason = err instanceof Error && "reason" in err ? err.reason : null;
+  if (reason === "account_deletion_expired") {
     return { text: t("auth.error.accountDeletionExpired"), retired: false, known: true };
+  }
+  if (reason === "account_disabled") {
+    return { text: t("auth.error.accountDisabled"), retired: false, known: true };
   }
   if (err instanceof SignInFailedError) {
     // InstallRetiredError is a SignInFailedError ("server 410"), so it is told
@@ -215,6 +225,12 @@ export function AuthScreen({
   // The last failure was a retired install: offer "Reset this phone".
   const [retired, setRetired] = useState(false);
   const [restoreRequired, setRestoreRequired] = useState(false);
+  // The code after signing in. It holds the sign-in it belongs to, so it goes
+  // as soon as the step is left.
+  const [second, setSecond] = useState<{
+    provider: "google" | "apple" | "email";
+    step: SecondStepError;
+  } | null>(null);
   useEffect(() => {
     if (!isFocused || redirected || emailRoute) return;
     let active = true;
@@ -374,6 +390,27 @@ export function AuthScreen({
     }, [emailRoute, redirected, resumeChecked]),
   );
 
+  // Back to where this sign-in began, with the reason when it lapsed.
+  function leaveSecondStep(reason: string | null = null) {
+    Keyboard.dismiss();
+    setSecond(null);
+    setError(reason);
+  }
+
+  // The latest handler runs first, so this one goes before the one above.
+  useFocusEffect(
+    useCallback(() => {
+      if (!second) return;
+      const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+        if (!busyRef.current) leaveSecondStep();
+        return true;
+      });
+      return () => sub.remove();
+      // leaveSecondStep only sets state.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [second]),
+  );
+
   function replaceAuthRoute(destination: Href) {
     // Replace the selector too, as the original single auth route did. Leaving
     // it below a successful invite/restore would make Back reopen sign-in.
@@ -500,6 +537,12 @@ export function AuthScreen({
   const googleAvailable = isGoogleSignInAvailable();
 
   function showSignInFailure(provider: "google" | "apple" | "email", err: unknown) {
+    if (err instanceof SecondStepError) {
+      // Not a failure: the account wants a code as well.
+      Keyboard.dismiss();
+      setSecond({ provider, step: err });
+      return;
+    }
     if (provider === "apple") setAppleAvailable(isAppleSignInAvailable());
     const failure = describeSignInFailure(err);
     setError(failure.text);
@@ -801,15 +844,20 @@ export function AuthScreen({
       {emailRoute ? (
         <Stack.Screen
           options={{
-            gestureEnabled: providerReady && resumeChecked && busy === null && !emailCanGoBack,
+            gestureEnabled:
+              providerReady && resumeChecked && busy === null && !emailCanGoBack && !second,
           }}
         />
+      ) : redirected ? (
+        // Always there: options outlive the element that set them.
+        <Stack.Screen options={{ gestureEnabled: !second }} />
       ) : null}
       <OnboardingHeader
         disabled={busy !== null || !resumeChecked}
         onBack={() => {
           if (busyRef.current || !resumeChecked) return;
-          if (inEmailMode) emailBack();
+          if (second) leaveSecondStep();
+          else if (inEmailMode) emailBack();
           else if (!redirected) void backToCalendar();
           else if (router.canGoBack()) router.back();
           else router.replace("/");
@@ -843,35 +891,57 @@ export function AuthScreen({
               />
             </View>
           ) : null}
-          {inEmailMode ? (
-            resumeChecked ? (
-              <EmailAuthFlow
-                key={resume ? `resume-${resume.sentAt}` : "fresh"}
-                entry={redirected ? "signin" : "signup"}
-                resume={resume}
-                returnTo={goldTarget}
-                isRTL={isRTL}
-                busy={busy !== null}
-                googleAvailable={googleAvailable && !IS_EXPO_GO}
-                focusInput={focusInput}
-                blurInput={blurInput}
-                run={runEmail}
-                onSignedIn={(user) => completeSignIn(user, "email")}
-                onFailure={(err) => showSignInFailure("email", err)}
-                onGoogle={onSignIn}
-                recoveryProviders={providerButtons}
-                onExit={leaveEmailMode}
-                promptDifferentAccount={promptDifferentAccount}
-                notice={failureNotice}
-                backRef={emailBackRef}
-                onCanStepBackChange={setEmailCanGoBack}
-              />
+          {second ? (
+            <SecondStep
+              step={second.step}
+              busy={busy !== null}
+              run={runEmail}
+              onSignedIn={async (user) => {
+                await completeSignIn(user, second.provider);
+                // This page is closing, and the choices would flash up on the
+                // way. Under another screen it stays, so there they come back.
+                if (!focusedRef.current) setSecond(null);
+              }}
+              onLeave={leaveSecondStep}
+              onFailure={(err) => {
+                leaveSecondStep();
+                showSignInFailure(second.provider, err);
+              }}
+              focusInput={focusInput}
+              blurInput={blurInput}
+            />
+          ) : null}
+          <View style={second ? styles.hidden : null}>
+            {inEmailMode ? (
+              resumeChecked ? (
+                <EmailAuthFlow
+                  key={resume ? `resume-${resume.sentAt}` : "fresh"}
+                  entry={redirected ? "signin" : "signup"}
+                  resume={resume}
+                  returnTo={goldTarget}
+                  isRTL={isRTL}
+                  busy={busy !== null}
+                  googleAvailable={googleAvailable && !IS_EXPO_GO}
+                  focusInput={focusInput}
+                  blurInput={blurInput}
+                  run={runEmail}
+                  onSignedIn={(user) => completeSignIn(user, "email")}
+                  onFailure={(err) => showSignInFailure("email", err)}
+                  onGoogle={onSignIn}
+                  recoveryProviders={providerButtons}
+                  onExit={leaveEmailMode}
+                  promptDifferentAccount={promptDifferentAccount}
+                  notice={failureNotice}
+                  backRef={emailBackRef}
+                  onCanStepBackChange={setEmailCanGoBack}
+                />
+              ) : (
+                <LoadingIndicator color={primary.color} />
+              )
             ) : (
-              <LoadingIndicator color={primary.color} />
-            )
-          ) : (
-            providerChoices
-          )}
+              providerChoices
+            )}
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
       <ConfirmDialog
@@ -911,6 +981,7 @@ export function AuthScreen({
 
 const styles = StyleSheet.create({
   restoring: { marginBottom: 24 },
+  hidden: { display: "none" },
   flex: { flex: 1 },
   gap: { height: 10 },
   // Group heading + its one-time explanation. No uppercase/tracking: letter-

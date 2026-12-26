@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "af.kaata.app",
+      "sha256_cert_fingerprints": [
+        "FE:44:FA:8D:F9:F9:79:A1:4E:DC:AC:64:B6:E2:12:25:FB:88:D8:87:2D:42:3F:9F:34:69:5C:F0:AD:ED:8D:4C"
+      ]
+    }
+  }
+]

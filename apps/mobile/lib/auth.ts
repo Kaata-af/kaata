@@ -19,7 +19,12 @@ import {
 import { initDb, resetAllLocalData } from "./db";
 import { resolveAccountIdCandidates } from "./effective-account";
 import { appendAccountBound } from "./event-log";
-import { clearInstallRetired, ensureInstallId, markInstallRetired } from "./install-id";
+import {
+  clearInstallRetired,
+  ensureInstallId,
+  markInstallRetired,
+  newInstallId,
+} from "./install-id";
 import { normalizePhone } from "./phone";
 import { parseSignInReturnTarget, type SignInReturnTarget } from "./sign-in-destination";
 import type { DeletionCleanupBaseline } from "./account-deletion-backup";
@@ -260,7 +265,7 @@ export class InstallRetiredError extends SignInFailedError {
 // Result of the "different account on this phone?" prompt. Returned by the
 // UI callback every sign-in function takes.
 //   - "keep"   — sign in anyway and rebind, keeping the local ledger data
-//   - "wipe"   — erase the local ledger first, then sign in on a clean phone
+//   - "wipe"   — sign in under a fresh install ID, then replace the local ledger
 //   - "cancel" — abort the sign-in entirely, stay on the old account
 export type DifferentAccountChoice = "keep" | "wipe" | "cancel";
 
@@ -340,16 +345,26 @@ async function bindingDisplayEmail(): Promise<string | null> {
 // follow-up request of the SAME sign-in (the email flows' password fallback) so
 // the user is never asked twice.
 type SwitchState = {
-  // current_account_id to send, or null (nothing to protect, or wiped).
+  // current_account_id to send, or null (nothing to protect, or a fresh install).
   protect: string | null;
   // The user chose "keep": the server may rebind.
   allowSwitch: boolean;
+  session: SessionSnapshot | null;
+  fresh: FreshInstall | null;
 };
+
+type FreshInstall = { id: string; oldId: string; session: SessionSnapshot };
 
 async function initialSwitchState(prompt?: DifferentAccountPrompt): Promise<SwitchState> {
   // Without a prompt there is nobody to ask, so nothing is protected: the same
   // outcome as before the server decided (no callback, no question).
-  return { protect: prompt ? await bindingToProtect() : null, allowSwitch: false };
+  const session = prompt ? await captureCurrentSession() : null;
+  return {
+    protect: prompt ? await bindingToProtect() : null,
+    allowSwitch: false,
+    session,
+    fresh: null,
+  };
 }
 
 type Exchange = {
@@ -361,35 +376,37 @@ type Exchange = {
   state: SwitchState;
 };
 
-// One sign-in request with the different-account loop around it, for every
-// provider. `payload` is built per attempt because "start fresh" wipes the
-// phone: the next attempt needs the fresh install id and a vault registration
-// computed from the (now empty) ledger.
-//   - 409 different_account → ask. "keep" resends with allow_switch; "wipe"
-//     erases the local ledger (wipeLocalPhone) and resends without
-//     current_account_id under the fresh install id; "cancel" runs
-//     onCancelCleanup and throws SignInCancelledByUserError.
-// Google resends its ID token and Apple its identity token: the server has
-// written nothing, so both are still unused.
-async function signInExchange(args: {
+type SignInRequest = {
   url: string;
-  payload: () => Promise<Record<string, unknown>> | Record<string, unknown>;
+  payload: (freshInstall: boolean) => Promise<Record<string, unknown>> | Record<string, unknown>;
   onDifferentAccount?: DifferentAccountPrompt;
   onCancelCleanup?: () => Promise<void>;
   /**
    * Runs after a "keep" or "start fresh" answer, BEFORE anything acts on it
-   * (the wipe, the resend). Throws when the credential the resend would carry
+   * (the resend). Throws when the credential the resend would carry
    * has gone stale while the user read the question (see requireLiveToken).
    */
   beforeSwitch?: (choice: "keep" | "wipe") => Promise<void> | void;
   state?: SwitchState;
-}): Promise<Exchange> {
+};
+
+// One sign-in request with the different-account loop around it, for every
+// provider. "Start fresh" sends the next attempt under a reserved install ID
+// without sending anything from the current ledger. The phone adopts that ID
+// and erases the old ledger only after the server accepts the new session.
+//   - 409 different_account → ask. "keep" resends with allow_switch; "wipe"
+//     resends without current_account_id under the reserved install ID; "cancel" runs
+//     onCancelCleanup and throws SignInCancelledByUserError.
+// Google resends its ID token and Apple its identity token: the server has
+// written nothing, so both are still unused.
+async function signInExchange(args: SignInRequest, mfaCode?: string): Promise<Exchange> {
   const state = args.state ?? (await initialSwitchState(args.onDifferentAccount));
   for (;;) {
-    const installId = await ensureInstallId();
+    const installId = state.fresh?.id ?? (await ensureInstallId());
     const { res, body, retried } = await postAuthTracked(args.url, {
       install_id: installId,
-      ...(await args.payload()),
+      ...(await args.payload(state.fresh !== null)),
+      ...(mfaCode ? { mfa_code: mfaCode } : {}),
       ...(state.protect ? { current_account_id: state.protect } : {}),
       ...(state.allowSwitch ? { allow_switch: true } : {}),
     });
@@ -398,6 +415,7 @@ async function signInExchange(args: {
       body?.error_code === "different_account" &&
       args.onDifferentAccount &&
       state.protect &&
+      state.session &&
       !state.allowSwitch
     ) {
       const newEmail = typeof body.email === "string" && body.email ? body.email : null;
@@ -411,12 +429,7 @@ async function signInExchange(args: {
       }
       if (args.beforeSwitch) await args.beforeSwitch(choice);
       if (choice === "wipe") {
-        // The local ledger goes BEFORE the new sign-in, so the new account
-        // lands on a clean phone. The wipe drops app_meta too; the sign-in's
-        // housekeeping repopulates it.
-        await mutateLocalSession(() =>
-          wipeLocalPhone({ keepAppleName: true, keepDevicePrefs: true }),
-        );
+        state.fresh = { id: newInstallId(), oldId: installId, session: state.session };
         state.protect = null;
       } else {
         // "keep": postSignInHousekeeping overwrites account_id with the new
@@ -430,12 +443,48 @@ async function signInExchange(args: {
   }
 }
 
+// One sign-in, to its end. An account with two-step verification answers
+// mfa_required to a right credential and writes nothing
+// (docs/kaata-accounts.md §6.16). That comes back as SecondStepError, whose
+// `finish` sends this same request again with the code the user typed.
+// `complete` sees only the final answer. The server asks for the code before
+// it asks about another account, and that question uses no code up, so its
+// answer goes out with the code the user has just typed.
+async function signInWith(
+  request: SignInRequest & {
+    /** Throws when what the request carries went stale while the user looked for a code. */
+    beforeSecondStep?: () => void;
+    /** Nothing came back, so the request may have reached the server all the same. */
+    onNoAnswer?: () => void;
+  },
+  complete: (exchange: Exchange, mfaCode?: string) => Promise<SessionUser>,
+  mfaCode?: string,
+): Promise<SessionUser> {
+  // One state for every attempt: "different account?" is asked once.
+  const state = request.state ?? (await initialSwitchState(request.onDifferentAccount));
+  const attempt = { ...request, state };
+  let exchange: Exchange;
+  try {
+    exchange = await signInExchange(attempt, mfaCode);
+  } catch (err) {
+    if (err instanceof SignInFailedError && (err.stage === "timeout" || err.stage === "network")) {
+      request.onNoAnswer?.();
+    }
+    throw err;
+  }
+  if (exchange.res.status === 403 && exchange.body?.error_code === "mfa_required") {
+    throw new SecondStepError(async (code) => {
+      request.beforeSecondStep?.();
+      return signInWith(attempt, complete, code);
+    });
+  }
+  return complete(exchange, mfaCode);
+}
+
 // The "different account?" question waits on the user, who may read it for
 // minutes. A Google or Apple ID token lives about an hour, an emailed code 15
-// minutes: one that went stale meanwhile would be refused on the resend, and
-// after "start fresh" that refusal would come AFTER the phone was erased. So
-// the answer is checked first, and a stale credential is a coded failure that
-// leaves everything as it was (the user simply signs in again).
+// minutes. Check their age before asking the server again, so the person can
+// restart sign-in immediately if their credential has expired.
 const MIN_TOKEN_LIFE_MS = 60_000;
 const MAX_CODE_AGE_FOR_SWITCH_MS = 14 * 60_000;
 
@@ -616,27 +665,32 @@ async function signInForIdToken(lib: GoogleSigninModule) {
   };
 }
 
-// SignIn opens Google's native sign-in sheet, gets an ID token, posts it
-// to /v1/auth/google, and stores the resulting session JWT + display user
-// in SecureStore. Returns the user profile for immediate display.
-//
-// Throws on:
-//   - Expo Go runtime (native module missing — caller should show a hint
-//     toast and tell the user to use a dev client / production APK)
-//   - user cancelled (code SIGN_IN_CANCELLED — caller should swallow)
-//   - Google Play Services unavailable
-//   - DEVELOPER_ERROR (SHA-1 / package mismatch)
-//   - backend rejected the token (Error with the backend's message)
-export async function signInWithGoogle(
-  onDifferentAccount?: DifferentAccountPrompt,
-): Promise<SessionUser> {
+type AcquiredGoogleToken = {
+  idToken: string;
+  subject: string | null;
+  photo: string | null;
+  /** When it arrived, on the phone's clock (requireLiveToken). */
+  receivedAt: number;
+};
+
+function requireGoogleSignin(): GoogleSigninModule {
   const lib = loadGoogleSignin();
   if (!lib) {
     throw new Error(
       "Google sign-in needs a dev client or production APK — it can't run in Expo Go.",
     );
   }
+  return lib;
+}
 
+// Opens Google's account chooser and returns the ID token of the chosen
+// account.
+//
+// Throws on:
+//   - user cancelled (isCancellation(): callers swallow it)
+//   - Google Play Services unavailable
+//   - DEVELOPER_ERROR (SHA-1 / package mismatch)
+async function acquireGoogleToken(lib: GoogleSigninModule): Promise<AcquiredGoogleToken> {
   // Old Android: this rejects with PLAY_SERVICES_NOT_AVAILABLE when Google
   // Play Services is missing or too old. The native side pops Google's own
   // update dialog, but the rejection used to surface as the same generic
@@ -684,53 +738,87 @@ export async function signInWithGoogle(
       "Google didn't return a sign-in credential. Try again.",
     );
   }
+  return { ...google, receivedAt: Date.now() };
+}
 
-  const token = google.idToken;
-  // When the token arrived, on the phone's clock: only elapsed time is read
-  // from it (see requireLiveToken).
-  const receivedAt = Date.now();
+// Gets an ID token from Google, posts it to /v1/auth/google, and stores the
+// resulting session JWT + display user in SecureStore. Returns the user
+// profile for immediate display.
+//
+// Throws what acquireGoogleToken throws, and on:
+//   - Expo Go runtime (native module missing — caller should show a hint
+//     toast and tell the user to use a dev client / production APK)
+//   - backend rejected the token (Error with the backend's message)
+//   - two-step verification is on (SecondStepError)
+export async function signInWithGoogle(
+  onDifferentAccount?: DifferentAccountPrompt,
+): Promise<SessionUser> {
+  const lib = requireGoogleSignin();
+  const google = await acquireGoogleToken(lib);
+  // The same ID token is sent again after a question: it must still have a
+  // minute left.
+  const requireLive = () => requireLiveToken(google.idToken, google.receivedAt);
   const baseUrl = await getBackendUrl();
   // The server asks "different account on this phone?" (signInExchange). On
   // cancel, also revoke the Google selection locally so the next sign-in
   // re-prompts the picker instead of silently reusing the just-picked account.
-  const exchange = await signInExchange({
-    url: `${baseUrl}/v1/auth/google`,
-    // Phase 2: if the local install already minted its default vault locally
-    // (the common case after migration 007 ran), include the registration
-    // block so /v1/auth/google + POST /v1/vaults collapse into a single
-    // round-trip. Mid-onboarding installs (auth before profile) have no vault
-    // yet; the field is omitted and POST /v1/vaults follows after
-    // onboarding/profile. Recomputed per attempt: "start fresh" empties the
-    // ledger between attempts.
-    payload: async () => ({
-      id_token: token,
-      pending_vault_registration: await loadPendingVaultRegistration(),
-    }),
-    onDifferentAccount,
-    onCancelCleanup: async () => {
-      try {
-        await lib.GoogleSignin.signOut();
-      } catch {
-        // already signed out / never signed in — fine
-      }
+  return signInWith(
+    {
+      url: `${baseUrl}/v1/auth/google`,
+      // Phase 2: if the local install already minted its default vault locally
+      // (the common case after migration 007 ran), include the registration
+      // block so /v1/auth/google + POST /v1/vaults collapse into a single
+      // round-trip. Mid-onboarding installs (auth before profile) have no vault
+      // yet; the field is omitted and POST /v1/vaults follows after
+      // onboarding/profile. A fresh install won't use the old vault.
+      payload: async (freshInstall) => ({
+        id_token: google.idToken,
+        pending_vault_registration: freshInstall ? undefined : await loadPendingVaultRegistration(),
+      }),
+      onDifferentAccount,
+      onCancelCleanup: async () => {
+        try {
+          await lib.GoogleSignin.signOut();
+        } catch {
+          // already signed out / never signed in — fine
+        }
+      },
+      beforeSwitch: requireLive,
+      beforeSecondStep: requireLive,
     },
-    // The same ID token is sent again: it must still have a minute left.
-    beforeSwitch: () => requireLiveToken(token, receivedAt),
-  });
-  const body = await authResponseFrom(exchange);
-  // iOS can supply a profile image separately from the token's picture claim.
-  // Use it locally only for the Google identity confirmed by the server.
-  if (
-    !body.user?.picture_url &&
-    google.subject &&
-    google.subject === body.user?.sub &&
-    google.photo &&
-    google.photo.length <= 2048 &&
-    /^https:\/\/\S+$/i.test(google.photo)
-  ) {
-    body.user.picture_url = google.photo;
-  }
-  return applyAuthResponse(body);
+    async (exchange) => {
+      const body = await authResponseFrom(exchange);
+      // iOS can supply a profile image separately from the token's picture claim.
+      // Use it locally only for the Google identity confirmed by the server.
+      if (
+        !body.user?.picture_url &&
+        google.subject &&
+        google.subject === body.user?.sub &&
+        google.photo &&
+        google.photo.length <= 2048 &&
+        /^https:\/\/\S+$/i.test(google.photo)
+      ) {
+        body.user.picture_url = google.photo;
+      }
+      return applyAuthResponse(body);
+    },
+  );
+}
+
+/**
+ * A fresh Google or Apple credential for connecting that account to the one
+ * that is signed in (POST /v1/account/identities/…). Same chooser and same
+ * failures as the sign-ins, so isCancellation() tells a back-out apart.
+ * Call `requireLive` before sending the token again after a question.
+ */
+export async function acquireProviderToken(
+  provider: "google" | "apple",
+): Promise<{ token: string; requireLive: () => void }> {
+  const { idToken, receivedAt } =
+    provider === "google"
+      ? await acquireGoogleToken(requireGoogleSignin())
+      : await acquireAppleToken();
+  return { token: idToken, requireLive: () => requireLiveToken(idToken, receivedAt) };
 }
 
 // Slow-network budget for the ONE call that decides whether sign-in works.
@@ -982,6 +1070,9 @@ function apiRefusal(
   if (typeof body?.reason === "string" && body.reason) extra.reason = body.reason;
   if (typeof body?.email === "string" && body.email) extra.email = body.email;
   if (typeof body?.limit === "string" && body.limit) extra.limit = body.limit;
+  if (Array.isArray(body?.methods)) {
+    extra.methods = body.methods.filter((m): m is string => typeof m === "string");
+  }
   const retryAfterS = retryAfterSeconds(body, headers);
   if (retryAfterS !== undefined) extra.retryAfterS = retryAfterS;
   if (code) return new EmailAuthError(code, status, extra);
@@ -992,12 +1083,8 @@ function apiRefusal(
 // A sign-in reply → the session to install, or the typed failure. `installId`
 // is the id the request was sent for, so a 410 (or a success that clears an
 // earlier one) is recorded against exactly that installation.
-async function authResponseFrom(exchange: {
-  res: Response;
-  body: Record<string, unknown> | null;
-  installId: string;
-}): Promise<AuthResponse> {
-  const { res, body, installId } = exchange;
+async function authResponseFrom(exchange: Exchange): Promise<AuthorizedSignIn> {
+  const { res, body, installId, state } = exchange;
   if (!res.ok) {
     // Non-JSON body (captive portal, proxy error page): the status alone still
     // tells the operator what happened.
@@ -1030,17 +1117,33 @@ async function authResponseFrom(exchange: {
       "200-badbody",
     );
   }
+  if (state.fresh) {
+    const claims =
+      typeof body.session_jwt === "string" ? decodeIdTokenClaims(body.session_jwt) : null;
+    if (
+      claims?.install_id !== state.fresh.id ||
+      typeof body.account_id !== "string" ||
+      !body.account_id ||
+      claims.account_id !== body.account_id
+    ) {
+      throw new SignInFailedError(
+        "server",
+        "Kaata got an unreadable reply. Try again.",
+        "200-badbody",
+      );
+    }
+  }
   // A session issued for this install_id means the server accepts it, so a
   // 410 recorded for it earlier must not keep Account's reset notice up
   // (clearInstallRetired). Best-effort: the sign-in itself has succeeded.
-  if (typeof body.session_jwt === "string" && body.session_jwt !== "") {
+  if (!state.fresh && typeof body.session_jwt === "string" && body.session_jwt !== "") {
     try {
       await clearInstallRetired(installId);
     } catch (err) {
       console.warn("[auth] could not clear the retired-install flag", err);
     }
   }
-  return body as AuthResponse;
+  return { ...(body as AuthResponse), fresh: state.fresh };
 }
 
 // Backend response shape shared by every sign-in endpoint: /v1/auth/google,
@@ -1054,14 +1157,31 @@ type AuthResponse = {
   user: SessionUser & { sub?: string };
 };
 
+type AuthorizedSignIn = AuthResponse & { fresh: FreshInstall | null };
+
 // Shared post-/v1/auth-response handling for every sign-in (Google, Apple and
 // email): persist the session + user, run the once-per-install housekeeping
 // (vault mirror seed, account_bound emission), reconcile the account phone, and
 // register the mesh device key. Extracted so every provider lands the user in
 // an identical signed-in state. Record required recovery before publishing
 // the new session. Profile and mesh housekeeping afterwards is best-effort.
-function applyAuthResponse(body: AuthResponse): Promise<SessionUser> {
-  return mutateLocalSession(() => installAuthResponse(body));
+function applyAuthResponse(body: AuthorizedSignIn): Promise<SessionUser> {
+  return mutateLocalSession(async () => {
+    if (body.fresh) {
+      const { id, oldId, session } = body.fresh;
+      const jwt = await SecureStore.getItemAsync(SESSION_KEY);
+      if (
+        session.bindingVersion !== sessionBindingVersion ||
+        !sameSessionToken(session.jwt, jwt) ||
+        session.accountId !== getAccountIdSync() ||
+        (await getAppMetaInTx(await getDb(), "install_id")) !== oldId
+      ) {
+        throw new SessionChangedError();
+      }
+      await wipeLocalPhone({ keepAppleName: true, keepDevicePrefs: true, freshInstallId: id });
+    }
+    return installAuthResponse(body);
+  });
 }
 
 async function installAuthResponse(body: AuthResponse): Promise<SessionUser> {
@@ -1071,9 +1191,7 @@ async function installAuthResponse(body: AuthResponse): Promise<SessionUser> {
     // that partial profile as a completed setup. Reauthentication after that
     // point must leave the marker intact. Only its matching account uses it.
     const db = await getDb();
-    const self = await db.getFirstAsync(
-      "SELECT 1 FROM users WHERE is_local_self = 1 LIMIT 1",
-    );
+    const self = await db.getFirstAsync("SELECT 1 FROM users WHERE is_local_self = 1 LIMIT 1");
     if (!self) {
       await setAppMetaInTx(db, "onboarding_restore_account", body.account_id);
       // An account returning from deletion also restores retained archives.
@@ -1144,9 +1262,11 @@ async function installAuthResponse(body: AuthResponse): Promise<SessionUser> {
 export async function signInWithApple(
   onDifferentAccount?: DifferentAccountPrompt,
 ): Promise<SessionUser> {
-  const acquired =
-    Platform.OS === "ios" ? await acquireAppleTokenNative() : await acquireAppleTokenWeb();
-  return completeAppleSignIn(acquired, onDifferentAccount);
+  return completeAppleSignIn(await acquireAppleToken(), onDifferentAccount);
+}
+
+function acquireAppleToken(): Promise<AcquiredAppleToken> {
+  return Platform.OS === "ios" ? acquireAppleTokenNative() : acquireAppleTokenWeb();
 }
 
 // The (token, first-auth name, apple sub) triple both acquisition paths
@@ -1305,22 +1425,28 @@ async function completeAppleSignIn(
   // different-account question (keep / wipe / cancel) as Google. Apple has no
   // picker to revoke on cancel, so no cleanup callback. A "start fresh" wipe
   // keeps the name stash (wipeLocalPhone), and displayName is already in hand.
-  const exchange = await signInExchange({
-    url: `${baseUrl}/v1/auth/apple`,
-    payload: () => ({ identity_token: idToken, display_name: displayName || undefined }),
-    onDifferentAccount,
-    beforeSwitch: () => requireLiveToken(idToken, receivedAt),
-  });
-  const body = await authResponseFrom(exchange);
-  // The name reached the backend — drop the one-shot stash. Best-effort: a
-  // local SQLite hiccup here must not fail a sign-in the server has already
-  // accepted (worst case the sub-keyed stash lingers until the next success).
-  try {
-    await setAppMetaInTx(await getDb(), APPLE_NAME_STASH_KEY, "");
-  } catch {
-    /* best-effort */
-  }
-  return applyAuthResponse(body);
+  const requireLive = () => requireLiveToken(idToken, receivedAt);
+  return signInWith(
+    {
+      url: `${baseUrl}/v1/auth/apple`,
+      payload: () => ({ identity_token: idToken, display_name: displayName || undefined }),
+      onDifferentAccount,
+      beforeSwitch: requireLive,
+      beforeSecondStep: requireLive,
+    },
+    async (exchange) => {
+      const body = await authResponseFrom(exchange);
+      // The name reached the backend — drop the one-shot stash. Best-effort: a
+      // local SQLite hiccup here must not fail a sign-in the server has already
+      // accepted (worst case the sub-keyed stash lingers until the next success).
+      try {
+        await setAppMetaInTx(await getDb(), APPLE_NAME_STASH_KEY, "");
+      } catch {
+        /* best-effort */
+      }
+      return applyAuthResponse(body);
+    },
+  );
 }
 
 // ---------- Kaata accounts: email + password (docs/kaata-accounts.md) ----------
@@ -1346,8 +1472,13 @@ export type EmailAuthErrorExtra = {
    * "hour" or "day"). See emailCodeStart for the one case it changes.
    */
   limit?: string;
-  /** different_account: the display email of the account being signed in to. */
+  /**
+   * different_account: the display email of the account being signed in to.
+   * confirm_required: where the code goes, with its middle hidden.
+   */
   email?: string;
+  /** confirm_required: what proves it's them ("password", "email", "authenticator"). */
+  methods?: string[];
 };
 
 /**
@@ -1370,6 +1501,32 @@ export class EmailAuthError extends SignInFailedError {
     this.reason = reason;
     this.status = status;
     this.extra = extra;
+  }
+}
+
+/** The server may have saved a change even though its reply never reached us. */
+export function accountChangeMayHaveSucceeded(err: unknown): boolean {
+  if (!(err instanceof SignInFailedError) || err instanceof EmailAuthError) return false;
+  return (
+    err.stage === "timeout" ||
+    err.stage === "network" ||
+    (err.stage === "server" && /^[25]/.test(err.detail))
+  );
+}
+
+/**
+ * The credential was right, and the account has two-step verification on: a code
+ * from the authenticator app, or a recovery code, comes next. Nothing was
+ * signed in. `finish` sends the same sign-in again with that code and throws
+ * like the sign-ins do; after mfa_invalid_code, a 429 or a lost connection it
+ * can be called again.
+ */
+export class SecondStepError extends EmailAuthError {
+  readonly finish: (code: string) => Promise<SessionUser>;
+  constructor(finish: (code: string) => Promise<SessionUser>) {
+    super("mfa_required", 403);
+    this.name = "SecondStepError";
+    this.finish = finish;
   }
 }
 
@@ -1635,16 +1792,20 @@ async function emailSignInWith(
   password: string,
   onDifferentAccount?: DifferentAccountPrompt,
   state?: SwitchState,
+  mfaCode?: string,
 ): Promise<SessionUser> {
   const baseUrl = await getBackendUrl();
-  const exchange = await signInExchange({
-    url: `${baseUrl}/v1/auth/email/signin`,
-    // The server trims the password, so a pasted one with a stray space works.
-    payload: () => ({ identifier: identifier.trim(), password }),
-    onDifferentAccount,
-    state,
-  });
-  return installEmailSession(await authResponseFrom(exchange));
+  return signInWith(
+    {
+      url: `${baseUrl}/v1/auth/email/signin`,
+      // The server trims the password, so a pasted one with a stray space works.
+      payload: () => ({ identifier: identifier.trim(), password }),
+      onDifferentAccount,
+      state,
+    },
+    async (exchange) => installEmailSession(await authResponseFrom(exchange)),
+    mfaCode,
+  );
 }
 
 // The verifies' retry fallback (§7 "Retry safety"): when the request may
@@ -1653,7 +1814,8 @@ async function emailSignInWith(
 // account was made) can be OUR earlier success whose reply never arrived. A
 // password sign-in with the same email and password settles it before any
 // error is shown, carrying the answer to the different-account question so it
-// is not asked twice. If that is refused as well, the original refusal stands.
+// is not asked twice, and the authenticator code, which this install may use
+// again. If that is refused as well, the original refusal stands.
 async function emailVerify(
   path: string,
   purpose: "signup" | "reset",
@@ -1662,48 +1824,58 @@ async function emailVerify(
   opts: EmailSignInOptions,
 ): Promise<SessionUser> {
   const baseUrl = await getBackendUrl();
-  const exchange = await signInExchange({
-    url: `${baseUrl}${path}`,
-    payload: () => payload,
-    onDifferentAccount: opts.onDifferentAccount,
-    // "Start fresh" resends the same code after erasing the phone: a code that
-    // is about to die would be refused only AFTER the erase. ("Keep" erases
-    // nothing; a dead code there is just the server's invalid_code.)
-    beforeSwitch: async (choice) => {
-      if (choice === "wipe") await requireFreshCode(purpose);
+  let mayHaveLanded = opts.afterTimeout === true;
+  return signInWith(
+    {
+      url: `${baseUrl}${path}`,
+      payload: () => payload,
+      onDifferentAccount: opts.onDifferentAccount,
+      // Ask for a fresh email code before attempting to sign in on a new install.
+      beforeSwitch: async (choice) => {
+        if (choice === "wipe") await requireFreshCode(purpose);
+      },
+      onNoAnswer: () => {
+        mayHaveLanded = true;
+      },
     },
-  });
-  let body: AuthResponse;
-  try {
-    body = await authResponseFrom(exchange);
-  } catch (err) {
-    const mayHaveLanded = exchange.retried || opts.afterTimeout === true;
-    if (
-      mayHaveLanded &&
-      err instanceof EmailAuthError &&
-      (err.reason === "invalid_code" || err.reason === "account_exists")
-    ) {
+    async (exchange, mfaCode) => {
+      if (exchange.retried) mayHaveLanded = true;
+      let body: AuthorizedSignIn;
       try {
-        return await emailSignInWith(
-          fallback.email,
-          fallback.password,
-          opts.onDifferentAccount,
-          exchange.state,
-        );
-      } catch (fallbackErr) {
-        if (fallbackErr instanceof EmailAuthError && fallbackErr.reason === "invalid_credentials") {
-          throw err;
+        body = await authResponseFrom(exchange);
+      } catch (err) {
+        if (
+          mayHaveLanded &&
+          err instanceof EmailAuthError &&
+          (err.reason === "invalid_code" || err.reason === "account_exists")
+        ) {
+          try {
+            return await emailSignInWith(
+              fallback.email,
+              fallback.password,
+              opts.onDifferentAccount,
+              exchange.state,
+              mfaCode,
+            );
+          } catch (fallbackErr) {
+            if (
+              fallbackErr instanceof EmailAuthError &&
+              fallbackErr.reason === "invalid_credentials"
+            ) {
+              throw err;
+            }
+            throw fallbackErr;
+          }
         }
-        throw fallbackErr;
+        throw err;
       }
-    }
-    throw err;
-  }
-  return installEmailSession(body);
+      return installEmailSession(body);
+    },
+  );
 }
 
 // installAuthResponse has already ended any pending code step (every sign-in does).
-async function installEmailSession(body: AuthResponse): Promise<SessionUser> {
+async function installEmailSession(body: AuthorizedSignIn): Promise<SessionUser> {
   const user = await applyAuthResponse(body);
   await noteAccountName(user);
   return user;
@@ -2013,7 +2185,7 @@ const ACCOUNT_REQUEST_TIMEOUT_MS = 30_000;
 // a password change sent twice is answered wrong_password the second time, and
 // a setup code twice invalid_code. A 401 here always means the session ended
 // (wrong passwords are 403), so it is "session_expired" whatever its body says.
-async function accountRequest(
+export async function accountRequest(
   method: "GET" | "POST" | "PUT" | "DELETE",
   path: string,
   payload?: unknown,
@@ -2049,6 +2221,8 @@ async function accountRequest(
 
 /** GET /v1/account/me: how the signed-in account signs in. */
 export type AccountMe = {
+  /** The account ID: eight digits, the same for ever. Null from an older server. */
+  accountNumber: string | null;
   /** The account's display email. */
   email: string;
   /** The proven password sign-in address, null without a password. */
@@ -2068,17 +2242,29 @@ export type AccountMe = {
    * Null when the user must name one (an Apple relay address nobody can read).
    */
   setupEmail: string | null;
+  /** The ways to sign in, "email" being the password, each with the address it proved. */
+  signInMethods: { provider: string; email: string | null }[];
+  /** The one this phone's session came in with. */
+  sessionProvider: string | null;
+  twoStep: { enabled: boolean; recoveryCodesLeft: number };
 };
 
 export async function fetchAccountMe(expectedSession?: SessionSnapshot): Promise<AccountMe> {
   if (expectedSession) await applyForCurrentSession(expectedSession, async () => {});
-  const body = await accountRequest(
-    "GET",
-    "/v1/account/me",
-    undefined,
-    expectedSession?.jwt ?? undefined,
+  return parseAccountMe(
+    await accountRequest("GET", "/v1/account/me", undefined, expectedSession?.jwt ?? undefined),
   );
+}
+
+/** Several /v1/account/* changes answer with the whole account, as the GET does. */
+export function parseAccountMe(body: Record<string, unknown>): AccountMe {
+  const methods: unknown[] = Array.isArray(body.sign_in_methods) ? body.sign_in_methods : [];
+  const mfa = (typeof body.mfa === "object" ? body.mfa : null) as {
+    enabled?: unknown;
+    recovery_codes_left?: unknown;
+  } | null;
   return {
+    accountNumber: stringOrNull(body.account_number),
     email: stringOrNull(body.email) ?? "",
     loginEmail: stringOrNull(body.login_email),
     username: stringOrNull(body.username),
@@ -2090,16 +2276,36 @@ export async function fetchAccountMe(expectedSession?: SessionSnapshot): Promise
     name: stringOrNull(body.name),
     nameExplicit: body.name_explicit === true,
     setupEmail: stringOrNull(body.setup_email),
+    signInMethods: methods.flatMap((item) => {
+      const method = item as { provider?: unknown; email?: unknown } | null;
+      const provider = stringOrNull(method?.provider);
+      return provider ? [{ provider, email: stringOrNull(method?.email) }] : [];
+    }),
+    sessionProvider: stringOrNull(body.session_provider),
+    twoStep: {
+      enabled: mfa?.enabled === true,
+      recoveryCodesLeft: typeof mfa?.recovery_codes_left === "number" ? mfa.recovery_codes_left : 0,
+    },
   };
 }
 
+/** One place the account is signed in. */
 export type AccountDevice = {
+  /** Names this row towards the server. Null for the phone in use. */
+  id: string | null;
   platform: "android" | "ios" | "web" | "unknown";
   current: boolean;
   lastSeenAtMs: number;
   appVersion: string | null;
   provider: "google" | "apple" | "email" | "unknown";
   lastSignInAtMs: number;
+  /** A phone's make and model, when it told the server. */
+  model: string | null;
+  /** A browser session's fixed words (internal/auth/browser_label.go). */
+  browser: string | null;
+  system: string | null;
+  /** How many sign-ins the row stands for. */
+  sessions: number;
 };
 
 function deviceTimestamp(value: unknown): value is number {
@@ -2112,12 +2318,29 @@ function deviceTimestamp(value: unknown): value is number {
 }
 
 /** Only the server can identify this session's installation. Never infer it from a model or date. */
-export async function fetchAccountDevices(session: SessionSnapshot): Promise<AccountDevice[]> {
+export function fetchAccountDevices(session: SessionSnapshot): Promise<AccountDevice[]> {
+  return accountDevices(session, "GET", "/v1/account/devices");
+}
+
+/** Signs out one row, or everything but this phone. Answers with what is left. */
+export function signOutAccountDevices(
+  session: SessionSnapshot,
+  target: { id: string } | { others: true },
+): Promise<AccountDevice[]> {
+  return accountDevices(session, "POST", "/v1/account/devices/sign-out", target);
+}
+
+async function accountDevices(
+  session: SessionSnapshot,
+  method: "GET" | "POST",
+  path: string,
+  payload?: unknown,
+): Promise<AccountDevice[]> {
   if (!session.jwt || !session.accountId) throw new EmailAuthError("session_expired", 401);
   await applyForCurrentSession(session, async () => {});
   let body: Record<string, unknown>;
   try {
-    body = await accountRequest("GET", "/v1/account/devices", undefined, session.jwt);
+    body = await accountRequest(method, path, payload, session.jwt);
   } finally {
     // A late refusal belongs to the old account just as much as a successful reply.
     await applyForCurrentSession(session, async () => {});
@@ -2133,6 +2356,8 @@ export async function fetchAccountDevices(session: SessionSnapshot): Promise<Acc
       last_seen_at_ms: lastSeenAtMs,
       last_sign_in_at_ms: lastSignInAtMs,
       app_version: appVersion,
+      sessions,
+      ...rest
     } = item as Record<string, unknown>;
     if (
       (platform !== "android" &&
@@ -2152,12 +2377,17 @@ export async function fetchAccountDevices(session: SessionSnapshot): Promise<Acc
     )
       throw invalid();
     return {
+      id: current ? null : stringOrNull(rest.id),
       platform,
       current,
       provider,
       lastSeenAtMs,
       lastSignInAtMs,
       appVersion: appVersion ?? null,
+      model: stringOrNull(rest.model),
+      browser: stringOrNull(rest.browser),
+      system: stringOrNull(rest.system),
+      sessions: typeof sessions === "number" && Number.isSafeInteger(sessions) ? sessions : 1,
     };
   });
   if (devices.filter((device) => device.current).length !== 1) throw invalid();
@@ -2175,17 +2405,20 @@ export async function fetchAccountDevices(session: SessionSnapshot): Promise<Acc
  * relay address). When the account's own address is usable the code always
  * goes there, and naming another one is 409 email_fixed. The pending step
  * remembers the account, so another account on this phone never reopens it.
+ * A password at an address the user names is a new way in, so the server may
+ * want to know it's them first (403 confirm_required; can_confirm says this
+ * app can ask).
  */
 export async function passwordSetupStart(
   email: string | null,
   lang: string,
 ): Promise<EmailCodeSent> {
   const address = email?.trim() || null;
-  const body = await accountRequest(
-    "POST",
-    "/v1/account/password/setup/start",
-    address ? { email: address, lang } : { lang },
-  );
+  const body = await accountRequest("POST", "/v1/account/password/setup/start", {
+    ...(address ? { email: address } : {}),
+    lang,
+    can_confirm: true,
+  });
   let accountId: string | null = null;
   try {
     accountId = await getAppMetaInTx(await getDb(), "account_id");
@@ -2688,7 +2921,7 @@ async function postSignInHousekeeping(args: {
         // itself is a signed, independently publishable cutoff in that case.
         retroactiveThroughEventId: last?.transfer_id
           ? "binding"
-          : last?.event_id ?? "00000000-0000-0000-0000-000000000000",
+          : (last?.event_id ?? "00000000-0000-0000-0000-000000000000"),
         vaultId,
       });
     }
@@ -2805,7 +3038,20 @@ async function reconcileAccountPhone(serverPhone: string | null): Promise<void> 
 // best-effort: if the network is down or the session JWT has already
 // expired, we still wipe local state because the user has clearly
 // expressed intent to be signed out.
+let signingOut = 0;
+/** The person is signing out here: the server may end the session before the phone does. */
+export const isSigningOut = () => signingOut > 0;
+
 export async function signOut(): Promise<void> {
+  signingOut++;
+  try {
+    await endSession();
+  } finally {
+    signingOut--;
+  }
+}
+
+async function endSession(): Promise<void> {
   const bindingVersion = sessionBindingVersion;
   const jwt = await SecureStore.getItemAsync(SESSION_KEY);
   if (jwt) {
@@ -3086,6 +3332,8 @@ async function wipeLocalPhone(opts: {
   keepAppleName: boolean;
   /** Only "Switch, start fresh": keep language and date format. */
   keepDevicePrefs?: boolean;
+  /** The install ID the server already accepted when choosing "start fresh". */
+  freshInstallId?: string;
   deletionBaseline?: DeletionCleanupBaseline | null;
 }): Promise<void> {
   // Invalidate every response captured before the wipe, even if it is
@@ -3154,7 +3402,7 @@ async function wipeLocalPhone(opts: {
   // 006 requires it), then rebuild the schema.
   if (!databaseReset) await resetAllLocalData();
   setLocalSelfUserIdCache(null);
-  const id = await ensureInstallId();
+  const id = await ensureInstallId(opts.freshInstallId);
   setInstallIdCache(id);
   await initDb({ installId: id });
   if (appleNameStash) {
@@ -3269,7 +3517,9 @@ async function readCachedSessionUser(): Promise<SessionUser | null> {
   }
 }
 
-export async function getSessionUser(expectedAccountId?: string | null): Promise<SessionUser | null> {
+export async function getSessionUser(
+  expectedAccountId?: string | null,
+): Promise<SessionUser | null> {
   if (expectedAccountId === undefined) return readCachedSessionUser();
   if (!expectedAccountId) return null;
   // Keep the profile read together with its token while sign-in replaces both.
@@ -3303,6 +3553,24 @@ export function cacheSessionPicture(session: SessionSnapshot, picture?: string) 
     };
     await SecureStore.setItemAsync(USER_KEY, JSON.stringify({ ...user, ...update }));
     return update;
+  });
+}
+
+/** The account's address as the server knows it now: connecting or removing a
+ * way to sign in can change it. Only this field is written, as above. */
+export function cacheSessionEmail(session: SessionSnapshot, email: string) {
+  return applyForCurrentSession(session, async () => {
+    if (
+      !session.accountId ||
+      !session.jwt ||
+      decodeIdTokenClaims(session.jwt)?.account_id !== session.accountId
+    )
+      throw new SessionChangedError();
+    const user = await readCachedSessionUser();
+    if (user && user.email !== email) {
+      await SecureStore.setItemAsync(USER_KEY, JSON.stringify({ ...user, email }));
+    }
+    await setAppMetaInTx(await getDb(), ACCOUNT_DISPLAY_EMAIL_KEY, email);
   });
 }
 

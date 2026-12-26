@@ -15,6 +15,7 @@ import { BalanceCheck } from "./BalanceCheck";
 import { customerGroupCopy } from "./CustomerGroups";
 import { EntryHistory } from "./EntryHistory";
 import { PersonLifecycle } from "./PersonLifecycle";
+import { settledListCopy } from "./SettledListChoice";
 import { PersonNotePanel } from "./PersonNotePanel";
 import { SharedAccountStart, SharedTallies } from "./SharedTallies";
 import { WebBillShare } from "./WebBillShare";
@@ -23,7 +24,7 @@ import { workspaceCopy } from "./copy";
 import { canCreateInWebBook, hideWebTotals, limitedWebBook } from "../../lib/web-visibility";
 import { money, sharingBadge, type CurrencyBalance } from "./model";
 import { PHONE, useMedia } from "./use-media";
-import { CardAmount, Icon } from "./WorkspaceUI";
+import { Button, CardAmount, Icon } from "./WorkspaceUI";
 import "./PersonPane.css";
 
 export function PersonPane({
@@ -57,6 +58,8 @@ export function PersonPane({
   onNoteSettled,
   onChanged,
   onLifecycleChanged,
+  onSettled,
+  onShowInSettledList,
 }: {
   ledger: WebLedger;
   person: WebPerson;
@@ -88,6 +91,8 @@ export function PersonPane({
   onNoteSettled: () => void;
   onChanged: () => Promise<void>;
   onLifecycleChanged: () => Promise<void>;
+  onSettled?: () => Promise<void>;
+  onShowInSettledList?: () => void;
 }) {
   const { lang } = useI18n();
   const c = workspaceCopy[lang];
@@ -313,12 +318,18 @@ export function PersonPane({
                 canSettle={canAmend}
                 onPendingChange={onPendingChange}
                 onChanged={onLifecycleChanged}
+                onSettled={onSettled}
               />
             </div>
           </div>
         </details>
       )}
 
+      {onShowInSettledList && (
+        <Button type="button" variant="outline" size="sm" onClick={onShowInSettledList}>
+          {settledListCopy[lang].show}
+        </Button>
+      )}
       {isShared && !limited ? (
         <SharedTallies
           peers={peers}
@@ -332,6 +343,7 @@ export function PersonPane({
           onPrivateDelete={canDelete ? onDeleteEntry : undefined}
           onInvitationCancelled={focusPrivateCustomer}
           onChanged={onChanged}
+          onSettled={onSettled}
         />
       ) : (
         <EntryHistory

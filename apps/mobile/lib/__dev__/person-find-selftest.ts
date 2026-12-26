@@ -95,6 +95,8 @@ type FixturePerson = (typeof people)[number] & {
 };
 let peopleByVault: Map<string | null, FixturePerson[]>;
 let activeVaultsOverride: { id: string; name: string; currency: string }[] | null = null;
+let deletedVaults: { id: string; name: string; currency: string; archived_at: number }[] = [];
+let vaultSwitchFails = false;
 const homeReadScopes: (string | null)[] = [];
 const contactReadRequests: unknown[][] = [];
 let appState = "active";
@@ -619,6 +621,7 @@ const libMocks: Record<string, any> = {
     onLimitedAccessChanged: () => () => {},
     getActiveVaultId: async () => vaultId,
     setActiveVaultId: async (id: string | null) => {
+      if (vaultSwitchFails) throw new Error("fixture switch failed");
       vaultId = id;
     },
   },
@@ -668,7 +671,7 @@ const libMocks: Record<string, any> = {
     },
     listActiveVaults: async () =>
       activeVaultsOverride ?? (vaultId ? [{ id: vaultId, name: "Shop", currency: "AFN" }] : []),
-    listRestorableVaults: async () => [],
+    listRestorableVaults: async () => deletedVaults,
     archivePerson: async (
       id: string,
       expectedScope?: { vaultId: string; accountId: string | null },
@@ -1028,6 +1031,8 @@ function fixture(
   contactsReads = 0;
   permissionRequests = 0;
   activeVaultsOverride = null;
+  deletedVaults = [];
+  vaultSwitchFails = false;
   homeReadScopes.length = 0;
   contactReadRequests.length = 0;
   directoryPeople = [];
@@ -1813,7 +1818,11 @@ async function main() {
   nodes(tree)
     .find((node) => node.props.testID === "home-mode-back")!
     .props.onPress();
-  assert.deepEqual([...routes], ["/"], "A direct Search route can return Home without stack history");
+  assert.deepEqual(
+    [...routes],
+    ["/"],
+    "A direct Search route can return Home without stack history",
+  );
 
   for (const nextPlatform of ["android", "ios"])
     for (const nextRtl of [false, true]) {
@@ -3422,6 +3431,81 @@ async function main() {
     assert.ok(!find("BooksPage"));
     assert.ok(!find("HomeTabBar")!.props.showTransactions);
   }
+
+  // The settings page always shows the open kaata, so Edit in the switcher opens
+  // the chosen one first and goes nowhere when that did not happen.
+  const switcher = () => find("VaultPicker")!.props;
+  const twoKaatas = async () => {
+    fixture(home, "owner");
+    activeVaultsOverride = [
+      { id: "kaata", name: "First", currency: "AFN" },
+      { id: "second-kaata", name: "Second", currency: "AFN" },
+    ];
+    peopleByVault.set("second-kaata", []);
+    await flush();
+  };
+  await twoKaatas();
+  await switcher().onEdit("kaata");
+  assert.deepEqual([...routes], ["/vault/settings"], "the open kaata's settings open at once");
+  assert.equal(toasts.length, 0, "nothing was switched");
+  routes.length = 0;
+  await switcher().onEdit("second-kaata");
+  await flush();
+  assert.equal(vaultId, "second-kaata");
+  assert.deepEqual([...routes], ["/vault/settings"]);
+
+  await twoKaatas();
+  vaultSwitchFails = true;
+  await switcher().onEdit("second-kaata");
+  await flush();
+  assert.equal(vaultId, "kaata");
+  assert.deepEqual([...routes], [], "a failed switch never opens the other kaata's settings");
+  assert.equal(toasts.at(-1)[0], "menu.allKaatas.switchFailed");
+  await switcher().onEdit("no-longer-listed");
+  assert.deepEqual([...routes], []);
+
+  await twoKaatas();
+  let peopleArrive!: () => void;
+  delayedPeople = new Promise((resolve) => (peopleArrive = resolve));
+  const editing = switcher().onEdit("second-kaata");
+  await flush();
+  assert.deepEqual([...routes], [], "the settings wait until Home shows the kaata");
+  homeOwnerFocused = false;
+  dirty = true;
+  await flush();
+  peopleArrive();
+  await editing;
+  await flush();
+  assert.deepEqual(
+    [...routes],
+    [],
+    "a person who left Home meanwhile is not taken to the settings",
+  );
+
+  // The switcher deletes on its own and then asks Home to read again.
+  await twoKaatas();
+  assert.deepEqual(switcher().deleted, []);
+  assert.equal(homeRows().length, people.length);
+  const [first, second] = activeVaultsOverride!;
+  deletedVaults = [{ ...first, archived_at: 1_790_000_000_000 }];
+  activeVaultsOverride = [second];
+  vaultId = "second-kaata";
+  await switcher().onChanged();
+  await flush();
+  assert.equal(switcher().activeVaultId, "second-kaata");
+  assert.equal(homeRows().length, 0, "no customer of the deleted kaata stays on Home");
+  assert.deepEqual(
+    switcher().deleted.map((v: any) => [v.id, v.name, v.archived_at]),
+    [["kaata", "First", 1_790_000_000_000]],
+    "the switcher can tell how long a deleted kaata can still come back",
+  );
+  deletedVaults = [...deletedVaults, { ...second, archived_at: 1_790_000_000_000 }];
+  activeVaultsOverride = [];
+  vaultId = null;
+  await switcher().onChanged();
+  await flush();
+  assert.equal(switcher().activeVaultId, null);
+  assert.equal(byLabel("customers.search"), undefined, "the last kaata leaves an empty Home");
 
   // Existing links and sync notifications select the tab once, never pushing a child route.
   for (const menu of ["profile", "sync"] as const) {

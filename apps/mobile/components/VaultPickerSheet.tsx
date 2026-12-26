@@ -1,44 +1,43 @@
 import { ProtectedModal as Modal } from "./ProtectedModal";
+import { BottomSheet, type SheetAction } from "./BottomSheet";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { SheetBackdrop } from "./SheetBackdrop";
 import { SheetHandle } from "./SheetHandle";
 import { SheetSurface } from "./SheetSurface";
+import { useToast } from "./Toast";
 import { useOverlayAnimation } from "../lib/use-overlay-animation";
 import { useSheetDrag } from "../lib/use-sheet-drag";
 import { Ionicons } from "@expo/vector-icons";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentProps } from "react";
 import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
 import { getCurrencyLabel } from "../lib/currency";
-import { rowDir, textDir, trackingSafe, useIsRTL } from "../lib/direction";
+import { getAppMeta, healActiveVaultId } from "../lib/db";
+import { getActiveVaultIdSyncMaybe, getDb, isLimitedVault, setActiveVaultId } from "../lib/db-tx";
+import { bidiIsolate, rowDir, textDir, trackingSafe, useIsRTL } from "../lib/direction";
 import { fonts } from "../lib/fonts";
 import { t } from "../lib/i18n";
+import { restoreDaysLeft } from "../lib/kaata-deletion";
+import { syncOnce } from "../lib/sync";
 import { icon, radius, ROW_MIN } from "../lib/tokens";
+import { readVaultRole } from "../lib/use-vault-role";
+import { customRoleAllowsAction, readCachedCustomRole } from "../lib/vault-custom-role-policy";
+import { canPerformAction, type VaultAction } from "../lib/vault-roles";
+import { archiveVaultRouted, unarchiveVault } from "../lib/vault-router";
 
-// VaultPickerSheet — focused vault-switcher slider.
+// The kaata switcher, opened from the kaata's name in every tab's header.
 //
-// Phase 7 D-TOP-LEFT-SWITCHER: triggered by tapping the kaata name in the
-// top-LEFT of the home header (per Phase 4 design). The hamburger menu is
-// going away in Phase 7 — vault switching, vault add, and "manage current
-// kaata" navigation all consolidate here, while every other former hamburger
-// entry moves into ProfileSettingsSheet (right-side profile button).
+// Contents (top to bottom): the kaatas with the open one ticked, "Add a Kaata",
+// and the ones I deleted with the days left to restore them. Three dots beside
+// a kaata open its menu: Edit and Delete, or Restore. Whoever may do none of
+// these gets the row alone, as on the web.
 //
-// Contents (top → bottom):
-//   1. Compact title: "KAATAS"
-//   2. Active vault row with filled checkmark + bold name
-//   3. Other non-archived vaults with outline ellipse + regular name
-//   4. "+ Add a Kaata" emphasized row → routes to vault/new
-//   5. Divider
-//   6. "Manage current kaata" row → routes to vault/settings.tsx
-//
-// Wrapper chain mirrors components/BottomSheet.tsx and HamburgerMenuSheet.tsx
-// exactly so the dismiss animation, scrim blur, and Modal lifecycle behave
-// identically. The 220ms chained() defer is critical — without it, tapping
-// "Add a Kaata" or "Manage current kaata" stacks two Modals on Android (the
-// VaultPickerSheet's Modal + the destination route's Stack-modal Modal) and
-// the second renders blank but tappable. See BottomSheet.tsx for the full
-// write-up of that Android Modal-stacking trap.
+// The wrapper chain mirrors components/BottomSheet.tsx so the dismiss animation,
+// scrim blur and Modal lifecycle behave identically. The 220ms chained() defer
+// is critical: without it two Modals stack on Android and the second renders
+// blank but tappable. See BottomSheet.tsx for the full write-up.
 
 const OFFSCREEN = 600;
 const EXIT_DURATION_MS = 220;
@@ -53,24 +52,37 @@ export type VaultPickerItem = {
   archived: boolean;
 };
 
+type Rights = { edit: boolean; remove: boolean };
+
+// The rules of the settings page, for a kaata that is not open.
+async function readRights(vaultId: string, accountId: string | null): Promise<Rights> {
+  // Only the server knows what a limited seat may do, and it is never these.
+  if (isLimitedVault(vaultId)) return { edit: false, remove: false };
+  const me = accountId ?? (await getAppMeta("account_id"));
+  const role = await readVaultRole(vaultId, me);
+  const custom = await readCachedCustomRole(await getDb(), vaultId, me);
+  const allowed = (action: VaultAction) =>
+    canPerformAction(role, action) && (role === "owner" || customRoleAllowsAction(custom, action));
+  return { edit: allowed("vault.rename"), remove: allowed("vault.archive") };
+}
+
 export function VaultPickerSheet(props: {
   visible: boolean;
   activeVaultId: string | null;
+  accountId: string | null;
   vaults: VaultPickerItem[];
-  // D-VAULTPICKER-CLEANUP: archived vaults are no longer rendered inline.
-  // The caller passes the archived-vault count via `archivedCount` (or 0
-  // if none). When >= 1, a compact "Archived (n) >" row appears at the
-  // bottom of the sheet and routes — via `onViewArchived` — to the new
-  // /vault/archived screen, where the list + Restore actions live. The
-  // previous `archivedVaults` + `onRestoreVault` props (the "Show
-  // archived" toggle pattern) were removed.
-  archivedCount?: number;
-  onViewArchived?: () => void;
+  /** The kaatas I can still restore. */
+  deleted: { id: string; name: string; archived_at: number }[];
   onSelectVault: (vaultId: string) => void;
   onAddVault: () => void;
+  /** Opens this kaata's settings. */
+  onEdit: (vaultId: string) => void;
+  /** A kaata was deleted or restored. */
+  onChanged: () => void;
   onDismiss: () => void;
 }) {
   const primary = usePrimary();
+  const toast = useToast();
   const { rendered, opacity, position: translateY } = useOverlayAnimation(props.visible, OFFSCREEN);
   const drag = useSheetDrag(props.visible, translateY, props.onDismiss);
   const isRTL = useIsRTL();
@@ -102,20 +114,114 @@ export function VaultPickerSheet(props: {
     };
   }
 
-  // D-VAULTPICKER-CLEANUP: host hands us pre-filtered active vaults. The
-  // picker no longer knows what "archived" means for any list — archived
-  // vaults live entirely behind the bottom "Archived (n) >" link, which
-  // routes to /vault/archived. Belt-and-suspenders: still filter
+  // The host hands us the open and the deleted kaatas apart. Still filter
   // defensively in case a stale caller wires an unfiltered list.
   const activeVaults = useMemo(() => props.vaults.filter((v) => !v.archived), [props.vaults]);
-  const archivedCount = props.archivedCount ?? 0;
-  const hasArchived = archivedCount > 0;
-  // NOTE: "Manage current kaata" moved OUT of the switcher into ProfileSettingsSheet
-  // (Matee: "make the kaata switcher just the kaata switcher, no settings in it").
 
-  if (!rendered) return null;
+  // Read each time the sheet opens. Until then, or when it fails: no dots.
+  const [rights, setRights] = useState<Record<string, Rights | null>>({});
+  const ids = [...activeVaults, ...props.deleted].map((v) => v.id).join();
+  useEffect(() => {
+    if (!props.visible) return;
+    let current = true;
+    setRights({});
+    void Promise.all(
+      ids
+        .split(",")
+        .map(async (id) => [id, await readRights(id, props.accountId).catch(() => null)] as const),
+    ).then((rows) => {
+      if (current) setRights(Object.fromEntries(rows));
+    });
+    return () => {
+      current = false;
+    };
+  }, [props.visible, ids, props.accountId]);
 
-  return (
+  // `chosen` stays while the menu and the question slide away with its name.
+  const [chosen, setChosen] = useState<{ id: string; name: string; deleted: boolean } | null>(null);
+  const [step, setStep] = useState<"menu" | "delete" | null>(null);
+  useEffect(() => setStep(null), [props.accountId]);
+
+  const working = useRef(false);
+  const [busy, setBusy] = useState(false);
+  async function change(work: () => Promise<string>, failed: string) {
+    if (working.current) return;
+    working.current = true;
+    setBusy(true);
+    try {
+      toast.push(await work(), "success");
+    } catch (err) {
+      if (__DEV__) console.warn("[vault-picker] change failed", err);
+      toast.push(failed, "error");
+    } finally {
+      working.current = false;
+      setBusy(false);
+    }
+  }
+  function changed(id: string) {
+    // Send it now, so that it holds even if the app is closed right after.
+    void syncOnce({ vaultId: id }).catch(() => undefined);
+    props.onChanged();
+  }
+  const remove = (id: string, name: string) =>
+    change(async () => {
+      const wasOpen = getActiveVaultIdSyncMaybe() === id;
+      await archiveVaultRouted(id);
+      // Leave it before Home reads again. It is deleted either way, and Home
+      // also moves on by itself.
+      if (wasOpen) await healActiveVaultId().catch(() => undefined);
+      changed(id);
+      const next = wasOpen && activeVaults.find((v) => v.id === getActiveVaultIdSyncMaybe());
+      return next && next.id !== id
+        ? t("vaultSettings.archive.successSwitched", {
+            old: bidiIsolate(name),
+            name: bidiIsolate(next.name),
+          })
+        : t("vaultSettings.archive.success");
+    }, t("vaultSettings.toast.archiveFailed"));
+  const restore = (id: string, name: string) =>
+    change(async () => {
+      await unarchiveVault(id);
+      if (!getActiveVaultIdSyncMaybe()) await setActiveVaultId(id);
+      changed(id);
+      return t("vaultArchived.restoredToast", { name: bidiIsolate(name) });
+    }, t("vaultArchived.restoreFailed"));
+
+  // What the three dots do, or nothing when there is nothing to offer.
+  function optionsFor(kaata: { id: string; name: string }, deleted: boolean) {
+    const may = rights[kaata.id];
+    if (!may?.remove && (deleted || !may?.edit)) return undefined;
+    return chained(() => {
+      setChosen({ id: kaata.id, name: kaata.name, deleted });
+      setStep("menu");
+    });
+  }
+  const actions: SheetAction[] = [];
+  if (chosen && !chosen.deleted && rights[chosen.id]?.edit)
+    actions.push({
+      label: t("person.sheet.edit"),
+      icon: "create-outline",
+      onPress: () => props.onEdit(chosen.id),
+    });
+  if (chosen && rights[chosen.id]?.remove)
+    actions.push(
+      chosen.deleted
+        ? {
+            label: t("vaultArchived.restoreButton"),
+            icon: "arrow-undo-outline",
+            disabled: busy,
+            onPress: () => void restore(chosen.id, chosen.name),
+          }
+        : {
+            label: t("vaultSettings.confirm.archive.cta"),
+            icon: "trash-outline",
+            destructive: true,
+            disabled: busy,
+            onPress: () => setStep("delete"),
+          },
+    );
+
+  const switcher = rendered ? (
     <Modal
       visible
       transparent
@@ -181,6 +287,7 @@ export function VaultPickerSheet(props: {
                             () => props.onDismiss()
                           : chained(() => props.onSelectVault(v.id))
                       }
+                      onOptions={optionsFor(v, false)}
                       isRTL={isRTL}
                     />
                   );
@@ -195,27 +302,41 @@ export function VaultPickerSheet(props: {
                 onPress={chained(props.onAddVault)}
                 isRTL={isRTL}
                 emphasis
-                isLast={!hasArchived}
+                isLast={!props.deleted.length}
               />
 
-              {/* Compact "Archived (n) >" footer. Only rendered when the caller
-                  reports >= 1 archived vault. Tapping routes to /vault/archived
-                  (the dedicated list + Restore actions). Archived lives here in
-                  the switcher (Matee: "move the archived ones back to the
-                  switcher like it was before"), not on the Account screen. */}
-              {hasArchived ? (
+              {props.deleted.length ? (
                 <>
                   <View style={styles.sectionGap} />
-                  <PickerItem
-                    icon="trash-outline"
-                    iconColor={colors.textMuted}
-                    label={t("menu.allKaatas.archived.view", {
-                      count: archivedCount,
-                    })}
-                    onPress={chained(() => props.onViewArchived?.())}
-                    isRTL={isRTL}
-                    isLast
-                  />
+                  <Text
+                    accessibilityRole="header"
+                    style={[styles.title, styles.deletedTitle, textDir(isRTL), trackingSafe(isRTL)]}
+                  >
+                    {t("vaultArchived.title")}
+                  </Text>
+                  {props.deleted.map((v, i) => {
+                    const days = restoreDaysLeft(v.archived_at);
+                    // It can't be opened, so the row leads to its menu as well.
+                    const options = optionsFor(v, true);
+                    return (
+                      <PickerItem
+                        key={v.id}
+                        icon="trash-outline"
+                        iconColor={colors.textMuted}
+                        label={v.name}
+                        detail={
+                          days > 1
+                            ? t("vaultArchived.daysLeft", { n: days })
+                            : // Past the 30 days, only a Kaata the server never had is still listed.
+                              t(days === 1 ? "vaultArchived.lastDay" : "vaultArchived.onlyHere")
+                        }
+                        onPress={options}
+                        onOptions={options}
+                        isRTL={isRTL}
+                        isLast={i === props.deleted.length - 1}
+                      />
+                    );
+                  })}
                 </>
               ) : null}
             </ScrollView>
@@ -223,6 +344,32 @@ export function VaultPickerSheet(props: {
         </SheetSurface>
       </Animated.View>
     </Modal>
+  ) : null;
+
+  return (
+    <>
+      {switcher}
+      <BottomSheet
+        visible={step === "menu"}
+        title={chosen?.name}
+        actions={actions}
+        onDismiss={() => setStep(null)}
+      />
+      <ConfirmDialog
+        visible={step === "delete"}
+        title={t("vaultSettings.confirm.archive.titleNamed", { name: bidiIsolate(chosen?.name ?? "") })}
+        description={t("vaultSettings.confirm.archive.body")}
+        confirmLabel={t("vaultSettings.confirm.archive.cta")}
+        destructive
+        onConfirm={() => {
+          // It still takes taps while it fades out.
+          if (step !== "delete" || !chosen) return;
+          setStep(null);
+          void remove(chosen.id, chosen.name);
+        }}
+        onCancel={() => setStep(null)}
+      />
+    </>
   );
 }
 
@@ -236,7 +383,12 @@ function PickerItem(props: {
   label: string;
   // The currency list uses the space left by the name, with native ellipsis.
   trailing?: string;
-  onPress: () => void;
+  /** A second line under the name. */
+  detail?: string;
+  onPress?: () => void;
+  /** Shows the three dots. Their own button beside the row, so that a tap on
+   * them never switches the kaata and TalkBack reads both. */
+  onOptions?: () => void;
   isRTL: boolean;
   bold?: boolean;
   emphasis?: boolean;
@@ -248,54 +400,73 @@ function PickerItem(props: {
   selected?: boolean;
 }) {
   const color = props.emphasis ? colors.textEmphasis : colors.textDefault;
+  const more = props.trailing || props.detail;
   return (
-    <Pressable
-      onPress={props.onPress}
-      accessibilityRole="button"
-      accessibilityLabel={props.trailing ? `${props.label}, ${props.trailing}` : props.label}
-      accessibilityState={props.selected != null ? { selected: props.selected } : undefined}
-      style={({ pressed }) => [
-        styles.menuItem,
-        rowDir(props.isRTL),
-        !props.isLast && styles.menuItemDivider,
-        pressed && { backgroundColor: colors.bgMuted },
-      ]}
-    >
-      <Ionicons
-        name={props.icon}
-        size={icon.row}
-        color={props.iconColor ?? color}
-        style={props.isRTL ? { marginLeft: 14 } : { marginRight: 14 }}
-      />
-      <View style={[styles.menuItemTextCol, props.trailing && styles.menuItemNameWithCurrencies]}>
-        <Text
-          style={[
-            styles.menuItemLabel,
-            textDir(props.isRTL),
-            { color },
-            (props.bold || props.emphasis) && { fontFamily: fonts.sansSemi },
-          ]}
-          numberOfLines={1}
+    <View style={[rowDir(props.isRTL), !props.isLast && styles.menuItemDivider]}>
+      <Pressable
+        onPress={props.onPress}
+        disabled={!props.onPress}
+        accessibilityRole="button"
+        accessibilityLabel={more ? `${props.label}, ${more}` : props.label}
+        accessibilityState={props.selected != null ? { selected: props.selected } : undefined}
+        style={({ pressed }) => [
+          styles.menuItem,
+          rowDir(props.isRTL),
+          props.onOptions && (props.isRTL ? { paddingLeft: 0 } : { paddingRight: 0 }),
+          pressed && { backgroundColor: colors.bgMuted },
+        ]}
+      >
+        <Ionicons
+          name={props.icon}
+          size={icon.row}
+          color={props.iconColor ?? color}
+          style={props.isRTL ? { marginLeft: 14 } : { marginRight: 14 }}
+        />
+        <View style={[styles.menuItemTextCol, props.trailing && styles.menuItemNameWithCurrencies]}>
+          <Text
+            style={[
+              styles.menuItemLabel,
+              textDir(props.isRTL),
+              { color },
+              (props.bold || props.emphasis) && { fontFamily: fonts.sansSemi },
+            ]}
+            numberOfLines={1}
+          >
+            {props.label}
+          </Text>
+          {props.detail ? (
+            <Text style={[styles.menuItemDetail, textDir(props.isRTL)]} numberOfLines={1}>
+              {props.detail}
+            </Text>
+          ) : null}
+        </View>
+        {props.trailing ? (
+          <Text
+            style={[styles.menuItemTrailing, { textAlign: props.isRTL ? "left" : "right" }]}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
+            {props.trailing}
+          </Text>
+        ) : null}
+      </Pressable>
+      {props.onOptions ? (
+        <Pressable
+          onPress={props.onOptions}
+          accessibilityRole="button"
+          accessibilityLabel={t("menu.allKaatas.options", { name: props.label })}
+          style={({ pressed }) => [styles.options, pressed && { backgroundColor: colors.bgMuted }]}
         >
-          {props.label}
-        </Text>
-      </View>
-      {props.trailing ? (
-        <Text
-          style={[styles.menuItemTrailing, { textAlign: props.isRTL ? "left" : "right" }]}
-          numberOfLines={1}
-          ellipsizeMode="tail"
-        >
-          {props.trailing}
-        </Text>
+          <Ionicons name="ellipsis-horizontal" size={icon.row} color={colors.textSubtle} />
+        </Pressable>
       ) : null}
-    </Pressable>
+    </View>
   );
 }
 
 // --------------------------------------------------------------------------
-// Styles — mirror components/BottomSheet.tsx + HamburgerMenuSheet.tsx for the
-// outer wrapper chain so the three sheets feel like one consistent surface.
+// Styles — mirror components/BottomSheet.tsx for the outer wrapper chain so the
+// two sheets feel like one consistent surface.
 // --------------------------------------------------------------------------
 
 const styles = StyleSheet.create({
@@ -325,6 +496,7 @@ const styles = StyleSheet.create({
     textTransform: "uppercase",
     letterSpacing: 0.6,
   },
+  deletedTitle: { paddingTop: 14 },
   sectionGap: {
     height: 4,
     backgroundColor: colors.bgMuted,
@@ -332,7 +504,7 @@ const styles = StyleSheet.create({
     marginBottom: 0,
   },
   menuItem: {
-    flexDirection: "row",
+    flex: 1,
     alignItems: "center",
     paddingHorizontal: 20,
     paddingVertical: 14,
@@ -357,6 +529,14 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontFamily: fonts.sansMedium,
   },
+  menuItemDetail: {
+    fontSize: 12,
+    fontFamily: fonts.sansRegular,
+    color: colors.textSubtle,
+    marginTop: 2,
+  },
+  // Wide and as tall as the row, without a hitSlop that would reach into it.
+  options: { width: 56, minHeight: ROW_MIN, alignItems: "center", justifyContent: "center" },
   menuItemTrailing: {
     flex: 1,
     minWidth: 0,

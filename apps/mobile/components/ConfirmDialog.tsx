@@ -41,6 +41,7 @@ export function ConfirmDialog(props: {
   destructive?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
+  onDismiss?: () => void;
   onTertiary?: () => void;
 }) {
   const primary = usePrimary();
@@ -89,10 +90,10 @@ export function ConfirmDialog(props: {
       transparent
       animationType="none"
       statusBarTranslucent
-      onRequestClose={props.onCancel}
+      onRequestClose={props.onDismiss ?? props.onCancel}
     >
       <Animated.View style={[StyleSheet.absoluteFill, { opacity }]}>
-        <SheetBackdrop onDismiss={props.onCancel} />
+        <SheetBackdrop onDismiss={props.onDismiss ?? props.onCancel} />
       </Animated.View>
 
       <View style={styles.center} pointerEvents="box-none">

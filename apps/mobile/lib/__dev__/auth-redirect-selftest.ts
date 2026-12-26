@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import ts from "typescript";
 import { standardPrimary } from "../primary-theme";
+import { redirectSystemPath } from "../../app/+native-intent";
 import type { RecoveryResult } from "../recovery";
 import { hasGoldSignInReturn } from "../sign-in-destination";
 import { compileUI, flattenStyle, mockLoadingComponent } from "./ui-fixture";
@@ -24,10 +25,12 @@ let routes: any[] = [],
   googleAvailable = true,
   appleAvailable = true,
   focused = true,
+  codeWanted = false,
   rtl = false;
 let toasts: unknown[][] = [];
 const meta = new Map<string, string>();
 const jsx = onboardingJSX;
+class SecondStepError extends Error {}
 const mocks: Record<string, any> = {
   "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
   react: {
@@ -76,6 +79,7 @@ const mocks: Record<string, any> = {
     }),
   },
   "../../components/EmailAuthFlow": { EmailAuthFlow: "EmailAuthFlow" },
+  "../../components/SecondStep": { SecondStep: "SecondStep" },
   "../../components/RestoreProgress": {
     RestoreProgress: "RestoreProgress",
     restoreProgressLabel: () => "progress",
@@ -113,16 +117,19 @@ const mocks: Record<string, any> = {
     isCancellation: () => false,
     SignInFailedError: class extends Error {},
     InstallRetiredError: class extends Error {},
+    SecondStepError,
     readEmailFlowPending: async () => null,
     signInWithGoogle: async (guard: any) => {
       assert.equal(typeof guard, "function");
       authCalls++;
+      if (codeWanted) throw new SecondStepError();
       blankSetupVault = false; // The auth response can register the book.
       return { name: "Matee", email: "test@example.com" };
     },
     signInWithApple: async (guard: any) => {
       assert.equal(typeof guard, "function");
       authCalls++;
+      if (codeWanted) throw new SecondStepError();
       blankSetupVault = false;
       return { name: "Matee" };
     },
@@ -186,7 +193,12 @@ new Function(
 function nodes(n: any): any[] {
   return Array.isArray(n) ? n.flatMap(nodes) : n?.props ? [n, ...nodes(n.props.children)] : [];
 }
-function render(redirected = true, emailRoute = false, profileAccountId?: string, returnTo?: string) {
+function render(
+  redirected = true,
+  emailRoute = false,
+  profileAccountId?: string,
+  returnTo?: string,
+) {
   cursor = 0;
   return out.AuthScreen({ redirected, emailRoute, profileAccountId, returnTo });
 }
@@ -211,6 +223,7 @@ function reset() {
   googleAvailable = true;
   appleAvailable = true;
   focused = true;
+  codeWanted = false;
   toasts = [];
   rtl = false;
 }
@@ -451,7 +464,55 @@ async function ninjaMode() {
     "PASS: original ninja icon, translated CTA/loss warning below it, RTL, busy guard and sign-in-only exclusion in EN/FA/PS",
   );
 }
+function appleComesBack() {
+  const open = (path: string) => redirectSystemPath({ path, initial: false });
+  assert.equal(open("kaata://apple-auth#id_token=x&state=y"), null, "expo-web-browser has it");
+  assert.equal(open("kaata://apple-auth#error=user_cancelled_authorize"), null);
+  for (const link of ["kaata://invite/abc", "kaata://t/abc", "kaata://", "/"]) {
+    assert.equal(open(link), link, `${link} still opens`);
+  }
+  console.log("PASS: Apple's way back opens no screen, every other link does");
+}
+// The code after signing in changes nothing about where the sign-in leads.
+async function secondStep() {
+  const accountId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  for (const provider of ["google", "apple", "email"]) {
+    reset();
+    blankSetupVault = true;
+    recovery = { recovered: ["cloud-vault"], failed: [], activeVaultId: "cloud-vault" };
+    codeWanted = true;
+    if (provider === "email") {
+      nodes(await renderEmail(true, accountId))
+        .find((n) => n.type === "EmailAuthFlow")
+        .props.onFailure(new SecondStepError());
+    } else {
+      await signIn(accountId, provider);
+    }
+    const step = nodes(render(true, provider === "email", accountId)).find(
+      (n) => n.type === "SecondStep",
+    );
+    assert.ok(step, provider);
+    assert.deepEqual([routes, [...meta], recoveries, toasts], [[], [], 0, []], "nobody is in yet");
+    await step.props.run(async () => {
+      blankSetupVault = false; // The auth response can register the book.
+      await step.props.onSignedIn({ name: "Matee" });
+    });
+    assert.deepEqual(routes, [
+      ...(provider === "email"
+        ? [{ dismissTo: { pathname: "/sign-in", params: { profileAccountId: accountId } } }]
+        : []),
+      { dismissTo: { pathname: "/people/[accountId]", params: { accountId } } },
+    ]);
+    assert.equal(meta.get("onboarding_auth_method"), provider);
+    assert.equal(recoveries, 1, "the account's kaatas come back");
+    assert.deepEqual(toasts, [["menu.account.signIn.toast", "success"]]);
+  }
+  reset();
+  console.log("PASS: a second step leads where its sign-in would have led");
+}
 async function main() {
+  appleComesBack();
+  await secondStep();
   await ninjaMode();
   settingsSignIn();
   // Apply actions to the installed SDK's actual stack router, including the
@@ -641,13 +702,18 @@ async function main() {
   wrapperReturnTo = undefined;
   for (const openedFromGold of [true, false]) {
     reset();
-    const actions = nodes(await renderEmail(true, undefined, "/pro"))
-      .find((n) => n.type === "EmailAuthFlow");
+    const actions = nodes(await renderEmail(true, undefined, "/pro")).find(
+      (n) => n.type === "EmailAuthFlow",
+    );
     await actions.props.onSignedIn({});
     assert.deepEqual(routes, [{ dismissTo: goldProvider }, { dismissTo: "/pro" }]);
     let state = stackRouter.getInitialState(stackOptions);
     for (const name of [...(openedFromGold ? ["pro"] : []), "sign-in", "auth/email"]) {
-      state = stackRouter.getStateForAction(state, { type: "PUSH", payload: { name } }, stackOptions);
+      state = stackRouter.getStateForAction(
+        state,
+        { type: "PUSH", payload: { name } },
+        stackOptions,
+      );
     }
     for (const { dismissTo } of routes) {
       const pathname = typeof dismissTo === "string" ? dismissTo : dismissTo.pathname;
@@ -657,7 +723,10 @@ async function main() {
         stackOptions,
       );
     }
-    assert.deepEqual(state.routes.map((route: { name: string }) => route.name), ["index", "pro"]);
+    assert.deepEqual(
+      state.routes.map((route: { name: string }) => route.name),
+      ["index", "pro"],
+    );
   }
   const profileAccountId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
   const profileSignIn = { pathname: "/sign-in", params: { profileAccountId } };
@@ -978,10 +1047,13 @@ async function main() {
   nodes(render(true, false, undefined, "/pro"))
     .find((n) => n.props.accessibilityLabel === "onboardingMode.email.title")
     .props.onPress();
-  assert.deepEqual(routes, [{ pathname: "/auth/email", params: { redirected: "1", returnTo: "/pro" } }]);
+  assert.deepEqual(routes, [
+    { pathname: "/auth/email", params: { redirected: "1", returnTo: "/pro" } },
+  ]);
   reset();
-  const goldEmail = nodes(await renderEmail(true, undefined, "/pro"))
-    .find((n) => n.type === "EmailAuthFlow");
+  const goldEmail = nodes(await renderEmail(true, undefined, "/pro")).find(
+    (n) => n.type === "EmailAuthFlow",
+  );
   assert.equal(goldEmail.props.returnTo, "/pro");
   await goldEmail.props.onSignedIn({});
   assert.deepEqual(routes, [

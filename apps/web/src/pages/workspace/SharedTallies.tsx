@@ -88,6 +88,7 @@ type Props = {
   person: WebPerson;
   online: boolean;
   onChanged: () => Promise<void>;
+  onSettled?: () => Promise<void>;
   onInvitationCancelled?: () => void;
   refreshKey?: number;
   onPrivateEdit?: (entry: WebEntry) => void;
@@ -138,6 +139,7 @@ export function SharedTallies({
   person,
   online,
   onChanged,
+  onSettled,
   onInvitationCancelled,
   refreshKey,
   onPrivateEdit,
@@ -288,7 +290,7 @@ export function SharedTallies({
     if (current() && version.current === before) await reload();
   }
 
-  async function mutate(work: (signal: AbortSignal) => Promise<unknown>, cancelling = false) {
+  async function mutate(work: (signal: AbortSignal) => Promise<unknown>, action?: "cancel" | "settle") {
     if (
       !online ||
       loading ||
@@ -303,6 +305,7 @@ export function SharedTallies({
     setError("");
     const controller = new AbortController();
     writeController.current = controller;
+    const cancelling = action === "cancel";
     try {
       await work(controller.signal);
       if (controller.signal.aborted || !current()) return false;
@@ -318,7 +321,10 @@ export function SharedTallies({
         await refreshAfterCancellation();
       } else {
         await reload();
-        if (current()) await input.current.onChanged().catch(() => {});
+        if (current()) {
+          const afterWrite = action === "settle" && onSettled ? onSettled : input.current.onChanged;
+          await afterWrite().catch(() => {});
+        }
       }
       return true;
     } catch (cause) {
@@ -338,8 +344,8 @@ export function SharedTallies({
       if (current()) setBusy(false);
     }
   }
-  const run = (work: (signal: AbortSignal) => Promise<unknown>) => {
-    void mutate(work).catch(() => {});
+  const run = (work: (signal: AbortSignal) => Promise<unknown>, action?: "settle") => {
+    void mutate(work, action).catch(() => {});
   };
 
   const latest = selected === choices.at(-1);
@@ -430,7 +436,7 @@ export function SharedTallies({
               size="sm"
               disabled={unavailable || !!entryType || !!action || !!editingStock}
               onClick={() => {
-                void mutate((signal) => cancelWebInvitation(pendingInvitation, signal), true).catch(
+                void mutate((signal) => cancelWebInvitation(pendingInvitation, signal), "cancel").catch(
                   () => {},
                 );
               }}
@@ -677,7 +683,7 @@ export function SharedTallies({
                 else if (action.kind === "void")
                   run((signal) => voidWebTabEntry(tab!, action.entry.id, signal));
                 else if (action.kind === "settle")
-                  run((signal) => settleWebTab(tab!, settlementID.current!, signal));
+                  run((signal) => settleWebTab(tab!, settlementID.current!, signal), "settle");
                 else run((signal) => closeWebSharedAccount(tab!, signal));
               }}
             />

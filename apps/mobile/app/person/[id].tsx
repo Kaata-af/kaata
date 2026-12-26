@@ -71,6 +71,8 @@ import { WhatsAppMessageEditor } from "../../components/WhatsAppMessageEditor";
 import { TOAST_LIFT, useToast, useToastOffset } from "../../components/Toast";
 import { loadRelationshipAttribution, type EntryAttribution } from "../../lib/attribution";
 import { colors } from "../../lib/colors";
+import { customerPinsKey, hiddenSettledCustomersKey, parseCustomerIds } from "../../lib/customer-list";
+import { isSettledCustomer } from "../../lib/settled-customers";
 import { usePrimary } from "../../lib/primary-theme";
 import {
   getCurrentCurrencyCode,
@@ -80,6 +82,7 @@ import {
   useCurrency,
 } from "../../lib/currency";
 import {
+  getAppMeta,
   getLocalSelf,
   setAppMeta,
   getPerson,
@@ -875,6 +878,11 @@ export default function PersonDetailScreen() {
   }, [revealNotificationTally, entries]);
   const [confirmSettle, setConfirmSettle] = useState(false);
   const settlingRef = useRef(false);
+  const [settledListPrompt, setSettledListPrompt] = useState<string | null>(null);
+  const [settledListPreference, setSettledListPreference] = useState<{ scope: string; hidden: boolean } | null>(null);
+  const settledListSaving = useRef(false);
+  const showSettledListPrompt = settledListPrompt === flowScope;
+  useFocusEffect(useCallback(() => () => setSettledListPrompt(null), []));
   // Hold a single share from language selection through review and upload.
   const [pingEditor, setPingEditor] = useState<ComponentProps<typeof WhatsAppMessageEditor> | null>(
     null,
@@ -1712,6 +1720,7 @@ export default function PersonDetailScreen() {
     !confirmRegenerate &&
     !confirmUnlink &&
     !confirmSettle &&
+    !showSettledListPrompt &&
     !confirmSelectionDelete &&
     !visibleRemovalConfirmation;
   const tallyDirectionEnabled = tallyInteractionEnabled && !selecting;
@@ -1886,6 +1895,19 @@ export default function PersonDetailScreen() {
           : t("person.settle.done"),
         "success",
       );
+      const vault = getActiveVaultIdSyncMaybe();
+      const account = getAccountIdSync();
+      if (vault) {
+        const showChoice = await applyEventMutex.runExclusive(async () => {
+          if (!screenIsCurrent()) return false;
+          const [updated, pins] = await Promise.all([
+            getPerson(id, selectedCurrency, { allCurrencies: true }),
+            getAppMeta(customerPinsKey(account, vault)).catch(() => null),
+          ]);
+          return !!updated && isSettledCustomer(updated) && !parseCustomerIds(pins).has(id);
+        }).catch(() => false);
+        if (showChoice && screenIsCurrent()) setSettledListPrompt(flowScope);
+      }
       await load();
     } catch (err) {
       if (err instanceof TabApiError || err instanceof TabInputError) {
@@ -1917,6 +1939,39 @@ export default function PersonDetailScreen() {
       }
     } finally {
       settlingRef.current = false;
+    }
+  }
+
+  async function saveSettledListChoice(hidden: boolean) {
+    const vault = getActiveVaultIdSyncMaybe();
+    const account = getAccountIdSync();
+    if (!vault || !screenIsCurrent() || settledListSaving.current) return;
+    settledListSaving.current = true;
+    setSettledListPrompt(null);
+    try {
+      const saved = await applyEventMutex.runExclusive(async () => {
+        if (!screenIsCurrent()) return false;
+        const updated = hidden ? await getPerson(id, selectedCurrency, { allCurrencies: true }) : null;
+        if (hidden && (!updated || !isSettledCustomer(updated))) return false;
+        const key = hiddenSettledCustomersKey(account, vault);
+        const next = new Set(parseCustomerIds(await getAppMeta(key)));
+        if (!screenIsCurrent()) return false;
+        if (hidden) next.add(id);
+        else next.delete(id);
+        await setAppMeta(key, JSON.stringify([...next]));
+        return true;
+      });
+      if (!screenIsCurrent()) return;
+      if (!saved) {
+        await load();
+        return;
+      }
+      setSettledListPreference({ scope: flowScope, hidden });
+      await load();
+    } catch {
+      if (screenIsCurrent()) toast.push(t("person.settle.visibility.failed"), "error");
+    } finally {
+      settledListSaving.current = false;
     }
   }
 
@@ -2176,8 +2231,9 @@ export default function PersonDetailScreen() {
         periods,
         writableCurrencies,
         note,
+        hiddenSettled,
       } = await applyEventMutex.runExclusive(async () => {
-        const [allPerson, list, s, enabledCurrencies, openLinks, note] = await Promise.all([
+        const [allPerson, list, s, enabledCurrencies, openLinks, note, hiddenRaw] = await Promise.all([
           getPerson(id, currency, { allCurrencies: true }),
           listEntries(id, currency, { allCurrencies: true }),
           getLocalSelf(),
@@ -2188,6 +2244,7 @@ export default function PersonDetailScreen() {
                 getPersonNoteDetails(vault, id, selfIds),
               )
             : Promise.resolve(null),
+          vault ? getAppMeta(hiddenSettledCustomersKey(account, vault)).catch(() => null) : null,
         ]);
         const rows = allPerson ? personCurrencyRows(allPerson) : [];
         const details = await Promise.all(
@@ -2284,6 +2341,7 @@ export default function PersonDetailScreen() {
             return canWriteSharedTallies(tab?.closed_at == null ? tab : null);
           }),
           note,
+          hiddenSettled: parseCustomerIds(hiddenRaw).has(id),
         };
       });
       if (!current()) return null;
@@ -2300,6 +2358,7 @@ export default function PersonDetailScreen() {
         ),
       });
       setPerson(p);
+      setSettledListPreference({ scope, hidden: hiddenSettled });
       setCustomerNote({ scope, value: note });
       setCurrencyPeriods(periods);
       setEntryCurrencies({ scope, codes: writableCurrencies });
@@ -3874,6 +3933,7 @@ export default function PersonDetailScreen() {
                           !confirmRegenerate &&
                           !confirmUnlink &&
                           !confirmSettle &&
+                          !showSettledListPrompt &&
                           !confirmDeleteFor
                         }
                       >
@@ -4461,6 +4521,14 @@ export default function PersonDetailScreen() {
                         </Pressable>
                       ))
                     : null}
+                  {!searching && !selecting && settledListPreference?.scope === flowScope &&
+                  settledListPreference.hidden && isSettledCustomer(person) ? (
+                    <Button
+                      variant="secondary"
+                      label={t("person.settle.visibility.show")}
+                      onPress={() => void saveSettledListChoice(false)}
+                    />
+                  ) : null}
 
                   {/* Waiting and refused clerk attempts stay on the complete ledger. */}
                   {!searching && !selecting ? (
@@ -5101,17 +5169,20 @@ export default function PersonDetailScreen() {
       />
 
       <ConfirmDialog
-        visible={confirmSettle}
-        title={t("person.settle.confirm.title")}
-        description={`${getCurrencyLabel(settlementTarget?.currency ?? person.currency ?? selectedCurrency)} · ${t(
-          settlementTarget?.financialTab ? "tab.settle.confirm" : "person.settle.confirm.body",
-          {
-            name: person.name,
-          },
-        )}`}
-        confirmLabel={t("person.settle.confirm.cta")}
-        onConfirm={onSettle}
-        onCancel={() => setConfirmSettle(false)}
+        visible={confirmSettle || showSettledListPrompt}
+        title={t(showSettledListPrompt ? "person.settle.visibility.title" : "person.settle.confirm.title")}
+        description={showSettledListPrompt
+          ? t("person.settle.visibility.description")
+          : `${getCurrencyLabel(settlementTarget?.currency ?? person.currency ?? selectedCurrency)} · ${t(
+              settlementTarget?.financialTab ? "tab.settle.confirm" : "person.settle.confirm.body",
+              { name: person.name },
+            )}`}
+        confirmLabel={t(showSettledListPrompt ? "person.settle.visibility.keep" : "person.settle.confirm.cta")}
+        cancelLabel={showSettledListPrompt ? t("person.settle.visibility.hide") : undefined}
+        stacked={showSettledListPrompt}
+        onConfirm={showSettledListPrompt ? () => void saveSettledListChoice(false) : onSettle}
+        onCancel={showSettledListPrompt ? () => void saveSettledListChoice(true) : () => setConfirmSettle(false)}
+        onDismiss={showSettledListPrompt ? () => setSettledListPrompt(null) : undefined}
       />
       <ConfirmDialog
         visible={confirmDeleteFor !== null && canDelete}

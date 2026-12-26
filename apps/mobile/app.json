@@ -11,6 +11,7 @@
       "supportsTablet": true,
       "bundleIdentifier": "af.kaata.app",
       "usesAppleSignIn": true,
+      "associatedDomains": ["applinks:kaata.af"],
       "entitlements": {
         "com.apple.developer.icloud-container-identifiers": ["iCloud.af.kaata.app"],
         "com.apple.developer.ubiquity-container-identifiers": ["iCloud.af.kaata.app"],
@@ -43,6 +44,14 @@
     },
     "android": {
       "package": "af.kaata.app",
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [{ "scheme": "https", "host": "kaata.af", "pathPrefix": "/u/" }],
+          "category": ["BROWSABLE", "DEFAULT"]
+        }
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#000000",
         "foregroundImage": "./assets/android-icon-foreground.png"

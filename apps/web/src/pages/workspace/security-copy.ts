@@ -109,6 +109,8 @@ const en = {
   makeCodes: "Make new codes",
   unsureCodes:
     "We couldn’t tell whether that worked. Your old codes may no longer work, so make new ones before you close this.",
+  unsureEnable:
+    "Two-step verification may already be on. Click Turn on again before leaving so you can save your recovery codes.",
   askTurnOff: "Turn off two-step verification?",
   askTurnOffBody: "Signing in no longer asks for a code, and your recovery codes stop working.",
   setupOver: "This took too long. Close it and start again.",
@@ -235,6 +237,8 @@ export const securityCopy: Record<Lang, Copy> = {
     makeCodes: "ساختن کودهای نو",
     unsureCodes:
       "معلوم نشد که کودهای نو ساخته شد یا نه. شاید کودهای قبلی دیگر کار نکند، پس پیش از بستن، کودهای نو بسازید.",
+    unsureEnable:
+      "شاید تأیید دو مرحله‌ای روشن شده باشد. پیش از رفتن، دوباره «روشن کردن» را بزنید تا کودهای بازیابی را نگه دارید.",
     askTurnOff: "تأیید دو مرحله‌ای خاموش شود؟",
     askTurnOffBody: "برای ورود دیگر کود لازم نیست و کودهای بازیابی هم کار نمی‌کند.",
     setupOver: "وقت این کار تمام شد. آن را ببندید و از نو شروع کنید.",
@@ -356,6 +360,8 @@ export const securityCopy: Record<Lang, Copy> = {
     makeCodes: "نوي کوډونه جوړ کړئ",
     unsureCodes:
       "معلومه نه شوه چې نوي کوډونه جوړ شول که نه. ښايي پخواني کوډونه نور کار ونه کړي، نو تر تړلو مخکې نوي کوډونه جوړ کړئ.",
+    unsureEnable:
+      "ښايي دوه پړاویز تایید چالان شوی وي. تر وتلو مخکې بیا «چالان کړئ» ووهئ چې د بیا رغونې کوډونه وساتئ.",
     askTurnOff: "دوه پړاویز تایید بند کړئ؟",
     askTurnOffBody: "د ننوتلو لپاره به نور کوډ نه پوښتل کېږي او د بیا رغونې کوډونه هم کار نه کوي.",
     setupOver: "د دې کار وخت پای ته ورسېد. ویې تړئ او له سره یې پیل کړئ.",

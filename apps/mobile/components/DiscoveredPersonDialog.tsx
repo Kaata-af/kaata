@@ -290,7 +290,7 @@ export function DiscoveredPersonDialog(props: {
         else props.onAdded(prepared.current || id);
       }}
       onDismiss={props.onDismiss}
-      onAuthRequired={() => router.push("/account")}
+      onAuthRequired={() => router.push("/sign-in")}
     />
   );
 }

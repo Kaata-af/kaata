@@ -113,10 +113,25 @@ let pendingApply = false;
 let pendingUpload = false;
 let missingOffer: import("../recovery").MissingVaultOffer | null = null;
 let liveOpts: any = null;
-const scheduler = load<typeof import("../sync/scheduler")>("../sync/scheduler", {
-  "react-native": {
-    AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
+let refuseSession = false;
+let storedJwt: string | null = "jwt";
+let deletingAccount = false;
+let signingOut = false;
+const notices: string[][] = [];
+const appStateListeners = new Set<(state: string) => void>();
+const AppState = {
+  currentState: "active",
+  addEventListener: (_event: string, fn: (state: string) => void) => {
+    appStateListeners.add(fn);
+    return { remove: () => appStateListeners.delete(fn) };
   },
+};
+const setAppState = (state: string) => {
+  AppState.currentState = state;
+  for (const listener of [...appStateListeners]) listener(state);
+};
+const scheduler = load<typeof import("../sync/scheduler")>("../sync/scheduler", {
+  "react-native": { AppState },
   "expo-network": {
     getNetworkStateAsync: async () => ({
       isConnected: net.connected,
@@ -128,9 +143,17 @@ const scheduler = load<typeof import("../sync/scheduler")>("../sync/scheduler", 
     },
   },
   "../auth": {
-    getSessionJWT: async () => "jwt",
-    clearLocalSession: async () => {},
-    captureCurrentSession: async () => ({ accountId: "account", jwt: "jwt", bindingVersion: 1 }),
+    getSessionJWT: async () => storedJwt,
+    clearLocalSession: async ({ onlyIfJwt }: { onlyIfJwt?: string | null } = {}) => {
+      if (!onlyIfJwt || storedJwt === onlyIfJwt) storedJwt = null;
+    },
+    captureCurrentSession: async () => ({
+      accountId: "account",
+      jwt: storedJwt,
+      bindingVersion: 1,
+    }),
+    hasPendingAccountDeletion: async () => deletingAccount,
+    isSigningOut: () => signingOut,
     applyForCurrentSession: async (_session: unknown, work: () => Promise<void>) => work(),
     SessionChangedError: class extends Error {},
   },
@@ -155,6 +178,7 @@ const scheduler = load<typeof import("../sync/scheduler")>("../sync/scheduler", 
       pulls++;
       if (opts?.retryPending) manualPulls++;
       if (pullGate) await pullGate;
+      if (refuseSession) throw new syncErrors.SessionExpiredError("session expired", "jwt");
       if (pullFails) throw new syncErrors.SyncTransientError(0, null, "offline");
       return { pulled: 0, pendingApply };
     },
@@ -195,6 +219,10 @@ const scheduler = load<typeof import("../sync/scheduler")>("../sync/scheduler", 
   "../tally-media": { notifyTallyMedia() {}, flushTallyMedia: async () => {} },
   "../self-phone-scrub": { ensureSelfPhoneContactsScrubbed: async () => {} },
   "../crash-report": { queueCrashReport() {} },
+  "../../components/Toast": {
+    queuePendingToast: (message: string, kind: string) => notices.push([message, kind]),
+  },
+  "../i18n": { t: (key: string) => key },
 });
 const setNetwork = (connected: boolean) => {
   net.connected = connected;
@@ -361,6 +389,60 @@ async function main() {
       assert.equal(await refresh(), "updated");
     } finally {
       stop();
+    }
+  });
+
+  await test("a session ended elsewhere is said once, and only then", async () => {
+    const notice = [["security.signedOutElsewhere", "info"]];
+    // Runs until the server refuses the token; `meanwhile` is what the phone did
+    // itself while that request was on its way.
+    const refused = async (meanwhile: () => void = () => {}) => {
+      notices.length = 0;
+      storedJwt = "jwt";
+      refuseSession = true;
+      let answer!: () => void;
+      pullGate = new Promise<void>((done) => (answer = done));
+      const stop = scheduler.startSyncScheduler({ accountId: "account" });
+      await advance(10);
+      meanwhile();
+      pullGate = null;
+      answer();
+      await advance(60_000);
+      return stop;
+    };
+    try {
+      (await refused())();
+      assert.equal(storedJwt, null);
+      assert.deepEqual(notices, notice, "said once, however long the scheduler goes on");
+      (await refused(() => (storedJwt = null)))();
+      assert.deepEqual(notices, [], "the person's own sign-out has its own message");
+      (await refused(() => (storedJwt = "another account")))();
+      assert.equal(storedJwt, "another account");
+      assert.deepEqual(notices, [], "another sign-in took over");
+      deletingAccount = true;
+      (await refused())();
+      assert.deepEqual(notices, [], "deleting the account ends the session too");
+      deletingAccount = false;
+      signingOut = true;
+      (await refused())();
+      assert.deepEqual(notices, [], "the server ends the session before this phone does");
+      signingOut = false;
+
+      const stop = await refused(() => setAppState("background"));
+      assert.equal(storedJwt, null);
+      assert.deepEqual(notices, [], "nobody would see it in the background");
+      setAppState("active");
+      assert.deepEqual(notices, notice);
+      setAppState("background");
+      setAppState("active");
+      await advance(60_000);
+      assert.deepEqual(notices, notice, "and it is not repeated");
+      stop();
+    } finally {
+      pullGate = null;
+      refuseSession = deletingAccount = signingOut = false;
+      storedJwt = "jwt";
+      AppState.currentState = "active";
     }
   });
 

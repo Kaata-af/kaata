@@ -295,7 +295,7 @@ const api = load<Api>("../api", {
   "../constants/env": { BACKEND_URL_FALLBACK: BASE },
   "./auth": auth,
   "./db": { getAppMeta: async (key: string) => metaGet(key) },
-  "./device-estimate": { getDeviceEstimate: async () => null },
+  "./device-estimate": { deviceModel: () => undefined, getDeviceEstimate: async () => null },
   "./install-referrer": { getInstallReferrer: async () => undefined },
   "./install-id": installId,
 });
@@ -328,11 +328,9 @@ let resets = 0;
 let resetFails = false;
 let nextSignInError: unknown = null;
 let screenFocused = true;
-let nextFocusEffect: (() => void | (() => void)) | null = null;
-let activeFocusEffect: {
-  run: () => void | (() => void);
-  cleanup: void | (() => void);
-} | null = null;
+type FocusEffect = () => void | (() => void);
+let nextFocusEffects: FocusEffect[] = [];
+let activeFocusEffects: { run: FocusEffect; cleanup: void | (() => void) }[] = [];
 const hardwareBackListeners = new Set<() => boolean>();
 const jsx = onboardingJSX;
 
@@ -389,8 +387,8 @@ const screen = load<{ AuthScreen: (props: AuthScreenProps) => unknown }>(
     "expo-router": {
       Stack: { Screen: "StackScreen" },
       useIsFocused: () => screenFocused,
-      useFocusEffect: (run: () => void | (() => void)) => {
-        nextFocusEffect = run;
+      useFocusEffect: (run: FocusEffect) => {
+        nextFocusEffects.push(run);
       },
       useRouter: () => ({
         replace: (r: unknown) => routes.push(r),
@@ -401,6 +399,8 @@ const screen = load<{ AuthScreen: (props: AuthScreenProps) => unknown }>(
     },
     // The email flow is its own component (selftest:email-auth renders it).
     "../../components/EmailAuthFlow": { EmailAuthFlow: "EmailAuthFlow" },
+    // So is the code after signing in, which can end in a retired install too.
+    "../../components/SecondStep": { SecondStep: "SecondStep" },
     "../../components/RestoreProgress": {
       RestoreProgress: "RestoreProgress",
       restoreProgressLabel: () => "progress",
@@ -431,6 +431,7 @@ const screen = load<{ AuthScreen: (props: AuthScreenProps) => unknown }>(
       // The REAL classes, so the screen's instanceof checks are the shipped ones.
       SignInFailedError: auth.SignInFailedError,
       InstallRetiredError: auth.InstallRetiredError,
+      SecondStepError: auth.SecondStepError,
       signInWithGoogle: async () => {
         throw nextSignInError;
       },
@@ -479,25 +480,22 @@ function nodes(tree: unknown): Node[] {
 
 function render(props: AuthScreenProps = {}): Node[] {
   cursor = 0;
-  nextFocusEffect = null;
+  nextFocusEffects = [];
   const tree = nodes(screen.AuthScreen(props));
   // A native stack keeps covered screens mounted. Focus effects run after
   // commit, clean up on blur, and restart on focus or callback changes.
-  if (!screenFocused || activeFocusEffect?.run !== nextFocusEffect) {
-    activeFocusEffect?.cleanup?.();
-    activeFocusEffect = null;
-    if (screenFocused && nextFocusEffect) {
-      const run: () => void | (() => void) = nextFocusEffect;
-      activeFocusEffect = { run, cleanup: run() };
-    }
-  }
+  const before = activeFocusEffects;
+  const kept = (i: number) => screenFocused && before[i]?.run === nextFocusEffects[i];
+  before.forEach((active, i) => kept(i) || active.cleanup?.());
+  activeFocusEffects = screenFocused
+    ? nextFocusEffects.map((run, i) => (kept(i) ? before[i] : { run, cleanup: run() }))
+    : [];
   return tree;
 }
 
 function freshScreen(): void {
-  activeFocusEffect?.cleanup?.();
-  activeFocusEffect = null;
-  nextFocusEffect = null;
+  activeFocusEffects.forEach((active) => active.cleanup?.());
+  activeFocusEffects = [];
   screenFocused = true;
   hardwareBackListeners.clear();
   slots = [];
@@ -1394,9 +1392,14 @@ test("ConfirmDialog: non-destructive actions are unchanged; a destructive third 
     const guarded = props(true);
     const nodes = renderDialog(guarded);
     assert.ok(
-      nodes.some((node) => Array.isArray(node.props.style) && node.props.style.some(
-        (style: { flexDirection?: string } | undefined) => style?.flexDirection === "column-reverse",
-      )),
+      nodes.some(
+        (node) =>
+          Array.isArray(node.props.style) &&
+          node.props.style.some(
+            (style: { flexDirection?: string } | undefined) =>
+              style?.flexDirection === "column-reverse",
+          ),
+      ),
       "Three actions stack so Cancel remains available on narrow screens",
     );
     press(guarded, "keep");

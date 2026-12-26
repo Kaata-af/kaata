@@ -30,7 +30,7 @@
 	# backend error, handle_errors below serves the SPA instead, so this can never
 	# hard-fail the page (worst case = today's generic preview; the SPA has no
 	# /t/ route, so a tab link then lands on its NotFound).
-	@sharessr path /v/* /v2/* /v3/* /v1/shared/* /t/* /v1/tabs/*
+	@sharessr path /v/* /v2/* /v3/* /v1/shared/* /t/* /v1/tabs/* /u/*
 	handle @sharessr {
 		reverse_proxy https://api.kaata.af {
 			header_up Host api.kaata.af
@@ -47,6 +47,17 @@
 			header_up X-Kaata-Visitor-IP {header.CF-Connecting-IP}
 			header_up X-Kaata-Visitor-Country {header.CF-IPCountry}
 		}
+	}
+
+	# Native profile links need exact JSON responses without redirects or SPA fallbacks.
+	@profile_association {
+		host kaata.af
+		path /.well-known/assetlinks.json /.well-known/apple-app-site-association
+	}
+	handle @profile_association {
+		root * /srv
+		header Content-Type "application/json"
+		file_server
 	}
 
 	# The signed-in workspace needs Google Identity Services only when its public

@@ -128,6 +128,11 @@ export function Privacy() {
               enter in the app is used as your account name.
             </li>
             <li>
+              If you turn on <strong>two-step verification</strong>, we keep the key that your
+              authenticator app uses, encrypted, and your recovery codes only as one-way hashes.
+              Turning it off or deleting your account removes both.
+            </li>
+            <li>
               Every account has an <strong>account ID</strong>, a random number of eight digits that
               you can give to other people or to us when you ask for help. It says nothing about you
               and opens nothing.
@@ -178,6 +183,10 @@ export function Privacy() {
             friends. Existing friends can still find you by name or username. Ninja mode uses no
             account and does not make your local profile searchable. If you later sign in, your
             account's discovery setting applies.
+          </p>
+          <p>
+            Anyone with your profile link or profile QR code can open your public profile in a
+            browser while discovery is enabled. Turning discovery off also hides that web profile.
           </p>
           <p>
             We keep your subscription status and payment details out of the directory. Your

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { colors } from "../colors";
+import { hiddenSettledCustomersKey, homeCustomerSections, parseCustomerIds } from "../customer-list";
+import type { PersonWithBalance } from "../types";
 import { compileUI, flattenStyle, jsx, nodes } from "./ui-fixture";
 
 const language = compileUI("../i18n", {
@@ -183,6 +185,37 @@ for (const locale of ["en", "fa", "ps"] as const) {
   assert.equal(render(false, false, 0), null, "no settled accounts leaves no separator or gap");
   assert.equal(render(false, false, 155).props.children[1].props.count, 155);
 }
+{
+  const customer = (id: string): PersonWithBalance => ({
+    id,
+    name: id,
+    phone: null,
+    created_at: 0,
+    archived_at: null,
+    balance: 0,
+    last_entry_at: null,
+    tab_id: null,
+    tab_closed_at: null,
+    tab_pending: 0,
+    tab_other_joined: 0,
+  });
+  const hidden = customer("hidden");
+  const shown = customer("shown");
+  const active = customer("active");
+  const rows = [hidden, shown, active];
+  const settled = new Set([hidden.id, shown.id]);
+  const preference = parseCustomerIds('["hidden","active",7,null]');
+  assert.notEqual(hiddenSettledCustomersKey("old", "book"), hiddenSettledCustomersKey("new", "book"));
+  assert.notEqual(hiddenSettledCustomersKey("old", "book"), hiddenSettledCustomersKey("old", "other"));
+  assert.deepEqual(homeCustomerSections(rows, new Set(), settled, preference), {
+    activeHomePeople: [active],
+    settledHomePeople: [shown],
+  });
+  assert.deepEqual(homeCustomerSections([hidden], new Set(), settled).settledHomePeople, [hidden]);
+  assert.deepEqual(homeCustomerSections([hidden], new Set(), new Set(), preference).activeHomePeople, [hidden]);
+  assert.deepEqual(homeCustomerSections([hidden], new Set([hidden.id]), settled, preference).activeHomePeople, [hidden]);
+}
+
 console.log(
   "PASS settled history controls: account/tally EN/FA/PS labels, RTL/wrapping/accessibility, disabled guards, one gutter and collapsed account child unmount",
 );

@@ -312,9 +312,10 @@ function withWait(err: EmailAuthError, plain: Key, timed: Key): string {
  * The server's named refusal (an EmailAuthError) as the words a form shows and
  * the field they belong under; null for anything else (a timeout, an outage, a
  * retired install), which the caller words the way every sign-in failure is
- * worded. Covers every error_code of docs/kaata-accounts.md §6.
+ * worded. Covers every error_code of docs/kaata-accounts.md §6. `provider` is
+ * the name of the Google or Apple account the request was about.
  */
-export function accountRefusal(err: unknown): Refusal | null {
+export function accountRefusal(err: unknown, provider = ""): Refusal | null {
   if (!isRefusal(err)) return null;
   const reason = err.reason;
   const detail = err.extra?.reason ?? "";
@@ -392,6 +393,27 @@ export function accountRefusal(err: unknown): Refusal | null {
       return at("form", t("auth.error.accountDeletionExpired"));
     case "session_expired":
       return at("form", t("auth.error.sessionExpired"));
+    case "mfa_invalid_code":
+      return at("code", t("security.wrongCode"));
+    case "mfa_off":
+      return at("form", t("security.setupOver"));
+    case "identity_in_use":
+      return at("form", t("security.identityInUse", { provider }));
+    case "provider_connected":
+      return at("form", t("security.providerConnected", { provider }));
+    case "invalid_token":
+      return at("form", t("security.notConfirmed", { provider }));
+    case "session_method":
+      return at("form", t("security.inUseHere"));
+    case "confirm_required":
+    case "confirm_unavailable":
+      return at("form", t("security.signInAgain"));
+    case "mfa_on":
+    case "mfa_required":
+    case "current_session":
+      return at("form", t("security.outdated"));
+    case "unavailable":
+      return at("form", t("security.unavailable"));
     default:
       return null;
   }
@@ -417,8 +439,8 @@ export function connectionFailureText(err: unknown): string | null {
   return null;
 }
 
-export function accountFailureText(err: unknown): string {
-  const refusal = accountRefusal(err);
+export function accountFailureText(err: unknown, provider = ""): string {
+  const refusal = accountRefusal(err, provider);
   if (refusal) return refusal.text;
   const connection = connectionFailureText(err);
   if (connection) return connection;
@@ -429,4 +451,22 @@ export function accountFailureText(err: unknown): string {
   return typeof failure?.stage === "string" && typeof failure.code === "string"
     ? `${t("account.signin.error")} (${failure.code})`
     : t("account.signin.error");
+}
+
+/** Why Google or Apple could not be connected. Closing their own sheet is not
+ * a failure: ask isCancellation first. */
+export function connectFailureText(err: unknown, provider: string): string {
+  const failure = err as { stage?: unknown; detail?: unknown } | null;
+  switch (failure?.stage) {
+    case "token_expired":
+    case "no_id_token":
+      return t("security.notConfirmed", { provider });
+    case "google_network":
+      return t("security.googleFailed");
+    case "play_services":
+      return t("security.playServices");
+    case "server":
+      if (failure.detail === "apple_unavailable") return t("security.unavailable");
+  }
+  return accountFailureText(err, provider);
 }

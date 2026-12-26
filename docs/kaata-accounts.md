@@ -71,6 +71,14 @@ shared-account confirmation dialog.
 `people_discovery: true` in sync capabilities; the client checks it before creating
 a discovery contact. Deploy the migration/backend before releasing the client.
 
+The mobile profile QR encodes `https://kaata.af/u/<account UUID>`. The native share
+sheet sends the QR image, and **Copy link** copies the address. The web profile shows the Kaata name, username, and
+avatar only for active accounts with discovery on. Turning it off hides that page
+even from someone who kept the link. The in-app scanner also reads older Kaata
+profile codes. The HTTPS route opens directly on supported, updated native builds
+with verified links enabled, and the web page offers **Open in Kaata** for older
+copies of the app. Deploy both `.well-known` association documents with the route.
+
 Direct invitations reuse shared groups and the existing notification inbox and
 join screen. `POST /v1/people/requests {group_id,recipient_account_id}` delivers an
 invitation; `GET /v1/people/requests` lists incoming invitations and
@@ -328,9 +336,10 @@ Inside the sign-in transaction, after the account is resolved:
    from the resolved account and `allow_switch` is not true → roll back everything
    and answer 409 `different_account` with `email` (the resolved account's display
    email). Nothing is written: no account, no link, no code consumed, so the answer to
-   the question can carry the same `mfa_code`. It comes after step 4 on purpose: it
-   names the account, and "start fresh" erases the phone, which must not happen for a
-   sign-in that then fails;
+   the question can carry the same `mfa_code`. The request proves the second factor
+   before the server names the account. With **Start fresh**, the app reserves a new
+   install ID and waits for the server to accept the sign-in under that ID before it
+   erases local data. An expired code leaves the old ledger intact;
 6. delete every other credential of this install (any provider, any account) and
    invalidate the session cache for the install;
 7. bind `installs.account_id`, upsert the credential, read the default vault, commit,
@@ -572,12 +581,18 @@ discovery_enabled, providers: ["google","apple","email"...], name, setup_email}`
   30-day window (heartbeat now keyed on `account_id`, not `account_google_sub`). On
   409 `different_account` the screen's prompt shows old and new emails (old one from
   app_meta `account_display_email`, which sign-out does not clear) with keep / wipe /
-  cancel. Keep → resend with `allow_switch:true`. Wipe → the existing local wipe, a
-  fresh install id, then resend without `current_account_id`. Cancel →
+  cancel. Keep → resend with `allow_switch:true`. Wipe → retry with a fresh install ID
+  and without `current_account_id`. Apply the local wipe only after the server returns
+  a valid session for that install. Cancel →
   `SignInCancelledByUserError`. Google reuses its ID token, Apple its identity token.
 - Retry safety: after a timeout, an `invalid_code` or `account_exists` answer is
   followed by a password sign-in with the same email and password before any error is
   shown.
+- **Second step** (§6.16): every sign-in can throw `SecondStepError`. Nobody is signed
+  in yet; its `finish(code)` sends the same request again with `mfa_code` and may be
+  called again after a wrong code, a 429 or a lost connection. The different-account
+  question keeps its answer, so it is asked once whichever of the two the server asks
+  first.
 - Pending code step: when a start succeeds, app_meta `email_flow_pending` stores
   `{purpose, email, sent_at}` (never the password or code). For 15 minutes the email
   flow reopens on the code step; cleared on success, cancel or expiry.
@@ -612,6 +627,15 @@ discovery_enabled, providers: ["google","apple","email"...], name, setup_email}`
   network; a sign-in that started from home returns to the existing home screen
   (`router.dismissTo`), never a second one.
 
+### lib/account-security.ts
+
+What changes how an account opens (§6.14 to 6.16): connecting and disconnecting Google
+and Apple, confirming who it is, two-step verification and its recovery codes. Every
+call belongs to the session it was made for; an answer that arrives after a sign-out or
+an account switch is discarded. `lib/account-rules.ts` has the words for every refusal.
+The authenticator key and the recovery codes live only in memory: never in a route
+parameter, `app_meta`, a toast, a log line or a crash report.
+
 ### Screens
 
 - **AuthScreen** (onboarding and /sign-in): Google and Apple cards as now, then a
@@ -638,22 +662,35 @@ discovery_enabled, providers: ["google","apple","email"...], name, setup_email}`
   Email, username, password and code fields are LTR in both languages. Results and
   failures go back to AuthScreen (completeSignIn, showSignInFailure, the retired
   notice).
-- **Account settings** shows signed-in users a "Sign-in" section with Email (read-only),
-  "Add email sign-in" for an optional backup (setup start/verify) or "Change
-  password", and Devices. Username editing lives in Edit profile.
-  During backup setup, the screen shows `setup_email`
-  read-only when the server provides it. People using an Apple relay address can
-  verify an address they can access. In a
-  Google or Apple session with a password, a destructive "Remove password" (a
-  ConfirmDialog) calls `DELETE /v1/account/password`. Screens `app/account-password.tsx` and
-  `app/account-username.tsx`, each with `KeyboardAvoidingView behavior="height"
-enabled={Platform.OS === "android"}` around a ScrollView using
-  `useOnboardingKeyboardScroll`, ref + setTimeout(280) focus, toasts on success.
-  `selftest:onboarding-keyboard` checks both files.
-- **Devices** shows local device information immediately. Tap a linked phone,
-  tablet or browser for sign-in details and pull down to refresh the list.
-  Each phone or browser has one entry (§6.13).
-  The screen discards the previous list when the account changes.
+- **components/SecondStep.tsx** takes the place of the choices or the email flow in
+  AuthScreen when a sign-in throws `SecondStepError`. They stay mounted underneath, so
+  Back returns to what was typed.
+- **Security** (`app/account-security.tsx`, one row in Account settings) follows the
+  web's page: the account's address, Google and Apple, password, two-step verification
+  and **active sessions** (`components/AccountSessions.tsx`, §6.13), which can be signed
+  out one by one or all at once. `lib/device-names.ts` turns a session into words.
+  `components/AccountConfirm.tsx` asks who it is when the server answers
+  `confirm_required`, and then makes the change again. After a sign-in with the password
+  that is usually a mailed code. The account-scoped masked address and expiry let the
+  user resume a mailed confirmation after closing the question or reopening Kaata.
+- **Two-step verification** (`app/account-two-step.tsx`) makes the key, reads the first
+  code and shows the recovery codes once. `app_meta.two_step_pending` remembers for 55
+  minutes, without the key, that the user opened the authenticator or copied the key.
+  Reopening Kaata offers the code step and a way to start again.
+- **Password** (`app/account-password.tsx`) sets one or changes it. It shows `setup_email`
+  read-only when the server provides it. People using an Apple relay address verify an
+  address they can open. "Remove password" is on the Security page and needs a Google or
+  Apple session.
+- **Edit profile** holds the username, the account ID (with Copy) and "Let people find
+  me". The same switch is in Account settings; `lib/use-account-me.ts` serves both. People
+  search takes an account ID. Where eight digits can also be a phone number of the
+  shop's country (Germany, Norway), it looks for the number first.
+- Forms with a keyboard (`account-password`, `account-username`, `account-two-step`) use
+  `KeyboardAvoidingView behavior="height" enabled={Platform.OS === "android"}` around a
+  ScrollView with `useOnboardingKeyboardScroll`, and ref + setTimeout(280) for focus.
+  `selftest:onboarding-keyboard` checks them.
+- A signed-in phone sends its model with the check-in (`device_model`), so that its owner
+  recognises it in the list. A signed-out phone sends none.
 - **Profile sheet**, signed out: one "Sign in" row on both platforms → `/sign-in`.
   The dedicated page offers email, Google (when configured) and Apple. All three
   use the same existing-account, recovery and different-account guards. The sheet
@@ -725,8 +762,10 @@ different account; `resolveDefaultVault`; `InvalidateInstall`; the dummy hash un
 busy semaphore; log driver needs `KAATA_ENV=development`; placeholder SMTP values;
 the outbox lease and shutdown bookkeeping.
 Mobile: `selftest:email-auth` (lib/auth functions with fetch mocks; EmailAuthFlow
-steps; the different-account resend; retry fallback; pending step), existing
-selftests' mocks updated, onboarding-keyboard extended, tsc.
+steps; the different-account resend; retry fallback; pending step; the second step of a
+sign-in; every request of lib/account-security.ts), `selftest:account-security` (the
+Security page, the question who it is, turning two-step verification on),
+`selftest:account-devices` (the active sessions), onboarding-keyboard, tsc.
 
 ## 11. Deferred, with the reason
 
@@ -759,8 +798,8 @@ selftests' mocks updated, onboarding-keyboard extended, tsc.
   mail.kaata.af is registered with Apple's private email relay service (the Apple
   developer account holder can do it). Until then such an account names the
   first-password address itself, a session thief could name their own (from an older
-  phone app, §6.15), and the only notice goes to that address. Account → Sign-in shows
-  the sign-in address, and Remove password (§6.12) is the way out.
+  phone app, §6.15), and the only notice goes to that address. Account settings →
+  Security shows the sign-in address, and Remove password (§6.12) is the way out.
 - **Live sockets on another server.** Signing out, a reset and a password change
   close the live connections of the sessions they end, in the process that handles
   the request. With more than one backend, the others keep theirs until the next

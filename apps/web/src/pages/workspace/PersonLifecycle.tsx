@@ -101,6 +101,7 @@ export function PersonLifecycle({
   canSettle,
   onChanged,
   onPendingChange,
+  onSettled,
 }: {
   ledger: WebLedger;
   person: WebPerson;
@@ -108,6 +109,7 @@ export function PersonLifecycle({
   canSettle: boolean;
   onChanged: () => Promise<void> | void;
   onPendingChange?: (pending: boolean) => void;
+  onSettled?: () => Promise<void>;
 }) {
   const { lang } = useI18n();
   const c = copy[lang];
@@ -169,7 +171,7 @@ export function PersonLifecycle({
         "success",
       );
       await Promise.resolve()
-        .then(onChanged)
+        .then(action.kind === "settle" && onSettled ? onSettled : onChanged)
         .catch(() => {});
     } catch (cause) {
       if (!current()) return;

@@ -26,6 +26,7 @@ const settingsAtoms = compileUI("../../components/SettingsScreen", {
   },
   "../lib/fonts": { fonts: settingsFonts },
   "../lib/i18n": { t: (key: string) => key },
+  "../lib/tokens": { typography: { bodySm: {} } },
 });
 
 const goldRing = compileUI("../../components/ProfileGoldRing", {

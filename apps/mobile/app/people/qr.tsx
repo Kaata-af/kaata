@@ -1,7 +1,15 @@
 import { CameraView, useCameraPermissions } from "expo-camera";
+import { setStringAsync } from "expo-clipboard";
 import * as Network from "expo-network";
 import { useIsFocused, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentRef,
+} from "react";
 import {
   AppState,
   Linking,
@@ -16,7 +24,12 @@ import { LoadingIndicator } from "../../components/LoadingIndicator";
 import { Button } from "../../components/Button";
 import { PeopleScreen } from "../../components/PeopleScreen";
 import { ScreenHeader } from "../../components/SettingsScreen";
-import { applyForCurrentSession, captureCurrentSession, fetchAccountMe } from "../../lib/auth";
+import {
+  applyForCurrentSession,
+  captureCurrentSession,
+  fetchAccountMe,
+  type SessionSnapshot,
+} from "../../lib/auth";
 import { colors } from "../../lib/colors";
 import { getSessionAccountIdSync, onAccountIdentityChanged } from "../../lib/db-tx";
 import { rowDir, textDir, useIsRTL } from "../../lib/direction";
@@ -101,10 +114,19 @@ export default function PeopleQrScreen() {
 }
 
 function MyPeopleQr({ accountId, rtl }: { accountId: string; rtl: boolean }) {
+  const navigation = useNavigation();
   const { width } = useWindowDimensions();
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<"loading" | "visible" | "hidden" | "failed">("loading");
+  const [pendingAction, setPendingAction] = useState<"share" | "copy" | null>(null);
+  const [feedback, setFeedback] = useState<
+    "peopleQr.shareFailed" | "invite.copy.done" | "invite.copy.unavailable" | null
+  >(null);
+  const actionPending = useRef(false);
+  const verifiedSession = useRef<SessionSnapshot | null>(null);
+  const qrView = useRef<ComponentRef<typeof View>>(null);
   const code = encodePeopleQr(accountId);
+  const size = Math.min(224, width - 80);
 
   useEffect(() => {
     let alive = true;
@@ -115,15 +137,79 @@ function MyPeopleQr({ accountId, rtl }: { accountId: string; rtl: boolean }) {
       if (!current() || session.accountId !== accountId) return;
       const { discoveryEnabled } = await fetchAccountMe(session);
       await applyForCurrentSession(session, async () => {
-        if (current()) setStatus(discoveryEnabled ? "visible" : "hidden");
+        if (!current()) return;
+        verifiedSession.current = discoveryEnabled ? session : null;
+        setStatus(discoveryEnabled ? "visible" : "hidden");
       });
     })().catch(() => {
       if (current()) setStatus("failed");
     });
     return () => {
       alive = false;
+      verifiedSession.current = null;
     };
   }, [accountId, attempt, code]);
+
+  async function handleCode(action: "share" | "copy") {
+    const session = verifiedSession.current;
+    const view = qrView.current;
+    const current = () =>
+      qrView.current === view &&
+      verifiedSession.current === session &&
+      navigation.isFocused() &&
+      getSessionAccountIdSync() === accountId &&
+      AppState.currentState === "active";
+    if (!code || !view || !session || actionPending.current || !current()) return;
+    actionPending.current = true;
+    setPendingAction(action);
+    setFeedback(null);
+    let discard: (() => void) | undefined;
+    try {
+      const { discoveryEnabled } = await fetchAccountMe(session);
+      if (!current()) return;
+      if (!discoveryEnabled) {
+        verifiedSession.current = null;
+        setStatus("hidden");
+        return;
+      }
+      if (action === "copy") {
+        await applyForCurrentSession(session, async () => {
+          if (!current()) return;
+          const copied = await setStringAsync(code);
+          if (current()) setFeedback(copied ? "invite.copy.done" : "invite.copy.unavailable");
+        });
+        return;
+      }
+      const { captureRef, releaseCapture } = await import("react-native-view-shot");
+      const { isAvailableAsync, shareAsync } = await import("expo-sharing");
+      if (!(await isAvailableAsync())) throw new Error("Sharing is unavailable");
+      if (!current()) return;
+      const uri = await captureRef(view, { format: "png", result: "tmpfile" });
+      discard = () => releaseCapture(uri);
+      let handoff: Promise<void> | undefined;
+      await applyForCurrentSession(session, async () => {
+        if (current()) {
+          handoff = shareAsync(uri, {
+            mimeType: "image/png",
+            UTI: "public.png",
+            dialogTitle: t("peopleQr.share"),
+          });
+        }
+      });
+      if (handoff) {
+        // The receiver may still need to read the file after the chooser returns.
+        discard = undefined;
+        await handoff;
+      }
+    } catch {
+      if (current())
+        setFeedback(action === "copy" ? "invite.copy.unavailable" : "peopleQr.shareFailed");
+    } finally {
+      discard?.();
+      actionPending.current = false;
+      if (qrView.current === view) setPendingAction(null);
+    }
+  }
 
   if (!code) return <QrMessage rtl={rtl}>{t("peopleQr.loadFailed")}</QrMessage>;
   if (status === "loading") return <LoadingIndicator color={colors.textEmphasis} />;
@@ -146,16 +232,50 @@ function MyPeopleQr({ accountId, rtl }: { accountId: string; rtl: boolean }) {
     );
   return (
     <View style={styles.panel}>
-      <View accessible accessibilityRole="image" accessibilityLabel={t("peopleQr.codeLabel")}>
+      <View
+        ref={qrView}
+        collapsable={false}
+        accessible
+        accessibilityRole="image"
+        accessibilityLabel={t("peopleQr.codeLabel")}
+      >
         <QRCode
           value={code}
-          size={Math.min(224, width - 80)}
-          quietZone={16}
+          size={size}
+          quietZone={Math.ceil(size / 7)}
           color="#000000"
           backgroundColor="#ffffff"
         />
       </View>
       <QrMessage rtl={rtl}>{t("peopleQr.showHint")}</QrMessage>
+      <View style={[styles.modes, styles.actions, rowDir(rtl)]}>
+        <View style={styles.mode}>
+          <Button
+            label={t("peopleQr.share")}
+            icon="share-outline"
+            wrapLabel
+            disabled={pendingAction === "copy"}
+            loading={pendingAction === "share"}
+            onPress={() => handleCode("share")}
+          />
+        </View>
+        <View style={styles.mode}>
+          <Button
+            label={t("invite.copy")}
+            variant="secondary"
+            icon="copy-outline"
+            wrapLabel
+            disabled={pendingAction === "share"}
+            loading={pendingAction === "copy"}
+            onPress={() => handleCode("copy")}
+          />
+        </View>
+      </View>
+      {feedback && (
+        <QrMessage rtl={rtl} alert={feedback !== "invite.copy.done"}>
+          {t(feedback)}
+        </QrMessage>
+      )}
     </View>
   );
 }
@@ -268,6 +388,7 @@ function QrMessage({ rtl, alert, children }: { rtl: boolean; alert?: boolean; ch
 const styles = StyleSheet.create({
   content: { paddingHorizontal: 24, paddingVertical: 24, gap: 24 },
   modes: { gap: 10 },
+  actions: { alignSelf: "stretch" },
   mode: { flex: 1 },
   panel: { gap: 18, alignItems: "center" },
   message: { ...typography.body, color: colors.textSubtle },

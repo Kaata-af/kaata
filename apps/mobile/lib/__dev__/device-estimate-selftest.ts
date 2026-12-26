@@ -28,7 +28,7 @@ const expected = (kind: Estimate["device_id_kind"], id: string): Estimate => ({
   device_id_hash: digest(`kaata-device:v1:${kind}:${id}`),
 });
 
-function fixture(platform = "android", expoGo = false) {
+function fixture(platform = "android", expoGo = false, native: object = {}) {
   let value: unknown = platform === "android" ? ANDROID_ID : IOS_ID;
   let nativeError = false;
   let hashError = false;
@@ -42,7 +42,7 @@ function fixture(platform = "android", expoGo = false) {
     return value;
   };
   const mocks = {
-    "react-native": { Platform: { OS: platform } },
+    "react-native": { Platform: { OS: platform, ...native } },
     "./expo-go": { IS_EXPO_GO: expoGo },
     "expo-application": {
       getAndroidId: read,
@@ -202,6 +202,42 @@ async function main() {
     }
   });
 
+  await check("a phone is named by its brand and model, in characters the server keeps", () => {
+    const name = (Brand: unknown, Model: unknown) =>
+      fixture("android", false, { constants: { Brand, Model } }).helper.deviceModel();
+    for (const [brand, model, shown] of [
+      ["Xiaomi", "2201117TG", "Xiaomi 2201117TG"],
+      ["samsung", "SM-A125F", "Samsung SM-A125F"],
+      ["motorola", "motorola edge 40", "Motorola edge 40"],
+      ["Nokia", "nokia  C21 Plus ", "Nokia C21 Plus"],
+      ["OnePlus", "Nord (CE) 2.0+/5G_x", "OnePlus Nord (CE) 2.0+/5G_x"],
+      ["Tecno", "گوشی احمد 7📱", "Tecno 7"],
+      ["سامسونگ", "SM-A125F", "SM-A125F"],
+      ["", "Pixel 7", "Pixel 7"],
+      ["Itel", null, "Itel"],
+      ["گوشی", "📱", undefined],
+      [null, null, undefined],
+    ]) {
+      assert.equal(name(brand, model), shown, `${brand} / ${model}`);
+    }
+    const long = name("Brand", "x".repeat(80))!;
+    assert.equal(long, `Brand ${"x".repeat(54)}`);
+    assert.equal(long.length, 60);
+  });
+
+  await check("an iPhone or iPad says only that, and a name is never worth an error", () => {
+    assert.equal(fixture("ios", false, { isPad: false }).helper.deviceModel(), "iPhone");
+    assert.equal(fixture("ios", false, { isPad: true }).helper.deviceModel(), "iPad");
+    assert.equal(fixture("web").helper.deviceModel(), undefined);
+    assert.equal(fixture("android").helper.deviceModel(), undefined, "no constants at all");
+    const broken = {
+      get Model() {
+        throw new Error("synthetic native failure");
+      },
+    };
+    assert.equal(fixture("android", false, { constants: broken }).helper.deviceModel(), undefined);
+  });
+
   await check("a hung native lookup or digest has a short deadline and retries later", async () => {
     const native = fixture("ios");
     const hashing = fixture();
@@ -232,11 +268,15 @@ async function main() {
         signal: AbortSignal | null | undefined;
       }[] = [];
       let metadata: Estimate | null = expected("android_id", ANDROID_ID);
+      let jwt: string | null = "session.fixture";
       const api = load<Api>("../api", {
         "../constants/env": { BACKEND_URL_FALLBACK: "https://backend.invalid" },
-        "./auth": { getSessionJWT: async () => "session.fixture", InstallRetiredError: Error },
+        "./auth": { getSessionJWT: async () => jwt, InstallRetiredError: Error },
         "./db": { getAppMeta: async () => null },
-        "./device-estimate": { getDeviceEstimate: async () => metadata },
+        "./device-estimate": {
+          deviceModel: () => "Samsung SM-A125F",
+          getDeviceEstimate: async () => metadata,
+        },
         "./install-referrer": {
           getInstallReferrer: async (id: string) =>
             id === "installation-before-reset"
@@ -265,6 +305,7 @@ async function main() {
           usage_entries_created: 3,
           device_id_hash: "caller-cannot-override",
           device_id_kind: "caller-cannot-override",
+          device_model: "caller-cannot-override",
           install_referrer_source: "caller-cannot-override",
           install_referrer_link: "caller-cannot-override",
         };
@@ -274,6 +315,7 @@ async function main() {
         assert.equal(requests[0].body.install_referrer_source, "organic_posts");
         assert.equal(requests[0].body.install_referrer_link, "eid-video");
         assert.equal(requests[0].headers.Authorization, "Bearer session.fixture");
+        assert.equal(requests[0].body.device_model, "Samsung SM-A125F");
         assert.ok(requests[0].signal instanceof AbortSignal);
         assert.deepEqual(
           {
@@ -297,6 +339,10 @@ async function main() {
         assert.ok(!("install_referrer_link" in requests[1].body));
         await api.checkIn({ ...payload, installed_at_unix_ms: undefined });
         assert.ok(!("install_referrer_source" in requests[2].body));
+        jwt = null;
+        await api.checkIn(payload);
+        assert.equal(requests[3].headers.Authorization, undefined);
+        assert.ok(!("device_model" in requests[3].body), "a signed-out phone names no model");
       } finally {
         globalThis.fetch = oldFetch;
       }

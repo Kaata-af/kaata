@@ -281,6 +281,17 @@ test("recent ordering uses current business dates, new-contact creation, and exp
   assert.equal(rows[0].relationship_id, "older", "sorting must not mutate its source");
 });
 
+test("hidden settled customers remain searchable and reappear when the account reopens", () => {
+  const hidden = person("hidden", { name: "Ahmad", phone_e164: "+93700000000", is_settled: true });
+  const shown = person("shown", { is_settled: true });
+  const options = { hiddenSettledIds: new Set(["hidden"]) };
+  assert.deepEqual(peopleInView([hidden, shown], new Map(), "", "all", "en", options), [shown]);
+  assert.deepEqual(peopleInView([hidden], new Map(), "Ahmad", "all", "en", options), [hidden]);
+  assert.deepEqual(peopleInView([hidden], new Map(), "۷۰۰", "all", "fa", options), [hidden]);
+  const reopened = { ...hidden, is_settled: false };
+  assert.deepEqual(peopleInView([reopened], new Map(), "", "all", "en", options), [reopened]);
+});
+
 test("equal activity uses localized numeric names and stable user identity", () => {
   const rows = [
     person("ten", { name: "دکان ۱۰", created_at: 100 }),

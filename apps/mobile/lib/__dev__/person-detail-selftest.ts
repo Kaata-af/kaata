@@ -455,6 +455,8 @@ const mocks: Record<string, any> = {
   },
   "../../lib/attribution": { loadRelationshipAttribution: async () => new Map() },
   "../../lib/colors": require("../colors"),
+  "../../lib/customer-list": require("../customer-list"),
+  "../../lib/settled-customers": require("../settled-customers"),
   "../../lib/primary-theme": { usePrimary: () => standardPrimary },
   "../../lib/person-note": {
     getPersonNote: async (vault: string, customer: string) =>
@@ -498,6 +500,7 @@ const mocks: Record<string, any> = {
     ],
   },
   "../../lib/db": {
+    getAppMeta: async () => null,
     getPerson: async (...args: any[]) => {
       personReads.push(args);
       return person;
@@ -1968,7 +1971,7 @@ async function inlineSearchScopeTests() {
   assert.equal(find("BalanceCheck"), undefined);
   assert.equal(shares.length, 0);
   assert.equal(settledWrites.length, 0);
-  const transfer = () =>
+  const convertBalance = () =>
     find("OverflowMenu")!.props.actions.find((action: any) => action.icon === "swap-horizontal-outline");
   fixture();
   entries[0].transfer_id = "paired";
@@ -1982,10 +1985,15 @@ async function inlineSearchScopeTests() {
   const hawala = tallies().find((row) => row.props.entry.id === "new-rice")!;
   assert.equal(hawala.props.onLongPress, undefined, "No edits on a single-account hawala");
   assert.equal(hawala.props.onToggleSelection, undefined, "Bulk deletion excludes hawalas");
-  assert.equal(transfer(), undefined, "Transfers are in the tally's Show more section");
+  convertBalance().onPress();
+  assert.deepEqual(routes.at(-1), {
+    pathname: "/transfer",
+    params: { convert: "person", returnTo: "person", currency: selectedCurrency },
+  }, "the customer menu opens a conversion for this balance");
   fixture(true);
+  link.group_id = "shared-group";
   await flush();
-  assert.equal(transfer(), undefined, "Shared customers cannot initiate private transfers");
+  assert.equal(convertBalance(), undefined, "Shared customers cannot initiate private conversions");
 
   const actionSheet = () =>
     nodes(tree).find((node) => node.type === "BottomSheet" && node.props.visible);

@@ -8,6 +8,28 @@ export type DeviceEstimate = {
   device_id_kind: "android_id" | "ios_idfv";
 };
 
+/** This phone's name in the list of sessions, such as "Samsung SM-A125F". The
+ * server drops a name with other characters or more than 60 of them. */
+export function deviceModel(): string | undefined {
+  try {
+    if (Platform.OS === "ios") return Platform.isPad ? "iPad" : "iPhone";
+    if (Platform.OS !== "android") return undefined;
+    const { Brand, Model } = Platform.constants;
+    const [brand, model] = [Brand, Model].map((name) => (name ?? "").trim());
+    const named = model.toLowerCase().startsWith(brand.toLowerCase());
+    const name = (named ? model : `${brand} ${model}`)
+      .replace(/[^A-Za-z0-9\s()+._/-]/g, "")
+      .replace(/\s+/g, " ")
+      .replace(/^[^A-Za-z0-9]+/, "")
+      .slice(0, 60)
+      .trim();
+    return name ? name[0].toUpperCase() + name.slice(1) : undefined;
+  } catch {
+    // A name is never worth a failed check-in.
+    return undefined;
+  }
+}
+
 // This is optional analytics: a slow native call must not hold up check-in.
 const LOOKUP_TIMEOUT_MS = 500;
 

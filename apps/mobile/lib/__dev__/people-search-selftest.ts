@@ -151,6 +151,15 @@ async function main() {
   assert.equal(api.peopleSearchQuery("۰۰۹۳۷۰۰۱۲۳۴۵۶", "US"), "+93700123456");
   assert.equal(api.peopleSearchQuery("+61 412 345 678", "AF"), "+61412345678");
   assert.equal(api.peopleSearchQuery("j".repeat(81)), "");
+  // An account ID, as the app writes it, as it copies it, and as people type it.
+  for (const typed of ["4821 9073", "48219073", "4821-9073", " ۴۸۲۱  ۹۰۷۳ ", "٤٨٢١٩٠٧٣"])
+    assert.equal(api.peopleSearchQuery(typed, "AF"), "48219073", typed);
+  // Whatever can be a phone number stays one: eight digits in the Emirates or in
+  // Germany, a country code, a leading zero, a digit more or fewer.
+  assert.equal(api.peopleSearchQuery("4821 9073", "AE"), "+97148219073");
+  assert.equal(api.peopleSearchQuery("4821 9073", "DE"), "+4948219073");
+  for (const typed of ["+4821 9073", "0482 1907", "7001 23456", "070 012 34", "4821 907"])
+    assert.ok(api.peopleSearchQuery(typed, "AF").startsWith("+"), typed);
 
   const matchingCustomers = [
     { id: "a", phone: "0700123456" },
@@ -175,6 +184,14 @@ async function main() {
     0,
     "a shared number cannot identify one ledger",
   );
+  const byAccountId = api.matchDirectoryCustomers(
+    [{ id: "a", phone: "+9348219073" }, { id: "b" }],
+    { ...page, existingPersonIds: { [accountB]: "b" } },
+    "book",
+    "48219073",
+  );
+  assert.equal(byAccountId.directoryPhone, undefined, "an account ID is nobody's phone number");
+  assert.deepEqual([...byAccountId.onKaataPersonIds], ["b"]);
   const linked = api.matchDirectoryCustomers(
     matchingCustomers,
     { ...page, existingPersonIds: { [accountB]: "b" } },
@@ -197,11 +214,13 @@ async function main() {
   let query = "John";
   let enabled = true;
   let allowPreview = false;
+  let country: string | undefined;
   const render = () =>
     hooks.render(() => ({
       type: "result",
       props: api.usePeopleSearch(query, enabled, {
         allowPreview,
+        country,
         customers: [{ id: "server-linked-john" }],
       }),
     })).props as ReturnType<typeof api.usePeopleSearch>;
@@ -390,11 +409,16 @@ async function main() {
   assert.equal(localLookups, lookupsBeforePreview, "preview does not resolve financial contacts");
 
   const requestsBeforePhone = pending.length;
-  query = "+93700123456";
-  assert.equal(render().visible, false);
-  advance(350);
-  await settleUI();
-  assert.equal(pending.length, requestsBeforePhone, "Ninja mode does not send phone lookups");
+  for (query of ["+93700123456", "4821 9073"]) {
+    assert.equal(render().visible, false);
+    advance(350);
+    await settleUI();
+  }
+  assert.equal(
+    pending.length,
+    requestsBeforePhone,
+    "Ninja mode sends no phone numbers and no account IDs",
+  );
 
   query = "@john";
   render();
@@ -577,6 +601,59 @@ async function main() {
   assert.deepEqual(result.people, []);
   assert.equal(result.loading, false);
   assert.equal(result.error, false);
+
+  // Eight digits are a phone number in Germany. When nobody has it, the same
+  // digits are looked up as an account ID, and never become that person's phone.
+  const lastQuery = () => new URL(pending.at(-1)!.url).searchParams.get("q");
+  country = "DE";
+  query = "4821 9073";
+  render();
+  advance(350);
+  await settleUI();
+  assert.equal(lastQuery(), "+4948219073");
+  const beforeId = pending.length;
+  pending.at(-1)!.reply.resolve(response([]));
+  await settleUI();
+  await settleUI();
+  assert.equal(pending.length, beforeId + 1);
+  assert.equal(lastQuery(), "48219073");
+  assert.equal(render().loading, true, "nobody is reported only after both answers");
+  pending.at(-1)!.reply.resolve(response([person]));
+  await settleUI();
+  await settleUI();
+  result = render();
+  assert.deepEqual(result.people, [person]);
+  assert.equal(result.matches?.directoryPhone, undefined);
+  query = "+49 4821 9073";
+  render();
+  advance(350);
+  await settleUI();
+  assert.equal(lastQuery(), "+4948219073");
+  const beforeNobody = pending.length;
+  pending.at(-1)!.reply.resolve(response([]));
+  await settleUI();
+  await settleUI();
+  assert.equal(pending.length, beforeNobody, "a full phone number is nobody's account ID");
+  assert.deepEqual(render().people, []);
+  query = "4821 9073";
+  render();
+  advance(350);
+  await settleUI();
+  const beforePhone = pending.length;
+  pending.at(-1)!.reply.resolve(response([person]));
+  await settleUI();
+  await settleUI();
+  result = render();
+  assert.equal(pending.length, beforePhone, "somebody with this phone number is the answer");
+  assert.equal(result.matches?.directoryPhone, "+4948219073");
+  country = undefined;
+  query = "No matches";
+  render();
+  advance(350);
+  await settleUI();
+  pending.at(-1)!.reply.resolve(response([]));
+  await settleUI();
+  await settleUI();
 
   // Invalidation is scoped to the account and optionally its Kaata. A server
   // change elsewhere must not erase this screen, while relevant changes must

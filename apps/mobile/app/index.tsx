@@ -94,7 +94,6 @@ import {
 import {
   ProfileSettingsSheet,
   type ProfileSettingsProps,
-  type VaultListItem,
 } from "../components/ProfileSettingsSheet";
 import { ToastHost, useToast } from "../components/Toast";
 import { UpdateBanner } from "../components/UpdateBanner";
@@ -153,8 +152,9 @@ import {
   customerInvitationHint,
   customerPinsKey,
   DEFAULT_CUSTOMER_LIST,
+  hiddenSettledCustomersKey,
   homeCustomerSections,
-  parseCustomerPins,
+  parseCustomerIds,
   parseHomeCustomerListPreference,
   selectSearchCustomers,
   selectedCustomerGroupIds,
@@ -343,6 +343,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   const [savedListPreference, setListPreference] =
     useState<CustomerListPreference>(DEFAULT_CUSTOMER_LIST);
   const [customerPins, setCustomerPins] = useState<ReadonlySet<string> | null>(null);
+  const [hiddenSettledCustomers, setHiddenSettledCustomers] = useState(EMPTY_PERSON_IDS);
   const pinVersion = useRef(0);
   const savingPin = useRef(false);
   const [creditByCurrency, setCreditByCurrency] = useState<
@@ -452,10 +453,8 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     if (unavailable(tab)) setTab("home");
     if (unavailable(inboxReturn.current)) inboxReturn.current = "home";
   }, [tab, currentVaultScope, fullBook, canAccessTransactions, useCase]);
-  // D-ARCHIVED-VAULT-FILTER: the picker and settings sheet consume only
-  // non-archived vaults; the archived sub-section (toggle-revealed) reads
-  // `archivedVaults`. Two arrays > one array + per-render filter — the
-  // picker no longer needs to know what archive means.
+  // D-ARCHIVED-VAULT-FILTER: `vaults` holds only open kaatas; the picker's list
+  // of deleted ones reads `archivedVaults`.
   const [vaults, setVaults] = useState<VaultPickerItem[]>([]);
   const limited = useSyncExternalStore(onLimitedAccessChanged, getLimitedState, getLimitedState);
   const pickerItems = [
@@ -483,7 +482,9 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     router.push({ pathname: "/vault/limited", params: { vaultId } });
     return true;
   };
-  const [archivedVaults, setArchivedVaults] = useState<VaultListItem[]>([]);
+  const [archivedVaults, setArchivedVaults] = useState<
+    Awaited<ReturnType<typeof listRestorableVaults>>
+  >([]);
   const [shopModeEnabled, setShopModeEnabled] = useState(false);
   const [shopModeBusy, setShopModeBusy] = useState(false);
   // Cloud backup channel — default ON when the key is unset (existing signed-in
@@ -558,7 +559,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
           requestedAccount ?? getAppMeta("account_id"),
           getAppMeta(KAATA_USE_KEY).catch(() => undefined),
         ]);
-      const [groupState, prefRaw, legacySearchRaw, pinsRaw, creditPolicies] = await Promise.all([
+      const [groupState, prefRaw, legacySearchRaw, pinsRaw, hiddenSettledRaw, creditPolicies] = await Promise.all([
         vaultId
           ? readCustomerGroups(vaultId)
           : Promise.resolve({ groups: [], groupByPerson: {}, groupsByPerson: {} }),
@@ -571,6 +572,9 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
         vaultId
           ? getAppMeta(customerPinsKey(requestedAccount, vaultId)).catch(() => undefined)
           : Promise.resolve(undefined),
+        vaultId
+          ? getAppMeta(hiddenSettledCustomersKey(requestedAccount, vaultId)).catch(() => null)
+          : Promise.resolve(null),
         vaultId
           ? Promise.all(
               [
@@ -649,8 +653,9 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       // A ledger refresh can start just before a pin is saved. Never replace
       // that write with an older read, or overwrite an unreadable preference.
       if (requestedPinVersion === pinVersion.current) {
-        setCustomerPins(pinsRaw === undefined ? null : parseCustomerPins(pinsRaw));
+        setCustomerPins(pinsRaw === undefined ? null : parseCustomerIds(pinsRaw));
       }
+      setHiddenSettledCustomers(parseCustomerIds(hiddenSettledRaw));
       setCachedUser(user);
       setActiveVaultIdState(vaultId);
       // The scope checks below compare against the in-memory account cache, so
@@ -681,9 +686,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
         );
         if (!current()) return;
         setVaults(pickerVaults);
-        setArchivedVaults(
-          deleted.map((r) => ({ id: r.id, name: r.name, currency: r.currency, archived: true })),
-        );
+        setArchivedVaults(deleted);
 
         // Edge case: if the active vault was just archived (e.g. by a remote
         // event applier between the previous load() and this one), move the
@@ -1134,8 +1137,14 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     [visibleAllPeople],
   );
   const { activeHomePeople, settledHomePeople } = useMemo(
-    () => homeCustomerSections(homePeople, pinnedPersonIds, settledCustomerIds),
-    [homePeople, pinnedPersonIds, settledCustomerIds],
+    () =>
+      homeCustomerSections(
+        homePeople,
+        pinnedPersonIds,
+        settledCustomerIds,
+        localQuery.trim() ? undefined : hiddenSettledCustomers,
+      ),
+    [homePeople, pinnedPersonIds, settledCustomerIds, localQuery, hiddenSettledCustomers],
   );
   const settledViewScope = JSON.stringify([
     activeAccountId,
@@ -2244,8 +2253,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   // Give the dock its final slots on first paint. During a same-book recheck,
   // keep the previous layout without granting access to Books.
   const dockReady = ready && (accessSettled || sameDockScope);
-  const transactionsPending =
-    !accessSettled && sameDockScope && previousDock.transactions;
+  const transactionsPending = !accessSettled && sameDockScope && previousDock.transactions;
   useLayoutEffect(() => {
     if (!ready) dockAccess.current = null;
     else if (accessSettled) {
@@ -2303,6 +2311,18 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       if (picked.current === request && getActiveVaultIdSyncMaybe() !== vaultId)
         picked.current = null;
     }
+  };
+  // Settings are always those of the open kaata, so it opens first.
+  const editKaata = async (vaultId: string) => {
+    if (vaultId !== getActiveVaultIdSyncMaybe()) await switchKaata(vaultId);
+    // switchKaata answers nothing, also when it did not switch.
+    if (
+      mounted.current &&
+      selectionOwnerActive.current &&
+      activeAccountId === getAccountIdSync() &&
+      vaultId === getActiveVaultIdSyncMaybe()
+    )
+      router.push("/vault/settings");
   };
   const currentProfile = () =>
     profileFocused && tabRef.current === "profile" && isHomeScopeCurrent();
@@ -3086,6 +3106,9 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                         onDirectionChange={changeSwipedDirection}
                         people={activeHomePeople}
                         settledPeople={settledHomePeople}
+                        hasHiddenSettled={
+                          homePeople.length > activeHomePeople.length + settledHomePeople.length
+                        }
                         settledExpanded={settledExpanded}
                         onToggleSettled={() => {
                           if (
@@ -3510,14 +3533,13 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       <VaultPickerSheet
         visible={vaultPickerVisible}
         activeVaultId={activeVaultId}
+        accountId={activeAccountId}
         vaults={pickerItems}
-        archivedCount={archivedVaults.length}
-        onViewArchived={() => {
-          setVaultPickerVisible(false);
-          setTimeout(() => router.push("/vault/archived"), 220);
-        }}
+        deleted={archivedVaults}
         onSelectVault={switchKaata}
         onAddVault={() => router.push("/vault/new")}
+        onEdit={editKaata}
+        onChanged={load}
         onDismiss={() => setVaultPickerVisible(false)}
       />
 
@@ -3714,6 +3736,7 @@ function HomePage(
       active: boolean;
       allPeople: PersonWithBalance[];
       settledPeople: PersonWithBalance[];
+      hasHiddenSettled: boolean;
       settledExpanded: boolean;
       onToggleSettled: () => void;
       filtered: boolean;
@@ -3893,8 +3916,14 @@ function HomePage(
             props.people.length === 0 &&
             props.settledPeople.length === 0 ? (
               <EmptyState
-                title={t(props.filtered ? "customers.noResults" : "home.empty.title")}
-                subtitle={props.filtered ? undefined : t("home.empty.subtitle")}
+                title={t(
+                  props.filtered || props.hasHiddenSettled ? "customers.noResults" : "home.empty.title",
+                )}
+                subtitle={
+                  props.hasHiddenSettled
+                    ? t("home.settled.searchHidden")
+                    : props.filtered ? undefined : t("home.empty.subtitle")
+                }
                 isRTL={isRTL}
               />
             ) : null}

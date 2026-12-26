@@ -10,7 +10,7 @@ import {
   onAccountIdentityChanged,
 } from "./db-tx";
 import { toAsciiDigits } from "./digits";
-import { getCurrentDefaultCountryCode, normalizePhone } from "./phone";
+import { getCurrentDefaultCountryCode, normalizeOnboardingPhone, normalizePhone } from "./phone";
 import { samePhoneNumber } from "./phone-match";
 import { discoveredPersonId, getDiscoveredPersonIds } from "./people-connections";
 import { onPeopleSearchChanged } from "./people-search-events";
@@ -24,7 +24,12 @@ export type DiscoveredPerson = {
   is_friend?: boolean;
   is_gold?: boolean;
 };
-export type PeopleSearchPage = { people: DiscoveredPerson[]; has_more: boolean };
+export type PeopleSearchPage = {
+  people: DiscoveredPerson[];
+  has_more: boolean;
+  /** Found by the account ID, after the same digits were nobody's phone number. */
+  byAccountId?: boolean;
+};
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const EMPTY: DiscoveredPerson[] = [];
 const SEARCH_FRESH_MS = 5 * 60_000;
@@ -34,6 +39,7 @@ type SearchSnapshot = {
   people: DiscoveredPerson[];
   existingPersonIds: Record<string, string>;
   friendPersonIds?: ReadonlySet<string>;
+  byAccountId?: boolean;
   hasMore: boolean;
   loading: boolean;
   error: boolean;
@@ -41,12 +47,22 @@ type SearchSnapshot = {
   attempt: number;
 };
 
-/** Names use the same input as local search; phone discovery is exact only. */
+/** The account ID in this text, with or without the space or a dash between its halves. */
+function typedAccountId(input: string): string {
+  const id = /^([1-9]\d{3})[ -]?(\d{4})$/.exec(toAsciiDigits(input).trim().replace(/\s+/g, " "));
+  return id ? id[1] + id[2] : "";
+}
+
+/** Names use the same input as local search; phone discovery is exact only, and so is
+ * the account ID. */
 export function peopleSearchQuery(input: string, country = getCurrentDefaultCountryCode()): string {
   const query = toAsciiDigits(input).trim().replace(/\s+/g, " ");
   if (Array.from(query).length > 80) return "";
   if (/^[+\d\s().-]+$/.test(query)) {
     if (query.replace(/\D/g, "").length < 7) return "";
+    // Where a phone number can have eight digits, it is looked up as one first.
+    const id = typedAccountId(query);
+    if (id && !normalizeOnboardingPhone(query, country)) return id;
     return normalizePhone(query, country) ?? "";
   }
   return Array.from(query.replace(/^@/, "")).length >= 2 ? query : "";
@@ -218,10 +234,11 @@ export function usePeopleSearch(
   const [attempt, setAttempt] = useState(0);
   const requestVersion = useRef(0);
   const query = peopleSearchQuery(input, country);
+  const accountId = typedAccountId(input);
   const preview = allowPreview && !account;
-  const visible = enabled && !!query && (!!account || (preview && !/^\+\d+$/.test(query)));
+  const visible = enabled && !!query && (!!account || (preview && !/^\+?\d+$/.test(query)));
   const active = visible && focused && foreground;
-  const scope = JSON.stringify([query, identity, vault, preview]);
+  const scope = JSON.stringify([query, accountId, identity, vault, preview]);
   const latestScope = useRef(scope);
   latestScope.current = scope;
   const [state, setState] = useState<SearchSnapshot | null>(null);
@@ -308,10 +325,22 @@ export function usePeopleSearch(
         }, 15_000);
       void Promise.all([
         fresh
-          ? Promise.resolve({ people: cached!.people, has_more: cached!.hasMore })
+          ? Promise.resolve({
+              people: cached!.people,
+              has_more: cached!.hasMore,
+              byAccountId: cached!.byAccountId,
+            })
           : preview
             ? searchPeoplePreview(query, controller.signal, current)
-            : searchPeopleDirectory(query, controller.signal, vault),
+            : searchPeopleDirectory(query, controller.signal, vault).then((page) =>
+                // Nobody has this phone number: it may still be somebody's account ID.
+                !page.people.length && accountId && accountId !== query && current()
+                  ? searchPeopleDirectory(accountId, controller.signal, vault).then((byId) => ({
+                      ...byId,
+                      byAccountId: true,
+                    }))
+                  : page,
+              ),
         vault && !preview
           ? getDiscoveredPersonIds(vault).catch(() => cached?.existingPersonIds ?? {})
           : Promise.resolve({}),
@@ -350,6 +379,7 @@ export function usePeopleSearch(
               people: page.people,
               existingPersonIds,
               friendPersonIds,
+              byAccountId: page.byAccountId,
               hasMore: page.has_more,
               loading: false,
               error: false,
@@ -373,14 +403,30 @@ export function usePeopleSearch(
       if (timeout) clearTimeout(timeout);
       controller.abort();
     };
-  }, [active, scope, query, identity, vault, preview, attempt, commit, identitySnapshot]);
+  }, [
+    active,
+    scope,
+    query,
+    accountId,
+    identity,
+    vault,
+    preview,
+    attempt,
+    commit,
+    identitySnapshot,
+  ]);
   const current = visible && state?.scope === scope ? state : null;
   const matches = useMemo(
     () =>
       customers && current?.people.length && vault && !preview
-        ? matchDirectoryCustomers(customers, current, vault, query)
+        ? matchDirectoryCustomers(
+            customers,
+            current,
+            vault,
+            current.byAccountId ? accountId : query,
+          )
         : undefined,
-    [customers, current, vault, preview, query],
+    [customers, current, vault, preview, query, accountId],
   );
   return {
     visible,

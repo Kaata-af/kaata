@@ -1,14 +1,15 @@
 import type { TextInputInstance } from "react-native";
-// Account → Sign-in → Add email sign-in or Change password (docs/kaata-accounts.md §6.7-6.9, §7).
+// Account settings → Security → Set a password or Change password
+// (docs/kaata-accounts.md §6.7-6.9, §7).
 //
-// "Add email sign-in": a signed-in Google or Apple account verifies an email
-// address and sets a Kaata password as a second way to sign in. The existing
+// "Set a password": a signed-in Google or Apple account verifies an email
+// address and sets a Kaata password as another way to sign in. The existing
 // session stays signed in.
 // "Change password": the current one and a new one. Every OTHER phone signed in
 // to the account is signed out.
 //
 // Which of the two is the server's answer (GET /v1/account/me), not what the
-// Account screen showed, and a refusal that says otherwise (password_exists,
+// Security page showed, and a refusal that says otherwise (password_exists,
 // no_password) switches over. A setup code the app was killed on reopens on the
 // code step for its 15 minutes (lib/auth readSetupFlowPending), for the account
 // that started it only.
@@ -16,9 +17,11 @@ import type { TextInputInstance } from "react-native";
 // Where the code goes is the server's call (§6.7): the account's own address
 // whenever it is usable (GET /v1/account/me's setup_email, shown read-only),
 // so whoever holds this session cannot attach a mailbox of their own. Only an
-// account without a usable address (an Apple relay) names one in the field.
+// account without a usable address (an Apple relay) names one in the field, and
+// the server may ask who it is before it mails the code there (§6.15,
+// components/AccountConfirm.tsx).
 
-import { useRouter } from "expo-router";
+import { useNavigation, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
@@ -31,6 +34,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { NotConfirmed, useAccountConfirmation } from "../components/AccountConfirm";
 import { LoadingIndicator } from "../components/LoadingIndicator";
 import { Button } from "../components/Button";
 import { FormField, LTR_INPUT } from "../components/FormField";
@@ -52,6 +56,7 @@ import {
 } from "../lib/account-rules";
 import {
   type AccountMe,
+  accountChangeMayHaveSucceeded,
   changePassword,
   clearEmailFlowPending,
   fetchAccountMe,
@@ -83,9 +88,11 @@ const FOCUS_DELAY_MS = 280;
 
 export default function AccountPasswordScreen() {
   const router = useRouter();
+  const navigation = useNavigation();
   const toast = useToast();
   const isRTL = useIsRTL();
   const { scrollProps, focusInput, blurInput } = useOnboardingKeyboardScroll();
+  const { confirmed, question } = useAccountConfirmation();
 
   const [me, setMe] = useState<AccountMe | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -178,18 +185,31 @@ export default function AccountPasswordScreen() {
 
   // One request at a time. The server's refusals land under their field;
   // everything else on the form's own line.
-  async function run(kind: "submit" | "resend", work: () => Promise<void>) {
+  async function run(kind: "submit" | "resend" | "save", work: () => Promise<void>) {
     if (busyRef.current) return;
     busyRef.current = true;
     clearMessages();
-    setBusy(kind);
+    setBusy(kind === "save" ? "submit" : kind);
     try {
       await work();
     } catch (err) {
+      if (err instanceof NotConfirmed) return;
       const refusal = accountRefusal(err);
       const field = refusal ? fieldFor(refusal.field) : null;
-      if (refusal && field) setErrors({ [field]: refusal.text });
-      else setFormError(accountFailureText(err));
+      const address = me?.loginEmail ?? me?.email;
+      // There is no "forgot" on this page: a code only comes to those signed out.
+      const forgot =
+        field === "current" && address
+          ? ` ${t("security.forgotPassword", { email: ltrIsolate(address) })}`
+          : "";
+      if (refusal && field) setErrors({ [field]: refusal.text + forgot });
+      else {
+        setFormError(
+          kind === "save" && accountChangeMayHaveSucceeded(err)
+            ? t("security.unsurePassword")
+            : accountFailureText(err),
+        );
+      }
       // The server knows better than the screen did.
       if (refusal?.reason === "password_exists") {
         void clearEmailFlowPending();
@@ -248,7 +268,7 @@ export default function AccountPasswordScreen() {
       return;
     }
     await run("submit", async () => {
-      const sent = await passwordSetupStart(address, getLocale());
+      const sent = await confirmed(() => passwordSetupStart(address, getLocale()));
       setEmail(address);
       setCode("");
       startCountdown(sent.resendAfterS);
@@ -259,7 +279,7 @@ export default function AccountPasswordScreen() {
   async function resend() {
     if (remaining > 0) return;
     await run("resend", async () => {
-      const sent = await passwordSetupStart(email, getLocale());
+      const sent = await confirmed(() => passwordSetupStart(email, getLocale()));
       startCountdown(sent.resendAfterS);
       setInfo(t("auth.email.code.resent"));
     });
@@ -279,13 +299,13 @@ export default function AccountPasswordScreen() {
     const badPassword = newPasswordError(newPassword);
     if (badPassword) next.newPassword = badPassword;
     if (refuse(next)) return;
-    await run("submit", async () => {
+    await run("save", async () => {
       const { loginEmail } = await passwordSetupVerify(digits, newPassword, getLocale());
       toast.push(
         t("accountPassword.set.done", { email: ltrIsolate(loginEmail ?? email) }),
         "success",
       );
-      router.back();
+      if (navigation.isFocused()) router.back();
     });
   }
 
@@ -297,11 +317,11 @@ export default function AccountPasswordScreen() {
     const badPassword = newPasswordError(newPassword);
     if (badPassword) next.newPassword = badPassword;
     if (refuse(next)) return;
-    await run("submit", async () => {
+    await run("save", async () => {
       // This session stays; lib/auth stores the re-signed token it returns.
       await changePassword(current, newPassword, getLocale());
       toast.push(t("accountPassword.change.done"), "success");
-      router.back();
+      if (navigation.isFocused()) router.back();
     });
   }
 
@@ -386,6 +406,9 @@ export default function AccountPasswordScreen() {
     content = (
       <>
         <Text style={[styles.body, textDir(isRTL)]}>{t("accountPassword.change.body")}</Text>
+        {me?.twoStep.enabled ? (
+          <Text style={[styles.body, textDir(isRTL)]}>{t("security.oldPhones")}</Text>
+        ) : null}
         <View style={styles.spacer} />
         <PasswordField
           ref={currentRef}
@@ -541,6 +564,7 @@ export default function AccountPasswordScreen() {
           {content}
         </ScrollView>
       </KeyboardAvoidingView>
+      {question}
     </SafeAreaView>
   );
 }

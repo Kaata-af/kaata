@@ -482,6 +482,9 @@ func main() {
 	// the path is an invitation, not read/write authority. The page only opens
 	// the app, and renders a uniform 404 for unknown/rotated links.
 	r.Get("/t/{token}", tabsH.View)
+	// Public fallback for the HTTPS URL on a person's QR code.
+	r.Get("/u/{accountID}", authH.PersonPage)
+	r.Head("/u/{accountID}", authH.PersonPage)
 
 	// Every handler requires a session; OptionalMiddleware lets the resolver
 	// return uniform not-found for unauthorized party lookups and explicit

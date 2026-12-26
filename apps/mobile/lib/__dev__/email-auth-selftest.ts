@@ -21,6 +21,9 @@ import { deferred, flattenStyle, mockLoadingComponent } from "./ui-fixture";
 //     cancel stops; and when the question is not asked at all;
 //   - the retry fallback: a verify whose reply was lost, answered invalid_code
 //     or account_exists, is settled by a password sign-in first;
+//   - the second step: mfa_required signs nobody in, and the same request
+//     goes out again with the code; connecting a provider, confirming and
+//     two-step verification (lib/account-security.ts), request by request;
 //   - the pending code step ({purpose, email, sent_at}, 15 minutes) and the
 //     account-name hand-off an email account needs;
 //   - the client mirrors of the server's rules, and copy for every error_code;
@@ -196,6 +199,13 @@ const jwtWith = (claims: Record<string, unknown>) =>
   `${Buffer.from('{"alg":"none"}').toString("base64url")}.${Buffer.from(
     JSON.stringify(claims),
   ).toString("base64url")}.sig`;
+const freshSession =
+  (account: string, email: string, user?: Record<string, unknown>) =>
+  (call: { body?: Record<string, unknown> }) =>
+    reply(200, {
+      ...session(account, email, user),
+      session_jwt: jwtWith({ account_id: account, install_id: call.body?.install_id }),
+    })();
 const inSeconds = (s: number) => Math.floor(Date.now() / 1000) + s;
 
 // A fresh install: an install id, an empty ledger, nothing signed in.
@@ -351,6 +361,9 @@ const authMocks = {
   },
 };
 const auth = load<Auth>("../auth", authMocks);
+const security = load<typeof import("../account-security")>("../account-security", {
+  "./auth": auth,
+});
 
 // The screens' copy of the rules, worded by KEY, so a case can name what is shown.
 const keyT = (key: string, vars?: Record<string, unknown>) =>
@@ -1326,7 +1339,18 @@ test("different account (email): wipe resends under a fresh install id, unprotec
   metaSet("calendar_pref", "qamari");
   metaSet("locale_pref", "fa");
   const { prompt } = prompter("wipe");
-  script = [differentAccount, reply(200, session("acct-new", "new@example.com"))];
+  script = [
+    differentAccount,
+    (call) => {
+      assert.equal(
+        metaGet("install_id"),
+        install,
+        "the reserved install is still only in the request",
+      );
+      assert.ok(fixture.prepare("SELECT 1 FROM users WHERE id = 'self'").get(), "ledger intact");
+      return freshSession("acct-new", "new@example.com")(call);
+    },
+  ];
   await auth.emailSignUpVerify(
     { email: "new@example.com", code: "123456", password: "Kabul-tea-77", lang: "en" },
     { onDifferentAccount: prompt },
@@ -1341,7 +1365,7 @@ test("different account (email): wipe resends under a fresh install id, unprotec
   assert.deepEqual(trace, ["resetAllLocalData", "initDb"]);
   assert.equal(fixture.prepare("SELECT 1 FROM users").get(), undefined, "the old ledger is gone");
   assert.equal(metaGet("account_id"), "acct-new");
-  assert.equal(secure.get(SESSION_KEY), "jwt.acct-new");
+  assert.equal(secure.get(SESSION_KEY), jwtWith({ account_id: "acct-new", install_id: fresh }));
   assert.equal(metaGet("calendar_pref"), "qamari", "the chosen date format survives");
   assert.equal(metaGet("locale_pref"), "fa", "the chosen language survives");
 });
@@ -1358,6 +1382,120 @@ test("different account (email): cancel stops and writes nothing", async () => {
   assert.equal(calls.length, 1);
   assert.equal(secure.has(SESSION_KEY), false);
   assert.equal(metaGet("account_id"), "acct-old");
+});
+
+test("different account (email): a reply for the wrong install cannot approve a wipe", async () => {
+  const install = boundPhone("acct-old");
+  signedIn("jwt.original");
+  script = [
+    differentAccount,
+    reply(200, {
+      ...session("acct-new", "new@example.com"),
+      session_jwt: jwtWith({ account_id: "acct-new", install_id: install }),
+    }),
+  ];
+  const err = await rejection(
+    auth.emailSignIn("new@example.com", "pw", { onDifferentAccount: prompter("wipe").prompt }),
+  );
+  assert.ok(err instanceof auth.SignInFailedError && err.detail === "200-badbody");
+  assert.equal(secure.get(SESSION_KEY), "jwt.original");
+  assert.equal(metaGet("install_id"), install);
+  assert.ok(fixture.prepare("SELECT 1 FROM users WHERE id = 'self'").get(), "ledger intact");
+  assert.equal(trace.includes("resetAllLocalData"), false);
+});
+
+test("different account (email): a late success cannot wipe a newer session", async () => {
+  const install = boundPhone("acct-old");
+  signedIn("jwt.original");
+  script = [
+    differentAccount,
+    (call) => {
+      signedIn("jwt.replacement");
+      return freshSession("acct-new", "new@example.com")(call);
+    },
+  ];
+  const err = await rejection(
+    auth.emailSignIn("new@example.com", "pw", { onDifferentAccount: prompter("wipe").prompt }),
+  );
+  assert.ok(err instanceof auth.SessionChangedError);
+  assert.equal(secure.get(SESSION_KEY), "jwt.replacement");
+  assert.equal(metaGet("install_id"), install);
+  assert.ok(fixture.prepare("SELECT 1 FROM users WHERE id = 'self'").get(), "ledger intact");
+  assert.equal(trace.includes("resetAllLocalData"), false);
+});
+
+test("different account (email): a lost verify reply keeps its fresh ID for password fallback", async () => {
+  const install = boundPhone("acct-old");
+  const { asked, prompt } = prompter("wipe");
+  script = [
+    differentAccount,
+    lost,
+    reply(409, { error_code: "account_exists" }),
+    (call) => {
+      assert.equal(metaGet("install_id"), install);
+      assert.ok(fixture.prepare("SELECT 1 FROM users WHERE id = 'self'").get(), "ledger intact");
+      return freshSession("acct-new", "new@example.com")(call);
+    },
+  ];
+  await auth.emailSignUpVerify(
+    { email: "new@example.com", code: "123456", password: "Kabul-tea-77", lang: "en" },
+    { onDifferentAccount: prompt },
+  );
+  const fresh = metaGet("install_id");
+  assert.equal(asked.length, 1);
+  assert.ok(fresh && fresh !== install);
+  assert.deepEqual(
+    calls.map((call) => call.body?.install_id),
+    [install, fresh, fresh, fresh],
+  );
+  assert.equal(calls.at(-1)?.url, `${BASE}/v1/auth/email/signin`);
+  assert.deepEqual(trace, ["resetAllLocalData", "initDb"]);
+});
+
+test("install ID: a background mint cannot replace the ID staged for a confirmed sign-in", async () => {
+  freshPhone();
+  fixture.exec("DELETE FROM app_meta");
+  const reserved = randomUUID();
+  const run = sqlite.runAsync;
+  let paused = false;
+  let release!: () => void;
+  const pause = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  sqlite.runAsync = async (sql, ...args) => {
+    if (!paused && sql.includes("'installed_at_unix_ms'")) {
+      paused = true;
+      await pause;
+    }
+    return run(sql, ...args);
+  };
+  const mint = installId.ensureInstallId();
+  try {
+    await until(() => paused, "a background mint reached its write");
+    assert.equal(await installId.ensureInstallId(reserved), reserved);
+    const installedAt = metaGet("installed_at_unix_ms");
+    assert.ok(Number(installedAt) > 0);
+    release();
+    assert.equal(await mint, reserved);
+    assert.equal(metaGet("install_id"), reserved);
+    assert.equal(metaGet("installed_at_unix_ms"), installedAt);
+  } finally {
+    release();
+    sqlite.runAsync = run;
+  }
+
+  // A background task can also win its write before the reset adopts the ID.
+  fixture.exec("DELETE FROM app_meta");
+  assert.notEqual(await installId.ensureInstallId(), reserved);
+  metaSet("installed_at_unix_ms", "1");
+  await installId.ensureInstallId();
+  assert.equal(metaGet("installed_at_unix_ms"), "1", "ordinary reads preserve install time");
+  assert.equal(await installId.ensureInstallId(reserved), reserved);
+  assert.equal(metaGet("install_id"), reserved);
+  assert.ok(
+    Number(metaGet("installed_at_unix_ms")) > 1,
+    "adoption replaces the provisional timestamp",
+  );
 });
 
 test("different account: nothing to protect, nothing asked", async () => {
@@ -1410,13 +1548,26 @@ test("different account (Google): the same three answers, the ID token reused", 
   assert.equal(metaGet("onboarding_restore_account"), null, "Keep retains the local ledger");
 
   install = boundPhone("acct-old");
-  script = [differentAccount, reply(200, session("acct-g", "g@gmail.com", { sub: "g-sub" }))];
+  activeVault = "old-unregistered-book";
+  fixture.exec(
+    "INSERT INTO vaults (id, name, currency, created_at) VALUES ('old-unregistered-book', 'Old book', 'AFN', 1)",
+  );
+  script = [differentAccount, freshSession("acct-g", "g@gmail.com", { sub: "g-sub" })];
   await auth.signInWithGoogle(prompter("wipe").prompt);
   const fresh = metaGet("install_id");
   assert.ok(fresh && fresh !== install, "a fresh install id");
   assert.equal(calls[1].body?.id_token, "google.id.token", "the unused token is sent again");
   assert.equal(metaGet("onboarding_restore_account"), "acct-g", "wipe starts a new restore");
   assert.equal(calls[1].body?.install_id, fresh);
+  assert.ok(
+    calls[0].body?.pending_vault_registration,
+    "the original install can register its vault",
+  );
+  assert.equal(
+    calls[1].body?.pending_vault_registration,
+    undefined,
+    "never send the old vault under the fresh install",
+  );
   assert.equal("current_account_id" in (calls[1].body ?? {}), false);
   assert.equal("allow_switch" in (calls[1].body ?? {}), false);
   assert.ok(trace.includes("resetAllLocalData"));
@@ -1547,6 +1698,215 @@ test("retry fallback carries the different-account answer: asked once", async ()
   assert.equal(metaGet("account_id"), "acct-new");
 });
 
+// ---- the second step (§6, 16) ----
+
+const codeWanted = reply(403, { error: "x", error_code: "mfa_required" });
+const codeWrong = reply(403, { error: "x", error_code: "mfa_invalid_code" });
+
+async function secondStep(signIn: Promise<unknown>) {
+  const err = await rejection(signIn);
+  assert.ok(err instanceof auth.SecondStepError, `expected the second step, got ${err}`);
+  refusal(err, "mfa_required", 403);
+  assert.equal(auth.isCancellation(err), false);
+  assert.equal(secure.has(SESSION_KEY), false, "nobody is signed in before the code");
+  assert.doesNotMatch(`${err} ${JSON.stringify(err)}`, /secret|token/, "nothing to leak");
+  return err;
+}
+
+test("second step: the same sign-in goes out again with the code, for every provider", async () => {
+  const signIns: Array<[string, () => Promise<unknown>]> = [
+    ["email", () => auth.emailSignIn("a@example.com", "secret")],
+    [
+      "reset",
+      () =>
+        auth.emailResetVerify({
+          email: "a@example.com",
+          code: "123456",
+          newPassword: "secret-tea-77",
+          lang: "en",
+        }),
+    ],
+    ["google", () => auth.signInWithGoogle()],
+    ["apple", () => auth.signInWithApple()],
+  ];
+  for (const [provider, signIn] of signIns) {
+    reactNative.Platform.OS = provider === "apple" ? "ios" : "android";
+    try {
+      freshPhone();
+      script = [codeWanted, codeWrong, reply(200, session("acct", "a@example.com"))];
+      const step = await secondStep(signIn());
+      refusal(await rejection(step.finish("000000")), "mfa_invalid_code", 403);
+      assert.equal(secure.has(SESSION_KEY), false, provider);
+      const user = (await step.finish("123456")) as { email?: string };
+      assert.equal(user.email, "a@example.com");
+      assert.equal(secure.get(SESSION_KEY), "jwt.acct");
+      assert.equal("mfa_code" in (calls[0].body ?? {}), false, "no code before one is asked for");
+      assert.deepEqual(calls[1], { ...calls[0], body: { ...calls[0].body, mfa_code: "000000" } });
+      assert.deepEqual(calls[2], { ...calls[0], body: { ...calls[0].body, mfa_code: "123456" } });
+      assert.equal(googleSignIns, provider === "google" ? 1 : 0, "the chooser opened once");
+    } finally {
+      reactNative.Platform.OS = "android";
+    }
+  }
+});
+
+test("second step: an expired code leaves the old ledger intact after choosing Start fresh", async () => {
+  for (const choice of ["keep", "wipe"] as const) {
+    const install = boundPhone("acct-old");
+    const { asked, prompt } = prompter(choice);
+    script = [
+      codeWanted,
+      differentAccount,
+      // Reading the question took longer than the code lives.
+      codeWrong,
+      freshSession("acct-new", "new@example.com"),
+    ];
+    const step = await secondStep(
+      auth.emailSignIn("new@example.com", "secret", { onDifferentAccount: prompt }),
+    );
+    assert.equal(asked.length, 0, "not before the code");
+    assert.equal(trace.includes("resetAllLocalData"), false);
+    refusal(await rejection(step.finish("111111")), "mfa_invalid_code", 403);
+    assert.ok(
+      fixture.prepare("SELECT 1 FROM users WHERE id = 'self'").get(),
+      "ledger survives the refusal",
+    );
+    assert.equal(metaGet("install_id"), install, "old install still owns the ledger");
+    assert.equal(metaGet("account_id"), "acct-old");
+    assert.equal(trace.includes("resetAllLocalData"), false);
+    await step.finish("222222");
+    assert.equal(asked.length, 1, "asked once");
+    assert.deepEqual(
+      calls.map((c) => c.body?.mfa_code),
+      [undefined, "111111", "111111", "222222"],
+      "the answer goes out with the code just typed",
+    );
+    const last = calls[3].body ?? {};
+    assert.equal(last.allow_switch, choice === "keep" ? true : undefined);
+    assert.equal(last.install_id === install, choice === "keep");
+    assert.equal(
+      last.install_id,
+      calls[2].body?.install_id,
+      "retry preserves the reserved install",
+    );
+    assert.equal(trace.includes("resetAllLocalData"), choice === "wipe");
+    assert.equal(metaGet("account_id"), "acct-new");
+  }
+});
+
+test("second step: an older server asks about the other account first, and only once", async () => {
+  for (const choice of ["keep", "wipe"] as const) {
+    boundPhone("acct-old");
+    const { asked, prompt } = prompter(choice);
+    script = [differentAccount, codeWanted, freshSession("acct-new", "new@example.com")];
+    const step = await secondStep(
+      auth.emailSignIn("new@example.com", "secret", { onDifferentAccount: prompt }),
+    );
+    assert.equal(asked.length, 1);
+    await step.finish("123456");
+    assert.equal(asked.length, 1, "the answer is remembered");
+    const last = calls[2].body ?? {};
+    assert.equal(last.mfa_code, "123456");
+    assert.equal(last.allow_switch, choice === "keep" ? true : undefined);
+    assert.equal("current_account_id" in last, choice === "keep");
+    assert.equal(metaGet("account_id"), "acct-new");
+  }
+});
+
+test("second step: a token that ran out meanwhile is refused before it goes out", async () => {
+  freshPhone();
+  const realNow = Date.now;
+  const start = Date.now();
+  googleResult = {
+    type: "success",
+    data: { idToken: jwtWith({ sub: "g", iat: inSeconds(0), exp: inSeconds(3600) }) },
+  };
+  script = [codeWanted];
+  const step = await secondStep(auth.signInWithGoogle());
+  Date.now = () => start + 3_590_000;
+  try {
+    const err = await rejection(step.finish("123456"));
+    assert.ok(err instanceof auth.SignInFailedError && err.stage === "token_expired");
+    assert.equal(calls.length, 1, "nothing sent");
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("second step: a reset whose answer was lost is settled with the new password and the code", async () => {
+  freshPhone();
+  const RESET = `${BASE}/v1/auth/email/reset/verify`;
+  script = [
+    codeWanted,
+    lost,
+    lost,
+    reply(401, { error: "x", error_code: "invalid_code" }),
+    reply(200, session("acct", "a@example.com")),
+  ];
+  const step = await secondStep(
+    auth.emailResetVerify({
+      email: "a@example.com",
+      code: "123456",
+      newPassword: "secret-tea-77",
+      lang: "en",
+    }),
+  );
+  const net = await rejection(step.finish("111111"));
+  assert.ok(net instanceof auth.SignInFailedError && net.stage === "network");
+  await step.finish("222222");
+  assert.deepEqual(
+    calls.map((c) => c.url),
+    [RESET, RESET, RESET, RESET, SIGNIN],
+  );
+  assert.equal(calls[4].body?.password, "secret-tea-77");
+  assert.equal(calls[4].body?.mfa_code, "222222");
+  assert.equal(secure.get(SESSION_KEY), "jwt.acct");
+});
+
+test("second step: the retry fallback can ask for the code too", async () => {
+  freshPhone();
+  script = [
+    lost,
+    reply(409, { error: "x", error_code: "account_exists" }),
+    codeWanted,
+    reply(200, session("acct", "a@example.com")),
+  ];
+  const step = await secondStep(
+    auth.emailSignUpVerify({
+      email: "a@example.com",
+      code: "123456",
+      password: "secret-tea-77",
+      lang: "en",
+    }),
+  );
+  await step.finish("123456");
+  assert.deepEqual([calls[3].url, calls[3].body?.mfa_code], [SIGNIN, "123456"]);
+});
+
+test("connecting: the same chooser, a token that is checked again before it goes out twice", async () => {
+  freshPhone();
+  const google = await auth.acquireProviderToken("google");
+  assert.equal(google.token, "google.id.token");
+  google.requireLive();
+  assert.equal(googleSignOuts, 1, "the chooser always asks which account");
+  googleResult = { type: "success", data: { idToken: jwtWith({ sub: "g", exp: inSeconds(5) }) } };
+  const old = await auth.acquireProviderToken("google");
+  assert.throws(
+    () => old.requireLive(),
+    (err) => err instanceof auth.SignInFailedError && err.stage === "token_expired",
+  );
+  googleResult = { type: "cancelled", data: null };
+  assert.equal(auth.isCancellation(await rejection(auth.acquireProviderToken("google"))), true);
+  reactNative.Platform.OS = "ios";
+  try {
+    assert.equal((await auth.acquireProviderToken("apple")).token, "apple.id.token");
+  } finally {
+    reactNative.Platform.OS = "android";
+  }
+  assert.equal(calls.length, 0, "a token alone changes nothing");
+  assert.equal(metaGet("apple_pending_display_name"), null);
+});
+
 test("pending code step: 15 minutes, then forgotten; never a secret", async () => {
   freshPhone();
   const realNow = Date.now;
@@ -1675,12 +2035,17 @@ test("account devices: session-bound, current first, newest others first, no pri
     },
   ]);
   assert.deepEqual(devices[0], {
+    id: null,
     platform: "ios",
     provider: "apple",
     current: true,
     appVersion: "2.4.0",
     lastSeenAtMs: thisDevice.last_seen_at_ms,
     lastSignInAtMs: thisDevice.last_sign_in_at_ms,
+    model: null,
+    browser: null,
+    system: null,
+    sessions: 1,
   });
   assert.deepEqual(
     devices.slice(1).map((d) => [d.platform, d.provider, d.appVersion]),
@@ -1746,6 +2111,219 @@ test("account devices: a switch discards late replies and blocks stale requests"
   }
 });
 
+test("account devices: signing one out, or all others, answers with what is left", async () => {
+  boundPhone("device-owner");
+  accountCache = "device-owner";
+  signedIn("jwt.device-owner");
+  const session = await auth.captureCurrentSession();
+  const web = {
+    id: "row-1",
+    platform: "web",
+    provider: "email",
+    current: false,
+    last_seen_at_ms: 1700000004000,
+    last_sign_in_at_ms: 1700000001000,
+    browser: "chrome",
+    system: "windows",
+    sessions: 3,
+  };
+  const phone = { ...web, id: "row-2", platform: "android", model: "Redmi Note 9" };
+  for (const target of [{ id: "row-2" }, { others: true }] as const) {
+    script = [reply(200, { devices: [thisDevice, web, { ...phone, sessions: undefined }] })];
+    const left = await auth.signOutAccountDevices(session, target);
+    assert.deepEqual(calls.at(-1), {
+      url: `${BASE}/v1/account/devices/sign-out`,
+      method: "POST",
+      body: target,
+      auth: "Bearer jwt.device-owner",
+    });
+    assert.deepEqual(
+      left.map((d) => [d.id, d.browser, d.system, d.model, d.sessions]),
+      [
+        [null, null, null, null, 1],
+        ["row-1", "chrome", "windows", null, 3],
+        ["row-2", "chrome", "windows", "Redmi Note 9", 1],
+      ],
+    );
+  }
+  script = [reply(409, { error: "x", error_code: "current_session" })];
+  refusal(
+    await rejection(auth.signOutAccountDevices(session, { id: "row-1" })),
+    "current_session",
+    409,
+  );
+});
+
+const ME = {
+  account_number: "48219073",
+  email: "a@gmail.com",
+  has_password: true,
+  login_email: "a@gmail.com",
+  providers: ["google", "email"],
+  sign_in_methods: [
+    { provider: "google", email: "a@gmail.com" },
+    { provider: "email", email: "a@gmail.com" },
+  ],
+  session_provider: "google",
+  mfa: { enabled: true, recovery_codes_left: 9 },
+};
+
+test("account security: every request, its answer, and a confirmation that names its ways", async () => {
+  boundPhone("owner");
+  accountCache = "owner";
+  signedIn("jwt.owner");
+  const session = await auth.captureCurrentSession();
+  const requests: Array<[() => Promise<unknown>, string, string, unknown, unknown?]> = [
+    [() => security.fetchAccountSecurity(session), "GET", "me", undefined, ME],
+    [
+      () => security.connectProvider(session, "apple", "a.token", "fa"),
+      "POST",
+      "identities/apple",
+      { token: "a.token", lang: "fa" },
+      ME,
+    ],
+    [
+      () => security.disconnectProvider(session, "google", "ps"),
+      "DELETE",
+      "identities/google?lang=ps",
+      undefined,
+      ME,
+    ],
+    [() => security.turnOffTwoStep(session, "en"), "DELETE", "mfa?lang=en", undefined, ME],
+  ];
+  for (const [run, method, path, body, answer] of requests) {
+    script = [reply(200, answer)];
+    const me = (await run()) as import("../auth").AccountMe;
+    assert.deepEqual(calls.at(-1), {
+      url: `${BASE}/v1/account/${path}`,
+      method,
+      body,
+      auth: "Bearer jwt.owner",
+    });
+    assert.equal(me.accountNumber, "48219073");
+    assert.deepEqual(me.signInMethods, [
+      { provider: "google", email: "a@gmail.com" },
+      { provider: "email", email: "a@gmail.com" },
+    ]);
+    assert.equal(me.sessionProvider, "google");
+    assert.deepEqual(me.twoStep, { enabled: true, recoveryCodesLeft: 9 });
+    script = [reply(200, {})];
+    const empty = await rejection(run());
+    assert.ok(empty instanceof auth.SignInFailedError, `${path}: an empty page is no account`);
+  }
+
+  const codes = ["A0X0-7M20", "B1Y1-8N31"];
+  const secret = "ABCDEFGHIJKLMNOP234567ABCDEFGHIJ";
+  const link = `otpauth://totp/Kaata:a@gmail.com?issuer=Kaata&secret=${secret}`;
+  const plain: Array<[() => Promise<unknown>, string, unknown, unknown, unknown]> = [
+    [
+      () => security.sendConfirmationCode(session, "fa"),
+      "confirm/start",
+      { lang: "fa" },
+      { status: "sent", resend_after_s: 45, email: "a•••@gmail.com" },
+      45,
+    ],
+    [
+      () => security.confirmAccount(session, "password", "secret"),
+      "confirm",
+      { password: "secret" },
+      { status: "ok" },
+      undefined,
+    ],
+    [
+      () => security.confirmAccount(session, "email", "123456"),
+      "confirm",
+      { code: "123456" },
+      { status: "ok" },
+      undefined,
+    ],
+    [
+      () => security.confirmAccount(session, "authenticator", "A0X0-7M20"),
+      "confirm",
+      { mfa_code: "A0X0-7M20" },
+      { status: "ok" },
+      undefined,
+    ],
+    [() => security.setUpTwoStep(session), "mfa/setup", {}, { secret, link }, { secret, link }],
+    [
+      () => security.turnOnTwoStep(session, "123456", "ps"),
+      "mfa/enable",
+      { code: "123456", lang: "ps" },
+      { recovery_codes: codes },
+      codes,
+    ],
+    [
+      () => security.newRecoveryCodes(session),
+      "mfa/recovery-codes",
+      {},
+      { recovery_codes: codes },
+      codes,
+    ],
+  ];
+  for (const [run, path, body, answer, expected] of plain) {
+    script = [reply(200, answer)];
+    assert.deepEqual(await run(), expected, path);
+    assert.deepEqual(calls.at(-1), {
+      url: `${BASE}/v1/account/${path}`,
+      method: "POST",
+      body,
+      auth: "Bearer jwt.owner",
+    });
+  }
+  for (const [run, answer] of [
+    [() => security.confirmAccount(session, "password", "x"), {}],
+    [() => security.setUpTwoStep(session), { secret, link: "https://example.com" }],
+    [() => security.setUpTwoStep(session), { secret: "no", link }],
+    [() => security.newRecoveryCodes(session), { recovery_codes: [] }],
+    [() => security.newRecoveryCodes(session), { recovery_codes: ["A0X0-7M20", 1] }],
+  ] as Array<[() => Promise<unknown>, unknown]>) {
+    script = [reply(200, answer)];
+    assert.ok((await rejection(run())) instanceof auth.SignInFailedError);
+  }
+
+  script = [
+    reply(403, {
+      error: "x",
+      error_code: "confirm_required",
+      methods: ["email", "password", "carrier-pigeon"],
+      email: "a•••@gmail.com",
+    }),
+  ];
+  const wanted = refusal(
+    await rejection(security.turnOffTwoStep(session, "en")),
+    "confirm_required",
+    403,
+  );
+  assert.deepEqual(security.neededConfirmation(wanted), {
+    methods: ["password", "email"],
+    email: "a•••@gmail.com",
+  });
+  assert.deepEqual(
+    security.neededConfirmation(new auth.EmailAuthError("confirm_required", 403)),
+    { methods: [], email: null },
+    "only a new sign-in",
+  );
+  assert.equal(security.neededConfirmation(new auth.EmailAuthError("mfa_on", 409)), null);
+  assert.equal(security.neededConfirmation(new Error("x")), null);
+});
+
+test("account security: a switch while a change is on its way discards the answer", async () => {
+  boundPhone("owner");
+  accountCache = "owner";
+  signedIn("jwt.owner");
+  const session = await auth.captureCurrentSession();
+  script = [
+    () => {
+      accountCache = "replacement";
+      signedIn("jwt.replacement");
+      return reply(200, { recovery_codes: ["A0X0-7M20"] })();
+    },
+  ];
+  await assert.rejects(security.newRecoveryCodes(session), auth.SessionChangedError);
+  await assert.rejects(security.newRecoveryCodes(session), auth.SessionChangedError);
+  assert.equal(calls.length, 1, "nor is another one sent");
+});
+
 test("account endpoints: session-bound, sent once, typed refusals", async () => {
   freshPhone();
   refusal(await rejection(auth.fetchAccountMe()), "session_expired", 401);
@@ -1762,6 +2340,7 @@ test("account endpoints: session-bound, sent once, typed refusals", async () => 
     }),
   ];
   assert.deepEqual(await auth.fetchAccountMe(), {
+    accountNumber: null,
     email: "x@privaterelay.appleid.com",
     loginEmail: null,
     username: null,
@@ -1772,6 +2351,9 @@ test("account endpoints: session-bound, sent once, typed refusals", async () => 
     // An older server says nothing: treat the name as the provider's.
     nameExplicit: false,
     setupEmail: null,
+    signInMethods: [],
+    sessionProvider: null,
+    twoStep: { enabled: false, recoveryCodesLeft: 0 },
   });
   assert.deepEqual(calls[0], {
     url: `${BASE}/v1/account/me`,
@@ -1819,11 +2401,15 @@ test("account endpoints: session-bound, sent once, typed refusals", async () => 
   script = [reply(200, { status: "sent", resend_after_s: 60 })];
   await auth.passwordSetupStart(" me@example.com ", "fa");
   assert.equal(calls.at(-1)?.url, `${BASE}/v1/account/password/setup/start`);
-  assert.deepEqual(calls.at(-1)?.body, { email: "me@example.com", lang: "fa" });
+  assert.deepEqual(calls.at(-1)?.body, {
+    email: "me@example.com",
+    lang: "fa",
+    can_confirm: true,
+  });
   assert.equal((await auth.readEmailFlowPending())?.purpose, "setup");
   script = [reply(400, { error: "relay", error_code: "email_required" })];
   refusal(await rejection(auth.passwordSetupStart(null, "en")), "email_required", 400);
-  assert.deepEqual(calls.at(-1)?.body, { lang: "en" });
+  assert.deepEqual(calls.at(-1)?.body, { lang: "en", can_confirm: true });
   for (const code of ["password_exists", "email_in_use"]) {
     script = [reply(409, { error: "x", error_code: code })];
     refusal(await rejection(auth.passwordSetupStart("me@example.com", "en")), code, 409);
@@ -1959,6 +2545,18 @@ const ERROR_CODES: Array<[string, number, Record<string, unknown>?]> = [
   ["session_expired", 401],
   ["email_fixed", 409],
   ["provider_session_required", 403],
+  ["mfa_invalid_code", 403],
+  ["mfa_off", 409],
+  ["mfa_on", 409],
+  ["mfa_required", 403],
+  ["identity_in_use", 409],
+  ["provider_connected", 409],
+  ["invalid_token", 400],
+  ["session_method", 409],
+  ["confirm_required", 403],
+  ["confirm_unavailable", 409],
+  ["current_session", 409],
+  ["unavailable", 503],
 ];
 
 test("copy: every error code of §6 has its own words, in English and Dari", async () => {
@@ -1966,7 +2564,7 @@ test("copy: every error code of §6 has its own words, in English and Dari", asy
     for (const [code, status, extra] of ERROR_CODES) {
       i18n.setLocale("en");
       const en = rules.accountRefusal(new auth.EmailAuthError(code, status, extra ?? {}));
-      assert.ok(en && en.text && !/^auth\./.test(en.text), `${code}: English copy`);
+      assert.ok(en && en.text && !/^(auth|security)\./.test(en.text), `${code}: English copy`);
       i18n.setLocale("fa");
       const fa = rules.accountRefusal(new auth.EmailAuthError(code, status, extra ?? {}));
       assert.ok(fa && fa.text !== en.text && /[\u0600-\u06ff]/.test(fa.text), `${code}: own Dari`);
@@ -1985,6 +2583,24 @@ test("copy: every error code of §6 has its own words, in English and Dari", asy
   );
   assert.equal(rules.accountRefusal(new auth.SignInFailedError("timeout", "t")), null);
   assert.equal(rules.accountRefusal(new Error("x")), null);
+  assert.equal(rules.accountRefusal(new auth.EmailAuthError("mfa_invalid_code", 403))?.field, "code");
+  assert.equal(
+    rules.accountRefusal(new auth.SecondStepError(async () => ({}) as never)),
+    null,
+    "a step of the sign-in, not a refusal",
+  );
+  const connecting = (stage: string, detail = "") =>
+    rules.connectFailureText(new auth.SignInFailedError(stage as never, "x", detail), "Google");
+  assert.equal(connecting("token_expired"), "Google didn’t confirm it. Try again.");
+  assert.equal(connecting("no_id_token"), "Google didn’t confirm it. Try again.");
+  assert.equal(connecting("google_network"), i18n.t("security.googleFailed"));
+  assert.equal(connecting("play_services"), i18n.t("security.playServices"));
+  assert.equal(connecting("server", "apple_unavailable"), i18n.t("security.unavailable"));
+  assert.equal(connecting("network"), i18n.t("auth.error.networkConnection"));
+  assert.match(
+    rules.connectFailureText(new auth.EmailAuthError("identity_in_use", 409), "Apple"),
+    /^This Apple account already opens another Kaata account\./,
+  );
   assert.equal(
     rules.accountFailureText(new auth.SignInFailedError("network", "x")),
     i18n.t("auth.error.networkConnection"),
@@ -1999,7 +2615,7 @@ test("copy: every new string in English and its own Dari; provider-neutral where
   const src = readFileSync(require.resolve("../i18n"), "utf8");
   assert.ok(!src.includes("auth.username."), "the review login's strings are gone");
   const pattern =
-    /^\s+"((?:auth\.(?:email|password|error|wait)|account\.signin|accountPassword|accountUsername)\.[^"]+)":/gm;
+    /^\s+"((?:auth\.(?:email|password|error|wait)|account\.signin|accountPassword|accountUsername|security)\.[^"]+)":/gm;
   const keys = new Set([...src.matchAll(pattern)].map((m) => m[1]));
   for (const extra of [
     "onboardingMode.email.title",
@@ -2185,7 +2801,7 @@ test("a stale token or code is refused BEFORE 'start fresh' erases anything", as
     type: "success",
     data: { idToken: jwtWith({ sub: "g", exp: inSeconds(3000) }) },
   };
-  script = [differentAccount, reply(200, session("acct-g", "g@gmail.com", { sub: "g" }))];
+  script = [differentAccount, freshSession("acct-g", "g@gmail.com", { sub: "g" })];
   await auth.signInWithGoogle(prompter("wipe").prompt);
   assert.ok(trace.includes("resetAllLocalData"));
   // Apple's identity token the same.
@@ -2381,6 +2997,27 @@ test("session photo refresh preserves concurrent profile edits and survives JWT 
   secure.delete(USER_KEY);
   assert.equal(await auth.cacheSessionPicture(before, picture), null);
   assert.equal(secure.has(USER_KEY), false, "A photo cannot recreate a missing profile");
+});
+
+test("the account's address is cached for its own session only, and nothing else changes", async () => {
+  boundPhone("account-a");
+  accountCache = "account-a";
+  signedIn(jwtWith({ account_id: "account-a", ep: 1 }));
+  const user = { name: "A", email: "old@example.com", has_password: true };
+  secure.set(USER_KEY, JSON.stringify(user));
+  const before = await auth.captureCurrentSession();
+  await auth.cacheSessionEmail(before, "new@example.com");
+  assert.deepEqual(await auth.getSessionUser("account-a"), { ...user, email: "new@example.com" });
+  assert.equal(metaGet("account_display_email"), "new@example.com");
+  signedIn(jwtWith({ account_id: "account-a", ep: 2 }));
+  await assert.rejects(
+    auth.cacheSessionEmail(before, "late@example.com"),
+    auth.SessionChangedError,
+  );
+  assert.equal(metaGet("account_display_email"), "new@example.com");
+  secure.delete(USER_KEY);
+  await auth.cacheSessionEmail(await auth.captureCurrentSession(), "new@example.com");
+  assert.equal(secure.has(USER_KEY), false, "an address cannot recreate a missing profile");
 });
 
 test("session photo writes reject a switched account, stale epoch or mismatched JWT", async () => {
@@ -2771,10 +3408,12 @@ function hookStore() {
   const react = {
     useState: (initial: unknown) => {
       const i = cursor++;
+      const own = slots;
       if (!(i in slots)) slots[i] = initial;
       return [
         slots[i],
         (next: unknown) => {
+          if (slots !== own) return; // unmounted
           const value =
             typeof next === "function" ? (next as (v: unknown) => unknown)(slots[i]) : next;
           if (Object.is(value, slots[i])) return;
@@ -2827,6 +3466,7 @@ function hookStore() {
     react,
     render,
     reset: () => {
+      for (const slot of slots) (slot as { cleanup?: () => void } | null)?.cleanup?.();
       slots = [];
       effects = [];
     },
@@ -3256,6 +3896,55 @@ componentTest("Sign-in keeps a native parent around the password accessory while
   }
 });
 
+// The password page. NotConfirmed is what closing "Confirm it's you" throws.
+class NotConfirmed extends Error {}
+function passwordPage(mocks: {
+  react: unknown;
+  auth: unknown;
+  back?: () => void;
+  confirmed?: (change: () => Promise<unknown>) => Promise<unknown>;
+}): () => unknown {
+  return load<{ default: () => unknown }>("../../app/account-password", {
+    "react/jsx-runtime": jsxRuntime,
+    react: mocks.react,
+    "expo-router": {
+      useRouter: () => ({ back: mocks.back }),
+      useNavigation: () => ({ isFocused: () => true }),
+    },
+    "react-native": {
+      Platform: { OS: "ios" },
+      ActivityIndicator: "Spinner",
+      KeyboardAvoidingView: "KAV",
+      ScrollView: "Scroll",
+      Pressable: "Pressable",
+      Text: "Text",
+      View: "View",
+      StyleSheet: { create: (x: unknown) => x },
+    },
+    "react-native-safe-area-context": { SafeAreaView: "SafeArea" },
+    "../components/AccountConfirm": {
+      NotConfirmed,
+      useAccountConfirmation: () => ({
+        confirmed: mocks.confirmed,
+        question: { type: "Question", props: {} },
+      }),
+    },
+    "../components/Button": { Button: "Button" },
+    "../components/FormField": { FormField: "FormField", LTR_INPUT: LTR },
+    "../components/PasswordField": { PasswordField: "PasswordField" },
+    "../components/SettingsScreen": { ScreenHeader: "ScreenHeader" },
+    "../components/Toast": { useToast: () => ({ push: () => {} }) },
+    "../lib/account-rules": keyRules,
+    "../lib/auth": { accountChangeMayHaveSucceeded: auth.accountChangeMayHaveSucceeded, ...(mocks.auth as object) },
+    "../lib/colors": { colors: {} },
+    "../lib/direction": { ltrIsolate: String, textDir: () => ({}), useIsRTL: () => true },
+    "../lib/fonts": { fonts: {}, sansLineHeight: Number },
+    "../lib/i18n": { t: keyT, getLocale: () => "fa" },
+    "../lib/tokens": { gutter: {}, TOUCH_MIN: 44, typography: {} },
+    "../lib/use-onboarding-keyboard-scroll": { useOnboardingKeyboardScroll: () => ({}) },
+  }).default;
+}
+
 componentTest(
   "account password setup: a single hint, server feedback and retry with the same code",
   async () => {
@@ -3263,34 +3952,12 @@ componentTest(
     let verified = 0;
     let closed = false;
     const setupEmail = "customer@example.com";
-    const { default: Screen } = load<{ default: () => unknown }>("../../app/account-password", {
-      "react/jsx-runtime": jsxRuntime,
+    const Screen = passwordPage({
       react: hooks.react,
-      "expo-router": {
-        useRouter: () => ({
-          back: () => {
-            closed = true;
-          },
-        }),
+      back: () => {
+        closed = true;
       },
-      "react-native": {
-        Platform: { OS: "ios" },
-        ActivityIndicator: "Spinner",
-        KeyboardAvoidingView: "KAV",
-        ScrollView: "Scroll",
-        Pressable: "Pressable",
-        Text: "Text",
-        View: "View",
-        StyleSheet: { create: (x: unknown) => x },
-      },
-      "react-native-safe-area-context": { SafeAreaView: "SafeArea" },
-      "../components/Button": { Button: "Button" },
-      "../components/FormField": { FormField: "FormField", LTR_INPUT: LTR },
-      "../components/PasswordField": { PasswordField: "PasswordField" },
-      "../components/SettingsScreen": { ScreenHeader: "ScreenHeader" },
-      "../components/Toast": { useToast: () => ({ push: () => {} }) },
-      "../lib/account-rules": keyRules,
-      "../lib/auth": {
+      auth: {
         fetchAccountMe: async () => ({ hasPassword: false, setupEmail }),
         readSetupFlowPending: async () => ({ email: setupEmail, sentAt: Date.now() }),
         passwordSetupVerify: async (code: string) => {
@@ -3300,12 +3967,6 @@ componentTest(
           return { loginEmail: setupEmail };
         },
       },
-      "../lib/colors": { colors: {} },
-      "../lib/direction": { ltrIsolate: String, textDir: () => ({}), useIsRTL: () => true },
-      "../lib/fonts": { fonts: {}, sansLineHeight: Number },
-      "../lib/i18n": { t: keyT, getLocale: () => "fa" },
-      "../lib/tokens": { gutter: {}, TOUCH_MIN: 44, typography: {} },
-      "../lib/use-onboarding-keyboard-scroll": { useOnboardingKeyboardScroll: () => ({}) },
     });
     const render = () => hooks.render(Screen);
     const password = () => field(render(), "auth.email.newPassword").props;
@@ -3330,6 +3991,91 @@ componentTest(
     await save();
     assert.equal(verified, 2);
     assert.equal(closed, true);
+  },
+);
+
+componentTest(
+  "a first password at an address the user names: confirmed first, then one code, then the pending step",
+  async () => {
+    freshPhone();
+    metaSet("account_id", "acct-apple");
+    signedIn("jwt.apple");
+    const hooks = hookStore();
+    const START = `${BASE}/v1/account/password/setup/start`;
+    const refused = reply(403, {
+      error: "x",
+      error_code: "confirm_required",
+      methods: ["authenticator"],
+    });
+    const answers = [false, true, true];
+    const Screen = passwordPage({
+      react: hooks.react,
+      auth,
+      async confirmed(change) {
+        for (;;) {
+          try {
+            return await change();
+          } catch (err) {
+            if (!security.neededConfirmation(err)) throw err;
+            assert.equal(await auth.readEmailFlowPending(), null, "nothing was sent yet");
+            if (!answers.shift()) throw new NotConfirmed();
+          }
+        }
+      },
+    });
+    const render = () => hooks.render(Screen);
+    const idle = () => !render().find((n) => n.type === "Button")?.props.disabled;
+    script = [
+      reply(200, {
+        email: "x1@privaterelay.appleid.com",
+        has_password: false,
+        providers: ["apple"],
+      }),
+    ];
+    render();
+    await until(() => render().some((n) => n.type === "FormField"), "the page loaded");
+    assert.ok(
+      render().some((n) => n.type === "Question"),
+      "the question has its place on the page",
+    );
+    field(render(), "auth.email.email").props.onChangeText("me@example.com");
+    const sendCode = async () => {
+      void render()
+        .find((n) => n.type === "Button")!
+        .props.onPress();
+      await settle();
+      await until(idle, "answered");
+    };
+
+    // Closing the question changes nothing and says nothing.
+    script = [refused];
+    const before = texts(render());
+    await sendCode();
+    assert.deepEqual(texts(render()), before);
+    assert.equal(field(render(), "auth.email.email").props.error, null);
+    assert.equal(field(render(), "auth.email.email").props.value, "me@example.com");
+
+    script = [refused, reply(200, { status: "sent", resend_after_s: 0 })];
+    await sendCode();
+    field(render(), "auth.email.code.label");
+    assert.equal((await auth.readSetupFlowPending())?.email, "me@example.com");
+
+    // Another one asks in the same way.
+    script = [refused, reply(200, { status: "sent", resend_after_s: 60 })];
+    await auth.clearEmailFlowPending();
+    control(render(), "auth.email.code.resend")!.props.onPress();
+    await settle();
+    await until(idle, "sent again");
+    assert.ok(texts(render()).includes("auth.email.code.resent"));
+    assert.equal((await auth.readSetupFlowPending())?.email, "me@example.com");
+
+    const starts = calls.filter((call) => call.url === START);
+    assert.equal(starts.length, 5, "one for each press and one more for each answer");
+    for (const { body } of starts) {
+      assert.deepEqual(body, { email: "me@example.com", lang: "fa", can_confirm: true });
+    }
+    assert.deepEqual([answers.length, script.length], [0, 0]);
+    hooks.reset();
   },
 );
 
@@ -4325,7 +5071,6 @@ componentTest(
 const accountHooks = hookStore();
 // What GET /v1/account/me answers (null: unreachable), the session, the name state.
 let accountMe: Record<string, unknown> | null = null;
-let accountSession: "provider" | "email" | null = "email";
 let accountSignedIn = true;
 let accountNameStateNow: "settled" | "owed" | "invalid" = "settled";
 let accountCalls: string[] = [];
@@ -4340,7 +5085,11 @@ let accountBinding: import("../auth").SessionSnapshot = {
 let accountWriteHook: (() => void) | null = null;
 let accountReadHook: (() => Promise<Record<string, unknown>>) | null = null;
 let accountCaptureHook: (() => Promise<void>) | null = null;
-let accountFocus: (() => void) | null = null;
+let accountDiscoveryHook: (() => Promise<boolean>) | null = null;
+let accountReads = 0;
+let accountVisit = 0;
+let accountCopied: string[] = [];
+let accountCopyWorks = true;
 let accountGuardCompletionHook: (() => void) | null = null;
 let accountSuccessBindings: import("../auth").SessionSnapshot[] = [];
 let savedNameBinding: import("../auth").SessionSnapshot | undefined;
@@ -4350,9 +5099,18 @@ let accountDefaultCountry = "AF";
 let accountRemovalPrevented = false;
 let accountDisablePreventionCalls = 0;
 const accountBackHandlers = new Set<() => boolean>();
-const accountMocks = {
-  "react/jsx-runtime": jsxRuntime,
+// Renders what the two pages share along with the page.
+const accountJSX = (type: any, props: Record<string, any>): any =>
+  typeof type === "function" ? type(props) : jsx(type, props);
+const accountMocks: Record<string, unknown> = {
+  "react/jsx-runtime": { ...jsxRuntime, jsx: accountJSX, jsxs: accountJSX },
   react: accountHooks.react,
+  "expo-clipboard": {
+    setStringAsync: async (text: string) => {
+      if (accountCopyWorks) accountCopied.push(text);
+      return accountCopyWorks;
+    },
+  },
   "@expo/vector-icons": { Ionicons: "Icon" },
   "expo-router": {
     Stack: { Screen: "StackScreen" },
@@ -4372,10 +5130,8 @@ const accountMocks = {
         accountRoutes.push(r);
       },
     }),
-    useFocusEffect: (effect: () => void) => {
-      accountFocus = effect;
-      accountHooks.react.useEffect(effect, [effect]);
-    },
+    useFocusEffect: (effect: () => void) =>
+      accountHooks.react.useEffect(effect, [effect, accountVisit]),
   },
   "react-native": {
     BackHandler: {
@@ -4418,22 +5174,21 @@ const accountMocks = {
       return value;
     },
     accountNameState: async () => accountNameStateNow,
-    currentSessionKind: async () => accountSession,
     deleteAccount: async () => {
       if (accountDeleteHook) await accountDeleteHook();
     },
     fetchAccountMe: async () => {
+      accountReads++;
       if (accountReadHook) return accountReadHook();
       if (!accountMe) throw new auth.SignInFailedError("network", "offline");
       return accountMe;
     },
     getSessionJWT: async () => (accountSignedIn ? "jwt" : null),
     hasPendingAccountDeletion: async () => false,
-    removePassword: async () => {},
     resetRetiredInstall: async () => {},
     setAccountDiscovery: async (enabled: boolean) => {
       accountCalls.push(`setAccountDiscovery:${enabled}`);
-      return enabled;
+      return accountDiscoveryHook ? accountDiscoveryHook() : enabled;
     },
     saveAccountDisplayName: async (name: string, before?: import("../auth").SessionSnapshot) => {
       savedNameBinding = before;
@@ -4459,6 +5214,7 @@ const accountMocks = {
     ScreenHeader: "ScreenHeader",
     SectionGap: "SectionGap",
     SectionHeader: "SectionHeader",
+    SettingRow: "SettingRow",
   },
   "../components/Toast": {
     useToast: () => ({
@@ -4536,14 +5292,30 @@ const accountMocks = {
   },
 };
 
+for (const [name, path] of [
+  ["./account-rules", "../lib/account-rules"],
+  ["./auth", "../lib/auth"],
+  ["./db-tx", "../lib/db-tx"],
+  ["./SettingsScreen", "../components/SettingsScreen"],
+])
+  accountMocks[name] = accountMocks[path];
+accountMocks["../lib/use-account-me"] = load("../use-account-me", accountMocks);
+accountMocks["../components/DiscoverySetting"] = load(
+  "../../components/DiscoverySetting",
+  accountMocks,
+);
 const accountModule = load<{ default: () => unknown }>("../../app/account", accountMocks);
 const editProfileModule = load<{ default: () => unknown }>("../../app/profile-edit", accountMocks);
 let activeAccountScreen = accountModule;
 const renderAccount = () => accountHooks.render(() => activeAccountScreen.default());
+/** Back on the page from one above it. */
+const returnToPage = () => {
+  accountVisit++;
+  renderAccount();
+};
 
 type AccountOptions = {
   me?: Record<string, unknown> | null;
-  session?: "provider" | "email" | null;
   nameState?: "settled" | "owed" | "invalid";
   locale?: import("../i18n").LocaleCode;
   country?: string;
@@ -4558,7 +5330,6 @@ async function openAccount(over: AccountOptions, screen = accountModule): Promis
   accountLocale = over.locale ?? "en";
   accountDefaultCountry = over.country ?? "AF";
   accountMe = over.me === undefined ? null : over.me;
-  accountSession = over.session === undefined ? "email" : over.session;
   accountSignedIn = over.signedIn ?? true;
   accountNameStateNow = over.nameState ?? "settled";
   accountCalls = [];
@@ -4570,6 +5341,10 @@ async function openAccount(over: AccountOptions, screen = accountModule): Promis
     : { bindingVersion: 0, accountId: null, jwt: null };
   accountWriteHook = null;
   accountReadHook = null;
+  accountReads = 0;
+  accountDiscoveryHook = null;
+  accountCopied = [];
+  accountCopyWorks = true;
   accountCaptureHook = null;
   accountGuardCompletionHook = null;
   accountSuccessBindings = [];
@@ -4602,10 +5377,14 @@ async function saveAccount(): Promise<Node[]> {
   return renderAccount();
 }
 
+const discoverySwitch = (tree: Node[]) =>
+  tree.find((n) => n.type === "Switch" && n.props.accessibilityLabel === "account.discovery.label");
+const discoveryRetry = (tree: Node[]) =>
+  tree.find((n) => n.type === "NavRow" && n.props.label === "account.discovery.label");
 const nameErrorShown = (tree: Node[]) => texts(tree).includes("auth.error.name.invalid");
 
 test("account deletion: navigation/edit locks release into actionable sign-in for late edits", async () => {
-  await openAccount({ me: accountMeOf(["google"]), session: "provider" });
+  await openAccount({ me: accountMeOf(["google"]) });
   let finish!: () => void;
   const wait = new Promise<void>((resolve) => {
     finish = resolve;
@@ -4632,6 +5411,11 @@ test("account deletion: navigation/edit locks release into actionable sign-in fo
     );
     tree.find((node) => node.type === "ScreenHeader")?.props.onBack();
     assert.deepEqual(accountRoutes, []);
+    const toggle = discoverySwitch(tree)!;
+    assert.equal(toggle.props.disabled, true);
+    toggle.props.onValueChange(true);
+    await settle();
+    assert.deepEqual(accountCalls, [], "no setting changes beside a deletion");
     assert.ok(accountRemovalPrevented && [...accountBackHandlers].some((back) => back()));
     finish();
     await deleting;
@@ -4655,7 +5439,7 @@ test("account deletion: navigation/edit locks release into actionable sign-in fo
 });
 
 test("account deletion: successful cleanup disables the SDK 58 guard before replacement", async () => {
-  await openAccount({ me: accountMeOf(["google"]), session: "provider" });
+  await openAccount({ me: accountMeOf(["google"]) });
   const confirmation = renderAccount().find(
     (node) => node.type === "Dialog" && node.props.title === "account.deleteAccount.confirm.title",
   )!;
@@ -4667,6 +5451,7 @@ test("account deletion: successful cleanup disables the SDK 58 guard before repl
 });
 
 const accountMeOf = (providers: string[]) => ({
+  accountNumber: "48219073",
   email: "a@gmail.com",
   loginEmail: "a@gmail.com",
   username: null,
@@ -4680,7 +5465,6 @@ const accountMeOf = (providers: string[]) => ({
 componentTest("profile: a Google account can open Username before setting a password", async () => {
   const options = {
     me: { ...accountMeOf(["google"]), hasPassword: false, loginEmail: null },
-    session: "provider" as const,
   };
   const tree = await openProfile(options);
   const usernameRow = tree.find(
@@ -4688,15 +5472,37 @@ componentTest("profile: a Google account can open Username before setting a pass
   );
   assert.ok(usernameRow, "Username is available on a passwordless account");
   assert.equal(usernameRow.props.hint, "account.signin.username.hint");
-  assert.equal(usernameRow.props.isLast, true);
   usernameRow.props.onPress();
   assert.deepEqual(accountRoutes, ["/account-username"]);
-  const settings = await openAccount(options);
-  assert.ok(
-    settings.some(
-      (node) => node.type === "NavRow" && node.props.label === "account.signin.password.set",
-    ),
-  );
+});
+
+const idRow = (tree: Node[]) =>
+  tree.find((node) => node.type === "SettingRow" && node.props.label === "accountId.label");
+
+componentTest("profile: the account ID is written in two halves and copied in one", async () => {
+  let tree = await openProfile({ me: accountMeOf(["email"]) });
+  assert.equal(accountReads, 1, "one read of the account serves the whole page");
+  assert.equal(idRow(tree)?.props.value, "4821 9073");
+  assert.equal(idRow(tree)?.props.hint, "accountId.help");
+  const copy = () =>
+    renderAccount().find((node) => node.type === "Button" && node.props.label === "security.copy")!;
+  copy().props.onPress();
+  await settle();
+  assert.deepEqual(accountCopied, ["48219073"]);
+  accountCopyWorks = false;
+  copy().props.onPress();
+  await settle();
+  assert.deepEqual(accountToasts, [
+    ["security.copied", "success"],
+    ["account.signin.error", "error"],
+  ]);
+  // An older server has none, and a phone without an account neither.
+  tree = await openProfile({ me: { ...accountMeOf(["email"]), accountNumber: null } });
+  assert.equal(idRow(tree), undefined);
+  assert.ok(discoverySwitch(tree));
+  tree = await openProfile({ signedIn: false });
+  assert.equal(idRow(tree) ?? discoverySwitch(tree) ?? discoveryRetry(tree), undefined);
+  assert.equal(accountReads, 0);
 });
 
 componentTest(
@@ -4810,61 +5616,148 @@ componentTest(
   },
 );
 
-componentTest(
-  "account: discovery changes only the account displayed when the switch was touched",
-  async () => {
-    const loadSwitch = async () => {
-      const tree = await openAccount({ me: accountMeOf(["email"]) });
-      const toggle = tree.find(
-        (node) =>
-          node.type === "Switch" && node.props.accessibilityLabel === "account.discovery.label",
+const settingPages: Array<[string, (over: AccountOptions) => Promise<Node[]>]> = [
+  ["account", openAccount],
+  ["profile", openProfile],
+];
+for (const [page, open] of settingPages) {
+  const loadSwitch = async () => {
+    const toggle = discoverySwitch(await open({ me: accountMeOf(["email"]) }));
+    assert.ok(toggle);
+    assert.equal(toggle.props.value, false);
+    assert.equal(accountCalls.length, 0, "loading the page cannot opt in");
+    return toggle;
+  };
+
+  componentTest(
+    `${page}: discovery changes only the account displayed when the switch was touched`,
+    async () => {
+      let toggle = await loadSwitch();
+      toggle.props.onValueChange(true);
+      await settle();
+      assert.deepEqual(accountCalls, ["setAccountDiscovery:true"]);
+      assert.equal(discoverySwitch(renderAccount())?.props.value, true);
+
+      toggle = await loadSwitch();
+      accountBinding = { accountId: "account-b", jwt: "jwt.b", bindingVersion: 1 };
+      toggle.props.onValueChange(true);
+      await settle();
+      assert.equal(
+        accountCalls.length,
+        0,
+        "a stale rendered choice cannot publish the next account",
       );
-      assert.ok(toggle);
-      assert.equal(toggle.props.value, false);
-      assert.equal(accountCalls.length, 0, "loading the page cannot opt in");
-      return toggle;
-    };
+
+      toggle = await loadSwitch();
+      const capture = deferred<void>();
+      accountCaptureHook = () => capture.promise;
+      toggle.props.onValueChange(true);
+      accountBinding = { accountId: "account-b", jwt: "jwt.b", bindingVersion: 1 };
+      capture.resolve();
+      await settle();
+      assert.equal(
+        accountCalls.length,
+        0,
+        "a switch while session capture is queued never targets the new account",
+      );
+    },
+  );
+
+  componentTest(`${page}: discovery survives a slow save, a late read and a refusal`, async () => {
     let toggle = await loadSwitch();
+    assert.equal(accountReads, 1);
+    // A read that began before the change must not undo what the change showed.
+    const late = deferred<Record<string, unknown>>();
+    accountReadHook = () => late.promise;
+    returnToPage();
+    await settle();
+    assert.equal(accountReads, 2, "one read per visit");
+    const save = deferred<boolean>();
+    accountDiscoveryHook = () => save.promise;
+    toggle.props.onValueChange(true);
     toggle.props.onValueChange(true);
     await settle();
-    assert.deepEqual(accountCalls, ["setAccountDiscovery:true"]);
-    assert.equal(renderAccount().find((node) => node.type === "Switch")?.props.value, true);
-
-    toggle = await loadSwitch();
-    accountBinding = { accountId: "account-b", jwt: "jwt.b", bindingVersion: 1 };
-    toggle.props.onValueChange(true);
+    toggle = discoverySwitch(renderAccount())!;
+    assert.deepEqual(toggle.props.accessibilityState, {
+      checked: false,
+      disabled: true,
+      busy: true,
+    });
+    assert.deepEqual(accountCalls, ["setAccountDiscovery:true"], "two taps, one request");
+    save.resolve(true);
     await settle();
-    assert.equal(accountCalls.length, 0, "a stale rendered choice cannot publish the next account");
-
-    toggle = await loadSwitch();
-    const capture = deferred<void>();
-    accountCaptureHook = () => capture.promise;
-    toggle.props.onValueChange(true);
-    accountBinding = { accountId: "account-b", jwt: "jwt.b", bindingVersion: 1 };
-    capture.resolve();
+    late.resolve(accountMeOf(["email"]));
     await settle();
-    assert.equal(
-      accountCalls.length,
-      0,
-      "a switch while session capture is queued never targets the new account",
-    );
-  },
-);
+    toggle = discoverySwitch(renderAccount())!;
+    assert.equal(toggle.props.value, true);
+    // Refused: it stays what the server last said, with words.
+    accountDiscoveryHook = async () => {
+      throw new auth.SignInFailedError("server", "down", "500");
+    };
+    toggle.props.onValueChange(false);
+    await settle();
+    const refused = renderAccount();
+    assert.equal(discoverySwitch(refused)?.props.value, true);
+    assert.ok(texts(refused).includes("account.discovery.failed"));
+  });
 
-componentTest("account: only signed-in users can open their devices", async () => {
-  for (const locale of ["en", "fa", "ps"] as const) {
-    for (const signedIn of [false, true]) {
-      const tree = await openAccount({ locale, signedIn, me: accountMeOf(["email"]) });
-      const devices = tree.filter(
-        (node) => node.type === "NavRow" && node.props.label === "account.devices.title",
-      );
-      assert.equal(devices.length, signedIn ? 1 : 0);
-      if (signedIn) {
-        devices[0].props.onPress();
-        assert.deepEqual(accountRoutes, ["/account-devices"]);
-      }
+  componentTest(`${page}: discovery is offered again when it could not be read`, async () => {
+    const warn = console.warn;
+    console.warn = () => {};
+    let tree: Node[];
+    try {
+      tree = await open({ me: null });
+    } finally {
+      console.warn = warn;
     }
+    assert.equal(discoverySwitch(tree), undefined, "never a switch that guesses");
+    const retry = discoveryRetry(tree)!;
+    assert.equal(retry.props.hint, "auth.error.networkConnection");
+    accountMe = accountMeOf(["email"]);
+    retry.props.onPress();
+    renderAccount();
+    await settle();
+    tree = renderAccount();
+    assert.ok(discoverySwitch(tree));
+    assert.equal(discoveryRetry(tree), undefined);
+  });
+}
+
+componentTest("discovery: a page opened while the other still saves reads after it", async () => {
+  const save = deferred<boolean>();
+  const toggle = discoverySwitch(await openAccount({ me: accountMeOf(["email"]) }))!;
+  accountDiscoveryHook = () => save.promise;
+  toggle.props.onValueChange(true);
+  await settle();
+  const waiting = await openProfile({ me: { ...accountMeOf(["email"]), discoveryEnabled: true } });
+  assert.equal(accountReads, 0);
+  assert.equal(discoverySwitch(waiting), undefined);
+  save.resolve(true);
+  await settle();
+  assert.equal(discoverySwitch(renderAccount())?.props.value, true);
+  assert.equal(accountReads, 1);
+});
+
+componentTest("account: Security is one row, for as long as the phone is signed in", async () => {
+  const security = (tree: Node[]) =>
+    tree.filter((node) => node.type === "NavRow" && node.props.label === "security.title");
+  for (const locale of ["en", "fa", "ps"] as const) {
+    assert.equal(security(await openAccount({ locale, signedIn: false })).length, 0);
+    const [row, ...more] = security(await openAccount({ locale, me: accountMeOf(["email"]) }));
+    assert.equal(more.length, 0);
+    assert.equal(row.props.hint, "security.hint");
+    row.props.onPress();
+    assert.deepEqual(accountRoutes, ["/account-security"]);
   }
+  // Signed out on the Security page, then Back.
+  accountSignedIn = false;
+  accountBinding = { ...accountBinding, jwt: null };
+  returnToPage();
+  await settle();
+  const tree = renderAccount();
+  assert.equal(security(tree).length, 0);
+  assert.equal(discoverySwitch(tree), undefined);
+  assert.equal(accountReads, 1, "nothing is asked without a session");
 });
 
 componentTest("account: global notifications have one home in Profile settings", async () => {
@@ -4930,7 +5823,7 @@ componentTest(
         assert.ok(settings.some((n) => n.type === "AppLockSetting"));
         assert.ok(settings.some((n) => n.props.label === "settings.language.label"));
         assert.equal(
-          settings.some((n) => n.props.label === "account.signin.password.change"),
+          settings.some((n) => n.props.label === "security.title"),
           signedIn,
         );
         assert.ok(
@@ -4966,7 +5859,7 @@ componentTest(
               n.type === "AppLockSetting" ||
               n.type === "Dialog" ||
               n.type === "OptionSheet" ||
-              n.props.label === "account.signin.password.change",
+              n.props.label === "security.title",
           ),
         );
         assert.deepEqual(accountRoutes, []);
@@ -4976,7 +5869,7 @@ componentTest(
 );
 
 componentTest("profile: a local name and phone save without any account writes", async () => {
-  const tree = await openProfile({ signedIn: false, session: null });
+  const tree = await openProfile({ signedIn: false });
   accountInput(tree, "personEdit.firstName.label").props.onChangeText("  ");
   assert.ok(texts(await saveAccount()).includes("onboarding.nameRequired"));
   assert.deepEqual(accountCalls, []);
@@ -5001,7 +5894,7 @@ componentTest(
       .find((node) => node.props.label === "account.signin.username")!
       .props.onPress();
     accountMe = { ...accountMeOf(["email"]), nameExplicit: true, username: "amina" };
-    accountFocus!();
+    returnToPage();
     await settle();
     const returned = renderAccount();
     assert.equal(accountInput(returned, "personEdit.firstName.label").props.value, "Amina");
@@ -5014,8 +5907,34 @@ componentTest(
   },
 );
 
+componentTest("profile: only the last visit's read counts, and only for this account", async () => {
+  await openProfile({ me: accountMeOf(["email"]) });
+  const slow = deferred<Record<string, unknown>>();
+  accountReadHook = () => slow.promise;
+  returnToPage();
+  await settle();
+  accountReadHook = null;
+  accountMe = { ...accountMeOf(["email"]), username: "new_handle" };
+  returnToPage();
+  await settle();
+  slow.resolve({ ...accountMeOf(["email"]), username: "old_handle" });
+  await settle();
+  let tree = renderAccount();
+  assert.ok(tree.some((node) => node.props.hint === "@new_handle"));
+
+  // Another account signed in above this form. Its details don't belong here.
+  accountBinding = { accountId: "account-b", jwt: "jwt.b", bindingVersion: 1 };
+  accountMe = { ...accountMeOf(["email"]), name: "Other Person", nameExplicit: true };
+  returnToPage();
+  await settle();
+  tree = renderAccount();
+  assert.equal(accountInput(tree, "personEdit.firstName.label").props.value, "Ahmad");
+  assert.equal(idRow(tree) ?? discoverySwitch(tree), undefined);
+  assert.equal(accountReads, 3, "the other account is not even asked for");
+});
+
 componentTest("profile: an email session on a Google account saves a phone change", async () => {
-  let tree = await openProfile({ me: accountMeOf(["google", "email"]), session: "email" });
+  let tree = await openProfile({ me: accountMeOf(["google", "email"]) });
   accountInput(tree, "personEdit.phone.label").props.onChangeText("700000002");
   tree = await saveAccount();
   assert.equal(nameErrorShown(tree), false, "no name error");
@@ -5026,7 +5945,7 @@ componentTest("profile: an email session on a Google account saves a phone chang
   assert.deepEqual(accountToasts, [["settings.saved", "success"]]);
   assert.deepEqual(accountRoutes, ["back"], "and back");
   // The Kaata name can change independently of the linked Google identity.
-  tree = await openProfile({ me: accountMeOf(["google", "email"]), session: "email" });
+  tree = await openProfile({ me: accountMeOf(["google", "email"]) });
   accountInput(tree, "personEdit.firstName.label").props.onChangeText("A");
   tree = await saveAccount();
   assert.equal(nameErrorShown(tree), false);
@@ -5062,7 +5981,7 @@ componentTest(
     const warn = console.warn;
     console.warn = () => {};
     try {
-      tree = await openProfile({ me: null, session: "email" });
+      tree = await openProfile({ me: null });
     } finally {
       console.warn = warn;
     }
@@ -5093,7 +6012,6 @@ componentTest(
   async () => {
     let tree = await openProfile({
       me: { ...accountMeOf(["google"]), name: "Current Cloud Name", nameExplicit: true },
-      session: "provider",
     });
     assert.equal(accountInput(tree, "personEdit.firstName.label").props.value, "Current");
     assert.equal(accountInput(tree, "personEdit.lastName.label").props.value, "Cloud Name");
@@ -5105,7 +6023,6 @@ componentTest(
     const longName = "Provider " + "Surname".repeat(9);
     tree = await openProfile({
       me: { ...accountMeOf(["google"]), name: longName },
-      session: "provider",
     });
     accountInput(tree, "personEdit.phone.label").props.onChangeText("700000004");
     await saveAccount();
@@ -5113,7 +6030,6 @@ componentTest(
     assert.deepEqual(accountToasts, [["settings.saved", "success"]]);
     tree = await openProfile({
       me: { ...accountMeOf(["google"]), name: "Old Cloud" },
-      session: "provider",
       nameState: "owed",
     });
     assert.equal(
@@ -5132,7 +6048,6 @@ componentTest(
     // save then wrote it over the name the user picked in Kaata.
     const tree = await openProfile({
       me: { ...accountMeOf(["google"]), name: "Google Profile Name", nameExplicit: false },
-      session: "provider",
     });
     assert.equal(accountInput(tree, "personEdit.firstName.label").props.value, "Ahmad");
     assert.equal(accountInput(tree, "personEdit.lastName.label").props.value, "Karimi");
@@ -5149,7 +6064,7 @@ componentTest(
 componentTest(
   "profile: save retains its starting account and late cloud reads cannot repaint a different session",
   async () => {
-    let tree = await openProfile({ me: accountMeOf(["google"]), session: "provider" });
+    let tree = await openProfile({ me: accountMeOf(["google"]) });
     const intended = { ...accountBinding };
     accountInput(tree, "personEdit.firstName.label").props.onChangeText("Chosen");
     accountWriteHook = () => {
@@ -5160,7 +6075,7 @@ componentTest(
     assert.equal(accountToasts.length, 0, "a session change does not claim Saved");
     assert.equal(accountRoutes.length, 0);
 
-    tree = await openProfile({ me: accountMeOf(["google"]), session: "provider" });
+    tree = await openProfile({ me: accountMeOf(["google"]) });
     const starting = { ...accountBinding };
     let guardCompletions = 0;
     accountGuardCompletionHook = () => {
@@ -5175,7 +6090,7 @@ componentTest(
       "success executes while the starting session is guarded",
     );
 
-    tree = await openProfile({ me: accountMeOf(["google"]), session: "provider" });
+    tree = await openProfile({ me: accountMeOf(["google"]) });
     accountInput(tree, "personEdit.phone.label").props.onChangeText("700000009");
     accountWriteHook = () => {
       accountBinding = { bindingVersion: 1, accountId: "account-b", jwt: "jwt.b" };
@@ -5192,13 +6107,13 @@ componentTest(
 
     // Re-focus begins a fresh server read, and an account switch happens while
     // that read waits. The old name must never be applied to the current form.
-    await openProfile({ me: accountMeOf(["google"]), session: "provider" });
+    await openProfile({ me: accountMeOf(["google"]) });
     let resolve!: (account: Record<string, unknown>) => void;
     accountReadHook = () =>
       new Promise((done) => {
         resolve = done;
       });
-    accountFocus!();
+    returnToPage();
     await settle();
     accountBinding = { bindingVersion: 2, accountId: "account-b", jwt: "jwt.b" };
     resolve({ ...accountMeOf(["google"]), name: "Wrong Account Name" });
@@ -5226,6 +6141,9 @@ let screenFocused = true;
 let screenGoogleAvailable = true;
 let screenAppleAvailable = true;
 let screenProviderCalls: string[] = [];
+let screenReports: unknown[] = [];
+// What Google or Apple's sign-in answers instead of asking about the account.
+let screenFailure: unknown = null;
 const screen = load<{
   AuthScreen: (props: {
     redirected?: boolean;
@@ -5276,6 +6194,7 @@ const screen = load<{
     }),
   },
   "../../components/EmailAuthFlow": { EmailAuthFlow: "EmailAuthFlow" },
+  "../../components/SecondStep": { SecondStep: "SecondStep" },
   "../../components/RestoreProgress": {
     RestoreProgress: "RestoreProgress",
     restoreProgressLabel: () => "progress",
@@ -5302,21 +6221,28 @@ const screen = load<{
     isCancellation: auth.isCancellation,
     SignInFailedError: auth.SignInFailedError,
     InstallRetiredError: auth.InstallRetiredError,
+    SecondStepError: auth.SecondStepError,
     readEmailFlowPending: async () => screenPending,
     // The server asks "different account?"; the screen's dialog answers.
     signInWithGoogle: async (prompt: (args: PromptArgs) => Promise<string>) => {
       screenProviderCalls.push("google");
+      if (screenFailure) throw screenFailure;
       const choice = await prompt({ cachedEmail: "old@example.com", newEmail: "new@example.com" });
       if (choice === "cancel") throw new auth.SignInCancelledByUserError();
       return { email: "new@example.com" };
     },
     signInWithApple: async () => {
       screenProviderCalls.push("apple");
+      if (screenFailure) throw screenFailure;
       return {};
     },
     resetRetiredInstall: async () => {},
   },
-  "../../lib/crash-report": { queueCrashReport: async () => {} },
+  "../../lib/crash-report": {
+    queueCrashReport: async (report: unknown) => {
+      screenReports.push(report);
+    },
+  },
   "../../lib/colors": { colors: {} },
   "../../lib/primary-theme": { usePrimary: () => standardPrimary },
   "../../lib/db": {
@@ -5354,6 +6280,7 @@ function mountScreen(props: typeof screenProps = {}, pending: unknown = null): N
   backHandlers = [];
   screenRoutes = [];
   screenProviderCalls = [];
+  screenReports = [];
   screenMeta.clear();
   screenWrites = [];
   screenPending = pending;
@@ -5696,6 +6623,284 @@ componentTest("screen: the different-account question names both accounts, isola
     "function",
     "email asks the same",
   );
+});
+
+// --- the code after signing in (components/SecondStep.tsx), on that screen -----------
+
+const stepHooks = hookStore();
+const stepModule = load<typeof import("../../components/SecondStep")>(
+  "../../components/SecondStep",
+  {
+    "react/jsx-runtime": jsxRuntime,
+    react: stepHooks.react,
+    "react-native": { StyleSheet: { create: (x: unknown) => x }, Text: "Text" },
+    "../lib/account-rules": keyRules,
+    "../lib/auth": auth,
+    "../lib/colors": { colors: {} },
+    "../lib/direction": { textDir: () => ({}), useIsRTL: () => false },
+    "../lib/fonts": { fonts: {} },
+    "../lib/i18n": { t: keyT },
+    "../lib/tokens": { typography: {} },
+    "./AuthenticatorCodeField": {
+      ...load<Record<string, unknown>>("../../components/AuthenticatorCodeField", {
+        "react/jsx-runtime": jsxRuntime,
+        react: stepHooks.react,
+        "react-native": { StyleSheet: { create: (x: unknown) => x } },
+        "../lib/account-rules": keyRules,
+        "../lib/colors": { colors: {} },
+        "../lib/direction": {},
+        "../lib/digits": digits,
+        "../lib/fonts": { fonts: {} },
+        "../lib/i18n": { t: keyT },
+        "../lib/tokens": { typography: {} },
+        "./FormField": {},
+      }),
+      AuthenticatorCodeField: "AuthenticatorCodeField",
+    },
+    "./Onboarding": onboardingMock,
+  },
+);
+
+const stepIn = (tree: Node[]) => tree.find((n) => n.type === "SecondStep");
+const renderStep = () => {
+  const step = stepIn(renderScreen());
+  assert.ok(step, "the second step is open");
+  return stepHooks.render(() => stepModule.SecondStep(step.props as never));
+};
+const stepField = () => renderStep().find((n) => n.type === "AuthenticatorCodeField")!.props;
+// The newest handler answers first, as on a phone.
+const hardwareBack = () => [...backHandlers].reverse().some((handler) => handler());
+
+type StepProvider = "google" | "apple" | "email";
+async function openStep(
+  provider: StepProvider,
+  finish: (code: string) => Promise<unknown>,
+  props: typeof screenProps = {},
+  pending: unknown = null,
+) {
+  stepHooks.reset();
+  const step = new auth.SecondStepError(finish as never);
+  if (provider === "email") {
+    const flow = flowIn(await mountEmailScreen(props, pending))!;
+    await flow.props.run(async () => flow.props.onFailure(step));
+    return;
+  }
+  screenFailure = step;
+  try {
+    await control(mountScreen(props), `onboardingMode.${provider}.title`)!.props.onPress();
+  } finally {
+    screenFailure = null;
+  }
+}
+
+async function sendCode(value: string) {
+  stepField().onChange({ value, recovery: false });
+  stepField().onSubmit();
+  await settle();
+}
+
+async function quietly(run: () => Promise<void>): Promise<unknown[][]> {
+  const { warn } = console;
+  const warnings: unknown[][] = [];
+  console.warn = (...args: unknown[]) => void warnings.push(args);
+  try {
+    await run();
+  } finally {
+    console.warn = warn;
+  }
+  return warnings;
+}
+
+componentTest(
+  "second step: it covers the choices or the email form, and Back uncovers them",
+  async () => {
+    const pending = { purpose: "reset", email: "a@example.com", sentAt: Date.now() };
+    const warnings = await quietly(async () => {
+      for (const redirected of [true, false]) {
+        for (const provider of ["google", "apple", "email"] as const) {
+          for (const hardware of [true, false]) {
+            const where = `${provider}, ${redirected ? "/sign-in" : "onboarding"}`;
+            const email = provider === "email";
+            await openStep(provider, async () => ({}), { redirected }, email ? pending : null);
+            let tree = renderScreen();
+            // The same element in the same place: what was typed in it stays.
+            const under = () =>
+              tree.find((n) => n.type === "ScrollView")!.props.children.at(-1) as Node;
+            assert.ok(stepIn(tree), where);
+            assert.deepEqual(under().props.style, { display: "none" }, where);
+            const form = flowIn(nodes(under()));
+            assert.equal(!!form, email, where);
+            const swipe = () => tree.find((n) => n.type === "StackScreen")?.props.options;
+            // Onboarding's selector has no swipe to begin with (app/_layout.tsx).
+            const swipes = email || redirected;
+            if (swipes) assert.equal(swipe().gestureEnabled, false, where);
+            let formBacks = 0;
+            if (form) form.props.backRef.current = () => !!++formBacks;
+
+            if (hardware) assert.equal(hardwareBack(), true);
+            else control(tree, "common.back")!.props.onPress();
+            await settle();
+            tree = renderScreen();
+            assert.equal(stepIn(tree), undefined, where);
+            assert.equal(under().props.style, null, where);
+            assert.equal(formBacks, 0, "the hidden form does not step back as well");
+            if (email) {
+              const back = flowIn(nodes(under()))!;
+              assert.deepEqual(back.props.resume, pending, "the mailed code can be sent again");
+            }
+            // The reset form is a deeper step, which a swipe never leaves.
+            if (swipes) assert.equal(swipe().gestureEnabled, !email, where);
+            if (redirected && !email) assert.equal(backHandlers.length, 0, "Back is the router's");
+            assert.ok(!tree.some((n) => n.props.accessibilityLiveRegion), "nothing went wrong");
+            assert.deepEqual([screenWrites, screenRoutes, screenReports], [[], [], []], where);
+          }
+        }
+      }
+    });
+    assert.deepEqual(warnings, [], "wanting a code is no failure");
+  },
+);
+
+componentTest("second step: it stays open only while another try can help", async () => {
+  let answer: unknown = null;
+  const sent: string[] = [];
+  const finish = async (code: string) => {
+    sent.push(code);
+    throw answer;
+  };
+  const refused = (reason: string, status: number, extra = {}) =>
+    new auth.EmailAuthError(reason, status, extra);
+  const failed = (...args: ConstructorParameters<typeof auth.SignInFailedError>) =>
+    new auth.SignInFailedError(...args);
+  const formError = () =>
+    renderStep()
+      .filter((n) => n.props.accessibilityLiveRegion)
+      .map(textOf);
+
+  const warnings = await quietly(async () => {
+    await openStep("email", finish, { redirected: true });
+    assert.equal(
+      renderScreen().find((n) => n.type === "StackScreen")!.props.options.gestureEnabled,
+      false,
+      "a swipe would close the page, not the step",
+    );
+    await sendCode("123");
+    assert.deepEqual(sent, [], "six digits, or nothing goes out");
+    assert.equal(stepField().error, "security.firstCode");
+
+    answer = refused("mfa_invalid_code", 403);
+    await sendCode("111111");
+    assert.deepEqual(sent, ["111111"]);
+    assert.equal(stepField().error, "security.wrongCode");
+    assert.equal(stepField().code.value, "", "the next code starts in an empty field");
+
+    for (const [err, words] of [
+      [
+        refused("too_many_attempts", 429, { retryAfterS: 120 }),
+        'auth.error.tooManyAttempts.wait {"time":"auth.wait.minutes {\\"n\\":2}"}',
+      ],
+      [refused("busy", 503), "auth.error.busy"],
+      [failed("timeout", "slow"), "account.signin.network"],
+      [failed("network", "gone"), "auth.error.networkConnection"],
+      [failed("server", "down", "502"), "account.signin.error (server 502)"],
+      [failed("server", "portal", "200-badbody"), "account.signin.error (server 200-badbody)"],
+    ] as const) {
+      answer = err;
+      await sendCode("222222");
+      assert.deepEqual(formError(), [words]);
+      assert.equal(stepField().error, null);
+      assert.equal(stepField().code.value, "222222", "the same code can go out again");
+    }
+
+    answer = new auth.SecondStepError(finish as never);
+    await sendCode("333333");
+    assert.equal(stepIn(renderScreen())!.props.step, answer, "the new step takes over");
+    assert.deepEqual([stepField().code.value, stepField().error], ["", null]);
+  });
+  assert.deepEqual([warnings, screenReports], [[], []], "none of it is a fault");
+
+  for (const [err, words] of [
+    [failed("token_expired", "old"), "security.startAgain"],
+    [refused("invalid_credentials", 401), "security.startAgain"],
+    [failed("server", "bad token", "401"), "security.startAgain"],
+    [refused("account_disabled", 403), "auth.error.accountDisabled"],
+    [refused("account_deletion_expired", 403), "auth.error.accountDeletionExpired"],
+    [new auth.InstallRetiredError(), "account.retired.body"],
+    [new auth.SignInCancelledByUserError(), null],
+  ] as const) {
+    for (const provider of ["google", "apple", "email"] as const) {
+      const logged = await quietly(async () => {
+        await openStep(provider, finish);
+        answer = err;
+        await sendCode("444444");
+      });
+      const tree = renderScreen();
+      assert.equal(stepIn(tree), undefined, `${provider}: ${words}`);
+      const shown = provider === "email" ? nodes(flowIn(tree)!.props.notice) : tree;
+      assert.deepEqual(
+        shown.filter((n) => n.props.accessibilityLiveRegion).map(textOf),
+        words ? [words] : [],
+      );
+      assert.equal(
+        !!control(shown, "account.retired.reset"),
+        words === "account.retired.body",
+        "only a retired phone is offered the reset",
+      );
+      assert.deepEqual([logged, screenReports, screenRoutes], [[], [], []], `${words}`);
+    }
+  }
+});
+
+componentTest("second step: Back waits for the answer, which then signs in", async () => {
+  for (const provider of ["google", "apple", "email"] as const) {
+    for (const covered of [false, true]) {
+      const answer = deferred<unknown>();
+      let requests = 0;
+      await openStep(
+        provider,
+        () => {
+          requests++;
+          return answer.promise;
+        },
+        { redirected: true },
+      );
+      await sendCode("123456");
+      stepField().onSubmit();
+      await settle();
+      assert.equal(requests, 1, "one request at a time");
+      assert.equal(stepField().disabled, true);
+      const back = control(renderScreen(), "common.back")!;
+      assert.equal(back.props.disabled, true);
+      back.props.onPress();
+      assert.equal(hardwareBack(), true);
+      const open = renderScreen();
+      assert.ok(stepIn(open), "no way out while the code is on its way");
+      assert.equal(
+        open.find((n) => n.type === "StackScreen")!.props.options.gestureEnabled,
+        false,
+      );
+      try {
+        screenFocused = !covered;
+        renderScreen();
+        answer.resolve({ email: "a@example.com" });
+        await settle();
+        assert.equal(screenMeta.get("onboarding_auth_method"), provider);
+        assert.deepEqual(
+          screenRoutes,
+          covered
+            ? []
+            : [
+                ...(provider === "email" ? [{ dismissTo: "/sign-in" }] : []),
+                "/onboarding/restore",
+              ],
+        );
+        // It closes with its page. A page that stays shows the choices again.
+        assert.equal(!!stepIn(renderScreen()), !covered);
+      } finally {
+        screenFocused = true;
+      }
+    }
+  }
 });
 
 // --- the check-in heartbeat (lib/app-meta-context.tsx) --------------------------------

@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { setStringAsync } from "expo-clipboard";
+import { useRouter } from "expo-router";
+import { useEffect, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -15,8 +16,9 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button } from "../components/Button";
 import { CountryPickerSheet } from "../components/CountryPickerSheet";
+import { DiscoverySetting } from "../components/DiscoverySetting";
 import { ScreenLoading } from "../components/ScreenLoading";
-import { NavRow, ScreenHeader } from "../components/SettingsScreen";
+import { NavRow, ScreenHeader, SettingRow } from "../components/SettingsScreen";
 import { useToast } from "../components/Toast";
 import {
   accountFailureText,
@@ -28,7 +30,6 @@ import {
   accountNameState,
   applyForCurrentSession,
   captureCurrentSession,
-  fetchAccountMe,
   getSessionJWT,
   saveAccountDisplayName,
   SessionChangedError,
@@ -49,15 +50,16 @@ import {
   normalizePhone,
 } from "../lib/phone";
 import { gutter, icon, radius, TOUCH_MIN } from "../lib/tokens";
+import { useAccountMe } from "../lib/use-account-me";
 
-/** Only personal identity fields. Sign-in and preferences live at /account. */
+/** Who you are in Kaata: name, phone, username and account ID, and whether people
+ * can find you. Sign-in is at /account-security, preferences are at /account. */
 export default function EditProfileScreen() {
   const router = useRouter();
   const toast = useToast();
   const isRTL = useIsRTL();
   const accountId = useRef(getAccountIdSync()).current;
   const [hasSession, setHasSession] = useState(false);
-  const [username, setUsername] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
@@ -113,45 +115,30 @@ export default function EditProfileScreen() {
     };
   }, []);
 
-  // Refocus after editing a username without overwriting unsaved input,
-  // a locally queued name or the name chosen in Kaata with a provider's name.
-  useFocusEffect(
-    useCallback(() => {
-      if (!hasSession) return;
-      let active = true;
-      void (async () => {
-        try {
-          const session = await captureCurrentSession();
-          if (!active || !session.jwt || !session.accountId || session.accountId !== accountId)
-            return;
-          const account = await fetchAccountMe(session);
-          await applyForCurrentSession(session, async () => {
-            if (!active) return;
-            setUsername(account.username);
-            if (
-              account.name &&
-              account.nameExplicit &&
-              !nameEditedRef.current &&
-              !nameUnsettledRef.current
-            ) {
-              initialNameRef.current = account.name;
-              const split = splitName(account.name);
-              setFirstName(split.firstName);
-              setLastName(split.lastName ?? "");
-            }
-          });
-        } catch (err) {
-          // Local name and phone remain editable offline. The username
-          // screen performs its own authenticated read and provides retry.
-          if (!(err instanceof SessionChangedError))
-            console.warn("[profile-edit] fetchAccountMe failed", err);
-        }
-      })();
-      return () => {
-        active = false;
-      };
-    }, [hasSession, accountId]),
-  );
+  // Read again after editing a username, without overwriting unsaved input, a
+  // locally queued name or the name chosen in Kaata with a provider's name.
+  // Offline, the local name and phone stay editable.
+  const account = useAccountMe(hasSession, {
+    blocked: savingRef,
+    accountId,
+    onRead: ({ name, nameExplicit }) => {
+      if (!name || !nameExplicit || nameEditedRef.current || nameUnsettledRef.current) return;
+      initialNameRef.current = name;
+      const split = splitName(name);
+      setFirstName(split.firstName);
+      setLastName(split.lastName ?? "");
+    },
+  });
+  const username = account.me?.username;
+  const accountNumber = account.me?.accountNumber;
+
+  async function copyAccountId(number: string) {
+    const copied = await setStringAsync(number).catch(() => false);
+    toast.push(
+      t(copied ? "security.copied" : "account.signin.error"),
+      copied ? "success" : "error",
+    );
+  }
 
   async function onSave() {
     if (savingRef.current) return;
@@ -373,8 +360,25 @@ export default function EditProfileScreen() {
                 disabled={saving}
                 onPress={() => router.push("/account-username")}
                 isRTL={isRTL}
-                isLast
+                isLast={!account.me && !account.failure}
               />
+              {accountNumber ? (
+                <SettingRow
+                  icon="id-card-outline"
+                  label={t("accountId.label")}
+                  value={ltrIsolate(`${accountNumber.slice(0, 4)} ${accountNumber.slice(4)}`)}
+                  hint={t("accountId.help")}
+                  isRTL={isRTL}
+                >
+                  <Button
+                    label={t("security.copy")}
+                    onPress={() => void copyAccountId(accountNumber)}
+                    size="pill"
+                    variant="muted"
+                  />
+                </SettingRow>
+              ) : null}
+              <DiscoverySetting account={account} disabled={saving} isRTL={isRTL} isLast />
             </View>
           ) : null}
         </ScrollView>

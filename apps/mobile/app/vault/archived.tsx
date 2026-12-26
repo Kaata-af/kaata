@@ -1,9 +1,8 @@
 // Deleted Kaatas — Phase 7 D-ARCHIVED-SCREEN.
 //
-// Dedicated landing for the Kaatas I deleted, moved out of VaultPickerSheet
-// and ProfileSettingsSheet so the main switching surfaces stay focused on
-// active Kaatas. Entered from a small "Deleted (N) >" row in either sheet
-// (only rendered when N >= 1). In code, deleting a Kaata is archiving it.
+// Dedicated landing for the Kaatas I deleted. Entered from Profile's "Deleted
+// (N) >" row (only rendered when N >= 1) and from Home when no Kaata is left.
+// The switcher lists them itself. In code, deleting a Kaata is archiving it.
 //
 // Rows come from listRestorableVaults(): a Kaata can be restored for 30 days,
 // then the server erases it. Restore is routed through

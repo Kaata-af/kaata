@@ -225,7 +225,8 @@ export default function VaultSettingsScreen() {
   ] as const;
   const language = billPreferences?.language ?? "auto";
   const languageLabel =
-    billLanguageOptions.find((option) => option.key === language)?.label ?? billLanguageOptions[0].label;
+    billLanguageOptions.find((option) => option.key === language)?.label ??
+    billLanguageOptions[0].label;
   const [billLinksEnabled, setBillLinksEnabled] = useState(true);
   const billLinksValue = useRef(true);
   const [savingBillLinks, setSavingBillLinks] = useState(false);
@@ -347,18 +348,18 @@ export default function VaultSettingsScreen() {
             router.back();
             return;
           }
-          const [defaultCode, enabled, accId, includeBillLinks, preferences] =
-            await Promise.all([
-              getDefaultEntryCurrency(targetVaultId, row.currency || "AFN"),
-              getEnabledCurrencies(targetVaultId),
-              getAppMeta("account_id"),
-              getBillLinksEnabled(targetVaultId),
-              getBillPreferences(targetVaultId),
-            ]);
+          const [defaultCode, enabled, accId, includeBillLinks, preferences] = await Promise.all([
+            getDefaultEntryCurrency(targetVaultId, row.currency || "AFN"),
+            getEnabledCurrencies(targetVaultId),
+            getAppMeta("account_id"),
+            getBillLinksEnabled(targetVaultId),
+            getBillPreferences(targetVaultId),
+          ]);
           if (
             cancelled ||
             scopeVersion !== currencyScopeVersion.current ||
-            accId !== session.accountId
+            // After a sign-out the phone still knows whose books these are.
+            (session.accountId !== null && accId !== session.accountId)
           )
             return;
           currencySession.current = session;
@@ -524,8 +525,8 @@ export default function VaultSettingsScreen() {
       throw error;
     }
     if (!scope.shouldContinue()) throw new Error("Bill settings changed scope");
-    setBillPreferences((pref) =>
-      pref && { ...pref, messages: { ...pref.messages, [lang]: value || undefined } },
+    setBillPreferences(
+      (pref) => pref && { ...pref, messages: { ...pref.messages, [lang]: value || undefined } },
     );
   }
 
@@ -807,19 +808,7 @@ export default function VaultSettingsScreen() {
         return;
       }
 
-      // Re-query active vaults ranked by most-recent activity. We sort
-      // by vaults.updated_at because listActiveVaults() orders
-      // alphabetically; for the "next vault to land on" decision
-      // recency is the better heuristic (matches what the user was last
-      // working in). One LIMIT 1 query — no dead double-fetch.
-      const db = await getDb();
-      const next = await db.getFirstAsync<{ id: string; name: string }>(
-        `SELECT id, name
-           FROM vaults
-          WHERE archived_at IS NULL
-          ORDER BY updated_at DESC, name COLLATE NOCASE
-          LIMIT 1`,
-      );
+      const [next] = await listActiveVaults("recent");
       if (next) {
         await setActiveVaultId(next.id);
         queuePendingToast(

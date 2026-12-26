@@ -64,11 +64,12 @@ function fixture(pathname, search, referrer = "", providerToken = "", cookie = "
   return { exports, beacons, window };
 }
 
-test("capability routes never send marketing beacons or set an acquisition source", () => {
+test("share and profile routes never send marketing beacons or set an acquisition source", () => {
   for (const route of [
     "i",
     "v",
     "v2",
+    "u",
     "v3",
     "V3",
     "t",

@@ -10,8 +10,9 @@
 //   5. Wait the configured interval (foreground or background), then repeat.
 //
 // On error:
-//   - SessionExpiredError → clear JWT, keep ticking (syncOnce no-ops while
-//     signed out and resumes on the next sign-in — see the tick's catch).
+//   - SessionExpiredError → clear JWT, say so once, keep ticking (syncOnce
+//     no-ops while signed out and resumes on the next sign-in — see the
+//     tick's catch).
 //   - SyncTransientError / SyncTimeoutError / network error → exponential
 //     backoff (1s, 2s, 4s, ..., capped 60s). Reset on first success.
 //   - PermissionRejectedError → log, treat as soft failure.
@@ -25,6 +26,8 @@ import {
   captureCurrentSession,
   clearLocalSession,
   getSessionJWT,
+  hasPendingAccountDeletion,
+  isSigningOut,
   SessionChangedError,
   type SessionSnapshot,
 } from "../auth";
@@ -159,7 +162,8 @@ export async function syncOnce(
       throw err;
     pullErr = err;
   }
-  const configurationDue = creditRefreshDue.has(vaultId) ||
+  const configurationDue =
+    creditRefreshDue.has(vaultId) ||
     Date.now() - (creditRefreshedAt.get(vaultId) ?? 0) >= CREDIT_REFRESH_EVERY_MS;
   if (!pullErr && configurationDue) {
     // Refresh restrictions even when the push below will refuse a queued
@@ -511,7 +515,9 @@ export function startSyncScheduler({ accountId }: StartSyncSchedulerOpts): () =>
         pokeTimers.delete(vaultId);
         if (stopped) return;
         // Attachments can arrive after the amount, with no new event cursor.
-        void import("../tally-media").then(({ notifyTallyMedia }) => notifyTallyMedia(vaultId)).catch(() => {});
+        void import("../tally-media")
+          .then(({ notifyTallyMedia }) => notifyTallyMedia(vaultId))
+          .catch(() => {});
         void import("../transaction-sync")
           .then(({ notifyTransactions }) => notifyTransactions(vaultId, "refresh"))
           .catch(() => {});
@@ -634,7 +640,20 @@ export function startSyncScheduler({ accountId }: StartSyncSchedulerOpts): () =>
         // AutoSync owns the worker lifecycle across session changes.
         // Only the token that was refused: a newer session stored meanwhile
         // (another sign-in) is not the one that ended.
-        await clearLocalSession({ onlyIfJwt: err.refusedJwt }).catch(() => {});
+        // Both wait in the same queue, so nothing comes between them. When the
+        // token is no longer stored, this phone ended the session itself and
+        // there is nothing to say.
+        const byThemselves = isSigningOut();
+        const [before, cleared] = await Promise.all([
+          captureCurrentSession().catch(() => null),
+          clearLocalSession({ onlyIfJwt: err.refusedJwt }).then(
+            () => true,
+            () => false,
+          ),
+        ]);
+        if (!byThemselves && cleared && err.refusedJwt && before?.jwt === err.refusedJwt) {
+          void saySignedOut();
+        }
         backoffAttempt = 0;
         scheduleNext(currentInterval());
         return;
@@ -701,7 +720,9 @@ export function startSyncScheduler({ accountId }: StartSyncSchedulerOpts): () =>
   const syncNow = async (): Promise<RefreshResult> => {
     const vaultId = getActiveVaultIdSyncMaybe();
     const current = () =>
-      !stopped && accountId === getSessionAccountIdSync() && vaultId === getActiveVaultIdSyncMaybe();
+      !stopped &&
+      accountId === getSessionAccountIdSync() &&
+      vaultId === getActiveVaultIdSyncMaybe();
     if (!current()) return "failed";
     const result = await new Promise<CycleStatus>((resolve) => {
       tickWaiters.push(resolve);
@@ -794,6 +815,28 @@ export function startSyncScheduler({ accountId }: StartSyncSchedulerOpts): () =>
     for (const done of tickWaiters.splice(0)) done("failed");
     if (currentSyncNow === syncNow) currentSyncNow = null;
   };
+}
+
+/** Another device, or a changed password, ended this phone's session. */
+async function saySignedOut(): Promise<void> {
+  try {
+    // Deleting the account here ends the session on the server first.
+    if (await hasPendingAccountDeletion()) return;
+    const [{ queuePendingToast }, { t }] = await Promise.all([
+      import("../../components/Toast"),
+      import("../i18n"),
+    ]);
+    const say = () => queuePendingToast(t("security.signedOutElsewhere"), "info");
+    if (AppState.currentState === "active") return say();
+    // Nobody would see it now. Say it when the app is opened.
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state !== "active") return;
+      sub.remove();
+      say();
+    });
+  } catch (err) {
+    if (__DEV__) console.warn("[sync] sign-out notice failed", err);
+  }
 }
 
 function backoffSlot(attempt: number): number {

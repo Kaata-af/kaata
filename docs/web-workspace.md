@@ -11,6 +11,7 @@ The first browser workspace lives at `/app` in the existing Vite application. It
 - Select several people to add up their balances and remove them together, or several entries of one person to add them up and delete them. People with an open shared account stay in the list. Each request carries up to 50 changes and is saved or refused as a whole.
 - Back closes a menu, a dialog, a selection or the open customer before it leaves the page. The browser's history keeps the customer's ID, so a reload returns to the same customer. The address never contains it.
 - People ordered by recent activity as on mobile: latest remaining entry date, or creation date before the first entry; explicitly settled people follow open accounts.
+- After settling the whole customer account, choose whether it stays in the settled list. Hidden customers are still searchable. Open a hidden customer and choose **Show in settled list** to restore it. New activity makes the customer visible again. The list preference is saved separately in each browser and mobile app.
 - Record “I gave” and “I received,” with amount, currency, note and date; edit/delete eligible private entries.
 - Export a person's full private history as a CSV, with currencies kept separate and spreadsheet-formula injection prevented.
 - Internal customer notes with signed saves and paged edit history. Notes remain private to the kaata team, including for linked customers; unavailable author attribution is shown as unknown.

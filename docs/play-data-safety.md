@@ -378,6 +378,9 @@ standard/exempt" (we do use ChaCha20 in the parked mesh) — not "no encryption.
 - **Passwords** are stored only as argon2id hashes (`account_passwords`); Play's form has
   no password data type. The optional username is a User ID (private sign-in handle, never
   shown to other users).
+- **Two-step verification** (3.2.0): the authenticator key is stored encrypted and the
+  recovery codes as keyed hashes (`account_mfa`, `account_recovery_codes`). Turning it off
+  and the account purge delete both. Neither adds a data type to the form.
 - **Email delivery provider: Resend** (SMTP, `internal/mail`) receives the user's address
   and the code or security notice to deliver. It processes on Kaata's behalf as a
   service provider and is named in the privacy policy. The saved sharing answers

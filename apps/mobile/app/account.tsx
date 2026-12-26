@@ -1,9 +1,9 @@
-// Account settings manages sign-in, personal preferences, privacy and account
-// recovery. Name, phone and username editing live on /profile-edit.
+// Account settings manages personal preferences, privacy and account recovery.
+// How the account opens is on /account-security; name, phone and username are on
+// /profile-edit.
 
-import { Ionicons } from "@expo/vector-icons";
 import { Stack, useFocusEffect, usePreventRemove, useRouter } from "expo-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
   BackHandler,
@@ -12,29 +12,20 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   View,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
-import { accountFailureText } from "../lib/account-rules";
 import {
-  type AccountMe,
-  applyForCurrentSession,
-  captureCurrentSession,
-  currentSessionKind,
   deleteAccount,
-  fetchAccountMe,
   getSessionJWT,
   hasPendingAccountDeletion,
-  removePassword,
   resetRetiredInstall,
-  setAccountDiscovery,
-  SessionChangedError,
 } from "../lib/auth";
 import { Button } from "../components/Button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { CountryPickerSheet } from "../components/CountryPickerSheet";
+import { DiscoverySetting } from "../components/DiscoverySetting";
 import { EntryActionLabelSetting } from "../components/EntryActionLabelSetting";
 import { OptionSheet } from "../components/OptionSheet";
 import { AppLockSetting } from "../components/AppLockSetting";
@@ -42,11 +33,8 @@ import { ScreenLoading } from "../components/ScreenLoading";
 import { NavRow, ScreenHeader, SectionGap, SectionHeader } from "../components/SettingsScreen";
 import { useToast } from "../components/Toast";
 import { colors } from "../lib/colors";
-import { usePrimary } from "../lib/primary-theme";
 import { getAppMeta, setAppMeta } from "../lib/db";
-import { getAccountIdSync } from "../lib/db-tx";
-import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
-import { fonts } from "../lib/fonts";
+import { textDir, useIsRTL } from "../lib/direction";
 import { getLocale, setLocale, t, type LocalePref } from "../lib/i18n";
 import {
   CALENDAR_PREF_KEY,
@@ -67,7 +55,8 @@ import {
   getCurrentDefaultCountryCode,
   setCurrentDefaultCountryCode,
 } from "../lib/phone";
-import { gutter, icon, radius, ROW_MIN, TOUCH_MIN, typography } from "../lib/tokens";
+import { radius, TOUCH_MIN, typography } from "../lib/tokens";
+import { useAccountMe } from "../lib/use-account-me";
 
 const LANGUAGE_OPTIONS: ReadonlyArray<{ value: LocalePref; labelKey: string }> = [
   { value: "system", labelKey: "settings.language.option.system" },
@@ -103,7 +92,6 @@ const CALENDAR_OPTIONS: ReadonlyArray<{ value: CalendarPref; labelKey: string }>
 const PRIVACY_URL = "https://kaata.af/privacy";
 
 export default function AccountScreen() {
-  const primary = usePrimary();
   const router = useRouter();
   const toast = useToast();
   const isRTL = useIsRTL();
@@ -149,80 +137,33 @@ export default function AccountScreen() {
   // with it cancels the deletion: offer that first, the erasing reset second.
   const [retiredUntil, setRetiredUntil] = useState<number | null>(null);
   const [resetConfirmVisible, setResetConfirmVisible] = useState(false);
-  // Sign-in section (docs/kaata-accounts.md §7): how this account signs in, read
-  // from the server on every visit after a password change.
   const [hasSession, setHasSession] = useState(false);
-  // How this session signed in: Google/Apple ("provider") or a Kaata password
-  // ("email"). Only "provider" may remove the password.
-  const [sessionKind, setSessionKind] = useState<"provider" | "email" | null>(null);
-  const [me, setMe] = useState<AccountMe | null>(null);
-  const meAccountRef = useRef<string | null>(null);
-  const [meFailed, setMeFailed] = useState(false);
-  const [discoverySaving, setDiscoverySaving] = useState(false);
-  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
-  const discoverySavingRef = useRef(false);
-  const discoveryRevision = useRef(0);
-  const discoveryActiveRef = useRef(false);
+  const account = useAccountMe(hasSession, { blocked: deletingRef });
+
+  // On every visit: the Security page above this one can sign the phone out, and
+  // /sign-in can bring it back.
   useFocusEffect(
     useCallback(() => {
-      discoveryActiveRef.current = true;
-      return () => {
-        discoveryActiveRef.current = false;
-      };
+      void (async () => {
+        const storedPref = await getAppMeta("locale_pref");
+        setLocalePref(
+          storedPref === "en" || storedPref === "fa" || storedPref === "ps" ? storedPref : "system",
+        );
+        // parseCalendarPref, not a raw cast — the row is untrusted (an older
+        // build, a restore, a manual edit) and an unknown value must land on
+        // 'auto' rather than poisoning every date on the screen.
+        setCalendarPrefState(parseCalendarPref(await getAppMeta(CALENDAR_PREF_KEY)));
+        setPrefCountry(getCurrentDefaultCountryCode());
+        const session = !!(await getSessionJWT());
+        setHasSession(session);
+        setSignedIn(session || (await hasPendingAccountDeletion()));
+        setDeletionRecoveryNeeded((await getAppMeta("account_deletion_cleanup_blocked")) === "1");
+        setRetired(await isInstallRetired().catch(() => false));
+        setRetiredUntil(await getInstallRetiredRecoverableUntil().catch(() => null));
+        setLoaded(true);
+      })();
     }, []),
   );
-  const [removeConfirmVisible, setRemoveConfirmVisible] = useState(false);
-  const removingRef = useRef(false);
-  const loadMe = useCallback(async () => {
-    setMeFailed(false);
-    const visibilityRevision = discoveryRevision.current;
-    try {
-      const session = await captureCurrentSession();
-      if (!session.jwt || !session.accountId) return;
-      const account = await fetchAccountMe(session);
-      await applyForCurrentSession(session, async () => {
-        meAccountRef.current = session.accountId;
-        setMe((current) =>
-          current &&
-          (discoverySavingRef.current || visibilityRevision !== discoveryRevision.current)
-            ? { ...account, discoveryEnabled: current.discoveryEnabled }
-            : account,
-        );
-      });
-    } catch (err) {
-      if (err instanceof SessionChangedError) return;
-      console.warn("[account] fetchAccountMe failed", err);
-      setMeFailed(true);
-    }
-  }, []);
-
-  useFocusEffect(
-    useCallback(() => {
-      if (hasSession) void loadMe();
-    }, [hasSession, loadMe]),
-  );
-
-  useEffect(() => {
-    void (async () => {
-      const storedPref = await getAppMeta("locale_pref");
-      setLocalePref(
-        storedPref === "en" || storedPref === "fa" || storedPref === "ps" ? storedPref : "system",
-      );
-      // parseCalendarPref, not a raw cast — the row is untrusted (an older
-      // build, a restore, a manual edit) and an unknown value must land on
-      // 'auto' rather than poisoning every date on the screen.
-      setCalendarPrefState(parseCalendarPref(await getAppMeta(CALENDAR_PREF_KEY)));
-      setPrefCountry(getCurrentDefaultCountryCode());
-      const session = !!(await getSessionJWT());
-      setSessionKind(await currentSessionKind().catch(() => null));
-      setHasSession(session);
-      setSignedIn(session || (await hasPendingAccountDeletion()));
-      setDeletionRecoveryNeeded((await getAppMeta("account_deletion_cleanup_blocked")) === "1");
-      setRetired(await isInstallRetired().catch(() => false));
-      setRetiredUntil(await getInstallRetiredRecoverableUntil().catch(() => null));
-      setLoaded(true);
-    })();
-  }, []);
 
   // Delete the server account + wipe all local data, then rebuild a clean
   // schema and drop the user back into onboarding (mirrors a fresh install).
@@ -283,62 +224,6 @@ export default function AccountScreen() {
     } finally {
       deletingRef.current = false;
       setDeleting(false);
-    }
-  }
-
-  // Remove password: only a Google or Apple session may (§6.12), and the row
-  // only shows for one. A password someone else added is removed this way.
-  async function onConfirmRemovePassword() {
-    if (removingRef.current) return;
-    removingRef.current = true;
-    setRemoveConfirmVisible(false);
-    try {
-      await removePassword(getLocale());
-      toast.push(t("accountPassword.remove.done"), "success");
-    } catch (err) {
-      console.warn("[account] removePassword failed", err);
-      toast.push(accountFailureText(err), "error");
-    } finally {
-      removingRef.current = false;
-      void loadMe();
-    }
-  }
-
-  async function changeDiscovery(enabled: boolean) {
-    const intendedAccount = meAccountRef.current;
-    if (
-      !me ||
-      !intendedAccount ||
-      intendedAccount !== getAccountIdSync() ||
-      discoverySavingRef.current ||
-      deletingRef.current ||
-      !discoveryActiveRef.current
-    )
-      return;
-    discoverySavingRef.current = true;
-    discoveryRevision.current++;
-    setDiscoverySaving(true);
-    setDiscoveryError(null);
-    try {
-      const session = await captureCurrentSession();
-      if (
-        !discoveryActiveRef.current ||
-        session.accountId !== intendedAccount ||
-        getAccountIdSync() !== intendedAccount
-      )
-        return;
-      const saved = await setAccountDiscovery(enabled, session);
-      await applyForCurrentSession(session, async () => {
-        discoveryRevision.current++;
-        if (!discoveryActiveRef.current) return;
-        setMe((current) => (current ? { ...current, discoveryEnabled: saved } : current));
-      });
-    } catch (err) {
-      if (!(err instanceof SessionChangedError) && discoveryActiveRef.current)
-        setDiscoveryError(t("account.discovery.failed"));
-    } finally {
-      discoverySavingRef.current = false;
-      setDiscoverySaving(false);
     }
   }
 
@@ -480,83 +365,14 @@ export default function AccountScreen() {
             </View>
           ) : null}
 
-          {/* ============ SIGN-IN (signed in only) ============
-              How this account signs in: its email (read-only), a Kaata
-              password to set or change. */}
+          {/* ============ SECURITY (signed in only) ============ */}
           {hasSession ? (
             <>
-              <SectionHeader label={t("account.signin.section")} isRTL={isRTL} />
-              {me ? (
-                <>
-                  <View
-                    style={[styles.infoRow, rowDir(isRTL)]}
-                    accessible
-                    accessibilityLabel={`${t("account.signin.email")}: ${me.email}`}
-                  >
-                    <Ionicons
-                      name="mail-outline"
-                      size={icon.row}
-                      color={colors.textDefault}
-                      style={isRTL ? { marginLeft: 14 } : { marginRight: 14 }}
-                    />
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.infoLabel, textDir(isRTL)]}>
-                        {t("account.signin.email")}
-                      </Text>
-                      <Text style={[styles.infoValue, textDir(isRTL)]} numberOfLines={1}>
-                        {me.email ? ltrIsolate(me.email) : "—"}
-                      </Text>
-                      {me.loginEmail && me.loginEmail.toLowerCase() !== me.email.toLowerCase() ? (
-                        <Text style={[styles.infoHint, textDir(isRTL)]} numberOfLines={1}>
-                          {t("account.signin.loginEmail", { email: ltrIsolate(me.loginEmail) })}
-                        </Text>
-                      ) : null}
-                    </View>
-                  </View>
-                  <NavRow
-                    icon="key-outline"
-                    label={t(
-                      me.hasPassword
-                        ? "account.signin.password.change"
-                        : "account.signin.password.set",
-                    )}
-                    hint={me.hasPassword ? undefined : t("account.signin.password.setHint")}
-                    onPress={() => router.push("/account-password")}
-                    isRTL={isRTL}
-                  />
-                  {/* Only from a Google or Apple session (the server refuses an
-                      email session): the way out when someone else added a
-                      password to this account. */}
-                  {me.hasPassword && sessionKind === "provider" ? (
-                    <NavRow
-                      icon="close-circle-outline"
-                      label={t("account.signin.password.remove")}
-                      hint={t("account.signin.password.removeHint")}
-                      onPress={() => setRemoveConfirmVisible(true)}
-                      isRTL={isRTL}
-                      danger
-                    />
-                  ) : null}
-                </>
-              ) : meFailed ? (
-                <NavRow
-                  icon="refresh-outline"
-                  label={t("account.signin.failed")}
-                  onPress={() => void loadMe()}
-                  isRTL={isRTL}
-                />
-              ) : (
-                <Text style={[styles.infoLoading, textDir(isRTL)]}>
-                  {t("account.signin.loading")}
-                </Text>
-              )}
               <NavRow
-                icon="phone-portrait-outline"
-                label={t("account.devices.title")}
-                hint={t("account.devices.hint")}
-                hintLines={2}
-                accessibilityHint={t("account.devices.hint")}
-                onPress={() => router.push("/account-devices")}
+                icon="key-outline"
+                label={t("security.title")}
+                hint={t("security.hint")}
+                onPress={() => router.push("/account-security")}
                 isRTL={isRTL}
                 isLast
               />
@@ -621,48 +437,8 @@ export default function AccountScreen() {
             </View>
           ) : null}
           <SectionHeader label={t("account.privacy.section")} isRTL={isRTL} />
-          {hasSession && me ? (
-            <View style={styles.discoverySetting}>
-              <View style={[styles.discoveryRow, rowDir(isRTL)]}>
-                <Ionicons
-                  name="search-outline"
-                  size={icon.row}
-                  color={colors.textDefault}
-                  style={isRTL ? { marginLeft: 14 } : { marginRight: 14 }}
-                  accessible={false}
-                />
-                <View style={{ flex: 1, paddingHorizontal: 2 }}>
-                  <Text style={[styles.infoValue, textDir(isRTL)]}>
-                    {t("account.discovery.label")}
-                  </Text>
-                </View>
-                <Switch
-                  value={me.discoveryEnabled}
-                  onValueChange={(enabled) => void changeDiscovery(enabled)}
-                  disabled={discoverySaving || deleting}
-                  accessibilityLabel={t("account.discovery.label")}
-                  accessibilityHint={t("account.discovery.hint")}
-                  accessibilityState={{
-                    checked: me.discoveryEnabled,
-                    disabled: discoverySaving || deleting,
-                    busy: discoverySaving,
-                  }}
-                  trackColor={{ false: colors.borderDefault, true: primary.color }}
-                  thumbColor={colors.bgDefault}
-                />
-              </View>
-              <Text style={[styles.infoHint, styles.discoveryHint, textDir(isRTL)]}>
-                {t("account.discovery.hint")}
-              </Text>
-              {discoveryError ? (
-                <Text
-                  style={[styles.fieldError, styles.discoveryHint, textDir(isRTL)]}
-                  accessibilityLiveRegion="polite"
-                >
-                  {discoveryError}
-                </Text>
-              ) : null}
-            </View>
+          {hasSession ? (
+            <DiscoverySetting account={account} disabled={deleting} isRTL={isRTL} />
           ) : null}
           <AppLockSetting />
           <NavRow
@@ -767,16 +543,6 @@ export default function AccountScreen() {
         onCancel={() => setDeleteConfirmVisible(false)}
       />
       <ConfirmDialog
-        visible={removeConfirmVisible}
-        title={t("accountPassword.remove.title")}
-        description={t("accountPassword.remove.body")}
-        confirmLabel={t("accountPassword.remove.cta")}
-        cancelLabel={t("common.cancel")}
-        destructive
-        onConfirm={onConfirmRemovePassword}
-        onCancel={() => setRemoveConfirmVisible(false)}
-      />
-      <ConfirmDialog
         visible={resetConfirmVisible}
         title={t("account.retired.confirm.title")}
         description={t("account.retired.confirm.body")}
@@ -792,12 +558,6 @@ export default function AccountScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bgDefault },
-  fieldError: {
-    fontSize: 12,
-    fontFamily: fonts.sansMedium,
-    color: colors.danger,
-    marginTop: 6,
-  },
   // Pushes the App-health section to the bottom; minHeight keeps a little air
   // between it and Preferences when the page is short enough not to scroll.
   healthSpacer: { flex: 1, minHeight: 24 },
@@ -827,34 +587,4 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bgDefault,
   },
   retiredActionText: { ...typography.labelBold, color: colors.danger },
-  // A read-only row in the settings rhythm (NavRow's gutter and height).
-  infoRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    minHeight: ROW_MIN,
-    paddingHorizontal: gutter.settings,
-    paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.borderSubtle,
-  },
-  infoLabel: { ...typography.hint, color: colors.textSubtle },
-  infoValue: { ...typography.label, color: colors.textEmphasis },
-  infoHint: { ...typography.hint, color: colors.textSubtle },
-  discoverySetting: {
-    paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.borderSubtle,
-  },
-  discoveryRow: {
-    alignItems: "center",
-    minHeight: ROW_MIN,
-    paddingHorizontal: gutter.settings,
-  },
-  discoveryHint: { paddingHorizontal: gutter.settings, paddingBottom: 4 },
-  infoLoading: {
-    ...typography.bodySm,
-    color: colors.textMuted,
-    paddingHorizontal: gutter.settings,
-    paddingVertical: 14,
-  },
 });

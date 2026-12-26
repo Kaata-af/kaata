@@ -169,12 +169,13 @@ try {
   // lower fields and the button sit under the keyboard with nothing to scroll.
   //   - onboarding/auth: the email flow (components/EmailAuthFlow.tsx renders
   //     inside the sign-in screen's KeyboardAvoidingView + ScrollView);
-  //   - account-password / account-username: Account → Sign-in.
+  //   - account-password / account-two-step / account-username: Account settings.
   for (const screen of [
     "onboarding/profile",
     "onboarding/kaata",
     "onboarding/auth",
     "account-password",
+    "account-two-step",
     "account-username",
   ]) {
     const src = readFileSync(require.resolve(`../../app/${screen}`), "utf8");
@@ -202,6 +203,14 @@ try {
   assert.ok(
     emailFlow.includes("props.focusInput(") && emailFlow.includes("props.blurInput("),
     "EmailAuthFlow reports focus through AuthScreen's keyboard hook",
+  );
+  // So does the code after signing in, which takes the flow's place there.
+  const secondStep = readFileSync(require.resolve("../../components/SecondStep"), "utf8");
+  assert.ok(!secondStep.includes("<ScrollView"), "SecondStep renders no ScrollView of its own");
+  assert.ok(
+    secondStep.includes("focusInput={props.focusInput}") &&
+      secondStep.includes("blurInput={props.blurInput}"),
+    "SecondStep reports focus through AuthScreen's keyboard hook",
   );
   console.log(
     "onboarding-keyboard: focus changes, safe-area offsets, native insets, Android keyboard avoidance, and cleanup passed",

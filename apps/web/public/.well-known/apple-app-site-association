@@ -1,0 +1,10 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["2JPK69B8Z2.af.kaata.app"],
+        "components": [{ "/": "/u/*" }]
+      }
+    ]
+  }
+}

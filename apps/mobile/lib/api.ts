@@ -1,7 +1,7 @@
 import { BACKEND_URL_FALLBACK } from "../constants/env";
 import { getSessionJWT, InstallRetiredError } from "./auth";
 import { getAppMeta } from "./db";
-import { getDeviceEstimate } from "./device-estimate";
+import { deviceModel, getDeviceEstimate } from "./device-estimate";
 import { clearInstallRetired, markInstallRetired } from "./install-id";
 import { getInstallReferrer } from "./install-referrer";
 import type { CheckInResponse } from "./types";
@@ -83,6 +83,8 @@ export async function checkIn(payload: {
         // JavaScript caller might have supplied; only this phone supplies them.
         device_id_hash: deviceEstimate?.device_id_hash,
         device_id_kind: deviceEstimate?.device_id_kind,
+        // Only the account's owner sees it, in the list of sessions.
+        device_model: jwt ? deviceModel() : undefined,
         install_referrer_source: installReferrer?.source,
         install_referrer_link: installReferrer?.link,
       }),

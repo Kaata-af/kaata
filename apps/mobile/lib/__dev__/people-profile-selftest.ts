@@ -24,6 +24,7 @@ function fixture(state: State = "none", list = false, qrMode?: "scan" | "show") 
   const hooks = uiHooks();
   let activeHooks = hooks;
   let qrChild: { type: any; accountId: string; hooks: ReturnType<typeof uiHooks> } | undefined;
+  let qrRef: { current: unknown } | undefined;
   let account: string | null = me,
     route = john,
     binding = 1,
@@ -37,12 +38,19 @@ function fixture(state: State = "none", list = false, qrMode?: "scan" | "show") 
   let mutationGate: Promise<any> | undefined;
   let dispatchGate: Promise<void> | undefined;
   let accountMeGate: Promise<any> | undefined;
+  let captureGate: Promise<string> | undefined;
   let discoveryEnabled = false;
+  let sharingAvailable = true;
   let appState = "active";
   const appListeners = new Set<(state: string) => void>();
   const timers = new Set<() => void>();
   const calls: Array<{ action: string; target?: string; session: Session }> = [];
   const routes: any[] = [];
+  const qrView = { target: "just the QR code" };
+  const qrCaptures: unknown[][] = [];
+  const qrShares: unknown[][] = [];
+  const qrReleases: string[] = [];
+  const copiedLinks: string[] = [];
   const listeners = new Set<() => void>();
   const snapshot = (): Session => ({
     accountId: account,
@@ -162,6 +170,23 @@ function fixture(state: State = "none", list = false, qrMode?: "scan" | "show") 
       ],
     },
     "react-native-qrcode-svg": { __esModule: true, default: "QRCode" },
+    "react-native-view-shot": {
+      captureRef: async (...args: unknown[]) => {
+        qrCaptures.push(args);
+        return captureGate ?? "file:///test/kaata-qr.png";
+      },
+      releaseCapture: (uri: string) => qrReleases.push(uri),
+    },
+    "expo-sharing": {
+      isAvailableAsync: async () => sharingAvailable,
+      shareAsync: async (...args: unknown[]) => qrShares.push(args),
+    },
+    "expo-clipboard": {
+      setStringAsync: async (value: string) => {
+        copiedLinks.push(value);
+        return true;
+      },
+    },
     "react-native": native,
     "react-native-safe-area-context": safeArea,
     "../../components/Button": { Button: "Button" },
@@ -255,6 +280,7 @@ function fixture(state: State = "none", list = false, qrMode?: "scan" | "show") 
         typeof node.type === "function" &&
         ["MyPeopleQr", "PeopleQrScanner"].includes(node.type.name),
     );
+    if (qrRef) qrRef.current = null;
     if (qrChild && (qrChild.type !== child?.type || qrChild.accountId !== child?.props.accountId)) {
       qrChild.hooks.unmount();
       qrChild = undefined;
@@ -263,6 +289,10 @@ function fixture(state: State = "none", list = false, qrMode?: "scan" | "show") 
     qrChild ??= { type: child.type, accountId: child.props.accountId, hooks: uiHooks() };
     activeHooks = qrChild.hooks;
     qrChild.hooks.render(() => child.type(child.props));
+    qrRef = nodes(qrChild.hooks.tree).find(
+      (node) => node.props.accessibilityLabel === "peopleQr.codeLabel",
+    )?.props.ref;
+    if (qrRef) qrRef.current = qrView;
     activeHooks = hooks;
   };
   const screenNodes = () => {
@@ -288,12 +318,18 @@ function fixture(state: State = "none", list = false, qrMode?: "scan" | "show") 
     hooks,
     calls,
     routes,
+    qrView,
+    qrCaptures,
+    qrShares,
+    qrReleases,
+    copiedLinks,
     render,
     flush,
     find,
     button,
     text,
     unmount() {
+      if (qrRef) qrRef.current = null;
       qrChild?.hooks.unmount();
       identityHooks.unmount();
       hooks.unmount();
@@ -326,6 +362,12 @@ function fixture(state: State = "none", list = false, qrMode?: "scan" | "show") 
     setDiscovery(value: boolean, pending?: Promise<any>) {
       discoveryEnabled = value;
       accountMeGate = pending;
+    },
+    setCapture(promise: Promise<string>) {
+      captureGate = promise;
+    },
+    setSharingAvailable(value: boolean) {
+      sharingAvailable = value;
     },
     setAppState(value: string) {
       appState = value;
@@ -374,10 +416,13 @@ async function qrScreens() {
     await f.flush();
     if (discoverable) {
       assert.equal(f.find("QRCode")!.props.value, encodePeopleQr(me));
-      assert.equal(f.find("QRCode")!.props.quietZone, 16);
+      assert.equal(f.find("QRCode")!.props.quietZone, 32);
       assert.ok(f.text("peopleQr.showHint"));
+      assert.ok(f.button("peopleQr.share"));
+      assert.ok(f.button("invite.copy"));
     } else {
       assert.equal(f.find("QRCode"), undefined, "hidden accounts do not display a personal code");
+      assert.equal(f.button("peopleQr.share"), undefined, "hidden accounts cannot share a QR code");
       assert.ok(f.text("peopleQr.hidden"));
     }
     assert.equal(f.calls.filter((call) => call.action === "accountMe").length, 1);
@@ -391,6 +436,65 @@ async function qrScreens() {
     await f.flush();
     assert.ok(f.text("peopleQr.hidden"));
     assert.equal(f.calls.filter((call) => call.action === "accountMe").length, 2);
+    f.unmount();
+  }
+  {
+    const f = fixture("none", false, "show");
+    f.setDiscovery(true);
+    f.render();
+    await f.flush();
+    const share = f.button("peopleQr.share").props.onPress;
+    f.setSharingAvailable(false);
+    await share();
+    await f.flush();
+    assert.ok(f.text("peopleQr.shareFailed"));
+    assert.equal(f.qrCaptures.length, 0);
+    f.setSharingAvailable(true);
+    await Promise.all([share(), share()]);
+    await f.flush();
+    assert.ok(!f.text("peopleQr.shareFailed"));
+    assert.deepEqual(f.qrCaptures, [[f.qrView, { format: "png", result: "tmpfile" }]]);
+    assert.deepEqual(f.qrShares, [
+      [
+        "file:///test/kaata-qr.png",
+        {
+          mimeType: "image/png",
+          UTI: "public.png",
+          dialogTitle: "peopleQr.share",
+        },
+      ],
+    ]);
+    assert.deepEqual(f.qrReleases, [], "the receiving app keeps access to the PNG");
+    const copy = f.button("invite.copy").props.onPress;
+    await copy();
+    await f.flush();
+    assert.deepEqual(f.copiedLinks, [encodePeopleQr(me)]);
+    assert.ok(f.text("invite.copy.done"));
+    f.setDiscovery(false);
+    await share();
+    await f.flush();
+    assert.ok(f.text("peopleQr.hidden"), "share revalidates visibility before capturing the QR");
+    assert.equal(f.qrCaptures.length, 1);
+    await copy();
+    assert.equal(f.copiedLinks.length, 1, "a retained copy action cannot expose a hidden QR link");
+    f.unmount();
+  }
+  {
+    const f = fixture("none", false, "show");
+    const capture = deferred<string>();
+    f.setDiscovery(true);
+    f.setCapture(capture.promise);
+    f.render();
+    await f.flush();
+    const sharing = f.button("peopleQr.share").props.onPress();
+    await f.flush();
+    assert.equal(f.qrCaptures.length, 1);
+    f.setFocus(false);
+    f.render();
+    capture.resolve("file:///test/abandoned-qr.png");
+    await sharing;
+    assert.deepEqual(f.qrShares, [], "leaving the screen cancels the pending handoff");
+    assert.deepEqual(f.qrReleases, ["file:///test/abandoned-qr.png"]);
     f.unmount();
   }
   for (const invalid of ["not a Kaata person code", encodePeopleQr(me)!]) {

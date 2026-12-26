@@ -78,7 +78,11 @@ export function customerPinsKey(accountId: string | null, vaultId: string): stri
   return `customer_pins:${accountId ?? "local"}:${vaultId}`;
 }
 
-export function parseCustomerPins(raw: string | null): ReadonlySet<string> {
+export function hiddenSettledCustomersKey(accountId: string | null, vaultId: string): string {
+  return `hidden_settled_customers:${accountId ?? "local"}:${vaultId}`;
+}
+
+export function parseCustomerIds(raw: string | null): ReadonlySet<string> {
   try {
     const ids: unknown = raw && JSON.parse(raw);
     if (Array.isArray(ids)) {
@@ -96,13 +100,16 @@ export function homeCustomerSections<T extends PersonWithBalance>(
   matches: readonly T[],
   pinnedIds: ReadonlySet<string>,
   settledIds: ReadonlySet<string>,
+  hiddenSettledIds?: ReadonlySet<string>,
 ) {
   const pinned: T[] = [];
   const active: T[] = [];
   const settled: T[] = [];
   for (const person of matches) {
     if (pinnedIds.has(person.id)) pinned.push(person);
-    else if (settledIds.has(person.id)) settled.push(person);
+    else if (settledIds.has(person.id)) {
+      if (!hiddenSettledIds?.has(person.id)) settled.push(person);
+    }
     else active.push(person);
   }
   return {

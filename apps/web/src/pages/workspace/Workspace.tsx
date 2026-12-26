@@ -90,6 +90,7 @@ import { posCopy } from "./inventory-pos-copy";
 import { transactionsCopy } from "./transactions-copy";
 import { PeoplePane } from "./PeoplePane";
 import { PersonPane } from "./PersonPane";
+import { SettledListChoice, settledListCopy, useHiddenSettledCustomers } from "./SettledListChoice";
 import { PeopleDock } from "./SelectionDocks";
 import { SelectButton } from "./SelectionPanel";
 import { PHONE, SMALL_SCREEN, useMedia } from "./use-media";
@@ -186,8 +187,17 @@ export default function LedgerWorkspace({
   }
   const personID = ledgerPlace.person ?? null;
   const archivedPeople = !!ledgerPlace.archived;
+  const [settledListPrompt, setSettledListPrompt] = useState<{
+    page: string;
+    vault: string;
+    person: string;
+  } | null>(null);
+  const { hiddenSettledIds, setHidden: setSettledListHidden } = useHiddenSettledCustomers(
+    session.account_id, vaultID,
+  );
   const here = useRef(location);
   here.current = location;
+  useEffect(() => setSettledListPrompt(null), [location.key]);
   const [toolsDialog, setToolsDialog] = useState<
     "groups" | "assign-group" | "customer-transfer" | "balance-exchange" | null
   >(null);
@@ -474,11 +484,14 @@ export default function LedgerWorkspace({
     setRefreshing(true);
     try {
       const next = await getWebLedger(id);
-      if (version !== requestVersion.current || id !== activeVault.current) return;
-      setLedger(next);
-      setSharedRefreshVersion((value) => value + 1);
-      setError(false);
-      setErrorCode("");
+      if (id !== activeVault.current) return;
+      if (version === requestVersion.current) {
+        setLedger(next);
+        setSharedRefreshVersion((value) => value + 1);
+        setError(false);
+        setErrorCode("");
+      }
+      return next;
     } catch (cause) {
       if (version !== requestVersion.current || id !== activeVault.current) return;
       setError(true);
@@ -610,9 +623,10 @@ export default function LedgerWorkspace({
           archived: archivedPeople,
           group: archivedPeople ? undefined : group,
           sort,
+          hiddenSettledIds: hideTotals ? undefined : hiddenSettledIds,
         },
       ),
-    [ledger, balances, query, filter, lang, archivedPeople, group, sort, hideTotals],
+    [ledger, balances, query, filter, lang, archivedPeople, group, sort, hideTotals, hiddenSettledIds],
   );
   const removedPeopleCount = ledger?.people.filter((row) => row.archived_at != null).length ?? 0;
   const hasPeople = !!ledger && ledger.people.length > removedPeopleCount;
@@ -818,6 +832,27 @@ export default function LedgerWorkspace({
 
   async function refreshCurrentLedger() {
     if (ledger && activeVault.current === ledger.vault_id) await refresh(ledger.vault_id);
+  }
+
+  async function refreshAfterSettlement() {
+    if (!ledger || !personID || activeVault.current !== ledger.vault_id) return;
+    const next = await refresh(ledger.vault_id);
+    if (here.current.key !== location.key || !isSameWebSession(getWebSession(), session) ||
+      !next?.people.some((row) => row.relationship_id === personID &&
+        row.archived_at == null && row.is_settled === true)) return;
+    setSettledListPrompt({ page: location.key, vault: next.vault_id, person: personID });
+  }
+
+  function saveSettledListChoice(hidden: boolean) {
+    if (!ledger || !person || person.archived_at != null || person.is_settled !== true ||
+      ledger.vault_id !== activeVault.current || here.current.key !== location.key ||
+      !isSameWebSession(getWebSession(), session)) return;
+    try {
+      setSettledListHidden(person.relationship_id, hidden);
+      setSettledListPrompt(null);
+    } catch {
+      toast.push(settledListCopy[lang].failed, "error");
+    }
   }
 
   async function loggedOut() {
@@ -1469,6 +1504,10 @@ export default function LedgerWorkspace({
                         onPendingChange={setPending}
                         onNoteSettled={() => setPending(hasPendingWebWrite())}
                         onChanged={refreshCurrentLedger}
+                        onSettled={refreshAfterSettlement}
+                        onShowInSettledList={person.is_settled === true && person.archived_at == null &&
+                          hiddenSettledIds.has(person.relationship_id)
+                            ? () => saveSettledListChoice(false) : undefined}
                         onLifecycleChanged={async () => {
                           await refreshCurrentLedger();
                           if (person.archived_at != null && activeVault.current === ledger.vault_id)
@@ -1509,6 +1548,15 @@ export default function LedgerWorkspace({
           )}
         </main>
       </WorkspacePageContext.Provider>
+      {inLedger && person?.is_settled === true && person.archived_at == null &&
+        settledListPrompt?.page === location.key && settledListPrompt.vault === ledger?.vault_id &&
+        settledListPrompt.person === person.relationship_id && (
+          <SettledListChoice
+            name={person.name}
+            onChoose={saveSettledListChoice}
+            onClose={() => setSettledListPrompt(null)}
+          />
+        )}
       {invitationOpen && ledger && !limited && (
         <SharedInvitation
           key={`${session.install_id}:${ledger.vault_id}`}

@@ -26,6 +26,7 @@ import {
 import { rowDir, textDir, trackingSafe } from "../lib/direction";
 import { fonts } from "../lib/fonts";
 import { t } from "../lib/i18n";
+import { typography } from "../lib/tokens";
 
 // Settings-screen design atoms — extracted from ProfileSettingsSheet's
 // design DNA so vault/* and preferences screens share one source of
@@ -286,6 +287,58 @@ export function NavRow(props: {
 }
 
 // --------------------------------------------------------------------------
+// SettingRow — NavRow's layout for something to read rather than to open: a
+// label, its value, a hint, and room for a button or a switch at the end.
+// Only what is in `children` can be tapped.
+// --------------------------------------------------------------------------
+export function SettingRow(props: {
+  icon:
+    | ComponentProps<typeof Ionicons>["name"]
+    | ((look: { size: number; color: string }) => ReactNode);
+  label: string;
+  value?: string;
+  hint?: string;
+  isRTL: boolean;
+  isLast?: boolean;
+  /** Small buttons (Button size="pill") or a switch. */
+  children?: ReactNode;
+}) {
+  const { icon, isRTL } = props;
+  const iconGap = isRTL
+    ? { marginLeft: SETTINGS_ROW_ICON_GAP }
+    : { marginRight: SETTINGS_ROW_ICON_GAP };
+  return (
+    <View style={[styles.navRow, rowDir(isRTL), !props.isLast && styles.navRowDivider]}>
+      {typeof icon === "string" ? (
+        <Ionicons
+          name={icon}
+          size={SETTINGS_ROW_ICON_SIZE}
+          color={colors.textDefault}
+          style={iconGap}
+          accessible={false}
+        />
+      ) : (
+        <View style={iconGap}>
+          {icon({ size: SETTINGS_ROW_ICON_SIZE, color: colors.textDefault })}
+        </View>
+      )}
+      <View style={styles.navRowTextCol} accessible>
+        <Text style={[styles.navRowLabel, textDir(isRTL), { color: colors.textDefault }]}>
+          {props.label}
+        </Text>
+        {props.value ? (
+          <Text style={[styles.settingValue, textDir(isRTL)]}>{props.value}</Text>
+        ) : null}
+        {props.hint ? <Text style={[styles.navRowHint, textDir(isRTL)]}>{props.hint}</Text> : null}
+      </View>
+      {props.children ? (
+        <View style={isRTL ? styles.settingEndRTL : styles.settingEnd}>{props.children}</View>
+      ) : null}
+    </View>
+  );
+}
+
+// --------------------------------------------------------------------------
 // EmptyHint — quiet single-line message used when a section has no
 // rows to render (e.g. "No members yet" before an invite has been
 // accepted). Sized to live inside a section but lighter than a NavRow.
@@ -398,6 +451,9 @@ const styles = StyleSheet.create({
     color: colors.textSubtle,
     marginTop: SETTINGS_ROW_HINT_MARGIN_TOP,
   },
+  settingValue: { ...typography.bodySm, color: colors.textSubtle, marginTop: 1 },
+  settingEnd: { marginLeft: 12 },
+  settingEndRTL: { marginRight: 12 },
   navRowTrailing: {
     fontSize: 13,
     fontFamily: fonts.sansRegular,

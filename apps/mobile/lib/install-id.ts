@@ -1,5 +1,5 @@
 import * as Crypto from "expo-crypto";
-import { getAppMeta, setAppMeta } from "./db";
+import { getAppMeta } from "./db";
 import { getDb } from "./db-tx";
 
 // On a brand-new install the first time the app cold-starts, we mint the
@@ -17,7 +17,11 @@ import { getDb } from "./db-tx";
 // on every backfilled event. To make that boot order legal, we bootstrap
 // the app_meta table here ourselves — initDb's CREATE TABLE IF NOT EXISTS
 // will be a no-op when it runs next.
-export async function ensureInstallId(): Promise<string> {
+export function newInstallId(): string {
+  return Crypto.randomUUID();
+}
+
+export async function ensureInstallId(preallocatedId?: string): Promise<string> {
   const db = await getDb();
   await db.execAsync(`
     CREATE TABLE IF NOT EXISTS app_meta (
@@ -25,13 +29,27 @@ export async function ensureInstallId(): Promise<string> {
       value TEXT NOT NULL
     );
   `);
-  const existing = await getAppMeta("install_id");
-  if (existing) return existing;
-  const id = Crypto.randomUUID();
-  const installedAt = Date.now();
-  await setAppMeta("install_id", id);
-  await setAppMeta("installed_at_unix_ms", String(installedAt));
-  return id;
+  const readInstallId = () =>
+    db.getFirstAsync<{ value: string }>("SELECT value FROM app_meta WHERE key = 'install_id'");
+  if (preallocatedId === undefined) {
+    const existing = await readInstallId();
+    if (existing?.value) return existing.value;
+  }
+  const id = preallocatedId ?? newInstallId();
+  // An ordinary boot and a background task can race to initialize app_meta.
+  // Only the ID already authorized by the server can replace an existing one
+  // during a confirmed reset. Write its timestamp in the same statement.
+  await db.runAsync(
+    `INSERT INTO app_meta (key, value) VALUES ('install_id', ?), ('installed_at_unix_ms', ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE app_meta.value = '' OR ?`,
+    id,
+    String(Date.now()),
+    preallocatedId === undefined ? 0 : 1,
+  );
+  if (preallocatedId !== undefined) return preallocatedId;
+  const installed = await readInstallId();
+  if (!installed?.value) throw new Error("Install ID is missing after initialization");
+  return installed.value;
 }
 
 export async function getInstalledAtUnixMs(): Promise<number | null> {

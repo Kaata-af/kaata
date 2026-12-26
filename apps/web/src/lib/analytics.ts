@@ -32,7 +32,7 @@ const APP_SOURCES = ["facebook_ads", "organic_posts", "bill_share"];
 type Store = "play" | "appstore";
 
 function canTrack(pathname: string): boolean {
-  return !/^\/(?:(?:af|fa|ps|en)\/)?(?:app|admin|i|v|v2|v3|t|v1\/(?:shared|tabs))(?:\/|$)/i.test(
+  return !/^\/(?:(?:af|fa|ps|en)\/)?(?:app|admin|i|v|v2|v3|t|u|v1\/(?:shared|tabs))(?:\/|$)/i.test(
     pathname,
   );
 }

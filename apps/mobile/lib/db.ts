@@ -4535,9 +4535,9 @@ export async function healActiveVaultId(): Promise<void> {
   if (__DEV__) console.warn(`[heal] active vault ${activeId} is ${reason} — repairing`);
   // Pick the next valid vault to land on — listActiveVaults already excludes
   // archived AND left vaults, so this never re-selects a bad one.
-  const remaining = (await listActiveVaults()).filter((v) => v.id !== activeId);
-  if (remaining.length > 0) {
-    await setActiveVaultId(remaining[0].id);
+  const next = (await listActiveVaults("recent")).find((v) => v.id !== activeId);
+  if (next) {
+    await setActiveVaultId(next.id);
   } else {
     await clearActiveVaultId();
   }
@@ -6885,8 +6885,9 @@ export type VaultListRow = {
   archived_at: number | null;
 };
 
-export async function listActiveVaults(): Promise<VaultListRow[]> {
+export async function listActiveVaults(order: "name" | "recent" = "name"): Promise<VaultListRow[]> {
   const db = await getDb();
+  const sort = order === "recent" ? "updated_at DESC, name COLLATE NOCASE" : "name COLLATE NOCASE";
   // Exclude kaatas I've LEFT / been removed from: a vault where I have a REVOKED
   // membership row and NO active one. Vaults with no membership rows at all
   // (a local solo store, empty mirror) stay visible — I'm the implicit owner.
@@ -6911,14 +6912,14 @@ export async function listActiveVaults(): Promise<VaultListRow[]> {
                      WHERE m.vault_id = v.id AND m.account_id IN (${ph})
                        AND m.revoked_at IS NULL)
           )
-        ORDER BY v.name COLLATE NOCASE`,
+        ORDER BY ${sort}`,
       ...candidates,
       ...candidates,
     );
   } else {
     rows = await db.getAllAsync(
       `SELECT id, name, currency, archived_at FROM vaults
-        WHERE archived_at IS NULL ORDER BY name COLLATE NOCASE`,
+        WHERE archived_at IS NULL ORDER BY ${sort}`,
     );
   }
   return rows.filter((r) => !isLimitedVault(r.id)).map((r) => ({
