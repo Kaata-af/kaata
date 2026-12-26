@@ -25,6 +25,7 @@ const PAGE_TERMS: Record<string, string> = {
   links: "campaigns acquisition attribution qr clicks signups",
   sponsorships: "promotions ads sponsorship",
   "sponsor-analytics": "ads impressions clicks",
+  "gold-sales": "gold upgrade checkout destination whatsapp telegram drafts",
   "message-templates": "whatsapp templates preferences language",
 };
 

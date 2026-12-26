@@ -20,14 +20,13 @@ import { colors } from "../lib/colors";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts, sansLineHeight } from "../lib/fonts";
 import { formatDate } from "../lib/format";
-import { openGoldCheckout } from "../lib/gold-checkout";
+import { openGoldCheckout, openGoldHelp } from "../lib/gold-checkout";
 import { takeGoldCheckoutIntent } from "../lib/gold-checkout-intent";
 import { getLocale } from "../lib/i18n";
 import { refreshPro, usePro } from "../lib/pro";
 import { checkoutAvailability, pendingOrder } from "../lib/pro-checkout";
 import { proCopy } from "../lib/pro-copy";
 import type { ProStatus } from "../lib/pro-model";
-import { openSupportWhatsApp } from "../lib/support";
 
 type Action = "load" | "status" | "checkout" | "browser" | "help";
 type Feedback = "checked" | "error" | "linkError" | "webSignIn";
@@ -139,7 +138,15 @@ function Membership({ state, checkout }: { state: ReturnType<typeof usePro>; che
         AppState.currentState === "active";
       if (action === "checkout" || action === "browser") {
         try {
-          const handoff = await openGoldCheckout(session, getLocale(), canOpen, action === "browser");
+          const handoff = await openGoldCheckout(session, getLocale(), canOpen, {
+            signInOnWeb: action === "browser",
+            paymentHelp,
+            fallbackDraft: paymentHelp
+              ? paymentMessage
+              : active
+                ? c.renewMessage
+                : c.upgradeMessage,
+          });
           if (!canOpen()) return;
           if (handoff === "sign_in_on_web") setNotice("webSignIn");
           if (handoff === "unsupported" || handoff === "unverified") setAvailability(handoff);
@@ -150,15 +157,15 @@ function Membership({ state, checkout }: { state: ReturnType<typeof usePro>; che
       }
       if (action === "help") {
         if (!canOpen()) return;
-        const handoff = await openSupportWhatsApp(
-          paymentHelp
-            ? paymentMessage
-            : failed
-              ? c.statusHelpMessage
-              : c.availabilityMessage,
-          canOpen,
-        ).catch(() => "failed");
-        if (handoff === "failed" && canOpen()) setNotice("linkError");
+        try {
+          await openGoldHelp(
+            session,
+            paymentHelp ? paymentMessage : failed ? c.statusHelpMessage : c.availabilityMessage,
+            canOpen,
+          );
+        } catch {
+          if (canOpen()) setNotice("linkError");
+        }
         return;
       }
       const [availabilityNow, current] = await Promise.all([
@@ -384,7 +391,7 @@ function Membership({ state, checkout }: { state: ReturnType<typeof usePro>; che
                 label={paymentHelp ? c.paymentHelp : failed ? c.statusHelp : c.availabilityHelp}
                 variant={primaryHelp ? "primary" : "secondary"}
                 size={primaryHelp ? "hero" : "md"}
-                icon="logo-whatsapp"
+                icon="chatbubble-outline"
                 loading={working === "help"}
                 showLabelWhileLoading
                 disabled={busy}

@@ -394,9 +394,14 @@ export async function fetchAdmin<T>(
 export const AdminTokenContext = createContext("");
 export const useAdminToken = () => useContext(AdminTokenContext);
 
+export type GoldSalesDestination = "website" | "whatsapp" | "telegram";
+
 export type GoldSalesContact = {
+  destination: GoldSalesDestination;
   whatsapp_e164: string;
+  telegram_username: string;
   message: string;
+  help_message: string;
   revision: number;
 };
 
@@ -404,17 +409,26 @@ const GOLD_SALES_CONTACT_PATH = "/v1/admin/pro/sales-contact";
 export const goldSalesContactKey = (token: string) =>
   ["admin", "gold-sales-contact", token] as const;
 export const goldSalesPhone = /^\+[1-9][0-9]{7,14}$/;
+export const goldSalesTelegramUsername = /^[A-Za-z][A-Za-z0-9_]{4,31}$/;
 
 function readGoldSalesContact(data: GoldSalesContact) {
+  const destination = data?.destination ?? "website";
+  const telegram_username = data?.telegram_username ?? "";
+  const help_message = data?.help_message ?? "";
   if (
+    (destination !== "website" && destination !== "whatsapp" && destination !== "telegram") ||
     typeof data?.whatsapp_e164 !== "string" ||
     !goldSalesPhone.test(data.whatsapp_e164) ||
+    typeof telegram_username !== "string" ||
+    ((destination === "telegram" || telegram_username) &&
+      !goldSalesTelegramUsername.test(telegram_username)) ||
     typeof data.message !== "string" ||
+    typeof help_message !== "string" ||
     !Number.isSafeInteger(data.revision) ||
     data.revision < 1
   )
     throw new Error("The Gold sales settings were incomplete.");
-  return data;
+  return { ...data, destination, telegram_username, help_message };
 }
 
 export async function getGoldSalesContact(token: string, signal?: AbortSignal) {

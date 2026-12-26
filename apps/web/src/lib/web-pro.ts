@@ -8,7 +8,6 @@ import {
 } from "./web-auth";
 import type { Lang } from "./i18n";
 import { WHATSAPP_CONTACT_URL } from "../env";
-import type { WhatsAppDraft } from "./whatsapp";
 
 export type WebProPlan = {
   id: "web_pro_monthly" | "web_pro_yearly";
@@ -264,15 +263,65 @@ export function webProGiftUntil(status: WebProStatus | null, now = Date.now()): 
 const contactPhone = "+" + (WHATSAPP_CONTACT_URL.match(/\d{7,15}/)?.[0] ?? "93781696644");
 export const WEB_PRO_CONTACT = contactPhone;
 
-export async function getWebProSalesPhone(signal?: AbortSignal): Promise<string> {
-  const contact = record(await webPublicRequest<unknown>("/v1/pro/sales-contact", { signal }));
+export type WebProSalesContact = {
+  destination: "website" | "whatsapp" | "telegram";
+  whatsapp_e164: string;
+  telegram_username: string;
+  message: string;
+  help_message: string;
+};
+export type WebProChatDraft =
+  | { channel: "whatsapp"; phone: string; text: string }
+  | { channel: "telegram"; href: string; text: string };
+
+export const DEFAULT_WEB_PRO_SALES_CONTACT: WebProSalesContact = {
+  destination: "website",
+  whatsapp_e164: WEB_PRO_CONTACT,
+  telegram_username: "",
+  message: "",
+  help_message: "",
+};
+
+function salesContactMessage(value: unknown) {
+  if (value === undefined) return "";
   if (
-    typeof contact.whatsapp_e164 !== "string" ||
-    !/^\+[1-9][0-9]{7,14}$/.test(contact.whatsapp_e164)
+    typeof value !== "string" ||
+    Array.from(value).length > 500 ||
+    /[\p{Surrogate}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ufffd]/u.test(value)
   )
     invalid();
-  // The legacy admin message has no plan or language context. Only cache the recipient.
-  return contact.whatsapp_e164;
+  return value.trim();
+}
+
+export async function getWebProSalesContact(signal?: AbortSignal): Promise<WebProSalesContact> {
+  const contact = record(await webPublicRequest<unknown>("/v1/pro/sales-contact", { signal }));
+  const destination = contact.destination === undefined ? "website" : contact.destination;
+  const telegram = contact.telegram_username === undefined ? "" : contact.telegram_username;
+  if (
+    typeof contact.whatsapp_e164 !== "string" ||
+    !/^\+[1-9][0-9]{7,14}$/.test(contact.whatsapp_e164) ||
+    (destination !== "website" && destination !== "whatsapp" && destination !== "telegram") ||
+    typeof telegram !== "string" ||
+    ((telegram || destination === "telegram") && !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(telegram))
+  )
+    invalid();
+  return {
+    destination,
+    whatsapp_e164: contact.whatsapp_e164,
+    telegram_username: telegram,
+    message: salesContactMessage(contact.message),
+    help_message: salesContactMessage(contact.help_message),
+  };
+}
+
+function webProChatDraft(contact: WebProSalesContact, text: string): WebProChatDraft {
+  if (contact.destination === "telegram")
+    return {
+      channel: "telegram",
+      href: `https://t.me/${contact.telegram_username}?text=${encodeURIComponent(text)}`,
+      text,
+    };
+  return { channel: "whatsapp", phone: contact.whatsapp_e164, text };
 }
 
 // The account ID from the settings, or the first part of the internal one until
@@ -289,43 +338,64 @@ const accountLine = {
 export const webProAccountLine = (code: string, lang: Lang) => accountLine[lang] + code;
 
 export function webProSalesDraft(
-  phone: string,
+  contact: WebProSalesContact,
   plan: WebProPlan,
   active: boolean,
   lang: Lang,
   code: string,
-): WhatsAppDraft {
+): WebProChatDraft {
   const amount = webProAmount(plan.amount_minor, lang);
   const yearly = plan.duration_months === 12;
-  let text: string;
+  let greeting: string;
+  let details: string;
   if (lang === "fa") {
     const term = yearly ? "۱ سال" : "۱ ماه";
-    text = `سلام، می‌خواهم کاتا گولد را برای ${term} به قیمت ${amount} افغانی ${active ? "تمدید کنم" : "بگیرم"}. لطفاً بگویید چطور پرداخت کنم.`;
+    greeting = `سلام، می‌خواهم کاتا گولد را برای ${term} به قیمت ${amount} افغانی ${active ? "تمدید کنم" : "بگیرم"}. لطفاً بگویید چطور پرداخت کنم.`;
+    details = `${active ? "تمدید" : "خرید"} کاتا گولد · ${term} · ${amount} افغانی`;
   } else if (lang === "ps") {
     const term = yearly ? "۱ کال" : "۱ میاشتې";
-    text = `سلام، غواړم کاټه ګولډ د ${term} لپاره په ${amount} افغانیو ${active ? "نوی کړم" : "واخلم"}. مهرباني وکړئ ووایاست چې پیسې څنګه ورکړم.`;
+    greeting = `سلام، غواړم کاټه ګولډ د ${term} لپاره په ${amount} افغانیو ${active ? "نوی کړم" : "واخلم"}. مهرباني وکړئ ووایاست چې پیسې څنګه ورکړم.`;
+    details = `د کاټه ګولډ ${active ? "نوی کول" : "پېرود"} · ${term} · ${amount} افغانۍ`;
   } else {
     const term = yearly ? "1 year" : "1 month";
-    text = `Hi, I’d like to ${active ? "renew" : "get"} Kaata Gold for ${term} at ${amount} AFN. Please tell me how to pay.`;
+    greeting = `Hi, I’d like to ${active ? "renew" : "get"} Kaata Gold for ${term} at ${amount} AFN. Please tell me how to pay.`;
+    details = `Kaata Gold ${active ? "renewal" : "purchase"} · ${term} · ${amount} AFN`;
   }
-  return { phone, text: `${text}\n${webProAccountLine(code, lang)}` };
+  return webProChatDraft(
+    contact,
+    [contact.message ? `${contact.message}\n${details}` : greeting, webProAccountLine(code, lang)].join(
+      "\n",
+    ),
+  );
 }
 
 export function webProPaymentHelpDraft(
-  phone: string,
+  contact: WebProSalesContact,
   lang: Lang,
   code: string,
   order?: Pick<WebProOrder, "order_id" | "amount_minor"> | null,
-): WhatsAppDraft {
+): WebProChatDraft {
   const amount = order ? ` (${webProPrice(order.amount_minor, lang)})` : "";
   const greeting = {
     en: `Hi, I paid for Kaata Gold${amount}, but it is not active yet. Please check my payment.`,
     fa: `سلام، پول کاتا گولد${amount} را پرداخت کردم، اما هنوز فعال نشده است. لطفاً پرداخت مرا بررسی کنید.`,
     ps: `سلام، د کاټه ګولډ پیسې${amount} مې ورکړې، خو لا فعال شوی نه دی. مهرباني وکړئ زما تادیه وګورئ.`,
   }[lang];
-  const lines = [greeting, webProAccountLine(code, lang)];
+  const lines = [contact.help_message || greeting, webProAccountLine(code, lang)];
   if (order && orderID(order.order_id)) lines.push(order.order_id);
-  return { phone, text: lines.join("\n") };
+  return webProChatDraft(contact, lines.join("\n"));
+}
+
+export function webProSupportDraft(contact: WebProSalesContact, lang: Lang, code: string) {
+  const greeting = {
+    en: "Hi, I need help with Kaata Gold.",
+    fa: "سلام، دربارهٔ کاتا گولد به راهنمایی نیاز دارم.",
+    ps: "سلام، د کاټه ګولډ په اړه مرستې ته اړتیا لرم.",
+  }[lang];
+  return webProChatDraft(
+    contact,
+    [contact.help_message || greeting, webProAccountLine(code, lang)].join("\n"),
+  );
 }
 
 export function webProReturnOrder(search: string): string | null {

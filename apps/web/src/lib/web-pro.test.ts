@@ -8,8 +8,9 @@ import {
   WebApiError,
 } from "./web-auth";
 import {
+  DEFAULT_WEB_PRO_SALES_CONTACT,
   getWebProOrder,
-  getWebProSalesPhone,
+  getWebProSalesContact,
   getWebProStatus,
   parseWebProStatus,
   selectedWebProPlan,
@@ -28,6 +29,7 @@ import {
   webProReturnOrder,
   webProReturnUnpaid,
   webProSalesDraft,
+  webProSupportDraft,
   webProYearOffer,
   type WebProOrder,
   type WebProStatus,
@@ -306,9 +308,9 @@ test("only the server's order decides what a payment page can still do", () => {
   assert.equal(state({ status: "failed" }), "failed");
 });
 
-test("the Gold sales link keeps the configured number and shares no sign-in details", async () => {
+test("the Gold sales link uses the saved message and preserves checkout details", async () => {
   await login();
-  const message = "Please activate the yearly plan.";
+  const message = "I’d like to arrange my Gold payment.";
   globalThis.fetch = (async (url, init) => {
     assert.ok(String(url).endsWith("/v1/pro/sales-contact"));
     assert.equal(init?.credentials, "omit");
@@ -317,15 +319,49 @@ test("the Gold sales link keeps the configured number and shares no sign-in deta
     return Response.json({ whatsapp_e164: "+12025550123", message });
   }) as typeof fetch;
 
-  const recipient = await getWebProSalesPhone();
+  const recipient = await getWebProSalesContact();
+  assert.equal(recipient.destination, "website");
   assert.deepEqual(webProSalesDraft(recipient, WEB_PRO_OFFERS[0], false, "en", CODE), {
+    channel: "whatsapp",
     phone: "+12025550123",
-    text: "Hi, I’d like to get Kaata Gold for 1 month at 200 AFN. Please tell me how to pay.\nMy account ID: 48219073",
+    text: message + "\nKaata Gold purchase · 1 month · 200 AFN\nMy account ID: 48219073",
   });
+});
+
+test("configured Telegram sales and help drafts target the direct chat with encoded text", async () => {
+  const response = {
+    destination: "telegram",
+    whatsapp_e164: "+12025550123",
+    telegram_username: "kaata_sales",
+    message: "سلام & Gold?",
+    help_message: "Help with my payment.",
+  };
+  globalThis.fetch = async () => Response.json(response);
+  const settings = await getWebProSalesContact();
+  const drafts = [
+    webProSalesDraft(settings, WEB_PRO_OFFERS[1], true, "en", CODE),
+    webProPaymentHelpDraft(settings, "en", CODE, order),
+    webProSupportDraft(settings, "en", CODE),
+  ];
+  for (const draft of drafts) {
+    assert.equal(draft.channel, "telegram");
+    const url = new URL(draft.href);
+    assert.equal(url.origin, "https://t.me");
+    assert.equal(url.pathname, "/kaata_sales");
+    assert.deepEqual([...url.searchParams.entries()], [["text", draft.text]]);
+  }
+  assert.match(drafts[0].text, /^سلام & Gold\?\nKaata Gold renewal · 1 year · 2,000 AFN/);
+  assert.equal(drafts[1].text, `Help with my payment.\nMy account ID: ${CODE}\n${ORDER}`);
+  assert.equal(drafts[2].text, `Help with my payment.\nMy account ID: ${CODE}`);
+
+  globalThis.fetch = async () => Response.json({ ...response, destination: "website" });
+  const website = await getWebProSalesContact();
+  assert.equal(webProSupportDraft(website, "en", CODE).channel, "whatsapp");
 });
 
 test("Gold drafts use the current price, language and renewal intent with the same recipient", () => {
   const [month, year] = WEB_PRO_OFFERS;
+  const contact = { ...DEFAULT_WEB_PRO_SALES_CONTACT, whatsapp_e164: "+12025550123" };
   for (const [lang, buy, renew, monthly, yearly, code] of [
     ["en", "to get", "to renew", "1 month at 225.5 AFN", "1 year at 2,000 AFN", "account ID"],
     [
@@ -347,7 +383,7 @@ test("Gold drafts use the current price, language and renewal intent with the sa
   ] as const) {
     for (const active of [true, false]) {
       for (const plan of [{ ...month, amount_minor: 22550 }, year]) {
-        const draft = webProSalesDraft("+12025550123", plan, active, lang, CODE).text ?? "";
+        const draft = webProSalesDraft(contact, plan, active, lang, CODE).text;
         assert.ok(draft.includes(plan.duration_months === 1 ? monthly : yearly), draft);
         assert.ok(draft.includes(active ? renew : buy), draft);
         assert.ok(!draft.includes(active ? buy : renew), draft);
@@ -357,10 +393,18 @@ test("Gold drafts use the current price, language and renewal intent with the sa
   }
 });
 
-test("an invalid sales number cannot become a WhatsApp recipient", async () => {
-  globalThis.fetch = (async () =>
-    Response.json({ whatsapp_e164: "+12025550123@outside.invalid", message: "" })) as typeof fetch;
-  await assert.rejects(getWebProSalesPhone(), { code: "invalid_response" });
+test("invalid contact data cannot create a chat destination or draft", async () => {
+  for (const fields of [
+    { whatsapp_e164: "+12025550123@outside.invalid" },
+    { destination: "telegram", telegram_username: "" },
+    { destination: "telegram", telegram_username: "kaata_sales?text=other" },
+    { destination: "https://outside.invalid" },
+    { message: "\u0000" },
+    { help_message: "A".repeat(501) },
+  ]) {
+    globalThis.fetch = async () => Response.json({ ...DEFAULT_WEB_PRO_SALES_CONTACT, ...fields });
+    await assert.rejects(getWebProSalesContact(), { code: "invalid_response" });
+  }
 });
 
 test("a message names the account by its ID, or by a part of the internal one until that is known", () => {
@@ -370,19 +414,22 @@ test("a message names the account by its ID, or by a part of the internal one un
 });
 
 test("payment help names the account and the order, without a checkout link or an email", () => {
+  const contact = { ...DEFAULT_WEB_PRO_SALES_CONTACT, whatsapp_e164: "+93700000000" };
   for (const lang of ["en", "fa", "ps"] as const) {
-    const { phone, text = "" } = webProPaymentHelpDraft("+93700000000", lang, CODE, order);
-    assert.equal(phone, "+93700000000");
+    const draft = webProPaymentHelpDraft(contact, lang, CODE, order);
+    assert.equal(draft.channel, "whatsapp");
+    assert.equal(draft.phone, "+93700000000");
+    const { text } = draft;
     assert.match(text, new RegExp(`${CODE}\n${ORDER}$`));
     assert.ok(text.includes(webProPrice(order.amount_minor, lang)));
     assert.doesNotMatch(text, /https?:|@|token=/i);
   }
-  const { text } = webProPaymentHelpDraft("+93700000000", "en", CODE, {
+  const { text } = webProPaymentHelpDraft(contact, "en", CODE, {
     ...order,
     order_id: "unverified-order",
   });
-  assert.doesNotMatch(text ?? "", /unverified-order/);
-  assert.match(webProPaymentHelpDraft("+93700000000", "en", CODE).text ?? "", /ID: 48219073$/);
+  assert.doesNotMatch(text, /unverified-order/);
+  assert.match(webProPaymentHelpDraft(contact, "en", CODE).text, /ID: 48219073$/);
 });
 
 test("browser return only identifies an order and never trusts success flags", () => {

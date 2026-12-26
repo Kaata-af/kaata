@@ -95,6 +95,16 @@ export function proCopy() {
     },
     checkout: tr("Get Kaata Gold", "خرید کاتا گولد", "کاټه ګولډ واخلئ"),
     renew: tr("Renew Kaata Gold", "تمدید کاتا گولد", "کاټه ګولډ نوی کړئ"),
+    upgradeMessage: tr(
+      "Hi, I’d like to get Kaata Gold. Can you help?",
+      "سلام، می‌خواهم کاتا گولد بخرم. لطفاً راهنمایی کنید.",
+      "سلام، غواړم کاټه ګولډ واخلم. مرسته کولی شئ؟",
+    ),
+    renewMessage: tr(
+      "Hi, I’d like to renew Kaata Gold. Can you help?",
+      "سلام، می‌خواهم کاتا گولد را تمدید کنم. لطفاً راهنمایی کنید.",
+      "سلام، غواړم کاټه ګولډ نوی کړم. مرسته کولی شئ؟",
+    ),
     reviewCheckout: tr("Review payment", "بررسی پرداخت", "تادیه وګورئ"),
     openOnWeb: tr("Open Gold checkout", "بازکردن صفحهٔ پرداخت گولد", "د ګولډ د تادیې پاڼه پرانیزئ"),
     webSignInHint: tr(
@@ -156,11 +166,7 @@ export function proCopy() {
       "پخوانی پېرود کتل کېږي. له بلې تادیې مخکې څو دقیقې وروسته حالت تازه کړئ.",
     ),
     previous: tr("Previous payment", "پرداخت قبلی", "پخوانۍ تادیه"),
-    paymentHelp: tr(
-      "Get payment help on WhatsApp",
-      "راهنمایی پرداخت در واتساپ",
-      "په واټس‌اپ کې د تادیې مرسته",
-    ),
+    paymentHelp: tr("Get payment help", "راهنمایی برای پرداخت", "د تادیې مرسته وغواړئ"),
     paymentHelpMessage: tr(
       "Hi, Kaata couldn’t confirm my previous Gold payment. Can you check what happened?",
       "سلام، کاتا نتوانست پرداخت گولد را تأیید کند. می‌توانید بررسی کنید چه شده؟",
@@ -181,15 +187,11 @@ export function proCopy() {
       "سلام، پرداخت قبلی گولد هنوز در انتظار تأیید است. می‌توانید بررسی کنید که پرداخت انجام شده یا نه؟",
       "سلام، د ګولډ پخوانۍ تادیه لا تایید شوې نه ده. کتلای شئ چې تادیه شوې که نه؟",
     ),
-    availabilityHelp: tr(
-      "Ask about availability on WhatsApp",
-      "پرسش دربارهٔ دسترسی در واتساپ",
-      "په واټس‌اپ کې د شتون پوښتنه وکړئ",
-    ),
+    availabilityHelp: tr("Ask about availability", "پرسش دربارهٔ دسترسی", "د شتون پوښتنه وکړئ"),
     statusHelp: tr(
-      "Get help with this error on WhatsApp",
-      "راهنمایی برای این خطا در واتساپ",
-      "په واټس‌اپ کې د دې ستونزې مرسته وغواړئ",
+      "Get help with this error",
+      "راهنمایی برای این خطا",
+      "د دې ستونزې لپاره مرسته وغواړئ",
     ),
     statusHelpMessage: tr(
       "Hi, the Kaata Gold screen couldn’t load my current plan. How can I fix this?",

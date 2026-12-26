@@ -6,6 +6,7 @@ import {
   Check,
   LoaderCircle,
   Scale,
+  Send,
   ShieldCheck,
 } from "lucide-react";
 import {
@@ -29,11 +30,11 @@ import { WebApiError, type WebSession } from "../../lib/web-auth";
 import { openWebRouteDialog } from "../../lib/web-route-dialog";
 import { WEB_ROUTES, WORKSPACE_PATHS } from "../../lib/web-routes";
 import {
+  DEFAULT_WEB_PRO_SALES_CONTACT,
   getWebProOrder,
-  getWebProSalesPhone,
+  getWebProSalesContact,
   selectedWebProPlan,
   startWebProCheckout,
-  WEB_PRO_CONTACT,
   WEB_PRO_TERMS,
   webProGiftUntil,
   webProLinkTerm,
@@ -46,9 +47,12 @@ import {
   webProReturnOrder,
   webProReturnUnpaid,
   webProSalesDraft,
+  webProSupportDraft,
   webProYearOffer,
+  type WebProChatDraft,
   type WebProOrder,
   type WebProPlan,
+  type WebProSalesContact,
   type WebProSelection,
   type WebProStatus,
   type WebProTerm,
@@ -72,16 +76,47 @@ const fill = (text: string, values: Record<string, string>) =>
 const orderPeriod = (order: WebProOrder, c: Copy) =>
   order.plan_id === "web_pro_monthly" ? c.month : c.year;
 
-// The configured sales number answers. Kaata's own number does until it is
-// known, so there is always a person to write to.
-function useSalesPhone() {
-  const [phone, setPhone] = useState(WEB_PRO_CONTACT);
+function useSalesContact() {
+  const [contact, setContact] = useState(DEFAULT_WEB_PRO_SALES_CONTACT);
   useEffect(() => {
-    const controller = new AbortController();
-    getWebProSalesPhone(controller.signal).then(setPhone, () => {});
-    return () => controller.abort();
+    let request: AbortController | undefined;
+    const load = () => {
+      request?.abort();
+      const controller = new AbortController();
+      request = controller;
+      void getWebProSalesContact(controller.signal).then(
+        (settings) => {
+          if (!controller.signal.aborted) setContact(settings);
+        },
+        () => {},
+      );
+    };
+    load();
+    window.addEventListener("focus", load);
+    return () => {
+      request?.abort();
+      window.removeEventListener("focus", load);
+    };
   }, []);
-  return phone;
+  return contact;
+}
+
+function GoldChatLink({
+  draft,
+  children,
+  ...props
+}: { draft: WebProChatDraft } & Omit<ComponentProps<"a">, "href">) {
+  if (draft.channel === "telegram")
+    return (
+      <a {...props} href={draft.href} target="_blank" rel="noopener noreferrer">
+        <Send aria-hidden="true" /> {children}
+      </a>
+    );
+  return (
+    <WhatsAppLink {...props} phone={draft.phone} text={draft.text}>
+      <WhatsAppGlyph /> {children}
+    </WhatsAppLink>
+  );
 }
 
 // HesabPay's answer reaches the server a moment after the customer is back.
@@ -332,7 +367,7 @@ function PayView({
   status,
   plan,
   active,
-  phone,
+  salesContact,
   title,
   onBack,
   onChanged,
@@ -342,7 +377,7 @@ function PayView({
   status: WebProStatus;
   plan: WebProPlan;
   active: boolean;
-  phone: string;
+  salesContact: WebProSalesContact;
   title: ReactNode;
   onBack: () => void;
   onChanged: () => void;
@@ -368,6 +403,8 @@ function PayView({
   const until = Math.max(paidUntil, gift ?? 0);
   const { name, email, username, phone: ownPhone } = session.user;
   const contact = email ?? username ?? ownPhone;
+  const accountCode = webProAccountCode(session);
+  const salesDraft = webProSalesDraft(salesContact, plan, active, lang, accountCode);
 
   useEffect(() => {
     if (changed) onChanged();
@@ -516,13 +553,13 @@ function PayView({
                 {busy && <LoaderCircle className="gold-spin" aria-hidden="true" />}
                 {busy ? c.opening : c.askNo}
               </button>
-              <WhatsAppLink
+              <GoldChatLink
                 className="gold-button"
                 data-look="outline"
-                {...webProPaymentHelpDraft(phone, lang, webProAccountCode(session), question)}
+                draft={webProPaymentHelpDraft(salesContact, lang, accountCode, question)}
               >
-                <WhatsAppGlyph /> {c.askYes}
-              </WhatsAppLink>
+                {c.askYes}
+              </GoldChatLink>
             </div>
           ) : (
             <>
@@ -571,13 +608,13 @@ function PayView({
           {status.checkout_ready && `${c.otherWays} `}
           {c.otherNote}
         </p>
-        <WhatsAppLink
+        <GoldChatLink
           className="gold-button"
           data-look={status.checkout_ready ? "outline" : undefined}
-          {...webProSalesDraft(phone, plan, active, lang, webProAccountCode(session))}
+          draft={salesDraft}
         >
-          <WhatsAppGlyph /> {c.whatsapp}
-        </WhatsAppLink>
+          {salesDraft.channel === "telegram" ? c.telegram : c.whatsapp}
+        </GoldChatLink>
         <p className="gold-small">{c.otherReady}</p>
       </section>
     </>
@@ -600,7 +637,7 @@ function ConfirmView({
   unread: boolean;
   slow: boolean;
   hosts: readonly string[];
-  help: ComponentProps<typeof WhatsAppLink>;
+  help: WebProChatDraft;
   title: (text: string) => ReactNode;
   onCheck: () => void;
   onPlans: () => void;
@@ -646,9 +683,9 @@ function ConfirmView({
               </button>
             )}
             {kind !== "unread" && (
-              <WhatsAppLink className="gold-button" data-look="outline" {...help}>
-                <WhatsAppGlyph /> {c.charged}
-              </WhatsAppLink>
+              <GoldChatLink className="gold-button" data-look="outline" draft={help}>
+                {c.charged}
+              </GoldChatLink>
             )}
             {(kind === "slow" || state === "open") && (
               <button type="button" className="gold-link" onClick={onPlans}>
@@ -670,7 +707,7 @@ export function GoldPage({ session, returnPath }: { session: WebSession; returnP
   const location = useLocation();
   const dialog = useRef<HTMLDialogElement>(null);
   const { status, failed, refresh, access } = useWebProStatus(session);
-  const phone = useSalesPhone();
+  const salesContact = useSalesContact();
   const active = access === "active";
   const returned = webProReturnOrder(location.search);
   const term = webProLinkTerm(location.search);
@@ -736,7 +773,8 @@ export function GoldPage({ session, returnPath }: { session: WebSession; returnP
       {text}
     </h1>
   );
-  const help = webProPaymentHelpDraft(phone, lang, webProAccountCode(session), order);
+  const accountCode = webProAccountCode(session);
+  const help = webProPaymentHelpDraft(salesContact, lang, accountCode, order);
   const recent = !!order && Date.now() - Date.parse(order.created_at) < 3 * DAY;
   const orderState = order && status ? webProOrderState(order, status.checkout_hosts) : null;
   const notice =
@@ -764,9 +802,9 @@ export function GoldPage({ session, returnPath }: { session: WebSession; returnP
             date: goldDate(order.created_at, lang),
           })}
         </p>
-        <WhatsAppLink className="gold-link" {...help}>
-          <WhatsAppGlyph /> {c.charged}
-        </WhatsAppLink>
+        <GoldChatLink className="gold-link" draft={help}>
+          {c.charged}
+        </GoldChatLink>
       </div>
     ) : null;
 
@@ -817,7 +855,7 @@ export function GoldPage({ session, returnPath }: { session: WebSession; returnP
             status={status}
             plan={plan}
             active={active}
-            phone={phone}
+            salesContact={salesContact}
             title={title(c.payTitle)}
             onBack={toPlans}
             onChanged={toPlans}
@@ -902,9 +940,13 @@ export function GoldPage({ session, returnPath }: { session: WebSession; returnP
                   {view === "failed" ? c.retry : c.again}
                 </button>
               )}
-              <WhatsAppLink className="gold-button" data-look="outline" phone={phone}>
-                <WhatsAppGlyph /> {c.help}
-              </WhatsAppLink>
+              <GoldChatLink
+                className="gold-button"
+                data-look="outline"
+                draft={webProSupportDraft(salesContact, lang, accountCode)}
+              >
+                {c.help}
+              </GoldChatLink>
             </div>
           </div>
         )}

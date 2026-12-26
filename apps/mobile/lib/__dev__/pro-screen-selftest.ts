@@ -107,26 +107,30 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
           session: { accountId: string },
           lang: string,
           canOpen: () => boolean,
-          browser: boolean,
+          options: { signInOnWeb: boolean; fallbackDraft: string; paymentHelp: boolean },
         ) => {
           assert.equal(session.accountId, account);
           assert.equal(lang, locale);
           assert.ok(canOpen(), "Only the focused screen can hand off");
           if (holdCheckout) await holdCheckout;
           if (!canOpen()) return "cancelled";
-          checkoutCalls.push(browser);
+          checkoutCalls.push(options.signInOnWeb);
+          salesMessages.push(options.fallbackDraft);
           if (failCheckout) throw Error("offline");
-          return signInOnWeb && !browser ? "sign_in_on_web" : "opened";
+          return signInOnWeb && !options.signInOnWeb ? "sign_in_on_web" : "opened";
+        },
+        openGoldHelp: async (
+          session: { accountId: string },
+          message: string,
+          canOpen: () => boolean,
+        ) => {
+          assert.equal(session.accountId, account);
+          assert.ok(canOpen(), "Only the focused screen can open support");
+          supportMessages.push(message);
+          return "opened";
         },
       },
       "../lib/pro-copy": copy,
-      "../lib/support": {
-        openSupportWhatsApp: async (message: string, canOpen: () => boolean) => {
-          assert.ok(canOpen(), "Only the focused screen can open support");
-          supportMessages.push(message);
-          return "app";
-        },
-      },
       "../lib/pro": {
         usePro: () => ({
           account: signedIn ? account : null,
@@ -215,6 +219,7 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     hooks.render();
     await flush();
     assert.deepEqual(checkoutCalls, [false], "A native upgrade press opens checkout once");
+    assert.deepEqual(salesMessages, [c.upgradeMessage]);
     foreground("background");
     foreground("active");
     await flush();
@@ -261,6 +266,9 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     await flush();
     assert.equal(result(), c.pending);
     assert.ok(find(c.reviewCheckout) && find(c.paymentHelp) && !find(c.checkout));
+    press(c.reviewCheckout);
+    await flush();
+    assert.equal(salesMessages.at(-1), c.pendingHelpMessage);
     press(c.paymentHelp);
     await flush();
     assert.equal(supportMessages.at(-1), c.pendingHelpMessage);

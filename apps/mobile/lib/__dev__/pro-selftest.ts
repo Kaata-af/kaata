@@ -387,33 +387,70 @@ async function goldCheckoutTest() {
   let signedIn = true;
   let request = () => ({ code });
   let requests = 0;
+  let contactReads = 0;
+  let failTelegramApp = false;
+  let contact: () => unknown = () => ({ whatsapp_e164: "+93781696644", message: "" });
   const destinations: string[] = [];
-  const api = compileUI("../gold-checkout", {
-    "./auth": {
-      applyForCurrentSession: async (expected: unknown, work: () => Promise<unknown>) => {
-        assert.equal(expected, session);
-        if (!signedIn) throw Error("session_changed");
-        return work();
+  const whatsapp: [string, string][] = [];
+  const api = compileUI(
+    "../gold-checkout",
+    {
+      "../constants/env": { SUPPORT_WHATSAPP_E164: "+93781696644" },
+      "./api": { getBackendUrl: async () => "https://api.kaata.test/" },
+      "./auth": {
+        applyForCurrentSession: async (expected: unknown, work: () => Promise<unknown>) => {
+          assert.equal(expected, session);
+          if (!signedIn) throw Error("session_changed");
+          return work();
+        },
+      },
+      "./pro-checkout": { checkoutAvailability: async () => availability },
+      "./pro": {
+        proRequest: async (expected: unknown, path: string, body: unknown) => {
+          requests++;
+          assert.equal(expected, session);
+          assert.equal(path, "/v1/auth/browser-handoff");
+          assert.deepEqual(body, {});
+          return request();
+        },
+      },
+      "./support": {
+        openWhatsAppChat: async (phone: string, draft: string, canOpen: () => boolean) => {
+          assert.ok(canOpen());
+          whatsapp.push([phone, draft]);
+          return "app";
+        },
+      },
+      "react-native": {
+        Linking: {
+          openURL: async (url: string) => {
+            if (failTelegramApp && url.startsWith("tg:")) throw Error("not installed");
+            destinations.push(url);
+          },
+        },
       },
     },
-    "./pro-checkout": { checkoutAvailability: async () => availability },
-    "./pro": {
-      proRequest: async (expected: unknown, path: string, body: unknown) => {
-        requests++;
-        assert.equal(expected, session);
-        assert.equal(path, "/v1/auth/browser-handoff");
-        assert.deepEqual(body, {});
-        return request();
+    {
+      fetch: async (url: string, init: RequestInit) => {
+        contactReads++;
+        assert.equal(url, "https://api.kaata.test/v1/pro/sales-contact");
+        assert.equal(new Headers(init.headers).get("Authorization"), null);
+        return { ok: true, json: contact };
       },
     },
-    "react-native": {
-      Linking: { openURL: async (url: string) => destinations.push(url) },
-    },
-  }) as typeof import("../gold-checkout");
-  const open = (browser = false) => api.openGoldCheckout(session, "fa", () => focused, browser);
+  ) as typeof import("../gold-checkout");
+  const open = (signInOnWeb = false, paymentHelp = false) =>
+    api.openGoldCheckout(session, "fa", () => focused, {
+      signInOnWeb,
+      paymentHelp,
+      fallbackDraft: "A localized draft",
+    });
+  const help = () => api.openGoldHelp(session, "A localized help draft", () => focused);
 
   assert.equal(await open(), "opened");
-  assert.deepEqual(destinations, ["https://kaata.af/app/checkout-from-app#code=" + code + "&lang=fa"]);
+  assert.deepEqual(destinations, [
+    "https://kaata.af/app/checkout-from-app#code=" + code + "&lang=fa",
+  ]);
   assert.doesNotMatch(destinations[0], /app-bearer|account-a/);
   for (const state of ["unverified", "unsupported"]) {
     availability = state;
@@ -421,6 +458,7 @@ async function goldCheckoutTest() {
     assert.equal(await open(true), state);
   }
   assert.equal(requests, 1, "Ineligible builds may not request a code or open the browser");
+  assert.equal(contactReads, 1, "Ineligible builds may not open the configured sale route");
   availability = "available";
 
   for (const status of [401, 403, 404]) {
@@ -447,6 +485,61 @@ async function goldCheckoutTest() {
   request = () => ({ code });
   await assert.rejects(open(), /session_changed/);
   assert.equal(destinations.length, 2);
+
+  signedIn = true;
+  const handoffsBeforeChat = requests;
+  const sales = "سلام & Gold\nI'd like to join";
+  const payment = "Please check my payment";
+  contact = () => ({
+    destination: "whatsapp",
+    whatsapp_e164: "+12025550100",
+    message: sales,
+    help_message: payment,
+  });
+  assert.equal(await open(), "opened");
+  assert.equal(await open(false, true), "opened");
+  assert.equal(await help(), "opened");
+  assert.deepEqual(whatsapp, [
+    ["+12025550100", sales],
+    ["+12025550100", payment],
+    ["+12025550100", payment],
+  ]);
+
+  contact = () => ({ destination: "telegram", telegram_username: "KaataSupport", message: sales });
+  assert.equal(await open(), "opened");
+  assert.equal(
+    destinations.at(-1),
+    `tg://resolve?domain=KaataSupport&text=${encodeURIComponent(sales)}`,
+  );
+  failTelegramApp = true;
+  assert.equal(await help(), "opened");
+  assert.equal(
+    destinations.at(-1),
+    `https://t.me/KaataSupport?text=${encodeURIComponent("A localized help draft")}`,
+  );
+  assert.equal(requests, handoffsBeforeChat, "Chat actions must not mint a browser code");
+
+  contact = () => ({ destination: "whatsapp", whatsapp_e164: "+12025550100", message: " " });
+  assert.equal(await open(), "opened");
+  assert.deepEqual(whatsapp.at(-1), ["+12025550100", "A localized draft"]);
+  contact = () => ({ destination: "telegram", telegram_username: "evil.test/?foo" });
+  assert.equal(await open(), "opened");
+  assert.match(destinations.at(-1) ?? "", /^https:\/\/kaata\.af\/app\/checkout-from-app#code=/);
+
+  contact = () => {
+    throw Error("offline");
+  };
+  assert.equal(await open(), "opened");
+  assert.equal(await help(), "opened");
+  assert.deepEqual(whatsapp.at(-1), ["+93781696644", "A localized help draft"]);
+
+  contact = () => {
+    focused = false;
+    return { destination: "whatsapp", whatsapp_e164: "+12025550100" };
+  };
+  const previousChats = whatsapp.length;
+  assert.equal(await open(), "cancelled");
+  assert.equal(whatsapp.length, previousChats);
 }
 
 function goldIntentTest() {
@@ -482,7 +575,9 @@ void test()
   .then(goldCheckoutTest)
   .then(goldIntentTest)
   .then(() =>
-    console.log("PASS account-wide Gold, storefront gates, previous payments and secure browser checkout"),
+    console.log(
+      "PASS Gold status, storefront gates, secure browser checkout and configurable sales and help",
+    ),
   )
   .catch((e) => {
     console.error(e);

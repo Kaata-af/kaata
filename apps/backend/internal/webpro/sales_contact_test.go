@@ -38,16 +38,19 @@ func TestGoldSalesContactHTTP(t *testing.T) {
 		res := request(http.MethodGet, publicPath, "", "")
 		var body map[string]string
 		if res.Code != http.StatusOK || res.Header().Get("Cache-Control") != "no-store" ||
-			json.Unmarshal(res.Body.Bytes(), &body) != nil || len(body) != 2 ||
-			body["whatsapp_e164"] != want.WhatsAppE164 || body["message"] != want.Message {
+			json.Unmarshal(res.Body.Bytes(), &body) != nil || len(body) != 5 ||
+			body["whatsapp_e164"] != want.WhatsAppE164 || body["message"] != want.Message ||
+			body["destination"] != want.Destination || body["telegram_username"] != want.TelegramUsername ||
+			body["help_message"] != want.HelpMessage {
 			t.Fatalf("public sales contact = %d %s", res.Code, res.Body)
 		}
 	}
-	checkPublic(SalesContact{WhatsAppE164: "+93781696644"})
+	checkPublic(SalesContact{WhatsAppE164: "+93781696644", Destination: "website"})
 
 	res := request(http.MethodGet, adminPath, key, "")
 	var initial adminSalesContact
-	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &initial) != nil || initial.Revision != 1 {
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &initial) != nil ||
+		initial.Revision != 1 || initial.Destination != "website" {
 		t.Fatalf("initial admin settings = %d %s", res.Code, res.Body)
 	}
 	const update = `{"whatsapp_e164":"+12025550123","message":"سلام\nI’d like Kaata Gold.","revision":1}`
@@ -62,6 +65,9 @@ func TestGoldSalesContactHTTP(t *testing.T) {
 	if res := request(http.MethodPut, publicPath, "", update); res.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("public mutation returned %d", res.Code)
 	}
+	withUpdate := func(fields string) string {
+		return strings.TrimSuffix(update, "}") + "," + fields + "}"
+	}
 	for _, body := range []string{
 		strings.Replace(update, "+12025550123", "+0123456789", 1),
 		strings.Replace(update, "+12025550123", "+1234567", 1),
@@ -71,6 +77,17 @@ func TestGoldSalesContactHTTP(t *testing.T) {
 		strings.Replace(update, "سلام", string([]byte{0xff}), 1),
 		strings.Replace(update, "سلام", `\u0000`, 1),
 		update + " {}",
+		withUpdate(`"destination":"https://not-kaata.example"`),
+		withUpdate(`"destination":"telegram"`),
+		withUpdate(`"destination":null`),
+		withUpdate(`"telegram_username":"handle?text=other"`),
+		withUpdate(`"telegram_username":"@"`),
+		withUpdate(`"telegram_username":"handle/../../share"`),
+		withUpdate(`"telegram_username":null`),
+		withUpdate(`"help_message":123`),
+		withUpdate(`"help_message":null`),
+		withUpdate(`"help_message":"\u0000"`),
+		withUpdate(`"help_message":"` + strings.Repeat("ش", 501) + `"`),
 	} {
 		if res := request(http.MethodPut, adminPath, key, body); res.Code != http.StatusBadRequest {
 			t.Fatalf("malformed sales settings = %d %s", res.Code, res.Body)
@@ -84,9 +101,36 @@ func TestGoldSalesContactHTTP(t *testing.T) {
 	if res := request(http.MethodPut, adminPath, key, strings.Replace(update, "+12025550123", "+12025550124", 1)); res.Code != http.StatusConflict {
 		t.Fatalf("stale admin editor = %d %s", res.Code, res.Body)
 	}
-	checkPublic(SalesContact{WhatsAppE164: "+12025550123", Message: "سلام\nI’d like Kaata Gold."})
-	if res := request(http.MethodPut, adminPath, key, `{"whatsapp_e164":"+12025550123","message":"","revision":2}`); res.Code != http.StatusOK {
-		t.Fatalf("reset message = %d %s", res.Code, res.Body)
+	checkPublic(SalesContact{
+		WhatsAppE164: "+12025550123", Message: "سلام\nI’d like Kaata Gold.", Destination: "website",
+	})
+
+	const telegram = `{"whatsapp_e164":"+12025550123","message":"Please help me subscribe.","destination":"telegram","telegram_username":"@KaataGold","help_message":"سلام\nPlease help me with Gold.","revision":2}`
+	res = request(http.MethodPut, adminPath, key, telegram)
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &saved) != nil ||
+		saved.Revision != 3 || saved.Destination != "telegram" || saved.TelegramUsername != "KaataGold" {
+		t.Fatalf("save Telegram contact = %d %s", res.Code, res.Body)
 	}
-	checkPublic(SalesContact{WhatsAppE164: "+12025550123"})
+	want := SalesContact{
+		WhatsAppE164: "+12025550123", Message: "Please help me subscribe.", Destination: "telegram",
+		TelegramUsername: "KaataGold", HelpMessage: "سلام\nPlease help me with Gold.",
+	}
+	checkPublic(want)
+
+	// The previous Admin interface can still edit the shared fields.
+	if res := request(http.MethodPut, adminPath, key, `{"whatsapp_e164":"+12025550123","message":"","revision":3}`); res.Code != http.StatusOK {
+		t.Fatalf("legacy update = %d %s", res.Code, res.Body)
+	}
+	want.Message = ""
+	checkPublic(want)
+
+	if res := request(http.MethodPut, adminPath, key, `{"whatsapp_e164":"+12025550123","message":"","telegram_username":"","revision":4}`); res.Code != http.StatusBadRequest {
+		t.Fatalf("removed active Telegram username = %d %s", res.Code, res.Body)
+	}
+	checkPublic(want)
+
+	if res := request(http.MethodPut, adminPath, key, `{"whatsapp_e164":"+12025550123","message":"","destination":"whatsapp","telegram_username":"","help_message":"","revision":4}`); res.Code != http.StatusOK {
+		t.Fatalf("switch to WhatsApp and clear optional settings = %d %s", res.Code, res.Body)
+	}
+	checkPublic(SalesContact{WhatsAppE164: "+12025550123", Destination: "whatsapp"})
 }
