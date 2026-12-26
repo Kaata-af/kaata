@@ -293,11 +293,15 @@ func (h *Handler) pushHawala(w http.ResponseWriter, r *http.Request, changing bo
 	fields := map[string]any{
 		"vault_id": &in.VaultID, "device_id": &in.DeviceID, "events": &in.Events, "hawala": &body,
 	}
+	var optional []string
 	if changing {
 		fields["change"] = &change
 		in.hawalaChange = new(hawalaChange)
+	} else {
+		fields["offline"] = &in.hawalaOffline
+		optional = append(optional, "offline")
 	}
-	if err != nil || !decodeBookObject(raw, fields) || !ledgerUUID(in.VaultID) || in.DeviceID != claims.InstallID ||
+	if err != nil || !decodeBookObject(raw, fields, optional...) || !ledgerUUID(in.VaultID) || in.DeviceID != claims.InstallID ||
 		!parseHawala(body, in.hawala) || (changing && !parseHawalaChange(change, in.hawalaChange)) {
 		httpx.ErrorCode(w, http.StatusBadRequest, "invalid_hawala", errInvalidHawala.Error())
 		return
@@ -431,6 +435,16 @@ func prepareHawala(ctx context.Context, tx pgx.Tx, in PushInput, high int64, sco
 	if err != nil {
 		return nil, err
 	}
+	if err := in.hawala.checkJournalVersion(in.hawalaVersion); err != nil {
+		return nil, err
+	}
+	// Somebody can lose access between a save and its lost answer. Tell them
+	// that their own hawala arrived, or it is recorded a second time.
+	// Whatever is not theirs waits for the usual checks.
+	retry, conflict := hawalaRetry(ctx, tx, in, high)
+	if conflict != nil && !errors.Is(conflict, errHawalaConflict) || retry != nil {
+		return retry, conflict
+	}
 	allowed, err := transactionAccess(ctx, tx, in.VaultID, in.AccountID)
 	if err != nil {
 		return nil, err
@@ -445,11 +459,8 @@ func prepareHawala(ctx context.Context, tx pgx.Tx, in PushInput, high int64, sco
 	if !allowed || !slices.Contains(perms, rolepolicy.EntryCreate) || !slices.Contains(perms, required) {
 		return nil, errTransactionDenied
 	}
-	if err := in.hawala.checkJournalVersion(in.hawalaVersion); err != nil {
-		return nil, err
-	}
-	if retry, err := hawalaRetry(ctx, tx, in, high); err != nil || retry != nil {
-		return retry, err
+	if conflict != nil {
+		return nil, conflict
 	}
 	// Pre-lock requests may retry an already committed mutation above. Only
 	// the writer of a new posting needs to know how to sign the lock. Other
@@ -495,10 +506,14 @@ func prepareHawala(ctx context.Context, tx pgx.Tx, in PushInput, high int64, sco
 			return nil, errInvalidHawala
 		}
 	}
-	if taken, err := hawalaNumberTaken(ctx, tx, in.VaultID, h, old); err != nil {
-		return nil, err
-	} else if taken {
-		return nil, errHawalaNumber
+	// Two people can hand out the same number while one of them has no internet.
+	// Both slips are real, so both hawalas are kept and can be corrected later.
+	if !in.hawalaOffline {
+		if taken, err := hawalaNumberTaken(ctx, tx, in.VaultID, h, old); err != nil {
+			return nil, err
+		} else if taken {
+			return nil, errHawalaNumber
+		}
 	}
 
 	reject := func(reason string) (*PushResponse, error) {

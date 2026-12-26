@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -193,7 +194,34 @@ func (h *Handler) Ledger(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	httpx.JSON(w, http.StatusOK, view)
+	writeWebLedger(w, r, view)
+}
+
+// An open page asks for its ledger every half minute. If nothing changed it
+// gets an empty 304. A limited view has the time of the request in it, so it is
+// always sent in full.
+func writeWebLedger(w http.ResponseWriter, r *http.Request, view *WebLedger) {
+	if view.Visibility != nil {
+		httpx.JSON(w, http.StatusOK, view)
+		return
+	}
+	body, err := json.Marshal(view)
+	if err != nil {
+		log.Printf("web ledger encoding failed: %v", err)
+		httpx.Error(w, http.StatusInternalServerError, "could not load kaata")
+		return
+	}
+	// Weak, because the answer may be compressed on its way.
+	etag := fmt.Sprintf(`W/"%x"`, sha256.Sum256(body))
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Access-Control-Expose-Headers", "ETag")
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
 }
 
 // WebLedger reads authorization, metadata, event history and tab bindings in one

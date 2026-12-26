@@ -262,7 +262,10 @@ func readCashbook(ctx context.Context, tx pgx.Tx, vault string, after int64, per
 
 // withTransactionAccess serializes writers on the same vault lock used by
 // the signed ledger and inventory. Only actual changes advance the cursor.
-func saveCashbook(ctx context.Context, tx pgx.Tx, vault, account, kind, id string, in cashbookInput) (cashbookRecord, bool, error) {
+func saveCashbook(ctx context.Context, tx pgx.Tx, vault, account, kind, id string, in cashbookInput) (_ cashbookRecord, _ bool, failure error) {
+	defer func() {
+		failure = savedBefore(ctx, tx, "cashbook_records", vault, account, id, in.MutationID, in.BaseRevision, failure)
+	}()
 	saved := cashbookRecord{Kind: kind, ID: id, MutationID: in.MutationID, cashbookData: in.cashbookData}
 	data, err := json.Marshal(in.cashbookData)
 	if err != nil {

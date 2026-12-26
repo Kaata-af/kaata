@@ -228,6 +228,8 @@ type PushInput struct {
 	hawalaChange *hawalaChange
 	// Only the journal route supplies the caller's slip capabilities.
 	hawalaVersion string
+	// The slip may already be with the customer, so its number has to stand.
+	hawalaOffline bool
 }
 
 // PushEvents validates membership, then inserts events one-by-one inside a

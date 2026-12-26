@@ -112,7 +112,7 @@ func (h *Handler) Inventory(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, gold.ErrRequired):
 		httpx.ErrorCode(w, http.StatusForbidden, gold.RequiredCode, err.Error())
 	case errors.Is(err, errInventoryConflict):
-		httpx.ErrorCode(w, http.StatusConflict, "inventory_conflict", err.Error())
+		writeRecordConflict(w, "inventory_conflict", errInventoryConflict.Error(), err)
 	case errors.Is(err, errInventorySKU):
 		httpx.ErrorCode(w, http.StatusConflict, "sku_in_use", err.Error())
 	case errors.Is(err, errInventoryParentMissing):
@@ -315,7 +315,10 @@ func checkSharedStockParent(ctx context.Context, tx pgx.Tx, vault, account, id, 
 	return nil
 }
 
-func saveInventory(ctx context.Context, tx pgx.Tx, vault, account, kind, id string, in inventoryInput, canEdit bool) (inventoryRecord, bool, error) {
+func saveInventory(ctx context.Context, tx pgx.Tx, vault, account, kind, id string, in inventoryInput, canEdit bool) (_ inventoryRecord, _ bool, failure error) {
+	defer func() {
+		failure = savedBefore(ctx, tx, "inventory_records", vault, account, id, in.MutationID, in.BaseRevision, failure)
+	}()
 	saved := inventoryRecord{Kind: kind, ID: id, MutationID: in.MutationID, inventoryFields: in.inventoryFields}
 	data, err := json.Marshal(in.inventoryFields)
 	if err != nil {

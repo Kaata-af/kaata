@@ -29,6 +29,8 @@ func parseHawalaChange(raw []byte, c *hawalaChange) bool {
 
 type hawalaHistoryRecord struct {
 	hawalaRecord
+	// The device that asked for this change recognises it by this.
+	MutationID string `json:"mutation_id"`
 	Action     string `json:"action"`
 	Reason     string `json:"reason"`
 	Actor      string `json:"actor"`
@@ -54,7 +56,7 @@ func (h *Handler) HawalaHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	result, err := h.svc.withTransactionAccess(ctx, vault, claims.AccountID, claims.InstallID, "", func(tx pgx.Tx, _ []string) (any, bool, error) {
-		rows, err := tx.Query(ctx, `SELECT j.revision,j.data,j.action,j.reason,
+		rows, err := tx.Query(ctx, `SELECT j.mutation_id::text,j.revision,j.data,j.action,j.reason,
 			COALESCE(NULLIF(btrim(a.display_name),''), NULLIF(btrim(a.name),''),'—'),
 			(EXTRACT(EPOCH FROM j.recorded_at)*1000)::bigint
 			FROM book_hawala_history j LEFT JOIN accounts a ON a.id=j.account_id
@@ -66,7 +68,7 @@ func (h *Handler) HawalaHistory(w http.ResponseWriter, r *http.Request) {
 		records := []hawalaHistoryRecord{}
 		for rows.Next() {
 			var v hawalaHistoryRecord
-			if err := rows.Scan(&v.Revision, &v.hawalaInput, &v.Action, &v.Reason, &v.Actor, &v.RecordedAt); err != nil {
+			if err := rows.Scan(&v.MutationID, &v.Revision, &v.hawalaInput, &v.Action, &v.Reason, &v.Actor, &v.RecordedAt); err != nil {
 				return nil, false, err
 			}
 			if err := v.checkJournalVersion(r.Header.Get("X-Kaata-Hawala")); err != nil {

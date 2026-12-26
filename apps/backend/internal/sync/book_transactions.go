@@ -217,7 +217,7 @@ func writeTransactionResponse(w http.ResponseWriter, result any, err error) {
 	case errors.Is(err, credit.ErrLimit):
 		httpx.ErrorCode(w, http.StatusUnprocessableEntity, "credit_limit_exceeded", "credit limit exceeded")
 	case errors.Is(err, errCashbookConflict):
-		httpx.ErrorCode(w, http.StatusConflict, "cashbook_conflict", err.Error())
+		writeRecordConflict(w, "cashbook_conflict", errCashbookConflict.Error(), err)
 	case errors.Is(err, errInventoryParentMissing):
 		httpx.ErrorCode(w, http.StatusNotFound, "tally_missing", err.Error())
 	case errors.Is(err, gold.ErrRequired):
@@ -225,7 +225,7 @@ func writeTransactionResponse(w http.ResponseWriter, result any, err error) {
 	case errors.Is(err, errStockProductMissing):
 		httpx.ErrorCode(w, http.StatusNotFound, "product_missing", err.Error())
 	case errors.Is(err, errTransactionConflict), errors.Is(err, errInventoryConflict):
-		httpx.ErrorCode(w, http.StatusConflict, "transaction_conflict", errTransactionConflict.Error())
+		writeRecordConflict(w, "transaction_conflict", errTransactionConflict.Error(), err)
 	case errors.Is(err, ErrVisibilityRestricted), errors.Is(err, errReadmittedDeviceRetired), errors.Is(err, ErrVaultNotFound), errors.Is(err, ErrNotMember), errors.Is(err, ErrVaultArchived):
 		writeMembershipDenied(w, err)
 	case errors.Is(err, errTransactionDenied):
@@ -427,7 +427,10 @@ func readTransactions(ctx context.Context, tx pgx.Tx, vault string, after int64,
 // commit. With READ COMMITTED, each writer sees the previous commit before
 // choosing the next revision. A sequence alone could commit out of order
 // and leave a phone permanently past an unseen sale.
-func prepareTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, input *transactionInput, canReadInventory, creatingCheckout bool) (bookTransaction, bool, error) {
+func prepareTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, input *transactionInput, canReadInventory, creatingCheckout bool) (_ bookTransaction, _ bool, failure error) {
+	defer func() {
+		failure = savedBefore(ctx, tx, "book_transactions", vault, account, id, input.MutationID, input.BaseRevision, failure)
+	}()
 	if !canReadInventory && input.Stock.hasCosts() {
 		return bookTransaction{}, false, errInventoryDenied
 	}
