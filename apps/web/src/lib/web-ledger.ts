@@ -78,6 +78,7 @@ import {
 } from "./web-operations";
 import { checkWebTransfer, isTransferAccount, type WebTransferReview } from "./web-transfer";
 import { balanceMap } from "./web-balances";
+import { outboxEnabled, queueOperation } from "./web-outbox";
 import {
   bytesToWebBase64,
   canonicalWebEvent,
@@ -178,6 +179,7 @@ export type WebEntry = {
   disputed_at?: number | null;
   transfer_id?: string | null;
   hawala_id?: string | null;
+  bill_balance?: boolean;
   hawala_description?: {
     sender: string;
     recipient: string;
@@ -240,7 +242,7 @@ export type WebPersonNoteHistoryPage = {
   next_cursor: string | null;
   has_more: boolean;
 };
-type SignedPushEvent = {
+export type SignedPushEvent = {
   event_id: string;
   event_type: string;
   schema_version: number;
@@ -613,7 +615,10 @@ async function pushEvents(
   if (result.rejected.length) {
     const reason = result.rejected[0].reason;
     if ((transfer || hawala) && reason === "transfer_customer_pending")
-      throw new WebLedgerError("Wait for both customers to finish syncing.", "pending_write");
+      throw Object.assign(
+        new WebLedgerError("Wait for both customers to finish syncing.", "pending_write"),
+        { cause: reason },
+      );
     throw new WebLedgerRejection(
       reason === "credit_limit_exceeded"
         ? "This entry exceeds the credit limit set for this person."
@@ -653,20 +658,26 @@ export class WebLedgerRejection extends WebLedgerError {
   }
 }
 
+function checkDeviceKey(identity: Identity, ledger: WebLedger) {
+  if (
+    ledger.device_registered &&
+    ledger.device_pubkey &&
+    ledger.device_pubkey !== identity.publicKey
+  )
+    throw new WebLedgerError(
+      "This browser's signing key changed. Sign out and sign in again.",
+      "signing_key_missing",
+    );
+}
+
 async function admitDevice(
   session: WebSession,
   identity: Identity,
   ledger: WebLedger,
 ): Promise<WebLedger> {
   const needsMembership = limitedWebBook(ledger) && ledger.member_registered === false;
-  if (ledger.device_registered) {
-    if (ledger.device_pubkey && ledger.device_pubkey !== identity.publicKey)
-      throw new WebLedgerError(
-        "This browser's signing key changed. Sign out and sign in again.",
-        "signing_key_missing",
-      );
-    if (!needsMembership) return ledger;
-  }
+  checkDeviceKey(identity, ledger);
+  if (ledger.device_registered && !needsMembership) return ledger;
   assertSession(session);
   await webRequest("/v1/devices/register-key", {
     method: "POST",
@@ -1013,6 +1024,9 @@ function save(
   const context = buildContext(crypto.randomUUID());
   // Plain data, without the fields that were never filled in.
   operation = JSON.parse(JSON.stringify(operation));
+  const stock = "input" in operation ? operation.input.inventory : undefined;
+  if (!stock && !limitedWebBook(ledger) && outboxEnabled())
+    return queueOperation(ledger, operation);
   return write(
     ledger,
     operation,
@@ -1021,8 +1035,44 @@ function save(
       review?.(fresh);
       return buildOperation(fresh, operation, context);
     },
-    "input" in operation ? operation.input.inventory : undefined,
+    stock,
   );
+}
+
+// The outbox signs and sends through these. It holds the same lock as every
+// other save, so two saves never get the same place in the ledger's clock.
+
+/** Refuses now what this browser could not sign later. */
+export async function prepareWebSigning(session: WebSession, ledger: WebLedger): Promise<void> {
+  checkDeviceKey(await getIdentity(session, ledger.device_registered), ledger);
+}
+
+export function signWebOperation(
+  session: WebSession,
+  ledger: WebLedger,
+  permission: WebLedgerPermission,
+  build: (fresh: WebLedger) => (EventDraft & { eventID: string })[],
+): Promise<{ ledger: WebLedger; events: SignedPushEvent[] }> {
+  return serialized(async () => {
+    assertSession(session);
+    assertCanWrite(ledger, permission);
+    const identity = await getIdentity(session, ledger.device_registered);
+    const fresh = await admitDevice(session, identity, ledger);
+    assertCanWrite(fresh, permission);
+    const drafts = build(fresh);
+    return {
+      ledger: fresh,
+      events: await signDrafts(session, identity, fresh.vault_id, fresh.hlc_last, drafts),
+    };
+  });
+}
+
+export async function pushWebOperation(
+  session: WebSession,
+  vaultID: string,
+  events: SignedPushEvent[],
+): Promise<void> {
+  await pushEvents(session, vaultID, events);
 }
 
 type WebPersonInput = { name: string; phone_e164?: string | null };

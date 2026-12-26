@@ -499,10 +499,12 @@ function notePerson(
     throw new WebLedgerError("This person can no longer be changed.", "person_read_only");
   if (
     (person.note ?? null) !== original.note ||
-    (original.note_event_id !== undefined &&
-      (person.note_event_id ?? null) !== original.note_event_id) ||
-    (original.note_hlc !== undefined &&
-      canonicalWebJSON(person.note_hlc ?? null) !== canonicalWebJSON(original.note_hlc))
+    // The id names the note's event. A clock is needed only without one: an
+    // unsent note gets its real clock when it is sent.
+    (original.note_event_id !== undefined
+      ? (person.note_event_id ?? null) !== original.note_event_id
+      : original.note_hlc !== undefined &&
+        canonicalWebJSON(person.note_hlc ?? null) !== canonicalWebJSON(original.note_hlc))
   )
     throw new WebLedgerError(
       "Someone changed this note. Refresh and review it before saving.",
