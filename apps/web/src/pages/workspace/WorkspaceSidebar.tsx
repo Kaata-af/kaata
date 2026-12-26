@@ -4,7 +4,6 @@ import {
   Link2,
   PanelLeftClose,
   PanelLeftOpen,
-  Settings,
   Settings2,
   type LucideIcon,
 } from "lucide-react";
@@ -37,10 +36,16 @@ import { workspaceCopy } from "./copy";
 import { posCopy } from "./inventory-pos-copy";
 import { bookDetail } from "./KaataDeletion";
 import { opensElsewhere, PageLink } from "./PageLink";
-import { settingsCopy, settingsGroups } from "./settings-navigation";
+import { settingsArea, settingsCopy } from "./settings-navigation";
 import { SupportMenu } from "./SupportMenu";
 import { SMALL_SCREEN, useMedia } from "./use-media";
-import { AccountMenu, BookPicker, type AccountProps, type BookPickerProps } from "./WorkspaceMenus";
+import {
+  AccountMenu,
+  accountName,
+  BookPicker,
+  type AccountProps,
+  type BookPickerProps,
+} from "./WorkspaceMenus";
 import {
   bookkeepingSections,
   navigationCopy,
@@ -68,7 +73,6 @@ type SidebarProps = {
   settingsPath?: string;
   // The page that the settings were opened from.
   backPath?: string;
-  accountPath?: string;
   logos?: ReadonlyMap<string, string>;
   // Phones and tablets open the same two columns over the page.
   open?: boolean;
@@ -254,20 +258,10 @@ function Rail(props: ColumnProps) {
           </Hint>
         )}
         <SupportMenu accountID={account.id} onNavigate={dismiss} />
-        {props.settingsPath && (
-          <RailLink
-            id="settings"
-            icon={Settings}
-            label={settingsCopy[lang].settings}
-            to={props.settingsPath}
-            current={inSettings && settings.scope === "book" && "true"}
-            onClick={follow}
-          />
-        )}
         <AccountMenu
           {...account}
-          accountPath={props.accountPath}
-          accountActive={settings?.scope === "account"}
+          settingsPath={props.settingsPath}
+          settings={inSettings ? settings.scope : undefined}
           hint={pointer ? workspaceCopy[lang].account : undefined}
           onNavigate={dismiss}
         />
@@ -361,15 +355,22 @@ function Panel(props: ColumnProps) {
   const bookName = book ? <bdi>{book.name}</bdi> : null;
   // A product's own settings open beside its pages instead.
   const settings = props.settings?.product ? undefined : props.settings;
-  const title = settings
-    ? settingsCopy[lang].settings
+  const area = settings && settingsArea(settings.scope, lang, props.settingsSections ?? []);
+  const title = area
+    ? area.title
     : product === "ledger"
       ? (bookName ?? "Kaata")
       : navigationItems(lang, access).find((link) => link.id === product)?.label;
+  // Whose settings they are, or which kaata the pages belong to.
+  const owner = settings?.scope === "account" ? accountName(account.user) : undefined;
+  const detail =
+    settings?.scope === "account"
+      ? owner && <bdi>{owner}</bdi>
+      : book && (settings || product !== "ledger" ? bookName : bookDetail(book, lang));
 
   return (
     <div className="nav-panel">
-      <div className="nav-panel-area" key={settings ? "settings" : product}>
+      <div className="nav-panel-area" key={settings?.scope ?? product}>
         <div className="nav-panel-header">
           {settings && (
             <PageLink
@@ -383,9 +384,7 @@ function Panel(props: ColumnProps) {
           )}
           <div className="nav-title">
             <strong>{title}</strong>
-            {book && (
-              <small>{settings || product !== "ledger" ? bookName : bookDetail(book, lang)}</small>
-            )}
+            {detail && <small>{detail}</small>}
           </div>
           {onCompact && !settings && (
             <Hint label={text.compact}>
@@ -402,19 +401,17 @@ function Panel(props: ColumnProps) {
           )}
         </div>
         <div className="nav-panel-body">
-          {settings ? (
-            settingsGroups(lang, props.settingsSections ?? []).map((group) => (
-              <PanelGroup key={group.scope} label={group.label}>
-                {group.items.map((item) => (
-                  <PanelLink
-                    key={item.id}
-                    {...item}
-                    current={settings.scope === group.scope && settings.section === item.id}
-                    onClick={follow}
-                  />
-                ))}
-              </PanelGroup>
-            ))
+          {area ? (
+            <PanelGroup>
+              {area.pages.map((page) => (
+                <PanelLink
+                  key={page.id}
+                  {...page}
+                  current={settings?.section === page.id}
+                  onClick={follow}
+                />
+              ))}
+            </PanelGroup>
           ) : (
             <>
               {own.length > 0 && (
@@ -520,6 +517,14 @@ function Drawer({ open = false, onOpenChange, ...props }: SidebarProps) {
             onCreate: () => {
               dismiss();
               props.picker.onCreate();
+            },
+            onEdit: (id) => {
+              dismiss();
+              props.picker.onEdit(id);
+            },
+            onDelete: (book) => {
+              dismiss();
+              props.picker.onDelete(book);
             },
           }}
         />

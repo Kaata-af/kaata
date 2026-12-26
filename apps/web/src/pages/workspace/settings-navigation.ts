@@ -6,8 +6,6 @@ import {
   Languages,
   Route,
   Settings2,
-  ShieldCheck,
-  UserRound,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -17,13 +15,14 @@ import {
   BOOK_SETTINGS_PATHS,
   type AccountSettingsSection,
   type BookSettingsSection,
+  type SettingsRoute,
 } from "../../lib/web-routes";
 
 export const settingsCopy = {
   en: {
     back: "Back",
-    book: "Kaata",
-    account: "Account",
+    book: "Kaata settings",
+    account: "Account settings",
     settings: "Settings",
     general: "General",
     members: "Members",
@@ -32,9 +31,7 @@ export const settingsCopy = {
     currencies: "Currencies",
     credit: "Credit limits",
     activity: "Activity",
-    profile: "Profile",
     preferences: "Preferences",
-    privacy: "Privacy",
     logo: "Kaata icon",
     slipDescription:
       "Your Hawala slip logo also identifies this Kaata in the sidebar and book switcher.",
@@ -43,8 +40,8 @@ export const settingsCopy = {
   },
   fa: {
     back: "بازگشت",
-    book: "کاتا",
-    account: "حساب",
+    book: "تنظیمات کاتا",
+    account: "تنظیمات حساب",
     settings: "تنظیمات",
     general: "عمومی",
     members: "اعضا",
@@ -53,9 +50,7 @@ export const settingsCopy = {
     currencies: "واحدهای پول",
     credit: "حد اعتبار",
     activity: "فعالیت",
-    profile: "پروفایل",
     preferences: "ترجیحات",
-    privacy: "حریم خصوصی",
     logo: "نشان کاتا",
     slipDescription: "لوگوی رسید حواله در نوار کناری و فهرست کاتاها نیز نمایش داده می‌شود.",
     editLogo: "تنظیمات رسید حواله",
@@ -63,8 +58,8 @@ export const settingsCopy = {
   },
   ps: {
     back: "بېرته",
-    book: "کاټه",
-    account: "حساب",
+    book: "د کاټې امستنې",
+    account: "د حساب امستنې",
     settings: "امستنې",
     general: "عمومي",
     members: "غړي",
@@ -73,9 +68,7 @@ export const settingsCopy = {
     currencies: "د پیسو واحدونه",
     credit: "د پور حدونه",
     activity: "فعالیت",
-    profile: "پروفایل",
     preferences: "غوره توبونه",
-    privacy: "محرمیت",
     logo: "د کاټې نښه",
     slipDescription: "د حوالې د رسید نښه په اړخ پټه او د کاټو په لړ کې هم ښکاري.",
     editLogo: "د رسید امستنې",
@@ -91,30 +84,22 @@ const icons: Record<BookSettingsSection | AccountSettingsSection, LucideIcon> = 
   currencies: Coins,
   credit: Gauge,
   activity: Activity,
-  profile: UserRound,
   preferences: Languages,
-  privacy: ShieldCheck,
 };
-const accountSections = Object.keys(ACCOUNT_SETTINGS_PATHS) as AccountSettingsSection[];
 
-// Desktop shows both groups in the sidebar. Phones repeat the open group
-// above the page, so a section stays one tap away without the menu.
-export function settingsGroups(lang: Lang, bookSections: readonly BookSettingsSection[]) {
+// The settings of the open kaata and those of the account are two places. Each
+// lists its own pages: beside the page, or above it on a small screen.
+export function settingsArea(
+  scope: SettingsRoute["scope"],
+  lang: Lang,
+  bookSections: readonly BookSettingsSection[],
+) {
   const c = settingsCopy[lang];
-  const book = bookSections.map((id) => ({
-    id,
-    label: c[id],
-    icon: icons[id],
-    to: BOOK_SETTINGS_PATHS[id] as string,
-  }));
-  const account = accountSections.map((id) => ({
-    id,
-    label: c[id],
-    icon: icons[id],
-    to: ACCOUNT_SETTINGS_PATHS[id] as string,
-  }));
-  return [
-    ...(book.length ? [{ scope: "book" as const, label: c.book, items: book }] : []),
-    { scope: "account" as const, label: c.account, items: account },
-  ];
+  const paths: Partial<Record<keyof typeof icons, string>> =
+    scope === "book" ? BOOK_SETTINGS_PATHS : ACCOUNT_SETTINGS_PATHS;
+  const ids = scope === "book" ? bookSections : (Object.keys(paths) as AccountSettingsSection[]);
+  return {
+    title: c[scope],
+    pages: ids.map((id) => ({ id, label: c[id], icon: icons[id], to: paths[id]! })),
+  };
 }

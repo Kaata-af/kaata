@@ -7,7 +7,8 @@ import {
   type BookSettingsSection,
   type SettingsRoute,
 } from "../../lib/web-routes";
-import { settingsCopy, settingsGroups } from "./settings-navigation";
+import { settingsArea, settingsCopy } from "./settings-navigation";
+import { SMALL_SCREEN, useMedia } from "./use-media";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import "./WorkspaceSettings.css";
 
@@ -35,19 +36,19 @@ export function WorkspaceSettings({
       ?.scrollIntoView({ block: "nearest", inline: "center", behavior: "instant" });
   }, [active]);
   // Beside a product's own pages there is only its own section.
-  const group = route.product
-    ? undefined
-    : settingsGroups(lang, bookSections).find(({ scope }) => scope === route.scope);
+  const area = route.product ? undefined : settingsArea(route.scope, lang, bookSections);
+  // Without the column beside it, the page itself says whose settings these are.
+  const small = useMedia(SMALL_SCREEN);
   return (
     <>
       <WorkspaceHeader
         id="workspace-settings-heading"
-        title={route.product === "hawala" ? hawalaCopy[lang].settings : c[active]}
+        title={!area ? hawalaCopy[lang].settings : small ? area.title : c[active]}
         headingRef={heading}
       />
-      {group && (
-        <nav className="settings-tabs" aria-label={group.label} ref={tabs}>
-          {group.items.map(({ id, icon: Icon, label, to }) => (
+      {area && (
+        <nav className="settings-tabs" aria-label={area.title} ref={tabs}>
+          {area.pages.map(({ id, icon: Icon, label, to }) => (
             <Link key={id} to={to} aria-current={active === id ? "page" : undefined}>
               <Icon />
               {label}

@@ -3,7 +3,7 @@
   max-width: 960px;
 }
 
-/* Wide screens list every section in the sidebar. */
+/* Wide screens list the pages in the sidebar. */
 .settings-tabs {
   display: none;
 }

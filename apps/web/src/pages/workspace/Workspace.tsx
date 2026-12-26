@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import {
-  ACCOUNT_SETTINGS_PATHS,
   BOOK_SETTINGS_PATHS,
   WEB_ROUTES,
   WORKSPACE_PATHS,
@@ -63,7 +62,7 @@ import { SharedInvitation } from "./SharedInvitation";
 import { CustomerGroupsDialog } from "./CustomerGroups";
 import { vaultSettingsSections, WebVaultSettings } from "./WebVaultSettings";
 import { SettingsBookLogo, SettingsUnavailable, WorkspaceSettings } from "./WorkspaceSettings";
-import { DeletedKaata, DeleteKaata } from "./KaataDeletion";
+import { ConfirmKaataDelete, DeletedKaata, DeleteKaata, type NamedBook } from "./KaataDeletion";
 import { deletionCopy } from "./deletion-copy";
 import { HawalaSettingsCards } from "./HawalaNumberSettings";
 import { HawalaSettingsDialog } from "./HawalaSettingsDialog";
@@ -206,6 +205,7 @@ export default function LedgerWorkspace({
   const [pending, setPending] = useState(hasPendingWebWrite);
   const [retrying, setRetrying] = useState(false);
   const [confirmSignout, setConfirmSignout] = useState(false);
+  const [deleting, setDeleting] = useState<NamedBook | null>(null);
   const [sharedRefreshVersion, setSharedRefreshVersion] = useState(0);
   const [invitationOpen, setInvitationOpen] = useState(() => !!pendingSharedInvitation());
   const activeVault = useRef(vaultID);
@@ -340,10 +340,11 @@ export default function LedgerWorkspace({
     if ((personID || archivedPeople) && inLedger) leaveLedgerPlace(true);
   };
 
-  const selectVault = useCallback((id: string, background = false) => {
+  const selectVault = useCallback((id: string, background = false, leaving = false) => {
     if (id === activeVault.current) return;
-    // The first kaata to open may already have a customer to return to.
-    if (activeVault.current) returnToList.current();
+    // The first kaata to open may already have a customer to return to. A page
+    // that opens next covers the customer, who is gone by the time of Back.
+    if (activeVault.current && !leaving) returnToList.current();
     // Invalidate old reads immediately, before React renders the new selection.
     activeVault.current = id;
     requestVersion.current++;
@@ -851,37 +852,36 @@ export default function LedgerWorkspace({
     }
   }
 
-  async function saveDeletion(deleted: boolean) {
-    const book = ledger;
-    if (!book) return;
+  // Any kaata in the switcher, not only the open one.
+  async function saveDeletion({ vault_id: id }: NamedBook, deleted: boolean) {
     // Phones learn of it from a signed setting, which a few old kaatas lack. A
     // phone can add the missing key at any time, so ask for the latest listing.
-    const latest = (await listWebVaults()).vaults.find((row) => row.vault_id === book.vault_id);
+    const latest = (await listWebVaults()).vaults.find((row) => row.vault_id === id);
     if (!latest) throw new WebApiError("This kaata is unavailable.", 404, "vault_unavailable");
-    if (!latest.vault_trust_anchor_pubkey) await setLegacyWebVaultDeleted(book.vault_id, deleted);
-    else if (deleted) await deleteWebVault(book);
-    else await restoreWebVault(book);
+    if (!latest.vault_trust_anchor_pubkey) return setLegacyWebVaultDeleted(id, deleted);
+    const book = ledger?.vault_id === id ? ledger : await getWebLedger(id);
+    await (deleted ? deleteWebVault(book) : restoreWebVault(book));
   }
-  function leaveDeletedBook(deleted: boolean) {
-    setPending(hasPendingWebWrite());
-    if (!deleted) return;
+  function leaveDeletedBook({ vault_id: id, name }: NamedBook) {
     toast.push(
-      deletionCopy[lang].deleted.replace("{name}", () => ledger?.name ?? ""),
+      deletionCopy[lang].deleted.replace("{name}", () => name),
       "success",
     );
-    const next = vaults.find((book) => !book.archived_at_ms && book.vault_id !== vaultID);
-    if (next) {
-      saveBookChoice(next.vault_id);
-      selectVault(next.vault_id);
-    } else void refresh(vaultID);
-    openPage(navigate, WEB_ROUTES.workspace);
+    if (id === vaultID) {
+      const next = vaults.find((book) => !book.archived_at_ms && book.vault_id !== id);
+      if (next) {
+        saveBookChoice(next.vault_id);
+        selectVault(next.vault_id);
+      } else void refresh(id);
+      openPage(navigate, WEB_ROUTES.workspace);
+    }
     void loadVaults(undefined, true);
   }
-  async function restoreBook() {
+  async function restoreBook(book: NamedBook) {
     try {
-      await saveDeletion(false);
+      await saveDeletion(book, false);
       toast.push(
-        deletionCopy[lang].restored.replace("{name}", () => ledger?.name ?? ""),
+        deletionCopy[lang].restored.replace("{name}", () => book.name),
         "success",
       );
     } catch (cause) {
@@ -890,7 +890,7 @@ export default function LedgerWorkspace({
     } finally {
       setPending(hasPendingWebWrite());
       await loadVaults(undefined, true);
-      await refresh(vaultID);
+      await refresh(book.vault_id);
     }
   }
 
@@ -1092,7 +1092,7 @@ export default function LedgerWorkspace({
         <DeletedKaata
           deletedAt={ledger.archived_at_ms}
           disabled={!online || !supported || pending}
-          onRestore={restoreBook}
+          onRestore={() => restoreBook(ledger)}
         />
       ) : ledger?.role === "viewer" ? (
         <Notice>{c.viewer}</Notice>
@@ -1105,11 +1105,20 @@ export default function LedgerWorkspace({
     selected: vaultID,
     switchDisabled: signingOut || (!!modal && modal.kind !== "vault"),
     createDisabled: !online || !supported || loading || pending,
+    deleteDisabled: !online || !supported || pending,
     onSelect: (id) => {
       saveBookChoice(id);
       selectVault(id);
     },
     onCreate: () => setModal({ kind: "vault" }),
+    // Settings are always those of the open kaata, so it opens first.
+    onEdit: (id) => {
+      saveBookChoice(id);
+      selectVault(id, false, true);
+      openPage(navigate, BOOK_SETTINGS_PATHS.general);
+    },
+    onDelete: setDeleting,
+    onRestore: (book) => void restoreBook(book),
   };
   const settingsPath = settingsBook ? BOOK_SETTINGS_PATHS.general : undefined;
 
@@ -1125,7 +1134,6 @@ export default function LedgerWorkspace({
         settingsSections={bookSettingsSections}
         settingsPath={settingsPath}
         backPath={lastPage.current}
-        accountPath={ACCOUNT_SETTINGS_PATHS.profile}
         logos={bookLogos}
         inventoryPage={inventoryPage}
         onLedger={() => {
@@ -1136,9 +1144,7 @@ export default function LedgerWorkspace({
           id: session.account_id,
           user: { ...session.user, name: profile?.name || session.user.name },
           plan: proAccess === "active" || proAccess === "free" ? proAccess : undefined,
-          profileDisabled: !!modal,
           signOutDisabled: signingOut || retrying,
-          onProfile: () => openPage(navigate, ACCOUNT_SETTINGS_PATHS.profile),
           onSignOut: () => {
             // An inline save may queue its event before pending state updates.
             const needsConfirmation = hasPendingWebWrite();
@@ -1203,12 +1209,7 @@ export default function LedgerWorkspace({
                   {vaultSection === "general" &&
                     ledger &&
                     canActInWebBook(ledger, "vault.delete") && (
-                      <DeleteKaata
-                        name={ledger.name}
-                        disabled={!canWrite}
-                        onDelete={() => saveDeletion(true)}
-                        onDone={leaveDeletedBook}
-                      />
+                      <DeleteKaata disabled={!canWrite} onAsk={() => setDeleting(ledger)} />
                     )}
                 </div>
               )}
@@ -1520,6 +1521,17 @@ export default function LedgerWorkspace({
               await refresh(ledger.vault_id);
               openPerson(relationshipID, null);
             }
+          }}
+        />
+      )}
+      {deleting && (
+        <ConfirmKaataDelete
+          name={deleting.name}
+          onDelete={() => saveDeletion(deleting, true)}
+          onClose={(deleted) => {
+            setDeleting(null);
+            setPending(hasPendingWebWrite());
+            if (deleted) leaveDeletedBook(deleting);
           }}
         />
       )}

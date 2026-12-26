@@ -172,7 +172,7 @@ export function WebProfilePanel({
   const c = webProfileCopy[lang];
   const toast = useToast();
   const { flow, profile, loading, failed } = useProfileFlow();
-  const editing = section === "profile";
+  const editing = section === "general";
   // An admitted account already has a profile. Keep its editor mounted while
   // refreshing, but don't let stale details overwrite a newer phone edit.
   useLayoutEffect(() => {
@@ -187,19 +187,16 @@ export function WebProfilePanel({
   }
 
   if (section === "preferences") return <ProfilePreferences />;
-  if (section === "privacy")
-    return (
-      <div className="settings-card web-profile-settings">
-        <div className="settings-card-body">
-          <WebDiscoverySetting session={flow.session} online={online} disabled={false} standalone />
-        </div>
-      </div>
-    );
   if (!profile)
     return <ProfileLoad loading={loading} failed={failed} online={online} onRetry={flow.load} />;
   return (
     <div className="web-profile-settings">
       <ProfileForm profile={profile} online={online} onSave={save} inline />
+      <div className="settings-card">
+        <div className="settings-card-body">
+          <WebDiscoverySetting session={flow.session} online={online} disabled={false} standalone />
+        </div>
+      </div>
       <SignInDetails email={flow.session.user.email} username={flow.session.user.username} />
     </div>
   );

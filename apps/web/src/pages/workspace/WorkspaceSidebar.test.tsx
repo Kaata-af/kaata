@@ -15,6 +15,7 @@ import {
   workspaceProduct,
   workspaceProducts,
   workspaceSettings,
+  type SettingsRoute,
   type WorkspaceProduct,
   type WorkspaceSection,
 } from "../../lib/web-routes";
@@ -41,6 +42,18 @@ const redirect = (
   hasBook = true,
   product: WorkspaceProduct = workspaceProduct(section),
 ) => sectionRedirect({ section, product }, access, hasBook);
+const picker = {
+  books: [],
+  selected: "",
+  switchDisabled: false,
+  createDisabled: false,
+  deleteDisabled: false,
+  onSelect() {},
+  onCreate() {},
+  onEdit() {},
+  onDelete() {},
+  onRestore() {},
+};
 const example = {
   vault_id: "example",
   name: "Example Kaata",
@@ -64,20 +77,11 @@ function render(
           active={active}
           product={workspaceProduct(active)}
           access={access}
-          picker={{
-            books: [],
-            selected: "",
-            switchDisabled: false,
-            createDisabled: false,
-            onSelect() {},
-            onCreate() {},
-          }}
+          picker={picker}
           account={{
             id: "aaaaaaaa-0000-4000-8000-000000000001",
             user: { name: "Sample Operator", has_password: true },
-            profileDisabled: false,
             signOutDisabled: false,
-            onProfile() {},
             onSignOut() {},
             plan,
           }}
@@ -89,36 +93,50 @@ function render(
   );
 }
 
-test("settings open beside the selected Kaata with one current page and a current account menu", () => {
+test("the settings of the kaata and of the account each list their own pages only", () => {
   const logo = "data:image/png;base64,abc";
-  const html = render("ledger", full, undefined, {
-    settingsPath: BOOK_SETTINGS_PATHS.general,
-    settingsSections: ["general", "members"],
-    settings: { scope: "account", section: "profile" },
-    logos: new Map([["example", logo]]),
-    picker: {
-      books: [example],
-      selected: "example",
-      switchDisabled: false,
-      createDisabled: false,
-      onSelect() {},
-      onCreate() {},
+  const open = (settings: SettingsRoute) =>
+    render("ledger", full, undefined, {
+      settingsPath: BOOK_SETTINGS_PATHS.general,
+      settingsSections: ["general", "members"],
+      settings,
+      logos: new Map([["example", logo]]),
+      picker: { ...picker, books: [example], selected: "example" },
+    }).split('class="nav-panel"');
+  for (const { settings, title, whose, pages } of [
+    {
+      settings: { scope: "account", section: "general" },
+      title: "Account settings",
+      whose: "Sample Operator",
+      pages: Object.values(ACCOUNT_SETTINGS_PATHS),
     },
-  });
-  assert.match(html, /data-compact="false"/);
-  assert.match(html, /data-nav-books=""[^>]*>.*data:image\/png;base64,abc/);
-  assert.doesNotMatch(html, /nav-collapse/);
-  assert.match(html, /data-nav-account="" data-current="true"/);
-  for (const path of [
-    BOOK_SETTINGS_PATHS.general,
-    BOOK_SETTINGS_PATHS.members,
-    ACCOUNT_SETTINGS_PATHS.preferences,
-  ])
-    assert.ok(html.includes(`href="${path}"`));
-  assert.ok(!html.includes(`href="${BOOK_SETTINGS_PATHS.credit}"`));
-  const current = html.match(/<a [^>]*aria-current="page"[^>]*>/g);
-  assert.equal(current?.length, 1);
-  assert.ok(current[0].includes(`href="${ACCOUNT_SETTINGS_PATHS.profile}"`));
+    {
+      settings: { scope: "book", section: "general" },
+      title: "Kaata settings",
+      whose: "Example Kaata",
+      pages: [BOOK_SETTINGS_PATHS.general, BOOK_SETTINGS_PATHS.members],
+    },
+  ] as const) {
+    const [rail, column] = open(settings);
+    assert.match(rail, /data-compact="false"/);
+    assert.match(rail, /data-nav-books=""[^>]*>.*data:image\/png;base64,abc/);
+    assert.equal(
+      /data-nav-account="" data-current="true"/.test(rail),
+      settings.scope === "account",
+    );
+    // They open from the two menus. The rail holds no tab for them.
+    assert.ok(!targets(rail).some((path) => workspaceSettings(path)));
+    assert.doesNotMatch(rail, /<a [^>]*aria-current/);
+    assert.doesNotMatch(column, /nav-collapse/);
+    inOrder(column, ["nav-back", title, whose]);
+    assert.deepEqual(
+      targets(column).filter((path) => workspaceSettings(path)),
+      [...pages],
+    );
+    const current = column.match(/<a [^>]*aria-current="page"[^>]*>/g);
+    assert.equal(current?.length, 1);
+    assert.ok(current[0].includes(`href="${pages[0]}"`));
+  }
 });
 
 const inOrder = (html: string, parts: string[]) => {
@@ -144,17 +162,7 @@ test("a small screen has the menu button at one end of its bar and the Kaata swi
   const small = bar({
     openNavigation() {},
     support: <SupportMenu bar accountID="account" />,
-    switcher: (
-      <BookPicker
-        bar
-        books={[example]}
-        selected={example.vault_id}
-        switchDisabled={false}
-        createDisabled={false}
-        onSelect={() => {}}
-        onCreate={() => {}}
-      />
-    ),
+    switcher: <BookPicker {...picker} bar books={[example]} selected={example.vault_id} />,
   });
   inOrder(small, ["workspace-nav-toggle", "<h1", "data-support", ">Add<", "nav-book-bar"]);
   assert.match(small, /aria-label="Help"[^>]*data-support=""/);
@@ -170,12 +178,7 @@ test("help from a person waits at the end of the rail, whatever is open", () => 
       settingsPath: BOOK_SETTINGS_PATHS.general,
       settingsSections: ["general"],
     }).split('class="nav-panel"');
-    inOrder(rail, [
-      'data-nav-product="hawala"',
-      "data-support",
-      'data-nav-product="settings"',
-      "data-nav-account",
-    ]);
+    inOrder(rail, ['data-nav-product="hawala"', "data-support", "data-nav-account"]);
   }
 });
 
@@ -245,8 +248,6 @@ test("Hawala keeps its own settings beside its pages, and only seats that have t
   assert.equal(current.length, 2);
   assert.ok(current[0].includes('data-nav-product="hawala"'));
   assert.ok(current[1].includes(`href="${PRODUCT_SETTINGS_PATHS.hawala}"`));
-  // The settings of the whole kaata have a column of their own.
-  assert.match(html, /<a [^>]*data-nav-product="settings"/);
   assert.ok(!html.includes(`href="${BOOK_SETTINGS_PATHS.hawala}"`));
   assert.ok(!render("hawala", full, "active").includes(PRODUCT_SETTINGS_PATHS.hawala));
 });

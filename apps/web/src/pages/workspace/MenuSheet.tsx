@@ -5,7 +5,8 @@ import { useI18n } from "../../lib/i18n";
 import { PHONE, useMedia } from "./use-media";
 import "./MenuSheet.css";
 
-const CHOICES = "button:enabled, a[href], input";
+// A row's own menu button is a stop for Tab, not one of the choices.
+const CHOICES = "button:enabled:not(.nav-row-actions), a[href], input";
 
 // Radix skips links when it looks for the first choice, because a dialog can
 // have them in its text. In a menu a link is a choice like the others.
@@ -22,12 +23,17 @@ function stepThrough(event: KeyboardEvent<HTMLDivElement>) {
   if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
   const field = event.target as HTMLElement;
   if (field.matches("input[type='date'], select, textarea")) return;
+  // A menu that opened from this one answers for itself.
+  if (!event.currentTarget.contains(field)) return;
   const options = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(CHOICES));
   if (!options.length) return;
   event.preventDefault();
   const offset = event.key === "ArrowDown" ? 1 : -1;
-  const focused = options.indexOf(field);
-  const position = focused < 0 ? (offset === 1 ? -1 : 0) : focused;
+  const passed = options.filter(
+    (option) =>
+      option === field || option.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).length;
+  const position = passed || offset === 1 ? passed - 1 : 0;
   options[(position + offset + options.length) % options.length].focus();
 }
 

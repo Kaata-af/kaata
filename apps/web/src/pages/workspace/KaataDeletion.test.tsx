@@ -5,7 +5,7 @@ import { I18nProvider } from "../../lib/i18n";
 import { restoreDaysLeft, restoreDeadline } from "../../lib/mobile-domain";
 import type { WebVault } from "../../lib/web-ledger";
 import { deletionCopy } from "./deletion-copy";
-import { bookDetail, DeletedKaata, DeleteKaata } from "./KaataDeletion";
+import { bookDetail, ConfirmKaataDelete, DeletedKaata, DeleteKaata } from "./KaataDeletion";
 
 const day = 86_400_000;
 const book = (vault_id: string, archived_at_ms: number | null, role: WebVault["role"] = "owner") =>
@@ -41,17 +41,18 @@ test("deleting asks first, and every language promises the same 30 days", () => 
   const card = (disabled: boolean) =>
     renderToStaticMarkup(
       <I18nProvider>
-        <DeleteKaata
-          name="Bazaar"
-          disabled={disabled}
-          onDelete={async () => {}}
-          onDone={() => {}}
-        />
+        <DeleteKaata disabled={disabled} onAsk={() => {}} />
       </I18nProvider>,
     );
   assert.match(card(false), /You can restore it for 30 days/);
-  assert.doesNotMatch(card(false), /<dialog/);
   assert.match(card(true), /<button[^>]*disabled=""/);
+  const question = renderToStaticMarkup(
+    <I18nProvider>
+      <ConfirmKaataDelete name="Bazaar" onDelete={async () => {}} onClose={() => {}} />
+    </I18nProvider>,
+  );
+  assert.match(question, /<dialog/);
+  assert.match(question, /Delete “Bazaar”\?/);
   for (const copy of Object.values(deletionCopy)) {
     assert.match(copy.help, /30|۳۰/);
     assert.match(copy.deleted, /\{name\}.*(30|۳۰)/);

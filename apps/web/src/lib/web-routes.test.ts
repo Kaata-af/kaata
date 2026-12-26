@@ -5,6 +5,7 @@ import {
   BOOK_SETTINGS_PATHS,
   getWebAuthReturn,
   isGoldReturn,
+  movedSettingsPath,
   normalizeWebAuthReturn,
   WEB_ROUTES,
   webAuthPath,
@@ -31,6 +32,17 @@ test("book and personal settings have distinct, exact routes and survive the bil
       assert.equal(isWorkspacePath(path), true);
     }
   }
+});
+
+test("a settings page that moved leads to its new place", () => {
+  for (const path of ["/app/account/privacy", "/app/account/privacy/"])
+    assert.ok(workspaceSettings(movedSettingsPath(path)!));
+  for (const path of [
+    ...Object.values(ACCOUNT_SETTINGS_PATHS),
+    ...Object.values(BOOK_SETTINGS_PATHS),
+    "/app/account/privacy/unknown",
+  ])
+    assert.equal(movedSettingsPath(path), undefined);
 });
 
 test("workspace paths resolve exactly", () => {

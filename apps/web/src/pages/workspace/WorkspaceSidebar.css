@@ -527,6 +527,53 @@
 .nav-book-list .nav-menu-row[aria-current="true"] {
   background: var(--neutral-100);
 }
+/* A kaata and the menu of its own share one row. */
+.nav-book-row {
+  position: relative;
+}
+.nav-book-row:has(> .nav-row-actions) > .nav-menu-row {
+  padding-inline-end: 42px;
+}
+.nav-book-row > .workspace-button.nav-row-actions {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 5px;
+  width: 30px;
+  min-width: 0;
+  height: 30px;
+  min-height: 0;
+  margin-block: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  color: var(--neutral-500);
+  background: none;
+  box-shadow: none;
+}
+/* The target is larger than the button looks. */
+.nav-book-row > .nav-row-actions::after {
+  content: "";
+  position: absolute;
+  inset: -9px -5px;
+}
+.nav-book-row > .workspace-button.nav-row-actions[data-state="open"] {
+  color: var(--neutral-900);
+  background: rgb(var(--overlay) / 8%);
+}
+@media (hover: hover) {
+  .nav-book-row > .workspace-button.nav-row-actions:hover {
+    color: var(--neutral-900);
+    background: rgb(var(--overlay) / 8%);
+  }
+}
+.nav-row-menu {
+  --menu-width: 200px;
+}
+.nav-row-menu > h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .nav-book-list p {
   padding: 10px 8px;
   color: var(--neutral-500);

@@ -62,10 +62,17 @@ export const BOOK_SETTINGS_PATHS = {
 } as const;
 
 export const ACCOUNT_SETTINGS_PATHS = {
-  profile: "/app/account",
+  general: "/app/account",
   preferences: "/app/account/preferences",
-  privacy: "/app/account/privacy",
 } as const;
+
+// Pages that became part of another one. Old bookmarks still find them.
+const movedSettings = new Map<string, string>([
+  ["/app/account/privacy", ACCOUNT_SETTINGS_PATHS.general],
+]);
+export function movedSettingsPath(path: string): string | undefined {
+  return movedSettings.get(path.replace(/\/$/, ""));
+}
 
 // The same settings beside the pages of the product they belong to.
 export const PRODUCT_SETTINGS_PATHS = {

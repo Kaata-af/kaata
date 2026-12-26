@@ -5,13 +5,17 @@ import {
   Check,
   ChevronsUpDown,
   CircleUserRound,
+  EllipsisVertical,
   Globe2,
   LogOut,
+  Pencil,
   Plus,
+  RotateCcw,
   Search,
   Settings2,
   Smartphone,
   Store,
+  Trash2,
   Users,
 } from "lucide-react";
 import { useState, type ReactElement, type ReactNode } from "react";
@@ -19,15 +23,16 @@ import { GoldIcon } from "../../components/GoldIcon";
 import { useI18n, type Lang } from "../../lib/i18n";
 import type { WebSession } from "../../lib/web-auth";
 import type { WebVault } from "../../lib/web-ledger";
-import { WEB_ROUTES } from "../../lib/web-routes";
+import { ACCOUNT_SETTINGS_PATHS, WEB_ROUTES, type SettingsRoute } from "../../lib/web-routes";
+import { canRenameWebVault } from "../../lib/web-vault-settings";
+import { limitedWebBook } from "../../lib/web-visibility";
 import { AppearanceRow } from "./AppearanceChoice";
 import { workspaceCopy } from "./copy";
 import { deletionCopy } from "./deletion-copy";
-import { bookDetail } from "./KaataDeletion";
-import { MenuSheet, usePanel, type Panel } from "./MenuSheet";
+import { bookDetail, type NamedBook } from "./KaataDeletion";
+import { ActionMenu, MenuSheet, usePanel, type Panel } from "./MenuSheet";
 import { PageLink } from "./PageLink";
 import { settingsCopy } from "./settings-navigation";
-import { webProfileCopy } from "./web-profile-copy";
 import { initials, navigationCopy } from "./workspace-navigation";
 
 export type BookPickerProps = {
@@ -35,16 +40,19 @@ export type BookPickerProps = {
   selected: string;
   switchDisabled: boolean;
   createDisabled: boolean;
+  // Nothing can be deleted or restored right now, for example offline.
+  deleteDisabled: boolean;
   onSelect: (id: string) => void;
   onCreate: () => void;
+  onEdit: (id: string) => void;
+  onDelete: (book: NamedBook) => void;
+  onRestore: (book: NamedBook) => void;
 };
 export type AccountProps = {
   id: string;
   user: WebSession["user"];
   plan?: "free" | "active";
-  profileDisabled: boolean;
   signOutDisabled: boolean;
-  onProfile: () => void;
   onSignOut: () => void;
 };
 
@@ -165,13 +173,81 @@ export function BookName({
   );
 }
 
+// What someone may do with a kaata without opening it. Everybody else gets the
+// row alone.
+function BookActions({
+  book,
+  disabled,
+  onEdit,
+  onDelete,
+  onRestore,
+}: {
+  book: WebVault;
+  disabled: boolean;
+  onEdit: () => void;
+  onDelete: () => void;
+  onRestore: () => void;
+}) {
+  const { lang } = useI18n();
+  const c = workspaceCopy[lang];
+  const text = deletionCopy[lang];
+  const owner = book.role === "owner";
+  const editable = canRenameWebVault(book) && !limitedWebBook(book);
+  if (!owner && !editable) return null;
+  const choice = (
+    label: string,
+    icon: ReactNode,
+    close: () => void,
+    run: () => void,
+    danger = false,
+  ) => (
+    <button
+      type="button"
+      className={`nav-menu-row ${danger ? "danger" : ""}`}
+      disabled={run !== onEdit && disabled}
+      onClick={() => {
+        close();
+        run();
+      }}
+    >
+      {icon}
+      {label}
+    </button>
+  );
+  return (
+    <ActionMenu
+      label={navigationCopy[lang].actions.replace("{name}", () => book.name)}
+      icon={<EllipsisVertical />}
+      className="nav-row-actions"
+      menuClassName="nav-row-menu"
+    >
+      {(close) => (
+        <>
+          <h2>
+            <bdi>{book.name}</bdi>
+          </h2>
+          {editable && choice(c.edit, <Pencil />, close, onEdit)}
+          {owner &&
+            (book.archived_at_ms
+              ? choice(text.restore, <RotateCcw />, close, onRestore)
+              : choice(c.delete, <Trash2 />, close, onDelete, true))}
+        </>
+      )}
+    </ActionMenu>
+  );
+}
+
 export function BookPicker({
   books,
   selected,
   switchDisabled,
   createDisabled,
+  deleteDisabled,
   onSelect,
   onCreate,
+  onEdit,
+  onDelete,
+  onRestore,
   logos,
   settingsPath,
   membersPath,
@@ -194,17 +270,34 @@ export function BookPicker({
     onSelect(id);
   }
   const row = (book: WebVault) => (
-    <button
-      key={book.vault_id}
-      type="button"
-      className="nav-menu-row"
-      data-deleted={book.archived_at_ms ? true : undefined}
-      aria-current={book.vault_id === selected || undefined}
-      onClick={() => select(book.vault_id)}
-    >
-      <BookName book={book} logo={logos?.get(book.vault_id)} />
-      {book.vault_id === selected && <Check />}
-    </button>
+    <div key={book.vault_id} className="nav-book-row">
+      <button
+        type="button"
+        className="nav-menu-row"
+        data-deleted={book.archived_at_ms ? true : undefined}
+        aria-current={book.vault_id === selected || undefined}
+        onClick={() => select(book.vault_id)}
+      >
+        <BookName book={book} logo={logos?.get(book.vault_id)} />
+        {book.vault_id === selected && <Check />}
+      </button>
+      <BookActions
+        book={book}
+        disabled={deleteDisabled}
+        onEdit={() => {
+          panel.dismiss();
+          onEdit(book.vault_id);
+        }}
+        onDelete={() => {
+          panel.dismiss();
+          onDelete(book);
+        }}
+        onRestore={() => {
+          panel.dismiss();
+          onRestore(book);
+        }}
+      />
+    </div>
   );
   const deleted = matching.filter((book) => book.archived_at_ms);
   return (
@@ -323,27 +416,31 @@ export function BookPicker({
 
 const languages: Record<Lang, string> = { en: "English", fa: "دری", ps: "پښتو" };
 
+export function accountName(user: WebSession["user"]) {
+  return user.name?.trim() || user.username;
+}
+
 export function AccountMenu({
   user,
   plan,
-  profileDisabled,
   signOutDisabled,
-  onProfile,
   onSignOut,
-  accountPath,
-  accountActive = false,
+  settingsPath,
+  settings,
   hint,
   onNavigate,
 }: Omit<AccountProps, "id"> &
   RailMenuProps & {
-    accountPath?: string;
-    accountActive?: boolean;
+    // The settings of the open kaata, for whoever may see them.
+    settingsPath?: string;
+    // Which settings are on the page right now.
+    settings?: SettingsRoute["scope"];
   }) {
   const { lang, setLang, t } = useI18n();
   const c = workspaceCopy[lang];
   const text = navigationCopy[lang];
   const panel = usePanel(onNavigate);
-  const name = user.name?.trim() || user.username || c.account;
+  const name = accountName(user) ?? c.account;
   const contact = user.email || user.username || user.phone;
   const avatar = (
     <span aria-hidden="true" className="nav-avatar">
@@ -364,7 +461,7 @@ export function AccountMenu({
           className="nav-account"
           aria-label={name === c.account ? name : `${c.account} · ${name}`}
           data-nav-account=""
-          data-current={accountActive || undefined}
+          data-current={settings === "account" || undefined}
         >
           {avatar}
         </button>
@@ -384,32 +481,29 @@ export function AccountMenu({
         </div>
       </div>
       <div className="nav-menu-separator" />
-      {accountPath && !profileDisabled ? (
+      <PageLink
+        className="nav-menu-row"
+        to={ACCOUNT_SETTINGS_PATHS.general}
+        aria-current={settings === "account" || undefined}
+        data-nav-settings="account"
+        onClick={panel.leave}
+      >
+        <CircleUserRound />
+        {settingsCopy[lang].account}
+      </PageLink>
+      {settingsPath && (
         <PageLink
           className="nav-menu-row"
-          to={accountPath}
-          aria-current={accountActive ? "page" : undefined}
-          data-nav-profile=""
+          to={settingsPath}
+          aria-current={settings === "book" || undefined}
+          data-nav-settings="book"
           onClick={panel.leave}
         >
-          <CircleUserRound />
-          {webProfileCopy[lang].title}
+          <Settings2 />
+          {settingsCopy[lang].book}
         </PageLink>
-      ) : (
-        <button
-          className="nav-menu-row"
-          type="button"
-          data-nav-profile=""
-          disabled={profileDisabled}
-          onClick={() => {
-            panel.leave();
-            onProfile();
-          }}
-        >
-          <CircleUserRound />
-          {webProfileCopy[lang].title}
-        </button>
       )}
+      <div className="nav-menu-separator" />
       <PageLink
         className="nav-menu-row"
         to={WEB_ROUTES.subscription}

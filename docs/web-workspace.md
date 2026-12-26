@@ -24,7 +24,7 @@ This release deliberately excludes reminders, contact import, shared-account fin
 
 ## Delete and restore a kaata
 
-The owner deletes a kaata under **Settings → General → Delete kaata**. Everyone loses access right away. The owner's switcher lists it under **Deleted**, with the days left to restore it. Open it there and select **Restore** to bring it back for everyone.
+The owner opens the Kaata switcher, selects the three dots beside a kaata and then **Delete**. The same button is under **Kaata settings → General**. Everyone loses access right away. The owner's switcher lists the kaata under **Deleted**, with the days left to restore it. Select its three dots and then **Restore** to bring it back for everyone. An owner can also open it to look at it first.
 
 After 30 days, counted by the server's clock, the server erases everything recorded in the kaata: customers, entries, files, stock, hawalas, the cash book and credit limits. `purgedTables` in `archive_purge.go` lists the tables. A test fails when a new table with a `vault_id` is missing there. The empty kaata, its former members and the audit log stay.
 
@@ -166,7 +166,7 @@ An older sale may lack the cost because nobody entered a rate. Edit the sale and
 
 ## Market rates
 
-Exchange rates are off for every kaata. The owner switches them on under **Settings → Currencies → Exchange rates**, and so can a manager whose role allows changes to the kaata's settings. Until then the workspace shows no prices, and the server asks nobody for them.
+Exchange rates are off for every kaata. The owner switches them on under **Kaata settings → Currencies → Exchange rates**, and so can a manager whose role allows changes to the kaata's settings. Until then the workspace shows no prices, and the server asks nobody for them.
 
 | Source                 | Prices                                              |
 | ---------------------- | --------------------------------------------------- |

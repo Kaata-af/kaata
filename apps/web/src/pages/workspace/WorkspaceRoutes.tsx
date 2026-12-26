@@ -13,6 +13,7 @@ import { goldSearch } from "./gold-view";
 import { WebProfileGate } from "./WebProfile";
 import { captureSharedInvitation } from "../../lib/web-shared-invite";
 import {
+  movedSettingsPath,
   WEB_AUTH_ROUTE_EVENT,
   WEB_ROUTES,
   workspacePlace,
@@ -155,6 +156,9 @@ export default function WorkspaceRoutes() {
         }
       />
     );
+
+  const moved = movedSettingsPath(pathname);
+  if (moved) return <Redirect to={moved} />;
 
   if (location.pathname !== pathname && (workspace || subscription || signin))
     return (

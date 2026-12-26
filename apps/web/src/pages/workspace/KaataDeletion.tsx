@@ -9,6 +9,8 @@ import { deletionCopy } from "./deletion-copy";
 import { roleLabel } from "./workspace-navigation";
 import "./KaataDeletion.css";
 
+export type NamedBook = Pick<WebVault, "vault_id" | "name">;
+
 function lastDate(deletedAt: number, lang: Lang) {
   return formatBillDate(restoreDeadline(deletedAt), lang, "gregorian");
 }
@@ -24,21 +26,33 @@ export function bookDetail(book: WebVault, lang: Lang) {
   return book.archived_at_ms ? daysLeft(book.archived_at_ms, lang) : roleLabel(lang, book.role);
 }
 
-// The last card of a kaata's settings, for its owner.
-export function DeleteKaata({
+// The question before a kaata goes, wherever it was asked from.
+export function ConfirmKaataDelete({
   name,
-  disabled,
   onDelete,
-  onDone,
+  onClose,
 }: {
   name: string;
-  disabled: boolean;
   onDelete: () => Promise<void>;
-  onDone: (deleted: boolean) => void;
+  onClose: (deleted: boolean) => void;
 }) {
   const { lang } = useI18n();
   const c = deletionCopy[lang];
-  const [asking, setAsking] = useState(false);
+  return (
+    <ConfirmDelete
+      title={c.title.replace("{name}", () => name)}
+      body={c.body.replace("{date}", lastDate(Date.now(), lang))}
+      confirm={c.delete}
+      onConfirm={onDelete}
+      onClose={onClose}
+    />
+  );
+}
+
+// The last card of a kaata's settings, for its owner.
+export function DeleteKaata({ disabled, onAsk }: { disabled: boolean; onAsk: () => void }) {
+  const { lang } = useI18n();
+  const c = deletionCopy[lang];
   return (
     <section className="settings-card kaata-delete">
       <div className="settings-card-body">
@@ -51,23 +65,11 @@ export function DeleteKaata({
           className="workspace-button danger"
           aria-haspopup="dialog"
           disabled={disabled}
-          onClick={() => setAsking(true)}
+          onClick={onAsk}
         >
           {c.delete}
         </button>
       </footer>
-      {asking && (
-        <ConfirmDelete
-          title={c.title.replace("{name}", () => name)}
-          body={c.body.replace("{date}", lastDate(Date.now(), lang))}
-          confirm={c.delete}
-          onConfirm={onDelete}
-          onClose={(deleted) => {
-            setAsking(false);
-            onDone(deleted);
-          }}
-        />
-      )}
     </section>
   );
 }
