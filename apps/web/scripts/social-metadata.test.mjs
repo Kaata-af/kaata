@@ -433,6 +433,15 @@ test("public social-image route keeps PNG MIME/cache headers and avoids SPA fall
   assert.ok(config.includes("script-src 'self';"));
 });
 
+test("a script from an earlier build is missing, never the page itself", () => {
+  const config = readFileSync(new URL("../Caddyfile", import.meta.url), "utf8");
+  const start = config.indexOf("handle /assets/*");
+  const route = config.slice(start, config.indexOf("# Everything else:", start));
+  assert.ok(start > 0 && !route.includes("try_files") && !route.includes("index.html"));
+  assert.match(route, /@built file \{path\}/);
+  assert.match(route, /Cache-Control "no-store"\s+respond "Not found" 404/);
+});
+
 function checkPreviewPng(meta) {
   const path = new URL(meta.get("og:image")).pathname;
   const png = readFileSync(new URL("../public" + path, import.meta.url));
