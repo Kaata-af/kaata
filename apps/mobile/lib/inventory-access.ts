@@ -1,5 +1,6 @@
 import type { SessionSnapshot } from "./auth";
 import type { InventoryAccess, VaultListing } from "./vault-api";
+import { grantLasts } from "./transaction-access";
 import { parseVaultRole, VAULT_ROLE_RANK, type VaultRole } from "./vault-roles";
 
 export type { InventoryAccess } from "./vault-api";
@@ -12,12 +13,25 @@ type Decision = {
   owner: boolean;
 };
 const decisions = new Map<string, Decision>();
-const listeners = new Set<(vault: string) => void>();
+// `confirmed`: the first answer after a start allows what is already on the
+// screen because of the last grant. Read again, but keep an open form.
+type Listener = (vault: string, confirmed: boolean) => void;
+const listeners = new Set<Listener>();
 let serial = 0;
 
 export const beginInventoryCheck = () => ++serial;
 
-export function onInventoryAccessChanged(listener: (vault: string) => void) {
+// The last answer that the server gave this same sign-in. Like the one for the
+// daybook it counts for two weeks, and only until this start has its own.
+export const stockGrantKey = (vault: string, account: string) =>
+  "book_inventory_grant:" + vault + ":" + account;
+export const stockGrant = (mode: InventoryAccess, now = Date.now()) => mode + ":" + now;
+export function lastStockGrant(value: string | null): InventoryAccess | undefined {
+  const [mode, given = ""] = value?.split(":") ?? [];
+  return given && grantLasts(given) ? parseInventoryAccess(mode) : undefined;
+}
+
+export function onInventoryAccessChanged(listener: Listener) {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -28,6 +42,7 @@ export function getInventoryAccess(
   session: SessionSnapshot,
   vault: string,
   owner: boolean,
+  remembered: InventoryAccess = "hidden",
 ): InventoryAccess {
   const decision = decisions.get(vault);
   if (
@@ -35,7 +50,7 @@ export function getInventoryAccess(
     decision.account !== session.accountId ||
     decision.binding !== session.bindingVersion
   )
-    return owner ? "manage" : "hidden";
+    return owner ? "manage" : session.jwt ? remembered : "hidden";
   if (owner) return decision.mode;
   return !decision.owner && session.jwt ? decision.mode : "hidden";
 }
@@ -58,13 +73,9 @@ export function setInventoryAccess(
     owner,
   };
   decisions.set(vault, next);
-  if (
-    previous?.account !== next.account ||
-    previous.binding !== next.binding ||
-    previous.mode !== next.mode ||
-    previous.owner !== next.owner
-  )
-    for (const listener of listeners) listener(vault);
+  const first = previous?.account !== next.account || previous.binding !== next.binding;
+  if (first || previous?.mode !== next.mode || previous.owner !== next.owner)
+    for (const listener of listeners) listener(vault, first && mode !== "hidden");
 }
 
 export function parseInventoryAccess(value: unknown): InventoryAccess | undefined {

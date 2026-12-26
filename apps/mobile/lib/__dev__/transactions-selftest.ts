@@ -782,6 +782,7 @@ async function main() {
     "./inventory-model": inventory,
     "./transaction-access": grants,
     "./inventory-access": {
+      ...(require("../inventory-access") as typeof import("../inventory-access")),
       getInventoryAccess: (_session: unknown, _vault: string, owner: boolean) =>
         owner ? "manage" : stockGrant,
     },

@@ -20,7 +20,7 @@ import { isMetal } from "./receipt-method";
 import type { MediaDraft } from "./tally-media";
 import { readCurrentTallyNoteRole } from "./tally-note-policy";
 import { canAccessTransactions, grantKey, grantLasts } from "./transaction-access";
-import { getInventoryAccess } from "./inventory-access";
+import { getInventoryAccess, lastStockGrant, stockGrant, stockGrantKey } from "./inventory-access";
 import {
   changeTransaction,
   confirmedState,
@@ -98,7 +98,12 @@ export async function bookAccess(
     customRoleAllowsAction(custom, action) &&
     (cached === null || cached.split(",").includes(action));
   const paid = hasGold();
-  const grant = getInventoryAccess(session, vault, role === "owner");
+  const grant = getInventoryAccess(
+    session,
+    vault,
+    role === "owner",
+    lastStockGrant(await getAppMetaInTx(db, stockGrantKey(vault, owner))),
+  );
   const stockActions = inventoryLimits?.split(",") ?? [];
   const hasStockCapabilities = stockActions.includes("inventory.read");
   const canReadInventory =
@@ -297,13 +302,17 @@ export function saveTransactionStock(
       await setAppMetaInTx(db, stockKey(vault, caps.owner), JSON.stringify(stock));
     await setAppMetaInTx(db, stockPermissionsKey(vault, caps.owner), limits.join(","));
     await db.runAsync("DELETE FROM app_meta WHERE key=?", stockDeniedKey(vault, caps.owner));
+    const grant = getInventoryAccess(session, vault, caps.isOwner);
+    if (!caps.isOwner && grant !== "hidden")
+      await setAppMetaInTx(db, stockGrantKey(vault, caps.owner), stockGrant(grant));
   });
 }
 
 export function setInventoryDenied(session: SessionSnapshot, vault: string) {
-  return store(session, vault, "sync", (db, caps) =>
-    setAppMetaInTx(db, stockDeniedKey(vault, caps.owner), "1"),
-  );
+  return store(session, vault, "sync", async (db, caps) => {
+    await setAppMetaInTx(db, stockDeniedKey(vault, caps.owner), "1");
+    await db.runAsync("DELETE FROM app_meta WHERE key=?", stockGrantKey(vault, caps.owner));
+  });
 }
 
 // Portable cloud backups normally detect changes through event_log. These
@@ -475,16 +484,26 @@ export async function setBookDenied(session: SessionSnapshot, vault: string, den
   if (changed) notifyLedger(vault);
 }
 
-/** Forget grants for kaatas that the server no longer lists as readable. */
-export async function keepBookGrants(session: SessionSnapshot, readable: string[]) {
-  if (!session.accountId) return;
+/** Forget grants for kaatas that the server no longer lists with this access. */
+export async function keepBookGrants(
+  session: SessionSnapshot,
+  readable: string[],
+  listed: string[],
+) {
+  const account = session.accountId;
+  if (!account) return;
   await applyForCurrentSession(session, async () => {
     const db = await getDb();
-    await db.runAsync(
-      `DELETE FROM app_meta WHERE key LIKE ? AND key NOT IN (SELECT value FROM json_each(?))`,
-      grantKey("%", session.accountId!),
-      JSON.stringify(readable.map((vault) => grantKey(vault, session.accountId!))),
-    );
+    const stocked = listed.filter((vault) => getInventoryAccess(session, vault, false) !== "hidden");
+    for (const [key, kept] of [
+      [grantKey, readable],
+      [stockGrantKey, stocked],
+    ] as const)
+      await db.runAsync(
+        `DELETE FROM app_meta WHERE key LIKE ? AND key NOT IN (SELECT value FROM json_each(?))`,
+        key("%", account),
+        JSON.stringify(kept.map((vault) => key(vault, account))),
+      );
   });
 }
 

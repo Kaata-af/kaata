@@ -758,6 +758,12 @@ async function run() {
   );
   await sync.syncTransactions(vault, true);
   assert.equal(await store.cashCursor(session, vault), 4);
+  const beforeCheck = requests.length;
+  await sync.flushTransactions(vault);
+  assert.ok(
+    requests.slice(beforeCheck).some((endpoint) => endpoint.startsWith("cashbook?")),
+    "the open kaata brings its cash book along",
+  );
   sql
     .prepare(
       "INSERT INTO book_inventory(vault_id,kind,id,account_id,confirmed) VALUES(?,'private',?,'',?)",

@@ -454,6 +454,7 @@ export async function flushTransactions(checkBook: string | null = null, asked =
   for (const vault_id of queue) {
     if (isLimitedVault(vault_id) || active.has(vault_id)) continue;
     await applyForCurrentSession(session, async () => {});
-    await syncTransactions(vault_id, cash.has(vault_id)).catch(() => {});
+    // The cash book comes along, so that it also opens without internet.
+    await syncTransactions(vault_id, cash.has(vault_id) || vault_id === checkBook).catch(() => {});
   }
 }

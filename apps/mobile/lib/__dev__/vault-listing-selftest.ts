@@ -60,9 +60,17 @@ async function checkListings() {
       },
       "./inventory-access": inventory,
       "./transaction-store": {
-        keepBookGrants: async (expected: SessionSnapshot, vaults: string[]) => {
+        keepBookGrants: async (
+          expected: SessionSnapshot,
+          vaults: string[],
+          every: string[],
+        ) => {
           assert.equal(expected, session);
           kept.push(vaults);
+          assert.deepEqual(
+            every,
+            (body as { vaults: { vault_id: string }[] }).vaults.map((row) => row.vault_id),
+          );
         },
       },
     },

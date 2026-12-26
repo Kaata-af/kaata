@@ -51,8 +51,10 @@ function useAccessInvalidation(
       else clear();
     });
     const stopInventory = inventory
-      ? onInventoryAccessChanged((id) => {
-          if (id === vault) clear();
+      ? onInventoryAccessChanged((id, confirmed) => {
+          if (id !== vault) return;
+          if (confirmed) reread();
+          else clear();
         })
       : null;
     return () => {

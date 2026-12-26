@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { hawalaCopy } from "../hawala-copy";
 import { repeatedHawalaNumbers, usualHawalaNumbering } from "../hawala-numbering";
 import type { HawalaInput } from "../hawala-model";
+import * as stockAccess from "../inventory-access";
 import * as grants from "../transaction-access";
 import { transactionDay, transactionTime } from "../transaction-view";
 import { DAY, hawala, last, people, phone, server, toNadia, vault } from "./hawala-offline-fixture";
@@ -421,6 +422,60 @@ async function memberAccess() {
   await assert.rejects(late.rows(), { code: "access" });
 }
 
+/** Staff keep the stock after a start without internet, as the server last allowed it. */
+async function memberStock() {
+  const member = randomUUID(),
+    p = phone(server(), { account: member, role: "editor" });
+  const caps = () => p.store.bookAccess(p.db, vault, p.session);
+  const last = () => p.meta(stockAccess.stockGrantKey(vault, member));
+  const remember = (value: string) =>
+    p.sql
+      .prepare("INSERT OR REPLACE INTO app_meta VALUES(?,?)")
+      .run(stockAccess.stockGrantKey(vault, member), value);
+  assert.equal((await caps()).canReadInventory, false, "Nothing is allowed without an answer");
+  remember(stockAccess.stockGrant("use"));
+  const { canReadInventory, inventoryRoleCanUse, inventoryRoleCanManage } = await caps();
+  assert.deepEqual(
+    [canReadInventory, inventoryRoleCanUse, inventoryRoleCanManage],
+    [true, true, false],
+  );
+  for (const bad of ["manage", "manage:x", "all:" + Date.now(), stockAccess.stockGrant("manage", 1)])
+    assert.equal(stockAccess.lastStockGrant(bad), undefined);
+  remember(stockAccess.stockGrant("use", Date.now() - 15 * DAY));
+  assert.equal((await caps()).canReadInventory, false, "Two weeks without an answer end it");
+
+  const heard: [string, boolean][] = [];
+  const stop = stockAccess.onInventoryAccessChanged((id, confirmed) => heard.push([id, confirmed]));
+  const answer = (mode: "view" | "hidden") =>
+    stockAccess.setInventoryAccess(
+      p.session,
+      vault,
+      stockAccess.beginInventoryCheck(),
+      mode,
+      false,
+    );
+  remember(stockAccess.stockGrant("use"));
+  answer("view");
+  assert.deepEqual(heard, [[vault, true]], "The first answer keeps an open form");
+  assert.equal((await caps()).inventoryRoleCanUse, false, "An answer replaces the old one");
+  await p.store.saveTransactionStock(p.session, vault, {}, ["inventory.read"]);
+  assert.match(last()!, /^view:\d+$/);
+  await p.store.keepBookGrants(p.session, [], [vault]);
+  assert.ok(last());
+  answer("hidden");
+  assert.deepEqual(heard.at(-1), [vault, false]);
+  await p.store.keepBookGrants(p.session, [], [vault]);
+  assert.equal(last(), null, "A list without the stock ends it");
+  answer("view");
+  await p.store.saveTransactionStock(p.session, vault, {}, ["inventory.read"]);
+  await p.store.setInventoryDenied(p.session, vault);
+  assert.equal(last(), null);
+  await p.store.saveTransactionStock(p.session, vault, {}, ["inventory.read"]);
+  await p.store.keepBookGrants(p.session, [], []);
+  assert.equal(last(), null, "And so does a kaata that is no longer listed");
+  stop();
+}
+
 async function corrected() {
   const net = server(),
     p = phone(net);
@@ -677,6 +732,7 @@ async function main() {
     anotherHolds,
     restored,
     memberAccess,
+    memberStock,
     corrected,
   ]) {
     try {
