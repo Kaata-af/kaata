@@ -54,7 +54,7 @@ export const isAppAddress = (pathname: string) => /^\/app(\/|$)/.test(pathname);
 
 // The browser colors its own bar like the page, or like the gray bar at the
 // top of the app on a phone.
-const BARS = { light: ["#ffffff", "#f5f5f5"], dark: ["#171717", "#121212"] };
+const BARS = { light: ["#ffffff", "#f5f5f5"], dark: ["#171717", "#1a1a1a"] };
 export function paintBrowserBar(gray = false) {
   const meta = document.querySelector<HTMLMetaElement>("meta[name=theme-color]");
   const dark = document.documentElement.classList.contains("dark");

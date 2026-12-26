@@ -119,6 +119,9 @@
 .nav-product[aria-current] .nav-product-icon {
   background: var(--tile);
 }
+.nav-product[aria-current="page"] {
+  color: var(--nav-current-strong);
+}
 .nav-products:has(+ .nav-pages [aria-current]) [aria-current] .nav-product-icon {
   background: none;
 }
@@ -329,17 +332,25 @@
   overflow-wrap: anywhere;
 }
 .nav-item[aria-current="page"] {
-  color: var(--neutral-900);
+  color: var(--nav-current-ink);
   font-weight: 600;
-  background: rgb(var(--overlay) / 8%);
 }
 .nav-item[aria-current="page"] > svg {
-  color: var(--neutral-900);
+  color: inherit;
   stroke-width: 2;
+}
+.nav-item[aria-current="page"],
+.nav-product[aria-current="page"] .nav-product-icon {
+  background: color-mix(in srgb, var(--nav-current-fill) 50%, transparent);
 }
 @media (hover: hover) {
   .nav-item:not(:disabled, [aria-current="page"]):hover {
     background: var(--nav-hover);
+  }
+  .nav-item[aria-current="page"]:hover,
+  .nav-product[aria-current="page"]:hover .nav-product-icon {
+    color: var(--nav-current-strong);
+    background: color-mix(in srgb, var(--nav-current-fill) 80%, transparent);
   }
   .nav-back:hover {
     background: var(--nav-press);
@@ -348,8 +359,20 @@
 .nav-item:not(:disabled, [aria-current="page"]):active {
   background: var(--nav-press);
 }
+.nav-item[aria-current="page"]:active,
+.nav-product[aria-current="page"]:active .nav-product-icon {
+  color: var(--nav-current-strong);
+  background: var(--nav-current-fill);
+}
 .nav-item:disabled {
   opacity: 0.45;
+}
+@media (forced-colors: active) {
+  .nav-item[aria-current="page"]:not(:focus-visible),
+  .nav-product[aria-current="page"] .nav-product-icon {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
 }
 .nav-panel-footer {
   flex: none;

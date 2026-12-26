@@ -82,7 +82,7 @@ test("every token has a light and a dark value, and no style asks for another on
   for (const name of styles) {
     const css = read(name);
     for (const [, token] of css.matchAll(
-      /var\((--(?:neutral|collect|pay|gold|danger|desk|tile|white|black|overlay|glass|scrim|sheen)\b[\w-]*)/g,
+      /var\((--(?:neutral|collect|pay|gold|danger|desk|tile|white|black|overlay|glass|scrim|sheen|nav-current)\b[\w-]*)/g,
     ))
       assert.ok(known.has(token) || css.includes(token + ":"), `${name}: ${token}`);
   }

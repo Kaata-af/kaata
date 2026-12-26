@@ -217,8 +217,25 @@
   }
 
   .settings-tabs a[aria-current="page"] {
-    color: var(--neutral-900);
-    background: var(--neutral-150);
+    color: var(--nav-current-ink);
+    font-weight: 600;
+    background: color-mix(in srgb, var(--nav-current-fill) 50%, transparent);
+  }
+  @media (hover: hover) {
+    .settings-tabs a[aria-current="page"]:hover {
+      color: var(--nav-current-strong);
+      background: color-mix(in srgb, var(--nav-current-fill) 80%, transparent);
+    }
+  }
+  .settings-tabs a[aria-current="page"]:active {
+    color: var(--nav-current-strong);
+    background: var(--nav-current-fill);
+  }
+  @media (forced-colors: active) {
+    .settings-tabs a[aria-current="page"]:not(:focus-visible) {
+      outline: 1px solid Highlight;
+      outline-offset: -1px;
+    }
   }
 }
 

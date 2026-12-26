@@ -249,7 +249,7 @@
 
 @media (min-width: 1025px) {
   html:has(.workspace) {
-    background: var(--neutral-200);
+    background: var(--desk);
   }
 }
 @media (max-width: 1024px) {

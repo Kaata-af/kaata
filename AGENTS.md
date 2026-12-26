@@ -27,7 +27,7 @@ Toolchain floors: **Node >= 22.13**, iOS >= 16.4, Xcode >= 26.4, Android 7+.
 
 ## Kaata visual direction
 
-- Web direction (2026-12-17): follow dub.co across marketing, sign-in and the workspace. Use white and neutral gray surfaces, fine borders, restrained shadows and black actions. Reserve red and green for financial direction and the glass balance card. Keep navigation, selection, focus, avatars and decorative backgrounds neutral.
+- Web direction (2026-12-17): follow dub.co across marketing, sign-in and the workspace. Use white and neutral gray surfaces, fine borders, restrained shadows and black actions. Use Dub's blue for the current page in workspace navigation. Reserve red and green for financial direction and the glass balance card. Keep other selection states, focus, avatars and decorative backgrounds neutral.
 - Web workspace colors (2026-12-25): Matee picked a mint green with faint graph paper and asked for a rose that matches it. In the workspace this replaces the glass balance card. Use the `--collect-*` and `--pay-*` tokens and `.money-paper` in `apps/web/src/globals.css`. The layout rules are under "Web workspace" in `DESIGN.md`.
 - Dark look (2026-12-26): only the web workspace has one, and it starts light. Take its colors from the tokens in `apps/web/src/globals.css` and check a new screen in both looks. Landing pages, bills and the admin stay light.
 

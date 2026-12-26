@@ -51,6 +51,10 @@
     --desk: #e5e5e5;
     --desk-panel: #f5f5f5;
     --tile: #fff;
+    /* Dub's blue scale for the current page in the workspace. */
+    --nav-current-ink: #155dfc;
+    --nav-current-strong: #1447e6;
+    --nav-current-fill: #dbeafe;
     /* The same in both looks, for words on a strong color or on a photo. */
     --white: #fff;
     --black: #171717;
@@ -241,9 +245,12 @@ html[lang="ps"] body {
     --neutral-700: #d2d2d2;
     --neutral-800: #e3e3e3;
     --neutral-900: #f2f2f2;
-    --desk: #0a0a0a;
-    --desk-panel: #121212;
+    --desk: #2a2a2a;
+    --desk-panel: #1a1a1a;
     --tile: #303030;
+    --nav-current-ink: #51a2ff;
+    --nav-current-strong: #8ec5ff;
+    --nav-current-fill: #162456;
     --overlay: 255 255 255;
     --overlay-inverted: 23 23 23;
     --glass: rgb(31 31 31 / 88%);
