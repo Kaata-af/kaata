@@ -13,7 +13,7 @@ import { openWebRouteDialog } from "../../lib/web-route-dialog";
 import { hawalaDescription } from "../../lib/web-hawala-description";
 import { BillLanguageDialog } from "./BillLanguageDialog";
 import { useBillMediaChoice } from "./BillMediaChoice";
-import { OpenHawala } from "./EntryNote";
+import { HawalaHistoryAccess } from "./EntryNote";
 import { WhatsAppGlyph, WhatsAppLink } from "../../components/WhatsApp";
 import { openWhatsApp, type WhatsAppDraft } from "../../lib/whatsapp";
 import { workspaceCopy } from "./copy";
@@ -83,7 +83,7 @@ type Props = {
 
 export function WhatsAppReminder(props: Props) {
   const { lang } = useI18n();
-  const includeHawalaDetails = !!useContext(OpenHawala);
+  const includeHawalaDetails = !!useContext(HawalaHistoryAccess);
   const { ledger, person, balances, ready } = props;
   if (
     (person.read_only_reason === "shared_tab" && !onlyUnusedInvitations(person)) ||

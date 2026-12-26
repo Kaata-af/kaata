@@ -77,6 +77,7 @@ export type SectionAccess = {
   transactions: boolean;
   // Only where somebody has switched the exchange rates on.
   rates: boolean;
+  hawala: boolean;
   inventory: "hidden" | "read" | "upgrade";
 };
 
@@ -105,12 +106,11 @@ export function availableSection(
   access: SectionAccess,
 ): WorkspaceSection {
   if (request === "ledger") return request;
+  const product = workspaceProduct(request);
+  if (product === "inventory") return access.inventory === "read" ? request : "ledger";
+  if (product === "hawala") return access.hawala && access.transactions ? request : "ledger";
   const allowed =
-    workspaceProduct(request) === "inventory"
-      ? access.inventory === "read"
-      : request === "dashboard" || request === "rates"
-        ? access[request]
-        : access.transactions;
+    request === "dashboard" || request === "rates" ? access[request] : access.transactions;
   return allowed ? request : "ledger";
 }
 

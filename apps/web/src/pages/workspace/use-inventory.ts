@@ -9,6 +9,7 @@ import { refreshWebProDisplays, WebProAccess } from "./WebPro";
 
 export const InventoryTransactionAccess = createContext<WebRole | null>(null);
 export const InventoryBookSeat = createContext<InventorySeat>("legacy");
+export const InventoryModuleVisible = createContext(true);
 
 type Data = {
   inventory: ReadonlyMap<string, InventoryRecord>;

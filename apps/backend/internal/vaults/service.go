@@ -298,6 +298,7 @@ type VaultListing struct {
 	lastWeb               bool                       // Caller-only flag projected onto the list response.
 	CanAccessTransactions bool                       `json:"can_access_transactions"`
 	InventoryAccess       rolepolicy.InventoryAccess `json:"inventory_access"`
+	WorkspaceProduct      string                     `json:"workspace_product,omitempty"`
 	Visibility            rolepolicy.Visibility      `json:"visibility"`
 	LimitedAccessActive   bool                       `json:"limited_access_active"`
 	VaultID               string                     `json:"vault_id"`
@@ -353,6 +354,10 @@ type VaultMember struct {
 }
 
 func (s *Service) List(ctx context.Context, accountID string) ([]VaultListing, error) {
+	return s.list(ctx, accountID, "")
+}
+
+func (s *Service) list(ctx context.Context, accountID, installID string) ([]VaultListing, error) {
 	if accountID == "" {
 		return nil, errors.New("account_id is required")
 	}
@@ -381,7 +386,8 @@ func (s *Service) List(ctx context.Context, accountID string) ([]VaultListing, e
 		         WHERE other.vault_id=v.vault_id AND other.revoked_at IS NULL
 		         AND (other.accepted_at IS NOT NULL OR other.invite_expires_at>NOW())
 		         AND (roles.own_entries_only OR roles.hide_totals OR roles.hide_members)),
-		       web.membership_id IS NOT NULL
+		       web.membership_id IS NOT NULL,
+		       `+workspaceProductSQL+`
 		  FROM vaults v
 		  JOIN vault_members vm ON vm.vault_id = v.vault_id
 		  LEFT JOIN vault_custom_roles cr ON cr.id=vm.custom_role_id
@@ -390,7 +396,7 @@ func (s *Service) List(ctx context.Context, accountID string) ([]VaultListing, e
 		   AND vm.revoked_at IS NULL
 		   AND vm.accepted_at IS NOT NULL
 		 ORDER BY v.archived_at NULLS FIRST, v.created_at DESC
-	`, accountID)
+	`, accountID, installID)
 	if err != nil {
 		return nil, fmt.Errorf("list vaults: %w", err)
 	}
@@ -409,7 +415,7 @@ func (s *Service) List(ctx context.Context, accountID string) ([]VaultListing, e
 			&vl.MembersCount, &createdAt, &archivedAt, &vl.VaultEpoch,
 			&trustAnchorRaw, &vl.JoinedByInvite, &vl.AdminInviteEventID,
 			&vl.Visibility.OwnEntriesOnly, &vl.Visibility.HideTotals, &vl.Visibility.HideMembers, &vl.LimitedAccessActive,
-			&vl.lastWeb,
+			&vl.lastWeb, &vl.WorkspaceProduct,
 		); err != nil {
 			return nil, fmt.Errorf("scan vault row: %w", err)
 		}

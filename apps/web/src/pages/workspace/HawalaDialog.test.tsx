@@ -18,7 +18,7 @@ import {
 import { hawalaDescription } from "../../lib/web-hawala-description";
 import { hawalaNoteKey, type HawalaNote } from "../../lib/web-hawala-notes";
 import type { WebEntry, WebLedger, WebPerson } from "../../lib/web-ledger";
-import { EditNoteButton, EntryNote, OpenHawala } from "./EntryNote";
+import { EditNoteButton, EntryNote, HawalaHistoryAccess } from "./EntryNote";
 import { exceedsHawalaCredit, reviewHawala } from "./hawala-review";
 import { HawalaActions } from "./HawalaActions";
 import { HawalaDateField, shamsiDays } from "./HawalaDateField";
@@ -334,12 +334,14 @@ const accountRoute = {
 };
 
 test("a linked tally shows the route above its original reference only with journal access", () => {
-  const renderNote = (authorized: boolean, posting = entry) =>
+  const renderNote = (authorized: boolean, posting = entry, showJournal = true) =>
     renderToStaticMarkup(
       <I18nProvider>
-        <OpenHawala.Provider value={authorized ? () => {} : undefined}>
+        <HawalaHistoryAccess.Provider
+          value={authorized ? { open: showJournal ? () => {} : undefined } : undefined}
+        >
           <EntryNote entry={posting} />
-        </OpenHawala.Provider>
+        </HawalaHistoryAccess.Provider>
       </I18nProvider>,
     );
   assert.match(renderNote(true), /Open hawala/);
@@ -350,6 +352,9 @@ test("a linked tally shows the route above its original reference only with jour
     renderNote(true, described),
     /<p dir="auto">From Ahmad’s account to Mahmoud’s account · Herat<\/p>.*<button.*#2107.*Open hawala/,
   );
+  const hiddenJournal = renderNote(true, described, false);
+  assert.match(hiddenJournal, /From Ahmad’s account to Mahmoud’s account · Herat.*#2107/);
+  assert.doesNotMatch(hiddenJournal, /Open hawala/);
   for (const html of [
     renderNote(false, described),
     renderNote(true, { ...described, is_deleted: true }),
@@ -435,13 +440,13 @@ test("a whole note is shown once, beside its language and the way to the hawala"
     renderToStaticMarkup(
       <I18nProvider>
         <ToastProvider>
-          <OpenHawala.Provider value={open ? () => {} : undefined}>
+          <HawalaHistoryAccess.Provider value={open ? { open() {} } : undefined}>
             <HawalaNoteAccess.Provider
               value={allowed ? { ledger: book, edit() {}, refresh: async () => {} } : undefined}
             >
               <EntryNote entry={posting} />
             </HawalaNoteAccess.Provider>
-          </OpenHawala.Provider>
+          </HawalaHistoryAccess.Provider>
         </ToastProvider>
       </I18nProvider>,
     );

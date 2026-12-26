@@ -12,9 +12,10 @@ export type TransferPeers = {
   open: (id: string, trigger: HTMLButtonElement) => void;
 };
 
-// Shared and ordinary histories both render private postings through EntryNote.
-// Only the authorized workspace supplies a way into the private journal.
-export const OpenHawala = createContext<((id: string) => void) | undefined>(undefined);
+// The authorized workspace supplies the history and, if enabled, its journal link.
+export const HawalaHistoryAccess = createContext<{ open?: (id: string) => void } | undefined>(
+  undefined,
+);
 
 // The amount of a hawala follows its journal. Its note is the shopkeeper's.
 export function EditNoteButton({ entry }: { entry: WebEntry }) {
@@ -39,9 +40,10 @@ export function EditNoteButton({ entry }: { entry: WebEntry }) {
 
 export function EntryNote({ entry, peers }: { entry: WebEntry; peers?: TransferPeers }) {
   const { lang } = useI18n();
-  const open = useContext(OpenHawala);
+  const access = useContext(HawalaHistoryAccess);
+  const open = access?.open;
   const id = entry.hawala_id;
-  if (id && open && !entry.is_deleted) {
+  if (id && access && !entry.is_deleted) {
     const description = missingHawalaDescription(entry, lang);
     const read = readHawalaNote(entry.note ?? "", lang, entry.hawala_description);
     // A bare number is only a name for the link.
@@ -49,16 +51,18 @@ export function EntryNote({ entry, peers }: { entry: WebEntry; peers?: TransferP
     return (
       <>
         {description && <p dir="auto">{description}</p>}
-        {entry.note && !bare && <p dir="auto">{entry.note}</p>}
+        {entry.note && (!bare || !open) && <p dir="auto">{entry.note}</p>}
         <div className="hawala-note-links">
-          <button className="hawala-ref" type="button" onClick={() => open(id)}>
-            {bare && (
-              <>
-                <bdi>{entry.note}</bdi> ·{" "}
-              </>
-            )}
-            {hawalaCopy[lang].viewHawala}
-          </button>
+          {open && (
+            <button className="hawala-ref" type="button" onClick={() => open(id)}>
+              {bare && (
+                <>
+                  <bdi>{entry.note}</bdi> ·{" "}
+                </>
+              )}
+              {hawalaCopy[lang].viewHawala}
+            </button>
+          )}
           <HawalaNoteLanguage entry={entry} />
         </div>
       </>

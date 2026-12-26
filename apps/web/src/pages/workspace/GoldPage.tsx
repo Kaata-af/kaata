@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -54,6 +55,7 @@ import {
 } from "../../lib/web-pro";
 import { goldCopy } from "./gold-copy";
 import { goldSearch, goldView } from "./gold-view";
+import { InventoryModuleVisible } from "./use-inventory";
 import { refreshWebProDisplays, useWebProStatus } from "./WebPro";
 import { Icon } from "./WorkspaceUI";
 import "./GoldPage.css";
@@ -662,6 +664,7 @@ function ConfirmView({
 
 export function GoldPage({ session, returnPath }: { session: WebSession; returnPath: string }) {
   const { lang, isRTL, setLang, t } = useI18n();
+  const showInventory = useContext(InventoryModuleVisible);
   const c = goldCopy[lang];
   const navigate = useNavigate();
   const location = useLocation();
@@ -841,12 +844,14 @@ export function GoldPage({ session, returnPath }: { session: WebSession; returnP
             {title(c.paid)}
             <p>{fill(c.paidBody, { date: goldDate(status.subscription_expires_at, lang) })}</p>
             <div className="gold-actions">
-              <Link className="gold-button" to={WORKSPACE_PATHS.inventory} replace>
-                {c.next}
-              </Link>
+              {showInventory && (
+                <Link className="gold-button" to={WORKSPACE_PATHS.inventory} replace>
+                  {c.next}
+                </Link>
+              )}
               <Link
                 className="gold-button"
-                data-look="outline"
+                data-look={showInventory ? "outline" : undefined}
                 to={returnPath}
                 replace
                 onClick={leave}

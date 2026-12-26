@@ -53,6 +53,8 @@ const noHawalas: readonly HawalaRecord[] = [];
 export function Transactions({
   page,
   product,
+  showHawala,
+  showProducts,
   ledger,
   vault,
   onDenied,
@@ -65,6 +67,8 @@ export function Transactions({
 }: {
   page: "transactions" | "cashbook" | "hawalacash";
   product: WorkspaceProduct;
+  showHawala: boolean;
+  showProducts: boolean;
   ledger: WebLedger;
   vault: WebVault;
   onDenied: () => void;
@@ -288,7 +292,7 @@ export function Transactions({
     <nav className="workspace-segments daybook-tabs" aria-label={t.title}>
       {tab("transactions", t.transactions, listed)}
       {tab("cashbook", cashCopy[lang].title, true)}
-      {(hasHawalas || cash) && tab("hawalacash", t.hawalaCash, listed)}
+      {showHawala && (hasHawalas || cash) && tab("hawalacash", t.hawalaCash, listed)}
     </nav>
   );
   const dialog = editor && (
@@ -558,7 +562,12 @@ export function Transactions({
                           amounts={[{ currency, amount: view.moneyOut }]}
                         />
                         {profit ? (
-                          <ProfitCard profit={profit} currency={currency} waiting={waiting} />
+                          <ProfitCard
+                            profit={profit}
+                            currency={currency}
+                            waiting={waiting}
+                            showProducts={showProducts}
+                          />
                         ) : (
                           <BalanceCard
                             side="net"

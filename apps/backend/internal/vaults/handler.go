@@ -226,7 +226,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	if claims == nil {
 		return
 	}
-	vaults, err := h.svc.List(r.Context(), claims.AccountID)
+	vaults, err := h.svc.list(r.Context(), claims.AccountID, claims.InstallID)
 	if err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "failed to list vaults")
 		return

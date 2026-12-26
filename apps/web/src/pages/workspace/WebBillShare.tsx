@@ -15,7 +15,7 @@ import { openWebRouteDialog } from "../../lib/web-route-dialog";
 import { Ledger } from "../CustomerView";
 import { BillLanguageDialog } from "./BillLanguageDialog";
 import { useBillMediaChoice } from "./BillMediaChoice";
-import { OpenHawala } from "./EntryNote";
+import { HawalaHistoryAccess } from "./EntryNote";
 import { WhatsAppGlyph, WhatsAppLink } from "../../components/WhatsApp";
 import { whatsAppBillDraft } from "./whatsapp-message";
 import { Icon } from "./WorkspaceUI";
@@ -96,7 +96,7 @@ type BillShareProps = { ledger: WebLedger; person: WebPerson; online: boolean };
 
 export function WebBillShare(props: BillShareProps) {
   const { ledger, person } = props;
-  const includeHawalaDetails = !!useContext(OpenHawala);
+  const includeHawalaDetails = !!useContext(HawalaHistoryAccess);
   if (!canPreviewWebBill(person)) return null;
   const scope = JSON.stringify([
     ledger.vault_id,

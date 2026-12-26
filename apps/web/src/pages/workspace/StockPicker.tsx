@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { useI18n } from "../../lib/i18n";
 import {
   formatQuantity,
@@ -23,7 +23,7 @@ import {
   type StockDraft,
 } from "./stock-draft";
 import { workspaceCopy } from "./copy";
-import { useInventory } from "./use-inventory";
+import { InventoryModuleVisible, useInventory } from "./use-inventory";
 import { ProductPhoto, useProductPhotos } from "./ProductPhoto";
 import { GoldLink } from "./WebPro";
 import { Icon } from "./WorkspaceUI";
@@ -54,6 +54,7 @@ export function useStockPicker({
   disabled: boolean;
 }) {
   const { lang } = useI18n();
+  const showInventory = useContext(InventoryModuleVisible);
   const c = workspaceCopy[lang],
     t = inventoryCopy[lang];
   const [selecting, setSelecting] = useState(false);
@@ -121,9 +122,15 @@ export function useStockPicker({
         !allowed ||
         inventory.failed ||
         drafts.some((d) => !items.has(d.id))));
-  const canChoose = !!direction && !!vaultID;
+  const canChoose = !!direction && !!vaultID && (showInventory || hasLines || edited !== null);
   const photoSession =
-    selecting && canChoose && allowed && !disabled && inventory.view && !inventory.failed
+    showInventory &&
+    selecting &&
+    canChoose &&
+    allowed &&
+    !disabled &&
+    inventory.view &&
+    !inventory.failed
       ? inventory.session
       : null;
   const photos = useProductPhotos(
@@ -327,7 +334,7 @@ export function useStockPicker({
           {t.invalid}
         </p>
       )}
-      {drafts.length < 50 && allowed && (
+      {showInventory && drafts.length < 50 && allowed && (
         <button
           type="button"
           className="workspace-button"
@@ -343,7 +350,7 @@ export function useStockPicker({
         </button>
       )}
       {!allowed && (inventory.useRequiresGold ? <GoldLink /> : <small>{t.readOnly}</small>)}
-      {selecting && allowed && (
+      {showInventory && selecting && allowed && (
         <div className="stock-options">
           {source.kind !== "transaction" && <small>{t.tallyHint}</small>}
           {inventory.view ? (

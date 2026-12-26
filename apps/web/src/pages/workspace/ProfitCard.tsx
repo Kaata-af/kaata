@@ -17,10 +17,12 @@ export function ProfitCard({
   profit,
   currency,
   waiting,
+  showProducts,
 }: {
   profit: Profit;
   currency: string;
   waiting: boolean;
+  showProducts: boolean;
 }) {
   const { lang } = useI18n();
   const t = transactionsCopy[lang];
@@ -98,7 +100,7 @@ export function ProfitCard({
               <div className="profit-note" data-attention>
                 {profit.needsCost && <p>{t.needsCost}</p>}
                 {profit.needsRate && <p>{t.needsRate}</p>}
-                {profit.needsCost && (
+                {profit.needsCost && showProducts && (
                   <PageLink
                     className="workspace-button small"
                     to={WORKSPACE_PATHS.inventory}

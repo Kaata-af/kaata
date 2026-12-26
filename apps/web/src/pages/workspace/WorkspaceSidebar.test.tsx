@@ -33,9 +33,21 @@ import {
 import { WorkspaceHeader, WorkspacePageContext, type WorkspacePage } from "./WorkspaceHeader";
 import { BookPicker } from "./WorkspaceMenus";
 import { SupportMenu } from "./SupportMenu";
+import {
+  detectedWorkspaceModule,
+  readModulePreferences,
+  visibleWorkspaceModules,
+  writeModulePreferences,
+} from "./workspace-modules";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 
-const full: SectionAccess = { dashboard: true, transactions: true, rates: true, inventory: "read" };
+const full: SectionAccess = {
+  dashboard: true,
+  transactions: true,
+  rates: true,
+  hawala: true,
+  inventory: "read",
+};
 const redirect = (
   section: WorkspaceSection,
   access: SectionAccess,
@@ -303,6 +315,74 @@ test("Inventory reopens on the page last used, separately for each account and b
   }
 });
 
+test("the workspace offers one module by default and remembers manual choices by account", () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const saved = new Map<string, string>();
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      localStorage: {
+        getItem: (key: string) => saved.get(key) ?? null,
+        setItem: (key: string, value: string) => saved.set(key, value),
+        removeItem: (key: string) => saved.delete(key),
+      },
+    },
+  });
+  try {
+    const hawala = { ...example, workspace_product: "hawala" as const };
+    const inventory = { ...example, workspace_product: "inventory" as const };
+    const books = [hawala, inventory];
+    assert.equal(detectedWorkspaceModule(inventory, books), "inventory");
+    assert.equal(detectedWorkspaceModule(example, books), "hawala");
+    assert.deepEqual(visibleWorkspaceModules(undefined, null), { inventory: false, hawala: false });
+    assert.deepEqual(visibleWorkspaceModules(undefined, null, "inventory"), {
+      inventory: true,
+      hawala: false,
+    });
+    assert.deepEqual(visibleWorkspaceModules("hawala", null, "inventory"), {
+      inventory: false,
+      hawala: true,
+    });
+
+    writeModulePreferences("account", { initialProduct: "hawala" });
+    const initial = readModulePreferences("account");
+    assert.deepEqual(visibleWorkspaceModules("inventory", initial), { inventory: false, hawala: true });
+    writeModulePreferences("account", { ...visibleWorkspaceModules("hawala", initial), inventory: true });
+    const choices = readModulePreferences("account");
+    assert.deepEqual(visibleWorkspaceModules("hawala", choices), { inventory: true, hawala: true });
+    assert.deepEqual(visibleWorkspaceModules("inventory", choices), { inventory: true, hawala: true });
+    assert.deepEqual(visibleWorkspaceModules("hawala", readModulePreferences("other")), {
+      inventory: false,
+      hawala: true,
+    });
+    writeModulePreferences("account", { hawala: false, initialProduct: "hawala" });
+    assert.deepEqual(visibleWorkspaceModules("hawala", readModulePreferences("account"), "inventory"), {
+      inventory: false,
+      hawala: false,
+    });
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "window", previous);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});
+
+test("hidden modules disappear from the sidebar and their direct routes keep shared bookkeeping", () => {
+  const hawala = { ...full, inventory: "hidden" as const };
+  const inventory = { ...full, hawala: false };
+  for (const [access, visible, hidden] of [
+    [hawala, "hawala", "inventory"],
+    [inventory, "inventory", "hawala"],
+  ] as const) {
+    const html = render("ledger", access, "active");
+    assert.ok(html.includes(`data-nav-product="${visible}"`));
+    assert.ok(!html.includes(`data-nav-product="${hidden}"`));
+    assert.equal(redirect(hidden, access), WEB_ROUTES.workspace);
+    assert.equal(redirect("transactions", access, true, hidden), WORKSPACE_PATHS.transactions);
+  }
+  assert.equal(redirect("pos", hawala), WEB_ROUTES.workspace);
+  assert.equal(redirect("hawalacash", inventory), WEB_ROUTES.workspace);
+});
+
 test("all sections have distinct, reloadable destinations and just one current link", () => {
   const seen = new Set<string>();
   for (const { section, product } of places) {
@@ -325,6 +405,7 @@ test("a limited book has just the ledger, wherever its address came from", () =>
     dashboard: false,
     transactions: false,
     rates: false,
+    hawala: false,
     inventory: "hidden",
   };
   for (const id of Object.keys(WORKSPACE_PATHS) as WorkspaceSection[]) {
@@ -339,7 +420,7 @@ test("a limited book has just the ledger, wherever its address came from", () =>
   assert.equal(availableSection("inventory", { ...full, inventory: "upgrade" }), "ledger");
   const html = render(
     "ledger",
-    { dashboard: false, transactions: false, rates: false, inventory: "hidden" },
+    limited,
     "active",
   );
   assert.match(html, /Ledger/);

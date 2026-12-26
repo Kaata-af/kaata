@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import {
   BOOK_SETTINGS_PATHS,
@@ -72,11 +80,15 @@ import { useHawalaSettings } from "./useHawalaSettings";
 import { BalanceOverview } from "./BalanceOverview";
 import { Transactions } from "./Transactions";
 import { HawalaJournal } from "./HawalaJournal";
-import { OpenHawala } from "./EntryNote";
+import { HawalaHistoryAccess } from "./EntryNote";
 import { HawalaNoteAccess, HawalaNoteDialog } from "./HawalaNotes";
 import { TransferDialog } from "./TransferDialog";
 import { Inventory } from "./Inventory";
-import { InventoryBookSeat, InventoryTransactionAccess } from "./use-inventory";
+import {
+  InventoryBookSeat,
+  InventoryModuleVisible,
+  InventoryTransactionAccess,
+} from "./use-inventory";
 import { Dashboard } from "./Dashboard";
 import { Rates } from "./Rates";
 import { RateSettings } from "./RateSettings";
@@ -99,6 +111,13 @@ import { SupportMenu } from "./SupportMenu";
 import { WorkspaceHeader, WorkspacePageContext } from "./WorkspaceHeader";
 import { BookPicker, type BookPickerProps } from "./WorkspaceMenus";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
+import {
+  detectedWorkspaceModule,
+  readModulePreferences,
+  visibleWorkspaceModules,
+  writeModulePreferences,
+  type WorkspaceModule,
+} from "./workspace-modules";
 import {
   availableSection,
   readBookChoice,
@@ -150,13 +169,15 @@ export default function LedgerWorkspace({
   session,
   section,
   product,
-  settingsRoute,
+  settingsRoute: requestedSettings,
+  children,
 }: {
   session: WebSession;
   section: WorkspaceSection;
   // The product that a page shared by all of them was opened from.
   product: WorkspaceProduct;
   settingsRoute?: SettingsRoute;
+  children?: ReactNode;
 }) {
   const { lang } = useI18n();
   const c = workspaceCopy[lang];
@@ -231,6 +252,47 @@ export default function LedgerWorkspace({
   const retryAfterUntil = useRef(0);
   const supported = getWebWriteSupport();
   const selectedVault = vaults.find((book) => book.vault_id === vaultID);
+  const [entryProduct] = useState(() =>
+    product !== "ledger" && !requestedSettings && pathname !== WEB_ROUTES.subscription
+      ? product
+      : undefined,
+  );
+  const [modulePreferences, setModulePreferences] = useState(() =>
+    readModulePreferences(session.account_id),
+  );
+  const detectedModule = detectedWorkspaceModule(selectedVault, vaults);
+  const modules = visibleWorkspaceModules(detectedModule, modulePreferences, entryProduct);
+  const visibleProduct = product === "ledger" || modules[product] ? product : "ledger";
+
+  useEffect(() => {
+    if (!grantsFresh || modulePreferences) return;
+    // A first visit from a product sign-in can establish a layout for an empty workspace.
+    // Keep that layout (or the detected one) across books and later visits.
+    const saved = readModulePreferences(session.account_id);
+    const initialProduct = detectedModule ?? entryProduct;
+    if (!saved && !initialProduct) return;
+    const next = saved ?? { initialProduct };
+    setModulePreferences(next);
+    if (saved) return;
+    try {
+      writeModulePreferences(session.account_id, next);
+    } catch {
+      // Keep the initial layout available for this visit when storage is blocked.
+    }
+  }, [detectedModule, entryProduct, grantsFresh, modulePreferences, session.account_id]);
+
+  function changeModule(module: WorkspaceModule, visible: boolean) {
+    const saved = readModulePreferences(session.account_id) ?? modulePreferences;
+    const next = {
+      ...visibleWorkspaceModules(detectedModule, saved, entryProduct),
+      [module]: visible,
+    };
+    writeModulePreferences(session.account_id, next);
+    setModulePreferences(next);
+  }
+
+  const hiddenHawalaSettings = requestedSettings?.section === "hawala" && !modules.hawala;
+  const settingsRoute = hiddenHawalaSettings ? undefined : requestedSettings;
   const selectedScope = webBookScope(selectedVault);
   const scopeChanged = !!loadedLedger && webBookScope(loadedLedger) !== selectedScope;
   const limited = limitedWebBook(selectedVault);
@@ -254,6 +316,7 @@ export default function LedgerWorkspace({
       ? (selectedVault.inventory_access ?? "legacy")
       : "hidden";
   const inventoryAccess = inventorySeatAccess(inventorySeat, gold);
+  const hawalaVisible = modules.hawala && transactionAccessAllowed;
   const bookSection = settingsRoute?.scope === "book" ? settingsRoute.section : null;
   const exchange = useExchangeRates(
     vaultID,
@@ -266,16 +329,19 @@ export default function LedgerWorkspace({
     transactions: transactionAccessAllowed,
     // Only the ledger tells whether they are on. A link to them waits for it.
     rates: fullBook && (ledger ? exchange.on : section === "rates"),
-    inventory: inventoryAccess.read
-      ? "read"
-      : inventorySeat === "legacy" && proAccess === "free"
-        ? "upgrade"
-        : "hidden",
+    hawala: modules.hawala,
+    inventory:
+      modules.inventory && inventoryAccess.read
+        ? "read"
+        : modules.inventory && inventorySeat === "legacy" && proAccess === "free"
+          ? "upgrade"
+          : "hidden",
   };
   const activeSection = availableSection(section, access);
   const showLedger = !settingsRoute && activeSection === "ledger";
+  const canReadHawala = transactionAccessAllowed && online && !error;
   const openHawala =
-    transactionAccessAllowed && online && !error
+    hawalaVisible && canReadHawala
       ? (id: string) => {
           setHawalaSource({ scope: selectedScope, id });
           openPage(navigate, WORKSPACE_PATHS.hawala);
@@ -299,7 +365,7 @@ export default function LedgerWorkspace({
   // A page opens at its top, and Back returns to where it was left. The card
   // scrolls on wide screens and the document on phones. Gold opening over the
   // page changes nothing.
-  const page = workspacePath(activeSection, product);
+  const page = workspacePath(activeSection, visibleProduct);
   const view = settingsRoute
     ? settingsRoute.scope + settingsRoute.section
     : activeSection === "ledger"
@@ -328,7 +394,7 @@ export default function LedgerWorkspace({
 
   // A customer, and the list of removed people, each add a step to the history.
   // Menus and dialogs close first, so their own steps are gone by then.
-  const ledgerPath = workspacePath("ledger", product);
+  const ledgerPath = workspacePath("ledger", visibleProduct);
   function showInLedger(next: LedgerPlace, replace = false) {
     backStack().after(() => {
       const { pathname: path, state } = here.current;
@@ -661,8 +727,13 @@ export default function LedgerWorkspace({
   // Resolve deep links against the current seat only after the book and
   // any legacy inventory entitlement have loaded. Never redirect an overlay.
   const awaitingInventory =
-    product === "inventory" && inventorySeat === "legacy" && proAccess === "loading";
-  const redirect = sectionRedirect({ section, product }, access, !!vaultID);
+    modules.inventory &&
+    product === "inventory" &&
+    inventorySeat === "legacy" &&
+    proAccess === "loading";
+  const redirect = hiddenHawalaSettings
+    ? BOOK_SETTINGS_PATHS.general
+    : sectionRedirect({ section, product }, access, !!vaultID);
   useEffect(() => {
     if (
       settingsRoute ||
@@ -687,7 +758,7 @@ export default function LedgerWorkspace({
   const canAmendPerson = personWritable && !!ledger && canActInWebBook(ledger, "entry.amend");
   const canDeleteEntry = personWritable && !!ledger && canActInWebBook(ledger, "entry.delete");
   const [noteEntry, setNoteEntry] = useState<WebEntry | null>(null);
-  const canEditHawalaNotes = canAmendPerson && !!openHawala && ledger?.hawala_notes === true;
+  const canEditHawalaNotes = canAmendPerson && canReadHawala && ledger?.hawala_notes === true;
   const canConfigure =
     !limited && canWrite && !!ledger && ["owner", "manager"].includes(ledger.role);
   const canChangeSettings = canConfigure && !!ledger && canActInWebBook(ledger, "vault.settings");
@@ -696,7 +767,7 @@ export default function LedgerWorkspace({
     settingsBook && ledger
       ? [
           ...vaultSettingsSections(settingsBook, ledger),
-          ...(transactionAccessAllowed ? ["hawala" as const] : []),
+          ...(hawalaVisible ? ["hawala" as const] : []),
           ...(fullBook && (ledger.role === "owner" || ledger.role === "manager")
             ? (["currencies", "credit"] as const)
             : []),
@@ -934,7 +1005,7 @@ export default function LedgerWorkspace({
   function exportPerson() {
     if (!person || !ledger || limited) return;
     const url = URL.createObjectURL(
-      new Blob([statementCSV(person, visibleEntries, lang, !!openHawala)], {
+      new Blob([statementCSV(person, visibleEntries, lang, canReadHawala)], {
         type: "text/csv;charset=utf-8",
       }),
     );
@@ -951,7 +1022,6 @@ export default function LedgerWorkspace({
   useLayoutEffect(() => {
     if (!opening) opened.current = true;
   }, [opening]);
-  if (opening && !opened.current) return <AppOpening />;
 
   const vaultSection =
     (bookSection === "general" ||
@@ -1163,7 +1233,7 @@ export default function LedgerWorkspace({
     <div className="workspace" dir={lang === "en" ? "ltr" : "rtl"}>
       <WorkspaceSidebar
         active={activeSection}
-        product={product}
+        product={visibleProduct}
         access={access}
         open={navigationOpen}
         onOpenChange={setNavigationOpen}
@@ -1240,7 +1310,7 @@ export default function LedgerWorkspace({
               {bookSettingsContent && (
                 <div className="settings-card-stack" hidden={!vaultSection}>
                   {bookSettingsContent}
-                  {vaultSection === "general" && transactionAccessAllowed && (
+                  {vaultSection === "general" && hawalaVisible && (
                     <SettingsBookLogo logo={slipLogo} />
                   )}
                   {vaultSection === "general" &&
@@ -1251,7 +1321,12 @@ export default function LedgerWorkspace({
                 </div>
               )}
               {profileSection ? (
-                <AccountPages section={profileSection} online={online} />
+                <AccountPages
+                  section={profileSection}
+                  online={online}
+                  modules={modules}
+                  onModuleChange={changeModule}
+                />
               ) : loading && !ledger ? (
                 <div className="workspace-loading" role="status">
                   <span className="workspace-spinner" />
@@ -1398,7 +1473,9 @@ export default function LedgerWorkspace({
             <Transactions
               key={selectedScope}
               page={activeSection}
-              product={product}
+              product={visibleProduct}
+              showHawala={hawalaVisible}
+              showProducts={access.inventory !== "hidden"}
               onLedgerChanged={() => void refreshCurrentLedger()}
               onOpenHawala={openHawala}
               ledger={ledger}
@@ -1453,7 +1530,9 @@ export default function LedgerWorkspace({
                   onSelect={(id, trigger) => openPerson(id, trigger, !!personID)}
                 />
                 {person && (
-                  <OpenHawala.Provider value={openHawala}>
+                  <HawalaHistoryAccess.Provider
+                    value={canReadHawala ? { open: openHawala } : undefined}
+                  >
                     <HawalaNoteAccess.Provider
                       value={
                         canEditHawalaNotes
@@ -1515,7 +1594,7 @@ export default function LedgerWorkspace({
                         }}
                       />
                     </HawalaNoteAccess.Provider>
-                  </OpenHawala.Provider>
+                  </HawalaHistoryAccess.Provider>
                 )}
               </div>
               {!limited && !ledger.people.length && (
@@ -1677,7 +1756,10 @@ export default function LedgerWorkspace({
       >
         <InventoryBookSeat.Provider value={inventorySeat}>
           <ExchangeRatesContext.Provider value={exchange}>
-            {workspace}
+            <InventoryModuleVisible.Provider value={modules.inventory}>
+              {opening && !opened.current ? <AppOpening /> : workspace}
+              {children}
+            </InventoryModuleVisible.Provider>
           </ExchangeRatesContext.Provider>
         </InventoryBookSeat.Provider>
       </InventoryTransactionAccess.Provider>

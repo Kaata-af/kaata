@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { CurrencyPicker, EnabledCurrencies } from "./CurrencySettings";
 import { WebProAccess } from "./WebPro";
 import { useStockPicker } from "./StockPicker";
-import { InventoryBookSeat } from "./use-inventory";
+import { InventoryBookSeat, InventoryModuleVisible } from "./use-inventory";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
@@ -39,14 +39,19 @@ test("both kinds of metal and adding stock are available only during an active G
       </>
     );
   }
-  for (const plan of ["free", "loading", "unavailable", "active"] as const) {
-    const html = renderToStaticMarkup(
+  const view = (plan: "free" | "loading" | "unavailable" | "active", showInventory = true) =>
+    renderToStaticMarkup(
       <I18nProvider>
         <WebProAccess.Provider value={plan}>
-          <Composer />
+          <InventoryModuleVisible.Provider value={showInventory}>
+            <Composer />
+          </InventoryModuleVisible.Provider>
         </WebProAccess.Provider>
       </I18nProvider>,
     );
+  assert.doesNotMatch(view("active", false), /Add products/);
+  for (const plan of ["free", "loading", "unavailable", "active"] as const) {
+    const html = view(plan);
     assert.equal(html.includes("Add products"), plan === "active");
     assert.equal(html.includes("Loading inventory"), false);
     for (const code of metals) {

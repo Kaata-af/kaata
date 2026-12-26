@@ -2,24 +2,34 @@ import { lazy, Suspense, useId, useLayoutEffect, useState } from "react";
 import { SelectField } from "../../components/ui/select-field";
 import { useToast } from "../../components/Toast";
 import { useI18n, type Lang } from "../../lib/i18n";
+import { hawalaCopy } from "../../lib/mobile-domain";
 import type { AccountSettingsSection } from "../../lib/web-routes";
 import { AccountNumberCard, DeleteAccountCard, UsernameCard } from "./AccountGeneral";
 import { AppearanceCards } from "./AppearanceChoice";
+import { inventoryCopy } from "./inventory-copy";
 import { webProfileCopy } from "./web-profile-copy";
 import { WebDiscoverySetting } from "./WebDiscoverySetting";
 import { WebEntryActionSetting } from "./WebEntryActionSetting";
 import { languageOptions, ProfileForm, ProfileLoad, useProfileFlow } from "./WebProfile";
+import { workspaceModules, type ModuleVisibility, type WorkspaceModule } from "./workspace-modules";
 
 const AccountSecurity = lazy(() => import("./AccountSecurity"));
+
+type ModuleSettings = {
+  modules: ModuleVisibility;
+  onModuleChange: (module: WorkspaceModule, visible: boolean) => void;
+};
 
 /** The settings of the account, one page at a time. */
 export function AccountPages({
   online,
   section,
+  modules,
+  onModuleChange,
 }: {
   online: boolean;
   section: AccountSettingsSection;
-}) {
+} & ModuleSettings) {
   const { lang } = useI18n();
   const c = webProfileCopy[lang];
   const toast = useToast();
@@ -41,7 +51,8 @@ export function AccountPages({
     return true;
   }
 
-  if (section === "preferences") return <ProfilePreferences />;
+  if (section === "preferences")
+    return <ProfilePreferences modules={modules} onModuleChange={onModuleChange} />;
   if (section === "security") {
     const opening = <ProfileLoad loading failed={false} online={online} onRetry={flow.load} />;
     if (!security) return opening;
@@ -75,12 +86,13 @@ export function AccountPages({
   );
 }
 
-function ProfilePreferences() {
+function ProfilePreferences({ modules, onModuleChange }: ModuleSettings) {
   const { lang, setLang } = useI18n();
   const c = webProfileCopy[lang];
   const language = useId();
   return (
     <div className="web-profile-settings">
+      <WorkspaceModuleSettings modules={modules} onModuleChange={onModuleChange} />
       <div className="settings-card">
         <div className="settings-card-body">
           <div className="web-profile-preference">
@@ -114,5 +126,59 @@ function ProfilePreferences() {
         </div>
       </div>
     </div>
+  );
+}
+
+const moduleCopy = {
+  en: {
+    title: "Workspace sidebar",
+    hint: "Choose which available tools to show across your kaatas in this browser.",
+    failed: "Couldn’t save your sidebar preferences.",
+  },
+  fa: {
+    title: "نوار کناری کاتا",
+    hint: "انتخاب کنید کدام ابزارهای در دسترس در نوار کناری کاتاهای شما در این مرورگر نمایش داده شوند.",
+    failed: "ترجیحات نوار کناری ذخیره نشد.",
+  },
+  ps: {
+    title: "د کاټې اړخ پټه",
+    hint: "وټاکئ چې په دې براوزر کې ستاسو د کاټو په اړخ پټه کې کوم شته وسایل ښکاره شي.",
+    failed: "د اړخ پټې غوره توبونه خوندي نه شول.",
+  },
+};
+
+function WorkspaceModuleSettings({ modules, onModuleChange }: ModuleSettings) {
+  const { lang } = useI18n();
+  const c = moduleCopy[lang];
+  const heading = useId();
+  const [failed, setFailed] = useState(false);
+  const labels = { inventory: inventoryCopy[lang].title, hawala: hawalaCopy[lang].title };
+  return (
+    <section className="settings-card" aria-labelledby={heading}>
+      <div className="settings-card-body">
+        <h2 id={heading}>{c.title}</h2>
+        <p>{c.hint}</p>
+        {workspaceModules.map((module) => (
+          <label className="settings-switch" key={module}>
+            {labels[module]}
+            <input
+              type="checkbox"
+              role="switch"
+              className="workspace-switch"
+              checked={modules[module]}
+              onChange={(event) => {
+                try {
+                  onModuleChange(module, event.target.checked);
+                  setFailed(false);
+                } catch {
+                  setFailed(true);
+                }
+              }}
+            />
+          </label>
+        ))}
+        {failed && <p role="alert" className="web-profile-error">{c.failed}</p>}
+      </div>
+    </section>
   );
 }

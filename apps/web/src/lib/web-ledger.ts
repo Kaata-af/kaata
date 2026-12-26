@@ -90,6 +90,7 @@ export type WebVault = {
   vault_id: string;
   can_access_transactions?: boolean;
   inventory_access?: InventorySeat;
+  workspace_product?: "personal" | "hawala" | "inventory";
   visibility?: BookVisibility;
   name: string;
   role: WebRole;

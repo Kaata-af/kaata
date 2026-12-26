@@ -215,22 +215,22 @@ export default function WorkspaceRoutes() {
         <WebProfileGate session={session}>
           {/* Billing is a route modal so visiting it does not discard ledger drafts. */}
           <Ledger
-            key={session.install_id}
+            key={`${session.account_id}:${session.install_id}`}
             session={session}
             section={activePlace.section}
             product={activePlace.product}
             settingsRoute={activeSettings}
-          />
-          {subscription && (
-            // Loading billing must keep the ledger's layout and scroll position.
-            <Suspense fallback={null}>
-              <Subscription
-                key={session.install_id}
-                session={session}
-                returnPath={locked && !activeSettings ? WEB_ROUTES.workspace : background}
-              />
-            </Suspense>
-          )}
+          >
+            {subscription && (
+              // Loading billing must keep the ledger's layout and scroll position.
+              <Suspense fallback={null}>
+                <Subscription
+                  session={session}
+                  returnPath={locked && !activeSettings ? WEB_ROUTES.workspace : background}
+                />
+              </Suspense>
+            )}
+          </Ledger>
         </WebProfileGate>
       ) : (
         <Auth

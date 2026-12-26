@@ -23,10 +23,11 @@ import { WebStockError, saveTallyStock, hasPendingWebWrite } from "../../lib/web
 import { inventoryChange, type InventoryChange } from "../../lib/web-inventory";
 import { inventoryCopy } from "./inventory-copy";
 import { useStockPicker } from "./StockPicker";
+import { InventoryModuleVisible } from "./use-inventory";
 import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
 import { workspaceCopy } from "./copy";
 import { AmountLabel, Button, CardAmount, Icon } from "./WorkspaceUI";
-import { EditNoteButton, EntryNote, OpenHawala, type TransferPeers } from "./EntryNote";
+import { EditNoteButton, EntryNote, HawalaHistoryAccess, type TransferPeers } from "./EntryNote";
 import {
   CURRENCIES,
   canClassifyReceipt,
@@ -148,7 +149,8 @@ export function SharedTallies({
   onPendingChange,
 }: Props) {
   const { lang } = useI18n();
-  const openHawala = useContext(OpenHawala);
+  const hawalaHistory = useContext(HawalaHistoryAccess);
+  const showInventory = useContext(InventoryModuleVisible);
   const gold = useContext(WebProAccess) === "active";
   const c = sharedTalliesCopy[lang];
   const labels = useWebEntryLabels(lang, c);
@@ -377,7 +379,7 @@ export function SharedTallies({
       periods,
       ledger.shared_private_entries ?? [],
       c,
-      openHawala ? lang : undefined,
+      hawalaHistory ? lang : undefined,
     );
     const url = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }));
     const anchor = document.createElement("a");
@@ -718,6 +720,7 @@ export function SharedTallies({
                   throughSeq,
                 );
                 const canStock =
+                  showInventory &&
                   gold &&
                   !cancelled &&
                   entry.kind === "entry" &&
