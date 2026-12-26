@@ -23,6 +23,8 @@ func customersAPI(t *testing.T, svc *Service) func(method, path, body string, st
 	r.Get("/v1/admin/today", h.Today)
 	r.Get("/v1/admin/product-usage", h.ProductUsage)
 	r.Post("/v1/admin/customers/task", h.Task)
+	r.Get("/v1/admin/customers/messages", h.CustomerMessages)
+	r.Post("/v1/admin/outreach/setting", h.OutreachSetting)
 	r.Get("/v1/admin/customers/{account_id}", h.Customer)
 	r.Post("/v1/admin/customers/{account_id}/notes", h.CustomerNote)
 	r.Delete("/v1/admin/customers/{account_id}/notes/{note_id}", h.DeleteCustomerNote)
@@ -278,6 +280,14 @@ func TestCustomerPageRemembersNotesAndFollowUps(t *testing.T) {
 	call("GET", path, "", 200, &page)
 	if len(page.Notes) != 1 || page.Person.FollowUpOn != "" || page.Person.LastNote != "" {
 		t.Fatalf("page = %+v", page)
+	}
+	// The operator's own wording is kept for the next message.
+	var messages CustomerMessages
+	call("POST", "/v1/admin/outreach/setting", `{"key":"message.gold_ending.fa","value":"سلام {name}"}`, 200, nil)
+	call("POST", "/v1/admin/outreach/setting", `{"key":"pref.customer_lang","value":"fa"}`, 200, nil)
+	call("GET", "/v1/admin/customers/messages", "", 200, &messages)
+	if len(messages.Messages) != 1 || messages.Messages["message.gold_ending.fa"] != "سلام {name}" || messages.Lang != "fa" {
+		t.Fatalf("messages = %+v", messages)
 	}
 	// Outreach knows about the message, so Open next does not write again.
 	res, err := svc.GetOutreach(t.Context())

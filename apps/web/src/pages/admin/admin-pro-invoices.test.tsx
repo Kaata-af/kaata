@@ -517,7 +517,7 @@ test("invoice previews distinguish an unpaid amount, a paid amount, and a void i
   assert.ok(unpaidHTML.includes(`aria-label="Invoice ${INVOICE_CODE}"`));
   assert.match(unpaidHTML, /Unpaid/);
   assert.match(unpaidHTML, /Amount due\s*<strong>200 AFN/);
-  assert.match(unpaidHTML, /<dt>Issued<\/dt><dd>Nov 8, 2026/);
+  assert.doesNotMatch(unpaidHTML, /<dt>(Issued|Activated on)<\/dt>/);
   assert.match(unpaidHTML, /<dt>Due date<\/dt><dd>Nov 14, 2026/);
   assert.match(unpaidHTML, /Fixture &lt;b&gt;Customer&lt;\/b&gt;/);
   assert.match(unpaidHTML, /Print \/ save PDF/);
@@ -676,7 +676,11 @@ test("a WhatsApp sale quotes the term from activation, even when payment is due 
       );
       for (const day of ["2027-01-31", end, "2027-02-01"]) {
         const value = billingDateLabel(day, lang);
-        assert.ok(slip.details.some((row) => row.value === value));
+        // The document leaves the activation day to the message.
+        assert.equal(
+          slip.details.some((row) => row.value === value),
+          day !== "2027-01-31",
+        );
         assert.ok(slip.message.includes(value));
       }
       const expired = goldSlip(data, lang, { ...context, now: Date.parse(currentAccessUntil) });

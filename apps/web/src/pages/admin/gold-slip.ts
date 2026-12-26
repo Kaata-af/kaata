@@ -27,7 +27,6 @@ const copy = {
     billTo: "Bill to",
     from: "Received from",
     customer: "Customer",
-    issued: "Issued",
     due: "Due date",
     paidOn: "Payment date",
     voided: "Voided on",
@@ -62,7 +61,6 @@ const copy = {
     live: "We’ve activated Kaata Gold for you ✅",
     offer: { monthly: "Monthly Kaata Gold", yearly: "Yearly Kaata Gold" },
     period: (start: string, end: string) => `Your plan runs from ${start} to ${end}.`,
-    activation: "Activated on",
     termEnd: "Plan ends",
     instructions: "Please send the payment via HesabPay or Atoma Pay to",
     followUp:
@@ -85,7 +83,6 @@ const copy = {
     billTo: "مشتری",
     from: "پرداخت‌کننده",
     customer: "مشتری",
-    issued: "تاریخ صدور",
     due: "مهلت پرداخت",
     paidOn: "تاریخ پرداخت",
     voided: "تاریخ لغو",
@@ -120,7 +117,6 @@ const copy = {
     live: "کاتا گولد را برای‌تان فعال کردیم ✅",
     offer: { monthly: "بستهٔ ماهانهٔ کاتا گولد", yearly: "بستهٔ سالانهٔ کاتا گولد" },
     period: (start: string, end: string) => `دورهٔ اشتراک شما از ${start} تا ${end} است.`,
-    activation: "تاریخ فعال‌سازی",
     termEnd: "پایان دورهٔ اشتراک",
     instructions: "لطفاً مبلغ بل را از طریق حساب‌پی یا اتوما پی به این شماره بفرستید.",
     followUp:
@@ -143,7 +139,6 @@ const copy = {
     billTo: "پېرودونکی",
     from: "پیسې ورکوونکی",
     customer: "پېرودونکی",
-    issued: "د صادرېدو نېټه",
     due: "د تادیې وروستۍ نېټه",
     paidOn: "د تادیې نېټه",
     voided: "د لغوه کېدو نېټه",
@@ -178,7 +173,6 @@ const copy = {
     live: "کاټه ګولډ مو درته فعال کړ ✅",
     offer: { monthly: "د کاټه ګولډ میاشتنی ګډون", yearly: "د کاټه ګولډ کلنی ګډون" },
     period: (start: string, end: string) => `ستاسو د ګډون موده له ${start} څخه تر ${end} پورې ده.`,
-    activation: "د فعالېدو نېټه",
     termEnd: "د ګډون پای",
     instructions: "مهرباني وکړئ د بېل پیسې د حساب‌پي یا اټوما پي له لارې دې شمېرې ته راولېږئ.",
     followUp:
@@ -293,12 +287,8 @@ export function goldSlip(
   const details: Detail[] = [{ label: t.plan, value: t[plan] }];
   if (status === "paid" && through) details.push({ label: t.through, value: date(through) });
   if (period) {
-    details.push(
-      { label: t.activation, value: period.start },
-      { label: t.termEnd, value: period.end },
-    );
+    details.push({ label: t.termEnd, value: period.end });
   } else if (currentAccess) details.push({ label: t.currentAccess, value: currentAccess });
-  details.push({ label: t.issued, value: date(doc.issued_at) });
   if (due) details.push({ label: t.due, value: due });
   if (paidAt) details.push({ label: t.paidOn, value: date(paidAt) });
   if (payment) details.push({ label: t.method, value: t.methods[payment.method] });

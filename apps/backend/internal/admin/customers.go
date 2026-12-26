@@ -382,7 +382,38 @@ func (s *Service) SetFollowUp(ctx context.Context, id, dueOn, reason string) err
 	return missingAccount(err)
 }
 
+// CustomerMessages are the operator's own wordings for a chat, by
+// message.<reason>.<language>. The Outreach setting endpoint saves them.
+type CustomerMessages struct {
+	Messages map[string]string `json:"messages"`
+	Lang     string            `json:"lang"` // the language to start with; "" follows the customer's app
+}
+
+func (s *Service) GetCustomerMessages(ctx context.Context) (CustomerMessages, error) {
+	out := CustomerMessages{Messages: map[string]string{}}
+	rows, err := s.pool.Query(ctx, `SELECT key, value FROM outreach_settings WHERE starts_with(key, 'message.') OR key = 'pref.customer_lang'`)
+	if err != nil {
+		return out, err
+	}
+	var key, value string
+	_, err = pgx.ForEachRow(rows, []any{&key, &value}, func() error {
+		if key == "pref.customer_lang" {
+			out.Lang = value
+		} else {
+			out.Messages[key] = value
+		}
+		return nil
+	})
+	return out, err
+}
+
 // ---------- HTTP ----------
+
+// CustomerMessages — GET /v1/admin/customers/messages.
+func (h *Handler) CustomerMessages(w http.ResponseWriter, r *http.Request) {
+	messages, err := h.svc.GetCustomerMessages(r.Context())
+	writeCustomer(w, messages, err)
+}
 
 func customerID(r *http.Request) (string, error) {
 	id, err := uuid.Parse(chi.URLParam(r, "account_id"))

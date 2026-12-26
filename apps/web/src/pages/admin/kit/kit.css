@@ -1,0 +1,919 @@
+/* The parts every admin page is made of. They follow the web app: a white card
+   on a gray desk, fine lines, neutral grays, black actions. Red and green only
+   say which way money goes. Each color is a token of globals.css. */
+
+/* ---- Page ---- */
+
+/* ---- Buttons ---- */
+.ka-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--neutral-200);
+  border-radius: 8px;
+  color: var(--neutral-900);
+  background: var(--neutral-0);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease;
+}
+.ka-btn svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.75;
+}
+.ka-btn:focus-visible {
+  outline: 2px solid var(--neutral-600);
+  outline-offset: 2px;
+}
+.ka-btn:active:not(:disabled) {
+  background: var(--neutral-100);
+}
+.ka-btn[data-state="open"],
+.ka-btn[aria-expanded="true"] {
+  border-color: var(--neutral-400);
+  box-shadow: 0 0 0 4px var(--neutral-200);
+}
+.ka-btn:disabled {
+  color: var(--neutral-400);
+  background: var(--neutral-50);
+  cursor: not-allowed;
+}
+.ka-btn[data-look="primary"] {
+  border-color: var(--neutral-900);
+  color: var(--neutral-0);
+  background: var(--neutral-900);
+}
+.ka-btn[data-look="primary"]:active:not(:disabled) {
+  background: var(--neutral-700);
+}
+.ka-btn[data-look="primary"]:disabled {
+  border-color: var(--neutral-200);
+  color: var(--neutral-500);
+  background: var(--neutral-100);
+}
+.ka-btn[data-look="ghost"] {
+  border-color: transparent;
+  color: var(--neutral-600);
+  background: transparent;
+}
+.ka-btn[data-look="danger"] {
+  border-color: var(--danger);
+  color: var(--neutral-0);
+  background: var(--danger);
+}
+.ka-btn[data-look="danger"]:disabled {
+  border-color: var(--neutral-200);
+  color: var(--neutral-500);
+  background: var(--neutral-100);
+}
+.ka-btn[data-small] {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+.ka-btn[data-icon] {
+  flex: none;
+  width: 36px;
+  padding: 0;
+}
+.ka-btn[data-icon][data-small] {
+  width: 32px;
+}
+@media (hover: hover) {
+  .ka-btn:hover:not(:disabled) {
+    background: var(--neutral-50);
+  }
+  .ka-btn[data-look="primary"]:hover:not(:disabled) {
+    background: var(--neutral-800);
+    box-shadow: 0 0 0 4px var(--neutral-200);
+  }
+  .ka-btn[data-look="ghost"]:hover:not(:disabled) {
+    color: var(--neutral-900);
+    background: var(--neutral-100);
+  }
+  .ka-btn[data-look="danger"]:hover:not(:disabled) {
+    background: var(--danger-strong);
+  }
+}
+
+/* ---- Small pieces ---- */
+.ka-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  max-width: 100%;
+  padding: 1px 7px;
+  border-radius: 99px;
+  color: var(--neutral-600);
+  background: var(--neutral-100);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.ka-pill svg {
+  width: 12px;
+  height: 12px;
+}
+.ka-pill[data-tone="gold"] {
+  color: var(--gold-text);
+  background: var(--gold-surface);
+}
+.ka-pill[data-tone="dark"] {
+  color: var(--neutral-0);
+  background: var(--neutral-900);
+}
+.ka-pill[data-tone="line"] {
+  padding-block: 0;
+  border: 1px solid var(--neutral-200);
+  background: var(--neutral-0);
+}
+.ka-muted {
+  font-size: 13px;
+  color: var(--ka-muted);
+}
+.ka-link {
+  color: var(--neutral-900);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--neutral-300);
+  text-underline-offset: 3px;
+}
+.ka-segments {
+  display: inline-flex;
+  gap: 2px;
+  max-width: 100%;
+  padding: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-radius: 9px;
+  background: var(--neutral-100);
+}
+.ka-segments > button,
+.ka-segments > a {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 11px;
+  border-radius: 7px;
+  color: var(--neutral-600);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 150ms ease;
+}
+.ka-segments > [aria-pressed="true"],
+.ka-segments > [aria-current="page"] {
+  color: var(--neutral-900);
+  background: var(--tile);
+  box-shadow: 0 1px 2px rgb(var(--overlay) / 12%);
+}
+.ka-segments small {
+  color: var(--neutral-500);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ka-segments > :focus-visible {
+  outline: 2px solid var(--neutral-600);
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .ka-segments > :not([aria-pressed="true"], [aria-current="page"]):hover {
+    color: var(--neutral-900);
+  }
+}
+
+/* ---- Tabs under the header ---- */
+
+/* ---- Cards ---- */
+.ka-card {
+  min-width: 0;
+  border: 1px solid var(--ka-line);
+  border-radius: 12px;
+  background: var(--neutral-0);
+}
+.ka-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--ka-min, 320px)), 1fr));
+  gap: 20px;
+  align-items: start;
+}
+
+/* ---- Figures: one card, one figure per column ---- */
+.ka-metrics {
+  display: grid;
+  grid-template-columns: repeat(var(--ka-metric-count, 4), minmax(0, 1fr));
+  overflow: clip;
+  border: 1px solid var(--ka-line);
+  border-radius: 12px;
+  background: var(--neutral-0);
+}
+.ka-metric {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-width: 0;
+  padding: 14px 16px 16px;
+  text-align: start;
+}
+.ka-metric + .ka-metric {
+  border-inline-start: 1px solid var(--ka-line);
+}
+.ka-metric-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ka-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+.ka-metric-value {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 34px;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.ka-metric-value small {
+  margin-inline-start: 4px;
+  color: var(--ka-muted);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.ka-metric-note {
+  color: var(--ka-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+.ka-metric > .ka-spark {
+  margin-block-start: 8px;
+}
+:is(a, button).ka-metric {
+  transition: background-color 150ms ease;
+}
+:is(a, button).ka-metric:focus-visible {
+  outline: 2px solid var(--neutral-600);
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  :is(a, button).ka-metric:hover {
+    background: var(--neutral-50);
+  }
+}
+.ka-metric[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  height: 2px;
+  background: var(--neutral-900);
+}
+/* The chart below belongs to the chosen figure. */
+.ka-metrics:has(+ .ka-metrics-chart) {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+.ka-metrics + .ka-metrics-chart {
+  margin-block-start: -20px;
+  padding: 20px 16px 12px;
+  border: 1px solid var(--ka-line);
+  border-block-start: 0;
+  border-radius: 0 0 12px 12px;
+}
+@media (max-width: 760px) {
+  .ka-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ka-metric + .ka-metric {
+    border-inline-start: 0;
+  }
+  .ka-metric:nth-child(even) {
+    border-inline-start: 1px solid var(--ka-line);
+  }
+  .ka-metric:nth-child(n + 3) {
+    border-block-start: 1px solid var(--ka-line);
+  }
+  .ka-metric:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+.ka-delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--ka-muted);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.ka-delta[data-up="true"] {
+  color: var(--neutral-900);
+}
+.ka-delta svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* ---- Lists and tables ---- */
+.ka-list {
+  min-width: 0;
+  overflow: clip;
+  border: 1px solid var(--ka-line);
+  border-radius: 12px;
+  background: var(--neutral-0);
+}
+.ka-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ka-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 12px;
+  font-size: 14px;
+  line-height: 22px;
+  transition: background-color 150ms ease;
+}
+.ka-rows > li + li {
+  border-block-start: 1px solid var(--ka-line);
+}
+.ka-row-main {
+  flex: 1;
+  min-width: 0;
+}
+/* The name covers its whole row, below the row's other controls. */
+.ka-row-tools {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ka-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 8px;
+}
+.ka-toolbar > .ka-search {
+  flex: 1 1 220px;
+}
+.ka-toolbar h2 {
+  font-size: 16px;
+  font-weight: 600;
+}
+.ka-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 420px;
+  min-height: 36px;
+  border: 1px solid var(--neutral-200);
+  border-radius: 8px;
+  color: var(--neutral-500);
+  background: var(--neutral-0);
+}
+.ka-search:focus-within {
+  border-color: var(--neutral-400);
+  box-shadow: 0 0 0 4px var(--neutral-200);
+}
+.ka-search > svg {
+  position: absolute;
+  inset-inline-start: 11px;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+}
+.ka-search > input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding-inline: 36px 10px;
+  border-radius: 8px;
+  outline: none;
+  color: var(--neutral-900);
+  background: transparent;
+  font-size: 14px;
+}
+.ka-search > input::placeholder {
+  color: var(--neutral-500);
+}
+.ka-search > input::-webkit-search-cancel-button {
+  display: none;
+}
+.ka-search > button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+}
+.ka-search > button svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* A breakdown: the bar is the row, the words sit on it. */
+.ka-bars {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ka-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 14px;
+  text-align: start;
+}
+.ka-bar::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: var(--share, 0%);
+  min-width: 2px;
+  border-radius: 6px;
+  background: var(--neutral-100);
+  transition: width 300ms ease;
+}
+.ka-bar > * {
+  position: relative;
+}
+.ka-bar > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--neutral-600);
+}
+.ka-bar-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ka-bar-value {
+  flex: none;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.ka-bar-value small {
+  margin-inline-start: 6px;
+  color: var(--ka-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+@media (hover: hover) {
+  button.ka-bar:hover::before {
+    background: var(--neutral-200);
+  }
+}
+button.ka-bar[aria-pressed="true"]::before {
+  background: var(--neutral-250);
+}
+
+/* ---- People ---- */
+.ka-person-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.ka-person-sub {
+  display: block;
+  color: var(--ka-muted);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+/* ---- States ---- */
+.ka-empty {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 40px 20px;
+  text-align: center;
+}
+.ka-empty > svg {
+  width: 22px;
+  height: 22px;
+  margin-block-end: 6px;
+  color: var(--neutral-400);
+}
+.ka-empty > strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+.ka-empty > p {
+  max-width: 44ch;
+  color: var(--ka-muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.ka-empty > .ka-btn {
+  margin-block-start: 10px;
+}
+.ka-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--gold-line);
+  border-radius: 10px;
+  color: var(--gold-text);
+  background: var(--gold-surface);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.ka-notice[data-tone="plain"] {
+  border-color: var(--ka-line);
+  color: var(--neutral-700);
+  background: var(--neutral-50);
+}
+.ka-notice[data-tone="problem"] {
+  border-color: var(--pay-border);
+  color: var(--pay-ink);
+  background: var(--pay-surface);
+}
+.ka-notice > .ka-btn {
+  margin-inline-start: auto;
+}
+.ka-skeleton {
+  display: block;
+  border-radius: 6px;
+  background: var(--neutral-100);
+}
+/* A report that reads another range keeps the old one in sight. */
+.ka-stale {
+  opacity: 0.55;
+  transition: opacity 150ms ease;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ka-skeleton {
+    animation: ka-breathe 1.6s ease-in-out infinite;
+  }
+  @keyframes ka-breathe {
+    50% {
+      opacity: 0.5;
+    }
+  }
+}
+
+/* ---- Dialogs: a card over the blurred page, a bottom sheet on a phone ---- */
+.ka-dialog {
+  width: min(var(--ka-dialog, 480px), calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  margin: auto;
+  padding: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--neutral-300) transparent;
+  border: 1px solid var(--neutral-200);
+  border-radius: 16px;
+  outline: none;
+  color: var(--neutral-900);
+  background: var(--neutral-0);
+  font-family: Inter, "Vazirmatn", system-ui, sans-serif;
+  font-size: 14px;
+  box-shadow:
+    0 20px 25px -5px rgb(0 0 0 / 10%),
+    0 8px 10px -6px rgb(0 0 0 / 10%);
+}
+.ka-dialog::backdrop {
+  background: rgb(245 245 245 / 50%);
+  backdrop-filter: blur(12px);
+}
+html:has(.ka-dialog[open]) {
+  overflow: hidden;
+}
+.ka-dialog-head {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 60px;
+  padding: 12px 16px 12px 24px;
+  border-block-end: 1px solid var(--neutral-200);
+  background: var(--neutral-0);
+}
+.ka-dialog-head h2 {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.ka-dialog-head p {
+  color: var(--ka-muted, var(--neutral-550));
+  font-size: 13px;
+}
+.ka-dialog-body {
+  display: grid;
+  gap: 18px;
+  padding: 20px 24px 24px;
+}
+.ka-dialog-body > * {
+  min-width: 0;
+}
+.ka-dialog-foot {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 24px;
+  border-block-start: 1px solid var(--neutral-200);
+  background: var(--neutral-50);
+}
+.ka-dialog-foot > :first-child:not(:last-child)[data-start] {
+  margin-inline-end: auto;
+}
+.ka-field {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  color: var(--neutral-700);
+  font-size: 14px;
+  font-weight: 500;
+}
+.ka-field > :is(input:not([type="checkbox"], [type="radio"]), textarea),
+.ka-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--neutral-300);
+  border-radius: 8px;
+  outline: none;
+  color: var(--neutral-900);
+  background: var(--neutral-0);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.55;
+}
+.ka-field > textarea {
+  resize: vertical;
+  line-height: 1.75;
+}
+.ka-field > :is(input, textarea):focus,
+.ka-input:focus {
+  border-color: var(--neutral-500);
+  box-shadow: 0 0 0 4px var(--neutral-200);
+}
+.ka-field > [aria-invalid="true"] {
+  border-color: var(--pay-mark);
+}
+.ka-field > small {
+  color: var(--neutral-550);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.6;
+}
+.ka-field > small[role="alert"] {
+  color: var(--pay-text);
+}
+.ka-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ka-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 11px;
+  border: 1px solid var(--neutral-200);
+  border-radius: 99px;
+  color: var(--neutral-700);
+  background: var(--neutral-0);
+  font-size: 13px;
+  font-weight: 500;
+}
+.ka-chip svg {
+  width: 14px;
+  height: 14px;
+}
+.ka-chip[aria-pressed="true"] {
+  border-color: var(--neutral-900);
+  color: var(--neutral-0);
+  background: var(--neutral-900);
+}
+.ka-chip:focus-visible {
+  outline: 2px solid var(--neutral-600);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .ka-chip[aria-pressed="false"]:hover {
+    background: var(--neutral-50);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ka-dialog[open] {
+    animation: ka-dialog-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  @keyframes ka-dialog-in {
+    from {
+      opacity: 0;
+      translate: 0 8px;
+    }
+  }
+}
+
+/* ---- Charts ---- */
+.ka-chart {
+  position: relative;
+  min-width: 0;
+}
+.ka-chart svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+  touch-action: pan-y;
+}
+.ka-chart svg:focus-visible {
+  outline: 2px solid var(--neutral-600);
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+.ka-chart text {
+  fill: var(--neutral-500);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ka-tip {
+  position: absolute;
+  inset-block-start: 0;
+  z-index: 5;
+  min-width: 132px;
+  max-width: 240px;
+  padding: 8px 10px;
+  border: 1px solid var(--neutral-200);
+  border-radius: 8px;
+  color: var(--neutral-700);
+  background: var(--neutral-0);
+  font-size: 13px;
+  line-height: 20px;
+  pointer-events: none;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 8%);
+}
+.ka-tip > p {
+  color: var(--neutral-500);
+  font-size: 12px;
+}
+.ka-tip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ka-tip-row > strong {
+  margin-inline-start: auto;
+  color: var(--neutral-900);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.ka-key {
+  flex: none;
+  width: 12px;
+  height: 0;
+  border-block-start: 2px solid var(--tone);
+}
+.ka-key[data-dashed] {
+  border-block-start-style: dashed;
+}
+.ka-key[data-bar] {
+  width: 10px;
+  height: 10px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--tone);
+}
+.ka-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-block-start: 10px;
+  color: var(--ka-muted);
+  font-size: 13px;
+}
+.ka-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.ka-spark {
+  display: block;
+  width: 100%;
+  height: 28px;
+  overflow: visible;
+}
+
+/* ---- Tablets and phones ---- */
+@media (max-width: 639px) {
+  .ka-btn,
+  .ka-segments > :is(button, a),
+  .ka-search,
+  .ka-chip {
+    min-height: 40px;
+  }
+  .ka-btn[data-icon] {
+    width: 40px;
+  }
+  .ka-btn[data-small] {
+    min-height: 36px;
+  }
+  .ka-btn[data-icon][data-small] {
+    width: 36px;
+  }
+  .ka-search > input {
+    height: 38px;
+  }
+  /* iPhones zoom into anything smaller. */
+  .ka-search > input,
+  .ka-field > :is(input:not([type="checkbox"], [type="radio"]), textarea),
+  .ka-input {
+    font-size: 16px;
+  }
+  .ka-search {
+    max-width: none;
+  }
+  .ka-metric {
+    padding: 12px 14px 14px;
+  }
+  .ka-metric-value {
+    font-size: 21px;
+    line-height: 30px;
+  }
+  /* The page's main action floats within reach of the thumb. */
+  .ka-dialog {
+    width: 100%;
+    max-width: none;
+    max-height: 92dvh;
+    margin: auto 0 0;
+    border: 0;
+    border-radius: 16px 16px 0 0;
+  }
+  .ka-dialog-head {
+    padding-inline-start: 16px;
+  }
+  .ka-dialog-body {
+    padding: 16px;
+  }
+  .ka-dialog-foot {
+    padding: 12px 16px max(12px, env(safe-area-inset-bottom));
+  }
+  .ka-dialog-foot > .ka-btn {
+    flex: 1;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .ka-dialog[open] {
+      animation: ka-sheet-in 300ms cubic-bezier(0.32, 0.72, 0, 1);
+    }
+    @keyframes ka-sheet-in {
+      from {
+        translate: 0 100%;
+      }
+    }
+  }
+}

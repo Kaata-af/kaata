@@ -1,9 +1,79 @@
 .ka-admin,
 .ka-admin-login {
+  --ka-line: var(--neutral-200);
+  --ka-ink: var(--neutral-900);
+  --ka-muted: var(--neutral-550);
   min-height: 100dvh;
   width: 100%;
   color: #171717;
   background: white;
+}
+/* Pages set their own spacing between blocks. */
+.ka-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+.ka-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+}
+.ka-head > h1 {
+  margin-inline-end: auto;
+}
+.ka-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-block-end: 1px solid var(--ka-line);
+}
+.ka-list-head h2 {
+  font-size: 14px;
+  font-weight: 600;
+}
+.ka-more {
+  width: 100%;
+  min-height: 44px;
+  border-block-start: 1px solid var(--ka-line);
+  font-size: 14px;
+  font-weight: 500;
+}
+.ka-notice > .ka-link {
+  margin-inline-start: auto;
+}
+.ka-figures {
+  display: flex;
+  gap: 20px;
+  text-align: end;
+}
+.ka-figures dt {
+  color: var(--ka-muted);
+  font-size: 12px;
+}
+.ka-figures dd {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 760px) {
+  .ka-weeks {
+    display: none;
+  }
+  .ka-link-row {
+    flex-wrap: wrap;
+  }
+  .ka-link-row > .ka-row-main {
+    flex-basis: 100%;
+  }
+  .ka-figures {
+    flex: 1;
+    gap: 14px;
+    text-align: start;
+  }
 }
 .ka-admin,
 .ka-admin-login,
@@ -63,9 +133,9 @@
   outline: none;
 }
 .ka-admin > main h1 {
-  font-size: clamp(24px, 2.5vw, 28px);
+  font-size: 22px;
   font-weight: 600;
-  letter-spacing: -0.039em;
+  letter-spacing: -0.02em;
   line-height: 1.28;
   overflow-wrap: anywhere;
 }
@@ -96,7 +166,7 @@
   padding: 0;
   border: 0;
 }
-.ka-admin dialog::backdrop {
+.ka-admin-drawer::backdrop {
   background: rgb(0 0 0 / 32%);
 }
 html:has(.ka-admin dialog[open]) {
@@ -108,7 +178,7 @@ html:has(.ka-admin dialog[open]) {
   gap: 20px;
   height: 100%;
   padding: 16px 12px;
-  background: #fafafa;
+  background: var(--desk-panel);
 }
 .ka-admin-logo {
   padding: 4px 10px;
@@ -124,9 +194,9 @@ html:has(.ka-admin dialog[open]) {
   margin: -3px;
 }
 .ka-admin-nav h2 {
-  margin: 20px 10px 6px;
+  margin: 22px 10px 6px;
   color: #737373;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
 }
 .ka-admin-nav nav > div:first-child h2 {
@@ -155,9 +225,9 @@ html:has(.ka-admin dialog[open]) {
   color: #171717;
 }
 .ka-admin-nav [aria-current="page"] {
-  background: #eaeaea;
+  background: rgb(var(--overlay) / 8%);
   color: #111;
-  font-weight: 550;
+  font-weight: 600;
 }
 .ka-admin-back {
   display: inline-flex;
@@ -175,26 +245,32 @@ html:has(.ka-admin dialog[open]) {
   .ka-admin {
     display: grid;
     grid-template-columns: 232px minmax(0, 1fr);
+    gap: 8px;
+    padding: 8px;
+    background: var(--desk);
   }
   .ka-admin > aside {
     display: block;
     position: sticky;
-    top: 0;
-    height: 100dvh;
-    border-right: 1px solid #e5e5e5;
+    top: 8px;
+    height: calc(100dvh - 16px);
+    overflow: hidden;
+    border-radius: 12px;
   }
   .ka-admin-nav {
-    padding-block: 24px 16px;
+    padding-block: 16px 12px;
   }
   .ka-admin-nav a,
   .ka-admin-nav > button {
-    min-height: 37px;
-    font-size: 13px;
+    min-height: 34px;
   }
   .ka-admin-mobile {
     display: none;
   }
   .ka-admin > main {
-    padding-block: 44px;
+    max-width: none;
+    padding: 28px max(24px, calc((100% - 1232px) / 2)) 40px;
+    border-radius: 12px;
+    background: white;
   }
 }

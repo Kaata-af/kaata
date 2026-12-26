@@ -7,9 +7,8 @@
 // backend's Bearer check is the security boundary. Any 401 clears the key and
 // returns to the prompt.
 //
-// Chrome follows the public site's neutral shadcn theme: black navigation and
-// controls, dark text, white content and a gray rail. Chart/status hues
-// keep their separate data meanings. Data is live over the admin WebSocket, with
+// Chrome follows the web workspace: a gray desk, a gray navigation panel and a
+// white page. Chart/status hues keep their separate data meanings. Data is live over the admin WebSocket, with
 // 60-second polling and a Kabul-midnight invalidation as the authoritative
 // fallbacks, so there is no manual refresh control; the footer says when the
 // numbers were generated.
@@ -23,23 +22,25 @@ import {
 } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { BrandLogo } from "../../components/BrandLogo";
+import { WhatsAppNotice } from "../../components/WhatsApp";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
-import { AdminTokenContext, AuthError, retryAdminRead, TOKEN_KEY } from "./api";
+import { AdminTokenContext, AuthError, forgetReports, retryAdminRead, TOKEN_KEY } from "./api";
 import { msUntilReportingMidnight, reportingDay } from "./dates";
 import { Freshness } from "./Freshness";
 import {
   Activity,
+  Boxes,
   ChartColumn,
   Network,
-  ChartNoAxesCombined,
   CreditCard,
   Eye,
   EyeOff,
   Handshake,
   LayoutDashboard,
+  Link2,
+  ListTodo,
   LogOut,
-  Megaphone,
   Menu,
   MessageCircle,
   MessagesSquare,
@@ -54,8 +55,11 @@ import { useAdminLive } from "./useAdminLive";
 
 // Signing in and managing billing do not need the analytics chart bundle.
 const Overview = lazy(() => import("./Overview").then((m) => ({ default: m.Overview })));
-const Acquisition = lazy(() => import("./Acquisition").then((m) => ({ default: m.Acquisition })));
-const Campaigns = lazy(() => import("./Campaigns").then((m) => ({ default: m.Campaigns })));
+const Today = lazy(() => import("./Today").then((m) => ({ default: m.Today })));
+const Links = lazy(() => import("./Links").then((m) => ({ default: m.Links })));
+const ProductUsage = lazy(() =>
+  import("./ProductUsage").then((m) => ({ default: m.ProductUsagePage })),
+);
 const Sponsorships = lazy(() =>
   import("./Sponsorships").then((m) => ({ default: m.Sponsorships })),
 );
@@ -75,68 +79,57 @@ const Revenue = lazy(() => import("./Revenue"));
 const Billing = lazy(() => import("./Billing"));
 
 const SECTIONS = [
-  {
-    id: "overview",
-    label: "Overview",
-    icon: LayoutDashboard,
-    group: "Workspace",
-    component: Overview,
-  },
+  { id: "today", label: "Today", icon: ListTodo, group: "", component: Today },
+  { id: "overview", label: "Overview", icon: LayoutDashboard, group: "", component: Overview },
+  { id: "users", label: "Users", icon: UsersRound, group: "Customers", component: Users },
   {
     id: "billing",
     label: "Gold & billing",
     icon: CreditCard,
-    group: "Workspace",
+    group: "Customers",
     component: Billing,
   },
-  { id: "users", label: "Users", icon: UsersRound, group: "Workspace", component: Users },
+  {
+    id: "product-usage",
+    label: "Product usage",
+    icon: Boxes,
+    group: "Customers",
+    component: ProductUsage,
+  },
   {
     id: "outreach",
     label: "Outreach",
     icon: MessagesSquare,
-    group: "Workspace",
+    group: "Customers",
     component: Outreach,
   },
-  { id: "revenue", label: "Revenue", icon: ChartColumn, group: "Insights", component: Revenue },
+  { id: "links", label: "Links", icon: Link2, group: "Growth", component: Links },
+  { id: "revenue", label: "Revenue", icon: ChartColumn, group: "Growth", component: Revenue },
+  { id: "retention", label: "Retention", icon: Activity, group: "Growth", component: Retention },
   {
     id: "big-networks",
     label: "Big networks",
     icon: Network,
-    group: "Insights",
+    group: "Growth",
     component: BigNetworks,
   },
   {
-    id: "acquisition",
-    label: "Acquisition",
-    icon: ChartNoAxesCombined,
-    group: "Insights",
-    component: Acquisition,
-  },
-  { id: "retention", label: "Retention", icon: Activity, group: "Insights", component: Retention },
-  {
-    id: "campaigns",
-    label: "Campaigns",
-    icon: Megaphone,
-    group: "Promotions",
-    component: Campaigns,
-  },
-  {
     id: "sponsorships",
-    label: "Sponsorships",
+    label: "Banners",
     icon: Handshake,
     group: "Promotions",
     component: Sponsorships,
   },
   {
     id: "sponsor-analytics",
-    label: "Banner analytics",
+    label: "Banner results",
     icon: Presentation,
     group: "Promotions",
     component: SponsorAnalytics,
   },
   {
     id: "sponsor-proposals",
-    label: "Promotion proposals",
+    label: "Proposals",
     icon: ScrollText,
     group: "Promotions",
     component: SponsorProposals,
@@ -149,12 +142,14 @@ const SECTIONS = [
     component: GoldSales,
   },
 ] as const;
+// Pages that became part of another one. Old bookmarks still open them.
+const MOVED: Record<string, string> = { campaigns: "links", acquisition: "links" };
 const GROUPS = [...new Set(SECTIONS.map((s) => s.group))];
 type SectionId = (typeof SECTIONS)[number]["id"];
 
 function sectionFromHash(hash: string): SectionId {
   const h = hash.replace(/^#\/?/, "").split("?")[0];
-  return (SECTIONS.find((s) => s.id === h)?.id ?? "overview") as SectionId;
+  return (SECTIONS.find((s) => s.id === (MOVED[h] ?? h))?.id ?? "today") as SectionId;
 }
 
 export function AdminApp() {
@@ -181,6 +176,8 @@ export function AdminApp() {
         defaultOptions: {
           queries: {
             staleTime: 30_000,
+            // Going back to a page shows it at once while it refreshes.
+            gcTime: 30 * 60_000,
             refetchInterval: 60_000,
             retry: retryAdminRead,
           },
@@ -190,6 +187,7 @@ export function AdminApp() {
   signOutRef.current = (msg) => {
     localStorage.removeItem(TOKEN_KEY);
     client.clear();
+    forgetReports();
     setToken("");
     setAuthError(msg);
   };
@@ -203,6 +201,7 @@ export function AdminApp() {
           setAuthError(null);
           // Stale cached results from a previous key must not flash in.
           client.clear();
+          forgetReports();
           setToken(key);
         }}
       />
@@ -308,7 +307,7 @@ function Navigation({
       <nav aria-label="Main navigation">
         {GROUPS.map((group) => (
           <div key={group}>
-            <h2>{group}</h2>
+            {group && <h2>{group}</h2>}
             {SECTIONS.filter((s) => s.group === group).map(({ id, icon: Icon, label }) => (
               <a
                 key={id}
@@ -458,6 +457,7 @@ function Shell(props: { token: string; onSignOut: () => void; onUnauthorized: ()
           </footer>
         )}
       </main>
+      <WhatsAppNotice />
     </div>
   );
 }

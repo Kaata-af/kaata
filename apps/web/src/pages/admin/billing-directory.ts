@@ -1,6 +1,7 @@
 import { ADMIN_PRO_UUID, adminProTimestamp } from "./admin-pro-request";
 import { fetchAdmin, type UserRow } from "./api";
 import { fmtDateTimeParts, reportingDay } from "./dates";
+import { normalizeSearch as normalize, phoneDigits } from "./search";
 
 type Summary = {
   account_id: string;
@@ -62,19 +63,6 @@ export function parseBillingIndex(data: { accounts: Summary[] }): BillingIndex {
     index.set(row.account_id, row);
   }
   return index;
-}
-
-function normalize(value: string) {
-  return value
-    .toLowerCase()
-    .replace(/[٠-٩۰-۹]/g, (d) => String(d.charCodeAt(0) % 16))
-    .replace(/[كي]/g, (c) => (c === "ك" ? "ک" : "ی"))
-    .trim();
-}
-function phoneDigits(value: string) {
-  return normalize(value)
-    .replace(/\D/g, "")
-    .replace(/^(?:0093|93|0)(?=\d{9}$)/, "");
 }
 
 function billingRow(

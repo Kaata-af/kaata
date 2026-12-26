@@ -79,10 +79,12 @@ function SiteLanguage({
 }) {
   const location = useLocation();
   const { pathname } = location;
-  const [initial] = useState(() => {
-    const start = IS_ADMIN_HOST ? detectLanguage : visitorLanguage;
-    return siteAddress(window.location).lang ?? start(savedLanguage(), browserLanguages());
-  });
+  const [initial] = useState(
+    () =>
+      // The admin is written in English only, menus and messages included.
+      (IS_ADMIN_HOST ? "en" : siteAddress(window.location).lang) ??
+      visitorLanguage(savedLanguage(), browserLanguages()),
+  );
   const pageLanguage = base ? undefined : ownLanguage(location);
   const choose = useCallback(
     (lang: Lang) => {

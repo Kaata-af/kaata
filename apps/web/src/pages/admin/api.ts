@@ -31,23 +31,6 @@ export class AuthError extends Error {
 
 // ---- /v1/admin/stats ----
 
-// `store_clicks` (deduped like downloads) ships with the store-era backend;
-// optional so a dashboard deployed ahead of that backend still renders — the
-// funnel falls back to the legacy APK-downloads stage when it's absent.
-export type SourceRow = {
-  source: string;
-  visits: number;
-  downloads: number;
-  store_clicks?: number;
-  attributed: number;
-  // Traffic the aggregate REJECTED for this source (operator IPs, bot/preview
-  // user agents) plus the undeduped visit count. Optional for the same
-  // old-backend reason as store_clicks. Without these a campaign scanned only
-  // by the operator reads 0/0/0/0 — identical to a QR nobody ever scanned,
-  // which is how a working QR gets reported as broken.
-  raw_visits?: number;
-  excluded?: number;
-};
 export type LocaleCount = { locale: string; count: number };
 export type SeriesPoint = {
   t: string;
@@ -106,13 +89,7 @@ export type Stats = {
   entries_sum: number;
   customers_sum: number;
   shares_sum: number;
-  visits: number;
-  downloads: number;
-  // Optional for the same old-backend reason as SourceRow.store_clicks.
-  store_clicks?: number;
-  raw_visits: number;
   excluded_installs: number;
-  excluded_visits: number;
   dau: number;
   wau: number;
   mau: number;
@@ -126,19 +103,6 @@ export type Stats = {
   series: SeriesPoint[];
   bucket: string;
   points: number;
-  by_source: SourceRow[];
-  acquisition?: {
-    sources: {
-      source: string;
-      play_clicks: number;
-      app_store_clicks: number;
-      apple_first_downloads?: number | null;
-      android_installs: number;
-      linked_accounts: number;
-    }[];
-    unattributed: number;
-    legacy_ip_estimates: number;
-  };
   // Older activity was stored as UTC dates without times and cannot be
   // accurately reassigned to Kabul days. Optional during backend rollout.
   activity_timezone_since?: string;
@@ -232,7 +196,7 @@ export type UserRow = {
   app_version: string;
   installed_at: string;
   // Optional so a dashboard deployed ahead of the backend that adds it still
-  // renders — same reason as SourceRow.store_clicks. The install time shown
+  // renders — an older backend leaves it out. The install time shown
   // is the earlier of installed_at and first_seen (users-model installTime):
   // installed_at is device-supplied, often empty, and for the oldest
   // installs a back-filled later check-in time.
@@ -352,6 +316,30 @@ export function retryAdminRead(failures: number, error: Error) {
 }
 
 type ReadOptions = { signal?: AbortSignal; timeoutMs?: number };
+
+// The last answer of every report, in memory only: customer data never goes
+// into the browser's storage. The server marks each answer, and when nothing
+// changed it says so in a few bytes instead of sending the report again.
+const remembered = new Map<string, { etag: string; data: object }>();
+const REMEMBERED_REPORTS = 40;
+export function forgetReports() {
+  remembered.clear();
+}
+function remember(key: string, etag: string, data: object) {
+  remembered.delete(key);
+  remembered.set(key, { etag, data });
+  if (remembered.size > REMEMBERED_REPORTS) remembered.delete(remembered.keys().next().value!);
+}
+
+// Turns a report into what a page shows, once per answer. An unchanged report
+// is the same object again, so nothing is worked out or drawn a second time.
+export function derived<T extends object, R>(work: (data: T) => R) {
+  const known = new WeakMap<T, R>();
+  return (data: T): R => {
+    if (!known.has(data)) known.set(data, work(data));
+    return known.get(data)!;
+  };
+}
 export function fetchAdmin<T>(path: string, token: string, options?: ReadOptions): Promise<T>;
 export function fetchAdmin<T>(
   path: string,
@@ -372,17 +360,28 @@ export async function fetchAdmin<T>(
     () => controller.abort(new DOMException("Report timed out", "TimeoutError")),
     timeoutMs,
   );
+  const key = `${token} ${path}`;
+  const last = remembered.get(key);
   try {
     const res = await fetch(`${BACKEND_URL.replace(/\/+$/, "")}${path}`, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(last && { "If-None-Match": last.etag }),
+      },
       cache: "no-store",
       signal: controller.signal,
     });
     if (res.status === 401) throw new AuthError();
+    if (res.status === 304 && last) {
+      remember(key, last.etag, last.data);
+      return last.data as T;
+    }
     if (unavailable.includes(res.status)) return null;
     if (!res.ok) throw new Error(`Server error (${res.status}).`);
     const data = await res.json();
     if (!data || typeof data !== "object") throw new Error("The report was incomplete.");
+    const etag = res.headers?.get("ETag");
+    if (etag) remember(key, etag, data);
     return data as T;
   } finally {
     clearTimeout(timer);
@@ -1083,7 +1082,7 @@ async function writeAdminResponse(
   path: string,
   token: string,
   body: unknown,
-  method: "POST" | "PUT" = "POST",
+  method: "POST" | "PUT" | "DELETE" = "POST",
 ): Promise<Response> {
   let res: Response;
   const form = body instanceof FormData ? body : null;
@@ -1103,8 +1102,13 @@ async function writeAdminResponse(
   return res;
 }
 
-export async function postAdmin<T>(path: string, token: string, body: unknown): Promise<T> {
-  const res = await writeAdminResponse(path, token, body);
+export async function postAdmin<T>(
+  path: string,
+  token: string,
+  body: unknown,
+  method: "POST" | "PUT" | "DELETE" = "POST",
+): Promise<T> {
+  const res = await writeAdminResponse(path, token, body, method);
   if (!res.ok) throw await responseError(res);
   return readJson<T>(res);
 }
@@ -1252,6 +1256,7 @@ export async function saveSponsorProposal(
 // resolves to `null` ("not deployed yet") rather than an error. Fields added
 // after the first deploy are defaulted by `withOutreachDefaults`, so a page
 // deployed ahead of its backend still renders every row.
+const outreachReport = derived(withOutreachDefaults);
 export function useOutreach() {
   const token = useAdminToken();
   return useQuery({
@@ -1262,7 +1267,7 @@ export function useOutreach() {
         unavailable: [404],
         timeoutMs: 45_000,
       });
-      return data === null ? null : withOutreachDefaults(data);
+      return data === null ? null : outreachReport(data);
     },
     enabled: !!token,
   });

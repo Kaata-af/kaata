@@ -39,6 +39,17 @@ export type AdminProStatus = {
   plans: WebProPlan[];
   pending_checkout: boolean;
   payments: AdminProPayment[];
+  // Payments the customer started and did not finish. An older server leaves
+  // both of these out, and cannot cancel a payment either.
+  checkouts?: UnfinishedCheckout[];
+  cancelled_payments?: number;
+};
+export type UnfinishedCheckout = {
+  order_id: string;
+  plan_id: WebProPlan["id"];
+  amount_minor: number;
+  started_at: string;
+  open: boolean;
 };
 export type ManualPaymentDetails = {
   plan_id: WebProPlan["id"];
@@ -119,6 +130,24 @@ function parsePlan(input: unknown): WebProPlan {
     amount_minor: value.amount_minor,
     currency: value.currency,
     duration_months: value.id === "web_pro_monthly" ? 1 : 12,
+  };
+}
+
+function parseCheckout(input: unknown): UnfinishedCheckout {
+  const value = record(input);
+  if (
+    typeof value.order_id !== "string" ||
+    !isAdminProPlanID(value.plan_id) ||
+    !validAmount(value.amount_minor) ||
+    !timestamp(value.started_at)
+  )
+    throw new Error("Invalid unfinished checkout.");
+  return {
+    order_id: value.order_id,
+    plan_id: value.plan_id,
+    amount_minor: value.amount_minor,
+    started_at: value.started_at,
+    open: value.open === true,
   };
 }
 
@@ -230,6 +259,10 @@ export async function getAdminProStatus(
     plans,
     pending_checkout: value.pending_checkout,
     payments: value.payments.map(parseAdminProPayment),
+    ...(typeof value.cancelled_payments === "number"
+      ? { cancelled_payments: value.cancelled_payments }
+      : {}),
+    ...(Array.isArray(value.checkouts) ? { checkouts: value.checkouts.map(parseCheckout) } : {}),
   };
 }
 

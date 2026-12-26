@@ -1,7 +1,12 @@
 ﻿import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { BACKEND_URL } from "../../env";
-import { createAdminLive, liveRefreshDelay, refreshAdminQueries, type AdminLiveState } from "./live";
+import {
+  createAdminLive,
+  liveRefreshDelay,
+  refreshAdminQueries,
+  type AdminLiveState,
+} from "./live";
 
 export function useAdminLive(token: string, onUnauthorized: () => void): AdminLiveState {
   const client = useQueryClient();
@@ -23,8 +28,8 @@ export function useAdminLive(token: string, onUnauthorized: () => void): AdminLi
       onUnauthorized: () => {
         if (active) unauthorizedRef.current();
       },
-      invalidate: () => refreshAdminQueries(client, () => active),
-      refreshDelay: () => liveRefreshDelay(client),
+      invalidate: (topics) => refreshAdminQueries(client, () => active, topics),
+      refreshDelay: (topics) => liveRefreshDelay(client, Date.now(), topics),
     });
     return () => {
       active = false;

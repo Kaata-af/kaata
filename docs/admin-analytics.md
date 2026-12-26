@@ -800,6 +800,16 @@ numbers, notes and the row selection are not, and neither is anything about
 the message language, which lives on the server. The Books list's search,
 order and page are not stored at all.
 
+## Today, product usage and follow-ups
+
+Today (`GET /v1/admin/today`) lists who to write to and why: planned follow-ups, unfinished checkouts, Gold that ends or has ended, unpaid invoices, new Gold customers, and people who went quiet or use a product a lot without Gold. Done, Later and Undo are kept in `operator_tasks`.
+
+Product usage (`GET /v1/admin/product-usage`) counts the accounts that wrote something in Inventory, Roznamcha or Hawala. Stages: new (first use in the last 14 days), active (used in the last 7), quiet (8 to 30 days ago), stopped (longer), tried (one or two days of use, then nothing). Test accounts are left out like everywhere else.
+
+Notes, WhatsApp messages opened from the admin and follow-up dates are stored per account (`customer_notes`, `customer_follow_ups`, migration 151). A WhatsApp note means the chat was opened with that text, not that it was sent. Never keep customer data in browser storage.
+
+Clicks, installs, sign-ups and Gold per link are described in `links.md`.
+
 ## Live updates
 
 The dashboard uses the existing Go `coder/websocket` dependency. PostgreSQL and

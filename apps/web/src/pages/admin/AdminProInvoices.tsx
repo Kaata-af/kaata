@@ -21,6 +21,7 @@ import {
   type PaymentDraft,
 } from "./AdminPaymentFields";
 import { AdminProDocument } from "./AdminProDocument";
+import { CancelledPayments, CancelPayment, UnfinishedCheckouts } from "./AdminCancelPayment";
 import { billingAmount, billingDateLabel, billingMethod, billingPlan } from "./gold-slip";
 import { activationEnd, defaultActivation } from "./gold-activation";
 import { adminProKey, type AdminProStatus } from "./admin-pro";
@@ -230,6 +231,7 @@ export function AdminProInvoices({
   const [uncertain, setUncertain] = useState(false);
   const [preview, setPreview] = useState<BillingDocument | null>(null);
   const [notice, setNotice] = useState("");
+  const [cancelling, setCancelling] = useState<BillingPayment | null>(null);
   const [formError, setFormError] = useState("");
   const titleID = useId();
   const editorHeading = useRef<HTMLHeadingElement>(null);
@@ -486,6 +488,18 @@ export function AdminProInvoices({
             Payment history
           </h3>
           {saveError}
+          {notice && (
+            <p role="status" className={META}>
+              {notice}
+            </p>
+          )}
+          {!!billingStatus.checkouts?.length && (
+            <UnfinishedCheckouts
+              accountID={accountID}
+              checkouts={billingStatus.checkouts}
+              disabled={blocked}
+            />
+          )}
           <History
             query={payments}
             resource="payments"
@@ -510,10 +524,41 @@ export function AdminProInvoices({
                       ? "Opening…"
                       : "View & share receipt"}
                   </Button>
+                  {billingStatus.cancelled_payments !== undefined && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="px-2 text-neutral-600"
+                      disabled={blocked || payments.isError}
+                      aria-label={`Cancel payment ${payment.reference || payment.payment_id}`}
+                      onClick={() => setCancelling(payment)}
+                    >
+                      Cancel
+                    </Button>
+                  )}
                 </li>
               ))}
             </ul>
           </History>
+          {!!billingStatus.cancelled_payments && (
+            <CancelledPayments
+              accountID={accountID}
+              count={billingStatus.cancelled_payments}
+              onRestored={() => setNotice("The payment is back.")}
+              disabled={blocked}
+            />
+          )}
+          {cancelling && (
+            <CancelPayment
+              accountID={accountID}
+              payment={cancelling}
+              onClose={(done) => {
+                setCancelling(null);
+                if (done) setNotice(done);
+              }}
+            />
+          )}
         </>
       ) : (
         <>

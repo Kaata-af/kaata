@@ -378,7 +378,7 @@ export function templateKey(audience: Audience, language: MessageLanguage): stri
 export function slugKey(audience: Audience): string {
   return `slug.${audience}`;
 }
-// Same rule as Campaigns.sanitizeSlug: lowercase, spaces → hyphens, only
+// The names links may have: lowercase, spaces → hyphens, only
 // URL-unreserved characters, 40 max.
 export function sanitizeSlug(value: string): string {
   return value

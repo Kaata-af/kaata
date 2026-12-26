@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { focusManager, QueryClient, QueryObserver } from "@tanstack/react-query";
 import {
+  concerns,
   createAdminLive,
   liveRefreshDelay,
   refreshAdminQueries,
@@ -75,14 +76,14 @@ class Socket implements AdminLiveSocket {
   close() {
     this.closed++;
   }
-  emit(type: string) {
-    this.message?.(JSON.stringify({ t: type }));
+  emit(type: string, topics?: string[]) {
+    this.message?.(JSON.stringify({ t: type, topics }));
   }
 }
 function harness(
   overrides: {
     fetch?: (request: TicketRequest, count: number) => Promise<TicketResponse>;
-    invalidate?: () => Promise<unknown>;
+    invalidate?: (topics: ReadonlySet<string> | null) => Promise<unknown>;
     refreshDelay?: () => number;
     random?: () => number;
     backendUrl?: string;
@@ -103,9 +104,9 @@ function harness(
     onUnauthorized: () => {
       unauthorized++;
     },
-    invalidate: () => {
+    invalidate: (topics) => {
       refreshes++;
-      return overrides.invalidate?.() ?? Promise.resolve();
+      return overrides.invalidate?.(topics) ?? Promise.resolve();
     },
     dependencies: {
       fetchTicket: async (url, request) => {
@@ -573,5 +574,64 @@ test("activity traffic reuses recent revenue and network aggregates", async () =
   stopNetworks();
   stopRevenue();
   stopActivity();
+  client.clear();
+});
+
+test("a refresh gathers the topics of its burst, and an older server means everything", async () => {
+  const seen: (string[] | null)[] = [];
+  const work: ReturnType<typeof deferred<void>>[] = [];
+  const h = harness({
+    invalidate: (topics) => {
+      seen.push(topics && [...topics].sort());
+      work.push(deferred<void>());
+      return work.at(-1)!.promise;
+    },
+  });
+  await flush();
+  const [socket] = h.sockets;
+  socket.emit("ready");
+  socket.emit("invalidate", ["people"]);
+  socket.emit("invalidate", ["money", "people"]);
+  await h.clock.advance(5_000);
+  assert.deepEqual(seen, [["money", "people"]]);
+  // What arrives during a refresh belongs to the next one, and only that.
+  socket.emit("invalidate", ["links"]);
+  work[0].resolve();
+  await flush();
+  await h.clock.advance(5_000);
+  assert.deepEqual(seen.at(-1), ["links"]);
+  work[1].resolve();
+  await flush();
+  socket.emit("invalidate", ["links"]);
+  socket.emit("invalidate");
+  await h.clock.advance(5_000);
+  assert.equal(seen.at(-1), null);
+  h.controller.stop();
+});
+
+test("a topic only reads the reports that it can change", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: 60000 } } });
+  const calls: string[] = [];
+  const stops = ["links", "outreach", "today", "a-new-report"].map((kind) =>
+    new QueryObserver(client, {
+      queryKey: ["admin", kind, "test"],
+      initialData: 1,
+      initialDataUpdatedAt: Date.now() - 1000,
+      queryFn: async () => {
+        calls.push(kind);
+        return 2;
+      },
+    }).subscribe(() => {}),
+  );
+  await refreshAdminQueries(client, () => true, new Set(["links"]));
+  assert.deepEqual(calls.splice(0).sort(), ["a-new-report", "links"]);
+  await refreshAdminQueries(client, () => true, new Set(["customers"]));
+  assert.deepEqual(calls.splice(0).sort(), ["a-new-report", "outreach", "today"]);
+  await refreshAdminQueries(client, () => true);
+  assert.equal(calls.length, 4);
+  assert.equal(concerns("links", new Set(["outreach"])), false);
+  // Names of built-in object members are not reports.
+  assert.equal(concerns("constructor", new Set(["outreach"])), true);
+  stops.forEach((stop) => stop());
   client.clear();
 });

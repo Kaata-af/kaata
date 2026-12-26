@@ -83,6 +83,10 @@ HesabPay's published signature verifier accepts a signature and timestamp, witho
 
 See the official [checkout API](https://docs.hesab.com/api-reference/create-payment-session/), [payment-result guide](https://docs.hesab.com/quickstart/handle-result/), [webhook guide](https://docs.hesab.com/webhooks/overview/), and [signature verifier](https://docs.hesab.com/webhooks/verify-signatures/). The extra callback-token check is Kaata's defensive design, rather than an assertion that the provider signs every payload field.
 
+### Cancelling a payment
+
+In the admin, open the customer under Gold & billing and choose Cancel beside the payment. It works for HesabPay and for payments recorded by hand. Kaata first shows how the Gold period changes. Later payments move forward to fill the gap, a linked invoice is voided or opened again, and the payment leaves revenue, targets and link results. Nothing is deleted: the payment stays under Cancelled payments and can be put back. Kaata never sends money back, so a real refund still happens in HesabPay. The code is `internal/webpro/payment_cancel.go` (migration 149) and `AdminCancelPayment.tsx`.
+
 ## Deployment
 
 Migration `076_web_pro.sql` adds account subscriptions and checkout orders. Deploy the backend before enabling checkout; a missing billing API never blocks the workspace.

@@ -31,8 +31,9 @@ export type AdminLiveDependencies = {
 export type AdminLiveOptions = {
   backendUrl: string;
   token: string;
-  invalidate(): Promise<unknown>;
-  refreshDelay?(): number;
+  // The topics that changed since the last refresh, or null for everything.
+  invalidate(topics: ReadonlySet<string> | null): Promise<unknown>;
+  refreshDelay?(topics: ReadonlySet<string> | null): number;
   onState(state: AdminLiveState): void;
   onUnauthorized(): void;
   dependencies?: Partial<AdminLiveDependencies>;
@@ -42,24 +43,62 @@ function isInsight(kind: unknown) {
   return kind === "revenue" || kind === "big-networks";
 }
 
-export async function refreshAdminQueries(client: QueryClient, isActive: () => boolean) {
+// What each topic of internal/admin/live.go can change. A report that is not
+// listed here refreshes with every topic, so a new one is never left behind.
+const TOPICS: Record<string, readonly string[]> = {
+  stats: ["people", "links", "ledger"],
+  activity: ["people"],
+  "day-comparison": ["people"],
+  growth: ["people"],
+  users: ["people", "ledger", "money"],
+  "web-usage": ["people"],
+  "feature-usage": ["ledger"],
+  "product-usage": ["ledger", "customers", "money"],
+  "big-networks": ["ledger", "people"],
+  links: ["links", "people", "money"],
+  "link-clicks": ["links"],
+  revenue: ["money"],
+  "billing-index": ["money"],
+  "web-pro": ["money"],
+  today: ["people", "ledger", "money", "customers", "outreach", "promotions"],
+  customer: ["people", "ledger", "money", "customers", "outreach"],
+  "customer-messages": ["outreach"],
+  outreach: ["people", "ledger", "outreach", "customers"],
+  "account-ads": ["promotions"],
+  "gold-sales-contact": ["money"],
+  "sponsor-analytics": ["promotions"],
+  "sponsor-placement": ["promotions"],
+  "sponsor-proposals": ["promotions"],
+};
+export function concerns(kind: unknown, topics: ReadonlySet<string> | null) {
+  const known = typeof kind === "string" && Object.hasOwn(TOPICS, kind) ? TOPICS[kind] : null;
+  return !topics || !known || known.some((topic) => topics.has(topic));
+}
+
+export async function refreshAdminQueries(
+  client: QueryClient,
+  isActive: () => boolean,
+  topics: ReadonlySet<string> | null = null,
+) {
   if (!isActive()) return;
   // Match polling: don't keep re-reading reports in a background tab.
   // Mark them stale so React Query catches up when the tab becomes visible.
   const filters = { queryKey: ["admin"], type: "active" as const };
+  const changed = ({ queryKey }: Query) => concerns(queryKey[1], topics);
   if (!focusManager.isFocused()) {
-    await client.invalidateQueries({ ...filters, refetchType: "none" });
+    await client.invalidateQueries({ ...filters, predicate: changed, refetchType: "none" });
     return;
   }
   // Overview also shows these aggregates. A burst of app check-ins refreshes
   // the activity chart every five seconds, but doesn't need to rescan every
   // membership and payment each time. Polling, midnight and edits bypass this.
   const now = Date.now();
-  const predicate = ({ queryKey, state }: Query) =>
-    !isInsight(queryKey[1]) ||
-    state.status !== "success" ||
-    state.isInvalidated ||
-    now - state.dataUpdatedAt >= 30_000;
+  const predicate = (query: Query) =>
+    changed(query) &&
+    (!isInsight(query.queryKey[1]) ||
+      query.state.status !== "success" ||
+      query.state.isInvalidated ||
+      now - query.state.dataUpdatedAt >= 30_000);
   const inFlight = new Set(
     client.getQueryCache().findAll({ ...filters, predicate, fetchStatus: "fetching" }),
   );
@@ -84,16 +123,25 @@ const FALLBACK_RETRY_DELAY = 60_000;
 // A stream of visits should not download the entire directory every five
 // seconds. Reuse recent expensive reads, always scheduling a trailing refresh
 // even if no more changes arrive. Direct edits and midnight bypass this timer.
-export function liveRefreshDelay(client: QueryClient, now = Date.now()) {
-  const reports = client.getQueryCache().findAll({ queryKey: ["admin"], type: "active" });
-  if (!reports.length) return COALESCE_DELAY;
+export function liveRefreshDelay(
+  client: QueryClient,
+  now = Date.now(),
+  topics: ReadonlySet<string> | null = null,
+) {
+  const reports = client
+    .getQueryCache()
+    .findAll({ queryKey: ["admin"], type: "active" })
+    .filter(({ queryKey }) => concerns(queryKey[1], topics));
+  if (!reports.length) return topics ? 30_000 : COALESCE_DELAY;
   let delay = 30_000;
   for (const { queryKey, state } of reports) {
     const kind = queryKey[1];
+    // As long as the server keeps its own answer (internal/admin/cache.go):
+    // asking sooner brings the same one back.
     const reuse =
-      kind === "users" || isInsight(kind)
+      kind === "users" || kind === "outreach" || kind === "product-usage" || isInsight(kind)
         ? 30_000
-        : kind === "stats" || kind === "growth"
+        : kind === "stats" || kind === "growth" || kind === "today"
           ? 15_000
           : 0;
     if (!reuse || state.status !== "success" || state.isInvalidated) return COALESCE_DELAY;
@@ -152,6 +200,7 @@ export function createAdminLive(options: AdminLiveOptions): { stop(): void } {
   let refreshAt = 0;
   let refreshing = false;
   let dirty = false;
+  let topics: Set<string> | null = new Set();
 
   function setState(next: AdminLiveState) {
     if (!stopped && state !== next) {
@@ -195,10 +244,15 @@ export function createAdminLive(options: AdminLiveOptions): { stop(): void } {
 
   // A leading deadline coalesces a burst without postponing forever under a
   // steady stream. Events during a fetch schedule one trailing refresh.
-  function requestRefresh(delay = options.refreshDelay?.() ?? COALESCE_DELAY) {
+  function requestRefresh(changed: unknown, now?: number) {
     if (stopped) return;
+    // An older server does not say what changed, so everything did.
+    if (Array.isArray(changed) && changed.every((topic) => typeof topic === "string")) {
+      for (const topic of changed) topics?.add(topic);
+    } else topics = null;
     dirty = true;
     if (refreshing) return;
+    const delay = now ?? options.refreshDelay?.(topics) ?? COALESCE_DELAY;
     // Switching from Users to Activity or reconnecting can bring a pending
     // refresh forward. Subsequent messages never push the deadline back.
     const deadline = Date.now() + delay;
@@ -214,13 +268,15 @@ export function createAdminLive(options: AdminLiveOptions): { stop(): void } {
     if (stopped || !dirty) return;
     dirty = false;
     refreshing = true;
+    const changed = topics;
+    topics = new Set();
     try {
-      await options.invalidate();
+      await options.invalidate(changed);
     } catch {
       /* HTTP queries own their error UI and polling retry. */
     } finally {
       refreshing = false;
-      if (!stopped && dirty) requestRefresh();
+      if (!stopped && dirty) requestRefresh([]);
     }
   }
 
@@ -313,10 +369,10 @@ export function createAdminLive(options: AdminLiveOptions): { stop(): void } {
           setState("live");
           // Initial mount already loads the selected report. Reconnects need
           // a catch-up read because updates may have been missed while offline.
-          if (attempt > 1) requestRefresh(0);
+          if (attempt > 1) requestRefresh(null, 0);
         } else if (ready && message.t === "invalidate") {
           resetHeartbeat(attempt);
-          requestRefresh();
+          requestRefresh("topics" in message ? message.topics : null);
         } else if (message.t === "ping") {
           if (ready) resetHeartbeat(attempt);
           try {

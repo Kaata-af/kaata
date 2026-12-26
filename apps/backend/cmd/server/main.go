@@ -571,6 +571,7 @@ func main() {
 		pr.Get("/v1/admin/today", adminH.Today)
 		pr.Get("/v1/admin/product-usage", adminH.ProductUsage)
 		pr.Post("/v1/admin/customers/task", adminH.Task)
+		pr.Get("/v1/admin/customers/messages", adminH.CustomerMessages)
 		pr.Get("/v1/admin/customers/{account_id}", adminH.Customer)
 		pr.Post("/v1/admin/customers/{account_id}/notes", adminH.CustomerNote)
 		pr.Delete("/v1/admin/customers/{account_id}/notes/{note_id}", adminH.DeleteCustomerNote)
