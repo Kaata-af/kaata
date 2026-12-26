@@ -73,6 +73,7 @@ import { CustomerRows, type CustomerRowsProps } from "../components/CustomerRows
 import { HomeBalanceSummary } from "../components/HomeBalanceSummary";
 import { HomeBalanceFilterSwipe } from "../components/HomeBalanceFilterSwipe";
 import { HomePersonalBackupOffer } from "../components/HomePersonalBackupOffer";
+import { HomeSafetyLine } from "../components/HomeSafetyLine";
 import { HomeFriendsSection } from "../components/HomeFriendsSection";
 import { SettledAccountsSection } from "../components/SettledAccountsSection";
 import { PeopleSearchSection } from "../components/PeopleSearchSection";
@@ -3175,6 +3176,11 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                                   !selecting
                                 }
                               />
+                              {canOfferPersonalBackup &&
+                              activeVaultId &&
+                              visibleAllPeople.length > 0 ? (
+                                <HomeSafetyLine key={summaryScopeKey} vault={activeVaultId} />
+                              ) : null}
                               {canOfferPersonalBackup && activeVaultId ? (
                                 <HomePersonalBackupOffer
                                   key={JSON.stringify([activeAccountId, activeVaultId, caps.role])}

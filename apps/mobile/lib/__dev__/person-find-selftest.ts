@@ -837,6 +837,7 @@ const componentMocks: Record<string, any> = {
   HomeBalanceSummary: { HomeBalanceSummary: "HomeBalanceSummary" },
   HomeFriendsSection: { HomeFriendsSection: "HomeFriendsSection" },
   HomePersonalBackupOffer: { HomePersonalBackupOffer: "HomePersonalBackupOffer" },
+  HomeSafetyLine: { HomeSafetyLine: "HomeSafetyLine" },
   HomeBalanceFilterSwipe: { HomeBalanceFilterSwipe: "HomeBalanceFilterSwipe" },
   HomeFilterPopover: { HomeFilterPopover: "HomeFilterPopover" },
   SettledAccountsSection: { SettledAccountsSection: "SettledAccountsSection" },

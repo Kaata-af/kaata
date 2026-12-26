@@ -4,6 +4,7 @@ import { listLocalBackups } from "./db-backup";
 import { getDb, getSessionAccountIdSync } from "./db-tx";
 import { resolveAccountIdCandidates } from "./effective-account";
 import { retryHawalas } from "./hawala-sync";
+import type { PersonalCloudProviderId, PersonalCloudStatus } from "./personal-cloud-backup";
 import { syncOnce } from "./sync";
 import { syncTab } from "./tabs/sync";
 import { syncTransactions } from "./transaction-sync";
@@ -11,6 +12,7 @@ import { syncTransactions } from "./transaction-sync";
 type CloudVault = { id: string; name: string; lastPushAt: number | null; pending: boolean };
 type CloudVaultRow = Omit<CloudVault, "pending"> & {
   pending: number;
+  lastPullAt: number | null;
   transactionsPending: number;
   cashPending: number;
   archived: number;
@@ -29,13 +31,26 @@ export class BackupSyncError extends Error {
   }
 }
 
-async function cloudVaults(session: SessionSnapshot): Promise<CloudVaultRow[]> {
+/** Where the active Kaata is saved besides this phone. */
+export type KaataSafety =
+  | { kind: "cloud"; at: number }
+  | { kind: "waiting" }
+  | { kind: "personal"; at: number; destination: PersonalCloudProviderId }
+  | { kind: "personalWaiting" }
+  | { kind: "personalPaused" }
+  | { kind: "phone" };
+
+async function cloudVaults(
+  session: SessionSnapshot,
+  only: string | null = null,
+): Promise<CloudVaultRow[]> {
   const candidates = JSON.stringify(await resolveAccountIdCandidates(session.accountId));
   return applyForCurrentSession(session, async () => {
     const db = await getDb();
     const rows = await db.getAllAsync<CloudVaultRow>(
       `WITH mine(account_id) AS (SELECT value FROM json_each(?))
-       SELECT v.id, v.name, s.last_push_at AS lastPushAt, v.archived_at IS NOT NULL AS archived,
+       SELECT v.id, v.name, s.last_push_at AS lastPushAt,
+              s.last_pull_at AS lastPullAt, v.archived_at IS NOT NULL AS archived,
               (EXISTS (SELECT 1 FROM book_transactions b WHERE b.vault_id=v.id
                        AND b.account_id IN ('',?) AND b.pending IS NOT NULL)
                OR EXISTS (SELECT 1 FROM book_inventory b WHERE b.vault_id=v.id
@@ -55,10 +70,11 @@ async function cloudVaults(session: SessionSnapshot): Promise<CloudVaultRow[]> {
                OR EXISTS (SELECT 1 FROM customer_credit_limit_notifications n
                            WHERE n.vault_id=v.id AND n.sync_pending<>0)) AS pending
          FROM vaults v LEFT JOIN sync_state s ON s.vault_id=v.id
-        WHERE EXISTS (SELECT 1 FROM vault_members_mirror m JOIN mine a ON a.account_id=m.account_id
+        WHERE (EXISTS (SELECT 1 FROM vault_members_mirror m JOIN mine a ON a.account_id=m.account_id
                        WHERE m.vault_id=v.id AND m.accepted_at IS NOT NULL AND m.revoked_at IS NULL)
            OR ((v.account_id=? OR v.account_id IS NULL) AND NOT EXISTS (
-                 SELECT 1 FROM vault_members_mirror m WHERE m.vault_id=v.id))
+                 SELECT 1 FROM vault_members_mirror m WHERE m.vault_id=v.id)))
+          AND (? IS NULL OR v.id=?)
         ORDER BY archived, v.name COLLATE NOCASE, v.id`,
       candidates,
       session.accountId,
@@ -66,6 +82,8 @@ async function cloudVaults(session: SessionSnapshot): Promise<CloudVaultRow[]> {
       session.accountId,
       session.accountId,
       session.accountId,
+      only,
+      only,
     );
     // A refused or conflicting transaction still needs review on this phone.
     // A successful tally push alone cannot make its backup complete.
@@ -74,6 +92,32 @@ async function cloudVaults(session: SessionSnapshot): Promise<CloudVaultRow[]> {
       pending: row.pending || row.transactionsPending || row.cashPending,
     }));
   });
+}
+
+/** Null when it can't be told, so Home says nothing rather than a guess. */
+export async function readKaataSafety(vaultId: string): Promise<KaataSafety | null> {
+  const session = await captureCurrentSession();
+  if (session.accountId !== getSessionAccountIdSync()) return null;
+  if (session.jwt && session.accountId) {
+    const vault = (await cloudVaults(session, vaultId))[0];
+    if (!vault) return null;
+    // Members who only read never send anything. With nothing waiting here,
+    // the last time this phone heard from the server counts just as well.
+    const at = Math.max(vault.lastPushAt ?? 0, vault.lastPullAt ?? 0);
+    return vault.pending || !at ? { kind: "waiting" } : { kind: "cloud", at };
+  }
+  const { readPersonalCloudBackupStatuses } = await import("./personal-cloud-backup");
+  const personal = Object.entries(await readPersonalCloudBackupStatuses()) as [
+    PersonalCloudProviderId,
+    PersonalCloudStatus,
+  ][];
+  const saved = personal
+    .filter(([, status]) => status.savedAt && !status.pending)
+    .sort(([, a], [, b]) => b.savedAt! - a.savedAt!)[0];
+  if (personal.length && personal.every(([, status]) => status.error === "reconnect"))
+    return { kind: "personalPaused" };
+  if (saved) return { kind: "personal", at: saved[1].savedAt!, destination: saved[0] };
+  return { kind: personal.length ? "personalWaiting" : "phone" };
 }
 
 export async function readBackupStatus(): Promise<BackupStatus> {

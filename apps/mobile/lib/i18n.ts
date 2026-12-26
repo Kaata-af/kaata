@@ -306,7 +306,7 @@ const en = {
   // sentence used to be duplicated on the Google and Apple cards.
   "onboardingMode.account.label": "With an account",
   "onboardingMode.account.body":
-    "Back up your kaatas and restore them on another phone. People can find your account; you can turn this off in Account settings.",
+    "Your accounts are also kept in Kaata Cloud. If this phone is lost or breaks, sign in on another one and they come back. People can find your account; you can turn this off in Account settings.",
   "onboardingMode.google.title": "Sign in with Google",
   "onboardingMode.apple.title": "Sign in with Apple",
   "onboardingMode.offline.label": "Ninja mode",
@@ -638,6 +638,12 @@ const en = {
   "person.settle.notZero": "Balance must be zero to settle.",
   "person.hawalaUnsent":
     "A hawala with this customer isn't sent yet. Open Hawala to send or remove it.",
+  "home.safety.cloud": "Safe in Kaata Cloud · {when}",
+  "home.safety.saving": "Saving to Kaata Cloud…",
+  "home.safety.offline": "Saved on this phone. It goes to Kaata Cloud when you're online.",
+  "home.safety.slow": "Some entries aren't in Kaata Cloud yet",
+  "home.safety.personal": "Backed up to {destination} · {when}",
+  "home.safety.phone": "Only on this phone. Set up a backup",
   "home.lostHawalas.title": "Hawalas that weren't accepted",
   "home.lostHawalas.body":
     "You no longer have access to this kaata's Daybook. These hawalas don't count in any balance. Give the owner their details before you remove them.",
@@ -3480,7 +3486,7 @@ const fa: Partial<Record<Key, string>> = {
   "onboardingMode.subtitle": "روش نگهداری حساب‌های‌تان را انتخاب کنید.",
   "onboardingMode.account.label": "با حساب",
   "onboardingMode.account.body":
-    "از کاتاهای‌تان نسخهٔ پشتیبان بگیرید و روی تلفون دیگر برگردانید. دیگران می‌توانند حساب شما را پیدا کنند؛ می‌توانید این گزینه را در تنظیمات حساب خاموش کنید.",
+    "حساب‌های‌تان در فضای ابری کاته هم نگهداری می‌شود. اگر این تلفون گم یا خراب شود، روی تلفون دیگر وارد شوید و همه برمی‌گردد. دیگران می‌توانند حساب شما را پیدا کنند؛ می‌توانید این گزینه را در تنظیمات حساب خاموش کنید.",
   "onboardingMode.google.title": "ورود با گوگل",
   "onboardingMode.apple.title": "ورود با اپل",
   "onboardingMode.offline.label": "حالت نینجا",
@@ -3791,6 +3797,13 @@ const fa: Partial<Record<Key, string>> = {
   "person.settle.notZero": "برای تصفیه، باقی‌مانده باید صفر باشد.",
   "person.hawalaUnsent":
     "یک حوالهٔ این مشتری هنوز فرستاده نشده است. برای فرستادن یا حذف آن، صفحهٔ حواله را باز کنید.",
+  "home.safety.cloud": "محفوظ در فضای ابری کاته، {when}",
+  "home.safety.saving": "در حال ذخیره در فضای ابری کاته…",
+  "home.safety.offline":
+    "روی همین گوشی ذخیره شد. وقتی به اینترنت وصل شوید، به فضای ابری کاته می‌رود.",
+  "home.safety.slow": "بعضی ثبت‌ها هنوز در فضای ابری کاته نیست",
+  "home.safety.personal": "پشتیبان در {destination}، {when}",
+  "home.safety.phone": "فقط روی همین گوشی است. پشتیبان‌گیری را تنظیم کنید",
   "home.lostHawalas.title": "حواله‌هایی که قبول نشدند",
   "home.lostHawalas.body":
     "شما دیگر به روزنامچهٔ این کاتا دسترسی ندارید. این حواله‌ها در هیچ حسابی شامل نیستند. پیش از حذف، جزئیات آن‌ها را به مالک کاتا بدهید.",
@@ -6321,7 +6334,7 @@ const ps: Record<Key, string> = {
   "onboardingMode.subtitle": "غوره کړئ چې خپل حسابونه څنګه خوندي کړئ او لاسرسی ورته ولرئ.",
   "onboardingMode.account.label": "له کارن حساب سره",
   "onboardingMode.account.body":
-    "د خپلو کاټو شاتړ واخلئ او په بل ټیلیفون کې یې بېرته راوړئ. خلک ستاسو حساب موندلی شي؛ دا د حساب په امستنو کې بندولی شئ.",
+    "ستاسو حسابونه د کاته په کلاوډ کې هم ساتل کېږي. که دا ټیلیفون ورک یا خراب شي، په بل ټیلیفون کې ننوځئ او ټول بېرته راځي. خلک ستاسو حساب موندلی شي؛ دا د حساب په امستنو کې بندولی شئ.",
   "onboardingMode.google.title": "د Google له لارې ننوځئ",
   "onboardingMode.apple.title": "د Apple له لارې ننوځئ",
   "onboardingMode.offline.label": "د نینجا حالت",
@@ -7241,6 +7254,13 @@ const ps: Record<Key, string> = {
   "person.settle.notZero": "د تصفیې لپاره باید پاتې حساب صفر وي.",
   "person.hawalaUnsent":
     "د دې پېرېدونکي یوه حواله لا نه ده لېږل شوې. د لېږلو یا لرې کولو لپاره یې د حوالې پاڼه پرانیزئ.",
+  "home.safety.cloud": "د کاته په کلاوډ کې خوندي، {when}",
+  "home.safety.saving": "د کاته په کلاوډ کې خوندي کېږي…",
+  "home.safety.offline":
+    "په همدې ټیلیفون کې خوندي شو. کله چې انټرنېټ ته ونښلئ، د کاته کلاوډ ته ځي.",
+  "home.safety.slow": "ځینې ثبتونه لا د کاته په کلاوډ کې نه دي",
+  "home.safety.personal": "په {destination} کې شاتړ، {when}",
+  "home.safety.phone": "یوازې په همدې ټیلیفون کې دي. شاتړ جوړ کړئ",
   "home.lostHawalas.title": "هغه حوالې چې ونه منل شوې",
   "home.lostHawalas.body":
     "تاسو نور د دې کاټې ورځني دفتر ته لاسرسی نه لرئ. دا حوالې په هېڅ حساب کې نه شمېرل کېږي. له لرې کولو مخکې یې معلومات د کاټې خاوند ته ورکړئ.",

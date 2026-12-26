@@ -33,7 +33,7 @@ const SYNC_REFRESH_MS = 30_000;
 
 // Each foreground interval owns its requests. A background/close/reopen edge
 // invalidates the old interval even when its SQLite read cannot be cancelled.
-function startForegroundRefresh(
+export function startForegroundRefresh(
   read: (isCurrent: () => boolean) => Promise<void>,
   cadence: number,
 ): () => void {

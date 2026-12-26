@@ -29,6 +29,7 @@ async function main() {
     INSERT INTO tab_outbox VALUES ('tab','joined');
   `);
   let account: string | null = "me";
+  let personal: Record<string, object> = {};
   let online = true;
   let uploads = false;
   let calls = 0,
@@ -72,6 +73,7 @@ async function main() {
       },
     },
     "./hawala-sync": { retryHawalas: () => retries++ },
+    "./personal-cloud-backup": { readPersonalCloudBackupStatuses: async () => personal },
     "./transaction-sync": {
       syncTransactions: async (vault: string, includeCash: boolean) => {
         if (uploads)
@@ -102,6 +104,9 @@ async function main() {
     ],
   });
 
+  assert.deepEqual(await status.readKaataSafety("owned"), { kind: "waiting" });
+  assert.equal(await status.readKaataSafety("removed"), null, "Only a kaata this member can open");
+
   online = false;
   await assert.rejects(status.syncBackupNow(), { code: "offline" });
   assert.equal(calls, 0);
@@ -119,6 +124,16 @@ async function main() {
     ),
   );
   assert.deepEqual(transactionCalls, []);
+  const safe = await status.readKaataSafety("owned");
+  assert.equal(safe?.kind, "cloud");
+  assert.ok(safe?.kind === "cloud" && safe.at > 30);
+  db.exec("UPDATE sync_state SET last_push_at=NULL, last_pull_at=40 WHERE vault_id='joined'");
+  assert.deepEqual(
+    await status.readKaataSafety("joined"),
+    { kind: "cloud", at: 40 },
+    "A member who only reads has nothing to send",
+  );
+  db.exec("UPDATE sync_state SET last_push_at=50 WHERE vault_id='joined'");
   db.exec(`INSERT INTO book_transactions VALUES
     ('owned','other','private draft',NULL), ('owned','me',NULL,NULL),
     ('removed','me','purchase',NULL), ('joined','me','sale',NULL)`);
@@ -162,6 +177,17 @@ async function main() {
     localBackupAt: 123,
     vaults: [],
   });
+  assert.deepEqual(await status.readKaataSafety("owned"), { kind: "phone" });
+  personal = { googleDrive: {} };
+  assert.deepEqual(await status.readKaataSafety("owned"), { kind: "personalWaiting" });
+  personal = { googleDrive: { savedAt: 5 }, icloudDrive: { savedAt: 9, pending: true } };
+  assert.deepEqual(await status.readKaataSafety("owned"), {
+    kind: "personal",
+    at: 5,
+    destination: "googleDrive",
+  });
+  personal = { googleDrive: { savedAt: 5, error: "reconnect" } };
+  assert.deepEqual(await status.readKaataSafety("owned"), { kind: "personalPaused" });
   db.close();
   console.log(
     "PASS backup status: account scope, confirmed upload dates, pending queues and offline no-op",
