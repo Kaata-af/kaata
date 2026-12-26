@@ -14,6 +14,8 @@ import { getCurrentCurrencyCode } from "../lib/currency";
 import { rowDir, textDir, trackingSafe, useIsRTL } from "../lib/direction";
 import { fonts, sansLineHeight } from "../lib/fonts";
 import { formatAmount, formatTimestamp } from "../lib/format";
+import { ltrIsolate } from "../lib/bidi";
+import { fromMinorUnits } from "../lib/money";
 import { t } from "../lib/i18n";
 import { radius } from "../lib/tokens";
 import type { TabEntryMeta } from "../lib/tabs/types";
@@ -68,6 +70,9 @@ export const EntryRow = memo(function EntryRow(props: {
   entry: Entry;
   stockVaultId?: string | null;
   attachment?: import("../lib/use-tally-attachments").AttachmentButton;
+  // What was left on the account after this tally, in cents. Omitted when it is
+  // not known, or the tally does not count.
+  leftMinor?: number;
   // Omitted for a viewer (read-only) — tap-and-hold opens the edit/delete sheet.
   onLongPress?: (entry: Entry) => void;
   // Who wrote / last changed this tally. Undefined in a SOLO kaata, where the
@@ -449,6 +454,15 @@ export const EntryRow = memo(function EntryRow(props: {
                 </View>
               )
             ) : null}
+            {props.leftMinor !== undefined && !excluded ? (
+              <Text style={[styles.left, textDir(isRTL)]}>
+                {props.leftMinor === 0
+                  ? t("entry.left.settled")
+                  : t(props.leftMinor > 0 ? "entry.left.theyOwe" : "entry.left.youOwe", {
+                      amount: ltrIsolate(formatAmount(fromMinorUnits(Math.abs(props.leftMinor)))),
+                    })}
+              </Text>
+            ) : null}
             {/* The full story, only once the row is open. Rendered even when the
               chip is absent — a tally you wrote that nobody else has touched
               still answers "who wrote this" when you ask it directly, and on a
@@ -791,6 +805,13 @@ const styles = StyleSheet.create({
   // provenance, not content, and it must never out-weigh the note it sits
   // under. Every meta line (added by, reviewed by, the rejection reason and
   // hint) shares it and starts at the script's start edge.
+  left: {
+    marginTop: 2,
+    fontSize: 12,
+    fontFamily: fonts.sansRegular,
+    color: colors.textSubtle,
+    lineHeight: sansLineHeight(12, 17),
+  },
   byLine: {
     marginTop: 6,
     fontSize: 12,

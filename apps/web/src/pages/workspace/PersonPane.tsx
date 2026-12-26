@@ -372,6 +372,7 @@ export function PersonPane({
           peers={peers}
           ledger={ledger}
           entries={entries}
+          balances={balances}
           actions={docked ? entryActions : undefined}
           onDeleted={(saved) => {
             onNoteSettled();

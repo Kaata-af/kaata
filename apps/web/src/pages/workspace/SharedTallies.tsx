@@ -12,7 +12,7 @@ import {
 import { Input } from "../../components/ui/input";
 import { DateTimeField } from "./DateField";
 import { MetalWeight } from "./MetalWeight";
-import { metalUnitLabel } from "../../lib/mobile-domain";
+import { leftAfterEach, metalUnitLabel } from "../../lib/mobile-domain";
 import { refreshWebProDisplays, WebProAccess } from "./WebPro";
 import { SelectField } from "../../components/ui/select-field";
 import { useToast } from "../../components/Toast";
@@ -39,6 +39,7 @@ import { InventoryModuleVisible } from "./use-inventory";
 import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
 import { workspaceCopy } from "./copy";
 import { AmountLabel, Button, CardAmount, Icon } from "./WorkspaceUI";
+import { EntryLeft } from "./EntryLeft";
 import { EditNoteButton, EntryNote, HawalaHistoryAccess, type TransferPeers } from "./EntryNote";
 import {
   CURRENCIES,
@@ -441,6 +442,17 @@ export function SharedTallies({
   ];
   const throughSeq = Math.max(0, ...(selected?.settlements ?? []).map((item) => item.through_seq));
   const history = selected ? sharedPeriodHistory(selected) : [];
+  const left = leftAfterEach(
+    history.flatMap((item) => (item.kind === "entry" ? [item.entry] : [])),
+    Number(minorUnits(financial)),
+    (entry) =>
+      entry.kind === "void" ||
+      entry.voided_by_entry_id != null ||
+      (entry.status !== "accepted" && entry.status !== "recorded")
+        ? null
+        : Number(minorUnits(entry.amount)) *
+          ((entry.direction === "a_to_b" ? "a" : "b") === tab!.you ? 1 : -1),
+  );
   const media = useMediaHistory(
     ledger.vault_id,
     "shared",
@@ -848,6 +860,7 @@ export function SharedTallies({
                         <small>{metalUnitLabel(tab!.currency)}</small>
                       </bdi>
                     </strong>
+                    <EntryLeft minor={left.get(entry.id)} />
                     <div className="entry-history-tools">
                       <span
                         className="shared-status"

@@ -120,11 +120,15 @@ import {
   getPersonNoteHistory,
   type PersonNoteDetails,
 } from "../../lib/person-note";
-import { balanceContribution, countsTowardBalance } from "../../lib/export/shared-record";
+import {
+  balanceContribution,
+  countsTowardBalance,
+  recordedAmount,
+} from "../../lib/export/shared-record";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../../lib/direction";
 import { fonts } from "../../lib/fonts";
 import { formatAmount, formatDate } from "../../lib/format";
-import { sumAmounts } from "../../lib/money";
+import { sumAmounts, toMinorUnits } from "../../lib/money";
 import { getEntryActionLabels, useEntryActionPreset } from "../../lib/entry-action-labels";
 import { entryRecordedAt } from "../../lib/entry-date";
 import { getReducedMotion } from "../../lib/reduced-motion";
@@ -192,6 +196,7 @@ import { TabApiError, TabInputError, TabReviewFinalError } from "../../lib/tabs/
 import { applyEventMutex } from "../../lib/projection";
 import type { TabLink, TabSettlement } from "../../lib/tabs/types";
 import { afterSharedSettlement, sharedHistory, visibleTally } from "../../lib/tabs/chapters";
+import { leftAfterEach } from "../../lib/running-balance";
 import { icon, radius, TOUCH_MIN, typography } from "../../lib/tokens";
 import { useActiveVaultWriteCaps, useTallyNoteAccess } from "../../lib/use-vault-role";
 import { useMembersCount } from "../../lib/use-vault-summary";
@@ -1312,6 +1317,30 @@ export default function PersonDetailScreen() {
     },
     [boundaries],
   );
+  // Under each tally, what was left after it. The whole account counts here, in
+  // the order of the full history, whatever the list shows at the moment.
+  const leftAfter = useMemo(() => {
+    const all = new Map<string, number>();
+    for (const period of currencyPeriods) {
+      if (period.person.tab_unsynced === 1) continue;
+      const rows = period.entries.filter(visibleTally);
+      const items = period.financialTab
+        ? sharedHistory(
+            rows,
+            period.sharedSettlements,
+            period.financialTab.tab_id,
+            timelineSettlements(period),
+          )
+        : withLocalMarkers(rows, period.boundaries);
+      for (const [entry, left] of leftAfterEach(
+        items.flatMap((item) => (item.kind === "entry" ? [item.entry] : [])),
+        toMinorUnits(period.person.balance),
+        (row) => (countsTowardBalance(row) ? toMinorUnits(recordedAmount(row)) : null),
+      ))
+        all.set(entry, left);
+    }
+    return all;
+  }, [currencyPeriods, withLocalMarkers]);
   // Expanding history uses this same timeline. Search and view filters always
   // span settled chapters without changing balances or stored records.
   const allHistoryItems = useMemo<FinancialHistoryItem[]>(() => {
@@ -3294,6 +3323,7 @@ export default function PersonDetailScreen() {
                     : toggleSelection
                   : undefined
               }
+              leftMinor={leftAfter.get(entry.id)}
               attribution={attribution.get(entry.id)}
               tab={entry.tab}
               selfAccountId={getAccountIdSync()}

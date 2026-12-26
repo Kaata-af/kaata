@@ -577,7 +577,8 @@ const mocks: Record<string, any> = {
     formatAmount: (amount: number) => `amount:${Math.abs(amount)}`,
     formatDate: () => "fixture date",
   },
-  "../../lib/money": { sumAmounts },
+  "../../lib/money": require("../money"),
+  "../../lib/running-balance": require("../running-balance"),
   "../../lib/entry-action-labels": {
     useEntryActionPreset: () => entryActionPreset,
     getEntryActionLabels: (preset: EntryActionPreset) =>
@@ -4011,6 +4012,64 @@ async function settledTallyHistoryTests() {
   await toggleHistory();
   assert.deepEqual(new Set(rowIds()), new Set(recipientIds));
   assert.equal(sharedActions.length, 0, "observing a clearance never posts a financial action");
+  unmount();
+
+  // What was left after each tally ends at the balance on top of the page, and
+  // it is zero where the account was settled.
+  const leftRows = () =>
+    Object.fromEntries(
+      tallies().map((row) => [
+        row.props.entry.id,
+        row.props.leftMinor === undefined ? null : row.props.leftMinor / 100,
+      ]),
+    );
+  fixture();
+  await flush();
+  assert.deepEqual(leftRows(), { "new-rice": 3, "new-tea": 5 });
+  await toggleHistory();
+  assert.deepEqual(leftRows(), { "new-rice": 3, "new-tea": 5, "old-cash": 0, "old-rice": 10 });
+  query("rice");
+  await flush();
+  assert.deepEqual(leftRows(), { "new-rice": 3, "old-rice": 10 }, "a search changes no figure");
+  unmount();
+  fixture();
+  person.balance = 4;
+  await flush();
+  assert.ok(
+    Object.values(leftRows()).every((left) => left === null),
+    "no figure when the tallies do not add up to the balance",
+  );
+  unmount();
+  fixture();
+  person = {
+    ...person,
+    currency: "AFN",
+    currency_balances: [
+      { ...person, currency: "AFN" },
+      { ...person, currency: "USD", balance: -4 },
+    ],
+  };
+  entries.push(
+    { ...tally("usd-paid", "paid back", 7, 350, undefined, "payment"), currency: "USD" },
+    { ...tally("usd-first", "dollars", 3, 90), currency: "USD" },
+  );
+  currencyPeriods.set("USD", { settlement: { count: 0, lastSettledAtMs: null }, boundaries: [] });
+  await flush();
+  const mixed = leftRows();
+  assert.deepEqual(
+    [mixed["new-rice"], mixed["new-tea"], mixed["usd-paid"], mixed["usd-first"]],
+    [3, 5, -4, 3],
+    "every currency has its own figures",
+  );
+  unmount();
+  fixture(true);
+  person.balance = 0;
+  await flush();
+  assert.deepEqual(
+    leftRows(),
+    { "rejected-rice": null, "new-tea": null, "old-cash": 0, "old-rice": 10 },
+    "a tally that does not count yet has no figure",
+  );
   unmount();
 
   fixture();

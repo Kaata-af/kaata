@@ -104,6 +104,8 @@ const mocks: Record<string, any> = {
     formatRelative: () => "yesterday",
     formatTimestamp: () => exactTimestamp,
   },
+  "../lib/bidi": require("../bidi"),
+  "../lib/money": require("../money"),
   "../lib/tokens": { radius: { sm: 8, md: 12, pill: 999 } },
   "../lib/i18n": {
     t: (key: string, vars?: Record<string, string>) => {
@@ -242,6 +244,19 @@ function opened(props: any) {
   const closed = render(props);
   body(closed)?.props.onPress();
   return render(props);
+}
+// The figure under a tally says who owes what. Unknown is not zero.
+for (const [leftMinor, words] of [
+  [1_114_000, "entry.left.theyOwe"],
+  [-50, "entry.left.youOwe"],
+  [0, "entry.left.settled"],
+  [undefined, null],
+] as const) {
+  slots = [];
+  const shown = nodes(render({ ...base, leftMinor }))
+    .map((node) => String(node.props?.children ?? ""))
+    .filter((text) => text.startsWith("entry.left"));
+  assert.deepEqual(shown, words ? [words] : []);
 }
 for (const direction of [false, true]) {
   rtl = direction;

@@ -8,9 +8,10 @@ import {
   type ReactNode,
 } from "react";
 import { useI18n, type Lang } from "../../lib/i18n";
-import { metalUnitLabel } from "../../lib/mobile-domain";
+import { leftAfterEach, metalUnitLabel } from "../../lib/mobile-domain";
 import type { WebEntry, WebLedger } from "../../lib/web-ledger";
 import { DateField } from "./DateField";
+import { EntryLeft } from "./EntryLeft";
 import { EditNoteButton, EntryNote, type TransferPeers } from "./EntryNote";
 import { formatBillDate } from "../../lib/customer-dates";
 import { FilterChip, FilterMenu, SearchField } from "./ListToolbar";
@@ -27,7 +28,7 @@ import {
   summarizeEntryHistory,
   type HistoryDatePreset,
 } from "../../lib/web-history";
-import { minorUnits, money } from "./model";
+import { minorUnits, money, type CurrencyBalance } from "./model";
 import { EntriesDock } from "./SelectionDocks";
 import { PickMark, SelectButton } from "./SelectionPanel";
 import { useMediaHistory } from "./TallyMedia";
@@ -144,9 +145,31 @@ function writable(entry: WebEntry) {
 }
 const datePresets: HistoryDatePreset[] = ["all", "today", "last7", "last30", "month", "custom"];
 
+/** Settled entries stand below the current ones, whatever their dates are. */
+function leftAfterEntries(entries: readonly WebEntry[], balances: readonly CurrencyBalance[]) {
+  const all = filterEntryHistory(entries, EMPTY_HISTORY_FILTERS);
+  const rows = [
+    ...all.filter((entry) => entry.settled_at == null),
+    ...all.filter((entry) => entry.settled_at != null),
+  ];
+  return new Map(
+    balances.flatMap(({ currency, balance }) => [
+      ...leftAfterEach(
+        rows.filter((entry) => entry.currency === currency),
+        Number(balance),
+        (entry) =>
+          entry.disputed_at != null
+            ? null
+            : Number(minorUnits(String(entry.amount_afn))) * (entry.type === "debt" ? 1 : -1),
+      ),
+    ]),
+  );
+}
+
 export function EntryHistory({
   ledger,
   entries,
+  balances,
   actions,
   canAmend,
   canDelete = canAmend,
@@ -159,6 +182,7 @@ export function EntryHistory({
 }: {
   ledger: WebLedger;
   entries: readonly WebEntry[];
+  balances: readonly CurrencyBalance[];
   // The buttons for a new entry, when they share the bar at the bottom.
   actions?: ReactNode;
   canAmend: boolean;
@@ -187,6 +211,10 @@ export function EntryHistory({
   const summary = useMemo(
     () => (hideTotals ? [] : summarizeEntryHistory(entries)),
     [entries, hideTotals],
+  );
+  const left = useMemo(
+    () => (hideTotals ? new Map<string, number>() : leftAfterEntries(entries, balances)),
+    [entries, balances, hideTotals],
   );
   const currencies = useMemo(
     () =>
@@ -293,6 +321,7 @@ export function EntryHistory({
               {amount} <small>{metalUnitLabel(entry.currency)}</small>
             </bdi>
           </strong>
+          <EntryLeft minor={left.get(entry.id)} />
           <div className="entry-history-tools" inert={picking}>
             {media.button(entry.id)}
             <EditNoteButton entry={entry} />

@@ -412,6 +412,7 @@ test("full visibility preserves independent server restrictions on private write
           <EntryHistory
             ledger={book}
             entries={[{ ...book.entries[0], read_only: false }]}
+            balances={[]}
             canAmend={canAmend}
             canDelete={canDelete}
             hideTotals={false}
@@ -430,6 +431,57 @@ test("full visibility preserves independent server restrictions on private write
   assert.doesNotMatch(editing, /title="Delete entry"/);
 });
 
+test("each entry says what was left after it, and only when the account adds up", () => {
+  const row = (id: string, type: "debt" | "payment", amount: string, day: number, more = {}) => ({
+    ...book.entries[0],
+    id,
+    type,
+    amount_afn: amount,
+    created_at: Date.UTC(2026, 0, day),
+    settled_at: null,
+    ...more,
+  });
+  const entries = [
+    row("first", "debt", "10", 1, { settled_at: 5 }),
+    row("paid", "payment", "10", 2, { settled_at: 5 }),
+    // Recorded after the account was settled, for a day before that.
+    row("late", "debt", "1234.5", 1),
+    row("refused", "debt", "99", 4, { disputed_at: 5 }),
+    row("back", "payment", "2000", 5),
+    row("dollars", "debt", "7", 3, { currency: "USD" }),
+  ];
+  const left = (balance: bigint, hideTotals = false) => {
+    const html = renderToStaticMarkup(
+      <I18nProvider>
+        <ToastProvider>
+          <EntryHistory
+            ledger={book}
+            entries={entries}
+            balances={[
+              { currency: "AFN", balance },
+              { currency: "USD", balance: 700n },
+            ]}
+            canAmend={false}
+            hideTotals={hideTotals}
+            onEdit={() => {}}
+            onDelete={() => {}}
+          />
+        </ToastProvider>
+      </I18nProvider>,
+    );
+    return html
+      .split("<li ")
+      .slice(1)
+      .map((item) =>
+        (/entry-history-left">(.*?)<\/span>/.exec(item)?.[1] ?? "-").replace(/<.*?>/g, ""),
+      );
+  };
+  // Newest first: back, refused, dollars, late. The settled ones are folded.
+  assert.deepEqual(left(-76_550n), ["You owe 765.50", "-", "They owe 7", "They owe 1,234.50"]);
+  assert.deepEqual(left(-76_551n), ["-", "-", "They owe 7", "-"]);
+  assert.deepEqual(left(-76_550n, true), ["-", "-", "-", "-"]);
+});
+
 test("a transfer reference replaces the controls for independently editing or deleting its leg", () => {
   const html = renderToStaticMarkup(
     <I18nProvider>
@@ -445,6 +497,7 @@ test("a transfer reference replaces the controls for independently editing or de
               transfer_side: "from",
             },
           ]}
+          balances={[]}
           canAmend
           hideTotals={false}
           onEdit={() => {}}

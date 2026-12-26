@@ -32,6 +32,7 @@ export {
   calculationOperand,
   MAX_CALCULATION_LENGTH,
 } from "../../../mobile/lib/calculator";
+export { leftAfterEach } from "../../../mobile/lib/running-balance";
 export {
   calculatorDraft,
   calculatorKey,
