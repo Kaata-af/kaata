@@ -4,7 +4,7 @@ import { BrandLogo } from "./BrandLogo";
 const opening = {
   en: "Opening Kaata…",
   fa: "کاتا باز می‌شود…",
-  ps: "کاتا پرانیستل کېږي…",
+  ps: "کاټه پرانیستل کېږي…",
 };
 
 // Keep the same footprint from the document handoff to the first book.

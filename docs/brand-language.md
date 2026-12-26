@@ -19,6 +19,16 @@ For exact implementation colors, use `apps/mobile/lib/colors.ts` and
 in `apps/mobile/components/BalanceCardGlass.tsx`. Follow those current sources
 when matching the product UI; do not infer current colors from old artwork.
 
+## The name in each language
+
+| Language | One   | Several | In a sentence                                                                                          |
+| -------- | ----- | ------- | ------------------------------------------------------------------------------------------------------ |
+| English  | Kaata | kaatas  | A kaata is one ledger. The product keeps its capital letter.                                           |
+| Dari     | کاتا  | کاتاها  | It never changes.                                                                                      |
+| Pashto   | کاټه  | کاټې    | `د کاټې`, `له کاټې سره`, `کاټې ته`, but `په کاټه کې`. In other names it stays: `کاټه ګولډ`, `کاټه وېب` |
+
+The web follows this everywhere. The phone app still has a few older lines with کاټا; correct them when you change them.
+
 ## Legacy palette and assets
 
 `apps/_shared/brand-palette.json` still contains the old values:

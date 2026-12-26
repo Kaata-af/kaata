@@ -50,12 +50,12 @@ const titles = {
     back: "بازگشت به کاتاهای شما",
   },
   ps: {
-    workspace: "د وېب کاتا",
+    workspace: "کاټه وېب",
     subscription: "کاټه ګولډ",
     signin: "ننوتل",
     missing: "پاڼه ونه موندل شوه",
     missingBody: "دا پاڼه ونه موندل شوه.",
-    back: "بېرته خپلو کاتاګانو ته",
+    back: "بېرته خپلو کاټو ته",
   },
 };
 
@@ -137,7 +137,7 @@ export default function WorkspaceRoutes() {
 
   useEffect(() => {
     const previous = document.title;
-    const brand = { en: "Kaata", fa: "کاتا", ps: "کاتا" }[lang];
+    const brand = { en: "Kaata", fa: "کاتا", ps: "کاټه" }[lang];
     document.title = `${brand} · ${copy[signin || retiredAuth ? "signin" : subscription ? "subscription" : workspace ? "workspace" : "missing"]}`;
     return () => {
       document.title = previous;

@@ -696,7 +696,7 @@ const ps: Record<keyof typeof en, string> = {
     "CSV ستاسو ثبتونه په منظم جدول کې ساتي؛ په اېکسل کې یې پرانیستلی شئ یا بل سیستم ته د لېږد لپاره یې چمتو کولی شئ.",
   "comparison.with": "کاټه ورسره پرتله کړئ",
   "comparison.reviewNote": "دا پرتله د کاټې د ارزونې او لاندې سرچینو پر بنسټ ده.",
-  "comparison.reviewLink": "د کاتا له خوا د محصولاتو ارزونه",
+  "comparison.reviewLink": "د کاټې له خوا د محصولاتو ارزونه",
   "comparison.scrollHint":
     "د ټولو اپونو د پرتله کولو لپاره جدول یوې خوا ته کش کړئ. د امکاناتو نومونه په لید کې پاتې کېږي.",
   "comparison.unknownNote":

@@ -87,7 +87,7 @@ export const hawalaNoteCopy = {
     replace: "د خپل متن د کارولو لپاره یې بیا وساتئ.",
     stale: "چا دا یادښت بدل کړی دی. ویې ګورئ او بیا هڅه وکړئ.",
     failed: "یادښت خوندي نه شو. انټرنېټ وګورئ او بیا هڅه وکړئ.",
-    missing: "دا یادښت نور نه بدلېږي. کاتا تازه کړئ.",
+    missing: "دا یادښت نور نه بدلېږي. کاټه تازه کړئ.",
   },
 };
 const languageNames: Record<Lang, string> = { fa: "دری", ps: "پښتو", en: "English" };
