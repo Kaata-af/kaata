@@ -1,38 +1,6 @@
-/* In a page's bar it is as small and quiet as the menu button at its other end. */
-.support-button:not(.nav-product) {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  color: var(--neutral-600);
-  transition: background-color 150ms ease;
-  -webkit-tap-highlight-color: transparent;
-}
-.support-button:not(.nav-product)::after {
-  content: "";
-  position: absolute;
-  inset: -6px;
-}
-.support-button:not(.nav-product) > svg {
-  width: 20px;
-  height: 20px;
-  stroke-width: 1.6;
-}
-.support-button:not(.nav-product):is(:active, [data-state="open"]) {
-  color: var(--neutral-900);
-  background: rgb(var(--overlay) / 8%);
-}
 .nav-product.support-button[data-state="open"] .nav-product-icon {
   background: var(--nav-press);
 }
-@media (hover: hover) {
-  .support-button:not(.nav-product):hover {
-    background: rgb(var(--overlay) / 6%);
-  }
-}
-
 .support-card {
   --menu-width: 364px;
 }

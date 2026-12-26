@@ -54,8 +54,7 @@
   border-radius: 8px;
 }
 .nav-book,
-.nav-account,
-.nav-icon {
+.nav-account {
   display: grid;
   place-items: center;
   flex: none;
@@ -64,19 +63,11 @@
   border-radius: 8px;
   transition: background-color 150ms ease;
 }
-.nav-icon {
-  color: var(--neutral-600);
-}
 .nav-products {
   display: grid;
   gap: 8px;
   width: 100%;
   justify-items: center;
-}
-/* A collapsed sidebar lists the open product's pages under the products. */
-.nav-pages {
-  padding-block-start: 12px;
-  border-block-start: 1px solid rgb(var(--overlay) / 10%);
 }
 .nav-product {
   display: grid;
@@ -119,12 +110,6 @@
 .nav-product[aria-current] .nav-product-icon {
   background: var(--tile);
 }
-.nav-product[aria-current="page"] {
-  color: var(--nav-current-strong);
-}
-.nav-products:has(+ .nav-pages [aria-current]) [aria-current] .nav-product-icon {
-  background: none;
-}
 .nav-product[aria-current] .nav-product-label {
   font-weight: 600;
 }
@@ -159,12 +144,12 @@
   pointer-events: none;
 }
 @media (hover: hover) {
-  :is(.nav-home, .nav-book, .nav-account, .nav-icon):hover,
+  :is(.nav-home, .nav-book, .nav-account):hover,
   .nav-product:not([aria-current]):hover .nav-product-icon {
     background: var(--nav-hover);
   }
 }
-:is(.nav-home, .nav-book, .nav-account, .nav-icon):active,
+:is(.nav-home, .nav-book, .nav-account):active,
 .nav-product:not([aria-current]):active .nav-product-icon,
 :is(.nav-book, .nav-account)[data-state="open"] {
   background: var(--nav-press);
@@ -266,11 +251,6 @@
   font-size: 13px;
   line-height: 1.45;
 }
-.nav-panel-header .nav-collapse {
-  width: 28px;
-  height: 28px;
-  color: var(--neutral-500);
-}
 .nav-back {
   display: grid;
   place-items: center;
@@ -282,7 +262,7 @@
   color: var(--neutral-600);
   background: var(--nav-hover);
 }
-:is(.nav-back, .nav-collapse):dir(rtl) svg {
+.nav-back:dir(rtl) svg {
   transform: scaleX(-1);
 }
 .nav-panel-body {

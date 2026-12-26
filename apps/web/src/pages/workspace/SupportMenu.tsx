@@ -82,15 +82,13 @@ const topicIcons = {
 };
 const shownNumber = WEB_PRO_CONTACT.replace(/^(\+93)(\d\d)(\d{3})(\d{4})$/, "$1 $2 $3 $4");
 
-/** Help from a person. The rail has it on a computer, the page's bar on a phone. */
+/** Help from a person, in the rail. On a phone the rail is in the menu. */
 export function SupportMenu({
   code,
-  bar,
   onNavigate,
 }: {
   // What we find the account by (webProAccountCode).
   code: string;
-  bar?: boolean;
   onNavigate?: () => void;
 }) {
   const { lang, isRTL } = useI18n();
@@ -108,27 +106,20 @@ export function SupportMenu({
           panel.change(open);
         },
       }}
-      side={bar ? "bottom" : isRTL ? "left" : "right"}
+      side={isRTL ? "left" : "right"}
       className="support-card"
       trigger={
         <Popover.Trigger asChild>
           <button
             type="button"
             ref={panel.button}
-            className={bar ? "support-button" : "nav-product support-button"}
-            aria-label={bar ? c.help : undefined}
+            className="nav-product support-button"
             data-support=""
           >
-            {bar ? (
+            <span className="nav-product-icon">
               <Headset />
-            ) : (
-              <>
-                <span className="nav-product-icon">
-                  <Headset />
-                </span>
-                <span className="nav-product-label">{c.help}</span>
-              </>
-            )}
+            </span>
+            <span className="nav-product-label">{c.help}</span>
           </button>
         </Popover.Trigger>
       }

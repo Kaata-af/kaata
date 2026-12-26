@@ -3,18 +3,16 @@ import * as Popover from "@radix-ui/react-popover";
 import { CircleHelp } from "lucide-react";
 import { useI18n } from "../../lib/i18n";
 
-// The shell hands every page its menu button, its help, its Kaata switcher and
-// its status messages, so they sit in the same place whichever section, or
+// The shell hands every page its menu button, its Kaata switcher and its
+// status messages, so they sit in the same place whichever section, or
 // loading state, is showing.
 export type WorkspacePage = {
-  book: string;
   notices?: ReactNode;
-  support?: ReactNode;
   switcher?: ReactNode;
   navigationOpen?: boolean;
   openNavigation?: () => void;
 };
-export const WorkspacePageContext = createContext<WorkspacePage>({ book: "" });
+export const WorkspacePageContext = createContext<WorkspacePage>({});
 
 function NavigationToggle() {
   const { t } = useI18n();
@@ -63,11 +61,6 @@ export function WorkspaceHeader({
           <h1 id={id} ref={headingRef} tabIndex={headingRef ? -1 : undefined}>
             {title}
           </h1>
-          {page.book && (
-            <p className="workspace-current-book">
-              <bdi>{page.book}</bdi>
-            </p>
-          )}
         </div>
         {hint && (
           <Popover.Root>
@@ -87,9 +80,8 @@ export function WorkspaceHeader({
             </Popover.Portal>
           </Popover.Root>
         )}
-        {(children || action || page.support || page.switcher) && (
+        {(children || action || page.switcher) && (
           <div className="workspace-header-actions">
-            {page.support}
             {children}
             {action && <div className="workspace-primary">{action}</div>}
             {page.switcher}

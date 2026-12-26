@@ -104,7 +104,7 @@ Windows can cut a long app link short. Above 2,000 characters Kaata copies the m
 
 ## Help from a person
 
-**Help** opens a card with four subjects. Each one opens our own WhatsApp chat with a first line in the language of the app. A person reads and answers there, so there is no bot and no form.
+**Help** is in the sidebar, which on a phone is behind the menu button. It opens a card with four subjects. Each one opens our own WhatsApp chat with a first line in the language of the app. A person reads and answers there, so there is no bot and no form.
 
 | Subject                | What the message has as well                |
 | ---------------------- | ------------------------------------------- |

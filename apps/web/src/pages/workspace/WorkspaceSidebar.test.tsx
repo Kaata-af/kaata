@@ -32,7 +32,6 @@ import {
 } from "./workspace-navigation";
 import { WorkspaceHeader, WorkspacePageContext, type WorkspacePage } from "./WorkspaceHeader";
 import { BookPicker } from "./WorkspaceMenus";
-import { SupportMenu } from "./SupportMenu";
 import {
   detectedWorkspaceModule,
   readModulePreferences,
@@ -130,7 +129,6 @@ test("the settings of the kaata and of the account each list their own pages onl
     },
   ] as const) {
     const [rail, column] = open(settings);
-    assert.match(rail, /data-compact="false"/);
     assert.match(rail, /data-nav-books=""[^>]*>.*data:image\/png;base64,abc/);
     assert.equal(
       /data-nav-account="" data-current="true"/.test(rail),
@@ -139,7 +137,6 @@ test("the settings of the kaata and of the account each list their own pages onl
     // They open from the two menus. The rail holds no tab for them.
     assert.ok(!targets(rail).some((path) => workspaceSettings(path)));
     assert.doesNotMatch(rail, /<a [^>]*aria-current/);
-    assert.doesNotMatch(column, /nav-collapse/);
     inOrder(column, ["nav-back", title, whose]);
     assert.deepEqual(
       targets(column).filter((path) => workspaceSettings(path)),
@@ -165,7 +162,7 @@ test("a small screen has the menu button at one end of its bar and the Kaata swi
     renderToStaticMarkup(
       <I18nProvider>
         <MemoryRouter>
-          <WorkspacePageContext.Provider value={{ book: example.name, ...page }}>
+          <WorkspacePageContext.Provider value={page}>
             <WorkspaceHeader id="page" title="Daybook" action={<button>Add</button>} />
           </WorkspacePageContext.Provider>
         </MemoryRouter>
@@ -173,14 +170,14 @@ test("a small screen has the menu button at one end of its bar and the Kaata swi
     );
   const small = bar({
     openNavigation() {},
-    support: <SupportMenu bar code="48219073" />,
     switcher: <BookPicker {...picker} bar books={[example]} selected={example.vault_id} />,
   });
-  inOrder(small, ["workspace-nav-toggle", "<h1", "data-support", ">Add<", "nav-book-bar"]);
-  assert.match(small, /aria-label="Help"[^>]*data-support=""/);
+  inOrder(small, ["workspace-nav-toggle", "<h1", ">Add<", "nav-book-bar"]);
+  // Help is in the menu. The bar has no second button for it.
+  assert.doesNotMatch(small, /data-support/);
   assert.match(small, /aria-label="[^"]+ · Example Kaata"/);
   // A wide screen shows them beside the page already.
-  assert.doesNotMatch(bar({}), /workspace-nav-toggle|data-support|nav-book-bar/);
+  assert.doesNotMatch(bar({}), /workspace-nav-toggle|nav-book-bar/);
 });
 
 test("help from a person waits at the end of the rail, whatever is open", () => {
@@ -266,7 +263,7 @@ test("Hawala keeps its own settings beside its pages, and only seats that have t
   assert.ok(!render("hawala", full, "active").includes(PRODUCT_SETTINGS_PATHS.hawala));
 });
 
-test("a collapsed sidebar still reaches every page of the open product", () => {
+test("a wide screen always shows both columns, also for somebody who collapsed them before", () => {
   const prior = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
@@ -274,17 +271,9 @@ test("a collapsed sidebar still reaches every page of the open product", () => {
   });
   try {
     for (const { section, product } of places) {
-      const html = render(section, full, "active", {
-        product,
-        settingsSections: ["hawala"],
-      });
-      assert.match(html, /data-compact="true"/);
-      assert.ok(!html.includes('class="nav-panel"'));
-      const found = targets(html);
-      for (const id of workspaceProducts) assert.ok(found.includes(WORKSPACE_PATHS[id]));
-      for (const page of ["transactions", "cashbook", "dashboard"] as const)
-        assert.ok(found.includes(workspacePath(page, product)), `${page} in ${product}`);
-      assert.equal(found.includes(WORKSPACE_PATHS.pos), product === "inventory");
+      const html = render(section, full, "active", { product, settingsSections: ["hawala"] });
+      assert.match(html, /class="nav-panel"/);
+      assert.doesNotMatch(html, /collapse/i);
       assert.equal(html.match(/<a [^>]*aria-current="page"/g)?.length, 1, `${section} ${product}`);
     }
   } finally {

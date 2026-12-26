@@ -1,8 +1,6 @@
 import * as Tooltip from "@radix-ui/react-tooltip";
 import {
   ChevronLeft,
-  PanelLeftClose,
-  PanelLeftOpen,
   Settings2,
   UserRoundSearch,
   type LucideIcon,
@@ -11,7 +9,6 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
-  useState,
   type MouseEvent,
   type ReactElement,
   type ReactNode,
@@ -81,19 +78,8 @@ type SidebarProps = {
 };
 
 type ColumnProps = Omit<SidebarProps, "open" | "onOpenChange"> & {
-  compact?: boolean;
-  onCompact?: (compact: boolean) => void;
   dismiss?: () => void;
 };
-
-const compactKey = "kaata_web_nav_compact";
-function readCompact() {
-  try {
-    return localStorage.getItem(compactKey) === "1";
-  } catch {
-    return false;
-  }
-}
 
 // The page card scrolls on wide screens and the document scrolls on phones.
 function scrollPageToTop() {
@@ -191,30 +177,14 @@ function Hint({
 }
 
 function Rail(props: ColumnProps) {
-  const { access, account, compact, dismiss, onCompact, picker, product, settings } = props;
+  const { access, account, dismiss, picker, product, settings } = props;
   const { inventoryPage = "inventory" } = props;
   const { lang, t } = useI18n();
-  const text = navigationCopy[lang];
   const follow = useFollow(props);
   const links = navigationItems(lang, access);
-  const { own, shared } = usePages(props);
   const book = picker.books.find((candidate) => candidate.vault_id === picker.selected);
   const pointer = !dismiss;
   const inSettings = !!settings && !settings.product;
-  // A collapsed sidebar has no second column, so the rail lists the product's
-  // other pages. The ledger and the product's first page are above them already,
-  // and the journal's menu has the slip settings.
-  const above = ["ledger", product, "hawala-settings"];
-  const pages = compact ? [...own, ...shared].filter(({ id }) => !above.includes(id)) : [];
-  if (compact && !inSettings && product === "ledger")
-    pages.push({
-      id: "people",
-      icon: UserRoundSearch,
-      label: text.people,
-      to: WEB_ROUTES.people,
-      current: !!props.peopleRoute,
-    });
-  const onPage = pages.some(({ current }) => current);
   return (
     <div className="nav-rail">
       <Hint show={pointer} label="Kaata">
@@ -242,7 +212,7 @@ function Rail(props: ColumnProps) {
           .flatMap((id) => links.filter((link) => link.id === id))
           .map(({ id, icon, label, upgrade, to }) => {
             // The product opens where it was left. A page link opens itself.
-            const page = id === "inventory" && !compact ? inventoryPage : id;
+            const page = id === "inventory" ? inventoryPage : id;
             const open = !inSettings && !upgrade && id === product;
             return (
               <RailLink
@@ -251,34 +221,14 @@ function Rail(props: ColumnProps) {
                 icon={icon}
                 label={label}
                 to={upgrade ? to : WORKSPACE_PATHS[page]}
-                current={open && (compact && !onPage ? "page" : "true")}
+                current={open && "true"}
                 upgrade={upgrade ? t("pricing.pro.name") : undefined}
                 onClick={follow}
               />
             );
           })}
       </div>
-      {pages.length > 0 && (
-        <div className="nav-products nav-pages">
-          {pages.map(({ current, ...page }) => (
-            <RailLink key={page.id} {...page} current={current && "page"} onClick={follow} />
-          ))}
-        </div>
-      )}
       <div className="nav-rail-end">
-        {compact && onCompact && (
-          <Hint label={text.expand}>
-            <button
-              type="button"
-              className="nav-icon nav-collapse"
-              aria-expanded={false}
-              aria-label={text.expand}
-              onClick={() => onCompact(false)}
-            >
-              <PanelLeftOpen />
-            </button>
-          </Hint>
-        )}
         <SupportMenu code={account.code} onNavigate={dismiss} />
         <AccountMenu
           {...account}
@@ -301,7 +251,7 @@ function RailLink({
   upgrade,
   onClick,
 }: {
-  current: "page" | "true" | false;
+  current: "true" | false;
   icon: LucideIcon;
   id: string;
   label: string;
@@ -368,7 +318,7 @@ function PanelLink({
 }
 
 function Panel(props: ColumnProps) {
-  const { access, account, onCompact, picker, product } = props;
+  const { access, account, picker, product } = props;
   const { lang } = useI18n();
   const text = navigationCopy[lang];
   const follow = useFollow(props);
@@ -408,19 +358,6 @@ function Panel(props: ColumnProps) {
             <strong>{title}</strong>
             {detail && <small>{detail}</small>}
           </div>
-          {onCompact && !settings && (
-            <Hint label={text.compact}>
-              <button
-                type="button"
-                className="nav-icon nav-collapse"
-                aria-expanded={true}
-                aria-label={text.compact}
-                onClick={() => onCompact(true)}
-              >
-                <PanelLeftClose />
-              </button>
-            </Hint>
-          )}
         </div>
         <div className="nav-panel-body">
           {area ? (
@@ -486,7 +423,7 @@ function Columns(props: ColumnProps) {
   return (
     <nav className="nav-columns" aria-label={workspaceCopy[lang].web}>
       <Rail {...props} />
-      {!props.compact && <Panel {...props} />}
+      <Panel {...props} />
     </nav>
   );
 }
@@ -551,25 +488,16 @@ function Drawer({ open = false, onOpenChange, ...props }: SidebarProps) {
 
 export function WorkspaceSidebar({ open, onOpenChange, ...props }: SidebarProps) {
   const small = useMedia(SMALL_SCREEN);
-  const [prefersCompact, setCompact] = useState(readCompact);
-  useEffect(() => {
-    try {
-      localStorage.setItem(compactKey, prefersCompact ? "1" : "0");
-    } catch {
-      /* Per-tab state still works. */
-    }
-  }, [prefersCompact]);
   // A phone turned sideways, or a window made wide, already has the columns.
   useEffect(() => {
     if (!small && open) onOpenChange?.(false);
   }, [small, open, onOpenChange]);
   if (small) return <Drawer {...props} open={open} onOpenChange={onOpenChange} />;
-  // Settings keep their list of sections in the second column.
-  const compact = prefersCompact && (!props.settings || !!props.settings.product);
+  // Like dub.co: the size of the screen decides, and nothing collapses.
   return (
     <Tooltip.Provider delayDuration={100}>
-      <aside className="workspace-sidebar" data-compact={compact}>
-        <Columns {...props} compact={compact} onCompact={setCompact} />
+      <aside className="workspace-sidebar">
+        <Columns {...props} />
       </aside>
     </Tooltip.Provider>
   );

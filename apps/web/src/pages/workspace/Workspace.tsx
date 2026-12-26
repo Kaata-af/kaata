@@ -110,7 +110,6 @@ import { PeopleDock } from "./SelectionDocks";
 import { SelectButton } from "./SelectionPanel";
 import { PHONE, SMALL_SCREEN, useMedia } from "./use-media";
 import { useSelection } from "./use-selection";
-import { SupportMenu } from "./SupportMenu";
 import { WorkspaceHeader, WorkspacePageContext } from "./WorkspaceHeader";
 import { BookPicker, type BookPickerProps } from "./WorkspaceMenus";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
@@ -1292,12 +1291,10 @@ export default function LedgerWorkspace({
 
       <WorkspacePageContext.Provider
         value={{
-          book: ledger?.name || selectedVault?.name || "",
           notices,
           navigationOpen,
           openNavigation: () => setNavigationOpen(true),
-          // Wide screens keep both in the rail, which is always in view.
-          support: smallScreen && <SupportMenu bar code={webProAccountCode(session)} />,
+          // Wide screens keep it in the rail, which is always in view.
           switcher: smallScreen && vaults.length > 0 && (
             <BookPicker
               bar
