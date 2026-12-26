@@ -9,7 +9,7 @@ import (
 
 func TestCodeEmailsHaveOneCopyableValue(t *testing.T) {
 	for lang, hint := range map[string]string{"en": copyHintEN, "fa": copyHintFA, "ps": copyHintPS} {
-		for _, kind := range []Kind{KindSignupCode, KindResetCode, KindSetupCode} {
+		for _, kind := range []Kind{KindSignupCode, KindResetCode, KindSetupCode, KindConfirmCode} {
 			t.Run(lang+"/"+string(kind), func(t *testing.T) {
 				const code = "001234"
 				m := Render(kind, lang, "owner@example.com", code)

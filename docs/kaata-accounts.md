@@ -35,6 +35,10 @@ is deferred and the residual risks we accepted.
    on success or failure. Logs carry error codes, status and install id only.
 6. **A verified email proves mailbox control, not personhood.** A future trust score
    keys on account_id plus stronger signals, never on emails, names or usernames.
+7. **A session is enough to use an account, not to hand it to someone else.** A change
+   that could do that (a new way to sign in, two-step verification) needs a sign-in or
+   a confirmation from the last 10 minutes, so a browser that was left open is not a
+   way in (§6.15).
 
 ## People discovery extension (2026-11-06)
 
@@ -321,13 +325,16 @@ Inside the sign-in transaction, after the account is resolved:
    from the resolved account and `allow_switch` is not true → roll back everything
    and answer 409 `different_account` with `email` (the resolved account's display
    email). Nothing is written: no account, no link, no code consumed;
-5. delete every other credential of this install (any provider, any account) and
+5. **two-step verification** (§6.16): while it is on and `mfa_code` is missing → roll
+   back everything and answer 403 `mfa_required`; the app sends the same request again
+   with `mfa_code`. A wrong or used one is 403 `mfa_invalid_code`;
+6. delete every other credential of this install (any provider, any account) and
    invalidate the session cache for the install;
-6. bind `installs.account_id`, upsert the credential, read the default vault, commit,
+7. bind `installs.account_id`, upsert the credential, read the default vault, commit,
    sign the JWT.
 
-`/v1/auth/google` and `/v1/auth/apple` accept `current_account_id` and `allow_switch`
-too. `POST /v1/auth/signout` deletes every credential of the install. The push
+`/v1/auth/google` and `/v1/auth/apple` accept `current_account_id`, `allow_switch` and
+`mfa_code` too. `POST /v1/auth/signout` deletes every credential of the install. The push
 validity gate (`internal/tabs/push.go`) additionally requires the credential's
 `revoked_at IS NULL`.
 
@@ -472,6 +479,68 @@ discovery_enabled, providers: ["google","apple","email"...], name, setup_email}`
     `others` also covers sessions the list leaves out. A row that has already
     gone is a success; naming the current device is 409 `current_session`.
     A phone that is signed out keeps its records and stops syncing.
+15. **Ways to sign in** (migration `147_sign_in_methods.sql`). `GET /v1/account/me`
+    also returns `sign_in_methods: [{provider, email?}]`, each with the address it
+    proved, and `session_provider`, the one this session came in with.
+    - `POST /v1/account/identities/{google|apple}` with
+      `{token, nonce?, platform?, lang}` connects a Google or Apple account, checked
+      like a sign-in with it; the answer is `account/me`. 400 `invalid_token`; 409
+      `provider_connected` when the account has another one of that provider; 409
+      `identity_in_use` when it opens another Kaata account. The exception is an
+      account nothing was ever recorded in, which signing in with the wrong button
+      leaves behind (`unusedAccount` lists what counts): it is signed out, and gives
+      up the identity, its address and its username.
+    - `DELETE /v1/account/identities/{google|apple}?lang=` removes it and ends the
+      sessions that signed in with it. Only from a session that came in another way
+      (409 `session_method`): that proves the other one works, and the last one can
+      never go. The password has its own endpoint (12) with the same rule.
+    - **`accounts.email` always belongs to a way to sign in.** It stays while one has
+      it. Removing that one moves it to another way's address, or empties it, and
+      ends the codes that are still under way: rule 2.5 of `resolveOrCreateAccount`
+      opens an account by that address, so the way that was removed would find its
+      way back in. Rule 2.5 itself looks only at `accounts.email`, not at the other
+      addresses.
+    - The notice of a change goes to the address the account had before it.
+    - **Confirming.** 403 `confirm_required {methods, email?}` when the last sign-in
+      or confirmation of this session is more than 10 minutes old. `methods` names
+      what works: `password`, `email` (a code to the masked `email`) or, with two-step
+      verification, only `authenticator`. Empty means a new sign-in is the only way.
+      `POST /v1/account/confirm/start {lang}` mails the code, and
+      `POST /v1/account/confirm` with one of `password`, `code` or `mfa_code`
+      confirms; the app then repeats the change. Connecting an account whose address
+      is already the account's own needs none: signing in with it opens this account
+      anyway.
+    - A first password at an address the user names (7) is a new way in too. Browsers
+      confirm it; phone apps do when they send `can_confirm: true`, which the versions
+      before the Security page don't.
+16. **Two-step verification** (migration `148_two_step_verification.sql`,
+    `account_mfa.go`). While it is on, every way to sign in and a password reset also
+    take a code from an authenticator app (RFC 6238: SHA-1, six digits, 30 seconds, one
+    step of clock difference either way) or one of ten recovery codes.
+    - `POST /v1/account/mfa/setup` → `{secret, link}`; `link` is what the QR code
+      holds. Needs a confirmation. 409 `mfa_on` when it is on.
+    - `POST /v1/account/mfa/enable {code, lang}` → `{recovery_codes: [...]}`, shown
+      once. 409 `mfa_off` without a setup from the last hour.
+    - `POST /v1/account/mfa/recovery-codes` → ten new ones; the old ones stop working.
+    - `DELETE /v1/account/mfa?lang=` turns it off. `account/me` has
+      `mfa: {enabled, recovery_codes_left}`.
+    - Every code works once. The install that used it may send it again (recovery codes
+      for 15 minutes), so a sign-in whose reply was lost can be retried.
+    - Ten tries in 15 minutes and thirty a day, counted before the check and kept apart
+      by what the first step proved: someone who has the password can't use up the
+      tries of its owner's Google account.
+    - Sessions that are already open stay open. The password and a mailed code no
+      longer confirm: they are only the first step.
+    - The secret is sealed with a key derived from `JWT_SECRET` and bound to the
+      account; of the recovery codes only keyed hashes are stored. **A new `JWT_SECRET`
+      makes every authenticator unreadable** (sign-in then answers 503), so turn
+      two-step verification off for everyone first (`DELETE FROM account_mfa`).
+    - Someone who lost their phone and their recovery codes writes to us. After making
+      sure who is asking, the operator turns it off in the admin
+      (`POST /v1/admin/users/{account_id}/mfa/off`); the owner gets a notice.
+    - Phone apps that don't know `mfa_required` can't sign in to such an account, so
+      the Security page says so before turning it on. Never turn it on for the stores'
+      review account.
 
 ## 7. Mobile
 
@@ -655,9 +724,9 @@ selftests' mocks updated, onboarding-keyboard extended, tsc.
 - **Proof of install possession** before binding (a device-key signature over a server
   nonce). Today any sign-in can name any install id; this predates email accounts and
   needs a careful change to the device-key flow.
-- **Re-authentication before adding a first password** (an auth-time claim). The
-  setup flow needs a live session and a code sent to the account's own email; only
-  accounts whose email is unusable (Apple relay) name the address themselves.
+- **A confirmation before a first password on phone apps from before the Security
+  page** (§6.15). Their setup flow needs a live session and a code sent to the account's
+  own email; only accounts whose email is unusable (Apple relay) name the address.
 - **Lockout by a third party (accepted).** The per-address code-failure and mail
   budgets and the per-identifier sign-in limit can be spent by anyone who knows an
   address or username, which blocks password sign-in and recovery for up to 24 h. We
@@ -676,9 +745,9 @@ selftests' mocks updated, onboarding-keyboard extended, tsc.
 - **Apple relay accounts.** Our mail cannot reach a private relay address until
   mail.kaata.af is registered with Apple's private email relay service (the Apple
   developer account holder can do it). Until then such an account names the
-  first-password address itself, a session thief could name their own, and the only
-  notice goes to that address. Account → Sign-in shows the sign-in address, and
-  Remove password (§6.12) is the way out.
+  first-password address itself, a session thief could name their own (from an older
+  phone app, §6.15), and the only notice goes to that address. Account → Sign-in shows
+  the sign-in address, and Remove password (§6.12) is the way out.
 - **Live sockets on another server.** Signing out, a reset and a password change
   close the live connections of the sessions they end, in the process that handles
   the request. With more than one backend, the others keep theirs until the next

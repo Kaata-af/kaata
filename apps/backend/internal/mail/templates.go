@@ -23,6 +23,14 @@ const (
 	// (named masked): reset codes go there, not to this address.
 	KindPasswordElsewhere Kind = "password_elsewhere"
 	KindPasswordRemoved   Kind = "password_removed" // the password sign-in was removed
+	KindConfirmCode       Kind = "confirm_code"     // confirm a security change while signed in
+	// Security notices: a way to sign in was added or removed.
+	KindGoogleConnected    Kind = "google_connected"
+	KindAppleConnected     Kind = "apple_connected"
+	KindGoogleDisconnected Kind = "google_disconnected"
+	KindAppleDisconnected  Kind = "apple_disconnected"
+	KindTwoStepOn          Kind = "two_step_on"
+	KindTwoStepOff         Kind = "two_step_off"
 )
 
 type copyText struct {
@@ -39,6 +47,15 @@ var copyEN = map[Kind]copyText{
 	KindPasswordChanged:   {"Your Kaata password was changed", "The password of your Kaata account was just set or changed. If this was you, there is nothing to do. If it wasn't, open Kaata now and tap \"Forgot password?\" to set a new one; that signs you out on every other phone."},
 	KindPasswordElsewhere: {"How you sign in to Kaata", "Someone, maybe you, asked for a Kaata code for this address. Your Kaata account signs in with Google or Apple, and its password belongs to another email address, {address}, where reset codes go. If you don't recognize that address, sign in with Google or Apple, open Account, then Sign-in, and remove the password. Otherwise you can ignore this email."},
 	KindPasswordRemoved:   {"Your Kaata password was removed", "The password of your Kaata account was removed: it now signs in only with Google or Apple, and phones that used the password were signed out. If this was you, there is nothing to do. If it wasn't, open Kaata, sign in with Google or Apple and check Account settings."},
+	KindConfirmCode:       {"Your Kaata confirmation code", "Use this code to confirm a change to the security of your Kaata account:"},
+
+	KindGoogleConnected:    {"Google was connected to your Kaata account", "You can now sign in to your Kaata account with Google too. If this was you, there is nothing to do. If it wasn't, open Kaata, go to Account settings, then Security, disconnect Google and sign out your other devices."},
+	KindAppleConnected:     {"Apple was connected to your Kaata account", "You can now sign in to your Kaata account with Apple too. If this was you, there is nothing to do. If it wasn't, open Kaata, go to Account settings, then Security, disconnect Apple and sign out your other devices."},
+	KindGoogleDisconnected: {"Google was disconnected from your Kaata account", "Your Kaata account no longer signs in with Google, and the devices that used it were signed out. If this was you, there is nothing to do. If it wasn't, write to hello@kaata.af now."},
+	KindAppleDisconnected:  {"Apple was disconnected from your Kaata account", "Your Kaata account no longer signs in with Apple, and the devices that used it were signed out. If this was you, there is nothing to do. If it wasn't, write to hello@kaata.af now."},
+
+	KindTwoStepOn:  {"Two-step verification is on for your Kaata account", "Signing in to your Kaata account now also takes a code from your authenticator app. Keep your recovery codes in a safe place. If this wasn't you, open Kaata, go to Account settings, then Security, sign out your other devices and write to hello@kaata.af."},
+	KindTwoStepOff: {"Two-step verification is off for your Kaata account", "Signing in to your Kaata account no longer takes a code from an authenticator app. If this was you, there is nothing to do. If it wasn't, open Kaata, go to Account settings, then Security, sign out your other devices and write to hello@kaata.af now."},
 }
 
 var copyFA = map[Kind]copyText{
@@ -50,6 +67,15 @@ var copyFA = map[Kind]copyText{
 	KindPasswordChanged:   {"رمز کاتای شما تغییر کرد", "رمز حساب کاتای شما همین حالا گذاشته یا تغییر داده شد. اگر این کار شما بوده، کاری لازم نیست. اگر نه، همین حالا کاتا را باز کنید و «رمز را فراموش کرده‌اید؟» را بزنید تا رمز نو بگذارید؛ این کار شما را از همه تلفون‌های دیگر خارج می‌کند."},
 	KindPasswordElsewhere: {"چگونه به کاتا وارد شوید", "کسی، شاید خود شما، برای این آدرس کود کاتا خواست. با گوگل یا اپل وارد حساب کاتای خود می‌شوید، اما برای ورود با رمز از آدرس ایمیل دیگری، {address}، استفاده می‌کنید. کودهای بازیابی رمز به آن آدرس فرستاده می‌شوند. اگر آن آدرس را نمی‌شناسید، با گوگل یا اپل وارد شوید، «حساب» و سپس «ورود» را باز کنید و رمز را حذف کنید. در غیر آن، می‌توانید این ایمیل را نادیده بگیرید."},
 	KindPasswordRemoved:   {"رمز کاتای شما حذف شد", "رمز حساب کاتای شما حذف شد. اکنون تنها با گوگل یا اپل می‌توانید وارد شوید. از این حساب در تلفون‌هایی که با رمز وارد شده بودند، خارج شدید. اگر خودتان این کار را کرده‌اید، کاری لازم نیست. اگر نه، کاتا را باز کنید، با گوگل یا اپل وارد شوید و تنظیمات حساب را بررسی کنید."},
+	KindConfirmCode:       {"کود تأیید کاتا", "برای تأیید یک تغییر در امنیت حساب کاتای خود از این کود استفاده کنید:"},
+
+	KindGoogleConnected:    {"گوگل به حساب کاتای شما وصل شد", "اکنون می‌توانید با گوگل هم وارد حساب کاتای خود شوید. اگر خودتان این کار را کرده‌اید، کاری لازم نیست. اگر نه، کاتا را باز کنید، در تنظیمات حساب به «امنیت» بروید، گوگل را جدا کنید و دستگاه‌های دیگر را از حساب خارج کنید."},
+	KindAppleConnected:     {"اپل به حساب کاتای شما وصل شد", "اکنون می‌توانید با اپل هم وارد حساب کاتای خود شوید. اگر خودتان این کار را کرده‌اید، کاری لازم نیست. اگر نه، کاتا را باز کنید، در تنظیمات حساب به «امنیت» بروید، اپل را جدا کنید و دستگاه‌های دیگر را از حساب خارج کنید."},
+	KindGoogleDisconnected: {"گوگل از حساب کاتای شما جدا شد", "دیگر نمی‌توان با گوگل وارد حساب کاتای شما شد و دستگاه‌هایی که با گوگل وارد شده بودند، از حساب خارج شدند. اگر خودتان این کار را کرده‌اید، کاری لازم نیست. اگر نه، همین حالا به hello@kaata.af بنویسید."},
+	KindAppleDisconnected:  {"اپل از حساب کاتای شما جدا شد", "دیگر نمی‌توان با اپل وارد حساب کاتای شما شد و دستگاه‌هایی که با اپل وارد شده بودند، از حساب خارج شدند. اگر خودتان این کار را کرده‌اید، کاری لازم نیست. اگر نه، همین حالا به hello@kaata.af بنویسید."},
+
+	KindTwoStepOn:  {"تأیید دو مرحله‌ای حساب کاتای شما روشن شد", "از این پس برای ورود به حساب کاتای خود به یک کود از اپ تأیید هویت (مانند Google Authenticator) هم نیاز دارید. کودهای بازیابی خود را در جای امن نگه دارید. اگر این کار شما نبوده، کاتا را باز کنید، در تنظیمات حساب به «امنیت» بروید، دستگاه‌های دیگر را از حساب خارج کنید و به hello@kaata.af بنویسید."},
+	KindTwoStepOff: {"تأیید دو مرحله‌ای حساب کاتای شما خاموش شد", "دیگر برای ورود به حساب کاتای شما کود اپ تأیید هویت لازم نیست. اگر خودتان این کار را کرده‌اید، کاری لازم نیست. اگر نه، کاتا را باز کنید، در تنظیمات حساب به «امنیت» بروید، دستگاه‌های دیگر را از حساب خارج کنید و همین حالا به hello@kaata.af بنویسید."},
 }
 
 var copyPS = map[Kind]copyText{
@@ -61,6 +87,15 @@ var copyPS = map[Kind]copyText{
 	KindPasswordChanged:   {"ستاسو د کاټه پټنوم بدل شو", "ستاسو د کاټه حساب پټنوم همدا اوس وټاکل شو یا بدل شو. که دا کار تاسو کړی وي، بل کار ته اړتیا نشته. که مو نه وي کړی، همدا اوس کاټه پرانیزئ او «پټنوم مو هېر شوی؟» ووهئ چې نوی پټنوم وټاکئ؛ په دې سره به ستاسو حساب په نورو ټولو ټیلیفونونو کې ووځي."},
 	KindPasswordElsewhere: {"کاټه ته څنګه ننوځئ", "یو چا، ښايي تاسو، د دې پتې لپاره د کاټه کوډ غوښتی دی. ستاسو د کاټه حساب د ګوګل یا اپل له لارې پرانیستل کېږي، خو د پټنوم له لارې د ننوتلو لپاره مو بله برېښنالیک پته، {address}، کارولې ده. د پټنوم د بیا ټاکلو کوډونه هغې پتې ته لېږل کېږي. که هغه پته نه پېژنئ، د ګوګل یا اپل له لارې ننوځئ، «حساب» او بیا «ننوتل» پرانیزئ او پټنوم لرې کړئ. که نه، دا برېښنالیک له پامه غورځولای شئ."},
 	KindPasswordRemoved:   {"ستاسو د کاټه پټنوم لرې شو", "ستاسو د کاټه حساب پټنوم لرې شو. اوس یوازې د ګوګل یا اپل له لارې ننوتلای شئ، او په هغو ټیلیفونونو کې مو حساب ووت چې په پټنوم ورننوتلي وو. که دا کار تاسو کړی وي، بل کار ته اړتیا نشته. که مو نه وي کړی، کاټه پرانیزئ، د ګوګل یا اپل له لارې ننوځئ او د حساب امستنې وګورئ."},
+	KindConfirmCode:       {"د کاټې د تایید کوډ", "د کاټې د خپل حساب په امنیت کې د یو بدلون د تاییدولو لپاره دا کوډ وکاروئ:"},
+
+	KindGoogleConnected:    {"ګوګل ستاسو د کاټې له حساب سره ونښلول شو", "اوس د ګوګل له لارې هم د کاټې خپل حساب ته ننوتلای شئ. که دا کار تاسو کړی وي، بل کار ته اړتیا نشته. که مو نه وي کړی، کاټه پرانیزئ، د حساب په امستنو کې «امنیت» ته لاړ شئ، ګوګل بېل کړئ او نورې وسیلې له حسابه وباسئ."},
+	KindAppleConnected:     {"اپل ستاسو د کاټې له حساب سره ونښلول شو", "اوس د اپل له لارې هم د کاټې خپل حساب ته ننوتلای شئ. که دا کار تاسو کړی وي، بل کار ته اړتیا نشته. که مو نه وي کړی، کاټه پرانیزئ، د حساب په امستنو کې «امنیت» ته لاړ شئ، اپل بېل کړئ او نورې وسیلې له حسابه وباسئ."},
+	KindGoogleDisconnected: {"ګوګل ستاسو د کاټې له حسابه بېل شو", "نور د ګوګل له لارې ستاسو د کاټې حساب ته څوک نه شي ننوتلای، او هغه وسیلې چې په ګوګل ننوتلې وې له حسابه ووتلې. که دا کار تاسو کړی وي، بل کار ته اړتیا نشته. که مو نه وي کړی، همدا اوس hello@kaata.af ته ولیکئ."},
+	KindAppleDisconnected:  {"اپل ستاسو د کاټې له حسابه بېل شو", "نور د اپل له لارې ستاسو د کاټې حساب ته څوک نه شي ننوتلای، او هغه وسیلې چې په اپل ننوتلې وې له حسابه ووتلې. که دا کار تاسو کړی وي، بل کار ته اړتیا نشته. که مو نه وي کړی، همدا اوس hello@kaata.af ته ولیکئ."},
+
+	KindTwoStepOn:  {"ستاسو د کاټې حساب دوه پړاویز تایید چالان شو", "له دې وروسته د کاټې خپل حساب ته د ننوتلو لپاره د هویت د تایید له اپ (لکه Google Authenticator) یو کوډ هم پکار دی. د بیا رغونې خپل کوډونه په خوندي ځای کې وساتئ. که دا کار تاسو نه وي کړی، کاټه پرانیزئ، د حساب په امستنو کې «امنیت» ته لاړ شئ، نورې وسیلې له حسابه وباسئ او hello@kaata.af ته ولیکئ."},
+	KindTwoStepOff: {"ستاسو د کاټې حساب دوه پړاویز تایید بند شو", "نور ستاسو د کاټې حساب ته د ننوتلو لپاره د هویت د تایید د اپ کوډ نه دی پکار. که دا کار تاسو کړی وي، بل کار ته اړتیا نشته. که مو نه وي کړی، کاټه پرانیزئ، د حساب په امستنو کې «امنیت» ته لاړ شئ، نورې وسیلې له حسابه وباسئ او همدا اوس hello@kaata.af ته ولیکئ."},
 }
 
 const (
@@ -74,7 +109,7 @@ const (
 
 // HasCode reports whether a kind carries a code.
 func (k Kind) HasCode() bool {
-	return k == KindSignupCode || k == KindResetCode || k == KindSetupCode
+	return k == KindSignupCode || k == KindResetCode || k == KindSetupCode || k == KindConfirmCode
 }
 
 // Lang returns the supported language, accepting regional tags and Dari prs.

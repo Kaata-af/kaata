@@ -82,15 +82,20 @@ func (s *Service) codeHash(id, code string) []byte {
 }
 
 // codeScope selects the codes one verification may use: by address for
-// sign-up and reset, by account for a signed-in first password.
+// sign-up and reset, by account for what a signed-in owner does (a first
+// password, a confirmation).
 type codeScope struct {
 	purpose   string
 	emailKey  string
 	accountID string
 }
 
+func (c codeScope) byAccount() bool {
+	return c.purpose == purposeSetup || c.purpose == purposeConfirm
+}
+
 func (c codeScope) filter() (string, []any) {
-	if c.purpose == purposeSetup {
+	if c.byAccount() {
 		return "purpose = $1 AND account_id = $2::uuid", []any{c.purpose, c.accountID}
 	}
 	return "purpose = $1 AND email_key = $2", []any{c.purpose, c.emailKey}
@@ -181,11 +186,11 @@ func (s *Service) preMatchCode(ctx context.Context, scope codeScope, code string
 }
 
 // failureIDs names the wrong-code budgets one check spends, in lock order: the
-// address for sign-up and reset; for a set-password check the account AND the
+// address for sign-up and reset; for a signed-in check the account AND the
 // address of every live code it compares, so several accounts cannot each spend
 // a fresh budget guessing codes sent to one address.
 func (s *Service) failureIDs(ctx context.Context, q rowsQuerier, scope codeScope) ([]string, error) {
-	if scope.purpose != purposeSetup {
+	if !scope.byAccount() {
 		return []string{"email:" + scope.emailKey}, nil
 	}
 	rows, err := s.liveCodes(ctx, q, scope, false)

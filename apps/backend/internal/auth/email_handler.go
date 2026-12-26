@@ -24,6 +24,9 @@ const emailBodyLimit = 8 << 10
 type emailStartRequest struct {
 	Email string `json:"email"`
 	Lang  string `json:"lang"`
+	// CanConfirm: this app asks its user to confirm when told to (403
+	// confirm_required). Phone apps before the Security page cannot.
+	CanConfirm bool `json:"can_confirm,omitempty"`
 }
 
 type emailSignUpVerifyRequest struct {
@@ -36,6 +39,7 @@ type emailSignUpVerifyRequest struct {
 	CurrentAccountID string `json:"current_account_id,omitempty"`
 	AllowSwitch      bool   `json:"allow_switch,omitempty"`
 	BrowserID        string `json:"browser_id,omitempty"`
+	MFACode          string `json:"mfa_code,omitempty"`
 }
 
 type emailSignInRequest struct {
@@ -46,6 +50,7 @@ type emailSignInRequest struct {
 	CurrentAccountID string `json:"current_account_id,omitempty"`
 	AllowSwitch      bool   `json:"allow_switch,omitempty"`
 	BrowserID        string `json:"browser_id,omitempty"`
+	MFACode          string `json:"mfa_code,omitempty"`
 }
 
 type emailResetVerifyRequest struct {
@@ -58,6 +63,7 @@ type emailResetVerifyRequest struct {
 	CurrentAccountID string `json:"current_account_id,omitempty"`
 	AllowSwitch      bool   `json:"allow_switch,omitempty"`
 	BrowserID        string `json:"browser_id,omitempty"`
+	MFACode          string `json:"mfa_code,omitempty"`
 }
 
 func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
@@ -90,9 +96,9 @@ func writeEmailError(w http.ResponseWriter, route, installID string, err error) 
 		badEmail *InvalidEmailError
 		thr      *ThrottledError
 		limited  *RateLimitedError
-		attempts *AttemptsError
 		badUser  *InvalidUsernameError
 		badName  *InvalidNameError
+		confirm  *ConfirmRequiredError
 	)
 	if writeSignInRefusal(w, err) {
 		return
@@ -120,11 +126,6 @@ func writeEmailError(w http.ResponseWriter, route, installID string, err error) 
 		w.Header().Set("Retry-After", strconv.Itoa(secs))
 		httpx.ErrorFields(w, http.StatusTooManyRequests, "rate_limited", "too many requests; try again later",
 			map[string]any{"retry_after_s": secs})
-	case errors.As(err, &attempts):
-		secs := RetryAfterSeconds(attempts.RetryAfter)
-		w.Header().Set("Retry-After", strconv.Itoa(secs))
-		httpx.ErrorFields(w, http.StatusTooManyRequests, "too_many_attempts", "too many attempts; try again later",
-			map[string]any{"retry_after_s": secs})
 	case errors.Is(err, ErrAccountExists):
 		httpx.ErrorCode(w, http.StatusConflict, "account_exists", "an account already uses this email")
 	case errors.Is(err, ErrWrongPassword):
@@ -143,6 +144,24 @@ func writeEmailError(w http.ResponseWriter, route, installID string, err error) 
 	case errors.Is(err, ErrProviderSessionRequired):
 		httpx.ErrorCode(w, http.StatusForbidden, "provider_session_required",
 			"sign in with Google or Apple to remove the password")
+	case errors.As(err, &confirm):
+		fields := map[string]any{"methods": confirm.Methods}
+		if confirm.Email != "" {
+			fields["email"] = confirm.Email
+		}
+		httpx.ErrorFields(w, http.StatusForbidden, "confirm_required", "confirm that it is you first", fields)
+	case errors.Is(err, ErrConfirmUnavailable):
+		httpx.ErrorCode(w, http.StatusConflict, "confirm_unavailable", "sign in again to confirm that it is you")
+	case errors.Is(err, ErrIdentityInUse):
+		httpx.ErrorCode(w, http.StatusConflict, "identity_in_use", "this sign-in already opens another Kaata account")
+	case errors.Is(err, ErrProviderConnected):
+		httpx.ErrorCode(w, http.StatusConflict, "provider_connected", "disconnect the connected account of this provider first")
+	case errors.Is(err, ErrSessionMethod):
+		httpx.ErrorCode(w, http.StatusConflict, "session_method", "sign in another way before removing this one")
+	case errors.Is(err, ErrMFAOn):
+		httpx.ErrorCode(w, http.StatusConflict, "mfa_on", "two-step verification is already on")
+	case errors.Is(err, ErrMFAOff):
+		httpx.ErrorCode(w, http.StatusConflict, "mfa_off", "two-step verification is not on, or its setup is too old")
 	case errors.Is(err, ErrSessionRevoked):
 		httpx.Error(w, http.StatusUnauthorized, "session has been revoked")
 	case errors.As(err, &badUser):
@@ -197,7 +216,7 @@ func (h *Handler) EmailSignUpVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.svc.EmailSignUpVerify(r.Context(), req.InstallID, req.Email, req.Code, req.Password,
 		SwitchOptions{CurrentAccountID: req.CurrentAccountID, AllowSwitch: req.AllowSwitch, Platform: req.Platform,
-			BrowserID: req.BrowserID, UserAgent: r.UserAgent()})
+			BrowserID: req.BrowserID, UserAgent: r.UserAgent(), MFACode: req.MFACode})
 	if err != nil {
 		writeEmailError(w, "auth/email/signup/verify", req.InstallID, err)
 		return
@@ -213,7 +232,7 @@ func (h *Handler) EmailSignIn(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.svc.EmailSignIn(r.Context(), req.InstallID, req.Identifier, req.Password,
 		SwitchOptions{CurrentAccountID: req.CurrentAccountID, AllowSwitch: req.AllowSwitch, Platform: req.Platform,
-			BrowserID: req.BrowserID, UserAgent: r.UserAgent()})
+			BrowserID: req.BrowserID, UserAgent: r.UserAgent(), MFACode: req.MFACode})
 	if err != nil {
 		writeEmailError(w, "auth/email/signin", req.InstallID, err)
 		return
@@ -242,7 +261,7 @@ func (h *Handler) EmailResetVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.svc.EmailResetVerify(r.Context(), req.InstallID, req.Email, req.Code, req.NewPassword, req.Lang,
 		SwitchOptions{CurrentAccountID: req.CurrentAccountID, AllowSwitch: req.AllowSwitch, Platform: req.Platform,
-			BrowserID: req.BrowserID, UserAgent: r.UserAgent()})
+			BrowserID: req.BrowserID, UserAgent: r.UserAgent(), MFACode: req.MFACode})
 	if err != nil {
 		writeEmailError(w, "auth/email/reset/verify", req.InstallID, err)
 		return
@@ -281,12 +300,7 @@ func (h *Handler) AccountMe(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	me, err := h.svc.AccountMe(r.Context(), claims.AccountID)
-	if err != nil {
-		writeAccountError(w, "account/me", claims.InstallID, err)
-		return
-	}
-	httpx.JSON(w, http.StatusOK, me)
+	h.writeAccountMe(w, r, "account/me", claims)
 }
 
 // PasswordSetupStart — POST /v1/account/password/setup/start (PROTECTED).
@@ -299,7 +313,11 @@ func (h *Handler) PasswordSetupStart(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	if err := h.svc.PasswordSetupStart(r.Context(), claims.AccountID, req.Email, req.Lang); err != nil {
+	err := h.svc.confirmNamedAddress(r.Context(), claims, req.CanConfirm)
+	if err == nil {
+		err = h.svc.PasswordSetupStart(r.Context(), claims.AccountID, req.Email, req.Lang)
+	}
+	if err != nil {
 		writeAccountError(w, "account/password/setup/start", claims.InstallID, err)
 		return
 	}

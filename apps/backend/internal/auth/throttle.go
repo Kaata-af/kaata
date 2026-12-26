@@ -29,9 +29,11 @@ const (
 	throttleMailClient = "mail_client" // start requests per client (IP or account)
 	throttleMailGlobal = "mail_global" // mail across everyone: admitted starts and notices
 	throttleNotice     = "notice"      // security notices per recipient
-	throttleCodeFail   = "code_fail"   // wrong codes per address (and per account for setup)
+	throttleCodeFail   = "code_fail"   // wrong codes per address (and per account when signed in)
 	throttleLogin      = "login"       // password sign-in attempts per identifier
 	throttlePwChange   = "pw_change"   // change-password attempts per account
+	throttleConfirm    = "confirm"     // password attempts to confirm, per account
+	throttleMFA        = "mfa"         // second-step codes, per first step that was proven
 )
 
 type mailLimit struct {
@@ -198,7 +200,7 @@ func lockThrottleKey(ctx context.Context, tx pgx.Tx, scope string, key []byte) e
 	return nil
 }
 
-// admitStart admits one start request (sign-up, reset or set-password) in a
+// admitStart admits one start request (anything that mails a code) in a
 // short transaction of its own, BEFORE the address is looked up, so every
 // address gets the same answer: the client's budget, then the address's, then
 // the global one, locked in that order. A refused request records nothing; an
@@ -315,12 +317,18 @@ func signupShare(max int) int {
 	return n
 }
 
-// admitAttempt admits one sign-in or password-change attempt: refused, without
+// admitAttempt admits one sign-in or password attempt: refused, without
 // recording, once max admitted attempts are inside the window; otherwise
 // recorded BEFORE the password is checked, so a failed attempt counts too.
 // Success clears the key (clearThrottle). RetryAfter is exact: it is when the
 // oldest admitted attempt leaves the window.
 func (s *Service) admitAttempt(ctx context.Context, scope, id string, window time.Duration, max int) ([]byte, error) {
+	return s.admitWithin(ctx, scope, id, []mailLimit{{window: window, max: max}})
+}
+
+// admitWithin is admitAttempt under several limits; the wait it tells is the
+// longest one.
+func (s *Service) admitWithin(ctx context.Context, scope, id string, limits []mailLimit) ([]byte, error) {
 	key := s.throttleKey(scope, id)
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
@@ -330,11 +338,9 @@ func (s *Service) admitAttempt(ctx context.Context, scope, id string, window tim
 	if err := lockThrottleKey(ctx, tx, scope, key); err != nil {
 		return nil, err
 	}
-	n, retry, err := throttleWindow(ctx, tx, scope, key, window)
-	if err != nil {
+	if ok, retry, _, err := limitsAllow(ctx, tx, scope, key, limits); err != nil {
 		return nil, err
-	}
-	if n >= max {
+	} else if !ok {
 		return nil, &AttemptsError{RetryAfter: retry}
 	}
 	if err := recordThrottle(ctx, tx, scope, key); err != nil {

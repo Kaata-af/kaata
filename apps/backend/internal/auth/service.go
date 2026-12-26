@@ -201,6 +201,26 @@ type GoogleSignInResult struct {
 	replaced []string
 }
 
+// providerProof is what a verified Google or Apple token says about its owner.
+type providerProof struct {
+	provider      string
+	sub           string
+	email         string
+	emailVerified bool
+	name          string
+	picture       string
+}
+
+func (p providerProof) profile() AccountProfile {
+	return AccountProfile{
+		Email:           p.email,
+		EmailNormalized: normalizeEmail(p.email),
+		EmailVerified:   p.emailVerified,
+		Name:            p.name,
+		PictureURL:      p.picture,
+	}
+}
+
 // SignInWithGoogle is the full Phase 2 sign-in pipeline:
 //
 //  1. Verify Google ID token (signature, audience, expiry, email_verified, iat freshness)
@@ -217,21 +237,30 @@ func (s *Service) SignInWithGoogle(
 	pending *PendingVaultRegistration,
 	sw SwitchOptions,
 ) (GoogleSignInResult, error) {
-	if s.googleWebClientID == "" {
-		return GoogleSignInResult{}, errors.New("google web client id not configured")
+	proof, err := s.verifyGoogleToken(ctx, idTokenStr, sw.Platform, sw.Nonce)
+	if err != nil {
+		return GoogleSignInResult{}, err
 	}
-	if sw.Platform == "web" && !validBrowserChallenge(sw.Nonce) {
-		return GoogleSignInResult{}, errors.New("browser sign-in nonce is required")
+	return s.signInWithProof(ctx, installID, proof, pending, sw)
+}
+
+// verifyGoogleToken checks a Google ID token. A browser's token must carry the
+// nonce of the request it was made for; the phones send none.
+func (s *Service) verifyGoogleToken(ctx context.Context, idTokenStr, platform, expectedNonce string) (providerProof, error) {
+	if s.googleWebClientID == "" {
+		return providerProof{}, errors.New("google web client id not configured")
+	}
+	if platform == "web" && !validBrowserChallenge(expectedNonce) {
+		return providerProof{}, errors.New("browser sign-in nonce is required")
 	}
 
-	// (1) Verify the Google ID token.
 	payload, err := idtoken.Validate(ctx, idTokenStr, s.googleWebClientID)
 	if err != nil {
-		return GoogleSignInResult{}, fmt.Errorf("verify google id token: %w", err)
+		return providerProof{}, fmt.Errorf("verify google id token: %w", err)
 	}
 	nonce, _ := payload.Claims["nonce"].(string)
-	if err := verifyProviderNonce(sw.Nonce, nonce); err != nil {
-		return GoogleSignInResult{}, err
+	if err := verifyProviderNonce(expectedNonce, nonce); err != nil {
+		return providerProof{}, err
 	}
 
 	// Pin the issuer. idtoken.Validate checks signature/exp/aud but NOT iss, and
@@ -241,18 +270,17 @@ func (s *Service) SignInWithGoogle(
 	switch payload.Issuer {
 	case "accounts.google.com", "https://accounts.google.com":
 	default:
-		return GoogleSignInResult{}, fmt.Errorf("google id token has unexpected issuer %q", payload.Issuer)
+		return providerProof{}, fmt.Errorf("google id token has unexpected issuer %q", payload.Issuer)
 	}
 
-	providerSub := payload.Subject
-	if providerSub == "" {
-		return GoogleSignInResult{}, errors.New("google id token missing sub claim")
+	if payload.Subject == "" {
+		return providerProof{}, errors.New("google id token missing sub claim")
 	}
 
 	// email_verified gate. The id_token carries this claim from Google's
 	// own verification. If false, the email is attacker-controlled.
 	if v, ok := payload.Claims["email_verified"].(bool); !ok || !v {
-		return GoogleSignInResult{}, errors.New("google account email is not verified")
+		return providerProof{}, errors.New("google account email is not verified")
 	}
 
 	// iat sanity: Google always sets `iat`; absence indicates a malformed/forged
@@ -267,58 +295,26 @@ func (s *Service) SignInWithGoogle(
 	// DOES fire, the logged age tells us the host clock is grossly skewed.
 	iatAny, ok := payload.Claims["iat"].(float64)
 	if !ok {
-		return GoogleSignInResult{}, errors.New("google id token missing iat claim")
+		return providerProof{}, errors.New("google id token missing iat claim")
 	}
 	iat := time.Unix(int64(iatAny), 0)
 	age := time.Since(iat)
 	// Reject an implausibly future-dated token (forgery / gross skew), with a
 	// tolerant window for ordinary clock skew. Log the actual age for diagnosis.
 	if age < -maxClockSkewAhead {
-		return GoogleSignInResult{}, fmt.Errorf(
+		return providerProof{}, fmt.Errorf(
 			"google id token iat is in the future (age %s; host clock likely behind)", age)
 	}
 	if age > maxTokenAge {
-		return GoogleSignInResult{}, fmt.Errorf(
+		return providerProof{}, fmt.Errorf(
 			"google id token is stale (iat age %s > %s; host clock likely ahead / NTP)", age, maxTokenAge)
 	}
 
-	email, _ := payload.Claims["email"].(string)
-	name, _ := payload.Claims["name"].(string)
-	picture, _ := payload.Claims["picture"].(string)
-	emailNormalized := normalizeEmail(email)
-
-	// (2-6) One transaction: resolve-or-create the account via
-	// account_identities (M1; profile fields and last_login_at are refreshed
-	// inside the helper), then the shared sign-in tail (signin.go).
-	result, acct, err := s.providerSignIn(ctx, AccountProfile{
-		Email:           email,
-		EmailNormalized: emailNormalized,
-		EmailVerified:   true,
-		Name:            name,
-		PictureURL:      picture,
-	}, signInTail{
-		provider:    ProviderGoogle,
-		providerSub: providerSub,
-		installID:   installID,
-		sw:          sw,
-		credEmail:   email,
-		credName:    name,
-		credPicture: picture,
-		pending:     pending,
-	})
-	if err != nil {
-		return GoogleSignInResult{}, err
-	}
-	result.User = User{
-		Sub:         providerSub,
-		Email:       email,
-		Name:        acct.name,
-		PictureURL:  picture,
-		Phone:       acct.phone,
-		Username:    acct.username,
-		HasPassword: acct.hasPassword,
-	}
-	return result, nil
+	proof := providerProof{provider: ProviderGoogle, sub: payload.Subject, emailVerified: true}
+	proof.email, _ = payload.Claims["email"].(string)
+	proof.name, _ = payload.Claims["name"].(string)
+	proof.picture, _ = payload.Claims["picture"].(string)
+	return proof, nil
 }
 
 // SignInWithApple verifies an Apple identity token and resolves-or-creates the
@@ -336,54 +332,68 @@ func (s *Service) SignInWithApple(
 	installID, idTokenStr, displayName string,
 	sw SwitchOptions,
 ) (GoogleSignInResult, error) {
+	proof, err := s.verifyAppleToken(ctx, idTokenStr, sw.Platform, sw.Nonce)
+	if err != nil {
+		return GoogleSignInResult{}, err
+	}
+	proof.name = strings.TrimSpace(displayName)
+	return s.signInWithProof(ctx, installID, proof, nil, sw)
+}
+
+// verifyAppleToken checks an Apple identity token. Two legitimate audiences:
+// the bundle id (native iOS flow) and the Services ID (Android/web flow), see
+// VerifyAppleIDToken. A browser's token must carry its request's nonce.
+func (s *Service) verifyAppleToken(ctx context.Context, idTokenStr, platform, expectedNonce string) (providerProof, error) {
 	if s.appleClientID == "" {
-		return GoogleSignInResult{}, errors.New("apple client id not configured")
+		return providerProof{}, errors.New("apple client id not configured")
 	}
 	audiences := []string{s.appleClientID, s.appleServicesID}
-	if sw.Platform == "web" {
-		if !validBrowserChallenge(sw.Nonce) {
-			return GoogleSignInResult{}, errors.New("browser sign-in nonce is required")
+	if platform == "web" {
+		if !validBrowserChallenge(expectedNonce) {
+			return providerProof{}, errors.New("browser sign-in nonce is required")
 		}
 		// A browser sign-in uses the registered Services ID, never an unrelated
 		// native token. Native clients keep the pre-existing audience set.
 		audiences = []string{s.appleServicesID}
 	}
-	// Two legitimate audiences: the bundle id (native iOS flow) and the
-	// Services ID (Android/web flow) — see VerifyAppleIDToken.
 	payload, err := VerifyAppleIDToken(ctx, idTokenStr, audiences...)
 	if err != nil {
-		return GoogleSignInResult{}, fmt.Errorf("verify apple id token: %w", err)
+		return providerProof{}, fmt.Errorf("verify apple id token: %w", err)
 	}
-	if err := verifyProviderNonce(sw.Nonce, payload.Nonce); err != nil {
-		return GoogleSignInResult{}, err
+	if err := verifyProviderNonce(expectedNonce, payload.Nonce); err != nil {
+		return providerProof{}, err
 	}
-	providerSub := payload.Sub
+	return providerProof{provider: ProviderApple, sub: payload.Sub, email: payload.Email, emailVerified: payload.EmailVerified}, nil
+}
 
-	email := payload.Email
-	emailNormalized := normalizeEmail(email)
-	name := strings.TrimSpace(displayName)
-
-	result, acct, err := s.providerSignIn(ctx, AccountProfile{
-		Email:           email,
-		EmailNormalized: emailNormalized,
-		EmailVerified:   payload.EmailVerified,
-		Name:            name,
-		PictureURL:      "",
-	}, signInTail{
-		provider:    ProviderApple,
-		providerSub: providerSub,
+// signInWithProof signs an install in to the account that a verified Google or
+// Apple account opens, creating it on the first sign-in. One transaction:
+// resolve-or-create (identity.go), then the shared sign-in tail (signin.go).
+func (s *Service) signInWithProof(
+	ctx context.Context,
+	installID string,
+	proof providerProof,
+	pending *PendingVaultRegistration,
+	sw SwitchOptions,
+) (GoogleSignInResult, error) {
+	result, acct, err := s.providerSignIn(ctx, proof.profile(), signInTail{
+		provider:    proof.provider,
+		providerSub: proof.sub,
 		installID:   installID,
 		sw:          sw,
-		credEmail:   email,
-		credName:    name,
+		credEmail:   proof.email,
+		credName:    proof.name,
+		credPicture: proof.picture,
+		pending:     pending,
 	})
 	if err != nil {
 		return GoogleSignInResult{}, err
 	}
 	result.User = User{
-		Sub:         providerSub,
-		Email:       email,
+		Sub:         proof.sub,
+		Email:       proof.email,
 		Name:        acct.name,
+		PictureURL:  proof.picture,
 		Phone:       acct.phone,
 		Username:    acct.username,
 		HasPassword: acct.hasPassword,

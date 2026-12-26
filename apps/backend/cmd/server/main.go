@@ -574,6 +574,8 @@ func main() {
 		pr.Get("/v1/admin/pro/revenue", webProH.AdminRevenue)
 		pr.Get("/v1/admin/pro/sales-contact", webProH.AdminSalesContact)
 		pr.With(httpx.RateLimitPerIP(30, time.Minute)).Put("/v1/admin/pro/sales-contact", webProH.SaveSalesContact)
+		// For someone who lost both their authenticator and their recovery codes.
+		pr.With(httpx.RateLimitPerIP(30, time.Minute)).Post("/v1/admin/users/{account_id}/mfa/off", authH.AdminResetMFA)
 		pr.Get("/v1/admin/users/{account_id}/ads", sponsorH.AdminAccountAds)
 		pr.With(httpx.RateLimitPerIP(60, time.Minute)).Put("/v1/admin/users/{account_id}/ads", sponsorH.SaveAccountAds)
 		pr.With(httpx.RateLimitPerIP(30, time.Minute)).Post("/v1/admin/users/{account_id}/pro", webProH.AdminRecordPayment)
@@ -662,6 +664,25 @@ func main() {
 			Put("/v1/account/password", authH.ChangePassword)
 		pr.With(httpx.RateLimitPerAccount(accountSecurityLimit, emailWindow)).
 			Delete("/v1/account/password", authH.RemovePassword)
+		// Confirming that it is the owner, and the Google and Apple accounts that
+		// open this account.
+		pr.With(httpx.RateLimitPerAccount(accountSecurityLimit, emailWindow)).
+			Post("/v1/account/confirm/start", authH.ConfirmStart)
+		pr.With(httpx.RateLimitPerAccount(accountSecurityLimit, emailWindow)).
+			Post("/v1/account/confirm", authH.Confirm)
+		pr.With(httpx.RateLimitPerAccount(accountSecurityLimit, emailWindow)).
+			Post("/v1/account/identities/{provider}", authH.ConnectIdentity)
+		pr.With(httpx.RateLimitPerAccount(accountSecurityLimit, emailWindow)).
+			Delete("/v1/account/identities/{provider}", authH.DisconnectIdentity)
+		// Two-step verification: an authenticator app and recovery codes.
+		pr.With(httpx.RateLimitPerAccount(accountSecurityLimit, emailWindow)).
+			Post("/v1/account/mfa/setup", authH.MFASetup)
+		pr.With(httpx.RateLimitPerAccount(accountSecurityLimit, emailWindow)).
+			Post("/v1/account/mfa/enable", authH.EnableMFA)
+		pr.With(httpx.RateLimitPerAccount(accountSecurityLimit, emailWindow)).
+			Post("/v1/account/mfa/recovery-codes", authH.NewRecoveryCodes)
+		pr.With(httpx.RateLimitPerAccount(accountSecurityLimit, emailWindow)).
+			Delete("/v1/account/mfa", authH.DisableMFA)
 		pr.With(httpx.RateLimitPerAccount(usernameLimit, emailWindow)).
 			Put("/v1/account/username", authH.SetUsername)
 		pr.With(httpx.RateLimitPerAccount(accountSecurityLimit, emailWindow)).

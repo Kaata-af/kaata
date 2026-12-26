@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -75,6 +76,7 @@ type googleSignInRequest struct {
 	CurrentAccountID string `json:"current_account_id,omitempty"`
 	AllowSwitch      bool   `json:"allow_switch,omitempty"`
 	BrowserID        string `json:"browser_id,omitempty"`
+	MFACode          string `json:"mfa_code,omitempty"`
 }
 
 // GoogleSignIn — POST /v1/auth/google (PUBLIC).
@@ -109,7 +111,7 @@ func (h *Handler) GoogleSignIn(w http.ResponseWriter, r *http.Request) {
 
 	result, err := h.svc.SignInWithGoogle(r.Context(), req.InstallID, req.IDToken, req.PendingVaultRegistration,
 		SwitchOptions{CurrentAccountID: req.CurrentAccountID, AllowSwitch: req.AllowSwitch, Platform: req.Platform, Nonce: req.Nonce,
-			BrowserID: req.BrowserID, UserAgent: r.UserAgent()})
+			BrowserID: req.BrowserID, UserAgent: r.UserAgent(), MFACode: req.MFACode})
 	if err != nil {
 		if writeSignInRefusal(w, err) {
 			return
@@ -169,6 +171,7 @@ type appleSignInRequest struct {
 	CurrentAccountID string `json:"current_account_id,omitempty"`
 	AllowSwitch      bool   `json:"allow_switch,omitempty"`
 	BrowserID        string `json:"browser_id,omitempty"`
+	MFACode          string `json:"mfa_code,omitempty"`
 }
 
 // AppleSignIn — POST /v1/auth/apple (PUBLIC).
@@ -193,7 +196,7 @@ func (h *Handler) AppleSignIn(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.svc.SignInWithApple(r.Context(), req.InstallID, req.IDToken, req.DisplayName,
 		SwitchOptions{CurrentAccountID: req.CurrentAccountID, AllowSwitch: req.AllowSwitch, Platform: req.Platform, Nonce: req.Nonce,
-			BrowserID: req.BrowserID, UserAgent: r.UserAgent()})
+			BrowserID: req.BrowserID, UserAgent: r.UserAgent(), MFACode: req.MFACode})
 	if err != nil {
 		if writeSignInRefusal(w, err) {
 			return
@@ -334,6 +337,7 @@ func isServerSideFailure(err error) bool {
 		"begin tx", "commit", "rollback", "connection refused", "connection reset",
 		"driver: bad connection", "context canceled", "context deadline exceeded",
 		"statement timeout", "clear stale auth credential", "certificate", "no such host",
+		"authenticator secret",
 	} {
 		if strings.Contains(msg, marker) {
 			return true
@@ -345,9 +349,11 @@ func isServerSideFailure(err error) bool {
 const retiredInstallMessage = "This installation belongs to a deleted account. Export any local records, then reset the app before signing in."
 
 // writeSignInRefusal answers the refusals every sign-in shares (the tail in
-// signin.go): a retired install, a different account, a disabled account.
+// signin.go): a retired install, a different account, a disabled account, the
+// second step.
 func writeSignInRefusal(w http.ResponseWriter, err error) bool {
 	var diff *DifferentAccountError
+	var attempts *AttemptsError
 	switch {
 	case errors.Is(err, ErrInstallRetired):
 		httpx.Error(w, http.StatusGone, retiredInstallMessage)
@@ -356,6 +362,15 @@ func writeSignInRefusal(w http.ResponseWriter, err error) bool {
 			"this sign-in belongs to a different account than this phone's", map[string]any{"email": diff.Email})
 	case errors.Is(err, ErrAccountDisabled):
 		httpx.ErrorCode(w, http.StatusForbidden, "account_disabled", "this account is disabled")
+	case errors.Is(err, ErrMFARequired):
+		httpx.ErrorCode(w, http.StatusForbidden, "mfa_required", "enter the code from your authenticator app or a recovery code")
+	case errors.Is(err, ErrMFACode):
+		httpx.ErrorCode(w, http.StatusForbidden, "mfa_invalid_code", "the code is wrong or was already used")
+	case errors.As(err, &attempts):
+		secs := RetryAfterSeconds(attempts.RetryAfter)
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		httpx.ErrorFields(w, http.StatusTooManyRequests, "too_many_attempts", "too many attempts; try again later",
+			map[string]any{"retry_after_s": secs})
 	case errors.Is(err, ErrAccountDeletionExpired):
 		httpx.ErrorCode(w, http.StatusForbidden, "account_deletion_expired", "the 30-day recovery window has ended; deletion will finish shortly")
 	default:

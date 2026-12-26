@@ -35,6 +35,8 @@ type SwitchOptions struct {
 	// let it replace that browser's earlier session; they prove nothing.
 	BrowserID string
 	UserAgent string
+	// MFACode is the second step (account_mfa.go), empty until the server asks.
+	MFACode string
 }
 
 // DifferentAccountError: the sign-in resolved another account than the one
@@ -85,6 +87,10 @@ func newSessionEpoch() (int64, error) {
 // as the phone's own account: it is the same identity, so the user is not asked
 // to keep or wipe their own data.
 func (s *Service) providerSignIn(ctx context.Context, profile AccountProfile, t signInTail) (GoogleSignInResult, tailAccount, error) {
+	forget, err := s.admitSecondStep(ctx, t.provider+":"+t.providerSub, t.sw.MFACode)
+	if err != nil {
+		return GoogleSignInResult{}, tailAccount{}, err
+	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return GoogleSignInResult{}, tailAccount{}, fmt.Errorf("begin tx: %w", err)
@@ -104,7 +110,11 @@ func (s *Service) providerSignIn(ctx context.Context, profile AccountProfile, t 
 	if before != "" && before != accountID {
 		t.sameAs = append(t.sameAs, before)
 	}
-	return s.completeSignIn(ctx, tx, t)
+	result, acct, err := s.completeSignIn(ctx, tx, t)
+	if err == nil {
+		forget()
+	}
+	return result, acct, err
 }
 
 // tailAccount is the account's own state, read under the account lock.
@@ -125,13 +135,15 @@ type tailAccount struct {
 //  4. different account: return *DifferentAccountError, and the caller's
 //     deferred rollback discards everything the request wrote (an id in
 //     t.sameAs is the phone's own account, not a different one);
-//  5. one live credential per install: every other credential on this install
+//  5. two-step verification: without its code ErrMFARequired, discarded the
+//     same way, and the app sends the request again with the code;
+//  6. one live credential per install: every other credential on this install
 //     (any provider, any account) is deleted; the handler then invalidates the
 //     install's cached verdicts;
-//  6. bind the install, upsert the credential with a fresh session epoch (so
+//  7. bind the install, upsert the credential with a fresh session epoch (so
 //     older JWTs of this install stop authorizing), register or read the
 //     default kaata, commit and sign the session;
-//  7. one session per browser and account: a browser gets a new install id with
+//  8. one session per browser and account: a browser gets a new install id with
 //     every sign-in, so its earlier session of this account ends here.
 //
 // The caller fills the provider-specific fields of result.User.
@@ -165,6 +177,9 @@ func (s *Service) completeSignIn(ctx context.Context, tx pgx.Tx, t signInTail) (
 	if current := strings.TrimSpace(t.sw.CurrentAccountID); current != "" && !t.sw.AllowSwitch &&
 		!strings.EqualFold(current, t.accountID) && !containsFold(t.sameAs, current) {
 		return GoogleSignInResult{}, tailAccount{}, &DifferentAccountError{Email: acct.email}
+	}
+	if err := s.secondStep(ctx, tx, t.accountID, t.installID, t.sw.MFACode); err != nil {
+		return GoogleSignInResult{}, tailAccount{}, err
 	}
 	epoch, err := newSessionEpoch()
 	if err != nil {

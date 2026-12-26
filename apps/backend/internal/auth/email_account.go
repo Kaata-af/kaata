@@ -85,13 +85,14 @@ type addressOwner struct {
 	// that signs in with another address: loginEmail).
 	hasPassword bool
 	loginEmail  string
-	// email: the account's stored email (the Google/Apple match).
+	// email: the account's own form of the address (the Google/Apple match).
 	email string
 }
 
 // findAddressOwner says which account owns an address for sign-in: the one
-// with that 'email' identity, else an account whose VERIFIED email has the same
-// dedupe key and that has identities (kaata_email_key, migration 053).
+// with that 'email' identity, else an account that signs in with Google or
+// Apple and whose VERIFIED email, or the one of that Google or Apple account,
+// has the same dedupe key (kaata_email_key, migrations 053 and 147).
 func findAddressOwner(ctx context.Context, q queryRower, emailKey string) (addressOwner, error) {
 	var o addressOwner
 	err := q.QueryRow(ctx, `
@@ -108,12 +109,18 @@ func findAddressOwner(ctx context.Context, q queryRower, emailKey string) (addre
 		return addressOwner{}, fmt.Errorf("look up email identity: %w", err)
 	}
 	err = q.QueryRow(ctx, `
-		SELECT a.id::text, COALESCE(a.email, ''), COALESCE(p.login_email, ''), p.account_id IS NOT NULL
-		FROM accounts a
+		SELECT a.id::text, known.email, COALESCE(p.login_email, ''), p.account_id IS NOT NULL
+		FROM (
+			SELECT o.id AS account_id, o.email, 0 AS place FROM accounts o
+			WHERE kaata_email_key(o.email) = $1 AND o.email_verified
+			  AND EXISTS (SELECT 1 FROM account_identities ai WHERE ai.account_id = o.id)
+			UNION ALL
+			SELECT i.account_id, i.email, 1 FROM account_identities i
+			WHERE kaata_email_key(i.email) = $1
+		) known
+		JOIN accounts a ON a.id = known.account_id
 		LEFT JOIN account_passwords p ON p.account_id = a.id
-		WHERE kaata_email_key(a.email) = $1 AND a.email_verified
-		  AND EXISTS (SELECT 1 FROM account_identities ai WHERE ai.account_id = a.id)
-		ORDER BY a.created_at
+		ORDER BY a.created_at, known.place
 		LIMIT 1
 	`, emailKey).Scan(&o.accountID, &o.email, &o.loginEmail, &o.hasPassword)
 	switch {
@@ -272,9 +279,9 @@ func (s *Service) EmailSignUpVerify(ctx context.Context, installID, rawEmail, ra
 		return GoogleSignInResult{}, fmt.Errorf("create account: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO account_identities (account_id, provider, provider_sub, verified_at, created_at)
-		VALUES ($1::uuid, 'email', $2, NOW(), NOW())
-	`, accountID, key); err != nil {
+		INSERT INTO account_identities (account_id, provider, provider_sub, email, verified_at, created_at)
+		VALUES ($1::uuid, 'email', $2, $3, NOW(), NOW())
+	`, accountID, key, email); err != nil {
 		if isUniqueViolation(err) {
 			return GoogleSignInResult{}, ErrAccountExists
 		}
@@ -338,6 +345,10 @@ func (s *Service) replayPasswordSignIn(ctx context.Context, installID, accountID
 	if !ok {
 		return GoogleSignInResult{}, ErrInvalidCode
 	}
+	forget, err := s.admitSecondStep(ctx, "password:"+accountID, sw.MFACode)
+	if err != nil {
+		return GoogleSignInResult{}, err
+	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return GoogleSignInResult{}, fmt.Errorf("begin tx: %w", err)
@@ -349,7 +360,11 @@ func (s *Service) replayPasswordSignIn(ctx context.Context, installID, accountID
 		}
 		return GoogleSignInResult{}, err
 	}
-	return s.finishEmailSignIn(ctx, tx, installID, accountID, loginEmail, sw)
+	result, err := s.finishEmailSignIn(ctx, tx, installID, accountID, loginEmail, sw)
+	if err == nil {
+		forget()
+	}
+	return result, err
 }
 
 // lockAccountPassword takes the account lock first, then proves the hash that
@@ -442,6 +457,10 @@ func (s *Service) EmailSignIn(ctx context.Context, installID, identifier, passwo
 			newHash = ""
 		}
 	}
+	forget, err := s.admitSecondStep(ctx, "password:"+accountID, sw.MFACode)
+	if err != nil {
+		return GoogleSignInResult{}, err
+	}
 
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
@@ -463,6 +482,7 @@ func (s *Service) EmailSignIn(ctx context.Context, installID, identifier, passwo
 	if err != nil {
 		return GoogleSignInResult{}, err
 	}
+	forget()
 	if err := clearThrottle(ctx, s.pool, throttleLogin, throttle); err != nil {
 		log.Printf("auth/email: clearing a sign-in throttle failed: %v", err)
 	}
@@ -586,6 +606,10 @@ func (s *Service) EmailResetVerify(ctx context.Context, installID, rawEmail, raw
 	if err != nil {
 		return GoogleSignInResult{}, err
 	}
+	forget, err := s.admitSecondStep(ctx, "reset:"+accountID, sw.MFACode)
+	if err != nil {
+		return GoogleSignInResult{}, err
+	}
 
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
@@ -633,6 +657,7 @@ func (s *Service) EmailResetVerify(ctx context.Context, installID, rawEmail, raw
 		return GoogleSignInResult{}, err
 	}
 	s.outbox.Nudge()
+	forget()
 	s.clearLoginThrottles(ctx, key, pa.username)
 	return result, nil
 }
@@ -851,9 +876,9 @@ func (s *Service) PasswordSetupVerify(ctx context.Context, accountID, installID,
 		return "", ErrEmailInUse
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO account_identities (account_id, provider, provider_sub, verified_at, created_at)
-		VALUES ($1::uuid, 'email', $2, NOW(), NOW())
-	`, accountID, hit.emailKey); err != nil {
+		INSERT INTO account_identities (account_id, provider, provider_sub, email, verified_at, created_at)
+		VALUES ($1::uuid, 'email', $2, $3, NOW(), NOW())
+	`, accountID, hit.emailKey, hit.email); err != nil {
 		if isUniqueViolation(err) {
 			return "", ErrEmailInUse
 		}
@@ -1016,11 +1041,13 @@ func (s *Service) RemovePassword(ctx context.Context, accountID, sessionProvider
 	for _, stmt := range []string{
 		`DELETE FROM account_identities WHERE account_id = $1::uuid AND provider = 'email'`,
 		`DELETE FROM auth_credentials WHERE account_id = $1::uuid AND provider = 'email'`,
-		`UPDATE email_codes SET consumed_at = NOW() WHERE account_id = $1::uuid AND consumed_at IS NULL`,
 	} {
 		if _, err := tx.Exec(ctx, stmt, accountID); err != nil {
 			return fmt.Errorf("remove password sign-in: %w", err)
 		}
+	}
+	if err := settleAccountEmail(ctx, tx, accountID); err != nil {
+		return err
 	}
 	if err := s.enqueueNotice(ctx, tx, mail.KindPasswordRemoved, lang, loginEmail); err != nil {
 		return err
@@ -1152,6 +1179,11 @@ type AccountMe struct {
 	// explicit one, so a provider name never overwrites the phone's own name.
 	NameExplicit bool   `json:"name_explicit"`
 	SetupEmail   string `json:"setup_email,omitempty"`
+	// SignInMethods is Providers with the address of each; SessionProvider is the
+	// one this session signed in with.
+	SignInMethods   []signInMethod `json:"sign_in_methods"`
+	SessionProvider string         `json:"session_provider,omitempty"`
+	MFA             mfaState       `json:"mfa"`
 }
 
 func (s *Service) AccountMe(ctx context.Context, accountID string) (AccountMe, error) {
@@ -1172,6 +1204,12 @@ func (s *Service) AccountMe(ctx context.Context, accountID string) (AccountMe, e
 	}
 	if me.Providers == nil {
 		me.Providers = []string{}
+	}
+	if me.SignInMethods, err = signInMethods(ctx, s.pool, accountID); err != nil {
+		return AccountMe{}, err
+	}
+	if me.MFA, err = readMFAState(ctx, s.pool, accountID); err != nil {
+		return AccountMe{}, err
 	}
 	if !me.HasPassword {
 		email, _, fixed, err := setupAddress(ctx, s.pool, accountID, me.Email)

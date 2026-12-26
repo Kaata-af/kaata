@@ -493,9 +493,15 @@ func adoptHollowDuplicate(
 }
 
 // touchIdentityAndProfile stamps verified_at on the identity (this provider
-// just re-verified the subject) and refreshes the accounts profile fields.
-// Non-empty wins: a provider that doesn't assert a field leaves the stored
-// value alone; email_verified can only be raised, never lowered, by a login.
+// just re-verified the subject), remembers the address the provider verified
+// for it, and refreshes the accounts profile fields. Non-empty wins: a provider
+// that doesn't assert a field leaves the stored value alone; email_verified can
+// only be raised, never lowered, by a login.
+//
+// accounts.email is one address, while an account can have several ways to
+// sign in, each with its own. It stays while another of them has that address,
+// so signing in the other way does not move it back and forth, and an
+// unverified address never replaces a verified one.
 func touchIdentityAndProfile(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -508,10 +514,25 @@ func touchIdentityAndProfile(
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
-		UPDATE account_identities SET verified_at = NOW()
+		UPDATE account_identities SET verified_at = NOW(),
+		    email = CASE WHEN $4 AND $3 <> '' THEN $3 ELSE email END
 		WHERE provider = $1 AND provider_sub = $2
-	`, provider, providerSub); err != nil {
+	`, provider, providerSub, profile.Email, profile.EmailVerified); err != nil {
 		return fmt.Errorf("touch identity verified_at: %w", err)
+	}
+	var keepsEmail bool
+	if err := tx.QueryRow(ctx, `
+		SELECT a.email <> '' AND (
+		         (a.email_verified AND NOT $4)
+		         OR EXISTS (SELECT 1 FROM account_identities i
+		                     WHERE i.account_id = a.id AND (i.provider, i.provider_sub) <> ($2, $3)
+		                       AND kaata_email_key(i.email) = kaata_email_key(a.email)))
+		FROM accounts a WHERE a.id = $1::uuid
+	`, accountID, provider, providerSub, profile.EmailVerified).Scan(&keepsEmail); err != nil {
+		return fmt.Errorf("read account address: %w", err)
+	}
+	if keepsEmail {
+		profile.Email, profile.EmailNormalized, profile.EmailVerified = "", "", false
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE accounts

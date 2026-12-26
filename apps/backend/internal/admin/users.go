@@ -99,8 +99,11 @@ type UserRow struct {
 	// Disabled accounts and pending deletions remain in reporting, but Gold
 	// operations require an active account.
 	BillingUnavailable bool `json:"billing_unavailable,omitempty"`
-	hasAccountName     bool
-	hasAccountPhone    bool
+	// TwoStep: signing in also takes an authenticator code. The operator can turn
+	// it off for someone who lost theirs.
+	TwoStep         bool `json:"two_step,omitempty"`
+	hasAccountName  bool
+	hasAccountPhone bool
 }
 
 // InstallRow is a device with no known account binding. We have
@@ -224,7 +227,8 @@ func (s *Service) GetUsers(ctx context.Context) (UsersResult, error) {
 		SELECT a.id::text, a.account_number::text, COALESCE(NULLIF(a.display_name, ''), a.name, ''), a.email, COALESCE(a.locale, ''),
 		       a.created_at, a.last_login_at, als.last_seen, web.last_web_active, als.last_mobile_seen,
 		       NULLIF(a.display_name, '') IS NOT NULL, NULLIF(a.phone_e164, '') IS NOT NULL,
-		       (a.disabled_at IS NOT NULL OR a.pending_delete_at IS NOT NULL) AS billing_unavailable
+		       (a.disabled_at IS NOT NULL OR a.pending_delete_at IS NOT NULL) AS billing_unavailable,
+		       EXISTS (SELECT 1 FROM account_mfa m WHERE m.account_id = a.id AND m.enabled_at IS NOT NULL) AS two_step
 		FROM accounts a
 		LEFT JOIN account_last_seen als ON als.resolved_account_id = a.id
 		LEFT JOIN account_last_web web ON web.resolved_account_id = a.id
@@ -239,7 +243,7 @@ func (s *Service) GetUsers(ctx context.Context) (UsersResult, error) {
 		var created, lastLogin time.Time
 		var lastSeen, lastWebActive, lastMobileSeen *time.Time
 		if err := rows.Scan(&u.AccountID, &u.AccountNumber, &u.Name, &u.Email, &u.Locale, &created, &lastLogin, &lastSeen, &lastWebActive, &lastMobileSeen,
-			&u.hasAccountName, &u.hasAccountPhone, &u.BillingUnavailable); err != nil {
+			&u.hasAccountName, &u.hasAccountPhone, &u.BillingUnavailable, &u.TwoStep); err != nil {
 			rows.Close()
 			return out, err
 		}
