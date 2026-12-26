@@ -49,7 +49,8 @@ export function fakeBrowser() {
     indexedDB: new IDBFactory(),
     fetch: async (url: string, init?: RequestInit) => {
       if (!network.online || Math.random() < network.drop) throw new TypeError("no network");
-      const answer = await network.fetch(url, init);
+      // Bun takes "304 Not Modified" for a redirect, which no browser does.
+      const answer = await network.fetch(url, { ...init, redirect: "manual" });
       if (Math.random() < network.lose) throw new TypeError("lost answer");
       return answer;
     },

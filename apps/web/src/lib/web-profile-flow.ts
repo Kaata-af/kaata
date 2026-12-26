@@ -4,6 +4,7 @@ import {
   updateWebSessionProfile,
   type WebSession,
 } from "./web-auth";
+import { keepProfileCopy, readProfileCopy } from "./web-copies";
 import { getWebProfile, saveWebProfile, type WebProfile } from "./web-profile";
 
 type ProfileValues = { name: string; phone: string };
@@ -12,6 +13,8 @@ type Dependencies = {
   write: (values: ProfileValues, signal: AbortSignal) => Promise<WebProfile>;
   current: () => WebSession | null;
   apply: (session: WebSession, profile: WebProfile) => boolean;
+  copy?: (session: WebSession) => Promise<WebProfile | undefined>;
+  keep?: (session: WebSession, profile: WebProfile) => Promise<void>;
 };
 export type WebProfileState = {
   profile: WebProfile | null;
@@ -30,6 +33,8 @@ export function createWebProfileFlow(
     write: saveWebProfile,
     current: getWebSession,
     apply: updateWebSessionProfile,
+    copy: readProfileCopy,
+    keep: keepProfileCopy,
   },
 ) {
   let state: WebProfileState = { profile: null, loading: true, failed: false, admitted: false };
@@ -53,6 +58,7 @@ export function createWebProfileFlow(
   }
   function accept(profile: WebProfile) {
     if (!deps.apply(session, profile)) return false;
+    deps.keep?.(session, profile).catch(() => {});
     publish({
       profile,
       loading: false,
@@ -68,6 +74,13 @@ export function createWebProfileFlow(
     reading = controller;
     const expectedVersion = ++version;
     publish({ ...state, loading: true, failed: false });
+    if (!state.profile)
+      void deps.copy?.(session).then((profile) => {
+        // Somebody who was here before can open their books without internet.
+        if (profile && !profile.needs_setup && !state.profile && !stopped)
+          if (isSameWebSession(deps.current(), session))
+            publish({ ...state, profile, admitted: true });
+      });
     try {
       const profile = await deps.read(controller.signal);
       if (current(expectedVersion, controller)) accept(profile);

@@ -37,6 +37,7 @@ function session(epoch = 1, expiry = 1234567890): WebSession {
     user: { has_password: false },
   };
 }
+const settle = () => new Promise((resolve) => setTimeout(resolve));
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (error: Error) => void;
@@ -179,4 +180,41 @@ test("rolling session renewal preserves a live profile save", async () => {
   f.writes[0].result.resolve(complete);
   assert.deepEqual(await saving, complete);
   assert.equal(f.flow.getState().admitted, true);
+});
+
+test("somebody who was here before gets in without internet", async () => {
+  const active = session();
+  const answers = [deferred<WebProfile>(), deferred<WebProfile>()];
+  const kept: WebProfile[] = [];
+  const open = (copy: WebProfile | undefined, answer: Promise<WebProfile>) =>
+    createWebProfileFlow(active, {
+      read: () => answer,
+      write: async () => complete,
+      current: () => active,
+      apply: () => true,
+      copy: async () => copy,
+      keep: async (_, profile) => void kept.push(profile),
+    });
+  const flow = open(complete, answers[0].promise);
+  flow.start();
+  await settle();
+  assert.equal(flow.getState().admitted, true);
+  answers[0].reject(new Error("no internet"));
+  await settle();
+  assert.deepEqual(flow.getState(), {
+    profile: complete,
+    admitted: true,
+    loading: false,
+    failed: true,
+  });
+  assert.deepEqual(kept, [], "only an answer of the server is kept");
+
+  const unfinished = open(partial, answers[1].promise);
+  unfinished.start();
+  await settle();
+  assert.equal(unfinished.getState().admitted, false);
+  answers[1].resolve(complete);
+  await settle();
+  assert.equal(unfinished.getState().admitted, true);
+  assert.deepEqual(kept, [complete]);
 });

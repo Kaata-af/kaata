@@ -2,6 +2,7 @@ import { createContext, useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useI18n } from "../../lib/i18n";
 import type { WebSession } from "../../lib/web-auth";
+import { keepGoldCopy, readGoldCopy } from "../../lib/web-copies";
 import { getWebProStatus, webProAccess, type WebProStatus } from "../../lib/web-pro";
 import { WEB_ROUTES } from "../../lib/web-routes";
 
@@ -52,7 +53,10 @@ export function useWebProStatus(session: WebSession) {
     setFailed(false);
     try {
       const next = await getWebProStatus(session, controller.signal);
-      if (!controller.signal.aborted) setStatus(next);
+      if (!controller.signal.aborted) {
+        setStatus(next);
+        keepGoldCopy(session, next).catch(() => {});
+      }
       return next;
     } catch {
       if (!controller.signal.aborted) setFailed(true);
@@ -81,4 +85,20 @@ export function useWebProStatus(session: WebSession) {
     return () => window.clearTimeout(timer);
   }, [status, refresh]);
   return { status, failed, refresh, access: webProAccess(status, failed) } as const;
+}
+
+/** For the books. Without an answer, the last known plan counts. */
+export function useWorkspaceGold(session: WebSession) {
+  const { status, failed } = useWebProStatus(session);
+  const [copy, setCopy] = useState<WebProStatus | null>(null);
+  useEffect(() => {
+    let left = false;
+    void readGoldCopy(session).then((found) => {
+      if (!left) setCopy(found ?? null);
+    });
+    return () => {
+      left = true;
+    };
+  }, [session]);
+  return webProAccess(status ?? copy, failed);
 }

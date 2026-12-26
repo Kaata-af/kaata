@@ -7,6 +7,7 @@ import type { WebCustomerGroup, WebPerson } from "../../lib/web-ledger";
 import { customerGroupCopy } from "./CustomerGroups";
 import { FilterChip, FilterMenu, listCopy, MoreMenu, SearchField } from "./ListToolbar";
 import { MenuChoices } from "./MenuSheet";
+import { UnsentMark } from "./UnsentWork";
 import { Icon } from "./WorkspaceUI";
 import { workspaceCopy } from "./copy";
 import { PickMark, SelectButton } from "./SelectionPanel";
@@ -301,6 +302,7 @@ export function PeoplePane({
                     <span className="people-pane-identity">
                       <strong>
                         <bdi>{person.name}</bdi>
+                        <UnsentMark id={id} />
                       </strong>
                       {badge && <small>{c[badge]}</small>}
                       {!badge && person.phone_e164 && (

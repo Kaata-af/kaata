@@ -30,7 +30,7 @@ export function FormDialog({
   /** A stray tap or drag leaves it open, and Back has to be pressed twice. The
    * first time says this, or that nothing is saved yet. */
   keep?: string | boolean;
-  /** It is done, so there is nothing left to cancel. */
+  /** There is nothing to cancel, or not anymore. */
   noCancel?: boolean;
   onSubmit?: () => void;
   onClose: () => void;
@@ -108,23 +108,25 @@ export function FormDialog({
         <span className="sr-only" role="status">
           {busy && submit ? c.saving : ""}
         </span>
-        <div className="workspace-dialog-footer">
-          {!noCancel && (
-            <button type="button" className="workspace-button" disabled={busy} onClick={onClose}>
-              {c.cancel}
-            </button>
-          )}
-          {submit && (
-            <button
-              type="submit"
-              className={`workspace-button ${danger ? "danger" : "primary"}`}
-              disabled={busy || disabled}
-            >
-              {busy && <span className="workspace-spinner" aria-hidden="true" />}
-              {submit}
-            </button>
-          )}
-        </div>
+        {(submit || !noCancel) && (
+          <div className="workspace-dialog-footer">
+            {!noCancel && (
+              <button type="button" className="workspace-button" disabled={busy} onClick={onClose}>
+                {c.cancel}
+              </button>
+            )}
+            {submit && (
+              <button
+                type="submit"
+                className={`workspace-button ${danger ? "danger" : "primary"}`}
+                disabled={busy || disabled}
+              >
+                {busy && <span className="workspace-spinner" aria-hidden="true" />}
+                {submit}
+              </button>
+            )}
+          </div>
+        )}
       </form>
     </dialog>
   );

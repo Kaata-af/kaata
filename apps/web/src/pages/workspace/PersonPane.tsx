@@ -18,6 +18,7 @@ import { PersonLifecycle } from "./PersonLifecycle";
 import { settledListCopy } from "./SettledListChoice";
 import { PersonNotePanel } from "./PersonNotePanel";
 import { SharedAccountStart, SharedTallies } from "./SharedTallies";
+import { UnsentMark } from "./UnsentWork";
 import { WebBillShare } from "./WebBillShare";
 import { WhatsAppReminder } from "./WhatsAppReminder";
 import { workspaceCopy } from "./copy";
@@ -33,6 +34,7 @@ export function PersonPane({
   balances,
   entries,
   ready,
+  unsent = false,
   refreshing,
   canWrite,
   canAmend,
@@ -66,6 +68,8 @@ export function PersonPane({
   balances: readonly CurrencyBalance[];
   entries: readonly WebEntry[];
   ready: boolean;
+  /** Something about this customer is not on the server yet. */
+  unsent?: boolean;
   refreshing?: boolean;
   canWrite: boolean;
   canAmend: boolean;
@@ -187,6 +191,7 @@ export function PersonPane({
         <div className="person-identity">
           <h2 ref={heading} id={headingId} data-workspace-person-heading tabIndex={-1}>
             <bdi dir="auto">{person.name}</bdi>
+            <UnsentMark id={person.relationship_id} />
           </h2>
           {(person.phone_e164 || badge) && (
             <div className="person-meta">
@@ -233,9 +238,14 @@ export function PersonPane({
         {!isShared && !limited && (
           <div className="person-share-actions">
             <WhatsAppReminder ledger={ledger} person={person} balances={balances} ready={ready} />
-            <WebBillShare ledger={ledger} person={person} online={ready} />
+            {/* A bill keeps its amounts for good, so it waits for them to be saved. */}
+            <WebBillShare ledger={ledger} person={person} online={ready && !unsent} />
             {entries.length > 0 && (
-              <BalanceCheck ledger={ledger} person={person} ready={ready && !refreshing} />
+              <BalanceCheck
+                ledger={ledger}
+                person={person}
+                ready={ready && !refreshing && !unsent}
+              />
             )}
           </div>
         )}
@@ -306,7 +316,7 @@ export function PersonPane({
             <SharedAccountStart
               ledger={ledger}
               person={person}
-              online={canStartShared}
+              online={canStartShared && !unsent}
               onChanged={onChanged}
               onInvitationCancelled={focusPrivateCustomer}
             />

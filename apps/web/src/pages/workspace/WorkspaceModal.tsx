@@ -16,6 +16,7 @@ import {
   type WebLedger,
   type WebPerson,
 } from "../../lib/web-ledger";
+import { outboxEnabled, outboxProblem } from "../../lib/web-outbox";
 import { CurrencyPicker, EnabledCurrencies } from "./CurrencySettings";
 import { EntryCalculator } from "./EntryCalculator";
 import { MetalWeight } from "./MetalWeight";
@@ -26,6 +27,7 @@ import { canClassifyReceipt, receiptForTally, type ReceiptMethod } from "../../l
 import { MediaPicker, useMediaDrafts } from "./TallyMedia";
 import { useStockPicker } from "./StockPicker";
 import { inventoryCopy } from "./inventory-copy";
+import { unsentCopy } from "./unsent-copy";
 import { AmountLabel, Icon } from "./WorkspaceUI";
 import type { WorkspaceCopy } from "./copy";
 import {
@@ -179,6 +181,9 @@ export function WorkspaceModal({
         if (stock.invalid) return setError(t.invalid);
         const parsed = amountInput(amount);
         if (!parsed) throw new Error(c.amountInvalid);
+        // The file itself stays with this page, so it cannot wait in the outbox.
+        if (media.drafts.length && outboxEnabled() && (!navigator.onLine || outboxProblem()))
+          return setError(unsentCopy[lang].media);
         const occurred = entryTimestamp(date, openedAt, entry?.created_at, time);
         if (occurred === null) throw new Error(c.dateInvalid);
         // Preserve original timestamp when only amount/note changes.

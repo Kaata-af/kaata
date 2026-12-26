@@ -11,6 +11,7 @@ import {
 import { getWebSession, WEB_SESSION_EVENT } from "../../lib/web-auth";
 import { goldSearch } from "./gold-view";
 import { WebProfileGate } from "./WebProfile";
+import { dropOtherWebStores } from "../../lib/web-store";
 import { captureSharedInvitation } from "../../lib/web-shared-invite";
 import {
   ACCOUNT_SETTINGS_PATHS,
@@ -141,6 +142,9 @@ export default function WorkspaceRoutes() {
   useEffect(() => {
     if (initial.connecting) navigate(ACCOUNT_SETTINGS_PATHS.security, { replace: true });
   }, []);
+
+  // The books of whoever used this browser before must not stay on it.
+  useEffect(() => void dropOtherWebStores(session?.account_id), [session?.account_id]);
 
   // Download the UI in parallel with the profile request. Only the admitted
   // workspace mounts the ledger and starts reading customer data.

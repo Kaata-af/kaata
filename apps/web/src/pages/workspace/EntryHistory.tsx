@@ -1,4 +1,12 @@
-import { useEffect, useId, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { useI18n, type Lang } from "../../lib/i18n";
 import { metalUnitLabel } from "../../lib/mobile-domain";
 import type { WebEntry, WebLedger } from "../../lib/web-ledger";
@@ -6,6 +14,8 @@ import { EditNoteButton, EntryNote, type TransferPeers } from "./EntryNote";
 import { formatBillDate } from "../../lib/customer-dates";
 import { FilterChip, FilterMenu, SearchField } from "./ListToolbar";
 import { MenuChoices } from "./MenuSheet";
+import { unsentCopy } from "./unsent-copy";
+import { UnsentRows } from "./UnsentWork";
 import { Icon } from "./WorkspaceUI";
 import { selectionCopy } from "./selection-copy";
 import {
@@ -164,6 +174,7 @@ export function EntryHistory({
 }) {
   const { lang } = useI18n();
   const c = copies[lang];
+  const unsent = useContext(UnsentRows);
   const id = useId();
   const [filters, setFilters] = useState({ ...EMPTY_HISTORY_FILTERS });
   const [settledOpen, setSettledOpen] = useState(false);
@@ -271,8 +282,9 @@ export function EntryHistory({
           <time dateTime={new Date(entry.created_at).toISOString()}>{date}</time>
           <div className="entry-history-note">
             <EntryNote entry={entry} peers={peers} />
-            {(entry.settled_at != null || entry.disputed_at != null) && (
+            {(entry.settled_at != null || entry.disputed_at != null || unsent.has(entry.id)) && (
               <div className="entry-history-tags">
+                {unsent.has(entry.id) && <span>{unsentCopy[lang].notSent}</span>}
                 {entry.settled_at != null && <span>{c.settled}</span>}
                 {entry.disputed_at != null && <span className="is-disputed">{c.disputed}</span>}
               </div>

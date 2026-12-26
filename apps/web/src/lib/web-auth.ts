@@ -289,7 +289,7 @@ async function request<T>(
   path: string,
   init: RequestInit,
   authenticated: boolean,
-  binary = false,
+  { binary = false, seen }: { binary?: boolean; seen?: (response: Response) => void } = {},
 ): Promise<T> {
   // Keep bearer credentials away from arbitrary URLs, including protocol-relative URLs.
   if (!path.startsWith("/v1/") || path.includes("\\")) throw new Error("Invalid API path");
@@ -319,6 +319,8 @@ async function request<T>(
       cache: "no-store",
       redirect: "error",
     });
+    seen?.(response);
+    if (response.status === 304) return null as T;
     if (binary && response.ok) return (await response.blob()) as T;
     const body = await response.json().catch(() => null);
     if (!response.ok) {
@@ -366,12 +368,29 @@ export function webRequest<T>(path: string, init: RequestInit = {}): Promise<T> 
   return request<T>(path, init, true);
 }
 
+/** Null means that `known` is still the latest version. */
+export async function webRequestIfNew<T>(
+  path: string,
+  init: RequestInit,
+  known?: string,
+): Promise<{ value: T; version?: string } | null> {
+  const headers = new Headers(init.headers);
+  if (known) headers.set("If-None-Match", known);
+  let answer: Response | undefined;
+  const value = await request<T>(path, { ...init, headers }, true, {
+    seen: (response) => (answer = response),
+  });
+  return known && answer?.status === 304
+    ? null
+    : { value, version: answer?.headers.get("ETag") ?? undefined };
+}
+
 export function webPublicRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   return request<T>(path, init, false);
 }
 
 export function webMediaBlob(path: string, signal: AbortSignal): Promise<Blob> {
-  return request<Blob>(path, { signal }, true, true);
+  return request<Blob>(path, { signal }, true, { binary: true });
 }
 
 export type WebAuthProviders = {
@@ -703,14 +722,34 @@ export async function webSessionRequest<T>(
   return value;
 }
 
+// Only this page still knows the credential. If it closes before there is
+// internet again, nobody has it any more.
+function signOutLater(credential: string) {
+  const end = () =>
+    fetch(`${BACKEND_URL.replace(/\/$/, "")}/v1/auth/signout`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${credential}` },
+      credentials: "omit",
+      cache: "no-store",
+      redirect: "error",
+    }).then(
+      () => window.removeEventListener("online", end),
+      () => {},
+    );
+  window.addEventListener("online", end);
+}
+
 export async function signOut(): Promise<void> {
   const session = getWebSession();
   try {
     await webRequest("/v1/auth/signout", { method: "POST" });
   } catch (error) {
-    // A revoked/expired credential is already signed out. Other errors leave
-    // the session available to retry; never claim server revocation offline.
-    if (!(error instanceof WebApiError && error.status === 401)) throw error;
+    // A revoked/expired credential is already signed out. Without internet this
+    // browser still forgets the session, and the server hears of it later. An
+    // answer that says no leaves the session here, to try again.
+    const status = error instanceof WebApiError ? error.status : undefined;
+    if (status === 0 && session) signOutLater(session.session_jwt);
+    else if (status !== 401) throw error;
   }
   const current = getWebSession();
   if (!current || isSameWebSession(current, session)) {

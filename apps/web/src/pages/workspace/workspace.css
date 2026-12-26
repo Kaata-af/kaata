@@ -459,7 +459,7 @@
 }
 .workspace-notice {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   gap: 10px;
   padding: 10px 14px;
   border: 1px solid var(--neutral-200);
@@ -471,9 +471,10 @@
 }
 .workspace-notice > svg {
   flex-shrink: 0;
+  position: relative;
+  top: 3px;
   width: 16px;
   height: 16px;
-  margin-top: 3px;
 }
 .workspace-notice .workspace-button {
   min-height: 28px;

@@ -11,9 +11,11 @@ import {
   shownAccountNumber,
 } from "../../lib/web-account";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
+import { unsentWork } from "../../lib/web-outbox";
 import { accountCopy } from "./account-copy";
 import { ConfirmDelete } from "./ConfirmDelete";
 import { CopyButton } from "./CopyButton";
+import { unsentWarning } from "./unsent-copy";
 import "./AccountSettings.css";
 
 type Account = { session: WebSession; online: boolean };
@@ -179,7 +181,7 @@ export function DeleteAccountCard({ session, online }: Account) {
         <ConfirmDelete
           title={c.deleteAsk}
           body={c.deleteBody.replace("{date}", day(accountDeletionDate()))}
-          note={c.deleteFirst}
+          note={[unsentWarning(unsentWork(), lang), c.deleteFirst].filter(Boolean).join(" ")}
           confirm={c.delete}
           onConfirm={async () => {
             const end = await deleteWebAccount(session);

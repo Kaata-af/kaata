@@ -1,0 +1,75 @@
+.unsent-mark {
+  display: inline-flex;
+  margin-inline-start: 6px;
+  color: var(--workspace-muted);
+  vertical-align: -2px;
+}
+.unsent-mark svg {
+  width: 14px;
+  height: 14px;
+}
+.unsent-work {
+  display: grid;
+  gap: 24px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.unsent-work h3 {
+  color: var(--neutral-900);
+  font-size: 14px;
+  font-weight: 600;
+}
+.unsent-work :is(p, small) {
+  color: var(--workspace-muted);
+  font-size: 13px;
+}
+.unsent-work section > ul {
+  margin-block-start: 10px;
+  border: 1px solid var(--neutral-200);
+  border-radius: 10px;
+}
+.unsent-work section > ul > li {
+  padding: 10px 14px;
+}
+.unsent-work section > ul > li + li {
+  border-block-start: 1px solid var(--neutral-200);
+}
+.unsent-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+.unsent-row > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.unsent-row strong {
+  color: var(--neutral-900);
+  font-weight: 500;
+}
+.unsent-amounts {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  text-align: end;
+}
+.unsent-amounts [data-side="gave"] {
+  color: var(--pay-text);
+}
+.unsent-amounts [data-side="received"] {
+  color: var(--collect-text);
+}
+.unsent-amounts [data-side="deleted"] {
+  color: var(--workspace-muted);
+  text-decoration: line-through;
+}
+.unsent-amounts small {
+  color: inherit;
+}
+.unsent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-block-start: 8px;
+}

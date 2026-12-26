@@ -1,4 +1,4 @@
-import { getWebSession, isSameWebSession, type WebSession } from "./web-auth";
+import { getWebSession, isSameWebSession, signOut, type WebSession } from "./web-auth";
 import { readWebBrowserValue, writeWebBrowserValue } from "./web-browser-storage";
 
 // What this browser keeps for one account: the last copies of its kaatas, and
@@ -132,6 +132,14 @@ export async function eraseWebStore(accountID: string): Promise<void> {
   if (opened?.accountID === accountID) closeWebStore();
   await done(indexedDB.deleteDatabase(databaseName(accountID)));
   rememberAccounts(knownAccounts().filter((id) => id !== accountID));
+}
+
+/** Signs out, and forgets what this browser kept for the account. */
+export async function leaveWeb(): Promise<void> {
+  const session = getWebSession();
+  await signOut();
+  if (session && getWebSession()?.account_id !== session.account_id)
+    await eraseWebStore(session.account_id).catch(() => {});
 }
 
 // Somebody else signs in, or nobody. The books of the account before must not

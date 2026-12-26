@@ -18,7 +18,8 @@ import { Input } from "../../components/ui/input";
 import { SelectField } from "../../components/ui/select-field";
 import { useToast } from "../../components/Toast";
 import { useI18n, type Lang } from "../../lib/i18n";
-import { isSameWebSession, signOut, WebApiError, type WebSession } from "../../lib/web-auth";
+import { isSameWebSession, WebApiError, type WebSession } from "../../lib/web-auth";
+import { leaveWeb } from "../../lib/web-store";
 import { createWebActivity } from "../../lib/web-activity";
 import type { WebProfile } from "../../lib/web-profile";
 import { createWebProfileFlow, type WebProfileFlow } from "../../lib/web-profile-flow";
@@ -96,7 +97,7 @@ function ProfileAdmission({ children }: { children: ReactNode }) {
     };
   }, []);
   if (admitted) return children;
-  if (!profile && loading && online) return <AppOpening />;
+  if (!profile && loading) return <AppOpening />;
   async function save(values: { name: string; phone: string }) {
     setSaving(true);
     try {
@@ -129,7 +130,7 @@ function ProfileAdmission({ children }: { children: ReactNode }) {
             onClick={async () => {
               setSigningOut(true);
               try {
-                await signOut();
+                await leaveWeb();
               } catch {
                 toast.push(c.signOutError, "error");
               } finally {

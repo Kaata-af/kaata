@@ -1,7 +1,9 @@
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "../../lib/i18n";
-import { signOut, WebApiError, type WebSession } from "../../lib/web-auth";
+import { WebApiError, type WebSession } from "../../lib/web-auth";
 import { hasPendingWebWrite } from "../../lib/web-ledger";
+import { unsentWork } from "../../lib/web-outbox";
+import { leaveWeb } from "../../lib/web-store";
 import {
   confirmWebAccount,
   neededConfirmation,
@@ -14,6 +16,7 @@ import { emailAuthCopy } from "./email-auth-copy";
 import { FormDialog } from "./FormDialog";
 import { PasswordField } from "./PasswordInput";
 import { NotConfirmed, securityCopy, securityError } from "./security-copy";
+import { unsentWarning } from "./unsent-copy";
 import { useMailedCode } from "./use-mailed-code";
 import { useRequest } from "./use-request";
 
@@ -91,8 +94,8 @@ function ConfirmDialog({
 
   function submit() {
     if (!method) {
-      if (!unsaved && hasPendingWebWrite()) return setUnsaved(true);
-      return void run(signOut);
+      if (!unsaved && (hasPendingWebWrite() || unsentWork())) return setUnsaved(true);
+      return void run(leaveWeb);
     }
     if (mailing) return mailCode();
     ask(async () => {
@@ -135,7 +138,7 @@ function ConfirmDialog({
         </p>
         {unsaved && (
           <p className="workspace-dialog-description" role="alert">
-            {workspaceCopy[lang].signOutPending}
+            {unsentWarning(unsentWork(), lang) || workspaceCopy[lang].signOutPending}
           </p>
         )}
         {method === "password" && (

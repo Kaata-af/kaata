@@ -11,6 +11,7 @@ import {
   signWebOperation,
   WebLedgerRejection,
   type SignedPushEvent,
+  type WebEntryInput,
   type WebLedger,
 } from "./web-ledger";
 import { WebLedgerError } from "./web-ledger-protocol";
@@ -31,6 +32,8 @@ import { canActInWebBook, limitedWebBook } from "./web-visibility";
 // Work goes into the browser's storage first and to the server when it can.
 // docs/offline.md has the rules, and what went wrong without them.
 
+export type WorkAmount = Pick<WebEntryInput, "type" | "currency"> & { amount: string };
+
 export type OutboxItem = {
   /** The order in which it was done. */
   n: number;
@@ -40,6 +43,8 @@ export type OutboxItem = {
   vault_name: string;
   made_at_ms: number;
   op: WebOperation;
+  /** What the "Not sent" list says about it, also when the kaata is not open. */
+  about: { names: string[]; amounts: WorkAmount[] };
   /** What the form got back, for example the new tally's id. */
   result: string;
   /** Ids that exist only once this item is saved. */
@@ -168,7 +173,21 @@ async function put(session: WebSession, changed: readonly OutboxItem[]) {
 
 const live = (item: OutboxItem) => item.state === "waiting" || item.state === "uncertain";
 
-/** The ledger as it will be once everything has arrived. */
+/** How much work of this account would be lost with this browser. */
+export const unsentWork = () => shown.filter((item) => item.state !== "sent").length;
+
+export const unsentForPerson = (vaultID: string, relationshipID: string) =>
+  shown.some(
+    (item) =>
+      live(item) &&
+      item.vault === vaultID &&
+      [...operationPeople(item.op), ...item.provides].includes(relationshipID),
+  );
+
+/**
+ * The ledger as it will be once everything has arrived. `unsent` has the ids of
+ * new and changed rows, and of their customers.
+ */
 export function projectOutbox(
   ledger: WebLedger,
   all: readonly OutboxItem[],
@@ -179,7 +198,11 @@ export function projectOutbox(
     const changes = itemChanges(ledger, item);
     if (!changes) continue;
     ledger = applyLedgerChanges(ledger, changes);
-    if (live(item)) for (const change of changes) unsent.add(change.target);
+    if (!live(item)) continue;
+    for (const { target, relationship } of changes) {
+      unsent.add(target);
+      if (relationship) unsent.add(relationship);
+    }
   }
   return { ledger, unsent };
 }
@@ -240,6 +263,35 @@ function references(op: WebOperation): string[] {
   return ids;
 }
 
+function aboutOperation(ledger: WebLedger, op: WebOperation): OutboxItem["about"] {
+  const people = operationPeople(op);
+  const names =
+    "name" in op
+      ? [op.name]
+      : "original" in op
+        ? [op.original?.name ?? ""]
+        : ledger.people
+            .filter((row) => people.includes(row.relationship_id))
+            .map((row) => row.name);
+  if (op.action === "entry-create" || op.action === "entry-edit")
+    return { names, amounts: [op.input] };
+  if (op.action === "transfer") {
+    const { fromAmount, fromCurrency } = op.draft;
+    return {
+      names,
+      amounts: [{ type: "payment", amount: String(fromAmount), currency: fromCurrency }],
+    };
+  }
+  if (op.action !== "entries-delete") return { names, amounts: [] };
+  const gone = op.entries.map((entry) => entry.id);
+  return {
+    names,
+    amounts: [...ledger.entries, ...(ledger.shared_private_entries ?? [])]
+      .filter((row) => gone.includes(row.id))
+      .map(({ type, amount_afn, currency }) => ({ type, amount: String(amount_afn), currency })),
+  };
+}
+
 /**
  * Keeps what the person did, and shows it. While there is internet it waits a
  * moment for the answer, so a refusal still appears in the form.
@@ -265,6 +317,7 @@ export async function queueOperation(ledger: WebLedger, op: WebOperation): Promi
     vault_name: ledger.name,
     made_at_ms: Date.now(),
     op,
+    about: aboutOperation(ledger, op),
     result,
     provides: drafts.flatMap((draft) =>
       /^(entry_created|person_added|group_created)$/.test(draft.type)
@@ -575,6 +628,17 @@ export async function removeRefusedItem(session: WebSession, id: string) {
 }
 
 /** Records it again as new work, against the ledger the person sees now. */
+/** Whether the same work still fits the books as they are now. */
+export function canRedoItem(ledger: WebLedger, item: OutboxItem): boolean {
+  if (item.vault !== ledger.vault_id) return false;
+  try {
+    buildOperation(ledger, item.op, buildContext(item.id));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function redoRefusedItem(session: WebSession, ledger: WebLedger, id: string) {
   const item = items.find((row) => row.id === id && row.state === "refused");
   if (!item || item.vault !== ledger.vault_id) return;

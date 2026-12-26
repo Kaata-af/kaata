@@ -6,6 +6,7 @@ import {
   type WebSession,
 } from "./web-auth";
 import { hasPendingWebWrite, type WebLedger, type WebPerson } from "./web-ledger";
+import { unsentForPerson } from "./web-outbox";
 import { isReceiptMethod, type ReceiptMethod } from "./mobile-domain";
 
 export type WebTabRole = "a" | "b";
@@ -631,7 +632,8 @@ export async function prepareWebSharedCurrencies(
     !["owner", "manager"].includes(ledger.role)
   )
     throw new WebApiError("Only a kaata manager can share this account.", 403, "role_insufficient");
-  if (hasPendingWebWrite()) fail("shared_account_source_unsynced");
+  if (hasPendingWebWrite() || unsentForPerson(ledger.vault_id, person.relationship_id))
+    fail("shared_account_source_unsynced");
   let periods = await loadWebSharedTabs(ledger, person, signal);
   if (periods.some(({ tab }) => tab.closed_at_ms == null)) fail("shared_account_already_linked");
   // Older clients could close an unused invitation while leaving its copied

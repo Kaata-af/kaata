@@ -3,6 +3,7 @@ import {
   isSameWebSession,
   clearWebSession,
   webRequest,
+  webRequestIfNew,
   WebApiError,
   WEB_SESSION_EVENT,
   type WebSession,
@@ -324,6 +325,12 @@ function storePending(value: PendingWrite): void {
   }
 }
 
+// The last ledger of a few kaatas. As long as nothing changed, the server only
+// says so instead of sending all of it again.
+type KnownLedger = { session: WebSession; ledger: WebLedger; version: string };
+const knownLedgers = new Map<string, KnownLedger>();
+const MAX_KNOWN_LEDGERS = 4;
+
 // The signing identity and pending signed batch follow the saved browser
 // session across tabs and restarts. A fresh login gets a fresh install identity.
 function clearOldIdentity(): void {
@@ -332,6 +339,7 @@ function clearOldIdentity(): void {
   if (identityInstallID !== installID) {
     identityPromise = undefined;
     identityInstallID = installID;
+    knownLedgers.clear();
   }
   try {
     for (const key of [IDENTITY_KEY, PENDING_KEY]) {
@@ -427,7 +435,7 @@ async function getIdentity(session: WebSession, mustExist = false): Promise<Iden
   return identityPromise;
 }
 
-type WebVaultList = {
+export type WebVaultList = {
   vaults: WebVault[];
   last_web_vault_id?: string | null;
 };
@@ -450,19 +458,34 @@ export async function saveLastWebVault(session: WebSession, vaultID: string, ifU
   });
 }
 
+export function rememberWebLedger(session: WebSession, ledger: WebLedger, version: string) {
+  knownLedgers.delete(ledger.vault_id);
+  knownLedgers.set(ledger.vault_id, { session, ledger, version });
+  if (knownLedgers.size > MAX_KNOWN_LEDGERS) knownLedgers.delete(knownLedgers.keys().next().value!);
+}
+
+export function webLedgerVersion(ledger: WebLedger): string | undefined {
+  const known = knownLedgers.get(ledger.vault_id);
+  return known?.ledger === ledger ? known.version : undefined;
+}
+
 export async function getWebLedger(vaultID: string, signal?: AbortSignal): Promise<WebLedger> {
   const session = currentSession();
-  const ledger = await webRequest<WebLedger>(
+  const saved = knownLedgers.get(vaultID);
+  const known = saved && isSameWebSession(saved.session, session) ? saved : undefined;
+  const answer = await webRequestIfNew<WebLedger>(
     `/v1/sync/ledger?vault_id=${encodeURIComponent(vaultID)}`,
-    {
-      headers: WEB_SYNC_HEADERS,
-      signal,
-    },
+    { headers: WEB_SYNC_HEADERS, signal },
+    known?.version,
   );
   assertSession(session);
-  if (ledger.vault_id !== vaultID)
+  if (!answer) return known!.ledger;
+  if (answer.value.vault_id !== vaultID)
     throw new WebLedgerError("The selected kaata changed.", "permission_denied");
-  return privateWebLedger(ledger);
+  const ledger = privateWebLedger(answer.value);
+  if (answer.version) rememberWebLedger(session, ledger, answer.version);
+  else knownLedgers.delete(vaultID);
+  return ledger;
 }
 
 function validWebPersonNoteHistory(

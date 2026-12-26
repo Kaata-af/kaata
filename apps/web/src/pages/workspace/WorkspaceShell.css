@@ -28,6 +28,8 @@
   outline-offset: 2px;
 }
 .workspace-main {
+  /* Hidden labels inside must scroll with it, not stretch the page. */
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--workspace-gap);

@@ -1,4 +1,5 @@
 import { WebApiError, clearWebSession, webSessionRequest, type WebSession } from "./web-auth";
+import { eraseWebStore } from "./web-store";
 import { normalizeWebEmailIdentifier } from "./web-email-rules";
 import { clearSharedInvitation } from "./web-shared-invite";
 
@@ -50,6 +51,7 @@ export async function deleteWebAccount(session: WebSession): Promise<number> {
   });
   clearSharedInvitation();
   clearWebSession();
+  await eraseWebStore(session.account_id).catch(() => {});
   const end = Date.parse(String(value?.purge_at));
   return Number.isFinite(end) ? end : accountDeletionDate();
 }

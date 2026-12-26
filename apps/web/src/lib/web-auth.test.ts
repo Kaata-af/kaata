@@ -51,6 +51,8 @@ Object.defineProperty(globalThis, "window", {
     },
     addEventListener: (...args: Parameters<EventTarget["addEventListener"]>) =>
       events.addEventListener(...args),
+    removeEventListener: (...args: Parameters<EventTarget["removeEventListener"]>) =>
+      events.removeEventListener(...args),
     dispatchEvent: (event: Event) => events.dispatchEvent(event),
   },
 });
@@ -495,20 +497,25 @@ test("public invalid credentials preserve session; backend error_code and cooldo
   );
 });
 
-test("sign-out preserves retry on network failure and clears only after server revocation", async () => {
+test("sign-out without internet ends the session here at once, and on the server later", async () => {
   loginFetch();
   await signInWithGoogle("fixture-google-token", createWebAuthNonce());
   globalThis.fetch = (async () => {
     throw new TypeError("offline");
   }) as typeof fetch;
-  await assert.rejects(
-    signOut,
-    (error: unknown) => error instanceof WebApiError && error.code === "network",
-  );
-  assert.ok(getWebSession());
-  globalThis.fetch = (async () => Response.json({ status: "ok" })) as typeof fetch;
+  // This browser forgets the session at once, and tells the server later.
+  const credential = getWebSession()!.session_jwt;
   await signOut();
   assert.equal(getWebSession(), null);
+  const later: string[] = [];
+  globalThis.fetch = (async (url, init) => {
+    later.push(`${url} ${new Headers(init?.headers).get("Authorization")}`);
+    return Response.json({ status: "ok" });
+  }) as typeof fetch;
+  events.dispatchEvent(new Event("online"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  events.dispatchEvent(new Event("online"));
+  assert.deepEqual(later, [`${BACKEND_URL}/v1/auth/signout Bearer ${credential}`]);
 });
 
 test("runtime provider discovery is public, abortable, and uses the safe request options", async () => {
