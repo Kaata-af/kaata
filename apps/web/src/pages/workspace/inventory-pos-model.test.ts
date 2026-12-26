@@ -174,6 +174,34 @@ test("a repeated product adds quantity up to the shared line limit", () => {
     draft = addPOSProduct(draft, product(`Product ${i}`, "AFN", 100), enabled);
   assert.equal(draft.items.length, 50);
   assert.equal(addPOSProduct(draft, flour, enabled).items[0].quantity, "3");
+  assert.equal(addPOSProduct(draft, flour, enabled, "200").items[0].quantity, "202");
+  assert.equal(addPOSProduct(draft, tea, enabled, "100"), draft);
+});
+
+test("typed quantities reach the single product line and its stock deduction", () => {
+  const initial = addPOSProduct(newPOSDraft("USD"), flour, enabled, "۱۰۰");
+  assert.equal(initial.currency, "AFN");
+  assert.equal(initial.items[0].quantity, "100");
+  const bulk = addPOSProduct(initial, flour, enabled, "200");
+  const draft = addPOSProduct(bulk, flour, enabled, "۰٫۱۲۵");
+  assert.equal(draft.items.length, 1);
+  assert.equal(draft.items[0].quantity, "300.125");
+  const prepared = preparePOS(draft, catalog, enabled, []);
+  assert.ok("input" in prepared);
+  assert.equal(prepared.input.amount_minor, 195_081_250);
+  assert.deepEqual(prepared.input.stock, [
+    { product_id: flour.id, qty_milli: 300_125, unit_minor: 650_000 },
+  ]);
+});
+
+test("invalid and overflowing additions leave the cart intact", () => {
+  const empty = newPOSDraft("USD");
+  for (const quantity of ["", "0", "-100", "100.0001", "1000000", "1e2"]) {
+    assert.equal(addPOSProduct(empty, flour, enabled, quantity), empty, quantity);
+  }
+  const full = addPOSProduct(empty, flour, enabled, "999999.999");
+  assert.equal(full.items[0].quantity, "999999.999");
+  assert.equal(addPOSProduct(full, flour, enabled, "0.001"), full);
 });
 
 test("a sale saves what each product cost in the currency it was sold for", () => {

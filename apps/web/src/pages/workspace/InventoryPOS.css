@@ -17,6 +17,39 @@
 .pos-search > .workspace-search {
   width: 100%;
 }
+.pos-product-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(96px, 32%, 128px);
+  align-items: end;
+  gap: 8px;
+}
+.pos-add-quantity {
+  display: grid;
+  gap: 3px;
+  color: var(--neutral-700);
+  font-size: 12px;
+  font-weight: 500;
+}
+.pos-add-quantity > input {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding-inline: 10px;
+  border: 1px solid var(--neutral-200);
+  border-radius: 8px;
+  color: var(--neutral-900);
+  background: var(--neutral-0);
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.pos-add-quantity > input[aria-invalid="true"] {
+  border-color: var(--pay-text);
+}
+@media (max-width: 639px) {
+  .pos-add-quantity > input {
+    height: 40px;
+  }
+}
 @media (min-width: 760px) {
   .pos {
     grid-template-columns: minmax(0, 1fr) clamp(300px, 34%, 380px);

@@ -80,8 +80,10 @@ export function addPOSProduct(
   current: BillDraft,
   product: Product,
   currencies: readonly string[],
+  quantityToAdd = "1",
 ): BillDraft {
-  if (!sellable(product)) return current;
+  const added = parseQuantity(quantityToAdd);
+  if (!added || !sellable(product)) return current;
   // Like on the phone, a bill starts in its first product's currency.
   const draft =
     !current.items.length && currencies.includes(product.currency)
@@ -90,11 +92,12 @@ export function addPOSProduct(
   const line = draft.items.find((item) => item.productId === product.id);
   if (!line) {
     const key = 1 + Math.max(0, ...draft.items.map((item) => item.key));
-    return { ...draft, items: addBillProduct(draft, product, key) };
+    const items = addBillProduct(draft, product, key, formatQuantity(added));
+    return items === draft.items ? current : { ...draft, items };
   }
   const quantity = parseQuantity(line.quantity);
   if (!quantity) return draft;
-  const next = formatQuantity(quantity + 1_000);
+  const next = formatQuantity(quantity + added);
   if (!parseQuantity(next)) return draft;
   return {
     ...draft,

@@ -1,5 +1,5 @@
 import { Check, ChevronsUpDown, Minus, Plus, ShoppingCart, UserPlus } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
 import {
@@ -125,6 +125,11 @@ export function InventoryPOS({
   const [replaced, setReplaced] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
+  const [quantityToAdd, setQuantityToAdd] = useState("1");
+  const [addIssue, setAddIssue] = useState<"invalidQuantity" | "cartQuantity" | "limit" | null>(
+    null,
+  );
+  const quantityMessage = useId();
   const [category, setCategory] = useState("");
   const [limit, setLimit] = useState(pageSize);
   const [busy, setBusy] = useState(false);
@@ -187,6 +192,7 @@ export function InventoryPOS({
   ];
   const mode = draft.paid === null ? "full" : draft.payment === "unpaid" ? "unpaid" : "partial";
   const blocked = !canSell || !!pending || busy || initial.unavailable;
+  const validQuantityToAdd = !!parseQuantity(quantityToAdd);
   const amount = (minor: number, code = draft.currency) => (
     <bdi dir="ltr">
       {money(BigInt(minor))} {code}
@@ -205,6 +211,8 @@ export function InventoryPOS({
     setPending(null);
     setError("");
     setDraft(newPOSDraft(draft.currency, draft.rates));
+    setQuantityToAdd("1");
+    setAddIssue(null);
     setDiscounting(false);
     setReviewCurrency(false);
     onSaved(row);
@@ -218,6 +226,7 @@ export function InventoryPOS({
   function update(patch: Partial<BillDraft>) {
     setDraft((current) => ({ ...current, ...patch }));
     setError("");
+    setAddIssue(null);
   }
   function revise(id: string, patch: Partial<BillDraft["items"][number]>) {
     setDraft((current) => ({
@@ -225,6 +234,7 @@ export function InventoryPOS({
       items: current.items.map((line) => (line.productId === id ? { ...line, ...patch } : line)),
     }));
     setError("");
+    setAddIssue(null);
   }
   function step(id: string, quantity: string, by: number) {
     const next = (parseQuantity(quantity) ?? 0) + by * 1000;
@@ -232,11 +242,35 @@ export function InventoryPOS({
     else if (parseQuantity(formatQuantity(next))) revise(id, { quantity: formatQuantity(next) });
   }
   function add(product: Product) {
-    if (blocked || sending.current) return;
+    if (blocked || sending.current) return false;
+    if (!validQuantityToAdd) {
+      setAddIssue("invalidQuantity");
+      return false;
+    }
+    const next = addPOSProduct(draft, product, currencies, quantityToAdd);
+    if (next === draft) {
+      const inCart = draft.items.some((line) => line.productId === product.id);
+      setAddIssue(inCart ? "cartQuantity" : "limit");
+      return false;
+    }
     // The next product after a finished sale starts the next sale.
     setReceipt(null);
-    setDraft((current) => addPOSProduct(current, product, currencies));
+    setDraft(next);
+    setQuantityToAdd("1");
+    setAddIssue(null);
     setError("");
+    return true;
+  }
+
+  function addSearchMatch() {
+    if (!query.trim()) return;
+    // A barcode scanner types the code and presses Enter.
+    const exact = [...matches, ...catalog].find((product) => sameProductCode(product.sku, query));
+    const product = exact ?? (matches.length === 1 ? matches[0] : undefined);
+    if (!product) return;
+    if (!add(product)) return false;
+    setQuery("");
+    return true;
   }
 
   async function submit(event: FormEvent) {
@@ -658,6 +692,8 @@ export function InventoryPOS({
       disabled={blocked}
       onClick={() => {
         setDraft(newPOSDraft(draft.currency, draft.rates));
+        setQuantityToAdd("1");
+        setAddIssue(null);
         setDiscounting(false);
         setReviewCurrency(false);
         setError("");
@@ -692,30 +728,60 @@ export function InventoryPOS({
         {tabs}
         <div className="pos">
           <div className="pos-products">
-            <div
-              ref={search}
-              className="pos-search"
-              onKeyDown={(event) => {
-                if (event.key !== "Enter" || !query.trim()) return;
-                // A barcode scanner types the code and presses Enter.
-                const exact = [...matches, ...catalog].find((product) =>
-                  sameProductCode(product.sku, query),
-                );
-                const product = exact ?? (matches.length === 1 ? matches[0] : undefined);
-                if (!product) return;
-                add(product);
-                setQuery("");
-              }}
-            >
-              <SearchField
-                label={p.scan}
-                value={query}
-                onChange={(value) => {
-                  setQuery(value);
-                  setLimit(pageSize);
+            <div className="pos-product-controls">
+              <div
+                ref={search}
+                className="pos-search"
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                  if (addSearchMatch() === false) event.currentTarget.querySelector("input")?.select();
                 }}
-              />
+              >
+                <SearchField
+                  label={p.scan}
+                  value={query}
+                  onChange={(value) => {
+                    setQuery(value);
+                    setLimit(pageSize);
+                  }}
+                />
+              </div>
+              <label className="pos-add-quantity">
+                <span>{p.quantityToAdd}</span>
+                <input
+                  type="text"
+                  dir="ltr"
+                  inputMode="decimal"
+                  maxLength={18}
+                  value={quantityToAdd}
+                  disabled={blocked}
+                  aria-invalid={addIssue === "invalidQuantity" || undefined}
+                  aria-describedby={addIssue === "invalidQuantity" ? quantityMessage : undefined}
+                  onFocus={(event) => event.currentTarget.select()}
+                  onChange={(event) => {
+                    setQuantityToAdd(event.currentTarget.value);
+                    setAddIssue(null);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                    event.preventDefault();
+                    if (!validQuantityToAdd) {
+                      setAddIssue("invalidQuantity");
+                      return;
+                    }
+                    if (addSearchMatch() === false) return;
+                    const input = search.current?.querySelector("input");
+                    input?.focus();
+                    input?.select();
+                  }}
+                />
+              </label>
             </div>
+            {addIssue && (
+              <div id={quantityMessage}>
+                <Notice error>{p[addIssue]}</Notice>
+              </div>
+            )}
             {categories.length > 1 && (
               <div
                 className="pos-categories"
