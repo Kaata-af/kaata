@@ -162,7 +162,10 @@ export function SectionGap() {
 //   - disabled: textMuted color, no press feedback, onPress ignored
 // --------------------------------------------------------------------------
 export function NavRow(props: {
-  icon: ComponentProps<typeof Ionicons>["name"];
+  /** A drawing of our own gets the size and color an Ionicon would have. */
+  icon:
+    | ComponentProps<typeof Ionicons>["name"]
+    | ((look: { size: number; color: string }) => ReactNode);
   iconColor?: string;
   label: string;
   /** Book names need room to wrap. Other settings use a single line. */
@@ -199,6 +202,9 @@ export function NavRow(props: {
         ? colors.textEmphasis
         : colors.textDefault;
   const iconColor = props.disabled ? colors.textMuted : (props.iconColor ?? color);
+  const iconGap = props.isRTL
+    ? { marginLeft: SETTINGS_ROW_ICON_GAP }
+    : { marginRight: SETTINGS_ROW_ICON_GAP };
   return (
     <Pressable
       onPress={props.disabled ? undefined : props.onPress}
@@ -215,16 +221,18 @@ export function NavRow(props: {
         pressed && !props.disabled && { backgroundColor: colors.bgMuted },
       ]}
     >
-      <Ionicons
-        name={props.icon}
-        size={SETTINGS_ROW_ICON_SIZE}
-        color={iconColor}
-        style={
-          props.isRTL
-            ? { marginLeft: SETTINGS_ROW_ICON_GAP }
-            : { marginRight: SETTINGS_ROW_ICON_GAP }
-        }
-      />
+      {typeof props.icon === "string" ? (
+        <Ionicons
+          name={props.icon}
+          size={SETTINGS_ROW_ICON_SIZE}
+          color={iconColor}
+          style={iconGap}
+        />
+      ) : (
+        <View style={iconGap}>
+          {props.icon({ size: SETTINGS_ROW_ICON_SIZE, color: iconColor })}
+        </View>
+      )}
       <View style={styles.navRowTextCol}>
         <Text
           style={[

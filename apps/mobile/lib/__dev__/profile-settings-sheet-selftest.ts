@@ -144,6 +144,7 @@ function fixture({ rtl = false, signedIn = true, solo = false, manageable = true
       "../lib/i18n": { t: (key: string) => key },
       "../lib/kaata-use": require("../kaata-use"),
       "../lib/use-vault-summary": { useMembersCount: () => 2 },
+      "./GoldIcon": { GoldIcon: "GoldIcon" },
       "./OptionSheet": { OptionSheet: "OptionSheet" },
       "./ProfileIdentity": identity,
       "./SettingsScreen": {
@@ -528,15 +529,19 @@ for (const rtl of [false, true]) {
     return nodes(portrait).find((node) => node.type === goldRing.ProfileGoldRing);
   };
   assert.equal(ring(), undefined);
-  assert.equal(form.row("Kaata Gold").props.icon, "diamond-outline");
+  const goldRow = () => nodes(settingsAtoms.NavRow(form.row("Kaata Gold").props));
+  const bars = () => goldRow().find((node) => node.type === "GoldIcon")!.props;
+  assert.equal(bars().filled, false);
+  assert.equal(bars().size, settingsTokens.SETTINGS_ROW_ICON_SIZE);
+  assert.ok(!goldRow().some((node) => node.type === "Icon" && /diamond/.test(node.props.name)));
   form.membership.active = true;
   const photo = ring()!;
   const frame = photo.type(photo.props);
   assert.equal(frame.props.pointerEvents, "none");
   assert.equal(flattenStyle(frame.props.style).width, 112);
   assert.equal(nodes(frame).find((node) => node.type === "Svg")!.props.width, 112);
-  assert.equal(form.row("Kaata Gold").props.icon, "diamond");
-  assert.equal(form.row("Kaata Gold").props.iconColor, require("../colors").colors.gold);
+  assert.equal(bars().filled, true);
+  assert.equal(bars().color, require("../colors").colors.gold);
   assert.equal(form.row("Kaata Gold").props.hint, "Gold active");
   const preferred = nodes(frame).find((node) => node.type === "Image")!;
   assert.equal(preferred.props.source.uri, "https://example.invalid/gold-" + rtl);

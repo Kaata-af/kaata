@@ -19,6 +19,7 @@ import { SOLO_STORE_MODE } from "../constants/env";
 import { t } from "../lib/i18n";
 import { KAATA_USES, type KaataUse } from "../lib/kaata-use";
 import { useMembersCount } from "../lib/use-vault-summary";
+import { GoldIcon } from "./GoldIcon";
 import type { DockScroll } from "./HomeTabBar";
 import { OptionSheet } from "./OptionSheet";
 import { ProfileIdentity, profileStyles } from "./ProfileIdentity";
@@ -265,7 +266,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
         />
         {user ? (
           <NavRow
-            icon={gold ? "diamond" : "diamond-outline"}
+            icon={(look) => <GoldIcon {...look} filled={gold} />}
             iconColor={gold ? colors.gold : undefined}
             label={membership.title}
             hint={gold ? membership.checked : membership.hint}

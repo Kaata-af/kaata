@@ -79,6 +79,7 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
       },
       "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
       "../components/Button": { Button: "Button" },
+      "../components/GoldIcon": { GoldIcon: "GoldIcon" },
       "../components/SettingsScreen": { ScreenHeader: "Header" },
       "../lib/auth": {
         captureCurrentSession: async () => ({ accountId: account }),
@@ -182,7 +183,7 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     const header = nodes(hooks.tree).find((n) => n.type === "Header");
     assert.equal(header?.props.title, titles[locale]);
     assert.equal(flattenStyle(statusCard()?.props.style).backgroundColor, colors.goldLight);
-    assert.equal(nodes(statusCard()).find((n) => n.type === "Icon")?.props.name, "diamond-outline");
+    assert.ok(nodes(statusCard()).some((n) => n.type === "GoldIcon"));
     for (const feature of [c.metals, c.stock, c.combined, c.media, c.viewing]) {
       assert.ok(feature && contains(feature));
     }

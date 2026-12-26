@@ -287,6 +287,7 @@ function settingsVisibilityWiring() {
         return 1;
       },
     },
+    "./GoldIcon": { GoldIcon: "GoldIcon" },
     "./OptionSheet": { OptionSheet: "OptionSheet" },
     "./ProfileIdentity": {
       ProfileIdentity: "Identity",

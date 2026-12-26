@@ -260,6 +260,7 @@ function settingsSignIn() {
     "../lib/kaata-use": require("../kaata-use"),
     "../lib/tokens": { radius: {} },
     "../lib/use-vault-summary": { useMembersCount: () => 1 },
+    "./GoldIcon": { GoldIcon: "GoldIcon" },
     "./OptionSheet": { OptionSheet: "OptionSheet" },
     "./ProfileIdentity": {
       ProfileIdentity: "Identity",

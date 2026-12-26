@@ -14,6 +14,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button } from "../components/Button";
+import { GoldIcon } from "../components/GoldIcon";
 import { ScreenHeader } from "../components/SettingsScreen";
 import { applyForCurrentSession, captureCurrentSession, getSessionUser } from "../lib/auth";
 import { colors } from "../lib/colors";
@@ -334,11 +335,11 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
       <ScrollView contentContainerStyle={s.body}>
         <View testID="gold-status-card" style={s.hero}>
           <View style={[row, s.feature]}>
-            <Ionicons
-              name={active ? "checkmark-circle" : "diamond-outline"}
-              size={24}
-              color={colors.goldBlack}
-            />
+            {active ? (
+              <Ionicons name="checkmark-circle" size={24} color={colors.goldBlack} />
+            ) : (
+              <GoldIcon size={24} color={colors.goldBlack} />
+            )}
             <Text testID="gold-access" style={[s.title, dir]}>
               {active
                 ? c.activePlan
@@ -413,12 +414,7 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
               </Text>
             )}
             {canAcknowledge && (
-              <Button
-                variant="primary"
-                label={c.confirm}
-                disabled={busy}
-                onPress={acknowledge}
-              />
+              <Button variant="primary" label={c.confirm} disabled={busy} onPress={acknowledge} />
             )}
             {showPlans && !options.length && <Text style={[s.small, dir]}>{c.noOffers}</Text>}
             {showPlans && options.length > 0 && (
