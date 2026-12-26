@@ -86,9 +86,12 @@
   width: 14px;
   height: 14px;
 }
+/* A long hint fills the row and has no say in how wide the columns are. */
 .hawala-start > .hawala-number-hint {
   grid-column: 1 / -1;
   order: 1;
+  width: 0;
+  min-width: 100%;
   margin-block-start: -8px;
 }
 .hawala-number-hint button {
