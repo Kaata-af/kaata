@@ -29,7 +29,7 @@
   display: grid;
   gap: 8px;
 }
-.web-email-form input {
+.web-email-form fieldset input {
   height: 44px;
   border-color: var(--neutral-300);
   border-radius: 9px;
@@ -55,9 +55,6 @@
 .web-auth-recovery-providers > .web-email-hint {
   margin: 0;
 }
-.web-email-password {
-  position: relative;
-}
 .web-email-password-label {
   display: flex;
   align-items: center;
@@ -73,18 +70,6 @@
   color: var(--auth-ink);
   text-decoration: underline;
   text-underline-offset: 3px;
-}
-.web-email-password input {
-  padding-inline-end: 44px;
-}
-.web-email-password button {
-  position: absolute;
-  inset-inline-end: 2px;
-  top: 2px;
-  width: 40px;
-  height: 40px;
-  padding: 0;
-  color: var(--auth-muted);
 }
 .web-email-form .web-email-code {
   text-align: center;

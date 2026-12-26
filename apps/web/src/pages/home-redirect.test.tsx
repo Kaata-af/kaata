@@ -65,6 +65,7 @@ function fixture(raw: string | null, base = "") {
   const store = evaluateModule("../lib/web-browser-storage.ts", browser, {});
   const auth = evaluateModule("../lib/web-auth.ts", browser, {
     "../env": { BACKEND_URL: "https://api.example.test" },
+    "./web-account-steps": evaluateModule("../lib/web-account-steps.ts", browser, {}),
     "./web-browser-storage": store,
     "./web-shared-invite": evaluateModule("../lib/web-shared-invite.ts", browser, {}),
   });

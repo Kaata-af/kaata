@@ -214,6 +214,8 @@ export type UserRow = {
   account_id: string;
   // The account ID people see in their settings. Absent on an older server.
   account_number?: string;
+  // Signing in also takes a code from an authenticator app.
+  two_step?: boolean;
   name: string;
   email: string;
   locale: string;
@@ -1288,6 +1290,11 @@ export function postExclusion(
   body: OutreachExclusionBody,
 ): Promise<OutreachExclusionResult> {
   return postAdmin<OutreachExclusionResult>("/v1/admin/outreach/exclude", token, body);
+}
+
+/** For someone who lost their phone and their recovery codes. They get an email. */
+export function turnOffTwoStep(token: string, accountID: string): Promise<{ was_on: boolean }> {
+  return postAdmin(`/v1/admin/users/${encodeURIComponent(accountID)}/mfa/off`, token, {});
 }
 
 // An empty/whitespace value deletes the row server-side (back to the default).

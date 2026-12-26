@@ -38,6 +38,7 @@ function renderEmailAuth(providerPending = false, signup = false) {
       <I18nProvider>
         <EmailAuth
           onSignedIn={() => {}}
+          onSecondStep={() => {}}
           onBusyChange={() => {}}
           isSignInBusy={() => providerPending}
           providerPending={providerPending}

@@ -1,10 +1,11 @@
 import { CircleHelp, Globe, Monitor, Smartphone, Tablet, type LucideIcon } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { useToast } from "../../components/Toast";
 import { formatBillDate, localDigits } from "../../lib/customer-dates";
 import { useI18n, type Lang } from "../../lib/i18n";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
 import { getWebDevices, signOutWebDevices, type WebDevice } from "../../lib/web-devices";
+import { AccountReadState, useAccountRead } from "./AccountRead";
 import { ConfirmDelete } from "./ConfirmDelete";
 import { eventTime } from "./model";
 import { deviceName, providerNames, sessionsCopy } from "./sessions-copy";
@@ -15,6 +16,13 @@ function deviceIcon({ platform, system, model }: WebDevice): LucideIcon {
   if (system === "ipad" || model === "iPad") return Tablet;
   if (platform !== "web" || system === "iphone" || system === "android") return Smartphone;
   return system ? Monitor : Globe;
+}
+
+/** Asking for the second code when signing in came with 3.2. */
+function asksNoCode({ platform, appVersion = "" }: WebDevice): boolean {
+  if (platform !== "android" && platform !== "ios") return false;
+  const [major, minor] = appVersion.split(".").map(Number);
+  return !(major > 3 || (major === 3 && minor >= 2));
 }
 
 const MINUTE = 60_000;
@@ -33,46 +41,35 @@ export function timeAgo(ms: number, now: number, lang: Lang): string {
   return n === 1 ? one : many.replace("{n}", localDigits(n, lang));
 }
 
-export function AccountSessions({ session, online }: { session: WebSession; online: boolean }) {
+export function AccountSessions({
+  session,
+  online,
+  changes = 0,
+  hidden,
+  phoneNote,
+}: {
+  session: WebSession;
+  online: boolean;
+  /** Counts the changes on the same page that can sign a device out. */
+  changes?: number;
+  hidden?: boolean;
+  /** What to know before an older phone app is signed out. */
+  phoneNote?: string;
+}) {
   const { lang } = useI18n();
   const c = sessionsCopy[lang];
   const toast = useToast();
   const heading = useRef<HTMLHeadingElement>(null);
-  const [devices, setDevices] = useState<WebDevice[] | null>(null);
-  const [failed, setFailed] = useState(false);
   const [asking, setAsking] = useState<WebDevice | "others" | null>(null);
-  const reading = useRef<AbortController | null>(null);
-
-  const load = useCallback(async () => {
-    reading.current?.abort();
-    const controller = new AbortController();
-    reading.current = controller;
-    setFailed(false);
-    try {
-      const list = await getWebDevices(session, controller.signal);
-      if (!controller.signal.aborted) setDevices(list);
-    } catch {
-      if (!controller.signal.aborted) setFailed(true);
-    }
-  }, [session]);
-  useEffect(() => {
-    if (!online) return;
-    void load();
-    // Someone comes back here after signing in or out on another device.
-    const seen = () => {
-      if (document.visibilityState === "visible") void load();
-    };
-    document.addEventListener("visibilitychange", seen);
-    return () => {
-      document.removeEventListener("visibilitychange", seen);
-      reading.current?.abort();
-    };
-  }, [load, online]);
+  const read = useAccountRead(
+    useCallback((signal: AbortSignal) => getWebDevices(session, signal), [session, changes]),
+    online,
+  );
+  const { value: devices } = read;
 
   async function signOut(target: WebDevice | "others") {
-    reading.current?.abort();
     try {
-      setDevices(
+      read.replace(
         await signOutWebDevices(
           session,
           target === "others" ? { others: true } : { id: target.id! },
@@ -80,7 +77,7 @@ export function AccountSessions({ session, online }: { session: WebSession; onli
       );
     } catch (cause) {
       // The row became this very session, for example after a renewal.
-      if (cause instanceof WebApiError && cause.code === "current_session") return void load();
+      if (cause instanceof WebApiError && cause.code === "current_session") return void read.load();
       throw cause;
     }
     toast.push(
@@ -92,25 +89,14 @@ export function AccountSessions({ session, online }: { session: WebSession; onli
   }
 
   return (
-    <section className="settings-card" aria-labelledby="account-sessions">
+    <section className="settings-card" aria-labelledby="account-sessions" hidden={hidden}>
       <div className="settings-card-body">
         <h2 id="account-sessions" ref={heading} tabIndex={-1}>
           {c.title}
         </h2>
         <p>{c.help}</p>
-        {devices ? (
-          <DeviceList devices={devices} online={online} onSignOut={setAsking} />
-        ) : !failed || !online ? (
-          <p role="status">{online ? c.loading : c.offline}</p>
-        ) : null}
-        {failed && online && (
-          <div className="account-retry">
-            <p role="alert">{c.failed}</p>
-            <button type="button" className="workspace-button small" onClick={() => void load()}>
-              {c.retry}
-            </button>
-          </div>
-        )}
+        {devices && <DeviceList devices={devices} online={online} onSignOut={setAsking} />}
+        <AccountReadState {...read} online={online} copy={c} />
       </div>
       {devices && devices.length > 1 && (
         <footer className="settings-card-footer">
@@ -138,6 +124,9 @@ export function AccountSessions({ session, online }: { session: WebSession; onli
               : asking.platform === "web"
                 ? c.askBrowser
                 : c.askPhone
+          }
+          note={
+            (asking === "others" ? (devices ?? []) : [asking]).some(asksNoCode) ? phoneNote : null
           }
           confirm={asking === "others" ? c.others : c.signOut}
           onConfirm={() => signOut(asking)}

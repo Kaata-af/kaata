@@ -6,7 +6,8 @@ import { backStack, type BackLayer } from "./back-stack";
 // phone, or Back in the browser asks through that same handler. A tap and a
 // drag are refused once something has been typed, and Back has to be pressed
 // twice, so an unfinished entry is never lost to a stray touch. A dialog that
-// knows better says so with data-keep, for example after it has saved.
+// knows better says so with data-keep, for example after it has saved, and what
+// the first Back says with data-held.
 const sheets = "dialog.workspace-dialog[open], .nav-popover";
 // A dialog with a page address of its own marks itself data-page. One with
 // steps says how deep it is with data-steps, and with data-peek when the step
@@ -29,14 +30,15 @@ type Drag = {
   velocity: number;
 };
 
-function installDialogGestures(document: Document, onHeld: () => void) {
+function installDialogGestures(document: Document, onHeld: (text?: string) => void) {
   const view = document.defaultView!;
   const stack = backStack();
   const phone = view.matchMedia("(max-width: 639px)");
   const touch = view.matchMedia("(max-width: 639px), (hover: none)");
   const still = view.matchMedia("(prefers-reduced-motion: reduce)");
   const edited = new WeakSet<Element>();
-  const warned = new WeakSet<Element>();
+  // What the first Back on each of them said.
+  const warned = new WeakMap<Element, string | undefined>();
   const open = new Map<HTMLElement, () => void>();
   let escaped = -1000;
   let pressed: HTMLDialogElement | null = null;
@@ -74,12 +76,14 @@ function installDialogGestures(document: Document, onHeld: () => void) {
     );
   }
 
-  // The first Back on unsaved work only says so.
-  const guarded = (sheet: HTMLElement) => locked(sheet) && !warned.has(sheet);
+  // The first Back on unsaved work only says so, and again when there is
+  // something else to say by then.
+  const guarded = (sheet: HTMLElement) =>
+    locked(sheet) && !(warned.has(sheet) && warned.get(sheet) === sheet.dataset.held);
   function hold(sheet: HTMLElement) {
-    warned.add(sheet);
+    warned.set(sheet, sheet.dataset.held);
     nudge(sheet);
-    onHeld();
+    onHeld(sheet.dataset.held);
   }
   function layer(sheet: HTMLElement): BackLayer {
     const steps = () => Number(sheet.dataset.steps) || 1;
@@ -225,7 +229,7 @@ function installDialogGestures(document: Document, onHeld: () => void) {
   observer.observe(document.body, {
     subtree: true,
     childList: true,
-    attributeFilter: ["open", "data-state", "data-steps", "data-keep"],
+    attributeFilter: ["open", "data-state", "data-steps", "data-keep", "data-held"],
   });
   watch();
   return () => {
@@ -237,8 +241,8 @@ function installDialogGestures(document: Document, onHeld: () => void) {
   };
 }
 
-export function useDialogGestures(onHeld: () => void) {
+export function useDialogGestures(onHeld: (text?: string) => void) {
   const held = useRef(onHeld);
   held.current = onHeld;
-  useEffect(() => installDialogGestures(document, () => held.current()), []);
+  useEffect(() => installDialogGestures(document, (text) => held.current(text)), []);
 }

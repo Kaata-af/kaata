@@ -1,4 +1,3 @@
-import { Check, Copy } from "lucide-react";
 import { useId, useRef, useState, type FormEvent } from "react";
 import { useToast } from "../../components/Toast";
 import { formatBillDate } from "../../lib/customer-dates";
@@ -12,9 +11,9 @@ import {
   shownAccountNumber,
 } from "../../lib/web-account";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
-import { copyWhatsAppText } from "../../lib/whatsapp";
 import { accountCopy } from "./account-copy";
 import { ConfirmDelete } from "./ConfirmDelete";
+import { CopyButton } from "./CopyButton";
 import "./AccountSettings.css";
 
 type Account = { session: WebSession; online: boolean };
@@ -139,7 +138,6 @@ export function AccountNumberCard({ number }: { number: string }) {
   const { lang } = useI18n();
   const c = accountCopy[lang];
   const id = useId();
-  const [copied, setCopied] = useState(false);
   return (
     <section className="settings-card" aria-labelledby={id}>
       <div className="settings-card-body">
@@ -147,15 +145,7 @@ export function AccountNumberCard({ number }: { number: string }) {
         <p>{c.idHelp}</p>
         <div className="account-number">
           <bdi dir="ltr">{shownAccountNumber(number)}</bdi>
-          <button
-            type="button"
-            className="workspace-button small"
-            onClick={() => void copyWhatsAppText(number).then(setCopied)}
-            onBlur={() => setCopied(false)}
-          >
-            {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-            <span role="status">{copied ? c.copied : c.copy}</span>
-          </button>
+          <CopyButton text={number} />
         </div>
       </div>
     </section>

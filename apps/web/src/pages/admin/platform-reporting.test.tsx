@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { Stats, UserRow } from "./api";
+import { ToastProvider } from "../../components/Toast";
+import { I18nProvider } from "../../lib/i18n";
+import { AdminTokenContext, type Stats, type UserRow } from "./api";
 import { RecentInstalls } from "./ActivityInsights";
 import { AccountDetail } from "./UsersDetails";
 import { WebAccounts } from "./Overview";
@@ -35,6 +38,26 @@ test("account detail separates web and phone check-ins while version belongs to 
   assert.match(html, /Browser sessions<\/dt><dd[^>]*>3/);
   assert.match(html, /Last web check-in<\/dt><dd[^>]*>Nov 10, 2026, 05:35/);
   assert.match(html, /Last phone check-in<\/dt><dd[^>]*>Nov 10, 2026, 05:30/);
+});
+
+test("two-step verification can be turned off only for an account that has it", () => {
+  const detail = (two_step?: boolean) =>
+    renderToStaticMarkup(
+      <I18nProvider>
+        <ToastProvider>
+          <QueryClientProvider client={new QueryClient()}>
+            <AdminTokenContext.Provider value="test-only">
+              <AccountDetail
+                u={{ account_id: "a", name: "Ahmad", kaatas: [], two_step } as unknown as UserRow}
+              />
+            </AdminTokenContext.Provider>
+          </QueryClientProvider>
+        </ToastProvider>
+      </I18nProvider>,
+    );
+  assert.match(detail(true), /Two-step verification is on/);
+  assert.match(detail(true), />Turn off…<\/button>/);
+  assert.doesNotMatch(detail(), /Two-step/);
 });
 
 test("a web platform in an older latest-installs response is identified correctly", () => {

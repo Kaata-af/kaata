@@ -14,12 +14,15 @@ import {
   loadWebAuthProviders,
   cancelPendingWebSignIn,
   WebApiError,
+  WebSecondStep,
   type WebSession,
 } from "../../lib/web-auth";
 import { mountGoogleButton } from "../../lib/web-google";
 import { WEB_ROUTES, getWebAuthReturn, isGoldReturn, webAuthPath } from "../../lib/web-routes";
 import { clearWebEmailAuthPending, EmailAuth } from "./EmailAuth";
 import { MobileAppPrompt } from "./MobileAppPrompt";
+import { ProviderLogo } from "./ProviderLogo";
+import { SecondStep } from "./SecondStep";
 import {
   dismissWebAppleCallback,
   startWebAppleSignIn,
@@ -168,6 +171,8 @@ export function WorkspaceAuth({
     appleReturn.status === "ready" ? "provider" : null,
   );
   const pendingRef = useRef(pending);
+  // The sign-in was right, and the account also wants a code.
+  const [second, setSecond] = useState<WebSecondStep | null>(null);
   const appleLeaving = useRef(false);
   const [error, setError] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
@@ -189,7 +194,7 @@ export function WorkspaceAuth({
 
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });
-  }, []);
+  }, [second]);
 
   useEffect(() => {
     const resumed = (event: PageTransitionEvent) => {
@@ -222,7 +227,9 @@ export function WorkspaceAuth({
         if (active) latest.current.completeSignIn(session);
       })
       .catch((reason) => {
-        if (active) setError(errorText(reason, latest.current.copy));
+        if (!active) return;
+        if (reason instanceof WebSecondStep) setSecond(reason);
+        else setError(errorText(reason, latest.current.copy));
       })
       .finally(() => {
         if (active) {
@@ -235,6 +242,7 @@ export function WorkspaceAuth({
     };
   }, [appleReturn]);
 
+  /** False when Google's button has to be used again. */
   async function googleSignIn(credential: string, nonce: string): Promise<boolean> {
     if (pendingRef.current) return false;
     changePending("provider");
@@ -245,6 +253,10 @@ export function WorkspaceAuth({
       latest.current.completeSignIn(session);
       return true;
     } catch (reason) {
+      if (reason instanceof WebSecondStep) {
+        setSecond(reason);
+        return true;
+      }
       setError(errorText(reason, latest.current.copy));
       return false;
     } finally {
@@ -321,6 +333,13 @@ export function WorkspaceAuth({
     </ProviderOptions>
   );
 
+  const waiting = (
+    <p role="status" className="web-auth-wait">
+      <span className="web-auth-spinner" aria-hidden="true" />
+      {copy.wait}
+    </p>
+  );
+
   return (
     <div className="web-auth" dir={lang === "en" ? "ltr" : "rtl"}>
       <header className="web-auth-header">
@@ -346,9 +365,22 @@ export function WorkspaceAuth({
       <main className="web-auth-main">
         <div className="web-auth-content">
           <section className="web-auth-form" aria-labelledby="web-auth-heading" aria-busy={busy}>
-            {emailMode ? (
+            {second ? (
+              <SecondStep
+                step={second}
+                onSignedIn={(session) => {
+                  clearWebEmailAuthPending();
+                  completeSignIn(session);
+                }}
+                onBack={() => {
+                  cancelPendingWebSignIn();
+                  setSecond(null);
+                }}
+              />
+            ) : emailMode ? (
               <EmailAuth
                 onSignedIn={completeSignIn}
+                onSecondStep={setSecond}
                 isSignInBusy={() => pendingRef.current !== null}
                 providerPending={pending === "provider"}
                 recoveryProviders={providerOptions}
@@ -372,12 +404,7 @@ export function WorkspaceAuth({
                 </p>
               </>
             )}
-            {pending === "provider" && (
-              <p role="status" className="web-auth-wait">
-                <span className="web-auth-spinner" aria-hidden="true" />
-                {copy.wait}
-              </p>
-            )}
+            {pending === "provider" && waiting}
             {error && (
               <p role="alert" className="web-auth-error">
                 {error}
@@ -385,7 +412,7 @@ export function WorkspaceAuth({
             )}
           </section>
           <ContactHelp text={copy.helpText}>{copy.help}</ContactHelp>
-          {!emailMode && !forGold && <MobileAppPrompt />}
+          {!emailMode && !forGold && !second && <MobileAppPrompt />}
         </div>
       </main>
       <aside className="web-auth-story" aria-labelledby="web-auth-pitch">
@@ -545,14 +572,7 @@ function ProviderOptions({
           variant="outline"
           className="web-auth-provider-button web-auth-apple w-full rounded-full"
         >
-          <svg
-            viewBox="0 0 24 24"
-            className="h-5 w-5 shrink-0"
-            fill="currentColor"
-            aria-hidden="true"
-          >
-            <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.75 3.08.81 1.18-.24 2.3-.94 3.56-.85 1.51.12 2.64.72 3.39 1.8-3.11 1.87-2.37 5.98.48 7.13-.57 1.5-1.31 2.99-2.52 4.09l.01-.01ZM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25Z" />
-          </svg>
+          <ProviderLogo provider="apple" />
           {copy.apple}
         </Button>
       )}

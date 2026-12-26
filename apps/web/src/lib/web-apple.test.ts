@@ -339,6 +339,45 @@ test("Apple keeps the first-consent name for a failed exchange retry only for th
   }
 });
 
+test("Apple's answer to connecting an account names that account and signs nobody in", async () => {
+  const f = fixture();
+  f.setURL("https://kaata.af/app/account/security");
+  f.flow.start(START, "account-1");
+  const { nonce, connect, returnTo } = JSON.parse(f.storage.get(PENDING)!);
+  assert.deepEqual([connect, returnTo], ["account-1", undefined]);
+  // Apple sends a name along. It belongs to a sign-in, so nothing keeps it here.
+  f.callback({ user: JSON.stringify({ name: { firstName: "Omid" } }) });
+  const answer = { status: "connect", connect: "account-1", token: token(), nonce };
+  assert.deepEqual(f.flow.consume(), answer);
+  assert.equal(f.url, "https://kaata.af/app?lang=en");
+  assert.equal(f.storage.size, 0);
+  // It waits for the page that asked, and is there once.
+  assert.deepEqual(f.flow.consume(), answer);
+  f.flow.dismiss();
+  assert.deepEqual(f.flow.consume(), { status: "none" });
+  assert.equal(f.calls.length, 0);
+
+  f.flow.start(START, "account-1");
+  f.callback({ error: "user_cancelled_authorize" }, true);
+  f.setURL(f.url.replace(/&identity_token=[^&]*/, ""));
+  assert.deepEqual(f.flow.consume(), { status: "cancelled", connect: "account-1" });
+
+  f.flow.start(START, "account-1");
+  f.callback();
+  f.advance(11 * 60_000);
+  assert.deepEqual(f.flow.consume(), {
+    status: "error",
+    code: "apple_callback_expired",
+    connect: "account-1",
+  });
+
+  // An answer that belongs to nothing this tab started names nobody.
+  f.callback({ state: "x".repeat(64) });
+  f.flow.dismiss();
+  f.reload();
+  assert.deepEqual(f.flow.consume(), { status: "error", code: "apple_callback_invalid" });
+});
+
 test("a dismissed Apple completion cannot sign in after another action takes ownership", async () => {
   const f = fixture();
   f.flow.start(START);

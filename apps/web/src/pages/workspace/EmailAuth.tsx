@@ -10,6 +10,7 @@ import {
   startWebEmailReset,
   verifyWebEmailReset,
   WebApiError,
+  WebSecondStep,
   type WebSession,
 } from "../../lib/web-auth";
 import { WEB_ROUTES, getWebAuthReturn, webAuthPath } from "../../lib/web-routes";
@@ -19,7 +20,9 @@ import {
   normalizeWebEmailCode as codeDigits,
   normalizeWebEmailIdentifier,
 } from "../../lib/web-email-rules";
-import { emailAuthCopy, passwordMessage } from "./email-auth-copy";
+import { AuthBack } from "./AuthBack";
+import { emailAuthCopy, emailMessage, passwordMessage } from "./email-auth-copy";
+import { PasswordInput } from "./PasswordInput";
 
 type Step = "signin" | "signup" | "code" | "forgot" | "reset";
 type Pending = { purpose: "signup" | "reset"; email: string; sentAt: number; resendAt: number };
@@ -57,12 +60,15 @@ export function clearWebEmailAuthPending() {
 
 export function EmailAuth({
   onSignedIn,
+  onSecondStep,
   onBusyChange,
   isSignInBusy,
   providerPending,
   recoveryProviders,
 }: {
   onSignedIn: (session: WebSession) => void;
+  /** Everything was right, and the account also wants a code. */
+  onSecondStep: (step: WebSecondStep) => void;
   onBusyChange: (busy: boolean) => void;
   isSignInBusy: () => boolean;
   providerPending: boolean;
@@ -89,7 +95,6 @@ export function EmailAuth({
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [needsPassword, setNeedsPassword] = useState(initial?.purpose === "signup");
-  const [visiblePassword, setVisiblePassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [passwordError, setPasswordError] = useState("");
@@ -139,7 +144,6 @@ export function EmailAuth({
     if (isSignInBusy()) return;
     clearMessage();
     setCode("");
-    setVisiblePassword(false);
     if (next === "signup" || next === "forgot") {
       const address = emailAddress(identifier);
       if (address.includes("@") && !address.startsWith("@")) setEmail(address);
@@ -153,7 +157,6 @@ export function EmailAuth({
     clearWebEmailAuthPending();
     setCode("");
     setPassword("");
-    setVisiblePassword(false);
     if (history.length > 1) setHistory((value) => value.slice(0, -1));
     else navigate(providerSignIn);
   }
@@ -164,7 +167,6 @@ export function EmailAuth({
     setIdentifier(email);
     setPassword("");
     setCode("");
-    setVisiblePassword(false);
     setHistory(["signin"]);
   }
   function message(reason: unknown): string {
@@ -173,7 +175,7 @@ export function EmailAuth({
       case "invalid_credentials":
         return c.invalidCredentials;
       case "invalid_email":
-        return reason.reason === "relay" ? c.relayEmail : c.invalidEmail;
+        return emailMessage(c, reason.reason);
       case "invalid_code":
       case "invalid_code_format":
         return c.invalidCode;
@@ -201,6 +203,7 @@ export function EmailAuth({
       await task();
     } catch (reason) {
       if (!active.current) return;
+      if (reason instanceof WebSecondStep) return onSecondStep(reason);
       afterTimeout.current ||= reason instanceof WebApiError && reason.code === "network";
       if (
         (settingPassword || step === "code") &&
@@ -333,27 +336,9 @@ export function EmailAuth({
             : c.resetBody;
   return (
     <div className="web-email-auth">
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="web-email-back"
-        onClick={back}
-        disabled={disabled}
-      >
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 20 20"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M16 10H4m5-5-5 5 5 5" />
-        </svg>
+      <AuthBack disabled={disabled} onClick={back}>
         {history.length === 1 ? c.providers : c.back}
-      </Button>
+      </AuthBack>
       <h1 id="web-auth-heading" ref={heading} tabIndex={-1}>
         {title}
       </h1>
@@ -442,50 +427,19 @@ export function EmailAuth({
                   </button>
                 )}
               </div>
-              <div className="web-email-password" dir="ltr">
-                <Input
-                  id="web-email-password"
-                  type={visiblePassword ? "text" : "password"}
-                  autoComplete={step === "signin" ? "current-password" : "new-password"}
-                  dir="ltr"
-                  value={password}
-                  onChange={(event) => {
-                    setPassword(event.target.value);
-                    clearMessage();
-                  }}
-                  aria-describedby={step === "signin" ? undefined : "web-email-password-hint"}
-                  aria-invalid={passwordError ? true : undefined}
-                  required
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setVisiblePassword((value) => !value)}
-                  aria-pressed={visiblePassword}
-                  aria-label={visiblePassword ? c.hidePassword : c.showPassword}
-                  title={visiblePassword ? c.hidePassword : c.showPassword}
-                >
-                  <svg
-                    aria-hidden="true"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.6"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    {visiblePassword ? (
-                      <path d="M3 3l18 18M9.5 5.2a11 11 0 0 1 12.5 6.8 16 16 0 0 1-3 4.2M6 6.5A14 14 0 0 0 2 12c4 8 11 8.5 15 6M9.8 9.8a3.1 3.1 0 0 0 4.4 4.4" />
-                    ) : (
-                      <>
-                        <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12Z" />
-                        <circle cx="12" cy="12" r="3" />
-                      </>
-                    )}
-                  </svg>
-                </Button>
-              </div>
+              <PasswordInput
+                key={step}
+                id="web-email-password"
+                autoComplete={step === "signin" ? "current-password" : "new-password"}
+                value={password}
+                onChange={(event) => {
+                  setPassword(event.target.value);
+                  clearMessage();
+                }}
+                aria-describedby={step === "signin" ? undefined : "web-email-password-hint"}
+                aria-invalid={passwordError ? true : undefined}
+                required
+              />
               {settingPassword &&
                 (passwordError ? (
                   <p id="web-email-password-hint" className="web-auth-error" role="alert">

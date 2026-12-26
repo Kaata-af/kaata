@@ -1,0 +1,75 @@
+.account-address {
+  overflow-wrap: anywhere;
+}
+
+/* A code to type, what it is, and another way to get one. */
+.account-code {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.account-code .account-code-input {
+  height: 48px;
+  border-color: var(--neutral-300);
+  border-radius: 9px;
+  color: var(--neutral-900);
+  background: var(--neutral-0);
+  box-shadow: none;
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.22em;
+  text-align: center;
+}
+
+.account-code > small {
+  color: var(--neutral-550);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.6;
+}
+
+.account-code > button {
+  justify-self: start;
+  min-height: 32px;
+  color: var(--neutral-600);
+  font-size: 13px;
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-color: var(--neutral-400);
+  text-underline-offset: 3px;
+}
+
+.account-code > [role="status"] {
+  color: var(--neutral-700);
+  font-size: 13px;
+}
+
+/* It takes no room before it has something to say. */
+.account-code > [role="status"]:empty {
+  margin-block-start: -7px;
+}
+
+.account-other-way {
+  justify-self: start;
+  min-height: 32px;
+}
+
+@media (max-width: 639px), (pointer: coarse) {
+  .account-code > button,
+  .account-other-way {
+    min-height: 44px;
+  }
+}
+
+.account-code > button:hover:enabled {
+  color: var(--neutral-900);
+}
+
+/* It counts the seconds until the next code, so it has to be readable, also
+   when the workspace's own rule for disabled buttons comes later. */
+.account-code.account-code > button:disabled:disabled {
+  color: var(--neutral-550);
+  opacity: 1;
+  text-decoration: none;
+}

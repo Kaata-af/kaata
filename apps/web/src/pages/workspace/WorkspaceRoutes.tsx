@@ -13,6 +13,7 @@ import { goldSearch } from "./gold-view";
 import { WebProfileGate } from "./WebProfile";
 import { captureSharedInvitation } from "../../lib/web-shared-invite";
 import {
+  ACCOUNT_SETTINGS_PATHS,
   movedSettingsPath,
   WEB_AUTH_ROUTE_EVENT,
   WEB_ROUTES,
@@ -79,8 +80,13 @@ export default function WorkspaceRoutes() {
     // The backend's existing /app fragment return stays compatible. Scrub it
     // synchronously before a route redirect, script load, or network request.
     const appleReturn = consumeWebAppleCallback();
-    if (session && appleReturn.status !== "none") dismissWebAppleCallback();
-    return { session, appleReturn: session ? NO_APPLE_RETURN : appleReturn };
+    // Someone who went to Apple to connect it goes on where they were, on the
+    // Security page. Any other answer from Apple is for the sign-in page.
+    const connect = "connect" in appleReturn ? appleReturn.connect : undefined;
+    const connecting = !!connect && connect === session?.account_id;
+    const signingIn = !session && !connect;
+    if (appleReturn.status !== "none" && !connecting && !signingIn) dismissWebAppleCallback();
+    return { session, connecting, appleReturn: signingIn ? appleReturn : NO_APPLE_RETURN };
   });
   const [session, setSession] = useState(initial.session);
   const [appleReturn, setAppleReturn] = useState(initial.appleReturn);
@@ -129,6 +135,9 @@ export default function WorkspaceRoutes() {
     navigate(WEB_ROUTES.workspace, { replace: true });
     navigate({ pathname, search, hash }, { state });
   }, [deeper]);
+  useEffect(() => {
+    if (initial.connecting) navigate(ACCOUNT_SETTINGS_PATHS.security, { replace: true });
+  }, []);
 
   // Download the UI in parallel with the profile request. Only the admitted
   // workspace mounts the ledger and starts reading customer data.
@@ -195,7 +204,7 @@ export default function WorkspaceRoutes() {
     const returnTo =
       normalizeWebAuthReturn(pathname + (subscription ? goldSearch(location.search) : "")) ??
       normalizeWebAuthReturn(pathname) ??
-      (appleReturn.status !== "none" ? appleReturn.returnTo : undefined);
+      ("returnTo" in appleReturn ? appleReturn.returnTo : undefined);
     return <Redirect to={webAuthPath(WEB_ROUTES.signin, returnTo)} />;
   }
   if (session && signin) return <Redirect to={authReturn ?? WEB_ROUTES.workspace} />;

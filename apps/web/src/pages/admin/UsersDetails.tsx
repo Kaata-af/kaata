@@ -1,4 +1,5 @@
 import { shownAccountNumber } from "../../lib/web-account";
+import { AdminTwoStep } from "./AdminTwoStep";
 import type { InstallRow, UserRow } from "./api";
 import { fmtDateTime, fmtInt } from "./ui";
 import { platformLabel, platformsLabel } from "./platforms";
@@ -54,6 +55,12 @@ export function AccountDetail(props: { u: UserRow }) {
         ) : null}
         <DetailItem label="Onboarding" value={u.has_onboarded ? "Completed" : "Not completed"} />
       </dl>
+      {u.two_step ? (
+        <AdminTwoStep
+          accountID={u.account_id}
+          accountName={u.name || u.ledger_name || u.email || u.account_id}
+        />
+      ) : null}
       <div className="mt-5">
         <h4 className="text-xs font-semibold text-brand-sub">
           Kaatas{" "}

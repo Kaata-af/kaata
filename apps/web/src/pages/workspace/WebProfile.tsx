@@ -22,17 +22,12 @@ import { isSameWebSession, signOut, WebApiError, type WebSession } from "../../l
 import { createWebActivity } from "../../lib/web-activity";
 import type { WebProfile } from "../../lib/web-profile";
 import { createWebProfileFlow, type WebProfileFlow } from "../../lib/web-profile-flow";
-import type { AccountSettingsSection } from "../../lib/web-routes";
-import { AccountNumberCard, DeleteAccountCard, UsernameCard } from "./AccountGeneral";
-import { AccountSessions } from "./AccountSessions";
-import { AppearanceCards } from "./AppearanceChoice";
 import { webProfileCopy } from "./web-profile-copy";
 import { WebDiscoverySetting } from "./WebDiscoverySetting";
-import { WebEntryActionSetting } from "./WebEntryActionSetting";
 import "./WebProfile.css";
 
 const ProfileContext = createContext<WebProfileFlow | null>(null);
-const languageOptions = [
+export const languageOptions = [
   { value: "en", label: <span lang="en">English</span> },
   { value: "fa", label: <span lang="fa">دری</span> },
   { value: "ps", label: <span lang="ps">پښتو</span> },
@@ -161,107 +156,7 @@ function ProfileAdmission({ children }: { children: ReactNode }) {
   );
 }
 
-export type ProfileSettingsSection = AccountSettingsSection;
-
-export function WebProfilePanel({
-  online,
-  section,
-}: {
-  online: boolean;
-  section: ProfileSettingsSection;
-}) {
-  const { lang } = useI18n();
-  const c = webProfileCopy[lang];
-  const toast = useToast();
-  const { flow, profile, loading, failed } = useProfileFlow();
-  const editing = section === "general";
-  // An admitted account already has a profile. Keep its editor mounted while
-  // refreshing, but don't let stale details overwrite a newer phone edit.
-  useLayoutEffect(() => {
-    if (editing) void flow.load();
-  }, [flow, editing]);
-
-  async function save(values: { name: string; phone: string }) {
-    const next = await flow.save(values);
-    if (!next) return false;
-    toast.push(next.has_onboarded ? c.saved : c.kaataNext, "success");
-    return true;
-  }
-
-  if (section === "preferences") return <ProfilePreferences />;
-  if (section === "security")
-    return (
-      <div className="settings-card-stack">
-        <AccountSessions session={flow.session} online={online} />
-      </div>
-    );
-  if (!profile)
-    return <ProfileLoad loading={loading} failed={failed} online={online} onRetry={flow.load} />;
-  return (
-    <div className="web-profile-settings">
-      <ProfileForm profile={profile} online={online} onSave={save} inline />
-      {profile.username !== undefined && (
-        <UsernameCard
-          session={flow.session}
-          online={online}
-          username={profile.username}
-          onSaved={(username) => flow.update({ username })}
-        />
-      )}
-      {profile.account_number && <AccountNumberCard number={profile.account_number} />}
-      <div className="settings-card">
-        <div className="settings-card-body">
-          <WebDiscoverySetting session={flow.session} online={online} disabled={false} standalone />
-        </div>
-      </div>
-      <DeleteAccountCard session={flow.session} online={online} />
-    </div>
-  );
-}
-
-function ProfilePreferences() {
-  const { lang, setLang } = useI18n();
-  const c = webProfileCopy[lang];
-  const language = useId();
-  return (
-    <div className="web-profile-settings">
-      <div className="settings-card">
-        <div className="settings-card-body">
-          <div className="web-profile-preference">
-            <h2>
-              <label htmlFor={language}>{c.language}</label>
-            </h2>
-            <p id={`${language}-hint`} className="web-profile-hint">
-              {c.webLanguageHint}
-            </p>
-            <SelectField
-              id={language}
-              aria-describedby={`${language}-hint`}
-              dir={lang === "en" ? "ltr" : "rtl"}
-              value={lang}
-              onValueChange={(value) => setLang(value as Lang)}
-              options={languageOptions}
-            />
-          </div>
-        </div>
-      </div>
-      <div className="settings-card">
-        <div className="settings-card-body">
-          <div className="web-profile-preference">
-            <AppearanceCards />
-          </div>
-        </div>
-      </div>
-      <div className="settings-card">
-        <div className="settings-card-body">
-          <WebEntryActionSetting lang={lang} disabled={false} />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function ProfileLoad({
+export function ProfileLoad({
   loading,
   failed,
   online,
@@ -291,7 +186,7 @@ function ProfileLoad({
   );
 }
 
-function ProfileForm({
+export function ProfileForm({
   profile,
   online,
   onSave,

@@ -57,7 +57,8 @@ import { workspaceCopy, type WorkspaceCopy } from "./copy";
 import { CreditPanel } from "./CreditPanel";
 import { CurrencySettings } from "./CurrencySettings";
 import { useWebProStatus, WebProAccess } from "./WebPro";
-import { WebProfilePanel, useProfileFlow } from "./WebProfile";
+import { AccountPages } from "./AccountPages";
+import { useProfileFlow } from "./WebProfile";
 import { webProAccountCode } from "../../lib/web-pro";
 import { SharedInvitation } from "./SharedInvitation";
 import { CustomerGroupsDialog } from "./CustomerGroups";
@@ -191,7 +192,7 @@ export default function LedgerWorkspace({
     "groups" | "assign-group" | "customer-transfer" | "balance-exchange" | null
   >(null);
   const [hawalaSource, setHawalaSource] = useState<{ scope: string; id: string } | null>(null);
-  useDialogGestures(() => push(c.backAgain));
+  useDialogGestures((text = c.backAgain) => push(text));
   const [navigationOpen, setNavigationOpen] = useState(false);
   const main = useRef<HTMLElement>(null);
   const personTrigger = useRef<HTMLButtonElement | null>(null);
@@ -1215,7 +1216,7 @@ export default function LedgerWorkspace({
                 </div>
               )}
               {profileSection ? (
-                <WebProfilePanel section={profileSection} online={online} />
+                <AccountPages section={profileSection} online={online} />
               ) : loading && !ledger ? (
                 <div className="workspace-loading" role="status">
                   <span className="workspace-spinner" />

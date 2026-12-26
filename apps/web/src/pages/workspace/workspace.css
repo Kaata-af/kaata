@@ -69,6 +69,13 @@
     border-color 150ms ease,
     box-shadow 150ms ease;
 }
+.workspace-dialog-heading h2:focus {
+  outline: none;
+}
+.workspace-button > .workspace-spinner {
+  width: 14px;
+  height: 14px;
+}
 .workspace-button svg {
   width: 16px;
   height: 16px;
@@ -1277,10 +1284,14 @@ html:has(.workspace-dialog[open]) {
   box-shadow: none;
 }
 /* An iPhone zooms into any field with smaller text and stays zoomed in. Only
-   the two large amounts keep a size of their own. */
+   the two large amounts and the codes keep a size of their own. */
 @media (max-width: 639px), (pointer: coarse) {
   :is(body, #root)
-    :is(input, textarea, select):not(.workspace-entry-amount > input, .transaction-amount input) {
+    :is(input, textarea, select):not(
+      .workspace-entry-amount > input,
+      .transaction-amount input,
+      .account-code-input
+    ) {
     font-size: 16px;
   }
 }

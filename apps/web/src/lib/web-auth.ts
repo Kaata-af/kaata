@@ -1,4 +1,5 @@
 import { BACKEND_URL } from "../env";
+import { dropAccountSteps } from "./web-account-steps";
 import { clearSharedInvitation } from "./web-shared-invite";
 import {
   readWebBrowserValue,
@@ -248,6 +249,7 @@ export function updateWebSessionProfile(
 
 export function clearWebSession() {
   cancelPendingWebSignIn();
+  dropAccountSteps();
   saveSession(null);
 }
 
@@ -262,9 +264,23 @@ export class WebApiError extends Error {
     public code: string,
     public retryAfterSeconds?: number,
     public reason?: string,
+    /** The whole refusal, for the few that say more. */
+    public details?: Record<string, unknown>,
   ) {
     super(message);
     this.name = "WebApiError";
+  }
+}
+
+/** The sign-in was right, and the account also wants a code (two-step
+ * verification). `finish` sends the same sign-in again with one. */
+export class WebSecondStep extends WebApiError {
+  constructor(
+    refusal: WebApiError,
+    public finish: (code: string) => Promise<WebSession>,
+  ) {
+    super(refusal.message, refusal.status, refusal.code);
+    this.name = "WebSecondStep";
   }
 }
 
@@ -325,6 +341,7 @@ async function request<T>(
             : "request_failed",
         Number.isFinite(retry) && retry > 0 ? retry : undefined,
         typeof body?.reason === "string" ? body.reason : undefined,
+        body && typeof body === "object" ? body : undefined,
       );
     }
     if (body === null && response.status !== 204) {
@@ -440,43 +457,65 @@ export async function loadWebAuthProviders(signal?: AbortSignal): Promise<WebAut
   };
 }
 
-type AuthenticationFallback = { path: string; body: Record<string, string> };
-
 async function authenticate(
   path: string,
   body: Record<string, string>,
-  fallback?: AuthenticationFallback,
+  fallback?: { path: string; body: Record<string, string> },
 ): Promise<WebSession> {
   observeSessionChanges();
   getWebSession();
   const previousSession = storedSessionValue();
   const generation = ++authenticationGeneration;
   // A fresh identity per explicit login protects the phone and any previous
-  // browser credential from rebinding. Reopening shares the saved identity.
+  // browser credential from rebinding. Reopening shares the saved identity. The
+  // second step keeps it too: a code whose reply was lost works again only there.
   const installID = crypto.randomUUID();
-  const currentAttempt = () =>
-    generation === authenticationGeneration && storedSessionValue() === previousSession;
-  const cancelled = () =>
-    new WebApiError("This sign-in attempt has ended.", 409, "signin_cancelled");
-  const exchange = (endpoint: string, payload: Record<string, string>) =>
-    request<SignInResult>(
-      endpoint,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          ...payload,
-          install_id: installID,
-          browser_id: webBrowserID(),
-          platform: "web",
-        }),
-      },
-      false,
-    );
-  let result: SignInResult;
+  const checkCurrent = () => {
+    if (generation !== authenticationGeneration || storedSessionValue() !== previousSession)
+      throw new WebApiError("This sign-in attempt has ended.", 409, "signin_cancelled");
+  };
+  async function attempt(
+    endpoint: string,
+    payload: Record<string, string>,
+    code?: string,
+  ): Promise<WebSession> {
+    let result: SignInResult;
+    try {
+      checkCurrent();
+      result = await request<SignInResult>(
+        endpoint,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            ...payload,
+            mfa_code: code,
+            install_id: installID,
+            browser_id: webBrowserID(),
+            platform: "web",
+          }),
+        },
+        false,
+      );
+    } catch (error) {
+      checkCurrent();
+      if (error instanceof WebApiError && error.code === "mfa_required")
+        throw new WebSecondStep(error, (next) => attempt(endpoint, payload, next));
+      throw error;
+    }
+    checkCurrent();
+    const session = parseWebSession(JSON.stringify({ ...result, install_id: installID }));
+    if (!session)
+      throw new WebApiError(
+        "The sign-in response was incomplete. Try again.",
+        502,
+        "invalid_response",
+      );
+    saveSession(session);
+    return session;
+  }
   try {
-    result = await exchange(path, body);
+    return await attempt(path, body);
   } catch (error) {
-    if (!currentAttempt()) throw cancelled();
     // A previous verify may already have consumed its code before its reply
     // was lost. Only an explicitly uncertain retry may reconcile that result
     // by proving the same email/password, just like the mobile email flow.
@@ -487,22 +526,12 @@ async function authenticate(
     )
       throw error;
     try {
-      result = await exchange(fallback.path, fallback.body);
-    } catch {
-      if (!currentAttempt()) throw cancelled();
-      throw error;
+      return await attempt(fallback.path, fallback.body);
+    } catch (second) {
+      checkCurrent();
+      throw second instanceof WebSecondStep ? second : error;
     }
   }
-  if (!currentAttempt()) throw cancelled();
-  const session = parseWebSession(JSON.stringify({ ...result, install_id: installID }));
-  if (!session)
-    throw new WebApiError(
-      "The sign-in response was incomplete. Try again.",
-      502,
-      "invalid_response",
-    );
-  saveSession(session);
-  return session;
 }
 
 function validateProviderNonce(nonce: string) {

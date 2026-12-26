@@ -214,9 +214,30 @@ Open a private customer and choose **Convert balance**. Enter the amount to conv
 
 The profile request the workspace starts with carries the username and the account ID, so this page has nothing to wait for. `updateWebSessionProfile` keeps both with the session for the menus and for support messages.
 
-## Active sessions
+## Security
 
-**Account settings → Security** lists every browser and phone that is signed in, with this one first. Each other row has **Sign out**, and **Sign out everywhere else** ends all of them. Both ask first. A phone that is signed out keeps its records and stops syncing.
+**Account settings → Security** has a card for each part of signing in. `docs/kaata-accounts.md` (§6.13 to §6.16) has the rules, and the server enforces every one.
+
+- **Sign-in methods:** connect Google or Apple, and each of them opens this same account. Kaata never joins two accounts, so a Google or Apple account that already opens another one is refused. The way this browser signed in can't be disconnected here.
+- **Password:** someone who came with Google or Apple sets one with a code sent to the account's address. Changing it signs every other phone and browser out.
+- **Two-step verification:** signing in then also takes a code from an authenticator app. A computer shows a QR code. A phone can't scan its own screen, so it shows a button that opens the app. The ten recovery codes are shown once, and leaving them takes two presses of Back.
+- **Active sessions:** see below.
+
+A change that decides who can open the account needs a sign-in or a confirmation from the last 10 minutes. If the server asks for one, **Confirm it's you** takes the password, a mailed code or a code from the authenticator app, and the change then goes on by itself. Wrap a new request of this kind in `confirmed` from `AccountConfirm.tsx`. A browser that signed in with the password is asked for a mailed code before it connects an account with another address or sets up two-step verification.
+
+Phone apps up to 3.1.1 can't ask for the code of two-step verification, so a phone that is signed out can't come back while it is on. The page says so before it is turned on, while it is on (`twoStepOnPhone`), and before anything that signs such a phone out (`phoneStaysOut`). Take these texts out when nobody uses those versions any more.
+
+A phone's browser may drop the page while its owner reads the mailed code or adds Kaata to the authenticator app. So the tab remembers three things in `sessionStorage` (`web-account-steps.ts`), for this account only and until the sign-out: where a code was mailed and when the next one can be sent (15 minutes), and the key of a set-up that isn't finished (an hour at most, gone once it is on or cancelled). The key is the one secret that leaves memory: without it every return would make a new key, and the one in the app would never work. Passwords and codes stay in memory.
+
+When no answer comes, the change may have gone through (`isUnanswered`). The page then says that it can't tell, reads the account again, and pressing the button once more is always safe.
+
+Apple's page takes the place of this one and comes back to `/app`. The browser remembers for which account it left. If another account is open by then, nothing is connected.
+
+Someone who lost both their phone and their recovery codes writes to us. In the admin, the details of such an account under **Users** have **Turn off…**. Make sure it's really them, because a password alone then opens the account. They get an email about it.
+
+### Active sessions
+
+The card lists every browser and phone that is signed in, with this one first. Each other row has **Sign out**, and **Sign out everywhere else** ends all of them. Both ask first. A phone that is signed out keeps its records and stops syncing.
 
 Every sign-in still gets a new installation of its own, because the signing key and unconfirmed saves belong to it. A random number in the browser (`kaata_web_browser_v1`) stays across sign-outs, so the server puts a new sign-in in the place of this browser's earlier one. `docs/kaata-accounts.md` (§6.13 and §6.14) describes the endpoints. The server sends fixed words for browsers and systems, and `sessions-copy.ts` writes them in the reader's language. A test compares that list with the server's.
 
@@ -244,7 +265,7 @@ Every color in the workspace is a token from `src/globals.css` with a light and 
 | `/app/inventory/pos`       | Point of sale                                                                               |
 | `/app/settings`            | Settings of the open kaata: members, bills, currencies and so on, each at `/app/settings/…` |
 | `/app/account`             | Your account: name, phone, username, account ID, who can find you, deletion                 |
-| `/app/account/security`    | Active sessions                                                                             |
+| `/app/account/security`    | Sign-in methods, password, two-step verification, active sessions                           |
 | `/app/account/preferences` | Language, appearance and tally labels                                                       |
 | `/app/subscription`        | Optional Kaata Gold plans and payment status                                                |
 | `/app/sign-in`             | Apple, Google and email options                                                             |
@@ -255,6 +276,8 @@ Every color in the workspace is a token from `src/globals.css` with a light and 
 Inventory and Hawala share the ledger's bookkeeping. Each opens those pages at an address of its own, such as `/app/hawala/cashbook` or `/app/inventory/ledger`, so the sidebar stays on that product, also after a reload. `workspacePath` and `workspacePlace` in `web-routes.ts` translate between a page and its addresses. A person without access to the product lands on the same page in the ledger.
 
 The provider screen loads separately from the ledger. It uses the existing shadcn Card, Button, Input and Select primitives, with black primary buttons on white and neutral gray surfaces. Desktop shows an illustrated market street beside the form; narrow layouts show only the form. An outlined email button sits below Google and Apple and stays available when provider discovery or SDK loading fails. Its separate route contains email/username sign-in and the same signup/code/reset steps as mobile. Session guards replace the current entry when redirecting signed-out visitors to sign-in or signed-in visitors to the workspace; retired auth URLs also use replacement redirects. Unknown `/app/*` routes show a localized 404. Page titles follow the active route and language.
+
+An account with two-step verification is asked for its code after any of the three ways in (`SecondStep.tsx`). The server writes nothing until the code is right, so the same request goes out again with the code. Until then the password or the provider's proof stays in memory only, and Back forgets it.
 
 Email sign-in reuses the existing public email endpoints, a fresh browser install identity and the same persistent Kaata session handling as OAuth. New-password structural rules match mobile; existing-password sign-in leaves validation to the server. Signup/reset start responses remain generic so account existence is not disclosed. Codes expire after 15 minutes, with server-provided resend and throttle delays. A tab may remember only the purpose, email and timing of an unfinished verification; passwords and codes stay in memory and out of storage, URLs and analytics. Reloading a signup code step asks for its password again. Only an explicitly uncertain verification retry may reconcile an already-consumed code by proving the same email/password. Navigation cancels late authentication replies on both sign-in routes.
 

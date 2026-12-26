@@ -1,0 +1,162 @@
+/* The account's Security page and its dialogs. */
+.settings-card-body > .account-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.account-tips {
+  display: grid;
+  gap: 6px;
+  max-width: 640px;
+  margin-block-start: 14px;
+}
+
+.account-badge > svg {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-inline-end: 4px;
+  vertical-align: -1px;
+  stroke-width: 2.5;
+}
+
+.connect-google:not([hidden]) {
+  /* Google's button is a light page in a frame. On a dark page the browser
+     would put a white box behind it. */
+  color-scheme: light;
+  display: flex;
+  justify-content: center;
+  min-height: 44px;
+  margin-block-start: 20px;
+}
+
+/* The room that Google's button will take. */
+.connect-google:empty::before {
+  content: "";
+  width: min(100%, 400px);
+  height: 40px;
+  border: 1px solid var(--neutral-200);
+  border-radius: 20px;
+  background: var(--neutral-50);
+}
+
+.connect-google.is-busy {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.workspace-dialog .account-retry {
+  margin-block-start: 16px;
+}
+
+/* Three numbered steps, each with what it needs. */
+.two-step {
+  display: grid;
+  gap: 20px;
+  margin: 20px 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.two-step > li {
+  position: relative;
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  min-width: 0;
+  padding-inline-start: 36px;
+  font-size: 14px;
+  line-height: 1.7;
+  counter-increment: step;
+}
+
+.two-step > li::before {
+  content: counter(step);
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--neutral-200);
+  border-radius: 7px;
+  color: var(--neutral-600);
+  background: var(--neutral-50);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 22px;
+  text-align: center;
+}
+
+.two-step:lang(fa) > li::before,
+.two-step:lang(ps) > li::before {
+  content: counter(step, persian);
+}
+
+.two-step small {
+  color: var(--neutral-550);
+  font-size: 13px;
+}
+
+/* Black on white in both looks: that is what a camera reads. */
+.two-step-qr {
+  overflow: hidden;
+  border: 1px solid var(--neutral-200);
+  border-radius: 10px;
+}
+
+.two-step-qr > svg {
+  display: block;
+}
+
+.two-step .account-number {
+  width: 100%;
+  padding-block: 6px;
+}
+
+.two-step .account-number > bdi {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.two-step .account-number > button {
+  flex: none;
+}
+
+.two-step .account-code {
+  width: 100%;
+}
+
+.recovery-codes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+  margin: 16px 0 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--neutral-200);
+  border-radius: 10px;
+  background: var(--neutral-50);
+  font-size: 15px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  line-height: 1.7;
+  list-style: none;
+  text-align: center;
+}
+
+.recovery-codes-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 639px), (pointer: coarse) {
+  :is(.two-step, .recovery-codes-actions) .workspace-button {
+    min-height: 44px;
+  }
+}

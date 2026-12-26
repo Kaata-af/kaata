@@ -51,6 +51,7 @@ const en = {
     "That email, username or password isn’t right. If you joined with Google or Apple, use that sign-in option.",
   invalidEmail: "Enter a valid email address, like name@example.com.",
   relayEmail: "Apple’s hidden relay address can’t be used here. Enter your own email address.",
+  disposableEmail: "Temporary email addresses can’t be used. Enter an address you’ll keep.",
   invalidCode: "That code isn’t right or has expired. Check the latest email or send a new code.",
   weakPassword: "Try a longer password with a few unrelated words.",
   accountExists: "This email already has a Kaata account. Sign in instead.",
@@ -78,7 +79,7 @@ const fa: EmailAuthCopy = {
   signupCodeHelp: "اگر این آدرس از قبل حساب کاتا داشته باشد، ایمیل توضیح می‌دهد چطور وارد شوید.",
   forgotTitle: "بازیابی رمز",
   forgotBody:
-    "ایمیلی را بنویسید که با آن وارد می‌شوید. اگر رمز کاتا داشته باشد، کود بازیابی را می‌فرستیم.",
+    "ایمیلی را بنویسید که با آن وارد می‌شوید. اگر رمز کاتا داشته باشد، یک کود برای گذاشتن رمز نو می‌فرستیم.",
   resetTitle: "رمز نو انتخاب کنید",
   resetBody: "اگر این آدرس رمز کاتا داشته باشد، یک کود ۶ رقمی به آن فرستاده‌ایم:",
   identifier: "ایمیل یا نام کاربری",
@@ -116,6 +117,7 @@ const fa: EmailAuthCopy = {
     "ایمیل، نام کاربری یا رمز درست نیست. اگر با گوگل یا اپل حساب ساخته‌اید، از همان گزینۀ ورود استفاده کنید.",
   invalidEmail: "یک آدرس ایمیل درست، مانند name@example.com، بنویسید.",
   relayEmail: "آدرس پنهان اپل را نمی‌توان اینجا استفاده کرد. ایمیل خودتان را بنویسید.",
+  disposableEmail: "آدرس‌های ایمیل موقت پذیرفته نمی‌شوند. آدرسی را بنویسید که نگه می‌دارید.",
   invalidCode: "کود درست نیست یا منقضی شده است. آخرین ایمیل را بررسی کنید یا کود نو بفرستید.",
   weakPassword: "با چند کلمۀ بی‌ربط به هم، رمز طولانی‌تری بسازید.",
   accountExists: "این ایمیل از قبل حساب کاتا دارد. وارد شوید.",
@@ -179,6 +181,7 @@ const ps: EmailAuthCopy = {
     "برېښنالیک، کارن نوم یا پټنوم سم نه دی. که مو د ګوګل یا اپل له لارې حساب جوړ کړی وي، د ننوتلو هماغه لاره وکاروئ.",
   invalidEmail: "سم برېښنالیک ولیکئ، لکه name@example.com.",
   relayEmail: "د اپل پټه برېښنالیک پته دلته نه شي کارېدلی. خپل برېښنالیک ولیکئ.",
+  disposableEmail: "لنډمهاله برېښنالیک پتې نه شي کارېدلی. داسې پته ولیکئ چې تل یې کاروئ.",
   invalidCode: "کوډ سم نه دی یا یې وخت پای ته رسېدلی. وروستی برېښنالیک وګورئ یا نوی کوډ ولېږئ.",
   weakPassword: "په څو بې‌اړیکې کلمو اوږد پټنوم جوړ کړئ.",
   accountExists: "دا برېښنالیک له مخکې د کاټې حساب لري. ننوځئ.",
@@ -194,6 +197,12 @@ const ps: EmailAuthCopy = {
 };
 
 export const emailAuthCopy: Record<Lang, EmailAuthCopy> = { en, fa, ps };
+
+/** Why an address can't be used. */
+export function emailMessage(c: EmailAuthCopy, reason?: string) {
+  if (reason === "relay") return c.relayEmail;
+  return reason === "disposable" ? c.disposableEmail : c.invalidEmail;
+}
 
 // Give a single fix. Never display an unrecognized reason from the server.
 export function passwordMessage(c: EmailAuthCopy, reason?: string) {

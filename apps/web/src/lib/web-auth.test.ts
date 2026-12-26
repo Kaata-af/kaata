@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, beforeEach, test } from "node:test";
 import {
+  cancelPendingWebSignIn,
   clearWebSession,
   createWebAuthNonce,
   getWebSession,
@@ -21,6 +22,7 @@ import {
   webRequest,
   WEB_SESSION_EVENT,
   WebApiError,
+  WebSecondStep,
   type WebSession,
 } from "./web-auth";
 import { BACKEND_URL } from "../env";
@@ -863,6 +865,95 @@ test("a late email login or reconciliation cannot restore a logged-out session",
     );
     assert.equal(getWebSession(), null);
   }
+});
+
+// Answers one refusal after the other, and then the session.
+function refusals(...codes: string[]) {
+  const sent: { path: string; body: Record<string, string> }[] = [];
+  globalThis.fetch = (async (url, init) => {
+    const body = JSON.parse(String(init?.body));
+    sent.push({ path: new URL(String(url)).pathname, body });
+    const code = codes[sent.length - 1];
+    if (!code) return Response.json(session(body.install_id));
+    return Response.json({ error: code, error_code: code }, { status: 403 });
+  }) as typeof fetch;
+  return sent;
+}
+async function secondStep(signIn: Promise<WebSession>): Promise<WebSecondStep> {
+  const step = await signIn.then(
+    () => assert.fail("signed in without a code"),
+    (reason: unknown) => reason,
+  );
+  assert.ok(step instanceof WebSecondStep, String(step));
+  return step;
+}
+
+test("with two-step verification the same sign-in is sent again with a code", async () => {
+  const nonce = createWebAuthNonce();
+  const email = { email: "owner@example.test", code: "927461", lang: "en" };
+  const signIns = {
+    "/v1/auth/google": () => signInWithGoogle("google-token", nonce),
+    "/v1/auth/apple": () => signInWithApple("apple-token", "Owner", nonce),
+    "/v1/auth/email/signin": () => signInWithEmail(email.email, "private-password"),
+    "/v1/auth/email/signup/verify": () =>
+      verifyWebEmailSignup({ ...email, password: "private-password" }),
+    "/v1/auth/email/reset/verify": () =>
+      verifyWebEmailReset({ ...email, newPassword: "private-password" }),
+  };
+  for (const [path, signIn] of Object.entries(signIns)) {
+    clearWebSession();
+    const sent = refusals("mfa_required", "mfa_invalid_code");
+    const step = await secondStep(signIn());
+    assert.equal(getWebSession(), null);
+    // A wrong code is said, and the next one can be tried.
+    await assert.rejects(
+      () => step.finish("000000"),
+      (error: unknown) => error instanceof WebApiError && error.code === "mfa_invalid_code",
+    );
+    assert.equal(getWebSession(), null);
+    const current = await step.finish("123456");
+    assert.deepEqual(getWebSession(), current);
+    assert.deepEqual(
+      sent.map((request) => request.path),
+      [path, path, path],
+    );
+    const [first, wrong, right] = sent.map((request) => request.body);
+    assert.equal(first.mfa_code, undefined);
+    // The server takes a used code once more only from the same install.
+    assert.deepEqual(wrong, { ...first, mfa_code: "000000" });
+    assert.deepEqual(right, { ...first, mfa_code: "123456" });
+    assert.equal(current.install_id, first.install_id);
+    const kept = [...storage.values(), ...tabStorage.values()].join(" ");
+    for (const secret of ["private-password", "-token", "123456", "927461"])
+      assert.ok(!kept.includes(secret), secret);
+  }
+});
+
+test("a sign-in that was left takes no code any more", async () => {
+  const sent = refusals("mfa_required");
+  const step = await secondStep(signInWithEmail("owner@example.test", "private-password"));
+  cancelPendingWebSignIn();
+  await assert.rejects(
+    () => step.finish("123456"),
+    (error: unknown) => error instanceof WebApiError && error.code === "signin_cancelled",
+  );
+  assert.equal(sent.length, 1);
+  assert.equal(getWebSession(), null);
+});
+
+test("an uncertain verification can also end in the second step", async () => {
+  const sent = refusals("invalid_code", "mfa_required");
+  const step = await secondStep(
+    verifyWebEmailReset(
+      { email: "owner@example.test", code: "927461", newPassword: "private-password", lang: "en" },
+      { afterTimeout: true },
+    ),
+  );
+  await step.finish("123456");
+  const [reset, signIn, finish] = sent;
+  assert.equal(reset.path, "/v1/auth/email/reset/verify");
+  assert.equal(signIn.path, "/v1/auth/email/signin");
+  assert.deepEqual(finish, { ...signIn, body: { ...signIn.body, mfa_code: "123456" } });
 });
 
 test("a browser keeps one number for all its sign-ins, also after signing out", async () => {

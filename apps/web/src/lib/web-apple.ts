@@ -17,13 +17,17 @@ const NAME_KEY = "kaata_web_apple_name_v1";
 const MAX_AGE = 10 * 60_000;
 const VALID_RANDOM = /^[A-Za-z0-9_-]{32,128}$/;
 
+// What the page went to Apple for: to sign in and then open `returnTo`, or to
+// connect Apple to the account `connect`, which stays signed in.
+type Purpose = { returnTo?: WebAuthReturn; connect?: string };
 export type WebAppleCallback =
   | { status: "none" }
-  | { status: "cancelled"; returnTo?: WebAuthReturn }
-  | { status: "error"; code: string; returnTo?: WebAuthReturn }
-  | { status: "ready"; complete: () => Promise<WebSession>; returnTo?: WebAuthReturn };
+  | ({ status: "cancelled" } & Purpose)
+  | ({ status: "error"; code: string } & Purpose)
+  | { status: "ready"; complete: () => Promise<WebSession>; returnTo?: WebAuthReturn }
+  | { status: "connect"; connect: string; token: string; nonce: string };
 
-type Pending = { state: string; nonce: string; createdAt: number; returnTo?: WebAuthReturn };
+type Pending = { state: string; nonce: string; createdAt: number } & Purpose;
 type NameCache = { subject: string; name: string; createdAt: number };
 
 type AppleEnvironment = {
@@ -86,7 +90,8 @@ export function createWebAppleFlow(environment: AppleEnvironment) {
   let cached: WebAppleCallback | undefined;
   let generation = 0;
 
-  function start(startURL: string) {
+  /** `connect` is the open account that Apple should also open from now on. */
+  function start(startURL: string, connect?: string) {
     const url = new URL(validateWebAppleStartURL(startURL));
     const current = new URL(environment.url());
     if (
@@ -107,6 +112,7 @@ export function createWebAppleFlow(environment: AppleEnvironment) {
       nonce: environment.random(),
       createdAt: environment.now(),
       returnTo: isWebAuthPath(current.pathname) ? getWebAuthReturn(current.search) : undefined,
+      connect,
     };
     if (!VALID_RANDOM.test(pending.state) || !VALID_RANDOM.test(pending.nonce))
       throw new Error("Secure sign-in is unavailable");
@@ -172,21 +178,24 @@ export function createWebAppleFlow(environment: AppleEnvironment) {
       params.get("state") !== pending.state
     )
       return invalid();
-    if (!validAge(pending.createdAt, environment.now())) return invalid("apple_callback_expired");
     // The provider returns to /app. Restore the destination only from the
     // same tab's validated pending attempt, never from the callback's URL.
     const returnTo = normalizeWebAuthReturn(pending.returnTo);
-    const destination = returnTo ? { returnTo } : {};
+    const connect = typeof pending.connect === "string" ? pending.connect : undefined;
+    const purpose: Purpose = connect ? { connect } : returnTo ? { returnTo } : {};
+    const failed = (code: string): WebAppleCallback =>
+      (cached = { status: "error", code, ...purpose });
+    if (!validAge(pending.createdAt, environment.now())) return failed("apple_callback_expired");
     if (params.has("error")) {
       if (params.has("identity_token") || params.has("user")) return invalid();
-      return (cached =
-        params.get("error") === "user_cancelled_authorize"
-          ? { status: "cancelled", ...destination }
-          : { status: "error", code: "apple_sign_in_failed", ...destination });
+      return params.get("error") === "user_cancelled_authorize"
+        ? (cached = { status: "cancelled", ...purpose })
+        : failed("apple_sign_in_failed");
     }
     let token = params.get("identity_token") ?? "";
     const subject = appleSubject(token);
     if (!subject) return invalid();
+    if (connect) return (cached = { status: "connect", connect, token, nonce: pending.nonce });
     let name: string;
     try {
       name = appleName(params.get("user"));
@@ -219,7 +228,7 @@ export function createWebAppleFlow(environment: AppleEnvironment) {
     let completion: Promise<WebSession> | undefined;
     const result: WebAppleCallback = {
       status: "ready",
-      ...destination,
+      returnTo,
       complete: () => {
         if (!completion)
           completion = Promise.resolve()
