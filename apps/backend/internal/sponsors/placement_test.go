@@ -242,7 +242,9 @@ func TestSponsorPlacementLifecycle(t *testing.T) {
 		t.Fatalf("unexpected initial public settings: %+v", initial)
 	}
 	defaults := bannerEligibility{MinDays: 3, MinTallies: 5, MinActiveDays: 2}
-	if initial.Banner.Eligibility == nil || *initial.Banner.Eligibility != defaults || readAdmin().Banner.Eligibility != defaults {
+	initialAdmin := readAdmin()
+	if initial.Banner.Eligibility == nil || *initial.Banner.Eligibility != defaults ||
+		initialAdmin.Banner.Eligibility != defaults || !initialAdmin.Banner.RequirementsEnabled {
 		t.Fatal("unexpected initial eligibility requirements")
 	}
 	preflight := request(httptest.NewRequest(http.MethodOptions, publicPath, nil), http.StatusNoContent)
@@ -359,11 +361,43 @@ func TestSponsorPlacementLifecycle(t *testing.T) {
 	readPublicTag(publicPath, publishedTag, http.StatusNotModified)
 
 	settings := readAdmin()
-	for _, invalid := range []bannerEligibility{{0, 5, 2}, {366, 5, 2}, {3, 0, 2}, {3, 10001, 2}, {3, 5, 0}, {3, 5, 366}} {
+	for _, invalid := range []bannerEligibility{{-1, 5, 2}, {366, 5, 2}, {3, -1, 2}, {3, 10001, 2}, {3, 5, -1}, {3, 5, 366}} {
 		settings.Banner.Eligibility = invalid
 		save(settings, http.StatusBadRequest)
 	}
+	for _, invalid := range []map[string]any{
+		{"min_days": 0, "min_tallies": 0},
+		{"min_days": 0, "min_tallies": 0, "min_active_days": nil},
+	} {
+		saveWithBanner(settings, map[string]any{
+			"enabled": true, "rotation_seconds": 8, "eligibility": invalid,
+		}, http.StatusBadRequest)
+	}
+	mixed := bannerEligibility{MinTallies: 12}
+	settings.Banner.Eligibility = mixed
+	settings = save(settings, http.StatusOK)
+	if current := readAdmin(); settings.Banner.Eligibility != mixed || current.Banner.Eligibility != mixed {
+		t.Fatalf("zero minimums were not saved: %+v", current.Banner.Eligibility)
+	}
+	if legacy := readPublic(publicPath).Banner; !legacy.Enabled || legacy.Eligibility == nil ||
+		*legacy.Eligibility != (bannerEligibility{MinDays: 1, MinTallies: 12, MinActiveDays: 1}) {
+		t.Fatalf("legacy apps need positive minimums: %+v", legacy)
+	}
+	settings.Banner.RequirementsEnabled = false
+	settings = save(settings, http.StatusOK)
+	if settings.Banner.RequirementsEnabled || settings.Banner.Eligibility != mixed {
+		t.Fatalf("disabling requirements changed the saved minimums: %+v", settings.Banner)
+	}
+	if legacy := readPublic(publicPath).Banner; !legacy.Enabled || legacy.Eligibility == nil ||
+		*legacy.Eligibility != (bannerEligibility{MinDays: 1, MinTallies: 1, MinActiveDays: 1}) {
+		t.Fatalf("disabling requirements should use the lowest values legacy apps support: %+v", legacy)
+	}
+	settings = saveWithBanner(settings, map[string]any{"enabled": true, "rotation_seconds": 8}, http.StatusOK)
+	if settings.Banner.RequirementsEnabled || settings.Banner.Eligibility != mixed {
+		t.Fatalf("older admin save reset the requirements: %+v", settings.Banner)
+	}
 	custom := bannerEligibility{MinDays: 7, MinTallies: 12, MinActiveDays: 4}
+	settings.Banner.RequirementsEnabled = true
 	settings.Banner.Eligibility = custom
 	save(settings, http.StatusOK)
 	publishedTag = readPublicTag(publicPath, publishedTag, http.StatusOK)

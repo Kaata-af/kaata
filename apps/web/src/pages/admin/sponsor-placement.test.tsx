@@ -24,7 +24,21 @@ const placement: Placement = {
   updated_at: "2026-12-15T11:30:04.123456Z",
 };
 const eligibility = { min_days: 6, min_tallies: 21, min_active_days: 4 };
-const configured = { ...placement, banner: { ...placement.banner, eligibility } };
+const configured = {
+  ...placement,
+  banner: { ...placement.banner, eligibility, requirements_enabled: true },
+};
+const requirementsOff = {
+  ...configured,
+  banner: { ...configured.banner, requirements_enabled: false },
+};
+const noMinimums: Placement = {
+  ...configured,
+  banner: {
+    ...configured.banner,
+    eligibility: { min_days: 0, min_tallies: 0, min_active_days: 0 },
+  },
+};
 const ad = (id: number) => ({
   image_url: "/v1/sponsor-images/" + String(id).padStart(64, "0"),
   aspect_ratio: 6,
@@ -83,8 +97,27 @@ test("banner requirements show the saved minimums even with the banner switched 
   assert.match(text, /Full days since first check-in 6/);
   assert.match(text, /Tallies created 21/);
   assert.match(text, /Active days in the last 365 4/);
+  assert.match(text, /Requirements on/);
   assert.match(text, /Edit requirements/);
   assert.match(text, /Show banner/);
+});
+
+test("zero values are shown as no minimum for each banner requirement", () => {
+  const text = render(noMinimums);
+  assert.match(text, /Set a minimum to 0 to remove that requirement/);
+  assert.match(text, /Full days since first check-in No minimum/);
+  assert.match(text, /Tallies created No minimum/);
+  assert.match(text, /Active days in the last 365 No minimum/);
+});
+
+test("turning requirements off keeps the saved minimums visible", () => {
+  const text = render(requirementsOff);
+  assert.match(text, /Activity minimums are off/);
+  assert.match(text, /Requirements off/);
+  assert.match(text, /Full days since first check-in 6/);
+  assert.match(text, /Tallies created 21/);
+  assert.match(text, /Active days in the last 365 4/);
+  assert.match(text, /Edit requirements/);
 });
 
 test("an older server keeps the existing editors without advertising unsupported rules", () => {
@@ -94,6 +127,9 @@ test("an older server keeps the existing editors without advertising unsupported
   assert.match(text, /Hide promotion button/);
   assert.doesNotMatch(text, /Archived banners/);
   assert.doesNotMatch(text, /Older app versions/);
+  const withRules = render({ ...placement, banner: { ...placement.banner, eligibility } });
+  assert.match(withRules, /Edit requirements/);
+  assert.doesNotMatch(withRules, /Requirements (on|off)|Set a minimum to 0/);
 });
 
 test("the older app switch explains anonymous requests and retains both states on save", async () => {
@@ -456,21 +492,25 @@ test("restore saves the video, cover, link and indicator without resubmitting ar
 test("saving requirements preserves all languages and the revision used for conflict checks", async () => {
   const original = globalThis.fetch;
   try {
-    globalThis.fetch = async (url, init) => {
-      assert.match(String(url), /\/v1\/admin\/sponsor-placement$/);
-      assert.equal(init?.method, "PUT");
-      assert.deepEqual(JSON.parse(String(init?.body)), {
-        button: placement.button,
-        banner: { ...placement.banner, eligibility },
-        locales: placement.locales,
-        expected_updated_at: placement.updated_at,
-        supports_video: true,
-        supports_audience: true,
-        supports_ad_indicator: true,
-      });
-      return Response.json(configured);
-    };
-    assert.deepEqual(await saveSponsorPlacement("test", configured), configured);
+    for (const settings of [configured, noMinimums, requirementsOff]) {
+      globalThis.fetch = async (url, init) => {
+        assert.match(String(url), /\/v1\/admin\/sponsor-placement$/);
+        assert.equal(init?.method, "PUT");
+        assert.deepEqual(JSON.parse(String(init?.body)), {
+          button: placement.button,
+          banner: settings.banner,
+          locales: placement.locales,
+          expected_updated_at: placement.updated_at,
+          supports_video: true,
+          supports_audience: true,
+          supports_ad_indicator: true,
+        });
+        return Response.json(settings);
+      };
+      assert.deepEqual(await saveSponsorPlacement("test", settings), settings);
+    }
+    globalThis.fetch = async () => Response.json(configured);
+    await assert.rejects(saveSponsorPlacement("test", requirementsOff), /did not confirm/);
     globalThis.fetch = async () => Response.json({ error: "Changed" }, { status: 409 });
     await assert.rejects(saveSponsorPlacement("test", configured), ConflictError);
   } finally {

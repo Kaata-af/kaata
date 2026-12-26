@@ -27,12 +27,13 @@ func (h *Handler) SponsorPlacement(w http.ResponseWriter, r *http.Request) {
 	var public sponsorPlacement
 	var content localizedPlacement
 	var rules bannerEligibility
+	var requirementsEnabled bool
 	err := h.pool.QueryRow(r.Context(), `
 		SELECT button_enabled, banner_enabled, rotation_seconds, locale_settings->$1::text,
-			banner_min_days, banner_min_tallies, banner_min_active_days
+			banner_min_days, banner_min_tallies, banner_min_active_days, banner_requirements_enabled
 		FROM sponsor_placement WHERE singleton AND legacy_enabled`, locale).
 		Scan(&public.Button.Enabled, &public.Banner.Enabled, &public.Banner.RotationSeconds, &content,
-			&rules.MinDays, &rules.MinTallies, &rules.MinActiveDays)
+			&rules.MinDays, &rules.MinTallies, &rules.MinActiveDays, &requirementsEnabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// A successful empty placement clears the old cache on refresh.
 		httpx.JSON(w, http.StatusOK, noPlacement())
@@ -47,6 +48,14 @@ func (h *Handler) SponsorPlacement(w http.ResponseWriter, r *http.Request) {
 	// They follow the global switch and use a still with a direct link.
 	// A partial or unsupported capability request must not skip the rules.
 	if query.Get("eligibility") == "1" {
+		// Clients that check eligibility locally reject any zero minimum.
+		if requirementsEnabled {
+			rules.MinDays = max(1, rules.MinDays)
+			rules.MinTallies = max(1, rules.MinTallies)
+			rules.MinActiveDays = max(1, rules.MinActiveDays)
+		} else {
+			rules = bannerEligibility{MinDays: 1, MinTallies: 1, MinActiveDays: 1}
+		}
 		public.Banner.Eligibility = &rules
 	} else if query.Has("eligibility") || query.Has("motion") || query.Has("video") {
 		public.Banner.Enabled = false

@@ -46,6 +46,13 @@ type bannerEligibility struct {
 	MinActiveDays int `json:"min_active_days"`
 }
 
+// An omitted field must not become a zero minimum.
+type bannerEligibilityInput struct {
+	MinDays       *int `json:"min_days"`
+	MinTallies    *int `json:"min_tallies"`
+	MinActiveDays *int `json:"min_active_days"`
+}
+
 type leaderboard struct {
 	Enabled         bool               `json:"enabled"`
 	RotationSeconds int                `json:"rotation_seconds"`
@@ -75,9 +82,10 @@ type savedPlacement struct {
 		Enabled bool `json:"enabled"`
 	} `json:"button"`
 	Banner struct {
-		Enabled         bool              `json:"enabled"`
-		RotationSeconds int               `json:"rotation_seconds"`
-		Eligibility     bannerEligibility `json:"eligibility"`
+		Enabled             bool              `json:"enabled"`
+		RotationSeconds     int               `json:"rotation_seconds"`
+		Eligibility         bannerEligibility `json:"eligibility"`
+		RequirementsEnabled bool              `json:"requirements_enabled"`
 	} `json:"banner"`
 	Locales             map[string]*localizedPlacement `json:"locales"`
 	Archived            []archivedSlide                `json:"archived"`
@@ -89,7 +97,7 @@ type savedPlacement struct {
 // banners keeps their carousel positions. Only removed ads lose a position.
 const readSavedPlacement = `
 	SELECT legacy_enabled, button_enabled, banner_enabled, rotation_seconds, locale_settings, updated_at,
-	       banner_min_days, banner_min_tallies, banner_min_active_days,
+	       banner_min_days, banner_min_tallies, banner_min_active_days, banner_requirements_enabled,
 	       COALESCE((
 	           SELECT jsonb_agg(jsonb_build_object(
 	               'locale', a.locale, 'tracking_id', a.tracking_id,
@@ -112,7 +120,7 @@ var placementLocales = [...]string{"en", "fa", "ps"}
 func (p *savedPlacement) scan(row pgx.Row) error {
 	rules := &p.Banner.Eligibility
 	if err := row.Scan(&p.LegacyEnabled, &p.Button.Enabled, &p.Banner.Enabled, &p.Banner.RotationSeconds, &p.Locales, &p.UpdatedAt,
-		&rules.MinDays, &rules.MinTallies, &rules.MinActiveDays, &p.Archived); err != nil {
+		&rules.MinDays, &rules.MinTallies, &rules.MinActiveDays, &p.Banner.RequirementsEnabled, &p.Archived); err != nil {
 		return err
 	}
 	for _, content := range p.Locales {
@@ -147,9 +155,10 @@ type placementInput struct {
 		Enabled *bool `json:"enabled"`
 	} `json:"button"`
 	Banner struct {
-		Enabled         *bool              `json:"enabled"`
-		RotationSeconds int                `json:"rotation_seconds"`
-		Eligibility     *bannerEligibility `json:"eligibility"`
+		Enabled             *bool                   `json:"enabled"`
+		RotationSeconds     int                     `json:"rotation_seconds"`
+		Eligibility         *bannerEligibilityInput `json:"eligibility"`
+		RequirementsEnabled *bool                   `json:"requirements_enabled"`
 	} `json:"banner"`
 	Locales           map[string]*localizedPlacement `json:"locales"`
 	ExpectedUpdatedAt time.Time                      `json:"expected_updated_at"`
@@ -191,11 +200,14 @@ func (in *placementInput) normalize() ([]string, error) {
 		return nil, errors.New("banner rotation must be between 3 and 30 seconds")
 	}
 	if rules := in.Banner.Eligibility; rules != nil {
-		if rules.MinDays < 1 || rules.MinDays > 365 || rules.MinActiveDays < 1 || rules.MinActiveDays > 365 {
-			return nil, errors.New("days since first check-in and active days must each be between 1 and 365")
+		if rules.MinDays == nil || rules.MinTallies == nil || rules.MinActiveDays == nil {
+			return nil, errors.New("provide all three banner minimums")
 		}
-		if rules.MinTallies < 1 || rules.MinTallies > 10000 {
-			return nil, errors.New("minimum saved tallies must be between 1 and 10000")
+		if *rules.MinDays < 0 || *rules.MinDays > 365 || *rules.MinActiveDays < 0 || *rules.MinActiveDays > 365 {
+			return nil, errors.New("days since first check-in and active days must each be between 0 and 365")
+		}
+		if *rules.MinTallies < 0 || *rules.MinTallies > 10000 {
+			return nil, errors.New("minimum saved tallies must be between 0 and 10000")
 		}
 	}
 	if len(in.Locales) != len(placementLocales) {
@@ -339,11 +351,11 @@ func (h *Handler) SaveSponsorPlacement(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	// An older dashboard may still be open. Preserve the current thresholds
-	// when that dashboard updates artwork or visibility without sending them.
+	// Older dashboards may update artwork or visibility without sending the
+	// current thresholds or the requirements switch.
 	var minDays, minTallies, minActiveDays *int
 	if rules := input.Banner.Eligibility; rules != nil {
-		minDays, minTallies, minActiveDays = &rules.MinDays, &rules.MinTallies, &rules.MinActiveDays
+		minDays, minTallies, minActiveDays = rules.MinDays, rules.MinTallies, rules.MinActiveDays
 	}
 	var placement savedPlacement
 	ctx := r.Context()
@@ -355,6 +367,7 @@ func (h *Handler) SaveSponsorPlacement(w http.ResponseWriter, r *http.Request) {
 				banner_min_days=COALESCE($6, banner_min_days),
 				banner_min_tallies=COALESCE($7, banner_min_tallies),
 				banner_min_active_days=COALESCE($8, banner_min_active_days),
+				banner_requirements_enabled=COALESCE($14, banner_requirements_enabled),
 				updated_at=GREATEST(NOW(), updated_at + INTERVAL '1 microsecond')
 			WHERE singleton AND updated_at=$5
 			  AND ($9 OR NOT EXISTS (
@@ -370,7 +383,7 @@ func (h *Handler) SaveSponsorPlacement(w http.ResponseWriter, r *http.Request) {
 				SELECT 1 FROM sponsor_banner_ads WHERE app_audience <> ''
 			  ))`, *input.Button.Enabled, *input.Banner.Enabled, input.Banner.RotationSeconds,
 			input.Locales, input.ExpectedUpdatedAt, minDays, minTallies, minActiveDays,
-			input.SupportsVideo, input.SupportsAudience, input.LegacyEnabled, input.SupportsAdIndicator, input.SupportsAppAudience)
+			input.SupportsVideo, input.SupportsAudience, input.LegacyEnabled, input.SupportsAdIndicator, input.SupportsAppAudience, input.Banner.RequirementsEnabled)
 		if err != nil {
 			return err
 		}

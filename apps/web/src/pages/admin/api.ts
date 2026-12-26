@@ -470,7 +470,12 @@ export type SponsorPlacement = {
   supports_app_audience?: true;
   button: { enabled: boolean };
   // Older servers reject unknown fields. Only offer the editor once the server sends rules.
-  banner: { enabled: boolean; rotation_seconds: number; eligibility?: SponsorEligibility };
+  banner: {
+    enabled: boolean;
+    rotation_seconds: number;
+    eligibility?: SponsorEligibility;
+    requirements_enabled?: boolean;
+  };
   locales: Record<Lang, { button_label: string; slides: SponsorSlide[] }>;
   // Older servers only return the carousel. Archives are read-only and are
   // deliberately omitted from the placement PUT.
@@ -1180,6 +1185,12 @@ export async function saveSponsorPlacement(
   if (res.status === 409) throw new ConflictError((await responseError(res)).message);
   if (!res.ok) throw await responseError(res);
   const saved = await readJson<SponsorPlacement>(res);
+  if (
+    banner.requirements_enabled !== undefined &&
+    saved.banner?.requirements_enabled !== banner.requirements_enabled
+  ) {
+    throw new Error("The server did not confirm the banner requirements switch.");
+  }
   if (
     supports_app_audience === true &&
     (saved.supports_app_audience !== true ||

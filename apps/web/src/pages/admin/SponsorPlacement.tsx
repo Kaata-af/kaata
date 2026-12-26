@@ -69,6 +69,7 @@ export function SponsorPlacement() {
   }
 
   const { button, banner, locales } = placement;
+  const requirementsEnabled = banner.requirements_enabled;
   const eligibility =
     editor?.kind === "eligibility" ? editor.placement.banner.eligibility : banner.eligibility;
   const localized = locales[language];
@@ -222,23 +223,50 @@ export function SponsorPlacement() {
       {eligibility ? (
         <Card
           title="When users see banner ads"
-          sub="On updated apps, Kaata checks all three minimums for each app installation before sending banners. A day counts when the app reports a tally, customer or share on that UTC date. Gold accounts stay ad-free on updated apps."
+          sub={
+            requirementsEnabled === false
+              ? "Activity minimums are off. Turn requirements back on to apply the saved values."
+              : `On updated apps, Kaata checks all three minimums for each app installation. ${
+                  requirementsEnabled !== undefined ? "Set a minimum to 0 to remove that requirement. " : ""
+                }Gold accounts stay ad-free on updated apps.`
+          }
           action={
             editor?.kind !== "eligibility" && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={locked}
-                onClick={() => edit("eligibility")}
-              >
-                Edit requirements
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                {requirementsEnabled !== undefined && (
+                  <Button
+                    type="button"
+                    role="switch"
+                    aria-label="Banner requirements"
+                    aria-checked={requirementsEnabled}
+                    variant={requirementsEnabled ? "default" : "outline"}
+                    disabled={locked}
+                    onClick={() =>
+                      publish(
+                        { ...placement, banner: { ...banner, requirements_enabled: !requirementsEnabled } },
+                        requirementsEnabled ? "Banner requirements turned off." : "Banner requirements turned on.",
+                      )
+                    }
+                  >
+                    Requirements {requirementsEnabled ? "on" : "off"}
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={locked}
+                  onClick={() => edit("eligibility")}
+                >
+                  Edit requirements
+                </Button>
+              </div>
             )
           }
         >
           {editor?.kind === "eligibility" ? (
             <EligibilityEditor
               eligibility={eligibility}
+              allowZero={requirementsEnabled !== undefined}
               busy={busy}
               onCancel={cancel}
               onSave={(next) =>
@@ -254,7 +282,7 @@ export function SponsorPlacement() {
                 <div key={name} className="flex items-center justify-between gap-2 sm:block">
                   <dt className="text-sm text-brand-muted">{label}</dt>
                   <dd className="text-xl font-semibold tabular-nums text-brand-ink sm:mt-1">
-                    {eligibility[name]}
+                    {eligibility[name] === 0 ? "No minimum" : eligibility[name]}
                   </dd>
                 </div>
               ))}
@@ -349,6 +377,10 @@ export function SponsorPlacement() {
               promotion button settings. Even Gold accounts and people marked No ads may see general
               ads. Individual banner choices don’t apply. Banners for selected accounts stay hidden.
             </p>
+            <p className="mt-2 max-w-3xl text-xs leading-5 text-brand-sub">
+              Some older app versions still apply a minimum of 1 when requirements are turned off
+              or set to 0.
+            </p>
             {placement.supports_app_audience === true && (
               <p className="mt-2 max-w-3xl text-xs leading-5 text-brand-sub">
                 Set each banner’s app versions in its editor. When allowed, older apps can see
@@ -364,15 +396,23 @@ export function SponsorPlacement() {
 
 function EligibilityEditor({
   eligibility,
+  allowZero,
   busy,
   onCancel,
   onSave,
 }: {
   eligibility: SponsorEligibility;
+  allowZero: boolean;
   busy: boolean;
   onCancel: () => void;
   onSave: (values: SponsorEligibility) => void;
 }) {
+  const [draft, setDraft] = useState({
+    min_days: String(eligibility.min_days),
+    min_tallies: String(eligibility.min_tallies),
+    min_active_days: String(eligibility.min_active_days),
+  });
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
@@ -393,10 +433,11 @@ function EligibilityEditor({
             <Input
               name={name}
               type="number"
-              min={1}
+              min={allowZero ? 0 : 1}
               max={max}
               step={1}
-              defaultValue={eligibility[name]}
+              value={draft[name]}
+              onChange={(event) => setDraft({ ...draft, [name]: event.target.value })}
               required
               disabled={busy}
               autoFocus={name === "min_days"}
@@ -404,10 +445,23 @@ function EligibilityEditor({
           </label>
         ))}
       </div>
+      <p className="text-sm text-brand-muted">
+        An active day is a UTC day when the app reports a tally, customer or share.
+      </p>
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={busy}>
           Save requirements
         </Button>
+        {allowZero && (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy || requirements.every(({ name }) => draft[name] === "0")}
+            onClick={() => setDraft({ min_days: "0", min_tallies: "0", min_active_days: "0" })}
+          >
+            Clear minimums
+          </Button>
+        )}
         <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
           Cancel
         </Button>

@@ -59,14 +59,17 @@ func readAdInput(w http.ResponseWriter, r *http.Request, input any) bool {
 const readDecision = `
 	SELECT p.button_enabled, p.rotation_seconds, p.locale_settings->$3::text,
 	       COALESCE(o.mode, 'default'), COALESCE(o.tracking_ids, '{}'),
-	       CASE WHEN p.banner_enabled
-	              AND i.first_seen_at <= NOW() - INTERVAL '24 hours' * p.banner_min_days
-	              AND i.usage_entries_created >= p.banner_min_tallies
-	            THEN (SELECT COUNT(*) FROM install_active_days d
-	                  WHERE d.install_id=i.install_id AND d.had_usage
-	                    AND d.active_date BETWEEN (NOW() AT TIME ZONE 'UTC')::date - 364
-	                                          AND (NOW() AT TIME ZONE 'UTC')::date)
-	                 >= p.banner_min_active_days
+	       CASE WHEN NOT p.banner_enabled THEN false
+	            WHEN NOT p.banner_requirements_enabled THEN true
+	            WHEN (p.banner_min_days = 0 OR i.first_seen_at <= NOW() - INTERVAL '24 hours' * p.banner_min_days)
+	              AND (p.banner_min_tallies = 0 OR i.usage_entries_created >= p.banner_min_tallies)
+	            THEN CASE WHEN p.banner_min_active_days = 0 THEN true
+	                      ELSE (SELECT COUNT(*) FROM install_active_days d
+	                            WHERE d.install_id=i.install_id AND d.had_usage
+	                              AND d.active_date BETWEEN (NOW() AT TIME ZONE 'UTC')::date - 364
+	                                                    AND (NOW() AT TIME ZONE 'UTC')::date)
+	                           >= p.banner_min_active_days
+	                 END
 	            ELSE false END
 	FROM installs i
 	CROSS JOIN sponsor_placement p

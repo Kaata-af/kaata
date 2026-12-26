@@ -178,9 +178,30 @@ func TestAdDecisions(t *testing.T) {
 	assertDecision(guest(), true)
 	exec(`UPDATE installs SET usage_entries_created=5,first_seen_at=NOW() WHERE install_id=$1`, install)
 	assertDecision(guest(), true)
+	exec(`UPDATE installs SET usage_entries_created=0 WHERE install_id=$1`, install)
+	exec(`DELETE FROM install_active_days WHERE install_id=$1`, install)
+	minimums := placement.Banner.Eligibility
+	placement.Banner.Eligibility = bannerEligibility{MinTallies: 1}
+	save([]placementSlide{public, restricted}, true, 200)
+	assertDecision(guest(), true)
+	placement.Banner.Eligibility = bannerEligibility{}
+	save([]placementSlide{public, restricted}, true, 200)
+	assertDecision(guest(), true, publicID)
+	placement.Banner.Eligibility = minimums
+	placement.Banner.RequirementsEnabled = false
+	save([]placementSlide{public, restricted}, true, 200)
+	assertDecision(guest(), true, publicID)
+	placement.Banner.Enabled = false
+	save([]placementSlide{public, restricted}, true, 200)
+	assertDecision(guest(), true)
+	placement.Banner.Enabled = true
+	save([]placementSlide{public, restricted}, true, 200)
+	exec(`UPDATE installs SET has_onboarded=false WHERE install_id=$1`, install)
+	assertDecision(guest(), false)
+	exec(`UPDATE installs SET has_onboarded=true WHERE install_id=$1`, install)
 	request("POST", guestPath, "", map[string]string{"account_id": account, "install_id": install, "locale": "en"}, 400, nil)
 	request("POST", guestPath, "bad-token", map[string]string{"install_id": install, "locale": "en"}, 400, nil)
-	exec(`UPDATE installs SET first_seen_at=NOW()-INTERVAL '4 days',account_id=$2 WHERE install_id=$1`, install, account)
+	exec(`UPDATE installs SET account_id=$2 WHERE install_id=$1`, install, account)
 	assertDecision(guest(), false)
 	token, err := auth.SignSession("sponsor-placement-test-only", account, install, "google", account)
 	if err != nil {
@@ -192,6 +213,15 @@ func TestAdDecisions(t *testing.T) {
 		request("GET", accountPlacementPath+"?locale=en&account_id="+uuid.NewString(), token, nil, 200, &got)
 		return got
 	}
+	assertDecision(secondPhone(), true, privateID)
+	placement.Banner.RequirementsEnabled = true
+	save([]placementSlide{public, restricted}, true, 200)
+	if placement.Banner.Eligibility != minimums {
+		t.Fatalf("switching requirements back on changed the thresholds: %+v", placement.Banner.Eligibility)
+	}
+	assertDecision(secondPhone(), true)
+	placement.Banner.RequirementsEnabled = false
+	save([]placementSlide{public, restricted}, true, 200)
 	assertDecision(secondPhone(), true, privateID)
 	// A paid grant overrides even an operator's selected-only placement.
 	exec(`INSERT INTO kaata_store_customers(account_id,store,valid_until) VALUES ($1,'app_store',NOW()+INTERVAL '1 day')`, account)
@@ -229,6 +259,7 @@ func TestAdDecisions(t *testing.T) {
 	request("PUT", settingsPath, key, accountAdsInput{Mode: "default", ExpectedUpdatedAt: stale}, 409, nil)
 	set("default", 200)
 	assertDecision(read("en"), true, publicID)
+	assertDecision(secondPhone(), true, publicID)
 	exec(`UPDATE installs SET account_id=NULL WHERE install_id=$1`, install)
 	assertDecision(secondPhone(), false)
 }

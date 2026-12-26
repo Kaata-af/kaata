@@ -125,8 +125,11 @@ still show its previously saved placement.
 
 ### Choosing an audience
 
-**Admin → Sponsorships** sets the global switches, languages, order, rotation
+**Admin → Banners** sets the global switches, languages, order, rotation
 and minimum usage. Each banner can be served to older apps, newer apps, or both.
+Turn **Requirements** off to bypass the activity minimums while keeping the saved
+values, or set an individual minimum to zero. Older apps that check minimums
+locally still use a floor of one.
 To keep different ads on each feed, set the old banner to older apps and the
 new banner to newer apps in each supported language. Android build 107 and iOS
 build 70 of Kaata 3.0.0 introduced the newer account and guest requests. Earlier
@@ -143,7 +146,7 @@ carousel and promotion button. **Selected banners** limits the carousel to
 the saved IDs for the current language in dashboard order. An empty match
 shows no banners. Changing the artwork, destination or clip creates a new
 ID that needs a new selection. Restoring the same creative restores its ID.
-Pauses and minimums still apply. The promotion button has its own switch.
+Pauses and enabled minimums still apply. The promotion button has its own switch.
 On the newer feed, active Gold suppresses both, including store and manual grants.
 
 The admin GET and PUT at `/v1/admin/users/{account_id}/ads` use `mode`
