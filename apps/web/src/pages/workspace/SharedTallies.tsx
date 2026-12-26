@@ -1141,6 +1141,7 @@ function SharedEntryForm({
     amount,
     setAmount,
     disabled: busy || uncertain || confirmed,
+    autoSaleRate: type === "debt" && occurred.startsWith(`${localDateValue()}T`),
   });
   const link = useRef<InventoryChange | null>(null);
   const [linkError, setLinkError] = useState<"partial" | "failedLink" | null>(null);

@@ -1,9 +1,8 @@
 import { toAsciiDigits } from "./mobile-domain";
 import { getWebSession, isSameWebSession, webRequest, WebApiError } from "./web-auth";
 
-// Exchange rates are off until someone switches them on for a kaata. Even then
-// they only inform: nothing in the ledger is converted, and no rate is filled
-// in without a tap.
+// Exchange rates are off until someone switches them on for a kaata. They
+// inform offers and supply an editable starting rate for new sales.
 export const rateSources = [
   "sarai-shahzada",
   "khorasan-market",

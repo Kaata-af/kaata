@@ -3,6 +3,7 @@ import { useI18n } from "../../lib/i18n";
 import { badRate, quote, quotedRate, quoteUnit } from "./exchange-quote";
 import { posCopy } from "./inventory-pos-copy";
 import { RateSuggestion } from "./RateSuggestion";
+import { ratesCopy } from "./rates-copy";
 
 // "How much AFN buys 1,000 PKR?" The answer converts goods priced in `code`
 // into the currency of the sale.
@@ -11,6 +12,7 @@ export function RateField({
   code,
   rate,
   hint,
+  defaulted = false,
   autoFocus,
   disabled,
   onChange,
@@ -19,6 +21,7 @@ export function RateField({
   code: string;
   rate: string | undefined;
   hint: string;
+  defaulted?: boolean;
   autoFocus?: boolean;
   disabled?: boolean;
   onChange: (rate: string) => void;
@@ -31,6 +34,7 @@ export function RateField({
   // in the field for as long as it says the same number.
   const value = quotedRate(currency, code, typed, rate) === (rate ?? "") ? typed : asked.value;
   const invalid = badRate(rate);
+  const description = defaulted ? `${ratesCopy[lang].middle} · ${hint}` : hint;
   return (
     <div className="rate-field">
       <label>
@@ -61,7 +65,7 @@ export function RateField({
           />
           <span dir="ltr">{asked.other}</span>
         </span>
-        <small>{invalid ? p.quoteInvalid : hint}</small>
+        <small>{invalid ? p.quoteInvalid : description}</small>
       </label>
       {!disabled && (
         <RateSuggestion

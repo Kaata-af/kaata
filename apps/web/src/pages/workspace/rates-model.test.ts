@@ -24,6 +24,7 @@ import {
   rateCodes,
   rateRows,
   rateTime,
+  saleRateDefaults,
   typedPrices,
   type Offer,
 } from "./rates-model";
@@ -173,6 +174,23 @@ test("an amount comes to what the shown price says", () => {
   const pkr = offerFor(rates, "PKR", "AFN")!;
   assert.equal(converted(50_000_00, "PKR", pkr, "buy"), 11_800_00);
   assert.equal(converted(11_800_00, "AFN", pkr, "buy"), 50_000_00);
+});
+
+test("sale defaults use the midpoint in the quoted direction and keep entered rates", () => {
+  const entered = { EUR: "1/73", PKR: "" };
+  assert.equal(saleRateDefaults(null, "AFN", ["USD"], entered), entered);
+  assert.equal(saleRateDefaults(answer({ source: "off" }), "AFN", ["USD"], entered), entered);
+  const defaults = saleRateDefaults(rates, "AFN", ["AFN", "EUR", "PKR", "USD", "XXX"], entered);
+  assert.deepEqual(defaults, { EUR: "1/73", PKR: "", USD: "1/67.525" });
+  assert.deepEqual(entered, { EUR: "1/73", PKR: "" });
+
+  const own = answer({ own: { "USD/AFN": price("64", "66") } });
+  assert.deepEqual(saleRateDefaults(own, "USD", ["AFN"], {}), { AFN: "65" });
+  const large = answer({ own: { "USD/AFN": price("1000000000.01", "1000000000.03") } });
+  assert.deepEqual(saleRateDefaults(large, "USD", ["AFN"], {}), { AFN: "1000000000.02" });
+  const rupeeQuote = saleRateDefaults(rates, "AFN", ["PKR"], {}).PKR;
+  assert.equal(quote("AFN", "PKR", rupeeQuote).value, "236.5");
+  assert.deepEqual(saleRateDefaults(rates, "IRR", ["IRT", "AUM"], {}), { IRT: "1/10" });
 });
 
 test("one total adds what has a rate and names the rest", () => {

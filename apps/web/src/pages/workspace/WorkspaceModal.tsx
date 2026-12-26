@@ -100,6 +100,8 @@ export function WorkspaceModal({
     amount,
     setAmount,
     disabled: busy || !!confirmedID,
+    autoSaleRate:
+      modal.kind === "entry" && !entry && direction === "debt" && date === localDateValue(),
   });
   useLayoutEffect(() => {
     const element = dialog.current;

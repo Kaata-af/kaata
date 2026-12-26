@@ -39,8 +39,10 @@ import {
   posCartKey,
   posCurrencies,
   posCustomers,
+  posRateCurrencies,
   posSaleChange,
   preparePOS,
+  pricedPOSDraft,
   readPendingPOS,
   readPOSCart,
   sellable,
@@ -51,6 +53,7 @@ import { localDateValue, money } from "./model";
 import { RateField } from "./RateField";
 import { SaleSummary } from "./SaleSummary";
 import { transactionsCopy } from "./transactions-copy";
+import { useRates } from "./useExchangeRates";
 import { useMedia } from "./use-media";
 import { GoldLink, refreshWebProDisplays } from "./WebPro";
 import { WorkspaceHeader } from "./WorkspaceHeader";
@@ -99,6 +102,7 @@ export function InventoryPOS({
   onRefreshLedger,
 }: Props) {
   const { lang } = useI18n();
+  const { rates: rateBoard } = useRates();
   const c = workspaceCopy[lang];
   const t = inventoryCopy[lang];
   const p = posCopy[lang];
@@ -179,17 +183,9 @@ export function InventoryPOS({
     () => posCustomers(ledger.people).sort((a, z) => a.name.localeCompare(z.name, lang)),
     [ledger.people, lang],
   );
-  const { items, subtotal, total, paid, due, discount } = calculateBill(draft);
-  // Costs follow the same rate as prices, so profit stays in one currency.
-  const foreign = [
-    ...new Set(
-      draft.items.flatMap(({ catalog: price, catalogCost: cost }) =>
-        price && (price.minor || cost?.minor) && price.currency !== draft.currency
-          ? [price.currency]
-          : [],
-      ),
-    ),
-  ];
+  const priced = useMemo(() => pricedPOSDraft(draft, rateBoard), [draft, rateBoard]);
+  const { items, subtotal, total, paid, due, discount } = calculateBill(priced);
+  const foreign = posRateCurrencies(draft);
   const mode = draft.paid === null ? "full" : draft.payment === "unpaid" ? "unpaid" : "partial";
   const blocked = !canSell || !!pending || busy || initial.unavailable;
   const validQuantityToAdd = !!parseQuantity(quantityToAdd);
@@ -278,8 +274,8 @@ export function InventoryPOS({
     if (!canSell || sending.current || initial.unavailable) return;
     let change = pending;
     if (!change) {
-      if (foreign.some((code) => badRate(draft.rates?.[code]))) return setError(p.quoteInvalid);
-      const prepared = preparePOS({ ...draft, date: localDateValue() }, byID, currencies, people);
+      if (foreign.some((code) => badRate(priced.rates?.[code]))) return setError(p.quoteInvalid);
+      const prepared = preparePOS({ ...priced, date: localDateValue() }, byID, currencies, people);
       if ("error" in prepared) {
         setError(prepared.error === "productChanged" ? p.unavailable : b[prepared.error]);
         return;
@@ -493,7 +489,7 @@ export function InventoryPOS({
       <fieldset disabled={blocked}>
         {initial.unavailable && <Notice error>{p.storage}</Notice>}
         {count >= BILL_ITEM_LIMIT && <p role="status">{p.limit}</p>}
-        <ul className="pos-lines">{draft.items.map(line)}</ul>
+        <ul className="pos-lines">{priced.items.map(line)}</ul>
         {currencies.length > 1 && (
           <label>
             {b.billCurrency}
@@ -517,7 +513,8 @@ export function InventoryPOS({
             key={code}
             currency={draft.currency}
             code={code}
-            rate={draft.rates?.[code]}
+            rate={priced.rates?.[code]}
+            defaulted={priced.rates?.[code] !== draft.rates?.[code]}
             hint={t.rateBoth}
             onChange={(rate) => {
               setDraft((current) => setBillRate(current, code, rate));

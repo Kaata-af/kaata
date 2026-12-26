@@ -13,8 +13,7 @@ import {
 import { useRates } from "./useExchangeRates";
 import "./Rates.css";
 
-// Today's price beside a field. It is only an offer: nothing is filled in, or
-// converted, until somebody taps it.
+// Today's buy and sell offers beside a field. Each button applies its price.
 export function RateSuggestion({
   from,
   to,

@@ -1,4 +1,4 @@
-import { useContext, useMemo, useState } from "react";
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../lib/i18n";
 import {
   formatQuantity,
@@ -11,6 +11,7 @@ import { badRate } from "./exchange-quote";
 import { unitPrice, priceText, filterStock } from "./inventory-list";
 import { inventoryCopy } from "./inventory-copy";
 import { RateField } from "./RateField";
+import { saleRateDefaults } from "./rates-model";
 import {
   amountFor,
   parseDrafts,
@@ -23,6 +24,7 @@ import {
   type StockDraft,
 } from "./stock-draft";
 import { workspaceCopy } from "./copy";
+import { useRates } from "./useExchangeRates";
 import { InventoryModuleVisible, useInventory } from "./use-inventory";
 import { ProductPhoto, useProductPhotos } from "./ProductPhoto";
 import { GoldLink } from "./WebPro";
@@ -44,6 +46,7 @@ export function useStockPicker({
   amount,
   setAmount,
   disabled,
+  autoSaleRate = false,
 }: {
   vaultID: string;
   source: Source;
@@ -52,8 +55,10 @@ export function useStockPicker({
   amount: string;
   setAmount: (amount: string) => void;
   disabled: boolean;
+  autoSaleRate?: boolean;
 }) {
   const { lang } = useI18n();
+  const { rates: board } = useRates();
   const showInventory = useContext(InventoryModuleVisible);
   const c = workspaceCopy[lang],
     t = inventoryCopy[lang];
@@ -62,7 +67,7 @@ export function useStockPicker({
   const [edited, setEdited] = useState<StockDraft[] | null>(null);
   // A rate converts into one currency only, so another one starts over.
   const [quotes, setQuotes] = useState({ currency, rates: noRates });
-  const rates = quotes.currency === currency ? quotes.rates : noRates;
+  const enteredRates = quotes.currency === currency ? quotes.rates : noRates;
   const entryID = source.kind !== "transaction" ? source.entryID : undefined;
   const txLines = source.kind === "transaction" ? source.original : undefined;
   const active = !!vaultID && !!(selecting || entryID || txLines?.length || edited);
@@ -72,16 +77,14 @@ export function useStockPicker({
     (saved?.kind === "private" || saved?.kind === "shared") && !saved.voided ? saved : null;
   const original = txLines ?? linked?.stock ?? [];
   const originals = new Map(original.map((line) => [line.product_id, line]));
-  const drafts: StockDraft[] =
+  const rawDrafts: StockDraft[] =
     edited ??
     original.map((line) => ({
       id: line.product_id,
       quantity: formatQuantity(line.qty_milli),
       price: priceText(line.unit_minor),
     }));
-  const lines = parseDrafts(drafts);
   const [manual, setManual] = useState(false);
-  const total = amountFor(lines);
   const items = useMemo(
     () => new Map(inventory.view?.products.map((p) => [p.id, p])),
     [inventory.view],
@@ -93,9 +96,34 @@ export function useStockPicker({
         .slice(0, 100),
     [inventory.view, lang, query],
   );
-  const hasLines = drafts.length > 0;
   const sale = source.kind === "transaction" && direction === "out";
-  const quoted = direction ? ratesFor(drafts, originals, items, direction, currency, sale) : [];
+  const allowed =
+    inventory.access.use &&
+    !inventory.accessDenied &&
+    (!inventory.view ||
+      (inventory.canUse &&
+        (inventory.permissions.includes("entry.amend") ||
+          (!entryID && inventory.permissions.includes("entry.create")))));
+  const defaultBoard = autoSaleRate && direction === "out" && vaultID && allowed ? board : null;
+
+  // Keep automatic prices derived from the sale date and rate settings.
+  function pricingFor(next: StockDraft[], entered = enteredRates) {
+    const quoted = direction ? ratesFor(next, originals, items, direction, currency, sale) : [];
+    const rates = saleRateDefaults(
+      defaultBoard,
+      currency,
+      quoted.map(({ code }) => code),
+      entered,
+    );
+    const drafts =
+      direction && rates !== entered ? repriced(next, items, direction, currency, rates) : next;
+    const lines = parseDrafts(drafts);
+    return { drafts, lines, quoted, rates, total: amountFor(lines) };
+  }
+
+  const { drafts, lines, quoted, rates, total } = pricingFor(rawDrafts);
+  const hasLines = drafts.length > 0;
+  const previousTotal = useRef(total);
   const needsRate = (draft: StockDraft) => {
     const code = items.get(draft.id)?.currency;
     return (
@@ -104,13 +132,6 @@ export function useStockPicker({
       !parseExchangeRate(rates[code!] ?? "")
     );
   };
-  const allowed =
-    inventory.access.use &&
-    !inventory.accessDenied &&
-    (!inventory.view ||
-      (inventory.canUse &&
-        (inventory.permissions.includes("entry.amend") ||
-          (!entryID && inventory.permissions.includes("entry.create")))));
   const invalid =
     (!allowed && edited !== null) ||
     !lines ||
@@ -156,22 +177,35 @@ export function useStockPicker({
     [...new Set([...originals.keys(), ...lines.map((l) => l.product_id)])].some(
       (id) => nextQty(id, lines.find((l) => l.product_id === id)?.qty_milli ?? 0) < 0,
     );
-  function change(next: StockDraft[]) {
-    const previous = amountFor(parseDrafts(drafts));
-    const updated = amountFor(parseDrafts(next));
+  function updateAutomaticAmount(
+    previous: number | null,
+    updated: number | null,
+    hasStock: boolean,
+  ) {
     const automatic =
       !(source.kind === "shared" && source.entryID) &&
       !manual &&
       (!amount.trim() || (previous !== null && unitPrice(amount) === previous));
     // Unlinking an existing movement doesn't erase the agreed cash amount.
-    if (automatic && (next.length || !original.length))
+    if (automatic && (hasStock || !original.length))
       setAmount(updated ? priceText(updated) : "");
+  }
+  useLayoutEffect(() => {
+    if (disabled || !allowed) return;
+    const previous = previousTotal.current;
+    previousTotal.current = total;
+    if (edited !== null && previous !== total) updateAutomaticAmount(previous, total, hasLines);
+  });
+  function change(next: StockDraft[], entered = enteredRates) {
+    const updated = pricingFor(next, entered).total;
+    previousTotal.current = updated;
+    updateAutomaticAmount(total, updated, next.length > 0);
     setEdited(next);
   }
   function changeRate(code: string, rate: string) {
-    const next = { ...rates, [code]: rate };
+    const next = { ...enteredRates, [code]: rate };
     setQuotes({ currency, rates: next });
-    if (direction) change(repriced(drafts, items, direction, currency, next));
+    if (direction) change(repriced(rawDrafts, items, direction, currency, next), next);
   }
   function manualAmount(value: string) {
     setManual(!!value);
@@ -232,7 +266,7 @@ export function useStockPicker({
                 className="workspace-icon-button"
                 aria-label={t.unlink + " · " + p?.name}
                 disabled={disabled || !allowed}
-                onClick={() => change(drafts.filter((l) => l.id !== d.id))}
+                onClick={() => change(rawDrafts.filter((l) => l.id !== d.id))}
               >
                 <Icon name="close" />
               </button>
@@ -250,7 +284,7 @@ export function useStockPicker({
                   disabled={disabled || !allowed || p?.archived}
                   onChange={(e) =>
                     change(
-                      drafts.map((l) => (l.id === d.id ? { ...l, quantity: e.target.value } : l)),
+                      rawDrafts.map((l) => (l.id === d.id ? { ...l, quantity: e.target.value } : l)),
                     )
                   }
                 />
@@ -267,7 +301,7 @@ export function useStockPicker({
                   disabled={disabled || !allowed}
                   onChange={(e) =>
                     change(
-                      drafts.map((l) =>
+                      rawDrafts.map((l) =>
                         l.id === d.id ? { ...l, price: e.target.value, suggested: false } : l,
                       ),
                     )
@@ -292,6 +326,7 @@ export function useStockPicker({
           currency={currency}
           code={code}
           rate={rates[code]}
+          defaulted={rates[code] !== enteredRates[code]}
           hint={price && cost ? t.rateBoth : price ? t.ratePrice : t.rateCost}
           autoFocus={edited !== null && !rates[code]}
           disabled={disabled || !allowed}
@@ -380,8 +415,8 @@ export function useStockPicker({
                       type="button"
                       disabled={disabled || drafts.some((d) => d.id === p.id)}
                       onClick={() => {
-                        const price = suggestedPrice(p, direction, currency, rates);
-                        change([...drafts, { id: p.id, quantity: "1", price, suggested: true }]);
+                        const price = suggestedPrice(p, direction, currency, enteredRates);
+                        change([...rawDrafts, { id: p.id, quantity: "1", price, suggested: true }]);
                         setSelecting(false);
                       }}
                     >

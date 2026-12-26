@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setBillRate, type BillDraft, type Product } from "../../lib/mobile-domain";
 import type { WebPerson } from "../../lib/web-ledger";
+import { exchangeRates } from "../../lib/web-rates";
 import { quote, quotedRate } from "./exchange-quote";
 import {
   addPOSProduct,
@@ -12,6 +13,7 @@ import {
   posCustomers,
   posSaleChange,
   preparePOS,
+  pricedPOSDraft,
   readPendingPOS,
   readPOSCart,
 } from "./inventory-pos-model";
@@ -138,6 +140,42 @@ test("mixed POS prices, money, and stock lines use one settlement currency", () 
   assert.equal(posSaleChange(prepared.input).bill?.entry_id, undefined);
   assert.ok("error" in preparePOS(draft, new Map([[tea.id, tea]]), enabled, []));
   assert.ok("error" in preparePOS(draft, catalog, ["AFN"], []));
+});
+
+test("the POS midpoint fills converted prices and costs without changing the stored cart", () => {
+  const at = Date.now();
+  const board = exchangeRates({
+    settings: { revision: 1, source: "sarai-shahzada", currency: "AFN", total: false, own: {} },
+    market: { checked_at: at, prices: { "USD/AFN": { buy: "64", sell: "66", at } } },
+  });
+  const costed = { ...flour, cost_minor: 520_000 };
+  const draft = cart("USD", costed, tea);
+  const preview = pricedPOSDraft(draft, board);
+  assert.equal(preview.rates?.AFN, "65");
+  assert.equal(preview.items[0].price, "100");
+  assert.equal(draft.items[0].price, "");
+  assert.equal(draft.rates, undefined);
+  const sale = preparePOS(preview, catalog, enabled, []);
+  assert.ok("input" in sale);
+  assert.equal(sale.input.amount_minor, 11_250);
+  assert.equal(sale.input.stock?.[0].unit_cost_minor, 8000);
+  assert.equal(pricedPOSDraft(draft, null), draft);
+
+  const manual = setPOSRate(draft, "AFN", "64");
+  assert.equal(pricedPOSDraft(manual, board), manual);
+  const cleared = setPOSRate(draft, "AFN", "");
+  assert.equal(pricedPOSDraft(cleared, board), cleared);
+  const next = newPOSDraft("USD", cleared.rates);
+  assert.equal(pricedPOSDraft(addPOSProduct(next, costed, ["USD"]), board).items[0].price, "100");
+
+  const negotiated = {
+    ...draft,
+    items: [{ ...draft.items[0], price: "125", priceOverride: true }, draft.items[1]],
+  };
+  const agreed = preparePOS(pricedPOSDraft(negotiated, board), catalog, enabled, []);
+  assert.ok("input" in agreed);
+  assert.equal(agreed.input.amount_minor, 13_750);
+  assert.equal(agreed.input.stock?.[0].unit_cost_minor, 8000);
 });
 
 test("partial checkout binds a private customer and keeps the original retry IDs", () => {

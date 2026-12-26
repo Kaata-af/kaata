@@ -80,9 +80,9 @@ const text = (html: string) =>
 const settings = (rates: ExchangeRates | null, path?: string, disabled = false) =>
   render(<RateSettings ledger={ledger} disabled={disabled} />, { loaded: rates }, path);
 
-test("exchange rates are off until somebody switches them on, and say what they don't do", () => {
+test("exchange rates start off and describe the editable sale midpoint", () => {
   const html = settings(board(off, { market: null, world: null }));
-  assert.match(text(html), /Nothing is converted until you tap a price yourself/);
+  assert.match(text(html), /New sales start with the middle rate, which you can change/);
   assert.match(html, /<input type="checkbox" role="switch"[^>]*(?<!checked="")\/>/);
   // No source is chosen for anybody.
   assert.doesNotMatch(html, /type="radio"|sarafi|Sarai|checked=""/);

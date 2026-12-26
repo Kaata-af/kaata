@@ -1,6 +1,6 @@
 import type { Lang } from "../../lib/i18n";
 import { formatBillDate } from "../../lib/customer-dates";
-import { isMetal } from "../../lib/mobile-domain";
+import { isMetal, parseExchangeRate } from "../../lib/mobile-domain";
 import {
   decimalText,
   isPrice,
@@ -14,7 +14,7 @@ import {
   type RatePrice,
   type RatePrices,
 } from "../../lib/web-rates";
-import { placesOf, quotePair, type QuotePair } from "./exchange-quote";
+import { placesOf, quotePair, turned, type QuotePair } from "./exchange-quote";
 import { localDateValue, localTimeValue, type CurrencyTotal } from "./model";
 import type { ReadPrice } from "./price-message";
 
@@ -53,6 +53,33 @@ export function offerFor(rates: ExchangeRates, a: string, b: string): Offer | nu
 export function marketOffer(rates: ExchangeRates, a: string, b: string): Offer | null {
   const pair = quotePair(a, b);
   return offerOf(marketRate(rates, pair.unit, pair.other), pair);
+}
+
+const saleRateNumber = new Intl.NumberFormat("en-US", {
+  useGrouping: false,
+  maximumFractionDigits: 12,
+});
+
+// Take the midpoint in the direction displayed by the rate field, then store
+// it per unit of the sale currency. An explicitly cleared quote stays blank.
+export function saleRateDefaults(
+  board: ExchangeRates | null,
+  currency: string,
+  codes: readonly string[],
+  entered: Readonly<Record<string, string>>,
+): Readonly<Record<string, string>> {
+  if (!board || board.settings.source === "off" || isMetal(currency)) return entered;
+  const defaults: [string, string][] = [];
+  for (const code of codes) {
+    if (code === currency || Object.hasOwn(entered, code) || isMetal(code)) continue;
+    const { unit, other } = quotePair(currency, code);
+    const sides = rateBetween(board, unit, other);
+    if (!sides) continue;
+    const price = saleRateNumber.format(Number(middleRate(sides).toPrecision(15)));
+    const quote = unit === currency ? price : turned(price);
+    if (parseExchangeRate(quote)) defaults.push([code, quote]);
+  }
+  return defaults.length ? { ...entered, ...Object.fromEntries(defaults) } : entered;
 }
 
 // In a column every price has its decimals, so that the points line up.

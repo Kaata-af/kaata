@@ -180,7 +180,7 @@ Exchange rates are off for every kaata. The owner switches them on under **Kaata
 Switching them on adds:
 
 - **Rates** in the sidebar, in the ledger, Inventory and Hawala. The page lists what the market pays and asks for each currency of the kaata, and converts an amount. **Show all prices** opens the rest of the board.
-- Today's price below a field for an exchange rate, and below two amounts in different currencies. Tap **Buy** or **Sell** to use it. Kaata never fills in a price by itself, and no saved entry changes.
+- Today's buy and sell prices beside exchange fields. A new sale for today starts with the midpoint, which fills the converted catalog price. Type a rate or tap **Buy** or **Sell** to use a different quote.
 - **One total for all currencies**, if you also select that. It adds up what people owe you and what you owe, at the middle between buying and selling. The sign ≈ marks it as an estimate, and the line below says where the prices come from. It names every currency that has no price and isn't in the total.
 
 **Set my prices** on the Rates page takes your own buying and selling prices. They count instead of the market's until you remove them. You can also paste a message with prices from Telegram or WhatsApp, in Dari, Pashto or English. Check what Kaata read before you save. It lists the lines it didn't understand.
@@ -196,7 +196,7 @@ The server reads the markets from [sarafi.af](https://sarafi.af) and the world r
 Open **Inventory → Point of sale**. It needs [Kaata Gold](web-pro.md) and permission to record sales and stock. Inventory reopens on Products or Point of sale, whichever you used last in that kaata.
 
 1. Tap products to fill the cart. Search accepts a name, an SKU or a scanned barcode. The first product sets the bill currency, and you can change it in the cart.
-2. For a product priced in another currency, enter the rate once. Kaata always asks for the price of the dearer currency, such as “How much AFN buys 1 USD?”. The rate stays for the next sale in that tab. You can also type an agreed price on the line. Enter the rate anyway, because the cost needs it.
+2. For a product priced in another currency, review the rate once. With exchange rates on, the cart starts at the midpoint between buying and selling. You can enter an agreed rate and the tab keeps it for the next sale. You can also type an agreed price on the line. The rate still converts the cost.
 3. Choose full, partial or no payment, and cash or bank. A balance needs a private customer, whom you can add from the cart.
 
 One request saves the sale, the stock movement and any balance due. Cash goes into the Cash book. The unit cost is saved with each line, so a later price change leaves the profit of older sales alone. To change the items or price of a saved sale, delete it in Daybook and sell again. Deleting returns the goods to stock and removes the linked debt.

@@ -19,8 +19,10 @@ import {
 } from "../../lib/mobile-domain";
 import { isTransferAccount } from "../../lib/web-transfer";
 import type { WebLedger, WebPerson } from "../../lib/web-ledger";
+import type { ExchangeRates } from "../../lib/web-rates";
 import { transactionChange, type TransactionChange } from "../../lib/web-transactions";
 import { turned } from "./exchange-quote";
+import { saleRateDefaults } from "./rates-model";
 
 export function posCurrencies(ledger: WebLedger) {
   return [...new Set([ledger.default_entry_currency, ...ledger.enabled_currencies])].filter(
@@ -29,7 +31,39 @@ export function posCurrencies(ledger: WebLedger) {
 }
 
 export function newPOSDraft(currency: string, rates?: BillDraft["rates"]): BillDraft {
-  return { ...startBill(currency), rates, items: [], payment: "cash" };
+  const kept =
+    rates &&
+    Object.fromEntries(
+      Object.entries(rates).filter(([, rate]) => typeof rate === "string" && rate.trim()),
+    );
+  return { ...startBill(currency), rates: kept, items: [], payment: "cash" };
+}
+
+export function posRateCurrencies(draft: BillDraft) {
+  return [
+    ...new Set(
+      draft.items.flatMap(({ catalog: price, catalogCost: cost }) =>
+        price && (price.minor || cost?.minor) && price.currency !== draft.currency
+          ? [price.currency]
+          : [],
+      ),
+    ),
+  ];
+}
+
+// Derive prices for review and checkout. Only rates entered in the cart are
+// stored or carried to the next sale.
+export function pricedPOSDraft(draft: BillDraft, board: ExchangeRates | null): BillDraft {
+  const entered = draft.rates ?? {};
+  const codes = posRateCurrencies(draft);
+  const rates = saleRateDefaults(board, draft.currency, codes, entered);
+  if (rates === entered) return draft;
+  let priced = draft;
+  for (const code of codes) {
+    if (rates[code] !== undefined && !Object.hasOwn(entered, code))
+      priced = setBillRate(priced, code, rates[code]);
+  }
+  return priced;
 }
 
 export function changePOSCurrency(draft: BillDraft, currency: string): BillDraft {

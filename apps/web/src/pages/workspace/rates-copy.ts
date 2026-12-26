@@ -6,7 +6,7 @@ const en = {
   hint: "What the market pays for money, and what it asks. Kaata never converts an account by itself.",
   settings: "Exchange rates",
   intro:
-    "Shows today’s prices beside your amounts. Nothing is converted until you tap a price yourself.",
+    "Shows today’s prices beside your amounts. New sales start with the middle rate, which you can change.",
   from: "Where the prices come from",
   sources: {
     "sarai-shahzada": ["Sarai Shahzada, Kabul", "The money market in Kabul, several times a day."],
@@ -81,7 +81,7 @@ const fa: RatesCopy = {
   title: "نرخ اسعار",
   hint: "بازار پول را به چه نرخی می‌خرد و به چه نرخی می‌فروشد. کاتا هیچ حسابی را خودش تبدیل نمی‌کند.",
   settings: "نرخ اسعار",
-  intro: "نرخ روز را کنار مبلغ‌ها نشان می‌دهد. تا خودتان روی نرخی نزنید، هیچ مبلغی تبدیل نمی‌شود.",
+  intro: "نرخ روز را کنار مبلغ‌ها نشان می‌دهد. در فروش جدید می‌توانید نرخ میانگین خرید و فروش را که از پیش وارد شده، تغییر دهید.",
   from: "نرخ‌ها از کجا گرفته شود",
   sources: {
     "sarai-shahzada": ["سرای شهزاده، کابل", "بازار پول کابل، چند بار در روز."],
@@ -153,7 +153,7 @@ const ps: RatesCopy = {
   hint: "بازار پیسې په کوم نرخ پېري او په کوم نرخ یې پلوري. کاټه هېڅ حساب پخپله نه اړوي.",
   settings: "د اسعارو نرخونه",
   intro:
-    "د ورځې نرخ د مبلغونو ترڅنګ ښيي. تر هغې چې تاسو پخپله پر یوه نرخ کلیک ونه کړئ، هېڅ مبلغ نه اړول کېږي.",
+    "د ورځې نرخ د مبلغونو ترڅنګ ښيي. په نوي پلور کې د پېرود او پلور منځنی نرخ له مخکې ډکېږي او بدلولی یې شئ.",
   from: "نرخونه له کومه واخیستل شي",
   sources: {
     "sarai-shahzada": ["سرای شهزاده، کابل", "د کابل د پیسو بازار، په ورځ کې څو ځله."],

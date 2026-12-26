@@ -123,6 +123,7 @@ export function TransactionDialog({
     amount,
     setAmount,
     disabled: locked,
+    autoSaleRate: action === "create" && kind === "sale" && date === localDateValue(),
   });
 
   useEffect(() => {

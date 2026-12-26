@@ -104,7 +104,7 @@ export function useExchangeRates(
       document.removeEventListener("visibilitychange", check);
     };
   }, [vault, wanted, outdated, attempt, accept]);
-  const rates = on && loaded?.settings.source !== "off" ? loaded : null;
+  const rates = on && !outdated && loaded?.settings.source !== "off" ? loaded : null;
   return useMemo(
     () => ({ on, rates, loaded, failed, accept, reload }),
     [on, rates, loaded, failed, accept, reload],
