@@ -31,16 +31,17 @@ const QUIET_MS = 6_000;
 export const UnsentRows = createContext<ReadonlySet<string>>(new Set());
 
 export function useOutbox() {
+  const read = <T,>(value: () => T) => useSyncExternalStore(subscribeOutbox, value, value);
   return {
-    enabled: useSyncExternalStore(subscribeOutbox, outboxEnabled),
-    items: useSyncExternalStore(subscribeOutbox, outboxItems),
-    problem: useSyncExternalStore(subscribeOutbox, outboxProblem),
+    enabled: read(outboxEnabled),
+    items: read(outboxItems),
+    problem: read(outboxProblem),
   };
 }
 
-/** Which color an amount has. Neither side of a transfer is the shop's own. */
+/** Which color an amount has. Neither side of a transfer or hawala is the shop's own. */
 function side(action: OutboxItem["op"]["action"], type: "debt" | "payment") {
-  if (action === "transfer") return;
+  if (action === "transfer" || action === "hawala") return;
   if (action === "entries-delete") return "deleted";
   return type === "debt" ? "gave" : "received";
 }
@@ -185,8 +186,13 @@ export function UnsentWorkDialog({
   const row = (item: OutboxItem) => {
     const { names, amounts } = item.about;
     const held = heldReason(item);
+    const { op } = item;
     const note =
-      "input" in item.op ? item.op.input.note : "draft" in item.op ? item.op.draft.note : "";
+      op.action === "entry-create" || op.action === "entry-edit"
+        ? op.input.note
+        : op.action === "transfer"
+          ? op.draft.note
+          : "";
     const [first] = amounts;
     const title = operationTitle(item.op, lang) ?? (first?.type === "debt" ? c.gave : c.received);
     const here = !!ledger && item.vault === ledger.vault_id;

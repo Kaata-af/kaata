@@ -13,6 +13,8 @@ export type StoreName = "copies" | "outbox";
 
 /** Where a kaata's credit limits are kept, for the people they apply to. */
 export const limitsKey = (vaultID: string) => `limits:${vaultID}`;
+export const journalKey = (vaultID: string) => `hawalas:${vaultID}`;
+export const hawalaSettingsKey = (vaultID: string) => `hawala-settings:${vaultID}`;
 
 let opened: { accountID: string; ready: Promise<IDBDatabase> } | undefined;
 

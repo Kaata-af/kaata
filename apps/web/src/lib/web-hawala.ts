@@ -34,18 +34,21 @@ export const hawalaCopy = {
     settings: "Hawala settings",
     settingsSaved: "Hawala settings saved.",
     settingsFailed: "Couldn’t load or save hawala settings. Check your connection and try again.",
+    needsInternet: "Changing it and its history need internet.",
   },
   fa: {
     ...sharedCopy.fa,
     settings: "تنظیمات حواله",
     settingsSaved: "تنظیمات حواله ذخیره شد.",
     settingsFailed: "تنظیمات حواله در دسترس نیست. انترنت را بررسی و دوباره تلاش کنید.",
+    needsInternet: "تغییر این حواله و تاریخچهٔ آن انترنت می‌خواهد.",
   },
   ps: {
     ...sharedCopy.ps,
     settings: "د حوالې امستنې",
     settingsSaved: "د حوالې امستنې خوندي شوې.",
     settingsFailed: "د حوالې امستنې نه دي چمتو. انټرنېټ وګورئ او بیا هڅه وکړئ.",
+    needsInternet: "د دې حوالې بدلول او تاریخچه انټرنېټ غواړي.",
   },
 };
 

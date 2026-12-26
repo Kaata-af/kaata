@@ -42,11 +42,10 @@ import {
   type TransactionFilters,
 } from "./transactions-model";
 import { Empty, Icon, Notice } from "./WorkspaceUI";
-import type { HawalaRecord } from "../../lib/web-hawala";
+import { hawalaCounts } from "./hawala-journal-model";
 import "./Transactions.css";
 
 const pageSize = 50;
-const noHawalas: readonly HawalaRecord[] = [];
 
 // The Daybook, the Cash book and the hawala cash read the same transactions and
 // hawalas, so one mounted component serves all three and none starts over.
@@ -107,9 +106,10 @@ export function Transactions({
   // Shops without hawalas never see the word here.
   const hasHawalas = !!journal.rows?.length;
   const cash = page === "hawalacash";
+  const hawalas = useMemo(() => journal.rows?.filter(hawalaCounts) ?? [], [journal.rows]);
   const daybook = useMemo(
-    () => [...records.values(), ...hawalaIncomeRows(journal.rows ?? [], lang)],
-    [records, journal.rows, lang],
+    () => [...records.values(), ...hawalaIncomeRows(hawalas, lang)],
+    [records, hawalas, lang],
   );
 
   useEffect(() => {
@@ -326,7 +326,7 @@ export function Transactions({
           place={place}
           onPlace={setPlace}
           transactions={records}
-          hawalas={journal.rows ?? noHawalas}
+          hawalas={hawalas}
           canReadCosts={canReadCosts}
           catalog={catalog}
           inputsReady={complete}

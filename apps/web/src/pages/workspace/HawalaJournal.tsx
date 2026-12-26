@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Hash, Settings2 } from "lucide-react";
 import { useI18n } from "../../lib/i18n";
-import { hawalaCopy } from "../../lib/mobile-domain";
+import { hawalaCopy, repeatedHawalaNumbers } from "../../lib/mobile-domain";
 import { useHawalaRows } from "./useHawalaRows";
 import type { useHawalaSettings } from "./useHawalaSettings";
 import { HawalaSettingsDialog } from "./HawalaSettingsDialog";
@@ -18,6 +18,7 @@ import { HawalaFilters } from "./HawalaFilters";
 import { HawalaHistory } from "./HawalaHistory";
 import {
   allHawalas,
+  hawalaCounts,
   journalCSV,
   journalView,
   routeForDraft,
@@ -33,7 +34,10 @@ type Props = {
   initialID?: string;
   canCreate: boolean;
   online: boolean;
+  /** Saves that need the server now, such as a correction. */
   canWrite: boolean;
+  /** New hawalas, which can wait on this device. */
+  canRecord?: boolean;
   refreshVersion: number;
   onDenied: () => void;
   onSettled: () => Promise<void>;
@@ -45,6 +49,7 @@ export function HawalaJournal({
   initialID,
   canCreate,
   canWrite,
+  canRecord = canWrite,
   online,
   refreshVersion,
   onDenied,
@@ -61,14 +66,22 @@ export function HawalaJournal({
     setPreferencesOpen(false);
     setNumbersOpen(false);
   }, []);
-  const settings = preferences.ready && !preferences.error ? preferences.settings : null;
   useEffect(() => {
     if (!savedSettings) return;
     const timer = window.setTimeout(() => setSavedSettings(false), 3500);
     return () => window.clearTimeout(timer);
   }, [savedSettings]);
-  const { rows, error, reload, mergeLatest, numbering, managesNumbers, acceptNumbering } =
-    useHawalaRows(ledger, online, refreshVersion, onDenied, clearDialog);
+  const { rows, error, keeps, missing, reload, mergeLatest, ...numbers } = useHawalaRows(
+    ledger,
+    online,
+    refreshVersion,
+    onDenied,
+    clearDialog,
+  );
+  const { numbering, managesNumbers, acceptNumbering } = numbers;
+  // The saved copy still shows everything up to the last download.
+  const useful = !error || (keeps && !!rows && error === "failed");
+  const settings = preferences.ready && (!preferences.error || keeps) ? preferences.settings : null;
   const existing = dialog && dialog !== "new" ? rows?.find((row) => row.id === dialog) : null;
   const [filters, setFilters] = useState(allHawalas);
   const effective = useMemo(
@@ -84,6 +97,14 @@ export function HawalaJournal({
     () => journalView(rows ?? [], effective, route, today, notes),
     [rows, effective, route, today, notes],
   );
+  const repeated = useMemo(
+    () =>
+      repeatedHawalaNumbers(
+        (rows ?? []).filter((row) => row.unsent?.state !== "refused"),
+        numbering,
+      ),
+    [rows, numbering],
+  );
   const direction = filters.direction === "received" ? "received" : "sent";
   function update(values: Partial<JournalFilters>) {
     setFilters((old) => ({ ...old, ...values }));
@@ -93,7 +114,7 @@ export function HawalaJournal({
     setRoute(value);
     setLimit(50);
   }
-  const canExport = !error && view.visible.some((row) => !row.cancelled);
+  const canExport = useful && view.visible.some(hawalaCounts);
   function download() {
     if (!canExport) return;
     const url = URL.createObjectURL(
@@ -106,6 +127,7 @@ export function HawalaJournal({
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   const writable = canWrite && canCreate && online && !!rows && !error;
+  const recordable = keeps ? canRecord && canCreate && !!rows && useful : writable;
   const denied = useCallback(() => {
     clearDialog();
     if (ledger.role !== "owner") onDenied();
@@ -115,7 +137,7 @@ export function HawalaJournal({
     <button
       type="button"
       className="workspace-button primary"
-      disabled={!writable || (!preferences.ready && !preferences.error)}
+      disabled={!recordable || (online && !preferences.ready && !preferences.error)}
       onClick={() => setDialog("new")}
     >
       <Icon name="plus" />
@@ -187,7 +209,7 @@ export function HawalaJournal({
         </MoreMenu>
       </WorkspaceHeader>
       {savedSettings && <Notice>{t.settingsSaved}</Notice>}
-      {preferences.error && (
+      {preferences.error && !(keeps && preferences.ready) && (
         <Notice error>
           {t[preferences.error]}{" "}
           <button
@@ -201,8 +223,8 @@ export function HawalaJournal({
         </Notice>
       )}
       {error && (
-        <Notice error>
-          {t[error]}{" "}
+        <Notice error={!useful}>
+          {useful ? t.offline : t[error]}{" "}
           <button className="workspace-button" disabled={!online} onClick={reload}>
             {t.retry}
           </button>
@@ -217,7 +239,11 @@ export function HawalaJournal({
         </Notice>
       )}
       {!rows ? (
-        !error && online && <ReportLoading label={t.loading} />
+        missing ? (
+          <Notice>{t.notDownloaded}</Notice>
+        ) : (
+          !error && online && <ReportLoading label={t.loading} />
+        )
       ) : !rows.length ? (
         <Empty icon="transfer" title={t.empty} body={t.intro}>
           {create}
@@ -238,6 +264,7 @@ export function HawalaJournal({
             <HawalaHistory
               settings={settings}
               calendar={filters.calendar}
+              repeated={repeated}
               view={view}
               notes={notes}
               route={route}
@@ -280,13 +307,14 @@ export function HawalaJournal({
           initialDirection={direction}
           initialRoute={dialog === "new" ? routeForDraft(rows, route, direction) : undefined}
           canWrite={writable}
+          canRecord={recordable}
+          online={online}
+          repeated={!!existing && repeated.has(existing.id)}
           onClose={() => setDialog(null)}
           onRefreshAccounts={onSettled}
-          onSettled={(record) => {
-            if (record) {
-              mergeLatest(record);
-              setDialog(record.id);
-            }
+          onSettled={(record, id) => {
+            if (record) mergeLatest(record);
+            if (record || id) setDialog(record?.id ?? id!);
             void onSettled();
             reload();
           }}

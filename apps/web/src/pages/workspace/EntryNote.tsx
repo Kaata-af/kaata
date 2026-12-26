@@ -4,6 +4,7 @@ import { hawalaCopy, transferCopy, transferNote } from "../../lib/mobile-domain"
 import { missingHawalaDescription, readHawalaNote } from "../../lib/web-hawala-notes";
 import type { WebEntry, WebPerson } from "../../lib/web-ledger";
 import { HawalaNoteAccess, hawalaNoteCopy, HawalaNoteLanguage } from "./HawalaNotes";
+import { UnsentRows } from "./UnsentWork";
 import { Icon } from "./WorkspaceUI";
 
 export type TransferPeers = {
@@ -21,7 +22,8 @@ export const HawalaHistoryAccess = createContext<{ open?: (id: string) => void }
 export function EditNoteButton({ entry }: { entry: WebEntry }) {
   const { lang } = useI18n();
   const tools = useContext(HawalaNoteAccess);
-  if (!tools || !entry.hawala_id || entry.is_deleted) return null;
+  const unsent = useContext(UnsentRows).has(entry.id);
+  if (!tools || unsent || !entry.hawala_id || entry.is_deleted) return null;
   const label = hawalaNoteCopy[lang].edit;
   return (
     <div className="entry-history-controls">

@@ -1,4 +1,12 @@
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, BookOpen, Coins, StickyNote } from "lucide-react";
+import {
+  ArrowDownLeft,
+  ArrowRight,
+  ArrowUpRight,
+  BookOpen,
+  Clock,
+  Coins,
+  StickyNote,
+} from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import { useI18n } from "../../lib/i18n";
 import {
@@ -9,14 +17,19 @@ import {
   type HawalaSettings,
   type HawalaCalendar,
   hawalaSettlement,
-  type HawalaRecord,
 } from "../../lib/mobile-domain";
 import type { hawalaOwnWords } from "../../lib/web-hawala-notes";
 import { BalanceCard } from "./BalanceOverview";
 import { HawalaActions } from "./HawalaActions";
 import { journalCopy } from "./HawalaFilters";
 import { hawalaNoteCopy } from "./HawalaNotes";
-import { commissionMethod, routeTitle, type journalView } from "./hawala-journal-model";
+import {
+  commissionMethod,
+  hawalaCounts,
+  routeTitle,
+  type JournalRow,
+  type journalView,
+} from "./hawala-journal-model";
 import { ListFooter } from "./ListToolbar";
 import { money } from "./model";
 import { Empty } from "./WorkspaceUI";
@@ -29,9 +42,11 @@ type Props = {
   notes?: ReturnType<typeof hawalaOwnWords>;
   settings: HawalaSettings | null;
   calendar?: HawalaCalendar;
+  /** The hawalas whose number another one has too. */
+  repeated?: ReadonlySet<string>;
   route: string;
   onRoute: (route: string) => void;
-  onOpen: (row: HawalaRecord) => void;
+  onOpen: (row: JournalRow) => void;
   limit: number;
   more: () => void;
   reset: () => void;
@@ -59,17 +74,36 @@ function RouteList({ view, route, onRoute }: Pick<Props, "view" | "route" | "onR
   );
 }
 
-function Direction({ row }: { row: HawalaRecord }) {
+// Without a side it has no color, because it is in no balance.
+const sideOf = (row: JournalRow) =>
+  !hawalaCounts(row) ? undefined : row.direction === "sent" ? "pay" : "collect";
+
+function Direction({ row }: { row: JournalRow }) {
   const { lang } = useI18n();
   const sent = row.direction === "sent";
   return (
-    <span
-      className="hawala-direction"
-      data-side={row.cancelled ? undefined : sent ? "pay" : "collect"}
-    >
+    <span className="hawala-direction" data-side={sideOf(row)}>
       {sent ? <ArrowUpRight aria-hidden="true" /> : <ArrowDownLeft aria-hidden="true" />}
       {hawalaCopy[lang][row.direction]}
     </span>
+  );
+}
+
+function Marks({ row, repeated }: { row: JournalRow; repeated: boolean }) {
+  const { lang } = useI18n();
+  const t = hawalaCopy[lang];
+  if (row.cancelled) return <mark>{t.cancelled}</mark>;
+  if (row.unsent?.state === "refused") return <mark data-problem>{t.refused}</mark>;
+  return (
+    <>
+      {row.unsent && (
+        <mark>
+          <Clock aria-hidden="true" />
+          {t.notSent}
+        </mark>
+      )}
+      {repeated && <mark data-problem>{t.usedTwice}</mark>}
+    </>
   );
 }
 
@@ -85,7 +119,7 @@ export function HawalaRow({
   onOpen,
   children,
 }: {
-  row: HawalaRecord;
+  row: JournalRow;
   calendar?: HawalaCalendar;
   fallback?: HawalaCalendar;
   // The shopkeeper's own words, one text for each account that has any.
@@ -131,7 +165,10 @@ export function HawalaRow({
     );
   };
   return (
-    <li className="workspace-row hawala-row" data-cancelled={row.cancelled || undefined}>
+    <li
+      className="workspace-row hawala-row"
+      data-cancelled={row.cancelled || row.unsent?.state === "refused" || undefined}
+    >
       {children}
       <div className="hawala-row-who">
         {party("sender")}
@@ -216,6 +253,7 @@ export function HawalaHistory({
   reset,
   settings,
   calendar,
+  repeated,
 }: Props) {
   const { lang } = useI18n();
   const t = hawalaCopy[lang];
@@ -281,21 +319,16 @@ export function HawalaHistory({
                     details
                     onOpen={() => onOpen(row)}
                   >
-                    <div
-                      className="workspace-row-amount"
-                      data-side={
-                        row.cancelled ? undefined : row.direction === "sent" ? "pay" : "collect"
-                      }
-                    >
+                    <div className="workspace-row-amount" data-side={sideOf(row)}>
                       <bdi dir="ltr">
                         {money(BigInt(row.amount_minor))} {row.currency}
                       </bdi>
                       <span>
                         <Direction row={row} />
-                        {row.cancelled && <mark>{t.cancelled}</mark>}
+                        <Marks row={row} repeated={!!repeated?.has(row.id)} />
                       </span>
                     </div>
-                    {settings && !row.cancelled && (
+                    {settings && hawalaCounts(row) && (
                       <div className="workspace-row-tools">
                         <HawalaActions
                           row={row}

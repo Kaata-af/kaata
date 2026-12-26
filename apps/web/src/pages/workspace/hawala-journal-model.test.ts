@@ -15,8 +15,10 @@ import {
   routeForDraft,
   routeKey,
   routeTitle,
+  withUnsentHawalas,
   type JournalFilters,
 } from "./hawala-journal-model";
+import type { OutboxItem } from "../../lib/web-outbox";
 
 const today = "2026-12-21";
 const sent: HawalaRecord = {
@@ -62,6 +64,48 @@ const route = routeKey(sent);
 function view(filters: Partial<JournalFilters> = {}, selected = "") {
   return journalView(rows, { ...allHawalas, ...filters }, selected, today);
 }
+
+test("unsent hawalas join their own journal once, and only those that count are added up", () => {
+  const vault = crypto.randomUUID();
+  const waiting = (number: string, more: object = {}) => {
+    const { revision: _, ...input } = { ...sent, id: crypto.randomUUID(), number };
+    return {
+      id: crypto.randomUUID(),
+      vault,
+      state: "waiting",
+      op: { action: "hawala", input },
+      ...more,
+    } as unknown as OutboxItem;
+  };
+  const shown = (...items: OutboxItem[]) =>
+    withUnsentHawalas(rows, items, vault).map((row) => row.number + (row.unsent?.state ?? ""));
+  const own = waiting("11");
+  assert.deepEqual(shown(own), ["11waiting", "9", "010", "001"]);
+  assert.deepEqual(shown(own, waiting("12")).slice(0, 2), ["12waiting", "11waiting"]);
+  assert.deepEqual(shown({ ...own, vault: crypto.randomUUID() }), ["9", "010", "001"]);
+  // Sent, but the journal has not been read again: no mark, and still there.
+  assert.equal(shown({ ...own, state: "sent" })[0], "11");
+  // The journal can have it although its answer was lost.
+  const known = { ...own, state: "uncertain", op: { action: "hawala", input: sent } };
+  assert.deepEqual(shown(known as unknown as OutboxItem), ["9", "010", "001"]);
+
+  const mixed = withUnsentHawalas(
+    rows,
+    [
+      own,
+      waiting("12", { state: "refused", reason: "hawala_conflict" }),
+      waiting("13", { deferred: true }),
+    ],
+    vault,
+  );
+  const all = journalView(mixed, allHawalas, "", today);
+  assert.equal(all.visible.length, 6);
+  const total = all.totals.find(({ currency }) => currency === "AFN")!;
+  assert.equal(total.sent, BigInt(3 * sent.amount_minor));
+  const csv = journalCSV(all.visible, "en");
+  assert.match(csv, /"?11"?,/);
+  assert.doesNotMatch(csv, /\b1[23]\b(?=[",])/);
+});
 
 test("a hawala is also found by the words its accounts carry, and every word has to match", () => {
   const notes = new Map([[other.id, new Map([["account", "برای نادر شاه، هرات"]])]]);

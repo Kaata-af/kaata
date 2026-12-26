@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ToastProvider } from "../../components/Toast";
 import { I18nProvider } from "../../lib/i18n";
@@ -24,7 +25,7 @@ import { HawalaActions } from "./HawalaActions";
 import { HawalaDateField, shamsiDays } from "./HawalaDateField";
 import { HawalaSettingsDialog } from "./HawalaSettingsDialog";
 import { HawalaCashRows } from "./HawalaCash";
-import { allHawalas, daybookHawalaCash } from "./hawala-journal-model";
+import { allHawalas, daybookHawalaCash, type JournalRow } from "./hawala-journal-model";
 import {
   chooseHawalaAccount,
   HawalaDialog,
@@ -75,12 +76,13 @@ const defaults = hawalaSettings({ revision: 0 }, "shamsi");
 const safeSettings: HawalaSettings = { ...defaults, format: "text", include_contacts: false };
 
 function render(
-  existing: HawalaRecord | null,
+  existing: JournalRow | null,
   origin = row.origin,
   ledger = book,
   settings: HawalaSettings | null = safeSettings,
   numbering: Partial<HawalaNumbering> = {},
   onNumbers?: () => void,
+  more: Partial<ComponentProps<typeof HawalaDialog>> = {},
 ) {
   return renderToStaticMarkup(
     <I18nProvider>
@@ -98,11 +100,61 @@ function render(
           onClose={() => {}}
           onRefreshAccounts={async () => {}}
           onSettled={() => {}}
+          {...more}
         />
       </ToastProvider>
     </I18nProvider>,
   );
 }
+
+const switchedOff = (label: string) =>
+  new RegExp(`<button[^>]* disabled=""[^>]*>(?:(?!</button>).)*${label}`);
+
+test("an unsent hawala can be changed or removed here, and never corrected in the journal", () => {
+  const unsent = {
+    id: crypto.randomUUID(),
+    state: "waiting",
+    deferred: false,
+  } as const;
+  const show = (more: object = {}, props: object = {}) =>
+    render({ ...row, unsent: { ...unsent, ...more } }, "", book, safeSettings, {}, undefined, {
+      canWrite: false,
+      canRecord: true,
+      online: false,
+      ...props,
+    });
+  const waiting = show();
+  assert.match(waiting, /Not sent yet/);
+  assert.match(waiting, /Edit hawala/);
+  assert.match(waiting, /Remove/);
+  assert.match(waiting, /Share slip|hawala-message|Print/);
+  assert.doesNotMatch(waiting, /Cancel hawala|History/);
+
+  const refused = show({ state: "refused", reason: "transfer_requires_private_accounts" });
+  assert.match(refused, /Not accepted/);
+  assert.match(refused, /This customer was archived or is now a shared account/);
+  assert.match(refused, /Record again/);
+  // It never happened, so it has no slip.
+  assert.doesNotMatch(refused, /Share slip|Print/);
+
+  // It may be on the server already: only the journal can change that one.
+  assert.doesNotMatch(show({ state: "uncertain" }), /Edit hawala|Record again|Remove/);
+  const stopped = show({}, { canRecord: false });
+  assert.match(stopped, switchedOff("Edit hawala"));
+  assert.match(stopped, /Remove/);
+  assert.match(show({}, { repeated: true }), /Another hawala has the same number/);
+});
+
+test("a hawala of the journal is only corrected with internet", () => {
+  const offline = render(row, "", book, safeSettings, {}, undefined, {
+    canWrite: false,
+    canRecord: true,
+    online: false,
+  });
+  assert.match(offline, switchedOff("Edit hawala"));
+  assert.match(offline, switchedOff("Cancel hawala"));
+  assert.doesNotMatch(render(row), switchedOff("Edit hawala"));
+});
 
 test("a new hawala is numbered by the kaata's rule", () => {
   const number = (numbering?: Partial<HawalaNumbering>) =>

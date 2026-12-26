@@ -113,10 +113,10 @@ export function HawalaAccountDialog({
   // The parent ledger must contain the confirmed relationship before the
   // hawala review can use it. A delayed read must never repeat the creation.
   useLayoutEffect(() => {
-    if (!save || save.pending || busy) return;
+    if (!save || save.pending) return;
     const person = ledger.people.find((p) => p.relationship_id === save.id);
     if (person && isTransferAccount(person)) onSelect(person);
-  }, [save, busy, ledger.people, onSelect]);
+  }, [save, ledger.people, onSelect]);
 
   function dismiss() {
     if (!submitting.current) onClose();

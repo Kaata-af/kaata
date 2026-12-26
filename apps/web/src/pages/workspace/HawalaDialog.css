@@ -152,7 +152,7 @@
   font-weight: 500;
 }
 .hawala-start {
-  grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.3fr);
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
 }
 .hawala-start > .hawala-field {
   grid-column: 1 / -1;
@@ -634,6 +634,23 @@
   background: var(--neutral-50);
   font-size: 12px;
   font-weight: 500;
+}
+.hawala-unsent {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--neutral-200);
+  border-radius: 10px;
+  color: var(--neutral-600);
+  background: var(--neutral-50);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.hawala-panel-end > .workspace-dialog-footer:empty {
+  display: none;
+}
+.hawala-unsent[data-problem] > :first-child {
+  color: var(--pay-text);
 }
 .hawala-impact {
   display: grid;

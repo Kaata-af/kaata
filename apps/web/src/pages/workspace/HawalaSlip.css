@@ -71,7 +71,7 @@
 /* Year, month and day are one control, always in that order. */
 .hawala-date-parts {
   display: grid;
-  grid-template-columns: minmax(62px, 1fr) minmax(76px, 1.3fr) minmax(50px, 0.8fr);
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, 1.3fr) minmax(max-content, 0.8fr);
   border: 1px solid var(--neutral-300);
   border-radius: 8px;
   background: var(--neutral-0);
@@ -128,7 +128,7 @@
 @media (max-width: 639px) {
   .hawala-date-parts select {
     height: 42px;
-    padding-inline: 8px 20px;
+    padding-inline: 7px 18px;
   }
 }
 @media (forced-colors: active) {

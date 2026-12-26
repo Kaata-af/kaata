@@ -69,6 +69,7 @@ import {
   keepBooksCopy,
   keepLedgerCopy,
   keepLimitsCopy,
+  refreshJournalCopy,
   keepProfileCopy,
   readBooksCopy,
   readLedgerCopy,
@@ -226,6 +227,8 @@ export default function LedgerWorkspace({
   const gold = proAccess === "active";
   const [vaults, setVaults] = useState<WebVaultSettingsBook[]>([]);
   const [grantsFresh, setGrantsFresh] = useState(false);
+  /** The server just refused something that the saved grants allow. */
+  const [grantsWrong, setGrantsWrong] = useState(false);
   /** The server was asked which kaatas and pages this person may open. */
   const [accessAsked, setAccessAsked] = useState(false);
   const [vaultID, setVaultID] = useState("");
@@ -364,9 +367,11 @@ export default function LedgerWorkspace({
     !limited &&
     navigationBook.archived_at_ms == null &&
     selectedVault.archived_at_ms == null;
+  // Offline work goes on with the grants that were true before.
+  const grantsKnown = outbox.enabled ? !grantsWrong : online && grantsFresh;
   const transactionAccessAllowed =
     fullBook &&
-    (selectedVault.role === "owner" || (online && grantsFresh)) &&
+    (selectedVault.role === "owner" || grantsKnown) &&
     transactionAccess(selectedVault, []).visible;
   const inventorySeat =
     fullBook && (selectedVault.role === "owner" || (online && grantsFresh))
@@ -396,7 +401,7 @@ export default function LedgerWorkspace({
   };
   const activeSection = availableSection(section, access);
   const showLedger = !settingsRoute && !peopleRoute && activeSection === "ledger";
-  const canReadHawala = transactionAccessAllowed && online && !error;
+  const canReadHawala = transactionAccessAllowed && (outbox.enabled || (online && !error));
   const openHawala =
     hawalaVisible && canReadHawala
       ? (id: string) => {
@@ -550,7 +555,10 @@ export default function LedgerWorkspace({
         supportsSyncedBook.current = saved !== undefined;
         setVaults(books);
         setGrantsFresh(!copy && navigator.onLine);
-        if (!copy) setAccessAsked(true);
+        if (!copy) {
+          setAccessAsked(true);
+          setGrantsWrong(false);
+        }
         const current = activeVault.current;
         const findBook = (id?: string | null) => books.find((book) => book.vault_id === id);
         const requested = current === before ? findBook(preferred) : undefined;
@@ -730,6 +738,10 @@ export default function LedgerWorkspace({
       requestVersion.current++;
     };
   }, [vaultID, selectedScope, limited, refresh]);
+  useEffect(() => {
+    if (sharedRefreshVersion && hawalaVisible && online)
+      void refreshJournalCopy(signedIn, vaultID).catch(() => {});
+  }, [sharedRefreshVersion, hawalaVisible, online, signedIn, vaultID]);
   // Work sent in the background leaves the outbox with the next download.
   const arrived = outbox.items.filter(
     (item) => item.vault === vaultID && item.state === "sent",
@@ -848,12 +860,13 @@ export default function LedgerWorkspace({
    * unconfirmed save: it is on no list, so people would record it again.
    */
   const canRecord = recordsOffline ? mayWrite && !pending : canWrite;
-  const keepsWork = recordsOffline && canRecord && inLedger;
+  const keepsWork = recordsOffline && canRecord && (inLedger || activeSection === "hawala");
   const allowNewPerson = !!ledger && canCreateInWebBook(ledger, "person.add");
   const allowNewEntry = !!ledger && canCreateInWebBook(ledger, "entry.create");
   const allowTransfer = !!ledger && canWebTransfer(ledger);
   const onTransactionDenied = useCallback(() => {
     setGrantsFresh(false);
+    setGrantsWrong(true);
     automaticRefresh.current?.request();
   }, []);
   const allowBalanceExchange = !!ledger && !!person && canWebBalanceExchange(ledger, person);
@@ -904,7 +917,8 @@ export default function LedgerWorkspace({
   const canAmendPerson = personWritable && !!ledger && canActInWebBook(ledger, "entry.amend");
   const canDeleteEntry = personWritable && !!ledger && canActInWebBook(ledger, "entry.delete");
   const [noteEntry, setNoteEntry] = useState<WebEntry | null>(null);
-  const canEditHawalaNotes = canAmendPerson && canReadHawala && ledger?.hawala_notes === true;
+  const canEditHawalaNotes =
+    canAmendPerson && canReadHawala && online && !error && ledger?.hawala_notes === true;
   const canConfigure =
     !limited && canWrite && !!ledger && ["owner", "manager"].includes(ledger.role);
   const canChangeSettings = canConfigure && !!ledger && canActInWebBook(ledger, "vault.settings");
@@ -951,12 +965,12 @@ export default function LedgerWorkspace({
         !transactionAccess(book, []).visible
       )
         continue;
-      if (book.role !== "owner" && (!online || !grantsFresh)) continue;
+      if (book.role !== "owner" && !grantsKnown) continue;
       const logo = book.vault_id === vaultID ? slipLogo : knownLogos.get(webBookScope(book));
       if (logo) logos.set(book.vault_id, logo);
     }
     return logos;
-  }, [vaults, vaultID, slipLogo, knownLogos, online, grantsFresh]);
+  }, [vaults, vaultID, slipLogo, knownLogos, grantsKnown]);
 
   const bookSettingsAvailable = !!bookSection && bookSettingsSections.includes(bookSection);
   const canManageGroups = canRecord && !!ledger && canActInWebBook(ledger, "group.manage");
@@ -1647,6 +1661,7 @@ export default function LedgerWorkspace({
               ledger={ledger}
               canCreate={allowNewEntry}
               canWrite={canWrite}
+              canRecord={canRecord}
               online={online}
               onDenied={onTransactionDenied}
               refreshVersion={sharedRefreshVersion}

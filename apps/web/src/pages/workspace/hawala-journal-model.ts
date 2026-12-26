@@ -14,7 +14,49 @@ import {
   type HawalaRecord,
 } from "../../lib/mobile-domain";
 import type { hawalaOwnWords } from "../../lib/web-hawala-notes";
+import type { OutboxItem } from "../../lib/web-outbox";
 import { csvCell, localDateValue, money } from "./model";
+
+/** A hawala, and what is known about it while the server does not have it. */
+export type JournalRow = HawalaRecord & {
+  unsent?: Pick<OutboxItem, "id" | "state" | "reason" | "deferred">;
+};
+
+/** Whether it counts in balances and cash now. A slip is only for these. */
+export const hawalaCounts = (row: JournalRow) =>
+  !row.cancelled && row.unsent?.state !== "refused" && !row.unsent?.deferred;
+
+/** The journal with this browser's own work, newest first as in the journal. */
+export function withUnsentHawalas(
+  rows: HawalaRecord[],
+  items: readonly OutboxItem[],
+  vaultID: string,
+): JournalRow[] {
+  const confirmed: HawalaRecord[] = [];
+  const own = new Map<string, OutboxItem>();
+  for (const item of items) {
+    if (item.vault !== vaultID || item.op.action !== "hawala") continue;
+    if (item.record) confirmed.push(item.record);
+    else own.set(item.op.input.id, item);
+  }
+  const saved = confirmed.length ? mergeJournalRows(rows, confirmed) : rows;
+  // The journal can have it already, although its answer was lost.
+  for (const row of saved) own.delete(row.id);
+  if (!own.size) return saved;
+  let revision = saved[0]?.revision ?? 0;
+  const unsent: JournalRow[] = [];
+  for (const { id, op, hawala, state, reason, deferred } of own.values()) {
+    if (op.action !== "hawala") continue;
+    const input = hawala ?? op.input;
+    revision++;
+    unsent.unshift({
+      ...input,
+      revision,
+      ...(state === "sent" ? {} : { unsent: { id, state, reason, deferred } }),
+    });
+  }
+  return [...unsent, ...saved];
+}
 
 export type JournalFilters = {
   query: string;
@@ -75,7 +117,7 @@ export function routeTitle(row: HawalaRecord) {
 type OwnWords = ReturnType<typeof hawalaOwnWords>;
 
 function searchHawalas(
-  rows: HawalaRecord[],
+  rows: JournalRow[],
   { query, direction }: Pick<JournalFilters, "query" | "direction">,
   notes?: OwnWords,
 ) {
@@ -93,13 +135,13 @@ function searchHawalas(
   });
 }
 
-type RouteGroup = { key: string; latest: HawalaRecord; count: number };
+type RouteGroup = { key: string; latest: JournalRow; count: number };
 const byDate = (a: HawalaRecord, b: HawalaRecord) =>
   b.occurred_at_ms - a.occurred_at_ms || b.revision - a.revision;
 const numberOrder = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 export function journalView(
-  rows: HawalaRecord[],
+  rows: JournalRow[],
   filters: JournalFilters,
   selected: string,
   today: string,
@@ -118,7 +160,7 @@ export function journalView(
         )
       : null;
   const groups = new Map<string, RouteGroup>();
-  const visible: HawalaRecord[] = [];
+  const visible: JournalRow[] = [];
   let count = 0;
   for (const row of invalid ? [] : searchHawalas(rows, filters, notes)) {
     if (method !== "all" && hawalaMethod(row) !== method) continue;
@@ -147,7 +189,7 @@ export function journalView(
     if (order === "number") return numberOrder.compare(b.number, a.number) || byDate(a, b);
     return order === "oldest" ? byDate(b, a) : byDate(a, b);
   });
-  return { invalid, routes, count, visible, totals: hawalaTotals(visible) };
+  return { invalid, routes, count, visible, totals: hawalaTotals(visible.filter(hawalaCounts)) };
 }
 
 // Both the cash report and CSV use the actual cash legs. A commission can
@@ -171,8 +213,8 @@ export function commissionMethod(row: HawalaRecord, lang: Lang) {
 }
 
 // Keep both cash legs separate from transaction income and expense.
-export function daybookHawalaCash(rows: HawalaRecord[], filters: JournalFilters, today: string) {
-  const active = rows.filter((r) => !r.cancelled && hawalaMethod(r) !== "ledger");
+export function daybookHawalaCash(rows: JournalRow[], filters: JournalFilters, today: string) {
+  const active = rows.filter((r) => hawalaCounts(r) && hawalaMethod(r) !== "ledger");
   const { invalid, visible } = journalView(active, filters, "", today);
   const totals = new Map<
     string,
@@ -228,7 +270,7 @@ const numberCell = (number: string) =>
 
 // Export only the visible transfer fields. Contacts, fathers' names and
 // private relationship references stay in the permission-scoped journal.
-export function journalCSV(rows: HawalaRecord[], lang: Lang) {
+export function journalCSV(rows: JournalRow[], lang: Lang) {
   const t = hawalaCopy[lang];
   const fee = hawalaCommissionCopy[lang];
   const decimal = (amount: bigint) => money(amount).replaceAll(",", "");
@@ -253,7 +295,7 @@ export function journalCSV(rows: HawalaRecord[], lang: Lang) {
     ],
   ];
   for (const row of rows) {
-    if (row.cancelled) continue;
+    if (!hawalaCounts(row)) continue;
     const { commission, collect, pay, cashIn, cashOut } = reportAmounts(row);
     data.push([
       row.number,

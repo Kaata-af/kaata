@@ -158,6 +158,17 @@
   background: var(--neutral-150);
   font-size: 12px;
 }
+.hawala-row .workspace-row-amount mark svg {
+  display: inline;
+  width: 12px;
+  height: 12px;
+  margin-inline-end: 4px;
+  vertical-align: -1.5px;
+}
+.hawala-row .workspace-row-amount mark[data-problem] {
+  color: var(--pay-text);
+  background: var(--pay-soft);
+}
 .hawala-row[data-cancelled] :is(.hawala-row-who, .workspace-row-amount > bdi) {
   color: var(--workspace-muted);
 }

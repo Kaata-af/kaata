@@ -32,6 +32,7 @@ import { saveWebHawalaNote, type WebEntry, type WebLedger } from "../../lib/web-
 import { workspaceCopy } from "./copy";
 import { MenuChoices, MenuSheet, usePanel } from "./MenuSheet";
 import { minorUnits, money } from "./model";
+import { UnsentRows } from "./UnsentWork";
 import { Icon } from "./WorkspaceUI";
 
 export const hawalaNoteCopy = {
@@ -200,7 +201,8 @@ export function HawalaNoteField({
 // choice shows the text it saves.
 export function HawalaNoteLanguage({ entry }: { entry: WebEntry }) {
   const tools = useContext(HawalaNoteAccess);
-  if (!tools || !entry.hawala_id || entry.is_deleted) return null;
+  const unsent = useContext(UnsentRows).has(entry.id);
+  if (!tools || unsent || !entry.hawala_id || entry.is_deleted) return null;
   return <NoteLanguageMenu tools={tools} entry={entry} />;
 }
 

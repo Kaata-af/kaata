@@ -1,4 +1,5 @@
 import type { Lang } from "../../lib/i18n";
+import { hawalaCopy } from "../../lib/mobile-domain";
 import type { WebOperation } from "../../lib/web-operations";
 
 const en = {
@@ -233,6 +234,9 @@ export function operationTitle(op: WebOperation, lang: Lang): string | undefined
       return t.group;
     case "transfer":
       return t.transfer;
+    case "hawala":
+      // The number is on the slip, which the customer may already have.
+      return `${hawalaCopy[lang].title} \u2068#${op.input.number}\u2069`;
   }
 }
 
@@ -241,6 +245,9 @@ export function refusalText(reason: string | undefined, lang: Lang): string | un
   const t = unsentCopy[lang];
   if (reason === "needs_earlier") return t.needsEarlier;
   if (reason === "maybe_saved") return t.maybeSaved;
+  if (reason === "hawala_number_taken") return hawalaCopy[lang].duplicate;
+  if (reason === "hawala_conflict") return hawalaCopy[lang].changed;
+  if (reason === "transaction_forbidden") return hawalaCopy[lang].access;
   if (/^(balance_changed|settlement_|person_changed)/.test(reason ?? "")) return t.balanceChanged;
   if (/^(not_member|vault_unknown|visibility_restricted|device_removed)$/.test(reason ?? ""))
     return t.noAccess;

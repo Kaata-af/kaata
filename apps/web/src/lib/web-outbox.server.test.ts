@@ -5,6 +5,8 @@
 //     VITE_BACKEND_URL=$KAATA_TEST_SERVER bun test ./src/lib/web-outbox.server.test.ts
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { withUnsentHawalas } from "../pages/workspace/hawala-journal-model";
+import { hawalaInputOf, makeHawala, type HawalaDraft, type HawalaRecord } from "./mobile-domain";
 import { fakeBrowser } from "./web-outbox.fixture";
 
 const server = process.env.KAATA_TEST_SERVER;
@@ -91,9 +93,9 @@ async function settle(rounds = 60) {
     if (!outbox.outboxItems().some((item) => ["waiting", "uncertain"].includes(item.state))) return;
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
-  throw new Error(
-    `still unsent: ${JSON.stringify(outbox.outboxItems())} ${outbox.outboxProblem()}`,
-  );
+  const left = outbox.outboxItems().filter((item) => item.state !== "sent");
+  const held = left.map((item) => outbox.heldReason(item));
+  throw new Error(`still unsent: ${JSON.stringify({ held, left })} ${outbox.outboxProblem()}`);
 }
 
 function random(seed: number) {
@@ -103,7 +105,47 @@ function random(seed: number) {
   };
 }
 
+const withoutItem = (ledger: Ledger, id: string) =>
+  outbox.projectOutbox(
+    ledger,
+    outbox.outboxItems().filter((item) => item.id !== id),
+  ).ledger;
 const show = (ledger: Ledger) => outbox.projectOutbox(ledger, outbox.outboxItems()).ledger;
+
+/** Some in the account, some in cash, some with a commission, and all in pairs. */
+function randomHawala(ledger: Ledger, next: () => number, id: string = crypto.randomUUID()) {
+  const accounts = ledger.people.filter((row) => row.archived_at == null && !row.read_only);
+  const party = (name: string) => {
+    const index = Math.floor(next() * accounts.length * 2);
+    const [account] = index < accounts.length ? accounts.splice(index, 1) : [];
+    return account
+      ? {
+          name: account.name,
+          phone: account.phone_e164 ?? "",
+          relationship_id: account.relationship_id,
+          settlement: next() < 0.7 ? ("ledger" as const) : ("cash" as const),
+        }
+      : { name, phone: "", settlement: "cash" as const };
+  };
+  const draft: HawalaDraft = {
+    id,
+    calendar: "shamsi",
+    direction: next() < 0.5 ? "sent" : "received",
+    // Few numbers, so that some are used twice.
+    number: String(100 + Math.floor(next() * 40)),
+    currency: next() < 0.7 ? "AFN" : "USD",
+    occurred_at_ms: Date.now() - Math.floor(next() * 5) * 86_400_000,
+    origin: "Kabul",
+    destination: "Herat",
+    district: "",
+    amount: String(Math.ceil(next() * 40) * 25),
+    commission: next() < 0.5 ? "5" : "",
+    deductCommission: next() < 0.5,
+    sender: party("Walk-in"),
+    recipient: party("Other walk-in"),
+  };
+  return makeHawala(draft, ["AFN", "USD"]);
+}
 
 async function randomWork(ledger: Ledger, next: () => number, steps: number) {
   const pick = <T>(rows: readonly T[]) => rows[Math.floor(next() * rows.length)] as T | undefined;
@@ -123,31 +165,46 @@ async function randomWork(ledger: Ledger, next: () => number, steps: number) {
     const action =
       !person || choice < 0.12
         ? "person"
-        : choice < 0.5
-          ? "entry"
-          : choice < 0.6
-            ? "edit"
-            : choice < 0.63
-              ? "transfer"
-              : choice < 0.67
-                ? "delete"
-                : choice < 0.72
-                  ? "rename"
-                  : choice < 0.77
-                    ? "note"
-                    : choice < 0.81
-                      ? "group"
-                      : choice < 0.86
-                        ? "assign"
-                        : choice < 0.93
-                          ? "close"
-                          : choice < 0.96
-                            ? "archive"
-                            : "restore";
+        : choice < 0.26
+          ? "hawala"
+          : choice < 0.5
+            ? "entry"
+            : choice < 0.6
+              ? "edit"
+              : choice < 0.63
+                ? "transfer"
+                : choice < 0.67
+                  ? "delete"
+                  : choice < 0.72
+                    ? "rename"
+                    : choice < 0.77
+                      ? "note"
+                      : choice < 0.81
+                        ? "group"
+                        : choice < 0.86
+                          ? "assign"
+                          : choice < 0.93
+                            ? "close"
+                            : choice < 0.96
+                              ? "archive"
+                              : "restore";
     try {
       if (action === "person") await client.createWebPerson(now, { name: `P${step}` });
       else if (action === "entry") await client.createWebEntry(now, person!, input());
-      else if (action === "edit" && entry) await client.updateWebEntry(now, entry, input());
+      else if (action === "hawala") {
+        const unsent = pick(
+          outbox
+            .outboxItems()
+            .filter(({ op, state }) => op.action === "hawala" && state === "waiting"),
+        );
+        // A third of them replace one that is not sent yet.
+        const old =
+          next() < 0.33 && unsent?.op.action === "hawala" ? unsent.op.input.id : undefined;
+        const replaces = old && unsent?.id;
+        const book = replaces ? withoutItem(ledger, replaces) : now;
+        const input = randomHawala(book, next, old);
+        await client.createWebHawala(now, input, undefined, undefined, replaces);
+      } else if (action === "edit" && entry) await client.updateWebEntry(now, entry, input());
       else if (action === "delete" && entry) await client.deleteWebEntry(now, entry);
       else if (action === "transfer") {
         const other = pick(active.filter((row) => row !== person));
@@ -232,10 +289,16 @@ for (const [index, seed] of [11, 222, 3333, 44444].entries())
       const { session, vault, stop } = await openBook(accounts[index]);
       const next = random(seed);
       let ledger = await client.getWebLedger(vault);
+      let journal: HawalaRecord[] = [];
+      const hawalas = () =>
+        withUnsentHawalas(journal, outbox.outboxItems(), vault)
+          .map(hawalaInputOf)
+          .sort((a, b) => a.id.localeCompare(b.id));
       for (let round = 0; round < 3; round++) {
         network.online = false;
         await randomWork(ledger, next, 25);
         const shownBefore = show(ledger);
+        const journalBefore = hawalas();
         network.online = true;
         // The worst connection: a third of the answers are lost, and a fifth
         // of the requests never arrive.
@@ -280,8 +343,14 @@ for (const [index, seed] of [11, 222, 3333, 44444].entries())
         });
         assert.deepEqual(still(people(shownBefore)), still(people(real)));
 
+        // Every hawala arrived once, as it was on the screen all the time.
+        assert.deepEqual(hawalas(), journalBefore);
+        const { rows } = await client.readWebHawalas(vault, 0);
+        assert.equal(new Set(rows.map((row) => row.id)).size, rows.length);
+        journal = rows.reverse();
         await outbox.dropOutboxItems(session, sent);
         assert.deepEqual(outbox.outboxItems(), []);
+        assert.deepEqual(hawalas(), journalBefore);
         ledger = real;
       }
       stop();

@@ -1,6 +1,9 @@
 import type { WebSession } from "./web-auth";
 import { loadWebCreditPolicies, type WebCreditPolicy } from "./web-credit";
+import { mergeHawalaHeads } from "./mobile-domain";
+import { keepJournalCopy, readJournalCopy } from "./web-hawala-copy";
 import {
+  readWebHawalas,
   rememberWebLedger,
   webLedgerVersion,
   type WebLedger,
@@ -9,7 +12,8 @@ import {
 import { outboxEnabled } from "./web-outbox";
 import type { WebProStatus } from "./web-pro";
 import type { WebProfile } from "./web-profile";
-import { inWebStore, limitsKey, stored } from "./web-store";
+import { hawalaSettingsKey, inWebStore, journalKey, limitsKey, stored } from "./web-store";
+import { transactionAccess } from "./web-transactions";
 import { limitedWebBook, webBookScope } from "./web-visibility";
 
 // The last answers of the server, so the workspace opens and works without
@@ -22,6 +26,7 @@ const DAY_MS = 86_400_000;
 /** No download takes this long, so an older ledger after it is no late answer. */
 const LATE_MS = 60_000;
 const LIMITS_EVERY_MS = 5 * 60_000;
+const JOURNAL_EVERY_MS = 5 * 60_000;
 
 type ProfileCopy = { key: "profile"; profile: WebProfile };
 type GoldCopy = { key: "gold"; status: WebProStatus };
@@ -82,7 +87,14 @@ export async function keepBooksCopy(session: WebSession, list: WebVaultList): Pr
     ...list.vaults
       // Only its owner can still open a deleted kaata.
       .filter((book) => !limitedWebBook(book) && (!book.archived_at_ms || book.role === "owner"))
-      .flatMap(({ vault_id: id }) => [ledgerKey(id), checkedKey(id), limitsKey(id)]),
+      .flatMap((book) => [
+        ledgerKey(book.vault_id),
+        checkedKey(book.vault_id),
+        limitsKey(book.vault_id),
+        ...(transactionAccess(book, []).visible
+          ? [journalKey(book.vault_id), hawalaSettingsKey(book.vault_id)]
+          : []),
+      ]),
   ]);
   await inWebStore(session, "copies", "readwrite", async (store) => {
     const copies = store("copies");
@@ -152,18 +164,52 @@ export async function keepLimitsCopy(session: WebSession, ledger: WebLedger): Pr
   limitsRead.set(key, Date.now());
 }
 
+export async function readLimitsCopy(
+  session: WebSession,
+  vaultID: string,
+): Promise<WebCreditPolicy[] | undefined> {
+  const copy = await inWebStore(session, "copies", "readonly", (store) =>
+    stored<LimitsCopy | undefined>(store("copies").get(limitsKey(vaultID))),
+  ).catch(() => undefined);
+  return copy?.policies;
+}
+
+const journalsRead = new Map<string, number>();
+
+/** Whoever uses hawalas can open the journal offline, also without a look at it before. */
+export async function refreshJournalCopy(session: WebSession, vaultID: string): Promise<void> {
+  if (!outboxEnabled()) return;
+  const key = `${session.install_id}:${vaultID}`;
+  if (Date.now() - (journalsRead.get(key) ?? 0) < JOURNAL_EVERY_MS) return;
+  journalsRead.set(key, Date.now());
+  try {
+    const copy = await readJournalCopy(session, vaultID);
+    const { rows, numbering, managesNumbers } = await readWebHawalas(vaultID, copy?.after ?? 0);
+    await keepJournalCopy(session, vaultID, {
+      rows: copy ? mergeHawalaHeads(copy.rows, rows) : rows,
+      after: rows.at(-1)?.revision ?? copy?.after ?? 0,
+      numbering: numbering ?? undefined,
+      managesNumbers,
+    });
+  } catch (error) {
+    journalsRead.delete(key);
+    throw error;
+  }
+}
+
 /** The server said that this person may no longer read it. */
 export async function forgetLedgerCopy(session: WebSession, vaultID: string): Promise<void> {
   limitsRead.delete(`${session.install_id}:${vaultID}`);
   await inWebStore(session, "copies", "readwrite", (store) => {
-    for (const key of [ledgerKey(vaultID), checkedKey(vaultID), limitsKey(vaultID)])
-      store("copies").delete(key);
+    for (const key of [ledgerKey, checkedKey, limitsKey, journalKey, hawalaSettingsKey])
+      store("copies").delete(key(vaultID));
   }).catch(() => {});
 }
 
 /** For when somebody turns offline work off. Unsent work stays. */
 export async function forgetCopies(session: WebSession): Promise<void> {
   limitsRead.clear();
+  journalsRead.clear();
   await inWebStore(session, "copies", "readwrite", (store) => {
     store("copies").clear();
   }).catch(() => {});

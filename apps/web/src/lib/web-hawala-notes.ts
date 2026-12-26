@@ -154,7 +154,10 @@ export function readHawalaNote(text: string, expected: Lang = "fa", about?: Hawa
 
 // A saved note, ready to be changed. The number is unknown when an older
 // server left it out and the note no longer says it.
-export function openHawalaNote(entry: WebEntry, expected: Lang) {
+export function openHawalaNote(
+  entry: Pick<WebEntry, "note" | "hawala_description">,
+  expected: Lang,
+) {
   const about = entry.hawala_description;
   const text = entry.note ?? "";
   const read = readHawalaNote(text, expected, about);

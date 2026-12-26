@@ -1,3 +1,4 @@
+import { hawalaSettlement, type HawalaInput } from "./mobile-domain";
 import { minorUnits } from "./web-balances";
 import type { WebEntry, WebLedger, WebPerson } from "./web-ledger";
 import type { WebHLC } from "./web-ledger-protocol";
@@ -10,6 +11,8 @@ export type LedgerChange = {
   relationship?: string | null;
   payload: unknown;
   hlc: WebHLC;
+  /** What the journal says about an entry of a hawala. */
+  hawala?: HawalaInput;
 };
 
 type Payload = Record<string, unknown>;
@@ -219,6 +222,19 @@ function major(minor: bigint): string {
   return `${minor < 0n ? "-" : ""}${digits.slice(0, -2)}.${digits.slice(-2)}`;
 }
 
+function describe(row: HawalaInput): WebEntry["hawala_description"] {
+  const { sender, recipient, destination, district, number } = row;
+  return {
+    sender: sender.name,
+    recipient: recipient.name,
+    sender_account: hawalaSettlement(sender) === "ledger",
+    recipient_account: hawalaSettlement(recipient) === "ledger",
+    ...(destination ? { destination } : {}),
+    ...(district ? { district } : {}),
+    number,
+  };
+}
+
 const signed = (entry: WebEntry) =>
   entry.is_deleted || entry.disputed_at != null
     ? 0n
@@ -258,6 +274,7 @@ function createEntry(
       ? { transfer_id: text("transfer_id"), transfer_side: text("transfer_side") as "from" | "to" }
       : {}),
     ...(text("hawala_id") ? { hawala_id: text("hawala_id") } : {}),
+    ...(change.hawala ? { hawala_description: describe(change.hawala) } : {}),
     ...(payload.bill_balance && !payload.hawala_id ? { bill_balance: true } : {}),
   };
   if (person.read_only_reason === "shared_tab") {

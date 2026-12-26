@@ -45,6 +45,31 @@ function reports(rows: HawalaRecord[]) {
   return { journal, cash };
 }
 
+test("the journal marks what has not arrived, what was refused and a number used twice", () => {
+  const unsent = { id: crypto.randomUUID(), state: "waiting", deferred: false };
+  const html = (more: object) => reports([{ ...row, ...more } as HawalaRecord]).journal;
+  assert.doesNotMatch(html({}), /Not sent yet|Not accepted/);
+  assert.match(html({ unsent }), /Not sent yet/);
+  assert.match(html({ unsent: { ...unsent, state: "refused" } }), /Not accepted/);
+  const view = journalView([row], allHawalas, "", "");
+  const twice = renderToStaticMarkup(
+    <I18nProvider>
+      <HawalaHistory
+        view={view}
+        route=""
+        limit={10}
+        settings={null}
+        repeated={new Set([row.id])}
+        onRoute={() => {}}
+        onOpen={() => {}}
+        more={() => {}}
+        reset={() => {}}
+      />
+    </I18nProvider>,
+  );
+  assert.match(twice, /Number used twice/);
+});
+
 test("the journal shows what the accounts say about a hawala, once for the same words", () => {
   const list = (words: [string, string][]) =>
     renderToStaticMarkup(

@@ -88,9 +88,9 @@ into 30 refusals because the server was updated.
 
 One IndexedDB database per account (`web-store.ts`, `web-copies.ts`): vault list,
 profile, Gold state with its end date, and the last ledger answer per kaata with
-its ETag. Still to come: module choice, the hawala, stock, sales and cash rows
-with their cursors, and the settings the pages need (hawala numbering and slip,
-credit limits, rates with their time).
+its ETag, the credit limits, and the hawala journal with its cursor, numbering
+and slip settings. Still to come: module choice, the stock, sales and cash rows
+with their cursors, and the rates with their time.
 
 - Reads show the saved copy first and then ask the server.
 - The ledger answer gets an ETag, a hash of its body. An unchanged ledger costs a
@@ -314,6 +314,26 @@ Built. The code is in `lib/hawala-queue.ts` (the rows) and `lib/hawala-sync.ts`
 which uses a real SQLite database and a pretend server with the rules of
 `internal/sync/hawala.go`.
 
+### Web
+
+Built, behind the same switch as the rest. A hawala is one item of the outbox
+(`action: "hawala"` in `web-operations.ts`, `pushHawala()` in `web-outbox.ts`).
+The page joins them to the journal in `withUnsentHawalas()`; only rows that count
+go into totals, cash and the CSV.
+
+- **Journal copy** (`web-hawala-copy.ts`): read first when the page opens, and
+  refreshed every five minutes while the kaata is open, so it is there even if
+  nobody opened the hawala page today. A device that never downloaded it says so
+  and records nothing, because it does not know the next number.
+- **Edit hawala** on an unsent one saves a new item in place of the first. The
+  first is held back while its form is open (`holdOutboxItem`), so the old version
+  is not sent meanwhile. One that may already be on the server cannot be edited.
+- **A refused one** offers "Record again", under a new id. A customer that is
+  archived or shared by now has to be chosen again.
+- **Settled meanwhile:** the entries are signed again under the same hawala id.
+- Corrections, cancellations, the history and the note of a confirmed hawala need
+  internet, and the page says so.
+
 ## Letting it go live safely
 
 - A push to `main` is live for real shops. A switch in the browser decides
@@ -358,7 +378,8 @@ Run it after every change to `web-outbox.ts`, `web-operations.ts`,
 1. Server changes 1 to 5, and 404 for missing files. Built.
 2. Web: saved copies, outbox and `projectOutbox()` for customers and tallies,
    transfers, settling and archiving. Built, waiting for Matee to try it.
-3. Phone hawala. Built, not tried on a phone yet. Web hawala uses the same rules.
+3. Hawala. On the phone built, not tried on one yet. On the web built, waiting for
+   Matee to try it.
 4. Service worker, manifest, "new version".
 5. Sales, stock and cash book on the web, then shared tallies.
 6. Remaining phone parts from the audit.

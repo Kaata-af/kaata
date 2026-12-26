@@ -1,5 +1,7 @@
 import {
   canonicalGroupIds,
+  hawalaPayloads,
+  hawalaSettlement,
   isValidGroupName,
   KAATA_UUID_NAMESPACE,
   normalizeGroupName,
@@ -12,6 +14,7 @@ import {
 } from "./mobile-domain";
 import { getWebSession } from "./web-auth";
 import { balanceMap } from "./web-balances";
+import { hawalaNoteKey, type HawalaNotes } from "./web-hawala-notes";
 import type { WebCustomerGroup, WebEntry, WebEntryInput, WebLedger, WebPerson } from "./web-ledger";
 import {
   canonicalWebJSON,
@@ -20,7 +23,7 @@ import {
   WebLedgerError,
   type WebHLC,
 } from "./web-ledger-protocol";
-import { closedThrough, reviewWebTransfer } from "./web-transfer";
+import { closedThrough, isTransferAccount, reviewWebTransfer } from "./web-transfer";
 import type { WebLedgerPermission } from "./web-visibility";
 
 // What a person did, in plain data. The same steps turn it into ledger events
@@ -55,7 +58,8 @@ export type WebOperation =
   | { action: "entry-create"; person: PersonRef; input: WebEntryInput }
   | { action: "entry-edit"; entry: EntryRef; input: WebEntryInput }
   | { action: "entries-delete"; entries: EntryRef[] }
-  | { action: "transfer"; draft: TransferDraft; from: PersonRef; to: PersonRef };
+  | { action: "transfer"; draft: TransferDraft; from: PersonRef; to: PersonRef }
+  | { action: "hawala"; input: HawalaInput; people: PersonRef[]; notes?: HawalaNotes };
 
 export type EventDraft = { type: string; target: string; relationship?: string; payload: unknown };
 export type BuiltOperation = {
@@ -122,6 +126,7 @@ export function operationPermission(op: WebOperation): WebLedgerPermission {
       return "group.manage";
     case "entry-create":
     case "transfer":
+    case "hawala":
       return "entry.create";
     case "entries-delete":
       return "entry.delete";
@@ -132,6 +137,7 @@ export function operationPermission(op: WebOperation): WebLedgerPermission {
 export function operationPeople(op: WebOperation): string[] {
   switch (op.action) {
     case "people-archive":
+    case "hawala":
       return op.people.map((person) => person.relationship_id);
     case "entry-edit":
       return [op.entry.relationship_id];
@@ -230,6 +236,8 @@ export function buildOperation(
       };
     case "transfer":
       return transfer(fresh, op, ctx);
+    case "hawala":
+      return recordHawala(fresh, op, ctx);
   }
 }
 
@@ -751,4 +759,44 @@ function transfer(fresh: WebLedger, op: Op<"transfer">, ctx: BuildContext): Buil
     };
   });
   return { result: transferID, drafts };
+}
+
+export const staleHawala = () => new WebLedgerError("Review the hawala again.", "stale_hawala");
+
+function recordHawala(fresh: WebLedger, op: Op<"hawala">, ctx: BuildContext): BuiltOperation {
+  if (!ctx.saved && !fresh.enabled_currencies.includes(op.input.currency)) throw staleHawala();
+  // This computer's clock was ahead then, and somebody corrected it since.
+  const ahead = ctx.saved && op.input.occurred_at_ms > ctx.now + 86_400_000;
+  const input = ahead ? { ...op.input, occurred_at_ms: ctx.now } : op.input;
+  let recordedAt = ctx.now;
+  const users = new Set<string>();
+  for (const party of [input.sender, input.recipient]) {
+    if (!party.relationship_id) continue;
+    const account = writablePerson(fresh, party.relationship_id);
+    const chosen = op.people.find((row) => row.relationship_id === party.relationship_id);
+    if (
+      !isTransferAccount(account) ||
+      account.user_id !== chosen?.user_id ||
+      users.has(account.user_id)
+    )
+      throw staleHawala();
+    users.add(account.user_id);
+    if (hawalaSettlement(party) === "ledger")
+      recordedAt = Math.max(recordedAt, closedThrough(account, input.currency) + 1);
+  }
+  let count = 0;
+  const postings = hawalaPayloads(input, () => ctx.id(`posting:${count++}`), recordedAt);
+  return {
+    result: input.id,
+    hawala: input,
+    drafts: postings.map((payload) => ({
+      type: "entry_created",
+      target: payload.entry_id,
+      relationship: payload.relationship_id,
+      payload: {
+        ...payload,
+        note: op.notes?.[hawalaNoteKey(payload.relationship_id, payload.currency)] ?? payload.note,
+      },
+    })),
+  };
 }

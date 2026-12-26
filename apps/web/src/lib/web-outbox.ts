@@ -1,4 +1,5 @@
 import { getWebSession, isSameWebSession, WebApiError, type WebSession } from "./web-auth";
+import { fromMinorUnits } from "../../../mobile/lib/money";
 import { minorUnits } from "./web-balances";
 import {
   readWebBrowserValue,
@@ -7,6 +8,7 @@ import {
 } from "./web-browser-storage";
 import { effectiveWebCreditPolicy, type WebCreditPolicy } from "./web-credit";
 import {
+  findWebHawala,
   getWebLedger,
   prepareWebSigning,
   pushWebOperation,
@@ -17,6 +19,7 @@ import {
   type WebEntryInput,
   type WebLedger,
 } from "./web-ledger";
+import { addToJournalCopy } from "./web-hawala-copy";
 import { canonicalWebJSON, WebLedgerError } from "./web-ledger-protocol";
 import {
   buildContext,
@@ -24,11 +27,20 @@ import {
   needsLatestLedger,
   operationPeople,
   operationPermission,
+  staleHawala,
+  type BuiltOperation,
   type EventDraft,
   type WebOperation,
 } from "./web-operations";
 import { applyLedgerChanges, type LedgerChange } from "./web-projection";
-import { canonicalGroupIds, uuidv5 } from "./mobile-domain";
+import {
+  canonicalGroupIds,
+  hawalaRecord,
+  sameHawalaInput,
+  uuidv5,
+  type HawalaInput,
+  type HawalaRecord,
+} from "./mobile-domain";
 import { canStoreOffline, inWebStore, limitsKey, stored } from "./web-store";
 import { closedThrough } from "./web-transfer";
 import { canActInWebBook, limitedWebBook } from "./web-visibility";
@@ -62,6 +74,10 @@ export type OutboxItem = {
   state: "waiting" | "uncertain" | "sent" | "refused";
   /** The signed events, exactly as they were sent. They are never signed again. */
   events?: SignedPushEvent[];
+  /** The hawala as it was sent with them. */
+  hawala?: HawalaInput;
+  /** The hawala as the server saved it. */
+  record?: HawalaRecord;
   /** How often it was built again after the kaata had moved on. */
   attempt?: number;
   /** A strict credit limit covers it, so it counts only once the server agrees. */
@@ -192,14 +208,21 @@ async function remove(session: WebSession, chosen: readonly OutboxItem[]) {
   announce(gone.filter((item) => item.state !== "sent").map((item) => item.id));
 }
 
-async function put(session: WebSession, changed: readonly OutboxItem[]) {
-  await inWebStore(session, "outbox", "readwrite", (store) => {
-    for (const item of changed) store("outbox").put(item);
+/** Answers with false if one of them was removed or replaced in the meantime. */
+async function put(session: WebSession, changed: readonly OutboxItem[]): Promise<boolean> {
+  const gone = new Set<string>();
+  await inWebStore(session, "outbox", "readwrite", async (store) => {
+    for (const item of changed) {
+      const row = await stored<OutboxItem | undefined>(store("outbox").get(item.n));
+      if (row?.id === item.id) store("outbox").put(item);
+      else gone.add(item.id);
+    }
   });
   const next = new Map(changed.map((item) => [item.id, item]));
-  items = items.map((item) => next.get(item.id) ?? item);
+  items = items.filter((item) => !gone.has(item.id)).map((item) => next.get(item.id) ?? item);
   publish();
   announce();
+  return !gone.size;
 }
 
 const live = (item: OutboxItem) => item.state === "waiting" || item.state === "uncertain";
@@ -243,7 +266,8 @@ export function projectOutbox(
 }
 
 function itemChanges(ledger: WebLedger, item: OutboxItem): LedgerChange[] | undefined {
-  const saved = item.events?.map(eventChange);
+  const hawala = item.op.action === "hawala" ? (item.hawala ?? item.op.input) : undefined;
+  const saved = item.events?.map((event) => ({ ...eventChange(event), hawala }));
   // New rows are recognised by their id. A change to an older row counts only
   // while that row is still what the person changed.
   if (saved?.every((change) => NEW_ROW.test(change.type))) return saved;
@@ -256,6 +280,7 @@ function itemChanges(ledger: WebLedger, item: OutboxItem): LedgerChange[] | unde
         ...draft,
         event_id: eventID(item, draft),
         hlc: { pms: item.made_at_ms, l: index, did: "" },
+        hawala,
       }))
     );
   } catch {
@@ -317,6 +342,13 @@ function aboutOperation(ledger: WebLedger, op: WebOperation): OutboxItem["about"
       amounts: [{ type: "payment", amount: String(fromAmount), currency: fromCurrency }],
     };
   }
+  if (op.action === "hawala") {
+    const { sender, recipient, amount_minor, currency } = op.input;
+    return {
+      names: [sender.name, recipient.name],
+      amounts: [{ type: "payment", amount: String(fromMinorUnits(amount_minor)), currency }],
+    };
+  }
   if (op.action !== "entries-delete") return { names, amounts: [] };
   const gone = op.entries.map((entry) => entry.id);
   return {
@@ -344,8 +376,8 @@ async function planItem(
   // Work that cannot be signed later must not be accepted now.
   await prepareWebSigning(session, ledger);
   const id = crypto.randomUUID();
-  const { drafts, result } = buildOperation(ledger, op, buildContext(id, undefined, saved));
-  if (!drafts.length) return { result };
+  const { drafts, result, hawala } = buildOperation(ledger, op, buildContext(id, undefined, saved));
+  if (!drafts.length && !hawala) return { result };
   const wanted = references(op);
   const deferred = await underStrictLimit(session, ledger, drafts);
   const item: Omit<OutboxItem, "n"> = {
@@ -429,29 +461,40 @@ const notStored = () =>
 
 /**
  * Keeps what the person did, and shows it. While there is internet it waits a
- * moment for the answer, so a refusal still appears in the form.
+ * moment for the answer, so a refusal still appears in the form. An item that
+ * was never saved can be replaced in the same step.
  */
-export async function queueOperation(ledger: WebLedger, op: WebOperation): Promise<string> {
+export async function queueOperation(
+  ledger: WebLedger,
+  op: WebOperation,
+  replaces?: string,
+): Promise<string> {
   const session = getWebSession();
   const { result, item } = await planItem(session, ledger, op);
   if (!item) return result;
+  const old = items.find((row) => row.id === replaces);
   let n: number;
   try {
-    n = Number(
-      await inWebStore(session!, "outbox", "readwrite", (store) =>
-        stored(store("outbox").add(item)),
-      ),
-    );
-  } catch {
-    throw notStored();
+    n = await inWebStore(session!, "outbox", "readwrite", async (store) => {
+      if (replaces) {
+        const row = old && (await stored<OutboxItem | undefined>(store("outbox").get(old.n)));
+        // It may have been sent while the form was open.
+        if (row?.id !== replaces || !/^(waiting|refused)$/.test(row.state)) throw staleHawala();
+        store("outbox").delete(row.n);
+      }
+      return Number(await stored(store("outbox").add(item)));
+    });
+  } catch (error) {
+    throw error instanceof WebLedgerError ? error : notStored();
   }
-  items = [...items, { ...item, n }];
+  items = [...items.filter((row) => row.id !== replaces), { ...item, n }];
   publish();
-  announce();
-  const refused = await sentAtOnce(item.id);
+  announce(replaces ? [replaces] : []);
+  const refused = await sentAtOnce(item.id, true);
   if (refused) {
-    // The form is still open and says why. Nothing else has to remember it.
-    await remove(session!, [refused]);
+    // The form is still open and says why. Only what was on the list before
+    // the form opened stays there.
+    if (!replaces) await remove(session!, [refused]);
     publish();
     throw refusal(refused);
   }
@@ -468,17 +511,38 @@ function refusal(item: OutboxItem): unknown {
   return cause ?? new WebLedgerRejection("Kaata refused this change.", item.reason ?? "");
 }
 
+// Forms that still wait for the server. Whoever takes the id out decides: the
+// form closes, or the sender refuses the work and the form says so.
+const forms = new Set<string>();
+
+// Work that somebody is changing right now. The old version must not leave.
+const editing = new Set<string>();
+
+/** Keeps unsent work here until the returned function is called. */
+export function holdOutboxItem(id: string): () => void {
+  editing.add(id);
+  return () => {
+    editing.delete(id);
+    void sendOutbox();
+  };
+}
+
 /** Sends it now. Answers with the item if the server refuses it within a moment. */
-async function sentAtOnce(id: string): Promise<OutboxItem | undefined> {
+async function sentAtOnce(id: string, form = false): Promise<OutboxItem | undefined> {
+  if (form && navigator.onLine) forms.add(id);
   void sendOutbox();
   const answer = navigator.onLine ? await answered(id) : undefined;
+  forms.delete(id);
   return answer?.state === "refused" ? answer : undefined;
 }
 
 function answered(id: string): Promise<OutboxItem | undefined> {
+  const form = forms.has(id);
   return new Promise((resolve) => {
     let stop = () => {};
-    const timer = setTimeout(() => finish(undefined), ANSWER_WAIT_MS);
+    const timer = setTimeout(() => {
+      if (!form || forms.delete(id)) finish(undefined);
+    }, ANSWER_WAIT_MS);
     const finish = (item: OutboxItem | undefined) => {
       clearTimeout(timer);
       stop();
@@ -561,6 +625,10 @@ async function drain(session: WebSession) {
     if (!isSameWebSession(getWebSession(), session)) return;
     const item = nextItem(items, waiting);
     if (!item) break;
+    if (editing.has(item.id)) {
+      waiting.set(item.id, "");
+      continue;
+    }
     const closed = books.get(item.vault);
     if (closed !== undefined) {
       waiting.set(item.id, closed);
@@ -624,25 +692,25 @@ async function sendItem(
     } else {
       const known = ledgers.get(item.vault);
       const fresh = known && !needsLatestLedger(item.op) ? known : await getWebLedger(item.vault);
+      let built: BuiltOperation | undefined;
       const signed = await signWebOperation(
         session,
         fresh,
         operationPermission(item.op),
-        (ledger) =>
-          buildOperation(ledger, item.op, buildContext(item.id, undefined, true)).drafts.map(
-            (draft) => ({
-              ...draft,
-              eventID: eventID(item, draft),
-            }),
-          ),
+        (ledger) => {
+          built = buildOperation(ledger, item.op, buildContext(item.id, undefined, true));
+          return built.drafts.map((draft) => ({ ...draft, eventID: eventID(item, draft) }));
+        },
       );
       ledgers.set(item.vault, signed.ledger);
       item = { ...item, events: signed.events, state: "uncertain" };
+      if (built?.hawala) item.hawala = built.hawala;
       // From here on the server may have it, whatever happens to this page.
-      await put(session, [item]);
+      if (!(await put(session, [item]))) return;
     }
     const events = item.events!;
-    if (events.length) await pushWebOperation(session, item.vault, events);
+    if (item.hawala) item = { ...item, record: await pushHawala(session, item) };
+    else if (events.length) await pushWebOperation(session, item.vault, events);
     const ledger = ledgers.get(item.vault);
     if (ledger && events.length)
       ledgers.set(item.vault, {
@@ -658,11 +726,13 @@ async function sendItem(
     if (verdict.do === "hold" && !answer) return verdict;
     // The server recognises a repeat by itself. This is the second look before
     // an amount leaves the balance: its row may be there already.
-    if (tried && verdict.reason !== "maybe_saved") {
+    if ((tried && verdict.reason !== "maybe_saved") || verdict.reason === "hawala_conflict") {
       const latest = await getWebLedger(item.vault).catch(() => undefined);
       if (!latest) return { do: "stop", problem: "network" };
-      if (hasArrived(latest, item)) {
-        await put(session, [{ ...item, state: "sent" }]);
+      const record = await inJournal(item);
+      if (record === undefined) return { do: "stop", problem: "network" };
+      if (record || hasArrived(latest, item)) {
+        await put(session, [{ ...item, state: "sent", ...(record ? { record } : {}) }]);
         return;
       }
     }
@@ -678,6 +748,40 @@ async function sendItem(
     ledgers.delete(item.vault);
     await put(session, startOver(item));
     return undefined;
+  }
+}
+
+// Somebody else can have used the number in the meantime. The form says so while
+// it is open. Later the slip may be in the customer's hand, so the number stays,
+// and both hawalas show that it is used twice.
+async function pushHawala(session: WebSession, item: OutboxItem) {
+  const { id, vault, events = [], hawala } = item;
+  const send = (offline: boolean) => pushWebOperation(session, vault, events, hawala, offline);
+  let record: HawalaRecord | undefined;
+  if (forms.has(id))
+    try {
+      record = await send(false);
+    } catch (error) {
+      const taken = error instanceof WebApiError && error.code === "hawala_number_taken";
+      if (!taken || forms.delete(id)) throw error;
+    }
+  record ??= await send(true);
+  if (record) await addToJournalCopy(session, vault, record).catch(() => {});
+  return record;
+}
+
+/** This hawala as the journal has it, or null. Undefined while nobody can tell. */
+async function inJournal({ vault, hawala }: OutboxItem): Promise<HawalaRecord | null | undefined> {
+  if (!hawala) return null;
+  try {
+    const versions = await findWebHawala(vault, hawala.id);
+    return versions.length && sameHawalaInput(versions[0], hawala)
+      ? hawalaRecord(versions.at(-1))
+      : null;
+  } catch (error) {
+    return error instanceof WebApiError && error.code === "transaction_forbidden"
+      ? null
+      : undefined;
   }
 }
 
@@ -741,8 +845,11 @@ function assertStillFits(ledger: WebLedger, item: OutboxItem) {
     if (event_type !== "entry_created") continue;
     const { currency, recorded_at_ms: recordedAt } = payload as Record<string, unknown>;
     const person = ledger.people.find((row) => row.relationship_id === relationship_id);
-    if (person && Number(recordedAt) <= closedThrough(person, String(currency)))
-      throw new WebLedgerError("This account was settled in the meantime.", "settlement_changed");
+    if (!person || Number(recordedAt) > closedThrough(person, String(currency))) continue;
+    const text = "This account was settled in the meantime.";
+    // The server takes a hawala id once, so this one can be signed again.
+    if (item.hawala) throw new WebLedgerRejection(text, "settlement_changed");
+    throw new WebLedgerError(text, "settlement_changed");
   }
 }
 
@@ -771,6 +878,9 @@ function startOver(item: OutboxItem): OutboxItem[] {
 const FINAL_REFUSAL =
   /^(credit_limit_exceeded|insufficient_role|invalid_(payload|currency)|seq_conflict|bill_required|shared_tally_required|tally_note_contact_unavailable|person_shared_active|settlement_(empty|not_zero)|transfer_(conflict|immutable|required|requires_private_accounts))$/;
 
+const HAWALA_REFUSAL =
+  /^(hawala_conflict|hawala_number_taken|invalid_hawala|transaction_forbidden)$/;
+
 // The table in docs/offline.md. Nothing is refused because an answer is
 // missing, or because a newer server says something this page does not know.
 export function judge(error: unknown, tried: boolean): Verdict {
@@ -782,6 +892,7 @@ export function judge(error: unknown, tried: boolean): Verdict {
   if (error instanceof WebApiError) {
     if (error.status === 426) return { do: "stop", problem: "reload" };
     if (error.status === 401) return { do: "stop", problem: "session_expired" };
+    if (HAWALA_REFUSAL.test(error.code)) return { do: "refuse", reason: error.code };
     if (["vault_archived", "membership_unverified"].includes(error.code))
       return { do: "hold", reason: error.code, book: true };
     if (
@@ -829,7 +940,9 @@ async function refuse(session: WebSession, item: OutboxItem, reason: string) {
 /** Forgets work that the server said no to, or that waits without being saved. */
 export async function removeOutboxItem(session: WebSession, id: string) {
   const item = items.find((row) => row.id === id);
-  if (!item || (item.state !== "refused" && heldReason(item) === undefined)) return;
+  if (!item) return;
+  const unsent = item.state === "waiting" && item.op.action === "hawala";
+  if (!unsent && item.state !== "refused" && heldReason(item) === undefined) return;
   const gone = new Set([id]);
   // Later work that waits for it cannot be saved without it.
   for (const later of items)

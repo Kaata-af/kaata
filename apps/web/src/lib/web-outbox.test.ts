@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import { IDBDatabase as Database } from "fake-indexeddb";
+import type { HawalaDraft, HawalaRecord } from "./mobile-domain";
 import type { WebLedger } from "./web-ledger";
 import { fakeBrowser } from "./web-outbox.fixture";
 
@@ -10,6 +11,9 @@ let client: typeof import("./web-ledger");
 let outbox: typeof import("./web-outbox");
 let store: typeof import("./web-store");
 let copies: typeof import("./web-copies");
+let domain: typeof import("./mobile-domain");
+let journal: typeof import("./web-hawala-copy");
+let model: typeof import("../pages/workspace/hawala-journal-model");
 
 const owner = crypto.randomUUID();
 let vault: string;
@@ -18,7 +22,9 @@ let stop = () => {};
 /** The bodies the server got, in order. */
 let pushes: { route: string; body: string; ids: string[]; types: string[] }[];
 /** What it answers to the next pushes. The default is to accept. */
-let answers: ((ids: string[]) => Response | "lost")[];
+let answers: ((ids: string[]) => Response | "lost" | "saved, but lost")[];
+/** The journal of the server. */
+let hawalas: HawalaRecord[];
 /** A kaata that was deleted on the server. */
 let deleted: string | undefined;
 
@@ -40,20 +46,38 @@ async function server(url: string, init?: RequestInit): Promise<Response> {
       ? Response.json({ error_code: "vault_archived" }, { status: 403 })
       : Response.json({ ...ledger, vault_id: searchParams.get("vault_id") });
   if (route === "/v1/auth/signout") return Response.json({});
+  const id = /\/hawalas\/([^/]+)\/history$/.exec(route)?.[1];
+  if (id) {
+    const [found] = hawalas.filter((row) => row.id === id);
+    const version = { ...found, action: "create", actor: "", recorded_at_ms: 1, reason: "" };
+    return Response.json({ records: found ? [version] : [] });
+  }
+  if (route.endsWith("/hawalas")) {
+    const after = Number(searchParams.get("after"));
+    return Response.json({
+      records: hawalas.filter((row) => row.revision > after),
+      has_more: false,
+    });
+  }
   const body = JSON.parse(String(init?.body));
   const ids = body.events.map((event: { event_id: string }) => event.event_id);
   const types = body.events.map((event: { event_type: string }) => event.event_type);
   pushes.push({ route, body: String(init?.body), ids, types });
   const answer = answers.shift()?.(ids);
+  if (answer && answer !== "lost" && answer !== "saved, but lost") return answer;
   if (answer === "lost") throw new TypeError("lost answer");
-  return (
-    answer ??
-    Response.json({
-      accepted: ids.map((event_id: string) => ({ event_id })),
-      duplicates: [],
-      rejected: [],
-    })
-  );
+  let hawala: HawalaRecord | undefined;
+  if (body.hawala) {
+    hawala = { ...body.hawala, revision: hawalas.length + 1 } as HawalaRecord;
+    hawalas.push(hawala);
+  }
+  if (answer) throw new TypeError("lost answer");
+  return Response.json({
+    accepted: ids.map((event_id: string) => ({ event_id })),
+    duplicates: [],
+    rejected: [],
+    hawala,
+  });
 }
 
 async function signIn(accountID: string) {
@@ -85,6 +109,9 @@ before(async () => {
   outbox = await import("./web-outbox");
   store = await import("./web-store");
   copies = await import("./web-copies");
+  domain = await import("./mobile-domain");
+  journal = await import("./web-hawala-copy");
+  model = await import("../pages/workspace/hawala-journal-model");
   Date.now = () => realNow() + ahead;
 });
 after(() => {
@@ -103,6 +130,7 @@ beforeEach(async () => {
   Object.assign(browser.network, { online: true, fetch: server });
   pushes = [];
   answers = [];
+  hawalas = [];
   deleted = undefined;
   ahead = 0;
   vault = crypto.randomUUID();
@@ -557,6 +585,171 @@ test("a browser that cannot keep work still saves online", async () => {
   }
   assert.equal(pushes.length, 1);
   assert.deepEqual(outbox.outboxItems(), []);
+});
+
+/** From a customer's account to a walk-in who gets cash, unless told otherwise. */
+const slip = (changes: Partial<HawalaDraft> = {}) =>
+  domain.makeHawala(
+    {
+      id: crypto.randomUUID(),
+      calendar: "shamsi",
+      direction: "sent",
+      number: "101",
+      currency: "AFN",
+      occurred_at_ms: Date.now(),
+      origin: "Kabul",
+      destination: "Herat",
+      district: "",
+      amount: "1000",
+      commission: "50",
+      sender: {
+        name: ledger.people[0].name,
+        phone: "",
+        relationship_id: ledger.people[0].relationship_id,
+        settlement: "ledger",
+      },
+      recipient: { name: "Karim", phone: "", settlement: "cash" },
+      ...changes,
+    } as HawalaDraft,
+    ["AFN"],
+  );
+const walkIn = { name: "Omid", phone: "", settlement: "cash" as const };
+const rows = () => model.withUnsentHawalas(hawalas, outbox.outboxItems(), vault);
+const bodies = () => pushes.map((push) => JSON.parse(push.body));
+
+test("a hawala recorded offline is in the account, the journal and the cash at once", async () => {
+  offline();
+  const input = slip();
+  assert.equal(await client.createWebHawala(shown(), input), input.id);
+  const [entry] = shown().entries;
+  assert.equal(entry.hawala_id, input.id);
+  assert.equal(entry.hawala_description?.number, "101");
+  assert.equal(Number(entry.amount_afn), 1000);
+  const [row] = rows();
+  assert.equal(row.unsent?.state, "waiting");
+  assert.ok(model.hawalaCounts(row));
+  assert.equal(model.journalView(rows(), model.allHawalas, "", "2026-01-01").totals.length, 1);
+  await online();
+  assert.equal(pushes[0].route, "/v1/sync/hawala");
+  // The slip may be in the customer's hand, so the number stays as it is.
+  assert.equal(bodies()[0].offline, true);
+  assert.deepEqual(bodies()[0].hawala, JSON.parse(JSON.stringify(input)));
+  assert.deepEqual(states(), ["sent"]);
+  assert.equal(rows().length, 1);
+  assert.equal(rows()[0].unsent, undefined);
+  assert.equal(rows()[0].revision, 1);
+});
+
+test("while the form is open, a number that is taken shows there", async () => {
+  answers = [status(409, "hawala_number_taken")];
+  await assert.rejects(client.createWebHawala(shown(), slip()), { code: "hawala_number_taken" });
+  assert.equal(bodies()[0].offline, undefined);
+  assert.deepEqual(outbox.outboxItems(), []);
+  // Nobody waits any more, so it goes with the number on the slip.
+  offline();
+  await client.createWebHawala(shown(), slip());
+  await online();
+  assert.equal(bodies()[1].offline, true);
+  assert.deepEqual(states(), ["sent"]);
+});
+
+test("a hawala whose answer got lost is found in the journal", async () => {
+  answers = [() => "saved, but lost", status(409, "hawala_conflict")];
+  const input = slip({ sender: walkIn });
+  await client.createWebHawala(shown(), input);
+  assert.deepEqual(states(), ["uncertain"]);
+  // It may be there already, so nobody can take it back here.
+  const { id } = outbox.outboxItems()[0];
+  await outbox.removeOutboxItem(auth.getWebSession()!, id);
+  await assert.rejects(client.createWebHawala(shown(), input, undefined, undefined, id), {
+    code: "stale_hawala",
+  });
+  await outbox.sendOutbox();
+  assert.deepEqual(states(), ["sent"]);
+  assert.equal(new Set(pushes.map((push) => JSON.stringify(JSON.parse(push.body).events))).size, 1);
+  assert.equal(hawalas.length, 1);
+  assert.equal(rows()[0].revision, 1);
+});
+
+test("an unsent hawala changes in one step, and never leaves while it is open", async () => {
+  offline();
+  const input = slip();
+  await client.createWebHawala(shown(), input);
+  const first = outbox.outboxItems()[0].id;
+  const release = outbox.holdOutboxItem(first);
+  await tally(1, "5");
+  await online();
+  assert.deepEqual(states(), ["waiting", "sent"]);
+  assert.deepEqual(
+    pushes.map((push) => push.types),
+    [["entry_created"]],
+  );
+  const smaller = { ...input, amount_minor: 90000 };
+  await client.createWebHawala(shown(), smaller, undefined, undefined, first);
+  release();
+  await outbox.sendOutbox();
+  assert.deepEqual(states(), ["sent", "sent"]);
+  assert.equal(hawalas.length, 1);
+  assert.equal(hawalas[0].amount_minor, 90000);
+  assert.deepEqual(amounts().sort(), [5, 900]);
+});
+
+test("a refused hawala stays on the list until it is recorded again", async () => {
+  offline();
+  const input = slip();
+  await client.createWebHawala(shown(), input);
+  answers = [refuse("credit_limit_exceeded"), refuse("credit_limit_exceeded")];
+  await online();
+  assert.deepEqual(states(), ["credit_limit_exceeded"]);
+  assert.equal(shown().entries.length, 0);
+  assert.equal(model.hawalaCounts(rows()[0]), false);
+  const again = (amount: number) =>
+    client.createWebHawala(
+      shown(),
+      { ...input, amount_minor: amount },
+      undefined,
+      undefined,
+      outbox.outboxItems()[0].id,
+    );
+  await assert.rejects(again(80000), { code: "credit_limit_exceeded" });
+  assert.equal(rows().length, 1);
+  assert.equal(rows()[0].amount_minor, 80000);
+  await again(50000);
+  assert.deepEqual(states(), ["sent"]);
+  assert.deepEqual(amounts(), [500]);
+  // Every attempt had ids of its own.
+  assert.equal(new Set(pushes.flatMap((push) => push.ids)).size, 3);
+});
+
+test("a hawala is signed again after its account was settled", async () => {
+  answers = [lost];
+  await client.createWebHawala(shown(), slip());
+  assert.deepEqual(states(), ["uncertain"]);
+  const settled = { settled_through: { AFN: Date.now() + 5 } };
+  ledger = { ...ledger, people: [{ ...ledger.people[0], ...settled }, ledger.people[1]] };
+  await outbox.sendOutbox();
+  assert.deepEqual(states(), ["sent"]);
+  assert.equal(hawalas.length, 1);
+  assert.notDeepEqual(pushes[0].ids, pushes[1].ids);
+  assert.ok(bodies()[1].events[0].payload.recorded_at_ms > settled.settled_through.AFN);
+});
+
+test("the copy of the journal keeps every row up to its cursor", async () => {
+  const session = auth.getWebSession()!;
+  const row = (number: string, revision: number): HawalaRecord => ({
+    ...slip({ number }),
+    revision,
+  });
+  hawalas = [row("1", 1), row("2", 2)];
+  await copies.refreshJournalCopy(session, vault);
+  assert.equal((await journal.readJournalCopy(session, vault))?.after, 2);
+  // An answer to a save says nothing about the revisions before it.
+  const later = row("4", 4);
+  await journal.addToJournalCopy(session, vault, later);
+  const kept = await journal.readJournalCopy(session, vault);
+  assert.deepEqual([kept?.after, kept?.rows.length], [2, 3]);
+  await copies.forgetLedgerCopy(session, vault);
+  assert.equal(await journal.readJournalCopy(session, vault), undefined);
 });
 
 test("only a clear answer refuses work", () => {

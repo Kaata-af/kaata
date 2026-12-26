@@ -25,7 +25,10 @@ export function HawalaCash({
 }: {
   ledger: WebLedger;
   online: boolean;
-  journal: Pick<ReturnType<typeof useHawalaRows>, "rows" | "error" | "reload">;
+  journal: Pick<
+    ReturnType<typeof useHawalaRows>,
+    "rows" | "error" | "reload" | "keeps" | "missing"
+  >;
   onDenied: () => void;
   onOpen?: (id: string) => void;
 }) {
@@ -34,6 +37,7 @@ export function HawalaCash({
   const dates = transactionsCopy[lang];
   const today = localDateValue();
   const { rows, error, reload } = journal;
+  const offline = journal.keeps && !!rows && error === "failed";
   const { settings } = useHawalaSettings(ledger.vault_id, online, onDenied);
   const [filters, setFilters] = useState(allHawalas);
   const [limit, setLimit] = useState(pageSize);
@@ -49,24 +53,29 @@ export function HawalaCash({
     setFilters((old) => ({ ...old, ...changes }));
     setLimit(pageSize);
   }
-  if (error)
-    return (
-      <Notice error>
-        {t[error]}{" "}
-        <button type="button" className="workspace-button" disabled={!online} onClick={reload}>
-          {t.retry}
-        </button>
-      </Notice>
-    );
+  const problem = error && (
+    <Notice error={!offline}>
+      {offline ? t.offline : t[error]}{" "}
+      <button type="button" className="workspace-button" disabled={!online} onClick={reload}>
+        {t.retry}
+      </button>
+    </Notice>
+  );
+  if (problem && !offline) return problem;
+  if (journal.missing) return <Notice>{t.notDownloaded}</Notice>;
   if (!rows) return online ? <ReportLoading label={t.loading} /> : null;
   if (!view.currencies.length)
     return (
-      <div className="workspace-list">
-        <Empty icon="transfer" title={dates.noHawalaCash} body={dates.hawalaHint} />
-      </div>
+      <>
+        {problem}
+        <div className="workspace-list">
+          <Empty icon="transfer" title={dates.noHawalaCash} body={dates.hawalaHint} />
+        </div>
+      </>
     );
   return (
     <>
+      {problem}
       <HawalaFilters
         cashbook
         filters={effective}
