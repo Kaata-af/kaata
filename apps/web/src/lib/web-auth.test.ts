@@ -28,6 +28,7 @@ import {
   type WebSession,
 } from "./web-auth";
 import { BACKEND_URL } from "../env";
+import { setOfflineSwitch } from "./web-offline";
 
 const originalFetch = globalThis.fetch;
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -405,6 +406,28 @@ test("a stale 401 cannot erase a silently renewed credential, and expired saved 
     JSON.stringify(session("expired", "account", Date.now() - 1000)),
   );
   assert.equal(getWebSession(), null);
+});
+
+test("with offline work on, only the server ends a session, not this computer's clock", async () => {
+  const old = session("old", "account", Date.now() - 1000);
+  storage.set("kaata_web_session_v2", JSON.stringify(old));
+  assert.equal(getWebSession(), null);
+  setOfflineSwitch(true);
+  try {
+    storage.set("kaata_web_session_v2", JSON.stringify(old));
+    assert.deepEqual(getWebSession(), old);
+    globalThis.fetch = (async () => {
+      throw new TypeError("Failed to fetch");
+    }) as unknown as typeof fetch;
+    await assert.rejects(webRequest("/v1/vaults"), { code: "network" });
+    assert.deepEqual(getWebSession(), old, "no internet changes nothing");
+    globalThis.fetch = (async () =>
+      Response.json({ error: "expired" }, { status: 401 })) as unknown as typeof fetch;
+    await assert.rejects(webRequest("/v1/vaults"), { status: 401 });
+    assert.equal(getWebSession(), null);
+  } finally {
+    setOfflineSwitch(false);
+  }
 });
 
 test("each explicit login gets a new web install; provider credentials are never stored", async () => {

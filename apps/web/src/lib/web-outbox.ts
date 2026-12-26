@@ -1,11 +1,6 @@
 import { getWebSession, isSameWebSession, WebApiError, type WebSession } from "./web-auth";
 import { fromMinorUnits } from "../../../mobile/lib/money";
 import { minorUnits } from "./web-balances";
-import {
-  readWebBrowserValue,
-  removeWebBrowserValue,
-  writeWebBrowserValue,
-} from "./web-browser-storage";
 import { effectiveWebCreditPolicy, type WebCreditPolicy } from "./web-credit";
 import {
   findWebHawala,
@@ -41,6 +36,7 @@ import {
   type HawalaInput,
   type HawalaRecord,
 } from "./mobile-domain";
+import { offlineSwitch, setOfflineSwitch } from "./web-offline";
 import { canStoreOffline, inWebStore, limitsKey, stored } from "./web-store";
 import { closedThrough } from "./web-transfer";
 import { canActInWebBook, limitedWebBook } from "./web-visibility";
@@ -85,7 +81,6 @@ export type OutboxItem = {
   reason?: string;
 };
 
-const SWITCH_KEY = "kaata_web_offline_v1";
 const ANSWER_WAIT_MS = 4_000;
 const PAUSES_MS = [5_000, 10_000, 20_000, 40_000, 60_000];
 const MAX_ATTEMPTS = 3;
@@ -93,16 +88,11 @@ const NEW_ROW = /^(entry_created|person_added|group_created)$/;
 
 /** Decides only whether new work goes into the outbox. What is there is always sent. */
 export function outboxEnabled(): boolean {
-  try {
-    return readWebBrowserValue(SWITCH_KEY) === "1" && canStoreOffline();
-  } catch {
-    return false;
-  }
+  return offlineSwitch() && canStoreOffline();
 }
 
 export function enableOutbox(on: boolean) {
-  if (on) writeWebBrowserValue(SWITCH_KEY, "1");
-  else removeWebBrowserValue(SWITCH_KEY);
+  setOfflineSwitch(on);
   publish();
 }
 

@@ -16,6 +16,11 @@ const en = {
   clock: "This device’s date or time is wrong. Correct it, and Kaata sends your changes.",
   update: "Kaata was updated. Reload the page to send your changes.",
   reload: "Reload",
+  newVersion: "A new version of Kaata is ready.",
+  notOpened: "This part did not open",
+  notOpenedHelp:
+    "Kaata was updated, or there is no internet. Save what you are writing, then reload the page.",
+  week: "This browser deletes unsent work if you do not open Kaata for seven days.",
   storage: "This browser cannot keep your changes right now. Free some space, or close other tabs.",
   notSent: "Not sent yet",
   title: "Changes not sent yet",
@@ -73,6 +78,11 @@ const fa: Copy = {
   clock: "تاریخ یا ساعت این دستگاه درست نیست. آن را درست کنید تا کاتا تغییرهای شما را بفرستد.",
   update: "کاتا تازه شده است. برای فرستادن تغییرها، صفحه را دوباره باز کنید.",
   reload: "بازکردن دوباره",
+  newVersion: "نسخۀ تازۀ کاتا آماده است.",
+  notOpened: "این بخش باز نشد",
+  notOpenedHelp:
+    "کاتا تازه شده یا انترنت قطع است. اول کار خود را ذخیره کنید، بعد صفحه را دوباره باز کنید.",
+  week: "اگر هفت روز کاتا را باز نکنید، این مرورگر کارهای فرستاده‌نشده را پاک می‌کند.",
   storage:
     "این مرورگر فعلاً نمی‌تواند تغییرهای شما را نگه دارد. کمی جا خالی کنید یا صفحه‌های دیگر را ببندید.",
   notSent: "هنوز فرستاده نشده",
@@ -128,6 +138,11 @@ const ps: Copy = {
   clock: "د دې وسیلې نېټه یا وخت سم نه دی. سم یې کړئ، بیا به کاټه ستاسو بدلونونه ولېږي.",
   update: "کاټه نوې شوې ده. د بدلونونو د لېږلو لپاره پاڼه بیا پرانیزئ.",
   reload: "بیا پرانیستل",
+  newVersion: "د کاټې نوې نسخه چمتو ده.",
+  notOpened: "دا برخه پرانیستل نه شوه",
+  notOpenedHelp:
+    "کاټه نوې شوې یا انټرنېټ نشته. لومړی خپل کار خوندي کړئ، وروسته پاڼه له سره پرانیزئ.",
+  week: "که اووه ورځې کاټه پرانه نیزئ، دا براوزر نالېږل شوی کار پاکوي.",
   storage: "دا براوزر اوس ستاسو بدلونونه نه شي ساتلی. لږ ځای خالي کړئ یا نورې پاڼې وتړئ.",
   notSent: "لا نه دی لېږل شوی",
   title: "نالېږل شوي بدلونونه",

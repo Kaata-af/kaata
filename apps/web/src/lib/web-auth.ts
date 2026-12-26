@@ -1,6 +1,7 @@
 import { BACKEND_URL } from "../env";
 import { dropAccountSteps } from "./web-account-steps";
 import { isDirectoryID } from "./web-routes";
+import { offlineSwitch } from "./web-offline";
 import { clearSharedInvitation } from "./web-shared-invite";
 import {
   readWebBrowserValue,
@@ -88,9 +89,14 @@ export function isSameWebSession(
   );
 }
 
+// Nobody can sign in again without internet, and a computer's clock can be wrong.
+// With offline work on, only the server ends a session. Until it answers, the
+// saved books stay open.
+const sessionClock = () => (offlineSwitch() ? 0 : Date.now());
+
 // This only checks the local cache's shape/expiry. Every request is authorized
 // by the server, which verifies the signature and the current credential epoch.
-export function parseWebSession(raw: string | null, now = Date.now()): WebSession | null {
+export function parseWebSession(raw: string | null, now = sessionClock()): WebSession | null {
   if (!raw) return null;
   try {
     const value = JSON.parse(raw) as WebSession;

@@ -6,6 +6,7 @@ import { hawalaCopy } from "../../lib/mobile-domain";
 import type { AccountSettingsSection } from "../../lib/web-routes";
 import { AccountNumberCard, DeleteAccountCard, UsernameCard } from "./AccountGeneral";
 import { AppearanceCards } from "./AppearanceChoice";
+import { LaterPart } from "./AppUpdate";
 import { inventoryCopy } from "./inventory-copy";
 import { OwnProfileActivity } from "./OwnProfileActivity";
 import { webProfileCopy } from "./web-profile-copy";
@@ -58,9 +59,11 @@ export function AccountPages({
     const opening = <ProfileLoad loading failed={false} online={online} onRetry={flow.load} />;
     if (!security) return opening;
     return (
-      <Suspense fallback={opening}>
-        <AccountSecurity session={flow.session} online={online} />
-      </Suspense>
+      <LaterPart>
+        <Suspense fallback={opening}>
+          <AccountSecurity session={flow.session} online={online} />
+        </Suspense>
+      </LaterPart>
     );
   }
   if (!profile)

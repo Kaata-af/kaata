@@ -1,5 +1,6 @@
 import { Clock } from "lucide-react";
 import { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
+import { askToKeepStorage, forgetsAfterAWeek } from "../../lib/app-worker";
 import { useI18n } from "../../lib/i18n";
 import { metalUnitLabel } from "../../lib/mobile-domain";
 import { signOut, type WebSession } from "../../lib/web-auth";
@@ -16,6 +17,7 @@ import {
   subscribeOutbox,
   type OutboxItem,
 } from "../../lib/web-outbox";
+import { ReloadButton } from "./AppUpdate";
 import { workspaceCopy } from "./copy";
 import { FormDialog } from "./FormDialog";
 import { eventTime, minorUnits, money } from "./model";
@@ -91,6 +93,9 @@ export function UnsentNotices({
   const stuck = !!problem && problem !== "network";
   const cut = keeps && !reachable;
   const late = waiting.length > 0 && (!reachable || stuck || Date.now() >= quietUntil);
+  useEffect(() => {
+    if (late) askToKeepStorage();
+  }, [late]);
   const view = (label: string) => (
     <button type="button" className="workspace-button" onClick={onOpen}>
       {label}
@@ -111,18 +116,11 @@ export function UnsentNotices({
             : null}
           {waiting.length > 0 && (
             <>
-              {unsentCount(waiting.length, lang, "waiting")} {view(t.view)}
+              {unsentCount(waiting.length, lang, "waiting")} {forgetsAfterAWeek() && `${t.week} `}
+              {view(t.view)}
             </>
           )}
-          {problem === "reload" && (
-            <button
-              type="button"
-              className="workspace-button"
-              onClick={() => window.location.reload()}
-            >
-              {t.reload}
-            </button>
-          )}
+          {problem === "reload" && <ReloadButton />}
           {problem === "signing_key_missing" && (
             // Without a question: the work stays here for the same person.
             <button type="button" className="workspace-button" onClick={signOut}>

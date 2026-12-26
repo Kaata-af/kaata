@@ -84,6 +84,7 @@ import {
   unsentWork,
 } from "../../lib/web-outbox";
 import { leaveWeb, UnsentWorkError } from "../../lib/web-store";
+import { NewVersionNotice } from "./AppUpdate";
 import { UnsentNotices, UnsentRows, UnsentWorkDialog, useOutbox } from "./UnsentWork";
 import { unsentCopy } from "./unsent-copy";
 import { LedgerRefresh } from "./ledger-refresh";
@@ -1348,6 +1349,7 @@ export default function LedgerWorkspace({
   };
   const notices = (
     <>
+      <NewVersionNotice />
       <UnsentNotices
         online={online}
         reachable={online && reachable}

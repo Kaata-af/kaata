@@ -1,6 +1,8 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { StaticRouter } from "react-router-dom";
+import { appFiles } from "./app-files";
 import { AppOpening } from "./components/AppOpening";
 import { appearanceScript } from "./lib/appearance";
 import { I18nProvider, pageWords } from "./lib/i18n";
@@ -55,11 +57,33 @@ const opening = renderToStaticMarkup(
     <AppOpening />
   </I18nProvider>,
 );
+const workspace = shell
+  .replace(scheme, () => `${scheme}<script>${appearanceScript}</script>`)
+  .replace(root, () => `<div id="root">${opening}</div>`);
+
+// The worker keeps this page and its files in browsers that work offline. False
+// sends one instead that deletes them and removes itself, for the case that the
+// saved page ever has to go.
+const KEEP_APP = true;
+const files = appFiles(JSON.parse(readFileSync("dist/chunks.json", "utf8")));
+rmSync("dist/chunks.json");
+// The Caddyfile is part of it, because the page is kept with its headers.
+const version = createHash("sha256")
+  .update([workspace, ...files, readFileSync("Caddyfile", "utf8")].join("\n"))
+  .update(readFileSync("dist/logo.png"))
+  .digest("hex")
+  .slice(0, 16);
 writeFileSync(
   "dist/_workspace.html",
-  shell
-    .replace(scheme, () => `${scheme}<script>${appearanceScript}</script>`)
-    .replace(root, () => `<div id="root">${opening}</div>`),
+  workspace.replace(scheme, () => `${scheme}<meta name="kaata-version" content="${version}" />`),
+);
+writeFileSync(
+  "dist/app-sw.js",
+  KEEP_APP
+    ? readFileSync("src/app-sw.js", "utf8")
+        .replace('"__VERSION__"', () => JSON.stringify(version))
+        .replace("__FILES__", () => JSON.stringify(files, null, 2))
+    : readFileSync("src/app-sw-off.js", "utf8"),
 );
 
 const pages = [

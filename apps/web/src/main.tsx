@@ -22,6 +22,7 @@ import "@fontsource/vazirmatn/700.css";
 import { App } from "./App";
 import { MobileHesabPay } from "./pages/MobileHesabPay";
 import { openAddress, Site } from "./Site";
+import { openNewestVersion, reloadNewest } from "./lib/app-worker";
 import { showAppearance } from "./lib/appearance";
 import { useI18n } from "./lib/i18n";
 import { contactHref } from "./lib/whatsapp";
@@ -39,7 +40,18 @@ if (alreadyRetriedChunk) {
   window.history.replaceState(window.history.state, "", retryUrl.href);
 }
 
+// A reload would delete what somebody is writing in the workspace, and without
+// internet it would close it. There LaterPart in AppUpdate.tsx offers it instead.
+const FIELDS = ":is(input, textarea):not([type=search], [type=checkbox], [type=radio])";
+function mustStayOpen() {
+  if (!document.querySelector(".workspace")) return false;
+  if (!navigator.onLine || document.querySelector("dialog[open]")) return true;
+  const fields = document.querySelectorAll<HTMLInputElement>(`.workspace ${FIELDS}`);
+  return [...fields].some((field) => field.value !== "");
+}
+
 window.addEventListener("vite:preloadError", (event) => {
+  if (mustStayOpen()) return;
   event.preventDefault();
   if (alreadyRetriedChunk) return;
 
@@ -91,7 +103,7 @@ function AppErrorFallback() {
         <div className="mt-6 flex flex-wrap items-center justify-center gap-4">
           <button
             className="min-h-11 rounded-full bg-primary px-5 text-sm font-medium text-primary-foreground hover:bg-primary/85 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-            onClick={() => window.location.reload()}
+            onClick={() => void reloadNewest()}
             type="button"
           >
             {copy.refresh}
@@ -137,14 +149,17 @@ if (mobilePayment) {
   document.documentElement.dir = mobilePayment.lang === "en" ? "ltr" : "rtl";
   document.title = "Kaata Gold";
   root.render(<MobileHesabPay payment={mobilePayment} />);
-} else if (openAddress()) {
-  root.render(
-    <StrictMode>
-      <Site>
-        <AppErrorBoundary>
-          <App />
-        </AppErrorBoundary>
-      </Site>
-    </StrictMode>,
-  );
+} else {
+  void openNewestVersion().then((open) => {
+    if (!open || !openAddress()) return;
+    root.render(
+      <StrictMode>
+        <Site>
+          <AppErrorBoundary>
+            <App />
+          </AppErrorBoundary>
+        </Site>
+      </StrictMode>,
+    );
+  });
 }

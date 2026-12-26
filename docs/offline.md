@@ -1,6 +1,6 @@
 # Working without internet
 
-Status, 2026-12-26: steps 1 and 2 of "Order" are built, and step 2 is behind a
+Status, 2026-12-27: steps 1 to 4 of "Order" are built. On the web they are behind a
 switch that is off. The rest is a plan. This covers the web workspace and the
 parts of the phone app that still need internet, hawala first.
 
@@ -200,11 +200,10 @@ limit or permission refusal still appears in the form.
   names the number, with "Send now" as the main button. The count and the end of
   the session are one transaction, so no tab can save something in between. Then
   it erases the database, key and session here.
-- A session that only ran out by this computer's clock stops sending but keeps
-  the copies. Nobody can sign in without internet, so the books must stay open.
-  **Not built.** Today such a session also clears the copies
-  (`dropOtherWebStores` in `WorkspaceRoutes.tsx`, `request()` in `web-auth.ts`).
-  Step 4 needs it.
+- With the switch on, only the server ends a session, never this computer's clock
+  (`sessionClock` in `web-auth.ts`). Nobody can sign in without internet, and a
+  clock can be wrong, so the books stay open and new work waits. Once there is
+  internet the server answers 401 if the session is really over.
 - Without internet the server is told as soon as the page is online again. The
   credential stays only in the memory of the page until then.
 - A 401 from the server deletes the copies and keeps the outbox. It continues
@@ -219,25 +218,45 @@ limit or permission refusal still appears in the form.
 
 ### Opening without internet
 
-`/app-sw.js` with scope `/app` keeps the opening page and the files it needs.
+`/app-sw.js` with scope `/app` keeps the opening page and the files it needs. The
+source is `src/app-sw.js`. `src/prerender.tsx` writes the version and the file list
+into it at the end of the build (`src/app-files.ts`), and `src/lib/app-worker.ts` is
+the page's side. The files are about 1.6 MB to download, and only what changed
+is downloaded again.
 
 - The page and its files are one version. It is installed only if every file
-  answers 200 with the right content type. The saved page opens first, and the
-  worker's own update check brings the next version.
-- `/assets/*` must answer 404 for a missing file. Today it answers 200 with HTML
-  that may be kept for a year, which would leave a blank page for good.
-- It handles only page openings under `/app` and `/assets/*` on the same origin.
-  Google's script, API requests, the admin site and links under `/v`, `/t`, `/u`
-  and `/go` pass by untouched.
+  answers 200 with the right content type, and the page names that version. The
+  saved page opens first, and the browser's own check at every visit brings the
+  next version. The version also covers the `Caddyfile`, because the page is kept
+  with its headers.
+- `/assets/*` answers 404 for a missing file, never a page that a browser would keep
+  as that script for a year.
+- It handles only page openings under `/app`, `/assets/*` and the logo. Google's
+  script, API requests, the admin site, `kaata.af` itself and links under `/v`,
+  `/t`, `/u` and `/go` pass by untouched. So without internet people open Kaata
+  with a bookmark of `/app` or the icon, not with `kaata.af`.
 - It also keeps every part of the workspace and the sign-in page that loads later.
   Without them, signing out offline shows "Kaata couldn't open".
-- A new version waits and the page offers "New version, reload". The files of the
-  version before stay until no tab uses them. The automatic reload on a missing
-  file (`vite:preloadError`) must not run while a form is open.
-- A manifest makes the workspace installable, which covers the desktop icon.
-- The page asks the browser to keep its storage when the first item is waiting.
-  Safari deletes a website's storage after seven days without a visit, so Safari
-  shows a stronger warning while work is unsent.
+- **New versions.** Opening Kaata switches to the version that was downloaded during
+  the last visit, before anything is on the screen (`openNewestVersion`). A tab
+  that stays open says "A new version of Kaata is ready" after an hour, and never
+  reloads by itself. Several updates on one day would otherwise be several
+  notices. "Reload" buttons use `reloadNewest`: a plain reload shows the saved page
+  again.
+- **Old tabs.** A tab holds a browser lock with the name of its version while it is
+  open. A newer worker deletes only the files of versions without a lock.
+- **A part whose file is gone** (after an update, in a browser without the worker)
+  says so in its own place, and an open form stays (`LaterPart`). The automatic
+  reload (`vite:preloadError`) runs only when nobody is writing.
+- **People can now use an old page for weeks.** The server must keep answering the
+  requests of older pages, as it does for older apps. 426 with "Reload" is the way
+  to end that for one request.
+- A manifest makes the workspace installable, which covers the desktop icon. The
+  page adds it only with the switch on.
+- The page asks the browser to keep its storage when work stays unsent. Safari, and
+  every browser on an iPhone, deletes a website's storage after seven days without
+  a visit, unless it was added to the home screen. There the notice about unsent
+  work says so.
 
 ## Hawala
 
@@ -365,7 +384,8 @@ go into totals, cash and the CSV.
   it. The sender and the "Not sent" list always run, with the switch on or off.
   The way back is to turn the switch off, never to remove that code: otherwise
   unsent work is stranded and people enter it twice.
-- A worker that only unregisters itself is kept ready.
+- A worker that deletes the saved page and removes itself is kept ready
+  (`src/app-sw-off.js`). Set `KEEP_APP` to `false` in `src/prerender.tsx` and push.
 - Tests:
   - random work done offline and then sent gives the same ledger as the same work
     done online, against the real server code;
@@ -404,6 +424,6 @@ Run it after every change to `web-outbox.ts`, `web-operations.ts`,
    transfers, settling and archiving. Built, waiting for Matee to try it.
 3. Hawala. On the phone built, not tried on one yet. On the web built, waiting for
    Matee to try it.
-4. Service worker, manifest, "new version".
+4. Service worker, manifest, "new version". Built, waiting for Matee to try it.
 5. Sales, stock and cash book on the web, then shared tallies.
 6. Remaining phone parts from the audit.

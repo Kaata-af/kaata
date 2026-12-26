@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { BrandLogo } from "../../components/BrandLogo";
 import { AppOpening } from "../../components/AppOpening";
@@ -9,9 +9,12 @@ import {
   type WebAppleCallback,
 } from "../../lib/web-apple";
 import { getWebSession, WEB_SESSION_EVENT } from "../../lib/web-auth";
+import { offlineSwitch, watchOfflineSwitch } from "../../lib/web-offline";
+import { removeAppWorker, startAppWorker } from "../../lib/app-worker";
+import { LaterPart } from "./AppUpdate";
 import { goldSearch } from "./gold-view";
 import { WebProfileGate } from "./WebProfile";
-import { dropOtherWebStores } from "../../lib/web-store";
+import { canStoreOffline, dropOtherWebStores } from "../../lib/web-store";
 import { captureSharedInvitation } from "../../lib/web-shared-invite";
 import {
   ACCOUNT_SETTINGS_PATHS,
@@ -146,6 +149,13 @@ export default function WorkspaceRoutes() {
   // The books of whoever used this browser before must not stay on it.
   useEffect(() => void dropOtherWebStores(session?.account_id), [session?.account_id]);
 
+  // The sign-in page is part of it: signing out has to work without internet.
+  const offlineWork = useSyncExternalStore(watchOfflineSwitch, offlineSwitch);
+  useEffect(() => {
+    if (offlineWork && canStoreOffline()) return startAppWorker();
+    void removeAppWorker();
+  }, [offlineWork]);
+
   // Download the UI in parallel with the profile request. Only the admitted
   // workspace mounts the ledger and starts reading customer data.
   useEffect(() => {
@@ -231,12 +241,20 @@ export default function WorkspaceRoutes() {
           >
             {subscription && (
               // Loading billing must keep the ledger's layout and scroll position.
-              <Suspense fallback={null}>
-                <Subscription
-                  session={session}
-                  returnPath={locked && !activeSettings ? WEB_ROUTES.workspace : background}
-                />
-              </Suspense>
+              <LaterPart
+                onClose={() =>
+                  navigate(locked && !activeSettings ? WEB_ROUTES.workspace : background, {
+                    replace: true,
+                  })
+                }
+              >
+                <Suspense fallback={null}>
+                  <Subscription
+                    session={session}
+                    returnPath={locked && !activeSettings ? WEB_ROUTES.workspace : background}
+                  />
+                </Suspense>
+              </LaterPart>
             )}
           </Ledger>
         </WebProfileGate>
