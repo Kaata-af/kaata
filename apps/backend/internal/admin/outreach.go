@@ -268,6 +268,9 @@ type OutreachContact struct {
 	Outreach    OutreachState       `json:"outreach"`
 	Converted   bool                `json:"converted"`
 	FollowUpDue bool                `json:"follow_up_due"`
+	// CustomerMessagedAt is the last chat opened from a customer page. It also
+	// turns never_messaged off, so Open next does not write to them again.
+	CustomerMessagedAt string `json:"customer_messaged_at"`
 }
 
 type OutreachCounts struct {
@@ -1562,6 +1565,12 @@ func (s *Service) GetOutreach(ctx context.Context) (OutreachResult, error) {
 		}
 	}
 
+	// Numbers the operator already wrote to from a customer page.
+	messaged, err := readMessagedPhones(ctx, tx)
+	if err != nil {
+		return out, err
+	}
+
 	// CUSTOMER numbers: every listing of every folded vault. The same pass
 	// lists each folded vault as a book: exactly the vaults left after the
 	// operator filter and the exclusions, so a book is listed iff its data
@@ -1652,6 +1661,10 @@ func (s *Service) GetOutreach(ctx context.Context) (OutreachResult, error) {
 			c.Outreach = row.state
 		} else {
 			c.Outreach = OutreachState{Phone: ph, Status: "new", NeverMessaged: true, Touches: []OutreachTouch{}}
+		}
+		if at, ok := messaged[ph]; ok {
+			c.CustomerMessagedAt = isoTime(&at)
+			c.Outreach.NeverMessaged = false
 		}
 		var installedAt *time.Time
 		if sg != nil {
