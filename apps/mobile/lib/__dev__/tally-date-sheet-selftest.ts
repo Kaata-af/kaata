@@ -645,6 +645,12 @@ for (const calendar of ["gregorian", "jalali", "qamari"] as Calendar[])
     const keys = typedDates.typedDate(far, calendar).replace(/\D/g, "");
     enter(keys.slice(0, 6));
     assert.deepEqual(picks, [], "half a date changes nothing");
+    assert.ok(
+      nodes(hooks.tree).some((n: any) =>
+        String(n.props?.children).startsWith("person.date.typeAll"),
+      ),
+      "and says that numbers are missing",
+    );
     assert.equal(alert(), undefined);
     input().onBlur();
     render();

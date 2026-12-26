@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { Input } from "../../components/ui/input";
 import { useI18n } from "../../lib/i18n";
 import { getWebSession, isSameWebSession } from "../../lib/web-auth";
 import {
@@ -8,6 +7,7 @@ import {
   type WebDueReminder,
   type WebTab,
 } from "../../lib/web-tabs";
+import { DateTimeField } from "./DateField";
 import { localDateValue, localTimeValue } from "./model";
 import { sharedTalliesCopy } from "./shared-tallies-copy";
 import { claimSharedDueOffer, sharedDueTimestamp } from "./shared-tallies-model";
@@ -226,22 +226,17 @@ export function SharedDueReminder({
       <h4>{c.dueTitle}</h4>
       <p className="shared-notice">{c.dueHelp}</p>
       {notificationHelp && <p className="shared-notice">{notificationHelp}</p>}
-      <label>
-        {c.date}
-        <Input
-          type="datetime-local"
-          dir="ltr"
-          required
-          autoFocus
-          min={`${localDateValue()}T${localTimeValue()}`}
-          disabled={disabled || stale}
-          value={draft.value}
-          onChange={(event) => {
-            setDraft({ ...draft, value: event.target.value });
-            setInvalid(false);
-          }}
-        />
-      </label>
+      <DateTimeField
+        required
+        autoFocus
+        min={localDateValue()}
+        disabled={disabled || stale}
+        value={draft.value}
+        onChange={(value) => {
+          setDraft({ ...draft, value });
+          setInvalid(false);
+        }}
+      />
       {(invalid || stale) && (
         <p className="shared-error" role="alert">
           {stale ? c.dueChanged : c.dueFuture}

@@ -61,6 +61,7 @@ export function CalendarDayPicker(props: {
     setTyped(null);
     setProblem(null);
   }, [props.value, props.calendar]);
+  const example = ltrIsolate(digits(typedDate(today, props.calendar)));
   const choose = (text: string) => {
     const day = parseTypedDate(text, props.calendar);
     if (day == null) return setProblem("typeInvalid");
@@ -98,16 +99,21 @@ export function CalendarDayPicker(props: {
           onSubmitEditing={finish}
         />
       </View>
-      {problem && (
+      {problem ? (
         <Text
-          style={[styles.problem, textDir(props.isRTL)]}
+          style={[styles.hint, styles.problem, textDir(props.isRTL)]}
           accessibilityRole="alert"
           accessibilityLiveRegion="polite"
         >
-          {t(`person.date.${problem}`, {
-            example: ltrIsolate(digits(typedDate(today, props.calendar))),
-          })}
+          {t(`person.date.${problem}`, { example })}
         </Text>
+      ) : (
+        // Nothing is chosen before the last number, so say that some are missing.
+        !!typed && (
+          <Text style={[styles.hint, textDir(props.isRTL)]}>
+            {t("person.date.typeAll", { example })}
+          </Text>
+        )
       )}
       <View style={[styles.month, rowDir(props.isRTL)]}>
         <Pressable
@@ -209,7 +215,8 @@ const styles = StyleSheet.create({
     textAlign: "center",
     writingDirection: "ltr",
   },
-  problem: { ...typography.caption, color: colors.danger, marginBottom: 4 },
+  hint: { ...typography.caption, color: colors.textMuted, marginBottom: 4 },
+  problem: { color: colors.danger },
   month: { alignItems: "center", justifyContent: "space-between" },
   monthText: {
     ...typography.body,

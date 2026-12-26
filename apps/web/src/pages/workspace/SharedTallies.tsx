@@ -10,6 +10,7 @@ import {
   type FormEvent,
 } from "react";
 import { Input } from "../../components/ui/input";
+import { DateTimeField } from "./DateField";
 import { MetalWeight } from "./MetalWeight";
 import { metalUnitLabel } from "../../lib/mobile-domain";
 import { refreshWebProDisplays, WebProAccess } from "./WebPro";
@@ -1395,16 +1396,13 @@ function SharedEntryForm({
             />
           )}
           {stock.picker}
-          <label>
-            {c.date}
-            <input
-              type="datetime-local"
-              dir="ltr"
-              required
-              value={occurred}
-              onChange={(event) => setOccurred(event.target.value)}
-            />
-          </label>
+          <DateTimeField
+            required
+            min="1970-01-01"
+            max={localDateValue()}
+            value={occurred}
+            onChange={setOccurred}
+          />
           <label>
             {c.note}
             <textarea

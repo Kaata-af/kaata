@@ -10,6 +10,7 @@ import {
 import { useI18n, type Lang } from "../../lib/i18n";
 import { metalUnitLabel } from "../../lib/mobile-domain";
 import type { WebEntry, WebLedger } from "../../lib/web-ledger";
+import { DateField } from "./DateField";
 import { EditNoteButton, EntryNote, type TransferPeers } from "./EntryNote";
 import { formatBillDate } from "../../lib/customer-dates";
 import { FilterChip, FilterMenu, SearchField } from "./ListToolbar";
@@ -46,7 +47,7 @@ const en = {
   search: "Search notes or exact amount",
   currency: "Currency",
   allCurrencies: "All currencies",
-  dates: "Dates (Gregorian)",
+  dates: "Dates",
   all: "All dates",
   today: "Today",
   last7: "Last 7 days",
@@ -55,7 +56,6 @@ const en = {
   custom: "Custom range",
   from: "From",
   to: "To",
-  gregorian: "Dates use the Gregorian calendar. Both end dates are included.",
   dateError: "Choose a valid range with the start date before or on the end date.",
   clear: "Clear filters",
   settled: "Settled",
@@ -82,16 +82,15 @@ const fa: Copy = {
   search: "جستجوی یادداشت یا مبلغ دقیق",
   currency: "واحد پول",
   allCurrencies: "تمام واحدهای پول",
-  dates: "تاریخ‌ها (میلادی)",
+  dates: "تاریخ‌ها",
   all: "تمام تاریخ‌ها",
   today: "امروز",
   last7: "۷ روز گذشته",
   last30: "۳۰ روز گذشته",
-  month: "این ماه",
+  month: "این ماه (میلادی)",
   custom: "بازهٔ دلخواه",
   from: "از",
   to: "تا",
-  gregorian: "تاریخ‌ها میلادی‌اند. روز آغاز و پایان نیز شامل می‌شوند.",
   dateError: "بازهٔ معتبری انتخاب کنید که تاریخ آغاز پس از پایان نباشد.",
   clear: "پاک کردن فیلترها",
   settled: "تصفیه‌شده",
@@ -117,16 +116,15 @@ const ps: Copy = {
   search: "یادښت یا کره اندازه ولټوئ",
   currency: "اسعار",
   allCurrencies: "ټول اسعار",
-  dates: "نېټې (میلادي)",
+  dates: "نېټې",
   all: "ټولې نېټې",
   today: "نن",
   last7: "تېرې ۷ ورځې",
   last30: "تېرې ۳۰ ورځې",
-  month: "دا میاشت",
+  month: "دا میاشت (میلادي)",
   custom: "خپله موده",
   from: "له",
   to: "تر",
-  gregorian: "نېټې میلادي دي. د پیل او پای دواړه ورځې پکې شاملې دي.",
   dateError: "سمه موده وټاکئ چې د پیل نېټه له پای وروسته نه وي.",
   clear: "چاڼونه پاک کړئ",
   settled: "تصفیه شوی",
@@ -383,27 +381,14 @@ export function EntryHistory({
                 />
                 {filters.preset === "custom" && (
                   <div className="nav-menu-dates">
-                    <label>
-                      {c.from}
-                      <input
-                        type="date"
-                        dir="ltr"
-                        value={filters.from}
-                        onChange={(event) => setFilters({ ...filters, from: event.target.value })}
-                        aria-describedby={`${id}-date-hint`}
+                    {(["from", "to"] as const).map((key) => (
+                      <DateField
+                        key={key}
+                        label={c[key]}
+                        value={filters[key]}
+                        onChange={(value) => setFilters({ ...filters, [key]: value })}
                       />
-                    </label>
-                    <label>
-                      {c.to}
-                      <input
-                        type="date"
-                        dir="ltr"
-                        value={filters.to}
-                        onChange={(event) => setFilters({ ...filters, to: event.target.value })}
-                        aria-describedby={`${id}-date-hint`}
-                      />
-                    </label>
-                    <p id={`${id}-date-hint`}>{c.gregorian}</p>
+                    ))}
                     {!range.valid && (
                       <p className="nav-menu-error" role="alert">
                         {c.dateError}

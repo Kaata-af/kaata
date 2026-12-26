@@ -18,6 +18,7 @@ import {
 } from "../../lib/web-ledger";
 import { outboxEnabled, outboxStopped, waitsForLimit } from "../../lib/web-outbox";
 import { CurrencyPicker, EnabledCurrencies } from "./CurrencySettings";
+import { DateField } from "./DateField";
 import { EntryCalculator } from "./EntryCalculator";
 import { MetalWeight } from "./MetalWeight";
 import { isFineMetal, metalUnitLabel } from "../../lib/mobile-domain";
@@ -385,19 +386,15 @@ export function WorkspaceModal({
                   )}
                 {stock.picker}
                 <div className="workspace-entry-date">
-                  <label>
-                    {c.date}
-                    <input
-                      type="date"
-                      value={date}
-                      disabled={stock.checkingLink}
-                      onChange={(event) => setDate(event.target.value)}
-                      min="1970-01-01"
-                      max={localDateValue()}
-                      required
-                    />
-                    <small>{c.dateHint}</small>
-                  </label>
+                  <DateField
+                    label={c.date}
+                    required
+                    disabled={stock.checkingLink}
+                    min="1970-01-01"
+                    max={localDateValue()}
+                    value={date}
+                    onChange={setDate}
+                  />
                   <label>
                     {c.time}
                     <input

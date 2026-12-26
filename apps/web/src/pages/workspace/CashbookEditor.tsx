@@ -19,6 +19,7 @@ import { saveCash } from "../../lib/web-record-saves";
 import { validTransactionDate } from "../../lib/web-transactions";
 import { webCashCopy } from "./cashbook-copy";
 import { workspaceCopy } from "./copy";
+import { DateField } from "./DateField";
 import { amountInput, asciiDigits, minorUnits, money, quoteRate } from "./model";
 import { AmountRate } from "./RateSuggestion";
 import { transactionsCopy } from "./transactions-copy";
@@ -335,18 +336,7 @@ export function CashbookEditor({
                 {transferCopy[lang].rate} <bdi dir="ltr">{rate}</bdi>
               </p>
             )}
-            <label>
-              {c.date}
-              <input
-                required
-                dir="ltr"
-                type="date"
-                min="1900-01-01"
-                value={date}
-                onChange={(event) => setDate(event.target.value)}
-              />
-              {lang !== "en" && <small>{c.dateHint}</small>}
-            </label>
+            <DateField label={c.date} required value={date} onChange={setDate} />
             <label>
               {c.note}
               <textarea

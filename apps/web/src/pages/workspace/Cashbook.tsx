@@ -1,7 +1,6 @@
 import {
   ArrowLeftRight,
   Calculator,
-  CalendarDays,
   ChevronLeft,
   ChevronRight,
   CircleHelp,
@@ -37,12 +36,12 @@ import { saveCash, saveSales } from "../../lib/web-record-saves";
 import {
   transactionAccess,
   transactionChange,
-  validTransactionDate,
   type Transaction,
 } from "../../lib/web-transactions";
 import { BalanceCard, OtherCurrencies } from "./BalanceOverview";
 import { CashbookEditor, type CashbookAction } from "./CashbookEditor";
 import { CashHistory } from "./CashHistory";
+import { DateButton } from "./DateField";
 import { ListFooter, listCopy } from "./ListToolbar";
 import { ActionMenu } from "./MenuSheet";
 import { ReportLoading } from "./ReportControls";
@@ -630,23 +629,20 @@ export function Cashbook({
                 >
                   <ChevronLeft />
                 </button>
-                <label className="workspace-button">
-                  <CalendarDays aria-hidden="true" />
-                  <span>
-                    {date === today && cash.today + " · "}
-                    {label(date)}
-                  </span>
-                  <input
-                    type="date"
-                    aria-label={t.date}
-                    min="1900-01-01"
-                    value={date}
-                    onChange={(event) => {
-                      if (validTransactionDate(event.target.value))
-                        show({ date: event.target.value });
-                    }}
-                  />
-                </label>
+                <DateButton
+                  label={t.date}
+                  text={
+                    <>
+                      {date === today && cash.today + " · "}
+                      {label(date)}
+                    </>
+                  }
+                  required
+                  value={date}
+                  onChange={(value) => {
+                    if (value) show({ date: value });
+                  }}
+                />
                 <button
                   type="button"
                   className="workspace-button icon-only"

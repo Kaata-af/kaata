@@ -379,11 +379,14 @@
 .inventory-pair {
   align-items: end;
 }
+.inventory-pair:has(.date-field) {
+  align-items: start;
+}
 @media (max-width: 480px) {
   .inventory-photo:not([data-thumbnail="true"]) {
     width: 64px;
   }
-  .inventory-dialog .inventory-pair:has(input[type="date"]) {
+  .inventory-dialog .inventory-pair:has(.date-field) {
     grid-template-columns: minmax(0, 1fr);
   }
 }

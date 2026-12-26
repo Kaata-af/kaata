@@ -23,6 +23,7 @@ import {
   type TransactionKind,
 } from "../../lib/web-transactions";
 import { workspaceCopy } from "./copy";
+import { DateField } from "./DateField";
 import { amountInput, localDateValue, minorUnits, money } from "./model";
 import { transactionsCopy } from "./transactions-copy";
 import { incoming } from "./transactions-model";
@@ -357,21 +358,7 @@ export function TransactionDialog({
                 onChange={(next) => setMethod(next ?? method)}
               />
             )}
-            {!linked && (
-              <label>
-                {c.date}
-                <input
-                  required
-                  dir="ltr"
-                  type="date"
-                  min="1900-01-01"
-                  max="9999-12-31"
-                  value={date}
-                  onChange={(event) => setDate(event.target.value)}
-                />
-                {lang !== "en" && <small>{c.dateHint}</small>}
-              </label>
-            )}
+            {!linked && <DateField label={c.date} required value={date} onChange={setDate} />}
             <label>
               {t.optional}
               <input

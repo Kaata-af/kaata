@@ -19,6 +19,7 @@ import {
   type Product,
 } from "../../lib/mobile-domain";
 import { workspaceCopy } from "./copy";
+import { DateField } from "./DateField";
 import { inventoryCopy } from "./inventory-copy";
 import { transactionsCopy } from "./transactions-copy";
 import { priceText, unitPrice } from "./inventory-list";
@@ -341,18 +342,13 @@ export function InventoryDialog({
                       onChange={(e) => setAmount(e.target.value)}
                     />
                   </label>
-                  <label>
-                    {c.date}
-                    <input
-                      required
-                      type="date"
-                      min="1900-01-01"
-                      max={localDateValue()}
-                      dir="ltr"
-                      value={date}
-                      onChange={(e) => setDate(e.target.value)}
-                    />
-                  </label>
+                  <DateField
+                    label={c.date}
+                    required
+                    max={localDateValue()}
+                    value={date}
+                    onChange={setDate}
+                  />
                 </div>
                 <label>
                   {t.reason}

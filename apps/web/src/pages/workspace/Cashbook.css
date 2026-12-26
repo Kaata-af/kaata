@@ -40,37 +40,16 @@
 .cash-day > button:disabled {
   background: var(--neutral-0);
 }
-.cash-day > label {
-  position: relative;
+.cash-day > .date-button {
   min-width: 0;
-  cursor: pointer;
 }
-.cash-day > label > span {
+.cash-day > .date-button > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The browser's own date field covers the readable date and opens on a tap. */
-.cash-day input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  cursor: pointer;
-  font-size: 16px;
-}
-.cash-day input::-webkit-calendar-picker-indicator {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  cursor: pointer;
-}
-.cash-day > label:has(:focus-visible) {
+.cash-day > :focus-visible {
   z-index: 1;
-  outline: 2px solid var(--neutral-600);
-  outline-offset: 2px;
 }
 .cash-currency.cash-currency {
   width: auto;

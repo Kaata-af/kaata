@@ -1,0 +1,191 @@
+/* A date to type, with a small month beside it. */
+.date-field {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+.date-field-box {
+  position: relative;
+  min-width: 0;
+}
+.date-field-box input {
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+/* The time beside it has its own button at the right end as well. */
+.date-field-box:has(> .date-field-open) label > input:not([type="checkbox"], [type="radio"]) {
+  padding-right: 38px;
+}
+.date-field > small {
+  color: var(--neutral-550);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.6;
+}
+.date-field > .date-field-problem {
+  color: var(--pay-text);
+}
+.date-field-open {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 38px;
+  border-radius: 7px;
+  color: var(--neutral-500);
+}
+.date-field-open:enabled:hover,
+.date-field-open[data-state="open"] {
+  color: var(--neutral-900);
+}
+.date-field-open:focus-visible {
+  outline: 2px solid var(--neutral-600);
+  outline-offset: -2px;
+}
+.date-field-open svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.75;
+}
+.shared-entry-form .date-field-open {
+  height: 36px;
+}
+.nav-menu-dates > .date-field {
+  gap: 4px;
+}
+.nav-menu-dates .date-field-box > label {
+  display: grid;
+  gap: 4px;
+  color: var(--neutral-600);
+  font-size: 13px;
+}
+.nav-menu-dates .date-field-box input {
+  padding-right: 32px;
+}
+.nav-menu-dates .date-field-open {
+  width: 30px;
+  height: 34px;
+}
+
+.date-panel {
+  --menu-width: 300px;
+}
+.date-panel > .date-field {
+  padding: 6px 6px 10px;
+}
+.date-panel .date-field label {
+  display: grid;
+  gap: 5px;
+  color: var(--neutral-700);
+  font-size: 13px;
+  font-weight: 500;
+}
+:is(.date-panel .date-field, .shared-entry-form .workspace-entry-date) input {
+  width: 100%;
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid var(--neutral-300);
+  border-radius: 8px;
+  color: var(--neutral-900);
+  background: var(--neutral-0);
+  font-size: 14px;
+  font-weight: 400;
+}
+.date-field input[aria-invalid="true"] {
+  border-color: var(--pay-mark);
+}
+.date-month {
+  display: grid;
+  gap: 6px;
+  padding: 2px;
+}
+.date-month-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.date-month-heading > strong {
+  color: var(--neutral-900);
+  font-size: 14px;
+  font-weight: 600;
+}
+.date-month-heading svg:dir(rtl) {
+  scale: -1 1;
+}
+.date-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+}
+.date-grid > span {
+  padding-block: 4px;
+  color: var(--neutral-500);
+  font-size: 12px;
+  text-align: center;
+}
+.date-grid > button {
+  min-height: 36px;
+  border-radius: 8px;
+  color: var(--neutral-900);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.date-grid > button:enabled:hover {
+  background: var(--neutral-100);
+}
+.date-grid > button[aria-current="date"] {
+  box-shadow: inset 0 0 0 1px var(--neutral-300);
+}
+.date-grid > button[aria-pressed="true"] {
+  color: var(--neutral-0);
+  background: var(--neutral-900);
+  font-weight: 600;
+}
+.date-grid > button:disabled {
+  color: var(--neutral-400);
+  cursor: not-allowed;
+}
+.date-month-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block-start: 4px;
+}
+
+@media (max-width: 639px) {
+  :is(.workspace-dialog, .workspace-form, .shared-entry-form) .date-field-open {
+    width: 40px;
+    height: 42px;
+  }
+  .nav-menu-dates .date-field-open {
+    height: 42px;
+  }
+  :is(.date-panel .date-field, .shared-entry-form .workspace-entry-date) input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .date-month-heading > strong {
+    font-size: 16px;
+  }
+  .date-month-heading > .workspace-icon-button {
+    width: 44px;
+    height: 44px;
+  }
+  .date-grid > button {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .date-month-foot .workspace-segments > *,
+  .date-month-foot > .workspace-button {
+    min-height: 40px;
+  }
+}
+@media (forced-colors: active) {
+  .date-grid > button[aria-pressed="true"] {
+    outline: 2px solid;
+    outline-offset: -2px;
+  }
+}

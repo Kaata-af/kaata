@@ -22,6 +22,7 @@ import {
 import { waitsForLimit } from "../../lib/web-outbox";
 import { workspaceCopy } from "./copy";
 import { creditCopy } from "./CreditPanel";
+import { DateField } from "./DateField";
 import {
   amountInput,
   defaultPersonEntryCurrency,
@@ -542,16 +543,14 @@ export function TransferDialog({
                 {todaysRate}
               </>
             )}
-            <label>
-              {c.date}
-              <input
-                type="date"
-                dir="ltr"
-                max={localDateValue()}
-                value={date}
-                onChange={(event) => setDate(event.target.value)}
-              />
-            </label>
+            <DateField
+              label={c.date}
+              required
+              min="1970-01-01"
+              max={localDateValue()}
+              value={date}
+              onChange={setDate}
+            />
             <label>
               {c.note}
               <textarea

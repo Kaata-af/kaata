@@ -13,6 +13,7 @@ import type { WebLedger, WebVault } from "../../lib/web-ledger";
 import { transactionAccess, transactionKinds, type Transaction } from "../../lib/web-transactions";
 import { BalanceCard, OtherCurrencies } from "./BalanceOverview";
 import { Cashbook, type CashPlace } from "./Cashbook";
+import { DateField } from "./DateField";
 import { FilterChip, FilterMenu, ListFooter, SearchField } from "./ListToolbar";
 import { MenuChoices } from "./MenuSheet";
 import { ProfitCard } from "./ProfitCard";
@@ -415,17 +416,12 @@ export function Transactions({
                       {filters.period === "custom" && (
                         <div className="nav-menu-dates">
                           {(["from", "to"] as const).map((key) => (
-                            <label key={key}>
-                              {t[key]}
-                              <input
-                                dir="ltr"
-                                type="date"
-                                min="1900-01-01"
-                                max="9999-12-31"
-                                value={filters[key]}
-                                onChange={(event) => updateFilters({ [key]: event.target.value })}
-                              />
-                            </label>
+                            <DateField
+                              key={key}
+                              label={t[key]}
+                              value={filters[key]}
+                              onChange={(value) => updateFilters({ [key]: value })}
+                            />
                           ))}
                           {!view && (
                             <p className="nav-menu-error" role="alert">
