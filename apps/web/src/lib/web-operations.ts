@@ -1,0 +1,752 @@
+import {
+  canonicalGroupIds,
+  isValidGroupName,
+  KAATA_UUID_NAMESPACE,
+  normalizeGroupName,
+  receiptForTally,
+  transferNote,
+  uuidv5,
+  type HawalaChange,
+  type HawalaInput,
+  type TransferDraft,
+} from "./mobile-domain";
+import { getWebSession } from "./web-auth";
+import { balanceMap } from "./web-balances";
+import type { WebCustomerGroup, WebEntry, WebEntryInput, WebLedger, WebPerson } from "./web-ledger";
+import {
+  canonicalWebJSON,
+  normalizeWebPhone,
+  parseWebEntryAmount,
+  WebLedgerError,
+  type WebHLC,
+} from "./web-ledger-protocol";
+import { reviewWebTransfer } from "./web-transfer";
+import type { WebLedgerPermission } from "./web-visibility";
+
+// What a person did, in plain data. The same steps turn it into ledger events
+// when it is shown, when it is sent, and when it is sent days later.
+
+type PersonRef = { relationship_id: string; user_id: string };
+type EntryRef = Pick<WebEntry, "id" | "relationship_id" | "current_event_id" | "receipt_method">;
+type NoteRef = PersonRef & {
+  note: string | null;
+  note_event_id?: string | null;
+  note_hlc?: WebHLC | null;
+};
+/** Each customer's balance as the person saw it, in hundredths per currency. */
+type SeenBalances = Record<string, Record<string, string>>;
+
+export type WebOperation =
+  | { action: "person-create"; name: string; phone_e164?: string | null }
+  | { action: "person-discovered"; account: string; name: string }
+  | {
+      action: "person-edit";
+      person: PersonRef & Pick<WebPerson, "name" | "phone_e164">;
+      name: string;
+      phone_e164?: string | null;
+    }
+  | { action: "people-archive"; people: PersonRef[]; seen: SeenBalances }
+  | { action: "person-restore"; person: PersonRef }
+  | { action: "person-settle"; person: PersonRef; currency: string }
+  | { action: "person-note"; person: NoteRef; note: string | null }
+  | { action: "person-groups"; person: PersonRef; previous: string[]; groups: string[] }
+  | { action: "group-save"; original: WebCustomerGroup | null; name: string }
+  | { action: "group-archive"; original: WebCustomerGroup }
+  | { action: "entry-create"; person: PersonRef; input: WebEntryInput }
+  | { action: "entry-edit"; entry: EntryRef; input: WebEntryInput }
+  | { action: "entries-delete"; entries: EntryRef[] }
+  | { action: "transfer"; draft: TransferDraft; from: PersonRef; to: PersonRef };
+
+export type EventDraft = { type: string; target: string; relationship?: string; payload: unknown };
+export type BuiltOperation = {
+  result: string;
+  drafts: EventDraft[];
+  hawala?: HawalaInput;
+  change?: HawalaChange;
+};
+export type BuildContext = {
+  /** The same name gives the same id every time, so a second build is the same work. */
+  id: (name: string) => string;
+  now: number;
+};
+
+export function buildContext(seed: string, now = Date.now()): BuildContext {
+  return { id: (name) => uuidv5(seed, name), now };
+}
+
+export function personRef({ relationship_id, user_id }: WebPerson): PersonRef {
+  return { relationship_id, user_id };
+}
+
+export function entryRef(entry: WebEntry): EntryRef {
+  return {
+    id: entry.id,
+    relationship_id: entry.relationship_id,
+    current_event_id: entry.current_event_id,
+    receipt_method: entry.receipt_method ?? null,
+  };
+}
+
+export function seenBalances(ledger: WebLedger, people: readonly PersonRef[]): SeenBalances {
+  const balances = balanceMap(ledger.entries, ledger.people);
+  return Object.fromEntries(
+    people.map(({ relationship_id: id }) => [
+      id,
+      Object.fromEntries(
+        [...(balances.get(id) ?? [])]
+          .filter(([, minor]) => minor !== 0n)
+          .map(([currency, minor]) => [currency, String(minor)]),
+      ),
+    ]),
+  );
+}
+
+export function operationPermission(op: WebOperation): WebLedgerPermission {
+  switch (op.action) {
+    case "person-create":
+    case "person-discovered":
+      return "person.add";
+    case "person-edit":
+    case "people-archive":
+    case "person-restore":
+    case "person-note":
+      return "person.edit";
+    case "person-settle":
+    case "entry-edit":
+      return "entry.amend";
+    case "person-groups":
+    case "group-save":
+    case "group-archive":
+      return "group.manage";
+    case "entry-create":
+    case "transfer":
+      return "entry.create";
+    case "entries-delete":
+      return "entry.delete";
+  }
+}
+
+/** The customers an operation is about. */
+export function operationPeople(op: WebOperation): string[] {
+  switch (op.action) {
+    case "people-archive":
+      return op.people.map((person) => person.relationship_id);
+    case "entry-edit":
+      return [op.entry.relationship_id];
+    case "entries-delete":
+      return [...new Set(op.entries.map((entry) => entry.relationship_id))];
+    case "transfer":
+      return [...new Set([op.from.relationship_id, op.to.relationship_id])];
+    case "person-create":
+    case "person-discovered":
+    case "group-save":
+    case "group-archive":
+      return [];
+    default:
+      return [op.person.relationship_id];
+  }
+}
+
+// Archiving and settling carry the ledger's own count of events, and the server
+// refuses them if anything else arrived in between.
+export function needsLatestLedger(op: WebOperation): boolean {
+  return ["people-archive", "person-restore", "person-settle"].includes(op.action);
+}
+
+export function buildOperation(
+  fresh: WebLedger,
+  op: WebOperation,
+  ctx: BuildContext,
+): BuiltOperation {
+  switch (op.action) {
+    case "person-create": {
+      const person = validatePersonInput(fresh, op.name, op.phone_e164);
+      return addPerson(ctx.id("person"), ctx.id("relationship"), person);
+    }
+    case "person-discovered": {
+      const known = discoveredWebPerson(fresh, op.account);
+      // An archived customer keeps its history, and only a person may restore it.
+      if (known?.archived_at != null)
+        throw new WebLedgerError("Restore this customer first.", "contact_archived");
+      if (known) return { result: known.relationship_id, drafts: [] };
+      return addPerson(
+        discoveredID("person", fresh, op.account),
+        discoveredID("relationship", fresh, op.account),
+        validatePersonInput(fresh, op.name, null),
+      );
+    }
+    case "person-edit":
+      return editPerson(fresh, op);
+    case "people-archive": {
+      const seen = canonicalWebJSON(seenBalances(fresh, op.people));
+      if (seen !== canonicalWebJSON(op.seen))
+        throw new WebLedgerError("The balance changed. Review it first.", "balance_changed");
+      const drafts: EventDraft[] = [];
+      for (const person of op.people)
+        drafts.push(...lifecycleDrafts(fresh, person, true, drafts.length));
+      return {
+        result: op.people.length === 1 ? op.people[0].relationship_id : fresh.vault_id,
+        drafts,
+      };
+    }
+    case "person-restore":
+      return {
+        result: op.person.relationship_id,
+        drafts: lifecycleDrafts(fresh, op.person, false),
+      };
+    case "person-settle":
+      return settlePerson(fresh, op);
+    case "person-note":
+      return notePerson(fresh, op);
+    case "person-groups":
+      return groupPerson(fresh, op);
+    case "group-save":
+      return saveGroup(fresh, op, ctx);
+    case "group-archive":
+      if (fresh.customer_groups?.find(({ id }) => id === op.original.id)?.name !== op.original.name)
+        groupChanged();
+      return {
+        result: op.original.id,
+        drafts: [{ type: "group_archived", target: op.original.id, payload: {} }],
+      };
+    case "entry-create":
+      return createEntry(fresh, op, ctx);
+    case "entry-edit":
+      return editEntry(fresh, op, ctx);
+    case "entries-delete":
+      return {
+        result: op.entries.length === 1 ? op.entries[0].id : fresh.vault_id,
+        drafts: op.entries.map((original) => {
+          const entry = writableEntry(fresh, original);
+          return {
+            type: "entry_deleted",
+            target: entry.id,
+            relationship: entry.relationship_id,
+            payload: {},
+          };
+        }),
+      };
+    case "transfer":
+      return transfer(fresh, op, ctx);
+  }
+}
+
+type Op<Action extends WebOperation["action"]> = Extract<WebOperation, { action: Action }>;
+
+function addPerson(
+  userID: string,
+  relationshipID: string,
+  person: { name: string; phone_e164: string | null },
+): BuiltOperation {
+  return {
+    result: relationshipID,
+    drafts: [
+      {
+        type: "person_added",
+        target: userID,
+        relationship: relationshipID,
+        payload: { user_id: userID, ...person, relationship_context: "peer" },
+      },
+    ],
+  };
+}
+
+// The same ids as the phone makes for somebody found on Kaata, so adding them
+// on two devices, or again after a lost reply, leaves one customer.
+function discoveredID(kind: "person" | "relationship", ledger: WebLedger, accountID: string) {
+  return uuidv5(KAATA_UUID_NAMESPACE, `discovered-${kind}:${ledger.vault_id}:${accountID}`);
+}
+
+/** The customer that was added from this person's profile, also when archived. */
+export function discoveredWebPerson(ledger: WebLedger, accountID: string): WebPerson | undefined {
+  const id = discoveredID("person", ledger, accountID);
+  return ledger.people.find((person) => person.user_id === id);
+}
+
+export function writablePerson(ledger: WebLedger, relationshipID: string): WebPerson {
+  const person = ledger.people.find((item) => item.relationship_id === relationshipID);
+  if (
+    !person ||
+    (person.read_only && !person.shared?.private_writable) ||
+    person.archived_at != null
+  )
+    throw new WebLedgerError(
+      "This account cannot receive a private tally right now.",
+      "person_read_only",
+    );
+  return person;
+}
+
+function writableEntry(ledger: WebLedger, original: EntryRef): WebEntry {
+  const entry = [...ledger.entries, ...(ledger.shared_private_entries ?? [])].find(
+    (item) => item.id === original.id,
+  );
+  if (
+    !entry ||
+    entry.is_deleted ||
+    entry.read_only ||
+    entry.transfer_id ||
+    entry.hawala_id ||
+    entry.settled_at != null
+  )
+    throw new WebLedgerError("This entry can no longer be changed.", "entry_read_only");
+  writablePerson(ledger, entry.relationship_id);
+  if (
+    entry.current_event_id !== original.current_event_id ||
+    (entry.receipt_method ?? null) !== (original.receipt_method ?? null)
+  )
+    throw new WebLedgerError(
+      "Someone changed this entry. Refresh and review it before saving.",
+      "stale_entry",
+    );
+  return entry;
+}
+
+function validatePersonInput(
+  ledger: WebLedger,
+  name: string,
+  phone: string | null | undefined,
+  exceptID?: string,
+) {
+  const trimmed = name.trim();
+  if (!trimmed || trimmed.length > 120)
+    throw new WebLedgerError("Enter a name of up to 120 characters.", "invalid_name");
+  const normalized = normalizeWebPhone(phone);
+  if (normalized && normalized === getWebSession()?.user.phone)
+    throw new WebLedgerError("Use the other person's phone number, not your own.", "self_phone");
+  if (
+    normalized &&
+    ledger.people.some(
+      (person) =>
+        person.relationship_id !== exceptID &&
+        person.archived_at == null &&
+        person.phone_e164 === normalized,
+    )
+  ) {
+    throw new WebLedgerError(
+      "This phone number already belongs to someone in this kaata.",
+      "duplicate_phone",
+    );
+  }
+  return { name: trimmed, phone_e164: normalized };
+}
+
+function editPerson(fresh: WebLedger, op: Op<"person-edit">): BuiltOperation {
+  const person = writablePerson(fresh, op.person.relationship_id);
+  if (person.name !== op.person.name || person.phone_e164 !== op.person.phone_e164)
+    throw new WebLedgerError("Someone changed this person. Refresh before saving.", "stale_person");
+  const values = validatePersonInput(fresh, op.name, op.phone_e164, person.relationship_id);
+  const drafts: EventDraft[] = [];
+  if (values.name !== person.name)
+    drafts.push({
+      type: "person_renamed",
+      target: person.user_id,
+      relationship: person.relationship_id,
+      payload: { name: values.name },
+    });
+  if (values.phone_e164 !== person.phone_e164)
+    drafts.push({
+      type: "person_phone_changed",
+      target: person.user_id,
+      relationship: person.relationship_id,
+      payload: { phone_e164: values.phone_e164 },
+    });
+  return { result: person.relationship_id, drafts };
+}
+
+export function canArchiveWebPerson(person: WebPerson): boolean {
+  if (person.archived_at != null) return false;
+  if (person.read_only_reason === "shared_tab" && !person.shared) return false;
+  return !person.shared?.tabs.some((tab) => tab.closed_at_ms == null);
+}
+
+// The server retains old invitation IDs for the next share. Only the server
+// can distinguish unused links from, for example, two offsetting tallies.
+export function onlyUnusedInvitations(person: WebPerson): boolean {
+  const shared = person.shared;
+  return (
+    person.read_only_reason === "shared_tab" &&
+    shared?.unused_invitations_only === true &&
+    shared.tabs.length > 0 &&
+    shared.tabs.every(
+      (tab) => tab.role === "a" && tab.closed_at_ms != null && tab.unjoined_invitation,
+    )
+  );
+}
+
+export function assertObservedLifecycle(ledger: WebLedger) {
+  if (ledger.observed_lifecycle !== true)
+    throw new WebLedgerError(
+      "Refresh when Kaata has finished updating.",
+      "lifecycle_upgrade_required",
+    );
+}
+
+// The server only takes this while nothing else has changed. In a batch, each
+// change moves its count on by one.
+function lifecycleDrafts(
+  fresh: WebLedger,
+  original: PersonRef,
+  archived: boolean,
+  earlier = 0,
+): EventDraft[] {
+  assertObservedLifecycle(fresh);
+  const person = fresh.people.find((item) => item.relationship_id === original.relationship_id);
+  if (!person || person.user_id !== original.user_id)
+    throw new WebLedgerError("Refresh this person's account before changing it.", "person_changed");
+  if ((person.archived_at != null) === archived) return [];
+  if (archived && !canArchiveWebPerson(person))
+    throw new WebLedgerError(
+      "Close the shared account and resolve pending tallies first.",
+      "person_shared_active",
+    );
+  return [
+    {
+      type: archived ? "person_archived" : "person_unarchived",
+      target: person.user_id,
+      relationship: person.relationship_id,
+      payload: { expected_server_seq: fresh.server_seq + earlier },
+    },
+  ];
+}
+
+export function privateSettlementEntries(ledger: WebLedger, person: WebPerson) {
+  if (person.shared?.private_writable && onlyUnusedInvitations(person))
+    return ledger.shared_private_entries ?? [];
+  if (person.read_only_reason === "shared_tab" || person.shared || person.read_only) return null;
+  return ledger.entries;
+}
+
+export function privateSettlementBoundary(
+  ledger: WebLedger,
+  person: WebPerson,
+  currency: string,
+): number {
+  const entries = privateSettlementEntries(ledger, person);
+  if (!entries)
+    throw new WebLedgerError(
+      "Settle this account from its shared history.",
+      "shared_tally_required",
+    );
+  let balance = 0n;
+  let newest = 0;
+  const previous = person.settled_through?.[currency] ?? 0;
+  for (const row of entries) {
+    if (
+      row.relationship_id !== person.relationship_id ||
+      row.currency !== currency ||
+      row.is_deleted
+    )
+      continue;
+    const amount = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(String(row.amount_afn));
+    if (!amount || row.disputed_at != null)
+      throw new WebLedgerError(
+        "Resolve outstanding tallies before settling.",
+        "settlement_changed",
+      );
+    const minor = BigInt(amount[2]) * 100n + BigInt((amount[3] ?? "").padEnd(2, "0"));
+    const negative = (amount[1] === "-") !== (row.type === "payment");
+    balance += negative ? -minor : minor;
+    const recorded = row.recorded_at_ms ?? row.created_at;
+    if (!row.read_only && row.settled_at == null && recorded > previous)
+      newest = Math.max(newest, recorded);
+  }
+  if (balance !== 0n)
+    throw new WebLedgerError("Only a zero balance can be settled.", "settlement_not_zero");
+  if (!newest) throw new WebLedgerError("There are no new tallies to settle.", "settlement_empty");
+  return newest;
+}
+
+function settlePerson(
+  fresh: WebLedger,
+  { person: original, currency }: Op<"person-settle">,
+): BuiltOperation {
+  assertObservedLifecycle(fresh);
+  const person = writablePerson(fresh, original.relationship_id);
+  if (!/^[A-Z]{3}$/.test(currency) || person.user_id !== original.user_id)
+    throw new WebLedgerError(
+      "Refresh this person's account before settling.",
+      "settlement_changed",
+    );
+  return {
+    result: person.relationship_id,
+    drafts: [
+      {
+        type: "entry_settled",
+        target: person.relationship_id,
+        relationship: person.relationship_id,
+        payload: {
+          currency,
+          settled_at_ms: privateSettlementBoundary(fresh, person, currency),
+          expected_server_seq: fresh.server_seq,
+        },
+      },
+    ],
+  };
+}
+
+function notePerson(
+  fresh: WebLedger,
+  { person: original, note }: Op<"person-note">,
+): BuiltOperation {
+  const person = fresh.people.find((row) => row.relationship_id === original.relationship_id);
+  if (
+    !person ||
+    person.archived_at != null ||
+    person.read_only_reason === "archived" ||
+    (person.read_only && person.read_only_reason !== "shared_tab")
+  )
+    throw new WebLedgerError("This person can no longer be changed.", "person_read_only");
+  if (
+    (person.note ?? null) !== original.note ||
+    (original.note_event_id !== undefined &&
+      (person.note_event_id ?? null) !== original.note_event_id) ||
+    (original.note_hlc !== undefined &&
+      canonicalWebJSON(person.note_hlc ?? null) !== canonicalWebJSON(original.note_hlc))
+  )
+    throw new WebLedgerError(
+      "Someone changed this note. Refresh and review it before saving.",
+      "stale_person_note",
+    );
+  return {
+    result: person.relationship_id,
+    drafts:
+      note === (person.note ?? null)
+        ? []
+        : [
+            {
+              type: "person_note_set",
+              target: person.relationship_id,
+              relationship: person.relationship_id,
+              payload: { note },
+            },
+          ],
+  };
+}
+
+function groupChanged(): never {
+  throw new WebLedgerError("Customer groups changed. Refresh and try again.", "group_changed");
+}
+
+function groupPerson(fresh: WebLedger, op: Op<"person-groups">): BuiltOperation {
+  const relationship = op.person.relationship_id;
+  const person = fresh.people.find((row) => row.relationship_id === relationship);
+  const groups = fresh.customer_groups;
+  const previous = canonicalWebJSON(op.previous);
+  if (
+    !person ||
+    person.archived_at != null ||
+    !groups ||
+    op.groups.some((id) => !groups.some((group) => group.id === id)) ||
+    canonicalWebJSON(canonicalGroupIds(person.group_ids ?? [])) !== previous
+  )
+    groupChanged();
+  return {
+    result: relationship,
+    drafts:
+      canonicalWebJSON(op.groups) === previous
+        ? []
+        : [
+            {
+              type: "person_group_set",
+              target: relationship,
+              relationship,
+              payload: { group_id: op.groups[0] ?? null, group_ids: op.groups },
+            },
+          ],
+  };
+}
+
+export function groupName(input: string): string {
+  const name = normalizeGroupName(input);
+  if (!isValidGroupName(name))
+    throw new WebLedgerError("Enter a group name of up to 40 characters.", "invalid_group_name");
+  return name;
+}
+
+function saveGroup(
+  fresh: WebLedger,
+  { original, name }: Op<"group-save">,
+  ctx: BuildContext,
+): BuiltOperation {
+  const groups = fresh.customer_groups;
+  if (
+    !groups ||
+    (original && groups.find((group) => group.id === original.id)?.name !== original.name)
+  )
+    groupChanged();
+  if (
+    groups.some(
+      (group) =>
+        group.id !== original?.id && group.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
+    )
+  )
+    throw new WebLedgerError("A group with this name already exists.", "duplicate_group_name");
+  const result = original?.id ?? ctx.id("group");
+  return {
+    result,
+    drafts:
+      original?.name === name
+        ? []
+        : [
+            {
+              type: original ? "group_renamed" : "group_created",
+              target: result,
+              payload: { name },
+            },
+          ],
+  };
+}
+
+function entryPayload(
+  input: Omit<WebEntryInput, "inventory" | "receipt_method">,
+  allowedCurrencies: string[],
+  now: number,
+) {
+  if (input.type !== "debt" && input.type !== "payment")
+    throw new WebLedgerError("Choose gave or received.", "invalid_entry_type");
+  if (!/^[A-Z]{3}$/.test(input.currency) || !allowedCurrencies.includes(input.currency))
+    throw new WebLedgerError("Choose one of this kaata's currencies.", "invalid_currency");
+  if (
+    !Number.isSafeInteger(input.occurred_at_ms) ||
+    input.occurred_at_ms <= 0 ||
+    input.occurred_at_ms > now + 86_400_000
+  )
+    throw new WebLedgerError("Choose a valid entry date.", "invalid_date");
+  const note = input.note?.trim() || null;
+  if (note && note.length > 500)
+    throw new WebLedgerError("Keep the note under 500 characters.", "invalid_note");
+  return {
+    type: input.type,
+    amount_afn: parseWebEntryAmount(input.amount),
+    currency: input.currency,
+    note,
+    occurred_at_ms: input.occurred_at_ms,
+  };
+}
+
+function createEntry(
+  fresh: WebLedger,
+  { person: { relationship_id: relationship }, input }: Op<"entry-create">,
+  ctx: BuildContext,
+): BuiltOperation {
+  const current = writablePerson(fresh, relationship);
+  // Settlement chapters follow recording order. A backdated business day
+  // must not place this newly authored tally inside immutable history.
+  const recordedAt = Math.max(ctx.now, (current.settled_through?.[input.currency] ?? 0) + 1);
+  const method = receiptForTally(
+    input.type,
+    input.currency,
+    !!input.inventory?.stock.length,
+    input.receipt_method,
+  );
+  const id = ctx.id("entry");
+  return {
+    result: id,
+    drafts: [
+      {
+        type: "entry_created",
+        target: id,
+        relationship,
+        payload: {
+          ...entryPayload(input, fresh.enabled_currencies, ctx.now),
+          ...(method ? { receipt_method: method } : {}),
+          entry_id: id,
+          relationship_id: relationship,
+          recorded_at_ms: recordedAt,
+        },
+      },
+    ],
+  };
+}
+
+function editEntry(
+  fresh: WebLedger,
+  { entry: original, input }: Op<"entry-edit">,
+  ctx: BuildContext,
+): BuiltOperation {
+  const entry = writableEntry(fresh, original);
+  const person = writablePerson(fresh, entry.relationship_id);
+  const recordedAt = entry.recorded_at_ms ?? entry.created_at;
+  if (
+    input.currency !== entry.currency &&
+    recordedAt <= (person.settled_through?.[input.currency] ?? 0)
+  )
+    throw new WebLedgerError(
+      "This currency's settled history cannot be changed.",
+      "entry_read_only",
+    );
+  const values = entryPayload(input, [...fresh.enabled_currencies, entry.currency], ctx.now);
+  // Delta-only amendments preserve concurrent changes to untouched fields.
+  const changes: Record<string, unknown> = {};
+  if (values.amount_afn !== Number(entry.amount_afn) || values.currency !== entry.currency) {
+    changes.amount_afn = values.amount_afn;
+    changes.currency = values.currency;
+  }
+  if (values.type !== entry.type) changes.type = values.type;
+  const method = receiptForTally(
+    input.type,
+    input.currency,
+    !!input.inventory?.stock.length,
+    input.receipt_method === undefined ? entry.receipt_method : input.receipt_method,
+  );
+  if (method !== (entry.receipt_method ?? null)) changes.receipt_method = method;
+  if (values.note !== entry.note) changes.note = values.note;
+  if (values.occurred_at_ms !== entry.created_at) changes.occurred_at_ms = values.occurred_at_ms;
+  return {
+    result: entry.id,
+    drafts: Object.keys(changes).length
+      ? [
+          {
+            type: "entry_amended",
+            target: entry.id,
+            relationship: entry.relationship_id,
+            payload: { changes },
+          },
+        ]
+      : [],
+  };
+}
+
+function transfer(fresh: WebLedger, op: Op<"transfer">, ctx: BuildContext): BuiltOperation {
+  const { draft } = op;
+  const current = reviewWebTransfer(fresh, draft);
+  if (
+    current.from.person.user_id !== op.from.user_id ||
+    current.to.person.user_id !== op.to.user_id
+  )
+    throw new WebLedgerError("Review the account changes first.", "stale_transfer");
+  const transferID = ctx.id("transfer");
+  const recordedAt = Math.max(ctx.now, current.from.boundary + 1, current.to.boundary + 1);
+  const drafts = (["from", "to"] as const).map((side) => {
+    const id = ctx.id(side);
+    const { person, currency } = current[side];
+    return {
+      type: "entry_created",
+      target: id,
+      relationship: person.relationship_id,
+      payload: {
+        ...entryPayload(
+          {
+            type: side === "from" ? "debt" : "payment",
+            amount: String(side === "from" ? draft.fromAmount : draft.toAmount),
+            currency,
+            note: transferNote(transferID, side, draft.note, draft.locale, draft.exchangeSource),
+            occurred_at_ms: draft.occurredAtMs,
+          },
+          fresh.enabled_currencies,
+          ctx.now,
+        ),
+        entry_id: id,
+        relationship_id: person.relationship_id,
+        recorded_at_ms: recordedAt,
+        transfer_id: transferID,
+        transfer_side: side,
+        ...(draft.exchangeSource
+          ? { balance_exchange: draft.exchangeSource === side ? "source" : "destination" }
+          : {}),
+      },
+    };
+  });
+  return { result: transferID, drafts };
+}
