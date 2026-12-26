@@ -18,8 +18,15 @@ for (const locale of ["en", "fa", "ps"] as const) {
   if (rtl) order.reverse();
   const hooks = uiHooks();
   const scrolls: { x: number; animated: boolean }[] = [];
-  const book = { vaultId: "shop", rows: [], canAccessTransactions: true, ready: true };
+  const book = {
+    vaultId: "shop",
+    rows: [] as unknown[],
+    canAccessTransactions: true,
+    ready: true,
+  };
   const header = jsx("HomeHeader", {});
+  const asked: string[] = [];
+  let hawalas = false;
   let bottomClearance = 92,
     reduced = false,
     width = 390,
@@ -50,6 +57,17 @@ for (const locale of ["en", "fa", "ps"] as const) {
     "../lib/bill-book-copy": { billBookCopy },
     "../lib/cash-copy": { cashCopy },
     "../lib/hawala-copy": { hawalaCopy },
+    "../lib/hawalas": {
+      hasHawalas: (vault: string) => {
+        asked.push(vault);
+        return {
+          then(answer: (found: boolean) => void) {
+            answer(hawalas);
+            return { catch() {} };
+          },
+        };
+      },
+    },
     "../lib/transaction-copy": { transactionCopy },
     "../lib/colors": require("../colors"),
     "../lib/direction": { useIsRTL: () => rtl },
@@ -110,12 +128,26 @@ for (const locale of ["en", "fa", "ps"] as const) {
   }
 
   render();
+  assert.deepEqual(
+    tabs().map((item) => item.props.testID),
+    order.filter((key) => key !== "hawala").map((key) => "books-tab-" + key),
+    "A kaata without hawalas has no journal",
+  );
+  assert.deepEqual(asked, ["shop"]);
+  assert.equal(
+    pager().contentOffset.x,
+    width * order.filter((key) => key !== "hawala").indexOf("cash"),
+  );
+  hawalas = true;
+  book.rows = [];
+  render();
+  render();
   assert.equal(all().filter((node) => node === header).length, 1);
   assert.equal(all().filter((node) => node.props.accessibilityRole === "tablist").length, 1);
   assert.equal(pager().horizontal, true);
   assert.equal(pager().pagingEnabled, true);
   assert.equal(flattenStyle(pager().style).direction, "ltr");
-  assert.equal(pager().contentOffset.x, offset("cash"));
+  assert.deepEqual(scrolls.at(-1), { x: offset("cash"), animated: false });
   check("cash");
   assert.equal(section("bills"), undefined);
   assert.equal(section("transactions"), undefined);

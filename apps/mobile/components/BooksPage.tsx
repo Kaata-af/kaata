@@ -14,6 +14,7 @@ import { TransactionSection } from "../app/transactions";
 import { billBookCopy } from "../lib/bill-book-copy";
 import { cashCopy } from "../lib/cash-copy";
 import { hawalaCopy } from "../lib/hawala-copy";
+import { hasHawalas } from "../lib/hawalas";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
 import { useIsRTL } from "../lib/direction";
@@ -28,6 +29,9 @@ import { useSheetMotionPreference } from "./SheetBackdrop";
 
 const books = ["cash", "bills", "transactions", "hawala"] as const;
 type Book = (typeof books)[number];
+
+// Kaatas seen with a hawala, so the tabs don't move on the next visit.
+const withHawalas = new Set<string>();
 
 type TabProps = {
   header: ReactNode;
@@ -48,6 +52,8 @@ export function HawalaTab({ header, ...props }: TabProps) {
 
 // One set of permissions and ledger rows for all views. The wallet
 // remounts with the account and Kaata so drafts never follow a book switch.
+// The hawala journal is for sarrafs: they give it a tab of its own in the
+// profile. Here it only shows in a kaata that already has hawalas.
 export function BooksPage({
   header,
   bottomClearance,
@@ -59,10 +65,26 @@ export function BooksPage({
   const reduced = useSheetMotionPreference();
   const rtl = useIsRTL();
   const locale = getLocale();
+  const { vaultId, rows } = book;
+  const [found, setFound] = useState(() => !!vaultId && withHawalas.has(vaultId));
+  useEffect(() => {
+    if (!vaultId || hawalaPinned || found) return;
+    let live = true;
+    void hasHawalas(vaultId)
+      .then((has) => {
+        if (has) withHawalas.add(vaultId);
+        if (has && live) setFound(true);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [vaultId, rows, hawalaPinned, found]);
+  const hawala = found && !hawalaPinned;
   const pages = useMemo<readonly Book[]>(() => {
-    const visible = hawalaPinned ? books.filter((key) => key !== "hawala") : books;
+    const visible = hawala ? books : books.filter((key) => key !== "hawala");
     return rtl ? [...visible].reverse() : visible;
-  }, [hawalaPinned, rtl]);
+  }, [hawala, rtl]);
   const labels = {
     cash: cashCopy[locale].title,
     bills: billBookCopy[locale].title,
