@@ -775,6 +775,8 @@ const styles = StyleSheet.create({
   },
   phoneInput: {
     flex: 1,
+    writingDirection: "ltr",
+    textAlign: "left",
     minHeight: TOUCH_MIN,
     borderWidth: 1,
     borderColor: colors.borderDefault,

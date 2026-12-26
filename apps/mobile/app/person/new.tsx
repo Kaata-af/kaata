@@ -1154,6 +1154,8 @@ const styles = StyleSheet.create({
   countryDial: { fontSize: 14, fontFamily: fonts.monoMedium, color: colors.textEmphasis },
   phoneInput: {
     flex: 1,
+    writingDirection: "ltr",
+    textAlign: "left",
     minHeight: TOUCH_MIN,
     borderWidth: 1,
     borderColor: colors.borderDefault,
