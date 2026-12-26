@@ -355,6 +355,19 @@ func saveInventory(ctx context.Context, tx pgx.Tx, vault, account, kind, id stri
 	err = tx.QueryRow(ctx, `SELECT revision,base_revision,mutation_id::text,COALESCE(account_id::text,''),data,data=$4::jsonb
  FROM inventory_records WHERE vault_id=$1::uuid AND kind=$2 AND id=$3::uuid AND is_current`, vault, kind, id, data).
 		Scan(&revision, &base, &mutation, &actor, &oldData, &same)
+	if err == nil && kind == "private" && mutation != in.MutationID && revision != in.BaseRevision {
+		// Correcting the type of the tally turns its link around, in a revision
+		// that no person made. The products are still the ones that were changed.
+		var turned bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM inventory_records
+			WHERE vault_id=$1::uuid AND kind=$2 AND id=$3::uuid AND revision=$4 AND data-'direction'=$5::jsonb-'direction')`,
+			vault, kind, id, in.BaseRevision, oldData).Scan(&turned); err != nil {
+			return saved, false, err
+		}
+		if turned {
+			revision = in.BaseRevision
+		}
+	}
 	var previous inventoryFields
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -399,7 +412,7 @@ func saveInventory(ctx context.Context, tx pgx.Tx, vault, account, kind, id stri
 	}
 	if revision > 0 {
 		tag, err := tx.Exec(ctx, `UPDATE inventory_records SET is_current=false
- WHERE vault_id=$1::uuid AND revision=$2 AND is_current`, vault, revision)
+ WHERE vault_id=$1::uuid AND kind=$2 AND id=$3::uuid AND is_current`, vault, kind, id)
 		if err != nil {
 			return saved, false, err
 		}

@@ -124,6 +124,64 @@ func TestInventoryTallyLinksAndLegacyReversals(t *testing.T) {
 	}
 }
 
+// Correcting the type of a tally turns its products around in a new revision.
+// Whoever changes the products as well only knows the revision before it.
+func TestInventoryProductsChangeWithTheTypeOfTheirTally(t *testing.T) {
+	f := newM2Fixture(t)
+	ctx, book, owner := t.Context(), f.vaultID, f.ownerAcct
+	setGold(t, f, owner, true)
+	entry, product, rel := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	var seq int64
+	event := func(kind string, fields map[string]any) {
+		t.Helper()
+		seq++
+		raw, _ := json.Marshal(fields)
+		if _, err := f.pool.Exec(ctx, `INSERT INTO events(event_id,vault_id,hlc_physical_ms,hlc_logical,hlc_device_id,device_id,account_id,event_type,target_id,relationship_id,payload,server_seq)
+			VALUES($1,$2,$3,0,$4,$4,$5,$6,$7,$8,$9::jsonb,$3)`, uuid.NewString(), book, seq, f.anchorDeviceID, owner, kind, entry, rel, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	turn := func(kind string) { event(EventEntryAmended, map[string]any{"changes": map[string]any{"type": kind}}) }
+	write := func(kind, id string, in inventoryInput, want error) int64 {
+		t.Helper()
+		out, err := f.svc.inventory(ctx, book, owner, f.anchorDeviceID, kind, id, 0, &in)
+		if !errors.Is(err, want) {
+			t.Fatalf("%s write error %v want %v", kind, err, want)
+		}
+		if err != nil {
+			return 0
+		}
+		return out.(inventoryRecord).Revision
+	}
+	link := func(direction string, base, quantity int64) inventoryInput {
+		return inventoryInput{BaseRevision: base, MutationID: uuid.NewString(), inventoryFields: inventoryFields{Date: "2026-12-16",
+			inventoryTally: &inventoryTally{Direction: direction, Stock: stockLines{{ProductID: product, Quantity: quantity, UnitMinor: 15000}}}}}
+	}
+	write("product", product, sampleProduct(), nil)
+	event(EventEntryCreated, map[string]any{"entry_id": entry, "relationship_id": rel, "type": "debt", "amount_afn": 150, "occurred_at_ms": 1})
+	first := write("private", entry, link("out", 0, 1000), nil)
+	turn("payment")
+	write("private", entry, link("out", first, 2000), errInventoryConflict)
+	change := link("in", first, 2000)
+	second := write("private", entry, change, nil)
+	if again := write("private", entry, change, nil); again != second {
+		t.Fatalf("a repeat became revision %d, not %d", again, second)
+	}
+	// Twice around, and the link looks as it did at first.
+	turn("debt")
+	turn("payment")
+	third := write("private", entry, link("in", second, 3000), nil)
+	// Somebody else changed the products as well.
+	turn("debt")
+	write("private", entry, link("out", second, 4000), errInventoryConflict)
+	event(EventEntryDeleted, map[string]any{})
+	write("private", entry, link("out", third, 4000), errInventoryConflict)
+	var current int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM inventory_records WHERE id=$1 AND is_current`, entry).Scan(&current); err != nil || current != 1 {
+		t.Fatalf("%d current links, %v", current, err)
+	}
+}
+
 func TestInventoryWire(t *testing.T) {
 	product := sampleProduct()
 	item := uuid.NewString()
