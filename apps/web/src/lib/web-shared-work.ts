@@ -1,10 +1,11 @@
 import { fromMinorUnits } from "../../../mobile/lib/money";
+import type { WebSession } from "./web-auth";
 import type { TallyStock } from "./web-inventory";
 import type { WebLedger, WebPerson } from "./web-ledger";
 import { WebLedgerError } from "./web-ledger-protocol";
 import { personRef } from "./web-operations";
 import { queueOperation, type OutboxItem } from "./web-outbox";
-import { stored, tabKey, type StoreName } from "./web-store";
+import { checkedKey, inWebStore, stored, tabKey, type StoreName } from "./web-store";
 import {
   assertWebTabChange,
   sendWebTabChange,
@@ -31,8 +32,27 @@ export type SharedOperation = {
 };
 
 export type SharedItem = Omit<OutboxItem, "op"> & { op: SharedOperation };
-/** One period of a shared account in this browser's storage. */
-export type TabCopy = { key: string; period: WebTabResponse };
+/** One period of a shared account in this browser's storage, as one seat may see it. */
+export type TabCopy = { key: string; period: WebTabResponse; scope?: string };
+/** How new each shared account in a ledger is. The ledger's own number does not say it. */
+export type TabRevisions = Record<string, number>;
+
+export const tabRevisions = (ledger: WebLedger): TabRevisions =>
+  Object.fromEntries(
+    ledger.people.flatMap((person) => person.shared?.tabs ?? []).map(({ id, rev }) => [id, rev]),
+  );
+
+/** The newest revision of it that any ledger in this browser had. */
+export async function knownTabRevision(
+  session: WebSession,
+  vaultID: string,
+  tabID: string,
+): Promise<number> {
+  const kept = await inWebStore(session, "copies", "readonly", (store) =>
+    stored<{ tabs?: TabRevisions } | undefined>(store("copies").get(checkedKey(vaultID))),
+  );
+  return kept?.tabs?.[tabID] ?? 0;
+}
 
 /**
  * Every form saves shared tallies through this. With `keep` this browser stores
@@ -73,15 +93,19 @@ export async function saveShared(
   }
 }
 
-/** The open account that the change is for, as the ledger knows it. */
-function openTab(ledger: WebLedger, { person, tab }: SharedOperation) {
-  const known = ledger.people.find((row) => row.relationship_id === person.relationship_id);
-  if (!known || known.archived_at != null) return;
-  return known.shared?.tabs.find((row) => row.id === tab.id && row.closed_at_ms == null);
-}
+/** The account that the change is for, as the ledger knows it. */
+const bindingOf = (ledger: WebLedger, { person, tab }: SharedOperation) =>
+  ledger.people
+    .find((row) => row.relationship_id === person.relationship_id)
+    ?.shared?.tabs.find((row) => row.id === tab.id);
 
+export const sharedRevision = (ledger: WebLedger, op: SharedOperation) =>
+  bindingOf(ledger, op)?.rev ?? 0;
+
+/** A closed account takes no new tallies. What is in it can still be answered. */
 export function assertSharedFits(ledger: WebLedger, op: SharedOperation) {
-  if (!openTab(ledger, op))
+  const binding = bindingOf(ledger, op);
+  if (!binding || (op.change.kind === "append" && binding.closed_at_ms != null))
     throw new WebLedgerError("This shared account is no longer open.", "tab_closed");
 }
 
@@ -130,7 +154,12 @@ export function sharedOnTime(op: SharedOperation, now = Date.now()): SharedOpera
 // ---- What the page shows ----------------------------------------------------
 
 /** Moves the customer's balance, as the server will once it has the change. */
-export function applySharedWork(ledger: WebLedger, { op, shared }: SharedItem): WebLedger {
+export function applySharedWork(
+  ledger: WebLedger,
+  { op, shared, state, before_rev }: SharedItem,
+  /** Tallies that earlier work of this browser added. */
+  added: ReadonlySet<string> = new Set(),
+): WebLedger {
   const { change, tab } = op;
   const index = ledger.people.findIndex((row) => row.relationship_id === op.person.relationship_id);
   const person = ledger.people[index] as WebPerson | undefined;
@@ -138,6 +167,12 @@ export function applySharedWork(ledger: WebLedger, { op, shared }: SharedItem): 
   if (!person?.shared || !binding) return ledger;
   // This ledger was downloaded after the server had answered.
   if (shared?.every((row) => row.rev <= binding.rev)) return ledger;
+  // The answer is missing, and the account has moved on since it was sent. Most
+  // likely by this change. The next answer comes soon and tells for certain.
+  if (state === "uncertain" && binding.rev > (before_rev ?? Infinity)) return ledger;
+  // The tally came with the history, and this ledger is older than the tally.
+  const unknown =
+    change.kind !== "append" && change.entry.rev > binding.rev && !added.has(change.entry.id);
   const minor = sharedMinor(op);
   const review = tab.recording_mode === "review";
   const under = change.kind === "append" ? review : change.entry.status === "pending";
@@ -145,6 +180,8 @@ export function applySharedWork(ledger: WebLedger, { op, shared }: SharedItem): 
   if (change.kind === "append") {
     if (under) Object.assign(move, { pending: minor, count: 1 });
     else move.recorded = minor;
+  } else if (unknown) {
+    if (change.kind === "accept") Object.assign(move, { recorded: minor, confirmed: minor });
   } else if (under) {
     Object.assign(move, { pending: -minor, count: -1 });
     if (change.kind !== "void") move.mine = -1;
@@ -212,7 +249,7 @@ export async function addToTabCopy(
 ) {
   const key = tabKey(vaultID, tabID);
   const kept = await stored<TabCopy | undefined>(store("copies").get(key));
-  if (kept) store("copies").put({ key, period: withRows(kept.period, rows) } satisfies TabCopy);
+  if (kept) store("copies").put({ ...kept, period: withRows(kept.period, rows) } satisfies TabCopy);
 }
 
 /**

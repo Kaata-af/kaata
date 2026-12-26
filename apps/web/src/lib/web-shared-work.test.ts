@@ -558,7 +558,7 @@ test("the saved copy follows downloads and answers, and forgets closed doors", a
   serverTally("50");
   open();
   const person = ledger.people[0];
-  const copy = async () => (await copies.readTabCopies(session, vault, person))?.[0];
+  const copy = async () => (await copies.readTabCopies(session, ledger, person))?.[0];
   assert.equal(await copy(), undefined);
   await copies.refreshTabCopies(session, ledger);
   assert.equal((await copy())?.entries.length, 1);
@@ -575,7 +575,7 @@ test("the saved copy follows downloads and answers, and forgets closed doors", a
   // A download that began earlier comes late.
   const old = { ...structuredClone(period), entries: [] };
   old.tab.rev = 1;
-  await copies.keepTabCopies(session, vault, [old]);
+  await copies.keepTabCopies(session, ledger, [old]);
   assert.equal((await copy())?.entries.length, 2);
   // The customer is private again.
   await copies.refreshTabCopies(session, {
@@ -583,4 +583,142 @@ test("the saved copy follows downloads and answers, and forgets closed doors", a
     people: [{ ...person, shared: null }],
   });
   assert.equal(await copy(), undefined);
+});
+
+test("what is in a closed account can still be answered", async () => {
+  const theirs = serverTally("50");
+  const others = serverTally("20");
+  const mine = serverTally("7", { created_by: "a", direction: "a_to_b" });
+  Object.assign(period.tab, { closed_at_ms: 5, rev: period.tab.rev + 1 });
+  open();
+  offline();
+  await assert.rejects(give("10"), { code: "tab_closed" });
+  await answer(theirs, "accept");
+  await answer(others, "dispute");
+  await answer(mine, "void");
+  assert.deepEqual(balance(), ["-50.00", "-50.00", "0.00", 0, 0]);
+  await online();
+  assert.deepEqual(states(), ["sent", "sent", "sent"]);
+  open();
+  assert.deepEqual(balance(), ["-50.00", "-50.00", "0.00", 0, 0]);
+});
+
+test("a change whose answer got lost counts once after the next download", async () => {
+  use("notify");
+  open();
+  answers = ["saved, but lost"];
+  await give("100");
+  assert.equal(balance()[0], "100.00");
+  // The ledger has it, and nobody could ask again yet.
+  open();
+  offline();
+  await outbox.sendOutbox();
+  assert.deepEqual(states(), ["uncertain"]);
+  assert.equal(balance()[0], "100.00");
+  // The same when it did not arrive. The next answer brings it back.
+  browser.network.online = true;
+  await outbox.sendOutbox();
+  answers = ["lost"];
+  await give("30");
+  assert.equal(balance()[0], "130.00");
+  await outbox.sendOutbox();
+  open();
+  assert.deepEqual([states(), balance()[0]], [["sent", "sent"], "130.00"]);
+});
+
+test("work done after other changes counts while its answer is missing", async () => {
+  use("notify");
+  open();
+  offline();
+  await give("100");
+  // The other side wrote something, and this browser read it before sending.
+  serverTally("40");
+  open();
+  await copies.keepLedgerCopy(auth.getWebSession()!, ledger);
+  answers = ["lost"];
+  await online();
+  assert.deepEqual([states(), balance()[0]], [["uncertain"], "60.00"]);
+});
+
+test("an answer to a tally that is newer than the ledger moves only what it should", async () => {
+  use("notify");
+  serverTally("30", { created_by: "a", direction: "a_to_b" });
+  open();
+  // From the phone. The history was read again, and the ledger was not.
+  const mine = serverTally("100", { created_by: "a", direction: "a_to_b" });
+  known = [structuredClone(period)];
+  offline();
+  await answer(mine, "void");
+  assert.equal(balance()[0], "30.00");
+  // Its own new tally is in this balance, so taking it back moves it.
+  const own = await give("5");
+  assert.equal(balance()[0], "35.00");
+  await answer(own, "void");
+  assert.equal(balance()[0], "30.00");
+
+  use("review");
+  open();
+  const theirs = serverTally("50");
+  const other = serverTally("20");
+  known = [structuredClone(period)];
+  await answer(theirs, "accept");
+  await answer(other, "dispute");
+  assert.deepEqual(balance(), ["-50.00", "-50.00", "0.00", 0, 0]);
+});
+
+test("a slow download does not hide a newer shared account", async () => {
+  const session = auth.getWebSession()!;
+  use("notify");
+  open();
+  const old = ledger;
+  await give("100");
+  download();
+  await copies.keepLedgerCopy(session, ledger);
+  // The ledger's own number does not move with shared accounts.
+  assert.equal(old.server_seq, ledger.server_seq);
+  await copies.keepLedgerCopy(session, old);
+  const copy = await copies.readLedgerCopy(session, ledger as never);
+  assert.equal(copy?.ledger.people[0].shared?.balances[0].recorded, "100.00");
+});
+
+test("a copy of the history never gives a changed seat its old rights", async () => {
+  const session = auth.getWebSession()!;
+  serverTally("50");
+  open();
+  await copies.refreshTabCopies(session, ledger);
+  period = structuredClone(period);
+  period.tab.access = { append: false, review: false, void: false, settle: false, manage: false };
+  download("viewer");
+  const [person] = ledger.people;
+  assert.equal(await copies.readTabCopies(session, ledger, person), undefined);
+  await copies.refreshTabCopies(session, ledger);
+  const [copy] = (await copies.readTabCopies(session, ledger, person))!;
+  assert.equal(copy.tab.access?.review, false);
+});
+
+test("an export calls unsent answers not sent", async () => {
+  const { sharedHistoryCSV } = await import("../pages/workspace/shared-tallies-model");
+  const { sharedTalliesCopy } = await import("../pages/workspace/shared-tallies-copy");
+  const theirs = serverTally("50");
+  const mine = serverTally("7", { created_by: "a", direction: "a_to_b" });
+  const quiet = serverTally("9");
+  open();
+  offline();
+  await answer(theirs, "accept");
+  await answer(mine, "void");
+  const added = await give("3");
+  const items = outbox.outboxItems();
+  const csv = sharedHistoryCSV(
+    ledger.people[0],
+    shared.withUnsentShared(known, items),
+    [],
+    sharedTalliesCopy.en,
+    undefined,
+    { label: "Not sent yet", server: shared.withSharedAnswers(known, items) },
+  );
+  const line = (id: string) => csv.split("\n").find((row) => row.includes(id))!;
+  for (const id of [theirs, mine, added]) assert.match(line(id), /"Not sent yet"/);
+  assert.doesNotMatch(line(quiet), /Not sent/);
+  // No cancellation has a number yet.
+  for (const { id } of items) assert.ok(!csv.includes(id));
 });

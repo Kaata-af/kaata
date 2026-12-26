@@ -15,7 +15,7 @@ import {
   type WebEntryInput,
   type WebLedger,
 } from "./web-ledger";
-import { addToFeedCopy, feedKey, type FeedRow } from "./web-feeds";
+import { addToFeedCopy, feedKey, feedRefused, refreshFeedCopy, type FeedRow } from "./web-feeds";
 import type { TallyStock } from "./web-inventory";
 import { canonicalWebJSON, WebLedgerError } from "./web-ledger-protocol";
 import {
@@ -54,9 +54,11 @@ import {
   aboutShared,
   addToTabCopy,
   applySharedWork,
+  knownTabRevision,
   sharedAgain,
   sharedExposure,
   sharedOnTime,
+  sharedRevision,
   type SharedItem,
   type SharedOperation,
 } from "./web-shared-work";
@@ -102,6 +104,8 @@ export type OutboxItem = {
   records?: FeedRow<RecordFeed>[];
   /** The rows of the shared account as the server saved them. */
   shared?: WebTabEntry[];
+  /** The shared account's last known revision before this was sent for the first time. */
+  before_rev?: number;
   /** How often it was built again after the kaata had moved on. */
   attempt?: number;
   /** A strict credit limit covers it, so it counts only once the server agrees. */
@@ -155,8 +159,11 @@ export const outboxProblem = () => problem;
 export const outboxStopped = () => !!problem && problem !== "clock";
 
 /** Why this one waits although others are sent. The server did not take it. */
-export const heldReason = (item: OutboxItem) =>
-  item.state === "waiting" ? held.get(item.id) : undefined;
+export function heldReason({ id, state }: OutboxItem): string | undefined {
+  if (state === "waiting") return held.get(id);
+  // An earlier request may have arrived, so here only the server's own word counts.
+  return state === "uncertain" ? held.get(id) || undefined : undefined;
+}
 
 function publish() {
   shown = [...leaving, ...items].sort((a, b) => a.n - b.n);
@@ -197,6 +204,14 @@ export async function dropOutboxItems(
   ids: readonly string[],
   ledger?: WebLedger,
 ) {
+  // The cash book and the stock move with tallies, and have copies of their own.
+  const tallies = items.filter(
+    (item) => ids.includes(item.id) && item.state === "sent" && MOVES_LISTS.has(item.op.action),
+  );
+  if (ledger && tallies.length && !(await refreshLists(session, ledger))) {
+    const late = new Set(tallies.map((item) => item.id));
+    ids = ids.filter((id) => !late.has(id));
+  }
   // A request without an answer can arrive after this page gave up on it.
   const late = (item: OutboxItem) =>
     item.state === "refused" && item.vault === ledger?.vault_id && hasArrived(ledger, item);
@@ -206,6 +221,22 @@ export async function dropOutboxItems(
   );
   leaving = leaving.filter((item) => !ids.includes(item.id));
   publish();
+}
+
+const MOVES_LISTS = new Set(["entry-create", "entry-edit", "entries-delete", "shared"]);
+
+/** False when a copy could not be renewed, and would miss work that is dropped now. */
+async function refreshLists(session: WebSession, { vault_id, role }: WebLedger) {
+  const answers = await Promise.all(
+    (["cash", "stock"] as const).map((feed) =>
+      refreshFeedCopy(session, vault_id, feed, role === "owner", { atOnce: true }).then(
+        () => true,
+        // Without the right to read it there is no copy either.
+        feedRefused,
+      ),
+    ),
+  );
+  return answers.every(Boolean);
 }
 
 async function remove(session: WebSession, chosen: readonly OutboxItem[]) {
@@ -272,6 +303,7 @@ export function projectOutbox(
   all: readonly OutboxItem[],
 ): { ledger: WebLedger; unsent: ReadonlySet<string> } {
   const unsent = new Set<string>();
+  const added = new Set<string>();
   for (const item of all) {
     if (item.vault !== ledger.vault_id || item.state === "refused") continue;
     if (item.deferred && live(item)) {
@@ -279,7 +311,8 @@ export function projectOutbox(
       continue;
     }
     if (item.op.action === "shared") {
-      ledger = applySharedWork(ledger, item as SharedItem);
+      ledger = applySharedWork(ledger, item as SharedItem, added);
+      if (item.op.change.kind === "append") added.add(item.result);
       if (live(item)) unsent.add(item.result).add(item.op.person.relationship_id);
       continue;
     }
@@ -447,6 +480,7 @@ async function planItem(
       .map((earlier) => earlier.id),
     state: "waiting",
     ...(deferred ? { deferred } : {}),
+    ...(op.action === "shared" ? { before_rev: sharedRevision(ledger, op) } : {}),
   };
   return { result, item };
 }
@@ -546,7 +580,12 @@ export async function queueOperation(
   if (stock) {
     const link = tallyStock(result, stock);
     const { item } = await planItem(session, ledger, link, false, planned);
-    planned.push({ ...item!, about: first?.about ?? aboutOperation(ledger, op) });
+    planned.push({
+      ...item!,
+      about: first?.about ?? aboutOperation(ledger, op),
+      // Also after an edit, which makes no id that the products could name.
+      needs: [...new Set([...item!.needs, ...(first ? [first.id] : [])])],
+    });
   }
   if (!planned.length) return result;
   const old = items.find((row) => row.id === replaces);
@@ -861,12 +900,16 @@ async function sendRecords(
   ledgers: Map<string, WebLedger>,
 ): Promise<Verdict | undefined> {
   const tried = item.state === "uncertain";
+  // The server takes no signature from before a new sign-in. The mutation stays
+  // the same, and by that it knows whether the earlier request arrived.
+  const resigned = !!item.events?.some((event) => event.hlc.device_id !== session.install_id);
   try {
-    if (!tried) {
+    if (!tried || resigned) {
       // Without this look, every sale of a day offline would say that it may
       // have been saved.
       if (!navigator.onLine) return { do: "stop", problem: "network" };
-      const op = await latestBase(session, item.vault, item.op as RecordsOperation);
+      const sale = item.op as RecordsOperation;
+      const op = tried ? sale : await latestBase(session, item.vault, sale);
       item = { ...item, op };
       if (creditSale(op)) {
         const fresh = ledgers.get(item.vault) ?? (await getWebLedger(item.vault));
@@ -889,6 +932,12 @@ async function sendRecords(
   } catch (error) {
     failures.set(item.id, error);
     const verdict = judgeRecords(error, tried, forms.has(item.id));
+    if (resigned && verdict.do === "refuse" && error instanceof WebLedgerError) {
+      // The customer no longer takes this sale. It may have arrived before that.
+      const latest = await getWebLedger(item.vault).catch(() => undefined);
+      if (!latest) return { do: "stop", problem: "network" };
+      if (hasArrived(latest, item)) return void (await keepSaved(session, item));
+    }
     if (verdict.do === "stop" || verdict.do === "refuse") return verdict;
     if (verdict.do === "saved") {
       await keepSaved(session, item, verdict.revision);
@@ -896,8 +945,10 @@ async function sendRecords(
     }
     const { reason } = verdict;
     const hold = verdict.do === "hold" ? verdict : undefined;
-    // An earlier request may have arrived. The same one goes again later.
-    if (hold && (reason === "unconfirmed" || (tried && reason !== "future_hlc"))) return hold;
+    // An earlier request may have arrived. The same one goes again later. About
+    // Gold and the clock the server speaks only after it looked for a repeat.
+    const asked = tried && !/^(future_hlc|pro_required)$/.test(reason);
+    if (hold && (asked || reason === "unconfirmed")) return hold;
     const attempt = (item.attempt ?? 0) + (hold ? 0 : 1);
     if (attempt >= MAX_ATTEMPTS) return { do: "refuse", reason };
     // The server kept nothing, so it is signed anew the next time.
@@ -952,7 +1003,10 @@ async function sendShared(session: WebSession, item: OutboxItem): Promise<Verdic
   try {
     if (!tried) {
       if (!navigator.onLine) return { do: "stop", problem: "network" };
-      if (!(await put(session, [{ ...item, op, state: "uncertain" }]))) return;
+      // Until now no download can have it, whatever its revision.
+      const known = await knownTabRevision(session, item.vault, tab.id);
+      item = { ...item, op, before_rev: Math.max(item.before_rev ?? 0, known) };
+      if (!(await put(session, [{ ...item, state: "uncertain" }]))) return;
     }
     await keep(await sendWebTabChange(tab, change));
   } catch (error) {
@@ -1210,7 +1264,7 @@ async function refuse(session: WebSession, item: OutboxItem, reason: string) {
   await put(
     session,
     items
-      .filter((row) => refused.has(row.id))
+      .filter((row) => refused.has(row.id) && live(row))
       .map((row) => ({ ...row, state: "refused", reason: refused.get(row.id) })),
   );
 }

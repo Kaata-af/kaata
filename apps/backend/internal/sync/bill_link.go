@@ -129,7 +129,9 @@ func prepareLinkedBill(ctx context.Context, tx pgx.Tx, in PushInput, state *cred
 			return false, err
 		}
 		if !same {
-			return false, errTransactionConflict
+			// After a new sign-in the answer to the first request can still be
+			// missing. The new signature differs, but it is the same sale.
+			return false, savedBeforeError{error: errTransactionConflict, revision: previous.Revision}
 		}
 		b.saved = previous
 		return true, nil

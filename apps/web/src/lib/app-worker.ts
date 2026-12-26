@@ -1,4 +1,5 @@
 import { isAppAddress } from "./appearance";
+import { WEB_ROUTES } from "./web-routes";
 
 // The page's side of src/app-sw.js, which keeps the workspace in this browser so
 // that it opens without internet. docs/offline.md has the rules.
@@ -50,6 +51,8 @@ export async function openNewestVersion(): Promise<boolean> {
   const worker = container();
   // An address with a hash carries something that is read only once.
   if (!worker?.controller || !isAppAddress(location.pathname) || location.hash) return true;
+  // The page of the phone app came from the server, and has read its hash already.
+  if (location.pathname.startsWith(WEB_ROUTES.appCheckout)) return true;
   const registration = await within(1_000, worker.getRegistration(SCOPE));
   if (!registration?.waiting || !(await takeOver(worker, registration.waiting))) return true;
   location.reload();
@@ -61,6 +64,8 @@ export async function reloadNewest(): Promise<void> {
   const worker = container();
   const registration = worker && (await within(1_000, worker.getRegistration(SCOPE)));
   if (worker && registration) {
+    let full = false;
+    worker.addEventListener("message", ({ data }) => (full ||= data === "full"));
     if (!registration.waiting) await within(15_000, registration.update());
     const coming = registration.installing;
     if (coming)
@@ -68,11 +73,16 @@ export async function reloadNewest(): Promise<void> {
         45_000,
         new Promise<void>((resolve) =>
           coming.addEventListener("statechange", () => {
-            if (coming.state !== "installing") resolve();
+            // Why it failed comes as a message of its own.
+            if (coming.state === "redundant") setTimeout(resolve, 200);
+            else if (coming.state !== "installing") resolve();
           }),
         ),
       );
     if (registration.waiting) await takeOver(worker, registration.waiting);
+    // Two versions do not fit here. The server has just answered, so the page
+    // comes from there, and the space of the old version is free for the new one.
+    else if (full) await removeAppWorker();
   }
   location.reload();
 }

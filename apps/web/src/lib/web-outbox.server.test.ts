@@ -741,6 +741,62 @@ for (const [index, seed] of [5, 66, 7777, 8888].entries())
     },
   );
 
+run("a credit sale whose answer got lost is there once after a new sign-in", async () => {
+  browser.forgetDatabases();
+  const { network } = browser;
+  Object.assign(network, { online: true, lose: 0, drop: 0 });
+  // One account, as it signs in three times.
+  const [first, ...later] = accounts.slice(16, 19);
+  const { vault, stop } = await openBook(first);
+  await client.createWebPerson(await client.getWebLedger(vault), { name: "Karim" });
+  let leave = stop;
+  const { fetch } = network;
+  for (const [index, arrives] of [true, false].entries()) {
+    await settle();
+    const ledger = await client.getWebLedger(vault);
+    const [person] = ledger.people;
+    network.fetch = (async (url: string, init?: RequestInit) => {
+      const bill = init?.method === "PUT" && url.endsWith("/bill");
+      if (bill && !arrives) throw new TypeError("lost request");
+      const answer = await fetch(url, init);
+      if (bill) throw new TypeError("lost answer");
+      return answer;
+    }) as typeof fetch;
+    const change = sales.transactionChange(null, {
+      kind: "sale",
+      amount_minor: 50000,
+      currency: "AFN",
+      date: "2026-12-26",
+      category: "",
+      note: "",
+      payment_method: "cash",
+      bill: {
+        number: String(index + 1),
+        customer: person.name,
+        customer_id: person.user_id,
+        relationship_id: person.relationship_id,
+        entry_id: crypto.randomUUID(),
+        paid_minor: 20000,
+        discount_minor: 0,
+        items: [{ name: "Rice", qty_milli: 1000, unit_minor: 50000 }],
+      },
+    });
+    const signal = new AbortController().signal;
+    await saves.saveSales({ session: auth.getWebSession()!, ledger, signal }, [change]);
+    assert.equal(outbox.outboxItems().at(-1)?.state, "uncertain");
+    leave();
+    network.fetch = fetch;
+    leave = outbox.startOutbox(await signIn(later[index][0], later[index][1]));
+    while (!outbox.outboxItems().length) await new Promise((resolve) => setTimeout(resolve, 5));
+    await settle();
+    assert.equal(outbox.outboxItems().at(-1)?.state, "sent");
+    const { entries } = await client.getWebLedger(vault);
+    const bills = entries.filter((row) => row.bill_balance);
+    assert.deepEqual([bills.length, (await readShop(vault)).sales.size], [index + 1, index + 1]);
+  }
+  leave();
+});
+
 // ---- Shared accounts --------------------------------------------------------
 
 type Side = import("./web-tabs").WebTabRole;

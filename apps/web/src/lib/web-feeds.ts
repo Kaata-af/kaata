@@ -246,10 +246,11 @@ export async function refreshFeedCopy(
   vaultID: string,
   feed: FeedName,
   owner: boolean,
-  evenNew = false,
+  /** Also a list that was never read here, and also one that was just read. */
+  { evenNew = false, atOnce = false } = {},
 ): Promise<void> {
   const name = `${session.install_id}:${vaultID}:${feed}`;
-  if (Date.now() - (refreshed.get(name) ?? 0) < EVERY_MS) return;
+  if (!atOnce && Date.now() - (refreshed.get(name) ?? 0) < EVERY_MS) return;
   refreshed.set(name, Date.now());
   try {
     const kept = await inWebStore(session, "copies", "readonly", (store) =>

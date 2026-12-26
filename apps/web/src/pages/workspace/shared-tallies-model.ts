@@ -164,8 +164,8 @@ export function sharedHistoryCSV(
   privateEntries: readonly WebEntry[],
   copy: SharedTalliesCopy,
   includeHawalaDetailsIn?: Lang,
-  /** What to call a tally that the server does not have yet. */
-  notSent?: string,
+  /** What to call work that the server does not have yet, and the history that it has. */
+  unsent?: { label: string; server: readonly WebTabResponse[] },
 ) {
   const rows: unknown[][] = [copy.exportColumns];
   const status = {
@@ -176,7 +176,10 @@ export function sharedHistoryCSV(
   };
   for (const period of periods) {
     const { tab } = period;
+    const server = unsent?.server.find((known) => known.tab.id === tab.id)?.entries;
+    const saved = new Map((server ?? period.entries).map((entry) => [entry.id, entry]));
     for (const entry of [...period.entries].sort((a, b) => a.seq - b.seq)) {
+      const before = saved.get(entry.id);
       const gave = (entry.direction === "a_to_b" ? "a" : "b") === tab.you;
       const type =
         entry.kind === "opening"
@@ -195,14 +198,15 @@ export function sharedHistoryCSV(
         type,
         entry.amount,
         entry.note,
-        entry.rev === 0 && notSent ? notSent : status[entry.status],
+        unsent && entry !== before ? unsent.label : status[entry.status],
         entry.author_name ||
           tab.parties[entry.created_by]?.account_name ||
           tab.parties[entry.created_by]?.label ||
           "",
         entry.reviewer_name || "",
         entry.voids_entry_id,
-        entry.voided_by_entry_id,
+        // Only the server gives a cancellation its number.
+        before?.voided_by_entry_id,
         entry.seq,
         entry.id,
       ]);

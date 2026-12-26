@@ -751,7 +751,7 @@ export default function LedgerWorkspace({
   useEffect(() => {
     if (!sharedRefreshVersion || !keepsLists) return;
     const keep = (feed: FeedName, evenNew = false) =>
-      void refreshFeedCopy(signedIn, vaultID, feed, isOwner, evenNew).catch(() => {});
+      void refreshFeedCopy(signedIn, vaultID, feed, isOwner, { evenNew }).catch(() => {});
     if (transactionAccessAllowed) {
       keep("hawalas", hawalaVisible);
       keep("sales");

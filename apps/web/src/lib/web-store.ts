@@ -13,6 +13,8 @@ const databaseName = (accountID: string) => `kaata-${accountID}`;
 export type StoreName = "copies" | "outbox" | "rows";
 
 /** Where a kaata's credit limits are kept, for the people they apply to. */
+/** When a ledger was last read, and how new it was. */
+export const checkedKey = (vaultID: string) => `checked:${vaultID}`;
 export const limitsKey = (vaultID: string) => `limits:${vaultID}`;
 export const ratesKey = (vaultID: string) => `rates:${vaultID}`;
 export const hawalaSettingsKey = (vaultID: string) => `hawala-settings:${vaultID}`;

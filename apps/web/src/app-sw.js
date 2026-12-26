@@ -9,6 +9,8 @@
 const VERSION = "__VERSION__";
 const FILES = __FILES__;
 const PAGE = "/app";
+/** The phone app opens it with a code for a moment. It needs internet anyway. */
+const FROM_PHONE = "/app/checkout-from-app";
 const PREFIX = "kaata-app-";
 const CACHE = PREFIX + VERSION;
 
@@ -51,7 +53,16 @@ async function install() {
     throw new Error("The page is another version");
   await cache.put(PAGE, page);
   const kept = await (await caches.open(CACHE)).keys();
-  if (kept.length <= FILES.length) throw new Error("The browser did not keep every file");
+  if (kept.length <= FILES.length)
+    throw new DOMException("The browser did not keep every file", "QuotaExceededError");
+}
+
+/** Two versions do not fit. Without this word the page would open the old one forever. */
+async function noRoom(error) {
+  if (error?.name === "QuotaExceededError")
+    for (const client of await self.clients.matchAll({ includeUncontrolled: true }))
+      client.postMessage("full");
+  throw error;
 }
 
 /** Drops the versions that no tab shows any more. */
@@ -68,7 +79,7 @@ async function saved(path, options, request) {
   return response ?? fetch(request);
 }
 
-self.addEventListener("install", (event) => event.waitUntil(install()));
+self.addEventListener("install", (event) => event.waitUntil(install().catch(noRoom)));
 
 self.addEventListener("activate", (event) =>
   event.waitUntil(
@@ -90,6 +101,7 @@ self.addEventListener("fetch", (event) => {
   if (request.mode === "navigate") {
     // The scope is only the beginning of an address: /apple would match it too.
     if (pathname !== PAGE && !pathname.startsWith(PAGE + "/")) return;
+    if (pathname.startsWith(FROM_PHONE)) return;
     event.respondWith(saved(PAGE, { cacheName: CACHE }, request));
     event.waitUntil(tidy().catch(() => {}));
   } else if (pathname.startsWith("/assets/") || FILES.includes(pathname + search))

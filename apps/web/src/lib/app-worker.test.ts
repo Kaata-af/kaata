@@ -62,6 +62,8 @@ function start(version: string, website: Record<string, Answer>, kept: Kept = ne
   const handlers = new Map<string, (event: object) => void>();
   const asked: string[] = [];
   const held: { name: string }[] = [];
+  /** What the open pages heard. */
+  const told: string[] = [];
   const registration: { installing: unknown; waiting: unknown } = {
     installing: null,
     waiting: null,
@@ -74,6 +76,7 @@ function start(version: string, website: Record<string, Answer>, kept: Kept = ne
     return {
       match: async (request: string | Request) => cache.get(address(request))?.clone(),
       put: async (request: string, response: Response) => {
+        if (website.full) throw new DOMException("No room", "QuotaExceededError");
         cache.set(address(request), response);
       },
       keys: async () => [...cache.keys()],
@@ -85,7 +88,10 @@ function start(version: string, website: Record<string, Answer>, kept: Kept = ne
   const self = {
     registration,
     location: new URL("/app-sw.js", SITE),
-    clients: { claim: async () => {} },
+    clients: {
+      claim: async () => {},
+      matchAll: async () => [{ postMessage: (word: string) => told.push(word) }],
+    },
     skipWaiting: async () => {},
     addEventListener: (name: string, handler: (event: object) => void) =>
       handlers.set(name, handler),
@@ -93,6 +99,7 @@ function start(version: string, website: Record<string, Answer>, kept: Kept = ne
   runInNewContext(source, {
     self,
     URL,
+    DOMException,
     navigator: { locks: { query: async () => ({ held }) } },
     fetch: async (request: string | Request) => {
       const { pathname, search } = new URL(address(request));
@@ -132,7 +139,7 @@ function start(version: string, website: Record<string, Answer>, kept: Kept = ne
   }
   const visit = (path: string, mode = "no-cors", method = "GET") =>
     happen("fetch", { request: { url: new URL(path, SITE).href, mode, method } });
-  return { asked, held, registration, kept, happen, visit, website };
+  return { asked, held, told, registration, kept, happen, visit, website };
 }
 
 const website = (version: string): Record<string, Answer> => ({
@@ -154,6 +161,7 @@ test("the page and its files open without the website, and everything else passe
     ["/", "navigate", "GET"],
     ["/apple-touch-icon.png", "navigate", "GET"],
     ["/v3/token", "navigate", "GET"],
+    ["/app/checkout-from-app", "navigate", "GET"],
     ["/app", "navigate", "POST"],
     ["/v1/vaults", "cors", "GET"],
     ["https://accounts.google.com/assets/client", "no-cors", "GET"],
@@ -206,4 +214,13 @@ test("without the saved files the website answers", async () => {
   const worker = start("one", website("one"));
   assert.equal(await worker.visit("/app", "navigate"), "page one");
   assert.equal(await worker.visit("/assets/index-1.js"), "script");
+});
+
+test("the page hears when there is no room for a new version", async () => {
+  const worker = start("one", { ...website("one"), full: { body: "", type: "" } });
+  await assert.rejects(worker.happen("install"), { name: "QuotaExceededError" });
+  assert.deepEqual(worker.told, ["full"]);
+  const wrong = start("one", { ...website("one"), "/app": { body: "two", type: "text/html" } });
+  await assert.rejects(wrong.happen("install"));
+  assert.deepEqual(wrong.told, []);
 });

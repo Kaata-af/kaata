@@ -43,6 +43,8 @@ let hawalas: HawalaRecord[];
 /** Its sales, stock and cash records, and the last revision it gave. */
 let kept: Record<RecordFeed, Map<string, ServerRow>>;
 let lastRevision: number;
+/** The signature that each credit sale came with. */
+let signed: Map<string, string>;
 /** A kaata that was deleted on the server. */
 let deleted: string | undefined;
 
@@ -55,11 +57,19 @@ type ServerRow = { id: string; mutation_id: string; revision: number; kind: stri
 type Change = Omit<ServerRow, "revision"> & { base_revision: number };
 
 /** The rules of the server: a repeat gets the saved record, and a newer one stays. */
-function saveRecords(feed: RecordFeed, changes: Change[]): Response | ServerRow[] {
+function saveRecords(
+  feed: RecordFeed,
+  changes: Change[],
+  resigned = false,
+): Response | ServerRow[] {
   const key = ({ kind, id }: Change) => (feed === "sales" ? id : `${kind}:${id}`);
   const before = changes.map((change) => kept[feed].get(key(change)));
+  const saved_revision = before[0]?.revision;
   if (before.every((row, index) => row?.mutation_id === changes[index].mutation_id))
-    return before as ServerRow[];
+    // A repeat with another signature gets no more than the word that it is there.
+    return resigned
+      ? Response.json({ error_code: "transaction_conflict", saved_revision }, { status: 409 })
+      : (before as ServerRow[]);
   if (before.some((row, index) => (row?.revision ?? 0) !== changes[index].base_revision))
     return Response.json({ error_code: `${CONFLICT[feed]}_conflict` }, { status: 409 });
   return changes.map((change) => {
@@ -70,6 +80,22 @@ function saveRecords(feed: RecordFeed, changes: Change[]): Response | ServerRow[
   });
 }
 const CONFLICT = { sales: "transaction", stock: "inventory", cash: "cashbook" };
+
+/** The tallies that the server's own ledger has. */
+const cashSources = () =>
+  ledger.entries
+    .filter((row) => !row.is_deleted)
+    .map((row) => ({
+      source: "private",
+      id: row.id,
+      name: "",
+      direction: row.type === "debt" ? "out" : "in",
+      currency: row.currency,
+      amount_minor: Number(row.amount_afn) * 100,
+      occurred_at_ms: row.created_at,
+      method: null,
+      pending: 0,
+    }));
 
 function recordServer(route: string, after: number, init?: RequestInit): Response | undefined {
   const [, name, kind, id] =
@@ -86,7 +112,9 @@ function recordServer(route: string, after: number, init?: RequestInit): Respons
       permissions: ["entry.create", "entry.amend", "entry.delete"],
       can_access_transactions: true,
       has_more: false,
-      ...(feed === "cash" ? { stock_tallies: [], sources: [], supports_exchanges: true } : {}),
+      ...(feed === "cash"
+        ? { stock_tallies: [], sources: cashSources(), supports_exchanges: true }
+        : {}),
     });
   const body = JSON.parse(String(init.body));
   const changes: Change[] =
@@ -104,7 +132,12 @@ function recordServer(route: string, after: number, init?: RequestInit): Respons
   const answer = answers.shift()?.(ids);
   if (answer && answer !== "lost" && answer !== "saved, but lost") return answer;
   if (answer === "lost") throw new TypeError("lost answer");
-  const saved = saveRecords(feed, changes);
+  const { event } = body;
+  if (event && event.hlc.device_id !== auth.getWebSession()!.install_id)
+    return Response.json({ error_code: "invalid_transaction" }, { status: 400 });
+  const resigned = !!event && !!signed.has(ids[0]) && signed.get(ids[0]) !== event.event_sig_b64;
+  if (event && !signed.has(ids[0])) signed.set(ids[0], event.event_sig_b64);
+  const saved = saveRecords(feed, changes, resigned);
   if (answer) throw new TypeError("lost answer");
   if (saved instanceof Response) return saved;
   return Response.json(kind === "checkouts" ? { transactions: saved } : saved[0]);
@@ -218,6 +251,7 @@ beforeEach(async () => {
   hawalas = [];
   kept = { sales: new Map(), stock: new Map(), cash: new Map() };
   lastRevision = 0;
+  signed = new Map();
   deleted = undefined;
   ahead = 0;
   vault = crypto.randomUUID();
@@ -832,7 +866,7 @@ test("the copy of a list keeps every row up to its cursor", async () => {
   await feeds.refreshFeedCopy(session, vault, "hawalas", true);
   assert.equal(await feeds.readFeedCopy(session, vault, "hawalas"), undefined);
   feeds.forgetFeedTimes();
-  await feeds.refreshFeedCopy(session, vault, "hawalas", true, true);
+  await feeds.refreshFeedCopy(session, vault, "hawalas", true, { evenNew: true });
   assert.equal((await feeds.readFeedCopy(session, vault, "hawalas"))?.after, 2);
   // An answer to a save says nothing about the revisions before it.
   const later = row("4", 4);
@@ -1191,6 +1225,111 @@ test("the cash book counts a tally that is not sent yet", async () => {
   offline();
   await client.deleteWebEntry(shown(), shown().entries[0]);
   assert.deepEqual(listed(), []);
+});
+
+/** What the page does with a new ledger: it keeps it, and forgets the work that is in it. */
+async function download() {
+  const session = auth.getWebSession()!;
+  const sent = outbox.sentOutboxItems(vault);
+  ledger = shown();
+  await copies.keepLedgerCopy(session, ledger);
+  await outbox.dropOutboxItems(session, sent, ledger);
+}
+
+test("products wait for the correction of their tally", async () => {
+  const session = auth.getWebSession()!;
+  const rice = await saves.saveStock(place(), product("Rice"));
+  const id = await client.createWebEntry(shown(), shown().people[0], withProducts(rice.id));
+  await download();
+  const link = kept.stock.get(`private:${id}`) as unknown as { mutation_id: string };
+  const more = withProducts(rice.id);
+  offline();
+  await client.updateWebEntry(shown(), shown().entries[0], {
+    ...more,
+    ...input("250"),
+    inventory: {
+      ...more.inventory,
+      stock: [{ ...more.inventory.stock[0], qty_milli: 5000 }],
+      base_revision: lastRevision,
+      base_mutation: link.mutation_id,
+    },
+  });
+  answers = [refuse("credit_limit_exceeded")];
+  await online();
+  assert.deepEqual(states(), ["credit_limit_exceeded", "needs_earlier"]);
+  assert.deepEqual(amounts(), [100]);
+  assert.equal(kept.stock.get(`private:${id}`), link);
+  await outbox.removeOutboxItem(session, outbox.outboxItems()[0].id);
+});
+
+test("the copies of cash and stock know a tally before the outbox forgets it", async () => {
+  const session = auth.getWebSession()!;
+  for (const feed of ["cash", "stock"] as const)
+    await feeds.refreshFeedCopy(session, vault, feed, true, { evenNew: true });
+  const cashNow = async () => {
+    const copy = (await feeds.readFeedCopy(session, vault, "cash"))!;
+    return sources
+      .withUnsentTallies(copy.about.sources, shown(), outbox.outboxItems())
+      .map((row) => row.amount_minor);
+  };
+  await tally();
+  assert.deepEqual(await cashNow(), [10000]);
+  // The cash book does not answer, so the tally stays here until it does.
+  const { fetch } = browser.network;
+  browser.network.fetch = async (url, init) =>
+    String(url).includes("/cashbook") ? Response.json({}, { status: 503 }) : fetch(url, init);
+  await download();
+  assert.deepEqual(states(), ["sent"]);
+  assert.deepEqual([await cashNow(), amounts()], [[10000], [100]]);
+  browser.network.fetch = fetch;
+  await download();
+  assert.deepEqual(states(), []);
+  offline();
+  assert.deepEqual(await cashNow(), [10000]);
+});
+
+test("a sale on credit whose answer got lost survives a new sign-in", async () => {
+  for (const arrived of [true, false]) {
+    offline();
+    const row = await sell(onCredit());
+    const now = list("sales").get(row.id)!;
+    // Taken back later, and that waits for the first answer.
+    await sell(sales.transactionChange(now, null), now);
+    answers = [() => (arrived ? "saved, but lost" : "lost"), status(401)];
+    await online();
+    await outbox.sendOutbox();
+    assert.deepEqual(states().slice(-2), ["uncertain", "waiting"]);
+    assert.equal(outbox.outboxProblem(), "session_expired");
+    stop();
+    stop = outbox.startOutbox(await signIn(owner));
+    while (!outbox.outboxItems().length) await new Promise((resolve) => setTimeout(resolve, 5));
+    await outbox.sendOutbox();
+    assert.deepEqual(states().slice(-2), ["sent", "sent"]);
+    assert.equal((kept.sales.get(row.id) as unknown as Transaction).deleted, true);
+  }
+  assert.equal(kept.sales.size, 2);
+});
+
+test("a sale that was tried before says why it waits, and can be removed", async () => {
+  offline();
+  await sell(onCredit());
+  answers = [lost, status(403, "pro_required")];
+  await online();
+  await outbox.sendOutbox();
+  // The server looks for a repeat first, so this one was never saved.
+  assert.deepEqual(states(), ["waiting"]);
+  assert.equal(outbox.heldReason(outbox.outboxItems()[0]), "pro_required");
+  answers = [lost];
+  await outbox.sendOutbox();
+  deleted = vault;
+  answers = [status(403, "vault_archived")];
+  await outbox.sendOutbox();
+  // A deleted kaata says nothing about the earlier request.
+  assert.deepEqual(states(), ["uncertain"]);
+  const [item] = outbox.outboxItems();
+  assert.equal(outbox.heldReason(item), "vault_archived");
+  await outbox.removeOutboxItem(auth.getWebSession()!, item.id);
+  assert.deepEqual(states(), []);
 });
 
 test("without Gold a form says so, and later work waits for it", async () => {

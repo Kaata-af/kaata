@@ -248,7 +248,7 @@ export function UnsentWorkDialog({
             )}
           </p>
         )}
-        {item.state === "uncertain" && <p>{t.uncertain}</p>}
+        {item.state === "uncertain" && <p>{held ? t.answerMissing : t.uncertain}</p>}
         {item.state === "waiting" && item.deferred && <p>{t.limitWaits}</p>}
         {held && (
           <>

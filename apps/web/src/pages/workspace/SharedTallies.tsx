@@ -234,7 +234,7 @@ export function SharedTallies({
     setReadError("");
     const { ledger, person } = input.current;
     const session = identity.current;
-    const copy = session && readTabCopies(session, ledger.vault_id, person);
+    const copy = session && readTabCopies(session, ledger, person);
     void copy?.then((saved) => {
       if (saved && fresh()) setKnown((now) => (now.length ? now : saved));
     });
@@ -242,7 +242,7 @@ export function SharedTallies({
       const next = await loadWebSharedTabs(ledger, person, controller.signal);
       if (!fresh()) return;
       setKnown((now) => mergeWebTabs(now, next));
-      if (session) void keepTabCopies(session, ledger.vault_id, next).catch(() => {});
+      if (session) void keepTabCopies(session, ledger, next).catch(() => {});
     } catch (cause) {
       // The saved copy may take a moment longer than a refused connection.
       await copy;
@@ -462,7 +462,7 @@ export function SharedTallies({
       ledger.shared_private_entries ?? [],
       c,
       hawalaHistory ? lang : undefined,
-      unsentCopy[lang].notSent,
+      { label: unsentCopy[lang].notSent, server: withSharedAnswers(known, items) },
     );
     const url = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }));
     const anchor = document.createElement("a");

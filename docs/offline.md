@@ -234,6 +234,8 @@ is downloaded again.
   script, API requests, the admin site, `kaata.af` itself and links under `/v`,
   `/t`, `/u` and `/go` pass by untouched. So without internet people open Kaata
   with a bookmark of `/app` or the icon, not with `kaata.af`.
+- `/app/checkout-from-app` passes by as well. The phone app opens it with a code that
+  works for a moment, so it needs internet, and the page must not load twice.
 - It also keeps every part of the workspace and the sign-in page that loads later.
   Without them, signing out offline shows "Kaata couldn't open".
 - **New versions.** Opening Kaata switches to the version that was downloaded during
@@ -242,6 +244,9 @@ is downloaded again.
   reloads by itself. Several updates on one day would otherwise be several
   notices. "Reload" buttons use `reloadNewest`: a plain reload shows the saved page
   again.
+- **No room for two versions.** The worker tells the page ("full"), and "Reload" then
+  removes the old version and opens the page from the server. Otherwise the old page
+  would open forever.
 - **Old tabs.** A tab holds a browser lock with the name of its version while it is
   open. A newer worker deletes only the files of versions without a lock.
 - **A part whose file is gone** (after an update, in a browser without the worker)
@@ -390,6 +395,11 @@ asks the server as always.
   again unchanged, and nothing has to be downloaded and compared before.
 - **Revisions** are only known when an earlier save arrives. A later change to the
   same record learns its `base_revision` then, or from the saved list.
+- **After a new sign-in** the server takes no signature of the old one. A sale on
+  credit that waits for its answer is signed again with the same `mutation_id`, and the
+  server says in the 409 whether it has it already (`saved_revision`).
+- **Tallies move the cash book and the stock**, which have copies of their own. The
+  outbox forgets a sent tally only after those copies were renewed (`refreshLists`).
 - **On the screen** the saved list and the outbox are laid over each other
   (`withUnsentRecords`). A change counts only while the saved record is still the
   version that the person changed. A new record has revision 0 until it is saved.
@@ -400,11 +410,15 @@ asks the server as always.
   it is sent, the amount shows on both pages at once, and a refusal takes both back.
 - **Products of a tally:** correcting the tally from gave to received turns its
   products around on the server, in a revision that no device knows. The server
-  accepts new products on top of that (`saveInventory`).
+  accepts new products on top of that (`saveInventory`). New products always wait for
+  the correction that was saved with them, and are refused with it.
 - **The cash book** gets its list of tallies from the server. `withUnsentTallies()`
   adds the unsent ones with the same rules as `readCashSources`.
 - **Gold:** `pro_required` in an open form is an answer. For work from before, it
-  waits until Gold is active again, and the list says so.
+  waits until Gold is active again, and the list says so. The server looks for a repeat
+  before it asks for Gold, so this answer also means that nothing was saved.
+- **Work that waits after a request without an answer** says why, that it may have been
+  saved, and can be removed.
 - **Without internet** a sale is not even tried. Otherwise every sale of a day offline
   would say that it may have been saved.
 - A page that was never opened with internet on this device says so, and records
@@ -434,12 +448,19 @@ internet, and the page says so. The forms save through `saveShared` in
 - **"Record again"** always takes a new id. The server never accepts a refused one.
 - **The balance** moves at once by the rules of the server (`applySharedWork`): under
   review a new tally counts as pending only. It stops when a downloaded ledger has the
-  `rev` of the answer.
+  `rev` of the answer. While the answer is missing, a ledger that is newer than the
+  first try (`before_rev`) most likely has the change, so it doesn't count a second time.
+- **The history can be newer than the ledger.** Cancelling or rejecting a tally that the
+  ledger doesn't have yet moves nothing, and accepting it adds only what it adds.
+- **A closed account** takes no new tallies. What waits in it can still be accepted,
+  rejected or cancelled.
 - **An answer never moves `rev`**, only a download does (`docs/mutual-tab-design.md`).
   The rows of an answer are laid over the saved history, and a download that began
   earlier never replaces them (`mergeWebTab`).
 - **Saved copies:** every period of every shared customer, refreshed after each ledger
-  download, only where `rev` changed, at most 40 each time. They go with the customer's
+  download, only where `rev` changed, at most 40 each time. A copy belongs to one role
+  with its rights. The ledger's `server_seq` doesn't move with shared accounts, so a late
+  download is recognised by their `rev` as well. They go with the customer's
   access: on 401, 403, 404 and 410 for the account, and when it is no longer shared.
 - **Products of a shared tally** are an item of their own and need the tally.
 - **A strict credit limit** keeps the tally out of the balance until the server has
@@ -470,7 +491,7 @@ internet, and the page says so. The forms save through `saveShared` in
 loses requests and answers, and compares the page with the server field by field.
 Four tests do it with customers, tallies and hawalas, four with sales, products,
 tallies with products and the cash book, and four with a shared account that the
-other side writes too.
+other side writes too. One more signs in again before the answer to a credit sale.
 It is skipped without a server. To run it, all with throwaway data:
 
 1. Start an empty Postgres cluster and create a `kaata` role and database, as
@@ -486,7 +507,8 @@ It is skipped without a server. To run it, all with throwaway data:
    `web_pro_subscriptions` with a `valid_until` in the future.
 4. Run the test with `KAATA_TEST_SERVER`, `VITE_BACKEND_URL` (the same address),
    `KAATA_TEST_JWT` (the secret) and `KAATA_TEST_ACCOUNTS`
-   (`account:install,account:install,…`, sixteen pairs). Restart the server before
+   (`account:install,account:install,…`, nineteen pairs, and the last three are one
+   account that signs in three times). Restart the server before
    a second run within an hour, because of its limit for shared accounts.
 
 Run it after every change to `web-outbox.ts`, `web-operations.ts`, `web-records.ts`,
@@ -502,4 +524,8 @@ Run it after every change to `web-outbox.ts`, `web-operations.ts`, `web-records.
 4. Service worker, manifest, "new version". Built, waiting for Matee to try it.
 5. Sales, stock, cash book and shared accounts on the web. Built, waiting for Matee to
    try them.
-6. Remaining phone parts from the audit.
+6. Remaining phone parts from the audit. Built, not tried on a phone yet: staff keep the
+   stock after a restart for 14 days after the server last allowed it
+   (`lastStockGrant`), and the cash book of the open kaata comes along in the background.
+   Settling, sharing and closing a shared account, reminders, bill links, members,
+   invitations and restricted seats need internet, as at the top of this page.

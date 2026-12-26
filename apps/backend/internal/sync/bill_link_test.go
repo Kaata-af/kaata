@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -114,6 +115,11 @@ func TestLinkedBillAtomicLifecycle(t *testing.T) {
 	changed := create
 	changeTransfer(t, f, &changed, map[string]any{"note": "#DIFFERENT"})
 	putBill(t, f, id, in, &changed, 409, "transaction_conflict")
+	// A new sign-in means a new signature. The sale is there and stays as it is.
+	again := create
+	again.HLC.PhysicalMS = f.nextPMS()
+	f.signEvent(t, &again, f.anchorPriv)
+	putBill(t, f, id, in, &again, 409, fmt.Sprintf(`"saved_revision":%d`, row.Revision))
 	assertBillTotals(t, f, rel, 19, 1, 1)
 	view, err := f.svc.WebLedger(t.Context(), f.ownerAcct, f.anchorDeviceID, f.vaultID)
 	if err != nil || len(view.Entries) != 1 || !view.Entries[0].ReadOnly || !view.Entries[0].BillBalance {

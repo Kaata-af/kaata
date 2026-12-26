@@ -13,8 +13,16 @@ import { outboxEnabled } from "./web-outbox";
 import type { WebProStatus } from "./web-pro";
 import type { WebProfile } from "./web-profile";
 import type { ExchangeRates } from "./web-rates";
-import { mergeWebTab, type TabCopy } from "./web-shared-work";
-import { hawalaSettingsKey, inWebStore, limitsKey, ratesKey, stored, tabKey } from "./web-store";
+import { mergeWebTab, tabRevisions, type TabCopy, type TabRevisions } from "./web-shared-work";
+import {
+  checkedKey,
+  hawalaSettingsKey,
+  inWebStore,
+  limitsKey,
+  ratesKey,
+  stored,
+  tabKey,
+} from "./web-store";
 import { fetchWebTab, sortWebTabs, type WebTabResponse } from "./web-tabs";
 import { transactionAccess } from "./web-transactions";
 import { limitedWebBook, webBookScope } from "./web-visibility";
@@ -34,12 +42,18 @@ type ProfileCopy = { key: "profile"; profile: WebProfile };
 type GoldCopy = { key: "gold"; status: WebProStatus };
 type BooksCopy = { key: "books"; list: WebVaultList };
 type LedgerCopy = { key: string; ledger: WebLedger; version?: string };
-type CheckedAt = { key: string; at: number; version?: string; seq?: number; scope?: string };
+type CheckedAt = {
+  key: string;
+  at: number;
+  version?: string;
+  seq?: number;
+  scope?: string;
+  tabs?: TabRevisions;
+};
 type LimitsCopy = { key: string; policies: WebCreditPolicy[] };
 type RatesCopy = { key: string; rates: ExchangeRates };
 
 const ledgerKey = (vaultID: string) => `ledger:${vaultID}`;
-const checkedKey = (vaultID: string) => `checked:${vaultID}`;
 
 export async function readProfileCopy(session: WebSession): Promise<WebProfile | undefined> {
   if (!outboxEnabled()) return;
@@ -155,13 +169,18 @@ export async function keepLedgerCopy(session: WebSession, ledger: WebLedger): Pr
     version,
     seq: ledger.server_seq,
     scope: webBookScope(ledger),
+    tabs: tabRevisions(ledger),
   };
   await inWebStore(session, "copies", "readwrite", async (store) => {
     const copies = store("copies");
     // Every tab writes here, and a slow download can end after a newer one.
     const kept = await stored<CheckedAt | undefined>(copies.get(key));
     const same = kept?.scope === next.scope ? kept : undefined;
-    if (same && same.seq! > ledger.server_seq && Math.abs(next.at - same.at) < LATE_MS) return;
+    const older =
+      !!same &&
+      (same.seq! > ledger.server_seq ||
+        Object.entries(same.tabs ?? {}).some(([id, rev]) => rev > (next.tabs![id] ?? rev)));
+    if (older && Math.abs(next.at - same.at) < LATE_MS) return;
     if (!version || same?.version !== version)
       copies.put({ key: ledgerKey(ledger.vault_id), ledger, version } satisfies LedgerCopy);
     copies.put(next);
@@ -197,34 +216,41 @@ export async function readLimitsCopy(
 
 const TABS_AT_ONCE = 40;
 /** The last revision of each saved copy, so that most looks need no storage. */
-const tabRevisions = new Map<string, number>();
+const savedTabs = new Map<string, number>();
+/** Each copy also says what this seat may do there. */
+const tabScope = (ledger: WebLedger) =>
+  [webBookScope(ledger), ...(ledger.permissions ?? [])].join(" ");
 const everyTab = (vaultID: string) =>
   IDBKeyRange.bound(tabKey(vaultID, ""), tabKey(vaultID, "\uffff"));
 
 export async function keepTabCopies(
   session: WebSession,
-  vaultID: string,
+  ledger: WebLedger,
   periods: readonly WebTabResponse[],
 ): Promise<void> {
   if (!outboxEnabled()) return;
+  const { vault_id: vaultID } = ledger;
+  const scope = tabScope(ledger);
   const revisions = new Map<string, number>();
   await inWebStore(session, "copies", "readwrite", async (store) => {
     const copies = store("copies");
     for (const next of periods) {
       const key = tabKey(vaultID, next.tab.id);
       const kept = await stored<TabCopy | undefined>(copies.get(key));
-      const period = mergeWebTab(kept?.period, next);
-      if (period !== kept?.period) copies.put({ key, period } satisfies TabCopy);
-      revisions.set(`${session.install_id}:${key}`, period.tab.rev);
+      // It also says what this seat may do there, and another seat may do less.
+      const known = kept?.scope === scope ? kept.period : undefined;
+      const period = mergeWebTab(known, next);
+      if (period !== known) copies.put({ key, period, scope } satisfies TabCopy);
+      revisions.set(`${session.install_id}:${scope}:${key}`, period.tab.rev);
     }
   });
-  for (const [name, rev] of revisions) tabRevisions.set(name, rev);
+  for (const [name, rev] of revisions) savedTabs.set(name, rev);
 }
 
 /** Every period of this customer, or nothing if one is missing here. */
 export async function readTabCopies(
   session: WebSession,
-  vaultID: string,
+  ledger: WebLedger,
   person: WebPerson,
 ): Promise<WebTabResponse[] | undefined> {
   const bindings = person.shared?.tabs ?? [];
@@ -232,13 +258,13 @@ export async function readTabCopies(
   const copies = await inWebStore(session, "copies", "readonly", (store) =>
     Promise.all(
       bindings.map(({ id }) =>
-        stored<TabCopy | undefined>(store("copies").get(tabKey(vaultID, id))),
+        stored<TabCopy | undefined>(store("copies").get(tabKey(ledger.vault_id, id))),
       ),
     ),
   ).catch(() => []);
   const periods = bindings.flatMap(({ role }, index) => {
-    const period = copies[index]?.period;
-    return period?.tab.you === role ? [period] : [];
+    const copy = copies[index];
+    return copy?.scope === tabScope(ledger) && copy.period.tab.you === role ? [copy.period] : [];
   });
   return periods.length === bindings.length ? sortWebTabs(periods) : undefined;
 }
@@ -268,7 +294,8 @@ export async function refreshTabCopies(session: WebSession, ledger: WebLedger): 
 
 async function downloadTabs(session: WebSession, ledger: WebLedger) {
   const { vault_id: vaultID } = ledger;
-  const name = (tabID: string) => `${session.install_id}:${tabKey(vaultID, tabID)}`;
+  const scope = tabScope(ledger);
+  const name = (key: string) => `${session.install_id}:${scope}:${key}`;
   const bindings = ledger.people
     .filter((person) => person.shared?.tabs.length)
     .sort((a, b) => (b.last_entry_at ?? 0) - (a.last_entry_at ?? 0))
@@ -278,19 +305,21 @@ async function downloadTabs(session: WebSession, ledger: WebLedger) {
     const copies = store("copies");
     for (const key of await stored(copies.getAllKeys(everyTab(vaultID))))
       if (!known.has(String(key))) copies.delete(key);
-      else if (!tabRevisions.has(`${session.install_id}:${key}`)) {
+      else if (!savedTabs.has(name(String(key)))) {
         const copy = await stored<TabCopy>(copies.get(key));
-        tabRevisions.set(`${session.install_id}:${key}`, copy.period.tab.rev);
+        if (copy.scope === scope) savedTabs.set(name(String(key)), copy.period.tab.rev);
       }
   });
-  const changed = bindings.filter(({ id, rev }) => (tabRevisions.get(name(id)) ?? -1) < rev);
+  const changed = bindings.filter(
+    ({ id, rev }) => (savedTabs.get(name(tabKey(vaultID, id))) ?? -1) < rev,
+  );
   for (const { id, role } of changed.slice(0, TABS_AT_ONCE))
     try {
-      await keepTabCopies(session, vaultID, [await fetchWebTab(id, role)]);
+      await keepTabCopies(session, ledger, [await fetchWebTab(id, role)]);
     } catch (error) {
       if (!(error instanceof WebApiError) || ![403, 404, 410].includes(error.status)) throw error;
       // This person may no longer read it. The others are not affected.
-      tabRevisions.set(name(id), Infinity);
+      savedTabs.set(name(tabKey(vaultID, id)), Infinity);
       await forgetTabCopies(session, vaultID, [id]);
     }
 }
@@ -321,7 +350,7 @@ export async function keepRatesCopy(
 /** The server said that this person may no longer read it. */
 export async function forgetLedgerCopy(session: WebSession, vaultID: string): Promise<void> {
   limitsRead.delete(`${session.install_id}:${vaultID}`);
-  tabRevisions.clear();
+  savedTabs.clear();
   await inWebStore(session, ["copies", "rows"], "readwrite", (store) => {
     for (const key of [ledgerKey, checkedKey, limitsKey, ratesKey, hawalaSettingsKey])
       store("copies").delete(key(vaultID));
@@ -333,7 +362,7 @@ export async function forgetLedgerCopy(session: WebSession, vaultID: string): Pr
 /** For when somebody turns offline work off. Unsent work stays. */
 export async function forgetCopies(session: WebSession): Promise<void> {
   limitsRead.clear();
-  tabRevisions.clear();
+  savedTabs.clear();
   forgetFeedTimes();
   await inWebStore(session, ["copies", "rows"], "readwrite", (store) => {
     store("copies").clear();
