@@ -5,15 +5,24 @@ import { useI18n } from "../../lib/i18n";
 import { PHONE, useMedia } from "./use-media";
 import "./MenuSheet.css";
 
+const CHOICES = "button:enabled, a[href], input";
+
+// Radix skips links when it looks for the first choice, because a dialog can
+// have them in its text. In a menu a link is a choice like the others.
+function startAtLink(event: Event) {
+  const first = (event.target as HTMLElement).querySelector<HTMLElement>(CHOICES);
+  if (!first?.matches("a")) return;
+  event.preventDefault();
+  first.focus();
+}
+
 // Native buttons retain their Tab order. Arrow keys also move through a long
 // list without changing the current choice until Enter or Space.
 function stepThrough(event: KeyboardEvent<HTMLDivElement>) {
   if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
   const field = event.target as HTMLElement;
   if (field.matches("input[type='date'], select, textarea")) return;
-  const options = Array.from(
-    event.currentTarget.querySelectorAll<HTMLElement>("button:enabled, a[href], input"),
-  );
+  const options = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(CHOICES));
   if (!options.length) return;
   event.preventDefault();
   const offset = event.key === "ArrowDown" ? 1 : -1;
@@ -53,7 +62,7 @@ export function MenuSheet({
   side = "bottom",
   align = "end",
   className = "",
-  onOpenAutoFocus,
+  onOpenAutoFocus = startAtLink,
   children,
 }: {
   label: string;
@@ -85,7 +94,13 @@ export function MenuSheet({
             event.preventDefault();
             panel.dismiss();
           }}
-          onCloseAutoFocus={(event) => event.preventDefault()}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            // A sheet holds the focus until it is gone. Hand it back to the
+            // button, unless the choice opened a dialog that has it now.
+            if (phone && document.activeElement === document.body)
+              panel.button.current?.focus({ preventScroll: true });
+          }}
           onOpenAutoFocus={onOpenAutoFocus}
         >
           <div className="sheet-grip" aria-hidden="true" />
