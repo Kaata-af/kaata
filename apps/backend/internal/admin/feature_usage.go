@@ -59,7 +59,6 @@ func (s *Service) GetFeatureUsage(ctx context.Context, windowDays int) (FeatureU
 		return result, ErrFeatureUsageWindow
 	}
 	now := s.now()
-	kabul := time.FixedZone("Asia/Kabul", 4*60*60+30*60)
 	local := now.In(kabul)
 	start := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, kabul).AddDate(0, 0, 1-windowDays)
 	result.GeneratedAt = now.UTC().Format(time.RFC3339)

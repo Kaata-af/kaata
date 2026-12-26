@@ -99,7 +99,7 @@ const (
 	inviteePurgeInterval    = 6 * time.Hour
 	dailyRetentionInterval  = 24 * time.Hour
 	crashReportRetention    = "90 days"
-	unclaimedVisitRetention = "180 days"
+	unclaimedVisitRetention = 180 * 24 * time.Hour
 )
 
 // shutdownDrain bounds how long a SIGTERM'd process waits for in-flight
@@ -262,7 +262,7 @@ func main() {
 	checkinSvc := checkin.NewService(pool, cfg.MigrateToBackendURL, meshSvc)
 	checkinH := checkin.NewHandler(checkinSvc, authSvc)
 
-	visitSvc := visit.NewService(pool, cfg.WebBaseURL)
+	visitSvc := visit.NewService(pool, cfg.WebBaseURL, cfg.AppStoreToken)
 	visitH := visit.NewHandler(visitSvc)
 
 	// Mythos crash-reporter. Public + anonymous (same group as check-in)
@@ -412,6 +412,9 @@ func main() {
 	sponsorVideos := r.With(httpx.RateLimitPerIP(1200, time.Minute))
 	sponsorVideos.Get("/v1/sponsor-videos/{filename}", sponsorH.ServeSponsorVideo)
 	sponsorVideos.Head("/v1/sponsor-videos/{filename}", sponsorH.ServeSponsorVideo)
+	// Short links: kaata.af/go/<key>, proxied here by the website's Caddyfile.
+	r.Get("/go/*", visitH.Go)
+	r.Head("/go/*", visitH.Go)
 	r.Get("/v1/download", visitH.Download)
 	// chi doesn't auto-route HEAD to GET handlers; download managers (MIUI
 	// browser, ADM, wget --spider) probe with HEAD before the real GET and a
@@ -553,7 +556,7 @@ func main() {
 	// AdminKeyMiddleware 404s the whole group when ADMIN_API_KEY is unset, so a
 	// deployment without the key has no admin surface at all.
 	r.Group(func(pr chi.Router) {
-		pr.Use(httpx.AdminKeyMiddleware(cfg.AdminAPIKey))
+		pr.Use(httpx.AdminKeyMiddleware(cfg.AdminAPIKey), adminLive.Cache.Middleware)
 		pr.Get("/v1/admin/stats", adminH.Stats)
 		pr.Get("/v1/admin/sponsor-placement", sponsorH.AdminSponsorPlacement)
 		pr.Get("/v1/admin/sponsor-analytics", sponsorH.AdminSponsorAnalytics)
@@ -563,6 +566,13 @@ func main() {
 		pr.Get("/v1/admin/sponsor-proposals", sponsorH.ListProposals)
 		pr.Put("/v1/admin/sponsor-proposals/{id}", sponsorH.UpdateProposal)
 		pr.Put("/v1/admin/acquisition/apple-downloads", adminH.ImportAppleAcquisition)
+		// The links he shares, and what each of them brought (docs/links.md).
+		pr.Get("/v1/admin/links", adminH.Links)
+		pr.Get("/v1/admin/links/clicks", adminH.LinkClicks)
+		pr.Post("/v1/admin/links", adminH.CreateLinks)
+		pr.Put("/v1/admin/links/{id}", adminH.UpdateLink)
+		pr.Post("/v1/admin/links/{id}/archive", adminH.ArchiveLink)
+		pr.Post("/v1/admin/links/{id}/delete", adminH.DeleteLink)
 		pr.Get("/v1/admin/day-comparison", adminH.DayComparison)
 		pr.Get("/v1/admin/growth", adminH.Growth)
 		pr.Get("/v1/admin/feature-usage", adminH.FeatureUsage)
@@ -625,6 +635,8 @@ func main() {
 		pr.Post("/v1/auth/signout", authH.SignOut)
 		pr.With(httpx.RateLimitPerAccount(60, time.Minute)).
 			Post("/v1/account/web-activity", authH.WebActivity)
+		// Which link brought an account that was just opened in a browser.
+		pr.With(httpx.RateLimitPerAccount(10, time.Hour)).Post("/v1/account/source", visitH.AccountSource)
 		pr.With(httpx.RateLimitPerAccount(60, time.Minute)).Get("/v1/account/web-profile", authH.GetWebProfile)
 		pr.With(httpx.RateLimitPerAccount(60, time.Minute)).Get("/v1/account/sponsor-placement", sponsorH.AccountSponsorPlacement)
 		pr.With(httpx.RateLimitPerAccount(accountSecurityLimit, emailWindow)).Put("/v1/account/web-profile", authH.PutWebProfile)
@@ -872,7 +884,7 @@ func main() {
 	// Housekeeping: expired-invite purge (6h), plus a daily retention pass
 	// (crash-report + unclaimed web-visit ageing).
 	// Same "reuse the main pool, I/O-light" rationale as the archive purge.
-	go startHousekeepingCron(ctx, pool, vaultsSvc)
+	go startHousekeepingCron(ctx, pool, vaultsSvc, visitSvc, cfg.OperatorIPs)
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.BackendPort,
@@ -921,7 +933,8 @@ func main() {
 //   - crash_reports older than 90 days — debugging telemetry, stale after
 //     a release cycle or two.
 //   - web_visits older than 180 days that were never claimed by an install
-//     (claimed rows back installs.source attribution and are kept).
+//     (claimed rows back installs.source attribution and are kept). Their daily
+//     totals stay in web_visit_days, so the count of a link never goes down.
 //   - sponsor_banner_events older than the longest dashboard window (90 days).
 //
 // (Shared bill snapshots are deliberately NOT retained/pruned — paper rule
@@ -929,7 +942,7 @@ func main() {
 //
 // Every statement is idempotent and cheap, so failures are logged and
 // retried on the next tick rather than aborting the loop.
-func startHousekeepingCron(ctx context.Context, pool *pgxpool.Pool, vaultsSvc *vaults.Service) {
+func startHousekeepingCron(ctx context.Context, pool *pgxpool.Pool, vaultsSvc *vaults.Service, visitSvc *visit.Service, operatorIPs []string) {
 	log.Printf("housekeeping cron running, invites=%s retention=%s", inviteePurgeInterval, dailyRetentionInterval)
 
 	purgeInvites := func() {
@@ -947,14 +960,10 @@ func startHousekeepingCron(ctx context.Context, pool *pgxpool.Pool, vaultsSvc *v
 		} else if tag.RowsAffected() > 0 {
 			log.Printf("housekeeping: deleted %d crash_reports older than %s", tag.RowsAffected(), crashReportRetention)
 		}
-		if tag, err := pool.Exec(ctx,
-			`DELETE FROM web_visits
-			  WHERE visited_at < NOW() - INTERVAL '`+unclaimedVisitRetention+`'
-			    AND claimed_by_install_id IS NULL`,
-		); err != nil {
+		if n, err := visitSvc.Forget(ctx, unclaimedVisitRetention, operatorIPs); err != nil {
 			log.Printf("housekeeping: web_visits retention: %v", err)
-		} else if tag.RowsAffected() > 0 {
-			log.Printf("housekeeping: deleted %d unclaimed web_visits older than %s", tag.RowsAffected(), unclaimedVisitRetention)
+		} else if n > 0 {
+			log.Printf("housekeeping: deleted %d unclaimed web_visits older than %s", n, unclaimedVisitRetention)
 		}
 		// Kaata email accounts: codes are kept 7 days, the throttle ledger and
 		// sent-mail rows 2 days (docs/kaata-accounts.md §2, privacy policy).

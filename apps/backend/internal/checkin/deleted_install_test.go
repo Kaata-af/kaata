@@ -56,7 +56,9 @@ func TestDeletedInstallRejectsStaleIdentityAndAllowsFreshInstall(t *testing.T) {
 	}
 
 	fresh := uuid.NewString()
-	if _, err := svc.Handle(ctx, staleProfileRequest(fresh), "192.0.2.1"); err != nil {
+	reset := staleProfileRequest(fresh)
+	reset.Platform = "ios" // the network says nothing about an Android phone
+	if _, err := svc.Handle(ctx, reset, "192.0.2.1"); err != nil {
 		t.Fatalf("new install after reset: %v", err)
 	}
 	if err := pool.QueryRow(ctx, `

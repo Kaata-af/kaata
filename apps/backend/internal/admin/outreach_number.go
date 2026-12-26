@@ -34,7 +34,7 @@ var outreachNumberTypes = map[phonenumbers.PhoneNumberType]string{
 	phonenumbers.VOICEMAIL:            "voicemail",
 }
 
-// describeOutreachNumber parses a normalized "+digits" phone in international
+// readOutreachNumber parses a normalized "+digits" phone in international
 // form with no default region: the "+" is the only country evidence there is.
 // A parse failure — "+000…", a "00"-trunk-prefixed key — is reported as an
 // invalid, impossible, unknown number rather than an error, because the page
@@ -43,7 +43,7 @@ var outreachNumberTypes = map[phonenumbers.PhoneNumberType]string{
 // non-geographic codes (+800 freephone, +882 / +883 networks …) — so it is
 // reported as "" (2026-09-30), like an unknown region, and the page never
 // shows "001" as a country.
-func describeOutreachNumber(phone string) OutreachNumber {
+func readOutreachNumber(phone string) OutreachNumber {
 	n, err := phonenumbers.Parse(phone, "")
 	if err != nil || n == nil {
 		return OutreachNumber{Type: "unknown"}

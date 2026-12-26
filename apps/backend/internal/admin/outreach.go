@@ -392,7 +392,7 @@ type OutreachSetting struct {
 // normalize to themselves.
 // Every source value and every phone in a POST body goes through this, and
 // its output normalizes to itself. Pure.
-func normalizeOutreachPhone(s string) (string, bool) {
+func readOutreachPhone(s string) (string, bool) {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
 		if c := s[i]; c >= '0' && c <= '9' {
@@ -1484,13 +1484,8 @@ func (s *Service) GetOutreach(ctx context.Context) (OutreachResult, error) {
 	if err != nil {
 		return out, err
 	}
-	for _, vid := range vaultOrder {
-		p, err := ksync.LoadVaultProjection(ctx, tx, vid)
-		if err != nil {
-			return out, fmt.Errorf("fold vault %s: %w", vid, err)
-		}
-		f := foldOutreachVault(p, vaults[vid].currency)
-		vaults[vid].fold = &f
+	if err := s.foldVaults(ctx, tx, vaultOrder, vaults); err != nil {
+		return out, err
 	}
 
 	// Latest install per account: the owner-phone fallback and the customer

@@ -21,6 +21,10 @@ type Config struct {
 	// WebBaseURL: canonical public site origin (e.g. https://kaata.af). Used to
 	// build shared-ledger links (kaata.af/v/<token>) + their OG preview URLs.
 	WebBaseURL string
+	// AppStoreToken: the public "pt" of App Store campaign links. Apple
+	// then reports the downloads of each link by its name. Not a secret; the
+	// website carries the same number (apps/web/Dockerfile).
+	AppStoreToken string
 	// ShareLinkBaseURL: the origin used to BUILD the WhatsApp share link
 	// (`url` in POST /v1/shared) and its og:url. Defaults to WebBaseURL
 	// (kaata.af). Per-customer WhatsApp previews require the share link to
@@ -121,6 +125,7 @@ func Load() Config {
 		BackendPort:         getenv("BACKEND_PORT", "8080"),
 		MigrateToBackendURL: os.Getenv("MIGRATE_TO_BACKEND_URL"),
 		WebBaseURL:          getenv("WEB_BASE_URL", "https://kaata.af"),
+		AppStoreToken:       getenv("APP_STORE_CAMPAIGN_PROVIDER_TOKEN", "129143317"),
 		ShareLinkBaseURL:    os.Getenv("SHARE_LINK_BASE_URL"),
 		PublicAPIBaseURL:    os.Getenv("PUBLIC_API_BASE_URL"),
 		GoogleWebClientID:   os.Getenv("GOOGLE_WEB_CLIENT_ID"),

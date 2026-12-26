@@ -1,10 +1,10 @@
 import { requireOptionalNativeModule } from "expo-modules-core";
 import { Platform } from "react-native";
-import { parseInstallReferrerSource, type InstallReferrerSource } from "./install-referrer-source";
+import { parseInstallReferrer, type InstallReferrer } from "./install-referrer-source";
 
 type NativeInstallReferrer = { getInstallReferrer: (installID: string) => Promise<string | null> };
 
-let result: InstallReferrerSource | null | undefined;
+let result: InstallReferrer | null | undefined;
 let pending: Promise<void> | undefined;
 let originalInstallID: string | undefined;
 
@@ -12,15 +12,13 @@ async function readInstallReferrer(installID: string): Promise<void> {
   try {
     const module = requireOptionalNativeModule<NativeInstallReferrer>("KaataInstallReferrer");
     // An OTA update can run this JS on a build that predates the module.
-    result = module ? parseInstallReferrerSource(await module.getInstallReferrer(installID)) : null;
+    result = module ? parseInstallReferrer(await module.getInstallReferrer(installID)) : null;
   } catch {
     // Leave the result unresolved so the next foreground check-in can retry.
   }
 }
 
-export async function getInstallReferrerSource(
-  installID: string,
-): Promise<InstallReferrerSource | undefined> {
+export async function getInstallReferrer(installID: string): Promise<InstallReferrer | undefined> {
   if (Platform.OS !== "android") return undefined;
   originalInstallID ??= installID;
   if (originalInstallID !== installID) return undefined;

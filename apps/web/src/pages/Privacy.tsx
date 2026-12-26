@@ -80,10 +80,11 @@ export function Privacy() {
               have made) — never the entries themselves.
             </li>
             <li>
-              On a recent Google Play installation, a <strong>campaign category</strong> may be
-              reported if Play provides one. We use it to count installs from ads, organic posts,
-              and shared bills. The app sends only the category and keeps the full referrer, click
-              identifiers, and private bill links out of the report.
+              On a recent Google Play installation, <strong>the Kaata link you came through</strong>{" "}
+              may be reported if Play provides one: whether it was an ad, a post or a shared bill,
+              and the name we gave that link. We use it to count installs. The app sends nothing
+              else about it, and keeps the full referrer, click identifiers, and private bill links
+              out of the report.
             </li>
             <li>
               Your <strong>own profile</strong> — the name, phone number, and shop name you enter
@@ -409,9 +410,11 @@ export function Privacy() {
 
         <Section title="Website analytics">
           <p>
-            When you visit kaata.af, we record the visit (page, referrer, the marketing source of
-            any QR link, plus the IP address and browser sent with the request) to understand how
-            people find Kaata. We do not use third-party advertising trackers.
+            When you visit kaata.af or open one of our links or QR codes, we record the visit (page,
+            the site you came from, the link, your country, phone or computer type, IP address and
+            browser) to understand how people find Kaata. Your browser remembers the last Kaata link
+            it opened for 30 days, so an account or an install can be counted for that link. We do
+            not use third-party advertising trackers.
           </p>
         </Section>
 

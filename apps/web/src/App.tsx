@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef } from "react";
-import { Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { ToastProvider } from "./components/Toast";
 import { WhatsAppNotice } from "./components/WhatsApp";
 import { AppOpening } from "./components/AppOpening";
 import { fireVisitOnce } from "./lib/analytics";
 import { isAppAddress, showAppearance, useDark } from "./lib/appearance";
+import { watchSignUps } from "./lib/link-signup";
 import { dismissWebAppleCallback } from "./lib/web-apple";
 import { cancelPendingWebSignIn, getWebSession } from "./lib/web-auth";
 import { WEB_AUTH_ROUTE_EVENT, isWebAuthPath, isWorkspacePath } from "./lib/web-routes";
@@ -47,6 +48,7 @@ export function App() {
     if (pathname === "/" && getWebSession()) return;
     fireVisitOnce();
   }, [pathname, search]);
+  useEffect(() => (IS_ADMIN_HOST ? undefined : watchSignUps()), []);
 
   return (
     <ToastProvider>
@@ -77,6 +79,7 @@ export function App() {
               </Suspense>
             }
           />
+          <Route path="/go/:key" element={<ShortLink />} />
           <Route path="/privacy" element={<Privacy />} />
           <Route path="/terms" element={<Terms />} />
           <Route path="/delete-account" element={<DeleteAccount />} />
@@ -94,6 +97,13 @@ export function App() {
       )}
     </ToastProvider>
   );
+}
+
+// The server answers kaata.af/go/ itself (Caddyfile). This page only opens when
+// the server cannot be reached, and still remembers which link it was.
+function ShortLink() {
+  const { key = "" } = useParams();
+  return <Navigate to={`/download?${new URLSearchParams({ s: key })}`} replace />;
 }
 
 // Only the web app can be dark. Leaving it for a public page brings back the

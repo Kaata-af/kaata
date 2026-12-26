@@ -6,8 +6,9 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"slices"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/matee/kaata-backend/internal/httpx"
 	"github.com/matee/kaata-backend/internal/visit"
@@ -37,7 +38,6 @@ func (h *Handler) ImportAppleAcquisition(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	seen := make(map[string]bool, len(req.Days))
-	sources := visit.AcquisitionSources()
 	today := h.svc.now().UTC().Format(time.DateOnly)
 	for _, day := range req.Days {
 		if _, err := time.Parse(time.DateOnly, day.Date); err != nil || day.Date < "2008-07-10" || day.Date > today || seen[day.Date] {
@@ -54,7 +54,7 @@ func (h *Handler) ImportAppleAcquisition(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		for source, count := range day.Downloads {
-			if !slices.Contains(sources, source) || count == nil || *count < 0 || *count > math.MaxInt32 {
+			if !visit.LinkKey.MatchString(source) || count == nil || *count < 0 || *count > math.MaxInt32 {
 				httpx.Error(w, http.StatusBadRequest, "invalid source or download count")
 				return
 			}
@@ -130,4 +130,24 @@ func (s *Service) replaceAppleAcquisition(ctx context.Context, days []appleAcqui
 		}
 	}
 	return tx.Commit(ctx)
+}
+
+// appleDownloads is Apple's count of first downloads by campaign, which is the
+// key of a link.
+func (s *Service) appleDownloads(ctx context.Context, tx pgx.Tx) (map[string]*int64, error) {
+	rows, err := tx.Query(ctx, `SELECT source, SUM(first_downloads)::bigint FROM apple_acquisition_daily GROUP BY source`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	downloads := map[string]*int64{}
+	for rows.Next() {
+		var source string
+		var count int64
+		if err := rows.Scan(&source, &count); err != nil {
+			return nil, err
+		}
+		downloads[source] = &count
+	}
+	return downloads, rows.Err()
 }

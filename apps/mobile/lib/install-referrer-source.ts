@@ -1,11 +1,31 @@
 export type InstallReferrerSource = "facebook_ads" | "organic_posts" | "bill_share";
 
+/** The Kaata link Google Play installed the app from (docs/links.md). */
+export type InstallReferrer = { source: InstallReferrerSource; link?: string };
+
 function isInstallReferrerSource(value: string): value is InstallReferrerSource {
   return value === "facebook_ads" || value === "organic_posts" || value === "bill_share";
 }
 
-// Only a known campaign slug crosses the check-in boundary. In particular, a
-// Facebook click ID or a generic Play organic referrer is not campaign evidence.
+/** The name of our own link: kaata.af/go/<name>. */
+function linkName(params: URLSearchParams): string | undefined {
+  const links = params.getAll("kaata_link");
+  return links.length === 1 && /^[a-z0-9]([a-z0-9._~-]{0,62}[a-z0-9])?$/.test(links[0])
+    ? links[0]
+    : undefined;
+}
+
+/** Only our own words cross the check-in boundary: what kind of link it was, and
+ * the name we gave it. A name without a known kind is not our link. */
+export function parseInstallReferrer(raw: string | null): InstallReferrer | null {
+  const source = parseInstallReferrerSource(raw);
+  if (!source || !raw) return null;
+  const link = linkName(new URLSearchParams(raw));
+  return link ? { source, link } : { source };
+}
+
+// In particular, a Facebook click ID or a generic Play organic referrer is not
+// campaign evidence.
 export function parseInstallReferrerSource(raw: string | null): InstallReferrerSource | null {
   if (!raw || raw.length > 4096) return null;
   let params: URLSearchParams;

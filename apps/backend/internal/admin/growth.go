@@ -352,7 +352,6 @@ func (s *Service) GetGrowth(ctx context.Context) (Growth, error) {
 // "YYYY-MM-DD" — the same week the SQL above calls `cur`. A week labelled
 // earlier than it has ended.
 func kabulWeekStart(now time.Time) string {
-	kabul := time.FixedZone("Asia/Kabul", 4*60*60+30*60)
 	local := now.In(kabul)
 	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, kabul)
 	return today.AddDate(0, 0, -((int(today.Weekday()) + 1) % 7)).Format("2006-01-02")
@@ -467,7 +466,6 @@ func (s *Service) freezeClosedWeeks(ctx context.Context, weeks []GrowthWeek, now
 // Historical DATE-only rows retain the reporting calendar they were written
 // in; the migration-036 cutover is disclosed separately by the API.
 func fillWeeklyGrowth(weeks []GrowthWeek, now, trackingSince time.Time, kabulSince string) {
-	kabul := time.FixedZone("Asia/Kabul", 4*60*60+30*60)
 	currentSaturday := kabulWeekStart(now)
 	cutoverDate, cutoverErr := time.Parse("2006-01-02", kabulSince)
 	cutoverSaturday := cutoverDate.AddDate(0, 0, -((int(cutoverDate.Weekday()) + 1) % 7))

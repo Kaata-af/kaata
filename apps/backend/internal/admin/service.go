@@ -1,7 +1,7 @@
 // Package admin serves operator-only analytics — the funnel + usage aggregates
 // the backend already captures (installs, web_visits), surfaced for the admin
-// dashboard (docs/backlog.md "Admin dashboard") so the operator can see the data
-// without hand-writing SQL. Read-only; guarded by httpx.AdminKeyMiddleware.
+// dashboard so the operator can see the data without hand-writing SQL, and the
+// few things he keeps there himself. Guarded by httpx.AdminKeyMiddleware.
 package admin
 
 import (
@@ -11,17 +11,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// botUARegex matches obvious non-human user agents (matched against a lowercased
-// User-Agent). WhatsApp / Facebook link-preview fetchers are included on purpose:
-// sharing the download link over WhatsApp triggers a preview fetch that is NOT a
-// real visitor and otherwise inflates the visit count.
-const botUARegex = `bot|crawl|spider|slurp|curl|wget|headless|python-requests|go-http-client|facebookexternalhit|whatsapp|preview|monitoring|uptime`
+// kabul is the operator's clock. Every reporting day begins at its midnight.
+var kabul = time.FixedZone("Asia/Kabul", 4*60*60+30*60)
 
 type Service struct {
 	pool               *pgxpool.Pool
 	operatorAccountIDs []string
 	operatorIPs        []string
 	now                func() time.Time
+	folds              foldCache
 }
 
 // NewService wires the analytics service. operatorAccountIDs / operatorIPs are
@@ -40,22 +38,6 @@ func NewService(pool *pgxpool.Pool, operatorAccountIDs, operatorIPs []string) *S
 type DayCount struct {
 	Day   string `json:"day"`
 	Count int64  `json:"count"`
-}
-
-type SourceRow struct {
-	Source      string `json:"source"`
-	Visits      int64  `json:"visits"`
-	Downloads   int64  `json:"downloads"`
-	StoreClicks int64  `json:"store_clicks"`
-	Attributed  int64  `json:"attributed"`
-	// RawVisits / Excluded mirror the headline RawVisits / ExcludedVisits, per
-	// source. Without them a campaign scanned only by the operator (whose IP is
-	// filtered) or only by bots reports 0/0/0/0 and is indistinguishable from a
-	// QR that was never scanned at all — which is exactly how a working QR gets
-	// reported as broken. Excluded counts rows of EVERY kind that the keep
-	// predicate rejected.
-	RawVisits int64 `json:"raw_visits"`
-	Excluded  int64 `json:"excluded"`
 }
 
 type LocaleCount struct {
@@ -119,19 +101,9 @@ type Stats struct {
 	EntriesSum   int64 `json:"entries_sum"`
 	CustomersSum int64 `json:"customers_sum"`
 	SharesSum    int64 `json:"shares_sum"`
-	// Web funnel — deduped per (ip, user_agent, hour) and filtered of bots +
-	// operator IPs. raw_visits is the pre-dedup/pre-filter total.
-	Visits    int64 `json:"visits"`
-	Downloads int64 `json:"downloads"`
-	// Store-badge clicks (kind 'store_click') — the post-Play-launch
-	// replacement for the retired direct-APK "download" stage.
-	StoreClicks int64 `json:"store_clicks"`
-	RawVisits   int64 `json:"raw_visits"`
-	// Signal quality: how much was removed as operator/bot noise.
 	// ExcludedInstalls counts installs left out as operator or test data
 	// (reportExclusionCTEs), the same set every install metric drops.
 	ExcludedInstalls int64 `json:"excluded_installs"`
-	ExcludedVisits   int64 `json:"excluded_visits"`
 	// Day-N retention as raw eligible/retained counts — frontend divides so a
 	// 0/0 window renders "—" rather than a misleading 0%.
 	RetD1Eligible  int64 `json:"ret_d1_eligible"`
@@ -143,9 +115,6 @@ type Stats struct {
 	// Segmentation: installs by in-app language ('fa'/'en'/'ps'/'unknown').
 	Languages      []LocaleCount   `json:"languages"`
 	LatestInstalls []RecentInstall `json:"latest_installs"`
-	// Attribution.
-	BySource    []SourceRow `json:"by_source"`
-	Acquisition Acquisition `json:"acquisition"`
 }
 
 // GetStats computes the dashboard aggregates. `bucket` (hour/day/week/month) +
@@ -225,30 +194,6 @@ func (s *Service) GetStats(ctx context.Context, bucket string, points int) (Stat
 		return st, err
 	}
 	st.DeviceEstimate.setTotalInstalls(st.InstallsTotal)
-
-	// Web funnel. `keep` = not an operator IP ($1) and not an obvious bot ($2,
-	// matched against lowercased UA). Visits/downloads are DEDUPED by
-	// (ip, user_agent, hour) so 20 refreshes or re-clicks count once. raw_visits
-	// + excluded_visits expose how much noise was removed.
-	if err := s.pool.QueryRow(ctx, `
-		WITH w AS (
-		  SELECT kind, ip, user_agent, visited_at,
-		         (
-		           (ip IS NULL OR ip <> ALL($1::text[]))
-		           AND (user_agent IS NULL OR lower(user_agent) !~ $2)
-		         ) AS keep
-		  FROM web_visits
-		)
-		SELECT
-		  COUNT(DISTINCT (ip, user_agent, date_trunc('hour', visited_at))) FILTER (WHERE keep AND kind = 'visit'),
-		  COUNT(DISTINCT (ip, user_agent, date_trunc('hour', visited_at))) FILTER (WHERE keep AND kind = 'download'),
-		  COUNT(DISTINCT (ip, user_agent, date_trunc('hour', visited_at))) FILTER (WHERE keep AND kind = 'store_click'),
-		  COUNT(*) FILTER (WHERE kind = 'visit'),
-		  COUNT(*) FILTER (WHERE NOT keep)
-		FROM w
-	`, s.operatorIPs, botUARegex).Scan(&st.Visits, &st.Downloads, &st.StoreClicks, &st.RawVisits, &st.ExcludedVisits); err != nil {
-		return st, err
-	}
 
 	activity, err := s.activityStats(ctx, now, bucket, points)
 	if err != nil {
@@ -360,72 +305,9 @@ func (s *Service) GetStats(ctx context.Context, bucket string, points int) (Stat
 		return st, err
 	}
 
-	// Web visits/downloads + attributed installs per source — same dedup + bot +
-	// operator-IP filter as the headline web counts.
-	// NOTE on the shape: `keep` is applied inside FILTER, not as a WHERE on the
-	// CTE, so a source whose rows were ALL rejected still produces a group row
-	// (with zeroes) rather than disappearing. That is deliberate — see
-	// SourceRow.Excluded — and it is why the ordering below has to be careful.
-	//
-	// ORDER BY used to be a bare `2 DESC LIMIT 20`, which made a brand-new
-	// campaign invisible twice over: zero kept visits sorted it last, and the
-	// LIMIT then cut it off entirely once 20 sources existed. Recency is the
-	// tiebreak so the QR you just scanned surfaces at the top of the zero-traffic
-	// group instead of the bottom of an arbitrary list.
-	//
-	// The LIMIT stays (source is attacker-controllable — anyone can mint a new
-	// group by hitting the site with ?s=<anything>) but at a bound no real
-	// operator will reach.
-	srows, err := s.pool.Query(ctx, `
-		WITH `+installReportingCTEs+`, w AS (
-		  SELECT COALESCE(source, '(direct)') AS source, kind, ip, user_agent, visited_at, claimed_by_install_id,
-		         (
-		           (ip IS NULL OR ip <> ALL($1::text[]))
-		           AND (user_agent IS NULL OR lower(user_agent) !~ $2)
-		         ) AS keep
-		  FROM web_visits
-		)
-		SELECT source,
-		       COUNT(DISTINCT (ip, user_agent, date_trunc('hour', visited_at))) FILTER (WHERE keep AND kind = 'visit') AS visits,
-		       COUNT(DISTINCT (ip, user_agent, date_trunc('hour', visited_at))) FILTER (WHERE keep AND kind = 'download'),
-		       COUNT(DISTINCT (ip, user_agent, date_trunc('hour', visited_at))) FILTER (WHERE keep AND kind = 'store_click'),
-		       COUNT(DISTINCT claimed_by_install_id) FILTER (WHERE keep AND claimed_by_install_id IN (
-		         SELECT install_id FROM report_native_installs WHERE attribution_method IS DISTINCT FROM 'play_referrer'
-		       )),
-		       COUNT(*) FILTER (WHERE kind = 'visit') AS raw_visits,
-		       COUNT(*) FILTER (WHERE NOT keep) AS excluded_rows
-		FROM w
-		GROUP BY source
-		ORDER BY visits DESC, excluded_rows DESC, MAX(visited_at) DESC
-		LIMIT 100
-	`, s.operatorIPs, botUARegex)
-	if err != nil {
-		return st, err
-	}
-	for srows.Next() {
-		var r SourceRow
-		if err := srows.Scan(&r.Source, &r.Visits, &r.Downloads, &r.StoreClicks, &r.Attributed,
-			&r.RawVisits, &r.Excluded); err != nil {
-			srows.Close()
-			return st, err
-		}
-		st.BySource = append(st.BySource, r)
-	}
-	srows.Close()
-	if err := srows.Err(); err != nil {
-		return st, err
-	}
-
 	// Never emit JSON null for the slices — the dashboard expects arrays.
-	if st.BySource == nil {
-		st.BySource = []SourceRow{}
-	}
 	if st.Languages == nil {
 		st.Languages = []LocaleCount{}
-	}
-	st.Acquisition, err = s.getAcquisition(ctx)
-	if err != nil {
-		return st, err
 	}
 	if st.LatestInstalls == nil {
 		st.LatestInstalls = []RecentInstall{}

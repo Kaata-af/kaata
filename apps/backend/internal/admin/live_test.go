@@ -118,7 +118,7 @@ func readAdminLive(t *testing.T, conn *websocket.Conn, want string) {
 	if err != nil {
 		t.Fatalf("read %s: %v", want, err)
 	}
-	if kind != websocket.MessageText || string(data) != `{"t":"`+want+`"}` {
+	if kind != websocket.MessageText || (string(data) != `{"t":"`+want+`"}` && !strings.HasPrefix(string(data), `{"t":"`+want+`","topics":["`)) {
 		t.Fatalf("unexpected frame %q", data)
 	}
 }
@@ -213,12 +213,12 @@ func TestAdminLiveFanoutDisconnectAndShutdown(t *testing.T) {
 	b := f.dial(t, f.ticket(t), http.StatusSwitchingProtocols)
 	readAdminLive(t, a, "ready")
 	readAdminLive(t, b, "ready")
-	f.live.Notify()
+	f.live.Notify(liveLinks)
 	readAdminLive(t, a, "invalidate")
 	readAdminLive(t, b, "invalidate")
 	a.CloseNow()
 	waitAdminLiveCount(t, f.live, 1)
-	f.live.Notify()
+	f.live.Notify(liveLinks)
 	readAdminLive(t, b, "invalidate")
 	f.cancel()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -299,14 +299,21 @@ func TestAdminLiveNotifyRouting(t *testing.T) {
 		{"POST", "/v1/admin/outreach/setting", 200, true},
 		{"POST", "/v1/admin/outreach/outcome", 200, true},
 		{"POST", "/v1/admin/outreach/exclude", 200, true},
+		{"GET", "/go/eid-video", 302, true},
+		{"HEAD", "/go/eid-video", 302, false},
+		{"POST", "/v1/account/source", 204, true},
+		{"POST", "/v1/web-pro/hesabpay/webhook/token", 200, true},
+		{"POST", "/v1/admin/users/id/pro/payments/cancel", 200, true},
+		{"POST", "/v1/admin/links", 200, true},
+		{"POST", "/v1/admin/links/id/archive", 200, true},
+		{"GET", "/v1/admin/links", 200, false},
 		{"HEAD", "/v1/download", 200, false},
 		{"GET", "/v1/admin/users", 200, false},
 		{"GET", "/v1/admin/outreach", 200, false},
 		{"POST", "/v1/admin/outreach/mark", 400, false},
 		{"POST", "/v1/admin/outreach/outcome", 409, false}, // stale / not retryable: nothing changed
 		{"POST", "/v1/admin/outreach/exclude", 400, false},
-		{"POST", "/v1/admin/outreach", 200, false},
-		{"POST", "/v1/admin/live-ticket", 200, false},
+				{"POST", "/v1/admin/live-ticket", 200, false},
 		{"GET", "/v1/sync/pull", 200, false},
 		{"GET", "/v1/vaults", 200, false},
 		{"GET", "/v1/shared/token", 200, false},
@@ -323,7 +330,7 @@ func TestAdminLiveNotifyRouting(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.method+tc.path+http.StatusText(tc.status), func(t *testing.T) {
 			live := NewLive(context.Background(), true)
-			sub := &liveSubscription{changed: make(chan struct{}, 1)}
+			sub := &liveSubscription{changed: make(chan struct{}, 1), topics: map[string]struct{}{}}
 			live.subs[sub] = struct{}{}
 			next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				select {
@@ -349,10 +356,10 @@ func TestAdminLiveNotifyRouting(t *testing.T) {
 	}
 	// Coalescing is bounded and must not block the committing request.
 	live := NewLive(context.Background(), true)
-	sub := &liveSubscription{changed: make(chan struct{}, 1)}
+	sub := &liveSubscription{changed: make(chan struct{}, 1), topics: map[string]struct{}{}}
 	live.subs[sub] = struct{}{}
 	for i := 0; i < 1000; i++ {
-		live.Notify()
+		live.Notify(livePeople)
 	}
 	if len(sub.changed) != 1 {
 		t.Fatal("invalidations did not coalesce")

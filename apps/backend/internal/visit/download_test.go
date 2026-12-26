@@ -13,7 +13,7 @@ import (
 
 func TestDownloadRoutesToStores(t *testing.T) {
 	pool := testutil.ConnectTestDB(t)
-	h := NewHandler(NewService(pool, "https://kaata.af/"))
+	h := NewHandler(NewService(pool, "https://kaata.af/", ""))
 	for _, tc := range []struct {
 		name, method, query, byteRange string
 		status, counted                int

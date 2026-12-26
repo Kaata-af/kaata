@@ -35,7 +35,7 @@ func TestActivityStatsJSON(t *testing.T) {
 			t.Errorf("field %q differs between activity and full stats", key)
 		}
 	}
-	for _, key := range []string{"users_total", "latest_installs", "by_source", "acquisition"} {
+	for _, key := range []string{"users_total", "latest_installs"} {
 		if chart[key] != nil || full[key] == nil {
 			t.Errorf("field %q belongs only to full stats", key)
 		}

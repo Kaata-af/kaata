@@ -778,9 +778,14 @@ func (s *Service) enrichLedgerIdentity(ctx context.Context, tx pgx.Tx, byID map[
 		return nil
 	}
 	// Select the latest version first, even if it no longer contains users.
-	// Keep entries and the rest of each ledger out of the directory query.
+	// Only the shopkeeper's own profile leaves the database: a snapshot also
+	// lists every customer, and reading those was most of this report's time.
 	rows, err := tx.Query(ctx, `
-		SELECT snapshot->'users'
+		SELECT (
+			SELECT jsonb_agg(own) FROM jsonb_array_elements(
+				CASE WHEN jsonb_typeof(snapshot->'users') = 'array' THEN snapshot->'users' ELSE '[]'::jsonb END
+			) own WHERE own->>'is_local_self' = '1'
+		)
 		FROM (
 			SELECT DISTINCT ON (vault_id) vault_id, snapshot
 			FROM vault_snapshots

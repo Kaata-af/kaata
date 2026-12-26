@@ -43,7 +43,6 @@ type DayComparison struct {
 // the Go host's timezone, and the database session timezone. Kabul has no DST
 // in this bounded reporting window, so every day contains exactly 24 hours.
 func comparisonCalendar(now time.Time) (time.Time, DayComparison) {
-	kabul := time.FixedZone("Asia/Kabul", 4*60*60+30*60)
 	local := now.In(kabul)
 	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, kabul)
 	return today, DayComparison{

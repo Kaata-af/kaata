@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +27,8 @@ const (
 
 type liveSubscription struct {
 	changed chan struct{}
+	// What changed since the last message, guarded by Live.mu.
+	topics map[string]struct{}
 }
 
 // Live is a single-process, best-effort admin invalidation stream. It carries
@@ -41,6 +45,8 @@ type Live struct {
 	subs         map[*liveSubscription]struct{}
 	pingInterval time.Duration
 	writeTimeout time.Duration
+	// Cache holds the reports. Whatever the operator changes empties it.
+	Cache *Cache
 }
 
 // NewLive uses the server shutdown context because http.Server.Shutdown does
@@ -52,6 +58,7 @@ func NewLive(ctx context.Context, enabled bool) *Live {
 		subs:         make(map[*liveSubscription]struct{}),
 		pingInterval: 30 * time.Second,
 		writeTimeout: 10 * time.Second,
+		Cache:        NewCache(),
 	}
 }
 
@@ -110,7 +117,7 @@ func (l *Live) reserve(ticket string) (*liveSubscription, int) {
 	if len(l.subs) >= maxLiveSockets {
 		return nil, http.StatusTooManyRequests
 	}
-	sub := &liveSubscription{changed: make(chan struct{}, 1)}
+	sub := &liveSubscription{changed: make(chan struct{}, 1), topics: make(map[string]struct{})}
 	l.subs[sub] = struct{}{}
 	return sub, http.StatusOK
 }
@@ -122,16 +129,27 @@ func (l *Live) release(sub *liveSubscription) {
 }
 
 // Notify never blocks a mutation on a client. One pending invalidation is
-// sufficient, so bursts coalesce in each subscriber's one-element mailbox.
-func (l *Live) Notify() {
+// sufficient, so bursts coalesce in each subscriber's one-element mailbox,
+// which gathers the topics of all of them.
+func (l *Live) Notify(topic string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for sub := range l.subs {
+		sub.topics[topic] = struct{}{}
 		select {
 		case sub.changed <- struct{}{}:
 		default:
 		}
 	}
+}
+
+// take empties the mailbox.
+func (l *Live) take(sub *liveSubscription) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	topics := slices.Sorted(maps.Keys(sub.topics))
+	clear(sub.topics)
+	return topics
 }
 
 // Subscribe validates and consumes the ticket before upgrading. Authentication
@@ -179,10 +197,17 @@ func (l *Live) Subscribe(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
-	write := func(kind string) error {
+	write := func(kind string, topics ...string) error {
+		message, err := json.Marshal(struct {
+			T      string   `json:"t"`
+			Topics []string `json:"topics,omitempty"`
+		}{kind, topics})
+		if err != nil {
+			return err
+		}
 		writeCtx, done := context.WithTimeout(ctx, l.writeTimeout)
 		defer done()
-		return conn.Write(writeCtx, websocket.MessageText, []byte(`{"t":"`+kind+`"}`))
+		return conn.Write(writeCtx, websocket.MessageText, message)
 	}
 	if write("ready") != nil {
 		return
@@ -195,7 +220,7 @@ func (l *Live) Subscribe(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case <-sub.changed:
-			if write("invalidate") != nil {
+			if write("invalidate", l.take(sub)...) != nil {
 				return
 			}
 		case <-pongs:
@@ -215,7 +240,8 @@ func (l *Live) Subscribe(w http.ResponseWriter, r *http.Request) {
 // a harmless extra invalidation, while cron and direct SQL use polling fallback.
 func (l *Live) NotifyOnSuccess(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !l.enabled || !adminMutation(r.Method, r.URL.Path) {
+		topic := liveTopic(r.Method, r.URL.Path)
+		if !l.enabled || topic == "" {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -223,32 +249,73 @@ func (l *Live) NotifyOnSuccess(next http.Handler) http.Handler {
 		next.ServeHTTP(ww, r)
 		status := ww.Status()
 		if status == 0 || (status >= 200 && status < 400) {
-			l.Notify()
+			// The operator sees their own change on the next read, and money at
+			// once. Everything else waits until the report is due.
+			if topic == liveMoney || strings.HasPrefix(r.URL.Path, "/v1/admin/") {
+				l.Cache.Forget()
+			}
+			l.Notify(topic)
 		}
 	})
 }
 
-func adminMutation(method, path string) bool {
-	if method == http.MethodGet {
-		return path == "/v1/download"
-	}
+// What a change was about. The pages use the same words for what they show
+// (TOPICS in live.ts), so a visit does not download the customer list again.
+const (
+	livePeople     = "people"     // installations, accounts and their activity
+	liveLinks      = "links"      // clicks, visits and store taps
+	liveLedger     = "ledger"     // kaatas, shared accounts, inventory, hawala
+	liveMoney      = "money"      // Gold payments, checkouts and invoices
+	liveOutreach   = "outreach"   // messages to people and what came of them
+	liveCustomers  = "customers"  // notes and follow-ups
+	livePromotions = "promotions" // banners and proposals
+)
+
+// liveTopic is "" for a request that changes nothing the admin shows.
+func liveTopic(method, path string) string {
+	in := func(prefix string) bool { return strings.HasPrefix(path, prefix) }
 	switch method {
+	case http.MethodGet:
+		if path == "/v1/download" || in("/go/") {
+			return liveLinks
+		}
+		return ""
 	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
 	default:
-		return false
+		return ""
 	}
 	switch path {
-	case "/v1/check-in", "/v1/visit", "/v1/shared", "/v1/sync/push", "/v1/sync/transfer", "/v1/account", "/v1/vaults", "/v1/tabs", "/v1/sponsor-proposals",
-		// Outreach ticks, outcomes, exclusions and template saves are the
-		// admin-side mutations; other open dashboards must see a "sent" flip or
-		// a newly pending contact without waiting on the 60 s poll. A 409 from
-		// outcome never notifies: NotifyOnSuccess only fires on 2xx/3xx.
-		"/v1/admin/outreach/mark", "/v1/admin/outreach/setting",
-		"/v1/admin/outreach/outcome", "/v1/admin/outreach/exclude":
-		return true
+	case "/v1/check-in", "/v1/account":
+		return livePeople
+	case "/v1/visit", "/v1/account/source":
+		return liveLinks
+	case "/v1/shared", "/v1/sync/push", "/v1/sync/transfer", "/v1/vaults", "/v1/tabs":
+		return liveLedger
+	case "/v1/sponsor-proposals":
+		return livePromotions
+	case "/v1/pro/store/webhook":
+		return liveMoney
 	}
-	return strings.HasPrefix(path, "/v1/auth/") ||
-		strings.HasPrefix(path, "/v1/admin/sponsor-proposals/") ||
-		strings.HasPrefix(path, "/v1/account/") || strings.HasPrefix(path, "/v1/vaults/") ||
-		strings.HasPrefix(path, "/v1/tabs/")
+	switch {
+	case in("/v1/auth/"), in("/v1/account/"):
+		return livePeople
+	case in("/v1/vaults/"), in("/v1/tabs/"):
+		return liveLedger
+	case in("/v1/web-pro/"), in("/v1/admin/pro/"):
+		return liveMoney
+	case in("/v1/admin/users/"):
+		if rest := strings.TrimPrefix(path, "/v1/admin/users/"); strings.Contains(rest, "/pro") {
+			return liveMoney
+		}
+		return livePeople
+	case in("/v1/admin/links"), in("/v1/admin/acquisition/"):
+		return liveLinks
+	case in("/v1/admin/outreach/"):
+		return liveOutreach
+	case in("/v1/admin/customers"):
+		return liveCustomers
+	case in("/v1/admin/sponsor-"):
+		return livePromotions
+	}
+	return ""
 }

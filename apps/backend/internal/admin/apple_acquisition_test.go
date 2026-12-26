@@ -31,20 +31,20 @@ func TestAppleAcquisitionImportRetainsLatestRevisionAndDistinguishesMissingFromZ
 	const revised = `{"date":"2026-10-02","processing_date":"2026-10-04","downloads":{}}`
 	put("wrong-key", first, http.StatusUnauthorized)
 	put("test-admin-key", first+","+first, http.StatusBadRequest)
-	put("test-admin-key", first+`,`+`{"date":"2026-10-03","processing_date":"2026-10-04","downloads":{"unknown":1}}`, http.StatusBadRequest)
+	put("test-admin-key", first+`,`+`{"date":"2026-10-03","processing_date":"2026-10-04","downloads":{"Not a link":1}}`, http.StatusBadRequest)
 	put("test-admin-key", `{"date":"2026-10-03","processing_date":"2026-10-02","downloads":{"bill_share":1}}`, http.StatusBadRequest)
 	put("test-admin-key", `{"date":"2026-10-03","processing_date":"2026-10-04","downloads":{"bill_share":null}}`, http.StatusBadRequest)
 	put("test-admin-key", `{"date":"2026-10-03","processing_date":"2026-10-04","downloads":{"bill_share":2147483648}}`, http.StatusBadRequest)
 	check := func(want map[string]*int64) {
 		t.Helper()
-		result, err := svc.getAcquisition(t.Context())
+		result, err := svc.GetLinks(t.Context(), 0, LinkFilter{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, row := range result.Sources {
-			got, expected := row.AppleFirstDownloads, want[row.Source]
+		for _, row := range result.Links {
+			got, expected := row.AppleDownloads, want[row.Key]
 			if (got == nil) != (expected == nil) || (got != nil && *got != *expected) {
-				t.Fatalf("%s Apple first downloads = %v, want %v", row.Source, got, expected)
+				t.Fatalf("%s Apple first downloads = %v, want %v", row.Key, got, expected)
 			}
 		}
 	}

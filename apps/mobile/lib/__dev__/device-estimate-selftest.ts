@@ -238,8 +238,10 @@ async function main() {
         "./db": { getAppMeta: async () => null },
         "./device-estimate": { getDeviceEstimate: async () => metadata },
         "./install-referrer": {
-          getInstallReferrerSource: async (id: string) =>
-            id === "installation-before-reset" ? "bill_share" : undefined,
+          getInstallReferrer: async (id: string) =>
+            id === "installation-before-reset"
+              ? { source: "organic_posts", link: "eid-video" }
+              : undefined,
         },
         "./install-id": { clearInstallRetired: async () => {}, markInstallRetired: async () => {} },
       });
@@ -264,11 +266,13 @@ async function main() {
           device_id_hash: "caller-cannot-override",
           device_id_kind: "caller-cannot-override",
           install_referrer_source: "caller-cannot-override",
+          install_referrer_link: "caller-cannot-override",
         };
         await api.checkIn(payload);
         assert.equal(requests[0].body.install_id, payload.install_id);
         assert.equal(requests[0].body.usage_entries_created, 3);
-        assert.equal(requests[0].body.install_referrer_source, "bill_share");
+        assert.equal(requests[0].body.install_referrer_source, "organic_posts");
+        assert.equal(requests[0].body.install_referrer_link, "eid-video");
         assert.equal(requests[0].headers.Authorization, "Bearer session.fixture");
         assert.ok(requests[0].signal instanceof AbortSignal);
         assert.deepEqual(
@@ -290,6 +294,7 @@ async function main() {
         assert.ok(!("device_id_hash" in requests[1].body));
         assert.ok(!("device_id_kind" in requests[1].body));
         assert.ok(!("install_referrer_source" in requests[1].body));
+        assert.ok(!("install_referrer_link" in requests[1].body));
         await api.checkIn({ ...payload, installed_at_unix_ms: undefined });
         assert.ok(!("install_referrer_source" in requests[2].body));
       } finally {

@@ -55,6 +55,11 @@ func CORS(next http.Handler) http.Handler {
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, If-None-Match, X-Kaata-Party, X-Kaata-Currencies, X-Kaata-Legacy-Currency, X-Kaata-Entry-Currency-Edit, X-Kaata-Tab-Recording, X-Kaata-Tab-One-Way, X-Kaata-Tab-Group, X-Kaata-Hawala, X-Kaata-Balance-Exchange, X-Kaata-Deletion-Grace")
 		if r.Method == http.MethodOptions {
+			if strings.HasPrefix(r.URL.Path, "/v1/admin/") {
+				// Without this the operator's browser asks before every single read,
+				// and each question is a trip around the world.
+				w.Header().Set("Access-Control-Max-Age", "600")
+			}
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
