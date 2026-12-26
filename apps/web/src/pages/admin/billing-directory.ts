@@ -54,6 +54,12 @@ export function parseBillingIndex(data: { accounts: Summary[] }): BillingIndex {
   return index;
 }
 
+function compactNumber(value: string) {
+  return value
+    .normalize("NFKC")
+    .replace(/[\s\p{Bidi_Control}\p{Dash_Punctuation}+.()\u200b\u2060]/gu, "");
+}
+
 function billingRow(
   user: DirectoryAccount,
   index: BillingIndex | null | undefined,
@@ -68,6 +74,14 @@ function billingRow(
     Date.parse(summary?.grant_expires_at || "") || 0,
   );
   const due = summary?.next_due_on;
+  const fields = [
+    user.ledger_name,
+    user.name,
+    user.shop_name,
+    user.email,
+    user.account_id,
+    user.ledger_phone,
+  ].map((value) => normalize(value ?? ""));
   return {
     id: user.account_id,
     name: user.ledger_name || user.name || user.shop_name || "Unnamed account",
@@ -75,16 +89,9 @@ function billingRow(
     phone: user.ledger_phone,
     shop: user.shop_name,
     firstActiveOn: user.first_active_on,
-    searchable: normalize(
-      [
-        user.ledger_name,
-        user.name,
-        user.shop_name,
-        user.email,
-        user.account_id,
-        user.ledger_phone,
-      ].join(" "),
-    ),
+    searchable: fields.filter(Boolean).join(" "),
+    // Keep field boundaries so a name and shop cannot form one number.
+    numericText: fields.map(compactNumber).join(" "),
     digits: phoneDigits(user.ledger_phone || ""),
     number: user.account_number,
     summary,
@@ -113,13 +120,16 @@ export function billingRows(
 
 export function filterRows(rows: BillingRow[], search: string, filter: BillingFilter) {
   const q = normalize(search);
-  const digits = /^[+\d .()-]+$/.test(q) ? phoneDigits(q) : "";
+  const compact = compactNumber(q);
+  const digits = /^\d+$/.test(compact) ? compact : "";
+  const phone = phoneDigits(digits);
   const matches = rows.filter(
     (row) =>
       (filter === "all" || (filter === "complimentary" ? row.grant : row[filter])) &&
       (!q ||
-        row.searchable.includes(q) ||
-        (!!digits && (row.digits.includes(digits) || row.number === digits))),
+        (digits
+          ? row.numericText.includes(digits) || row.digits.includes(phone) || row.number === digits
+          : row.searchable.includes(q))),
   );
   if (filter === "unpaid" || filter === "overdue") {
     matches.sort((a, b) =>

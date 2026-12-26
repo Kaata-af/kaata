@@ -188,6 +188,31 @@ test("search matches Afghan phone formats, Arabic and Persian spelling, email an
   assert.deepEqual(ids(filterRows(rows, "4821907", "all")), []);
 });
 
+test("pasted numbers match phone and customer fields regardless of digit grouping", () => {
+  const rows = billingRows(
+    [
+      customer(A, { ledger_phone: "79279273927" }),
+      customer(B, { email: "customer.293828393898@example.test" }),
+      customer(C, { shop_name: "Store 2938‑2839 3898" }),
+      customer(D, { name: "7927", shop_name: "9273 927" }),
+    ],
+    null,
+    MIDNIGHT,
+  );
+  for (const query of [
+    "79279273927",
+    "7927 9273 927",
+    "7927\u00a09273\u202f927",
+    "\u200f۷۹۲۷ ۹۲۷۳ ۹۲۷",
+  ]) {
+    assert.deepEqual(ids(filterRows(rows, query, "all")), [A], query);
+  }
+  for (const query of ["293828393898", "2938 2839 3898 ", "2938–2839\t3898"]) {
+    assert.deepEqual(ids(filterRows(rows, query, "all")), [B, C], query);
+  }
+  assert.deepEqual(ids(filterRows(rows, "unknown 927", "all")), []);
+});
+
 test("billing account links round-trip and ignore account parameters from other sections", () => {
   assert.equal(billingAccount(billingURL(A)), A);
   assert.equal(billingAccount(`#/billing?account=${B}`), B);
