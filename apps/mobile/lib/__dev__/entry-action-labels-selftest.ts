@@ -69,6 +69,7 @@ async function main() {
     "formal",
     "flow",
     "customer",
+    "collected",
     "account",
     "role",
   ]);
@@ -94,6 +95,7 @@ async function main() {
   language.setLocale("fa");
   for (const [key, incoming, outgoing] of [
     ["customer", "طلب", "گرفت"],
+    ["collected", "جمع شد", "باقی شد"],
     ["account", "بنام", "گرفت"],
     ["role", "طلبکار", "بدهکار"],
   ] as const) {
