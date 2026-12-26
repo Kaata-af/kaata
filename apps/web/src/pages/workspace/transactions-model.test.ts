@@ -58,6 +58,23 @@ test("incoming, outgoing, and negative net are exact for the selected currency",
   );
 });
 
+test("a sale that was not sent yet is the latest one of its day", () => {
+  const unsent = [101, 102].map((amount_minor) => ({ ...sale, revision: 0, amount_minor }));
+  const { rows } = transactionsInView(
+    [...records, ...unsent],
+    "AFN",
+    allTransactions,
+    today,
+    "en",
+  )!;
+  assert.deepEqual(rows.map((row) => [row.revision, row.amount_minor]).slice(0, 4), [
+    [0, 102],
+    [0, 101],
+    [4, 29],
+    [1, 101],
+  ]);
+});
+
 test("periods use the original business day, inclusive custom dates, and refuse reversed ranges", () => {
   assert.equal(view({ period: "month" }).net, 99n);
   assert.equal(view({ period: "today" }).net, 130n);

@@ -1,7 +1,7 @@
 # Working without internet
 
-Status, 2026-12-27: steps 1 to 4 of "Order" are built. On the web they are behind a
-switch that is off. The rest is a plan. This covers the web workspace and the
+Status, 2026-12-27: steps 1 to 4 of "Order" are built, and sales, stock and the cash
+book of step 5. On the web they are behind a switch that is off. The rest is a plan. This covers the web workspace and the
 parts of the phone app that still need internet, hawala first.
 
 To try it in one browser, open `/app?offline=on`. `/app?offline=off` ends it and
@@ -88,9 +88,9 @@ into 30 refusals because the server was updated.
 
 One IndexedDB database per account (`web-store.ts`, `web-copies.ts`): vault list,
 profile, Gold state with its end date, and the last ledger answer per kaata with
-its ETag, the credit limits, and the hawala journal with its cursor, numbering
-and slip settings. Still to come: module choice, the stock, sales and cash rows
-with their cursors, and the rates with their time.
+its ETag, the credit limits, the slip settings, and the exchange rates for whoever
+switched them on. The long lists (hawalas, sales, stock and cash book) are kept row
+by row with their cursor (`web-feeds.ts`, `use-feed.ts`).
 
 - Reads show the saved copy first and then ask the server.
 - The ledger answer gets an ETag, a hash of its body. An unchanged ledger costs a
@@ -143,7 +143,7 @@ until it is sent.
 5. **Confirmed.** The item is `sent` and leaves by rule 5 above: the page notes
    which items are `sent` when a download starts, and drops exactly those after
    the copy is saved. Another tab keeps showing them until its own download.
-   Stock, sales and cash will compare the record id and `mutation_id` instead.
+   Sales, stock and cash book rows go into the saved list with the answer.
 6. **Refused.** It stops counting, and items that need it stop as well. The
    others continue. It stays in the "Not sent" list until the person records it
    again (new ids, dependants pointed to them, old item removed, all in one
@@ -170,9 +170,9 @@ limit or permission refusal still appears in the form.
   they differ, refuse with "the balance changed".
 - **New tally, transfer or hawala:** refuse only if the customer is gone,
   archived or now shared. A changed name, phone or balance is no reason.
-- **Sales, stock, cash book:** new records have `base_revision` 0. A conflict
-  shows both versions.
-- **Tally with products:** the stock change needs the tally.
+- **Sales, stock, cash book:** see their own section below.
+- **Tally with products:** the stock change is an item of its own and needs the
+  tally. If only the products are refused, the tally stays saved.
 - **Refused after an uncertain try:** one more look in a fresh ledger, by id,
   before the amount leaves the balance. If access ended meanwhile, nobody can
   look, and the list says that it may have been saved.
@@ -364,7 +364,7 @@ Built, behind the same switch as the rest. A hawala is one item of the outbox
 The page joins them to the journal in `withUnsentHawalas()`; only rows that count
 go into totals, cash and the CSV.
 
-- **Journal copy** (`web-hawala-copy.ts`): read first when the page opens, and
+- **Journal copy** (the feed `hawalas`): read first when the page opens, and
   refreshed every five minutes while the kaata is open, so it is there even if
   nobody opened the hawala page today. A device that never downloaded it says so
   and records nothing, because it does not know the next number.
@@ -376,6 +376,44 @@ go into totals, cash and the CSV.
 - **Settled meanwhile:** the entries are signed again under the same hawala id.
 - Corrections, cancellations, the history and the note of a confirmed hawala need
   internet, and the page says so.
+
+## Sales, stock and cash book on the web
+
+Built, behind the same switch. These are records and not signed events, so the rules
+are simpler. The forms save through `web-record-saves.ts`; with the switch off it
+asks the server as always.
+
+- **One item** (`action: "records"` in `web-records.ts`) holds the finished record,
+  its `mutation_id`, and the `mutation_id` of the version that the person changed.
+  A checkout in several currencies is one item with several records.
+- **A repeat is safe.** The server recognises the `mutation_id`, also if somebody
+  changed the record since (`saved_revision` in the 409). So the same request goes
+  again unchanged, and nothing has to be downloaded and compared before.
+- **Revisions** are only known when an earlier save arrives. A later change to the
+  same record learns its `base_revision` then, or from the saved list.
+- **On the screen** the saved list and the outbox are laid over each other
+  (`withUnsentRecords`). A change counts only while the saved record is still the
+  version that the person changed. A new record has revision 0 until it is saved.
+- **A real conflict** (somebody changed it on another device first) is refused, with
+  that reason. It cannot be recorded again, because it was made for a version that is
+  gone.
+- **A sale on credit** also puts a tally on the customer's account. It is signed when
+  it is sent, the amount shows on both pages at once, and a refusal takes both back.
+- **Products of a tally:** correcting the tally from gave to received turns its
+  products around on the server, in a revision that no device knows. The server
+  accepts new products on top of that (`saveInventory`).
+- **The cash book** gets its list of tallies from the server. `withUnsentTallies()`
+  adds the unsent ones with the same rules as `readCashSources`.
+- **Gold:** `pro_required` in an open form is an answer. For work from before, it
+  waits until Gold is active again, and the list says so.
+- **Without internet** a sale is not even tried. Otherwise every sale of a day offline
+  would say that it may have been saved.
+- A page that was never opened with internet on this device says so, and records
+  nothing. Once a kaata is open, its lists are refreshed every five minutes, so this is
+  rare.
+- Photos of products need internet, and only a product that was sent can have one.
+- **Not solved:** a sale entered while the clock was ahead keeps its wrong day. The
+  form allows days in the future, so nobody can tell the two apart.
 
 ## Letting it go live safely
 
@@ -398,6 +436,8 @@ go into totals, cash and the CSV.
 
 `web-outbox.server.test.ts` does random work offline, sends it over a network that
 loses requests and answers, and compares the page with the server field by field.
+One half does it with customers, tallies and hawalas, the other with sales, products,
+tallies with products and the cash book.
 It is skipped without a server. To run it, all with throwaway data:
 
 1. Start an empty Postgres cluster and create a `kaata` role and database, as
@@ -406,16 +446,17 @@ It is skipped without a server. To run it, all with throwaway data:
    `apps/backend`, so that it does not read `.env` there. It needs `POSTGRES_URL`,
    `BACKEND_PORT`, any `JWT_SECRET` and the keys that `go run ./cmd/genkeypair`
    prints.
-3. For each test add one row to `accounts`, one to `installs` with that
+3. For each of the 8 tests add one row to `accounts`, one to `installs` with that
    `account_id`, and one to `auth_credentials` with `provider` `google` and
    `provider_sub` `sub-<account id>`. Without the last one the server answers
-   "revoked".
+   "revoked". The last four accounts also need Gold: a row in
+   `web_pro_subscriptions` with a `valid_until` in the future.
 4. Run the test with `KAATA_TEST_SERVER`, `VITE_BACKEND_URL` (the same address),
    `KAATA_TEST_JWT` (the secret) and `KAATA_TEST_ACCOUNTS`
-   (`account:install,account:install,…`, four pairs).
+   (`account:install,account:install,…`, eight pairs).
 
-Run it after every change to `web-outbox.ts`, `web-operations.ts`,
-`web-projection.ts` or the push code of the server.
+Run it after every change to `web-outbox.ts`, `web-operations.ts`, `web-records.ts`,
+`web-projection.ts` or the code of the server that saves these.
 
 ## Order
 
@@ -425,5 +466,6 @@ Run it after every change to `web-outbox.ts`, `web-operations.ts`,
 3. Hawala. On the phone built, not tried on one yet. On the web built, waiting for
    Matee to try it.
 4. Service worker, manifest, "new version". Built, waiting for Matee to try it.
-5. Sales, stock and cash book on the web, then shared tallies.
+5. Sales, stock and cash book on the web. Built, waiting for Matee to try them. Then
+   shared tallies.
 6. Remaining phone parts from the audit.

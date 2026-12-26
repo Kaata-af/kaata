@@ -9,12 +9,14 @@ import {
   pushWebOperation,
   signWebOperation,
   WebLedgerRejection,
+  WebStockError,
   type SignedPushEvent,
   type WebEntry,
   type WebEntryInput,
   type WebLedger,
 } from "./web-ledger";
-import { addToJournalCopy } from "./web-hawala-copy";
+import { addToFeedCopy, feedKey, type FeedRow } from "./web-feeds";
+import type { TallyStock } from "./web-inventory";
 import { canonicalWebJSON, WebLedgerError } from "./web-ledger-protocol";
 import {
   buildContext,
@@ -37,7 +39,18 @@ import {
   type HawalaRecord,
 } from "./mobile-domain";
 import { offlineSwitch, setOfflineSwitch } from "./web-offline";
-import { canStoreOffline, inWebStore, limitsKey, stored } from "./web-store";
+import {
+  aboutRecords,
+  creditSale,
+  onSavedBase,
+  pushRecords,
+  recordedAgain,
+  recordsNeeded,
+  recordsProvided,
+  type RecordFeed,
+  type RecordsOperation,
+} from "./web-records";
+import { canStoreOffline, inWebStore, limitsKey, stored, type StoreName } from "./web-store";
 import { closedThrough } from "./web-transfer";
 import { canActInWebBook, limitedWebBook } from "./web-visibility";
 
@@ -74,6 +87,8 @@ export type OutboxItem = {
   hawala?: HawalaInput;
   /** The hawala as the server saved it. */
   record?: HawalaRecord;
+  /** The sales, stock or cash records as the server saved them. */
+  records?: FeedRow<RecordFeed>[];
   /** How often it was built again after the kaata had moved on. */
   attempt?: number;
   /** A strict credit limit covers it, so it counts only once the server agrees. */
@@ -199,14 +214,21 @@ async function remove(session: WebSession, chosen: readonly OutboxItem[]) {
 }
 
 /** Answers with false if one of them was removed or replaced in the meantime. */
-async function put(session: WebSession, changed: readonly OutboxItem[]): Promise<boolean> {
+async function put(
+  session: WebSession,
+  changed: readonly OutboxItem[],
+  /** What has to be kept in the same step. */
+  also?: (store: (name: StoreName) => IDBObjectStore) => Promise<void>,
+): Promise<boolean> {
   const gone = new Set<string>();
-  await inWebStore(session, "outbox", "readwrite", async (store) => {
+  const stores: StoreName[] = also ? ["outbox", "copies", "rows"] : ["outbox"];
+  await inWebStore(session, stores, "readwrite", async (store) => {
     for (const item of changed) {
       const row = await stored<OutboxItem | undefined>(store("outbox").get(item.n));
       if (row?.id === item.id) store("outbox").put(item);
       else gone.add(item.id);
     }
+    await also?.(store);
   });
   const next = new Map(changed.map((item) => [item.id, item]));
   items = items.filter((item) => !gone.has(item.id)).map((item) => next.get(item.id) ?? item);
@@ -243,6 +265,8 @@ export function projectOutbox(
       for (const id of operationPeople(item.op)) unsent.add(id);
       continue;
     }
+    if (item.op.action === "records" && live(item))
+      for (const { record } of item.op.changes) unsent.add(record.id);
     const changes = itemChanges(ledger, item);
     if (!changes) continue;
     ledger = applyLedgerChanges(ledger, changes);
@@ -293,9 +317,9 @@ function eventChange(event: SignedPushEvent): LedgerChange {
 // The server keeps a refused id refused for good, so a rebuilt event is new.
 function eventID(
   { id, attempt = 0 }: Pick<OutboxItem, "id" | "attempt">,
-  { type, target }: Pick<EventDraft, "type" | "target">,
+  { type, target, eventID: own }: Pick<EventDraft, "type" | "target" | "eventID">,
 ): string {
-  return uuidv5(id, `event:${attempt}:${type}:${target}`);
+  return own ?? uuidv5(id, `event:${attempt}:${type}:${target}`);
 }
 
 // ---- Saving ---------------------------------------------------------------
@@ -310,10 +334,12 @@ function references(op: WebOperation): string[] {
   if (op.action === "person-groups") ids.push(...op.previous, ...op.groups);
   if ((op.action === "group-save" || op.action === "group-archive") && op.original)
     ids.push(op.original.id);
+  if (op.action === "records") ids.push(...recordsNeeded(op));
   return ids;
 }
 
 function aboutOperation(ledger: WebLedger, op: WebOperation): OutboxItem["about"] {
+  if (op.action === "records") return aboutRecords(op);
   const people = operationPeople(op);
   const names =
     "name" in op
@@ -355,19 +381,24 @@ async function planItem(
   ledger: WebLedger,
   op: WebOperation,
   saved = false,
+  /** Work that is saved in the same step. */
+  before: readonly Omit<OutboxItem, "n">[] = [],
 ): Promise<{ result: string; item?: Omit<OutboxItem, "n"> }> {
   if (!session || owner !== session.account_id)
     throw new WebLedgerError("Your session has ended. Sign in again.", "session_expired");
-  if (limitedWebBook(ledger) || !canActInWebBook(ledger, operationPermission(op)))
+  // The server checks the rights to stock and the cash book. They are no part
+  // of the ledger, and the page has checked what it knows about them.
+  const signs = op.action !== "records" || !!creditSale(op);
+  if (limitedWebBook(ledger) || (signs && !canActInWebBook(ledger, operationPermission(op))))
     throw new WebLedgerError(
       "You do not have permission to make this change.",
       "permission_denied",
     );
   // Work that cannot be signed later must not be accepted now.
-  await prepareWebSigning(session, ledger);
+  if (signs) await prepareWebSigning(session, ledger);
   const id = crypto.randomUUID();
   const { drafts, result, hawala } = buildOperation(ledger, op, buildContext(id, undefined, saved));
-  if (!drafts.length && !hawala) return { result };
+  if (!drafts.length && !hawala && op.action !== "records") return { result };
   const wanted = references(op);
   const deferred = await underStrictLimit(session, ledger, drafts);
   const item: Omit<OutboxItem, "n"> = {
@@ -378,16 +409,19 @@ async function planItem(
     op,
     about: aboutOperation(ledger, op),
     result,
-    provides: drafts.flatMap((draft) =>
-      NEW_ROW.test(draft.type)
-        ? [
-            draft.type === "person_added" ? draft.relationship! : draft.target,
-            eventID({ id }, draft),
-          ]
-        : [eventID({ id }, draft)],
-    ),
-    needs: items
-      .filter((earlier) => live(earlier) && earlier.provides.some((made) => wanted.includes(made)))
+    provides: [
+      ...drafts.flatMap((draft) =>
+        NEW_ROW.test(draft.type)
+          ? [
+              draft.type === "person_added" ? draft.relationship! : draft.target,
+              eventID({ id }, draft),
+            ]
+          : [eventID({ id }, draft)],
+      ),
+      ...(op.action === "records" ? recordsProvided(op) : []),
+    ],
+    needs: [...items.filter(live), ...before]
+      .filter((earlier) => earlier.provides.some((made) => wanted.includes(made)))
       .map((earlier) => earlier.id),
     state: "waiting",
     ...(deferred ? { deferred } : {}),
@@ -449,6 +483,18 @@ async function underStrictLimit(
 const notStored = () =>
   new WebLedgerError("Browser storage is unavailable. Enable it before saving.", "secure_storage");
 
+/** The products of a tally. They are a record of their own, and need the tally. */
+function tallyStock(tally: string, stock: TallyStock): RecordsOperation {
+  const { base_revision, base_mutation = null, ...link } = stock;
+  const record = {
+    ...link,
+    id: tally,
+    revision: base_revision,
+    mutation_id: crypto.randomUUID(),
+  };
+  return { action: "records", feed: "stock", changes: [{ record, base: base_mutation }] };
+}
+
 /**
  * Keeps what the person did, and shows it. While there is internet it waits a
  * moment for the answer, so a refusal still appears in the form. An item that
@@ -460,36 +506,56 @@ export async function queueOperation(
   replaces?: string,
 ): Promise<string> {
   const session = getWebSession();
-  const { result, item } = await planItem(session, ledger, op);
-  if (!item) return result;
+  const { result, item: first } = await planItem(session, ledger, op);
+  const stock =
+    op.action === "entry-create" || op.action === "entry-edit" ? op.input.inventory : undefined;
+  const planned = first ? [first] : [];
+  if (stock) {
+    const link = tallyStock(result, stock);
+    const { item } = await planItem(session, ledger, link, false, planned);
+    planned.push({ ...item!, about: first?.about ?? aboutOperation(ledger, op) });
+  }
+  if (!planned.length) return result;
   const old = items.find((row) => row.id === replaces);
-  let n: number;
+  const added: OutboxItem[] = [];
   try {
-    n = await inWebStore(session!, "outbox", "readwrite", async (store) => {
+    await inWebStore(session!, "outbox", "readwrite", async (store) => {
       if (replaces) {
         const row = old && (await stored<OutboxItem | undefined>(store("outbox").get(old.n)));
         // It may have been sent while the form was open.
         if (row?.id !== replaces || !/^(waiting|refused)$/.test(row.state)) throw staleHawala();
         store("outbox").delete(row.n);
       }
-      return Number(await stored(store("outbox").add(item)));
+      for (const item of planned)
+        added.push({ ...item, n: Number(await stored(store("outbox").add(item))) });
     });
   } catch (error) {
     throw error instanceof WebLedgerError ? error : notStored();
   }
-  items = [...items.filter((row) => row.id !== replaces), { ...item, n }];
+  items = [...items.filter((row) => row.id !== replaces), ...added];
   publish();
   announce(replaces ? [replaces] : []);
-  const refused = await sentAtOnce(item.id, true);
-  if (refused) {
+  const refused = await sentAtOnce(added);
+  if (refused.length) {
     // The form is still open and says why. Only what was on the list before
     // the form opened stays there.
-    if (!replaces) await remove(session!, [refused]);
+    if (!replaces) await remove(session!, refused);
     publish();
-    throw refusal(refused);
+    const cause = refusal(refused[0]);
+    // The tally itself was saved, and nobody should record it again.
+    if (stock && first && refused[0].id !== first.id)
+      throw new WebStockError({ ...stock, id: result, mutation_id: "" }, false);
+    throw cause;
   }
   return result;
 }
+
+/** The sales, stock or cash records of saved work, once the server has them. */
+export const savedRecords = (mutation: string) =>
+  items.find(
+    ({ op }) =>
+      op.action === "records" && op.changes.some(({ record }) => record.mutation_id === mutation),
+  )?.records;
 
 /** Whether a saved amount does not count yet, because of a strict credit limit. */
 export const waitsForLimit = (result: string) =>
@@ -517,13 +583,13 @@ export function holdOutboxItem(id: string): () => void {
   };
 }
 
-/** Sends it now. Answers with the item if the server refuses it within a moment. */
-async function sentAtOnce(id: string, form = false): Promise<OutboxItem | undefined> {
-  if (form && navigator.onLine) forms.add(id);
+/** Sends them now. Answers with what the server refuses within a moment. */
+async function sentAtOnce(work: readonly OutboxItem[], form = true): Promise<OutboxItem[]> {
+  if (form && navigator.onLine) for (const { id } of work) forms.add(id);
   void sendOutbox();
-  const answer = navigator.onLine ? await answered(id) : undefined;
-  forms.delete(id);
-  return answer?.state === "refused" ? answer : undefined;
+  const answers = navigator.onLine ? await Promise.all(work.map(({ id }) => answered(id))) : [];
+  for (const { id } of work) forms.delete(id);
+  return answers.flatMap((item) => (item?.state === "refused" ? item : []));
 }
 
 function answered(id: string): Promise<OutboxItem | undefined> {
@@ -560,37 +626,46 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 export function sendOutbox(): Promise<void> {
   again = true;
   clearTimeout(timer);
-  return (sending ??= sendWhileAsked().finally(() => {
-    sending = undefined;
-  }));
+  return (sending ??= sendWhileAsked());
 }
 
 async function sendWhileAsked() {
-  while (again) {
+  // `sending` has to be set before this can end.
+  await undefined;
+  let useful = true;
+  while (again && useful) {
     again = false;
-    const session = getWebSession();
-    if (!session || owner !== session.account_id || !canStoreOffline()) return;
-    if (!items.some(live)) {
-      held = new Map();
-      report(undefined);
-      return;
-    }
-    try {
-      await navigator.locks.request(
-        `kaata-send:${session.account_id}`,
-        { ifAvailable: true },
-        async (lock) => {
-          if (lock) await drain(session);
-        },
-      );
-    } catch {
-      report("storage");
-    }
+    useful = await sendOnce();
   }
-  if (items.some(live)) {
+  // In the same step as the last look at `again`, so that no call gets lost.
+  sending = undefined;
+  if (useful && items.some(live)) {
     timer = setTimeout(sendOutbox, PAUSES_MS[Math.min(pauses, PAUSES_MS.length - 1)]);
     pauses++;
   } else pauses = 0;
+}
+
+/** False when there is nothing to send, or nobody to send it for. */
+async function sendOnce(): Promise<boolean> {
+  try {
+    const session = getWebSession();
+    if (!session || owner !== session.account_id || !canStoreOffline()) return false;
+    if (!items.some(live)) {
+      held = new Map();
+      report(undefined);
+      return false;
+    }
+    await navigator.locks.request(
+      `kaata-send:${session.account_id}`,
+      { ifAvailable: true },
+      async (lock) => {
+        if (lock) await drain(session);
+      },
+    );
+  } catch {
+    report("storage");
+  }
+  return true;
 }
 
 function report(next: string | undefined) {
@@ -604,6 +679,8 @@ type Verdict =
   // `book`: nothing for this kaata can be sent now.
   | { do: "hold"; reason: string; book?: boolean }
   | { do: "again"; reason: string }
+  // It was saved before, with this revision.
+  | { do: "saved"; revision: number }
   | { do: "refuse"; reason: string };
 
 async function drain(session: WebSession) {
@@ -624,7 +701,8 @@ async function drain(session: WebSession) {
       waiting.set(item.id, closed);
       continue;
     }
-    const verdict = await sendItem(session, item, ledgers);
+    const send = item.op.action === "records" ? sendRecords : sendItem;
+    const verdict = await send(session, item, ledgers);
     if (verdict?.do === "stop") return report(verdict.problem);
     if (verdict?.do === "hold") {
       waiting.set(item.id, verdict.reason);
@@ -741,6 +819,92 @@ async function sendItem(
   }
 }
 
+// The server knows a record by its mutation, so the same request goes again
+// unchanged, and nothing has to be compared before.
+async function sendRecords(
+  session: WebSession,
+  item: OutboxItem,
+  ledgers: Map<string, WebLedger>,
+): Promise<Verdict | undefined> {
+  const tried = item.state === "uncertain";
+  try {
+    if (!tried) {
+      // Without this look, every sale of a day offline would say that it may
+      // have been saved.
+      if (!navigator.onLine) return { do: "stop", problem: "network" };
+      const op = await latestBase(session, item.vault, item.op as RecordsOperation);
+      item = { ...item, op };
+      if (creditSale(op)) {
+        const fresh = ledgers.get(item.vault) ?? (await getWebLedger(item.vault));
+        const signed = await signWebOperation(session, fresh, operationPermission(op), (ledger) =>
+          buildOperation(ledger, op, buildContext(item.id, undefined, true)).drafts.map(
+            (draft) => ({ ...draft, eventID: eventID(item, draft) }),
+          ),
+        );
+        ledgers.set(item.vault, signed.ledger);
+        item = { ...item, events: signed.events };
+      }
+      item = { ...item, state: "uncertain" };
+      if (!(await put(session, [item]))) return;
+    }
+    const { op, events } = item;
+    const records = await pushRecords(session, item.vault, op as RecordsOperation, events?.[0]);
+    // The next item that is signed has to stand behind this one.
+    if (events) ledgers.delete(item.vault);
+    await keepSaved(session, { ...item, records });
+  } catch (error) {
+    failures.set(item.id, error);
+    const verdict = judgeRecords(error, tried, forms.has(item.id));
+    if (verdict.do === "stop" || verdict.do === "refuse") return verdict;
+    if (verdict.do === "saved") {
+      await keepSaved(session, item, verdict.revision);
+      return;
+    }
+    const { reason } = verdict;
+    const hold = verdict.do === "hold" ? verdict : undefined;
+    // An earlier request may have arrived. The same one goes again later.
+    if (hold && (reason === "unconfirmed" || (tried && reason !== "future_hlc"))) return hold;
+    const attempt = (item.attempt ?? 0) + (hold ? 0 : 1);
+    if (attempt >= MAX_ATTEMPTS) return { do: "refuse", reason };
+    // The server kept nothing, so it is signed anew the next time.
+    const { events: _, ...unsigned } = item;
+    ledgers.delete(item.vault);
+    await put(session, [{ ...unsigned, attempt, state: "waiting" }]);
+    return hold;
+  }
+}
+
+/** The revisions of saves that arrived after the person made this change. */
+async function latestBase(session: WebSession, vault: string, op: RecordsOperation) {
+  const known = new Map<string, number>();
+  await inWebStore(session, "rows", "readonly", async (store) => {
+    for (const { record } of op.changes) {
+      const key = [vault, op.feed, feedKey<RecordFeed>(op.feed, record)];
+      const kept = await stored<{ row: FeedRow<RecordFeed> } | undefined>(store("rows").get(key));
+      if (kept) known.set(kept.row.mutation_id, kept.row.revision);
+    }
+  });
+  return onSavedBase(op, known);
+}
+
+/** Later changes to the same records learn which revision they replace. */
+async function keepSaved(session: WebSession, item: OutboxItem, revision?: number) {
+  const op = item.op as RecordsOperation;
+  const revisions = new Map<string, number>();
+  op.changes.forEach(({ record }, index) => {
+    const saved = item.records?.[index].revision ?? (index ? undefined : revision);
+    if (saved) revisions.set(record.mutation_id, saved);
+  });
+  const later = items.flatMap((row) => {
+    if (row.state !== "waiting" || row.op.action !== "records") return [];
+    const next = onSavedBase(row.op, revisions);
+    return next === row.op ? [] : [{ ...row, op: next }];
+  });
+  await put(session, [{ ...item, state: "sent" }, ...later], async (store) => {
+    if (item.records) await addToFeedCopy(store, item.vault, op.feed, item.records);
+  });
+}
+
 // Somebody else can have used the number in the meantime. The form says so while
 // it is open. Later the slip may be in the customer's hand, so the number stays,
 // and both hawalas show that it is used twice.
@@ -756,7 +920,11 @@ async function pushHawala(session: WebSession, item: OutboxItem) {
       if (!taken || forms.delete(id)) throw error;
     }
   record ??= await send(true);
-  if (record) await addToJournalCopy(session, vault, record).catch(() => {});
+  const saved = record;
+  if (saved)
+    await inWebStore(session, ["copies", "rows"], "readwrite", (store) =>
+      addToFeedCopy(store, vault, "hawalas", [saved]),
+    ).catch(() => {});
   return record;
 }
 
@@ -873,7 +1041,7 @@ const HAWALA_REFUSAL =
 
 // The table in docs/offline.md. Nothing is refused because an answer is
 // missing, or because a newer server says something this page does not know.
-export function judge(error: unknown, tried: boolean): Verdict {
+export function judge(error: unknown, tried: boolean): Exclude<Verdict, { do: "saved" }> {
   if (error instanceof WebLedgerRejection) {
     const { reason } = error;
     if (["person_changed", "settlement_changed"].includes(reason)) return { do: "again", reason };
@@ -913,6 +1081,39 @@ export function judge(error: unknown, tried: boolean): Verdict {
   return { do: "stop", problem: "network" };
 }
 
+const RECORD_REFUSAL =
+  /^(transaction_conflict|inventory_conflict|cashbook_conflict|sku_in_use|tally_missing|product_missing|customer_missing|credit_limit_exceeded|bill_entry_rejected|cashbook_currency_disabled|invalid_(transaction|inventory|cashbook|bill))$/;
+
+/** Conflicts are about the record as it was. The same work does not fit it. */
+export const recordConflict = (reason: string | undefined) => /_conflict$/.test(reason ?? "");
+
+// The same table for sales, stock and the cash book. Here a second request is
+// always safe, and the server says when an earlier one was saved.
+function judgeRecords(error: unknown, tried: boolean, form: boolean): Verdict {
+  const verdict = judge(error, tried);
+  if (error instanceof WebApiError) {
+    const { code, status, details } = error;
+    const saved = Number(details?.saved_revision);
+    if (status === 409 && saved > 0) return { do: "saved", revision: saved };
+    if (RECORD_REFUSAL.test(code)) return { do: "refuse", reason: code };
+    // Gold ended. It can come back, and the form says so while it is open.
+    if (code === "pro_required") return { do: form ? "refuse" : "hold", reason: code };
+    if (code === "bill_pending") return { do: "hold", reason: "future_hlc" };
+    // It was signed before the account was settled. A new signature is later.
+    if (code === "bill_requires_private_customer")
+      return { do: tried ? "again" : "refuse", reason: code };
+    if (/^(transaction|inventory)_forbidden$/.test(code))
+      return { do: "refuse", reason: tried ? "maybe_saved" : code };
+    // Nobody waits for a request that the server understood and did not want.
+    if (verdict.do === "stop" && [400, 404, 409, 413, 422].includes(status))
+      return { do: "refuse", reason: tried ? "maybe_saved" : code };
+  }
+  // Requests that fail have a class of their own. This is an answer that the
+  // page cannot read, and that says nothing about other work.
+  const known = [WebApiError, WebLedgerError, DOMException].some((kind) => error instanceof kind);
+  return known ? verdict : { do: "hold", reason: "unconfirmed" };
+}
+
 async function refuse(session: WebSession, item: OutboxItem, reason: string) {
   const refused = new Map([[item.id, reason]]);
   for (const later of items) {
@@ -950,6 +1151,18 @@ export async function removeOutboxItem(session: WebSession, id: string) {
 /** Whether the same work still fits the books as they are now. */
 export function canRedoItem(ledger: WebLedger, item: OutboxItem): boolean {
   if (item.vault !== ledger.vault_id || hasArrived(ledger, item)) return false;
+  if (item.op.action === "records") {
+    const { feed, changes } = item.op;
+    // A change belongs to the record as it was. Only new records can go again.
+    if (recordConflict(item.reason) || changes.some(({ base }) => base !== null)) return false;
+    const tallies = feed === "sales" ? [] : changes.map(({ record }) => record);
+    if (
+      tallies.some(
+        ({ kind, id }) => kind === "private" && !ledger.entries.some((row) => row.id === id),
+      )
+    )
+      return false;
+  }
   try {
     buildOperation(ledger, item.op, buildContext(item.id, undefined, true));
     return true;
@@ -966,7 +1179,8 @@ export function canRedoItem(ledger: WebLedger, item: OutboxItem): boolean {
 export async function redoRefusedItem(session: WebSession, ledger: WebLedger, id: string) {
   const old = items.find((row) => row.id === id && row.state === "refused");
   if (!old || !canRedoItem(ledger, old)) return;
-  const { item } = await planItem(session, ledger, old.op, true);
+  const op = old.op.action === "records" ? recordedAgain(old.op) : old.op;
+  const { item } = await planItem(session, ledger, op, true);
   if (!item) return removeOutboxItem(session, id);
   const added: OutboxItem[] = [];
   const places = new Set([old.n]);
@@ -992,7 +1206,7 @@ export async function redoRefusedItem(session: WebSession, ledger: WebLedger, id
   items = [...items.filter((row) => !places.has(row.n)), ...added];
   publish();
   announce();
-  const refused = await sentAtOnce(item.id);
+  const [refused] = await sentAtOnce(added.slice(0, 1), false);
   if (refused) throw refusal(refused);
 }
 

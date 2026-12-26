@@ -13,13 +13,16 @@ import {
   type CashRecord,
 } from "../../lib/mobile-domain";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
-import { cashChange, saveWebCashbook } from "../../lib/web-cashbook";
+import { cashChange } from "../../lib/web-cashbook";
+import type { WebLedger } from "../../lib/web-ledger";
+import { saveCash } from "../../lib/web-record-saves";
 import { validTransactionDate } from "../../lib/web-transactions";
 import { webCashCopy } from "./cashbook-copy";
 import { workspaceCopy } from "./copy";
 import { amountInput, asciiDigits, minorUnits, money, quoteRate } from "./model";
 import { AmountRate } from "./RateSuggestion";
 import { transactionsCopy } from "./transactions-copy";
+import { notKept } from "./unsent-copy";
 import { Icon } from "./WorkspaceUI";
 
 type Exchange = Extract<CashRecord, { kind: "exchange" }>;
@@ -50,7 +53,7 @@ export function CashbookEditor({
   currency,
   enabled,
   session,
-  vaultID,
+  ledger,
   onClose,
   onSaved,
   onConflict,
@@ -61,7 +64,7 @@ export function CashbookEditor({
   currency: string;
   enabled: readonly string[];
   session: WebSession;
-  vaultID: string;
+  ledger: WebLedger;
   onClose: () => void;
   onSaved: (saved: CashRecord) => void;
   onConflict: () => void;
@@ -175,12 +178,15 @@ export function CashbookEditor({
     request.current = controller;
     setBusy(true);
     try {
-      const saved = await saveWebCashbook({ session, vaultID, signal: controller.signal }, change);
+      const place = { session, ledger, signal: controller.signal };
+      const saved = await saveCash(place, change, action.previous);
       if (!controller.signal.aborted) onSaved(saved);
     } catch (cause) {
       if (controller.signal.aborted) return;
       const status = cause instanceof WebApiError ? cause.status : 0;
-      if (status === 409) {
+      const unkept = notKept(cause, lang);
+      if (unkept) setError(unkept);
+      else if (status === 409) {
         setRetry(null);
         setStale(true);
         setError(t.conflict);

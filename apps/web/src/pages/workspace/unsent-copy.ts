@@ -1,6 +1,13 @@
 import type { Lang } from "../../lib/i18n";
-import { hawalaCopy } from "../../lib/mobile-domain";
+import { cashCopy, hawalaCopy } from "../../lib/mobile-domain";
+import { WebLedgerError } from "../../lib/web-ledger-protocol";
 import type { WebOperation } from "../../lib/web-operations";
+import { recordConflict } from "../../lib/web-outbox";
+import type { RecordsOperation } from "../../lib/web-records";
+import { workspaceCopy } from "./copy";
+import { inventoryCopy } from "./inventory-copy";
+import { posCopy } from "./inventory-pos-copy";
+import { transactionsCopy } from "./transactions-copy";
 
 const en = {
   offline: "You are offline. New work is kept on this device and sent when there is internet.",
@@ -60,6 +67,11 @@ const en = {
     "Somebody changed this first on another device. Look at it, then do it again if needed.",
   leaving: "If you leave now, work that is not sent is deleted from this device.",
   media: "Photos and voice notes need internet. Remove them to save this entry now.",
+  missing:
+    "This part is not on this device yet. Open it once with internet, and it also works without.",
+  goldEnded: "This change needs Kaata Gold. It is sent once Gold is active again.",
+  currencyOff:
+    "This currency is no longer in use in this kaata. Switch it on in the settings, then record this again.",
   on: "Offline work is on in this browser.",
   off: "Offline work is off in this browser.",
 };
@@ -122,6 +134,9 @@ const fa: Copy = {
     "پیش از شما، این در دستگاه دیگری تغییر کرده است. آن را ببینید و اگر لازم بود دوباره انجام دهید.",
   leaving: "اگر حالا خارج شوید، کارهای فرستاده‌نشده از این دستگاه پاک می‌شوند.",
   media: "عکس و پیام صوتی انترنت می‌خواهد. برای ثبت در همین حالا، آن‌ها را حذف کنید.",
+  missing: "این بخش هنوز در این دستگاه نیست. یک بار با انترنت بازش کنید تا بدون انترنت هم کار کند.",
+  goldEnded: "این تغییر به کاتا گولد نیاز دارد. وقتی گولد دوباره فعال شد، فرستاده می‌شود.",
+  currencyOff: "این واحد پول دیگر در این کاتا فعال نیست. در تنظیمات فعالش کنید و دوباره ثبت کنید.",
   on: "کار بدون انترنت در این مرورگر روشن شد.",
   off: "کار بدون انترنت در این مرورگر خاموش شد.",
 };
@@ -181,6 +196,11 @@ const ps: Copy = {
   changedFirst: "دا له تاسو مخکې په بله وسیله کې بدل شوی دی. ویې ګورئ، او که اړتیا وي بیا یې وکړئ.",
   leaving: "که اوس ووځئ، نالېږل شوی کار له دې وسیلې پاکېږي.",
   media: "انځور او غږیز پیغام انټرنېټ غواړي. د اوس ثبتولو لپاره یې لرې کړئ.",
+  missing:
+    "دا برخه لا په دې وسیله کې نشته. یو ځل یې له انټرنېټ سره پرانیزئ، بیا بې انټرنېټه هم کار کوي.",
+  goldEnded: "دا بدلون کاټه ګولډ ته اړتیا لري. چې ګولډ بیا فعال شي، لېږل کېږي.",
+  currencyOff:
+    "دا اسعار نور په دې کاټه کې فعال نه دي. په تنظیماتو کې یې فعال کړئ او بیا یې ثبت کړئ.",
   on: "بې انټرنېټه کار په دې براوزر کې چالان شو.",
   off: "بې انټرنېټه کار په دې براوزر کې بند شو.",
 };
@@ -212,6 +232,14 @@ export function problemText(problem: string | undefined, lang: Lang): string {
     default:
       return t.notYet;
   }
+}
+
+/** Why a form could keep nothing at all, neither here nor on the server. */
+export function notKept(cause: unknown, lang: Lang): string | undefined {
+  if (!(cause instanceof WebLedgerError)) return;
+  if (cause.code === "secure_storage") return unsentCopy[lang].storage;
+  if (cause.code === "session_expired" || cause.code === "signing_key_missing")
+    return workspaceCopy[lang].sessionEnded;
 }
 
 /** What leaving would delete, or nothing. */
@@ -252,12 +280,48 @@ export function operationTitle(op: WebOperation, lang: Lang): string | undefined
     case "hawala":
       // The number is on the slip, which the customer may already have.
       return `${hawalaCopy[lang].title} \u2068#${op.input.number}\u2069`;
+    case "records":
+      return recordTitle(op, lang);
   }
 }
 
-/** Undefined for a reason that the forms explain already. */
-export function refusalText(reason: string | undefined, lang: Lang): string | undefined {
+function recordTitle(op: RecordsOperation, lang: Lang): string {
   const t = unsentCopy[lang];
+  const cash = cashCopy[lang];
+  const stock = inventoryCopy[lang];
+  if (op.feed === "sales") {
+    const [{ record, base }] = op.changes;
+    const kind = transactionsCopy[lang][record.kind];
+    return base === null ? kind : `${record.deleted ? t.removedEntry : t.edited} · ${kind}`;
+  }
+  if (op.feed === "stock") {
+    const [{ record, base }] = op.changes;
+    if (record.kind === "product") return base === null ? stock.add : stock.product;
+    return record.kind === "adjustment" ? stock.adjust : stock.title;
+  }
+  const [{ record }] = op.changes;
+  if (record.kind === "day") return cash.count;
+  if (record.kind === "exchange") return record.voided ? cash.exchangeVoid : cash.exchange;
+  return cash.title;
+}
+
+/** Undefined for a reason that the forms explain already. */
+export function refusalText(
+  reason: string | undefined,
+  lang: Lang,
+  action?: WebOperation["action"],
+): string | undefined {
+  const t = unsentCopy[lang];
+  if (action === "records") {
+    if (reason === "sku_in_use") return inventoryCopy[lang].duplicate;
+    if (reason === "product_missing") return posCopy[lang].unavailable;
+    if (reason === "inventory_forbidden") return inventoryCopy[lang].accessDenied;
+    if (reason === "transaction_forbidden") return workspaceCopy[lang].forbidden;
+    if (reason === "cashbook_currency_disabled") return t.currencyOff;
+    if (/^(customer_missing|bill_requires_private_customer)$/.test(reason ?? ""))
+      return t.personGone;
+    if (reason === "tally_missing" || recordConflict(reason)) return t.changedFirst;
+  }
   if (reason === "needs_earlier") return t.needsEarlier;
   if (reason === "maybe_saved") return t.maybeSaved;
   if (reason === "hawala_number_taken") return hawalaCopy[lang].duplicate;

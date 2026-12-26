@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, beforeEach, test } from "node:test";
 import { clearWebSession, getWebSession, WebApiError } from "./web-auth";
+import { mergeFeed } from "./web-feeds";
 import { inventoryChange, readInventory } from "./web-inventory";
 import { inventoryView } from "./mobile-domain";
 import {
@@ -11,7 +12,6 @@ import {
 } from "./web-ledger";
 import {
   confirmsTransaction,
-  mergeTransactions,
   readTransactions,
   saveTransaction,
   saveTransactionCheckout,
@@ -317,9 +317,9 @@ test("drains all pages using the last server revision, ignores late data after a
   assert.deepEqual(after, ["0", "7"]);
   assert.equal(page.after, 13);
   assert.deepEqual(page.permissions, ["entry.create"]);
-  const merged = mergeTransactions(new Map(), page.rows);
+  const merged = mergeFeed("sales", new Map(), page.rows);
   assert.equal(merged.size, 1);
-  assert.deepEqual(mergeTransactions(merged, [initial]).get(initial.id), removed);
+  assert.deepEqual(mergeFeed("sales", merged, [initial]).get(initial.id), removed);
 });
 
 test("malformed amounts, missing rows, stalled cursors and account changes abort a refresh", async () => {

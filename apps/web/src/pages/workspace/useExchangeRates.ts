@@ -7,7 +7,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { WebApiError } from "../../lib/web-auth";
+import { getWebSession, WebApiError } from "../../lib/web-auth";
+import { keepRatesCopy, readRatesCopy } from "../../lib/web-copies";
 import type { WebLedger } from "../../lib/web-ledger";
 import {
   rateSources,
@@ -53,6 +54,7 @@ export function useExchangeRates(
   const [answer, setAnswer] = useState<{ vault: string; rates: ExchangeRates }>();
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [session] = useState(getWebSession);
   const loaded = answer?.vault === vault ? answer.rates : null;
   const revision = loaded?.settings.revision ?? -1;
   const source =
@@ -70,9 +72,21 @@ export function useExchangeRates(
           : { vault, rates },
       );
       setFailed(false);
+      if (session) void keepRatesCopy(session, vault, rates).catch(() => {});
     },
-    [vault],
+    [vault, session],
   );
+  // The last prices, with their own times, until the server answers.
+  useEffect(() => {
+    if (!vault || !session || !on) return;
+    let left = false;
+    void readRatesCopy(session, vault).then((rates) => {
+      if (rates && !left) setAnswer((old) => (old?.vault === vault ? old : { vault, rates }));
+    });
+    return () => {
+      left = true;
+    };
+  }, [vault, session, on]);
   const reload = useCallback(() => {
     loadedAt.current = 0;
     setAttempt((count) => count + 1);

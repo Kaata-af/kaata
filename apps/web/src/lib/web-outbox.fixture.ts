@@ -1,4 +1,4 @@
-import { IDBFactory } from "fake-indexeddb";
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 
 /** A browser for tests: storage, locks that tabs share, and a network that fails. */
 export function fakeBrowser() {
@@ -47,6 +47,7 @@ export function fakeBrowser() {
       },
     },
     indexedDB: new IDBFactory(),
+    IDBKeyRange,
     fetch: async (url: string, init?: RequestInit) => {
       if (!network.online || Math.random() < network.drop) throw new TypeError("no network");
       // Bun takes "304 Not Modified" for a redirect, which no browser does.

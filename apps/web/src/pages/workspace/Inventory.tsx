@@ -31,6 +31,8 @@ import { InventoryPOS } from "./InventoryPOS";
 import { posCopy } from "./inventory-pos-copy";
 import { inventorySections, type InventorySection } from "./workspace-navigation";
 import { ProductPhoto, useProductPhotos } from "./ProductPhoto";
+import { unsentCopy } from "./unsent-copy";
+import { UnsentMark, UnsentRows, useOutbox } from "./UnsentWork";
 import { GoldLink } from "./WebPro";
 import { Empty, Icon, Notice } from "./WorkspaceUI";
 import "./Inventory.css";
@@ -66,18 +68,21 @@ export function Inventory({
   const [tiles, setTiles] = useState<string[]>([]);
   const selling = page === "pos";
   const allowed = ledger.archived_at_ms == null && !limitedWebBook(ledger);
-  const inventory = useInventory(ledger.vault_id, allowed && online, refreshVersion);
+  // This browser can keep changes until the server gets them.
+  const connected = useOutbox().enabled || online;
+  const inventory = useInventory(ledger.vault_id, allowed && connected, online, refreshVersion);
   const pinScope = !selling && allowed && inventory.access.read ? inventory.session : null;
   const { ids: pinnedProducts, setIncluded: setPinnedProduct } = useBrowserIdSet(
     pinScope ? `kaata_inventory_pins:${pinScope.account_id}:${ledger.vault_id}` : null,
   );
-  const canManage = inventory.canManage && canWrite && !inventory.failed && online;
+  const writable = canWrite && connected && !inventory.failed;
+  const canManage = inventory.canManage && writable;
   const saleAccess = bookToolAccess(
     ledger,
     inventory.permissions,
     !!useContext(InventoryTransactionAccess),
   );
-  const canSell = saleAccess.create && inventory.canUse && canWrite && !inventory.failed && online;
+  const canSell = saleAccess.create && inventory.canUse && writable;
   const products = useMemo(
     () =>
       [...(inventory.view?.products ?? [])].sort(
@@ -88,10 +93,12 @@ export function Inventory({
   const visible = useMemo(() => filterStock(products, query, filter), [products, query, filter]);
   const displayed = prioritizePinnedStock(visible, pinnedProducts).slice(0, limit);
   const product = editor?.product ? products.find((p) => p.id === editor.product!.id) : undefined;
+  const unsent = useContext(UnsentRows);
+  const shown = selling ? tiles : displayed.map((row) => row.id).concat(product?.id ?? []);
   const photos = useProductPhotos(
     ledger.vault_id,
-    allowed && inventory.access.read && inventory.view ? inventory.session : null,
-    selling ? tiles : displayed.map((row) => row.id).concat(product ? [product.id] : []),
+    allowed && online && inventory.access.read && inventory.view ? inventory.session : null,
+    shown.filter((id) => !unsent.has(id)),
     refreshVersion,
   );
   const open = (action: "history" | "adjust" | "edit", product: Product) =>
@@ -173,7 +180,7 @@ export function Inventory({
           products={products}
           records={inventory.transactions}
           canSell={canSell}
-          canWrite={canWrite && online}
+          canWrite={canWrite && connected}
           upgrade={saleAccess.create && inventory.useRequiresGold}
           tabs={
             <>
@@ -245,6 +252,11 @@ export function Inventory({
           <section className="workspace-report" aria-labelledby="inventory-heading">
             {tabs}
             {failure}
+          </section>
+        ) : inventory.missing ? (
+          <section className="workspace-report" aria-labelledby="inventory-heading">
+            {tabs}
+            <Notice>{unsentCopy[lang].missing}</Notice>
           </section>
         ) : (
           online && <ReportLoading label={t.loading} />
@@ -334,6 +346,7 @@ export function Inventory({
                           >
                             {pinned && <Pin className="inventory-pin" aria-hidden="true" />}
                             <bdi>{p.name}</bdi>
+                            <UnsentMark id={p.id} />
                           </button>
                           {(p.sku || p.category) && (
                             <small>
@@ -445,11 +458,12 @@ export function Inventory({
           key={ledger.vault_id + editor.action + editor.product?.id}
           editor={editor}
           current={product}
-          vaultID={ledger.vault_id}
+          ledger={ledger}
           session={inventory.session}
           photoRow={product ? photos.rows?.get(product.id) : undefined}
           photosFailed={photos.failed}
           retryPhotos={photos.refresh}
+          online={online}
           canWrite={canManage}
           enabled={[...new Set([ledger.default_entry_currency, ...ledger.enabled_currencies])]}
           movements={inventory.view.movements.filter((m) => m.product_id === editor.product?.id)}

@@ -74,18 +74,6 @@ export function cashKey(row: Pick<CashRecord, "kind" | "id">) {
   return row.kind + ":" + row.id;
 }
 
-export function mergeCashRecords(
-  previous: ReadonlyMap<string, CashRecord>,
-  incoming: readonly CashRecord[],
-) {
-  const next = new Map(previous);
-  for (const row of incoming) {
-    const key = cashKey(row);
-    if ((next.get(key)?.revision ?? 0) < row.revision) next.set(key, row);
-  }
-  return next;
-}
-
 export async function readWebCashbook(ctx: Context, after: number): Promise<WebCashbook> {
   const records = [];
   for (;;) {
@@ -205,7 +193,7 @@ export function webCashbookView({
   enabled: string[];
   caps: { create: boolean; amend: boolean; delete: boolean };
   records: CashRecord[];
-  snapshot: WebCashbook;
+  snapshot: Pick<WebCashbook, "sources" | "sourcesIncomplete" | "supportsExchanges">;
   transactions: readonly Transaction[];
   hawalas: readonly HawalaRecord[];
   // Absent when this seat may not see what products cost.
@@ -221,7 +209,8 @@ export function webCashbookView({
       account_id: "",
       kind: record.kind,
       id: record.id,
-      confirmed: JSON.stringify(record),
+      // One that this browser still has to send counts like a saved one.
+      confirmed: JSON.stringify({ ...record, revision: Math.max(1, record.revision) }),
       pending: null,
       sending: null,
       problem: null,

@@ -19,13 +19,9 @@ import {
 import { WebApiError, type WebSession } from "../../lib/web-auth";
 import type { WebLedger, WebPerson } from "../../lib/web-ledger";
 import { WebLedgerError } from "../../lib/web-ledger-protocol";
-import { saveLinkedSale } from "../../lib/web-linked-bill";
-import {
-  saveTransaction,
-  saveTransactionCheckout,
-  type Transaction,
-  type TransactionChange,
-} from "../../lib/web-transactions";
+import { waitsForLimit } from "../../lib/web-outbox";
+import { saveSales } from "../../lib/web-record-saves";
+import type { Transaction, TransactionChange } from "../../lib/web-transactions";
 import { canCreateInWebBook } from "../../lib/web-visibility";
 import { workspaceCopy } from "./copy";
 import { badRate } from "./exchange-quote";
@@ -56,6 +52,7 @@ import { localDateValue, money } from "./model";
 import { RateField } from "./RateField";
 import { SaleSummary } from "./SaleSummary";
 import { transactionsCopy } from "./transactions-copy";
+import { notKept, unsentCopy } from "./unsent-copy";
 import { useRates } from "./useExchangeRates";
 import { useMedia } from "./use-media";
 import { GoldLink, refreshWebProDisplays } from "./WebPro";
@@ -362,16 +359,7 @@ export function InventoryPOS({
     setBusy(true);
     setError("");
     try {
-      const ctx = { session, vaultID: ledger.vault_id, signal: controller.signal };
-      const first = changes[0];
-      const rows =
-        changes.length > 1
-          ? await saveTransactionCheckout(ctx, changes)
-          : [
-              await (first.bill!.entry_id
-                ? saveLinkedSale(ctx, ledger, first)
-                : saveTransaction(ctx, first)),
-            ];
+      const rows = await saveSales({ session, ledger, signal: controller.signal }, changes);
       if (!controller.signal.aborted)
         confirm(
           rows.map((row) => {
@@ -404,7 +392,7 @@ export function InventoryPOS({
           rejected = c.forbidden;
         } else if (cause.code === "stale_person" || cause.code === "person_read_only") {
           rejected = b.customerUnavailable;
-        }
+        } else rejected = notKept(cause, lang);
       }
       // Only a first attempt can be taken back. A retry may already be saved.
       if (!pending && rejected) {
@@ -553,6 +541,7 @@ export function InventoryPOS({
       ) : (
         <SaleSummary sale={receipt[0]} relatedSales={receipt} />
       )}
+      {waitsForLimit(receipt[0].id) && <p>{unsentCopy[lang].limitWaits}</p>}
       <button
         type="button"
         className="workspace-button primary"

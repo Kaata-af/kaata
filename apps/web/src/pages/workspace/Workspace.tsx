@@ -69,7 +69,6 @@ import {
   keepBooksCopy,
   keepLedgerCopy,
   keepLimitsCopy,
-  refreshJournalCopy,
   keepProfileCopy,
   readBooksCopy,
   readLedgerCopy,
@@ -83,6 +82,7 @@ import {
   startOutbox,
   unsentWork,
 } from "../../lib/web-outbox";
+import { refreshFeedCopy, type FeedName } from "../../lib/web-feeds";
 import { leaveWeb, UnsentWorkError } from "../../lib/web-store";
 import { NewVersionNotice } from "./AppUpdate";
 import { UnsentNotices, UnsentRows, UnsentWorkDialog, useOutbox } from "./UnsentWork";
@@ -375,7 +375,7 @@ export default function LedgerWorkspace({
     (selectedVault.role === "owner" || grantsKnown) &&
     transactionAccess(selectedVault, []).visible;
   const inventorySeat =
-    fullBook && (selectedVault.role === "owner" || (online && grantsFresh))
+    fullBook && (selectedVault.role === "owner" || grantsKnown)
       ? (selectedVault.inventory_access ?? "legacy")
       : "hidden";
   const inventoryAccess = inventorySeatAccess(inventorySeat, gold);
@@ -739,10 +739,30 @@ export default function LedgerWorkspace({
       requestVersion.current++;
     };
   }, [vaultID, selectedScope, limited, refresh]);
+  // The lists beside the ledger. This browser keeps those that somebody used,
+  // and the journal, because the next hawala needs its number.
+  const keepsLists = recordsOffline && online && !!vaultID;
+  const isOwner = selectedVault?.role === "owner";
   useEffect(() => {
-    if (sharedRefreshVersion && hawalaVisible && online)
-      void refreshJournalCopy(signedIn, vaultID).catch(() => {});
-  }, [sharedRefreshVersion, hawalaVisible, online, signedIn, vaultID]);
+    if (!sharedRefreshVersion || !keepsLists) return;
+    const keep = (feed: FeedName, evenNew = false) =>
+      void refreshFeedCopy(signedIn, vaultID, feed, isOwner, evenNew).catch(() => {});
+    if (transactionAccessAllowed) {
+      keep("hawalas", hawalaVisible);
+      keep("sales");
+      keep("cash");
+    }
+    if (inventoryAccess.read) keep("stock");
+  }, [
+    sharedRefreshVersion,
+    keepsLists,
+    transactionAccessAllowed,
+    hawalaVisible,
+    inventoryAccess.read,
+    isOwner,
+    signedIn,
+    vaultID,
+  ]);
   // Work sent in the background leaves the outbox with the next download.
   const arrived = outbox.items.filter(
     (item) => item.vault === vaultID && item.state === "sent",
@@ -854,14 +874,16 @@ export default function LedgerWorkspace({
     ["owner", "manager", "editor", "clerk"].includes(ledger.role) &&
     !ledger.archived_at_ms &&
     supported;
-  /** Saves that need the server now: hawala, stock, sales, settings and sharing. */
+  /** Saves that need the server now: settings, sharing and tallies of shared accounts. */
   const canWrite = mayWrite && online && !error && !pending;
   /**
-   * Customers and tallies. They can wait in the outbox, but not beside an
-   * unconfirmed save: it is on no list, so people would record it again.
+   * Customers, tallies, hawalas, sales, stock and the cash book. They can wait
+   * in the outbox, but not beside an unconfirmed save: it is on no list, so
+   * people would record it again.
    */
   const canRecord = recordsOffline ? mayWrite && !pending : canWrite;
-  const keepsWork = recordsOffline && canRecord && (inLedger || activeSection === "hawala");
+  // Settings and the people search always need the server.
+  const keepsWork = recordsOffline && canRecord && !settingsRoute && !peopleRoute;
   const allowNewPerson = !!ledger && canCreateInWebBook(ledger, "person.add");
   const allowNewEntry = !!ledger && canCreateInWebBook(ledger, "entry.create");
   const allowTransfer = !!ledger && canWebTransfer(ledger);
@@ -1650,7 +1672,7 @@ export default function LedgerWorkspace({
               page={activeSection}
               ledger={ledger}
               online={online}
-              canWrite={canWrite}
+              canWrite={canRecord}
               refreshVersion={sharedRefreshVersion}
               onCheckout={refreshCurrentLedger}
               onDenied={onTransactionDenied}
@@ -1690,7 +1712,7 @@ export default function LedgerWorkspace({
               onDenied={onTransactionDenied}
               session={session}
               online={online}
-              canWrite={canWrite}
+              canWrite={canRecord}
               refreshVersion={sharedRefreshVersion}
             />
           ) : (

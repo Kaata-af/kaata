@@ -12,10 +12,9 @@ import { useI18n } from "../../lib/i18n";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
 import type { WebLedger } from "../../lib/web-ledger";
 import { WebLedgerError } from "../../lib/web-ledger-protocol";
-import { saveLinkedSale } from "../../lib/web-linked-bill";
+import { saveSales } from "../../lib/web-record-saves";
 import {
   confirmsTransaction,
-  saveTransaction,
   transactionChange,
   transactionKinds,
   validTransactionDate,
@@ -32,6 +31,7 @@ import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
 import { SaleSummary } from "./SaleSummary";
 import { useStockPicker } from "./StockPicker";
 import { inventoryCopy } from "./inventory-copy";
+import { notKept } from "./unsent-copy";
 import { posCopy } from "./inventory-pos-copy";
 
 export type TransactionEditor =
@@ -77,7 +77,6 @@ export function TransactionDialog({
   const sending = useRef<AbortController | null>(null);
   const { row, action } = editor;
   const preset = editor.action === "create" ? editor.preset : undefined;
-  const vaultID = ledger.vault_id;
   const deleting = action === "delete";
   // A bill fixes what was sold and for how much. A balance left on a
   // customer's account also fixes the day, because its tally carries it.
@@ -109,7 +108,8 @@ export function TransactionDialog({
   const [retry, setRetry] = useState<TransactionChange | null>(null);
   const [conflict, setConflict] = useState(false);
   const current = row && records.get(row.id);
-  const stale = conflict || !!(row && row.revision !== current?.revision && !retry && !busy);
+  // The same version gets a revision once the server has it.
+  const stale = conflict || !!(row && row.mutation_id !== current?.mutation_id && !retry && !busy);
   const gold = useContext(WebProAccess) === "active";
   const currencies = [...new Set(row ? [row.currency, ...enabled] : enabled)].filter(
     (code) => gold || !isMetal(code) || code === currency,
@@ -122,7 +122,7 @@ export function TransactionDialog({
   const disabled = !canWrite || stale || busy;
   const locked = disabled || !!retry;
   const stock = useStockPicker({
-    vaultID: deleting || billed ? "" : vaultID,
+    vaultID: deleting || billed ? "" : ledger.vault_id,
     source: {
       kind: "transaction",
       original: row?.stock,
@@ -165,7 +165,7 @@ export function TransactionDialog({
       change =
         retry ??
         transactionChange(
-          row,
+          current ?? row,
           deleting
             ? null
             : {
@@ -191,15 +191,16 @@ export function TransactionDialog({
     setBusy(true);
     setError("");
     try {
-      const ctx = { session, vaultID, signal: controller.signal };
-      const saved = await (deleting && linked
-        ? saveLinkedSale(ctx, ledger, change)
-        : saveTransaction(ctx, change));
+      const place = { session, ledger, signal: controller.signal };
+      const [saved] = await saveSales(place, [change], current ?? row);
       if (!controller.signal.aborted) onSaved(saved);
     } catch (cause) {
       if (controller.signal.aborted) return;
       const status = cause instanceof WebApiError ? cause.status : 0;
-      if (cause instanceof WebLedgerError || (linked && deleting && status === 422)) {
+      const unkept = notKept(cause, lang);
+      if (unkept) {
+        setError(unkept);
+      } else if (cause instanceof WebLedgerError || (linked && deleting && status === 422)) {
         // The customer's own tally refused, for example after settling up.
         setRetry(null);
         setError(billBookCopy[lang].balanceLocked);

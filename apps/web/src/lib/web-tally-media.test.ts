@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, beforeEach, test } from "node:test";
 import { clearWebSession, getWebSession } from "./web-auth";
 import { inventoryChange } from "./web-inventory";
+import type { WebLedger } from "./web-ledger";
 import { saveInventoryWithPhoto } from "./web-product-photo";
 import {
   deleteTallyMedia,
@@ -216,23 +217,24 @@ test("an interrupted product photo upload retries the same file without creating
     existing = { ...productPhoto, id };
     return Response.json(existing);
   }) as typeof fetch;
-  const first = await saveInventoryWithPhoto(ctx, submission);
+  const place = { ...ctx, ledger: { vault_id: vaultID } as WebLedger };
+  const first = await saveInventoryWithPhoto(place, submission);
   assert.ok(first.photoError);
   const confirmed = first.record;
   const retry = { ...submission, confirmed };
-  assert.equal((await saveInventoryWithPhoto(ctx, retry)).photoError, undefined);
-  assert.equal((await saveInventoryWithPhoto(ctx, retry)).photoError, undefined);
+  assert.equal((await saveInventoryWithPhoto(place, retry)).photoError, undefined);
+  assert.equal((await saveInventoryWithPhoto(place, retry)).photoError, undefined);
   const replacement = { ...upload, id: crypto.randomUUID() };
   const replace = { ...retry, photo: { previousId: upload.id, draft: replacement } };
   writable = false;
-  assert.ok((await saveInventoryWithPhoto(ctx, replace)).photoError);
+  assert.ok((await saveInventoryWithPhoto(place, replace)).photoError);
   writable = true;
-  assert.equal((await saveInventoryWithPhoto(ctx, replace)).photoError, undefined);
+  assert.equal((await saveInventoryWithPhoto(place, replace)).photoError, undefined);
   const remove = { ...retry, photo: { previousId: replacement.id, draft: null } };
   const staleRemoval = { ...retry, photo: { previousId: upload.id, draft: null } };
-  assert.ok((await saveInventoryWithPhoto(ctx, staleRemoval)).photoError);
-  assert.equal((await saveInventoryWithPhoto(ctx, remove)).photoError, undefined);
-  assert.equal((await saveInventoryWithPhoto(ctx, remove)).photoError, undefined);
+  assert.ok((await saveInventoryWithPhoto(place, staleRemoval)).photoError);
+  assert.equal((await saveInventoryWithPhoto(place, remove)).photoError, undefined);
+  assert.equal((await saveInventoryWithPhoto(place, remove)).photoError, undefined);
   assert.equal(productWrites, 1);
   assert.deepEqual(photoWrites, [
     "PUT:" + upload.id,

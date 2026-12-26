@@ -5,12 +5,12 @@ import { clearWebSession, getWebSession, WebApiError } from "./web-auth";
 import {
   cashChange,
   cashKey,
-  mergeCashRecords,
   readWebCashbook,
   saveWebCashbook,
   webCashbookView,
   type WebCashbook,
 } from "./web-cashbook";
+import { mergeFeed } from "./web-feeds";
 import type { Transaction } from "./web-transactions";
 
 const dayOfSale = "2026-12-22";
@@ -113,7 +113,7 @@ test("cash paid on a mixed-currency sale carries forward and the pair moves both
   const next = { ...draft, records: [opening, voided] };
   assert.equal(find("USD", dayOfExchange, next).day.expected, 20_000n);
   assert.equal(find("AFN", dayOfExchange, next).day.expected, 0n);
-  const merged = mergeCashRecords(new Map([[cashKey(voided), voided]]), [exchange]);
+  const merged = mergeFeed("cash", new Map([[cashKey(voided), voided]]), [exchange]);
   assert.equal(merged.get(cashKey(voided))?.revision, 3);
 });
 
@@ -134,14 +134,7 @@ test("gross profit uses the saved cost, estimates older sales and admits what it
       enabled,
       caps: { create: true, amend: true, delete: true },
       records: [],
-      snapshot: {
-        after: 0,
-        records: [],
-        permissions: [],
-        sources: [],
-        sourcesIncomplete: false,
-        supportsExchanges: true,
-      },
+      snapshot: { sources: [], sourcesIncomplete: false, supportsExchanges: true },
       transactions: rows,
       hawalas: [],
       costs,

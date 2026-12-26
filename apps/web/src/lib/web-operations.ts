@@ -23,6 +23,7 @@ import {
   WebLedgerError,
   type WebHLC,
 } from "./web-ledger-protocol";
+import { billDraft, creditSale, recordPeople, type RecordsOperation } from "./web-records";
 import { closedThrough, isTransferAccount, reviewWebTransfer } from "./web-transfer";
 import type { WebLedgerPermission } from "./web-visibility";
 
@@ -59,9 +60,17 @@ export type WebOperation =
   | { action: "entry-edit"; entry: EntryRef; input: WebEntryInput }
   | { action: "entries-delete"; entries: EntryRef[] }
   | { action: "transfer"; draft: TransferDraft; from: PersonRef; to: PersonRef }
-  | { action: "hawala"; input: HawalaInput; people: PersonRef[]; notes?: HawalaNotes };
+  | { action: "hawala"; input: HawalaInput; people: PersonRef[]; notes?: HawalaNotes }
+  | RecordsOperation;
 
-export type EventDraft = { type: string; target: string; relationship?: string; payload: unknown };
+export type EventDraft = {
+  type: string;
+  target: string;
+  relationship?: string;
+  payload: unknown;
+  /** Only when something else already has this id. */
+  eventID?: string;
+};
 export type BuiltOperation = {
   result: string;
   drafts: EventDraft[];
@@ -130,6 +139,10 @@ export function operationPermission(op: WebOperation): WebLedgerPermission {
       return "entry.create";
     case "entries-delete":
       return "entry.delete";
+    case "records":
+      return op.changes.some(({ record }) => "deleted" in record && record.deleted)
+        ? "entry.delete"
+        : "entry.create";
   }
 }
 
@@ -150,6 +163,8 @@ export function operationPeople(op: WebOperation): string[] {
     case "group-save":
     case "group-archive":
       return [];
+    case "records":
+      return recordPeople(op);
     default:
       return [op.person.relationship_id];
   }
@@ -238,10 +253,24 @@ export function buildOperation(
       return transfer(fresh, op, ctx);
     case "hawala":
       return recordHawala(fresh, op, ctx);
+    case "records":
+      return saveRecords(fresh, op, ctx);
   }
 }
 
 type Op<Action extends WebOperation["action"]> = Extract<WebOperation, { action: Action }>;
+
+// Only a sale on credit has something for the ledger.
+function saveRecords(fresh: WebLedger, op: Op<"records">, ctx: BuildContext): BuiltOperation {
+  const result = op.changes[0].record.id;
+  const sale = creditSale(op);
+  if (!sale) return { result, drafts: [] };
+  const customer = writablePerson(fresh, sale.bill!.relationship_id!);
+  if (customer.user_id !== sale.bill!.customer_id)
+    throw new WebLedgerError("This customer changed. Refresh and review the sale.", "stale_person");
+  const recordedAt = Math.max(ctx.now, closedThrough(customer, sale.currency) + 1);
+  return { result, drafts: [billDraft(sale, recordedAt)] };
+}
 
 function addPerson(
   userID: string,

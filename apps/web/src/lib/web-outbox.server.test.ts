@@ -8,6 +8,9 @@ import { after, before, test } from "node:test";
 import { withUnsentHawalas } from "../pages/workspace/hawala-journal-model";
 import { hawalaInputOf, makeHawala, type HawalaDraft, type HawalaRecord } from "./mobile-domain";
 import { fakeBrowser } from "./web-outbox.fixture";
+import type { FeedRow } from "./web-feeds";
+import type { RecordFeed } from "./web-records";
+import type { Transaction } from "./web-transactions";
 
 const server = process.env.KAATA_TEST_SERVER;
 const secret = process.env.KAATA_TEST_JWT;
@@ -20,6 +23,13 @@ let auth: typeof import("./web-auth");
 let client: typeof import("./web-ledger");
 let outbox: typeof import("./web-outbox");
 let transfers: typeof import("./web-transfer");
+let saves: typeof import("./web-record-saves");
+let records: typeof import("./web-records");
+let feeds: typeof import("./web-feeds");
+let sales: typeof import("./web-transactions");
+let stock: typeof import("./web-inventory");
+let cash: typeof import("./web-cashbook");
+let sources: typeof import("./web-cash-sources");
 type Ledger = import("./web-ledger").WebLedger;
 
 before(async () => {
@@ -30,6 +40,13 @@ before(async () => {
   client = await import("./web-ledger");
   outbox = await import("./web-outbox");
   transfers = await import("./web-transfer");
+  saves = await import("./web-record-saves");
+  records = await import("./web-records");
+  feeds = await import("./web-feeds");
+  sales = await import("./web-transactions");
+  stock = await import("./web-inventory");
+  cash = await import("./web-cashbook");
+  sources = await import("./web-cash-sources");
 });
 after(() => browser.restore());
 
@@ -353,6 +370,369 @@ for (const [index, seed] of [11, 222, 3333, 44444].entries())
         assert.deepEqual(hawalas(), journalBefore);
         ledger = real;
       }
+      stop();
+    },
+  );
+
+// ---- Sales, stock and the cash book -----------------------------------------
+
+type Shop = {
+  sales: import("./web-feeds").FeedRows<"sales">;
+  stock: import("./web-feeds").FeedRows<"stock">;
+  cash: import("./web-feeds").FeedRows<"cash">;
+  sources: import("./mobile-domain").CashSource[];
+};
+
+async function readShop(vaultID: string): Promise<Shop> {
+  const place = {
+    session: auth.getWebSession()!,
+    vaultID,
+    owner: true,
+    signal: new AbortController().signal,
+  };
+  const [sold, stocked, counted] = await Promise.all([
+    feeds.readFeed("sales", place, 0),
+    feeds.readFeed("stock", place, 0),
+    feeds.readFeed("cash", place, 0),
+  ]);
+  return {
+    sales: feeds.mergeFeed("sales", new Map(), sold.rows),
+    stock: feeds.mergeFeed("stock", new Map(), stocked.rows),
+    cash: feeds.mergeFeed("cash", new Map(), counted.rows),
+    sources: counted.about.sources,
+  };
+}
+
+const shownRows = <Feed extends RecordFeed>(shop: Shop, feed: Feed, vaultID: string) =>
+  records.withUnsentRecords(
+    feed,
+    shop[feed] as import("./web-feeds").FeedRows<Feed>,
+    outbox.outboxItems(),
+    vaultID,
+  );
+
+/** The lists as a person sees them. The server alone knows revisions and costs. */
+function shownShop(shop: Shop, ledger: Ledger) {
+  const seen = (name: string, value: unknown) =>
+    name === "revision" ||
+    name === "unit_cost_minor" ||
+    (name === "stock" && !(value as unknown[]).length)
+      ? undefined
+      : value;
+  const rows = (feed: RecordFeed) =>
+    [...shownRows(shop, feed, ledger.vault_id)]
+      .map(([key, row]) => [
+        key,
+        // The server itself turns the products of a tally around with the tally.
+        JSON.parse(
+          JSON.stringify(row.kind === "private" ? { ...row, mutation_id: "" } : row, seen),
+        ),
+      ])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  return {
+    sales: rows("sales"),
+    stock: rows("stock"),
+    cash: rows("cash"),
+    sources: sources
+      .withUnsentTallies(shop.sources, show(ledger), outbox.outboxItems())
+      .map((row) => ({ ...row }))
+      .sort((a, b) => a.id.localeCompare(b.id)),
+  };
+}
+
+async function randomShopWork(shop: Shop, ledger: Ledger, next: () => number, steps: number) {
+  const pick = <T>(rows: readonly T[]) => rows[Math.floor(next() * rows.length)] as T | undefined;
+  const day = () =>
+    new Date(Date.now() - Math.floor(next() * 5) * 86_400_000).toISOString().slice(0, 10);
+  const done = new Set<string>();
+  for (let step = 0; step < steps; step++) {
+    const now = show(ledger);
+    const place = {
+      session: auth.getWebSession()!,
+      ledger: now,
+      signal: new AbortController().signal,
+    };
+    const list = <Feed extends RecordFeed>(feed: Feed) =>
+      [...shownRows(shop, feed, ledger.vault_id).values()] as FeedRow<Feed>[];
+    const products = list("stock").flatMap((row) => (row.kind === "product" ? [row] : []));
+    const usable = products.filter((row) => !row.archived);
+    const live = list("sales").filter((row) => !row.deleted);
+    const people = now.people.filter((row) => row.archived_at == null);
+    const person = pick(people);
+    const currency = next() < 0.7 ? "AFN" : "USD";
+    const lines = () => {
+      const [product] = [pick(usable)];
+      return product && next() < 0.6
+        ? [{ product_id: product.id, qty_milli: 1000 * Math.ceil(next() * 3), unit_minor: 5000 }]
+        : [];
+    };
+    const sale = (values: object = {}) => ({
+      kind: "sale" as Transaction["kind"],
+      amount_minor: 100 * Math.ceil(next() * 900),
+      currency,
+      date: day(),
+      category: next() < 0.5 ? "" : `C${step}`,
+      note: next() < 0.5 ? "" : `note ${step}`,
+      payment_method: next() < 0.8 ? ("cash" as const) : ("bank" as const),
+      ...values,
+    });
+    const tally = (type: "debt" | "payment") => ({
+      type,
+      amount: String(Math.ceil(next() * 40) * 25),
+      currency,
+      note: null,
+      occurred_at_ms: Date.now() - Math.floor(next() * 5) * 86_400_000,
+    });
+    const link = (type: "debt" | "payment", taken = lines()) => ({
+      kind: "private" as const,
+      stock: taken,
+      direction: type === "debt" ? ("out" as const) : ("in" as const),
+      date: day(),
+      voided: false,
+    });
+    const actions: Record<string, () => Promise<unknown> | undefined> = {
+      person: () => client.createWebPerson(now, { name: `P${step}` }),
+      sale: () => {
+        const kind = pick(["sale", "income", "purchase", "expense"] as const)!;
+        const moves = kind === "sale" || kind === "purchase" ? { stock: lines() } : {};
+        return saves.saveSales(place, [sales.transactionChange(null, sale({ kind, ...moves }))]);
+      },
+      credit: () => {
+        if (!person) return;
+        const amount = 100 * (2 + Math.ceil(next() * 900));
+        const paid = next() < 0.5 ? 0 : 100;
+        const change = sales.transactionChange(
+          null,
+          sale({
+            amount_minor: amount,
+            bill: {
+              number: String(step),
+              customer: person.name,
+              customer_id: person.user_id,
+              relationship_id: person.relationship_id,
+              entry_id: crypto.randomUUID(),
+              paid_minor: paid,
+              discount_minor: 0,
+              items: [{ name: "Rice", qty_milli: 1000, unit_minor: amount }],
+            },
+          }),
+        );
+        return saves.saveSales(place, [change]);
+      },
+      checkout: () => {
+        const checkout_id = crypto.randomUUID();
+        const { date, note, payment_method } = sale();
+        const [one, two] = usable;
+        if (!two) return;
+        const part = (code: string, { id, name }: typeof one) =>
+          sales.transactionChange(
+            null,
+            sale({
+              currency: code,
+              amount_minor: 5000,
+              ...{ category: "", date, note, payment_method },
+              bill: {
+                number: String(step),
+                customer: "",
+                checkout_id,
+                checkout_size: 2,
+                paid_minor: 5000,
+                discount_minor: 0,
+                items: [{ name, product_id: id, qty_milli: 1000, unit_minor: 5000 }],
+              },
+              stock: [{ product_id: id, qty_milli: 1000, unit_minor: 5000 }],
+            }),
+          );
+        return saves.saveSales(place, [part("AFN", one), part("USD", two)]);
+      },
+      "edit sale": () => {
+        const row = pick(live);
+        if (!row) return;
+        const { kind, stock: moved } = row;
+        // A bill fixes what was sold, and only its note can change.
+        const values = row.bill
+          ? { ...row, note: `note ${step}` }
+          : next() < 0.5
+            ? sale({ kind, currency: row.currency })
+            : sale({ kind, ...(moved ? { stock: moved } : {}) });
+        return saves.saveSales(place, [sales.transactionChange(row, values)], row);
+      },
+      "delete sale": () => {
+        const row = pick(live);
+        return row && saves.saveSales(place, [sales.transactionChange(row, null)], row);
+      },
+      product: () => {
+        const old = next() < 0.4 ? pick(products) : undefined;
+        const change = stock.inventoryChange(
+          {
+            kind: "product",
+            name: `Rice ${step}`,
+            sku: next() < 0.5 ? "" : `S${step}-${Math.floor(next() * 1e9)}`,
+            unit: "kg",
+            category: "",
+            currency: old?.currency ?? currency,
+            price_minor: 5000,
+            cost_minor: 4000,
+            opening_milli: old?.opening_milli ?? 100_000,
+            low_milli: 0,
+            archived: old ? next() < 0.3 : false,
+          },
+          old?.id ?? crypto.randomUUID(),
+          old?.revision ?? 0,
+        );
+        return saves.saveStock(place, change, old);
+      },
+      adjustment: () => {
+        const product = pick(usable);
+        if (!product) return;
+        const change = stock.inventoryChange(
+          {
+            kind: "adjustment",
+            product_id: product.id,
+            delta_milli: next() < 0.5 ? 2000 : -1000,
+            note: "Counted",
+            date: day(),
+          },
+          crypto.randomUUID(),
+          0,
+        );
+        return saves.saveStock(place, change, null, product.name);
+      },
+      tally: () => {
+        if (!person) return;
+        const type = next() < 0.5 ? "debt" : "payment";
+        const inventory = { ...link(type), base_revision: 0 };
+        const input = { ...tally(type), ...(inventory.stock.length ? { inventory } : {}) };
+        return client.createWebEntry(now, person, input);
+      },
+      "edit tally": () => {
+        const entry = pick(
+          now.entries.filter((row) => !row.is_deleted && !row.read_only && !row.bill_balance),
+        );
+        if (!entry) return;
+        const type = next() < 0.5 ? "debt" : "payment";
+        const old = list("stock").find((row) => row.kind === "private" && row.id === entry.id);
+        const inventory =
+          old && next() < 0.5
+            ? { ...link(type), base_revision: old.revision, base_mutation: old.mutation_id }
+            : undefined;
+        return client.updateWebEntry(now, entry, { ...tally(type), inventory });
+      },
+      "delete tally": () => {
+        const entry = pick(
+          now.entries.filter((row) => !row.is_deleted && !row.read_only && !row.bill_balance),
+        );
+        return entry && client.deleteWebEntry(now, entry);
+      },
+      mark: () => {
+        const source = pick(sources.withUnsentTallies(shop.sources, now, outbox.outboxItems()));
+        if (!source) return;
+        const old = list("cash").find((row) => row.kind === "private" && row.id === source.id);
+        const { direction, currency: code, amount_minor, occurred_at_ms } = source;
+        const change = cash.cashChange(
+          {
+            kind: "private",
+            direction,
+            currency: code,
+            amount_minor,
+            occurred_at_ms,
+            cash: next() < 0.5,
+          },
+          source.id,
+          old?.revision,
+        );
+        return saves.saveCash(place, change, old);
+      },
+      day: () => {
+        const id = `${currency}-${day()}`;
+        const old = list("cash").find((row) => row.kind === "day" && row.id === id);
+        const count = 100 * Math.floor(next() * 500);
+        const change = cash.cashChange(
+          { kind: "day", opening_minor: next() < 0.5 ? null : count, counted_minor: count },
+          id,
+          old?.revision,
+        );
+        return saves.saveCash(place, change, old);
+      },
+      exchange: () => {
+        const before = list("cash").flatMap((row) => (row.kind === "exchange" ? [row] : []));
+        const old = next() < 0.6 ? pick(before.filter((row) => !row.voided)) : undefined;
+        if (old && next() < 0.5) {
+          const undone = cash.cashChange({ ...old, voided: true }, old.id, old.revision);
+          return saves.saveCash(place, undone, old);
+        }
+        const change = cash.cashChange(
+          {
+            kind: "exchange",
+            date: day(),
+            from_currency: "AFN",
+            to_currency: "USD",
+            from_minor: 700_000,
+            to_minor: 100 * Math.ceil(next() * 200),
+            note: "",
+            voided: false,
+          },
+          old?.id,
+          old?.revision,
+        );
+        return saves.saveCash(place, change, old);
+      },
+    };
+    const name = step < 2 ? ["person", "product"][step] : pick(Object.keys(actions))!;
+    try {
+      const work = actions[name]();
+      if (!work) continue;
+      await work;
+      done.add(name);
+    } catch (error) {
+      if (!(error instanceof client.WebLedgerError)) throw error;
+    }
+  }
+  return done;
+}
+
+const kindsOfWork = new Set<string>();
+for (const [index, seed] of [5, 66, 7777, 8888].entries())
+  run(
+    `a shop that worked offline ends as it was on the screen (${seed})`,
+    { timeout: 120_000 },
+    async () => {
+      browser.forgetDatabases();
+      const { network } = browser;
+      Object.assign(network, { online: true, lose: 0, drop: 0 });
+      const { session, vault, stop } = await openBook(accounts[index + 4]);
+      const next = random(seed);
+      let ledger = await client.getWebLedger(vault);
+      let shop = await readShop(vault);
+      for (let round = 0; round < 3; round++) {
+        network.online = false;
+        const done = await randomShopWork(shop, ledger, next, 45);
+        for (const name of done) kindsOfWork.add(name);
+        const before = shownShop(shop, ledger);
+        network.online = true;
+        Object.assign(network, { lose: 0.33, drop: 0.2 });
+        await settle(600);
+        Object.assign(network, { lose: 0, drop: 0 });
+        assert.deepEqual(
+          outbox
+            .outboxItems()
+            .filter((item) => item.state === "refused")
+            .map((item) => JSON.stringify([item.reason, item.op])),
+          [],
+        );
+        const after = shownShop(shop, ledger);
+        const shownAfter = show(ledger);
+        const sent = outbox.sentOutboxItems(vault);
+        ledger = await client.getWebLedger(vault);
+        shop = await readShop(vault);
+        await outbox.dropOutboxItems(session, sent);
+        assert.deepEqual(outbox.outboxItems(), []);
+        const real = shownShop(shop, ledger);
+        assert.deepEqual(after, real);
+        assert.deepEqual(before, real);
+        assert.deepEqual(comparable(shownAfter), comparable(ledger));
+      }
+      if (index === 3) assert.equal(kindsOfWork.size, 14, [...kindsOfWork].join());
       stop();
     },
   );

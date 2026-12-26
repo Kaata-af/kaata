@@ -29,20 +29,12 @@ import {
   type CostCatalog,
 } from "../../lib/mobile-domain";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
-import {
-  cashbookCurrencies,
-  cashChange,
-  cashKey,
-  mergeCashRecords,
-  readWebCashbook,
-  saveWebCashbook,
-  webCashbookView,
-  type WebCashbook,
-} from "../../lib/web-cashbook";
+import { cashbookCurrencies, cashChange, cashKey, webCashbookView } from "../../lib/web-cashbook";
+import { withUnsentTallies } from "../../lib/web-cash-sources";
 import type { HawalaRecord } from "../../lib/web-hawala";
 import type { WebLedger, WebVault } from "../../lib/web-ledger";
+import { saveCash, saveSales } from "../../lib/web-record-saves";
 import {
-  saveTransaction,
   transactionAccess,
   transactionChange,
   validTransactionDate,
@@ -62,6 +54,9 @@ import { localDateValue, money } from "./model";
 import type { TransactionEditor } from "./TransactionDialog";
 import { transactionsCopy } from "./transactions-copy";
 import { lacksCosts } from "./transactions-model";
+import { notKept, unsentCopy } from "./unsent-copy";
+import { UnsentMark, useOutbox } from "./UnsentWork";
+import { useFeed } from "./use-feed";
 import "./Cashbook.css";
 
 // Which drawer is open. A missing date follows the calendar past midnight.
@@ -95,6 +90,7 @@ export function Cashbook({
   catalog,
   inputsReady,
   inputsFailed,
+  inputsMissing,
   online,
   canWrite,
   refreshVersion,
@@ -116,6 +112,8 @@ export function Cashbook({
   catalog: CostCatalog | null;
   inputsReady: boolean;
   inputsFailed: boolean;
+  /** This browser never had them, and there is no internet. */
+  inputsMissing: boolean;
   online: boolean;
   canWrite: boolean;
   refreshVersion: number;
@@ -133,71 +131,41 @@ export function Cashbook({
   const kinds = transactionsCopy[lang];
   const toast = useToast();
   const vaultID = ledger.vault_id;
-  const [snapshot, setSnapshot] = useState<WebCashbook | null>(null);
-  const [readError, setReadError] = useState<"upgrade" | "failed" | null>(null);
   const [action, setAction] = useState<CashbookAction | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [limit, setLimit] = useState(pageSize);
   const [reviewing, setReviewing] = useState(false);
   const [saving, setSaving] = useState("");
-  const after = useRef(0);
-  const requestRefresh = useRef<() => void>(() => {});
   const marking = useRef<AbortController | null>(null);
   useEffect(() => () => marking.current?.abort(), []);
 
-  useEffect(() => {
-    if (!online) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    // Finish one read before picking up the next change, as the Daybook does.
-    let running = false;
-    let again = false;
-    async function refresh() {
-      if (running) {
-        again = true;
-        return;
-      }
-      running = true;
-      try {
-        const next = await readWebCashbook({ session, vaultID, signal }, after.current);
-        if (signal.aborted) return;
-        after.current = next.after;
-        setSnapshot((old) => ({
-          ...next,
-          records: [
-            ...mergeCashRecords(
-              new Map(old?.records.map((row) => [cashKey(row), row])),
-              next.records,
-            ).values(),
-          ],
-        }));
-        setReadError(null);
-      } catch (cause) {
-        if (signal.aborted) return;
-        if (cause instanceof WebApiError && [401, 403, 404, 410].includes(cause.status)) {
-          after.current = 0;
-          setSnapshot(null);
-          setAction(null);
-          if (vault.role !== "owner") onDenied();
-        }
-        setReadError(cause instanceof WebApiError && cause.status === 426 ? "upgrade" : "failed");
-      } finally {
-        running = false;
-        if (again && !signal.aborted) {
-          again = false;
-          void refresh();
-        }
-      }
-    }
-    requestRefresh.current = () => void refresh();
-    return () => {
-      requestRefresh.current = () => {};
-      controller.abort();
-    };
-  }, [online, session, vault.role, vaultID, onDenied]);
-  useEffect(() => {
-    requestRefresh.current();
-  }, [online, session, vault.role, vaultID, onDenied, refreshVersion]);
+  const feed = useFeed("cash", {
+    session,
+    vaultID,
+    active: true,
+    online,
+    isOwner: vault.role === "owner",
+    refreshVersion,
+    onRefused: () => {
+      setAction(null);
+      if (vault.role !== "owner") onDenied();
+    },
+  });
+  const readError = !feed.failed
+    ? null
+    : feed.cause instanceof WebApiError && feed.cause.status === 426
+      ? "upgrade"
+      : "failed";
+  const { items } = useOutbox();
+  const records = useMemo(() => [...(feed.rows?.values() ?? [])], [feed.rows]);
+  const snapshot = useMemo(
+    () =>
+      feed.about && {
+        ...feed.about,
+        sources: withUnsentTallies(feed.about.sources, ledger, items),
+      },
+    [feed.about, ledger, items],
+  );
 
   const today = localDateValue();
   const date = place.date ?? today;
@@ -211,13 +179,13 @@ export function Cashbook({
       snapshot
         ? cashbookCurrencies(
             [ledger.default_entry_currency, ...enabled],
-            snapshot.records,
+            records,
             snapshot.sources,
             rows,
             hawalas,
           )
         : [],
-    [snapshot, ledger.default_entry_currency, enabled, rows, hawalas],
+    [snapshot, records, ledger.default_entry_currency, enabled, rows, hawalas],
   );
   const currency = currencies.includes(place.currency) ? place.currency : (currencies[0] ?? "");
   const {
@@ -240,16 +208,29 @@ export function Cashbook({
             date,
             enabled,
             caps: { create, amend, delete: remove },
-            records: snapshot.records,
+            records,
             snapshot,
             transactions: rows,
             hawalas,
             costs,
           })
         : null,
-    [snapshot, currency, date, enabled, create, amend, remove, rows, hawalas, costs, inputsReady],
+    [
+      snapshot,
+      records,
+      currency,
+      date,
+      enabled,
+      create,
+      amend,
+      remove,
+      rows,
+      hawalas,
+      costs,
+      inputsReady,
+    ],
   );
-  const canMutate = canWrite && online && !readError && !!view;
+  const canMutate = canWrite && (online || feed.keeps) && !readError && !!view;
   // A shop with two drawers must never read one of them as the whole day.
   const others = useMemo(
     () =>
@@ -261,7 +242,7 @@ export function Cashbook({
               date,
               enabled,
               caps: { create, amend, delete: remove },
-              records: snapshot.records,
+              records,
               snapshot,
               transactions: rows,
               hawalas,
@@ -272,6 +253,7 @@ export function Cashbook({
         : [],
     [
       snapshot,
+      records,
       inputsReady,
       currencies,
       currency,
@@ -299,24 +281,11 @@ export function Cashbook({
     setReviewing(false);
   }
   function reload() {
-    requestRefresh.current();
+    feed.reload();
     refreshInputs();
   }
-  function keep(row: CashRecord) {
-    setSnapshot(
-      (old) =>
-        old && {
-          ...old,
-          records: [
-            ...mergeCashRecords(new Map(old.records.map((item) => [cashKey(item), item])), [
-              row,
-            ]).values(),
-          ],
-        },
-    );
-  }
   function saved(row: CashRecord) {
-    keep(row);
+    feed.merge([row]);
     setAction(null);
     if (row.kind === "exchange") {
       show({
@@ -325,35 +294,31 @@ export function Cashbook({
       });
       toast.push(row.voided ? t.voidedExchange : t.savedExchange, "success");
     } else toast.push(t.counted, "success");
-    requestRefresh.current();
+    feed.reload();
   }
 
   // Say whether an entry was cash. It can be changed back at any time.
   async function mark(targets: readonly CashMovement[], isCash: boolean) {
-    if (!snapshot || marking.current) return;
+    if (!snapshot || !feed.rows || marking.current) return;
     const controller = new AbortController();
     marking.current = controller;
-    const ctx = { session, vaultID, signal: controller.signal };
-    const known = new Map(snapshot.records.map((row) => [cashKey(row), row]));
+    const place = { session, ledger, signal: controller.signal };
     try {
       for (const row of targets) {
         setSaving(row.source + ":" + row.id);
         if (row.transaction) {
           const { kind, amount_minor, category, note } = row.transaction;
-          onTransactionSaved(
-            await saveTransaction(
-              ctx,
-              transactionChange(transactions.get(row.id) ?? row.transaction, {
-                kind,
-                amount_minor,
-                currency: row.transaction.currency,
-                date: row.date,
-                category,
-                note,
-                payment_method: isCash ? "cash" : "other",
-              }),
-            ),
-          );
+          const sale = transactions.get(row.id) ?? row.transaction;
+          const change = transactionChange(sale, {
+            kind,
+            amount_minor,
+            currency: row.transaction.currency,
+            date: row.date,
+            category,
+            note,
+            payment_method: isCash ? "cash" : "other",
+          });
+          onTransactionSaved((await saveSales(place, [change], sale))[0]);
           continue;
         }
         const source = snapshot.sources.find(
@@ -361,28 +326,25 @@ export function Cashbook({
         );
         if (!source) continue;
         const { id, direction, amount_minor, occurred_at_ms } = source;
-        keep(
-          await saveWebCashbook(
-            ctx,
-            cashChange(
-              {
-                kind: source.source,
-                direction,
-                currency: source.currency,
-                amount_minor,
-                occurred_at_ms,
-                cash: isCash,
-              },
-              id,
-              known.get(source.source + ":" + id)?.revision,
-            ),
-          ),
+        const before = feed.rows.get(source.source + ":" + id);
+        const record = cashChange(
+          {
+            kind: source.source,
+            direction,
+            currency: source.currency,
+            amount_minor,
+            occurred_at_ms,
+            cash: isCash,
+          },
+          id,
+          before?.revision,
         );
+        feed.merge([await saveCash(place, record, before, source.name)]);
       }
       if (!controller.signal.aborted) toast.push(t.marked, "success");
-    } catch {
+    } catch (cause) {
       if (controller.signal.aborted) return;
-      toast.push(t.failed, "error");
+      toast.push(notKept(cause, lang) ?? t.failed, "error");
       reload();
     } finally {
       marking.current = null;
@@ -442,6 +404,8 @@ export function Cashbook({
                   {c.retry}
                 </button>
               </Notice>
+            ) : feed.missing || inputsMissing ? (
+              <Notice>{unsentCopy[lang].missing}</Notice>
             ) : snapshot && inputsReady ? (
               <div className="workspace-list">
                 <Empty icon="transactions" title={cash.title} body={cash.noCurrency} />
@@ -457,7 +421,7 @@ export function Cashbook({
   const { day } = view;
   const { cashIn, cashOut } = cashTotals(day);
   const count = previewCount(day, day.explicitOpening, day.counted);
-  const savedDay = snapshot.records.find(
+  const savedDay = records.find(
     (row) => row.kind === "day" && row.id === cashDayId(currency, date),
   );
   const openCount = (field: "opening" | "counted") =>
@@ -485,7 +449,7 @@ export function Cashbook({
           : cash[row.kind];
     const name = hawala ? undefined : row.name;
     const key = row.source + ":" + row.id;
-    const exchange = row.exchange && snapshot!.records.find((item) => cashKey(item) === key);
+    const exchange = row.exchange && records.find((item) => cashKey(item) === key);
     const busy = !canMutate || !!saving;
     const current = row.transaction && transactions.get(row.id);
     const open = hawala
@@ -503,12 +467,17 @@ export function Cashbook({
         : current && amend && row.cash !== null
           ? () => onEditTransaction({ action: "amend", row: current })
           : undefined;
-    const title = hawala ? (
+    const title = (
       <>
-        {kind} <bdi dir="ltr">#{hawala.number}</bdi>
+        {hawala ? (
+          <>
+            {kind} <bdi dir="ltr">#{hawala.number}</bdi>
+          </>
+        ) : (
+          <bdi>{name || kind}</bdi>
+        )}
+        <UnsentMark id={hawala?.id ?? row.id} />
       </>
-    ) : (
-      <bdi>{name || kind}</bdi>
     );
     return (
       <li key={key} className="workspace-row" data-cash={row.cash ?? "unknown"}>
@@ -940,7 +909,7 @@ export function Cashbook({
           currency={currency}
           enabled={enabled}
           session={session}
-          vaultID={vaultID}
+          ledger={ledger}
           onClose={() => setAction(null)}
           onSaved={saved}
           onConflict={reload}

@@ -1,5 +1,7 @@
 import { WebApiError, type WebSession } from "./web-auth";
-import { saveInventory, type InventoryChange } from "./web-inventory";
+import type { InventoryChange } from "./web-inventory";
+import type { WebLedger } from "./web-ledger";
+import { saveStock } from "./web-record-saves";
 import type { InventoryRecord } from "./mobile-domain";
 import {
   deleteTallyMedia,
@@ -21,17 +23,23 @@ export type InventorySubmission = {
 // The server commits the product before it can accept a photo. Keep both
 // IDs and the original bytes in memory across ambiguous network failures.
 export async function saveInventoryWithPhoto(
-  context: { session: WebSession; vaultID: string; signal: AbortSignal },
+  context: { session: WebSession; ledger: WebLedger; signal: AbortSignal },
   submission: InventorySubmission,
+  original?: { mutation_id: string },
+  label?: string,
 ) {
   const { change, photo, confirmed } = submission;
   if (photo && change.kind !== "product") throw new Error("Invalid photo target");
   if (confirmed && (confirmed.id !== change.id || confirmed.mutation_id !== change.mutation_id))
     throw new Error("Different product submission");
-  const record = confirmed ?? (await saveInventory(context, change));
+  const record = confirmed ?? (await saveStock(context, change, original, label));
   if (!photo) return { record };
-  const ctx = { ...context, scope: "product" as const };
+  const { session, ledger, signal } = context;
+  const ctx = { session, signal, vaultID: ledger.vault_id, scope: "product" as const };
   try {
+    // The product still waits in this browser. The photo itself cannot.
+    if (record.revision === change.base_revision)
+      throw new WebApiError("Product not saved yet", 404, "product_missing");
     const row = (await fetchTallyMedia(ctx, [record.id])).get(record.id);
     if (!row?.writable) throw new WebApiError("Cannot update product photo", 403, "forbidden");
     const current = row.items[0];

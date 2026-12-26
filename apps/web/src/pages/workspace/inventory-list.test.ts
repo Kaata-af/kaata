@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { inventoryView, type Product, type TransactionRecord } from "../../lib/mobile-domain";
-import { mergeInventory } from "../../lib/web-inventory";
+import { mergeFeed } from "../../lib/web-feeds";
 import {
   filterStock,
   inventoryCSV,
@@ -80,14 +80,23 @@ test("stock takes the latest record per source and ignores voided tallies and de
     id: crypto.randomUUID(),
     stock: [{ ...line, qty_milli: 5000 }],
   };
-  const first = mergeInventory(new Map(), [product, privateLink, shared, adjustment, privateLink]);
+  const first = mergeFeed("stock", new Map(), [
+    product,
+    privateLink,
+    shared,
+    adjustment,
+    privateLink,
+  ]);
   const view = inventoryView(
     Array.from(first.values(), (record) => ({ ...record, status: "saved" })),
     [sale, purchase],
   );
   assert.equal(view.products[0].on_hand_milli, 10500 - 2250 + 1000 - 250 - 2250 + 5000);
   assert.equal(view.movements.length, 6);
-  const after = mergeInventory(first, [{ ...privateLink, revision: 5, voided: true }, privateLink]);
+  const after = mergeFeed("stock", first, [
+    { ...privateLink, revision: 5, voided: true },
+    privateLink,
+  ]);
   const restored = inventoryView(
     Array.from(after.values(), (record) => ({ ...record, status: "saved" })),
     [{ ...sale, deleted: true }, purchase],

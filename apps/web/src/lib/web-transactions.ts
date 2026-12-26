@@ -106,18 +106,6 @@ export async function readTransactions(ctx: Context, after: number, owner = fals
   }
 }
 
-// Retain tombstone revisions so a delayed read cannot undo a confirmed deletion.
-export function mergeTransactions(
-  current: ReadonlyMap<string, Transaction>,
-  changes: readonly Transaction[],
-) {
-  const merged = new Map(current);
-  for (const row of changes) {
-    if ((merged.get(row.id)?.revision ?? 0) < row.revision) merged.set(row.id, row);
-  }
-  return merged;
-}
-
 export function transactionChange(
   original: Transaction | null,
   values: TransactionInput | null,

@@ -21,6 +21,8 @@ export type InventoryChange = InventoryInput & {
 };
 export type TallyStock = Extract<InventoryInput, { kind: "private" | "shared" }> & {
   base_revision: number;
+  /** The mutation of the version that the person changed. */
+  base_mutation?: string;
 };
 
 function route(ctx: Context) {
@@ -32,18 +34,6 @@ function route(ctx: Context) {
 
 export function inventoryKey(row: Pick<InventoryRecord, "kind" | "id">) {
   return row.kind + ":" + row.id;
-}
-
-export function mergeInventory(
-  current: ReadonlyMap<string, InventoryRecord>,
-  changes: InventoryRecord[],
-) {
-  const next = new Map(current);
-  for (const row of changes) {
-    const key = inventoryKey(row);
-    if ((next.get(key)?.revision ?? 0) < row.revision) next.set(key, row);
-  }
-  return next;
 }
 
 export async function readInventory(ctx: Context, after: number) {

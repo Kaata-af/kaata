@@ -1,5 +1,5 @@
 import { WorkspaceHeader } from "./WorkspaceHeader";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useContext, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useToast } from "../../components/Toast";
 import { SelectField } from "../../components/ui/select-field";
@@ -8,15 +8,9 @@ import { useI18n } from "../../lib/i18n";
 import { billNumber, cashCopy, hawalaCopy } from "../../lib/mobile-domain";
 import { workspacePath, type WorkspaceProduct } from "../../lib/web-routes";
 import { inventoryCopy } from "./inventory-copy";
-import { WebApiError, type WebSession } from "../../lib/web-auth";
+import type { WebSession } from "../../lib/web-auth";
 import type { WebLedger, WebVault } from "../../lib/web-ledger";
-import {
-  mergeTransactions,
-  readTransactions,
-  transactionAccess,
-  transactionKinds,
-  type Transaction,
-} from "../../lib/web-transactions";
+import { transactionAccess, transactionKinds, type Transaction } from "../../lib/web-transactions";
 import { BalanceCard, OtherCurrencies } from "./BalanceOverview";
 import { Cashbook, type CashPlace } from "./Cashbook";
 import { FilterChip, FilterMenu, ListFooter, SearchField } from "./ListToolbar";
@@ -28,7 +22,10 @@ import { localDateValue, money } from "./model";
 import { useMediaHistory } from "./TallyMedia";
 import { TransactionDialog, type TransactionEditor } from "./TransactionDialog";
 import { HawalaCash } from "./HawalaCash";
+import { unsentCopy } from "./unsent-copy";
+import { UnsentMark, UnsentRows } from "./UnsentWork";
 import { useCatalogCosts } from "./use-catalog-costs";
+import { useFeed } from "./use-feed";
 import { useHawalaRows } from "./useHawalaRows";
 import { transactionsCopy } from "./transactions-copy";
 import {
@@ -46,6 +43,8 @@ import { hawalaCounts } from "./hawala-journal-model";
 import "./Transactions.css";
 
 const pageSize = 50;
+const NO_PERMISSIONS: string[] = [];
+const NO_SALES: ReadonlyMap<string, Transaction> = new Map();
 
 // The Daybook, the Cash book and the hawala cash read the same transactions and
 // hawalas, so one mounted component serves all three and none starts over.
@@ -84,25 +83,35 @@ export function Transactions({
   const t = transactionsCopy[lang];
   const toast = useToast();
   const vaultID = ledger.vault_id;
-  const cursor = useRef(0);
-  const [records, setRecords] = useState(new Map<string, Transaction>());
-  const [permissions, setPermissions] = useState<string[] | null>(null);
-  const [canReadCosts, setCanReadCosts] = useState(false);
-  const readsCosts = useRef(false);
-  const [error, setError] = useState(false);
-  const requestRefresh = useRef<() => void>(() => {});
+  const isOwner = vault.role === "owner";
+  const { visible } = transactionAccess(vault, NO_PERMISSIONS);
   const [editor, setEditor] = useState<TransactionEditor | null>(null);
   const [filters, setFilters] = useState(allTransactions);
   const [selected, setSelected] = useState("");
-  const [place, setPlace] = useState<CashPlace>({ currency: ledger.default_entry_currency });
+  const [drawer, setDrawer] = useState<CashPlace>({ currency: ledger.default_entry_currency });
   const [limit, setLimit] = useState(pageSize);
   const today = localDateValue();
-  const access = transactionAccess(vault, permissions ?? []);
-  const writable = canWrite && online && !error;
+  const place = { session, vaultID, online, isOwner, refreshVersion };
+  const sales = useFeed("sales", {
+    ...place,
+    active: visible,
+    onRefused: () => {
+      setEditor(null);
+      if (!isOwner) onDenied();
+    },
+  });
+  const records = sales.rows ?? NO_SALES;
+  const canReadCosts = sales.about?.canReadCosts ?? false;
+  const access = transactionAccess(vault, sales.about?.permissions ?? NO_PERMISSIONS);
+  // This browser can keep a new entry until the server gets it.
+  const connected = online || sales.keeps;
+  const writable = canWrite && connected && !sales.failed;
   // One set of latest revisions serves both tabs. Keep the two independent
   // cursors separate and never send a commission through the manual editor.
-  const journal = useHawalaRows(ledger, online && access.visible, refreshVersion, onDenied);
-  const complete = !!permissions && !error && !!journal.rows && !journal.error;
+  const journal = useHawalaRows(ledger, online, refreshVersion, onDenied, undefined, visible);
+  const journalFailed = !!journal.error && !(journal.keeps && journal.rows);
+  const complete = !!sales.rows && !sales.failed && !!journal.rows && !journalFailed;
+  const missing = sales.missing || journal.missing;
   // Shops without hawalas never see the word here.
   const hasHawalas = !!journal.rows?.length;
   const cash = page === "hawalacash";
@@ -111,63 +120,6 @@ export function Transactions({
     () => [...records.values(), ...hawalaIncomeRows(hawalas, lang)],
     [records, hawalas, lang],
   );
-
-  useEffect(() => {
-    if (!online || !access.visible) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    // Coalesce live hints and periodic refreshes. Restarting a long first
-    // download on every hint could prevent a busy book from ever opening.
-    let running = false;
-    let pending = false;
-    async function request() {
-      if (running) {
-        pending = true;
-        return;
-      }
-      running = true;
-      try {
-        const ctx = { session, vaultID, signal };
-        let next = await readTransactions(ctx, cursor.current, vault.role === "owner");
-        // A new grant shows or hides costs on sales that did not change.
-        const restart = next.canReadCosts !== readsCosts.current && cursor.current > 0;
-        if (restart) next = await readTransactions(ctx, 0, vault.role === "owner");
-        if (signal.aborted) return;
-        if (next.rows.length || restart)
-          setRecords((old) => mergeTransactions(restart ? new Map() : old, next.rows));
-        cursor.current = next.after;
-        readsCosts.current = next.canReadCosts;
-        setCanReadCosts(next.canReadCosts);
-        setPermissions(next.permissions);
-        setError(false);
-      } catch (cause) {
-        if (signal.aborted) return;
-        if (cause instanceof WebApiError && [401, 403, 404, 410, 422].includes(cause.status)) {
-          cursor.current = 0;
-          setEditor(null);
-          setRecords(new Map());
-          setPermissions(null);
-          if (vault.role !== "owner") onDenied();
-        }
-        setError(true);
-      } finally {
-        running = false;
-        if (pending && !signal.aborted) {
-          pending = false;
-          void request();
-        }
-      }
-    }
-    requestRefresh.current = () => void request();
-    return () => {
-      requestRefresh.current = () => {};
-      controller.abort();
-    };
-  }, [session, online, vaultID, access.visible, onDenied, vault.role]);
-
-  useEffect(() => {
-    requestRefresh.current();
-  }, [session, online, vaultID, access.visible, refreshVersion]);
 
   const { currencies, enabled, categories, used } = useMemo(() => {
     const enabled = [...new Set([ledger.default_entry_currency, ...ledger.enabled_currencies])];
@@ -196,7 +148,7 @@ export function Transactions({
     () => canReadCosts && [...records.values()].some(lacksCosts),
     [canReadCosts, records],
   );
-  const catalog = useCatalogCosts(session, vaultID, needsCatalog && online, refreshVersion);
+  const catalog = useCatalogCosts({ ...place, active: needsCatalog });
   const waiting = needsCatalog && !catalog;
   const profit = useMemo(
     () => (canReadCosts && view ? profitOf(view.rows, catalog ?? undefined) : null),
@@ -222,11 +174,14 @@ export function Transactions({
   // Itemized sales have their own permissions and files, independent of any
   // linked debt. Never look up a bill using the customer's tally ID.
   const visibleRows = view?.rows.slice(0, limit) ?? [];
+  const unsent = useContext(UnsentRows);
   const media = useMediaHistory(
     vaultID,
     "bill",
     access.visible && online && !cash
-      ? visibleRows.filter((row) => !("hawalaId" in row) && row.bill).map((row) => row.id)
+      ? visibleRows
+          .filter((row) => !("hawalaId" in row) && row.bill && !unsent.has(row.id))
+          .map((row) => row.id)
       : [],
     refreshVersion,
   );
@@ -239,20 +194,17 @@ export function Transactions({
     setSelected(code);
     setLimit(pageSize);
   }
-  function refresh() {
-    requestRefresh.current();
-  }
   function saved(row: Transaction) {
-    setRecords((old) => mergeTransactions(old, [row]));
+    sales.merge([row]);
     setEditor(null);
     if (!row.deleted) {
       setSelected(row.currency);
-      setPlace({ date: row.date === today ? undefined : row.date, currency: row.currency });
+      setDrawer({ date: row.date === today ? undefined : row.date, currency: row.currency });
       if (!transactionsInView([row], row.currency, filters, today, lang)?.rows.length)
         updateFilters(allTransactions);
     }
     toast.push(row.deleted ? c.deleted : c.saved, "success");
-    refresh();
+    sales.reload();
     if (row.bill?.entry_id) onLedgerChanged();
   }
   function download() {
@@ -301,14 +253,14 @@ export function Transactions({
       editor={editor}
       ledger={ledger}
       session={session}
-      canWrite={canWrite && online && access[editor.action]}
+      canWrite={canWrite && connected && access[editor.action]}
       defaultCurrency={enabled.includes(currency) ? currency : ledger.default_entry_currency}
       enabled={enabled}
       categories={categories}
       records={records}
       onClose={() => setEditor(null)}
       onSaved={saved}
-      onRefresh={refresh}
+      onRefresh={sales.reload}
       onDelete={
         editor.action === "amend" && access.delete
           ? () => setEditor({ action: "delete", row: editor.row })
@@ -323,23 +275,24 @@ export function Transactions({
           ledger={ledger}
           vault={vault}
           session={session}
-          place={place}
-          onPlace={setPlace}
+          place={drawer}
+          onPlace={setDrawer}
           transactions={records}
           hawalas={hawalas}
           canReadCosts={canReadCosts}
           catalog={catalog}
           inputsReady={complete}
-          inputsFailed={error || !!journal.error}
+          inputsFailed={sales.failed || journalFailed}
+          inputsMissing={missing}
           online={online}
           canWrite={canWrite}
           refreshVersion={refreshVersion}
           refreshInputs={() => {
-            refresh();
+            sales.reload();
             journal.reload();
           }}
           tabs={tabs}
-          onTransactionSaved={(row) => setRecords((old) => mergeTransactions(old, [row]))}
+          onTransactionSaved={(row) => sales.merge([row])}
           onEditTransaction={setEditor}
           onOpenHawala={onOpenHawala}
           onDenied={onDenied}
@@ -384,20 +337,20 @@ export function Transactions({
       <section className="workspace-report" aria-labelledby="transactions-heading">
         <div className="daybook">
           {tabs}
-          {!cash && error && (
+          {!cash && sales.failed && (
             <Notice error>
               {t.loadError}{" "}
               <button
                 type="button"
                 className="workspace-button"
                 disabled={!online}
-                onClick={refresh}
+                onClick={sales.reload}
               >
                 {c.retry}
               </button>
             </Notice>
           )}
-          {!cash && journal.error && (
+          {!cash && journalFailed && (
             <Notice error>
               {journal.error === "upgrade" ? hawalaCopy[lang].upgrade : t.commissionError}{" "}
               <button
@@ -418,8 +371,10 @@ export function Transactions({
               onDenied={onDenied}
               onOpen={onOpenHawala}
             />
-          ) : !permissions || (!journal.rows && !journal.error) ? (
-            online && !error && <ReportLoading label={t.loading} />
+          ) : missing ? (
+            <Notice>{unsentCopy[lang].missing}</Notice>
+          ) : !sales.rows || (!journal.rows && !journal.error) ? (
+            online && !sales.failed && <ReportLoading label={t.loading} />
           ) : !used.size ? (
             complete && (
               <div className="workspace-list">
@@ -628,7 +583,10 @@ export function Transactions({
                                     <Icon name={side === "collect" ? "down" : "up"} />
                                   </span>
                                   <div className="transaction-title">
-                                    <strong>{t[row.kind]}</strong>
+                                    <strong>
+                                      {t[row.kind]}
+                                      <UnsentMark id={linked ? row.hawalaId : row.id} />
+                                    </strong>
                                     {about.length > 0 && (
                                       <span>
                                         {about.map((part, at) => (

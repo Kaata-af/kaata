@@ -561,7 +561,7 @@ async function signDrafts(
   identity: Identity,
   vaultID: string,
   frontier: WebHLC,
-  drafts: (EventDraft & { eventID?: string })[],
+  drafts: EventDraft[],
 ): Promise<SignedPushEvent[]> {
   const events: SignedPushEvent[] = [];
   let hlc = frontier;
@@ -1074,7 +1074,7 @@ function save(
     );
   if (replaces) return queueOperation(ledger, operation, replaces);
   // An unconfirmed save is on no list, and people would record it a second time.
-  if (stock || limitedWebBook(ledger) || !outboxEnabled() || hasPendingWebWrite()) return now();
+  if (limitedWebBook(ledger) || !outboxEnabled() || hasPendingWebWrite()) return now();
   return queueOperation(ledger, operation).catch((error) => {
     // This browser cannot keep it, and nothing was kept. The server still can.
     if (error?.code === "secure_storage" && navigator.onLine) return now();

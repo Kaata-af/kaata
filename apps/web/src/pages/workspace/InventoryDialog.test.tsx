@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nProvider } from "../../lib/i18n";
 import type { Product } from "../../lib/mobile-domain";
 import type { MediaRow } from "../../lib/web-tally-media";
+import type { WebLedger } from "../../lib/web-ledger";
 import { InventoryDialog, type ProductEditor } from "./InventoryDialog";
 
 const product: Product = {
@@ -46,7 +47,8 @@ function render(editor: ProductEditor, row?: MediaRow, canWrite = true, enabled 
       <InventoryDialog
         editor={editor}
         current={editor.product ?? undefined}
-        vaultID={crypto.randomUUID()}
+        ledger={{ vault_id: crypto.randomUUID() } as WebLedger}
+        online
         session={{
           session_jwt: "synthetic-session",
           account_id: crypto.randomUUID(),

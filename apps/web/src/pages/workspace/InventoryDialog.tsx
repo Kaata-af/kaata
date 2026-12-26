@@ -4,6 +4,7 @@ import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
 import { getWebSession, isSameWebSession, WebApiError, type WebSession } from "../../lib/web-auth";
 import { inventoryChange } from "../../lib/web-inventory";
+import type { WebLedger } from "../../lib/web-ledger";
 import { preparePhoto, type MediaRow } from "../../lib/web-tally-media";
 import {
   saveInventoryWithPhoto,
@@ -25,6 +26,8 @@ import { localDateValue } from "./model";
 import { AmountLabel, Icon } from "./WorkspaceUI";
 import { ProductPhoto } from "./ProductPhoto";
 import { tallyMediaCopy } from "./tally-media-copy";
+import { notKept, unsentCopy } from "./unsent-copy";
+import { UnsentMark } from "./UnsentWork";
 import { refreshWebProDisplays } from "./WebPro";
 
 export type ProductEditor =
@@ -33,11 +36,12 @@ export type ProductEditor =
 export function InventoryDialog({
   editor,
   current,
-  vaultID,
+  ledger,
   session,
   photoRow,
   photosFailed,
   retryPhotos,
+  online,
   canWrite,
   enabled,
   movements,
@@ -47,11 +51,12 @@ export function InventoryDialog({
 }: {
   editor: ProductEditor;
   current?: Product;
-  vaultID: string;
+  ledger: WebLedger;
   session: WebSession;
   photoRow?: MediaRow;
   photosFailed: boolean;
   retryPhotos: () => void;
+  online: boolean;
   canWrite: boolean;
   enabled: string[];
   movements: Movement[];
@@ -64,6 +69,7 @@ export function InventoryDialog({
     t = inventoryCopy[lang],
     tc = transactionsCopy[lang];
   const { product, action } = editor;
+  const vaultID = ledger.vault_id;
   const history = action === "history",
     adjust = action === "adjust";
   const dialog = useRef<HTMLDialogElement>(null);
@@ -87,12 +93,13 @@ export function InventoryDialog({
   const [photo, setPhoto] = useState<ProductPhotoChange | null>(null);
   const photoInput = useRef<HTMLInputElement>(null);
   const existing = photoRow?.items[0];
-  const canChangePhoto = canWrite && (!product || !!photoRow?.writable);
+  const canChangePhoto = online && canWrite && (!product || !!photoRow?.writable);
   const [photoConflict, setPhotoConflict] = useState(false);
   const pendingPhoto = !!retry?.confirmed;
   const [busy, setBusy] = useState(false);
   const [limit, setLimit] = useState(50);
-  const stale = !!product && current?.revision !== product.revision && !retry;
+  // The same version gets a revision once the server has it.
+  const stale = !!product && current?.mutation_id !== product.mutation_id && !retry;
   const qty = parseQuantity(amount);
   const delta = (qty ?? 0) * (direction === "receive" ? 1 : -1);
   const after = (current?.on_hand_milli ?? 0) + delta;
@@ -154,7 +161,7 @@ export function InventoryDialog({
         archived,
       },
       product?.id ?? crypto.randomUUID(),
-      product?.revision ?? 0,
+      current?.revision ?? 0,
     );
   }
   async function submit(event: FormEvent) {
@@ -167,14 +174,17 @@ export function InventoryDialog({
       setError(t.invalid);
       return;
     }
+    if (submission.photo && !online) return setError(unsentCopy[lang].media);
     const controller = new AbortController();
     sending.current = controller;
     setBusy(true);
     setError("");
     try {
       const result = await saveInventoryWithPhoto(
-        { session, vaultID, signal: controller.signal },
+        { session, ledger, signal: controller.signal },
         submission,
+        adjust ? undefined : current,
+        product?.name,
       );
       if (controller.signal.aborted || !isSameWebSession(getWebSession(), session)) return;
       if ("photoError" in result) {
@@ -189,7 +199,12 @@ export function InventoryDialog({
       } else onSaved(result.record);
     } catch (cause) {
       if (controller.signal.aborted) return;
-      if (cause instanceof WebApiError && [400, 401, 403, 404, 409, 422].includes(cause.status)) {
+      const unkept = notKept(cause, lang);
+      if (unkept) setError(unkept);
+      else if (
+        cause instanceof WebApiError &&
+        [400, 401, 403, 404, 409, 422].includes(cause.status)
+      ) {
         setRetry(null);
         setError(
           cause.code === "sku_in_use"
@@ -271,6 +286,7 @@ export function InventoryDialog({
                       {m.kind === "sale" || m.kind === "purchase" ? tc[m.kind] : t[m.kind]}
                     </strong>
                     {m.date && <time dir="ltr">{m.date}</time>}
+                    <UnsentMark id={m.id} />
                     {m.note && <p dir="auto">{m.note}</p>}
                   </div>
                   <strong dir="ltr">

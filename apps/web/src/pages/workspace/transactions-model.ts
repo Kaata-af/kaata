@@ -113,7 +113,10 @@ export function transactionsInView(
     if (incoming(row.kind)) moneyIn += amount;
     else moneyOut += amount;
   }
-  rows.sort((a, b) => b.date.localeCompare(a.date) || b.revision - a.revision);
+  // The latest comes first. What was not sent yet has no revision, and stands at
+  // the end of the records in the order it was entered.
+  const place = ({ revision }: DaybookRow) => revision || Number.MAX_SAFE_INTEGER;
+  rows.reverse().sort((a, b) => b.date.localeCompare(a.date) || place(b) - place(a));
   return { rows, moneyIn, moneyOut, net: moneyIn - moneyOut, commission };
 }
 

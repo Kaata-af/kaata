@@ -9,11 +9,12 @@ const VERSION = 1;
 const ACCOUNTS_KEY = "kaata_web_stores_v1";
 const databaseName = (accountID: string) => `kaata-${accountID}`;
 
-export type StoreName = "copies" | "outbox";
+/** `rows` has the long lists, one record each, so that one sale writes one row. */
+export type StoreName = "copies" | "outbox" | "rows";
 
 /** Where a kaata's credit limits are kept, for the people they apply to. */
 export const limitsKey = (vaultID: string) => `limits:${vaultID}`;
-export const journalKey = (vaultID: string) => `hawalas:${vaultID}`;
+export const ratesKey = (vaultID: string) => `rates:${vaultID}`;
 export const hawalaSettingsKey = (vaultID: string) => `hawala-settings:${vaultID}`;
 
 let opened: { accountID: string; ready: Promise<IDBDatabase> } | undefined;
@@ -62,6 +63,7 @@ function open(accountID: string): Promise<IDBDatabase> {
       const database = request.result;
       database.createObjectStore("copies", { keyPath: "key" });
       database.createObjectStore("outbox", { keyPath: "n", autoIncrement: true });
+      database.createObjectStore("rows", { keyPath: ["vault", "feed", "key"] });
     };
     request.onsuccess = () => {
       const database = request.result;
@@ -181,9 +183,10 @@ export async function dropOtherWebStores(currentID: string | undefined): Promise
     };
     try {
       await done(request);
-      const transaction = request.result.transaction(["copies", "outbox"], "readwrite");
+      const transaction = request.result.transaction(["copies", "outbox", "rows"], "readwrite");
       const finished = done(transaction);
       transaction.objectStore("copies").clear();
+      transaction.objectStore("rows").clear();
       const waiting = unsent(await stored(transaction.objectStore("outbox").getAll()));
       await finished;
       request.result.close();

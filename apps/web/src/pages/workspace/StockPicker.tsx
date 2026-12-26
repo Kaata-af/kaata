@@ -25,6 +25,7 @@ import {
 } from "./stock-draft";
 import { workspaceCopy } from "./copy";
 import { useRates } from "./useExchangeRates";
+import { useOnline } from "./use-feed";
 import { InventoryModuleVisible, useInventory } from "./use-inventory";
 import { ProductPhoto, useProductPhotos } from "./ProductPhoto";
 import { GoldLink } from "./WebPro";
@@ -71,7 +72,8 @@ export function useStockPicker({
   const entryID = source.kind !== "transaction" ? source.entryID : undefined;
   const txLines = source.kind === "transaction" ? source.original : undefined;
   const active = !!vaultID && !!(selecting || entryID || txLines?.length || edited);
-  const inventory = useInventory(vaultID, active);
+  const online = useOnline();
+  const inventory = useInventory(vaultID, active, online);
   const saved = entryID ? inventory.records?.get(source.kind + ":" + entryID) : null;
   const linked =
     (saved?.kind === "private" || saved?.kind === "shared") && !saved.voided ? saved : null;
@@ -157,7 +159,7 @@ export function useStockPicker({
   const photos = useProductPhotos(
     vaultID,
     photoSession,
-    photoSession ? choices.map((p) => p.id) : [],
+    photoSession && online ? choices.map((p) => p.id) : [],
     0,
   );
   const checkingLink = !!(
@@ -235,6 +237,7 @@ export function useStockPicker({
       direction,
       date,
       base_revision: linked?.revision ?? 0,
+      ...(linked ? { base_mutation: linked.mutation_id } : {}),
       voided: false,
     };
   }

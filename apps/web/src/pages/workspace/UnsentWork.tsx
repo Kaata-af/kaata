@@ -42,10 +42,24 @@ export function useOutbox() {
 }
 
 /** Which color an amount has. Neither side of a transfer or hawala is the shop's own. */
-function side(action: OutboxItem["op"]["action"], type: "debt" | "payment") {
-  if (action === "transfer" || action === "hawala") return;
-  if (action === "entries-delete") return "deleted";
+function side(op: OutboxItem["op"], type: "debt" | "payment") {
+  if (op.action === "transfer" || op.action === "hawala") return;
+  if (op.action === "entries-delete") return "deleted";
+  if (op.action === "records") {
+    const { record } = op.changes[0];
+    // Counted money did not move.
+    if (record.kind === "day") return;
+    if ("deleted" in record && record.deleted) return "deleted";
+  }
   return type === "debt" ? "gave" : "received";
+}
+
+function noteOf(op: OutboxItem["op"]): string | null {
+  if (op.action === "entry-create" || op.action === "entry-edit") return op.input.note;
+  if (op.action === "transfer") return op.draft.note;
+  if (op.action !== "records") return null;
+  const { record } = op.changes[0];
+  return "note" in record ? record.note : null;
 }
 
 const isWaiting = (item: OutboxItem) => item.state === "waiting" || item.state === "uncertain";
@@ -157,14 +171,14 @@ export function UnsentWorkDialog({
     if (empty) onClose();
   }, [empty]);
 
-  async function run(work: () => Promise<void>) {
+  async function run(work: () => Promise<void>, action?: OutboxItem["op"]["action"]) {
     setBusy(true);
     setError("");
     try {
       await work();
     } catch (cause) {
       const code = (cause as { code?: string }).code;
-      setError(refusalText(code, lang) ?? mutationError(cause, c));
+      setError(refusalText(code, lang, action) ?? mutationError(cause, c));
     } finally {
       setBusy(false);
     }
@@ -184,13 +198,7 @@ export function UnsentWorkDialog({
   const row = (item: OutboxItem) => {
     const { names, amounts } = item.about;
     const held = heldReason(item);
-    const { op } = item;
-    const note =
-      op.action === "entry-create" || op.action === "entry-edit"
-        ? op.input.note
-        : op.action === "transfer"
-          ? op.draft.note
-          : "";
+    const note = noteOf(item.op);
     const [first] = amounts;
     const title = operationTitle(item.op, lang) ?? (first?.type === "debt" ? c.gave : c.received);
     const here = !!ledger && item.vault === ledger.vault_id;
@@ -212,7 +220,7 @@ export function UnsentWorkDialog({
           {amounts.length > 0 && (
             <ul className="unsent-amounts">
               {amounts.slice(0, 3).map(({ type, amount, currency }, index) => (
-                <li key={index} data-side={side(item.op.action, type)}>
+                <li key={index} data-side={side(item.op, type)}>
                   <bdi dir="ltr">
                     {money(minorUnits(amount))} <small>{metalUnitLabel(currency)}</small>
                   </bdi>
@@ -243,14 +251,19 @@ export function UnsentWorkDialog({
                 ? t.bookDeleted
                 : held === "future_hlc"
                   ? t.clock
-                  : t.notYet}
+                  : held === "pro_required"
+                    ? t.goldEnded
+                    : t.notYet}
             </p>
             <div className="unsent-actions">{remove(item)}</div>
           </>
         )}
         {item.state === "refused" && (
           <>
-            <p>{refusalText(item.reason, lang) ?? mutationError({ code: item.reason }, c)}</p>
+            <p>
+              {refusalText(item.reason, lang, item.op.action) ??
+                mutationError({ code: item.reason }, c)}
+            </p>
             <div className="unsent-actions">
               {!here ? (
                 <small>{t.openKaata.replace("{kaata}", () => item.vault_name)}</small>
@@ -259,7 +272,9 @@ export function UnsentWorkDialog({
                   type="button"
                   className="workspace-button"
                   disabled={busy || !canRecord}
-                  onClick={() => void run(() => redoRefusedItem(session, ledger, item.id))}
+                  onClick={() =>
+                    void run(() => redoRefusedItem(session, ledger, item.id), item.op.action)
+                  }
                 >
                   {t.again}
                 </button>
