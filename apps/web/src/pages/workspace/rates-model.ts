@@ -70,11 +70,10 @@ export function converted(minor: number, from: string, offer: Offer, side: Offer
 }
 
 export type CombinedTotal = CurrencyTotal & {
+  // The rate actually applied to each currency, with its own source and date.
+  applied: (Pick<Rate, "origin" | "at"> & { currency: string; middle: number })[];
   // Currencies without a rate. Their amounts are not in the total.
   without: string[];
-  origin: Rate["origin"];
-  // When the newest of its prices was written.
-  at: number;
 };
 
 // Everything in one currency, at the middle between buying and selling. It is
@@ -84,7 +83,7 @@ export function combinedTotal(
   rates: ExchangeRates,
 ): CombinedTotal | null {
   const { currency } = rates.settings;
-  const used: Rate[] = [];
+  const applied: CombinedTotal["applied"] = [];
   const without: string[] = [];
   let collect = 0;
   let pay = 0;
@@ -94,22 +93,20 @@ export function combinedTotal(
       without.push(total.currency);
       continue;
     }
-    if (rate) used.push(rate);
-    collect += Number(total.collect) * (rate ? middleRate(rate) : 1);
-    pay += Number(total.pay) * (rate ? middleRate(rate) : 1);
+    const middle = rate ? middleRate(rate) : 1;
+    if (rate) applied.push({ currency: total.currency, middle, origin: rate.origin, at: rate.at });
+    collect += Number(total.collect) * middle;
+    pay += Number(total.pay) * middle;
   }
-  if (!used.length) return null;
+  if (!applied.length) return null;
   const whole = collect + pay >= 100_000 ? 100 : 1;
   const figure = (value: number) => BigInt(Math.round(value / whole)) * BigInt(whole);
-  const from = (origin: Rate["origin"]) =>
-    used.some((rate) => rate.at > 0 && rate.origin === origin);
   return {
     currency,
     collect: figure(collect),
     pay: figure(pay),
+    applied,
     without,
-    origin: from("market") ? "market" : from("world") ? "world" : "own",
-    at: Math.max(...used.map(({ at }) => at)),
   };
 }
 

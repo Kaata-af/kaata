@@ -240,6 +240,11 @@
   font-size: 12px;
   line-height: 1.6;
 }
+.combined-note strong {
+  color: var(--workspace-ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
 .person-total {
   display: grid;
   grid-column: 1 / -1;

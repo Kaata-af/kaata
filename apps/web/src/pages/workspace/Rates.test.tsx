@@ -145,13 +145,30 @@ test("one total stands in front of the currencies, and never looks like an exact
   const figures = html.slice(html.indexOf('role="tabpanel"'), html.indexOf("currency-sheet"));
   assert.match(
     text(figures),
-    /People owe you ≈ 23,515 AFN You owe people ≈ 2,000 AFN Net to collect ≈ 21,515 AFN At the middle price Sarai Shahzada, Kabul \d\d:\d\d Without Fine gold \(no rate\)/,
+    /People owe you ≈ 23,515 AFN You owe people ≈ 2,000 AFN Net to collect ≈ 21,515 AFN At the middle price 1 USD = 67\.575 AFN Sarai Shahzada, Kabul \d\d:\d\d Without Fine gold \(no rate\)/,
   );
+  assert.ok(figures.includes('<bdi dir="ltr">1 USD = 67.575 AFN</bdi>'));
   assert.ok(!html.includes("#rates"), "it is on already");
   // The accounts themselves stay in the list, exact.
   assert.match(
     text(html.slice(html.indexOf("currency-sheet"))),
     /USD US Dollar People owe you 200/,
+  );
+});
+
+test("the homepage pairs each applied rate with its own source and shows fixed conversions", () => {
+  const homepage = (codes: string[], rates: ExchangeRates) => {
+    const totals = codes.map((currency) => ({ currency, collect: 100_00n, pay: 0n }));
+    return text(render(<BalanceOverview totals={totals} copy={workspaceCopy.en} />, { rates }));
+  };
+  const own = { "USD/AFN": { buy: "68", sell: "68.2", at } };
+  assert.match(
+    homepage(["USD", "PKR"], board({ ...on, total: true, own })),
+    /At the middle price 1 USD = 68\.1 AFN My prices \d\d:\d\d 1,000 PKR = 236 AFN Sarai Shahzada, Kabul/,
+  );
+  assert.match(
+    homepage(["IRT", "IRR"], board({ ...on, total: true, currency: "IRR" })),
+    /At the middle price 1 IRT = 10 IRR/,
   );
 });
 

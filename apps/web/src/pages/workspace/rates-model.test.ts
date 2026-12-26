@@ -187,9 +187,11 @@ test("one total adds what has a rate and names the rest", () => {
     currency: "AFN",
     collect: 16_753_00n,
     pay: 13_825_00n,
+    applied: [
+      { currency: "USD", middle: 67.525, origin: "market", at: thursday },
+      { currency: "PKR", middle: 0.2365, origin: "market", at: thursday },
+    ],
     without: ["AUM", "TJS"],
-    origin: "market",
-    at: thursday,
   });
   // A single currency is already its own total.
   assert.equal(combinedTotal([totals[0], totals[3]], rates), null);

@@ -3,11 +3,14 @@ import { useI18n } from "../../lib/i18n";
 import { getCurrencyNameForLocale, isMetal } from "../../lib/mobile-domain";
 import { workspaceCopy } from "./copy";
 import { netOf } from "./CurrencyRail";
+import { quotePair } from "./exchange-quote";
 import { money, type CurrencyTotal } from "./model";
 import { originName, ratesCopy } from "./rates-copy";
 import { combinedTotal, rateTime, type CombinedTotal } from "./rates-model";
 import { useRates } from "./useExchangeRates";
 import "./Rates.css";
+
+const rateNumber = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 12 });
 
 // Everything in one currency, for a kaata that asked for it. The accounts keep
 // their own currencies, so this is always an estimate and says so.
@@ -24,40 +27,54 @@ export function CombinedNote({ total }: { total: CombinedTotal }) {
   const { lang } = useI18n();
   const { rates } = useRates();
   const r = ratesCopy[lang];
-  const { at, origin, without } = total;
-  const source =
-    rates && at > 0 && (origin === "own" ? r.own : originName(r, total, rates.settings.source));
+  const { applied, currency, without } = total;
   return (
     <small className="combined-note">
-      <span className="dotted">
-        {source && (
-          <>
-            <span>{r.middle}</span>
-            <span>{source}</span>
-            <span>
-              <bdi>{rateTime(at, lang)}</bdi>
-            </span>
-          </>
-        )}
-        {without.length > 0 && (
-          <span>
-            {r.without.split(/(\{\w+\})/).map((part, index) =>
-              part !== "{codes}"
-                ? part
-                : without.map((code, place) => (
-                    <Fragment key={index + code}>
-                      {place > 0 && (lang === "en" ? ", " : "، ")}
-                      <bdi>
-                        {isMetal(code)
-                          ? getCurrencyNameForLocale(code, lang).replace(/ \(.*\)$/, "")
-                          : code}
-                      </bdi>
-                    </Fragment>
-                  )),
+      {applied.map((rate, index) => {
+        const from = rate.currency;
+        const pair = quotePair(from, currency);
+        const count = pair.unit === from ? pair.count : 1;
+        const source =
+          rates &&
+          rate.at > 0 &&
+          (rate.origin === "own" ? r.own : originName(r, rate, rates.settings.source));
+        return (
+          <span className="dotted" key={from}>
+            {index === 0 && <span>{r.middle}</span>}
+            <strong>
+              <bdi dir="ltr">
+                {rateNumber.format(count)} {from} = {rateNumber.format(rate.middle * count)} {currency}
+              </bdi>
+            </strong>
+            {source && (
+              <>
+                <span>{source}</span>
+                <span>
+                  <bdi>{rateTime(rate.at, lang)}</bdi>
+                </span>
+              </>
             )}
           </span>
-        )}
-      </span>
+        );
+      })}
+      {without.length > 0 && (
+        <span>
+          {r.without.split(/(\{\w+\})/).map((part, index) =>
+            part !== "{codes}"
+              ? part
+              : without.map((code, place) => (
+                  <Fragment key={index + code}>
+                    {place > 0 && (lang === "en" ? ", " : "، ")}
+                    <bdi>
+                      {isMetal(code)
+                        ? getCurrencyNameForLocale(code, lang).replace(/ \(.*\)$/, "")
+                        : code}
+                    </bdi>
+                  </Fragment>
+                )),
+          )}
+        </span>
+      )}
     </small>
   );
 }
