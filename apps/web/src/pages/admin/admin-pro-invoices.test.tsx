@@ -478,6 +478,8 @@ test("the create shortcut opens a blank invoice editor with price, recipient and
   assert.match(html, /type="date"[^>]*min="\d{4}-\d\d-\d\d"/);
   assert.match(html, /Tomorrow/);
   assert.match(html, /In 2 days/);
+  assert.match(html, /In 3 days/);
+  assert.match(html, /In 7 days/);
   assert.match(html, /type="submit"[^>]*disabled=""[^>]*>Issue invoice/);
   assert.doesNotMatch(html, /checked=""|share invoice|Link payment|Mark as paid/);
 });

@@ -638,7 +638,7 @@ export function AdminProInvoices({
                     />
                   </label>
                   <div className="flex flex-wrap gap-1.5">
-                    {[1, 2].map((days) => (
+                    {[1, 2, 3, 7].map((days) => (
                       <Button
                         key={days}
                         type="button"
@@ -653,7 +653,7 @@ export function AdminProInvoices({
                           setFormError("");
                         }}
                       >
-                        {days === 1 ? "Tomorrow" : "In 2 days"}
+                        {days === 1 ? "Tomorrow" : `In ${days} days`}
                       </Button>
                     ))}
                   </div>
