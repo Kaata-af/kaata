@@ -321,13 +321,16 @@ Inside the sign-in transaction, after the account is resolved:
 1. lock the account row first (the same order as DeleteAccount);
 2. refuse an account with `disabled_at` set (403 `account_disabled`);
 3. `ensureSignInInstall` → 410 for a retired install (checked BEFORE step 4);
-4. **different account**: if the request carries `current_account_id`, it differs
-   from the resolved account and `allow_switch` is not true → roll back everything
-   and answer 409 `different_account` with `email` (the resolved account's display
-   email). Nothing is written: no account, no link, no code consumed;
-5. **two-step verification** (§6.16): while it is on and `mfa_code` is missing → roll
+4. **two-step verification** (§6.16): while it is on and `mfa_code` is missing → roll
    back everything and answer 403 `mfa_required`; the app sends the same request again
    with `mfa_code`. A wrong or used one is 403 `mfa_invalid_code`;
+5. **different account**: if the request carries `current_account_id`, it differs
+   from the resolved account and `allow_switch` is not true → roll back everything
+   and answer 409 `different_account` with `email` (the resolved account's display
+   email). Nothing is written: no account, no link, no code consumed, so the answer to
+   the question can carry the same `mfa_code`. It comes after step 4 on purpose: it
+   names the account, and "start fresh" erases the phone, which must not happen for a
+   sign-in that then fails;
 6. delete every other credential of this install (any provider, any account) and
    invalidate the session cache for the install;
 7. bind `installs.account_id`, upsert the credential, read the default vault, commit,
@@ -510,6 +513,13 @@ discovery_enabled, providers: ["google","apple","email"...], name, setup_email}`
       confirms; the app then repeats the change. Connecting an account whose address
       is already the account's own needs none: signing in with it opens this account
       anyway.
+    - **A password alone can't shut its owner out.** Someone else may know it, and a
+      new sign-in counts as a confirmation. So a session that came in with the password
+      needs a mailed code from the last 10 minutes to connect an account with another
+      address or to set up two-step verification (`requireOwner`): the refusal then
+      names only `email`. A code from signing up or resetting the password counts. The
+      ordinary rule stays where no code can be mailed (no address, mail switched off)
+      and while two-step verification is on.
     - A first password at an address the user names (7) is a new way in too. Browsers
       confirm it; phone apps do when they send `can_confirm: true`, which the versions
       before the Security page don't.
@@ -518,7 +528,10 @@ discovery_enabled, providers: ["google","apple","email"...], name, setup_email}`
     take a code from an authenticator app (RFC 6238: SHA-1, six digits, 30 seconds, one
     step of clock difference either way) or one of ten recovery codes.
     - `POST /v1/account/mfa/setup` → `{secret, link}`; `link` is what the QR code
-      holds. Needs a confirmation. 409 `mfa_on` when it is on.
+      holds. Needs a confirmation, a mailed one from a session that came in with the
+      password (15). Every call makes a new key and ends the one before, so a client
+      shows the key it already has while its owner is in the authenticator app. 409
+      `mfa_on` when it is on.
     - `POST /v1/account/mfa/enable {code, lang}` → `{recovery_codes: [...]}`, shown
       once. 409 `mfa_off` without a setup from the last hour.
     - `POST /v1/account/mfa/recovery-codes` → ten new ones; the old ones stop working.

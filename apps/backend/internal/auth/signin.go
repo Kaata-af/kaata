@@ -132,11 +132,14 @@ type tailAccount struct {
 //  1. lock the account row first, the order DeleteAccount uses;
 //  2. refuse a disabled account;
 //  3. ensureSignInInstall: a retired install answers 410 before anything else;
-//  4. different account: return *DifferentAccountError, and the caller's
-//     deferred rollback discards everything the request wrote (an id in
-//     t.sameAs is the phone's own account, not a different one);
-//  5. two-step verification: without its code ErrMFARequired, discarded the
-//     same way, and the app sends the request again with the code;
+//  4. two-step verification: without its code return ErrMFARequired, and the
+//     caller's deferred rollback discards everything the request wrote; the app
+//     sends the request again with the code;
+//  5. different account: *DifferentAccountError, discarded the same way, so the
+//     code is still unused (an id in t.sameAs is the phone's own account, not a
+//     different one). It comes after the second step because the answer names
+//     the account, and "start fresh" erases the phone: neither may happen for a
+//     sign-in that cannot succeed;
 //  6. one live credential per install: every other credential on this install
 //     (any provider, any account) is deleted; the handler then invalidates the
 //     install's cached verdicts;
@@ -174,12 +177,12 @@ func (s *Service) completeSignIn(ctx context.Context, tx pgx.Tx, t signInTail) (
 			return GoogleSignInResult{}, tailAccount{}, fmt.Errorf("mark browser install: %w", err)
 		}
 	}
+	if err := s.secondStep(ctx, tx, t.accountID, t.installID, t.sw.MFACode); err != nil {
+		return GoogleSignInResult{}, tailAccount{}, err
+	}
 	if current := strings.TrimSpace(t.sw.CurrentAccountID); current != "" && !t.sw.AllowSwitch &&
 		!strings.EqualFold(current, t.accountID) && !containsFold(t.sameAs, current) {
 		return GoogleSignInResult{}, tailAccount{}, &DifferentAccountError{Email: acct.email}
-	}
-	if err := s.secondStep(ctx, tx, t.accountID, t.installID, t.sw.MFACode); err != nil {
-		return GoogleSignInResult{}, tailAccount{}, err
 	}
 	epoch, err := newSessionEpoch()
 	if err != nil {

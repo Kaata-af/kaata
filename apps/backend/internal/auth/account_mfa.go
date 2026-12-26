@@ -300,7 +300,7 @@ func (s *Service) MFASetup(ctx context.Context, claims *SessionClaims) (secret, 
 	} else if on {
 		return "", "", ErrMFAOn
 	}
-	if err := s.requireConfirmed(ctx, tx, claims); err != nil {
+	if err := s.requireOwner(ctx, tx, claims); err != nil {
 		return "", "", err
 	}
 	raw := make([]byte, mfaSecretBytes)

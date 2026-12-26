@@ -117,6 +117,44 @@ func (s *Service) requireConfirmed(ctx context.Context, q queryRower, claims *Se
 	return refusal
 }
 
+// requireOwner guards what could shut the owner out for good: another way to sign
+// in, and two-step verification. A password may be known to someone else, so a
+// session that came in with one confirms with a code from the mailbox. With
+// two-step verification on, that session has already shown more than the password.
+func (s *Service) requireOwner(ctx context.Context, q queryRower, claims *SessionClaims) error {
+	refusal := s.requireConfirmed(ctx, q, claims)
+	var ask *ConfirmRequiredError
+	if claims.Provider != ProviderEmail || !s.outbox.Enabled() || (refusal != nil && !errors.As(refusal, &ask)) {
+		return refusal
+	}
+	on, err := mfaOn(ctx, q, claims.AccountID)
+	if err != nil {
+		return err
+	}
+	email, _, _, err := confirmAddress(ctx, q, claims.AccountID)
+	if err != nil {
+		return err
+	}
+	if on || email == "" {
+		return refusal
+	}
+	if refusal == nil {
+		// Signing up and a new password take a mailed code as well.
+		var mailed bool
+		if err := q.QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM email_codes
+			                WHERE account_id = $1::uuid AND consumed_by_install = $2::uuid
+			                  AND consumed_at > NOW() - make_interval(secs => $3))
+		`, claims.AccountID, claims.InstallID, confirmWindow.Seconds()).Scan(&mailed); err != nil {
+			return fmt.Errorf("read mailed confirmation: %w", err)
+		}
+		if mailed {
+			return nil
+		}
+	}
+	return &ConfirmRequiredError{Methods: []string{confirmByEmail}, Email: mail.MaskAddress(email)}
+}
+
 func sessionConfirmed(ctx context.Context, q queryRower, claims *SessionClaims) (bool, error) {
 	var fresh bool
 	err := q.QueryRow(ctx, `
@@ -411,7 +449,7 @@ func (s *Service) connectIdentity(ctx context.Context, claims *SessionClaims, pr
 		return "", nil, err
 	}
 	if !own {
-		if err := s.requireConfirmed(ctx, tx, claims); err != nil {
+		if err := s.requireOwner(ctx, tx, claims); err != nil {
 			return "", nil, err
 		}
 	}

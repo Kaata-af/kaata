@@ -103,9 +103,18 @@ func (b *securityBench) signInWith(provider, sub, email string) GoogleSignInResu
 	return res
 }
 
+// confirmByMail confirms with a code from the account's mailbox.
+func (b *securityBench) confirmByMail(session, address string) {
+	b.t.Helper()
+	ageMailThrottle(b.t, b.pool)
+	b.send(session, http.MethodPost, "/v1/account/confirm/start", map[string]string{"lang": "en"}, http.StatusOK, "")
+	b.send(session, http.MethodPost, "/v1/account/confirm", map[string]string{"code": lastCode(b.t, b.pool, address)}, http.StatusOK, "")
+}
+
 // longAgo makes every sign-in and confirmation too old to open a change.
 func (b *securityBench) longAgo() {
 	b.t.Helper()
+	b.run(`UPDATE email_codes SET consumed_at = consumed_at - INTERVAL '11 minutes'`)
 	b.run(`UPDATE auth_credentials SET last_used_at = last_used_at - INTERVAL '11 minutes', confirmed_at = confirmed_at - INTERVAL '11 minutes'`)
 }
 
@@ -146,13 +155,8 @@ func TestConnectingAndDisconnectingGoogle(t *testing.T) {
 	b.longAgo()
 
 	// A session that was left open is not enough.
-	ask := b.connect(session, ProviderGoogle, "g-1", "owner@gmail.com", http.StatusForbidden, "confirm_required")
-	if !reflect.DeepEqual(ask["methods"], []any{"password", "email"}) || ask["email"] != "o***@shop.af" {
-		t.Fatalf("how to confirm: %+v", ask)
-	}
-	b.send(session, http.MethodPost, "/v1/account/confirm", map[string]string{"password": "not the password"}, http.StatusForbidden, "wrong_password")
 	b.connect(session, ProviderGoogle, "g-1", "owner@gmail.com", http.StatusForbidden, "confirm_required")
-	b.send(session, http.MethodPost, "/v1/account/confirm", map[string]string{"password": goodPassword}, http.StatusOK, "")
+	b.confirmByMail(session, "owner@shop.af")
 
 	me := b.connect(session, ProviderGoogle, "g-1", "owner@gmail.com", http.StatusOK, "")
 	if got := methodsOf(me); !reflect.DeepEqual(got, []string{"email owner@shop.af", "google owner@gmail.com"}) || me["session_provider"] != "email" {
@@ -172,6 +176,11 @@ func TestConnectingAndDisconnectingGoogle(t *testing.T) {
 	// Each session can only remove the other way.
 	b.disconnect(google.SessionJWT, ProviderGoogle, http.StatusConflict, "session_method")
 	b.longAgo()
+	ask := b.disconnect(session, ProviderGoogle, http.StatusForbidden, "confirm_required")
+	if !reflect.DeepEqual(ask["methods"], []any{"password", "email"}) || ask["email"] != "o***@shop.af" {
+		t.Fatalf("how to confirm: %+v", ask)
+	}
+	b.send(session, http.MethodPost, "/v1/account/confirm", map[string]string{"password": "not the password"}, http.StatusForbidden, "wrong_password")
 	b.disconnect(session, ProviderGoogle, http.StatusForbidden, "confirm_required")
 	b.send(session, http.MethodPost, "/v1/account/confirm", map[string]string{"password": goodPassword}, http.StatusOK, "")
 	b.closed = nil
@@ -269,6 +278,66 @@ func TestConfirmingWithAMailedCode(t *testing.T) {
 		}
 	}
 	confirm(lastCode(t, b.pool, "owner@shop.af"), http.StatusBadRequest, "invalid_code")
+}
+
+// Someone who only knows the password must not get a way in that a new password
+// doesn't close, or a second step that the owner doesn't have.
+func TestAPasswordAloneDoesNotShutTheOwnerOut(t *testing.T) {
+	b := newSecurityBench(t, "owner@shop.af")
+	b.longAgo()
+	guest, err := b.password(uuid.NewString(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	connect := func(session string, status int, refusal string) answer {
+		t.Helper()
+		return b.connect(session, ProviderGoogle, "g-guest", "guest@gmail.com", status, refusal)
+	}
+	setup := func(session string, status int, refusal string) answer {
+		t.Helper()
+		return b.send(session, http.MethodPost, "/v1/account/mfa/setup", nil, status, refusal)
+	}
+	for _, change := range []func(string, int, string) answer{connect, setup} {
+		for _, confirmed := range []bool{false, true} { // the sign-in is new either way
+			if confirmed {
+				b.confirm(guest.SessionJWT, map[string]string{"password": goodPassword}, http.StatusOK, "")
+			}
+			ask := change(guest.SessionJWT, http.StatusForbidden, "confirm_required")
+			if !reflect.DeepEqual(ask["methods"], []any{"email"}) || ask["email"] != "o***@shop.af" {
+				t.Fatalf("how to confirm: %+v", ask)
+			}
+		}
+	}
+
+	// The owner's mailbox opens both, only in the session that used its code.
+	b.confirmByMail(b.login.SessionJWT, "owner@shop.af")
+	connect(guest.SessionJWT, http.StatusForbidden, "confirm_required")
+	setup(b.login.SessionJWT, http.StatusOK, "")
+	b.longAgo()
+	setup(b.login.SessionJWT, http.StatusForbidden, "confirm_required")
+
+	// So does a new password by mail, and Google needs no mailbox.
+	ageMailThrottle(t, b.pool)
+	if err := b.svc.EmailResetStart(t.Context(), "owner@shop.af", "en", anyClient()); err != nil {
+		t.Fatal(err)
+	}
+	reset, err := b.svc.EmailResetVerify(t.Context(), uuid.NewString(), "owner@shop.af", lastCode(t, b.pool, "owner@shop.af"), goodPassword, "en", SwitchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup(reset.SessionJWT, http.StatusOK, "")
+	google, err := b.google(uuid.NewString(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup(google.SessionJWT, http.StatusOK, "")
+
+	// Without mail there is only the password.
+	b.longAgo()
+	b.svc.outbox = nil
+	setup(reset.SessionJWT, http.StatusForbidden, "confirm_required")
+	b.confirm(reset.SessionJWT, map[string]string{"password": goodPassword}, http.StatusOK, "")
+	setup(reset.SessionJWT, http.StatusOK, "")
 }
 
 func TestConfirmingWithThePasswordIsLimited(t *testing.T) {

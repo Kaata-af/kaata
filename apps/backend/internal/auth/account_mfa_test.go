@@ -136,7 +136,7 @@ func TestTurningTwoStepVerificationOn(t *testing.T) {
 	enable("123456", http.StatusConflict, "mfa_off")
 	b.longAgo()
 	b.send(session, http.MethodPost, "/v1/account/mfa/setup", nil, http.StatusForbidden, "confirm_required")
-	b.confirm(session, map[string]string{"password": goodPassword}, http.StatusOK, "")
+	b.confirmByMail(session, "owner@shop.af")
 
 	first, second := b.setup(session), b.setup(session)
 	enable("12 34", http.StatusBadRequest, "invalid_code_format")
@@ -277,18 +277,57 @@ func TestSecondStepCodesWorkOnce(t *testing.T) {
 	if on, left := b.twoStep(b.login.SessionJWT); !on || left != recoveryCodeCount-2 {
 		t.Fatalf("%v with %v codes left", on, left)
 	}
+}
 
-	// Asking whether to leave another account comes first and uses no code up.
-	other, code := signUp(t, b.svc, b.pool, "other@shop.af", there), b.freshCode(secret)
-	switching := SwitchOptions{CurrentAccountID: other.AccountID, MFACode: code}
-	_, err := b.svc.EmailSignIn(t.Context(), there, "owner@shop.af", goodPassword, switching)
-	var different *DifferentAccountError
-	if !errors.As(err, &different) {
-		t.Fatalf("switching: %v", err)
+// A phone that holds another account's records asks before it leaves them. The
+// question names the account and "start fresh" erases the phone, so it comes
+// only once the sign-in is sure to work, and it uses no code up.
+func TestSecondStepComesBeforeTheDifferentAccountQuestion(t *testing.T) {
+	b := newSecurityBench(t, "owner@shop.af")
+	secret, recovery := b.turnOn(b.login.SessionJWT)
+	other := signUp(t, b.svc, b.pool, "other@shop.af", uuid.NewString()).AccountID
+	signIn := func(install string, sw SwitchOptions) error {
+		_, err := b.svc.EmailSignIn(t.Context(), install, "owner@shop.af", goodPassword, sw)
+		return err
 	}
-	switching.AllowSwitch = true
-	_, err = b.svc.EmailSignIn(t.Context(), uuid.NewString(), "owner@shop.af", goodPassword, switching)
-	want(t, "the same code after the question", err, nil)
+	fromApp := func() string { return b.freshCode(secret) }
+	for _, c := range []struct {
+		name  string
+		code  func() string
+		fresh bool
+	}{
+		{"an app's code, keeping the records", fromApp, false},
+		{"an app's code, starting fresh", fromApp, true},
+		{"a recovery code, keeping the records", func() string { return recovery[0] }, false},
+		{"a recovery code, starting fresh", func() string { return recovery[1] }, true},
+	} {
+		phone := uuid.NewString()
+		if _, err := b.svc.EmailSignIn(t.Context(), phone, "other@shop.af", goodPassword, SwitchOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		ask := func(code string) error {
+			return signIn(phone, SwitchOptions{CurrentAccountID: other, MFACode: code})
+		}
+		want(t, c.name+": without a code", ask(""), ErrMFARequired)
+		want(t, c.name+": with a wrong one", ask(wrongCodeFor(b.freshCode(secret))), ErrMFACode)
+		code := c.code()
+		var different *DifferentAccountError
+		if err := ask(code); !errors.As(err, &different) || different.Email != "owner@shop.af" {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if n := dbCount(t, b.pool, `SELECT COUNT(*) FROM auth_credentials
+			WHERE install_id = $1::uuid AND account_id = $2::uuid AND revoked_at IS NULL`, phone, other); n != 1 {
+			t.Fatalf("%s: the question alone changed the phone's account", c.name)
+		}
+		answer := SwitchOptions{CurrentAccountID: other, AllowSwitch: true, MFACode: code}
+		if c.fresh {
+			phone, answer = uuid.NewString(), SwitchOptions{MFACode: code}
+		}
+		want(t, c.name+": the same code after the question", signIn(phone, answer), nil)
+	}
+	if _, left := b.twoStep(b.login.SessionJWT); left != recoveryCodeCount-2 {
+		t.Fatalf("%v recovery codes left", left)
+	}
 }
 
 func TestSecondStepTriesAreLimited(t *testing.T) {
@@ -390,6 +429,7 @@ func TestTurningTwoStepVerificationOff(t *testing.T) {
 	want(t, "signing in afterwards", err, nil)
 
 	// The operator, for someone who lost their phone and their recovery codes.
+	b.confirmByMail(session, "owner@shop.af")
 	b.turnOn(session)
 	b.run(`DELETE FROM auth_throttle_events`)
 	b.run(`UPDATE installs SET app_locale = 'fa' WHERE account_id = $1::uuid`, account)
