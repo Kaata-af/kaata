@@ -3,6 +3,7 @@ import { compileUI, flattenStyle, jsx, nodes, uiHooks } from "./ui-fixture";
 import type { Calendar } from "../calendar";
 import { faDigits, formatCalendarDate } from "../jalali";
 import * as dateFilter from "../tally-date-filter";
+import * as typedDates from "../typed-date";
 import {
   adjacentCalendarMonth,
   calendarMonthDays,
@@ -522,18 +523,26 @@ for (const calendar of ["gregorian", "jalali", "qamari"] as Calendar[])
         "react-native": {
           Pressable: "Pressable",
           Text: "Text",
+          TextInput: "TextInput",
           View: "View",
           StyleSheet: { hairlineWidth: 1, create: (style: any) => style },
         },
         "@expo/vector-icons": { Ionicons: "Icon" },
         "../lib/colors": require("../colors"),
         "../lib/direction": {
+          ltrIsolate: (text: string) => text,
           rowDir: (rtl: boolean) => ({ flexDirection: rtl ? "row-reverse" : "row" }),
+          textDir: () => ({}),
         },
         "../lib/fonts": { fonts: {} },
-        "../lib/i18n": { getLocale: () => locale, t: (key: string) => key },
+        "../lib/i18n": {
+          getLocale: () => locale,
+          t: (key: string, values?: { example: string }) =>
+            values ? key + " " + values.example : key,
+        },
         "../lib/jalali": { faDigits, formatCalendarDate },
         "../lib/tally-date-filter": dateFilter,
+        "../lib/typed-date": typedDates,
         "../lib/tokens": { radius: { sm: 8 }, TOUCH_MIN: 44, typography: {} },
       },
       {
@@ -566,7 +575,7 @@ for (const calendar of ["gregorian", "jalali", "qamari"] as Calendar[])
           n.type === "Pressable" && !String(n.props.accessibilityLabel).startsWith("person.date."),
       );
     const month = calendarMonthDays(now, calendar);
-    const monthHeader = hooks.tree.props.children[0];
+    const monthHeader = hooks.tree.props.children[2];
     const monthTitle = monthHeader.props.children[1];
     const titleStyle = flattenStyle(monthTitle.props.style);
     assert.equal(
@@ -612,6 +621,52 @@ for (const calendar of ["gregorian", "jalali", "qamari"] as Calendar[])
       "the next month of the app's calendar",
     );
     assert.equal(control("person.date.previousMonth").props.disabled, false);
+
+    // The same day can be typed, without tapping through the months.
+    const input = () => nodes(hooks.tree).find((n: any) => n.type === "TextInput")!.props;
+    const alert = () =>
+      nodes(hooks.tree).find((n: any) => n.props?.accessibilityRole === "alert")?.props.children;
+    const shown = (ms: number) => {
+      const text = typedDates.typedDate(ms, calendar);
+      return locale !== "en" ? faDigits(text) : text;
+    };
+    const enter = (text: string) => {
+      input().onChangeText(text);
+      render();
+      render();
+    };
+    assert.equal(
+      input().value,
+      shown(dateFilter.localDayStart(value)),
+      "the chosen day as numbers",
+    );
+    picks.length = 0;
+    const far = dateFilter.localDayStart(now + 700 * 86400000);
+    const keys = typedDates.typedDate(far, calendar).replace(/\D/g, "");
+    enter(keys.slice(0, 6));
+    assert.deepEqual(picks, [], "half a date changes nothing");
+    assert.equal(alert(), undefined);
+    input().onBlur();
+    render();
+    assert.ok(String(alert()).startsWith("person.date.typeInvalid"));
+    enter(keys);
+    assert.deepEqual(picks, [far], "the last digit chooses the day");
+    assert.equal(alert(), undefined);
+    assert.equal(input().value, shown(far));
+    assert.ok(
+      dayButtons().some((n: any) => n.props.accessibilityState.selected),
+      "the grid shows the typed month",
+    );
+    enter(typedDates.typedDate(now - 40 * 86400000, calendar));
+    assert.ok(String(alert()).startsWith("person.date.typeOutside"), "the minimum counts here too");
+    assert.deepEqual(picks, [far]);
+    enter("99999999");
+    assert.ok(String(alert()).startsWith("person.date.typeInvalid"));
+    assert.deepEqual(picks, [far]);
+    enter("");
+    input().onBlur();
+    render();
+    assert.equal(input().value, shown(far), "an empty field goes back to the chosen day");
     hooks.unmount();
   }
 console.log(

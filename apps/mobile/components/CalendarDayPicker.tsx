@@ -1,10 +1,10 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import type { Calendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
-import { rowDir } from "../lib/direction";
+import { ltrIsolate, rowDir, textDir } from "../lib/direction";
 import { fonts } from "../lib/fonts";
 import { getLocale, t } from "../lib/i18n";
 import { faDigits, formatCalendarDate } from "../lib/jalali";
@@ -15,11 +15,13 @@ import {
   localDayStart,
 } from "../lib/tally-date-filter";
 import { radius, TOUCH_MIN, typography } from "../lib/tokens";
+import { maskTypedDate, parseTypedDate, typedDate, typedDateIsWhole } from "../lib/typed-date";
 
-/** One day from a month grid in the app's calendar. The native date pickers
- *  only know the phone's calendar, so a Shamsi or Qamari user picked dates in
- *  Gregorian months they then saw written as Shamsi (audit #25). Same grid
- *  helpers and look as the tally date filter. */
+/** One day, typed as numbers or picked from a month grid in the app's calendar.
+ *  Typing is for the paper book: an entry from years ago is far too many months
+ *  away. The native date pickers only know the phone's calendar, so a Shamsi or
+ *  Qamari user picked dates in Gregorian months they then saw written as Shamsi
+ *  (audit #25). Same grid helpers and look as the tally date filter. */
 export function CalendarDayPicker(props: {
   /** Any moment of the chosen day. */
   value: number;
@@ -51,8 +53,62 @@ export function CalendarDayPicker(props: {
   const canGoBack = minimum == null || (days[0] ?? month) > minimum;
   const canGoForward = maximum == null || (days.at(-1) ?? month) < maximum;
   const disabled = !!props.disabled;
+  const digits = (text: string) => (locale !== "en" ? faDigits(text) : text);
+  // What is being typed. Null shows the chosen day.
+  const [typed, setTyped] = useState<string | null>(null);
+  const [problem, setProblem] = useState<"typeInvalid" | "typeOutside" | null>(null);
+  useEffect(() => {
+    setTyped(null);
+    setProblem(null);
+  }, [props.value, props.calendar]);
+  const choose = (text: string) => {
+    const day = parseTypedDate(text, props.calendar);
+    if (day == null) return setProblem("typeInvalid");
+    if ((minimum != null && day < minimum) || (maximum != null && day > maximum))
+      return setProblem("typeOutside");
+    setTyped(null);
+    setProblem(null);
+    setMonth(day);
+    if (day !== chosen) props.onChange(day);
+  };
+  const finish = () => {
+    if (typed) choose(typed);
+    else setTyped(null);
+  };
   return (
     <View>
+      <View style={[styles.typed, rowDir(props.isRTL)]}>
+        <Text style={[styles.typedLabel, textDir(props.isRTL)]}>{t("person.date.type")}</Text>
+        <TextInput
+          testID="typed-date"
+          accessibilityLabel={t("person.date.type")}
+          style={[styles.typedInput, problem && { borderColor: colors.danger }]}
+          keyboardType="number-pad"
+          maxLength={10}
+          selectTextOnFocus
+          editable={!disabled}
+          value={digits(typed ?? typedDate(chosen, props.calendar))}
+          onChangeText={(value) => {
+            const text = maskTypedDate(value);
+            setTyped(text);
+            setProblem(null);
+            if (typedDateIsWhole(text)) choose(text);
+          }}
+          onBlur={finish}
+          onSubmitEditing={finish}
+        />
+      </View>
+      {problem && (
+        <Text
+          style={[styles.problem, textDir(props.isRTL)]}
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+        >
+          {t(`person.date.${problem}`, {
+            example: ltrIsolate(digits(typedDate(today, props.calendar))),
+          })}
+        </Text>
+      )}
       <View style={[styles.month, rowDir(props.isRTL)]}>
         <Pressable
           accessibilityRole="button"
@@ -138,6 +194,22 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  typed: { alignItems: "center", gap: 12, marginBottom: 4 },
+  typedLabel: { ...typography.bodySm, flex: 1, minWidth: 0, color: colors.textSubtle },
+  typedInput: {
+    ...typography.body,
+    width: 140,
+    minHeight: TOUCH_MIN,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderColor: colors.borderDefault,
+    borderRadius: radius.sm,
+    backgroundColor: colors.bgDefault,
+    color: colors.textEmphasis,
+    textAlign: "center",
+    writingDirection: "ltr",
+  },
+  problem: { ...typography.caption, color: colors.danger, marginBottom: 4 },
   month: { alignItems: "center", justifyContent: "space-between" },
   monthText: {
     ...typography.body,
