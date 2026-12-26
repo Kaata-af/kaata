@@ -143,6 +143,7 @@ import {
   type WebVaultSettingsBook,
 } from "../../lib/web-vault-settings";
 import { clearSharedInvitation, pendingSharedInvitation } from "../../lib/web-shared-invite";
+import { rememberWorkspaceReturn } from "../../lib/web-workspace-return";
 import {
   balanceMap,
   localDateValue,
@@ -733,8 +734,7 @@ export default function LedgerWorkspace({
     if (conversion && (!ledger || !canWebBalanceExchange(ledger, customer))) return;
     setToolsDialog(conversion ? "balance-exchange" : "customer-transfer");
   }
-  // Resolve deep links against the current seat only after the book and
-  // any legacy inventory entitlement have loaded. Never redirect an overlay.
+  // Resolve access against the current seat before remembering the page.
   const awaitingInventory =
     modules.inventory &&
     product === "inventory" &&
@@ -744,20 +744,25 @@ export default function LedgerWorkspace({
     ? BOOK_SETTINGS_PATHS.general
     : sectionRedirect({ section, product }, access, !!vaultID);
   useEffect(() => {
-    if (
-      settingsRoute ||
-      pathname === WEB_ROUTES.subscription ||
-      loading ||
-      error ||
-      awaitingInventory
-    )
-      return;
-    if (redirect)
+    if (pathname === WEB_ROUTES.subscription || loading || error || awaitingInventory) return;
+    if (!settingsRoute && redirect) {
       navigate(redirect, {
         replace: true,
         state: redirect === WEB_ROUTES.subscription ? { inventoryUpgrade: true } : null,
       });
-  }, [settingsRoute, pathname, redirect, loading, error, awaitingInventory, navigate]);
+      return;
+    }
+    rememberWorkspaceReturn(session.account_id, pathname);
+  }, [
+    settingsRoute,
+    pathname,
+    redirect,
+    loading,
+    error,
+    awaitingInventory,
+    navigate,
+    session.account_id,
+  ]);
   const personWritable =
     canWrite &&
     !!person &&

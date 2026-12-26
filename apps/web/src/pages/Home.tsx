@@ -4,7 +4,7 @@ import { AppOpening } from "../components/AppOpening";
 import { useI18n } from "../lib/i18n";
 import { pricingLinkLanguage } from "../lib/language";
 import { getWebSession, WEB_SESSION_EVENT } from "../lib/web-auth";
-import { WEB_ROUTES } from "../lib/web-routes";
+import { readWorkspaceReturn } from "../lib/web-workspace-return";
 import { HomeLanding } from "./HomeLanding";
 
 function subscribeToSessionChange(changed: () => void) {
@@ -30,10 +30,12 @@ export function Home() {
   const redirected = useRef(false);
   useEffect(() => {
     if (!openWorkspace || redirected.current) return;
+    const session = getWebSession();
+    if (!session) return;
     redirected.current = true;
     // Load the private app document's CSP, cache and referrer headers. A
     // client-only route change would retain the public landing page's CSP.
-    window.location.replace(WEB_ROUTES.workspace);
+    window.location.replace(readWorkspaceReturn(session.account_id));
   }, [openWorkspace]);
 
   return openWorkspace ? <AppOpening /> : <HomeLanding fromGoldBanner={!!pricingVisit} />;

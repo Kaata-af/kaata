@@ -7,6 +7,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 
 const require = createRequire(import.meta.url);
+const account = "11111111-1111-4111-8111-111111111111";
+const otherAccount = "33333333-3333-4333-8333-333333333333";
 type Subscription = (changed: () => void) => () => void;
 
 function evaluateModule(path: string, browser: object, imports: Record<string, unknown>) {
@@ -31,7 +33,6 @@ function evaluateModule(path: string, browser: object, imports: Record<string, u
 }
 
 function savedSession(expires = Date.now() + 86_400_000): string {
-  const account = "11111111-1111-4111-8111-111111111111";
   const install = "22222222-2222-4222-8222-222222222222";
   const claims = { account_id: account, install_id: install, exp: Math.floor(expires / 1000) };
   return JSON.stringify({
@@ -70,6 +71,10 @@ function fixture(raw: string | null, base = "") {
     "./web-shared-invite": evaluateModule("../lib/web-shared-invite.ts", browser, {}),
   });
   const routes = evaluateModule("../lib/web-routes.ts", browser, {});
+  const workspaceReturn = evaluateModule("../lib/web-workspace-return.ts", browser, {
+    "./web-browser-storage": store,
+    "./web-routes": routes,
+  });
   const redirected = { current: false };
   let effects: (() => void)[] = [];
   let observation!: {
@@ -110,12 +115,16 @@ function fixture(raw: string | null, base = "") {
     "../lib/i18n": { useI18n: () => ({ lang: "en", base, t: (key: string) => key }) },
     "../lib/language": evaluateModule("../lib/language.ts", browser, {}),
     "../lib/web-auth": auth,
-    "../lib/web-routes": routes,
+    "../lib/web-workspace-return": workspaceReturn,
   });
   return {
     destinations,
     browser,
     values,
+    rememberPage: workspaceReturn.rememberWorkspaceReturn as (
+      accountID: string,
+      pathname: string,
+    ) => void,
     render: () => {
       effects = [];
       return renderToStaticMarkup(React.createElement(home.Home as React.FunctionComponent));
@@ -128,6 +137,7 @@ function fixture(raw: string | null, base = "") {
 test("a deliberate Gold banner visit keeps the pricing comparison open even when signed in", () => {
   for (const lang of ["fa", "ps", "en"]) {
     const f = fixture(savedSession());
+    f.rememberPage(account, "/app/inventory/pos");
     f.browser.location.search = `?lang=${lang}`;
     f.browser.location.hash = "#pricing";
     assert.match(f.render(), /<section id="pricing"/);
@@ -140,7 +150,7 @@ test("a deliberate Gold banner visit keeps the pricing comparison open even when
     f.browser.location.hash = "";
     assert.match(f.render(), /Opening Kaata/);
     f.effects();
-    assert.deepEqual(f.destinations, ["/app"]);
+    assert.deepEqual(f.destinations, ["/app/inventory/pos"]);
   }
 });
 
@@ -164,6 +174,53 @@ test("a valid saved sign-in replaces the whole document once without rendering m
   assert.deepEqual(f.destinations, ["/app"]);
   assert.equal(f.observation().getSnapshot(), true);
   assert.equal(f.observation().getServerSnapshot(), false);
+});
+
+test("a signed-in homepage visit opens the exact workspace page last used", () => {
+  for (const path of [
+    "/app/hawala",
+    "/app/hawala/cash",
+    "/app/inventory",
+    "/app/inventory/pos",
+    "/app/hawala/transactions",
+    "/app/inventory/cashbook",
+  ]) {
+    const f = fixture(savedSession());
+    f.rememberPage(account, path);
+    assert.match(f.render(), /Opening Kaata/);
+    f.effects();
+    assert.deepEqual(f.destinations, [path]);
+  }
+});
+
+test("sign-in and subscription overlays do not replace the last workspace page", () => {
+  const f = fixture(savedSession());
+  f.rememberPage(account, "/app/transactions");
+  f.rememberPage(account, "/app/hawala/cash");
+  f.rememberPage(account, "/app/subscription");
+  f.rememberPage(account, "/app/sign-in");
+  f.render();
+  f.effects();
+  assert.deepEqual(f.destinations, ["/app/hawala/cash"]);
+});
+
+test("homepage redirects ignore another account's page and invalid saved destinations", () => {
+  for (const path of [
+    null,
+    "/app/sign-in",
+    "/app/subscription",
+    "/app/inventory/unknown",
+    "//untrusted.example/app",
+    "https://untrusted.example/app",
+    "/app/hawala/cash?token=private",
+  ]) {
+    const f = fixture(savedSession());
+    f.rememberPage(otherAccount, "/app/inventory/pos");
+    if (path !== null) f.values.set(`kaata_web_last_page:${account}`, path);
+    f.render();
+    f.effects();
+    assert.deepEqual(f.destinations, ["/app"]);
+  }
 });
 
 test("missing, expired, corrupt or mismatched saved sessions keep the public landing page", () => {
