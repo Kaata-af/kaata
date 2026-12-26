@@ -1,11 +1,11 @@
 .mobile-app-prompt {
   margin-bottom: 20px;
   padding: 18px;
-  border-color: #dedede;
+  border-color: var(--neutral-250);
   border-radius: 16px;
-  background: #fafafa;
-  box-shadow: 0 3px 18px #40404008;
-  color: #262626;
+  background: var(--neutral-50);
+  box-shadow: 0 3px 18px rgb(0 0 0 / 3%);
+  color: var(--neutral-800);
 }
 .mobile-app-prompt-heading {
   display: flex;
@@ -26,13 +26,13 @@
   width: 28px;
   height: 28px;
   flex: 0 0 28px;
-  color: #646464;
+  color: var(--neutral-550);
 }
 .mobile-app-prompt > p {
   margin-top: 12px;
   font-size: 13px;
   line-height: 1.7;
-  color: #646464;
+  color: var(--neutral-550);
 }
 .mobile-app-prompt > .mobile-app-prompt-account {
   margin-top: 6px;

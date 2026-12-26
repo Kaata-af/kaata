@@ -1,7 +1,7 @@
 .metal-weight {
   min-width: 0;
   font-size: 13px;
-  color: #525252;
+  color: var(--neutral-600);
   line-height: 1.55;
 }
 .metal-weight .metal-line,
@@ -20,15 +20,15 @@
   gap: 10px;
   padding: 14px;
   margin: 6px 0 0;
-  background: #fafafa;
-  border: 1px solid #e5e5e5;
+  background: var(--neutral-50);
+  border: 1px solid var(--neutral-200);
   border-radius: 12px;
 }
 .metal-weight fieldset strong,
 .metal-weight fieldset legend {
   display: block;
   font-weight: 600;
-  color: #171717;
+  color: var(--neutral-900);
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
@@ -39,10 +39,10 @@
 .metal-weight fieldset input {
   width: 100%;
   min-width: 0;
-  border: 1px solid #d4d4d4;
+  border: 1px solid var(--neutral-300);
   border-radius: 8px;
-  color: #171717;
-  background: white;
+  color: var(--neutral-900);
+  background: var(--neutral-0);
   padding: 10px;
   font-size: 16px;
 }
@@ -51,15 +51,15 @@
 .metal-weight fieldset .metal-apply {
   border-radius: 8px;
   padding: 7px 10px;
-  background: #f2f2f2;
-  color: #171717;
+  background: var(--neutral-150);
+  color: var(--neutral-900);
   min-height: 36px;
   font-weight: 500;
 }
 .metal-weight .metal-choices button[aria-pressed="true"],
 .metal-weight fieldset .metal-apply {
-  color: white;
-  background: black;
+  color: var(--neutral-0);
+  background: var(--neutral-900);
 }
 .metal-weight button:disabled {
   opacity: 0.5;

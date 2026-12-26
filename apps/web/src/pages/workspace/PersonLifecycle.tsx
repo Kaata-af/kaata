@@ -200,7 +200,7 @@ export function PersonLifecycle({
 
   return (
     <div className="space-y-2">
-      {archived && <p className="text-sm text-brand-muted">{c.archived}</p>}
+      {archived && <p className="text-sm text-muted-foreground">{c.archived}</p>}
       {(showArchive || currencies.length > 0) && (
         <div className="flex flex-wrap gap-2">
           {showArchive &&
@@ -240,7 +240,7 @@ export function PersonLifecycle({
         </div>
       )}
       {showArchive && !archived && !archiveAllowed && (
-        <p className="text-xs text-brand-muted">{c.shared}</p>
+        <p className="text-xs text-muted-foreground">{c.shared}</p>
       )}
       {action && (
         <LifecycleDialog

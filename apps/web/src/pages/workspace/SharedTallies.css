@@ -32,7 +32,7 @@
 .shared-invitation p,
 .shared-currency-form p,
 .shared-account-start p {
-  color: #666;
+  color: var(--neutral-550);
   font-size: 13px;
   line-height: 1.7;
 }
@@ -54,9 +54,9 @@
   align-items: center;
   gap: 12px;
   padding: 14px 16px;
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--neutral-200);
   border-radius: 12px;
-  background: #fafafa;
+  background: var(--neutral-50);
   font-size: 14px;
 }
 .shared-invite-pending strong {
@@ -101,10 +101,10 @@
   border-radius: 12px;
 }
 .shared-balance:not(.money-paper) {
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--neutral-200);
 }
 .shared-balance:not(.money-paper) > p {
-  color: #666;
+  color: var(--neutral-550);
 }
 .shared-balance > p {
   font-size: 13px;
@@ -127,7 +127,7 @@
   line-height: 1.6;
 }
 .shared-balance:not(.money-paper) > small {
-  color: #666;
+  color: var(--neutral-550);
 }
 .shared-balance.money-paper > small {
   opacity: 0.8;
@@ -159,23 +159,23 @@
   margin-inline-start: -10px;
 }
 .shared-entry-evidence {
-  color: #737373;
+  color: var(--neutral-500);
   font-size: 12px;
 }
 .shared-entry.is-cancelled .entry-history-amount {
-  color: #a3a3a3;
+  color: var(--neutral-400);
   text-decoration: line-through;
 }
 .shared-status {
-  --status: #a3a3a3;
+  --status: var(--neutral-400);
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 2px 8px;
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--neutral-200);
   border-radius: 99px;
-  color: #525252;
-  background: #fff;
+  color: var(--neutral-600);
+  background: var(--neutral-0);
   font-size: 12px;
   line-height: 1.5;
   white-space: nowrap;
@@ -189,7 +189,7 @@
   background: var(--status);
 }
 .shared-status[data-status="pending"] {
-  --status: #d98e0a;
+  --status: var(--gold-mark);
 }
 .shared-status[data-status="accepted"] {
   --status: var(--collect-mark);
@@ -205,14 +205,14 @@
   justify-content: center;
   gap: 4px 8px;
   padding: 10px 16px;
-  color: #666;
-  background: #fafafa;
+  color: var(--neutral-550);
+  background: var(--neutral-50);
   font-size: 12px;
 }
 .shared-settlement ~ .shared-settlement,
 .entry-history-row + .shared-settlement,
 .shared-settlement + .entry-history-row {
-  border-block-start: 1px solid #e5e5e5;
+  border-block-start: 1px solid var(--neutral-200);
 }
 .shared-action-amount {
   margin-block: 14px;
@@ -227,7 +227,7 @@
 /* Payment date offer */
 .shared-due {
   align-items: center;
-  color: #525252;
+  color: var(--neutral-600);
   font-size: 13px;
   line-height: 1.7;
 }
@@ -240,19 +240,19 @@
   align-items: start;
   gap: 12px;
   padding: 16px;
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--neutral-200);
   border-radius: 12px;
-  background: #fafafa;
+  background: var(--neutral-50);
 }
 .shared-due-icon {
   display: grid;
   place-items: center;
   width: 40px;
   height: 40px;
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--neutral-200);
   border-radius: 12px;
-  color: #404040;
-  background: #fff;
+  color: var(--neutral-700);
+  background: var(--neutral-0);
 }
 .shared-due-offer h4 {
   font-size: 14px;
@@ -260,7 +260,7 @@
   line-height: 1.5;
 }
 .shared-due-offer p {
-  color: #666;
+  color: var(--neutral-550);
   font-size: 13px;
   line-height: 1.7;
 }
@@ -273,9 +273,9 @@
   display: grid;
   gap: 12px;
   padding: 16px;
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--neutral-200);
   border-radius: 12px;
-  background: #fafafa;
+  background: var(--neutral-50);
 }
 .shared-entry-form :is(h3, h4),
 .shared-account-start h3 {
@@ -288,12 +288,12 @@
 .shared-invitation label {
   display: grid;
   gap: 6px;
-  color: #404040;
+  color: var(--neutral-700);
   font-size: 14px;
   font-weight: 500;
 }
 .shared-entry-form :is(input, [data-slot="select-trigger"]) {
-  background: #fff;
+  background: var(--neutral-0);
   font-weight: 400;
 }
 

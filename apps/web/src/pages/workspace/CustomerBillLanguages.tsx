@@ -77,7 +77,7 @@ export function CustomerBillLanguages({
   const limit = changes.length >= MAX_CUSTOMER_LANGUAGE_CHANGES;
   return (
     <div className="grid min-w-0 gap-2">
-      <p className="leading-relaxed text-neutral-600">{c.hint}</p>
+      <p className="leading-relaxed text-[color:var(--neutral-600)]">{c.hint}</p>
       {(people.length > PAGE_SIZE || query) && (
         <label>
           <input
@@ -101,12 +101,12 @@ export function CustomerBillLanguages({
         return (
           <div
             key={person.user_id}
-            className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-neutral-100 pt-2"
+            className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-[color:var(--neutral-100)] pt-2"
           >
             <span className="grid min-w-0 flex-1 basis-20 gap-0.5">
               <bdi className="break-words font-medium">{person.name}</bdi>
               {person.phone_e164 && (
-                <bdi dir="ltr" className="break-all text-xs text-neutral-500">
+                <bdi dir="ltr" className="break-all text-xs text-muted-foreground">
                   {person.phone_e164}
                 </bdi>
               )}

@@ -21,6 +21,7 @@ import "@fontsource/vazirmatn/700.css";
 import { App } from "./App";
 import { MobileHesabPay } from "./pages/MobileHesabPay";
 import { openAddress, Site } from "./Site";
+import { showAppearance } from "./lib/appearance";
 import { useI18n } from "./lib/i18n";
 import "./globals.css";
 
@@ -72,16 +73,16 @@ function AppErrorFallback() {
 
   return (
     <main
-      className="flex min-h-dvh flex-col items-center justify-center bg-neutral-50 px-6 text-center text-neutral-900"
+      className="flex min-h-dvh flex-col items-center justify-center bg-[var(--neutral-50)] px-6 text-center text-foreground"
       dir={isRTL ? "rtl" : "ltr"}
       role="alert"
     >
-      <div className="w-full max-w-md rounded-2xl border border-neutral-200 bg-white p-8 shadow-sm">
+      <div className="w-full max-w-md rounded-2xl border border-border bg-background p-8 shadow-sm">
         <h1 className="text-xl font-semibold">{copy.title}</h1>
-        <p className="mt-3 text-sm leading-6 text-neutral-600">{copy.body}</p>
+        <p className="mt-3 text-sm leading-6 text-muted-foreground">{copy.body}</p>
         <div className="mt-6 flex flex-wrap items-center justify-center gap-4">
           <button
-            className="min-h-11 rounded-full bg-neutral-900 px-5 text-sm font-medium text-white hover:bg-neutral-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900"
+            className="min-h-11 rounded-full bg-primary px-5 text-sm font-medium text-primary-foreground hover:bg-primary/85 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             onClick={() => window.location.reload()}
             type="button"
           >
@@ -114,6 +115,8 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { hasError: bo
 
 const root = createRoot(document.getElementById("root")!);
 if (mobilePayment) {
+  // The phone app is light, and this page continues it.
+  showAppearance(false);
   document.documentElement.lang = mobilePayment.lang;
   document.documentElement.dir = mobilePayment.lang === "en" ? "ltr" : "rtl";
   document.title = "Kaata Gold";

@@ -17,7 +17,7 @@
   min-width: 0;
   border: 1px solid var(--workspace-line);
   border-radius: var(--workspace-pane-radius);
-  background: white;
+  background: var(--neutral-0);
 }
 
 :is(.settings-card, .settings-card-stack)[hidden] {
@@ -39,7 +39,7 @@
 .settings-card-body > p:not([role="alert"]) {
   max-width: 70ch;
   font-size: 0.875rem;
-  color: #525252;
+  color: var(--neutral-600);
   line-height: 1.6;
 }
 
@@ -59,12 +59,12 @@
   padding: 8px 10px;
   border: 1px solid var(--workspace-line);
   border-radius: 8px;
-  background: #fff;
+  background: var(--neutral-0);
   font-size: 0.875rem;
 }
 
 .settings-card :is(.web-credit-field, .hawala-form-section) input:hover:enabled {
-  border-color: #d4d4d4;
+  border-color: var(--neutral-300);
 }
 
 .web-credit-inline fieldset,
@@ -131,9 +131,9 @@
 /* Details that stay folded until someone wants them. */
 .settings-more {
   min-width: 0;
-  border: 1px solid var(--workspace-line, #e5e5e5);
+  border: 1px solid var(--workspace-line, var(--neutral-200));
   border-radius: 8px;
-  color: #525252;
+  color: var(--neutral-600);
   font-size: 13px;
 }
 
@@ -141,12 +141,12 @@
   min-height: 40px;
   padding: 8px 12px;
   border-radius: 7px;
-  color: #404040;
+  color: var(--neutral-700);
   font-weight: 500;
 }
 
 .settings-more > summary:hover {
-  background: #fafafa;
+  background: var(--neutral-50);
 }
 
 .vault-settings .settings-more > :not(summary) {
@@ -164,7 +164,7 @@
   border-block-start: 1px solid var(--workspace-line);
   border-end-start-radius: calc(var(--workspace-pane-radius) - 1px);
   border-end-end-radius: calc(var(--workspace-pane-radius) - 1px);
-  background: #fafafa;
+  background: var(--neutral-50);
 }
 
 .settings-slip-logo {
@@ -174,13 +174,14 @@
   border: 1px solid var(--workspace-line);
   border-radius: 10px;
   padding: 4px;
+  background: var(--white);
 }
 
 .settings-unavailable {
   padding: 16px var(--settings-inset);
   border: 1px solid var(--workspace-line);
   border-radius: var(--workspace-pane-radius);
-  color: #525252;
+  color: var(--neutral-600);
 }
 
 @media (max-width: 1024px) {
@@ -203,7 +204,7 @@
     min-height: 36px;
     padding: 6px 11px;
     border-radius: 8px;
-    color: #525252;
+    color: var(--neutral-600);
     font-size: 0.875rem;
     font-weight: 500;
     white-space: nowrap;
@@ -216,8 +217,8 @@
   }
 
   .settings-tabs a[aria-current="page"] {
-    color: #171717;
-    background: #f0f0f0;
+    color: var(--neutral-900);
+    background: var(--neutral-150);
   }
 }
 

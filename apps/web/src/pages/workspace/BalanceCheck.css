@@ -7,7 +7,7 @@
 }
 .balance-check-row + .balance-check-row {
   padding-block-start: 20px;
-  border-block-start: 1px solid #e5e5e5;
+  border-block-start: 1px solid var(--neutral-200);
 }
 .balance-check-row legend {
   float: inline-start;
@@ -31,14 +31,14 @@
   gap: 6px;
   min-height: 40px;
   padding: 6px 10px;
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--neutral-200);
   border-radius: 8px;
-  color: #525252;
+  color: var(--neutral-600);
   text-align: center;
   cursor: pointer;
 }
 .balance-check-sides > label:hover {
-  background: #fafafa;
+  background: var(--neutral-50);
 }
 .balance-check-sides input {
   position: absolute;
@@ -60,7 +60,7 @@
   background: var(--workspace-gave-surface);
 }
 .balance-check-sides > label:has(:focus-visible) {
-  outline: 2px solid #525252;
+  outline: 2px solid var(--neutral-600);
   outline-offset: 2px;
 }
 .balance-check-row output:empty {

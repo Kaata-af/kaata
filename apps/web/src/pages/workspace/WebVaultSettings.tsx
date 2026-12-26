@@ -435,7 +435,7 @@ export function WebVaultSettings({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold">
               {c.members}{" "}
-              <span className="font-normal text-neutral-500">
+              <span className="font-normal text-muted-foreground">
                 {new Intl.NumberFormat(lang).format(vault.members_count)}
               </span>
             </h2>
@@ -481,7 +481,7 @@ export function WebVaultSettings({
                         <bdi className="font-medium">{member.name?.trim() || c.unnamed}</bdi>
                       </div>
                       {member.email && (
-                        <div className="text-xs text-neutral-600">
+                        <div className="text-xs text-[color:var(--neutral-600)]">
                           <bdi dir="ltr">{member.email}</bdi>
                         </div>
                       )}
@@ -644,7 +644,7 @@ function VaultAudit({ vault, online }: { vault: WebVaultSettingsBook; online: bo
     <div className="mt-2">
       {vault.role !== "owner" && <p className="workspace-dialog-description">{c.scopedActivity}</p>}
       {!!entries.length && (
-        <ol className="divide-y divide-neutral-200">
+        <ol className="divide-y divide-border">
           {entries.map((entry) => {
             const actor = Array.isArray(vault.members)
               ? vault.members.find((member) => member.account_id === entry.actor_id)?.name

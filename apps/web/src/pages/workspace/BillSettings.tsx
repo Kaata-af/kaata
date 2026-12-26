@@ -326,7 +326,7 @@ export function BillSettings({
             </button>
             <span
               dir="ltr"
-              className={invalid ? "vault-settings-invalid" : "text-xs text-neutral-500"}
+              className={invalid ? "vault-settings-invalid" : "text-xs text-muted-foreground"}
             >
               {length}/{BILL_MESSAGE_MAX}
             </span>
@@ -397,7 +397,7 @@ export function BillSettings({
   return inline ? (
     form
   ) : (
-    <details className="mt-5 border-t border-neutral-200 pt-4">
+    <details className="mt-5 border-t border-border pt-4">
       <summary className="cursor-pointer text-sm font-semibold">{c.title}</summary>
       {form}
     </details>

@@ -14,6 +14,7 @@ import {
 } from "../../lib/web-routes";
 import { useToast } from "../../components/Toast";
 import { AppOpening } from "../../components/AppOpening";
+import { paintBrowserBar, useDark } from "../../lib/appearance";
 import { useI18n } from "../../lib/i18n";
 import { createWebLive } from "../../lib/web-live";
 import { createWebRefresh } from "../../lib/web-refresh";
@@ -728,16 +729,13 @@ export default function LedgerWorkspace({
   const canEditNote = canEditPeople && !!person && person.archived_at == null;
   const phone = useMedia(PHONE);
   const smallScreen = useMedia(SMALL_SCREEN);
+  const dark = useDark();
   // The phone's own status bar takes the color of the bar below it.
   useEffect(() => {
-    const meta = document.querySelector<HTMLMetaElement>("meta[name=theme-color]");
-    if (!meta || !smallScreen) return;
-    const before = meta.content;
-    meta.content = "#f5f5f5";
-    return () => {
-      meta.content = before;
-    };
-  }, [smallScreen]);
+    if (!smallScreen) return;
+    paintBrowserBar(true);
+    return () => paintBrowserBar();
+  }, [smallScreen, dark]);
   const activePeople = useMemo(
     () =>
       (ledger?.people ?? [])

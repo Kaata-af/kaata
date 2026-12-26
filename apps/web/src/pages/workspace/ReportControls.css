@@ -15,7 +15,7 @@
 .report-loading > div > div {
   height: 54px;
   border-radius: 8px;
-  background: #f6f6f6;
+  background: var(--neutral-100);
 }
 
 .report-loading > div > div:first-child {

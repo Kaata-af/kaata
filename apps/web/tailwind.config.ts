@@ -12,8 +12,8 @@ import { brand, entryAction, ledger, surface } from "./src/theme";
 // shape, tinted to our quiet-fintech neutrals.
 
 const config: Config = {
-  // Light-only web UI: Tremor's optional dark classes must not follow OS
-  // dark mode independently of the page's declared light color scheme.
+  // The dark look is a choice in the web app (src/lib/appearance.ts). No dark
+  // class, Tremor's in the admin included, may follow the device by itself.
   darkMode: "class",
   content: ["./index.html", "./src/**/*.{ts,tsx}", "./node_modules/@tremor/**/*.{js,ts,jsx,tsx}"],
   theme: {

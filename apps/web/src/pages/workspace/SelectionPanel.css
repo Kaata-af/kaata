@@ -16,7 +16,7 @@
 .pick-done {
   grid-area: done;
   border-color: transparent;
-  background: #f5f5f5;
+  background: var(--neutral-100);
 }
 .pick-count {
   grid-area: count;
@@ -90,7 +90,7 @@
   color: var(--pay-text);
 }
 .pick-totals td:not([data-side]) {
-  color: #a3a3a3;
+  color: var(--neutral-400);
 }
 .pick-actions {
   grid-area: actions;
@@ -131,8 +131,8 @@
 }
 
 .workspace-tools > .workspace-button[aria-pressed="true"] {
-  border-color: #a3a3a3;
-  background: #f5f5f5;
+  border-color: var(--neutral-400);
+  background: var(--neutral-100);
 }
 
 /* A row's picture turns over into a tick. */
@@ -149,10 +149,10 @@
   inset: 0;
   display: grid;
   place-items: center;
-  border: 1.5px solid #a3a3a3;
+  border: 1.5px solid var(--neutral-400);
   border-radius: inherit;
   color: transparent;
-  background: #fff;
+  background: var(--neutral-0);
   opacity: 0;
   scale: 0.72;
   pointer-events: none;
@@ -177,16 +177,16 @@
 /* While selecting, every row shows it can be picked. The first few answer one
    after the other. */
 [data-picking] [data-pick] .pick-slot {
-  outline: 1.5px solid #a3a3a3;
+  outline: 1.5px solid var(--neutral-400);
   outline-offset: -1.5px;
-  background: #fff;
+  background: var(--neutral-0);
   transition: background-color 180ms ease;
   transition-delay: calc(min(var(--pick-order, 0), 10) * 22ms);
 }
 [data-pick][data-picked] .pick-mark {
-  border-color: #171717;
-  color: #fff;
-  background: #171717;
+  border-color: var(--neutral-900);
+  color: var(--neutral-0);
+  background: var(--neutral-900);
   opacity: 1;
   scale: 1;
 }
@@ -216,8 +216,8 @@
     scale: 1;
   }
   [data-pick]:has(.pick-handle:hover) .pick-mark {
-    border-color: #171717;
-    color: #a3a3a3;
+    border-color: var(--neutral-900);
+    color: var(--neutral-400);
   }
   [data-pick]:has(.pick-handle:hover) .pick-mark svg {
     stroke-dashoffset: 0;

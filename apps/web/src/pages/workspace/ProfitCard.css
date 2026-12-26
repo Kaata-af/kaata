@@ -20,7 +20,7 @@
   inset: -10px -8px;
 }
 .workspace .profit-why:focus-visible {
-  outline: 2px solid #525252;
+  outline: 2px solid var(--neutral-600);
   outline-offset: 2px;
 }
 .profit-why > svg:last-child {
@@ -32,7 +32,7 @@
   transform: scaleX(-1);
 }
 .profit-why[data-attention] {
-  color: #735612;
+  color: var(--gold-text);
 }
 /* The narrow card puts label and figure on one line, and this below them. */
 @container overview (max-width: 600px) {
@@ -54,7 +54,7 @@
   max-height: min(640px, var(--radix-popover-content-available-height));
 }
 .profit-sheet > h2 {
-  color: var(--workspace-ink, #171717);
+  color: var(--workspace-ink, var(--neutral-900));
   font-size: 14px;
   font-weight: 600;
 }
@@ -73,12 +73,12 @@
 }
 .profit-sheet dt {
   min-width: 0;
-  color: #525252;
+  color: var(--neutral-600);
   overflow-wrap: anywhere;
 }
 .profit-sheet dt small {
   display: block;
-  color: #737373;
+  color: var(--neutral-500);
   font-size: 12px;
   line-height: 18px;
 }
@@ -91,10 +91,10 @@
 .profit-sheet dl > [data-total] {
   margin-block-start: 1px;
   padding-block-start: 10px;
-  border-block-start: 1px solid #e5e5e5;
+  border-block-start: 1px solid var(--neutral-200);
 }
 .profit-sheet [data-total] > * {
-  color: var(--workspace-ink, #171717);
+  color: var(--workspace-ink, var(--neutral-900));
   font-weight: 600;
 }
 .profit-sheet [data-total="collect"] > dd {
@@ -107,8 +107,8 @@
   margin: 0 2px 6px;
   padding: 9px 12px;
   border-radius: 8px;
-  color: #525252;
-  background: #f7f7f7;
+  color: var(--neutral-600);
+  background: var(--neutral-100);
   font-size: 13px;
   line-height: 20px;
 }
@@ -116,12 +116,12 @@
   margin-block-end: 2px;
 }
 .profit-note b {
-  color: #171717;
+  color: var(--neutral-900);
   font-weight: 600;
 }
 .profit-note[data-attention] {
-  color: #735612;
-  background: #fdf6e3;
+  color: var(--gold-text);
+  background: var(--gold-surface);
 }
 .profit-note > p + p,
 .profit-note > .workspace-button {

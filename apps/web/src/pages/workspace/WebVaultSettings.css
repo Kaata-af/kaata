@@ -6,7 +6,7 @@
   gap: 3px;
   border-radius: 10px;
   padding: 3px;
-  background: #f5f5f5;
+  background: var(--neutral-100);
   margin-bottom: 20px;
 }
 .vault-settings-sections button {
@@ -16,15 +16,15 @@
   font-size: 13px;
   font-weight: 500;
   min-height: 36px;
-  color: #525252;
+  color: var(--neutral-600);
 }
 .vault-settings-sections button:hover {
-  background: #ebebeb;
+  background: var(--neutral-200);
 }
 .vault-settings-sections button[aria-pressed="true"] {
-  background: white;
-  color: #171717;
-  box-shadow: 0 1px 3px #1717171f;
+  background: var(--tile);
+  color: var(--neutral-900);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
 }
 .vault-settings-name {
   display: grid;
@@ -62,7 +62,7 @@
   width: 7px;
   height: 7px;
   margin-inline-end: 5px;
-  border: solid #525252;
+  border: solid var(--neutral-600);
   border-width: 0 1.5px 1.5px 0;
   transform: rotate(45deg);
 }
@@ -71,7 +71,7 @@
 }
 .vault-settings .workspace-dialog-description {
   font-size: 13px;
-  color: #616161;
+  color: var(--neutral-550);
   line-height: 1.65;
   margin-bottom: 0;
 }
@@ -88,7 +88,7 @@
   align-items: center;
   column-gap: 12px;
   padding-block: 14px;
-  border-block-start: 1px solid #e5e5e5;
+  border-block-start: 1px solid var(--neutral-200);
   font-size: 14px;
 }
 .vault-settings-member:last-child {
@@ -106,16 +106,16 @@
 .vault-settings-role {
   padding: 1px 7px;
   border-radius: 6px;
-  color: #525252;
-  background: #f5f5f5;
+  color: var(--neutral-600);
+  background: var(--neutral-100);
   font-size: 12px;
   font-weight: 500;
   line-height: 20px;
 }
 .vault-settings-gold {
   order: 1;
-  color: #735612;
-  background: #fff5d9;
+  color: var(--gold-text);
+  background: var(--gold-surface);
 }
 .vault-settings-role {
   grid-area: role;
@@ -129,7 +129,7 @@
   margin-block-start: 12px;
   padding: 6px 12px;
   border-radius: 8px;
-  background: #fafafa;
+  background: var(--neutral-50);
 }
 .vault-settings .vault-settings-control {
   display: flex;
@@ -137,7 +137,7 @@
   justify-content: space-between;
   gap: 4px 12px;
   min-height: 40px;
-  color: #404040;
+  color: var(--neutral-700);
   font-size: 14px;
   font-weight: 400;
 }
@@ -151,7 +151,7 @@
   font-weight: 600;
 }
 .vault-settings-message-language > span {
-  color: #404040;
+  color: var(--neutral-700);
   font-size: 13px;
   font-weight: 500;
 }
@@ -161,8 +161,8 @@
 }
 .vault-settings-inline
   :is(.vault-settings-name-field > input, .vault-settings-bill-message textarea) {
-  background: #fff;
-  border: 1px solid #d4d4d4;
+  background: var(--neutral-0);
+  border: 1px solid var(--neutral-300);
   padding: 8px 11px;
   min-height: 40px;
   border-radius: 8px;
@@ -186,7 +186,7 @@
 .vault-settings-bills label small {
   font-size: 13px;
   font-weight: 400;
-  color: #616161;
+  color: var(--neutral-550);
   line-height: 1.65;
 }
 .vault-settings-message-language {

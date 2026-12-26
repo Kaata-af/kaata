@@ -22,6 +22,7 @@ import { createWebActivity } from "../../lib/web-activity";
 import type { WebProfile } from "../../lib/web-profile";
 import { createWebProfileFlow, type WebProfileFlow } from "../../lib/web-profile-flow";
 import type { AccountSettingsSection } from "../../lib/web-routes";
+import { AppearanceCards } from "./AppearanceChoice";
 import { webProfileCopy } from "./web-profile-copy";
 import { WebDiscoverySetting } from "./WebDiscoverySetting";
 import { WebEntryActionSetting } from "./WebEntryActionSetting";
@@ -256,6 +257,13 @@ function ProfilePreferences() {
               onValueChange={(value) => setLang(value as Lang)}
               options={languageOptions}
             />
+          </div>
+        </div>
+      </div>
+      <div className="settings-card">
+        <div className="settings-card-body">
+          <div className="web-profile-preference">
+            <AppearanceCards />
           </div>
         </div>
       </div>

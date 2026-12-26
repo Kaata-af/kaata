@@ -7,9 +7,9 @@
   font-size: 14px;
   padding: 8px 12px;
   min-height: 40px;
-  color: #171717;
-  background: white;
-  border: 1px solid #d4d4d4;
+  color: var(--neutral-900);
+  background: var(--neutral-0);
+  border: 1px solid var(--neutral-300);
   border-radius: 8px;
   box-shadow: none;
   min-width: 0;
@@ -20,12 +20,12 @@
 }
 .shared-invitation-dialog form p {
   font-size: 13px;
-  color: #525252;
+  color: var(--neutral-600);
   line-height: 1.65;
 }
 .shared-invitation-dialog .shared-invitation-from,
 .shared-invitation-dialog .shared-invitation-currencies {
-  color: #171717;
+  color: var(--neutral-900);
 }
 .shared-invitation-from strong,
 .shared-invitation-currencies {

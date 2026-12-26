@@ -195,7 +195,11 @@ test("workspace documents have private headers and Google permissions do not exp
   assert.match(workspace, /Cache-Control "no-store"/);
   assert.match(workspace, /X-Robots-Tag "noindex, nofollow"/);
   assert.match(workspace, /Referrer-Policy "no-referrer"/);
-  assert.match(workspace, /script-src 'self' https:\/\/accounts\.google\.com\/gsi\/client;/);
+  // The fingerprint is the page's own script for the dark look (src/lib/appearance.ts).
+  assert.match(
+    workspace,
+    /script-src 'self' 'sha256-[\w+/]{43}=' https:\/\/accounts\.google\.com\/gsi\/client;/,
+  );
   assert.ok(publicRoutes.includes("script-src 'self';"));
   assert.ok(publicRoutes.includes("frame-src 'none';"));
   assert.ok(!publicRoutes.includes("accounts.google.com"));

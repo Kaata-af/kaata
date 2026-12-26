@@ -1,8 +1,8 @@
 .web-auth {
-  --auth-ink: #121212;
-  --auth-muted: #626262;
-  --auth-border: #e5e5e5;
-  --auth-surface: #fff;
+  --auth-ink: var(--neutral-900);
+  --auth-muted: var(--neutral-550);
+  --auth-border: var(--neutral-200);
+  --auth-surface: var(--neutral-0);
   --auth-control-height: 40px;
   --auth-gutter: clamp(24px, 3.5vw, 64px);
   min-height: 100dvh;
@@ -11,7 +11,7 @@
   grid-template-rows: auto 1fr auto;
   grid-template-areas: "head scene" "form scene" "foot scene";
   color: var(--auth-ink);
-  background: white;
+  background: var(--neutral-0);
 }
 .web-auth-header,
 .web-auth-footer {
@@ -41,7 +41,7 @@
   display: flex;
   position: relative;
   align-items: center;
-  color: #404040;
+  color: var(--neutral-700);
 }
 .web-auth-language > svg {
   position: absolute;
@@ -59,7 +59,7 @@
   min-height: 40px;
 }
 .web-auth-language [data-slot="select-trigger"]:hover {
-  background: #f5f5f5;
+  background: var(--neutral-100);
 }
 .web-auth-main {
   grid-area: form;
@@ -80,9 +80,9 @@
   margin: 16px;
   margin-inline-start: 0;
   overflow: hidden;
-  border: 1px solid #e9e9e9;
+  border: 1px solid var(--neutral-200);
   border-radius: 16px;
-  background: #f8f8f7;
+  background: var(--neutral-100);
   text-align: center;
 }
 .web-auth-story::after {
@@ -94,6 +94,12 @@
   max-height: 57dvh;
   width: 100%;
   mask-image: linear-gradient(transparent, black 22%);
+}
+/* At night the ink is white. */
+.dark .web-auth-story::after {
+  filter: invert(1);
+  mix-blend-mode: screen;
+  opacity: 0.6;
 }
 .web-auth-story > div {
   align-self: center;
@@ -113,7 +119,7 @@
 .web-auth-story p {
   max-width: 44ch;
   margin: 18px auto 0;
-  color: #525252;
+  color: var(--neutral-600);
   font-size: 1rem;
   line-height: 1.65;
 }
@@ -138,6 +144,9 @@
   margin-top: 28px;
 }
 .web-auth-google-control:not([hidden]) {
+  /* Google's button is a light page in a frame. On a dark page the browser
+     would put a white box behind it. */
+  color-scheme: light;
   display: flex;
   justify-content: center;
   width: 100%;
@@ -163,7 +172,7 @@
   height: 18px;
 }
 .web-auth-apple {
-  border-color: #d4d4d4;
+  border-color: var(--neutral-300);
   box-shadow: none;
 }
 .web-auth-email {
@@ -203,15 +212,15 @@
 .web-auth-google-control:empty {
   min-height: var(--auth-control-height);
   border-radius: 999px;
-  background: #f4f4f4;
+  background: var(--neutral-100);
 }
 .web-auth-provider-error,
 .web-auth-error {
   padding: 12px 14px;
-  border: 1px solid #dedede;
+  border: 1px solid var(--neutral-250);
   border-radius: 10px;
-  background: #fafafa;
-  color: #404040;
+  background: var(--neutral-50);
+  color: var(--neutral-700);
   font-size: 0.8125rem;
   line-height: 1.6;
 }
@@ -275,7 +284,7 @@
   text-underline-offset: 4px;
 }
 .web-auth :focus-visible {
-  outline: 2px solid #404040;
+  outline: 2px solid var(--neutral-700);
   outline-offset: 3px;
 }
 .web-auth h1:focus {

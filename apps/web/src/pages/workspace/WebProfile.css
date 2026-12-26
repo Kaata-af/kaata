@@ -1,7 +1,7 @@
 .web-profile-setup {
   min-height: 100dvh;
-  color: #262626;
-  background: #fff;
+  color: var(--neutral-800);
+  background: var(--neutral-0);
 }
 .web-profile-setup-header {
   display: flex;
@@ -49,7 +49,7 @@
 .web-profile-setup-note {
   font-size: 12px;
   line-height: 1.9;
-  color: #646464;
+  color: var(--neutral-550);
   text-align: center;
 }
 .web-profile-setup-card .web-profile-actions > button {
@@ -68,7 +68,7 @@
   margin-top: 8px;
   font-size: 13px;
   line-height: 1.8;
-  color: #646464;
+  color: var(--neutral-550);
 }
 .web-profile-load button {
   margin-top: 12px;
@@ -87,19 +87,19 @@
   margin-bottom: 8px;
   font-size: 14px;
   font-weight: 500;
-  color: #262626;
+  color: var(--neutral-800);
 }
 .web-profile-fields input {
   min-height: 44px;
   font-size: 16px;
-  background: #fff;
+  background: var(--neutral-0);
   border-radius: 10px;
 }
 .web-profile-hint {
   margin-top: 8px;
   font-size: 13px;
   line-height: 1.8;
-  color: #646464;
+  color: var(--neutral-550);
 }
 .web-profile-error {
   margin-top: 16px;
@@ -116,7 +116,7 @@
 .web-profile-discovery {
   margin-top: 22px;
   padding-top: 14px;
-  border-top: 1px solid #dedede;
+  border-top: 1px solid var(--neutral-250);
 }
 .web-profile-discovery-row {
   display: flex;
@@ -126,7 +126,7 @@
   min-height: 44px;
 }
 .web-profile-discovery-row h3 {
-  color: #262626;
+  color: var(--neutral-800);
   font-size: 13px;
   font-weight: 600;
 }
@@ -140,7 +140,7 @@
   border-radius: 8px;
 }
 .web-profile-discovery-switch:focus-visible {
-  outline: 2px solid #262626;
+  outline: 2px solid var(--neutral-800);
   outline-offset: 2px;
 }
 .web-profile-discovery-switch:disabled {
@@ -151,7 +151,7 @@
   width: 36px;
   padding: 2px;
   border-radius: 99px;
-  background: #8f8f8f;
+  background: var(--neutral-450);
   transition: background-color 150ms ease;
 }
 .web-profile-discovery-track > span {
@@ -159,11 +159,11 @@
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--neutral-0);
   box-shadow: 0 1px 2px rgb(0 0 0 / 20%);
 }
 .web-profile-discovery-switch[aria-checked="true"] .web-profile-discovery-track {
-  background: #171717;
+  background: var(--neutral-900);
 }
 @media (forced-colors: active) {
   .web-profile-discovery-track {
@@ -204,7 +204,7 @@
   min-height: 40px;
   border-radius: 8px;
   font-size: 14px;
-  border-color: #d4d4d4;
+  border-color: var(--neutral-300);
   box-shadow: none;
 }
 .web-profile-settings .web-profile-fields input[aria-invalid="true"] {
@@ -227,7 +227,7 @@
 }
 .web-profile-account-identifiers dd {
   margin: 0;
-  color: #525252;
+  color: var(--neutral-600);
   font-size: 14px;
   overflow-wrap: anywhere;
 }

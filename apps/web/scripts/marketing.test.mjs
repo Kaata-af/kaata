@@ -84,9 +84,14 @@ test("marketing pages render through Vite with localized app captures", async (t
         ["inventory", "nav.shop"],
         ["hawala", "nav.sarraf"],
       ]) {
-        const links = [...html.matchAll(new RegExp(`<a\\b[^>]*href="/${page}"[^>]*>(.*?)</a>`, "g"))];
+        const links = [
+          ...html.matchAll(new RegExp(`<a\\b[^>]*href="/${page}"[^>]*>(.*?)</a>`, "g")),
+        ];
         assert.ok(links[0][1].includes(TABLES[lang][label]), page);
-        assert.ok(links.some(([, text]) => text.includes(doors[page].title)), page);
+        assert.ok(
+          links.some(([, text]) => text.includes(doors[page].title)),
+          page,
+        );
       }
       // Flour on top of what was owed before, on everyone's phone at once.
       const example = section(html, "home-demo");
@@ -152,7 +157,8 @@ test("marketing pages render through Vite with localized app captures", async (t
     assert.ok(demo.includes(copy.demo.note));
     return demo;
   }
-  const values = (html) => [...html.matchAll(/<input\b[^>]*value="([^"]*)"/g)].map(([, text]) => text);
+  const values = (html) =>
+    [...html.matchAll(/<input\b[^>]*value="([^"]*)"/g)].map(([, text]) => text);
 
   for (const lang of ["en", "fa", "ps"]) {
     const currency = siteCopy[lang].currency;

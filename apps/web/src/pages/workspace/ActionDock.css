@@ -17,7 +17,7 @@
   overflow: clip;
   border: 1px solid var(--workspace-line);
   border-radius: 14px;
-  background: #fff;
+  background: var(--neutral-0);
   box-shadow:
     0 12px 32px -8px rgb(0 0 0 / 18%),
     0 2px 6px rgb(0 0 0 / 6%);
@@ -113,7 +113,7 @@
     position: relative;
     inset: auto;
     width: calc(100% - 2px);
-    background: rgb(255 255 255 / 88%);
+    background: var(--glass);
     backdrop-filter: blur(12px);
     box-shadow: 0 4px 20px rgb(0 0 0 / 8%);
   }
@@ -123,7 +123,7 @@
     translate: none;
   }
   .dock[data-selecting] .dock-bar {
-    background: rgb(255 255 255 / 96%);
+    background: var(--neutral-0);
   }
   .workspace-main:has(.dock:is([data-rest], [data-selecting])) {
     padding-block-end: calc(28px + env(safe-area-inset-bottom));
@@ -140,7 +140,7 @@
 }
 @media (prefers-reduced-transparency: reduce) {
   .dock-bar {
-    background: #fff;
+    background: var(--neutral-0);
     backdrop-filter: none;
   }
 }

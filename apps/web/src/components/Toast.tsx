@@ -99,15 +99,15 @@ function ToastItem({ toast }: { toast: Toast }) {
     toast.kind === "error"
       ? "text-[color:var(--pay-mark)]"
       : toast.kind === "success"
-        ? "text-neutral-900"
-        : "text-neutral-500";
+        ? "text-foreground"
+        : "text-muted-foreground";
 
   return (
     <div
       role="status"
       className={[
         "pointer-events-auto",
-        "rounded-xl border border-neutral-200 bg-white",
+        "rounded-xl border border-border bg-popover",
         "shadow-[0_10px_15px_-3px_rgba(0,0,0,0.08),_0_4px_6px_-4px_rgba(0,0,0,0.08)]",
         "transition-all ease-out",
         entered ? "opacity-100 translate-y-0" : "opacity-0 translate-y-3",
@@ -118,7 +118,7 @@ function ToastItem({ toast }: { toast: Toast }) {
         <div className={`shrink-0 ${accent}`}>
           <ToastIcon kind={toast.kind} />
         </div>
-        <p className="text-sm font-medium text-neutral-900 leading-snug">{toast.message}</p>
+        <p className="text-sm font-medium text-foreground leading-snug">{toast.message}</p>
       </div>
     </div>
   );

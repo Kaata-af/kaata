@@ -4,6 +4,7 @@ import { ToastProvider } from "./components/Toast";
 import { WhatsAppNotice } from "./components/WhatsApp";
 import { AppOpening } from "./components/AppOpening";
 import { fireVisitOnce } from "./lib/analytics";
+import { isAppAddress, showAppearance, useDark } from "./lib/appearance";
 import { dismissWebAppleCallback } from "./lib/web-apple";
 import { cancelPendingWebSignIn, getWebSession } from "./lib/web-auth";
 import { WEB_AUTH_ROUTE_EVENT, isWebAuthPath, isWorkspacePath } from "./lib/web-routes";
@@ -51,6 +52,7 @@ export function App() {
     <ToastProvider>
       <ScrollManager />
       <AuthNavigation />
+      <Appearance />
       <WhatsAppNotice />
       {IS_ADMIN_HOST ? (
         <Suspense fallback={AdminFallback}>
@@ -92,6 +94,15 @@ export function App() {
       )}
     </ToastProvider>
   );
+}
+
+// Only the web app can be dark. Leaving it for a public page brings back the
+// light look.
+function Appearance() {
+  const { pathname } = useLocation();
+  const dark = useDark() && !IS_ADMIN_HOST && isAppAddress(pathname);
+  useLayoutEffect(() => showAppearance(dark), [dark]);
+  return null;
 }
 
 // Navigation can come from browser Back/Forward as well as links. Invalidate

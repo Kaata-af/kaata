@@ -18,7 +18,7 @@ The first browser workspace lives at `/app` in the existing Vite application. It
 - The mobile app's exact calculator inside the tally form, plus explicit tally time selection.
 - Search tally notes and exact amounts, filter by currency or inclusive Gregorian date ranges, and expand settled history. Given/received totals and exports always retain whole-history scope.
 - Search 155 ISO currencies, Iranian toman (IRT), gold and silver in troy ounces (XAU and XAG) and fine gold and silver in milligrams (AUM and AGM). Enable up to 64 currencies and change future-entry defaults without relabeling saved money. See [metal weights and balance checks](balance-checks.md).
-- English, Dari, Pashto, RTL, desktop and narrow layouts.
+- English, Dari, Pashto, RTL, desktop and narrow layouts, in a light or a [dark look](#dark-look).
 
 This release deliberately excludes reminders, contact import, shared-account financial actions/history, member administration, combined credit-alert rule configuration, settlement actions and offline browser editing. People ever linked to a mutual tab are clearly labeled and their incomplete local balances are excluded from totals; their internal team notes and credit settings remain available. Use the phone app for the excluded features. Archived kaatas are view-only for their owner; archived people are hidden. Settled chapters remain visible and immutable.
 
@@ -190,6 +190,14 @@ If the reply is lost, the tab keeps the sale and locks the cart. **Check sale** 
 ## Change the currency of a balance
 
 Open a private customer and choose **Convert balance**. Enter the amount to convert and the agreed amount in the new currency, then review both balances. Kaata records two linked tallies in opposite directions. No cash or stock moves. To exchange money that's already in the drawer, use **Exchange cash** in the Cash book.
+
+## Dark look
+
+The account menu and **Preferences** offer Light, Dark and Auto, which follows the phone or computer. Everyone starts with Light. The choice stays in the browser (`kaata_web_appearance`) and covers every page under `/app`, including sign-in and the Gold page. The public pages, bills, invitations, the phone app's payment page and the admin stay light.
+
+`src/lib/appearance.ts` puts the class `dark` on the page and matches the browser's own bar. Without help, the page would flash white before the app has loaded. The head of `/app` therefore carries a few lines that make the same decision before anything is drawn. Caddy's policy allows exactly those lines by their fingerprint. After changing them, copy the new fingerprint from the failing `appearance.test.ts` into the `Caddyfile`.
+
+Every color in the workspace is a token from `src/globals.css` with a light and a dark value. `scripts/app-colors.test.mjs` refuses a color written into a style or a Tailwind class. Add new screens in both looks.
 
 ## Routes
 

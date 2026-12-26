@@ -39,8 +39,8 @@
   padding: 5px 12px;
   border: 1px solid var(--workspace-line);
   border-radius: 8px;
-  color: #525252;
-  background: #fff;
+  color: var(--neutral-600);
+  background: var(--neutral-0);
   font-size: 13px;
   font-weight: 500;
   line-height: 1.5;
@@ -51,16 +51,16 @@
     color 150ms ease;
 }
 .hawala-routes button:hover {
-  color: #171717;
-  background: #fafafa;
+  color: var(--neutral-900);
+  background: var(--neutral-50);
 }
 .hawala-routes button[aria-pressed="true"] {
-  border-color: #171717;
-  color: #171717;
-  background: #fff;
+  border-color: var(--neutral-900);
+  color: var(--neutral-900);
+  background: var(--neutral-0);
 }
 .hawala-routes small {
-  color: #737373;
+  color: var(--neutral-500);
   font-size: 12px;
   font-weight: 400;
   font-variant-numeric: tabular-nums;
@@ -88,7 +88,7 @@
   width: 14px;
   height: 14px;
   margin-inline: 3px;
-  color: #a3a3a3;
+  color: var(--neutral-400);
   vertical-align: -2px;
 }
 .hawala-row svg:is(.hawala-row-who > svg, .hawala-row-route svg):dir(rtl) {
@@ -96,7 +96,7 @@
 }
 .hawala-row .hawala-row-party > svg {
   margin-inline: 5px 1px;
-  color: #737373;
+  color: var(--neutral-500);
 }
 .hawala-row-party small {
   font-weight: 400;
@@ -108,7 +108,7 @@
   line-height: 20px;
 }
 .hawala-row-ref > :is(button, strong) {
-  color: #404040;
+  color: var(--neutral-700);
   font-size: 13px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
@@ -118,14 +118,14 @@
   align-items: start;
   gap: 5px;
   min-width: 0;
-  color: #404040;
+  color: var(--neutral-700);
 }
 .hawala-row-note svg {
   flex: none;
   width: 13px;
   height: 13px;
   margin-block-start: 4px;
-  color: #a3a3a3;
+  color: var(--neutral-400);
 }
 .hawala-row-note > span {
   display: -webkit-box;
@@ -154,8 +154,8 @@
   margin-inline-start: 6px;
   padding: 1px 7px;
   border-radius: 6px;
-  color: #525252;
-  background: #f0f0f0;
+  color: var(--neutral-600);
+  background: var(--neutral-150);
   font-size: 12px;
 }
 .hawala-row[data-cancelled] :is(.hawala-row-who, .workspace-row-amount > bdi) {
@@ -169,7 +169,7 @@
   gap: 4px;
 }
 .workspace-row-tools .workspace-icon-button:hover {
-  background: #eee;
+  background: var(--neutral-150);
 }
 @container hawala-rows (max-width: 799px) {
   /* Lines under the amount run the full width, and nothing breaks in two. */
@@ -265,7 +265,7 @@
     justify-items: start;
   }
   .hawala-row-ref > :is(button, strong) {
-    color: #171717;
+    color: var(--neutral-900);
     font-size: 14px;
     line-height: 22px;
   }
@@ -304,7 +304,7 @@
     justify-items: start;
   }
   .hawala-row-route > span {
-    color: #404040;
+    color: var(--neutral-700);
     font-size: 14px;
     line-height: 22px;
   }
@@ -338,7 +338,7 @@
 }
 .hawala-ref:not(.workspace-row-open) {
   text-decoration: underline;
-  text-decoration-color: #d4d4d4;
+  text-decoration-color: var(--neutral-300);
   text-underline-offset: 3px;
 }
 .hawala-ref:hover {
@@ -361,15 +361,15 @@
   margin-inline: -6px;
   padding: 0 6px;
   border-radius: 6px;
-  color: #666;
+  color: var(--neutral-550);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   transition: background-color 100ms ease;
 }
 .hawala-note-language:not(:disabled):is(:hover, [aria-expanded="true"]) {
-  color: #171717;
-  background: #f0f0f0;
+  color: var(--neutral-900);
+  background: var(--neutral-150);
 }
 .hawala-note-language:disabled {
   opacity: 0.5;
@@ -388,7 +388,7 @@
 }
 .hawala-note-menu .nav-menu-row small {
   display: block;
-  color: #666;
+  color: var(--neutral-550);
   font-size: 12px;
   font-weight: 400;
   line-height: 1.6;
@@ -415,7 +415,7 @@
     padding: 0;
     overflow: hidden auto;
     scrollbar-width: thin;
-    scrollbar-color: #d4d4d4 transparent;
+    scrollbar-color: var(--neutral-300) transparent;
   }
   .hawala-routes h2 {
     position: static;
@@ -423,7 +423,7 @@
     height: auto;
     padding: 4px 10px 8px;
     clip-path: none;
-    color: #737373;
+    color: var(--neutral-500);
     font-size: 13px;
     font-weight: 500;
   }
@@ -435,11 +435,11 @@
     background: transparent;
   }
   .hawala-routes button:hover {
-    background: #fafafa;
+    background: var(--neutral-50);
   }
   .hawala-routes button[aria-pressed="true"] {
     border-color: transparent;
-    background: #f5f5f5;
+    background: var(--neutral-100);
   }
   .hawala-routes button:focus-visible {
     outline-offset: -2px;
@@ -455,8 +455,8 @@
   max-width: 240px;
   padding: 8px 12px;
   border-radius: 8px;
-  color: #fff;
-  background: #171717;
+  color: var(--neutral-0);
+  background: var(--neutral-900);
   font-size: 13px;
   pointer-events: none;
 }

@@ -3,8 +3,8 @@
 }
 
 .workspace-bill-paper {
-  background: #f5f5f5;
-  border: 1px solid #e5e5e5;
+  background: var(--neutral-100);
+  border: 1px solid var(--neutral-200);
   border-radius: 14px;
   margin-bottom: 17px;
   max-height: min(54dvh, 650px);
@@ -32,7 +32,7 @@
 }
 
 .workspace-bill-link [role="status"] {
-  color: #525252;
+  color: var(--neutral-600);
   font-size: 12px;
   margin-top: 8px;
 }

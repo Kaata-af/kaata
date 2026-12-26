@@ -8,13 +8,13 @@
   height: 100dvh;
 }
 .nav-columns {
-  --nav-panel: #f5f5f5;
-  --nav-hover: rgb(23 23 23 / 5%);
-  --nav-press: rgb(23 23 23 / 10%);
-  --nav-muted: #666;
+  --nav-panel: var(--desk-panel);
+  --nav-hover: rgb(var(--overlay) / 5%);
+  --nav-press: rgb(var(--overlay) / 10%);
+  --nav-muted: var(--neutral-550);
   display: flex;
   height: 100%;
-  color: #404040;
+  color: var(--neutral-700);
   font-size: 14px;
 }
 .nav-columns svg {
@@ -24,7 +24,7 @@
   stroke-width: 1.75;
 }
 .nav-columns :is(button, a, input):focus-visible {
-  outline: 2px solid #525252;
+  outline: 2px solid var(--neutral-600);
   outline-offset: 1px;
 }
 .nav-columns :is(button, a) {
@@ -65,7 +65,7 @@
   transition: background-color 150ms ease;
 }
 .nav-icon {
-  color: #525252;
+  color: var(--neutral-600);
 }
 .nav-products {
   display: grid;
@@ -76,14 +76,14 @@
 /* A collapsed sidebar lists the open product's pages under the products. */
 .nav-pages {
   padding-block-start: 12px;
-  border-block-start: 1px solid rgb(23 23 23 / 10%);
+  border-block-start: 1px solid rgb(var(--overlay) / 10%);
 }
 .nav-product {
   display: grid;
   justify-items: center;
   gap: 3px;
   width: 60px;
-  color: #525252;
+  color: var(--neutral-600);
   border-radius: 8px;
 }
 .nav-product-icon {
@@ -114,10 +114,10 @@
   -webkit-line-clamp: 2;
 }
 .nav-product[aria-current] {
-  color: #171717;
+  color: var(--neutral-900);
 }
 .nav-product[aria-current] .nav-product-icon {
-  background: #fff;
+  background: var(--tile);
 }
 .nav-products:has(+ .nav-pages [aria-current]) [aria-current] .nav-product-icon {
   background: none;
@@ -163,8 +163,8 @@
   width: 32px;
   height: 32px;
   border-radius: 8px;
-  color: #171717;
-  background: #fff;
+  color: var(--neutral-900);
+  background: var(--neutral-0);
   font-size: 12px;
   font-weight: 600;
   line-height: 1;
@@ -172,7 +172,7 @@
 .nav-shop {
   position: relative;
   overflow: hidden;
-  border: 1px solid rgb(23 23 23 / 10%);
+  border: 1px solid rgb(var(--overlay) / 10%);
 }
 .nav-shop img {
   position: absolute;
@@ -180,18 +180,18 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
-  background: #fff;
+  background: var(--white);
 }
 .nav-avatar {
   border-radius: 50%;
-  color: #fff;
-  background: #404040;
+  color: var(--neutral-0);
+  background: var(--neutral-700);
   letter-spacing: -0.02em;
 }
 .nav-account[data-current="true"] .nav-avatar {
   box-shadow:
-    0 0 0 2px #e5e5e5,
-    0 0 0 4px #737373;
+    0 0 0 2px var(--desk),
+    0 0 0 4px var(--neutral-500);
 }
 
 /* Panel */
@@ -236,7 +236,7 @@
   white-space: nowrap;
 }
 .nav-title strong {
-  color: #171717;
+  color: var(--neutral-900);
   font-size: 18px;
   font-weight: 600;
   line-height: 1.45;
@@ -249,7 +249,7 @@
 .nav-panel-header .nav-collapse {
   width: 28px;
   height: 28px;
-  color: #737373;
+  color: var(--neutral-500);
 }
 .nav-back {
   display: grid;
@@ -259,7 +259,7 @@
   height: 28px;
   margin-inline-start: -8px;
   border-radius: 8px;
-  color: #525252;
+  color: var(--neutral-600);
   background: var(--nav-hover);
 }
 :is(.nav-back, .nav-collapse):dir(rtl) svg {
@@ -298,26 +298,26 @@
   min-height: 34px;
   padding: 6px 8px;
   border-radius: 8px;
-  color: #404040;
+  color: var(--neutral-700);
   font-size: 14px;
   line-height: 1.45;
   text-align: start;
   transition: background-color 150ms ease;
 }
 .nav-item > svg {
-  color: #525252;
+  color: var(--neutral-600);
 }
 .nav-label {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 .nav-item[aria-current="page"] {
-  color: #171717;
+  color: var(--neutral-900);
   font-weight: 600;
-  background: rgb(23 23 23 / 8%);
+  background: rgb(var(--overlay) / 8%);
 }
 .nav-item[aria-current="page"] > svg {
-  color: #171717;
+  color: var(--neutral-900);
   stroke-width: 2;
 }
 @media (hover: hover) {
@@ -337,7 +337,7 @@
 .nav-panel-footer {
   flex: none;
   padding: 12px;
-  border-block-start: 1px solid #e5e5e5;
+  border-block-start: 1px solid var(--neutral-200);
 }
 .nav-upgrade {
   display: flex;
@@ -347,8 +347,8 @@
   min-height: 34px;
   padding: 6px 10px;
   border-radius: 8px;
-  color: #fff;
-  background: #171717;
+  color: var(--neutral-0);
+  background: var(--neutral-900);
   font-size: 13px;
   font-weight: 500;
   line-height: 1.45;
@@ -358,15 +358,15 @@
     box-shadow 150ms ease;
 }
 .nav-upgrade:hover {
-  background: #262626;
-  box-shadow: 0 0 0 3px #e5e5e5;
+  background: var(--neutral-800);
+  box-shadow: 0 0 0 3px var(--neutral-200);
 }
 .nav-plan {
   margin-inline-start: auto;
   padding: 1px 7px;
   border-radius: 99px;
-  color: #404040;
-  background: #f0f0f0;
+  color: var(--neutral-700);
+  background: var(--neutral-150);
   font-size: 11px;
   font-weight: 500;
   line-height: 1.6;
@@ -387,8 +387,8 @@
   max-width: 240px;
   padding: 6px 12px;
   border-radius: 8px;
-  color: #fff;
-  background: #171717;
+  color: var(--neutral-0);
+  background: var(--neutral-900);
   font-size: 13px;
   font-weight: 500;
   line-height: 1.5;
@@ -427,12 +427,12 @@
   white-space: normal;
 }
 .nav-identity strong {
-  color: #171717;
+  color: var(--neutral-900);
   font-size: 14px;
   font-weight: 500;
 }
 .nav-identity small {
-  color: #737373;
+  color: var(--neutral-500);
   font-size: 12px;
 }
 .nav-shortcuts {
@@ -449,49 +449,49 @@
   min-width: 0;
   min-height: 32px;
   padding: 5px 8px;
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--neutral-200);
   border-radius: 8px;
-  color: #404040;
+  color: var(--neutral-700);
   font-size: 13px;
   font-weight: 500;
   line-height: 1.45;
   transition: background-color 150ms ease;
 }
 .nav-shortcut:hover {
-  background: #fafafa;
+  background: var(--neutral-50);
 }
-.nav-languages {
+.nav-choice {
   display: grid;
   gap: 8px;
   padding: 6px 8px 8px;
 }
-.nav-languages > span {
+.nav-choice > span {
   display: flex;
   align-items: center;
   gap: 10px;
   font-size: 14px;
 }
-.nav-languages svg {
-  color: #525252;
+.nav-choice svg {
+  color: var(--neutral-600);
 }
-.nav-languages > div {
+.nav-choice > div {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 2px;
   padding: 3px;
   border-radius: 8px;
-  background: #f5f5f5;
+  background: var(--neutral-100);
 }
-.nav-languages button {
+.nav-choice button {
   min-height: 30px;
   border-radius: 6px;
-  color: #525252;
+  color: var(--neutral-600);
   font-size: 13px;
   font-weight: 500;
 }
-.nav-languages button[aria-pressed="true"] {
-  color: #171717;
-  background: #fff;
+.nav-choice button[aria-pressed="true"] {
+  color: var(--neutral-900);
+  background: var(--tile);
   box-shadow: 0 1px 2px rgb(0 0 0 / 10%);
 }
 .nav-book-list {
@@ -508,11 +508,11 @@
   font-size: 11px;
 }
 .nav-book-list .nav-menu-row[aria-current="true"] {
-  background: #f5f5f5;
+  background: var(--neutral-100);
 }
 .nav-book-list p {
   padding: 10px 8px;
-  color: #737373;
+  color: var(--neutral-500);
   font-size: 13px;
 }
 .nav-create {
@@ -527,9 +527,9 @@
   gap: 8px;
   margin: 0 2px 6px;
   padding-inline: 10px;
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--neutral-200);
   border-radius: 8px;
-  color: #737373;
+  color: var(--neutral-500);
   transition:
     border-color 150ms ease,
     box-shadow 150ms ease;
@@ -538,18 +538,18 @@
   flex: 1;
   min-width: 0;
   min-height: 34px;
-  color: #171717;
+  color: var(--neutral-900);
   font-size: 14px;
 }
 .nav-book-search:focus-within {
-  border-color: #737373;
-  box-shadow: 0 0 0 3px #e5e5e5;
+  border-color: var(--neutral-500);
+  box-shadow: 0 0 0 3px var(--neutral-200);
 }
 .nav-book-search input:focus-visible {
   outline: none;
 }
 .nav-book-search input::placeholder {
-  color: #737373;
+  color: var(--neutral-500);
 }
 
 /* Phone and tablet navigation */
@@ -565,11 +565,14 @@
   outline: none;
   overflow: visible;
   color: inherit;
-  background: #e5e5e5;
+  background: var(--desk);
 }
 .nav-drawer::backdrop {
   background: rgb(0 0 0 / 20%);
   backdrop-filter: blur(4px);
+}
+.dark .nav-drawer::backdrop {
+  background: rgb(0 0 0 / 55%);
 }
 html:has(.nav-drawer[open]) {
   overflow: hidden;
@@ -603,7 +606,7 @@ html:has(.nav-drawer[open]) {
   .nav-shortcut {
     min-height: 40px;
   }
-  .nav-languages button {
+  .nav-choice button {
     min-height: 38px;
   }
   .nav-book-search input {

@@ -46,6 +46,6 @@
   padding: 8px 10px;
   border: 1px solid var(--workspace-line);
   border-radius: 8px;
-  background: #fff;
+  background: var(--neutral-0);
   overflow-wrap: anywhere;
 }

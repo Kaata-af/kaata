@@ -1,8 +1,8 @@
 .workspace,
 .workspace-dialog {
   /* Neutral controls with direction colors reserved for ledger entries. */
-  --workspace-balance-surface: #f5f5f5;
-  --workspace-balance-border: #dedede;
+  --workspace-balance-surface: var(--neutral-100);
+  --workspace-balance-border: var(--neutral-250);
   --workspace-gave-surface: var(--pay-surface);
   --workspace-gave-ink: var(--pay-text);
   --workspace-gave-border: var(--pay-border);
@@ -14,7 +14,7 @@
   font-family: inherit;
 }
 :is(.workspace, .workspace-dialog) :is(input, textarea)::placeholder {
-  color: #737373;
+  color: var(--neutral-500);
 }
 .workspace button,
 .workspace select,
@@ -37,11 +37,11 @@
   flex-shrink: 0;
   width: 36px;
   height: 36px;
-  border: 1px solid #dedede;
+  border: 1px solid var(--neutral-250);
   border-radius: 50%;
-  background: #fafafa;
+  background: var(--neutral-50);
   font-weight: 600;
-  color: #525252;
+  color: var(--neutral-600);
   font-size: 14px;
 }
 .workspace-avatar.large {
@@ -55,11 +55,11 @@
   align-items: center;
   gap: 8px;
   min-height: 36px;
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--neutral-200);
   border-radius: 8px;
-  background: #fff;
+  background: var(--neutral-0);
   padding: 6px 12px;
-  color: #171717;
+  color: var(--neutral-900);
   font-size: 14px;
   font-weight: 500;
   line-height: 1.45;
@@ -77,50 +77,50 @@
 /* A tap leaves :hover behind on a touch screen, so only a real pointer gets it. */
 @media (hover: hover) {
   .workspace-button:hover:not(:disabled) {
-    background: #fafafa;
+    background: var(--neutral-50);
   }
 }
 .workspace-button:active:not(:disabled) {
-  background: #f5f5f5;
+  background: var(--neutral-100);
 }
 .workspace-button[data-state="open"],
 .workspace-button[aria-expanded="true"] {
-  border-color: #a3a3a3;
-  box-shadow: 0 0 0 4px #e5e5e5;
+  border-color: var(--neutral-400);
+  box-shadow: 0 0 0 4px var(--neutral-200);
 }
 .workspace-button.primary {
-  color: #fff;
-  background: #171717;
-  border-color: #171717;
+  color: var(--neutral-0);
+  background: var(--neutral-900);
+  border-color: var(--neutral-900);
 }
 @media (hover: hover) {
   .workspace-button.primary:hover:not(:disabled) {
-    background: #262626;
-    border-color: #262626;
-    box-shadow: 0 0 0 4px #e5e5e5;
+    background: var(--neutral-800);
+    border-color: var(--neutral-800);
+    box-shadow: 0 0 0 4px var(--neutral-200);
   }
 }
 .workspace-button:disabled {
-  color: #737373;
-  background: #f5f5f5;
-  border-color: #e5e5e5;
+  color: var(--neutral-500);
+  background: var(--neutral-100);
+  border-color: var(--neutral-200);
 }
 .workspace-button.primary:active:not(:disabled) {
-  background: #404040;
+  background: var(--neutral-700);
 }
 .workspace-button.ghost {
-  color: #525252;
+  color: var(--neutral-600);
   background: transparent;
   border-color: transparent;
 }
 @media (hover: hover) {
   .workspace-button.ghost:hover:not(:disabled) {
-    color: #171717;
-    background: #f5f5f5;
+    color: var(--neutral-900);
+    background: var(--neutral-100);
   }
 }
 .workspace-button.ghost:disabled {
-  color: #a3a3a3;
+  color: var(--neutral-400);
 }
 .workspace-button.small {
   min-height: 32px;
@@ -155,8 +155,8 @@
   height: 16px;
   padding-inline: 4px;
   border-radius: 99px;
-  color: #fff;
-  background: #171717;
+  color: var(--neutral-0);
+  background: var(--neutral-900);
   font-size: 10px;
   font-weight: 600;
   line-height: 1;
@@ -181,14 +181,14 @@
 :is(.workspace-button, .workspace-direction-toggle > button):is(.received, .gave):enabled {
   border-color: var(--side-rim);
   color: var(--side-ink);
-  background: linear-gradient(rgb(255 255 255 / 75%), transparent) var(--side-soft);
+  background: linear-gradient(var(--sheen), transparent) var(--side-soft);
   box-shadow:
     0 1px 2px rgb(0 0 0 / 5%),
-    inset 0 1px 0 rgb(255 255 255 / 70%);
+    inset 0 1px 0 var(--sheen-edge);
 }
 @media (hover: hover) {
   .workspace-button:is(.received, .gave):hover:enabled {
-    background: linear-gradient(rgb(255 255 255 / 30%), transparent) var(--side-soft);
+    background: linear-gradient(var(--sheen-hover), transparent) var(--side-soft);
     box-shadow: 0 0 0 4px color-mix(in srgb, var(--side-line) 60%, transparent);
   }
 }
@@ -205,12 +205,12 @@
   stroke-width: 2.5;
 }
 :is(.workspace-button, .workspace-direction-toggle > button):is(.received, .gave):enabled > svg {
-  color: #fff;
+  color: var(--white);
   background: var(--side-mark);
 }
 .workspace-direction-toggle > button:not(.received, .gave) > svg {
-  color: #737373;
-  background: #f0f0f0;
+  color: var(--neutral-500);
+  background: var(--neutral-150);
 }
 /* A native choice, so phones show their own picker, in our own frame. */
 .workspace-select {
@@ -226,17 +226,17 @@
   min-height: 36px;
   padding-block: 6px;
   padding-inline: 12px 34px;
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--neutral-200);
   border-radius: 8px;
-  color: #171717;
-  background: #fff;
+  color: var(--neutral-900);
+  background: var(--neutral-0);
   font-size: 14px;
   font-weight: 500;
   text-overflow: ellipsis;
 }
 .workspace-select > select:hover:enabled {
-  border-color: #d4d4d4;
-  background: #fafafa;
+  border-color: var(--neutral-300);
+  background: var(--neutral-50);
 }
 .workspace-select > select:disabled {
   cursor: not-allowed;
@@ -248,30 +248,30 @@
   inset-inline-end: 11px;
   width: 16px;
   height: 16px;
-  color: #737373;
+  color: var(--neutral-500);
   pointer-events: none;
   translate: 0 -50%;
 }
 .workspace-button.danger {
-  color: #fff;
-  background: var(--pay-text);
-  border-color: var(--pay-text);
+  color: var(--white);
+  background: var(--danger);
+  border-color: var(--danger);
 }
 @media (hover: hover) {
   .workspace-button.danger:hover:not(:disabled) {
-    background: var(--pay-ink);
-    border-color: var(--pay-ink);
+    background: var(--danger-strong);
+    border-color: var(--danger-strong);
     box-shadow: 0 0 0 4px var(--pay-line);
   }
 }
 .workspace-button.danger:active:not(:disabled) {
-  background: var(--pay-ink);
-  border-color: var(--pay-ink);
+  background: var(--danger-strong);
+  border-color: var(--danger-strong);
 }
 .workspace-button.danger:disabled {
-  color: #737373;
-  background: #f5f5f5;
-  border-color: #e5e5e5;
+  color: var(--neutral-500);
+  background: var(--neutral-100);
+  border-color: var(--neutral-200);
 }
 .workspace-icon-button {
   display: inline-flex;
@@ -280,16 +280,16 @@
   width: 32px;
   height: 32px;
   border-radius: 8px;
-  color: #737373;
+  color: var(--neutral-500);
   flex-shrink: 0;
 }
 .workspace-icon-button:active:not(:disabled) {
-  background: #f0f0f0;
+  background: var(--neutral-150);
 }
 @media (hover: hover) {
   .workspace-icon-button:hover:not(:disabled) {
-    background: #f5f5f5;
-    color: #171717;
+    background: var(--neutral-100);
+    color: var(--neutral-900);
   }
 }
 .workspace-icon-button svg {
@@ -302,20 +302,20 @@
   align-items: center;
   min-width: 0;
   height: 36px;
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--neutral-200);
   border-radius: 8px;
-  color: #737373;
-  background: #fff;
+  color: var(--neutral-500);
+  background: var(--neutral-0);
   transition:
     border-color 150ms ease,
     box-shadow 150ms ease;
 }
 .workspace-search:hover {
-  border-color: #d4d4d4;
+  border-color: var(--neutral-300);
 }
 .workspace-search:focus-within {
-  border-color: #737373;
-  box-shadow: 0 0 0 4px #e5e5e5;
+  border-color: var(--neutral-500);
+  box-shadow: 0 0 0 4px var(--neutral-200);
 }
 .workspace-search > svg {
   position: absolute;
@@ -333,7 +333,7 @@
   border: 0;
   border-radius: inherit;
   outline: none;
-  color: #171717;
+  color: var(--neutral-900);
   background: transparent;
   box-shadow: none;
   font-size: 14px;
@@ -345,7 +345,7 @@
   height: 14px;
   width: 14px;
   appearance: none;
-  background: #737373;
+  background: var(--neutral-500);
   cursor: pointer;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E")
     center / contain no-repeat;
@@ -354,9 +354,9 @@
   display: flex;
   gap: 2px;
   padding: 2px;
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--neutral-200);
   border-radius: 8px;
-  background: #fafafa;
+  background: var(--neutral-50);
 }
 .workspace-segments > * {
   flex: auto;
@@ -369,7 +369,7 @@
   padding: 3px 12px;
   border: 1px solid transparent;
   border-radius: 6px;
-  color: #666;
+  color: var(--neutral-550);
   font-size: 13px;
   font-weight: 500;
   line-height: 1.45;
@@ -396,12 +396,12 @@
   height: 16px;
 }
 .workspace-segments > :is(button:not(:disabled), a):hover {
-  color: #171717;
+  color: var(--neutral-900);
 }
 .workspace-segments > :is([aria-pressed="true"], [aria-current="page"]) {
-  border-color: #e5e5e5;
-  color: #171717;
-  background: #fff;
+  border-color: var(--neutral-200);
+  color: var(--neutral-900);
+  background: var(--tile);
   box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
 }
 .workspace-chip {
@@ -411,10 +411,10 @@
   max-width: 100%;
   min-height: 32px;
   padding: 4px 10px;
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--neutral-200);
   border-radius: 8px;
-  color: #404040;
-  background: #fff;
+  color: var(--neutral-700);
+  background: var(--neutral-0);
   font-size: 13px;
   font-weight: 500;
   line-height: 1.45;
@@ -423,14 +423,14 @@
 }
 @media (hover: hover) {
   .workspace-chip:hover {
-    background: #fafafa;
+    background: var(--neutral-50);
   }
 }
 .workspace-chip svg {
   flex: none;
   width: 14px;
   height: 14px;
-  color: #737373;
+  color: var(--neutral-500);
 }
 @media (max-width: 639px) {
   .workspace-search {
@@ -455,10 +455,10 @@
   align-items: flex-start;
   gap: 10px;
   padding: 10px 14px;
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--neutral-200);
   border-radius: 10px;
-  color: #525252;
-  background: #fafafa;
+  color: var(--neutral-600);
+  background: var(--neutral-50);
   font-size: 13px;
   line-height: 1.7;
 }
@@ -482,10 +482,10 @@
 .workspace-group-label {
   max-width: 100%;
   padding: 2px 10px;
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--neutral-200);
   border-radius: 99px;
-  color: #404040;
-  background: #fafafa;
+  color: var(--neutral-700);
+  background: var(--neutral-50);
   font-size: 13px;
   line-height: 1.6;
   overflow-wrap: anywhere;
@@ -505,7 +505,7 @@
   width: 16px;
   height: 16px;
   flex-shrink: 0;
-  accent-color: #171717;
+  accent-color: var(--neutral-900);
 }
 .workspace-empty {
   display: flex;
@@ -518,7 +518,7 @@
 }
 .workspace-main > .workspace-empty {
   min-height: min(500px, calc(100dvh - 180px));
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--neutral-200);
   border-radius: 12px;
 }
 .workspace-empty-icon {
@@ -527,10 +527,10 @@
   width: 44px;
   height: 44px;
   margin-bottom: 16px;
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--neutral-200);
   border-radius: 12px;
-  color: #404040;
-  background: #fff;
+  color: var(--neutral-700);
+  background: var(--neutral-0);
   box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
 }
 .workspace-empty-icon svg {
@@ -538,14 +538,14 @@
   height: 20px;
 }
 .workspace-empty h3 {
-  color: #171717;
+  color: var(--neutral-900);
   font-size: 16px;
   font-weight: 500;
 }
 .workspace-empty p {
   max-width: 380px;
   margin-top: 6px;
-  color: #666;
+  color: var(--neutral-550);
   font-size: 14px;
   line-height: 1.7;
 }
@@ -553,7 +553,7 @@
   margin-top: 20px;
 }
 .workspace-phone-hint {
-  color: #666;
+  color: var(--neutral-550);
   font-size: 13px;
   text-align: center;
   line-height: 1.8;
@@ -564,15 +564,15 @@
   align-items: center;
   justify-content: center;
   gap: 12px;
-  color: #737373;
+  color: var(--neutral-500);
   font-size: 13px;
 }
 .workspace-spinner {
   display: inline-block;
   width: 18px;
   height: 18px;
-  border: 2px solid #e5e5e5;
-  border-top-color: #525252;
+  border: 2px solid var(--neutral-200);
+  border-top-color: var(--neutral-600);
   border-radius: 50%;
   animation: workspace-spin 1s linear infinite;
 }
@@ -587,12 +587,12 @@
 .workspace-joined {
   display: flex;
   min-width: 0;
-  border: 1px solid #d4d4d4;
+  border: 1px solid var(--neutral-300);
   border-radius: 8px;
-  background: #fff;
+  background: var(--neutral-0);
 }
 .workspace-joined:hover {
-  border-color: #a3a3a3;
+  border-color: var(--neutral-400);
 }
 :is(.workspace-dialog, .workspace-form) .workspace-joined > input {
   flex: 1;
@@ -602,7 +602,7 @@
   padding: 7px 12px;
   border: 0;
   border-radius: 7px;
-  color: #171717;
+  color: var(--neutral-900);
   background: transparent;
   font-size: 14px;
   font-weight: 400;
@@ -615,14 +615,14 @@
   min-height: 38px;
   padding: 7px 10px;
   border: 0;
-  border-left: 1px solid #e5e5e5;
+  border-left: 1px solid var(--neutral-200);
   border-radius: 0 7px 7px 0;
   background: transparent;
   box-shadow: none;
   font-size: 14px;
 }
 .workspace-joined:dir(rtl) > [data-slot="select-trigger"] {
-  border-right: 1px solid #e5e5e5;
+  border-right: 1px solid var(--neutral-200);
   border-left: 0;
   border-radius: 7px 0 0 7px;
 }
@@ -630,16 +630,16 @@
   flex: none;
   align-self: center;
   padding-inline: 10px 12px;
-  color: #666;
+  color: var(--neutral-550);
   font-size: 14px;
   font-weight: 400;
 }
 .workspace-joined > [data-slot="select-trigger"]:hover {
-  background: #fafafa;
+  background: var(--neutral-50);
 }
 .workspace-joined:has(> input:focus-visible) {
-  border-color: #737373;
-  box-shadow: 0 0 0 3px #e5e5e5;
+  border-color: var(--neutral-500);
+  box-shadow: 0 0 0 3px var(--neutral-200);
 }
 .workspace-joined:has(> [aria-invalid="true"]) {
   border-color: var(--pay-mark);
@@ -648,7 +648,7 @@
 .workspace-choices {
   display: grid;
   overflow: hidden;
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--neutral-200);
   border-radius: 10px;
 }
 :is(.settings-card, .workspace-dialog) .workspace-choices > label {
@@ -656,7 +656,7 @@
   align-items: start;
   gap: 10px;
   padding: 10px 12px;
-  color: #171717;
+  color: var(--neutral-900);
   font-size: 14px;
   font-weight: 500;
   line-height: 1.5;
@@ -664,10 +664,10 @@
   transition: background-color 100ms ease;
 }
 .workspace-choices > label + label {
-  border-block-start: 1px solid #e5e5e5;
+  border-block-start: 1px solid var(--neutral-200);
 }
 .workspace-choices > label:is(:hover, :has(> :checked)) {
-  background: #fafafa;
+  background: var(--neutral-50);
 }
 :is(.settings-card, .workspace-dialog) .workspace-choices > label > input[type="radio"] {
   flex: none;
@@ -676,11 +676,11 @@
   height: 16px;
   margin: 3px 0 0;
   padding: 0;
-  accent-color: #171717;
+  accent-color: var(--neutral-900);
 }
 .workspace-choices small {
   display: block;
-  color: #666;
+  color: var(--neutral-550);
   font-size: 13px;
   font-weight: 400;
 }
@@ -692,7 +692,7 @@
   margin: 0;
   appearance: none;
   border-radius: 99px;
-  background: #8f8f8f;
+  background: var(--neutral-450);
   cursor: pointer;
   transition: background-color 150ms ease;
 }
@@ -704,12 +704,12 @@
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--neutral-0);
   box-shadow: 0 1px 2px rgb(0 0 0 / 20%);
   transition: translate 150ms ease;
 }
 .workspace-switch:checked {
-  background: #171717;
+  background: var(--neutral-900);
 }
 .workspace-switch:checked::before {
   translate: 16px;
@@ -770,7 +770,7 @@
   width: 20px;
   height: 20px;
   margin-inline-end: -4px;
-  border: 1px solid rgb(255 255 255 / 25%);
+  border: 1px solid rgb(var(--overlay-inverted) / 25%);
   border-radius: 5px;
 }
 .workspace-button .workspace-enter svg {
@@ -778,7 +778,7 @@
   height: 11px;
 }
 .workspace-button:disabled .workspace-enter {
-  border-color: #d4d4d4;
+  border-color: var(--neutral-300);
 }
 @media (max-width: 639px), (pointer: coarse) {
   .workspace-enter {
@@ -796,12 +796,12 @@
   overscroll-behavior: contain;
   scroll-padding-block: 80px 96px;
   scrollbar-width: thin;
-  scrollbar-color: #d4d4d4 transparent;
-  border: 1px solid #e5e5e5;
+  scrollbar-color: var(--neutral-300) transparent;
+  border: 1px solid var(--neutral-200);
   border-radius: 16px;
   outline: none;
-  color: #171717;
-  background: #fff;
+  color: var(--neutral-900);
+  background: var(--neutral-0);
   font-size: 14px;
   box-shadow:
     0 20px 25px -5px rgb(0 0 0 / 10%),
@@ -814,6 +814,10 @@
 .workspace-dialog::backdrop {
   background: rgb(245 245 245 / 50%);
   backdrop-filter: blur(12px);
+}
+/* Older browsers don't pass tokens on to a backdrop. */
+.dark .workspace-dialog::backdrop {
+  background: rgb(0 0 0 / 55%);
 }
 html:has(.workspace-dialog[open]) {
   overflow: hidden;
@@ -833,8 +837,8 @@ html:has(.workspace-dialog[open]) {
   margin-inline: calc(-1 * var(--dialog-pad));
   margin-block-end: 20px;
   padding: 12px var(--dialog-pad);
-  border-block-end: 1px solid #e5e5e5;
-  background: #fff;
+  border-block-end: 1px solid var(--neutral-200);
+  background: var(--neutral-0);
 }
 .workspace-dialog-heading > :first-child {
   min-width: 0;
@@ -855,7 +859,7 @@ html:has(.workspace-dialog[open]) {
   flex: none;
   width: 14px;
   height: 14px;
-  color: #a3a3a3;
+  color: var(--neutral-400);
 }
 .workspace-dialog-path > svg:dir(rtl) {
   scale: -1 1;
@@ -864,7 +868,7 @@ html:has(.workspace-dialog[open]) {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  color: #666;
+  color: var(--neutral-550);
   font-size: 15px;
   font-weight: 500;
   white-space: nowrap;
@@ -894,21 +898,21 @@ html:has(.workspace-dialog[open]) {
   display: grid;
   gap: 7px;
   min-width: 0;
-  color: #404040;
+  color: var(--neutral-700);
   font-size: 14px;
   font-weight: 500;
 }
 :is(.workspace-dialog, .workspace-form) label > input:not([type="checkbox"], [type="radio"]),
 :is(.workspace-dialog, .workspace-form) label > [data-slot="select-trigger"],
 :is(.workspace-dialog, .workspace-form) label > textarea {
-  border: 1px solid #d4d4d4;
+  border: 1px solid var(--neutral-300);
   padding: 8px 12px;
   min-width: 0;
   min-height: 40px;
   border-radius: 8px;
   width: 100%;
-  color: #171717;
-  background: #fff;
+  color: var(--neutral-900);
+  background: var(--neutral-0);
   font-size: 14px;
   font-weight: 400;
 }
@@ -919,13 +923,13 @@ html:has(.workspace-dialog[open]) {
     textarea,
     [data-slot="select-trigger"]
   ):hover:enabled {
-  border-color: #a3a3a3;
+  border-color: var(--neutral-400);
 }
 :is(.workspace-dialog, .workspace-form) label > input[aria-invalid="true"] {
   border-color: var(--pay-mark);
 }
 :is(.workspace-dialog, .workspace-form) label > small {
-  color: #666;
+  color: var(--neutral-550);
   font-size: 12px;
   font-weight: 400;
   line-height: 1.6;
@@ -933,7 +937,7 @@ html:has(.workspace-dialog[open]) {
 /* A search field is a label too, but it draws its own frame. */
 :is(.workspace-dialog, .workspace-form) label.workspace-search {
   display: flex;
-  color: #737373;
+  color: var(--neutral-500);
 }
 :is(.workspace-dialog, .workspace-form) label.workspace-search > input:not([type="checkbox"]) {
   min-height: 0;
@@ -949,7 +953,7 @@ html:has(.workspace-dialog[open]) {
 }
 .workspace-dialog-person {
   margin-top: 1px;
-  color: #666;
+  color: var(--neutral-550);
   font-size: 13px;
   overflow-wrap: anywhere;
 }
@@ -966,9 +970,9 @@ html:has(.workspace-dialog[open]) {
   gap: 6px;
   min-height: 40px;
   padding: 8px 10px;
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--neutral-200);
   border-radius: 8px;
-  color: #525252;
+  color: var(--neutral-600);
   font-size: 14px;
   font-weight: 500;
   transition:
@@ -977,18 +981,18 @@ html:has(.workspace-dialog[open]) {
 }
 @media (hover: hover) {
   .workspace-direction-toggle button[aria-pressed="false"]:hover:enabled {
-    background: #fafafa;
+    background: var(--neutral-50);
   }
 }
 .workspace-method {
   display: grid;
   gap: 7px;
-  color: #404040;
+  color: var(--neutral-700);
   font-size: 14px;
   font-weight: 500;
 }
 .workspace-method small {
-  color: #666;
+  color: var(--neutral-550);
   font-size: 12px;
   font-weight: 400;
 }
@@ -1015,8 +1019,8 @@ html:has(.workspace-dialog[open]) {
   margin-inline: calc(-1 * var(--dialog-pad));
   margin-block-start: 24px;
   padding: 14px var(--dialog-pad);
-  border-block-start: 1px solid #e5e5e5;
-  background: #fafafa;
+  border-block-start: 1px solid var(--neutral-200);
+  background: var(--neutral-50);
 }
 .workspace-dialog-footer .workspace-button {
   min-width: 84px;
@@ -1079,7 +1083,7 @@ html:has(.workspace-dialog[open]) {
     height: 4px;
     margin-inline: auto;
     border-radius: 4px;
-    background: #d4d4d4;
+    background: var(--neutral-300);
   }
   .workspace-dialog-heading > .workspace-icon-button {
     width: 40px;
@@ -1171,7 +1175,7 @@ html:has(.workspace-dialog[open]) {
   }
 }
 .workspace-dialog-description {
-  color: #525252;
+  color: var(--neutral-600);
   font-size: 14px;
   line-height: 1.7;
 }
@@ -1191,13 +1195,13 @@ html:has(.workspace-dialog[open]) {
   gap: 12px;
 }
 .workspace-note-heading h3 {
-  color: #171717;
+  color: var(--neutral-900);
   font-size: 14px;
   font-weight: 600;
   line-height: 1.5;
 }
 .workspace-note-heading p {
-  color: #737373;
+  color: var(--neutral-500);
   font-size: 13px;
   line-height: 1.6;
 }
@@ -1206,20 +1210,20 @@ html:has(.workspace-dialog[open]) {
 }
 .workspace-note-text {
   margin-block: 8px;
-  color: #404040;
+  color: var(--neutral-700);
   font-size: 14px;
   line-height: 1.75;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .workspace-note-text.empty {
-  color: #737373;
+  color: var(--neutral-500);
 }
 .workspace-note-editor {
   display: grid;
   gap: 6px;
   margin-block-start: 12px;
-  color: #404040;
+  color: var(--neutral-700);
   font-size: 14px;
   font-weight: 500;
 }
@@ -1227,14 +1231,14 @@ html:has(.workspace-dialog[open]) {
   width: 100%;
   min-height: 105px;
   padding: 8px 12px;
-  border: 1px solid #d4d4d4;
+  border: 1px solid var(--neutral-300);
   border-radius: 8px;
-  background: #fff;
+  background: var(--neutral-0);
   font-weight: 400;
   resize: vertical;
 }
 .workspace-person-note form > small {
-  color: #737373;
+  color: var(--neutral-500);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -1245,19 +1249,19 @@ html:has(.workspace-dialog[open]) {
   margin-block: 8px 12px;
 }
 .workspace-inline-link {
-  color: #525252;
+  color: var(--neutral-600);
   font-size: 13px;
   text-decoration: underline;
-  text-decoration-color: #a3a3a3;
+  text-decoration-color: var(--neutral-400);
   text-underline-offset: 3px;
 }
 .workspace-inline-link:hover:not(:disabled) {
-  color: #171717;
+  color: var(--neutral-900);
   text-decoration-color: currentColor;
 }
 
 :is(.workspace, .workspace-dialog) :is(button, select, input, textarea, a):focus-visible {
-  outline: 2px solid #525252;
+  outline: 2px solid var(--neutral-600);
   outline-offset: 2px;
 }
 :is(.workspace, .workspace-dialog)
@@ -1265,9 +1269,9 @@ html:has(.workspace-dialog[open]) {
     input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]),
     textarea
   ):focus-visible {
-  border-color: #737373;
+  border-color: var(--neutral-500);
   outline: none;
-  box-shadow: 0 0 0 3px #e5e5e5;
+  box-shadow: 0 0 0 3px var(--neutral-200);
 }
 :is(.workspace, .workspace-dialog) .workspace-joined > input:focus-visible {
   box-shadow: none;
@@ -1289,7 +1293,7 @@ html:has(.workspace-dialog[open]) {
 }
 .workspace-note-history article {
   padding-block-start: 12px;
-  border-block-start: 1px solid #e5e5e5;
+  border-block-start: 1px solid var(--neutral-200);
 }
 .workspace-note-history article p {
   white-space: pre-wrap;
@@ -1297,6 +1301,6 @@ html:has(.workspace-dialog[open]) {
 }
 .workspace-note-history article small {
   display: block;
-  color: #737373;
+  color: var(--neutral-500);
   font-size: 12px;
 }

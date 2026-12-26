@@ -5,7 +5,7 @@
 .workspace-tool-dialog .workspace-dialog-heading p {
   margin-top: 1px;
   overflow: hidden;
-  color: #666;
+  color: var(--neutral-550);
   font-size: 13px;
   line-height: 1.5;
   text-overflow: ellipsis;
@@ -15,5 +15,5 @@
   flex-wrap: wrap;
 }
 .workspace-tool-dialog :is(input, textarea, select) {
-  accent-color: #171717;
+  accent-color: var(--neutral-900);
 }

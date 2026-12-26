@@ -19,7 +19,7 @@
 .transfer-account > div {
   display: grid;
   gap: 7px;
-  color: #404040;
+  color: var(--neutral-700);
   font-size: 14px;
   font-weight: 500;
 }
@@ -42,7 +42,7 @@
 }
 .transfer-account small,
 .transfer-customers small {
-  color: #646464;
+  color: var(--neutral-550);
   text-align: match-parent;
 }
 .transfer-account [data-slot="select-trigger"] {
@@ -71,7 +71,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px 12px;
-  color: #666;
+  color: var(--neutral-550);
   font-size: 13px;
 }
 .transfer-amounts {
@@ -127,19 +127,19 @@
 .transfer-dialog .transfer-rate {
   padding: 10px 12px;
   border-radius: 8px;
-  color: #525252;
-  background: #f5f5f5;
+  color: var(--neutral-600);
+  background: var(--neutral-100);
   font-size: 13px;
 }
 .transfer-dialog .transfer-rate bdi {
-  color: #171717;
+  color: var(--neutral-900);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 .transfer-review section > div:first-of-type {
   font-size: 15px;
   padding-block-end: 7px;
-  border-bottom: 1px solid #0001;
+  border-bottom: 1px solid rgb(var(--overlay) / 7%);
 }
 .transfer-review svg {
   display: inline;
@@ -149,7 +149,7 @@
 /* A conversion moves no money, so neither side takes a direction's color. */
 .transfer-even {
   border: 1px solid var(--workspace-line);
-  background: #fafafa;
+  background: var(--neutral-50);
 }
 .transfer-from {
   background: var(--workspace-gave-surface);

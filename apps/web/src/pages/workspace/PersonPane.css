@@ -149,13 +149,13 @@
   display: none;
 }
 .person-details > summary:hover {
-  background: #fafafa;
+  background: var(--neutral-50);
 }
 .person-details > summary svg {
   flex: none;
   width: 16px;
   height: 16px;
-  color: #737373;
+  color: var(--neutral-500);
 }
 .person-details > summary svg:last-child {
   margin-inline-start: auto;
@@ -216,7 +216,7 @@
     padding: 8px;
     border: 1px solid var(--workspace-line);
     border-radius: 12px;
-    background: rgb(255 255 255 / 88%);
+    background: var(--glass);
     backdrop-filter: blur(12px);
     box-shadow: 0 4px 20px rgb(0 0 0 / 8%);
   }
@@ -234,7 +234,7 @@
 }
 @media (max-width: 639px) and (prefers-reduced-transparency: reduce) {
   .person-entry-actions {
-    background: #fff;
+    background: var(--neutral-0);
     backdrop-filter: none;
   }
 }

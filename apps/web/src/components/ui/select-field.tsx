@@ -58,7 +58,7 @@ export const SelectField = React.forwardRef<HTMLButtonElement, SelectFieldProps>
       >
         <SelectTrigger ref={triggerRef} dir={dir} disabled={disabled} {...triggerProps}>
           {leadingIcon && (
-            <span aria-hidden="true" className="shrink-0 text-neutral-500 [&>svg]:size-4">
+            <span aria-hidden="true" className="shrink-0 text-muted-foreground [&>svg]:size-4">
               {leadingIcon}
             </span>
           )}

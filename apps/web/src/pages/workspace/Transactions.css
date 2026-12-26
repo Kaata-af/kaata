@@ -55,8 +55,8 @@
 }
 .transaction-day {
   padding: 8px 12px;
-  color: #525252;
-  background: #fafafa;
+  color: var(--neutral-600);
+  background: var(--neutral-50);
   font-size: 13px;
   font-weight: 500;
   line-height: 20px;
@@ -104,8 +104,8 @@
 .transaction-tags > * {
   padding: 1px 7px;
   border-radius: 6px;
-  color: #525252;
-  background: #f0f0f0;
+  color: var(--neutral-600);
+  background: var(--neutral-150);
   font-size: 12px;
   line-height: 18px;
 }
@@ -191,8 +191,8 @@
   stroke-width: 2.5;
 }
 .transaction-kinds > .workspace-button:not(.received, .gave) > svg {
-  color: #737373;
-  background: #f0f0f0;
+  color: var(--neutral-500);
+  background: var(--neutral-150);
 }
 .transaction-amount {
   display: grid;

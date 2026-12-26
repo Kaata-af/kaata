@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { StaticRouter } from "react-router-dom";
 import { AppOpening } from "./components/AppOpening";
+import { appearanceScript } from "./lib/appearance";
 import { I18nProvider, pageWords } from "./lib/i18n";
 import { canonicalHref, isEnglishPath, languageHref, type Lang } from "./lib/language";
 import { shareImage } from "./lib/share-image";
@@ -46,6 +47,9 @@ function withMetadata(document: string, fields: Metadata) {
 
 // No account data goes into the private document. The same mark stays in
 // place while React starts, redirects, checks the profile and opens the book.
+// Its own small script comes first, for the people who chose the dark look.
+const scheme = '<meta name="color-scheme" content="only light" />';
+if (!shell.includes(scheme)) throw new Error("The built HTML is missing its color scheme");
 const opening = renderToStaticMarkup(
   <I18nProvider>
     <AppOpening />
@@ -53,7 +57,9 @@ const opening = renderToStaticMarkup(
 );
 writeFileSync(
   "dist/_workspace.html",
-  shell.replace(root, () => `<div id="root">${opening}</div>`),
+  shell
+    .replace(scheme, () => `${scheme}<script>${appearanceScript}</script>`)
+    .replace(root, () => `<div id="root">${opening}</div>`),
 );
 
 const pages = [

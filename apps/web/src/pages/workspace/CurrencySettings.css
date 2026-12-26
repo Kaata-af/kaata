@@ -1,14 +1,14 @@
 /* One currency: the choice opens in place, so it also works inside a dialog. */
 .workspace-control-label {
   margin-block-end: 7px;
-  color: #404040;
+  color: var(--neutral-700);
   font-size: 14px;
   font-weight: 500;
 }
 .workspace-currency-picker details {
-  border: 1px solid #d4d4d4;
+  border: 1px solid var(--neutral-300);
   border-radius: 8px;
-  background: #fff;
+  background: var(--neutral-0);
 }
 .workspace-currency-picker summary {
   display: flex;
@@ -30,7 +30,7 @@
   opacity: 0.5;
 }
 .workspace-currency-picker details:hover {
-  border-color: #a3a3a3;
+  border-color: var(--neutral-400);
 }
 .workspace-currency-picker summary bdi {
   font-weight: 500;
@@ -42,7 +42,7 @@
   flex-shrink: 0;
   width: 16px;
   height: 16px;
-  color: #737373;
+  color: var(--neutral-500);
 }
 .workspace-currency-picker details[open] summary svg {
   transform: rotate(180deg);
@@ -51,7 +51,7 @@
   display: grid;
   gap: 6px;
   padding: 8px;
-  border-block-start: 1px solid #e5e5e5;
+  border-block-start: 1px solid var(--neutral-200);
 }
 .workspace-currency-list {
   display: grid;
@@ -61,7 +61,7 @@
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: #d4d4d4 transparent;
+  scrollbar-color: var(--neutral-300) transparent;
 }
 .workspace-currency-list > button,
 .workspace-enabled-currencies .workspace-currency-list > label {
@@ -72,17 +72,17 @@
   min-height: 38px;
   padding: 6px 10px;
   border-radius: 6px;
-  color: #171717;
+  color: var(--neutral-900);
   font-size: 14px;
   font-weight: 400;
   text-align: start;
   cursor: pointer;
 }
 .workspace-currency-list > :is(label, button:enabled):hover {
-  background: #fafafa;
+  background: var(--neutral-50);
 }
 .workspace-currency-list > button[aria-pressed="true"] {
-  background: #f5f5f5;
+  background: var(--neutral-100);
 }
 .workspace-currency-list bdi {
   min-width: 38px;
@@ -93,7 +93,7 @@
   min-width: 0;
 }
 .workspace-currency-list small {
-  color: #666;
+  color: var(--neutral-550);
   font-size: 12px;
 }
 .workspace-currency-list svg {
@@ -107,11 +107,11 @@
   height: 16px;
   min-height: 0;
   padding: 0;
-  accent-color: #171717;
+  accent-color: var(--neutral-900);
 }
 .workspace-currency-list > p {
   padding: 20px 8px;
-  color: #666;
+  color: var(--neutral-550);
   font-size: 13px;
   text-align: center;
 }
@@ -129,19 +129,19 @@
   justify-content: space-between;
   gap: 2px 12px;
   width: 100%;
-  color: #404040;
+  color: var(--neutral-700);
   font-size: 14px;
   font-weight: 500;
 }
 .workspace-enabled-currencies legend small {
-  color: #666;
+  color: var(--neutral-550);
   font-size: 13px;
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 .workspace-enabled-currencies > p {
   margin-block: 2px 12px;
-  color: #666;
+  color: var(--neutral-550);
   font-size: 13px;
   line-height: 1.6;
 }
@@ -159,7 +159,7 @@
 .workspace-enabled-currencies > .workspace-currency-list {
   margin-block-start: 8px;
   padding: 4px;
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--neutral-200);
   border-radius: 8px;
 }
 .currency-settings .workspace-enabled-currencies > .workspace-currency-list {

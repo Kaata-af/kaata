@@ -111,6 +111,7 @@ test("every public page is written in the language of its address", () => {
     "react/jsx-runtime": { jsx: () => null },
     "react-dom/server": { renderToStaticMarkup: () => "" },
     "react-router-dom": {},
+    "./lib/appearance": { appearanceScript: "look()" },
     "./lib/i18n": i18n,
     "./lib/language": language,
     "./lib/share-image": share,
@@ -126,6 +127,12 @@ test("every public page is written in the language of its address", () => {
       ]),
     ),
   });
+
+  // Only the web app can be dark, so only its page decides that before it is drawn.
+  for (const [file, content] of documents) {
+    const head = content.slice(0, content.indexOf("</head>"));
+    assert.equal(head.includes("<script>look()</script>"), file === "dist/_workspace.html", file);
+  }
 
   const config = readFileSync(new URL("../Caddyfile", import.meta.url), "utf8");
   const sitemap = readFileSync(new URL("../public/sitemap.xml", import.meta.url), "utf8");
@@ -199,7 +206,10 @@ test("every public page is written in the language of its address", () => {
     }
     // Links from before the addresses had a language.
     for (const lang of ["ps", "en"])
-      assert.equal(served(`${plain}?s=ad&lang=${lang}`), served(`https://kaata.af/${lang}${inside}`));
+      assert.equal(
+        served(`${plain}?s=ad&lang=${lang}`),
+        served(`https://kaata.af/${lang}${inside}`),
+      );
     assert.equal(served(plain + "?lang=fa&fbclid=1"), served(plain));
   }
   assert.deepEqual(listed.sort(), expected.sort());
@@ -238,7 +248,10 @@ test("every public page is written in the language of its address", () => {
     "/ps/personal",
     "/en/inventory",
   ])
-    assert.ok(noCache.some((pattern) => matchesPath(pattern, path)), path);
+    assert.ok(
+      noCache.some((pattern) => matchesPath(pattern, path)),
+      path,
+    );
 });
 
 const matchesPath = (pattern, path) =>

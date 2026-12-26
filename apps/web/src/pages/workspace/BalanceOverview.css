@@ -129,7 +129,7 @@
   border-radius: 99px;
 }
 .balance-bar[data-empty] > i {
-  background: #d4d4d4;
+  background: var(--neutral-300);
 }
 
 .balance-overview > .combined-note {
@@ -154,7 +154,7 @@
   scrollbar-width: none;
   border: 1px solid var(--workspace-line);
   border-radius: var(--workspace-pane-radius);
-  background: #f7f7f7;
+  background: var(--neutral-100);
 }
 .currency-tab {
   position: relative;
@@ -172,7 +172,7 @@
   -webkit-tap-highlight-color: transparent;
 }
 .workspace .currency-tab:focus-visible {
-  outline: 2px solid #525252;
+  outline: 2px solid var(--neutral-600);
   outline-offset: -2px;
 }
 .currency-badge {
@@ -180,10 +180,10 @@
   place-items: center;
   width: 32px;
   height: 32px;
-  border: 1px solid #dedede;
+  border: 1px solid var(--neutral-250);
   border-radius: 50%;
-  color: #525252;
-  background: #fff;
+  color: var(--neutral-600);
+  background: var(--neutral-0);
   font-size: 14px;
   font-weight: 600;
   line-height: 1;
@@ -196,9 +196,9 @@
 }
 .currency-tab[aria-selected="true"] > .currency-badge,
 .currency-row[aria-pressed="true"] > .currency-badge {
-  border-color: #171717;
-  color: #fff;
-  background: #171717;
+  border-color: var(--neutral-900);
+  color: var(--neutral-0);
+  background: var(--neutral-900);
 }
 .currency-code {
   align-self: end;
@@ -231,7 +231,7 @@
   inset-block: 3px;
   left: 0;
   border-radius: 9px;
-  background: #fff;
+  background: var(--tile);
   box-shadow:
     0 0 0 1px var(--workspace-line),
     0 1px 3px rgb(0 0 0 / 8%);
@@ -243,7 +243,7 @@
   inset-block-end: 2px;
   height: 2px;
   border-radius: 2px;
-  background: #171717;
+  background: var(--neutral-900);
   transform-origin: 0 50%;
   animation: currency-time 4.6s linear both;
 }
@@ -262,22 +262,22 @@
   border: 1px solid var(--workspace-line);
   border-radius: var(--workspace-pane-radius);
   color: var(--workspace-ink);
-  background: #fff;
+  background: var(--neutral-0);
   font-size: 13px;
   font-weight: 500;
   -webkit-tap-highlight-color: transparent;
 }
 .workspace .currency-toggle:focus-visible {
-  outline: 2px solid #525252;
+  outline: 2px solid var(--neutral-600);
   outline-offset: 2px;
 }
 .currency-toggle svg {
   width: 16px;
   height: 16px;
-  color: #737373;
+  color: var(--neutral-500);
 }
 .currency-toggle[aria-expanded="true"] {
-  background: #f5f5f5;
+  background: var(--neutral-100);
 }
 .currency-toggle[aria-expanded="true"] svg {
   rotate: 180deg;
@@ -311,7 +311,7 @@
   overflow: clip;
   border: 1px solid var(--workspace-line);
   border-radius: var(--workspace-pane-radius);
-  background: #fff;
+  background: var(--neutral-0);
 }
 .currency-sheet :is(ul, li),
 .currency-sheet-head,
@@ -330,7 +330,7 @@
 .currency-sheet-head {
   border-block-end: 1px solid var(--workspace-line);
   color: var(--workspace-ink);
-  background: #fafafa;
+  background: var(--neutral-50);
   font-size: 13px;
   font-weight: 500;
 }
@@ -364,37 +364,37 @@
   margin-inline: calc(var(--edge) * -1);
   padding: 11px var(--edge);
   border-block-start: 1px solid var(--workspace-line);
-  color: #404040;
-  background: #fafafa;
+  color: var(--neutral-700);
+  background: var(--neutral-50);
   font-size: 13px;
   font-weight: 500;
 }
 .currency-offer svg {
   width: 14px;
   height: 14px;
-  color: #737373;
+  color: var(--neutral-500);
 }
 .currency-offer svg:dir(rtl) {
   scale: -1 1;
 }
 .workspace .currency-offer:focus-visible {
-  outline: 2px solid #525252;
+  outline: 2px solid var(--neutral-600);
   outline-offset: -2px;
 }
 @media (hover: hover) {
   .currency-row:hover {
-    background: #fafafa;
+    background: var(--neutral-50);
   }
   .currency-offer:hover {
     color: var(--workspace-ink);
-    background: #f5f5f5;
+    background: var(--neutral-100);
   }
 }
 .currency-row:active {
-  background: #f5f5f5;
+  background: var(--neutral-100);
 }
 .workspace .currency-row:focus-visible {
-  outline: 2px solid #525252;
+  outline: 2px solid var(--neutral-600);
   outline-offset: -2px;
 }
 .currency-row-name {
@@ -412,7 +412,7 @@
 .currency-row-amount,
 .currency-row-net {
   white-space: nowrap;
-  color: #a3a3a3;
+  color: var(--neutral-400);
   font-size: 14px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
@@ -630,10 +630,13 @@
 .balance-overview-grid[role="tabpanel"] {
   touch-action: pan-y;
 }
-@media (forced-colors: active) {
+/* The squares were painted for the screen, perhaps a dark one. */
+@media print, (forced-colors: active) {
   .paper-wave {
     display: none;
   }
+}
+@media (forced-colors: active) {
   .currency-tab[aria-selected="true"] {
     outline: 2px solid SelectedItem;
     outline-offset: -2px;
@@ -669,7 +672,7 @@
   width: 14px;
   height: 14px;
   margin-inline: -2px -4px;
-  color: #a3a3a3;
+  color: var(--neutral-400);
 }
 .other-currencies svg:dir(rtl) {
   scale: -1 1;

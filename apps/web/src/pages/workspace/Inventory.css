@@ -1,6 +1,6 @@
 /* Products: what is on the shelf, then what it sells and costs for. */
 .inventory-filters small {
-  color: #737373;
+  color: var(--neutral-500);
   font-size: 12px;
   font-weight: 400;
   font-variant-numeric: tabular-nums;
@@ -50,12 +50,12 @@
   font-weight: 500;
 }
 .inventory-stock[data-state="low"] > small {
-  color: #735612;
-  background: #fff5d9;
+  color: var(--gold-text);
+  background: var(--gold-surface);
 }
 .inventory-stock:is([data-state="out"], [data-state="negative"]) > small {
-  color: #fff;
-  background: #404040;
+  color: var(--neutral-0);
+  background: var(--neutral-700);
 }
 .inventory-prices {
   grid-area: price;
@@ -130,7 +130,7 @@
   .inventory-prices > div {
     grid-area: price;
     justify-items: end;
-    color: #404040;
+    color: var(--neutral-700);
     font-size: 14px;
   }
   .inventory-prices > .inventory-cost {
@@ -161,7 +161,7 @@
 .inventory-archive small,
 .stock-picker small {
   font-size: 13px;
-  color: var(--workspace-muted, #646464);
+  color: var(--workspace-muted, var(--neutral-550));
 }
 
 .inventory-history li + li {
@@ -170,8 +170,8 @@
 
 .inventory-search,
 .shared-entry-form .stock-picker input {
-  background: white;
-  border: 1px solid var(--workspace-line, #dedede);
+  background: var(--neutral-0);
+  border: 1px solid var(--workspace-line, var(--neutral-250));
   border-radius: 9px;
   min-height: 38px;
   padding: 8px 10px;
@@ -210,7 +210,7 @@
   overflow: hidden;
   border-radius: 12px;
   border: 1px solid var(--workspace-line);
-  background: #fafafa;
+  background: var(--neutral-50);
   color: var(--workspace-muted);
 }
 .inventory-photo[data-thumbnail="true"] {
@@ -239,16 +239,16 @@
 .inventory-current,
 .inventory-result {
   padding: 12px 14px;
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--neutral-200);
   border-radius: 10px;
-  background: #fafafa;
+  background: var(--neutral-50);
   font-size: 14px;
   overflow-wrap: anywhere;
 }
 .inventory-result[data-negative="true"] {
-  border-color: #f5e3b3;
-  color: #735612;
-  background: #fff5d9;
+  border-color: var(--gold-line);
+  color: var(--gold-text);
+  background: var(--gold-surface);
 }
 .inventory-current {
   margin-block-end: 18px;
@@ -294,7 +294,7 @@
 .inventory-dialog .inventory-check input {
   width: 16px;
   height: 16px;
-  accent-color: #171717;
+  accent-color: var(--neutral-900);
 }
 .inventory-archive small {
   display: block;
@@ -313,10 +313,10 @@
 }
 .stock-line,
 .stock-options {
-  border: 1px solid var(--workspace-line, #dedede);
+  border: 1px solid var(--workspace-line, var(--neutral-250));
   border-radius: 12px;
   padding: 10px;
-  background: #fafafa;
+  background: var(--neutral-50);
 }
 .stock-line-heading {
   font-size: 13px;
@@ -351,7 +351,7 @@
   font-size: 13px;
 }
 .stock-options button:hover:not(:disabled) {
-  background: #ebebeb;
+  background: var(--neutral-200);
 }
 .stock-picker input[aria-invalid="true"] {
   border-color: var(--pay-mark);

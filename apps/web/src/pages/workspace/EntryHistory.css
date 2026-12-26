@@ -9,7 +9,7 @@
 }
 .entry-history-disputed-help {
   margin-block-end: 12px;
-  color: #735612;
+  color: var(--gold-text);
   font-size: 13px;
   line-height: 1.6;
 }
@@ -51,10 +51,10 @@
 }
 .entry-history-row:has(> .pick-row:active),
 .entry-history-row[data-picked] {
-  background: #f5f5f5;
+  background: var(--neutral-100);
 }
 .entry-history .pick-row:focus-visible {
-  outline: 2px solid #525252;
+  outline: 2px solid var(--neutral-600);
   outline-offset: -2px;
 }
 .entry-history[data-picking] .entry-history-tools {
@@ -65,7 +65,7 @@
 }
 @media (hover: hover) {
   .entry-history-row:hover {
-    background: #fafafa;
+    background: var(--neutral-50);
   }
 }
 .entry-history-direction {
@@ -105,7 +105,7 @@
 .entry-history-note {
   grid-area: note;
   min-width: 0;
-  color: #404040;
+  color: var(--neutral-700);
   font-size: 13px;
   line-height: 1.65;
   overflow-wrap: anywhere;
@@ -164,13 +164,13 @@
 .entry-history-tags span {
   padding: 1px 8px;
   border-radius: 6px;
-  color: #525252;
-  background: #f0f0f0;
+  color: var(--neutral-600);
+  background: var(--neutral-150);
   font-size: 12px;
 }
 .entry-history-tags .is-disputed {
-  color: #735612;
-  background: #fff5d9;
+  color: var(--gold-text);
+  background: var(--gold-surface);
 }
 .entry-history-empty {
   padding: 40px 20px;
@@ -187,8 +187,8 @@
   gap: 8px;
   min-height: 44px;
   padding: 8px 16px;
-  color: #404040;
-  background: #fafafa;
+  color: var(--neutral-700);
+  background: var(--neutral-50);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
@@ -206,7 +206,7 @@
   width: 16px;
   height: 16px;
   margin-inline-start: auto;
-  color: #737373;
+  color: var(--neutral-500);
 }
 .entry-history-records > details[open] > summary > svg {
   rotate: 180deg;

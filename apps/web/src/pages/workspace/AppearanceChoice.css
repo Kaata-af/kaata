@@ -1,0 +1,61 @@
+.appearance-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  max-width: 480px;
+  margin-block-start: 14px;
+}
+.appearance-cards button {
+  display: grid;
+  gap: 8px;
+  color: var(--neutral-600);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  text-align: center;
+}
+.appearance-cards button[aria-pressed="true"] {
+  color: var(--neutral-900);
+  font-weight: 600;
+}
+.appearance-picture {
+  position: relative;
+  aspect-ratio: 3 / 2;
+  overflow: hidden;
+  border: 1px solid var(--neutral-250);
+  border-radius: 10px;
+  transition: border-color 150ms ease;
+}
+[aria-pressed="true"] > .appearance-picture {
+  border-color: var(--neutral-900);
+  box-shadow: 0 0 0 1px var(--neutral-900);
+}
+@media (hover: hover) {
+  .appearance-cards button[aria-pressed="false"]:hover > .appearance-picture {
+    border-color: var(--neutral-400);
+  }
+}
+/* A small app page: the side column, the two balances and three rows. */
+.appearance-picture > span {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(var(--collect-rim) 0 0) 41% 22% / 27% 20% no-repeat,
+    linear-gradient(var(--pay-rim) 0 0) 85% 22% / 27% 20% no-repeat,
+    linear-gradient(var(--neutral-300) 0 0) 41% 58% / 27% 6% no-repeat,
+    linear-gradient(var(--neutral-200) 0 0) 85% 58% / 27% 6% no-repeat,
+    linear-gradient(var(--neutral-300) 0 0) 38% 74% / 20% 6% no-repeat,
+    linear-gradient(var(--neutral-200) 0 0) 85% 74% / 27% 6% no-repeat,
+    linear-gradient(var(--neutral-0) 0 0) 100% 0 / 76% 100% no-repeat,
+    linear-gradient(var(--neutral-300) 0 0) 7% 16% / 10% 10% no-repeat,
+    linear-gradient(var(--neutral-300) 0 0) 7% 34% / 10% 5% no-repeat,
+    linear-gradient(var(--neutral-300) 0 0) 7% 46% / 10% 5% no-repeat,
+    var(--neutral-100);
+}
+[dir="rtl"] .appearance-picture > span {
+  scale: -1 1;
+}
+/* Auto shows a little of both. */
+.appearance-picture > .light + .dark {
+  clip-path: polygon(62% 0, 100% 0, 100% 100%, 38% 100%);
+}

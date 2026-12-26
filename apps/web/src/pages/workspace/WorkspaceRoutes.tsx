@@ -173,11 +173,11 @@ export default function WorkspaceRoutes() {
   // Only known routes are guarded. A typo must not silently open a ledger.
   if (!workspace && !subscription && !signin)
     return (
-      <main className="flex min-h-dvh flex-col items-center justify-center bg-neutral-50 px-6 text-center text-neutral-900">
+      <main className="flex min-h-dvh flex-col items-center justify-center bg-[var(--neutral-50)] px-6 text-center text-foreground">
         <BrandLogo className="mb-8 h-10 w-10" />
-        <p className="text-xs font-medium text-neutral-400">404</p>
+        <p className="text-xs font-medium text-[color:var(--neutral-400)]">404</p>
         <h1 className="mt-3 text-2xl font-semibold">{copy.missing}</h1>
-        <p className="mt-3 text-sm text-neutral-500">{copy.missingBody}</p>
+        <p className="mt-3 text-sm text-muted-foreground">{copy.missingBody}</p>
         <Link
           className="mt-7 text-sm font-medium underline underline-offset-4"
           to={WEB_ROUTES.workspace}

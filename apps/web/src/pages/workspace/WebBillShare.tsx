@@ -282,7 +282,12 @@ function BillShareControl({
           </div>
           {review ? (
             <>
-              <div className="workspace-bill-paper" role="region" aria-label={c.bill} tabIndex={0}>
+              <div
+                className="workspace-bill-paper light"
+                role="region"
+                aria-label={c.bill}
+                tabIndex={0}
+              >
                 <Ledger data={review.bill} />
               </div>
               {link ? (

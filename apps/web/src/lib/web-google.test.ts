@@ -254,6 +254,22 @@ test("Google ignores a credential arriving after cancellation", async () => {
   assert.equal(button.clears(), 2);
 });
 
+test("Google's button is light on a light page and dark on a dark one", async () => {
+  for (const dark of [false, true])
+    await mountGoogleButton(
+      element().node,
+      "en",
+      "first.apps.googleusercontent.com",
+      () => assert.fail(),
+      controller().signal,
+      dark,
+    );
+  assert.deepEqual(
+    renders.map((render) => render.options.theme),
+    ["outline", "filled_black"],
+  );
+});
+
 test("Google responds to card width changes without replacing the nonce or credential callback", async () => {
   const button = element(340);
   const received: string[][] = [];

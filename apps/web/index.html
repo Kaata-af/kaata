@@ -14,7 +14,8 @@
          what disables Chrome's Auto Dark Theme for Web Contents, which otherwise
          algorithmically darkens our light pages on Android dark mode.
          Plain `light` is not always enough — `only light` is the documented
-         opt-out. Mirrored in CSS (globals.css) belt-and-suspenders. -->
+         opt-out. Mirrored in CSS (globals.css) belt-and-suspenders. The web app
+         changes it for people who choose its dark look (src/lib/appearance.ts). -->
     <meta name="color-scheme" content="only light" />
     <!-- Persian share previews stay fixed across UI language changes. Social
          crawlers read this static head without running the application. -->

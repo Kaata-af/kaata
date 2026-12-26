@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useDark } from "../../lib/appearance";
 
 const CELL = 12;
 const TRAIL = 900;
@@ -23,6 +24,7 @@ export function squares(name: string, columns: number, rows: number) {
 export function PaperWave({ name }: { name: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const drawn = useRef("");
+  const dark = useDark();
   useEffect(() => {
     const element = canvas.current;
     const card = element?.parentElement;
@@ -76,6 +78,7 @@ export function PaperWave({ name }: { name: string }) {
       observer.disconnect();
       started = -Infinity;
     };
-  }, [name]);
+    // The squares are painted in the card's own shade, light or dark.
+  }, [name, dark]);
   return <canvas ref={canvas} className="paper-wave" aria-hidden="true" />;
 }

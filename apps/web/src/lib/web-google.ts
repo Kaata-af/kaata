@@ -74,6 +74,7 @@ export async function mountGoogleButton(
   clientID: string,
   callback: (credential: string, nonce: string) => void,
   signal: AbortSignal,
+  dark = false,
 ) {
   if (signal.aborted) return;
   if (!/^[\w.-]+\.apps\.googleusercontent\.com$/.test(clientID) || clientID.length > 255) {
@@ -133,7 +134,7 @@ export async function mountGoogleButton(
     renderedWidth = width;
     element.replaceChildren();
     identity.renderButton(element, {
-      theme: "outline",
+      theme: dark ? "filled_black" : "outline",
       size: "large",
       text: "continue_with",
       shape: "pill",

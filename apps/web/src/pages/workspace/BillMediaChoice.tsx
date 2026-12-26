@@ -137,7 +137,7 @@ export function BillMediaChoice({
   const voice = result.files.length - images;
   const count = new Intl.NumberFormat(lang);
   return (
-    <div className="rounded-xl bg-neutral-50 px-3 py-2">
+    <div className="rounded-xl bg-[var(--neutral-50)] px-3 py-2">
       <label className="workspace-group-check">
         <input
           type="checkbox"
@@ -154,7 +154,9 @@ export function BillMediaChoice({
             .join(" · ")}
         </span>
       </label>
-      <p className="text-xs leading-relaxed text-neutral-600">{include ? c.warning : c.excluded}</p>
+      <p className="text-xs leading-relaxed text-[color:var(--neutral-600)]">
+        {include ? c.warning : c.excluded}
+      </p>
     </div>
   );
 }

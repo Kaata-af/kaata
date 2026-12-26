@@ -33,7 +33,7 @@
 }
 .nav-book-list > h3 {
   padding: 10px 8px 4px;
-  color: var(--workspace-muted, #737373);
+  color: var(--workspace-muted, var(--neutral-500));
   font-size: 12px;
   font-weight: 500;
 }

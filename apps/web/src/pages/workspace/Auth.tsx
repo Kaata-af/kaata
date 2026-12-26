@@ -6,6 +6,7 @@ import { AppOpening } from "../../components/AppOpening";
 import { emailAuthCopy } from "./email-auth-copy";
 import { SelectField } from "../../components/ui/select-field";
 import { useToast } from "../../components/Toast";
+import { useDark } from "../../lib/appearance";
 import { useI18n, type Lang } from "../../lib/i18n";
 import {
   signInWithGoogle,
@@ -432,6 +433,7 @@ function ProviderOptions({
   const [providerAttempt, setProviderAttempt] = useState(0);
   const [googleAttempt, setGoogleAttempt] = useState(0);
   const googleContainer = useRef<HTMLDivElement>(null);
+  const dark = useDark();
   const latest = useRef(onGoogleSignIn);
   latest.current = onGoogleSignIn;
   const apple = providers?.apple;
@@ -466,11 +468,12 @@ function ProviderOptions({
         });
       },
       controller.signal,
+      dark,
     ).catch(() => {
       if (!controller.signal.aborted) setGoogleError(true);
     });
     return () => controller.abort();
-  }, [lang, providers?.google?.client_id, googleAttempt]);
+  }, [lang, providers?.google?.client_id, googleAttempt, dark]);
 
   return (
     <div

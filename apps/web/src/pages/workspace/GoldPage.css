@@ -14,16 +14,19 @@
   border: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  background: #fff;
-  color: #171717;
+  background: var(--neutral-0);
+  color: var(--neutral-900);
   font-size: 1rem;
   line-height: 1.65;
 }
 .gold-page::backdrop {
   background: #fff;
 }
+.dark .gold-page::backdrop {
+  background: #171717;
+}
 .gold-page :is(a, button, h1):focus-visible {
-  outline: 2px solid #171717;
+  outline: 2px solid var(--neutral-900);
   outline-offset: 3px;
 }
 .gold-page h1:focus {
@@ -36,7 +39,7 @@
   gap: 20px;
   min-height: 64px;
   padding: 10px var(--gold-gutter);
-  border-bottom: 1px solid #e5e5e5;
+  border-bottom: 1px solid var(--neutral-200);
 }
 .gold-brand,
 .gold-back {
@@ -54,7 +57,7 @@
   min-height: 40px;
   font-size: 0.875rem;
   font-weight: 500;
-  color: #525252;
+  color: var(--neutral-600);
 }
 .gold-back svg {
   width: 16px;
@@ -67,7 +70,7 @@
   letter-spacing: normal;
 }
 .gold-back:hover {
-  color: #171717;
+  color: var(--neutral-900);
   text-decoration: underline;
   text-underline-offset: 4px;
 }
@@ -75,7 +78,7 @@
   width: 108px;
   margin-inline-start: auto;
   border-radius: 9px;
-  color: #404040;
+  color: var(--neutral-700);
   font-size: 0.8125rem;
 }
 
@@ -116,7 +119,7 @@
 .gold-intro > p:not(.gold-tag) {
   max-width: 46ch;
   margin: 8px auto 0;
-  color: #525252;
+  color: var(--neutral-600);
   text-wrap: pretty;
 }
 .gold-intro > .gold-tag {
@@ -126,14 +129,14 @@
   display: inline-block;
   padding: 3px 10px;
   border-radius: 999px;
-  background: #fff2d2;
-  color: #64450a;
+  background: var(--gold-surface);
+  color: var(--gold-text);
   font-size: 0.8125rem;
   font-weight: 600;
   line-height: 1.5;
 }
 .gold-small {
-  color: #616161;
+  color: var(--neutral-550);
   font-size: 0.875rem;
   text-align: center;
   text-wrap: pretty;
@@ -149,7 +152,7 @@
 }
 .gold-plan,
 .gold-way {
-  border: 1px solid #e0e0e0;
+  border: 1px solid var(--neutral-250);
   border-radius: 16px;
   padding: 22px;
 }
@@ -178,7 +181,7 @@
   letter-spacing: normal;
 }
 .gold-plan p {
-  color: #616161;
+  color: var(--neutral-550);
   font-size: 0.9375rem;
 }
 .gold-plan .gold-button {
@@ -190,7 +193,7 @@
 .gold-plan[data-loading] {
   min-height: 214px;
   border-color: transparent;
-  background: #f5f5f5;
+  background: var(--neutral-100);
 }
 
 .gold-button {
@@ -201,10 +204,10 @@
   width: 100%;
   min-height: 50px;
   padding: 10px 16px;
-  border: 1px solid #171717;
+  border: 1px solid var(--neutral-900);
   border-radius: 11px;
-  background: #171717;
-  color: #fff;
+  background: var(--neutral-900);
+  color: var(--neutral-0);
   font-size: 1rem;
   font-weight: 600;
   line-height: 1.5;
@@ -219,20 +222,20 @@
   height: 19px;
 }
 .gold-button:not(:disabled):hover {
-  background: #383838;
+  background: var(--neutral-700);
 }
 .gold-button[data-look="outline"] {
-  border-color: #d4d4d4;
-  background: #fff;
-  color: #171717;
+  border-color: var(--neutral-300);
+  background: var(--neutral-0);
+  color: var(--neutral-900);
 }
 .gold-button[data-look="outline"]:not(:disabled):hover {
-  border-color: #a3a3a3;
-  background: #fafafa;
+  border-color: var(--neutral-400);
+  background: var(--neutral-50);
 }
 .gold-button:disabled {
   cursor: progress;
-  background: #404040;
+  background: var(--neutral-700);
 }
 .gold-link {
   display: inline-flex;
@@ -242,7 +245,7 @@
   font-size: 0.9375rem;
   font-weight: 600;
   text-decoration: underline;
-  text-decoration-color: #a3a3a3;
+  text-decoration-color: var(--neutral-400);
   text-underline-offset: 5px;
 }
 .gold-link:hover {
@@ -255,10 +258,10 @@
 
 .gold-notice {
   padding: 14px 16px;
-  border: 1px solid #e5e5e5;
+  border: 1px solid var(--neutral-200);
   border-radius: 12px;
-  background: #fafafa;
-  color: #404040;
+  background: var(--neutral-50);
+  color: var(--neutral-700);
   font-size: 0.9375rem;
 }
 .gold-notice .gold-link {
@@ -266,14 +269,14 @@
 }
 .gold-notice[data-look="error"] {
   margin-top: 12px;
-  color: #171717;
+  color: var(--neutral-900);
   font-weight: 500;
 }
 
 .gold-features {
   margin-top: 10px;
   padding-top: 26px;
-  border-top: 1px solid #e5e5e5;
+  border-top: 1px solid var(--neutral-200);
 }
 .gold-features h2 {
   font-size: 1.125rem;
@@ -296,14 +299,14 @@
   height: 22px;
   margin-top: 2px;
   stroke-width: 1.7;
-  color: #8a5a0b;
+  color: var(--gold-text);
 }
 .gold-features h3 {
   font-size: 1rem;
   font-weight: 600;
 }
 .gold-features li p {
-  color: #616161;
+  color: var(--neutral-550);
   font-size: 0.9375rem;
 }
 
@@ -314,7 +317,7 @@
   align-items: center;
   max-width: var(--gold-column);
   font-size: 0.8125rem;
-  color: #616161;
+  color: var(--neutral-550);
 }
 .gold-steps li {
   display: flex;
@@ -326,14 +329,14 @@
   content: "";
   width: clamp(10px, 5vw, 34px);
   margin-inline: 4px 3px;
-  border-top: 1px solid #d4d4d4;
+  border-top: 1px solid var(--neutral-300);
 }
 .gold-steps span {
   display: grid;
   place-items: center;
   width: 22px;
   height: 22px;
-  border: 1px solid #d4d4d4;
+  border: 1px solid var(--neutral-300);
   border-radius: 50%;
   font-size: 0.75rem;
   font-weight: 600;
@@ -345,21 +348,21 @@
   stroke-width: 3;
 }
 .gold-steps [aria-current] {
-  color: #171717;
+  color: var(--neutral-900);
   font-weight: 600;
 }
 .gold-steps [aria-current] span,
 .gold-steps [data-done] span {
-  border-color: #171717;
-  background: #171717;
-  color: #fff;
+  border-color: var(--neutral-900);
+  background: var(--neutral-900);
+  color: var(--neutral-0);
 }
 
 .gold-summary {
   position: relative;
   padding: 6px 18px 8px;
   border-radius: 16px;
-  background: #f7f7f7;
+  background: var(--neutral-100);
 }
 .gold-summary > div {
   display: flex;
@@ -369,10 +372,10 @@
   padding: 11px 0;
 }
 .gold-summary > div + div {
-  border-top: 1px solid #e5e5e5;
+  border-top: 1px solid var(--neutral-200);
 }
 .gold-summary dt {
-  color: #525252;
+  color: var(--neutral-600);
   font-size: 0.9375rem;
 }
 .gold-summary dd {
@@ -383,7 +386,7 @@
 }
 .gold-summary small {
   display: block;
-  color: #616161;
+  color: var(--neutral-550);
   font-size: 0.8125rem;
   font-weight: 400;
 }
@@ -391,7 +394,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  color: #171717;
+  color: var(--neutral-900);
 }
 .gold-summary-total dt svg {
   flex: none;
@@ -425,7 +428,7 @@
 }
 .gold-way > p,
 .gold-way > div > p {
-  color: #525252;
+  color: var(--neutral-600);
 }
 .gold-way ol {
   display: grid;
@@ -446,7 +449,7 @@
   width: 25px;
   height: 25px;
   border-radius: 50%;
-  background: #f0f0f0;
+  background: var(--neutral-150);
   font-size: 0.8125rem;
   font-weight: 700;
   line-height: 1;
@@ -468,13 +471,13 @@
 }
 .gold-way > .gold-small {
   margin-top: 10px;
-  color: #616161;
+  color: var(--neutral-550);
 }
 .gold-way > .gold-safe {
   display: flex;
   gap: 8px;
   margin-top: 14px;
-  color: #616161;
+  color: var(--neutral-550);
   font-size: 0.875rem;
 }
 .gold-safe svg {
@@ -496,7 +499,7 @@
   height: 108px;
   margin: 0 auto 20px;
   border-radius: 50%;
-  background: #fff8e6;
+  background: var(--gold-surface);
 }
 .gold-result-mark > svg:first-child {
   width: 58px;
@@ -510,27 +513,27 @@
   width: 34px;
   height: 34px;
   padding: 8px;
-  border: 3px solid #fff;
+  border: 3px solid var(--neutral-0);
   border-radius: 50%;
-  background: #171717;
-  color: #fff;
+  background: var(--neutral-900);
+  color: var(--neutral-0);
   stroke-width: 3.5;
 }
 .gold-result[data-kind="checking"] .gold-result-mark::after {
   content: "";
   position: absolute;
   inset: -3px;
-  border: 3px solid #f0e2bd;
-  border-top-color: #c98a12;
+  border: 3px solid var(--gold-line);
+  border-top-color: var(--gold-mark);
   border-radius: 50%;
 }
 .gold-result > p {
   margin-top: 8px;
-  color: #525252;
+  color: var(--neutral-600);
   text-wrap: pretty;
 }
 .gold-result > .gold-small {
-  color: #616161;
+  color: var(--neutral-550);
 }
 .gold-actions {
   display: grid;

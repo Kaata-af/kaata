@@ -20,6 +20,7 @@ import { useI18n, type Lang } from "../../lib/i18n";
 import type { WebSession } from "../../lib/web-auth";
 import type { WebVault } from "../../lib/web-ledger";
 import { WEB_ROUTES } from "../../lib/web-routes";
+import { AppearanceRow } from "./AppearanceChoice";
 import { workspaceCopy } from "./copy";
 import { deletionCopy } from "./deletion-copy";
 import { bookDetail } from "./KaataDeletion";
@@ -423,7 +424,7 @@ export function AccountMenu({
         {c.getApp}
         <ArrowUpRight className="nav-end" />
       </PageLink>
-      <div className="nav-languages" role="group" aria-label={c.language}>
+      <div className="nav-choice" role="group" aria-label={c.language}>
         <span>
           <Globe2 />
           {c.language}
@@ -442,6 +443,7 @@ export function AccountMenu({
           ))}
         </div>
       </div>
+      <AppearanceRow />
       <div className="nav-menu-separator" />
       <button
         className="nav-menu-row"

@@ -38,7 +38,7 @@
   scale: -1 1;
 }
 .cash-day > button:disabled {
-  background: #fff;
+  background: var(--neutral-0);
 }
 .cash-day > label {
   position: relative;
@@ -69,7 +69,7 @@
 }
 .cash-day > label:has(:focus-visible) {
   z-index: 1;
-  outline: 2px solid #525252;
+  outline: 2px solid var(--neutral-600);
   outline-offset: 2px;
 }
 .cash-currency.cash-currency {
@@ -110,7 +110,7 @@
   min-width: 0;
   border: 1px solid var(--workspace-line);
   border-radius: var(--workspace-pane-radius);
-  background: #fff;
+  background: var(--neutral-0);
 }
 .cash-card > * {
   padding: 12px 16px;
@@ -151,7 +151,7 @@
 }
 .cash-card dt {
   min-width: 0;
-  color: #525252;
+  color: var(--neutral-600);
   overflow-wrap: anywhere;
 }
 .cash-card dt small {
@@ -197,7 +197,7 @@
   color: var(--workspace-ink);
 }
 .cash-card [data-difference] > * {
-  color: #735612;
+  color: var(--gold-text);
 }
 
 /* Entries of the day. Anything unclear waits behind one line at the top. */
@@ -210,8 +210,8 @@
   gap: 8px;
   padding: 8px 12px;
   border-block-end: 1px solid var(--workspace-line);
-  color: #525252;
-  background: #fafafa;
+  color: var(--neutral-600);
+  background: var(--neutral-50);
   font-size: 13px;
   line-height: 20px;
 }
@@ -219,7 +219,7 @@
   flex: none;
   width: 16px;
   height: 16px;
-  color: #737373;
+  color: var(--neutral-500);
 }
 .cash-review > span {
   flex: 1;
@@ -288,7 +288,7 @@
 .cash-entry-open {
   width: 16px;
   height: 16px;
-  color: #a3a3a3;
+  color: var(--neutral-400);
 }
 .cash-entry-open:dir(rtl) {
   scale: -1 1;
@@ -386,12 +386,12 @@
   gap: 12px;
   padding: 10px 12px;
   border-radius: 8px;
-  color: #525252;
-  background: #f5f5f5;
+  color: var(--neutral-600);
+  background: var(--neutral-100);
   font-size: 13px;
 }
 .cash-exchange-rate bdi {
-  color: #171717;
+  color: var(--neutral-900);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -410,7 +410,7 @@
 .cash-exchange-pair svg {
   width: 18px;
   height: 18px;
-  color: #737373;
+  color: var(--neutral-500);
 }
 .cash-preview {
   display: grid;
@@ -418,7 +418,7 @@
   margin: 0;
   padding: 12px;
   border-radius: 10px;
-  background: #f5f5f5;
+  background: var(--neutral-100);
   font-size: 14px;
 }
 .cash-preview:empty {
@@ -432,7 +432,7 @@
   gap: 6px 16px;
 }
 .cash-preview dt {
-  color: #525252;
+  color: var(--neutral-600);
 }
 .cash-preview dd {
   display: flex;
@@ -448,7 +448,7 @@
   height: 18px;
 }
 .cash-preview [data-difference] > * {
-  color: #735612;
+  color: var(--gold-text);
 }
 
 /* Earlier days */
@@ -477,11 +477,11 @@
   -webkit-tap-highlight-color: transparent;
 }
 .cash-history li > button:active {
-  background: #f5f5f5;
+  background: var(--neutral-100);
 }
 @media (hover: hover) {
   .cash-history li > button:hover {
-    background: #fafafa;
+    background: var(--neutral-50);
   }
 }
 .cash-history li strong {
@@ -499,17 +499,17 @@
   font-variant-numeric: tabular-nums;
 }
 .cash-history li button > span bdi {
-  color: #404040;
+  color: var(--neutral-700);
 }
 .cash-history [data-difference],
 .cash-history [data-difference] > bdi {
-  color: #735612 !important;
+  color: var(--gold-text) !important;
 }
 .cash-history li svg {
   grid-area: 1 / 2 / span 2;
   width: 16px;
   height: 16px;
-  color: #a3a3a3;
+  color: var(--neutral-400);
 }
 .cash-history li svg:dir(rtl) {
   scale: -1 1;

@@ -31,7 +31,7 @@
 }
 .web-email-form input {
   height: 44px;
-  border-color: #d4d4d4;
+  border-color: var(--neutral-300);
   border-radius: 9px;
   background: var(--auth-surface);
   color: var(--auth-ink);
@@ -107,8 +107,8 @@
 .web-email-info {
   border-radius: 10px;
   padding: 12px;
-  background: #f5f5f5;
-  color: #525252;
+  background: var(--neutral-100);
+  color: var(--neutral-600);
   font-size: 13px;
   line-height: 1.7;
 }
