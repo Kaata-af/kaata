@@ -184,6 +184,7 @@ async function main() {
     "../transaction-sync",
     {
       ...common,
+      "./hawala-sync": { syncHawalas: async () => {}, hawalaBooksDue: async () => [] },
       "./bill-posting": posting,
       "./api": { getBackendUrl: async () => "https://test.invalid" },
       "./transaction-store": store,

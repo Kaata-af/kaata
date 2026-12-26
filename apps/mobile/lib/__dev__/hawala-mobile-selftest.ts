@@ -14,12 +14,14 @@ import {
   hawalaSlip,
   hawalaTotals,
   makeHawala,
+  mergeHawalaHeads,
   previewHawalaAmounts,
   type HawalaInput,
   type HawalaRecord,
   type HawalaSettings,
 } from "../hawala-model";
 import { hawalaNumbering, usualHawalaNumbering } from "../hawala-numbering";
+import type { HawalaRow } from "../hawala-queue";
 import { toJalali } from "../jalali";
 import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
@@ -147,6 +149,45 @@ const client = compileUI(
   },
 ) as typeof import("../hawalas");
 
+const queue = compileUI("../hawala-queue", {
+  "./currency-scope": {},
+  "./db-tx": {},
+  "./hlc": {},
+  "./hawala-model": require("../hawala-model"),
+  "./projection/entries": {},
+}) as typeof import("../hawala-queue");
+
+// The journal on this phone, without its database. hawala-offline-selftest.ts
+// runs the real one.
+function savedJournal() {
+  const state = {
+    rows: [] as HawalaRow[],
+    complete: false,
+    numbering: null as unknown,
+    settings: null as unknown,
+  };
+  return {
+    state,
+    module: {
+      readJournal: async () => ({ ...state }),
+      syncHawalas: async () => {
+        const { records, numbering } = await client.hawalaPage(session, vault, 0);
+        state.rows = mergeHawalaHeads(state.rows, records);
+        state.complete = true;
+        state.numbering = numbering ?? state.numbering;
+        state.settings = settingsRespond();
+      },
+      keepHawala: async (_s: unknown, _v: string, record: HawalaRecord) => {
+        state.rows = mergeHawalaHeads(state.rows, [record]);
+      },
+      keepHawalaSettings: async (_s: unknown, _v: string, value: HawalaSettings) => {
+        state.settings = value;
+      },
+      retryHawalas: () => {},
+    },
+  };
+}
+
 const rule = {
   revision: 4,
   count: "partner",
@@ -160,41 +201,46 @@ const rule = {
 async function protocol() {
   const r = { ...cash, revision: 1 };
   const next = { ...r, id: randomUUID(), number: "2108", revision: 2 };
-  respond = () =>
-    requests.length === 1 ? { records: [r], has_more: true } : { records: [next], has_more: false };
-  assert.deepEqual(await client.listHawalas(session, vault), {
+  respond = () => ({ records: [r, next], has_more: true });
+  assert.deepEqual(await client.hawalaPage(session, vault, 0), {
     records: [r, next],
+    more: true,
     numbering: null,
   });
-  assert.ok(requests[1].url.endsWith("/hawalas?after=1"));
+  assert.ok(requests[0].url.endsWith("/hawalas?after=0"));
   const updated = { ...r, revision: 3, destination: "غزنی" };
-  respond = () =>
-    requests.at(-1)?.url.endsWith("after=0")
-      ? { records: [r, next], has_more: true }
-      : { records: [updated], has_more: false, numbering: rule };
-  assert.deepEqual(await client.listHawalas(session, vault), {
-    records: [next, updated],
+  respond = () => ({ records: [updated], has_more: false, numbering: rule });
+  assert.deepEqual(await client.hawalaPage(session, vault, 2), {
+    records: [updated],
+    more: false,
     numbering: rule,
   });
   respond = () => ({ records: [], has_more: false, numbering: { ...rule, count: "province" } });
   assert.equal(
-    (await client.listHawalas(session, vault)).numbering,
+    (await client.hawalaPage(session, vault, 3)).numbering,
     null,
     "A rule from a newer version must not close the journal",
   );
   respond = () => ({ records: [r], has_more: true });
-  await assert.rejects(client.listHawalas(session, vault, 1), { code: "storage" });
+  await assert.rejects(client.hawalaPage(session, vault, 1), { code: "storage" });
+  respond = () => ({ records: [], has_more: true });
+  await assert.rejects(client.hawalaPage(session, vault, 1), { code: "storage" });
   limited = true;
-  await assert.rejects(client.listHawalas(session, vault), { code: "access" });
+  await assert.rejects(client.hawalaPage(session, vault, 0), { code: "access" });
   limited = false;
   status = 403;
-  await assert.rejects(client.listHawalas(session, vault), { code: "access" });
+  // The login page of a network answers 403 too. It takes no access away.
+  respond = () => null;
+  await assert.rejects(client.hawalaPage(session, vault, 0), { code: "storage" });
+  assert.ok(!revoked);
+  respond = () => ({ error_code: "transaction_forbidden" });
+  await assert.rejects(client.hawalaPage(session, vault, 0), { code: "access" });
   assert.ok(revoked);
   status = 200;
   revoked = false;
   status = 426;
   respond = () => ({ error_code: "hawala_upgrade_required" });
-  await assert.rejects(client.listHawalas(session, vault), { code: "upgrade" });
+  await assert.rejects(client.hawalaPage(session, vault, 0), { code: "upgrade" });
   status = 200;
   for (const input of [cash, { ...cash, sender: both.sender }, both]) {
     const review = await client.reviewHawala(session, vault, input);
@@ -217,6 +263,7 @@ async function protocol() {
     respond = () => ({ rejected: [{ reason: "credit_limit_exceeded" }] });
     await assert.rejects(client.submitHawala(pending), { code: "credit" });
     status = 403;
+    respond = () => ({ error_code: "insufficient_role" });
     await assert.rejects(client.submitHawala(pending), { code: "access" });
     assert.equal(revoked, false);
     status = 409;
@@ -393,7 +440,7 @@ async function commission() {
   const original = { ...input, revision: 20 };
   const old = { ...cash, id: randomUUID(), number: "2106", revision: 19 };
   respond = () => ({ records: [old, original], has_more: false });
-  assert.deepEqual((await client.listHawalas(session, vault)).records, [old, original]);
+  assert.deepEqual((await client.hawalaPage(session, vault, 0)).records, [old, original]);
   assert.deepEqual(hawalaAmounts(input), { sender: 15000, recipient: 14747, commission: 253 });
   assert.deepEqual(hawalaTotals([original]), [
     { currency: "USD", sent: 15000n, received: 0n, commission: 253n },
@@ -480,6 +527,7 @@ function compileSheet(
   lang: keyof typeof hawalaCopy,
   onLedgerSync = () => {},
   onCashSync = (..._args: unknown[]) => {},
+  outbox: Record<string, unknown> = {},
 ) {
   return compileUI("../../components/HawalaSheet", {
     react: hooks.react,
@@ -512,6 +560,8 @@ function compileSheet(
     "../lib/hawala-copy": { hawalaCopy },
     "../lib/hawala-model": require("../hawala-model"),
     "../lib/hawala-numbering": require("../hawala-numbering"),
+    "../lib/hawala-queue": queue,
+    "../lib/hawala-sync": outbox,
     "../lib/hawalas": client,
     "../lib/i18n": { getLocale: () => lang },
     "../lib/money": require("../money"),
@@ -558,7 +608,10 @@ async function numbers() {
     vault,
     entries: [{ ...cash, number: taken, recipient, revision: 1 }],
     numbering: hawalaNumbering(rule)!,
+    complete: false,
+    repeated: false,
     direction: "sent",
+    canCreate: true,
     canEdit: true,
     canCancel: true,
     current: () => true,
@@ -584,7 +637,11 @@ async function numbers() {
   render();
   await settleUI();
   render();
-  assert.equal(number(), year + "/001");
+  assert.equal(number(), "", "Half a journal doesn't know the next number");
+  assert.equal(find("Field", c.number)!.hint, c.numberOffline);
+  props.complete = true;
+  render();
+  assert.equal(number(), year + "/001", "The suggestion comes with the rest of the journal");
   pick(0);
   assert.equal(number(), `HRT-${year}/008`, "A partner's own letters and count go on");
   find("Button", c.received)!.onPress();
@@ -614,6 +671,10 @@ async function numbers() {
 async function editor(lang: keyof typeof hawalaCopy) {
   let ledgerRefreshes = 0;
   const cashRefreshes: unknown[][] = [];
+  const recorded: Awaited<ReturnType<typeof client.reviewHawala>>[] = [];
+  const removed: string[] = [],
+    kept: HawalaRecord[] = [];
+  let record: (input: HawalaInput) => HawalaRow = (input) => ({ ...input, revision: 2 });
   const hooks = uiHooks(),
     c = hawalaCopy[lang];
   const { HawalaSheet } = compileSheet(
@@ -621,23 +682,37 @@ async function editor(lang: keyof typeof hawalaCopy) {
     lang,
     () => ledgerRefreshes++,
     (...args) => cashRefreshes.push(args),
+    {
+      recordHawala: async (_s: unknown, v: string, review: (typeof recorded)[number]) => {
+        assert.equal(v, vault);
+        recorded.push(review);
+        return record(review.input);
+      },
+      removeHawala: async (_s: unknown, _v: string, id: string) => removed.push(id),
+      keepHawala: async (_s: unknown, _v: string, row: HawalaRecord) => kept.push(row),
+    },
   );
   const shared: string[] = [];
+  let closed = 0;
   const props = {
-    initial: "new" as "new" | HawalaRecord,
+    initial: "new" as "new" | HawalaRow,
     settings: hawalaSettings({ revision: 0 }, "shamsi"),
     vault,
     entries: [{ ...cash, revision: 1 }],
     numbering: usualHawalaNumbering,
+    complete: true,
+    repeated: false,
     direction: "received",
+    canCreate: true,
     canEdit: true,
     canCancel: true,
+    onClose: () => closed++,
     onRefresh: () => {},
     current: () => true,
-    onSaved: (item: HawalaRecord) => {
+    onSaved: (item: HawalaRow) => {
       props.initial = item;
     },
-    share: (item: HawalaRecord, app: string, target?: string) => {
+    share: (item: HawalaRow, app: string, target?: string) => {
       shared.push(target ?? app);
       assert.equal(item, props.initial);
     },
@@ -816,22 +891,103 @@ async function editor(lang: keyof typeof hawalaCopy) {
   assert.doesNotMatch(hawalaMessage(preview), /احمدخان|نورمحمد/);
   assert.match(hawalaMessage(preview, props.settings), /احمدخان/);
   assert.equal(get("Png").current, undefined, "Review cannot hand off an unsaved image");
-  respond = () => null;
+  const labels = () =>
+    nodes(hooks.tree)
+      .filter((n) => n.type === "Button")
+      .map((n) => n.props.label);
+  const notes = () =>
+    nodes(hooks.tree)
+      .filter((n) => n.props.unsent)
+      .flatMap((n) => nodes(n.type(n.props)))
+      .map((n) => n.props.children);
+  const show = (item: HawalaRow) => {
+    props.initial = item;
+    render();
+  };
+  // A refusal goes back into the form, and the next try is another hawala.
+  record = () => {
+    throw new client.HawalaError("credit");
+  };
   await Promise.all([button(c.confirm).onPress(), button(c.confirm).onPress()]);
   render();
-  assert.equal(requests.length, 1);
-  const request = JSON.parse(requests[0].body!);
-  assert.equal(request.hawala.recipient.father_name, "نورمحمد");
-  assert.equal(request.events.length, 1, "Only the sender elected ledger settlement");
-  assert.equal(request.events[0].relationship_id, accounts[0].relationshipId);
-  assert.doesNotMatch(JSON.stringify(request.events), /father_name|احمدخان|نورمحمد/);
-  respond = (body) => {
-    const { hawala, events } = JSON.parse(body!);
-    return { hawala: { ...hawala, revision: 2 }, duplicates: [events[0].event_id] };
-  };
-  await button(c.retry).onPress();
+  assert.equal(recorded.length, 1, "Two taps record one hawala");
+  assert.deepEqual(recorded[0].input, preview);
+  assert.ok(nodes(hooks.tree).some((n) => n.props.children === c.credit));
+  assert.equal(get("Field", c.amount).value, "۲۸۰۳۰");
+  await button(c.review).onPress();
   render();
-  assert.equal(requests[0].body, requests[1].body);
+  // Without an answer the slip is there at once.
+  const waiting = { status: "waiting", reason: null, deferred: false } as const;
+  record = (input) => ({ ...input, revision: 2, unsent: waiting });
+  await button(c.confirm).onPress();
+  render();
+  const offline = props.initial as HawalaRow;
+  assert.notEqual(offline.id, preview.id);
+  assert.deepEqual({ ...recorded[1].input, id: preview.id }, preview);
+  assert.equal(ledgerRefreshes, 0, "Nothing new to download yet");
+  assert.deepEqual([notes().includes(c.notSent), notes().includes(c.unsentNote)], [true, true]);
+  assert.ok(labels().includes(c.edit) && labels().includes(c.remove));
+  assert.ok(!labels().includes(c.history) && !labels().includes(c.cancelHawala));
+  assert.equal(get("Png").current(), true, "The customer gets the slip without internet");
+  show({ ...offline, unsent: { ...waiting, status: "uncertain" } });
+  assert.ok(notes().includes(c.uncertainNote));
+  assert.ok(!labels().includes(c.edit) && !labels().includes(c.remove));
+  show({ ...offline, unsent: { ...waiting, reason: "future_hlc" } });
+  assert.ok(notes().includes(c.wrongClock));
+  show({ ...offline, unsent: { ...waiting, deferred: true } });
+  assert.ok(notes().includes(c.deferredNote));
+  assert.ok(!nodes(hooks.tree).some((n) => n.type === "Png"), "No slip before it counts");
+  const refused: HawalaRow = {
+    ...offline,
+    unsent: { status: "refused", reason: "credit_limit_exceeded", deferred: false },
+  };
+  show(refused);
+  assert.ok(notes().includes(c.refused) && notes().includes(c.credit));
+  assert.ok(!nodes(hooks.tree).some((n) => n.type === "Png"));
+  assert.ok(!labels().includes(c.copy) && !labels().includes(c.edit));
+  show({ ...refused, unsent: { ...refused.unsent!, reason: "restored" } });
+  assert.ok(notes().includes(c.restored));
+  show(refused);
+  button(c.remove).onPress();
+  render();
+  const question = nodes(hooks.tree).find((n) => n.props.title === c.removeTitle)!.props;
+  assert.ok(question.visible && question.destructive);
+  assert.deepEqual(removed, []);
+  question.onConfirm();
+  await settleUI();
+  render();
+  assert.deepEqual(removed, [offline.id]);
+  assert.equal(closed, 1);
+  // Recorded again, it keeps its number and becomes a new hawala.
+  button(c.recordAgain).onPress();
+  render();
+  await settleUI();
+  render();
+  assert.equal(get("Header").title, c.recordAgain);
+  assert.equal(get("Field", c.number).value, offline.number);
+  assert.equal(get("Field", c.amount).value, "28030");
+  assert.ok(!nodes(hooks.tree).some((n) => n.props.label === c.reason));
+  props.entries = [...props.entries, refused];
+  render();
+  await button(c.review).onPress();
+  render();
+  // Another device can take it off the list while the form is open.
+  show({ ...offline, unsent: { ...waiting, status: "uncertain" } });
+  assert.equal(get("Empty").title, c.stale);
+  show(refused);
+  record = (input) => ({ ...input, revision: 2 });
+  await button(c.confirm).onPress();
+  render();
+  assert.equal(recorded[2].replaces, refused);
+  assert.notEqual(recorded[2].input.id, offline.id);
+  assert.deepEqual({ ...recorded[2].input, id: preview.id }, preview);
+  props.entries = props.entries.slice(0, 1);
+  props.repeated = true;
+  render();
+  assert.ok(nodes(hooks.tree).some((n) => n.props.children === c.usedTwiceNote));
+  props.repeated = false;
+  render();
+  assert.equal(requests.length, 0, "The form leaves sending to the outbox");
   const whatsapp = () =>
     nodes(hooks.tree)
       .filter((n) => n.type === "Button" && n.props.icon === "logo-whatsapp")
@@ -884,10 +1040,6 @@ async function editor(lang: keyof typeof hawalaCopy) {
   props.initial = { ...saved, sender: { ...saved.sender, settlement: undefined } };
   props.canCancel = props.canEdit = false;
   render();
-  const labels = () =>
-    nodes(hooks.tree)
-      .filter((n) => n.type === "Button")
-      .map((n) => n.props.label);
   assert.ok(labels().includes(c.history));
   assert.ok(!labels().includes(c.edit) && !labels().includes(c.cancelHawala));
   props.canCancel = props.canEdit = true;
@@ -962,6 +1114,7 @@ async function editor(lang: keyof typeof hawalaCopy) {
   assert.equal(requests.at(-1)?.body, requests.at(-2)?.body);
   const amended = props.initial;
   assert.equal(amended.revision, 3);
+  assert.deepEqual(kept, [amended], "The journal here has the change at once");
   await beginEdit();
   props.initial = { ...amended, revision: 4 };
   render();
@@ -1033,6 +1186,8 @@ async function journal(source: "daybook" | "tab" | "link") {
     prints: string[] = [];
   let fallback = false;
   const c = hawalaCopy.fa;
+  const saved = savedJournal();
+  let changed: (vault: string, change: string) => void = () => {};
   const keyAware = (type: unknown, props: Record<string, unknown>, key?: string) => ({
     ...jsx(type, props),
     key,
@@ -1082,8 +1237,16 @@ async function journal(source: "daybook" | "tab" | "link") {
     "../lib/hawala-copy": { hawalaCopy },
     "../lib/hawala-model": require("../hawala-model"),
     "../lib/hawala-numbering": require("../hawala-numbering"),
+    "../lib/hawala-queue": queue,
+    "../lib/hawala-sync": saved.module,
     "../lib/hawalas": client,
     "../lib/i18n": { getLocale: () => "fa", t: String },
+    "../lib/transaction-sync": {
+      subscribeTransactions: (listener: typeof changed) => {
+        changed = listener;
+        return () => {};
+      },
+    },
     "../lib/tally-date-filter": {},
     "../lib/tokens": { radius: {}, space: {}, typography: {} },
     "../lib/transaction-view": { formatTransactionAmount: String },
@@ -1143,16 +1306,24 @@ async function journal(source: "daybook" | "tab" | "link") {
       ],
     });
   }
+  const settled = async () => {
+    for (let i = 0; i < 6; i++) await settleUI();
+    render();
+  };
   render();
-  await settleUI();
-  await settleUI();
-  render();
+  await settled();
   if (linked) {
     assert.equal(hooks.tree.type, "Sheet");
     assert.equal(hooks.tree.props.initial.destination, "غزنی");
     assert.equal(hooks.tree.props.canEdit, false);
     assert.equal(hooks.tree.props.canCancel, false);
-    assert.ok(requests.at(-1)?.url.endsWith("/hawalas/" + cash.id + "/history"));
+    assert.ok(requests.some(({ url }) => url.endsWith("/hawalas/" + cash.id + "/history")));
+    // Once it is on this phone, the tally opens it without internet.
+    const again = requests.length;
+    changed(vault, "data");
+    await settled();
+    assert.equal(hooks.tree.type, "Sheet");
+    assert.equal(requests.length, again);
     hooks.unmount();
     return;
   }
@@ -1167,9 +1338,7 @@ async function journal(source: "daybook" | "tab" | "link") {
   assert.deepEqual(preview.numbering, rule);
   assert.equal(links.length, 0, "An image preview never opens a text link");
   preview.onClose();
-  await settleUI();
-  await settleUI();
-  render();
+  await settled();
   nodes(initialList.ListHeaderComponent)
     .find((n) => n.props.accessibilityLabel === c.settings)!
     .props.onPress();
@@ -1299,6 +1468,43 @@ async function journal(source: "daybook" | "tab" | "link") {
     ),
   );
   assert.equal(selectMethod("all").length, 3);
+  // Without internet the saved journal stays, with what still has to be sent.
+  const header = () => nodes(visibleList().ListHeaderComponent);
+  status = 503;
+  respond = () => null;
+  const unsent = { reason: null, deferred: false };
+  const local = { ...cash, amount_minor: 100 };
+  saved.state.rows = [
+    ...saved.state.rows,
+    { ...local, id: randomUUID(), number: "1", revision: 5, unsent: { ...unsent, status: "waiting" } },
+    { ...local, id: randomUUID(), number: "2", revision: 6, unsent: { ...unsent, status: "refused" } },
+    // The rule counts for each partner, so only the same partner is a clash.
+    { ...both, amount_minor: 100, id: randomUUID(), number: "2109", revision: 7 },
+  ];
+  await visibleList().onRefresh();
+  await settled();
+  status = 200;
+  assert.ok(header().some((n) => n.type === "Button" && n.props.label === c.offline));
+  const rows: HawalaRow[] = visibleList().data;
+  assert.equal(rows.length, 6);
+  const drawn = (number: string) =>
+    rows
+      .filter((row) => row.number === number)
+      .flatMap((item) => nodes(visibleList().renderItem({ item })))
+      .map((n) => n.props.children);
+  assert.ok(drawn("1").includes(c.notSent));
+  assert.ok(drawn("2").includes(c.refused));
+  assert.equal(drawn("2109").filter((text) => text === c.usedTwice).length, 2);
+  const refusedRow = visibleList().renderItem({ item: rows.find((row) => row.number === "2") });
+  assert.equal(
+    nodes(refusedRow).filter((n) => n.type === "Pressable").length,
+    1,
+    "Nobody shares a refused hawala",
+  );
+  assert.ok(
+    header().some((n) => String(n.props.children).includes("5606200")),
+    "The totals leave out what was refused",
+  );
   hooks.unmount();
 }
 

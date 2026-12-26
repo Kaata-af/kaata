@@ -45,6 +45,7 @@ import { usePro } from "../../../lib/pro";
 import { isMetal } from "../../../lib/receipt-method";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../../../lib/direction";
 import { EventSigningUnavailableError, RoleGateRejectionError } from "../../../lib/event-log";
+import { UnsentHawalaError } from "../../../lib/hawala-queue";
 import { fonts } from "../../../lib/fonts";
 import { t } from "../../../lib/i18n";
 import { getCountry, getCurrentDefaultCountryCode, inferCountryFromE164 } from "../../../lib/phone";
@@ -308,6 +309,8 @@ export default function EditPersonScreen() {
       if (!isCurrent(attempt)) return;
       if (err instanceof RoleGateRejectionError) {
         setSaveError(t("entry.roleDenied"));
+      } else if (err instanceof UnsentHawalaError) {
+        setSaveError(t("person.hawalaUnsent"));
       } else {
         console.warn("[person/edit] archivePerson failed", err);
         setSaveError(t("entry.deleteFailed"));

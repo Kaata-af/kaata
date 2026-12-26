@@ -707,8 +707,8 @@ export function hawalaRoute(row: HawalaInput) {
     .join(" ↔ ");
 }
 
-export function filterHawalas(
-  rows: HawalaRecord[],
+export function filterHawalas<Row extends HawalaRecord>(
+  rows: Row[],
   query: string,
   route: string,
   direction: HawalaInput["direction"] | "all",

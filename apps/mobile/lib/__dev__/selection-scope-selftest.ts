@@ -101,6 +101,7 @@ function compile(file: string, mocks: Record<string, any>): any {
   return exports;
 }
 const append = compile("../event-log", {
+  "./hawala-queue": { assertNoUnsentHawala: async () => {} },
   "./transaction-model": require("../transaction-model"),
   "./customer-note": require("../customer-note"),
   "expo-crypto": { randomUUID: () => "event-" + ++nextEvent },

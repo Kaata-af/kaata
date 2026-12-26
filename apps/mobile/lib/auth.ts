@@ -3148,7 +3148,7 @@ export async function deleteAccount(): Promise<void> {
       await import("./account-deletion-backup");
     const baseline = await captureDeletionCleanupBaseline();
     await requireAccountDeletionGrace(recovery.jwt, await getBackendUrl());
-    await prepareAccountDeletionBackup();
+    baseline.books = await prepareAccountDeletionBackup();
     if (
       deletionBinding !== sessionBindingVersion ||
       (await SecureStore.getItemAsync(SESSION_KEY)) !== recovery.jwt
@@ -3238,7 +3238,11 @@ async function accountDeletionRecovery(
               typeof saved.events === "string" &&
               typeof saved.tabs === "string"
             )
-              baseline = { events: saved.events, tabs: saved.tabs };
+              baseline = {
+                events: saved.events,
+                tabs: saved.tabs,
+                ...(typeof saved.books === "string" ? { books: saved.books } : {}),
+              };
           } catch {
             /* Unknown legacy proof fails closed for refused drafts. */
           }
@@ -3437,7 +3441,10 @@ const DEVICE_PREF_KEYS = ["locale_pref", "calendar_pref"] as const;
 async function markSessionEnded(ended: boolean): Promise<void> {
   setSessionEndedSync(ended);
   try {
-    await setAppMetaInTx(await getDb(), SESSION_ENDED_KEY, ended ? "1" : "");
+    const db = await getDb();
+    await setAppMetaInTx(db, SESSION_ENDED_KEY, ended ? "1" : "");
+    // What the server allowed belongs to that sign-in (lib/transaction-access.ts).
+    if (ended) await db.runAsync("DELETE FROM app_meta WHERE key LIKE 'book_transactions_grant:%'");
   } catch (err) {
     console.warn("[auth] could not record the session state", err);
   }

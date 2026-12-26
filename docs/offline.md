@@ -269,36 +269,50 @@ limit or permission refusal still appears in the form.
 
 ### Phone
 
-The unpaid bill already does what hawala needs: `preview`, `finishPosting` and
-`rollbackBillPreview`. Copy that, and leave the ordinary push alone.
+Built. The code is in `lib/hawala-queue.ts` (the rows) and `lib/hawala-sync.ts`
+(download, sign, send), the screens are `HawalaPage.tsx` and `HawalaSheet.tsx`.
 
-- **Tables:** `hawala_outbox` (account, kaata, record, signed body, state, reason)
-  and `hawala_journal` with its cursor. Unsent rows never go into
-  `book_hawala_cash`, whose cursor is the highest revision.
+- **Tables** (migration 069): `hawala_journal` is what the server sent last,
+  `hawala_outbox` is what waits. Unsent rows never go into the journal or into
+  `book_hawala_cash`, so they cannot move the cursor. The cash book adds them when
+  it reads.
 - **Linked entries** are not written to `event_log`. `applyEntryCreated` runs
   directly and marks the entry in `field_hlcs` (`$.hawala_pending`). A pull
   replaces the row without the marker, so the server always wins. A refusal
   removes only entries that still carry the marker.
-- **Order:** a hawala goes only after the push has acknowledged older events of
-  its customers. Settling, archiving and sharing a customer wait while an unsent
-  hawala for them exists.
-- **Closing an item:** the pull that brings the record deletes the outbox item in
-  the same transaction, so cash is never counted twice.
-- **Sending** uses the current session, needs the same account, and does not need
-  the kaata to be open. `membership_unverified` is the only answer after which a
-  stored request is signed again.
-- **Hard credit limit:** both entries stay out of the balance until accepted, as
-  with bills.
-- **Opening offline:** save the last grant per account and kaata, the hawala
-  settings and the numbering. Delete them with the journal when access ends, on
-  an account change, and in every personal backup.
-- **Everything that asks "is anything unsent?"** learns about hawala: deleting an
-  account, backup status, `flushTransactions`, `pendingUpload`,
-  `isUnregisteredSetupVaultEmpty`, balance check and health report. The deletion
-  check misses unsent sales, stock and cash book rows today. Fix that as well.
-- **Personal backup** compares the exact list of tables and migrations. Add the
-  new ones to all its lists, or every automatic backup stops. A restored copy
-  marks unsent hawalas for review instead of sending them.
+- **Sending:** the journal is downloaded before every send, so a hawala that was
+  saved but not answered is closed and never sent again. The signed request is
+  stored before it leaves and repeats unchanged. It is signed again under the
+  **same hawala id** only if the server said it saved nothing, if an account was
+  settled since, or if the phone has a new install id. The server accepts an id
+  once, so this cannot count twice.
+- **Order:** older unsent tallies of the same customers go first. Settling,
+  archiving and sharing a customer wait while an unsent hawala for them exists.
+- **Closing an item:** the download that brings the record deletes the outbox item
+  in the same transaction, so cash is never counted twice.
+- **In the form** the phone waits four seconds for an answer. A refusal in that
+  time goes back into the form. Later refusals stay in the list as "Not sent",
+  with "Record again" and "Remove".
+- **Changing and removing** is possible while the hawala is unsent, but not while
+  a request is unanswered. A confirmed hawala can only be corrected online.
+- **Hard credit limit:** both entries, the cash and the slip wait until the server
+  has accepted them, as with bills.
+- **Opening offline:** the last grant to the cash book is kept per account and
+  kaata for 14 days after the last contact with the server. The journal, the
+  numbering and the settings go when access ends. If the whole kaata is denied,
+  unsent rows keep waiting; if only the cash book is, they become "Not sent".
+- **Restricted seats** record online only.
+- **Everything that asks "is anything unsent?"** knows about hawala: deleting an
+  account, backup status, balance check, health report, an unregistered kaata, the
+  cash book and the summary.
+- **Personal backup** compares the exact list of tables and migrations, so both
+  tables are in all its lists. The journal is not copied. A restored copy shows
+  unsent hawalas as "Not sent" with the reason "restored" and sends none of them,
+  because the first phone may have sent them already.
+
+`npm run selftest:hawala` runs both the screens and `hawala-offline-selftest.ts`,
+which uses a real SQLite database and a pretend server with the rules of
+`internal/sync/hawala.go`.
 
 ## Letting it go live safely
 
@@ -344,7 +358,7 @@ Run it after every change to `web-outbox.ts`, `web-operations.ts`,
 1. Server changes 1 to 5, and 404 for missing files. Built.
 2. Web: saved copies, outbox and `projectOutbox()` for customers and tallies,
    transfers, settling and archiving. Built, waiting for Matee to try it.
-3. Phone hawala. Web hawala uses the same rules.
+3. Phone hawala. Built, not tried on a phone yet. Web hawala uses the same rules.
 4. Service worker, manifest, "new version".
 5. Sales, stock and cash book on the web, then shared tallies.
 6. Remaining phone parts from the audit.

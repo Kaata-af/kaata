@@ -817,6 +817,7 @@ mocks["../../components/EntryActionPair"] = compileUI("../../components/EntryAct
 mocks["../../lib/use-search-focus-effect"] = {
   useSearchFocusEffect: mocks["expo-router"].useFocusEffect,
 };
+mocks["../../lib/hawala-queue"] = { UnsentHawalaError: class extends Error {} };
 mocks["../../lib/native-search"] = { afterNativeSearchClosed: () => false };
 mocks["../../lib/use-reminder-ping"] = compileUI("../use-reminder-ping", {
   react,

@@ -3,6 +3,8 @@ import type { VaultListing } from "./vault-api";
 
 // A membership role is not a grant. Never infer one from pre-upgrade
 // transaction rows, old write permissions, or a previous login's response.
+// Without internet after a restart there is no answer yet. Only then does a
+// grant count that the server gave this same sign-in in the last two weeks.
 type Decision = {
   binding: number;
   account: string;
@@ -22,14 +24,25 @@ export function onTransactionAccessChanged(listener: (vault: string) => void) {
   };
 }
 
-export function canAccessTransactions(session: SessionSnapshot, vault: string, owner: boolean) {
+const GRANT_LASTS_MS = 14 * 24 * 60 * 60_000;
+export const grantKey = (vault: string, account: string) =>
+  "book_transactions_grant:" + vault + ":" + account;
+export const grantLasts = (given: string | null) =>
+  given !== null && Math.abs(Date.now() - Number(given)) < GRANT_LASTS_MS;
+
+export function canAccessTransactions(
+  session: SessionSnapshot,
+  vault: string,
+  owner: boolean,
+  remembered = false,
+) {
   const decision = decisions.get(vault);
   if (
     !decision ||
     decision.account !== session.accountId ||
     decision.binding !== session.bindingVersion
   )
-    return owner;
+    return owner || (remembered && !!session.jwt);
   return decision.allowed && (owner || (!decision.owner && !!session.jwt));
 }
 

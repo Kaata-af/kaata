@@ -646,6 +646,7 @@ Object.defineProperty(mocks, "../lib/mesh", {
     return meshImportPending?.promise ?? meshMock;
   },
 });
+mocks["../lib/hawala-queue"] = { UnsentHawalaError: class extends Error {} };
 const Home = compileUI("../../app/index", mocks, {
   __DEV__: false,
   Date: { now: () => backClock },

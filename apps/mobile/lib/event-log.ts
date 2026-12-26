@@ -475,6 +475,10 @@ export async function appendEntryCreated(args: PrivateEntryInput & {
   return { event_id: eventId, entry_id: entryId };
 }
 
+// The server refuses a hawala whose account was settled or archived meanwhile.
+const requireSentHawalas: typeof import("./hawala-queue").assertNoUnsentHawala = (...args) =>
+  (require("./hawala-queue") as typeof import("./hawala-queue")).assertNoUnsentHawala(...args);
+
 /**
  * Rule off a person's account ("settle up", 2026-07-27): append the chapter
  * marker that partitions their ledger into settled history and a fresh open
@@ -580,6 +584,7 @@ export async function appendEntrySettled(args: {
           "credit_confirmation_pending",
           "Wait for pending credit changes before settling",
         );
+      await requireSentHawalas(tx, vaultId, args.relationshipId);
       const row = await tx.getFirstAsync<{ bal: number; newest_recorded: number | null }>(
         `SELECT ${signedEntryMinorSumSql("e")} AS bal,
                 MAX(CASE WHEN e.deleted_at IS NULL THEN ${entryRecordedAtSql("e")} END) AS newest_recorded
@@ -1244,7 +1249,9 @@ export async function appendPersonArchived(args: {
         args.vaultId,
       );
       assertExpectedMutationScope(args.vaultId, expectedAccountId);
-      return !r || r.archived_at != null;
+      if (!r || r.archived_at != null) return true;
+      await requireSentHawalas(tx, args.vaultId, args.relationshipId);
+      return false;
     },
   });
   if (!result.applied) {

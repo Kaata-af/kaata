@@ -11,6 +11,7 @@ async function finalCleanupTests() {
     { event_id: "old", event_type: "entry_created", payload_json: '{"note":"private draft"}' },
   ];
   let refusedTabs = [{ id: "old-shared", op: "append", payload: '{"note":"other private draft"}' }];
+  let sales: object[] = [];
   const helper = compileUI("../account-deletion-backup", {
     "./projection": { applyEventMutex: { runExclusive: (run: () => Promise<unknown>) => run() } },
     "./db-tx": {
@@ -21,6 +22,8 @@ async function finalCleanupTests() {
             return sql.includes(pending) && pending ? [{ pending: 1 }] : [];
           if (sql.includes("FROM event_log")) return refusedEvents;
           if (sql.includes("FROM tab_failed_ops")) return refusedTabs;
+          if (sql.includes("FROM book_transactions")) return sales;
+          if (/FROM (book_\w+|hawala_outbox)/.test(sql)) return [];
           throw new Error(sql);
         },
       }),
@@ -39,6 +42,13 @@ async function finalCleanupTests() {
     "keychain stores fingerprints, not duplicated financial text",
   );
   await helper.assertAccountDeletionCleanupSafe(before);
+  sales = [{ vault_id: "v", account_id: "me", id: "sale", work: "{}", refused: 1 }];
+  await assert.rejects(
+    helper.assertAccountDeletionCleanupSafe(before),
+    /late_edits/,
+    "a sale written during DELETE blocks the wipe",
+  );
+  sales = [];
   for (const table of [
     "event_log",
     "tab_outbox",
@@ -186,6 +196,10 @@ function backupFixture() {
     registrationError: Error | null = null;
   let beforeTabIds: string[] = [],
     refusedTabIds: string[] = [];
+  type Work = { vault_id: string; account_id: string; id: string; work: string; refused: number };
+  const books: Record<string, Work[]> = {};
+  const access = { canAccessTransactions: true, canUseInventory: false, canManageInventory: false };
+  let takes = true;
   const db = {
     getAllAsync: async (sql: string) => {
       if (sql.includes("FROM event_log")) {
@@ -196,6 +210,8 @@ function backupFixture() {
       }
       if (sql.includes("FROM tab_outbox")) return beforeTabIds.map((id) => ({ id }));
       if (sql.includes("FROM tab_failed_ops")) return refusedTabIds.map((id) => ({ id }));
+      const book = /FROM (book_\w+|hawala_outbox)/.exec(sql)?.[1];
+      if (book) return books[book] ?? [];
       if (sql.includes("FROM credit_alert_policies")) return [{ n: pendingAlerts }];
       if (sql.includes("FROM customer_credit_limit_notifications"))
         return [{ n: pendingLimitNotifications }];
@@ -210,7 +226,29 @@ function backupFixture() {
     },
   };
   const module = compileUI("../account-deletion-backup", {
-    "./db-tx": { getDb: async () => db },
+    "./db-tx": {
+      getDb: async () => db,
+      getSessionAccountIdSync: () => "me",
+      getAccountIdSync: () => "me",
+    },
+    "./effective-account": { resolveAccountIdCandidates: async () => ["me"] },
+    "expo-crypto": {
+      CryptoDigestAlgorithm: { SHA256: "sha256" },
+      digestStringAsync: async (_: string, text: string) => "hash:" + text,
+    },
+    "./hawala-sync": { retryHawalas: () => events.push("retry") },
+    "./transaction-sync": {
+      syncTransactions: async (vault: string, cash: boolean) => {
+        events.push("books:" + vault + (cash ? ":cash" : ""));
+        if (takes)
+          for (const key of Object.keys(books))
+            books[key] = books[key].filter((row) => row.refused || row.account_id !== "me");
+      },
+    },
+    "./auth": { captureCurrentSession: async () => ({}) },
+    "./transaction-store": {
+      withBookStore: async (_: unknown, _v: string, _m: string, work: Function) => work({}, access),
+    },
     "./sync/reconcile": {
       reconcileVaultRegistrations: async () => {
         events.push("register");
@@ -236,6 +274,11 @@ function backupFixture() {
     module,
     counts,
     events,
+    books,
+    access,
+    refuseBooks: () => {
+      takes = false;
+    },
     reject: (n: number) => {
       rejected = n;
     },
@@ -319,6 +362,45 @@ async function serviceTests() {
     failure[boundary](new Error(boundary));
     await assert.rejects(failure.module.prepareAccountDeletionBackup(), new RegExp(boundary));
   }
+  // Sales, stock, cash and hawalas have queues of their own. A phone used for
+  // cash sales alone has nothing in the event log.
+  const work = (id: string, change = {}) => ({
+    vault_id: "v1",
+    account_id: "me",
+    id,
+    work: "{}",
+    refused: 0,
+    ...change,
+  });
+  const nothing = backupFixture();
+  assert.equal(await nothing.module.prepareAccountDeletionBackup(), "none");
+  const books = backupFixture();
+  books.books.book_transactions = [work("sale")];
+  books.books.hawala_outbox = [work("hawala"), work("old", { refused: 1 })];
+  const kept = await books.module.prepareAccountDeletionBackup();
+  assert.deepEqual(books.events.slice(-2), ["retry", "books:v1"]);
+  assert.ok(kept.startsWith("hash:") && kept.includes('"old"') && !kept.includes('"sale"'));
+  const cashOnly = backupFixture();
+  cashOnly.books.book_cashbook = [work("day")];
+  await cashOnly.module.prepareAccountDeletionBackup();
+  assert.equal(cashOnly.events.at(-1), "books:v1:cash");
+  for (const table of ["book_transactions", "book_cashbook", "hawala_outbox"]) {
+    const stuck = backupFixture();
+    stuck.books[table] = [work("sale")];
+    stuck.refuseBooks();
+    await assert.rejects(
+      stuck.module.prepareAccountDeletionBackup(),
+      /backup_incomplete/,
+      table + " can still be sent, so it must not be erased",
+    );
+    // Nobody would take it any more, so it cannot hold the deletion.
+    stuck.access.canAccessTransactions = false;
+    assert.match(await stuck.module.prepareAccountDeletionBackup(), /"sale"/);
+  }
+  const another = backupFixture();
+  another.books.book_inventory = [work("stock", { account_id: "earlier" })];
+  another.refuseBooks();
+  assert.match(await another.module.prepareAccountDeletionBackup(), /"stock"/);
   // The prepare helper has no local reset/database mutation boundary. Every
   // failed proof leaves financial data intact for an explicit later retry.
 }

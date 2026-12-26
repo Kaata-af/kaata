@@ -175,6 +175,7 @@ import type { MissingVaultOffer } from "../lib/recovery";
 import { syncActiveVaultNow } from "../lib/sync";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts, sansLineHeight } from "../lib/fonts";
+import { UnsentHawalaError } from "../lib/hawala-queue";
 import { getLocale, t } from "../lib/i18n";
 import { KAATA_USE_KEY, parseKaataUse, type KaataUse } from "../lib/kaata-use";
 import { useTransactionAccess } from "../lib/transactions";
@@ -3516,7 +3517,11 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
             if (isCurrentHome()) toast.push(t("common.removed", { name: target.name }), "success");
           } catch (err) {
             console.warn("[home] archivePerson failed", err);
-            if (isCurrentHome()) toast.push(t("entry.deleteFailed"), "error");
+            if (isCurrentHome())
+              toast.push(
+                t(err instanceof UnsentHawalaError ? "person.hawalaUnsent" : "entry.deleteFailed"),
+                "error",
+              );
           }
         }}
         onCancel={() => {

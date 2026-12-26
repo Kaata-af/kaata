@@ -53,6 +53,7 @@ const productPhotoMigration = "064_product_photos";
 const hawalaMigration = "065_hawalas";
 const cashExchangeMigration = "067_cashbook_exchanges";
 const hawalaCashAmountsMigration = "068_hawala_cash_amounts";
+const hawalaOfflineMigration = "069_hawala_offline";
 const dbSource = readFileSync(require.resolve("../db"), "utf8");
 const hawalaSchema = dbSource.match(/CREATE TRIGGER IF NOT EXISTS immutable_hawala_entry[^`]+/)?.[0];
 assert.ok(hawalaSchema?.includes("book_hawala_cash"));
@@ -62,6 +63,8 @@ const cashExchangeSchema = dbSource.match(/async function runMigration067[^`]+`(
 assert.ok(cashExchangeSchema?.includes("book_cashbook_previous"));
 const hawalaCashAmountsSchema = dbSource.match(/async function runMigration068[^`]+`([^`]+)`/)?.[1];
 assert.ok(hawalaCashAmountsSchema?.includes("cash_out_minor"));
+const hawalaOfflineSchema = dbSource.match(/async function runMigration069[^`]+`([^`]+)`/)?.[1];
+assert.ok(hawalaOfflineSchema?.includes("hawala_outbox"));
 const settingsSchema = dbSource.match(/CREATE TABLE IF NOT EXISTS vault_settings [^`]+/)?.[0];
 assert.ok(settingsSchema?.includes("idx_vault_settings_vault"));
 const transferSchema = dbSource.match(
@@ -125,7 +128,7 @@ CREATE INDEX idx_tab_failed_ops_scope ON tab_failed_ops(tab_id,vault_id);`
     : ""
 }
 CREATE TABLE customer_groups(id TEXT PRIMARY KEY,vault_id TEXT REFERENCES vaults(id));`;
-function fixture(name: string, account: string | null = null, schemaVersion = 68) {
+function fixture(name: string, account: string | null = null, schemaVersion = 69) {
   const dir = path.join(temporaryRoot, name);
   mkdirSync(dir);
   const dbPath = path.join(dir, "kaata.db");
@@ -161,6 +164,9 @@ function fixture(name: string, account: string | null = null, schemaVersion = 68
   if (schemaVersion < 68)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(hawalaCashAmountsMigration);
   else raw.exec(hawalaCashAmountsSchema!);
+  if (schemaVersion < 69)
+    raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(hawalaOfflineMigration);
+  else raw.exec(hawalaOfflineSchema!);
   if (schemaVersion < 58)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(inventoryMigration);
   else raw.exec(inventorySchema!);
@@ -315,6 +321,7 @@ CREATE INDEX idx_tally_notes_relationship ON tally_notes(vault_id,relationship_i
         "./bill-rollback": require("../bill-rollback"),
         "./inventory-state": require("../inventory-state"),
         "./cash-book-model": require("../cash-book-model"),
+        "./hawala-model": require("../hawala-model"),
         "./db-backup": {
           PERSONAL_BACKUP_EXPORT: "kaata.personal.export.db",
           PERSONAL_BACKUP_RESTORE_STAGE: "kaata.personal.restore.db",
@@ -599,6 +606,112 @@ async function billPreviews() {
     "owner can review the complete pending bill and posting",
   );
 }
+// A hawala that is still on its way exists nowhere else, so the copy has it.
+// What a phone signed or downloaded stays behind.
+async function unsentHawalas() {
+  const source = fixture("unsent-hawalas", ACCOUNT);
+  source.seed(false);
+  const relationship = randomUUID();
+  source.sql("INSERT INTO relationships VALUES(?,?,'self',NULL)", relationship, VAULT);
+  function record(number: string, status: string, reason: string | null, owner = ACCOUNT) {
+    const id = randomUUID(),
+      entry = randomUUID();
+    source.sql(
+      "INSERT INTO hawala_outbox VALUES(?,?,?,1,?,?,?,?,?,0)",
+      VAULT,
+      id,
+      owner,
+      JSON.stringify({
+        id,
+        number,
+        direction: "sent",
+        origin: "",
+        destination: "Herat",
+        district: "",
+        sender: {
+          name: "Rashid",
+          phone: "",
+          relationship_id: relationship,
+          settlement: "ledger",
+        },
+        recipient: { name: "Karim", phone: "", settlement: "cash" },
+        currency: "AFN",
+        amount_minor: 5000,
+        occurred_at_ms: 1_700_000_000_000,
+      }),
+      JSON.stringify([entry]),
+      status === "uncertain" ? '{"events":[]}' : null,
+      status,
+      reason,
+    );
+    if (status !== "refused")
+      source.sql(
+        "INSERT INTO entries(id,vault_id,relationship_id,hawala_id,note,field_hlcs,amount_afn,is_deleted) VALUES(?,?,?,?,?,?,50,0)",
+        entry,
+        VAULT,
+        relationship,
+        id,
+        number,
+        JSON.stringify({ hawala_pending: { pms: 1, l: 0, did: INSTALL } }),
+      );
+    return id;
+  }
+  record("1", "waiting", null);
+  record("2", "uncertain", null);
+  record("3", "refused", "credit_limit_exceeded");
+  record("4", "waiting", null, OTHER);
+  source.sql("INSERT INTO hawala_journal VALUES(?,?,1,'{}')", VAULT, randomUUID());
+  source.metadata("hawala_cursor:" + VAULT, "7");
+  const bytes = await exported(source);
+  const copy = new Database(Buffer.from(bytes));
+  const query = "SELECT json_extract(input,'$.number') AS number,request,status,reason FROM hawala_outbox ORDER BY 1";
+  try {
+    assert.deepEqual(copy.prepare(query).all(), [
+      { number: "1", request: null, status: "waiting", reason: null },
+      { number: "2", request: null, status: "uncertain", reason: null },
+      { number: "3", request: null, status: "refused", reason: "credit_limit_exceeded" },
+    ]);
+    assert.deepEqual(copy.prepare("SELECT note FROM entries ORDER BY note").pluck().all(), ["1", "2"]);
+    assert.equal(copy.prepare("SELECT count(*) FROM hawala_journal").pluck().get(), 0);
+    assert.equal(
+      copy.prepare("SELECT count(*) FROM app_meta WHERE key LIKE 'hawala_cursor:%'").pluck().get(),
+      0,
+      "A restored phone downloads the whole journal again",
+    );
+  } finally {
+    copy.close();
+  }
+  ok(source.rows("SELECT * FROM entries").length === 3, "the live book keeps every amount");
+  const target = fixture("unsent-hawalas-restored", ACCOUNT);
+  target.seed(false);
+  target.metadata("install_id", TARGET);
+  await target.module.stagePersonalBackupRestore(bytes);
+  ok(await target.boot(), "a backup with unsent hawalas restores");
+  assert.deepEqual(target.rows(query), [
+    { number: "1", request: null, status: "refused", reason: "restored" },
+    { number: "2", request: null, status: "refused", reason: "restored" },
+    { number: "3", request: null, status: "refused", reason: "credit_limit_exceeded" },
+  ]);
+  ok(
+    target.rows("SELECT * FROM entries").length === 0,
+    "they count again only once the server or the person says so",
+  );
+  for (const damage of [
+    "UPDATE hawala_outbox SET account_id='" + OTHER + "'",
+    "UPDATE hawala_outbox SET input='{}'",
+    "UPDATE hawala_outbox SET entries='[\"x\"]'",
+    "UPDATE hawala_outbox SET request='{}'",
+  ]) {
+    const broken = new Database(Buffer.from(bytes));
+    broken.exec(damage);
+    const next = fixture("unsent-hawalas-damaged-" + randomUUID(), ACCOUNT);
+    await errorCode(
+      () => next.module.stagePersonalBackupRestore(new Uint8Array(broken.serialize())),
+      "invalid",
+    );
+    broken.close();
+  }
+}
 async function upgradeMediaQueue() {
   // Portable backups deliberately omit attachments. A device upgrade, on
   // the other hand, must preserve the complete outbox, including retries.
@@ -687,6 +800,7 @@ async function upgradeMediaQueue() {
 async function main() {
   await upgradeMediaQueue();
   await billPreviews();
+  await unsentHawalas();
   const source = fixture("ninja-source");
   source.seed();
   source.metadata("share_lang_pref", "ps");
@@ -1060,6 +1174,11 @@ async function main() {
     await exported(beforeHawalaCashAmounts),
   );
   ok(await restoredLegacyAmounts.boot(), "schema67 restores without cached commission amounts");
+  const beforeOffline = fixture("before-hawala-offline", null, 68);
+  beforeOffline.seed();
+  const afterOffline = fixture("after-hawala-offline");
+  await afterOffline.module.stagePersonalBackupRestore(await exported(beforeOffline));
+  ok(await afterOffline.boot(), "schema68 restores without unsent hawalas");
   const beforeCash = fixture("before-cash", null, 60);
   beforeCash.seed();
   const afterCash = fixture("after-cash");
@@ -1526,6 +1645,9 @@ async function main() {
   for (const statement of [
     "DELETE FROM schema_migrations WHERE name='067_cashbook_exchanges'",
     "DELETE FROM schema_migrations WHERE name='068_hawala_cash_amounts'",
+    "DELETE FROM schema_migrations WHERE name='069_hawala_offline'",
+    "DROP TABLE hawala_outbox",
+    "DROP TABLE hawala_journal",
     "ALTER TABLE book_hawala_cash DROP COLUMN cash_out_minor",
     "DELETE FROM schema_migrations WHERE name='060_receipt_method'",
     "DELETE FROM schema_migrations WHERE name='061_book_cashbook'",

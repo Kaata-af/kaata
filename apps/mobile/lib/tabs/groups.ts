@@ -165,7 +165,8 @@ async function freezeSource<T>(
           vaultId,
           relationshipId,
         );
-        if (pending)
+        const { hasUnsentHawala } = require("../hawala-queue") as typeof import("../hawala-queue");
+        if (pending || (await hasUnsentHawala(db, vaultId, relationshipId)))
           groupError(
             "shared_account_source_unsynced",
             "Sync this contact's recorded tallies before sharing",

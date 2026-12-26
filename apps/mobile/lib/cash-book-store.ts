@@ -24,7 +24,7 @@ import {
 } from "./cash-book-model";
 import { sameCountBasis } from "./cash-count";
 import { getEnabledCurrencies } from "./currency";
-import { hawalaCashSides, type HawalaRecord } from "./hawala-model";
+import { queuedHawalaCash } from "./hawala-queue";
 import type { CostCatalog } from "./sale-cost";
 import { effectiveEntryCurrencySql } from "./currency-scope";
 import { listLedgerCurrencies } from "./db";
@@ -117,66 +117,25 @@ export async function customerFlows(
   );
 }
 
-// Keep just the cash facts of each confirmed revision locally. A revision
-// with no cash still advances the cursor. Names and phones stay out of SQLite.
-export function hawalaCursor(session: SessionSnapshot, vault: string) {
-  return withBookStore(session, vault, "sync", async (db, caps) => {
-    if (!caps.canAccessTransactions) throw denied();
-    const last = await db.getFirstAsync<{ revision: number }>(
-      "SELECT MAX(revision) AS revision FROM book_hawala_cash WHERE vault_id=?",
-      vault,
-    );
-    return last?.revision ?? 0;
-  });
-}
-
-export function receiveHawalaCash(session: SessionSnapshot, vault: string, rows: HawalaRecord[]) {
-  return withBookStore(session, vault, "sync", async (db, caps) => {
-    if (!caps.canAccessTransactions) throw denied();
-    for (const row of rows) {
-      const { cash_in, cash_out } = hawalaCashSides(row);
-      await db.runAsync(
-        `INSERT INTO book_hawala_cash
-        (vault_id,id,revision,number,currency,amount_minor,occurred_at_ms,cash_in,cash_out,
-          cash_in_minor,cash_out_minor)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(vault_id,id) DO UPDATE SET
-          revision=excluded.revision, number=excluded.number, currency=excluded.currency,
-          amount_minor=excluded.amount_minor, occurred_at_ms=excluded.occurred_at_ms,
-          cash_in=excluded.cash_in, cash_out=excluded.cash_out,
-          cash_in_minor=excluded.cash_in_minor, cash_out_minor=excluded.cash_out_minor
-        WHERE excluded.revision>book_hawala_cash.revision`,
-        vault,
-        row.id,
-        row.revision,
-        row.number,
-        row.currency,
-        row.amount_minor,
-        row.occurred_at_ms,
-        Number(cash_in > 0),
-        Number(cash_out > 0),
-        cash_in,
-        cash_out,
-      );
-    }
-  });
-}
-
-export async function hawalaCashCurrencies(db: SQLiteTx, vault: string) {
+// The journal keeps these rows (keepHawalas). A hawala that waits on this phone
+// moves its cash as soon as it is recorded, like the balances.
+export async function hawalaCashCurrencies(db: SQLiteTx, vault: string, owner: string) {
   const rows = await db.getAllAsync<{ currency: string }>(
     "SELECT DISTINCT currency FROM book_hawala_cash WHERE vault_id=? AND (cash_in OR cash_out)",
     vault,
   );
-  return rows.map((r) => r.currency);
+  return [...rows, ...(await queuedHawalaCash(db, vault, owner))].map((r) => r.currency);
 }
 
-export function hawalaCashRows(
+export async function hawalaCashRows(
   db: SQLiteTx,
   vault: string,
+  owner: string,
   currency: string,
   end: number,
   start = 0,
 ) {
-  return db.getAllAsync<HawalaCash>(
+  const saved = await db.getAllAsync<HawalaCash>(
     `SELECT id, number, currency, occurred_at_ms,
       COALESCE(cash_in_minor, CASE WHEN cash_in THEN amount_minor ELSE 0 END) AS cash_in,
       COALESCE(cash_out_minor, CASE WHEN cash_out THEN amount_minor ELSE 0 END) AS cash_out
@@ -187,6 +146,10 @@ export function hawalaCashRows(
     start,
     end,
   );
+  const unsent = (await queuedHawalaCash(db, vault, owner)).filter(
+    (row) => row.currency === currency && row.occurred_at_ms >= start && row.occurred_at_ms < end,
+  );
+  return [...saved, ...unsent];
 }
 
 export function readCashBook(
@@ -218,7 +181,7 @@ async function snapshot(
   const choices = new Set([
     ...enabled,
     ...(await listLedgerCurrencies(vault)).filter(cashCurrency),
-    ...(await hawalaCashCurrencies(db, vault)),
+    ...(await hawalaCashCurrencies(db, vault, caps.owner)),
     ...cashExchangeCurrencies(records, caps.owner),
   ]);
   for (const row of posted) {
@@ -267,7 +230,7 @@ async function snapshot(
     customers,
     tx,
     missing,
-    currency ? await hawalaCashRows(db, vault, currency, end) : [],
+    currency ? await hawalaCashRows(db, vault, caps.owner, currency, end) : [],
     (await getAppMetaInTx(db, exchangeKey(vault))) === "1",
     costs,
   );

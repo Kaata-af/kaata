@@ -104,8 +104,16 @@ async function run() {
   }) as typeof import("../transaction-store");
   let enabled = ["AFN", "XAU"],
     historical = ["USD", "AUM"];
+  const queue = compileUI("../hawala-queue", {
+    ...common,
+    "./hawala-model": require("../hawala-model"),
+    "./currency-scope": require("../currency-scope"),
+    "./hlc": require("../hlc"),
+    "./projection/entries": {},
+  }) as typeof import("../hawala-queue");
   const store = compileUI("../cash-book-store", {
     ...common,
+    "./hawala-queue": queue,
     "./hawala-model": require("../hawala-model"),
     "./transaction-store": tx,
     "./currency": { getEnabledCurrencies: async () => enabled },
@@ -125,6 +133,8 @@ async function run() {
   const save = (day: model.CashDay, opening: number | null, counted: number | null) =>
     change({ day, opening, counted });
   const classify = (row: model.CashMovement, cash: boolean) => change({ row, cash });
+  const receive = (records: Parameters<typeof queue.keepHawalas>[2]) =>
+    db.withTransactionAsync(async () => void (await queue.keepHawalas(db as any, vault, records)));
   const hawala = {
     id: randomUUID(),
     revision: 1,
@@ -147,6 +157,7 @@ async function run() {
   const hawalaCashAmounts = source.match(/async function runMigration068[^`]+`([^`]+)`/)?.[1];
   assert.ok(hawalaCashAmounts);
   sql.exec(hawalaCashAmounts);
+  sql.exec(source.match(/async function runMigration069[^`]+`([^`]+)`/)![1]);
   assert.deepEqual((await read()).currencies, ["AFN", "USD"]);
   assert.equal((await read(date, "XAU")).currency, "AFN");
   assert.equal((await read()).day.received, 2803000n, "v4 flags still read the original amount");
@@ -158,10 +169,8 @@ async function run() {
     number: "2108",
     sender: { ...hawala.sender, relationship_id: randomUUID() },
   };
-  await store.receiveHawalaCash(session, vault, [hawala, mixed]);
-  await store.receiveHawalaCash(session, vault, [hawala, mixed]);
-  assert.equal(await store.hawalaCursor(session, vault), 2);
-  assert.equal(await store.hawalaCursor(session, other), 0);
+  await receive([hawala, mixed]);
+  await receive([hawala, mixed]);
   const drawer = await read();
   assert.equal(drawer.rows.length, 3);
   assert.equal(drawer.day.received, 2803000n);
@@ -170,16 +179,15 @@ async function run() {
   assert.equal(drawer.day.unclassified, 0);
   await assert.rejects(classify(drawer.rows[0], false));
   const corrected = { ...mixed, revision: 3, amount_minor: 2830000 };
-  await store.receiveHawalaCash(session, vault, [corrected]);
-  await store.receiveHawalaCash(session, vault, [mixed]);
+  await receive([corrected]);
+  await receive([mixed]);
   assert.equal((await read()).day.expected, -2830000n);
-  await store.receiveHawalaCash(session, vault, [{ ...corrected, revision: 4, cancelled: true }]);
-  await store.receiveHawalaCash(session, vault, [corrected]);
+  await receive([{ ...corrected, revision: 4, cancelled: true }]);
+  await receive([corrected]);
   assert.equal((await read()).day.expected, 0n);
   assert.equal((await read()).rows.length, 2);
-  await store.receiveHawalaCash(session, vault, [{ ...hawala, revision: 5, cancelled: true }]);
+  await receive([{ ...hawala, revision: 5, cancelled: true }]);
   assert.equal((await read()).rows.length, 0);
-  assert.equal(await store.hawalaCursor(session, vault), 5);
   // Keep both contacts attached through a method switch, a new business
   // day/currency, duplicate delivery and cancellation. Never count a tally
   // reversal as cash in the drawer.
@@ -190,7 +198,7 @@ async function run() {
     sender: { ...mixed.sender, settlement: "cash" as const },
     recipient: { ...mixed.recipient, relationship_id: randomUUID(), settlement: "ledger" as const },
   };
-  await store.receiveHawalaCash(session, vault, [linked, linked]);
+  await receive([linked, linked]);
   const received = await read();
   assert.equal(received.day.expected, 2803000n);
   assert.equal(received.rows.length, 1);
@@ -204,31 +212,30 @@ async function run() {
     amount_minor: 17005,
     occurred_at_ms: end,
   };
-  await store.receiveHawalaCash(session, vault, [paid, linked]);
+  await receive([paid, linked]);
   const tomorrow = transactionDay(end);
   assert.equal((await read()).rows.length, 0);
   assert.equal((await read(date, "USD")).rows.length, 0);
   assert.equal((await read(tomorrow, "USD")).day.expected, -17005n);
   const allCash = { ...paid, revision: 8, sender: linked.sender };
   const deducted = { ...allCash, commission_minor: 5, commission_payer: "recipient" as const };
-  await store.receiveHawalaCash(session, vault, [deducted, paid]);
+  await receive([deducted, paid]);
   const fee = await read(tomorrow, "USD");
   assert.equal(fee.day.received, 17005n);
   assert.equal(fee.day.lent, 17000n);
   assert.equal(fee.day.expected, 5n);
   assert.deepEqual(fee.rows.map((row) => row.amount).sort(), [17000n, 17005n]);
   const separatelyPaid = { ...deducted, revision: 9, commission_payer: "sender" as const };
-  await store.receiveHawalaCash(session, vault, [separatelyPaid, deducted]);
+  await receive([separatelyPaid, deducted]);
   const editedFee = await read(tomorrow, "USD");
   assert.equal(editedFee.day.received, 17010n);
   assert.equal(editedFee.day.lent, 17005n);
   assert.equal(editedFee.day.expected, 5n);
-  await store.receiveHawalaCash(session, vault, [
+  await receive([
     { ...separatelyPaid, revision: 10, cancelled: true },
     paid,
   ]);
   assert.equal((await read(tomorrow, "USD")).rows.length, 0);
-  assert.equal(await store.hawalaCursor(session, vault), 10);
   sql.exec("DELETE FROM book_hawala_cash");
   enabled = ["XAU"];
   historical = ["AGM"];
@@ -611,6 +618,7 @@ async function run() {
     "../transaction-sync",
     {
       ...common,
+      "./hawala-sync": { syncHawalas: async () => {}, hawalaBooksDue: async () => [] },
       "./api": { getBackendUrl: async () => "https://fixture.invalid" },
       "./transaction-store": tx,
       "./cash-book-sync": exchange,

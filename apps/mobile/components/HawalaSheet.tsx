@@ -38,10 +38,14 @@ import {
   nextHawalaNumber,
   sameHawalaCount,
   type HawalaNumbering,
+  type HawalaToNumber,
 } from "../lib/hawala-numbering";
+import { hawalaCounts, type HawalaRow, type HawalaUnsent } from "../lib/hawala-queue";
+import { keepHawala, recordHawala, removeHawala } from "../lib/hawala-sync";
 import {
   HawalaError,
   hawalaHistory,
+  hawalaRefusal,
   prepareHawala,
   reviewHawala,
   submitHawala,
@@ -78,32 +82,38 @@ import { ToastHost, useToast } from "./Toast";
 type Side = "sender" | "recipient";
 type Props = {
   vault: string;
-  entries: HawalaRecord[];
+  entries: HawalaRow[];
+  complete: boolean;
   numbering: HawalaNumbering;
+  repeated: boolean;
   settings: HawalaSettings;
-  initial: "new" | HawalaRecord;
+  initial: "new" | HawalaRow;
   direction: HawalaInput["direction"];
   current: () => boolean;
+  canCreate: boolean;
   canEdit: boolean;
   canCancel: boolean;
   onRefresh: (newer?: HawalaRecord) => void;
   share: (
-    entry: HawalaRecord,
+    entry: HawalaRow,
     app: "whatsapp" | "telegram" | "copy" | "print",
     target?: HawalaWhatsAppTarget,
   ) => void;
   onClose: () => void;
-  onSaved: (record: HawalaRecord) => void;
+  onSaved: (record: HawalaRow) => void;
 };
 
 export function HawalaSheet({
   vault,
   entries,
+  complete,
   numbering,
+  repeated,
   settings,
   initial,
   direction,
   current,
+  canCreate,
   canEdit,
   canCancel,
   onRefresh,
@@ -122,15 +132,13 @@ export function HawalaSheet({
   const toast = useToast();
   const [selectedFormat, setSelectedFormat] = useState<HawalaSettings["format"] | null>(null);
   const format = selectedFormat ?? settings.format;
+  // The highest number here is only the highest one once the journal is whole.
+  const suggest = (hawala: HawalaToNumber) =>
+    complete ? nextHawalaNumber(entries, numbering, hawala) : "";
   const [draft, setDraft] = useState<HawalaDraft>(() => ({
     id: randomUUID(),
     direction,
-    number: nextHawalaNumber(entries, numbering, {
-      direction,
-      sender: {},
-      recipient: {},
-      occurred_at_ms: Date.now(),
-    }),
+    number: suggest({ direction, sender: {}, recipient: {}, occurred_at_ms: Date.now() }),
     origin: "",
     destination: "",
     district: "",
@@ -150,6 +158,9 @@ export function HawalaSheet({
     previous: HawalaRecord;
     action: HawalaChange["action"];
   } | null>(null);
+  // A hawala that the server never took is recorded again as a new one.
+  const [replaces, setReplaces] = useState<HawalaRow | null>(null);
+  const [removing, setRemoving] = useState(false);
   const [reason, setReason] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false);
   const [history, setHistory] = useState<HawalaHistoryRecord[] | null>(null);
@@ -168,14 +179,16 @@ export function HawalaSheet({
   const pending = useRef<Awaited<ReturnType<typeof prepareHawala>> | null>(null);
   const callbacks = useRef({ isCurrent: current, onRefresh });
   callbacks.current = { isCurrent: current, onRefresh };
-  const saved = initial === "new" || intent ? null : initial;
+  const saved = initial === "new" || intent || replaces ? null : initial;
+  const unsent = saved?.unsent;
   const cancel = intent?.action === "cancel";
-  const stale =
-    intent &&
-    (initial === "new" ||
-      initial.cancelled ||
-      intent.previous.revision !== initial.revision ||
-      intent.previous.id !== initial.id);
+  const stale = replaces
+    ? initial === "new" || initial.id !== replaces.id || !changeable(initial.unsent)
+    : intent &&
+      (initial === "new" ||
+        initial.cancelled ||
+        intent.previous.revision !== initial.revision ||
+        intent.previous.id !== initial.id);
   const revoked = intent && !(cancel ? canCancel : canEdit);
   const detail = saved ?? review?.input;
   const live = () => mounted.current && current();
@@ -195,7 +208,7 @@ export function HawalaSheet({
     };
   }, []);
   useEffect(() => {
-    if (!historyOpen || !saved || history?.[0]?.revision === saved.revision) return;
+    if (!historyOpen || !saved || saved.unsent || history?.[0]?.revision === saved.revision) return;
     let stopped = false;
     setHistory(null);
     setError("");
@@ -232,7 +245,7 @@ export function HawalaSheet({
         const preferred = getCurrentCurrencyCode();
         setAccounts(accounts);
         setCurrencies(codes);
-        if (!intent)
+        if (!intent && !replaces)
           setDraft((old) => ({
             ...old,
             currency: codes.includes(preferred) ? preferred : codes[0],
@@ -244,7 +257,17 @@ export function HawalaSheet({
     return () => {
       stopped = true;
     };
-  }, [load, vault, saved, c, transfer, intent, cancel]);
+  }, [load, vault, saved, c, transfer, intent, cancel, replaces]);
+  // The journal can still arrive while the form is open, and so can a hawala
+  // from another device with the suggested number.
+  useEffect(() => {
+    if (initial !== "new" || review || numberTyped.current) return;
+    setDraft((old) => {
+      const number = suggest(old);
+      return number === old.number ? old : { ...old, number };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initial, review, complete, entries, numbering]);
 
   const options = useMemo(() => {
     if (!picking) return [];
@@ -260,6 +283,7 @@ export function HawalaSheet({
   function reset() {
     pending.current = null;
     setIntent(null);
+    setReplaces(null);
     setReason("");
     setReview(null);
     setError("");
@@ -272,15 +296,53 @@ export function HawalaSheet({
   }
 
   function start(action: HawalaChange["action"]) {
-    if (!saved || saved.cancelled || !live() || !(action === "cancel" ? canCancel : canEdit))
+    if (
+      !saved ||
+      saved.unsent ||
+      saved.cancelled ||
+      !live() ||
+      !(action === "cancel" ? canCancel : canEdit)
+    )
       return;
     reset();
     setDraft(hawalaEditDraft(saved, settings.amount_mode ?? "commission"));
     setIntent({ previous: saved, action });
   }
 
+  function recordAgain() {
+    if (!saved || !changeable(unsent) || !canCreate || !live()) return;
+    reset();
+    // The slip may already carry this number.
+    numberTyped.current = true;
+    setDraft({
+      ...hawalaEditDraft(saved, settings.amount_mode ?? "commission"),
+      id: randomUUID(),
+    });
+    setReplaces(saved);
+  }
+
+  async function remove() {
+    setRemoving(false);
+    if (!saved || !changeable(unsent) || writing.current || !live()) return;
+    writing.current = true;
+    setBusy(true);
+    try {
+      await removeHawala(await captureCurrentSession(), vault, saved.id);
+      if (!live()) return;
+      toast.push(c.removed, "success");
+      onClose();
+    } catch (e) {
+      if (!live()) return;
+      toast.push(e instanceof HawalaError ? c[e.code] : c.unsaved, "error");
+      onRefresh();
+    } finally {
+      writing.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+
   function abandon() {
-    if (intent && !pending.current) reset();
+    if ((intent || replaces) && !pending.current) reset();
     else onClose();
   }
 
@@ -307,7 +369,7 @@ export function HawalaSheet({
       // The suggestion follows the direction, the partner and the date until
       // somebody types a number.
       if (!intent && !numberTyped.current && !sameHawalaCount(numbering, old, next))
-        next.number = nextHawalaNumber(entries, numbering, next);
+        next.number = suggest(next);
       return next;
     });
     setError("");
@@ -329,7 +391,8 @@ export function HawalaSheet({
         } catch {
           throw new HawalaError("invalid");
         }
-        if (hawalaNumberUsed(entries, numbering, input)) throw new HawalaError("duplicate");
+        const others = entries.filter((row) => row.id !== replaces?.id);
+        if (hawalaNumberUsed(others, numbering, input)) throw new HawalaError("duplicate");
         const correction = intent
           ? {
               previous: intent.previous,
@@ -346,19 +409,29 @@ export function HawalaSheet({
           vault,
           input,
           correction,
+          replaces ?? undefined,
         );
         if (live()) setReview(snapshot);
         return;
       }
-      if (!pending.current)
-        pending.current = await prepareHawala(await captureCurrentSession(), vault, review);
-      if (!live()) return;
-      const record = await submitHawala(pending.current);
+      const session = await captureCurrentSession();
+      let record: HawalaRow;
+      if (review.correction) {
+        if (!pending.current) pending.current = await prepareHawala(session, vault, review);
+        if (!live()) return;
+        record = await submitHawala(pending.current);
+        // Without this the next sync brings it.
+        await keepHawala(session, vault, record).catch(() => {});
+      } else record = await recordHawala(session, vault, review);
       if (live()) {
         reset();
         onSaved(record);
-        toast.push(cancel ? c.cancelled : intent ? c.edited : c.saved, "success");
+        toast.push(
+          record.unsent ? c.savedHere : cancel ? c.cancelled : intent ? c.edited : c.saved,
+          "success",
+        );
       }
+      if (record.unsent) return;
       // Request fresh passes even when the ledger or cash book is already
       // syncing. A delayed pull cannot undo a confirmed save.
       void syncActiveVaultNow();
@@ -369,7 +442,15 @@ export function HawalaSheet({
       // only the identical signed request or close and check the journal.
       if (e instanceof HawalaError && e.code !== "storage") pending.current = null;
       if (e instanceof HawalaError && e.code === "stale") onRefresh();
-      setError(e instanceof HawalaError ? c[e.code] : c.storage);
+      if (review && !review.correction) {
+        // Nothing is saved, neither here nor on the server. What was typed goes
+        // back into the form, and the next try is another hawala.
+        if (e instanceof HawalaError && e.code !== "unsaved") {
+          setReview(null);
+          setDraft((old) => ({ ...old, id: randomUUID() }));
+        }
+        setError(e instanceof HawalaError ? c[e.code] : c.unsaved);
+      } else setError(e instanceof HawalaError ? c[e.code] : c.storage);
     } finally {
       writing.current = false;
       if (mounted.current) setBusy(false);
@@ -508,9 +589,11 @@ export function HawalaSheet({
           ? c.review
           : cancel
             ? c.cancelHawala
-            : intent
-              ? c.edit
-              : c.new;
+            : replaces?.unsent?.status === "refused"
+              ? c.recordAgain
+              : intent || replaces
+                ? c.edit
+                : c.new;
   const reasonField = intent && (
     <FormField
       label={c.reason}
@@ -558,7 +641,13 @@ export function HawalaSheet({
   return (
     <ProtectedModal
       visible
-      sheet={busy || discard ? "locked" : saved && !historyOpen ? "dismissible" : "guarded"}
+      sheet={
+        busy || discard || removing
+          ? "locked"
+          : saved && !historyOpen
+            ? "dismissible"
+            : "guarded"
+      }
       animationType={reduced ? "none" : "slide"}
       onRequestClose={back}
     >
@@ -616,7 +705,33 @@ export function HawalaSheet({
             )
           ) : detail ? (
             <SheetScrollView key={saved ? "receipt" : "review"} contentContainerStyle={s.form}>
-              {saved && (
+              {unsent && <UnsentNote unsent={unsent} />}
+              {saved && repeated && <Text style={[s.error, dir]}>{c.usedTwiceNote}</Text>}
+              {saved && changeable(unsent) && (
+                <View style={[row, s.row]}>
+                  {canCreate && (
+                    <View style={s.grow}>
+                      <Button
+                        label={unsent?.status === "refused" ? c.recordAgain : c.edit}
+                        icon="create-outline"
+                        variant="secondary"
+                        disabled={busy}
+                        onPress={recordAgain}
+                      />
+                    </View>
+                  )}
+                  <View style={s.grow}>
+                    <Button
+                      label={c.remove}
+                      icon="trash-outline"
+                      variant="secondary"
+                      loading={busy}
+                      onPress={() => setRemoving(true)}
+                    />
+                  </View>
+                </View>
+              )}
+              {saved && !unsent && (
                 <View style={[row, s.row]}>
                   <View style={s.grow}>
                     <Button
@@ -646,7 +761,7 @@ export function HawalaSheet({
                 ) : (
                   <HawalaDetails input={detail} review={review} calendar={settings.calendar} />
                 ))}
-              {!saved?.cancelled && !cancel && (
+              {(!saved || hawalaCounts(saved)) && !cancel && (
                 <>
                   <HawalaSlipOptions kind="format" value={format} onChange={setSelectedFormat} />
                   <Text style={[s.hint, dir]}>
@@ -656,7 +771,7 @@ export function HawalaSheet({
                     <HawalaPngPreview
                       key={JSON.stringify([
                         detail.id,
-                        saved?.revision,
+                        unsent ? "unsent" : saved?.revision,
                         settings.revision,
                         settings.include_contacts,
                       ])}
@@ -676,7 +791,7 @@ export function HawalaSheet({
               )}
               {saved ? (
                 <>
-                  {!saved.cancelled && (
+                  {hawalaCounts(saved) && (
                     <>
                       {format === "text" && (
                         <>
@@ -716,7 +831,7 @@ export function HawalaSheet({
                     </>
                   )}
                   <HawalaDetails input={saved} review={null} calendar={settings.calendar} />
-                  {canCancel && !saved.cancelled && (
+                  {canCancel && !unsent && !saved.cancelled && (
                     <Button
                       label={c.cancelHawala}
                       icon="close-circle-outline"
@@ -861,6 +976,7 @@ export function HawalaSheet({
                   style={LTR_INPUT}
                   autoCorrect={false}
                   maxLength={32}
+                  hint={complete ? undefined : c.numberOffline}
                   onChangeText={(number) => update({ number })}
                 />
                 <FormField
@@ -1010,9 +1126,55 @@ export function HawalaSheet({
           onConfirm={abandon}
           onCancel={() => setDiscard(false)}
         />
+        <ConfirmDialog
+          visible={removing}
+          title={c.removeTitle}
+          description={c.removeBody}
+          destructive
+          confirmLabel={c.remove}
+          cancelLabel={c.cancel}
+          onConfirm={() => void remove()}
+          onCancel={() => setRemoving(false)}
+        />
         <ToastHost />
       </SheetSurface>
     </ProtectedModal>
+  );
+}
+
+// One that may already be on the server can only be corrected there.
+const changeable = (unsent?: HawalaUnsent) => !!unsent && unsent.status !== "uncertain";
+
+function UnsentNote({ unsent: { status, reason, deferred } }: { unsent: HawalaUnsent }) {
+  const c = hawalaCopy[getLocale()];
+  const dir = textDir(useIsRTL());
+  const refused = status === "refused";
+  const held =
+    reason === "transfer_customer_pending"
+      ? c.customerPending
+      : reason === "future_hlc"
+        ? c.wrongClock
+        : reason === "hawala_upgrade_required"
+          ? c.upgrade
+          : "";
+  const notes = refused
+    ? [reason === "restored" ? c.restored : c[hawalaRefusal(reason).code], c.refusedNote]
+    : [
+        held,
+        deferred ? c.deferredNote : c.unsentNote,
+        status === "uncertain" ? c.uncertainNote : "",
+      ];
+  return (
+    <View style={s.message}>
+      <Text accessibilityRole="header" style={[s.label, dir, refused && s.error]}>
+        {refused ? c.refused : c.notSent}
+      </Text>
+      {notes.filter(Boolean).map((note) => (
+        <Text key={note} style={[s.hint, dir]}>
+          {note}
+        </Text>
+      ))}
+    </View>
   );
 }
 

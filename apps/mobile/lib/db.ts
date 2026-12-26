@@ -176,6 +176,7 @@ const MIGRATION_065 = "065_hawalas";
 const MIGRATION_066 = "066_hawala_recovery";
 const MIGRATION_067 = "067_cashbook_exchanges";
 const MIGRATION_068 = "068_hawala_cash_amounts";
+const MIGRATION_069 = "069_hawala_offline";
 
 // Phase 5 mesh: app_meta keys used by the lib/mesh package. They are NOT
 // referenced from db.ts directly — the table itself is the generic key/value
@@ -643,6 +644,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
   if (!applied.has(MIGRATION_066)) await runMigration066(db);
   if (!applied.has(MIGRATION_067)) await runMigration067(db);
   if (!applied.has(MIGRATION_068)) await runMigration068(db);
+  if (!applied.has(MIGRATION_069)) await runMigration069(db);
 }
 
 async function tableExists(db: SQLite.SQLiteDatabase, name: string): Promise<boolean> {
@@ -4274,6 +4276,28 @@ async function runMigration068(db: SQLite.SQLiteDatabase): Promise<void> {
   });
 }
 
+// The journal as the server last sent it, and hawalas that wait to be sent.
+// They stay apart: a downloaded page can never overwrite unsent work, and an
+// unsent row can never move the cursor. See docs/offline.md.
+async function runMigration069(db: SQLite.SQLiteDatabase): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    await db.execAsync(`CREATE TABLE IF NOT EXISTS hawala_journal (
+        vault_id TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL, record TEXT NOT NULL,
+        PRIMARY KEY(vault_id,id));
+      CREATE TABLE IF NOT EXISTS hawala_outbox (
+        vault_id TEXT NOT NULL, id TEXT NOT NULL, account_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL, input TEXT NOT NULL, entries TEXT NOT NULL, request TEXT,
+        status TEXT NOT NULL CHECK(status IN ('waiting','uncertain','refused')),
+        reason TEXT, deferred INTEGER NOT NULL CHECK(deferred IN (0,1)),
+        PRIMARY KEY(vault_id,id));`);
+    await db.runAsync(
+      "INSERT INTO schema_migrations(name,applied_at) VALUES (?,?)",
+      MIGRATION_069,
+      Date.now(),
+    );
+  });
+}
+
 async function runMigration066(db: SQLite.SQLiteDatabase): Promise<void> {
   const { recoverHawalaTallies, recoveryKey } = await import("./hawala-recovery");
   await db.withTransactionAsync(async () => {
@@ -4375,6 +4399,8 @@ export async function resetAllLocalData(opts: { keepLocalBackups?: boolean } = {
     DROP TABLE IF EXISTS book_inventory;
     DROP TABLE IF EXISTS book_cashbook;
     DROP TABLE IF EXISTS book_hawala_cash;
+    DROP TABLE IF EXISTS hawala_journal;
+    DROP TABLE IF EXISTS hawala_outbox;
     DROP TABLE IF EXISTS relationships;
     DROP TABLE IF EXISTS relationships_new;
     DROP TABLE IF EXISTS shop_profile;
@@ -4559,6 +4585,7 @@ export async function isUnregisteredSetupVaultEmpty(vaultId: string): Promise<bo
         AND NOT EXISTS (SELECT 1 FROM book_inventory WHERE vault_id = v.id)
         AND NOT EXISTS (SELECT 1 FROM book_cashbook WHERE vault_id = v.id)
         AND NOT EXISTS (SELECT 1 FROM book_hawala_cash WHERE vault_id = v.id)
+        AND NOT EXISTS (SELECT 1 FROM hawala_outbox WHERE vault_id = v.id)
         AND NOT EXISTS (
           SELECT 1 FROM event_log WHERE vault_id = v.id AND event_type NOT IN (
             'shop_profile_updated', 'vault_setting_set', 'vault_member_added', 'vault_device_added'

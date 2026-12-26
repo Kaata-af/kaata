@@ -122,6 +122,7 @@ const admission = compile("../credit-admission", (name) =>
 );
 const authored: any[] = [];
 const eventLog = compile("../event-log", (name) => {
+  if (name === "./hawala-queue") return { assertNoUnsentHawala: async () => {} };
   if (name === "expo-crypto") return { randomUUID };
   if (name === "./db-tx") return dbTx;
   if (name === "./projection")

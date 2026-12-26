@@ -269,6 +269,7 @@ export async function fixture() {
     "./currency-catalog": require("../currency-catalog"),
   });
   const eventLog = compileUI("../event-log", {
+    "./hawala-queue": { assertNoUnsentHawala: async () => {} },
     "./transaction-model": require("../transaction-model"),
     "expo-crypto": crypto,
     "./db-tx": dbTx,

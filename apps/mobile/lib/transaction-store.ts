@@ -19,7 +19,7 @@ import { hasGold } from "./pro";
 import { isMetal } from "./receipt-method";
 import type { MediaDraft } from "./tally-media";
 import { readCurrentTallyNoteRole } from "./tally-note-policy";
-import { canAccessTransactions } from "./transaction-access";
+import { canAccessTransactions, grantKey, grantLasts } from "./transaction-access";
 import { getInventoryAccess } from "./inventory-access";
 import {
   changeTransaction,
@@ -86,7 +86,12 @@ export async function bookAccess(
   // A full seat without the cashbook grant only receives current role limits
   // through inventory. Never use that response to authorize the cashbook.
   const inventoryLimits = await getAppMetaInTx(db, stockPermissionsKey(vault, owner));
-  const access = canAccessTransactions(session, vault, role === "owner");
+  const access = canAccessTransactions(
+    session,
+    vault,
+    role === "owner",
+    grantLasts(await getAppMetaInTx(db, grantKey(vault, owner))),
+  );
   const cached = access ? financialLimits : (inventoryLimits ?? financialLimits);
   const may = (action: VaultAction) =>
     canPerformAction(role, action) &&
@@ -458,10 +463,28 @@ export function updateTransactionCostVisibility(session: SessionSnapshot, vault:
 
 // A verified full seat without cashbook permission can still use the
 // dashboard, transfers and inventory after a previous ledger restriction.
-export function setBookDenied(session: SessionSnapshot, vault: string, denied: boolean) {
-  return store(session, vault, "sync", async (db, caps) => {
+export async function setBookDenied(session: SessionSnapshot, vault: string, denied: boolean) {
+  await store(session, vault, "sync", async (db, caps) => {
     if (denied) await setAppMetaInTx(db, deniedKey(vault, caps.owner), "1");
     else await db.runAsync("DELETE FROM app_meta WHERE key=?", deniedKey(vault, caps.owner));
+    await db.runAsync("DELETE FROM app_meta WHERE key=?", grantKey(vault, caps.owner));
+    // The journal holds names and phone numbers of people who are not customers.
+    const { forgetHawalas } = require("./hawala-queue") as typeof import("./hawala-queue");
+    await forgetHawalas(db, vault, caps.owner, !denied);
+  });
+  notifyLedger(vault);
+}
+
+/** Forget grants for kaatas that the server no longer lists as readable. */
+export async function keepBookGrants(session: SessionSnapshot, readable: string[]) {
+  if (!session.accountId) return;
+  await applyForCurrentSession(session, async () => {
+    const db = await getDb();
+    await db.runAsync(
+      `DELETE FROM app_meta WHERE key LIKE ? AND key NOT IN (SELECT value FROM json_each(?))`,
+      grantKey("%", session.accountId!),
+      JSON.stringify(readable.map((vault) => grantKey(vault, session.accountId!))),
+    );
   });
 }
 
@@ -483,6 +506,8 @@ export async function receiveTransactions(
       await db.runAsync("DELETE FROM app_meta WHERE key=?", deniedKey(vault, caps.owner));
       await db.runAsync("DELETE FROM app_meta WHERE key=?", stockKey(vault, caps.owner));
       await setAppMetaInTx(db, permissionsKey(vault, caps.owner), permissions.join(","));
+      if (!caps.isOwner)
+        await setAppMetaInTx(db, grantKey(vault, caps.owner), String(Date.now()));
     }
     if (!records.length) return caps.isOwner;
     const rows = await db.getAllAsync<StoredTransaction>(

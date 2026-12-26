@@ -335,18 +335,21 @@ async function exchange(vault: string, includeCash: boolean, includeInventory: b
       if (err.status === 409 || err.status === 403) await pull(session, vault);
     }
   }
+  // Every pass brings the journal along, so it also opens without internet.
+  let hawalaFailure: unknown;
+  if (access.supportsHawalas) {
+    try {
+      const { syncHawalas } = require("./hawala-sync") as typeof import("./hawala-sync");
+      await syncHawalas(session, vault);
+    } catch (err) {
+      hawalaFailure = err;
+    }
+  }
   if (includeCash) {
     if (!access.supportsCash) throw new Error("Cash book sync unavailable");
     const { exchangeCash } = require("./cash-book-sync") as typeof import("./cash-book-sync");
     const check = beginTransactionCheck();
     try {
-      if (access.supportsHawalas) {
-        const { listHawalas } = require("./hawalas") as typeof import("./hawalas");
-        const { hawalaCursor, receiveHawalaCash } =
-          require("./cash-book-store") as typeof import("./cash-book-store");
-        const { records } = await listHawalas(session, vault, await hawalaCursor(session, vault));
-        if (records.length) await receiveHawalaCash(session, vault, records);
-      }
       await exchangeCash(session, vault, (suffix, body) =>
         request(session, vault, suffix, body, "cashbook"),
       );
@@ -363,6 +366,8 @@ async function exchange(vault: string, includeCash: boolean, includeInventory: b
   }
   notifyTransactions(vault);
   if (inventoryFailure) throw inventoryFailure;
+  // The hawala page reports its own problems. The cash book counts hawalas.
+  if (hawalaFailure && includeCash) throw hawalaFailure;
 }
 
 const active = new Map<string, Promise<void>>();
@@ -419,7 +424,7 @@ export function syncTransactions(
 
 // Retry pending writes even after leaving the page. Also seed a newly opened
 // book and occasionally catch up if the user missed a live notification.
-export async function flushTransactions(checkBook: string | null = null) {
+export async function flushTransactions(checkBook: string | null = null, asked = false) {
   const session = await captureCurrentSession();
   if (!session.jwt || !session.accountId) return;
   const db = await getDb();
@@ -441,6 +446,10 @@ export async function flushTransactions(checkBook: string | null = null) {
     ).map((row) => row.vault_id),
   );
   for (const id of cash) queue.add(id);
+  const { hawalaBooksDue, retryHawalas } =
+    require("./hawala-sync") as typeof import("./hawala-sync");
+  if (asked) retryHawalas();
+  for (const id of await hawalaBooksDue(db, session.accountId)) queue.add(id);
   if (checkBook) queue.add(checkBook);
   for (const vault_id of queue) {
     if (isLimitedVault(vault_id) || active.has(vault_id)) continue;

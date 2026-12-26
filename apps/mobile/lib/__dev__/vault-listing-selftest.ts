@@ -35,6 +35,7 @@ async function checkListings() {
   let requests = 0;
   const applied: VaultListing[][] = [];
   const limited: VaultListing[][] = [];
+  const kept: string[][] = [];
   const api = compileUI(
     "../vault-api",
     {
@@ -58,6 +59,12 @@ async function checkListings() {
           applied.push(rows),
       },
       "./inventory-access": inventory,
+      "./transaction-store": {
+        keepBookGrants: async (expected: SessionSnapshot, vaults: string[]) => {
+          assert.equal(expected, session);
+          kept.push(vaults);
+        },
+      },
     },
     {
       fetch: async (url: string, options: RequestInit) => {
@@ -77,6 +84,11 @@ async function checkListings() {
     },
   ) as typeof import("../vault-api");
 
+  const granted = { ...editor, vault_id: randomUUID(), can_access_transactions: true };
+  body = { vaults: [live, granted, { ...granted, archived_at_ms: 1800000000000 }] };
+  await api.listVaults(session);
+  assert.deepEqual(kept, [[granted.vault_id]], "only a listed grant opens the cash book offline");
+  applied.length = limited.length = 0;
   body = { vaults: [live, archived, online, editor] };
   assert.deepEqual(await api.listVaults(session), [live, archived, online, editor]);
   assert.deepEqual(applied, [[live, archived, online, editor]]);
@@ -112,6 +124,7 @@ async function checkListings() {
     await assert.rejects(api.listVaults(session), /Invalid vault listing/);
     assert.deepEqual(applied[applied.length - 1], [], "Invalid rows cannot grant access");
     assert.equal(limited.length, 2, "Bad responses never replace online seats");
+    assert.equal(kept.length, 4, "Bad responses never end an offline grant");
     assert.equal(inventory.getInventoryAccess(session, editor.vault_id, false), "hidden");
   }
   body = { vaults: [] };

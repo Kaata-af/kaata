@@ -181,6 +181,7 @@ async function run() {
     "./vault-roles": require("../vault-roles"),
   });
   const cashStore = compileUI("../cash-book-store", {
+    "./hawala-queue": { queuedHawalaCash: async () => [] },
     "./hawala-model": require("../hawala-model"),
     "expo-crypto": { randomUUID },
     "./money": require("../money"),

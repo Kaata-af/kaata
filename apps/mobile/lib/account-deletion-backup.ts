@@ -1,6 +1,7 @@
 // A delete request must not erase financial edits which never reached the cloud.
 // Use the normal signed sync path; do not manufacture a replacement snapshot.
-export type DeletionCleanupBaseline = { events: string; tabs: string };
+// `books` is what the server could not take before the deletion was confirmed.
+export type DeletionCleanupBaseline = { events: string; tabs: string; books?: string };
 
 // Only fingerprints are persisted; never duplicate financial notes in keychain.
 // A missing table is possible after an interrupted, confirmed local reset.
@@ -14,6 +15,93 @@ async function deletionRows<T>(sql: string): Promise<T[] | null> {
   }
 }
 
+async function fingerprint(values: unknown[] | null): Promise<string | null> {
+  if (values === null) return null;
+  if (!values.length) return "none";
+  const Crypto = await import("expo-crypto");
+  return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, JSON.stringify(values));
+}
+
+// Sales, stock, the cash book and hawalas never enter the event log. Each has
+// its own queue, and a phone used for cash sales alone has only these.
+const BOOK_QUEUES = {
+  sales:
+    "SELECT vault_id,account_id,id,pending AS work,problem IS NOT NULL AS refused FROM book_transactions WHERE pending IS NOT NULL ORDER BY vault_id,id",
+  stock:
+    "SELECT vault_id,account_id,kind||':'||id AS id,pending AS work,problem IS NOT NULL AS refused FROM book_inventory WHERE pending IS NOT NULL ORDER BY vault_id,kind,id",
+  cash: "SELECT vault_id,account_id,kind||':'||id AS id,pending AS work,problem IS NOT NULL AS refused FROM book_cashbook WHERE pending IS NOT NULL ORDER BY vault_id,kind,id",
+  hawala:
+    "SELECT vault_id,account_id,id,input AS work,status='refused' AS refused FROM hawala_outbox ORDER BY vault_id,id",
+};
+type BookWork = {
+  book: keyof typeof BOOK_QUEUES;
+  vault_id: string;
+  account_id: string;
+  id: string;
+  work: string;
+  refused: number;
+};
+async function bookWork(): Promise<BookWork[]> {
+  const work: BookWork[] = [];
+  for (const [book, sql] of Object.entries(BOOK_QUEUES)) {
+    const rows = await deletionRows<Omit<BookWork, "book">>(sql);
+    for (const row of rows ?? []) work.push({ ...row, book: book as BookWork["book"] });
+  }
+  return work;
+}
+const bookFingerprint = async () =>
+  (await fingerprint(
+    (await bookWork()).map((row) => [row.book, row.vault_id, row.id, row.work]),
+  )) as string;
+
+/** Send what these books still hold. What no server would take from this
+ * account cannot hold the deletion: refused work, a kaata or a book it lost,
+ * stock without Gold, and drafts of an account that signed in here before. */
+async function backUpBooks(): Promise<string> {
+  const { getSessionAccountIdSync } = await import("./db-tx");
+  const account = getSessionAccountIdSync();
+  const waiting = async () => {
+    const rows = (await bookWork()).filter(
+      (row) => !row.refused && (!row.account_id || row.account_id === account),
+    );
+    const unreachable = await unreachableVaults([...new Set(rows.map((row) => row.vault_id))]);
+    return rows.filter((row) => !unreachable.has(row.vault_id));
+  };
+  const before = await waiting();
+  if (before.length) {
+    const { syncTransactions } = await import("./transaction-sync");
+    const { retryHawalas } = await import("./hawala-sync");
+    retryHawalas();
+    for (const vault of new Set(before.map((row) => row.vault_id)))
+      await syncTransactions(
+        vault,
+        before.some((row) => row.vault_id === vault && row.book === "cash"),
+      );
+    const left = await waiting();
+    if (left.length) {
+      const [{ captureCurrentSession }, { withBookStore }] = await Promise.all([
+        import("./auth"),
+        import("./transaction-store"),
+      ]);
+      const session = await captureCurrentSession();
+      for (const vault of new Set(left.map((row) => row.vault_id))) {
+        const access = await withBookStore(session, vault, "sync", async (_, caps) => caps).catch(
+          () => null,
+        );
+        const sendable = left.some(
+          (row) =>
+            row.vault_id === vault &&
+            (row.book === "stock"
+              ? access?.canUseInventory || access?.canManageInventory
+              : access?.canAccessTransactions),
+        );
+        if (sendable) throw new Error("account_delete_backup_incomplete");
+      }
+    }
+  }
+  return bookFingerprint();
+}
+
 async function refusedFingerprints(): Promise<{ events: string | null; tabs: string | null }> {
   const { isUserLedgerEventType } = await import("./events");
   const events = await deletionRows<{ event_id: string; event_type: string; payload_json: string }>(
@@ -24,12 +112,6 @@ async function refusedFingerprints(): Promise<{ events: string | null; tabs: str
   const tabs = await deletionRows<{ id: string; op: string; payload: string }>(
     "SELECT id,op,payload FROM tab_failed_ops ORDER BY id",
   );
-  async function fingerprint(values: unknown[] | null): Promise<string | null> {
-    if (values === null) return null;
-    if (!values.length) return "none";
-    const Crypto = await import("expo-crypto");
-    return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, JSON.stringify(values));
-  }
   return {
     events: await fingerprint(
       events
@@ -117,13 +199,16 @@ export async function assertAccountDeletionCleanupSafe(
   const current = await refusedFingerprints();
   if (
     (current.events !== null && current.events !== (baseline?.events ?? "none")) ||
-    (current.tabs !== null && current.tabs !== (baseline?.tabs ?? "none"))
+    (current.tabs !== null && current.tabs !== (baseline?.tabs ?? "none")) ||
+    (await bookFingerprint()) !== (baseline?.books ?? "none")
   ) {
     throw new Error("account_delete_late_edits");
   }
 }
 
-export async function prepareAccountDeletionBackup(): Promise<void> {
+/** Returns the fingerprint of the sales, stock, cash and hawala work that stays
+ * here because the server will not take it. */
+export async function prepareAccountDeletionBackup(): Promise<string> {
   const [{ getDb }, { syncOnce }, { reconcileVaultRegistrations }] = await Promise.all([
     import("./db-tx"),
     import("./sync"),
@@ -179,6 +264,7 @@ export async function prepareAccountDeletionBackup(): Promise<void> {
     "SELECT COUNT(*) AS n FROM customer_credit_limit_notifications WHERE sync_pending<>0",
   );
   if ((limitNotifications?.[0]?.n ?? 0) > 0) throw new Error("account_delete_backup_incomplete");
+  return backUpBooks();
 }
 
 export async function drainDeletionBackup(deps: {

@@ -176,6 +176,21 @@ export function nextHawalaNumber(
   }
 }
 
+// Two devices without internet can hand out the same number. Both slips are
+// printed by then, so the journal keeps them and points at them.
+export function repeatedHawalaNumbers(rows: HawalaRecord[], rule: HawalaNumbering) {
+  const count = rule.count === "partner" ? "partner" : "direction";
+  const numbers = new Map<string, HawalaRecord[]>();
+  for (const row of rows)
+    if (!row.cancelled) numbers.set(row.number, [...(numbers.get(row.number) ?? []), row]);
+  const repeated = new Set<string>();
+  for (const same of numbers.values())
+    for (const row of same)
+      if (same.some((other) => other !== row && sharesCount(count, other, row)))
+        repeated.add(row.id);
+  return repeated;
+}
+
 // A number can be used once in each direction, or once with each partner in a
 // kaata that counts that way. The server makes the same check, and it lets a
 // correction keep the number it already has.

@@ -261,6 +261,9 @@ const MEMBER_CREDIT_DDL =
     dbSource,
   )?.[1];
 assert.ok(MEMBER_CREDIT_DDL, "migration040 member credit exceptions");
+const MIGRATION_069_DDL =
+  /execAsync\(`([^`]*CREATE TABLE IF NOT EXISTS hawala_outbox[^`]*)`\)/.exec(dbSource)?.[1];
+assert.ok(MIGRATION_069_DDL, "migration069 keeps hawalas that wait to be sent");
 
 const VAULT = "fixture-vault";
 const SELF = "fixture-self";
@@ -329,6 +332,7 @@ async function openFixture(): Promise<void> {
     ${EDITOR_LIMIT_DDL!.replace("${table}", "kaata_credit_defaults")};
     ${CREDIT_BASELINES_DDL}
     ${MEMBER_CREDIT_DDL}
+    ${MIGRATION_069_DDL}
     INSERT INTO vaults(id,currency) VALUES ('${VAULT}', 'AFN');
     INSERT INTO users VALUES ('${SELF}', '+93700111222', 'Synthetic Owner', 1, NULL, NULL, 1, 1, NULL, NULL);
     INSERT INTO users VALUES ('${CONTACT}', '+93700333444', 'Synthetic Contact', 0, NULL, NULL, 1, 1, NULL, NULL);

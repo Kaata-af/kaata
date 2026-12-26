@@ -606,8 +606,9 @@ export function startSyncScheduler({ accountId }: StartSyncSchedulerOpts): () =>
       const book = getActiveVaultIdSyncMaybe();
       const checkBook = book !== checkedTransactionBook || verifyConvergence || waiters.length > 0;
       checkedTransactionBook = book;
+      const asked = waiters.length > 0;
       void import("../transaction-sync")
-        .then(({ flushTransactions }) => flushTransactions(checkBook ? book : null))
+        .then(({ flushTransactions }) => flushTransactions(checkBook ? book : null, asked))
         .catch(() => {});
       if (result.rejected > 0) refreshResult = "failed";
       else if (result.pendingApply || result.pendingUpload) refreshResult = "pending";

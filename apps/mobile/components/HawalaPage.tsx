@@ -33,16 +33,24 @@ import {
   hawalaSettlement,
   hawalaTotals,
   hawalaWhatsAppPhone,
-  mergeHawalaHeads,
   type HawalaRecord,
   type HawalaSettings,
   type HawalaWhatsAppTarget,
 } from "../lib/hawala-model";
-import { usualHawalaNumbering } from "../lib/hawala-numbering";
-import { HawalaError, hawalaHistory, listHawalas, readHawalaSettings } from "../lib/hawalas";
+import { repeatedHawalaNumbers, usualHawalaNumbering } from "../lib/hawala-numbering";
+import { hawalaCounts, type HawalaRow } from "../lib/hawala-queue";
+import {
+  keepHawala,
+  keepHawalaSettings,
+  readJournal,
+  retryHawalas,
+  syncHawalas,
+} from "../lib/hawala-sync";
+import { HawalaError, hawalaHistory } from "../lib/hawalas";
 import { getLocale, t } from "../lib/i18n";
 import { datePresetRange } from "../lib/tally-date-filter";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
+import { subscribeTransactions } from "../lib/transaction-sync";
 import { formatTransactionAmount as money } from "../lib/transaction-view";
 import type { useTransactions } from "../lib/transactions";
 import { Button } from "./Button";
@@ -51,6 +59,7 @@ import { FormField } from "./FormField";
 import { HawalaSheet } from "./HawalaSheet";
 import { HawalaSettingsSheet } from "./HawalaSettingsSheet";
 import type { DockScroll } from "./HomeTabBar";
+import { LoadingIndicator } from "./LoadingIndicator";
 import { LoadingSkeleton } from "./LoadingSkeleton";
 import { OptionSheet } from "./OptionSheet";
 import { useToast } from "./Toast";
@@ -131,12 +140,15 @@ function Journal({
   const toast = useToast();
   const active = useIsFocused() && (!!standalone || !!onEditorChange || !!linked);
   const linkedId = linked?.id;
-  const [entries, setEntries] = useState<HawalaRecord[] | null>(null);
+  const [entries, setEntries] = useState<HawalaRow[] | null>(null);
   const heads = useRef(entries);
   heads.current = entries;
   const [numbering, setNumbering] = useState(usualHawalaNumbering);
+  // Without the whole journal nobody knows the next number.
+  const [complete, setComplete] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState("");
   const [direction, setDirection] = useState<"all" | HawalaRecord["direction"]>("all");
   const [period, setPeriod] = useState<TransactionPeriod>("all");
@@ -151,65 +163,92 @@ function Journal({
   };
   const [selection, setSelection] = useState<string | null>(null);
   const editor =
-    selection === "new" ? "new" : entries?.find((e) => e.id === (linkedId ?? selection));
+    selection === "new" ? "new" : entries?.find((e) => e.id === (selection ?? linkedId));
   const latest = useRef(book);
   latest.current = book;
   const generation = useRef(0);
-  const cursor = useRef(0);
+  const reads = useRef(0);
   const sharing = useRef(false);
-  const reload = useCallback(async () => {
-    const run = ++generation.current;
-    setLoading(true);
+  // What this phone has. It never waits for the internet.
+  const read = useCallback(async () => {
+    const run = ++reads.current;
     try {
-      const session = await captureCurrentSession();
-      const [{ records, numbering }, preferences] = await Promise.all([
-        linkedId
-          ? hawalaHistory(session, vault, linkedId).then((rows) => ({
-              records: [hawalaRecord(rows.at(-1))],
-              numbering: null,
-            }))
-          : listHawalas(session, vault, cursor.current),
-        readHawalaSettings(session, vault, fallback).catch((error) => {
-          if (error instanceof HawalaError && (error.code === "access" || error.code === "upgrade"))
-            throw error;
-          return null;
-        }),
-      ]);
-      if (run !== generation.current || !latest.current.isCurrent()) return;
-      cursor.current = records.at(-1)?.revision ?? cursor.current;
-      setEntries((old) => merge(old, records));
-      if (numbering) setNumbering(numbering);
-      if (preferences) {
-        setSettings((old) => (preferences.revision >= old.revision ? preferences : old));
-      } else {
-        // Never guess that a user opted into sending contact details.
-        setSettings((old) => ({ ...old, include_contacts: false, format: "image" }));
+      const journal = await readJournal(await captureCurrentSession(), vault);
+      if (run !== reads.current || !latest.current.isCurrent()) return;
+      setEntries((old) => arrange(old, journal.rows));
+      setComplete(journal.complete);
+      setNumbering(journal.numbering ?? usualHawalaNumbering);
+      // Until the settings arrive, nobody has agreed to send contact details.
+      if (journal.settings) {
+        const saved = hawalaSettings(journal.settings, fallback);
+        setSettings((old) =>
+          saved.revision < old.revision || JSON.stringify(saved) === JSON.stringify(old)
+            ? old
+            : saved,
+        );
       }
-      setError(preferences ? "" : c.settingsFailed);
+      return journal.rows;
     } catch (error) {
-      if (generation.current !== run) return;
-      if (error instanceof HawalaError && error.code === "access") {
-        cursor.current = 0;
-        setEntries(null);
-        setSelection(null);
-        setSettingsOpen(false);
-      }
-      setError(error instanceof HawalaError && error.code === "upgrade" ? c.upgrade : c.failed);
-    } finally {
-      if (generation.current === run) setLoading(false);
+      if (run !== reads.current) return;
+      if (error instanceof HawalaError && error.code === "access") clear();
+      setError(c.failed);
     }
-  }, [vault, linkedId, c, fallback]);
+  }, [vault, c, fallback]);
+  function clear() {
+    setEntries(null);
+    setSelection(null);
+    setSettingsOpen(false);
+  }
+  const reload = useCallback(
+    async (manual = false) => {
+      const run = ++generation.current;
+      const live = () => run === generation.current && latest.current.isCurrent();
+      setLoading(true);
+      setRefreshing(manual);
+      try {
+        const known = await read();
+        const session = await captureCurrentSession();
+        // A hawala opened from a tally may be older than the journal here.
+        if (linkedId && known && !known.some((row) => row.id === linkedId)) {
+          const versions = await hawalaHistory(session, vault, linkedId);
+          if (!live()) return;
+          await keepHawala(session, vault, hawalaRecord(versions.at(-1)));
+        }
+        if (!live()) return;
+        if (manual) retryHawalas();
+        await syncHawalas(session, vault, { settings: true });
+        if (live()) setError("");
+      } catch (error) {
+        if (!live()) return;
+        const code = error instanceof HawalaError ? error.code : null;
+        if (code === "access") clear();
+        setError(code === "upgrade" ? c.upgrade : code === "access" ? c.failed : c.offline);
+      } finally {
+        if (live()) await read();
+        if (run === generation.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [vault, linkedId, c, read],
+  );
   useEffect(() => {
     if (!active) return;
     void reload();
+    const stop = subscribeTransactions((id, change) => {
+      if (id === vault && change === "data") void read();
+    });
     const listener = AppState.addEventListener("change", (state) => {
       if (state === "active") void reload();
     });
     return () => {
       generation.current++;
+      reads.current++;
+      stop();
       listener.remove();
     };
-  }, [active, reload]);
+  }, [active, vault, read, reload]);
   useEffect(() => {
     if (editor === "new" && !book.canCreate) setSelection(null);
   }, [editor, book.canCreate]);
@@ -229,11 +268,19 @@ function Journal({
       typeof period === "object" ? period : datePresetRange(period, Date.now(), calendar);
     return filtered.filter((r) => r.occurred_at_ms >= range.start && r.occurred_at_ms < range.end);
   }, [entries, query, route, direction, calendar, period, method]);
-  const totals = useMemo(() => hawalaTotals(matches), [matches]);
+  const totals = useMemo(() => hawalaTotals(matches.filter(hawalaCounts)), [matches]);
+  const repeated = useMemo(
+    () =>
+      repeatedHawalaNumbers(
+        (entries ?? []).filter((row) => row.unsent?.status !== "refused"),
+        numbering,
+      ),
+    [entries, numbering],
+  );
   const showCommission = totals.some((total) => total.commission > 0n);
 
   async function share(
-    entry: HawalaRecord,
+    entry: HawalaRow,
     app: "whatsapp" | "telegram" | "copy" | "print",
     target: HawalaWhatsAppTarget = "recipient",
   ) {
@@ -241,9 +288,9 @@ function Journal({
       active &&
       latest.current.isCurrent() &&
       currentSettings.current === settings &&
-      !entry.cancelled &&
+      hawalaCounts(entry) &&
       heads.current?.some(
-        (row) => row.id === entry.id && row.revision === entry.revision && !row.cancelled,
+        (row) => row.id === entry.id && row.revision === entry.revision && hawalaCounts(row),
       );
     if (!valid() || sharing.current) return;
     sharing.current = true;
@@ -275,17 +322,21 @@ function Journal({
       sharing.current = false;
     }
   }
-  function open(item: "new" | HawalaRecord) {
+  const keepSettings = (value: HawalaSettings) =>
+    void captureCurrentSession()
+      .then((session) => keepHawalaSettings(session, vault, value))
+      .catch(() => {});
+  function open(item: "new" | HawalaRow) {
     if (!active || !book.isCurrent() || (item === "new" && !book.canCreate)) return;
     Keyboard.dismiss();
     setSelection(item === "new" ? item : item.id);
   }
-  if (!entries)
+  if (!entries || (linked && !editor))
     return error ? (
       <EmptyState
-        title={error}
+        title={linked && error === c.offline ? c.failed : error}
         isRTL={rtl}
-        action={<Button label={c.retry} loading={loading} onPress={reload} />}
+        action={<Button label={c.retry} loading={loading} onPress={() => reload(true)} />}
       />
     ) : (
       <LoadingSkeleton variant="books" style={s.grow} />
@@ -295,16 +346,22 @@ function Journal({
       <HawalaSheet
         vault={vault}
         entries={entries}
+        complete={complete}
         numbering={numbering}
+        repeated={editor !== "new" && repeated.has(editor.id)}
         settings={settings}
         initial={editor}
         direction={direction === "received" ? direction : "sent"}
+        canCreate={book.canCreate}
         canEdit={book.canCreate && book.canEdit}
         canCancel={book.canCreate && book.canDelete}
         share={share}
         onRefresh={(newer) => {
-          if (newer) setEntries((old) => merge(old, [newer]));
-          void reload();
+          void (async () => {
+            if (newer) await keepHawala(await captureCurrentSession(), vault, newer);
+          })()
+            .catch(() => {})
+            .then(() => reload());
         }}
         onClose={() => {
           if (linked) return linked.close();
@@ -313,7 +370,9 @@ function Journal({
         }}
         current={book.isCurrent}
         onSaved={(saved) => {
-          setEntries((old) => merge(old, [saved]));
+          setEntries((old) =>
+            arrange(old, [...(old ?? []).filter((row) => row.id !== saved.id), saved]),
+          );
           setSelection(saved.id);
           void reload();
         }}
@@ -326,8 +385,8 @@ function Journal({
         {...dockScroll}
         data={matches}
         keyExtractor={(entry) => entry.id}
-        refreshing={loading}
-        onRefresh={reload}
+        refreshing={refreshing}
+        onRefresh={() => reload(true)}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         contentContainerStyle={{ padding: space.lg, paddingBottom: bottomClearance + space.lg }}
@@ -349,7 +408,15 @@ function Journal({
               </Pressable>
               {book.canCreate && <Button icon="add" label={c.new} onPress={() => open("new")} />}
             </View>
-            {error && <Button label={error} icon="refresh" variant="secondary" onPress={reload} />}
+            {!!error && (
+              <Button
+                label={error}
+                icon="refresh"
+                variant="secondary"
+                loading={loading}
+                onPress={() => reload(true)}
+              />
+            )}
             {entries.length > 0 && (
               <>
                 <FormField
@@ -422,15 +489,25 @@ function Journal({
           </View>
         }
         ListEmptyComponent={
-          <EmptyState
-            title={entries.length ? c.noMatches : c.empty}
-            subtitle={entries.length ? undefined : c.intro}
-            isRTL={rtl}
-            icon="swap-horizontal-outline"
-          />
+          loading && !complete && !entries.length ? (
+            <LoadingIndicator color={colors.textDefault} style={s.waiting} />
+          ) : (
+            <EmptyState
+              title={entries.length ? c.noMatches : complete ? c.empty : c.notDownloaded}
+              subtitle={entries.length || !complete ? undefined : c.intro}
+              isRTL={rtl}
+              icon="swap-horizontal-outline"
+            />
+          )
         }
         renderItem={({ item }) => {
           const sent = item.direction === "sent";
+          const refused = item.unsent?.status === "refused";
+          const note = item.unsent
+            ? refused
+              ? c.refused
+              : c.notSent
+            : repeated.has(item.id) && c.usedTwice;
           const rowMethod = hawalaMethod(item);
           const phone = hawalaWhatsAppPhone(item.recipient.phone);
           const whatsappLabel = phone
@@ -476,14 +553,25 @@ function Journal({
                     .map(bidiIsolate)
                     .join(" · ")}
                 </Text>
-                <Text style={[s.label, dir, item.cancelled ? s.cancelled : sent ? s.out : s.in]}>
+                <Text
+                  style={[
+                    s.label,
+                    dir,
+                    item.cancelled || refused ? s.cancelled : sent ? s.out : s.in,
+                  ]}
+                >
                   {sent ? "↗ " : "↙ "}
                   {c[item.direction]} · {ltrIsolate(money(item.amount_minor) + " " + item.currency)}
                 </Text>
+                {!!note && (
+                  <Text style={[s.subtle, dir, (refused || !item.unsent) && s.problem]}>
+                    {note}
+                  </Text>
+                )}
               </Pressable>
               {item.cancelled ? (
                 <Text style={[s.subtle, dir]}>{c.cancelled}</Text>
-              ) : settings.format === "image" ? (
+              ) : !hawalaCounts(item) ? null : settings.format === "image" ? (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={c.preview + " · " + c.image + " #" + item.number}
@@ -550,9 +638,13 @@ function Journal({
           initial={settings}
           current={book.isCurrent}
           onClose={() => setSettingsOpen(false)}
-          onConflict={setSettings}
+          onConflict={(newer) => {
+            setSettings(newer);
+            keepSettings(newer);
+          }}
           onSaved={(saved) => {
             setSettings(saved);
+            keepSettings(saved);
             setSettingsOpen(false);
             setError("");
             toast.push(c.settingsSaved, "success");
@@ -563,10 +655,23 @@ function Journal({
   );
 }
 
-function merge(old: HawalaRecord[] | null, incoming: HawalaRecord[]) {
-  return mergeHawalaHeads(old ?? [], incoming).sort(
-    (a, b) => b.occurred_at_ms - a.occurred_at_ms || b.revision - a.revision,
-  );
+// Newest first. A row that didn't change stays the same object, so an open slip
+// isn't drawn again after every sync.
+function arrange(old: HawalaRow[] | null, rows: HawalaRow[]) {
+  const known = new Map(old?.map((row) => [row.id, row]));
+  const next = rows
+    .map((row) => {
+      const same = known.get(row.id);
+      return same &&
+        same.revision === row.revision &&
+        same.occurred_at_ms === row.occurred_at_ms &&
+        JSON.stringify([same.unsent, same.previous_numbers]) ===
+          JSON.stringify([row.unsent, row.previous_numbers])
+        ? same
+        : row;
+    })
+    .sort((a, b) => b.occurred_at_ms - a.occurred_at_ms || b.revision - a.revision);
+  return old && old.length === next.length && next.every((row, i) => row === old[i]) ? old : next;
 }
 
 const s = StyleSheet.create({
@@ -597,6 +702,8 @@ const s = StyleSheet.create({
   },
   label: { ...typography.labelBold, color: colors.textDefault },
   subtle: { ...typography.bodySm, color: colors.textSubtle },
+  problem: { color: colors.payText },
+  waiting: { paddingVertical: space.xl },
   cancelled: { textDecorationLine: "line-through", color: colors.textSubtle },
   amount: { ...typography.numMeta, color: colors.textDefault },
   out: { color: colors.payStrong },

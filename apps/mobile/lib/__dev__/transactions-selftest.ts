@@ -803,8 +803,13 @@ async function main() {
     "./transaction-model": model,
   };
   const inventoryStore = {};
+  const forgotten: unknown[][] = [];
   const store = compileUI("../transaction-store", {
     ...common,
+    "./hawala-queue": {
+      forgetHawalas: async (_: unknown, ...args: unknown[]) => forgotten.push(args),
+    },
+    "./ledger-events": { emitLedgerApplied: () => {} },
     "./inventory-store": inventoryStore,
     "expo-crypto": { randomUUID },
     "./projection": { applyEventMutex: new Mutex() },
@@ -845,6 +850,7 @@ async function main() {
     "../transaction-sync",
     {
       ...common,
+      "./hawala-sync": { syncHawalas: async () => {}, hawalaBooksDue: async () => [] },
       "./api": { getBackendUrl: async () => "https://fixture.invalid" },
       "./transaction-store": store,
       "./inventory-store": stock,
@@ -1139,7 +1145,9 @@ async function main() {
     await assert.rejects(write("delete", (await rows())[0]));
     forbidden = true;
     hiddenStock = { [rice.id]: -500 };
+    forgotten.length = 0;
     await store.setBookDenied(session, vault, true);
+    assert.deepEqual(forgotten, [[vault, session.accountId, false]]);
     await sync.syncTransactions(vault);
     grants.setTransactionAccess(session, vault, older, true, false);
     await assert.rejects(rows());

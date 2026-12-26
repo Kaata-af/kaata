@@ -112,6 +112,7 @@ import {
   type ExportFormat,
   type ExportOptions,
 } from "../../lib/export";
+import { UnsentHawalaError } from "../../lib/hawala-queue";
 import { useLedgerRefresh } from "../../lib/ledger-events";
 import { exportFailureMessage } from "../../lib/export-feedback";
 import {
@@ -1931,6 +1932,8 @@ export default function PersonDetailScreen() {
       } else if (err instanceof SettleNotZeroError) {
         toast.push(t("person.settle.notZero"), "error");
         await load(); // refresh — the balance the user saw was stale
+      } else if (err instanceof UnsentHawalaError) {
+        toast.push(t("person.hawalaUnsent"), "error");
       } else if (err instanceof RoleGateRejectionError) {
         toast.push(t("entry.roleDenied"), "error");
       } else {

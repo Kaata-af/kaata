@@ -867,6 +867,7 @@ const homeModule = compile("../../app/index", {
   ...screenMocks("../"),
   "../components/NotificationDropdown": mockNotificationDropdown(react.useState),
   "../lib/profile-photo": require("../profile-photo"),
+  "../lib/hawala-queue": { UnsentHawalaError: class extends Error {} },
   "../lib/use-session-profile": {
     useSessionProfile: (id: string | null, cached: unknown) => (id ? cached : null),
   },

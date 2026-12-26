@@ -636,6 +636,8 @@ const en = {
   "person.settle.visibility.failed": "Couldn't update the settled list. Try again.",
   "person.settle.failed": "Couldn't settle. Try again.",
   "person.settle.notZero": "Balance must be zero to settle.",
+  "person.hawalaUnsent":
+    "A hawala with this customer isn't sent yet. Connect to the internet and try again.",
   "person.history.show": "{count} settled account(s) · view all",
   "person.history.hide": "Show current account only",
   "home.pinCustomer": "Pin to top",
@@ -3776,6 +3778,8 @@ const fa: Partial<Record<Key, string>> = {
   "person.settle.visibility.failed": "فهرست حساب‌های تصفیه‌شده به‌روز نشد. دوباره تلاش کنید.",
   "person.settle.failed": "تصفیه نشد. دوباره تلاش کنید.",
   "person.settle.notZero": "برای تصفیه، باقی‌مانده باید صفر باشد.",
+  "person.hawalaUnsent":
+    "یک حوالهٔ این مشتری هنوز فرستاده نشده است. به انترنت وصل شوید و دوباره تلاش کنید.",
   "person.history.show": "{count} حساب تصفیه‌شده · دیدن همه",
   "person.history.hide": "فقط حساب جاری",
   "home.pinCustomer": "سنجاق کردن در بالای فهرست",
@@ -7212,6 +7216,8 @@ const ps: Record<Key, string> = {
   "person.settle.visibility.failed": "د تصفیه شویو حسابونو لېست تازه نه شو. بیا هڅه وکړئ.",
   "person.settle.failed": "حساب تصفیه نه شو. بیا هڅه وکړئ.",
   "person.settle.notZero": "د تصفیې لپاره باید پاتې حساب صفر وي.",
+  "person.hawalaUnsent":
+    "د دې پېرېدونکي یوه حواله لا نه ده لېږل شوې. له انټرنېټ سره ونښلئ او بیا هڅه وکړئ.",
   "person.history.show": "{count} تصفیه شوي حسابونه · ټول وګورئ",
   "person.history.hide": "یوازې اوسنی حساب وښایئ",
   "home.pinCustomer": "د لېست په سر کې ټینګول",

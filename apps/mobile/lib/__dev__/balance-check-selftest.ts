@@ -28,6 +28,7 @@ async function dataTest() {
                            unjoined_invitation, closed_at);
     CREATE TABLE tab_entries(tab_id, local_pending, local_action_pending, removal_state, kind, status, voided_by_entry_id);
     CREATE TABLE tab_outbox(tab_id, vault_id);
+    CREATE TABLE hawala_outbox(vault_id, input, status);
     INSERT INTO relationships VALUES ('r','p','v',NULL);
     INSERT INTO vaults VALUES ('v',1,'AFN','AFN');
     INSERT INTO tab_links VALUES ('v','r','tab','USD',1,NULL,0,NULL);
@@ -101,6 +102,16 @@ async function dataTest() {
   sql.exec("UPDATE tab_entries SET removal_state=NULL; UPDATE tab_links SET unjoined_invitation=1");
   assert.deepEqual(await read(), [0n, null, 14001n]);
   sql.exec("UPDATE tab_links SET closed_at=2");
+  assert.deepEqual(await read(), [0n, -29n, 14001n]);
+  // A hawala on its way already moved this phone's balance, not the server's.
+  const party = (settlement?: string) => ({ relationship_id: "r", settlement });
+  const unsent = (input: object) =>
+    sql.prepare("INSERT INTO hawala_outbox VALUES ('v',?,'waiting')").run(JSON.stringify(input));
+  unsent({ currency: "AFN", sender: party("cash"), recipient: {} });
+  assert.deepEqual(await read(), [0n, -29n, 14001n]);
+  unsent({ currency: "AFN", sender: {}, recipient: party() });
+  assert.deepEqual(await read(), [null, -29n, 14001n]);
+  sql.exec("UPDATE hawala_outbox SET status='refused'");
   assert.deepEqual(await read(), [0n, -29n, 14001n]);
   sql.exec("UPDATE tab_links SET last_synced_at=NULL");
   assert.deepEqual(await read(), [0n, null, 14001n]);

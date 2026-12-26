@@ -223,6 +223,13 @@ export async function listVaults(expectedSession?: SessionSnapshot): Promise<Vau
     applyTransactionListings(session, transactionCheck, vaults);
     applyInventoryListings(session, inventoryCheck, vaults);
   });
+  const { keepBookGrants } = await import("./transaction-store");
+  await keepBookGrants(
+    session,
+    vaults
+      .filter((row) => row.archived_at_ms == null && row.can_access_transactions === true)
+      .map((row) => row.vault_id),
+  ).catch(() => {});
   return vaults;
 }
 

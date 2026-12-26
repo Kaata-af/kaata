@@ -31,9 +31,10 @@ import {
   type HawalaSettings,
 } from "./hawala-model";
 import { hawalaNumbering, type HawalaNumbering } from "./hawala-numbering";
+import type { HawalaRow } from "./hawala-queue";
 import { deserializeHLC, serializeHLC, tickLocal } from "./hlc";
 import { getDeviceSigner } from "./mesh/device-key";
-import { fromMinorUnits } from "./money";
+import { fromMinorUnits, toMinorUnits } from "./money";
 import { beginTransactionCheck, setTransactionAccess } from "./transaction-access";
 import { transactionUUID } from "./transaction-model";
 import { withBookStore } from "./transaction-store";
@@ -51,38 +52,42 @@ export class HawalaError extends Error {
       | "stale"
       | "upgrade"
       | "reasonRequired"
-      | "noChanges",
+      | "noChanges"
+      | "unsaved",
   ) {
     super(code);
   }
 }
 
-function refused(reason?: string): never {
+export function hawalaRefusal(reason?: string | null) {
   switch (reason) {
     case "hawala_number_taken":
-      throw new HawalaError("duplicate");
+      return new HawalaError("duplicate");
     case "hawala_conflict":
-      throw new HawalaError("stale");
+      return new HawalaError("stale");
     case "hawala_upgrade_required":
-      throw new HawalaError("upgrade");
+      return new HawalaError("upgrade");
     case "invalid_hawala":
-      throw new HawalaError("invalid");
+      return new HawalaError("invalid");
     case "credit_limit_exceeded":
-      throw new HawalaError("credit");
+      return new HawalaError("credit");
     case "insufficient_role":
     case "transaction_forbidden":
-      throw new HawalaError("access");
+      return new HawalaError("access");
     default:
-      throw new HawalaError("changed");
+      return new HawalaError("changed");
   }
 }
 
-async function request(
+/** The answer exactly as the server gave it. Work saved on this phone goes out
+ * for any kaata, everything else only for the open one. */
+export async function callHawalas(
   session: SessionSnapshot,
   vault: string,
   path: string,
   body?: string,
   method: "GET" | "POST" | "PUT" = body ? "POST" : "GET",
+  open = !!body,
 ) {
   if (!session.jwt || !session.accountId || !transactionUUID.test(vault))
     throw new HawalaError("access");
@@ -90,12 +95,11 @@ async function request(
   const headers = method === "POST" ? await currencyRequestHeaders(await getDb(), vault) : {};
   const guard = () =>
     applyForCurrentSession(session, async () => {
-      if (isLimitedVault(vault) || (body && vault !== getActiveVaultIdSyncMaybe()))
+      if (isLimitedVault(vault) || (open && vault !== getActiveVaultIdSyncMaybe()))
         throw new HawalaError("access");
     });
   await guard();
   const controller = new AbortController();
-  const accessCheck = body ? null : beginTransactionCheck();
   const timer = setTimeout(() => controller.abort(), 25_000);
   try {
     const response = await fetch(url, {
@@ -112,22 +116,35 @@ async function request(
     });
     const data = await response.json().catch(() => null);
     await guard();
-    if (response.status === 401 || response.status === 403) {
-      // The GET checks the same transaction grant used by the cash book.
-      // A denied POST may only mean the member lost write permission.
-      if (accessCheck !== null)
-        await applyForCurrentSession(session, async () =>
-          setTransactionAccess(session, vault, accessCheck, false, false),
-        );
-      throw new HawalaError("access");
-    }
-    if (method === "PUT" && response.status === 409) throw new HawalaError("stale");
-    if (!response.ok && [400, 409, 422, 426].includes(response.status)) refused(data?.error_code);
-    if (!response.ok || !data) throw new HawalaError("storage");
-    return data;
+    return { status: response.status, ok: response.ok, data };
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function request(
+  session: SessionSnapshot,
+  vault: string,
+  path: string,
+  body?: string,
+  method: "GET" | "POST" | "PUT" = body ? "POST" : "GET",
+) {
+  const accessCheck = body ? null : beginTransactionCheck();
+  const { status, ok, data } = await callHawalas(session, vault, path, body, method);
+  // A login page of a network can answer 403 too. Only our own code counts.
+  if (status === 401 || (status === 403 && data?.error_code)) {
+    // The GET checks the same transaction grant used by the cash book.
+    // A denied POST may only mean the member lost write permission.
+    if (accessCheck !== null)
+      await applyForCurrentSession(session, async () =>
+        setTransactionAccess(session, vault, accessCheck, false, false),
+      );
+    throw new HawalaError("access");
+  }
+  if (method === "PUT" && status === 409) throw new HawalaError("stale");
+  if (!ok && [400, 409, 422, 426].includes(status)) throw hawalaRefusal(data?.error_code);
+  if (!ok || !data) throw new HawalaError("storage");
+  return data;
 }
 
 export async function readHawalaSettings(
@@ -161,38 +178,29 @@ export async function saveHawalaSettings(
   return saved;
 }
 
-// Never advance a sync cursor from the POST response. Another device could
+// Never advance the journal's cursor from a POST response. Another device could
 // have recorded a different hawala between the last page and our submission.
 // The rule is null when this version doesn't know it.
-export async function listHawalas(
+export async function hawalaPage(
   session: SessionSnapshot,
   vault: string,
-  after = 0,
-): Promise<{ records: HawalaRecord[]; numbering: HawalaNumbering | null }> {
-  const records = new Map<string, HawalaRecord>();
-  let cursor = after;
-  if (!Number.isSafeInteger(cursor) || cursor < 0) throw new HawalaError("invalid");
-  for (;;) {
-    const page = await request(session, vault, "/v1/vaults/" + vault + "/hawalas?after=" + cursor);
-    if (
-      !Array.isArray(page.records) ||
-      page.records.length > 250 ||
-      typeof page.has_more !== "boolean" ||
-      (page.has_more && page.records.length === 0)
-    )
-      throw new HawalaError("storage");
-    for (const raw of page.records) {
-      const record = hawalaRecord(raw);
-      if (record.revision <= cursor) throw new HawalaError("storage");
-      cursor = record.revision;
-      // An edit between requests can move a head onto a later page.
-      // Keep the result in revision order for both consumers' cursors.
-      records.delete(record.id);
-      records.set(record.id, record);
-    }
-    if (!page.has_more)
-      return { records: [...records.values()], numbering: hawalaNumbering(page.numbering) };
+  after: number,
+): Promise<{ records: HawalaRecord[]; more: boolean; numbering: HawalaNumbering | null }> {
+  if (!Number.isSafeInteger(after) || after < 0) throw new HawalaError("invalid");
+  const page = await request(session, vault, "/v1/vaults/" + vault + "/hawalas?after=" + after);
+  if (
+    !Array.isArray(page.records) ||
+    page.records.length > 250 ||
+    typeof page.has_more !== "boolean" ||
+    (page.has_more && page.records.length === 0)
+  )
+    throw new HawalaError("storage");
+  const records = page.records.map(hawalaRecord);
+  for (const record of records) {
+    if (record.revision <= after) throw new HawalaError("storage");
+    after = record.revision;
   }
+  return { records, more: page.has_more, numbering: hawalaNumbering(page.numbering) };
 }
 
 export async function hawalaHistory(session: SessionSnapshot, vault: string, id: string) {
@@ -219,11 +227,14 @@ export type HawalaAccount = Awaited<ReturnType<typeof readTransferAccounts>>["ac
 export type HawalaReview = Awaited<ReturnType<typeof reviewHawala>>;
 type Correction = { previous: HawalaRecord; change: HawalaChange };
 
+/** With `replaces`, a hawala that never reached the server makes room for this
+ * one, so its amounts don't count in the balances that are shown. */
 export async function reviewHawala(
   session: SessionSnapshot,
   vault: string,
   input: HawalaInput,
   correction?: Correction,
+  replaces?: HawalaRow,
 ) {
   const cancellation = correction?.change.action === "cancel";
   if (correction) {
@@ -250,6 +261,13 @@ export async function reviewHawala(
     input.sender.relationship_id || input.recipient.relationship_id || changes.length
       ? (await readTransferAccounts(session, vault)).accounts
       : [];
+  if (replaces && replaces.unsent?.status !== "refused" && !replaces.unsent?.deferred)
+    for (const { relationship_id, currency, amount_minor } of hawalaDeltas(null, replaces)) {
+      const account = accounts.find((a) => a.relationshipId === relationship_id);
+      if (!account) continue;
+      const balance = toMinorUnits(account.balances[currency] ?? 0) - amount_minor;
+      account.balances = { ...account.balances, [currency]: fromMinorUnits(balance) };
+    }
   const parties = [];
   for (const side of ["sender", "recipient"] as const) {
     const id = input[side].relationship_id;
@@ -272,7 +290,7 @@ export async function reviewHawala(
     const type = delta.amount_minor > 0 ? "debt" : "payment";
     if (await creditWarning(account.id, type, amount, vault, delta.currency)) warning = true;
   }
-  return { input, parties, warning, deltas, correction };
+  return { input, parties, warning, deltas, correction, replaces };
 }
 
 /** Reserve only clocks locally. The server admits the journal row and all
@@ -372,7 +390,17 @@ export async function submitHawala(pending: Awaited<ReturnType<typeof prepareHaw
     change ? "/v1/sync/hawala-change" : "/v1/sync/hawala",
     body,
   );
-  if (result.rejected?.length) refused(result.rejected[0].reason);
+  if (result.rejected?.length) throw hawalaRefusal(result.rejected[0].reason);
+  return confirmedHawala(result, input, ids, change);
+}
+
+/** Take an answer as saved only if it names every entry and the same hawala. */
+export function confirmedHawala(
+  result: any,
+  input: HawalaInput,
+  ids: string[],
+  change?: HawalaChange,
+) {
   const accepted = new Set([
     ...(result.accepted ?? []).map((event: { event_id: string }) => event.event_id),
     ...(result.duplicates ?? []),

@@ -11,6 +11,7 @@ async function main() {
     CREATE TABLE book_transactions (vault_id TEXT, account_id TEXT, pending TEXT, problem TEXT);
     CREATE TABLE book_inventory (vault_id TEXT, account_id TEXT, pending TEXT, problem TEXT);
     CREATE TABLE book_cashbook (vault_id TEXT, account_id TEXT, pending TEXT, problem TEXT);
+    CREATE TABLE hawala_outbox (vault_id TEXT, account_id TEXT, status TEXT);
     CREATE TABLE event_log (vault_id TEXT, server_acked_at INTEGER, tombstone_reason TEXT);
     CREATE TABLE tab_links (tab_id TEXT, vault_id TEXT, closed_at INTEGER);
     CREATE TABLE tab_outbox (tab_id TEXT, vault_id TEXT);
@@ -30,7 +31,8 @@ async function main() {
   let account: string | null = "me";
   let online = true;
   let uploads = false;
-  let calls = 0;
+  let calls = 0,
+    retries = 0;
   const transactionCalls: string[] = [];
   const status = compileUI("../backup-status", {
     "expo-network": { getNetworkStateAsync: async () => ({ isConnected: online }) },
@@ -69,8 +71,13 @@ async function main() {
         return { ok: true, failed: 0 };
       },
     },
+    "./hawala-sync": { retryHawalas: () => retries++ },
     "./transaction-sync": {
       syncTransactions: async (vault: string, includeCash: boolean) => {
+        if (uploads)
+          db.prepare(
+            "DELETE FROM hawala_outbox WHERE vault_id=? AND account_id=? AND status<>'refused'",
+          ).run(vault, account);
         transactionCalls.push(vault);
         if (uploads && includeCash)
           db.prepare(
@@ -136,6 +143,16 @@ async function main() {
   assert.equal((await status.readBackupStatus()).cloudUpToDate, false);
   await status.syncBackupNow();
   assert.equal((await status.readBackupStatus()).cloudUpToDate, true);
+  // A hawala that was never sent, or that the server refused, isn't in the cloud.
+  db.exec("INSERT INTO hawala_outbox VALUES ('owned','me','waiting'), ('owned','other','waiting')");
+  assert.equal((await status.readBackupStatus()).cloudUpToDate, false);
+  const tried = retries;
+  await status.syncBackupNow();
+  assert.equal(retries, tried + 1);
+  assert.equal((await status.readBackupStatus()).cloudUpToDate, true);
+  db.exec("INSERT INTO hawala_outbox VALUES ('owned','me','refused')");
+  await assert.rejects(status.syncBackupNow(), { code: "incomplete" });
+  db.exec("DELETE FROM hawala_outbox");
   db.exec("INSERT INTO tab_outbox VALUES ('tab','joined')");
   assert.equal((await status.readBackupStatus()).cloudUpToDate, false);
   account = null;

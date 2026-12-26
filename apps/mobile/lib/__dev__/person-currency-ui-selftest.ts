@@ -206,6 +206,7 @@ function fixture({
         rowDir: () => ({ flexDirection: locale === "en" ? "row" : "row-reverse" }),
       },
       "../../../lib/event-log": { RoleGateRejectionError, EventSigningUnavailableError },
+      "../../../lib/hawala-queue": { UnsentHawalaError: class extends Error {} },
       "../../../lib/fonts": { fonts: {} },
       "../../../lib/i18n": language,
       "../../../lib/phone": {

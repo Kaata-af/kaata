@@ -3,6 +3,7 @@ import { applyForCurrentSession, captureCurrentSession, type SessionSnapshot } f
 import { listLocalBackups } from "./db-backup";
 import { getDb, getSessionAccountIdSync } from "./db-tx";
 import { resolveAccountIdCandidates } from "./effective-account";
+import { retryHawalas } from "./hawala-sync";
 import { syncOnce } from "./sync";
 import { syncTab } from "./tabs/sync";
 import { syncTransactions } from "./transaction-sync";
@@ -38,7 +39,9 @@ async function cloudVaults(session: SessionSnapshot): Promise<CloudVaultRow[]> {
               (EXISTS (SELECT 1 FROM book_transactions b WHERE b.vault_id=v.id
                        AND b.account_id IN ('',?) AND b.pending IS NOT NULL)
                OR EXISTS (SELECT 1 FROM book_inventory b WHERE b.vault_id=v.id
-                       AND b.account_id IN ('',?) AND b.pending IS NOT NULL)) AS transactionsPending,
+                       AND b.account_id IN ('',?) AND b.pending IS NOT NULL)
+               OR EXISTS (SELECT 1 FROM hawala_outbox h WHERE h.vault_id=v.id
+                       AND h.account_id=?)) AS transactionsPending,
               EXISTS (SELECT 1 FROM book_cashbook b WHERE b.vault_id=v.id
                        AND b.account_id IN ('',?) AND b.pending IS NOT NULL) AS cashPending,
               (EXISTS (SELECT 1 FROM event_log e WHERE e.vault_id=v.id AND e.server_acked_at IS NULL
@@ -58,6 +61,7 @@ async function cloudVaults(session: SessionSnapshot): Promise<CloudVaultRow[]> {
                  SELECT 1 FROM vault_members_mirror m WHERE m.vault_id=v.id))
         ORDER BY archived, v.name COLLATE NOCASE, v.id`,
       candidates,
+      session.accountId,
       session.accountId,
       session.accountId,
       session.accountId,
@@ -104,6 +108,7 @@ export async function syncBackupNow(): Promise<void> {
   if (rows.length === 0) return;
   const started = Date.now();
   let failed = false;
+  retryHawalas();
   for (const vault of rows) {
     await applyForCurrentSession(session, async () => {});
     try {

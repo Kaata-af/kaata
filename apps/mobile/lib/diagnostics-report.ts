@@ -409,6 +409,12 @@ export async function buildDiagnosticsReport(): Promise<string> {
         vaultId,
       );
       push(`Unsent events: ${unsent?.c ?? "—"}  ·  Rejected: ${rejected?.c ?? "—"}`);
+      const hawalas = await db.getAllAsync<{ status: string; reason: string | null; c: number }>(
+        "SELECT status, reason, COUNT(*) AS c FROM hawala_outbox WHERE vault_id = ? GROUP BY status, reason",
+        vaultId,
+      );
+      for (const h of hawalas)
+        push(`Hawalas not sent: ${h.c} ${h.status} ${h.reason ?? ""}`.trim());
     } catch {
       push("Unsent/rejected events: —");
     }

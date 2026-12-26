@@ -52,6 +52,12 @@ export async function readBalanceCheck(vault: string, personId: string) {
            OR (e.server_acked_at IS NULL AND e.applied_at IS NOT NULL
              AND (v.registered_with_server_at IS NOT NULL OR ?=1)))
        UNION
+       SELECT json_extract(h.input,'$.currency') FROM hawala_outbox h
+       WHERE h.vault_id=? AND h.status<>'refused' AND EXISTS (
+         SELECT 1 FROM json_each(json_array('sender','recipient')) side
+         WHERE json_extract(h.input,'$.'||side.value||'.relationship_id') IN customer
+           AND COALESCE(json_extract(h.input,'$.'||side.value||'.settlement'),'ledger')='ledger')
+       UNION
        SELECT l.currency FROM tab_links l WHERE l.vault_id=? AND l.relationship_id IN customer
          AND (l.last_synced_at IS NULL OR l.last_error IS NOT NULL
            OR l.unjoined_invitation IS NULL OR (l.unjoined_invitation=1 AND l.closed_at IS NULL)
@@ -63,6 +69,7 @@ export async function readBalanceCheck(vault: string, personId: string) {
       personId,
       vault,
       session.accountId ? 1 : 0,
+      vault,
       vault,
     );
     if (getActiveVaultIdSyncMaybe() !== vault || isLimitedVault(vault)) return null;

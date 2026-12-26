@@ -29,6 +29,7 @@ import { buildLocalAccountId } from "./trust/account-id";
 import { decodeTransaction, type StoredTransaction } from "./transaction-model";
 import { decodeInventory, type StoredInventory } from "./inventory-state";
 import { decodeCash, type StoredCash } from "./cash-book-model";
+import { hawalaInputOf } from "./hawala-model";
 export type PersonalBackupErrorCode =
   | "ownership"
   | "ownershipUnavailable"
@@ -68,6 +69,7 @@ const RECEIPT_SCHEMA = "060_receipt_method";
 const CASH_SCHEMA = "061_book_cashbook";
 const CASH_EXCHANGE_SCHEMA = "067_cashbook_exchanges";
 const HAWALA_CASH_AMOUNTS_SCHEMA = "068_hawala_cash_amounts";
+const HAWALA_OFFLINE_SCHEMA = "069_hawala_offline";
 const TRANSFER_TRIGGER = "immutable_transfer_entry";
 const TRANSFER_INDEX = "idx_customer_transfer_side";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -85,6 +87,8 @@ const TABLES = new Set([
   "book_inventory",
   "book_cashbook",
   "book_hawala_cash",
+  "hawala_journal",
+  "hawala_outbox",
   "event_log",
   "vaults",
   "vault_members_mirror",
@@ -395,6 +399,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
   const hasHawalaRecovery = migrations.some((row) => row.name === HAWALA_RECOVERY);
   const hasCashExchanges = migrations.some((row) => row.name === CASH_EXCHANGE_SCHEMA);
   const hasHawalaCashAmounts = migrations.some((row) => row.name === HAWALA_CASH_AMOUNTS_SCHEMA);
+  const hasHawalaOffline = migrations.some((row) => row.name === HAWALA_OFFLINE_SCHEMA);
   const hawalaCashAmountColumns = ["cash_in_minor", "cash_out_minor"];
   const expectedMigrations =
     51 +
@@ -416,6 +421,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       hasHawalaRecovery,
       hasCashExchanges,
       hasHawalaCashAmounts,
+      hasHawalaOffline,
     ].filter(Boolean).length;
   if (
     migrations.length !== expectedMigrations ||
@@ -436,6 +442,9 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     (hasHawalaRecovery && !hasHawalas) ||
     (hasCashExchanges && !hasHawalaRecovery) ||
     (hasHawalaCashAmounts && !hasCashExchanges) ||
+    (hasHawalaOffline && !hasHawalaCashAmounts) ||
+    names.has("hawala_journal") !== hasHawalaOffline ||
+    names.has("hawala_outbox") !== hasHawalaOffline ||
     names.has("book_hawala_cash") !== hasHawalas ||
     names.has("book_cashbook") !== hasCash ||
     names.has("book_inventory") !== hasInventory ||
@@ -507,6 +516,11 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     const known = (await catalog(trusted))
       .filter((row) => hasHawalas || (row.name !== HAWALA_TRIGGER && row.tbl_name !== "book_hawala_cash"))
       .filter(
+        (row) =>
+          hasHawalaOffline ||
+          (row.tbl_name !== "hawala_journal" && row.tbl_name !== "hawala_outbox"),
+      )
+      .filter(
         (row) => hasTransfers || (row.name !== TRANSFER_TRIGGER && row.name !== TRANSFER_INDEX),
       )
       .filter((row) => hasInventory || row.tbl_name !== "book_inventory")
@@ -539,7 +553,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
           .filter((name) => hasHawalas || name !== HAWALA_SCHEMA)
           .filter((name) => hasHawalaRecovery || name !== HAWALA_RECOVERY)
           .filter((name) => hasCashExchanges || name !== CASH_EXCHANGE_SCHEMA)
-          .filter((name) => hasHawalaCashAmounts || name !== HAWALA_CASH_AMOUNTS_SCHEMA),
+          .filter((name) => hasHawalaCashAmounts || name !== HAWALA_CASH_AMOUNTS_SCHEMA)
+          .filter((name) => hasHawalaOffline || name !== HAWALA_OFFLINE_SCHEMA),
       )
     )
       fail("unsupported");
@@ -680,6 +695,28 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     if (hasMedia && (await count(db, "tally_media_outbox"))) fail("invalid");
     if (hasTransactions) {
       const owner = (await meta(db)).get("account_id") || "";
+      if (hasHawalaOffline)
+        for (const row of await db.getAllAsync<{
+          id: string;
+          account_id: string;
+          input: string;
+          entries: string;
+          request: string | null;
+        }>("SELECT id,account_id,input,entries,request FROM hawala_outbox")) {
+          try {
+            const entries: unknown = JSON.parse(row.entries);
+            if (
+              row.account_id !== owner ||
+              row.request !== null ||
+              hawalaInputOf(JSON.parse(row.input)).id !== row.id ||
+              !Array.isArray(entries) ||
+              !entries.every((id) => typeof id === "string" && UUID.test(id))
+            )
+              fail("invalid");
+          } catch {
+            fail("invalid");
+          }
+        }
       if (hasCash) {
         for (const row of await db.getAllAsync<StoredCash>("SELECT * FROM book_cashbook")) {
           try {
@@ -841,6 +878,8 @@ async function assertLedgerScope(db: DB, accountId: string | null): Promise<void
     "book_inventory",
     "book_cashbook",
     "book_hawala_cash",
+    "hawala_journal",
+    "hawala_outbox",
     "event_log",
     "shop_profile",
     "tab_links",
@@ -903,6 +942,8 @@ async function pruneJoinedVaults(
     pending.push(
       "EXISTS (SELECT 1 FROM book_cashbook b WHERE b.vault_id=v.id AND b.pending IS NOT NULL)",
     );
+  if (names.has("hawala_outbox"))
+    pending.push("EXISTS (SELECT 1 FROM hawala_outbox h WHERE h.vault_id=v.id)");
   if (names.has("book_transactions"))
     pending.push(
       "EXISTS (SELECT 1 FROM book_transactions b WHERE b.vault_id=v.id AND b.pending IS NOT NULL)",
@@ -1095,6 +1136,7 @@ async function assertEmpty(db: DB, exporting = false): Promise<void> {
     "book_transactions",
     "book_inventory",
     "book_cashbook",
+    "hawala_outbox",
     "tab_links",
     "tab_entries",
     "tab_outbox",
@@ -1198,11 +1240,27 @@ async function rollbackBillDrafts(db: DB, keepAccount?: string) {
   for (const row of rows) await rollbackBillPreview(db, row.vault_id, decodeTransaction(row));
 }
 
+/** Take amounts of unsent hawalas out of the balances of a copy: all of them,
+ * or only those of other accounts than `keep`. */
+async function hideUnsentHawalas(db: DB, keep?: string) {
+  await db.runAsync(
+    `DELETE FROM entries WHERE json_extract(field_hlcs,'$.hawala_pending') IS NOT NULL
+      AND EXISTS (SELECT 1 FROM hawala_outbox h, json_each(h.entries) posted
+        WHERE h.vault_id=entries.vault_id AND posted.value=entries.id
+          AND (? IS NULL OR h.account_id<>?))`,
+    keep ?? null,
+    keep ?? null,
+  );
+}
+
 async function sanitize(db: DB, target?: Meta): Promise<void> {
   const names = await tables(db);
   await db.execAsync("PRAGMA secure_delete=ON; PRAGMA journal_mode=DELETE;");
   // The online journal is authoritative. Never trust a restored cash cursor.
   if (names.has("book_hawala_cash")) await db.execAsync("DELETE FROM book_hawala_cash;");
+  if (names.has("hawala_journal")) await db.execAsync("DELETE FROM hawala_journal;");
+  // A signed request belongs to the phone that made it.
+  if (names.has("hawala_outbox")) await db.execAsync("UPDATE hawala_outbox SET request=NULL;");
   if (names.has("_old_shopkeeper")) await db.execAsync("DROP TABLE _old_shopkeeper;");
   for (const { key } of await db.getAllAsync<{
     key: string;
@@ -1242,6 +1300,13 @@ async function sanitize(db: DB, target?: Meta): Promise<void> {
       await db.execAsync(
         "UPDATE book_cashbook SET sending=NULL, problem=COALESCE(problem,'blocked') WHERE pending IS NOT NULL;",
       );
+    // It may have been sent since. If so, the journal closes it by its id.
+    if (names.has("hawala_outbox")) {
+      await hideUnsentHawalas(db);
+      await db.execAsync(
+        "UPDATE hawala_outbox SET reason=CASE status WHEN 'refused' THEN reason ELSE 'restored' END, status='refused';",
+      );
+    }
     for (const key of TARGET_META) {
       const value = target.get(key);
       if (value !== undefined) await setMeta(db, key, value);
@@ -1339,6 +1404,7 @@ export async function createPersonalBackupSnapshot(
           (await count(source, "book_transactions")) +
           (await count(source, "book_inventory")) +
           (await count(source, "book_cashbook")) +
+          (await count(source, "hawala_outbox")) +
           (await count(source, "entries")) +
           (await count(source, "relationships"));
         await SQLite.backupDatabaseAsync({ sourceDatabase: source, destDatabase: copy! });
@@ -1349,6 +1415,7 @@ export async function createPersonalBackupSnapshot(
             (await count(copy!, "book_transactions")) +
             (await count(copy!, "book_inventory")) +
             (await count(copy!, "book_cashbook")) +
+            (await count(copy!, "hawala_outbox")) +
             (await count(copy!, "entries")) +
             (await count(copy!, "relationships")) <
           before
@@ -1381,6 +1448,10 @@ export async function createPersonalBackupSnapshot(
             "UPDATE book_cashbook SET pending=NULL,sending=NULL,problem=NULL,account_id='' WHERE account_id NOT IN ('',?)",
             accountId ?? "",
           );
+        }
+        if ((await tables(copy!)).has("hawala_outbox")) {
+          await hideUnsentHawalas(copy!, accountId ?? "");
+          await copy!.runAsync("DELETE FROM hawala_outbox WHERE account_id<>?", accountId ?? "");
         }
         if ((await tables(copy!)).has("book_transactions")) {
           await copy!.execAsync("PRAGMA secure_delete=ON;");
