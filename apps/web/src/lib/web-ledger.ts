@@ -102,7 +102,12 @@ export {
   webAmountMinor,
   WebLedgerError,
 } from "./web-ledger-protocol";
-export { canArchiveWebPerson, discoveredWebPerson, onlyUnusedInvitations } from "./web-operations";
+export {
+  canArchiveWebPerson,
+  discoveredWebPerson,
+  emptyWebPeople,
+  onlyUnusedInvitations,
+} from "./web-operations";
 export type WebRole = "owner" | "manager" | "editor" | "clerk" | "viewer";
 export type WebVault = {
   vault_id: string;
@@ -1177,7 +1182,27 @@ export function archiveWebPerson(ledger: WebLedger, person: WebPerson): Promise<
 }
 
 export async function restoreWebPerson(ledger: WebLedger, person: WebPerson): Promise<void> {
-  await save(ledger, { action: "person-restore", person: personRef(person) });
+  await save(ledger, { action: "people-restore", people: [personRef(person)] });
+}
+
+/** Everything as it was before they were removed, their numbers too. */
+export function undoWebArchive(ledger: WebLedger, people: readonly WebPerson[]): Promise<void> {
+  // The page this comes from may be older than the removal. To it there would
+  // be nothing to undo.
+  const removed = new Set(people.map((person) => person.relationship_id));
+  const now = Date.now();
+  const after = {
+    ...ledger,
+    people: ledger.people.map((row) =>
+      removed.has(row.relationship_id) ? { ...row, archived_at: row.archived_at ?? now } : row,
+    ),
+  };
+  return inBatches(people, (batch) =>
+    save(after, {
+      action: "people-restore",
+      people: batch.map((person) => ({ ...personRef(person), phone_e164: person.phone_e164 })),
+    }),
+  );
 }
 
 // A selection is saved in a few signed requests. Each one goes through whole,

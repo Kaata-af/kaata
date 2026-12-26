@@ -61,6 +61,7 @@ export function PersonPane({
   onNoteSettled,
   onChanged,
   onLifecycleChanged,
+  onRemoved,
   onSettled,
   onShowInSettledList,
 }: {
@@ -98,6 +99,7 @@ export function PersonPane({
   onNoteSettled: () => void;
   onChanged: () => Promise<void>;
   onLifecycleChanged: () => Promise<void>;
+  onRemoved: () => void;
   onSettled?: () => Promise<void>;
   onShowInSettledList?: () => void;
 }) {
@@ -336,6 +338,7 @@ export function PersonPane({
                 canSettle={canAmend}
                 onPendingChange={onPendingChange}
                 onChanged={onLifecycleChanged}
+                onRemoved={onRemoved}
                 onSettled={onSettled}
               />
             </div>

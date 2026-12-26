@@ -271,7 +271,7 @@ export function operationTitle(op: WebOperation, lang: Lang): string | undefined
       return t.person;
     case "people-archive":
       return t.archived;
-    case "person-restore":
+    case "people-restore":
       return t.restored;
     case "person-settle":
       return `${t.settled} · ${op.currency}`;

@@ -210,7 +210,11 @@ async function randomWork(ledger: Ledger, next: () => number, steps: number) {
                               ? "archive"
                               : "restore";
     try {
-      if (action === "person") await client.createWebPerson(now, { name: `P${step}` });
+      if (action === "person")
+        await client.createWebPerson(now, {
+          name: `P${step}`,
+          phone_e164: next() < 0.5 ? null : `+9370${Math.floor(next() * 8e6) + 1e6}`,
+        });
       else if (action === "entry") await client.createWebEntry(now, person!, input());
       else if (action === "hawala") {
         const unsent = pick(
@@ -275,8 +279,17 @@ async function randomWork(ledger: Ledger, next: () => number, steps: number) {
             currency: "AFN",
           });
         await client.settleWebPerson(show(ledger), person!, "AFN");
-      } else if (action === "archive") await client.archiveWebPerson(now, person!);
-      else if (action === "restore") {
+      } else if (action === "archive") {
+        await client.archiveWebPerson(now, person!);
+        // Undo, as the button does it: with the page from before.
+        if (next() < 0.4) {
+          await client.undoWebArchive(now, [person!]);
+          const back = show(ledger).people.find(
+            (row) => row.relationship_id === person!.relationship_id,
+          );
+          if (back?.archived_at != null) throw new Error("The undo did nothing.");
+        }
+      } else if (action === "restore") {
         const gone = pick(now.people.filter((row) => row.archived_at != null));
         if (gone) await client.restoreWebPerson(now, gone);
       }

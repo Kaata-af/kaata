@@ -7,6 +7,7 @@ import {
   archiveWebPeople,
   canArchiveWebPerson,
   deleteWebEntries,
+  emptyWebPeople,
   type WebEntry,
   type WebLedger,
   type WebPerson,
@@ -17,6 +18,7 @@ import { totals, type PersonBalanceMap } from "./model";
 import { ConfirmDelete } from "./ConfirmDelete";
 import { SelectionPanel } from "./SelectionPanel";
 import { counted, selectionCopy } from "./selection-copy";
+import { useQuickRemoval } from "./use-quick-removal";
 import type { Selection } from "./use-selection";
 import { Icon } from "./WorkspaceUI";
 
@@ -48,6 +50,7 @@ export function PeopleDock({
   const c = workspaceCopy[lang];
   const { push } = useToast();
   const [removing, setRemoving] = useState<readonly WebPerson[] | null>(null);
+  const quick = useQuickRemoval(ledger, onSettled);
   const picked = ledger.people.filter((person) => selection.ids.has(person.relationship_id));
   const removable = picked.filter(canArchiveWebPerson);
   const staying = picked.filter((person) => !canArchiveWebPerson(person));
@@ -71,9 +74,12 @@ export function PeopleDock({
               <button
                 type="button"
                 className="workspace-button pick-remove"
-                aria-haspopup="dialog"
-                disabled={!ready}
-                onClick={() => setRemoving(removable)}
+                disabled={!ready || quick.busy}
+                onClick={() => {
+                  if (!note && removable.length && removable.every(emptyWebPeople(ledger)))
+                    quick.remove(removable, selection.stop);
+                  else setRemoving(removable);
+                }}
               >
                 <Icon name="trash" />
                 {t.remove}

@@ -48,6 +48,7 @@ import {
 import {
   getWebLedger,
   getWebWriteSupport,
+  emptyWebPeople,
   hasPendingWebWrite,
   onlyUnusedInvitations,
   WebStockError,
@@ -849,10 +850,17 @@ export default function LedgerWorkspace({
     : undefined;
   const group =
     groupFilter === "ungrouped" && ledger?.customer_groups?.length ? null : currentGroup?.id;
+  // A removed person comes back from Removed people with their history. Without
+  // any there is nothing to come back to.
+  const listedPeople = useMemo(() => {
+    if (!ledger) return [];
+    const empty = emptyWebPeople(ledger);
+    return ledger.people.filter((row) => row.archived_at == null || !empty(row));
+  }, [ledger]);
   const people = useMemo(
     () =>
       peopleInView(
-        ledger?.people ?? [],
+        listedPeople,
         balances,
         query,
         archivedPeople || hideTotals ? "all" : filter,
@@ -864,10 +872,10 @@ export default function LedgerWorkspace({
           hiddenSettledIds: hideTotals ? undefined : hiddenSettledIds,
         },
       ),
-    [ledger, balances, query, filter, lang, archivedPeople, group, sort, hideTotals, hiddenSettledIds],
+    [listedPeople, balances, query, filter, lang, archivedPeople, group, sort, hideTotals, hiddenSettledIds],
   );
-  const removedPeopleCount = ledger?.people.filter((row) => row.archived_at != null).length ?? 0;
-  const hasPeople = !!ledger && ledger.people.length > removedPeopleCount;
+  const removedPeopleCount = listedPeople.filter((row) => row.archived_at != null).length;
+  const hasPeople = listedPeople.length > removedPeopleCount;
   const person = ledger?.people.find((row) => row.relationship_id === personID) ?? null;
   // A customer can be gone, or belong to the kaata that was open before.
   const missingPerson = !!ledger && !!personID && !person && inLedger;
@@ -1823,6 +1831,7 @@ export default function LedgerWorkspace({
                         onShowInSettledList={person.is_settled === true && person.archived_at == null &&
                           hiddenSettledIds.has(person.relationship_id)
                             ? () => saveSettledListChoice(false) : undefined}
+                        onRemoved={() => leaveLedgerPlace()}
                         onLifecycleChanged={async () => {
                           await refreshCurrentLedger();
                           if (person.archived_at != null && activeVault.current === ledger.vault_id)

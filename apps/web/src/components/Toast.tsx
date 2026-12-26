@@ -21,14 +21,19 @@ type Toast = {
   id: string;
   message: string;
   kind: ToastKind;
+  action?: ToastAction;
 };
+/** One way back, such as Undo. */
+export type ToastAction = { label: string; run: () => void };
 
 type ToastContextValue = {
-  push: (message: string, kind?: ToastKind) => void;
+  push: (message: string, kind?: ToastKind, action?: ToastAction) => void;
 };
 
 const ToastContext = createContext<ToastContextValue | null>(null);
 const TOAST_DURATION_MS = 3000;
+// Long enough to notice the mistake and reach the button.
+const ACTION_DURATION_MS = 8000;
 // A longer message stays until it can be read.
 const READING_MS = 60;
 const ANIMATION_MS = 220;
@@ -36,19 +41,26 @@ const ANIMATION_MS = 220;
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
 
-  const push = useCallback((message: string, kind: ToastKind = "info") => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    setToasts((prev) => [...prev, { id, message, kind }]);
-    window.setTimeout(
-      () => setToasts((prev) => prev.filter((t) => t.id !== id)),
-      Math.max(TOAST_DURATION_MS, message.length * READING_MS),
-    );
-  }, []);
+  const remove = useCallback(
+    (id: string) => setToasts((prev) => prev.filter((t) => t.id !== id)),
+    [],
+  );
+  const push = useCallback(
+    (message: string, kind: ToastKind = "info", action?: ToastAction) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      setToasts((prev) => [...prev, { id, message, kind, action }]);
+      window.setTimeout(
+        () => remove(id),
+        Math.max(action ? ACTION_DURATION_MS : TOAST_DURATION_MS, message.length * READING_MS),
+      );
+    },
+    [remove],
+  );
 
   return (
     <ToastContext.Provider value={{ push }}>
       {children}
-      <ToastViewport toasts={toasts} />
+      <ToastViewport toasts={toasts} onRemove={remove} />
     </ToastContext.Provider>
   );
 }
@@ -59,7 +71,7 @@ export function useToast(): ToastContextValue {
   return ctx;
 }
 
-function ToastViewport({ toasts }: { toasts: Toast[] }) {
+function ToastViewport({ toasts, onRemove }: { toasts: Toast[]; onRemove: (id: string) => void }) {
   const viewport = useRef<HTMLDivElement>(null);
   // An open dialog sits in the browser's top layer. Joining it last puts a
   // message above the dialog it is about.
@@ -79,13 +91,13 @@ function ToastViewport({ toasts }: { toasts: Toast[] }) {
       className="fixed inset-auto top-[var(--toast-top,auto)] bottom-[var(--toast-bottom,1rem)] left-4 right-4 z-50 m-0 flex h-auto w-auto flex-col gap-2 overflow-visible border-0 bg-transparent p-0 pointer-events-none sm:bottom-6 sm:left-auto sm:right-6 sm:max-w-sm"
     >
       {toasts.map((t) => (
-        <ToastItem key={t.id} toast={t} />
+        <ToastItem key={t.id} toast={t} onRemove={() => onRemove(t.id)} />
       ))}
     </div>
   );
 }
 
-function ToastItem({ toast }: { toast: Toast }) {
+function ToastItem({ toast, onRemove }: { toast: Toast; onRemove: () => void }) {
   const [entered, setEntered] = useState(false);
 
   useEffect(() => {
@@ -119,6 +131,18 @@ function ToastItem({ toast }: { toast: Toast }) {
           <ToastIcon kind={toast.kind} />
         </div>
         <p className="text-sm font-medium text-foreground leading-snug">{toast.message}</p>
+        {toast.action && (
+          <button
+            type="button"
+            className="-my-1.5 -me-2 ms-auto shrink-0 cursor-pointer rounded-lg px-3 py-1.5 text-sm font-semibold text-foreground underline underline-offset-4 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+            onClick={() => {
+              onRemove();
+              toast.action?.run();
+            }}
+          >
+            {toast.action.label}
+          </button>
+        )}
       </div>
     </div>
   );

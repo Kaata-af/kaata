@@ -269,6 +269,7 @@ test("a limited clerk can record entries without balances, exports, or customer 
         onNoteSettled={noop}
         onChanged={async () => {}}
         onLifecycleChanged={async () => {}}
+        onRemoved={noop}
       />
     </I18nProvider>,
   );

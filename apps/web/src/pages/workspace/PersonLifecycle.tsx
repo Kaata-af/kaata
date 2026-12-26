@@ -5,6 +5,7 @@ import { useI18n } from "../../lib/i18n";
 import {
   archiveWebPerson,
   canArchiveWebPerson,
+  emptyWebPeople,
   hasPendingWebWrite,
   privateWebSettlementCurrencies,
   restoreWebPerson,
@@ -16,10 +17,12 @@ import { getWebSession, isSameWebSession } from "../../lib/web-auth";
 import { openWebRouteDialog } from "../../lib/web-route-dialog";
 import { Button, Icon } from "./WorkspaceUI";
 import { workspaceCopy } from "./copy";
+import { useQuickRemoval } from "./use-quick-removal";
 
 const copy = {
   en: {
     archive: "Archive person",
+    remove: "Remove person",
     restore: "Restore person",
     settle: "Settle account",
     archived: "This person is archived. Their history is available below.",
@@ -44,6 +47,7 @@ const copy = {
   },
   fa: {
     archive: "بایگانی شخص",
+    remove: "برداشتن شخص",
     restore: "بازگرداندن شخص",
     settle: "تصفیۀ حساب",
     archived: "این شخص بایگانی شده است. تاریخچه در پایین دیده می‌شود.",
@@ -68,6 +72,7 @@ const copy = {
   },
   ps: {
     archive: "کس ارشیف کړئ",
+    remove: "کس لرې کړئ",
     restore: "کس بېرته راوګرځوئ",
     settle: "حساب تصفیه کړئ",
     archived: "دا کس ارشیف شوی دی. تاریخچه یې لاندې لیدلی شئ.",
@@ -102,6 +107,7 @@ export function PersonLifecycle({
   onChanged,
   onPendingChange,
   onSettled,
+  onRemoved,
 }: {
   ledger: WebLedger;
   person: WebPerson;
@@ -110,6 +116,8 @@ export function PersonLifecycle({
   onChanged: () => Promise<void> | void;
   onPendingChange?: (pending: boolean) => void;
   onSettled?: () => Promise<void>;
+  /** They are gone from every list, so the page about them closes. */
+  onRemoved?: () => void;
 }) {
   const { lang } = useI18n();
   const c = copy[lang];
@@ -132,6 +140,12 @@ export function PersonLifecycle({
   const archived = person.archived_at != null;
   const showArchive = ledger.observed_lifecycle === true && canActInWebBook(ledger, "person.edit");
   const archiveAllowed = canArchiveWebPerson(person);
+  // There is no history to keep, so there is nothing to ask either.
+  const empty = archiveAllowed && emptyWebPeople(ledger)(person);
+  const quick = useQuickRemoval(ledger, () => {
+    onPendingChange?.(hasPendingWebWrite());
+    void onChanged();
+  });
   const currencies = privateWebSettlementCurrencies(ledger, person);
   const canConfirm = action?.kind === "settle" ? canSettle : canChange;
 
@@ -223,10 +237,12 @@ export function PersonLifecycle({
                 type="button"
                 variant="ghost"
                 size="sm"
-                disabled={!canChange || !archiveAllowed}
-                onClick={() => open({ kind: "archive" })}
+                disabled={!canChange || !archiveAllowed || quick.busy}
+                onClick={() =>
+                  empty ? quick.remove([person], onRemoved) : open({ kind: "archive" })
+                }
               >
-                {c.archive}
+                {empty ? c.remove : c.archive}
               </Button>
             ))}
           {currencies.map((currency) => (

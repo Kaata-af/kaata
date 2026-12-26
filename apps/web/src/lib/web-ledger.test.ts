@@ -317,6 +317,9 @@ test("browser keeps its signing identity across reopen and safely retries a lost
             read_only: false,
             read_only_reason: null,
           });
+        if (event.event_type === "person_phone_changed")
+          ledger.people.find((row) => row.relationship_id === event.relationship_id)!.phone_e164 =
+            event.payload.phone_e164;
         if (["person_archived", "person_unarchived", "entry_settled"].includes(event.event_type)) {
           assert.equal(event.payload.expected_server_seq, ledger.server_seq - 1);
           const person = ledger.people.find(
@@ -1157,10 +1160,31 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     // A selection is one signed request. The fake server checks that every
     // customer in it counts on from the one before.
     const pickedIDs = [
-      await client.createWebPerson(ledger, { name: "First of two" }),
-      await client.createWebPerson(ledger, { name: "Second of two" }),
+      await client.createWebPerson(ledger, { name: "First of two", phone_e164: "+93700000071" }),
+      await client.createWebPerson(ledger, { name: "Second of two", phone_e164: "+93700000072" }),
     ];
     const picked = ledger.people.filter((row) => pickedIDs.includes(row.relationship_id));
+    // Nothing was recorded with them, so one tap removes them and one tap
+    // brings them back. A number that somebody else has by now stays theirs.
+    assert.ok(picked.every(client.emptyWebPeople(ledger)));
+    assert.ok(!client.emptyWebPeople(ledger)(lifecycle));
+    assert.ok(!client.emptyWebPeople(ledger)({ ...picked[0], note: "Pays on Friday" }));
+    const before = structuredClone(picked);
+    await client.archiveWebPeople(ledger, picked);
+    assert.ok(picked.every((row) => row.archived_at && row.phone_e164 === null));
+    const heir = await client.createWebPerson(ledger, { name: "New", phone_e164: "+93700000072" });
+    await client.undoWebArchive(ledger, before);
+    assert.deepEqual(
+      picked.map((row) => [row.archived_at, row.phone_e164]),
+      [
+        [null, "+93700000071"],
+        [null, null],
+      ],
+    );
+    await client.archiveWebPerson(
+      ledger,
+      ledger.people.find((row) => row.relationship_id === heir)!,
+    );
     for (const type of ["debt", "payment"] as const)
       await client.createWebEntry(ledger, picked[0], { ...lifecycleEntry, type });
     const tallies = ledger.entries.filter((row) => row.relationship_id === pickedIDs[0]);

@@ -26,7 +26,7 @@ import {
 import { billDraft, creditSale, recordPeople, type RecordsOperation } from "./web-records";
 import { assertSharedFits, type SharedOperation } from "./web-shared-work";
 import { closedThrough, isTransferAccount, reviewWebTransfer } from "./web-transfer";
-import type { WebLedgerPermission } from "./web-visibility";
+import { limitedWebBook, type WebLedgerPermission } from "./web-visibility";
 
 // What a person did, in plain data. The same steps turn it into ledger events
 // when it is shown, when it is sent, and when it is sent days later.
@@ -51,7 +51,7 @@ export type WebOperation =
       phone_e164?: string | null;
     }
   | { action: "people-archive"; people: PersonRef[]; seen: SeenBalances }
-  | { action: "person-restore"; person: PersonRef }
+  | { action: "people-restore"; people: (PersonRef & { phone_e164?: string | null })[] }
   | { action: "person-settle"; person: PersonRef; currency: string }
   | { action: "person-note"; person: NoteRef; note: string | null }
   | { action: "person-groups"; person: PersonRef; previous: string[]; groups: string[] }
@@ -125,7 +125,7 @@ export function operationPermission(op: WebOperation): WebLedgerPermission {
       return "person.add";
     case "person-edit":
     case "people-archive":
-    case "person-restore":
+    case "people-restore":
     case "person-note":
       return "person.edit";
     case "person-settle":
@@ -155,6 +155,7 @@ export function operationPermission(op: WebOperation): WebLedgerPermission {
 export function operationPeople(op: WebOperation): string[] {
   switch (op.action) {
     case "people-archive":
+    case "people-restore":
     case "hawala":
       return op.people.map((person) => person.relationship_id);
     case "entry-edit":
@@ -178,7 +179,7 @@ export function operationPeople(op: WebOperation): string[] {
 // Archiving and settling carry the ledger's own count of events, and the server
 // refuses them if anything else arrived in between.
 export function needsLatestLedger(op: WebOperation): boolean {
-  return ["people-archive", "person-restore", "person-settle"].includes(op.action);
+  return ["people-archive", "people-restore", "person-settle"].includes(op.action);
 }
 
 export function buildOperation(
@@ -217,11 +218,8 @@ export function buildOperation(
         drafts,
       };
     }
-    case "person-restore":
-      return {
-        result: op.person.relationship_id,
-        drafts: lifecycleDrafts(fresh, op.person, false),
-      };
+    case "people-restore":
+      return restorePeople(fresh, op);
     case "person-settle":
       return settlePerson(fresh, op);
     case "person-note":
@@ -456,6 +454,44 @@ function lifecycleDrafts(
       payload: { expected_server_seq: fresh.server_seq + earlier },
     },
   ];
+}
+
+// Removing someone frees their number for a new person. An undo brings it back,
+// unless somebody else has it by now.
+function restorePeople(fresh: WebLedger, op: Op<"people-restore">): BuiltOperation {
+  const drafts: EventDraft[] = [];
+  const taken = new Set(
+    fresh.people.filter((row) => row.archived_at == null).map((row) => row.phone_e164),
+  );
+  for (const person of op.people) {
+    const back = lifecycleDrafts(fresh, person, false, drafts.length);
+    drafts.push(...back);
+    const phone = person.phone_e164;
+    if (!back.length || !phone || taken.has(phone)) continue;
+    taken.add(phone);
+    drafts.push({
+      type: "person_phone_changed",
+      target: person.user_id,
+      relationship: person.relationship_id,
+      payload: { phone_e164: phone },
+    });
+  }
+  return {
+    result: op.people.length === 1 ? op.people[0].relationship_id : fresh.vault_id,
+    drafts,
+  };
+}
+
+/** Nothing was ever recorded with them, so removing them loses nothing but a
+ *  name and a number. */
+export function emptyWebPeople(ledger: WebLedger): (person: WebPerson) => boolean {
+  if (limitedWebBook(ledger)) return () => false;
+  const used = new Set(
+    [...ledger.entries, ...(ledger.shared_private_entries ?? [])]
+      .filter((entry) => !entry.is_deleted)
+      .map((entry) => entry.relationship_id),
+  );
+  return (person) => !person.shared && !person.note && !used.has(person.relationship_id);
 }
 
 export function privateSettlementEntries(ledger: WebLedger, person: WebPerson) {
