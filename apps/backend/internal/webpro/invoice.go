@@ -17,6 +17,7 @@ const (
 	billingPageSize             = 20
 	providerAdminPaymentColumns = `id::text, plan_id, amount_minor, currency, 'hesabpay' AS method, NULL AS reference,
 	  COALESCE(paid_at, updated_at) AS recorded_at, subscription_expires_at, NULL::text AS activation_grant_id`
+	cancelledColumns = `, cancelled_at, cancel_kind, cancel_note`
 	// Reprints use the term saved with this payment, even after a renewal.
 	invoiceColumns = `id::text, number, plan_id, amount_minor, currency,
 	  CASE WHEN paid_at IS NOT NULL THEN 'paid' WHEN voided_at IS NOT NULL THEN 'void' ELSE 'unpaid' END,
@@ -67,7 +68,10 @@ type AdminBillingPaymentPage struct {
 
 type AdminBillingPayment struct {
 	AdminPayment
-	LinkedInvoiceNumber *string `json:"linked_invoice_number,omitempty"`
+	LinkedInvoiceNumber *string    `json:"linked_invoice_number,omitempty"`
+	CancelledAt         *time.Time `json:"cancelled_at,omitempty"`
+	CancelKind          *string    `json:"cancel_kind,omitempty"`
+	CancelNote          *string    `json:"cancel_note,omitempty"`
 }
 
 type AdminReceipt struct {
@@ -165,7 +169,8 @@ func (s *Service) ListInvoices(ctx context.Context, accountID string, offset int
 	return AdminInvoicePage{Invoices: invoices, NextOffset: next}, nil
 }
 
-func (s *Service) ListBillingPayments(ctx context.Context, accountID string, offset int) (AdminBillingPaymentPage, error) {
+// ListBillingPayments lists the payments that count, or the cancelled ones.
+func (s *Service) ListBillingPayments(ctx context.Context, accountID string, offset int, cancelled bool) (AdminBillingPaymentPage, error) {
 	if offset < 0 {
 		return AdminBillingPaymentPage{}, ErrInvalid
 	}
@@ -175,14 +180,16 @@ func (s *Service) ListBillingPayments(ctx context.Context, accountID string, off
 	}
 	defer tx.Rollback(ctx)
 	rows, err := tx.Query(ctx, `WITH payments AS (
-			SELECT `+adminPaymentColumns+` FROM web_pro_manual_payments WHERE account_id=$1::uuid
-			UNION ALL SELECT `+providerAdminPaymentColumns+` FROM web_pro_orders WHERE account_id=$1::uuid AND status='paid'
+			SELECT `+adminPaymentColumns+cancelledColumns+` FROM web_pro_manual_payments
+			WHERE account_id=$1::uuid AND (cancelled_at IS NOT NULL)=$4
+			UNION ALL SELECT `+providerAdminPaymentColumns+cancelledColumns+` FROM web_pro_orders
+			WHERE account_id=$1::uuid AND status='paid' AND (cancelled_at IS NOT NULL)=$4
 			ORDER BY recorded_at DESC, id DESC, method DESC LIMIT $2 OFFSET $3
 		)
 		SELECT p.*, i.number FROM payments p LEFT JOIN web_pro_invoices i ON i.account_id=$1::uuid AND (
 			(p.method <> 'hesabpay' AND i.manual_payment_id=p.id::uuid) OR (p.method = 'hesabpay' AND i.provider_order_id=p.id::uuid)
 		)
-		ORDER BY p.recorded_at DESC, p.id DESC, p.method DESC`, account.ID, billingPageSize+1, offset)
+		ORDER BY p.recorded_at DESC, p.id DESC, p.method DESC`, account.ID, billingPageSize+1, offset, cancelled)
 	if err != nil {
 		return AdminBillingPaymentPage{}, err
 	}
@@ -200,7 +207,11 @@ func (s *Service) ListBillingPayments(ctx context.Context, accountID string, off
 func scanBillingPayment(row pgx.CollectableRow) (AdminBillingPayment, error) {
 	var payment AdminBillingPayment
 	err := row.Scan(&payment.PaymentID, &payment.PlanID, &payment.AmountMinor, &payment.Currency, &payment.Method,
-		&payment.Reference, &payment.RecordedAt, &payment.SubscriptionExpiresAt, &payment.ActivationGrantID, &payment.LinkedInvoiceNumber)
+		&payment.Reference, &payment.RecordedAt, &payment.SubscriptionExpiresAt, &payment.ActivationGrantID,
+		&payment.CancelledAt, &payment.CancelKind, &payment.CancelNote, &payment.LinkedInvoiceNumber)
+	payment.RecordedAt = payment.RecordedAt.UTC()
+	payment.SubscriptionExpiresAt = utcTime(payment.SubscriptionExpiresAt)
+	payment.CancelledAt = utcTime(payment.CancelledAt)
 	return payment, err
 }
 
@@ -277,15 +288,54 @@ func parseBillingPayment(input BillingPaymentInput) (billingPaymentRef, error) {
 	}
 }
 
-func (ref billingPaymentRef) confirmed(ctx context.Context, tx pgx.Tx, accountID string) (AdminPayment, error) {
-	var row pgx.Row
+func (ref billingPaymentRef) id() string {
 	if ref.manual != nil {
-		row = tx.QueryRow(ctx, `SELECT `+adminPaymentColumns+` FROM web_pro_manual_payments WHERE account_id=$1::uuid AND id=$2::uuid`, accountID, *ref.manual)
-	} else {
-		row = tx.QueryRow(ctx, `SELECT `+providerAdminPaymentColumns+` FROM web_pro_orders WHERE account_id=$1::uuid AND id=$2::uuid AND status='paid'`, accountID, *ref.provider)
+		return *ref.manual
 	}
-	payment, err := scanAdminPayment(row)
+	return *ref.provider
+}
+
+func (ref billingPaymentRef) source() string {
+	if ref.manual != nil {
+		return "manual"
+	}
+	return "hesabpay"
+}
+
+func (ref billingPaymentRef) table() string {
+	if ref.manual != nil {
+		return "web_pro_manual_payments"
+	}
+	return "web_pro_orders"
+}
+
+// recorded finds a payment whether or not it was cancelled.
+func (ref billingPaymentRef) recorded(ctx context.Context, tx pgx.Tx, accountID string) (AdminBillingPayment, error) {
+	columns, paid := adminPaymentColumns, ""
+	if ref.provider != nil {
+		columns, paid = providerAdminPaymentColumns, " AND status='paid'"
+	}
+	rows, err := tx.Query(ctx, `SELECT `+columns+cancelledColumns+`,
+		(SELECT number FROM web_pro_invoices i WHERE i.account_id=$1::uuid AND (i.manual_payment_id=$3::uuid OR i.provider_order_id=$4::uuid))
+		FROM `+ref.table()+` WHERE account_id=$1::uuid AND id=$2::uuid`+paid, accountID, ref.id(), ref.manual, ref.provider)
+	if err != nil {
+		return AdminBillingPayment{}, err
+	}
+	payment, err := pgx.CollectExactlyOneRow(rows, scanBillingPayment)
 	return payment, billingMissing(err)
+}
+
+// confirmed is a payment that counts. Only those can settle an invoice or have
+// a receipt.
+func (ref billingPaymentRef) confirmed(ctx context.Context, tx pgx.Tx, accountID string) (AdminPayment, error) {
+	payment, err := ref.recorded(ctx, tx, accountID)
+	if err != nil {
+		return AdminPayment{}, err
+	}
+	if payment.CancelledAt != nil {
+		return AdminPayment{}, ErrNotFound
+	}
+	return payment.AdminPayment, nil
 }
 
 // PayInvoice records a manual payment and links it in one transaction. An

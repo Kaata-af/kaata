@@ -74,11 +74,11 @@ func (s *Service) Status(ctx context.Context, accountID string) (Status, error) 
 	return status, nil
 }
 
-const orderColumns = `id::text,account_id::text,request_id::text,plan_id,status,amount_minor,currency,duration_months,item_name,return_origin,provider_session_id,checkout_url,checkout_expires_at,created_at`
+const orderColumns = `id::text,account_id::text,request_id::text,plan_id,status,amount_minor,currency,duration_months,item_name,return_origin,provider_session_id,checkout_url,checkout_expires_at,created_at,cancelled_at IS NOT NULL`
 
 func scanOrder(row pgx.Row) (Order, error) {
 	var out Order
-	err := row.Scan(&out.ID, &out.accountID, &out.requestID, &out.PlanID, &out.Status, &out.AmountMinor, &out.Currency, &out.durationMonths, &out.itemName, &out.returnOrigin, &out.sessionID, &out.CheckoutURL, &out.ExpiresAt, &out.CreatedAt)
+	err := row.Scan(&out.ID, &out.accountID, &out.requestID, &out.PlanID, &out.Status, &out.AmountMinor, &out.Currency, &out.durationMonths, &out.itemName, &out.returnOrigin, &out.sessionID, &out.CheckoutURL, &out.ExpiresAt, &out.CreatedAt, &out.cancelled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Order{}, ErrNotFound
 	}
@@ -97,6 +97,10 @@ func (s *Service) GetOrder(ctx context.Context, accountID, id string) (Order, er
 	order, err := scanOrder(s.pool.QueryRow(ctx, `SELECT `+orderColumns+` FROM web_pro_orders WHERE id=$1::uuid AND account_id=$2::uuid`, id, accountID))
 	if err != nil {
 		return Order{}, err
+	}
+	if order.cancelled {
+		// Its Gold is gone too, so an old link must not confirm the payment.
+		order.Status = "failed"
 	}
 	if !checkoutReady(s.cfg) || !livePending(order, s.now()) {
 		// Hide the link while checkout is switched off or the link has expired,
@@ -123,6 +127,10 @@ func livePending(order Order, now time.Time) bool {
 	}
 	return order.CreatedAt.Add(15 * time.Minute).After(now)
 }
+
+// openCheckout is livePending for a query: the customer may still be on the
+// order's payment page. $2 is the current time.
+const openCheckout = `COALESCE(checkout_expires_at, created_at + INTERVAL '15 minutes') > $2`
 
 type rowQuerier interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
@@ -323,14 +331,17 @@ func (s *Service) fulfill(ctx context.Context, payment webhookPayment) error {
 	if transactionUsed {
 		return ErrVerification
 	}
-	next := renewalExpiry(s.now(), until, order.durationMonths)
+	// One clock for the payment date and the time it buys, so cancelling an
+	// earlier payment can work this one out again.
+	now := s.now().UTC().Truncate(time.Microsecond)
+	next := renewalExpiry(now, until, order.durationMonths)
 	_, err = tx.Exec(ctx, `UPDATE web_pro_subscriptions SET valid_until=$2,updated_at=NOW() WHERE account_id=$1::uuid`, accountID, next)
 	if err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `UPDATE web_pro_orders
-		SET status='paid',provider_transaction_id=$2,paid_at=NOW(),updated_at=NOW(),subscription_expires_at=$3
-		WHERE id=$1::uuid`, order.ID, payment.TransactionID, next)
+		SET status='paid',provider_transaction_id=$2,paid_at=$4,updated_at=NOW(),subscription_expires_at=$3
+		WHERE id=$1::uuid`, order.ID, payment.TransactionID, next, now)
 	if err != nil {
 		return err
 	}

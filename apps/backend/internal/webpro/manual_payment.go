@@ -26,7 +26,9 @@ type AdminSubscription struct {
 	BillingDocuments      bool                  `json:"billing_documents_available"`
 	Plans                 []Plan                `json:"plans"`
 	PendingCheckout       bool                  `json:"pending_checkout"`
+	Checkouts             []AdminCheckout       `json:"checkouts"`
 	Payments              []AdminPayment        `json:"payments"`
+	CancelledPayments     int                   `json:"cancelled_payments"`
 	GoldTransferRecipient GoldTransferRecipient `json:"gold_transfer_recipient"`
 }
 
@@ -40,6 +42,17 @@ type AdminPayment struct {
 	RecordedAt            time.Time  `json:"recorded_at"`
 	SubscriptionExpiresAt *time.Time `json:"subscription_expires_at,omitempty"`
 	ActivationGrantID     *string    `json:"activation_grant_id,omitempty"`
+}
+
+// AdminCheckout is a HesabPay checkout the customer started and has not paid.
+type AdminCheckout struct {
+	OrderID     string    `json:"order_id"`
+	PlanID      string    `json:"plan_id"`
+	AmountMinor int64     `json:"amount_minor"`
+	Currency    string    `json:"currency"`
+	StartedAt   time.Time `json:"started_at"`
+	// Open means the customer may still be on its payment page.
+	Open bool `json:"open"`
 }
 
 type ManualPaymentInput struct {
@@ -91,19 +104,18 @@ func (s *Service) AdminSubscription(ctx context.Context, accountID string) (Admi
 	defer tx.Rollback(ctx)
 
 	out := AdminSubscription{
-		BillingDocuments: true, Payments: []AdminPayment{},
+		BillingDocuments: true, Payments: []AdminPayment{}, Checkouts: []AdminCheckout{},
 		// The payment recipient is independent of the public WhatsApp contact.
 		GoldTransferRecipient: GoldTransferRecipient{Name: "Matiullah Safi", Phone: "+93781696644"},
 	}
-	// An expired checkout link can still have a late payment, so keep the
-	// warning until there are no unconfirmed provider orders.
 	err = tx.QueryRow(ctx, `
 		SELECT a.id::text, GREATEST(s.valid_until, sc.valid_until),
-		  EXISTS(SELECT 1 FROM web_pro_orders o WHERE o.account_id=a.id AND o.status IN ('creating','pending'))
+		  (SELECT COUNT(*) FROM web_pro_orders o WHERE o.account_id=a.id AND o.cancelled_at IS NOT NULL) +
+		  (SELECT COUNT(*) FROM web_pro_manual_payments p WHERE p.account_id=a.id AND p.cancelled_at IS NOT NULL)
 		FROM accounts a LEFT JOIN web_pro_subscriptions s ON s.account_id=a.id
 		LEFT JOIN kaata_store_customers sc ON sc.account_id=a.id
 		WHERE a.id=$1::uuid AND a.disabled_at IS NULL AND a.pending_delete_at IS NULL
-	`, id.String()).Scan(&out.AccountID, &out.PaidExpiresAt, &out.PendingCheckout)
+	`, id.String()).Scan(&out.AccountID, &out.PaidExpiresAt, &out.CancelledPayments)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AdminSubscription{}, ErrNotFound
 	}
@@ -112,6 +124,25 @@ func (s *Service) AdminSubscription(ctx context.Context, accountID string) (Admi
 	}
 	now := s.now()
 	out.PaidExpiresAt = utcTime(out.PaidExpiresAt)
+	// An expired checkout link can still have a late payment, so keep the
+	// warning until the operator puts the unpaid orders away.
+	unpaid, err := tx.Query(ctx, `SELECT id::text, plan_id, amount_minor, currency, created_at, `+openCheckout+`
+		FROM web_pro_orders WHERE account_id=$1::uuid AND status IN ('creating','pending')
+		ORDER BY created_at DESC, id DESC LIMIT 20`, out.AccountID, now)
+	if err != nil {
+		return AdminSubscription{}, err
+	}
+	out.Checkouts, err = pgx.AppendRows(out.Checkouts, unpaid, func(row pgx.CollectableRow) (AdminCheckout, error) {
+		var checkout AdminCheckout
+		err := row.Scan(&checkout.OrderID, &checkout.PlanID, &checkout.AmountMinor, &checkout.Currency,
+			&checkout.StartedAt, &checkout.Open)
+		checkout.StartedAt = checkout.StartedAt.UTC()
+		return checkout, err
+	})
+	if err != nil {
+		return AdminSubscription{}, err
+	}
+	out.PendingCheckout = len(out.Checkouts) != 0
 	out.GrantHistory, out.ManualGrant, err = adminGrantHistory(ctx, tx, out.AccountID, now)
 	if err != nil {
 		return AdminSubscription{}, err
@@ -124,10 +155,10 @@ func (s *Service) AdminSubscription(ctx context.Context, accountID string) (Admi
 	out.Status, out.Plans = status.Status, status.Plans
 
 	rows, err := tx.Query(ctx, `
-		SELECT `+adminPaymentColumns+` FROM web_pro_manual_payments WHERE account_id=$1::uuid
+		SELECT `+adminPaymentColumns+` FROM web_pro_manual_payments WHERE account_id=$1::uuid AND cancelled_at IS NULL
 		UNION ALL
 		SELECT `+providerAdminPaymentColumns+`
-		FROM web_pro_orders WHERE account_id=$1::uuid AND status='paid'
+		FROM web_pro_orders WHERE account_id=$1::uuid AND status='paid' AND cancelled_at IS NULL
 		ORDER BY recorded_at DESC, id DESC LIMIT 20
 	`, out.AccountID)
 	if err != nil {
@@ -200,7 +231,7 @@ func (d ManualPaymentDetails) existing(ctx context.Context, tx pgx.Tx, accountID
 	return scanAdminPayment(tx.QueryRow(ctx, `SELECT `+adminPaymentColumns+`
 		FROM web_pro_manual_payments
 		WHERE LOWER(reference)=$1 AND account_id=$2::uuid AND plan_id=$3 AND method=$4
-		  AND activation_grant_id IS NOT DISTINCT FROM $5::uuid
+		  AND activation_grant_id IS NOT DISTINCT FROM $5::uuid AND cancelled_at IS NULL
 	`, strings.ToLower(d.Reference), accountID, planID, d.Method, d.ActivationGrantID))
 }
 

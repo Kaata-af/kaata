@@ -16,6 +16,9 @@ type AdminRevenueReport struct {
 	Currency      string          `json:"currency"`
 	PreviousMinor int64           `json:"previous_minor"`
 	Records       []RevenueRecord `json:"records"`
+	// Payments of this window that were cancelled later. They are in no total.
+	CancelledMinor    int64 `json:"cancelled_minor"`
+	CancelledPayments int64 `json:"cancelled_payments"`
 }
 
 type RevenueRecord struct {
@@ -68,17 +71,17 @@ func (s *Service) AdminRevenue(ctx context.Context, days int) (AdminRevenueRepor
 
 	rows, err := s.pool.Query(ctx, `
 		WITH payments AS (
-			SELECT recorded_at, method, plan_id, amount_minor
+			SELECT recorded_at, method, plan_id, amount_minor, cancelled_at IS NOT NULL AS cancelled
 			FROM web_pro_manual_payments WHERE currency='AFN'
 			UNION ALL
-			SELECT COALESCE(paid_at, updated_at), 'hesabpay', plan_id, amount_minor
+			SELECT COALESCE(paid_at, updated_at), 'hesabpay', plan_id, amount_minor, cancelled_at IS NOT NULL
 			FROM web_pro_orders WHERE status='paid' AND currency='AFN'
 		)
 		SELECT to_char(recorded_at AT TIME ZONE 'Asia/Kabul', 'YYYY-MM-DD') AS day,
-		       method, plan_id, SUM(amount_minor)::bigint, COUNT(*)
+		       method, plan_id, SUM(amount_minor)::bigint, COUNT(*), cancelled
 		FROM payments
 		WHERE recorded_at BETWEEN $1 AND $2 OR recorded_at BETWEEN $3 AND $4
-		GROUP BY day, method, plan_id
+		GROUP BY day, method, plan_id, cancelled
 		ORDER BY day, method, plan_id
 	`, from.AddDate(0, 0, -days), now.AddDate(0, 0, -days), from, now)
 	if err != nil {
@@ -87,13 +90,19 @@ func (s *Service) AdminRevenue(ctx context.Context, days int) (AdminRevenueRepor
 	defer rows.Close()
 	for rows.Next() {
 		var record RevenueRecord
-		if err := rows.Scan(&record.Day, &record.Method, &record.PlanID, &record.AmountMinor, &record.Payments); err != nil {
+		var cancelled bool
+		if err := rows.Scan(&record.Day, &record.Method, &record.PlanID, &record.AmountMinor, &record.Payments, &cancelled); err != nil {
 			return AdminRevenueReport{}, err
 		}
-		if record.Day < report.From {
-			report.PreviousMinor += record.AmountMinor
-		} else {
+		switch current := record.Day >= report.From; {
+		case cancelled && current:
+			report.CancelledMinor += record.AmountMinor
+			report.CancelledPayments += record.Payments
+		case cancelled:
+		case current:
 			report.Records = append(report.Records, record)
+		default:
+			report.PreviousMinor += record.AmountMinor
 		}
 	}
 	return report, rows.Err()

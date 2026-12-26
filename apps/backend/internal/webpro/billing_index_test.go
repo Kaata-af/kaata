@@ -75,10 +75,6 @@ func TestAdminBillingIndexCombinesFullHistories(t *testing.T) {
 	if err := s.fulfill(ctx, paymentFor(order, now, "synthetic-index-renewal")); err != nil {
 		t.Fatal(err)
 	}
-	// Fulfillment stamps the database clock. Keep the fixture on the service's test clock.
-	if _, err := pool.Exec(ctx, `UPDATE web_pro_orders SET paid_at=$2 WHERE id=$1`, order.ID, now); err != nil {
-		t.Fatal(err)
-	}
 	lastPayment = now
 	check(&grantUntil)
 	if _, err := pool.Exec(ctx, `INSERT INTO kaata_store_customers(account_id, valid_until) VALUES ($1, $2)`, id, now.AddDate(1, 0, 0)); err != nil {

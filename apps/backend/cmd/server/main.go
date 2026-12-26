@@ -590,6 +590,9 @@ func main() {
 			billing.Post("/v1/admin/users/{account_id}/pro/invoices/{invoice_id}/apply-payment", webProH.AdminApplyInvoicePayment)
 			billing.Post("/v1/admin/users/{account_id}/pro/invoices/{invoice_id}/void", webProH.AdminVoidInvoice)
 			billing.Post("/v1/admin/users/{account_id}/pro/receipts", webProH.AdminIssueReceipt)
+			billing.Post("/v1/admin/users/{account_id}/pro/payments/cancel", webProH.AdminCancelPayment)
+			billing.Post("/v1/admin/users/{account_id}/pro/payments/restore", webProH.AdminRestorePayment)
+			billing.Post("/v1/admin/users/{account_id}/pro/checkouts/dismiss", webProH.AdminDismissCheckouts)
 		})
 		// Operator outreach: the numbers list plus hand-ticked sent/replied/
 		// status/note state, per-contact outcomes (opened / sent / not on

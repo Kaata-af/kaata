@@ -147,10 +147,6 @@ func TestAdminRevenueCountsOnlyRecordedPayments(t *testing.T) {
 	if err := s.fulfill(ctx, paymentFor(order, now, "synthetic-revenue")); err != nil {
 		t.Fatal(err)
 	}
-	// The provider uses the database clock. Put its confirmation in the fixture window.
-	if _, err := pool.Exec(ctx, `UPDATE web_pro_orders SET paid_at=$2 WHERE id=$1`, order.ID, now); err != nil {
-		t.Fatal(err)
-	}
 	for _, input := range []ManualPaymentInput{
 		{monthly, "cash", "Synthetic-002"},
 		{yearly, "cash", "Synthetic-003"},

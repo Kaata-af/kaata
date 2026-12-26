@@ -84,6 +84,7 @@ type Order struct {
 	itemName            string
 	returnOrigin        string
 	sessionID           *string
+	cancelled           bool
 }
 
 // addMonths clamps the day at month end; January 31 + one month must not

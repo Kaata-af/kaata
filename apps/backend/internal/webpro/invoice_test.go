@@ -138,7 +138,7 @@ func TestInvoiceAndReceiptLifecycle(t *testing.T) {
 	if replay, err := svc.IssueReceipt(ctx, accountID, cash); err != nil || !reflect.DeepEqual(replay, cashReceipt) {
 		t.Fatalf("receipt retry changed original document: %+v, %v", replay, err)
 	}
-	payments, err := svc.ListBillingPayments(ctx, accountID, 0)
+	payments, err := svc.ListBillingPayments(ctx, accountID, 0, false)
 	if err != nil || len(payments.Payments) != 2 || payments.NextOffset != nil {
 		t.Fatalf("linked payment history = %+v, %v", payments, err)
 	}
@@ -434,11 +434,11 @@ func TestBillingHistoryPaginatesOlderDocumentsAndPayments(t *testing.T) {
 	if err != nil || len(lastInvoices.Invoices) != 1 || lastInvoices.Invoices[0].ID != firstInvoice || lastInvoices.NextOffset != nil {
 		t.Fatalf("last invoices page = %+v, %v", lastInvoices, err)
 	}
-	payments, err := svc.ListBillingPayments(ctx, accountID, 0)
+	payments, err := svc.ListBillingPayments(ctx, accountID, 0, false)
 	if err != nil || len(payments.Payments) != billingPageSize || payments.NextOffset == nil {
 		t.Fatalf("first payments page = %+v, %v", payments, err)
 	}
-	lastPayments, err := svc.ListBillingPayments(ctx, accountID, *payments.NextOffset)
+	lastPayments, err := svc.ListBillingPayments(ctx, accountID, *payments.NextOffset, false)
 	if err != nil || len(lastPayments.Payments) != 1 || lastPayments.Payments[0].PaymentID != firstPayment || lastPayments.NextOffset != nil {
 		t.Fatalf("last payments page = %+v, %v", lastPayments, err)
 	}

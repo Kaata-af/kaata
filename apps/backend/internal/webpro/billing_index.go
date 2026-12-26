@@ -47,13 +47,19 @@ func (s *Service) AdminBillingIndex(ctx context.Context) (AdminBillingIndex, err
 			FROM web_pro_manual_grants GROUP BY account_id
 		), payments AS (
 			SELECT account_id, MAX(recorded_at) AS last_payment_at FROM (
-				SELECT account_id, recorded_at FROM web_pro_manual_payments
+				SELECT account_id, recorded_at FROM web_pro_manual_payments WHERE cancelled_at IS NULL
 				UNION ALL
-				SELECT account_id, COALESCE(paid_at, updated_at) FROM web_pro_orders WHERE status='paid'
+				SELECT account_id, COALESCE(paid_at, updated_at) FROM web_pro_orders
+				WHERE status='paid' AND cancelled_at IS NULL
 			) p GROUP BY account_id
 		), receipts AS (
-			SELECT account_id, MAX(issued_at) AS last_issued_at
-			FROM web_pro_receipts GROUP BY account_id
+			-- A receipt for a cancelled payment is no longer billing history.
+			SELECT r.account_id, MAX(r.issued_at) AS last_issued_at
+			FROM web_pro_receipts r
+			LEFT JOIN web_pro_manual_payments p ON p.account_id=r.account_id AND p.id=r.manual_payment_id
+			LEFT JOIN web_pro_orders o ON o.account_id=r.account_id AND o.id=r.provider_order_id
+			WHERE p.cancelled_at IS NULL AND o.cancelled_at IS NULL
+			GROUP BY r.account_id
 		)
 		SELECT a.id::text, GREATEST(s.valid_until, sc.valid_until), g.active_until,
 			COALESCE(i.open_invoices, 0), COALESCE(i.outstanding_minor, 0)::bigint,

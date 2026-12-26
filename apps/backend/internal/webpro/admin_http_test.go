@@ -101,7 +101,7 @@ func TestAdminTransferUsesOriginalActivationAndPreservesReceiptOnRetry(t *testin
 		view.GoldTransferRecipient != (GoldTransferRecipient{Name: "Matiullah Safi", Phone: "+93781696644"}) {
 		t.Fatalf("incorrect operator history or transfer destination: %d %s", res.Code, res.Body.String())
 	}
-	payments, err := s.ListBillingPayments(ctx, accountID, 0)
+	payments, err := s.ListBillingPayments(ctx, accountID, 0, false)
 	if err != nil || len(payments.Payments) != 1 || payments.Payments[0].ActivationGrantID == nil || *payments.Payments[0].ActivationGrantID != grant.OperationID {
 		t.Fatalf("billing payment history: %+v, %v", payments, err)
 	}

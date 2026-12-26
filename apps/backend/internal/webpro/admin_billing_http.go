@@ -36,8 +36,34 @@ func (h *Handler) AdminListBillingPayments(w http.ResponseWriter, r *http.Reques
 		writeAdminBillingError(w, err)
 		return
 	}
-	page, err := h.svc.ListBillingPayments(r.Context(), chi.URLParam(r, "account_id"), offset)
+	page, err := h.svc.ListBillingPayments(r.Context(), chi.URLParam(r, "account_id"), offset, r.URL.Query().Get("cancelled") == "1")
 	writeAdminBilling(w, page, err)
+}
+
+func (h *Handler) AdminCancelPayment(w http.ResponseWriter, r *http.Request) {
+	var input CancelPaymentInput
+	if !readAdminBilling(w, r, &input) {
+		return
+	}
+	change, err := h.svc.CancelPayment(r.Context(), chi.URLParam(r, "account_id"), input)
+	writeAdminBilling(w, change, err)
+}
+
+func (h *Handler) AdminRestorePayment(w http.ResponseWriter, r *http.Request) {
+	var input RestorePaymentInput
+	if !readAdminBilling(w, r, &input) {
+		return
+	}
+	change, err := h.svc.RestorePayment(r.Context(), chi.URLParam(r, "account_id"), input)
+	writeAdminBilling(w, change, err)
+}
+
+func (h *Handler) AdminDismissCheckouts(w http.ResponseWriter, r *http.Request) {
+	if !readAdminBilling(w, r, &struct{}{}) {
+		return
+	}
+	dismissed, err := h.svc.DismissCheckouts(r.Context(), chi.URLParam(r, "account_id"))
+	writeAdminBilling(w, dismissed, err)
 }
 
 func (h *Handler) AdminIssueInvoice(w http.ResponseWriter, r *http.Request) {

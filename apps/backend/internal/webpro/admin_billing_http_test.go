@@ -165,7 +165,7 @@ func TestAdminPayInvoiceUsesSelectedActivationAndRetriesAfterRenewal(t *testing.
 		paid.PaidAt == nil || !paid.PaidAt.Equal(now) || paid.SubscriptionExpiresAt == nil || !paid.SubscriptionExpiresAt.Equal(want) {
 		t.Fatalf("mark paid: %d %s", res.Code, res.Body.String())
 	}
-	history, err := s.ListBillingPayments(ctx, accountID, 0)
+	history, err := s.ListBillingPayments(ctx, accountID, 0, false)
 	if err != nil || len(history.Payments) != 1 {
 		t.Fatalf("payment history: %+v, %v", history, err)
 	}
