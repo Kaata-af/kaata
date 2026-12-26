@@ -8,7 +8,7 @@ Each language (`en`, `fa`, `ps`) has four screens. The home view shows Bahar Mar
 
 ## Illustrations and type
 
-ImageGen produced the [bazaar](kaata-bazaar.webp) and [shop team](shop-team.webp) illustrations. The [bazaar prompt](kaata-bazaar.webp.json) and [team prompt](shop-team.webp.json) document their creation. Both are decorative.
+ImageGen produced the [bazaar](kaata-bazaar.webp) and [shop team](shop-team.webp) illustrations. The [bazaar prompt](kaata-bazaar.webp.json) and [team prompt](shop-team.webp.json) document their creation. Both are decorative. The [portrait](support-person.webp) in the help card is a 168-pixel crop of the shop team.
 
 Each panorama also has a gray copy 900 pixels wide, with `-small` in its name. Phones load that one, and the main page shows the inventory and hawala copies in its links to those pages. Make the copy again whenever a panorama changes.
 

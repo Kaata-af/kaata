@@ -235,7 +235,7 @@ export function Personal() {
   const { lang } = useI18n();
   const { title, uses, ask, gains, steps, questions, closing } = personalCopy[lang];
   return (
-    <Landing page="personal">
+    <Landing page="personal" ask={ask}>
       <LandingHero page="personal" title={title} second={<Ask text={ask} />}>
         <NotebookDemo />
       </LandingHero>

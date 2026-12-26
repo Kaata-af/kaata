@@ -52,6 +52,7 @@ test("privacy says what HesabPay and WhatsApp receive", () => {
   assert.match(html, /does not send your name, email address or anything from your ledger/);
   assert.match(html, /the first eight characters of your account ID/);
   assert.match(html, /You can edit the message and choose whether to send it/);
+  assert.match(html, /has the address of the page you are on and the first eight characters/);
   assert.match(html, /retain payment confirmations and transaction references/);
   assert.match(html, /for up to 20 minutes to show you a link back to the app/);
 });

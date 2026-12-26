@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { BrandLogo } from "../../components/BrandLogo";
+import { ContactHelp } from "../../components/WhatsApp";
 import { Button } from "../../components/ui/button";
 import { AppOpening } from "../../components/AppOpening";
 import { emailAuthCopy } from "./email-auth-copy";
@@ -50,6 +51,8 @@ const en = {
   terms: "Terms",
   session: "On a shared computer? Sign out when you’re done.",
   accountHelp: "About your account",
+  help: "Can’t sign in? Ask us on WhatsApp",
+  helpText: "Hello, I can’t sign in to Kaata web.",
   network: "Cannot reach Kaata. Check your connection and try again.",
   rate: "Too many attempts. Please wait before trying again.",
   unavailable: "Sign-in is temporarily unavailable. Please try again shortly.",
@@ -83,6 +86,8 @@ const fa: Copy = {
   terms: "شرایط استفاده",
   session: "در کمپیوتر مشترک، پس از کار از حساب خارج شوید.",
   accountHelp: "دربارۀ حساب شما",
+  help: "وارد شده نمی‌توانید؟ در واتساپ بپرسید",
+  helpText: "سلام، در کاتای وب وارد شده نمی‌توانم.",
   network: "اتصال به کاتا ممکن نشد. انترنت را بررسی کنید و دوباره کوشش کنید.",
   rate: "تلاش‌ها زیاد شده است. کمی صبر کنید و دوباره کوشش کنید.",
   unavailable: "ورود فعلاً ممکن نیست. کمی بعد دوباره کوشش کنید.",
@@ -114,6 +119,8 @@ const ps: Copy = {
   terms: "شرطونه",
   session: "پر ګډ کمپیوټر د کار له پای وروسته ووځئ.",
   accountHelp: "ستاسو د حساب په اړه",
+  help: "ننوتلی نه شئ؟ په واټساپ کې وپوښتئ",
+  helpText: "سلام، کاټه وېب ته ننوتلی نه شم.",
   network: "له کاتا سره اړیکه ټینګه نه شوه. انټرنېټ وګورئ او بیا هڅه وکړئ.",
   rate: "هڅې ډېرې شوې. لږ انتظار وکړئ او بیا هڅه وکړئ.",
   unavailable: "ننوتل اوس ممکن نه دي. لږ وروسته بیا هڅه وکړئ.",
@@ -377,6 +384,7 @@ export function WorkspaceAuth({
               </p>
             )}
           </section>
+          <ContactHelp text={copy.helpText}>{copy.help}</ContactHelp>
           {!emailMode && !forGold && <MobileAppPrompt />}
         </div>
       </main>

@@ -340,7 +340,7 @@ export function Hawala() {
   const { lang } = useI18n();
   const { title, ask, gains, steps, questions, closing } = counterCopy[lang];
   return (
-    <Landing page="hawala">
+    <Landing page="hawala" ask={ask}>
       <LandingHero page="hawala" title={title} second={<Ask text={ask} />}>
         <Counter />
       </LandingHero>

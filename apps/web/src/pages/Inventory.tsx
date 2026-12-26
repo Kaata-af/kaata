@@ -301,7 +301,7 @@ export function Inventory() {
   const copy = stockCopy[lang];
   const { title, ask, gains, steps, questions, closing } = copy;
   return (
-    <Landing page="inventory">
+    <Landing page="inventory" ask={ask}>
       <LandingHero page="inventory" title={title} second={<Ask text={ask} />}>
         <Counter />
       </LandingHero>

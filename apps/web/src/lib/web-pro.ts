@@ -285,6 +285,8 @@ const accountLine = {
   fa: "کد حساب من: ",
   ps: "زما د حساب کوډ: ",
 };
+export const webProAccountLine = (accountID: string, lang: Lang) =>
+  accountLine[lang] + webProAccountCode(accountID);
 
 export function webProSalesDraft(
   phone: string,
@@ -306,7 +308,7 @@ export function webProSalesDraft(
     const term = yearly ? "1 year" : "1 month";
     text = `Hi, I’d like to ${active ? "renew" : "get"} Kaata Gold for ${term} at ${amount} AFN. Please tell me how to pay.`;
   }
-  return { phone, text: `${text}\n${accountLine[lang]}${webProAccountCode(accountID)}` };
+  return { phone, text: `${text}\n${webProAccountLine(accountID, lang)}` };
 }
 
 export function webProPaymentHelpDraft(
@@ -321,7 +323,7 @@ export function webProPaymentHelpDraft(
     fa: `سلام، پول کاتا گولد${amount} را پرداخت کردم، اما هنوز فعال نشده است. لطفاً پرداخت مرا بررسی کنید.`,
     ps: `سلام، د کاټه ګولډ پیسې${amount} مې ورکړې، خو لا فعال شوی نه دی. مهرباني وکړئ زما تادیه وګورئ.`,
   }[lang];
-  const lines = [greeting, accountLine[lang] + webProAccountCode(accountID)];
+  const lines = [greeting, webProAccountLine(accountID, lang)];
   if (order && orderID(order.order_id)) lines.push(order.order_id);
   return { phone, text: lines.join("\n") };
 }

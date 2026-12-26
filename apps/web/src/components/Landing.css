@@ -60,6 +60,65 @@
   }
 }
 
+.landing-ask {
+  position: fixed;
+  z-index: 40;
+  inset-block-end: max(1rem, env(safe-area-inset-bottom));
+  inset-inline-end: 1rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6em;
+  min-height: 3.25rem;
+  padding: 0.5rem 1.25rem 0.5rem 1rem;
+  border-radius: 999px;
+  background: #0c0c0c;
+  color: white;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  box-shadow: 0 10px 30px -8px #0006;
+  transition:
+    background-color 180ms,
+    opacity 180ms,
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 180ms;
+}
+[dir="rtl"] .landing-ask {
+  padding: 0.5rem 1rem 0.5rem 1.25rem;
+}
+.landing-ask[data-shown="false"] {
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(0.75rem);
+}
+.landing-ask:hover {
+  background: #333;
+}
+.landing-ask svg {
+  flex: none;
+  width: 1.625rem;
+  height: 1.625rem;
+}
+/* Everybody knows the mark, and a phone has no room for more. */
+@media (max-width: 767px) {
+  .landing-ask,
+  [dir="rtl"] .landing-ask {
+    padding: 0.8125rem;
+  }
+  .landing-ask span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .landing-ask {
+    transition: none;
+  }
+}
+
 .landing-section {
   max-width: 72rem;
   margin: 0 auto;

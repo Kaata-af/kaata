@@ -1,3 +1,26 @@
+.contact-help {
+  margin-block-start: 4px;
+  color: var(--neutral-550);
+  font-size: 13px;
+  text-align: center;
+}
+.contact-help a {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+}
+.contact-help a:hover {
+  color: var(--neutral-900);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.contact-help svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
 .whatsapp-notice {
   position: fixed;
   inset: auto;

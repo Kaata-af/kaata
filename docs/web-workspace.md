@@ -83,6 +83,21 @@ Every WhatsApp button opens the app itself with a `whatsapp://send` link (`apps/
 
 Windows can cut a long app link short. Above 2,000 characters Kaata copies the message, opens the chat and asks you to paste it.
 
+## Help from a person
+
+**Help** opens a card with four subjects. Each one opens our own WhatsApp chat with a first line in the language of the app. A person reads and answers there, so there is no bot and no form.
+
+| Subject                | What the message has as well                  |
+| ---------------------- | --------------------------------------------- |
+| I have a question      |                                               |
+| Something doesn't work | The address of the page, and the account code |
+| Kaata Gold and payment | The account code                              |
+| I have an idea         |                                               |
+
+The account code is the first eight characters of the account ID. [Kaata Gold](web-pro.md) explains how to find the account by it. Page addresses never name a customer, and a message never has anything from the ledger. The privacy page describes these messages. Change it together with `supportText` in `SupportMenu.tsx`.
+
+The links use `VITE_WHATSAPP_CONTACT_URL`. The card shows `WEB_PRO_CONTACT`, so change both when the number changes. The sign-in page, the first setup and the page that appears when Kaata can't open have a link to the same chat.
+
 ## Hawala commission on web
 
 Choose **Hawala settings → How to enter amounts**. Kaata remembers the choice for your account in this kaata. You can switch at any time without rewriting existing records.

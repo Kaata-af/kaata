@@ -39,6 +39,7 @@ export type BookPickerProps = {
   onCreate: () => void;
 };
 export type AccountProps = {
+  id: string;
   user: WebSession["user"];
   plan?: "free" | "active";
   profileDisabled: boolean;
@@ -333,7 +334,7 @@ export function AccountMenu({
   accountActive = false,
   hint,
   onNavigate,
-}: AccountProps &
+}: Omit<AccountProps, "id"> &
   RailMenuProps & {
     accountPath?: string;
     accountActive?: boolean;

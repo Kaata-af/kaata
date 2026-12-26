@@ -31,6 +31,7 @@ import {
 } from "./workspace-navigation";
 import { WorkspaceHeader, WorkspacePageContext, type WorkspacePage } from "./WorkspaceHeader";
 import { BookPicker } from "./WorkspaceMenus";
+import { SupportMenu } from "./SupportMenu";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 
 const full: SectionAccess = { dashboard: true, transactions: true, rates: true, inventory: "read" };
@@ -72,6 +73,7 @@ function render(
             onCreate() {},
           }}
           account={{
+            id: "aaaaaaaa-0000-4000-8000-000000000001",
             user: { name: "Sample Operator", has_password: true },
             profileDisabled: false,
             signOutDisabled: false,
@@ -119,6 +121,15 @@ test("settings open beside the selected Kaata with one current page and a curren
   assert.ok(current[0].includes(`href="${ACCOUNT_SETTINGS_PATHS.profile}"`));
 });
 
+const inOrder = (html: string, parts: string[]) => {
+  const found = parts.map((part) => html.indexOf(part));
+  assert.ok(!found.includes(-1), String(found));
+  assert.deepEqual(
+    found,
+    [...found].sort((a, b) => a - b),
+  );
+};
+
 test("a small screen has the menu button at one end of its bar and the Kaata switcher at the other", () => {
   const bar = (page: Partial<WorkspacePage>) =>
     renderToStaticMarkup(
@@ -132,6 +143,7 @@ test("a small screen has the menu button at one end of its bar and the Kaata swi
     );
   const small = bar({
     openNavigation() {},
+    support: <SupportMenu bar accountID="account" />,
     switcher: (
       <BookPicker
         bar
@@ -144,16 +156,27 @@ test("a small screen has the menu button at one end of its bar and the Kaata swi
       />
     ),
   });
-  const order = ["workspace-nav-toggle", "<h1", ">Add<", "nav-book-bar"];
-  const found = order.map((part) => small.indexOf(part));
-  assert.ok(!found.includes(-1), String(found));
-  assert.deepEqual(
-    found,
-    [...found].sort((a, b) => a - b),
-  );
+  inOrder(small, ["workspace-nav-toggle", "<h1", "data-support", ">Add<", "nav-book-bar"]);
+  assert.match(small, /aria-label="Help"[^>]*data-support=""/);
   assert.match(small, /aria-label="[^"]+ · Example Kaata"/);
-  // A wide screen shows both beside the page already.
-  assert.doesNotMatch(bar({}), /workspace-nav-toggle|nav-book-bar/);
+  // A wide screen shows them beside the page already.
+  assert.doesNotMatch(bar({}), /workspace-nav-toggle|data-support|nav-book-bar/);
+});
+
+test("help from a person waits at the end of the rail, whatever is open", () => {
+  for (const settings of [undefined, { scope: "book", section: "general" }] as const) {
+    const [rail] = render("cashbook", full, "active", {
+      settings,
+      settingsPath: BOOK_SETTINGS_PATHS.general,
+      settingsSections: ["general"],
+    }).split('class="nav-panel"');
+    inOrder(rail, [
+      'data-nav-product="hawala"',
+      "data-support",
+      'data-nav-product="settings"',
+      "data-nav-account",
+    ]);
+  }
 });
 
 const places = (Object.keys(WORKSPACE_PATHS) as WorkspaceSection[]).flatMap((section) =>

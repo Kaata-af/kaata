@@ -38,6 +38,7 @@ import { posCopy } from "./inventory-pos-copy";
 import { bookDetail } from "./KaataDeletion";
 import { opensElsewhere, PageLink } from "./PageLink";
 import { settingsCopy, settingsGroups } from "./settings-navigation";
+import { SupportMenu } from "./SupportMenu";
 import { SMALL_SCREEN, useMedia } from "./use-media";
 import { AccountMenu, BookPicker, type AccountProps, type BookPickerProps } from "./WorkspaceMenus";
 import {
@@ -252,6 +253,7 @@ function Rail(props: ColumnProps) {
             </button>
           </Hint>
         )}
+        <SupportMenu accountID={account.id} onNavigate={dismiss} />
         {props.settingsPath && (
           <RailLink
             id="settings"

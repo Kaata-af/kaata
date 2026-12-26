@@ -1,25 +1,58 @@
 import { ArrowUpRight, ChevronDown, Download } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { campaignDownloadPath, campaignStoreHref, fireStoreClick } from "../lib/analytics";
 import { useI18n } from "../lib/i18n";
 import { landingWorkspace, startingPoint, type LandingPage } from "../lib/landing";
 import { currentPhonePlatform } from "../lib/web-phone";
-import { contactHref, openWhatsAppContact } from "../lib/whatsapp";
 import { siteCopy } from "../pages/site-copy";
 import { SiteFooter, SiteHeader } from "./SiteChrome";
-import { WhatsAppGlyph } from "./WhatsApp";
+import { ContactLink, WhatsAppGlyph } from "./WhatsApp";
 import "./Marketing.css";
 import "./Landing.css";
 
-export function Landing({ page, children }: { page: LandingPage; children: ReactNode }) {
+export function Landing({
+  page,
+  ask,
+  children,
+}: {
+  page: LandingPage;
+  ask: string;
+  children: ReactNode;
+}) {
   const { lang, isRTL } = useI18n();
   return (
     <div className={`marketing landing-${page}`} lang={lang} dir={isRTL ? "rtl" : "ltr"}>
       <SiteHeader marketing page={page} />
       <main>{children}</main>
       <SiteFooter />
+      <AskAnytime text={ask} />
     </div>
+  );
+}
+
+// The first screen and the last have their own buttons. Between them, a small
+// one keeps the question within reach.
+function AskAnytime({ text }: { text: string }) {
+  const { lang } = useI18n();
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const inView = new Set<Element>();
+    const watcher = new IntersectionObserver((changes) => {
+      for (const { isIntersecting, target } of changes)
+        if (isIntersecting) inView.add(target);
+        else inView.delete(target);
+      setShown(!inView.size);
+    });
+    for (const part of document.querySelectorAll(".landing-hero, .market-close, footer"))
+      watcher.observe(part);
+    return () => watcher.disconnect();
+  }, []);
+  return (
+    <ContactLink className="landing-ask" text={text} data-shown={shown}>
+      <WhatsAppGlyph />
+      <span>{siteCopy[lang].ask}</span>
+    </ContactLink>
   );
 }
 
@@ -95,16 +128,10 @@ export function Start({ page }: { page: LandingPage }) {
 export function Ask({ text }: { text: string }) {
   const { lang } = useI18n();
   return (
-    <a
-      className="market-guide"
-      href={contactHref(text)}
-      onClick={openWhatsAppContact}
-      target="_blank"
-      rel="noopener noreferrer"
-    >
+    <ContactLink className="market-guide" text={text}>
       <WhatsAppGlyph />
       {siteCopy[lang].ask}
-    </a>
+    </ContactLink>
   );
 }
 

@@ -33,7 +33,7 @@ Give each ad a name of its own with `?s=`, for example `kaata.af/af/personal?s=f
 
 Kaata 3.0 for iPhone has no hawalas. Once 3.1 or later is public in the App Store, empty `MISSING_ON_IPHONE` in that file.
 
-The quieter second link is the video guide on the main page. On the other pages it opens a WhatsApp chat with us, and its first line says which page the question is about.
+The quieter second link is the video guide on the main page. On the other pages it opens a WhatsApp chat with us, and its first line says which page the question is about. The round WhatsApp button further down sends the same line.
 
 ## Changing a page
 

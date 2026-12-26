@@ -93,6 +93,7 @@ import { PeopleDock } from "./SelectionDocks";
 import { SelectButton } from "./SelectionPanel";
 import { PHONE, SMALL_SCREEN, useMedia } from "./use-media";
 import { useSelection } from "./use-selection";
+import { SupportMenu } from "./SupportMenu";
 import { WorkspaceHeader, WorkspacePageContext } from "./WorkspaceHeader";
 import { BookPicker, type BookPickerProps } from "./WorkspaceMenus";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
@@ -1132,6 +1133,7 @@ export default function LedgerWorkspace({
         }}
         picker={picker}
         account={{
+          id: session.account_id,
           user: { ...session.user, name: profile?.name || session.user.name },
           plan: proAccess === "active" || proAccess === "free" ? proAccess : undefined,
           profileDisabled: !!modal,
@@ -1161,7 +1163,8 @@ export default function LedgerWorkspace({
           notices,
           navigationOpen,
           openNavigation: () => setNavigationOpen(true),
-          // Wide screens keep it in the rail, which is always in view.
+          // Wide screens keep both in the rail, which is always in view.
+          support: smallScreen && <SupportMenu bar accountID={session.account_id} />,
           switcher: smallScreen && vaults.length > 0 && (
             <BookPicker
               bar

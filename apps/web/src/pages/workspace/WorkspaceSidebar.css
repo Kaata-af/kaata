@@ -40,7 +40,7 @@
   gap: 12px;
   width: 64px;
   min-height: 0;
-  padding-block: 10px 12px;
+  padding-block-start: 10px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
@@ -132,11 +132,28 @@
   width: 11px !important;
   height: 11px !important;
 }
+/* Help, settings and the account stay in view. A long list of pages scrolls
+   under them. */
 .nav-rail-end {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 1;
   display: grid;
   justify-items: center;
   gap: 8px;
+  width: 100%;
   margin-block-start: auto;
+  padding-block-end: 12px;
+  background: var(--desk);
+}
+.nav-rail-end::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 100%;
+  height: 12px;
+  background: linear-gradient(to top, var(--desk), transparent);
+  pointer-events: none;
 }
 @media (hover: hover) {
   :is(.nav-home, .nav-book, .nav-account, .nav-icon):hover,
@@ -578,7 +595,10 @@ html:has(.nav-drawer[open]) {
   overflow: hidden;
 }
 .nav-drawer .nav-rail {
-  padding-block: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-bottom));
+  padding-block-start: max(10px, env(safe-area-inset-top));
+}
+.nav-drawer .nav-rail-end {
+  padding-block-end: max(12px, env(safe-area-inset-bottom));
 }
 .nav-drawer .nav-panel {
   width: min(248px, calc(100vw - 64px - 40px));
@@ -616,6 +636,9 @@ html:has(.nav-drawer[open]) {
 
 /* Short windows keep every row reachable in one scroller. */
 @media (max-height: 480px) {
+  .nav-rail-end {
+    position: static;
+  }
   .nav-panel {
     overflow-y: auto;
   }

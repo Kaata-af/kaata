@@ -23,6 +23,7 @@ import { MobileHesabPay } from "./pages/MobileHesabPay";
 import { openAddress, Site } from "./Site";
 import { showAppearance } from "./lib/appearance";
 import { useI18n } from "./lib/i18n";
+import { contactHref } from "./lib/whatsapp";
 import "./globals.css";
 
 // A deploy can replace a lazy route chunk while a tab still has the previous
@@ -52,18 +53,24 @@ const errorCopy = {
     body: "Something interrupted this page. Refresh to try again.",
     refresh: "Refresh page",
     home: "Go to Kaata home",
+    help: "Ask us on WhatsApp",
+    helpText: "Hello, Kaata doesn’t open for me.",
   },
   fa: {
     title: "کاتا باز نشد",
     body: "در باز شدن این صفحه مشکلی پیش آمد. صفحه را تازه کنید.",
     refresh: "تازه کردن صفحه",
     home: "رفتن به صفحهٔ اصلی کاتا",
+    help: "در واتساپ بپرسید",
+    helpText: "سلام، کاتا برای من باز نمی‌شود.",
   },
   ps: {
     title: "کاټه پرانیستل نه شوه",
     body: "د دې پاڼې په پرانیستلو کې ستونزه وشوه. پاڼه تازه کړئ.",
     refresh: "پاڼه تازه کړئ",
     home: "د کاټې کورپاڼې ته لاړ شئ",
+    help: "په واټساپ کې وپوښتئ",
+    helpText: "سلام، کاټه راته نه پرانیستل کېږي.",
   },
 } as const;
 
@@ -90,6 +97,14 @@ function AppErrorFallback() {
           </button>
           <a className="text-sm font-medium underline underline-offset-4" href="/">
             {copy.home}
+          </a>
+          <a
+            className="text-sm font-medium underline underline-offset-4"
+            href={contactHref(copy.helpText)}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {copy.help}
           </a>
         </div>
       </div>

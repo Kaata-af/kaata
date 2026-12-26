@@ -71,13 +71,22 @@ test("marketing pages render through Vite with localized app captures", async (t
     );
   }
 
+  // A question reaches a person and says which page it is about. The button
+  // that follows the reader stays off the first screen.
+  function assertAsks(html, ask) {
+    const [, attributes] = html.match(/<a\b([^>]*class="landing-ask"[^>]*)>/);
+    assert.ok(attributes.includes(`href="${contactHref(ask)}"`), attributes);
+    assert.ok(attributes.includes('data-shown="false"'), attributes);
+  }
+
   for (const lang of ["en", "fa", "ps"]) {
     await t.test(`home and balance previews in ${lang}`, (t) => {
       location.pathname = "/";
       t.mock.getter(globalThis, "navigator", () => ({ languages: [lang], userAgent: "Desktop" }));
       const html = render(el(Home));
-      const { title, doors, demo } = homeCopy[lang];
+      const { title, doors, demo, ask } = homeCopy[lang];
       assert.match(html, new RegExp(`<h1>${title}</h1>`));
+      assertAsks(html, ask);
       // The menu names the reader, and the page has a door for each of them.
       for (const [page, label] of [
         ["personal", "nav.personal"],
@@ -148,8 +157,7 @@ test("marketing pages render through Vite with localized app captures", async (t
     }
     assert.ok(html.includes(`lang="${lang}" dir="${lang === "en" ? "ltr" : "rtl"}"`));
     assert.match(html, new RegExp(`<h1>${copy.title}</h1>`));
-    // A question reaches a person, and says which page it is about.
-    assert.ok(html.includes(`href="${contactHref(copy.ask)}"`));
+    assertAsks(html, copy.ask);
     for (const { title } of [...copy.gains.points, ...copy.steps.points])
       assert.ok(html.includes(`<h3>${title}</h3>`), title);
     const demo = section(html, `${page}-demo`);

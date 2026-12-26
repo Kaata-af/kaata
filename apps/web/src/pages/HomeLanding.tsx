@@ -297,7 +297,7 @@ export function HomeLanding({ fromGoldBanner }: { fromGoldBanner: boolean }) {
   const { lang } = useI18n();
   const { title, ask, gains, steps, closing } = homeCopy[lang];
   return (
-    <Landing page="home">
+    <Landing page="home" ask={ask}>
       <LandingHero page="home" title={title} second={<Guide />}>
         <CornerShop />
       </LandingHero>

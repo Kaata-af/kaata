@@ -6,14 +6,17 @@ import {
   useState,
   useSyncExternalStore,
   type ComponentProps,
+  type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "../lib/i18n";
 import { currentPhonePlatform } from "../lib/web-phone";
 import {
+  contactHref,
   copyWhatsAppText,
   openWhatsApp,
   openWhatsAppApp,
+  openWhatsAppContact,
   openWhatsAppWeb,
   showWhatsAppNotice,
   subscribeWhatsAppNotice,
@@ -44,6 +47,38 @@ export function WhatsAppLink({ phone, text, ...props }: WhatsAppDraft & Componen
         void openWhatsApp(draft);
       }}
     />
+  );
+}
+
+/** Our own chat, with its first lines written. A person answers there. */
+export function ContactLink({
+  text,
+  onClick,
+  ...props
+}: { text: string } & Omit<ComponentProps<"a">, "href">) {
+  return (
+    <a
+      target="_blank"
+      rel="noopener noreferrer"
+      {...props}
+      href={contactHref(text)}
+      onClick={(event) => {
+        openWhatsAppContact(event);
+        onClick?.(event);
+      }}
+    />
+  );
+}
+
+/** For a page where somebody may be stuck. */
+export function ContactHelp({ text, children }: { text: string; children: ReactNode }) {
+  return (
+    <p className="contact-help">
+      <ContactLink text={text}>
+        <WhatsAppGlyph />
+        {children}
+      </ContactLink>
+    </p>
   );
 }
 

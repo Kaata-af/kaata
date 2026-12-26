@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { BrandLogo } from "../../components/BrandLogo";
+import { ContactHelp } from "../../components/WhatsApp";
 import { AppOpening } from "../../components/AppOpening";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -152,6 +153,7 @@ function ProfileAdmission({ children }: { children: ReactNode }) {
           )}
         </div>
         {profile && <p className="web-profile-setup-note">{c.existingDetails}</p>}
+        <ContactHelp text={c.helpText}>{c.help}</ContactHelp>
       </main>
     </div>
   );

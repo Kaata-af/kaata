@@ -299,7 +299,8 @@
 }
 /* Beside another button a narrow phone has room for the mark alone. */
 @media (max-width: 400px) {
-  .workspace-header-actions:has(> :not(.nav-book-bar, .workspace-primary)) .nav-book-name {
+  .workspace-header-actions:has(> :not(.nav-book-bar, .workspace-primary, .support-button))
+    .nav-book-name {
     display: none;
   }
 }

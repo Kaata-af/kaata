@@ -328,6 +328,16 @@ export function Privacy() {
           </p>
         </Section>
 
+        <Section title="Asking us for help">
+          <p>
+            The Help button in Kaata web opens our WhatsApp chat with a prepared message. If you
+            tell us that something doesn’t work, the message has the address of the page you are on
+            and the first eight characters of your account ID. If you ask about Gold, it has those
+            eight characters. Nothing from your ledger is in it. When you open the chat, WhatsApp
+            receives the message. You can edit it and choose whether to send it.
+          </p>
+        </Section>
+
         <Section title="Home banner ads">
           <p>
             In updated versions, Kaata’s server decides which Home ads to show. The app sends your
