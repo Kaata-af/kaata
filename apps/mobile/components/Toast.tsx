@@ -13,6 +13,7 @@ import {
   AccessibilityInfo,
   Animated,
   Platform,
+  Pressable,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -35,10 +36,14 @@ import { useSheetMotionPreference } from "./SheetBackdrop";
 
 type ToastKind = "success" | "error" | "info";
 
+/** One thing that can still be done about it, such as Undo. */
+export type ToastAction = { label: string; run: () => void };
+
 type Toast = {
   id: string;
   message: string;
   kind: ToastKind;
+  action?: ToastAction;
   exiting: boolean;
 };
 
@@ -55,12 +60,16 @@ const presented = new WeakSet<Toast>();
 // In-memory only — survives a synchronous router.replace but not a
 // process restart. That's the right scope: a queued success message
 // from an archive flow doesn't need to survive a force-quit.
-type PendingToast = { message: string; kind: ToastKind };
+type PendingToast = { message: string; kind: ToastKind; action?: ToastAction };
 const pendingToasts: PendingToast[] = [];
 const pendingListeners = new Set<() => void>();
 
-export function queuePendingToast(message: string, kind: ToastKind = "info"): void {
-  pendingToasts.push({ message, kind });
+export function queuePendingToast(
+  message: string,
+  kind: ToastKind = "info",
+  action?: ToastAction,
+): void {
+  pendingToasts.push({ message, kind, action });
   for (const fn of pendingListeners) {
     try {
       fn();
@@ -76,7 +85,7 @@ function drainPendingToasts(): PendingToast[] {
 }
 
 type ToastContextValue = {
-  push: (message: string, kind?: ToastKind) => void;
+  push: (message: string, kind?: ToastKind, action?: ToastAction) => void;
 };
 
 const ToastContext = createContext<ToastContextValue | null>(null);
@@ -108,6 +117,8 @@ function publishToastHeight(height: number): void {
   }
 }
 const DURATION_MS = 2500;
+// Long enough to notice the mistake, read the button and reach it.
+const ACTION_DURATION_MS = 8000;
 const EXIT_MS = 240;
 // Swipe-to-dismiss thresholds. Either condition triggers commit on release:
 //   - drag distance ≥ 80px (about a quarter of a typical phone width)
@@ -158,21 +169,24 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   // Start one timer per committed message. Changing screens or adding a
   // second card keeps the first card's original deadline.
   useEffect(() => {
-    for (const { id, exiting } of toasts) {
+    for (const { id, exiting, action } of toasts) {
       if (exiting || timers.has(id)) continue;
       timers.set(
         id,
-        setTimeout(() => {
-          timers.delete(id);
-          setToasts((prev) => prev.map((t) => (t.id === id ? { ...t, exiting: true } : t)));
-        }, DURATION_MS),
+        setTimeout(
+          () => {
+            timers.delete(id);
+            setToasts((prev) => prev.map((t) => (t.id === id ? { ...t, exiting: true } : t)));
+          },
+          action ? ACTION_DURATION_MS : DURATION_MS,
+        ),
       );
     }
   }, [timers, toasts]);
 
-  const push = useCallback((message: string, kind: ToastKind = "info") => {
+  const push = useCallback((message: string, kind: ToastKind = "info", action?: ToastAction) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    setToasts((prev) => [...prev, { id, message, kind, exiting: false }]);
+    setToasts((prev) => [...prev, { id, message, kind, action, exiting: false }]);
     // iOS VoiceOver needs an explicit announcement. Host transfers stay silent.
     AccessibilityInfo.announceForAccessibility(message);
   }, []);
@@ -186,7 +200,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const drain = () => {
       const items = drainPendingToasts();
-      for (const item of items) push(item.message, item.kind);
+      for (const item of items) push(item.message, item.kind, item.action);
     };
     drain();
     pendingListeners.add(drain);
@@ -460,6 +474,20 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: string)
         <Text style={[styles.message, textDir(isRTL), trackingSafe(isRTL)]} numberOfLines={2}>
           {toast.message}
         </Text>
+        {toast.action ? (
+          <Pressable
+            onPress={() => {
+              if (dismissing.current) return;
+              dismiss(exitDirection, EXIT_MS);
+              toast.action?.run();
+            }}
+            hitSlop={{ top: 14, bottom: 14, left: 12, right: 16 }}
+            accessibilityRole="button"
+            style={({ pressed }) => pressed && { opacity: 0.6 }}
+          >
+            <Text style={[styles.action, trackingSafe(isRTL)]}>{toast.action.label}</Text>
+          </Pressable>
+        ) : null}
       </Animated.View>
     </GestureDetector>
   );
@@ -501,5 +529,13 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: sansLineHeight(14, 19),
     letterSpacing: -0.1,
+  },
+  action: {
+    color: colors.textEmphasis,
+    fontFamily: fonts.sansSemi,
+    fontSize: 14,
+    lineHeight: sansLineHeight(14, 19),
+    letterSpacing: -0.1,
+    textDecorationLine: "underline",
   },
 });

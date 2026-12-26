@@ -9,6 +9,7 @@ const contextValues = new Map<object, unknown>();
 const announcements: string[] = [];
 const timers = new Map<number, () => void>();
 let nextTimer = 0;
+let expectedDelay = 2500;
 let reducedMotion = false;
 class AnimatedValue {
   constructor(public value: number) {}
@@ -75,7 +76,7 @@ const { ToastProvider, ToastHost, useToast, useToastOffset, TOAST_LIFT, queuePen
     },
     {
       setTimeout: (callback: () => void, delay: number) => {
-        assert.equal(delay, 2500, "The existing feedback duration is preserved");
+        assert.equal(delay, expectedDelay, "The feedback stays for its own time");
         const id = ++nextTimer;
         timers.set(id, callback);
         return id;
@@ -88,7 +89,7 @@ const { ToastProvider, ToastHost, useToast, useToastOffset, TOAST_LIFT, queuePen
 
 let rootViewport: UINode | null = null;
 let queue: {
-  toasts: { id: string; exiting: boolean }[];
+  toasts: { id: string; exiting: boolean; action?: { label: string; run: () => void } }[];
   onDismiss: (id: string) => void;
 };
 const viewportBottom = (viewport: UINode) =>
@@ -271,6 +272,18 @@ assert.deepEqual(announcements, [
 assert.equal(timers.size, 1, "Moving back to root retains the original expiry");
 expire(nextTimer);
 assert.deepEqual(messages(rootViewport), []);
+
+// A message with a button stays long enough to reach it, also across screens.
+let undone = 0;
+expectedDelay = 8000;
+queuePendingToast("Karim removed", "success", { label: "Undo", run: () => undone++ });
+renderProvider();
+assert.deepEqual(messages(rootViewport), ["Karim removed"]);
+assert.equal(queue!.toasts[0].action!.label, "Undo");
+queue!.toasts[0].action!.run();
+assert.equal(undone, 1);
+expire(nextTimer);
+expectedDelay = 2500;
 
 // Different resting heights must clear the same toast without adding the
 // device's safe-area inset again. The offset channel updates controls directly.

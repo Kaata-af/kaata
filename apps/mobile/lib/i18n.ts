@@ -1490,6 +1490,7 @@ const en = {
   "common.loading": "Loading…",
   "common.tryAgain": "Try again",
   "common.removed": "{name} removed",
+  "common.undo": "Undo",
   "common.remove": "Remove",
   "common.remove.title": "Remove {name}?",
   "common.remove.description":
@@ -4583,6 +4584,7 @@ const fa: Partial<Record<Key, string>> = {
   "share.whatsappUnavailable": "واتساپ باز نشد. آیا روی این تلفون نصب است؟",
   "common.retry": "تلاش دوباره",
   "common.removed": "{name} حذف شد",
+  "common.undo": "برگرداندن",
   "common.remove": "حذف",
   "common.remove.title": "{name} حذف شود؟",
   "common.remove.description":
@@ -7200,6 +7202,7 @@ const ps: Record<Key, string> = {
   "common.loading": "راوړل کېږي…",
   "common.tryAgain": "بیا هڅه وکړئ",
   "common.removed": "{name} لرې شو",
+  "common.undo": "بېرته راګرځول",
   "common.remove": "لرې کړئ",
   "common.remove.title": "{name} لرې کړو؟",
   "common.remove.description":

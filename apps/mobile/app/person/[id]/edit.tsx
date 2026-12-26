@@ -26,6 +26,7 @@ import { colors } from "../../../lib/colors";
 import { SETTINGS_DISABLED_OPACITY } from "../../../lib/design-tokens";
 import { splitName } from "../../../lib/contacts-sync";
 import { archivePerson, getPerson, updatePerson } from "../../../lib/db";
+import { removeEmptyPerson } from "../../../lib/quick-removal";
 import { hasCustomerLedgerActivity } from "../../../lib/settled-customers";
 import {
   CUSTOMER_NOTE_MAX_LENGTH,
@@ -286,12 +287,28 @@ export default function EditPersonScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, scopeKey]);
 
-  async function onRemove() {
+  async function onRemove(confirmed: boolean) {
     const attempt = renderAttempt;
-    if (!hasLedger || !canEdit(attempt) || savingRef.current || removingRef.current) return;
+    if (!canEdit(attempt) || savingRef.current || removingRef.current) return;
+    if (!confirmed && hasLedger) {
+      setConfirmRemove(true);
+      return;
+    }
     setConfirmRemove(false);
     removingRef.current = true;
     try {
+      if (!confirmed) {
+        // Without any history there is nothing to ask about.
+        const removed = await removeEmptyPerson(
+          attempt.id,
+          { vaultId: attempt.vaultId!, accountId: attempt.accountId },
+          () => router.push({ pathname: "/person/[id]", params: { id: attempt.id } }),
+        );
+        if (!isCurrent(attempt)) return;
+        if (removed) router.replace("/");
+        else setConfirmRemove(true);
+        return;
+      }
       await archivePerson(attempt.id, { vaultId: attempt.vaultId!, accountId: attempt.accountId });
       if (!isCurrent(attempt)) return;
       // The toast must outlive this modal AND the person screen beneath it —
@@ -631,29 +648,23 @@ label so TalkBack still announces "Cancel", not "Back". */}
             disabled={!editable}
           />
 
-          {/* A saved contact without a ledger is already off Home. Archiving
-              it would release its phone number and create a restore record. */}
-          {hasLedger && (
-            <Pressable
-              onPress={() => {
-                if (canEdit(renderAttempt) && !savingRef.current) setConfirmRemove(true);
-              }}
-              disabled={!editable}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: !editable }}
-              style={({ pressed }) => [
-                styles.removeRow,
-                pressed && editable && { opacity: 0.7 },
-                !editable && { opacity: SETTINGS_DISABLED_OPACITY },
-              ]}
-            >
-              <Text style={[styles.removeRowText, !editable && { color: colors.textMuted }]}>
-                {t("common.remove.title", {
-                  name: [firstName, lastName].filter(Boolean).join(" "),
-                })}
-              </Text>
-            </Pressable>
-          )}
+          <Pressable
+            onPress={() => void onRemove(false)}
+            disabled={!editable}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !editable }}
+            style={({ pressed }) => [
+              styles.removeRow,
+              pressed && editable && { opacity: 0.7 },
+              !editable && { opacity: SETTINGS_DISABLED_OPACITY },
+            ]}
+          >
+            <Text style={[styles.removeRowText, !editable && { color: colors.textMuted }]}>
+              {t("common.remove.title", {
+                name: [firstName, lastName].filter(Boolean).join(" "),
+              })}
+            </Text>
+          </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>
 
@@ -665,7 +676,7 @@ label so TalkBack still announces "Cancel", not "Back". */}
         description={t("common.remove.description")}
         confirmLabel={t("common.remove")}
         destructive
-        onConfirm={onRemove}
+        onConfirm={() => void onRemove(true)}
         onCancel={() => setConfirmRemove(false)}
       />
 

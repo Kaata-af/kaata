@@ -177,6 +177,7 @@ import { syncActiveVaultNow } from "../lib/sync";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts, sansLineHeight } from "../lib/fonts";
 import { UnsentHawalaError } from "../lib/hawala-queue";
+import { removeEmptyPerson } from "../lib/quick-removal";
 import { getLocale, t } from "../lib/i18n";
 import { KAATA_USE_KEY, parseKaataUse, type KaataUse } from "../lib/kaata-use";
 import { useTransactionAccess } from "../lib/transactions";
@@ -1202,14 +1203,14 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   }, [activeVaultId, activeAccountId, selectedCurrency]);
   useEffect(() => {
     const available = new Set(visibleAllPeople.map((person) => person.id));
-    setConfirmDeleteFor((target) => (target && ledgerIds.has(target.id) ? target : null));
+    setConfirmDeleteFor((target) => (target && available.has(target.id) ? target : null));
     setSelectedPersonIds((ids) => {
       const next = ids.filter((id) => available.has(id));
       return next.length === ids.length ? ids : next;
     });
     selectionConfirmationVersion.current++;
     setConfirmRemoveIds(null);
-  }, [visibleAllPeople, ledgerIds]);
+  }, [visibleAllPeople]);
   useEffect(() => {
     selectionConfirmationVersion.current++;
     setConfirmRemoveIds(null);
@@ -1851,6 +1852,25 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       savingPin.current = false;
     }
   };
+  // Nobody is asked about a contact without any history. Undo is on the toast.
+  const removeWithoutLedger = async (person: PersonWithBalance) => {
+    if (!activeVaultId) return;
+    const reload = () => {
+      if (isCurrentHome()) void load();
+    };
+    try {
+      const scope = { vaultId: activeVaultId, accountId: activeAccountId };
+      if (await removeEmptyPerson(person.id, scope, reload)) reload();
+      else if (isCurrentHome()) setConfirmDeleteFor(person);
+    } catch (err) {
+      console.warn("[home] archivePerson failed", err);
+      if (isCurrentHome())
+        toast.push(
+          t(err instanceof UnsentHawalaError ? "person.hawalaUnsent" : "entry.deleteFailed"),
+          "error",
+        );
+    }
+  };
   const customerActions: SheetAction[] = [];
   const ledgerCustomer = !!sheetFor && ledgerIds.has(sheetFor.id);
   if (canPin && ledgerCustomer) {
@@ -1876,18 +1896,18 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
         if (person) router.push({ pathname: "/person/[id]/edit", params: { id: person.id } });
       },
     });
-    if (ledgerCustomer)
-      customerActions.push({
-        label: t("common.remove"),
-        icon: "trash-outline",
-        destructive: true,
-        onPress: () => {
-          if (!isCurrentHome() || !canSelectRef.current || selectionBusyRef.current) return;
-          const person = sheetFor && homeInteraction.current.people.get(sheetFor.id);
-          if (person && homeInteraction.current.ledgerIds.has(person.id))
-            setConfirmDeleteFor(person);
-        },
-      });
+    customerActions.push({
+      label: t("common.remove"),
+      icon: "trash-outline",
+      destructive: true,
+      onPress: () => {
+        if (!isCurrentHome() || !canSelectRef.current || selectionBusyRef.current) return;
+        const person = sheetFor && homeInteraction.current.people.get(sheetFor.id);
+        if (!person) return;
+        if (homeInteraction.current.ledgerIds.has(person.id)) setConfirmDeleteFor(person);
+        else void removeWithoutLedger(person);
+      },
+    });
   }
 
   const confirmationVersion = selectionConfirmationVersion.current;
@@ -3490,7 +3510,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       />
 
       <ConfirmDialog
-        visible={confirmDeleteFor !== null && canSelect && ledgerIds.has(confirmDeleteFor.id)}
+        visible={confirmDeleteFor !== null && canSelect}
         title={t("common.remove.title", {
           name: confirmDeleteFor ? actionName(confirmDeleteFor) : "",
         })}
@@ -3508,7 +3528,6 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
             !canSelectRef.current ||
             !target ||
             singleDeleteRef.current !== target ||
-            !homeInteraction.current.ledgerIds.has(target.id) ||
             !homeInteraction.current.people.has(target.id) ||
             !activeVaultId
           )

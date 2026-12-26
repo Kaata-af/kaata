@@ -748,6 +748,74 @@ async function main(): Promise<void> {
     assert.equal(typeof fallback.at, "number");
     assert.deepEqual(Object.keys(fallback).sort(), ["at", "code", "stage"]);
   });
+  await test("a contact without any history is removed for good, and an undo brings the number back", async () => {
+    fixture.exec(`
+      CREATE TABLE tally_notes (id TEXT PRIMARY KEY, relationship_id TEXT, removed_at INTEGER);
+      CREATE TABLE customer_reminders (id TEXT PRIMARY KEY, vault_id TEXT, person_id TEXT);
+      CREATE TABLE hawala_outbox (vault_id TEXT, status TEXT, input TEXT);
+      CREATE TABLE tab_entries (tab_id TEXT, currency TEXT);
+    `);
+    const vault = "fixture-vault";
+    const scope = { vaultId: vault, accountId: null };
+    const added = await db.createPerson("Karim", "Khan", "+93701234567", "AF");
+    assert.ok(added.ok);
+    const { id } = added;
+    const relationship = (
+      fixture.prepare("SELECT id FROM relationships WHERE user_b_id = ?").get(id) as { id: string }
+    ).id;
+    const contact = { name: "Karim Khan", phone: "+93701234567" };
+    assert.deepEqual(await db.getEmptyPerson(id, vault), contact);
+    assert.equal(await db.getEmptyPerson(id, "other-vault"), null);
+    assert.equal(await db.getEmptyPerson("nobody", vault), null);
+
+    // Anything that was ever written about them has to be asked about.
+    for (const [write, undo] of [
+      [
+        `INSERT INTO entries VALUES ('e','${vault}','${relationship}','debt',5,NULL,'AFN',1,1,NULL,'x',0,0,NULL,NULL,NULL,NULL,NULL,NULL)`,
+        "UPDATE entries SET deleted_at = 2",
+      ],
+      [
+        `INSERT INTO tally_notes VALUES ('n','${relationship}',NULL)`,
+        "UPDATE tally_notes SET removed_at = 2",
+      ],
+      [
+        `INSERT INTO tab_links(tab_id,relationship_id,closed_at) VALUES ('t','${relationship}',1)`,
+        "DELETE FROM tab_links",
+      ],
+      [
+        `INSERT INTO credit_admission_intents VALUES ('i','${vault}','${relationship}','refused',NULL)`,
+        "DELETE FROM credit_admission_intents",
+      ],
+      [
+        `INSERT INTO customer_reminders VALUES ('r','${vault}','${id}')`,
+        "DELETE FROM customer_reminders",
+      ],
+      ["UPDATE relationships SET note = 'Call first'", "UPDATE relationships SET note = NULL"],
+    ]) {
+      fixture.exec(write);
+      assert.equal(await db.getEmptyPerson(id, vault), null, write);
+      fixture.exec(undo);
+      assert.deepEqual(await db.getEmptyPerson(id, vault), contact, undo);
+    }
+
+    await db.archivePerson(id, scope);
+    assert.equal(savedPhone(id), null);
+    assert.equal(await db.getEmptyPerson(id, vault), null, "already removed");
+    assert.equal(await db.countArchivedPeople(vault), 0, "nothing to come back to");
+    await db.unarchivePerson(id, vault, contact.phone);
+    assert.deepEqual(await db.getEmptyPerson(id, vault), contact);
+
+    // The number belongs to somebody else by now.
+    await db.archivePerson(id, scope);
+    assert.ok((await db.createPerson("New", null, contact.phone, "AF")).ok);
+    await db.unarchivePerson(id, vault, contact.phone);
+    assert.deepEqual(await db.getEmptyPerson(id, vault), { ...contact, phone: null });
+
+    // Somebody with a history can still be restored from Removed people.
+    fixture.exec("UPDATE entries SET deleted_at = NULL");
+    await db.archivePerson(id, scope);
+    assert.equal(await db.countArchivedPeople(vault), 1);
+  });
   console.log(`\n${passed} person-save regressions passed; ${failed} failed.`);
   if (failed) process.exitCode = 1;
 }

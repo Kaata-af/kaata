@@ -648,6 +648,7 @@ Object.defineProperty(mocks, "../lib/mesh", {
   },
 });
 mocks["../lib/hawala-queue"] = { UnsentHawalaError: class extends Error {} };
+mocks["../lib/quick-removal"] = { removeEmptyPerson: async () => false };
 const Home = compileUI("../../app/index", mocks, {
   __DEV__: false,
   Date: { now: () => backClock },

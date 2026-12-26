@@ -5487,12 +5487,43 @@ export type ArchivedPersonRow = {
   archived_at: number;
 };
 
+// Nothing was ever written about this contact, so removing them loses a name
+// and a number. That needs no question, only a way to undo it.
+const emptyRelationshipSql = (r: string) => `(
+  COALESCE(TRIM(${r}.note), '') = ''
+  AND NOT EXISTS (SELECT 1 FROM entries ee WHERE ee.relationship_id = ${r}.id AND ee.deleted_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM tally_notes en WHERE en.relationship_id = ${r}.id AND en.removed_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM tab_links et WHERE et.relationship_id = ${r}.id)
+  AND NOT EXISTS (SELECT 1 FROM credit_admission_intents ec WHERE ec.relationship_id = ${r}.id)
+  AND NOT EXISTS (SELECT 1 FROM customer_reminders er
+    WHERE er.vault_id = ${r}.vault_id AND er.person_id = ${r}.user_b_id)
+)`;
+
+/** The contact when nothing was ever written about them, otherwise null. */
+export async function getEmptyPerson(
+  id: string,
+  vaultId: string,
+): Promise<{ name: string; phone: string | null } | null> {
+  const db = await getDb();
+  const row = await db.getFirstAsync<{ name: string; phone: string | null; empty: number }>(
+    `SELECT u.display_name AS name, u.phone_e164 AS phone, MIN(${emptyRelationshipSql("r")}) AS empty
+       FROM relationships r
+       INNER JOIN users u ON u.id = r.user_b_id
+      WHERE r.vault_id = ? AND r.user_b_id = ? AND r.archived_at IS NULL
+      GROUP BY u.id`,
+    vaultId,
+    id,
+  );
+  return row?.empty === 1 ? { name: row.name, phone: row.phone } : null;
+}
+
 /**
  * People removed from a vault (archived relationships), most recently
  * removed first. Their entries stay on the device — this list is what makes
  * the remove dialog's "entries are kept" promise reachable: without it,
  * archived history had NO surface at all (re-adding a person mints a brand
  * new user + relationship, so the old book stayed orphaned forever).
+ * Someone without any history has nothing to come back to and is left out.
  * Excludes people who also hold an ACTIVE relationship in the vault
  * (defensive — restore clears archived_at rather than creating parallel
  * rows, so this shouldn't occur).
@@ -5522,6 +5553,7 @@ export async function listArchivedPeople(
      ${tabLinkJoin(currencyCode)}
      WHERE r.vault_id = ?
        AND r.archived_at IS NOT NULL
+       AND NOT ${emptyRelationshipSql("r")}
        AND NOT EXISTS (
          SELECT 1 FROM relationships ar
           WHERE ar.vault_id = r.vault_id
@@ -5542,6 +5574,7 @@ export async function countArchivedPeople(vaultId: string): Promise<number> {
        FROM relationships r
       WHERE r.vault_id = ?
         AND r.archived_at IS NOT NULL
+        AND NOT ${emptyRelationshipSql("r")}
         AND NOT EXISTS (
           SELECT 1 FROM relationships ar
            WHERE ar.vault_id = r.vault_id
@@ -5561,8 +5594,14 @@ export async function countArchivedPeople(vaultId: string): Promise<number> {
  * Their phone stays NULL — archivePerson deliberately freed the number for
  * re-use, and silently re-claiming it here could collide with a newer
  * contact; the shopkeeper re-enters it from the edit screen when needed.
+ * Only an undo a moment later passes the number they had. It comes back
+ * unless somebody else has it by now.
  */
-export async function unarchivePerson(id: string, vaultId: string): Promise<void> {
+export async function unarchivePerson(
+  id: string,
+  vaultId: string,
+  phoneE164: string | null = null,
+): Promise<void> {
   const db = await getDb();
   const rels = await db.getAllAsync<{ id: string }>(
     `SELECT id FROM relationships
@@ -5579,6 +5618,8 @@ export async function unarchivePerson(id: string, vaultId: string): Promise<void
       vaultId,
     });
   }
+  if (phoneE164 && !(await findPhoneConflictInVault(phoneE164, vaultId, id)))
+    await appendPersonPhoneChanged({ userId: id, vaultId, phoneE164 });
 }
 
 // Archives the person via event-sourced person_archived events — one per

@@ -51,6 +51,7 @@ function fixture({
   let saveError: Error | undefined;
   const reads: any[] = [],
     calls: any[] = [],
+    emptied: { id: string; restored: () => void }[] = [],
     commits: any[] = [],
     routes: any[] = [],
     notices: any[] = [];
@@ -206,6 +207,14 @@ function fixture({
       },
       "../../../lib/event-log": { RoleGateRejectionError, EventSigningUnavailableError },
       "../../../lib/hawala-queue": { UnsentHawalaError: class extends Error {} },
+      "../../../lib/quick-removal": {
+        removeEmptyPerson: async (id: string, scope: unknown, restored: () => void) => {
+          assert.deepEqual(scope, { vaultId: vault, accountId: account });
+          if (storedNote) return false;
+          emptied.push({ id, restored });
+          return true;
+        },
+      },
       "../../../lib/fonts": { fonts: {} },
       "../../../lib/i18n": language,
       "../../../lib/phone": {
@@ -288,6 +297,7 @@ function fixture({
     hooks,
     reads,
     calls,
+    emptied,
     commits,
     routes,
     notices,
@@ -341,13 +351,35 @@ function fixture({
 }
 
 async function main() {
-  for (const foreignTally of [false, true]) {
-    const f = fixture({ foreignTally });
+  for (const [foreignTally, note] of [
+    [false, ""],
+    [false, "Knows my brother"],
+    [true, ""],
+  ] as const) {
+    const f = fixture({ foreignTally, note });
     await f.ready();
     const label = f.language.t("common.remove.title", { name: "Ahmad vault" });
-    assert.equal(words(f.hooks.tree).includes(label), foreignTally);
+    const remove = nodes(f.hooks.tree).find(
+      (node) => node.type === "Pressable" && words(node).includes(label),
+    )!;
     assert.equal(f.find("ConfirmDialog").props.visible, false);
+    remove.props.onPress();
+    await f.flush();
+    // Only a contact without any history goes without a question.
+    const asked = foreignTally || !!note;
+    assert.equal(f.find("ConfirmDialog").props.visible, asked);
     assert.equal(f.calls.length, 0);
+    assert.equal(f.emptied.length, asked ? 0 : 1);
+    assert.deepEqual(f.routes, asked ? [] : ["/"]);
+    if (asked) {
+      f.find("ConfirmDialog").props.onConfirm();
+      await f.flush();
+      assert.equal(f.calls.length, 1);
+      assert.deepEqual(f.routes, ["/"]);
+    } else {
+      f.emptied[0].restored();
+      assert.deepEqual(f.routes.at(-1), { pathname: "/person/[id]", params: { id: "customer" } });
+    }
     f.hooks.unmount();
   }
   for (const locale of ["en", "fa", "ps"] as const)

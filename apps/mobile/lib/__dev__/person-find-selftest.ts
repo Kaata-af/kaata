@@ -115,6 +115,8 @@ const routes: any[] = [],
   toasts: any[] = [],
   writes: any[] = [];
 const homePreferenceMeta = new Map<string, string>();
+const emptyPeople = new Set<string>();
+const removedEmpty: { id: string; restored: () => void }[] = [];
 const archivedPeople: { id: string; vaultId: string | null; accountId: string | null }[] = [];
 const archiveFailures = new Set<string>();
 let delayedArchive: Promise<void> | null = null;
@@ -869,6 +871,18 @@ const homeModule = compile("../../app/index", {
   "../components/NotificationDropdown": mockNotificationDropdown(react.useState),
   "../lib/profile-photo": require("../profile-photo"),
   "../lib/hawala-queue": { UnsentHawalaError: class extends Error {} },
+  "../lib/quick-removal": {
+    removeEmptyPerson: async (
+      id: string,
+      scope: { vaultId: string; accountId: string | null },
+      restored: () => void,
+    ) => {
+      assert.deepEqual(scope, { vaultId, accountId: cachedAccountId });
+      if (!emptyPeople.has(id)) return false;
+      removedEmpty.push({ id, restored });
+      return true;
+    },
+  },
   "../lib/use-session-profile": {
     useSessionProfile: (id: string | null, cached: unknown) => (id ? cached : null),
   },
@@ -4397,7 +4411,34 @@ async function main() {
   await flush();
   const contactMenu = find("BottomSheet")!;
   assert.ok(contactMenu.props.actions.some((a: any) => a.label === "person.sheet.edit"));
-  assert.ok(!contactMenu.props.actions.some((a: any) => a.label === "common.remove"));
+  // With a note or a shared account the usual question comes first.
+  const removeContact = contactMenu.props.actions.find((a: any) => a.label === "common.remove");
+  const removeQuestion = () =>
+    nodes(tree).find(
+      (node) => node.type === "ConfirmDialog" && node.props.title === "common.remove.title",
+    )!;
+  removeContact.onPress();
+  await flush();
+  assert.equal(removeQuestion().props.visible, true);
+  assert.equal(removedEmpty.length, 0);
+  removeQuestion().props.onCancel();
+  await flush();
+  // Without any history the contact goes at once, and Undo reads the list again.
+  emptyPeople.add(fresh.id);
+  removeContact.onPress();
+  peopleByVault.set("kaata", people);
+  await flush();
+  assert.equal(removeQuestion().props.visible, false);
+  assert.deepEqual(
+    removedEmpty.map(({ id }) => id),
+    [fresh.id],
+  );
+  assert.ok(!homeIds().includes(fresh.id));
+  peopleByVault.set("kaata", [...people, fresh]);
+  removedEmpty[0].restored();
+  await flush();
+  assert.deepEqual(homeIds(), ["new-person"]);
+  emptyPeople.clear();
   contactMenu.props.onDismiss();
   await flush();
   await goTo("home");
