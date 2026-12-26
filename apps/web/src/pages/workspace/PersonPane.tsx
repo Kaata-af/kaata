@@ -237,7 +237,12 @@ export function PersonPane({
         {!docked && entryActions}
         {!isShared && !limited && (
           <div className="person-share-actions">
-            <WhatsAppReminder ledger={ledger} person={person} balances={balances} ready={ready} />
+            <WhatsAppReminder
+              ledger={ledger}
+              person={person}
+              balances={balances}
+              ready={ready && !unsent}
+            />
             {/* A bill keeps its amounts for good, so it waits for them to be saved. */}
             <WebBillShare ledger={ledger} person={person} online={ready && !unsent} />
             {entries.length > 0 && (

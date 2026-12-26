@@ -3,6 +3,8 @@ import type { WebOperation } from "../../lib/web-operations";
 
 const en = {
   offline: "You are offline. New work is kept on this device and sent when there is internet.",
+  unreachable:
+    "Kaata does not answer right now. New work is kept on this device and sent when it does.",
   checked: "Last updated {time}.",
   waitingOne: "1 change is waiting to be sent.",
   waitingMany: "{count} changes are waiting to be sent.",
@@ -22,6 +24,13 @@ const en = {
   uncertain: "Checking whether it was saved",
   sendNow: "Send now",
   noInternet: "There is still no internet. Kaata sends your changes when it is back.",
+  noServer: "Kaata does not answer right now. It sends your changes later.",
+  notYet: "Not everything could be sent yet. Kaata tries again by itself.",
+  signIn: "Sign in again to send your changes. They stay on this device.",
+  signInButton: "Sign in again",
+  bookDeleted: "The owner deleted this kaata. This change is sent if they restore it.",
+  limitWaits:
+    "This customer has a strict credit limit. The amount counts once Kaata has checked it.",
   again: "Record again",
   remove: "Remove",
   openKaata: "Open “{kaata}” to record it again.",
@@ -51,6 +60,8 @@ const en = {
 type Copy = { [K in keyof typeof en]: string };
 const fa: Copy = {
   offline: "انترنت ندارید. کارهای تازه در همین دستگاه نگهداری و با وصل‌شدن انترنت فرستاده می‌شوند.",
+  unreachable:
+    "کاتا فعلاً جواب نمی‌دهد. کارهای تازه در همین دستگاه نگهداری و بعداً فرستاده می‌شوند.",
   checked: "آخرین تازه‌سازی: {time}.",
   waitingOne: "یک تغییر هنوز فرستاده نشده است.",
   waitingMany: "{count} تغییر هنوز فرستاده نشده است.",
@@ -71,6 +82,12 @@ const fa: Copy = {
   uncertain: "در حال بررسی این‌که ذخیره شده یا نه",
   sendNow: "همین حالا بفرست",
   noInternet: "انترنت هنوز وصل نیست. با وصل‌شدن آن، کاتا تغییرهای شما را می‌فرستد.",
+  noServer: "کاتا فعلاً جواب نمی‌دهد. تغییرهای شما بعداً فرستاده می‌شوند.",
+  notYet: "همۀ تغییرها هنوز فرستاده نشدند. کاتا خودش دوباره کوشش می‌کند.",
+  signIn: "برای فرستادن تغییرها دوباره وارد شوید. آن‌ها در همین دستگاه می‌مانند.",
+  signInButton: "ورود دوباره",
+  bookDeleted: "صاحب کاتا آن را حذف کرده است. اگر بازگردانده شود، این تغییر فرستاده می‌شود.",
+  limitWaits: "این مشتری حد اعتبار سخت دارد. مبلغ پس از بررسی کاتا حساب می‌شود.",
   again: "ثبت دوباره",
   remove: "حذف",
   openKaata: "برای ثبت دوباره، «{kaata}» را باز کنید.",
@@ -99,6 +116,7 @@ const fa: Copy = {
 };
 const ps: Copy = {
   offline: "انټرنېټ نه لرئ. نوی کار په همدې وسیله کې ساتل کېږي او چې انټرنېټ راشي، لېږل کېږي.",
+  unreachable: "کاټه اوس ځواب نه ورکوي. نوی کار په همدې وسیله کې ساتل کېږي او وروسته لېږل کېږي.",
   checked: "وروستی تازه کول: {time}.",
   waitingOne: "یو بدلون لا نه دی لېږل شوی.",
   waitingMany: "{count} بدلونونه لا نه دي لېږل شوي.",
@@ -117,7 +135,13 @@ const ps: Copy = {
   waiting: "د لېږلو په تمه",
   uncertain: "کتل کېږي چې خوندي شوی که نه",
   sendNow: "اوس یې ولېږئ",
-  noInternet: "انټرنېټ لا نشته. چې وصل شي، کاتا ستاسو بدلونونه لېږي.",
+  noInternet: "انټرنېټ لا نشته. چې وصل شي، کاټه ستاسو بدلونونه لېږي.",
+  noServer: "کاټه اوس ځواب نه ورکوي. ستاسو بدلونونه وروسته لېږل کېږي.",
+  notYet: "ټول بدلونونه لا نه دي لېږل شوي. کاټه پخپله بیا هڅه کوي.",
+  signIn: "د بدلونونو د لېږلو لپاره بیا ننوزئ. بدلونونه په همدې وسیله کې پاتې کېږي.",
+  signInButton: "بیا ننوتل",
+  bookDeleted: "د کاټې خاوند هغه ړنګه کړې ده. که بېرته راوګرځول شي، دا بدلون لېږل کېږي.",
+  limitWaits: "دا پېرودونکی د پور سخت حد لري. مبلغ د کاټې له کتلو وروسته حسابېږي.",
   again: "بیا یې ثبت کړئ",
   remove: "لرې کول",
   openKaata: "د بیا ثبتولو لپاره «{kaata}» پرانیزئ.",
@@ -151,6 +175,27 @@ export function unsentCount(count: number, lang: Lang, kind: "waiting" | "refuse
   return count === 1
     ? t[`${kind}One`]
     : t[`${kind}Many`].replace("{count}", new Intl.NumberFormat(lang).format(count));
+}
+
+/** Why nothing goes out, in the words of a notice. */
+export function problemText(problem: string | undefined, lang: Lang): string {
+  const t = unsentCopy[lang];
+  switch (problem) {
+    case "network":
+      return navigator.onLine ? t.noServer : t.noInternet;
+    case "clock":
+      return t.clock;
+    case "reload":
+      return t.update;
+    case "storage":
+    case "secure_storage":
+      return t.storage;
+    case "session_expired":
+    case "signing_key_missing":
+      return t.signIn;
+    default:
+      return t.notYet;
+  }
 }
 
 /** What leaving would delete, or nothing. */

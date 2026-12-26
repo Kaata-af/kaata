@@ -73,6 +73,21 @@
 .web-profile-load button {
   margin-top: 12px;
 }
+.web-profile-leave {
+  margin-bottom: 24px;
+  padding: 16px;
+  border: 1px solid var(--neutral-250);
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.8;
+}
+.web-profile-leave > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
 .web-profile-fields {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

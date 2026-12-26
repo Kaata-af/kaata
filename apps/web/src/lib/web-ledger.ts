@@ -77,7 +77,12 @@ import {
   type EventDraft,
   type WebOperation,
 } from "./web-operations";
-import { checkWebTransfer, isTransferAccount, type WebTransferReview } from "./web-transfer";
+import {
+  checkWebTransfer,
+  closedThrough,
+  isTransferAccount,
+  type WebTransferReview,
+} from "./web-transfer";
 import { balanceMap } from "./web-balances";
 import { outboxEnabled, queueOperation } from "./web-outbox";
 import {
@@ -1048,18 +1053,24 @@ function save(
   // Plain data, without the fields that were never filled in.
   operation = JSON.parse(JSON.stringify(operation));
   const stock = "input" in operation ? operation.input.inventory : undefined;
-  if (!stock && !limitedWebBook(ledger) && outboxEnabled())
-    return queueOperation(ledger, operation);
-  return write(
-    ledger,
-    operation,
-    operationPermission(operation),
-    (fresh) => {
-      review?.(fresh);
-      return buildOperation(fresh, operation, context);
-    },
-    stock,
-  );
+  const now = () =>
+    write(
+      ledger,
+      operation,
+      operationPermission(operation),
+      (fresh) => {
+        review?.(fresh);
+        return buildOperation(fresh, operation, context);
+      },
+      stock,
+    );
+  // An unconfirmed save is on no list, and people would record it a second time.
+  if (stock || limitedWebBook(ledger) || !outboxEnabled() || hasPendingWebWrite()) return now();
+  return queueOperation(ledger, operation).catch((error) => {
+    // This browser cannot keep it, and nothing was kept. The server still can.
+    if (error?.code === "secure_storage" && navigator.onLine) return now();
+    throw error;
+  });
 }
 
 // The outbox signs and sends through these. It holds the same lock as every
@@ -1080,7 +1091,12 @@ export function signWebOperation(
     assertSession(session);
     assertCanWrite(ledger, permission);
     const identity = await getIdentity(session, ledger.device_registered);
-    const fresh = await admitDevice(session, identity, ledger);
+    const fresh = await admitDevice(session, identity, ledger).catch((error) => {
+      // The server refused this browser, and not what the person did.
+      if (!(error instanceof WebLedgerRejection)) throw error;
+      const unverified = new WebLedgerError("Not authorized to save yet.", "device_unverified");
+      throw Object.assign(unverified, { cause: error.reason });
+    });
     assertCanWrite(fresh, permission);
     const drafts = build(fresh);
     return {
@@ -1527,13 +1543,7 @@ function saveHawala(
               (current.get(party.relationship_id)?.get(row.currency) ?? 0n)
           )
             throw stale();
-          recordedAt = Math.max(recordedAt, (account.settled_through?.[row.currency] ?? 0) + 1);
-          for (const tab of account.shared?.tabs ?? [])
-            recordedAt = Math.max(
-              recordedAt,
-              (tab.linked_at_ms ?? 0) + 1,
-              (tab.closed_at_ms ?? 0) + 1,
-            );
+          recordedAt = Math.max(recordedAt, closedThrough(account, row.currency) + 1);
         }
       }
       const uuid = () => crypto.randomUUID();

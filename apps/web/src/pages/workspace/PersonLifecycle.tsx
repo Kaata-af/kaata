@@ -177,6 +177,8 @@ export function PersonLifecycle({
       if (!current()) return;
       const pending = hasPendingWebWrite();
       setPendingRetry(pending);
+      // The next try is about the balance that this brings.
+      if (!pending) void onChanged();
       const code = typeof cause === "object" && cause && "code" in cause ? cause.code : "";
       setError(
         pending
@@ -187,7 +189,7 @@ export function PersonLifecycle({
               ? c.notZero
               : code === "settlement_empty"
                 ? c.empty
-                : code === "settlement_changed" || code === "person_changed"
+                : /^(settlement_changed|person_changed|balance_changed)$/.test(String(code))
                   ? c.changed
                   : c.failed,
       );

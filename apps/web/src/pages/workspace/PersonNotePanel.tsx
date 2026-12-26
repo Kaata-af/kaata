@@ -76,6 +76,10 @@ const copies = {
 };
 type History = Awaited<ReturnType<typeof getWebPersonNoteHistory>>;
 
+/** An unsent note gets its real clock when it is sent, and stays the same note. */
+const noteRevision = ({ note, note_event_id, note_hlc }: WebPerson) =>
+  JSON.stringify([note ?? null, note_event_id ?? note_hlc ?? null]);
+
 export function PersonNotePanel({
   ledger,
   person,
@@ -102,17 +106,8 @@ export function PersonNotePanel({
   const [historyError, setHistoryError] = useState(false);
   const generation = useRef(0);
   const loadingRef = useRef(false);
-  const revision = JSON.stringify([
-    person.note ?? null,
-    person.note_hlc ?? null,
-    person.note_event_id ?? null,
-  ]);
-  const originalRevision = JSON.stringify([
-    original.note ?? null,
-    original.note_hlc ?? null,
-    original.note_event_id ?? null,
-  ]);
-  const changed = revision !== originalRevision;
+  const revision = noteRevision(person);
+  const changed = revision !== noteRevision(original);
   useEffect(
     () => () => {
       generation.current++;
@@ -244,8 +239,10 @@ export function PersonNotePanel({
                 className="workspace-inline-link"
                 disabled={saving}
                 onClick={() => {
+                  // What was typed here stays, below the other text.
+                  const typed = draft.trim() === (original.note ?? "").trim() ? "" : draft.trim();
                   setOriginal(person);
-                  setDraft(person.note ?? "");
+                  setDraft([person.note, typed].filter(Boolean).join("\n"));
                   setError("");
                 }}
               >

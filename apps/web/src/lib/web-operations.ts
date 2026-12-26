@@ -20,7 +20,7 @@ import {
   WebLedgerError,
   type WebHLC,
 } from "./web-ledger-protocol";
-import { reviewWebTransfer } from "./web-transfer";
+import { closedThrough, reviewWebTransfer } from "./web-transfer";
 import type { WebLedgerPermission } from "./web-visibility";
 
 // What a person did, in plain data. The same steps turn it into ledger events
@@ -68,10 +68,12 @@ export type BuildContext = {
   /** The same name gives the same id every time, so a second build is the same work. */
   id: (name: string) => string;
   now: number;
+  /** The person saved it before, and its date was checked at that moment. */
+  saved: boolean;
 };
 
-export function buildContext(seed: string, now = Date.now()): BuildContext {
-  return { id: (name) => uuidv5(seed, name), now };
+export function buildContext(seed: string, now = Date.now(), saved = false): BuildContext {
+  return { id: (name) => uuidv5(seed, name), now, saved };
 }
 
 export function personRef({ relationship_id, user_id }: WebPerson): PersonRef {
@@ -603,17 +605,14 @@ function saveGroup(
 function entryPayload(
   input: Omit<WebEntryInput, "inventory" | "receipt_method">,
   allowedCurrencies: string[],
-  now: number,
+  { now, saved }: BuildContext,
 ) {
   if (input.type !== "debt" && input.type !== "payment")
     throw new WebLedgerError("Choose gave or received.", "invalid_entry_type");
   if (!/^[A-Z]{3}$/.test(input.currency) || !allowedCurrencies.includes(input.currency))
     throw new WebLedgerError("Choose one of this kaata's currencies.", "invalid_currency");
-  if (
-    !Number.isSafeInteger(input.occurred_at_ms) ||
-    input.occurred_at_ms <= 0 ||
-    input.occurred_at_ms > now + 86_400_000
-  )
+  const ahead = input.occurred_at_ms > now + 86_400_000;
+  if (!Number.isSafeInteger(input.occurred_at_ms) || input.occurred_at_ms <= 0 || (ahead && !saved))
     throw new WebLedgerError("Choose a valid entry date.", "invalid_date");
   const note = input.note?.trim() || null;
   if (note && note.length > 500)
@@ -623,7 +622,8 @@ function entryPayload(
     amount_afn: parseWebEntryAmount(input.amount),
     currency: input.currency,
     note,
-    occurred_at_ms: input.occurred_at_ms,
+    // This computer's clock was ahead then, and somebody corrected it since.
+    occurred_at_ms: ahead ? now : input.occurred_at_ms,
   };
 }
 
@@ -635,7 +635,7 @@ function createEntry(
   const current = writablePerson(fresh, relationship);
   // Settlement chapters follow recording order. A backdated business day
   // must not place this newly authored tally inside immutable history.
-  const recordedAt = Math.max(ctx.now, (current.settled_through?.[input.currency] ?? 0) + 1);
+  const recordedAt = Math.max(ctx.now, closedThrough(current, input.currency) + 1);
   const method = receiptForTally(
     input.type,
     input.currency,
@@ -651,7 +651,7 @@ function createEntry(
         target: id,
         relationship,
         payload: {
-          ...entryPayload(input, fresh.enabled_currencies, ctx.now),
+          ...entryPayload(input, fresh.enabled_currencies, ctx),
           ...(method ? { receipt_method: method } : {}),
           entry_id: id,
           relationship_id: relationship,
@@ -678,7 +678,7 @@ function editEntry(
       "This currency's settled history cannot be changed.",
       "entry_read_only",
     );
-  const values = entryPayload(input, [...fresh.enabled_currencies, entry.currency], ctx.now);
+  const values = entryPayload(input, [...fresh.enabled_currencies, entry.currency], ctx);
   // Delta-only amendments preserve concurrent changes to untouched fields.
   const changes: Record<string, unknown> = {};
   if (values.amount_afn !== Number(entry.amount_afn) || values.currency !== entry.currency) {
@@ -737,7 +737,7 @@ function transfer(fresh: WebLedger, op: Op<"transfer">, ctx: BuildContext): Buil
             occurred_at_ms: draft.occurredAtMs,
           },
           fresh.enabled_currencies,
-          ctx.now,
+          ctx,
         ),
         entry_id: id,
         relationship_id: person.relationship_id,

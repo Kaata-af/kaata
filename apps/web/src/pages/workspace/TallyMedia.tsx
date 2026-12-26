@@ -18,6 +18,7 @@ import {
   type MediaRow,
   type MediaScope,
 } from "../../lib/web-tally-media";
+import { LedgerRefresh } from "./ledger-refresh";
 import { tallyMediaCopy } from "./tally-media-copy";
 import { refreshWebProDisplays, WebProAccess } from "./WebPro";
 import { Icon } from "./WorkspaceUI";
@@ -573,6 +574,7 @@ export function useMediaHistory(
 ) {
   const c = useMediaCopy();
   const access = useContext(WebProAccess);
+  const download = useContext(LedgerRefresh);
   const [session] = useState(getWebSession);
   const [index, setIndex] = useState<{ key: string; rows: Map<string, MediaRow> } | null>(null);
   const [entry, setEntry] = useState("");
@@ -592,7 +594,7 @@ export function useMediaHistory(
       },
     );
     return () => controller.abort();
-  }, [key, targets, refresh, revision, session]);
+  }, [key, targets, refresh, download, revision, session]);
   const rows = index?.key === key ? index.rows : undefined;
   const selected = entry && ids.includes(entry) ? rows?.get(entry) : undefined;
   function button(id: string) {

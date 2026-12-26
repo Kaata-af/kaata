@@ -2,23 +2,24 @@ import { Clock } from "lucide-react";
 import { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { useI18n } from "../../lib/i18n";
 import { metalUnitLabel } from "../../lib/mobile-domain";
-import type { WebSession } from "../../lib/web-auth";
+import { signOut, type WebSession } from "../../lib/web-auth";
 import type { WebLedger } from "../../lib/web-ledger";
 import {
   canRedoItem,
+  heldReason,
   outboxEnabled,
   outboxItems,
   outboxProblem,
   redoRefusedItem,
-  removeRefusedItem,
+  removeOutboxItem,
   sendOutbox,
   subscribeOutbox,
   type OutboxItem,
 } from "../../lib/web-outbox";
 import { workspaceCopy } from "./copy";
 import { FormDialog } from "./FormDialog";
-import { minorUnits, money } from "./model";
-import { operationTitle, refusalText, unsentCopy, unsentCount } from "./unsent-copy";
+import { eventTime, minorUnits, money } from "./model";
+import { operationTitle, problemText, refusalText, unsentCopy, unsentCount } from "./unsent-copy";
 import { mutationError } from "./WorkspaceModal";
 import { Notice } from "./WorkspaceUI";
 import "./UnsentWork.css";
@@ -59,18 +60,23 @@ export function UnsentMark({ id }: { id: string }) {
 }
 
 export function UnsentNotices({
+  online,
   reachable,
+  keeps,
   checkedAt,
   onOpen,
 }: {
+  online: boolean;
   /** The server answered the last time it was asked. */
   reachable: boolean;
+  /** This page can keep new work without the server. */
+  keeps: boolean;
   checkedAt?: number;
   onOpen: () => void;
 }) {
   const { lang } = useI18n();
   const t = unsentCopy[lang];
-  const { enabled, items, problem } = useOutbox();
+  const { items, problem } = useOutbox();
   const waiting = items.filter(isWaiting);
   const refused = items.filter((item) => item.state === "refused").length;
   const quietUntil = Math.max(0, ...waiting.map((item) => item.made_at_ms)) + QUIET_MS;
@@ -81,7 +87,8 @@ export function UnsentNotices({
     const timer = setTimeout(() => look((count) => count + 1), left);
     return () => clearTimeout(timer);
   }, [quietUntil]);
-  const stuck = problem === "clock" || problem === "reload" || problem === "storage";
+  const stuck = !!problem && problem !== "network";
+  const cut = keeps && !reachable;
   const late = waiting.length > 0 && (!reachable || stuck || Date.now() >= quietUntil);
   const view = (label: string) => (
     <button type="button" className="workspace-button" onClick={onOpen}>
@@ -95,23 +102,11 @@ export function UnsentNotices({
           {unsentCount(refused, lang, "refused")} {view(t.why)}
         </Notice>
       )}
-      {((enabled && !reachable) || late) && (
+      {(cut || late) && (
         <Notice>
-          {problem === "clock"
-            ? t.clock
-            : problem === "reload"
-              ? t.update
-              : problem === "storage"
-                ? t.storage
-                : enabled && !reachable && t.offline}{" "}
-          {!reachable && checkedAt && !waiting.length
-            ? t.checked.replace("{time}", () =>
-                new Intl.DateTimeFormat(lang === "en" ? "en-GB" : lang, {
-                  dateStyle: "medium",
-                  timeStyle: "short",
-                  calendar: "gregory",
-                }).format(checkedAt),
-              )
+          {stuck ? problemText(problem, lang) : cut && (online ? t.unreachable : t.offline)}{" "}
+          {cut && checkedAt && !waiting.length
+            ? t.checked.replace("{time}", () => eventTime(checkedAt, lang))
             : null}
           {waiting.length > 0 && (
             <>
@@ -125,6 +120,12 @@ export function UnsentNotices({
               onClick={() => window.location.reload()}
             >
               {t.reload}
+            </button>
+          )}
+          {problem === "signing_key_missing" && (
+            // Without a question: the work stays here for the same person.
+            <button type="button" className="workspace-button" onClick={signOut}>
+              {t.signInButton}
             </button>
           )}
         </Notice>
@@ -170,8 +171,22 @@ export function UnsentWorkDialog({
     }
   }
 
+  const remove = (item: OutboxItem) => (
+    <button
+      type="button"
+      className="workspace-button"
+      disabled={busy}
+      onClick={() => void run(() => removeOutboxItem(session, item.id))}
+    >
+      {t.remove}
+    </button>
+  );
+
   const row = (item: OutboxItem) => {
     const { names, amounts } = item.about;
+    const held = heldReason(item);
+    const note =
+      "input" in item.op ? item.op.input.note : "draft" in item.op ? item.op.draft.note : "";
     const [first] = amounts;
     const title = operationTitle(item.op, lang) ?? (first?.type === "debt" ? c.gave : c.received);
     const here = !!ledger && item.vault === ledger.vault_id;
@@ -203,7 +218,32 @@ export function UnsentWorkDialog({
             </ul>
           )}
         </div>
+        {(item.state === "refused" || held) && (
+          // Somebody may have to write it down again.
+          <p>
+            <bdi>{eventTime(item.made_at_ms, lang)}</bdi>
+            {note && (
+              <>
+                {" · "}
+                <bdi>{note}</bdi>
+              </>
+            )}
+          </p>
+        )}
         {item.state === "uncertain" && <p>{t.uncertain}</p>}
+        {item.state === "waiting" && item.deferred && <p>{t.limitWaits}</p>}
+        {held && (
+          <>
+            <p>
+              {held === "vault_archived"
+                ? t.bookDeleted
+                : held === "future_hlc"
+                  ? t.clock
+                  : t.notYet}
+            </p>
+            <div className="unsent-actions">{remove(item)}</div>
+          </>
+        )}
         {item.state === "refused" && (
           <>
             <p>{refusalText(item.reason, lang) ?? mutationError({ code: item.reason }, c)}</p>
@@ -220,14 +260,7 @@ export function UnsentWorkDialog({
                   {t.again}
                 </button>
               ) : null}
-              <button
-                type="button"
-                className="workspace-button"
-                disabled={busy}
-                onClick={() => void run(() => removeRefusedItem(session, item.id))}
-              >
-                {t.remove}
-              </button>
+              {remove(item)}
             </div>
           </>
         )}
@@ -245,7 +278,7 @@ export function UnsentWorkDialog({
       onSubmit={() =>
         void run(async () => {
           await sendOutbox();
-          if (outboxProblem() === "network") setError(t.noInternet);
+          if (outboxItems().some(isWaiting)) setError(problemText(outboxProblem(), lang));
         })
       }
       onClose={onClose}

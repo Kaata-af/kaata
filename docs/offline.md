@@ -45,6 +45,10 @@ first version could have lost or doubled an amount.
    a repeat only if the clock, device, key and signature are identical
    (`creditDuplicateMatches`). The same id with a new signature is answered as
    `credit_limit_exceeded`, although the money was saved.
+   A repeat may be days old, though. Before it goes again, the page downloads the
+   ledger, marks it as sent if it is there, and refuses it if the row changed or
+   its account was settled since. Otherwise a late delete would win over a newer
+   correction, and a late tally would land inside a settled period.
 2. **An answer we did not get is "uncertain", never "refused".** Only the answers
    listed under "Refused" below take an amount out of a balance.
 3. **Before an uncertain item is shown as refused, look for its id** in a fresh
@@ -55,19 +59,25 @@ first version could have lost or doubled an amount.
    has been saved.** Counting on `server_seq` does not work: repeats, cash-only
    hawalas, stock and sales have none.
 6. **Sending again after a refusal is new work with new ids.** The server keeps a
-   refused id refused for good.
+   refused id refused for good. The new item and the end of the old one are one
+   transaction, or a closed page leaves both and the amount counts twice.
+7. **A date from a wrong clock is corrected, never refused.** Work saved while the
+   clock was ahead is dated "now" when it is sent.
 
 ### Which answers mean what
 
-| Answer                                                                                                                    | Meaning                                                                            |
-| ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Network error, 401, 408, 426, 429, 5xx, no error code of ours                                                             | keep, try again with growing pauses                                                |
-| `future_hlc`, `transfer_customer_pending`, `membership_unverified`, `vault_archived`                                      | keep, try again                                                                    |
-| `tally_missing` for stock while its tally is unsent                                                                       | keep, wait for the tally                                                           |
-| `person_changed`, `settlement_changed`                                                                                    | download, compare what the person reviewed, build again; refuse only if it differs |
-| 409, or 403 for an item that was sent before                                                                              | uncertain: look for the id first                                                   |
-| `credit_limit_exceeded`, `insufficient_role`, `transfer_requires_private_accounts`, validation errors for a first attempt | refused                                                                            |
-| Anything unknown                                                                                                          | keep, and report it                                                                |
+| Answer                                                                                                                                 | Meaning                                                                            |
+| -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Network error, 408, 409, 426, 429, 5xx, no error code of ours                                                                          | keep, try again with growing pauses                                                |
+| 401                                                                                                                                    | keep, and ask to sign in again                                                     |
+| `future_hlc`, `transfer_customer_pending`, and any reason this page does not know                                                      | keep. The server stored nothing, so the same ids are signed again next time        |
+| `vault_archived`, `membership_unverified`, a browser that could not be registered                                                      | keep, and send nothing else for that kaata in this round. Other kaatas go on       |
+| `tally_missing` for stock while its tally is unsent                                                                                    | keep, wait for the tally                                                           |
+| `person_changed`, `settlement_changed`                                                                                                 | download, compare what the person reviewed, build again; refuse only if it differs |
+| `not_member`, `vault_unknown`, `visibility_restricted`, `device_removed`                                                               | refused, or "may have been saved" for an item that was sent before                 |
+| The reasons in `FINAL_REFUSAL`, for example `credit_limit_exceeded` and `insufficient_role`, and validation errors for a first attempt | refused                                                                            |
+
+An item that is kept shows its reason in the list, and the person can remove it.
 
 After 426 the page asks for a reload. A list of 30 unsent items must never turn
 into 30 refusals because the server was updated.
@@ -86,13 +96,16 @@ credit limits, rates with their time).
 - The ledger answer gets an ETag, a hash of its body. An unchanged ledger costs a
   `304` instead of a full download every 30 seconds.
 - A copy is used only for the same account and the same seat (`webBookScope`).
+- An answer that took long never replaces a newer copy of another tab.
+- A deleted kaata stays readable for its owner only.
 - The copies of a kaata go when a successful list no longer contains it, when the
   seat becomes restricted, and on `not_member`, `vault_unknown`, `vault_archived`,
   `visibility_restricted` and `device_removed`. Any other 403, for example because
   Gold ended, clears only the rows it was about.
 - Somebody who is not the owner can open a saved copy for 14 days after the last
   successful check. This limits what a removed member can still read.
-- Without IndexedDB the page works as it does today, online only.
+- Without IndexedDB, or when it is full, the page works as it does today, online
+  only.
 
 ### Outbox
 
@@ -134,7 +147,8 @@ until it is sent.
 6. **Refused.** It stops counting, and items that need it stop as well. The
    others continue. It stays in the "Not sent" list until the person records it
    again (new ids, dependants pointed to them, old item removed, all in one
-   transaction) or deletes it.
+   transaction) or deletes it. If the ledger shows it after all, it leaves by
+   itself and cannot be recorded again.
 
 Unsent items are never changed in place. An edit or delete of an unsent tally is a
 later item. If the first one is refused, the later ones are refused with
@@ -171,7 +185,11 @@ limit or permission refusal still appears in the form.
 - **Photos and voice notes** need internet. The form says so before it saves.
 - **Credit limit:** checked against the shown balance, with a warning. As on
   phones, a clerk's tally for a customer with a known hard limit waits and does
-  not count until the server accepts it (`docs/customer-credit-limits.md`).
+  not count until the server accepts it (`docs/customer-credit-limits.md`). An
+  editor's too, if the limit says so. The page keeps a copy of the limits for
+  them, and the customer shows a clock.
+- **An unconfirmed save from before the outbox** blocks new work until it is
+  confirmed. It is on no list, so people would record it a second time.
 - **Shared account:** a new shared tally, and accepting or rejecting one, wait in
   the outbox like the phone's `tab_outbox`. An answer never moves `rev`; only a
   download does (`docs/mutual-tab-design.md`).
@@ -179,10 +197,14 @@ limit or permission refusal still appears in the form.
 ### Signing out and sessions that end
 
 - Signing out always works, also offline. It asks first if work is unsent and
-  names the number, with "Send now" as the main button. Then it erases the
-  database, key and session here, and tells the server when it can.
+  names the number, with "Send now" as the main button. The count and the end of
+  the session are one transaction, so no tab can save something in between. Then
+  it erases the database, key and session here.
 - A session that only ran out by this computer's clock stops sending but keeps
   the copies. Nobody can sign in without internet, so the books must stay open.
+  **Not built.** Today such a session also clears the copies
+  (`dropOtherWebStores` in `WorkspaceRoutes.tsx`, `request()` in `web-auth.ts`).
+  Step 4 needs it.
 - Without internet the server is told as soon as the page is online again. The
   credential stays only in the memory of the page until then.
 - A 401 from the server deletes the copies and keeps the outbox. It continues
@@ -207,6 +229,8 @@ limit or permission refusal still appears in the form.
 - It handles only page openings under `/app` and `/assets/*` on the same origin.
   Google's script, API requests, the admin site and links under `/v`, `/t`, `/u`
   and `/go` pass by untouched.
+- It also keeps every part of the workspace and the sign-in page that loads later.
+  Without them, signing out offline shows "Kaata couldn't open".
 - A new version waits and the page offers "New version, reload". The files of the
   version before stay until no tab uses them. The automatic reload on a missing
   file (`vite:preloadError`) must not run while a form is open.
@@ -283,8 +307,6 @@ The unpaid bill already does what hawala needs: `preview`, `finishPosting` and
   it. The sender and the "Not sent" list always run, with the switch on or off.
   The way back is to turn the switch off, never to remove that code: otherwise
   unsent work is stranded and people enter it twice.
-- On first use, an unconfirmed save in `kaata_web_pending_v1` is confirmed or
-  moved into the outbox before anything else.
 - A worker that only unregisters itself is kept ready.
 - Tests:
   - random work done offline and then sent gives the same ledger as the same work

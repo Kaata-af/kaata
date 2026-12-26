@@ -722,38 +722,36 @@ export async function webSessionRequest<T>(
   return value;
 }
 
-// Only this page still knows the credential. If it closes before there is
-// internet again, nobody has it any more.
-function signOutLater(credential: string) {
-  const end = () =>
-    fetch(`${BACKEND_URL.replace(/\/$/, "")}/v1/auth/signout`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${credential}` },
-      credentials: "omit",
-      cache: "no-store",
-      redirect: "error",
-    }).then(
-      () => window.removeEventListener("online", end),
-      () => {},
-    );
-  window.addEventListener("online", end);
+// Only this page still knows the credential. If it closes before the server
+// answers, nobody has it any more.
+async function endOnServer(credential: string, tries = 0) {
+  const done = await fetch(`${BACKEND_URL.replace(/\/$/, "")}/v1/auth/signout`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${credential}` },
+    credentials: "omit",
+    cache: "no-store",
+    redirect: "error",
+    // The tab may be closed right after the click.
+    keepalive: true,
+  }).then(
+    // A revoked or expired credential is signed out already.
+    ({ ok, status }) => ok || status === 401,
+    () => false,
+  );
+  if (done) return;
+  const again = () => {
+    clearTimeout(timer);
+    window.removeEventListener("online", again);
+    void endOnServer(credential, tries + 1);
+  };
+  const timer = setTimeout(again, Math.min(5_000 * 2 ** tries, 300_000));
+  window.addEventListener("online", again);
 }
 
-export async function signOut(): Promise<void> {
+/** Forgets the session here at once. The server hears of it as soon as it can. */
+export function signOut(): void {
   const session = getWebSession();
-  try {
-    await webRequest("/v1/auth/signout", { method: "POST" });
-  } catch (error) {
-    // A revoked/expired credential is already signed out. Without internet this
-    // browser still forgets the session, and the server hears of it later. An
-    // answer that says no leaves the session here, to try again.
-    const status = error instanceof WebApiError ? error.status : undefined;
-    if (status === 0 && session) signOutLater(session.session_jwt);
-    else if (status !== 401) throw error;
-  }
-  const current = getWebSession();
-  if (!current || isSameWebSession(current, session)) {
-    clearSharedInvitation();
-    if (current) clearWebSession();
-  }
+  clearSharedInvitation();
+  clearWebSession();
+  if (session) void endOnServer(session.session_jwt);
 }

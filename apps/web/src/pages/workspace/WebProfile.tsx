@@ -19,10 +19,11 @@ import { SelectField } from "../../components/ui/select-field";
 import { useToast } from "../../components/Toast";
 import { useI18n, type Lang } from "../../lib/i18n";
 import { isSameWebSession, WebApiError, type WebSession } from "../../lib/web-auth";
-import { leaveWeb } from "../../lib/web-store";
+import { leaveWeb, UnsentWorkError } from "../../lib/web-store";
 import { createWebActivity } from "../../lib/web-activity";
 import type { WebProfile } from "../../lib/web-profile";
 import { createWebProfileFlow, type WebProfileFlow } from "../../lib/web-profile-flow";
+import { unsentWarning } from "./unsent-copy";
 import { webProfileCopy } from "./web-profile-copy";
 import { WebDiscoverySetting } from "./WebDiscoverySetting";
 import "./WebProfile.css";
@@ -86,6 +87,7 @@ function ProfileAdmission({ children }: { children: ReactNode }) {
   const toast = useToast();
   const [online, setOnline] = useState(() => navigator.onLine);
   const [signingOut, setSigningOut] = useState(false);
+  const [lost, setLost] = useState<number>();
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     const changed = () => setOnline(navigator.onLine);
@@ -108,6 +110,18 @@ function ProfileAdmission({ children }: { children: ReactNode }) {
       setSaving(false);
     }
   }
+  // Work from an earlier visit can still wait here, although no kaata is open.
+  async function leave(agreed = 0) {
+    setSigningOut(true);
+    try {
+      await leaveWeb(agreed);
+    } catch (cause) {
+      if (cause instanceof UnsentWorkError) setLost(cause.count);
+      else toast.push(c.signOutError, "error");
+    } finally {
+      setSigningOut(false);
+    }
+  }
   return (
     <div className="web-profile-setup" dir={lang === "en" ? "ltr" : "rtl"}>
       <header className="web-profile-setup-header">
@@ -127,22 +141,31 @@ function ProfileAdmission({ children }: { children: ReactNode }) {
             type="button"
             variant="ghost"
             disabled={saving || signingOut}
-            onClick={async () => {
-              setSigningOut(true);
-              try {
-                await leaveWeb();
-              } catch {
-                toast.push(c.signOutError, "error");
-              } finally {
-                setSigningOut(false);
-              }
-            }}
+            onClick={() => void leave()}
           >
             {c.signOut}
           </Button>
         </div>
       </header>
       <main className="web-profile-setup-main">
+        {lost !== undefined && (
+          <div className="web-profile-leave" role="alert">
+            <p>{unsentWarning(lost, lang)}</p>
+            <div>
+              <Button type="button" variant="outline" onClick={() => setLost(undefined)}>
+                {c.stay}
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={signingOut}
+                onClick={() => void leave(lost)}
+              >
+                {c.signOutAnyway}
+              </Button>
+            </div>
+          </div>
+        )}
         <div className="web-profile-setup-card">
           {profile ? (
             <ProfileForm profile={profile} online={online} onSave={save} />

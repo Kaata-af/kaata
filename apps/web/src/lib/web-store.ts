@@ -11,6 +11,9 @@ const databaseName = (accountID: string) => `kaata-${accountID}`;
 
 export type StoreName = "copies" | "outbox";
 
+/** Where a kaata's credit limits are kept, for the people they apply to. */
+export const limitsKey = (vaultID: string) => `limits:${vaultID}`;
+
 let opened: { accountID: string; ready: Promise<IDBDatabase> } | undefined;
 
 export class WebStoreError extends Error {}
@@ -134,12 +137,32 @@ export async function eraseWebStore(accountID: string): Promise<void> {
   rememberAccounts(knownAccounts().filter((id) => id !== accountID));
 }
 
-/** Signs out, and forgets what this browser kept for the account. */
-export async function leaveWeb(): Promise<void> {
+export class UnsentWorkError extends Error {
+  constructor(public count: number) {
+    super("Unsent work would be lost");
+  }
+}
+
+const unsent = (rows: { state: string }[]) => rows.filter((row) => row.state !== "sent").length;
+
+/**
+ * Signs out, and forgets what this browser kept for the account. The person must
+ * have agreed to lose this much unsent work.
+ */
+export async function leaveWeb(agreed = 0): Promise<void> {
   const session = getWebSession();
-  await signOut();
-  if (session && getWebSession()?.account_id !== session.account_id)
-    await eraseWebStore(session.account_id).catch(() => {});
+  if (session && canStoreOffline())
+    await inWebStore(session, "outbox", "readwrite", async (store) => {
+      const left = unsent(await stored(store("outbox").getAll()));
+      if (left > agreed) throw new UnsentWorkError(left);
+      // No tab can save anything between this count and the end of the session.
+      signOut();
+    }).catch((error) => {
+      if (error instanceof UnsentWorkError) throw error;
+    });
+  // Without storage there is nothing to count, and leaving still has to work.
+  if (!session || isSameWebSession(getWebSession(), session)) signOut();
+  if (session) await eraseWebStore(session.account_id).catch(() => {});
 }
 
 // Somebody else signs in, or nobody. The books of the account before must not
@@ -159,7 +182,7 @@ export async function dropOtherWebStores(currentID: string | undefined): Promise
       const transaction = request.result.transaction(["copies", "outbox"], "readwrite");
       const finished = done(transaction);
       transaction.objectStore("copies").clear();
-      const waiting = await stored(transaction.objectStore("outbox").count());
+      const waiting = unsent(await stored(transaction.objectStore("outbox").getAll()));
       await finished;
       request.result.close();
       if (!waiting) await eraseWebStore(accountID);

@@ -149,7 +149,7 @@ test("explicit sign-out clears its pending invitation", async () => {
   globalThis.fetch = (async () => new Response(null, { status: 204 })) as typeof fetch;
   browser.location.hash = "#shared_invite=g_abcdefghijklmnopqrstuvwx";
   captureSharedInvitation();
-  await signOut();
+  signOut();
   assert.equal(pendingSharedInvitation(), null);
   assert.equal(stored.has(KEY), false);
 });

@@ -378,11 +378,11 @@ test("late sign-out cannot clear a newer sign-in made while revocation is in fli
     new Promise<Response>((resolve) => {
       finish = resolve;
     })) as typeof fetch;
-  const leaving = signOut();
+  signOut();
   loginFetch();
   const newer = await signInWithGoogle("new-token", createWebAuthNonce());
   finish(new Response(null, { status: 204 }));
-  await leaving;
+  await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(getWebSession(), newer);
 });
 
@@ -505,7 +505,7 @@ test("sign-out without internet ends the session here at once, and on the server
   }) as typeof fetch;
   // This browser forgets the session at once, and tells the server later.
   const credential = getWebSession()!.session_jwt;
-  await signOut();
+  signOut();
   assert.equal(getWebSession(), null);
   const later: string[] = [];
   globalThis.fetch = (async (url, init) => {
@@ -1039,7 +1039,7 @@ test("a browser keeps one number for all its sign-ins, also after signing out", 
     return Response.json(session(body.install_id));
   }) as typeof fetch;
   await signInWithGoogle("token", createWebAuthNonce());
-  await signOut();
+  signOut();
   assert.equal(getWebSession(), null);
   await signInWithEmail("owner@example.test", "a private password");
   assert.match(sent[0].browser_id, /^[0-9a-f]{64}$/);

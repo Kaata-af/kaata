@@ -52,6 +52,14 @@ export function reviewWebBalanceExchange(
   return reviewWebTransfer(ledger, draft, balances);
 }
 
+/** A tally recorded up to here belongs to history that no longer changes. */
+export function closedThrough(person: WebPerson, currency: string): number {
+  return Math.max(
+    person.settled_through?.[currency] ?? 0,
+    ...(person.shared?.tabs ?? []).flatMap((tab) => [tab.linked_at_ms ?? 0, tab.closed_at_ms ?? 0]),
+  );
+}
+
 export function reviewWebTransfer(
   ledger: WebLedger,
   draft: TransferDraft,
@@ -70,10 +78,7 @@ export function reviewWebTransfer(
       throw new WebLedgerError("Choose a private account.", "transfer_requires_private_accounts");
     const before = balances.get(id)?.get(currency) ?? 0n;
     const minor = minorUnits(String(amount));
-    let boundary = person.settled_through?.[currency] ?? 0;
-    for (const tab of person.shared?.tabs ?? []) {
-      boundary = Math.max(boundary, tab.linked_at_ms ?? 0, tab.closed_at_ms ?? 0);
-    }
+    const boundary = closedThrough(person, currency);
     return { person, currency, amount: minor, before, after: before + direction * minor, boundary };
   }
   const from = account(draft.fromId, draft.fromCurrency, draft.fromAmount, 1n);

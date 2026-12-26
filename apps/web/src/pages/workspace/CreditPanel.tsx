@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { SelectField } from "../../components/ui/select-field";
 import { getWebSession, WebApiError } from "../../lib/web-auth";
 import {
@@ -16,6 +16,7 @@ import {
 import { CURRENCIES, getCurrencyNameForLocale, searchCurrencies } from "../../lib/mobile-domain";
 import { useI18n, type Lang } from "../../lib/i18n";
 import type { WebLedger, WebPerson } from "../../lib/web-ledger";
+import { LedgerRefresh } from "./ledger-refresh";
 import { money } from "./model";
 import { AmountLabel } from "./WorkspaceUI";
 import { WorkspaceToolDialog } from "./WorkspaceToolDialog";
@@ -257,6 +258,7 @@ export function CreditPanel({
   const { lang } = useI18n();
   const c = creditCopy[lang];
   const identity = getWebSession();
+  const download = useContext(LedgerRefresh);
   const relationship = person?.relationship_id ?? WEB_DEFAULT_CREDIT_ID;
   const scope = JSON.stringify([
     identity?.account_id,
@@ -297,7 +299,7 @@ export function CreditPanel({
         if (!controller.signal.aborted && currentScope.current === scope) setLoading(false);
       });
     return () => controller.abort();
-  }, [ledger, scope, retry]);
+  }, [ledger, scope, retry, download]);
   const relevant =
     policies?.filter(
       (row) =>

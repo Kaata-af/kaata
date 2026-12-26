@@ -1630,7 +1630,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     await auth.signInWithGoogle("fixture-google-token", auth.createWebAuthNonce());
     storage.set("kaata_web_signing_v1", JSON.stringify({ installID }));
     storage.set("kaata_web_pending_v1", JSON.stringify({ installID, accountID }));
-    await auth.signOut();
+    auth.signOut();
     assert.equal(storage.has("kaata_web_signing_v1"), false);
     assert.equal(storage.has("kaata_web_pending_v1"), false);
     assert.equal(auth.getWebSession(), null);

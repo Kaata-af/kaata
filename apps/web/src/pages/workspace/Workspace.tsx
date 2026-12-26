@@ -68,6 +68,8 @@ import {
   forgetLedgerCopy,
   keepBooksCopy,
   keepLedgerCopy,
+  keepLimitsCopy,
+  keepProfileCopy,
   readBooksCopy,
   readLedgerCopy,
 } from "../../lib/web-copies";
@@ -75,16 +77,16 @@ import {
   dropOutboxItems,
   enableOutbox,
   outboxItems,
-  outboxProblem,
   projectOutbox,
-  sendOutbox,
   sentOutboxItems,
   startOutbox,
   unsentWork,
 } from "../../lib/web-outbox";
-import { leaveWeb } from "../../lib/web-store";
+import { leaveWeb, UnsentWorkError } from "../../lib/web-store";
 import { UnsentNotices, UnsentRows, UnsentWorkDialog, useOutbox } from "./UnsentWork";
-import { unsentCopy, unsentWarning } from "./unsent-copy";
+import { unsentCopy } from "./unsent-copy";
+import { LedgerRefresh } from "./ledger-refresh";
+import { SignOutDialog } from "./SignOutDialog";
 import { workspaceCopy } from "./copy";
 import { CreditPanel } from "./CreditPanel";
 import { CurrencySettings } from "./CurrencySettings";
@@ -224,6 +226,8 @@ export default function LedgerWorkspace({
   const gold = proAccess === "active";
   const [vaults, setVaults] = useState<WebVaultSettingsBook[]>([]);
   const [grantsFresh, setGrantsFresh] = useState(false);
+  /** The server was asked which kaatas and pages this person may open. */
+  const [accessAsked, setAccessAsked] = useState(false);
   const [vaultID, setVaultID] = useState("");
   const [loadedLedger, setLedger] = useState<WebLedger | null>(null);
   const [query, setQuery] = useState("");
@@ -275,7 +279,8 @@ export default function LedgerWorkspace({
   const [signingOut, setSigningOut] = useState(false);
   const [pending, setPending] = useState(hasPendingWebWrite);
   const [retrying, setRetrying] = useState(false);
-  const [confirmSignout, setConfirmSignout] = useState(false);
+  /** How much unsent work the question before signing out has to name, at least. */
+  const [confirmSignout, setConfirmSignout] = useState<number>();
   const [deleting, setDeleting] = useState<NamedBook | null>(null);
   const [sharedRefreshVersion, setSharedRefreshVersion] = useState(0);
   const [invitationOpen, setInvitationOpen] = useState(() => !!pendingSharedInvitation());
@@ -288,6 +293,8 @@ export default function LedgerWorkspace({
   const foregroundBookLoads = useRef(0);
   const automaticRefresh = useRef<ReturnType<typeof createWebRefresh> | null>(null);
   const retryAfterUntil = useRef(0);
+  /** The kaata whose first read has not ended. */
+  const firstRead = useRef("");
   const supported = getWebWriteSupport();
   const selectedVault = vaults.find((book) => book.vault_id === vaultID);
   const [entryProduct] = useState(() =>
@@ -529,7 +536,7 @@ export default function LedgerWorkspace({
       // A live hint must not replace an explicit new-book selection in flight.
       if (background && foregroundBookLoads.current) return;
       const version = ++booksVersion.current;
-      const opening = activeVault.current;
+      const before = activeVault.current;
       if (!background) {
         foregroundBookLoads.current++;
         setLoading(true);
@@ -543,9 +550,10 @@ export default function LedgerWorkspace({
         supportsSyncedBook.current = saved !== undefined;
         setVaults(books);
         setGrantsFresh(!copy && navigator.onLine);
+        if (!copy) setAccessAsked(true);
         const current = activeVault.current;
         const findBook = (id?: string | null) => books.find((book) => book.vault_id === id);
-        const requested = current === opening ? findBook(preferred) : undefined;
+        const requested = current === before ? findBook(preferred) : undefined;
         const active = requested ?? findBook(current);
         // Never start in a deleted kaata while another one is open.
         const remembered = (id?: string | null) => {
@@ -580,10 +588,11 @@ export default function LedgerWorkspace({
           setLoading(false);
           setError(false);
           setErrorCode("");
-        } else if (!background && !changed) setLoading(false);
+        } else if (!background && !changed && firstRead.current !== next.vault_id)
+          setLoading(false);
       };
       try {
-        if (!background && !opening) {
+        if (!background && !before) {
           const copy = await readBooksCopy(signedIn);
           if (version !== booksVersion.current) return;
           if (copy) show(copy, true);
@@ -596,6 +605,7 @@ export default function LedgerWorkspace({
       } catch (cause) {
         if (version === booksVersion.current) {
           setGrantsFresh(false);
+          setAccessAsked(true);
           if (noAnswer(cause)) setReachable(false);
         }
         if (!background && version === booksVersion.current) {
@@ -613,6 +623,7 @@ export default function LedgerWorkspace({
   const refresh = useCallback(async (id: string, initial = false) => {
     if (!id || id !== activeVault.current) return;
     if (Date.now() < retryAfterUntil.current) {
+      firstRead.current = "";
       setLoading(false);
       return;
     }
@@ -630,8 +641,9 @@ export default function LedgerWorkspace({
         setCheckedAt(Date.now());
         // Only then the sent work may go: without internet the copy is all there is.
         void keepLedgerCopy(signedIn, next)
-          .then(() => dropOutboxItems(signedIn, sent))
+          .then(() => dropOutboxItems(signedIn, sent, next))
           .catch(() => {});
+        void keepLimitsCopy(signedIn, next).catch(() => {});
         setSharedRefreshVersion((value) => value + 1);
         setError(false);
         setErrorCode("");
@@ -656,6 +668,7 @@ export default function LedgerWorkspace({
       }
     } finally {
       if (version === requestVersion.current && id === activeVault.current) {
+        firstRead.current = "";
         setLoading(false);
         setRefreshing(false);
       }
@@ -668,6 +681,8 @@ export default function LedgerWorkspace({
     if (choice !== "on" && choice !== "off") return;
     enableOutbox(choice === "on");
     if (choice === "off") void forgetCopies(signedIn);
+    // It was read before the trial began, and the page cannot open without it.
+    else if (profile) void keepProfileCopy(signedIn, profile).catch(() => {});
     push(unsentCopy[lang][choice], "info");
     navigate(pathname, { replace: true, state: location.state });
   }, []);
@@ -693,6 +708,7 @@ export default function LedgerWorkspace({
     setCheckedAt(undefined);
     if (limited) setInvitationOpen(false);
     let left = false;
+    firstRead.current = vaultID;
     if (vaultID) {
       // Storage that hangs must not keep the page waiting for the server.
       const copy = Promise.race([
@@ -827,8 +843,12 @@ export default function LedgerWorkspace({
     supported;
   /** Saves that need the server now: hawala, stock, sales, settings and sharing. */
   const canWrite = mayWrite && online && !error && !pending;
-  /** Customers and tallies. They can wait in the outbox. */
-  const canRecord = recordsOffline ? mayWrite : canWrite;
+  /**
+   * Customers and tallies. They can wait in the outbox, but not beside an
+   * unconfirmed save: it is on no list, so people would record it again.
+   */
+  const canRecord = recordsOffline ? mayWrite && !pending : canWrite;
+  const keepsWork = recordsOffline && canRecord && inLedger;
   const allowNewPerson = !!ledger && canCreateInWebBook(ledger, "person.add");
   const allowNewEntry = !!ledger && canCreateInWebBook(ledger, "entry.create");
   const allowTransfer = !!ledger && canWebTransfer(ledger);
@@ -855,6 +875,8 @@ export default function LedgerWorkspace({
   useEffect(() => {
     if (pathname === WEB_ROUTES.subscription || loading || error || awaitingInventory) return;
     if (!settingsRoute && redirect) {
+      // A saved list says nothing about the pages of a member.
+      if (!accessAsked) return;
       navigate(redirect, {
         replace: true,
         state: redirect === WEB_ROUTES.subscription ? { inventoryUpgrade: true } : null,
@@ -866,6 +888,7 @@ export default function LedgerWorkspace({
     settingsRoute,
     pathname,
     redirect,
+    accessAsked,
     loading,
     error,
     awaitingInventory,
@@ -1066,14 +1089,18 @@ export default function LedgerWorkspace({
     }
   }
 
-  async function loggedOut() {
+  async function loggedOut(agreed = 0) {
     setSigningOut(true);
     try {
       // The choice of a kaata can wait for a slow answer. Leaving cannot.
-      if (navigator.onLine) await bookChoiceSave.current;
-      await leaveWeb();
-    } catch {
-      toast.push(c.unknown, "error");
+      await Promise.race([
+        bookChoiceSave.current,
+        new Promise((resolve) => setTimeout(resolve, 1_000)),
+      ]);
+      await leaveWeb(agreed);
+    } catch (cause) {
+      if (cause instanceof UnsentWorkError) setConfirmSignout(cause.count);
+      else toast.push(c.unknown, "error");
     } finally {
       setSigningOut(false);
     }
@@ -1308,17 +1335,19 @@ export default function LedgerWorkspace({
   const notices = (
     <>
       <UnsentNotices
+        online={online}
         reachable={online && reachable}
+        keeps={keepsWork}
         checkedAt={ledger ? checkedAt : undefined}
         onOpen={() => setUnsentOpen(true)}
       />
-      {!online && !recordsOffline && <Notice>{c.offline}</Notice>}
+      {!online && !keepsWork && <Notice>{c.offline}</Notice>}
       {/* Without a ledger the page itself says so, next to its retry button. */}
       {error &&
         !profileSection &&
         !peopleRoute &&
         (ledger || bookSection) &&
-        (reachable || !recordsOffline) && <Notice error>{loadMessage}</Notice>}
+        (reachable || (online && !keepsWork)) && <Notice error>{loadMessage}</Notice>}
       {pending && (
         <Notice>
           {c.pending}{" "}
@@ -1407,7 +1436,8 @@ export default function LedgerWorkspace({
             // An inline save may queue its event before pending state updates.
             const needsConfirmation = hasPendingWebWrite();
             setPending(needsConfirmation);
-            if (needsConfirmation || unsentWork()) setConfirmSignout(true);
+            const unsent = unsentWork();
+            if (needsConfirmation || unsent) setConfirmSignout(unsent);
             else void loggedOut();
           },
         }}
@@ -1559,7 +1589,7 @@ export default function LedgerWorkspace({
                 </HawalaSettingsCards>
               ) : null}
             </WorkspaceSettings>
-          ) : limited && !online ? null : loading && !ledger ? (
+          ) : limited && !online ? null : (loading && !ledger) || (redirect && !accessAsked) ? (
             <div className="workspace-loading" role="status">
               <span className="workspace-spinner" />
               {c.loading}
@@ -1833,11 +1863,12 @@ export default function LedgerWorkspace({
           }}
         />
       )}
-      {confirmSignout && (
+      {confirmSignout !== undefined && (
         <SignOutDialog
+          least={confirmSignout}
           busy={signingOut}
-          onCancel={() => setConfirmSignout(false)}
-          onConfirm={() => void loggedOut()}
+          onCancel={() => setConfirmSignout(undefined)}
+          onConfirm={(agreed) => void loggedOut(agreed)}
         />
       )}
       {noteEntry && ledger && (
@@ -1876,13 +1907,17 @@ export default function LedgerWorkspace({
             conversion={convertingBalance}
             canWrite={canRecord}
             onRefresh={refreshCurrentLedger}
-            onClose={(saved) => {
+            onClose={(saved, waits) => {
               setPending(hasPendingWebWrite());
               if (activeVault.current !== ledger.vault_id) return;
               setToolsDialog(null);
               if (saved) {
                 toast.push(
-                  convertingBalance ? transferCopy[lang].convertSaved : transferCopy[lang].saved,
+                  waits
+                    ? unsentCopy[lang].limitWaits
+                    : convertingBalance
+                      ? transferCopy[lang].convertSaved
+                      : transferCopy[lang].saved,
                   "success",
                 );
                 void refreshCurrentLedger();
@@ -1926,7 +1961,9 @@ export default function LedgerWorkspace({
           <ExchangeRatesContext.Provider value={exchange}>
             <InventoryModuleVisible.Provider value={modules.inventory}>
               <UnsentRows.Provider value={unsent}>
-                {opening && !opened.current ? <AppOpening /> : workspace}
+                <LedgerRefresh.Provider value={sharedRefreshVersion}>
+                  {opening && !opened.current ? <AppOpening /> : workspace}
+                </LedgerRefresh.Provider>
               </UnsentRows.Provider>
               {children}
             </InventoryModuleVisible.Provider>
@@ -1934,77 +1971,5 @@ export default function LedgerWorkspace({
         </InventoryBookSeat.Provider>
       </InventoryTransactionAccess.Provider>
     </WebProAccess.Provider>
-  );
-}
-
-function SignOutDialog({
-  busy,
-  onCancel,
-  onConfirm,
-}: {
-  busy: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  const { lang } = useI18n();
-  const c = workspaceCopy[lang];
-  const { items } = useOutbox();
-  const unsent = items.filter((item) => item.state !== "sent");
-  const canSend = unsent.some((item) => item.state !== "refused");
-  const [sending, setSending] = useState(false);
-  const [failed, setFailed] = useState(false);
-  async function send() {
-    setSending(true);
-    setFailed(false);
-    await sendOutbox();
-    setFailed(outboxProblem() === "network");
-    setSending(false);
-  }
-  const dialog = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    const element = dialog.current;
-    element?.showModal();
-    return () => element?.close();
-  }, []);
-  // Everything arrived while the question was open.
-  const asked = useRef(unsent.length);
-  useEffect(() => {
-    if (asked.current && !unsent.length && !hasPendingWebWrite()) onConfirm();
-  }, [unsent.length]);
-  return (
-    <dialog
-      ref={dialog}
-      className="workspace-dialog"
-      aria-labelledby="workspace-signout-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) onCancel();
-      }}
-    >
-      <div className="workspace-dialog-heading">
-        <h2 id="workspace-signout-title">{c.signOut}</h2>
-      </div>
-      <p className="workspace-dialog-description">
-        {unsentWarning(unsent.length, lang) || c.signOutPending}
-      </p>
-      {failed && <Notice error>{unsentCopy[lang].noInternet}</Notice>}
-      <div className="workspace-dialog-footer">
-        <button className="workspace-button" disabled={busy} onClick={onCancel}>
-          {c.cancel}
-        </button>
-        <button className="workspace-button danger" disabled={busy} onClick={onConfirm}>
-          {c.signOutAnyway}
-        </button>
-        {canSend && (
-          <button
-            className="workspace-button primary"
-            disabled={busy || sending}
-            onClick={() => void send()}
-          >
-            {unsentCopy[lang].sendNow}
-          </button>
-        )}
-      </div>
-    </dialog>
   );
 }

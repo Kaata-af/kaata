@@ -1,4 +1,5 @@
 import type { WebSession } from "./web-auth";
+import { loadWebCreditPolicies, type WebCreditPolicy } from "./web-credit";
 import {
   rememberWebLedger,
   webLedgerVersion,
@@ -8,7 +9,7 @@ import {
 import { outboxEnabled } from "./web-outbox";
 import type { WebProStatus } from "./web-pro";
 import type { WebProfile } from "./web-profile";
-import { inWebStore, stored } from "./web-store";
+import { inWebStore, limitsKey, stored } from "./web-store";
 import { limitedWebBook, webBookScope } from "./web-visibility";
 
 // The last answers of the server, so the workspace opens and works without
@@ -18,12 +19,16 @@ import { limitedWebBook, webBookScope } from "./web-visibility";
 /** How long somebody who is not the owner can open a copy without a check. */
 const MEMBER_DAYS = 14;
 const DAY_MS = 86_400_000;
+/** No download takes this long, so an older ledger after it is no late answer. */
+const LATE_MS = 60_000;
+const LIMITS_EVERY_MS = 5 * 60_000;
 
 type ProfileCopy = { key: "profile"; profile: WebProfile };
 type GoldCopy = { key: "gold"; status: WebProStatus };
 type BooksCopy = { key: "books"; list: WebVaultList };
 type LedgerCopy = { key: string; ledger: WebLedger; version?: string };
-type CheckedAt = { key: string; at: number };
+type CheckedAt = { key: string; at: number; version?: string; seq?: number; scope?: string };
+type LimitsCopy = { key: string; policies: WebCreditPolicy[] };
 
 const ledgerKey = (vaultID: string) => `ledger:${vaultID}`;
 const checkedKey = (vaultID: string) => `checked:${vaultID}`;
@@ -75,8 +80,9 @@ export async function keepBooksCopy(session: WebSession, list: WebVaultList): Pr
     "gold",
     "books",
     ...list.vaults
-      .filter((book) => !limitedWebBook(book))
-      .flatMap((book) => [ledgerKey(book.vault_id), checkedKey(book.vault_id)]),
+      // Only its owner can still open a deleted kaata.
+      .filter((book) => !limitedWebBook(book) && (!book.archived_at_ms || book.role === "owner"))
+      .flatMap(({ vault_id: id }) => [ledgerKey(id), checkedKey(id), limitsKey(id)]),
   ]);
   await inWebStore(session, "copies", "readwrite", async (store) => {
     const copies = store("copies");
@@ -107,36 +113,57 @@ export async function readLedgerCopy(
   }
 }
 
-const keptVersions = new Map<string, string>();
-
 export async function keepLedgerCopy(session: WebSession, ledger: WebLedger): Promise<void> {
   if (!outboxEnabled()) return;
   if (limitedWebBook(ledger)) return forgetLedgerCopy(session, ledger.vault_id);
+  const key = checkedKey(ledger.vault_id);
   const version = webLedgerVersion(ledger);
-  const key = `${session.install_id}:${ledger.vault_id}`;
-  const same = !!version && keptVersions.get(key) === version;
-  await inWebStore(session, "copies", "readwrite", (store) => {
+  const next: CheckedAt = {
+    key,
+    at: Date.now(),
+    version,
+    seq: ledger.server_seq,
+    scope: webBookScope(ledger),
+  };
+  await inWebStore(session, "copies", "readwrite", async (store) => {
     const copies = store("copies");
-    if (!same)
+    // Every tab writes here, and a slow download can end after a newer one.
+    const kept = await stored<CheckedAt | undefined>(copies.get(key));
+    const same = kept?.scope === next.scope ? kept : undefined;
+    if (same && same.seq! > ledger.server_seq && Math.abs(next.at - same.at) < LATE_MS) return;
+    if (!version || same?.version !== version)
       copies.put({ key: ledgerKey(ledger.vault_id), ledger, version } satisfies LedgerCopy);
-    copies.put({ key: checkedKey(ledger.vault_id), at: Date.now() } satisfies CheckedAt);
+    copies.put(next);
   });
-  if (version) keptVersions.set(key, version);
-  else keptVersions.delete(key);
+}
+
+const limitsRead = new Map<string, number>();
+
+/** For whoever a strict credit limit can stop. Without it, the server's word comes later. */
+export async function keepLimitsCopy(session: WebSession, ledger: WebLedger): Promise<void> {
+  if (!outboxEnabled() || limitedWebBook(ledger) || !["clerk", "editor"].includes(ledger.role))
+    return;
+  const key = `${session.install_id}:${ledger.vault_id}`;
+  if (Date.now() - (limitsRead.get(key) ?? 0) < LIMITS_EVERY_MS) return;
+  const policies = await loadWebCreditPolicies(ledger.vault_id);
+  await inWebStore(session, "copies", "readwrite", (store) => {
+    store("copies").put({ key: limitsKey(ledger.vault_id), policies } satisfies LimitsCopy);
+  });
+  limitsRead.set(key, Date.now());
 }
 
 /** The server said that this person may no longer read it. */
 export async function forgetLedgerCopy(session: WebSession, vaultID: string): Promise<void> {
-  keptVersions.delete(`${session.install_id}:${vaultID}`);
+  limitsRead.delete(`${session.install_id}:${vaultID}`);
   await inWebStore(session, "copies", "readwrite", (store) => {
-    store("copies").delete(ledgerKey(vaultID));
-    store("copies").delete(checkedKey(vaultID));
+    for (const key of [ledgerKey(vaultID), checkedKey(vaultID), limitsKey(vaultID)])
+      store("copies").delete(key);
   }).catch(() => {});
 }
 
 /** For when somebody turns offline work off. Unsent work stays. */
 export async function forgetCopies(session: WebSession): Promise<void> {
-  keptVersions.clear();
+  limitsRead.clear();
   await inWebStore(session, "copies", "readwrite", (store) => {
     store("copies").clear();
   }).catch(() => {});

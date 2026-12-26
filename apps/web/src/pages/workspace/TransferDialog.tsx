@@ -19,6 +19,7 @@ import {
   transferOverLimit,
   type WebTransferReview,
 } from "../../lib/web-transfer";
+import { waitsForLimit } from "../../lib/web-outbox";
 import { workspaceCopy } from "./copy";
 import { creditCopy } from "./CreditPanel";
 import {
@@ -51,7 +52,8 @@ export function TransferDialog({
   conversion?: boolean;
   canWrite: boolean;
   onRefresh: () => Promise<void>;
-  onClose: (saved: boolean) => void;
+  /** `waits`: a strict credit limit has to be checked first. */
+  onClose: (saved: boolean, waits?: boolean) => void;
 }) {
   const { lang } = useI18n();
   const c = workspaceCopy[lang];
@@ -216,8 +218,8 @@ export function TransferDialog({
     submitting.current = true;
     setBusy(true);
     try {
-      await createWebTransfer(ledger, review);
-      onClose(true);
+      const id = await createWebTransfer(ledger, review);
+      onClose(true, waitsForLimit(id));
     } catch (cause) {
       if (hasPendingWebWrite()) {
         // The workspace retry banner resends the exact pair after an uncertain response.
