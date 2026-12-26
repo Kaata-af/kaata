@@ -1,9 +1,11 @@
 # Working without internet
 
-Status: design, 2026-12-26, second version. Not built yet. The first version was
-checked against the code by three reviewers (money, browser and access, phone).
-Their findings are worked in below. This covers the web workspace and the parts
-of the phone app that still need internet, hawala first.
+Status, 2026-12-26: steps 1 and 2 of "Order" are built, and step 2 is behind a
+switch that is off. The rest is a plan. This covers the web workspace and the
+parts of the phone app that still need internet, hawala first.
+
+To try it in one browser, open `/app?offline=on`. `/app?offline=off` ends it and
+deletes the saved copies there. Work that is not sent stays, and is still sent.
 
 ## What people should notice
 
@@ -74,10 +76,11 @@ into 30 refusals because the server was updated.
 
 ### Saved copy
 
-One IndexedDB database per account: vault list, profile, Gold state with its end
-date, module choice, the last ledger answer per kaata with its ETag, the hawala,
-stock, sales and cash rows with their cursors, and the settings the pages need
-(hawala numbering and slip, credit limits, rates with their time).
+One IndexedDB database per account (`web-store.ts`, `web-copies.ts`): vault list,
+profile, Gold state with its end date, and the last ledger answer per kaata with
+its ETag. Still to come: module choice, the hawala, stock, sales and cash rows
+with their cursors, and the settings the pages need (hawala numbering and slip,
+credit limits, rates with their time).
 
 - Reads show the saved copy first and then ask the server.
 - The ledger answer gets an ETag, a hash of its body. An unchanged ledger costs a
@@ -93,36 +96,27 @@ stock, sales and cash rows with their cursors, and the settings the pages need
 
 ### Outbox
 
-An item holds what the person did and the ids it will use. It holds no signature
-and no event clock until it is sent.
+An item (`OutboxItem` in `web-outbox.ts`) holds what the person did, as plain data
+(`WebOperation` in `web-operations.ts`). It holds no signature and no event clock
+until it is sent.
 
-```ts
-type OutboxItem = {
-  n: number; // order
-  id: string;
-  account: string;
-  vault: string;
-  vault_name: string; // still readable after the kaata left the list
-  made_at_ms: number;
-  op: Operation; // tally, person, transfer, settle, hawala, sale, stock, ...
-  ids: string[]; // event and entry ids, fixed when the person saves
-  reviewed?: { event_id?: string; balance?: Record<string, string> };
-  needs: string[]; // earlier items that must be saved first
-  request?: { install_id: string; route: string; body: string };
-  state: "waiting" | "uncertain" | "sent" | "refused";
-  answered_at_ms?: number;
-  reason?: string;
-};
-```
+- **Ids** are not stored. Each one is `uuidv5(item.id, name)`, so building the
+  item again gives the same ids. Event ids also contain the attempt.
+- **States:** `waiting`, `uncertain` (sent, no answer yet), `sent`, `refused`.
+- **`needs` and `provides`** say which earlier items must arrive first. An item
+  that has to wait holds back only what needs it and other work for the same
+  customers.
+- **`about`** keeps names and amounts for the "Not sent" list, which also shows
+  items of a kaata that is not open.
 
 1. **Save.** Prepare the signing key first and refuse in the form if this browser
    cannot sign, as today. Under a short lock, check the operation against the
    ledger the person sees, give it its ids and write the item with
    `durability: "strict"`. Only then close the form.
-2. **Show.** `project(ledger, items)` is a pure function. It runs the same build
+2. **Show.** `projectOutbox(ledger, items)` is a pure function. It runs the same build
    step as sending and lays the result over the saved ledger. An item whose entry
    is already in the ledger adds nothing. An edit or delete applies only while
-   `reviewed.event_id` is still the current one.
+   the row still has the version that the person saw.
 3. **Send.** One tab holds a second lock, taken with `ifAvailable`. No save ever
    waits for it. At the start it downloads the ledger once and lays its own
    accepted items over it. For each item it runs today's build step on that
@@ -133,15 +127,22 @@ type OutboxItem = {
    the same account are accepted; only `device_id` around them changes. A hawala
    must come from the device that signed it, so after a new sign-in it is looked
    up in the journal and signed again only if it is absent.
-5. **Confirmed.** The item is `sent` and leaves by rule 5 above. Stock, sales and
-   cash compare the record id and `mutation_id` instead.
+5. **Confirmed.** The item is `sent` and leaves by rule 5 above: the page notes
+   which items are `sent` when a download starts, and drops exactly those after
+   the copy is saved. Another tab keeps showing them until its own download.
+   Stock, sales and cash will compare the record id and `mutation_id` instead.
 6. **Refused.** It stops counting, and items that need it stop as well. The
    others continue. It stays in the "Not sent" list until the person records it
    again (new ids, dependants pointed to them, old item removed, all in one
    transaction) or deletes it.
 
-An unsent item that was never tried can be edited or removed in place. Once it was
-tried, an edit waits for its answer.
+Unsent items are never changed in place. An edit or delete of an unsent tally is a
+later item. If the first one is refused, the later ones are refused with
+`needs_earlier`.
+
+A build that fails because the kaata moved on (`person_changed`,
+`settlement_changed`) starts over, at most three times. The new attempt has new
+event ids, and later items that name the old ones follow.
 
 While online, saving waits up to four seconds for the answer, so that a credit
 limit or permission refusal still appears in the form.
@@ -158,6 +159,16 @@ limit or permission refusal still appears in the form.
 - **Sales, stock, cash book:** new records have `base_revision` 0. A conflict
   shows both versions.
 - **Tally with products:** the stock change needs the tally.
+- **Refused after an uncertain try:** one more look in a fresh ledger, by id,
+  before the amount leaves the balance. If access ended meanwhile, nobody can
+  look, and the list says that it may have been saved.
+- **A clock that is more than 48 hours ahead** holds everything until it is
+  corrected. The item is then signed again, because the server never kept it.
+- **Private note:** compared by its event id. The clock is compared only for
+  notes from before event ids were kept.
+- **A public bill, a balance check and sharing an account** wait until nothing
+  about that customer is unsent.
+- **Photos and voice notes** need internet. The form says so before it saves.
 - **Credit limit:** checked against the shown balance, with a warning. As on
   phones, a clerk's tally for a customer with a known hard limit waits and does
   not count until the server accepts it (`docs/customer-credit-limits.md`).
@@ -172,6 +183,8 @@ limit or permission refusal still appears in the form.
   database, key and session here, and tells the server when it can.
 - A session that only ran out by this computer's clock stops sending but keeps
   the copies. Nobody can sign in without internet, so the books must stay open.
+- Without internet the server is told as soon as the page is online again. The
+  credential stays only in the memory of the page until then.
 - A 401 from the server deletes the copies and keeps the outbox. It continues
   after the same person signs in again. Another account never sees or sends it.
 
@@ -281,11 +294,34 @@ The unpaid bill already does what hawala needs: `preview`, `finishPosting` and
     saving and sending;
   - two tabs, a tab closed while sending, full storage, signing out offline.
 
+### The test against a real server
+
+`web-outbox.server.test.ts` does random work offline, sends it over a network that
+loses requests and answers, and compares the page with the server field by field.
+It is skipped without a server. To run it, all with throwaway data:
+
+1. Start an empty Postgres cluster and create a `kaata` role and database, as
+   `CLAUDE.md` describes under "Tests". Never use the dev database.
+2. Build the backend (`go build ./cmd/server`) and start it **outside**
+   `apps/backend`, so that it does not read `.env` there. It needs `POSTGRES_URL`,
+   `BACKEND_PORT`, any `JWT_SECRET` and the keys that `go run ./cmd/genkeypair`
+   prints.
+3. For each test add one row to `accounts`, one to `installs` with that
+   `account_id`, and one to `auth_credentials` with `provider` `google` and
+   `provider_sub` `sub-<account id>`. Without the last one the server answers
+   "revoked".
+4. Run the test with `KAATA_TEST_SERVER`, `VITE_BACKEND_URL` (the same address),
+   `KAATA_TEST_JWT` (the secret) and `KAATA_TEST_ACCOUNTS`
+   (`account:install,account:install,…`, four pairs).
+
+Run it after every change to `web-outbox.ts`, `web-operations.ts`,
+`web-projection.ts` or the push code of the server.
+
 ## Order
 
-1. Server changes 1 to 5, and 404 for missing files.
-2. Web: saved copies, outbox and `project()` for customers and tallies, then
-   transfers, settling and archiving.
+1. Server changes 1 to 5, and 404 for missing files. Built.
+2. Web: saved copies, outbox and `projectOutbox()` for customers and tallies,
+   transfers, settling and archiving. Built, waiting for Matee to try it.
 3. Phone hawala. Web hawala uses the same rules.
 4. Service worker, manifest, "new version".
 5. Sales, stock and cash book on the web, then shared tallies.
