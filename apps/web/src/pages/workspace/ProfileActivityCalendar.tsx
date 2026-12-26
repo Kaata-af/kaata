@@ -1,3 +1,4 @@
+import { CalendarDays } from "lucide-react";
 import { cloneElement, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityCalendar } from "react-activity-calendar";
 import { useI18n } from "../../lib/i18n";
@@ -5,7 +6,7 @@ import { calendarBlocks, type ProfileActivityCalendarData } from "../../lib/web-
 import { profileActivityCopy } from "./profile-activity-copy";
 import "./ProfileActivityCalendar.css";
 
-const SCALE = [150, 300, 450, 700, 900].map((tone) => `var(--neutral-${tone})`);
+const SCALE = [0, 1, 2, 3, 4].map((level) => `var(--profile-activity-${level})`);
 const THEME = { light: SCALE, dark: SCALE };
 
 export function ProfileActivityCalendar({
@@ -46,7 +47,9 @@ function Calendar({
   const grid = useRef<HTMLElement>(null);
   const id = useId();
   useEffect(() => {
-    const scroller = grid.current?.querySelector("svg")?.parentElement;
+    const scroller = grid.current?.querySelector<HTMLElement>(
+      ".react-activity-calendar__scroll-container",
+    );
     if (scroller) scroller.scrollLeft = scroller.scrollWidth;
   }, [calendar.end_date, lang]);
 
@@ -58,32 +61,36 @@ function Calendar({
   return (
     <section className="settings-card profile-activity" aria-labelledby={`${id}-title`}>
       <div className="settings-card-body">
-        <h2 id={`${id}-title`}>{c.title}</h2>
-        <p id={`${id}-summary`}>{summary}</p>
+        <div className="profile-activity-heading">
+          <span className="profile-activity-icon" aria-hidden="true">
+            <CalendarDays size={19} />
+          </span>
+          <div>
+            <h2 id={`${id}-title`}>{c.title}</h2>
+            <p id={`${id}-summary`}>{summary}</p>
+          </div>
+        </div>
         <div
           className="profile-activity-grid"
-          dir="ltr"
           role="group"
           aria-labelledby={`${id}-title`}
           aria-describedby={`${id}-summary`}
         >
           <ActivityCalendar
             ref={grid}
+            className="profile-activity-chart"
             data={data}
             blockSize={11}
-            blockMargin={3}
-            blockRadius={2}
+            blockMargin={2}
+            blockRadius={3}
             fontSize={11}
             weekStart={0}
             colorScheme="light"
             theme={THEME}
             showWeekdayLabels={["mon", "wed", "fri"]}
             showTotalCount={false}
-            labels={{
-              months: formats.months,
-              weekdays: formats.weekdays,
-              legend: { less: c.less, more: c.more },
-            }}
+            showColorLegend={false}
+            labels={{ months: formats.months, weekdays: formats.weekdays }}
             renderBlock={(block, day) =>
               cloneElement(
                 block,
@@ -119,10 +126,21 @@ function Calendar({
               )
             }
           />
+          <div className="profile-activity-caption">
+            <p className="profile-activity-date" role="status">
+              {label(data[chosen])}
+            </p>
+            <div className="profile-activity-legend" aria-hidden="true">
+              <span>{c.less}</span>
+              <div className="profile-activity-swatches">
+                {SCALE.map((color) => (
+                  <span key={color} style={{ backgroundColor: color }} />
+                ))}
+              </div>
+              <span>{c.more}</span>
+            </div>
+          </div>
         </div>
-        <p className="profile-activity-date" role="status">
-          {label(data[chosen])}
-        </p>
         {children}
       </div>
     </section>

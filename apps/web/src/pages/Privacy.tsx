@@ -189,9 +189,9 @@ export function Privacy() {
             browser while discovery is enabled. Turning discovery off also hides that web profile.
           </p>
           <p>
-            Your profile includes a private activity calendar. If you choose to share it, people who
-            can find your profile can see up to a year of dates and daily activity levels. You can
-            turn activity sharing off in your profile settings.
+            When profile discovery and activity sharing are on, people who can find your profile can
+            see up to a year of dates and daily activity levels. Activity sharing is on by default
+            for new accounts. You can turn it off in your profile settings.
           </p>
           <p>
             We keep your subscription status and payment details out of the directory. Your

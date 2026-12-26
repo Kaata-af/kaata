@@ -67,6 +67,7 @@ export function AccountPages({
     return <ProfileLoad loading={loading} failed={failed} online={online} onRetry={flow.load} />;
   return (
     <div className="web-profile-settings">
+      <ProfileActivitySetting session={flow.session} online={online} />
       <ProfileForm profile={profile} online={online} onSave={save} inline />
       {profile.username !== undefined && (
         <UsernameCard
@@ -82,7 +83,6 @@ export function AccountPages({
           <WebDiscoverySetting session={flow.session} online={online} disabled={false} standalone />
         </div>
       </div>
-      <ProfileActivitySetting session={flow.session} online={online} />
       <DeleteAccountCard session={flow.session} online={online} />
     </div>
   );

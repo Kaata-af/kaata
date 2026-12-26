@@ -257,26 +257,27 @@ nav{display:flex;gap:4px;font-size:14px}
 nav a{padding:6px 10px;border-radius:8px;color:#737373}
 nav a:hover{background:#f5f5f5}
 nav [aria-current]{color:#171717;font-weight:600}
-.activity{margin:24px 0 20px;padding:15px;border:1px solid #e5e5e5;border-radius:12px;text-align:start}
-.activity h2{margin:0;color:#171717;font-size:15px;font-weight:600;line-height:1.45}
-.activity p{margin:3px 0 9px;color:#525252;font-size:13px}
-.activity-scroll{overflow-x:auto;padding-bottom:5px;border-radius:3px}
+.activity{margin:24px 0 20px;padding:18px;border:1px solid #dfebe3;border-radius:16px;background:linear-gradient(170deg,#f4faf6,#fff 70%);text-align:start}
+.activity h2{margin:0;color:#171717;font-size:16px;font-weight:650;line-height:1.45}
+.activity-summary{margin:3px 0 12px;color:#525252;font-size:13px}
+.activity-scroll{overflow-x:auto;padding:3px 3px 7px;border-radius:4px;scroll-padding-inline:3px;scrollbar-color:#c6ddcf transparent;scrollbar-width:thin}
 .activity-grid{display:flex;gap:3px;width:max-content;direction:ltr}
 .activity-week,.activity-days{display:grid;grid-template-rows:18px repeat(7,11px);gap:3px}
 .activity-week{width:11px}
 .activity-week small,.activity-days small{color:#525252;font-size:10px;line-height:1.15;white-space:nowrap}
 .activity-days{min-width:23px;margin-inline-end:2px}
-.activity-cell,.activity-key i{display:block;width:11px;height:11px;border-radius:2px}
+.activity-cell,.activity-key i{display:block;width:11px;height:11px;border-radius:3px}
 button.activity-cell{appearance:none;padding:0;border:0;cursor:pointer}
-.activity-cell:focus-visible,.activity-cell[aria-pressed="true"]{outline:1px solid #171717;outline-offset:1px}
-.activity [data-level="0"]{background:#f0f0f0}
-.activity [data-level="1"]{background:#d4d4d4}
-.activity [data-level="2"]{background:#8f8f8f}
-.activity [data-level="3"]{background:#404040}
-.activity [data-level="4"]{background:#171717}
-.activity-key{display:flex;align-items:center;justify-content:flex-end;gap:4px;margin-top:6px;color:#525252;font-size:11px}
-.activity .activity-date{min-height:1.7em;margin:5px 0 0}
-@media(max-width:420px){body{padding:14px}.with-activity{padding:22px 14px 18px}.activity{padding:12px}}
+.activity-cell:focus-visible,.activity-cell[aria-pressed="true"]{outline:1px solid #206543;outline-offset:1px}
+.activity [data-level="0"]{background:#f0f4f1;box-shadow:inset 0 0 0 1px #e9eeeb}
+.activity [data-level="1"]{background:#ddf3e4}
+.activity [data-level="2"]{background:#a9e3bd}
+.activity [data-level="3"]{background:#70c990}
+.activity [data-level="4"]{background:#379c63}
+.activity-footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 14px;border-top:1px solid #e5eee8;margin-top:8px;padding-top:9px}
+.activity-date{margin:0;color:#305e45;font-size:12px;font-weight:500;overflow-wrap:anywhere}
+.activity-key{display:flex;align-items:center;gap:4px;color:#525252;font-size:11px}
+@media(max-width:420px){body{padding:14px}.with-activity{padding:22px 14px 18px}.activity{padding:13px}}
 </style>
 </head>
 <body>
@@ -292,7 +293,7 @@ button.activity-cell{appearance:none;padding:0;border:0;cursor:pointer}
 {{- with $.Calendar}}
 <section class="activity" aria-labelledby="activity-title">
 <h2 id="activity-title">{{.Title}}</h2>
-<p>{{.Summary}}</p>
+<p class="activity-summary">{{.Summary}}</p>
 <div class="activity-scroll" id="activity-scroll" dir="ltr" role="group" aria-labelledby="activity-title">
   <div class="activity-grid">
     <div class="activity-days" dir="auto" aria-hidden="true"><small></small>{{range .Days}}<small>{{.}}</small>{{end}}</div>
@@ -308,8 +309,10 @@ button.activity-cell{appearance:none;padding:0;border:0;cursor:pointer}
     {{- end}}
   </div>
 </div>
-<div class="activity-key"><span>{{.Less}}</span>{{range $level, $label := .Levels}}<i data-level="{{$level}}" aria-hidden="true"></i>{{end}}<span>{{.More}}</span></div>
-<p id="activity-date" class="activity-date" role="status" dir="auto">{{.LastLabel}}</p>
+<div class="activity-footer">
+  <p id="activity-date" class="activity-date" role="status" dir="auto">{{.LastLabel}}</p>
+  <div class="activity-key"><span>{{.Less}}</span>{{range $level, $label := .Levels}}<i data-level="{{$level}}" aria-hidden="true"></i>{{end}}<span>{{.More}}</span></div>
+</div>
 </section>
 {{- end}}
 <a class="button dark app" id="app" href="kaata://people/{{.AccountID}}">{{$.App}}</a>

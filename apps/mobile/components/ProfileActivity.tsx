@@ -29,7 +29,13 @@ import { profileStyles } from "./ProfileIdentity";
 const CELL = 12;
 const STEP = 15;
 const HEIGHT = 6 * STEP + CELL;
+const MONTH_HEIGHT = typography.caption.lineHeight + space.xs;
+const MONTH_WIDTH = 3 * STEP;
 const LEGEND_LEVELS = colors.profileActivity;
+
+function activityNumber(value: number, rtl: boolean) {
+  return rtl ? faDigits(value) : String(value);
+}
 
 function ActivityGrid({ calendar }: { calendar: ActivityCalendar }) {
   const rtl = useIsRTL();
@@ -44,16 +50,17 @@ function ActivityGrid({ calendar }: { calendar: ActivityCalendar }) {
   const chartViewport = useRef(0);
   const chartContent = useRef(0);
   const aligned = useRef(false);
-  const monthLabels = [];
+  const monthLabels: { month: number; left: number }[] = [];
   let lastMonth = -1;
   for (const cell of cells) {
     const month = new Date(cell.ms).getUTCMonth();
     if (month === lastMonth) continue;
-    monthLabels.push({ month, column: cell.column });
     lastMonth = month;
+    const left = Math.min(cell.column * STEP, width - MONTH_WIDTH);
+    const previous = monthLabels.at(-1);
+    if (previous && left - previous.left < MONTH_WIDTH) monthLabels.pop();
+    monthLabels.push({ month, left });
   }
-  if (monthLabels.length > 1 && monthLabels[1].column - monthLabels[0].column < 3)
-    monthLabels.shift();
 
   function startAtLatest() {
     if (aligned.current || !chartViewport.current || !chartContent.current || !scroll.current)
@@ -73,10 +80,13 @@ function ActivityGrid({ calendar }: { calendar: ActivityCalendar }) {
     });
   }
 
-  const num = (value: number) => (rtl ? faDigits(value) : String(value));
   const day = new Date(selected.ms);
-  const date = `${num(day.getUTCDate())} ${months[day.getUTCMonth()]} ${num(day.getUTCFullYear())}`;
-  const detail = `${bidiIsolate(date)} · ${t(`profileActivity.level.${selected.level}`)}`;
+  const date = [
+    activityNumber(day.getUTCDate(), rtl),
+    months[day.getUTCMonth()],
+    activityNumber(day.getUTCFullYear(), rtl),
+  ].join(" ");
+  const level = t(`profileActivity.level.${selected.level}`);
   const weekdayLabels = [
     t("profileActivity.mon"),
     t("profileActivity.wed"),
@@ -85,90 +95,86 @@ function ActivityGrid({ calendar }: { calendar: ActivityCalendar }) {
 
   return (
     <>
-      <Text style={[styles.summary, textDir(rtl)]}>
-        {calendar.days.length === 1
-          ? t("profileActivity.day")
-          : t("profileActivity.days", { days: num(calendar.days.length) })}
-      </Text>
       <View
-        style={styles.chart}
+        style={styles.figure}
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
       >
-        <View style={styles.weekdays}>
-          {weekdayLabels.map((name, position) => (
-            <Text
-              key={position}
-              numberOfLines={1}
-              maxFontSizeMultiplier={1}
-              style={[styles.axis, { top: (position * 2 + 1) * STEP }]}
-            >
-              {name}
-            </Text>
-          ))}
-        </View>
-        <ScrollView
-          ref={scroll}
-          horizontal
-          directionalLockEnabled
-          nestedScrollEnabled
-          showsHorizontalScrollIndicator
-          style={styles.viewport}
-          onLayout={(event) => {
-            chartViewport.current = event.nativeEvent.layout.width;
-            startAtLatest();
-          }}
-          onContentSizeChange={(size) => {
-            chartContent.current = size;
-            startAtLatest();
-          }}
-        >
-          <View style={{ width }}>
-            <View style={styles.months}>
-              {monthLabels.map(({ month, column }) => (
-                <Text
-                  key={column}
-                  maxFontSizeMultiplier={1}
-                  numberOfLines={1}
-                  style={[
-                    styles.axis,
-                    { left: Math.min(column * STEP, width - 3 * STEP), width: 3 * STEP },
-                  ]}
-                >
-                  {months[month]}
-                </Text>
-              ))}
-            </View>
-            <Svg width={width} height={HEIGHT} accessible={false}>
-              {cells.map((cell, position) => (
-                <Rect
-                  key={cell.date}
-                  x={cell.column * STEP + 0.5}
-                  y={cell.row * STEP + 0.5}
-                  width={CELL - 1}
-                  height={CELL - 1}
-                  rx={2}
-                  fill={LEGEND_LEVELS[cell.level]}
-                  stroke={position === index ? colors.textEmphasis : undefined}
-                  strokeWidth={1}
-                  onPress={() => setIndex(position)}
-                />
-              ))}
-            </Svg>
+        <View style={styles.chart}>
+          <View style={styles.weekdays}>
+            {weekdayLabels.map((name, position) => (
+              <Text
+                key={position}
+                numberOfLines={1}
+                maxFontSizeMultiplier={1}
+                style={[
+                  styles.axis,
+                  { top: (position * 2 + 1) * STEP + (CELL - typography.caption.lineHeight) / 2 },
+                ]}
+              >
+                {name}
+              </Text>
+            ))}
           </View>
-        </ScrollView>
-      </View>
-      <View
-        style={[styles.legend, rowDir(rtl)]}
-        accessible={false}
-        importantForAccessibility="no-hide-descendants"
-        accessibilityElementsHidden
-      >
-        <Text style={styles.axisText}>{t("profileActivity.less")}</Text>
-        {LEGEND_LEVELS.map((backgroundColor) => (
-          <View key={backgroundColor} style={[styles.swatch, { backgroundColor }]} />
-        ))}
-        <Text style={styles.axisText}>{t("profileActivity.more")}</Text>
+          <ScrollView
+            ref={scroll}
+            horizontal
+            directionalLockEnabled
+            nestedScrollEnabled
+            showsHorizontalScrollIndicator
+            style={styles.viewport}
+            contentContainerStyle={styles.chartContent}
+            onLayout={(event) => {
+              chartViewport.current = event.nativeEvent.layout.width;
+              startAtLatest();
+            }}
+            onContentSizeChange={(size) => {
+              chartContent.current = size;
+              startAtLatest();
+            }}
+          >
+            <View style={{ width }}>
+              <View style={styles.months}>
+                {monthLabels.map(({ month, left }) => (
+                  <Text
+                    key={left}
+                    maxFontSizeMultiplier={1}
+                    numberOfLines={1}
+                    style={[
+                      styles.axis,
+                      { left, width: MONTH_WIDTH },
+                    ]}
+                  >
+                    {months[month]}
+                  </Text>
+                ))}
+              </View>
+              <Svg width={width} height={HEIGHT} accessible={false}>
+                {cells.map((cell, position) => (
+                  <Rect
+                    key={cell.date}
+                    x={cell.column * STEP + 0.5}
+                    y={cell.row * STEP + 0.5}
+                    width={CELL - 1}
+                    height={CELL - 1}
+                    rx={2.5}
+                    fill={LEGEND_LEVELS[cell.level]}
+                    stroke={position === index ? colors.profileActivityInk : undefined}
+                    strokeWidth={1}
+                    onPress={() => setIndex(position)}
+                  />
+                ))}
+              </Svg>
+            </View>
+          </ScrollView>
+        </View>
+        <View style={[styles.legend, rowDir(rtl)]}>
+          <Text style={styles.hint}>{t("profileActivity.less")}</Text>
+          {LEGEND_LEVELS.map((backgroundColor) => (
+            <View key={backgroundColor} style={[styles.swatch, { backgroundColor }]} />
+          ))}
+          <Text style={styles.hint}>{t("profileActivity.more")}</Text>
+        </View>
       </View>
       <View style={[styles.day, rowDir(rtl)]}>
         <Pressable
@@ -185,9 +191,18 @@ function ActivityGrid({ calendar }: { calendar: ActivityCalendar }) {
             color={colors.textSubtle}
           />
         </Pressable>
-        <Text style={[styles.detail, textDir(rtl)]} accessibilityLiveRegion="polite">
-          {detail}
-        </Text>
+        <View
+          style={styles.dayDetail}
+          accessible
+          accessibilityLabel={`${bidiIsolate(date)} · ${level}`}
+          accessibilityLiveRegion="polite"
+        >
+          <Text style={[textDir(rtl), styles.date]}>{date}</Text>
+          <View style={[styles.level, rowDir(rtl)]}>
+            <View style={[styles.levelDot, { backgroundColor: LEGEND_LEVELS[selected.level] }]} />
+            <Text style={[textDir(rtl), styles.levelLabel]}>{level}</Text>
+          </View>
+        </View>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("profileActivity.nextDay")}
@@ -207,13 +222,31 @@ function ActivityGrid({ calendar }: { calendar: ActivityCalendar }) {
   );
 }
 
-function ActivityCard({ children }: { children: ReactNode }) {
+function ActivityCard({ activeDays, children }: { activeDays?: number; children: ReactNode }) {
   const rtl = useIsRTL();
   return (
     <View style={[profileStyles.group, styles.card]}>
-      <Text accessibilityRole="header" style={[styles.title, textDir(rtl)]}>
-        {t("profileActivity.title")}
-      </Text>
+      <View style={[styles.header, rowDir(rtl)]}>
+        <View
+          style={styles.icon}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+        >
+          <Ionicons name="calendar-outline" size={19} color={colors.profileActivityInk} />
+        </View>
+        <View style={styles.headerText}>
+          <Text accessibilityRole="header" style={[styles.title, textDir(rtl)]}>
+            {t("profileActivity.title")}
+          </Text>
+          {activeDays === undefined ? null : (
+            <Text style={[styles.summary, textDir(rtl)]}>
+              {activeDays === 1
+                ? t("profileActivity.day")
+                : t("profileActivity.days", { days: activityNumber(activeDays, rtl) })}
+            </Text>
+          )}
+        </View>
+      </View>
       {children}
     </View>
   );
@@ -221,7 +254,7 @@ function ActivityCard({ children }: { children: ReactNode }) {
 
 export function ProfileActivity({ calendar }: { calendar: ActivityCalendar }) {
   return (
-    <ActivityCard>
+    <ActivityCard activeDays={calendar.days.length}>
       <ActivityGrid key={calendar.end_date} calendar={calendar} />
     </ActivityCard>
   );
@@ -233,25 +266,25 @@ export function MyProfileActivity({ accountId, active }: { accountId: string; ac
   if (!active || issue === "unsupported") return null;
   const label = t("profileActivity.share");
   return (
-    <ActivityCard>
+    <ActivityCard activeDays={value?.calendar.days.length}>
       {value ? (
         <>
           <ActivityGrid key={value.calendar.end_date} calendar={value.calendar} />
-          <View style={styles.sharing}>
-            <View style={[styles.setting, rowDir(rtl)]}>
+          <View style={[styles.sharing, rowDir(rtl)]}>
+            <View style={styles.headerText}>
               <Text style={[styles.settingLabel, textDir(rtl)]}>{label}</Text>
-              <Switch
-                value={value.enabled}
-                onValueChange={(enabled) => void change(enabled)}
-                accessibilityLabel={label}
-                accessibilityHint={t("profileActivity.shareHint")}
-                accessibilityState={{ checked: value.enabled, disabled: busy, busy }}
-                disabled={busy}
-                trackColor={{ false: colors.borderDefault, true: colors.textEmphasis }}
-                thumbColor={colors.bgDefault}
-              />
+              <Text style={[styles.hint, textDir(rtl)]}>{t("profileActivity.shareHint")}</Text>
             </View>
-            <Text style={[styles.hint, textDir(rtl)]}>{t("profileActivity.shareHint")}</Text>
+            <Switch
+              value={value.enabled}
+              onValueChange={(enabled) => void change(enabled)}
+              accessibilityLabel={label}
+              accessibilityHint={t("profileActivity.shareHint")}
+              accessibilityState={{ checked: value.enabled, disabled: busy, busy }}
+              disabled={busy}
+              trackColor={{ false: colors.borderDefault, true: colors.profileActivityInk }}
+              thumbColor={colors.bgDefault}
+            />
           </View>
         </>
       ) : null}
@@ -273,27 +306,44 @@ export function MyProfileActivity({ accountId, active }: { accountId: string; ac
 }
 
 const styles = StyleSheet.create({
-  card: { padding: space.lg, gap: space.sm },
-  title: { ...typography.title, color: colors.textEmphasis },
+  card: { padding: space.md, gap: space.md },
+  header: { alignItems: "center", gap: space.sm },
+  headerText: { flex: 1, minWidth: 0 },
+  icon: {
+    width: 40,
+    height: 40,
+    borderRadius: radius.md,
+    backgroundColor: colors.profileActivity[1],
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  title: { ...typography.heading, color: colors.textEmphasis },
   summary: { ...typography.bodySm, color: colors.textSubtle },
-  chart: { flexDirection: "row", gap: space.xs, marginTop: space.xs },
-  weekdays: { position: "relative", width: 41, height: HEIGHT, marginTop: 17 },
-  months: { position: "relative", height: 17 },
+  figure: {
+    padding: space.sm,
+    borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.profileActivityBorder,
+    backgroundColor: colors.profileActivitySurface,
+  },
+  chart: { flexDirection: "row", gap: space.xs },
+  chartContent: { paddingBottom: space.sm },
+  weekdays: { position: "relative", width: 45, height: HEIGHT, marginTop: MONTH_HEIGHT },
+  months: { position: "relative", height: MONTH_HEIGHT },
   axis: {
+    ...typography.caption,
     position: "absolute",
     width: "100%",
-    fontSize: 10,
-    lineHeight: CELL,
     color: colors.textSubtle,
   },
-  axisText: { ...typography.hint, color: colors.textSubtle },
-  viewport: { flex: 1 },
-  legend: { alignItems: "center", alignSelf: "flex-end", flexWrap: "wrap", gap: 4 },
+  viewport: { flex: 1, minWidth: 0 },
+  legend: { alignItems: "center", alignSelf: "flex-end", flexWrap: "wrap", gap: space.xs },
   swatch: { width: CELL, height: CELL, borderRadius: 2 },
   day: {
     alignItems: "center",
     minHeight: TOUCH_MIN,
-    backgroundColor: colors.bgMuted,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.profileActivityBorder,
     borderRadius: radius.md,
   },
   dayButton: {
@@ -303,25 +353,35 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   disabled: { opacity: 0.35 },
-  detail: {
-    ...typography.bodySm,
+  dayDetail: { flex: 1, minWidth: 0, alignItems: "center", paddingVertical: space.xs },
+  date: {
+    ...typography.labelBold,
     color: colors.textDefault,
-    flex: 1,
     textAlign: "center",
-    paddingVertical: space.xs,
+  },
+  level: { alignItems: "center", justifyContent: "center", gap: space.xs, maxWidth: "100%" },
+  levelDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.profileActivityBorder,
+  },
+  levelLabel: {
+    ...typography.hint,
+    color: colors.textSubtle,
+    textAlign: "center",
+    flexShrink: 1,
   },
   sharing: {
     borderTopColor: colors.borderSubtle,
     borderTopWidth: StyleSheet.hairlineWidth,
-    marginTop: space.xs,
-  },
-  setting: {
-    minHeight: TOUCH_MIN,
+    paddingTop: space.sm,
     alignItems: "center",
     justifyContent: "space-between",
     gap: space.sm,
   },
-  settingLabel: { ...typography.labelBold, color: colors.textEmphasis, flex: 1 },
+  settingLabel: { ...typography.labelBold, color: colors.textEmphasis },
   hint: { ...typography.hint, color: colors.textSubtle },
   error: { ...typography.bodySm, color: colors.danger },
   issue: { alignItems: "center", gap: space.sm, paddingVertical: space.sm },

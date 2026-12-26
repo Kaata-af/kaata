@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/matee/kaata-backend/internal/db"
 )
 
 func TestActivityCalendarAggregatesOnlyItsOwnRecordedWork(t *testing.T) {
@@ -59,7 +60,7 @@ func TestActivityCalendarAggregatesOnlyItsOwnRecordedWork(t *testing.T) {
 		{Date: "2026-12-26", Level: 2},
 		{Date: "2026-12-27", Level: 4},
 	}}
-	if err != nil || result.Enabled || !reflect.DeepEqual(result.Calendar, &want) {
+	if err != nil || !reflect.DeepEqual(result.Calendar, &want) {
 		t.Fatalf("calendar = %+v (%v), want %+v", result.Calendar, err, want)
 	}
 	encoded, err := json.Marshal(result.Calendar)
@@ -73,7 +74,7 @@ func TestActivityCalendarAggregatesOnlyItsOwnRecordedWork(t *testing.T) {
 	}
 }
 
-func TestActivityCalendarOptInAndProfilePrivacy(t *testing.T) {
+func TestActivityCalendarDefaultAndProfilePrivacy(t *testing.T) {
 	f := newFriendFixture(t)
 	book, device := uuid.NewString(), uuid.NewString()
 	// Seed a completed activity record using the handler's clock. PostgreSQL
@@ -124,8 +125,8 @@ func TestActivityCalendarOptInAndProfilePrivacy(t *testing.T) {
 		}
 	}
 	wantDays := []ActivityCalendarDay{{Date: recordedAt.In(activityCalendarZone).Format(time.DateOnly), Level: 1}}
-	if result := settings(http.MethodGet, f.a, ""); result.Enabled || !reflect.DeepEqual(result.Calendar.Days, wantDays) {
-		t.Fatalf("own calendar must be initially private with days %+v, got enabled=%t days=%+v",
+	if result := settings(http.MethodGet, f.a, ""); !result.Enabled || !reflect.DeepEqual(result.Calendar.Days, wantDays) {
+		t.Fatalf("own calendar must be enabled by default with days %+v, got enabled=%t days=%+v",
 			wantDays, result.Enabled, result.Calendar.Days)
 	}
 	if w := request(http.MethodGet, settingsPath, "", ""); w.Code != http.StatusUnauthorized {
@@ -135,7 +136,7 @@ func TestActivityCalendarOptInAndProfilePrivacy(t *testing.T) {
 		t.Fatalf("calendar accepted target account from the body: %d", w.Code)
 	}
 	checkProfile(f.a, true)
-	checkProfile(f.b, false)
+	checkProfile(f.b, true)
 	checkPublic := func(status int, want bool) {
 		t.Helper()
 		w := request(http.MethodGet, publicPath, "", "")
@@ -146,6 +147,12 @@ func TestActivityCalendarOptInAndProfilePrivacy(t *testing.T) {
 			t.Error("public calendar is missing the aggregate summary or daily level")
 		}
 	}
+	checkPublic(http.StatusOK, true)
+	if settings(http.MethodPut, f.a, `{"enabled":false}`).Enabled {
+		t.Fatal("owner could not stop sharing")
+	}
+	checkProfile(f.a, true)
+	checkProfile(f.b, false)
 	checkPublic(http.StatusOK, false)
 	if !settings(http.MethodPut, f.a, `{"enabled":true}`).Enabled {
 		t.Fatal("owner could not publish")
@@ -175,6 +182,32 @@ func TestActivityCalendarOptInAndProfilePrivacy(t *testing.T) {
 	}
 	checkProfile(f.b, false)
 	checkPublic(http.StatusOK, false)
+}
+
+func TestActivityCalendarDefaultMigrationPreservesExistingSettings(t *testing.T) {
+	f := newFriendFixture(t)
+	// Reconstruct the previous default and seed accounts before the migration.
+	f.exec(t, `DELETE FROM schema_migrations WHERE name='155_profile_activity_default_on.sql';
+		ALTER TABLE accounts ALTER COLUMN activity_calendar_public SET DEFAULT FALSE;`)
+	previousDefault, previouslyEnabled := f.seed(t), f.seed(t)
+	f.exec(t, `UPDATE accounts SET activity_calendar_public=TRUE WHERE id=$1::uuid`, previouslyEnabled)
+	if err := db.Migrate(t.Context(), f.pool); err != nil {
+		t.Fatal(err)
+	}
+	fresh := f.seed(t)
+	for _, account := range []struct {
+		id      string
+		enabled bool
+	}{
+		{previousDefault, false},
+		{previouslyEnabled, true},
+		{fresh, true},
+	} {
+		result, err := readActivityCalendar(t.Context(), f.pool, account.id, false, time.Now())
+		if err != nil || result.Calendar == nil || result.Enabled != account.enabled {
+			t.Fatalf("account %s enabled=%t, want %t (err=%v)", account.id, result.Enabled, account.enabled, err)
+		}
+	}
 }
 
 func TestActivityCalendarGridStartsSundayAndDoesNotInventDates(t *testing.T) {

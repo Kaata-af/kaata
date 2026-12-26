@@ -62,7 +62,10 @@ export const colors = {
   borderEmphasis: "#CFCFCF",
 
   // Profile contribution intensity, independent of money direction.
-  profileActivity: ["#F5F5F5", "#DEDEDE", "#A3A3A3", "#525252", "#171717"],
+  profileActivity: ["#F0F4F1", "#DDF3E4", "#A9E3BD", "#70C990", "#379C63"],
+  profileActivitySurface: "#FAFCFA",
+  profileActivityBorder: "#E2EBE4",
+  profileActivityInk: "#245B3B",
 
   // Direction / semantic. collect = money TOWARD you (emerald), pay = money
   // AWAY from you (garnet). *Bg is the soft tint behind chips + arrow chips;
