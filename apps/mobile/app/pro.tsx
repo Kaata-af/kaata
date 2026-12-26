@@ -494,6 +494,7 @@ function Membership({ state }: { state: ReturnType<typeof usePro> }) {
               ["cube-outline", c.stock],
               ["bar-chart-outline", c.combined],
               ["attach-outline", c.media],
+              ["eye-off-outline", c.noAdBanner],
             ] as const
           ).map(([icon, label]) => (
             <View key={icon} style={[row, s.feature]}>

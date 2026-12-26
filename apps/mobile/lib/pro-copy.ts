@@ -70,6 +70,11 @@ export function proCopy() {
       "به حساب‌ها و بل‌ها عکس، PDF و پیام صوتی اضافه کنید",
       "حسابونو او بېلونو ته انځورونه، PDF او غږیز یادښتونه ورزیات کړئ",
     ),
+    noAdBanner: tr(
+      "No ad banner on Home",
+      "بدون بنر تبلیغاتی در صفحهٔ اصلی",
+      "په اصلي پاڼه کې د اعلان بنر نه ښکاري",
+    ),
     viewing: tr(
       "Customer search, each Kaata’s dashboard, income and expenses, and viewing saved stock and attachments are free with the right Kaata access.",
       "جستجوی مشتریان، داشبورد هر کاتا، دخل و خرچ و دیدن موجودی و پیوست‌های قبلی با دسترسی لازم در همان کاتا رایگان است.",
