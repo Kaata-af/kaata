@@ -9,6 +9,7 @@ import type { WebLedger } from "../../lib/web-ledger";
 import { inventoryGrantsForRole, type InventoryGrant } from "../../lib/web-inventory-access";
 import { canActInWebBook, limitedWebBook } from "../../lib/web-visibility";
 import { BillSettings } from "./BillSettings";
+import { eventTime } from "./model";
 import { transactionsCopy } from "./transactions-copy";
 import {
   canReadWebVaultAudit,
@@ -639,7 +640,6 @@ function VaultAudit({ vault, online }: { vault: WebVaultSettingsBook; online: bo
     return () => controller.abort();
   }, [online, request, vault.vault_id]);
 
-  const dates = new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short" });
   return (
     <div className="mt-2">
       {vault.role !== "owner" && <p className="workspace-dialog-description">{c.scopedActivity}</p>}
@@ -662,7 +662,7 @@ function VaultAudit({ vault, online }: { vault: WebVaultSettingsBook; online: bo
                     </>
                   )}
                   <time dateTime={new Date(entry.occurred_at_ms).toISOString()}>
-                    {dates.format(entry.occurred_at_ms)}
+                    {eventTime(entry.occurred_at_ms, lang)}
                   </time>
                 </p>
               </li>

@@ -7,6 +7,7 @@ import {
   type WebLedger,
   type WebPerson,
 } from "../../lib/web-ledger";
+import { eventTime } from "./model";
 
 const copies = {
   en: {
@@ -302,12 +303,7 @@ export function PersonNotePanel({
               <p>{row.note ?? c.cleared}</p>
               <small>
                 {c.unknown} ·{" "}
-                <time dateTime={new Date(row.at).toISOString()}>
-                  {new Intl.DateTimeFormat(lang, {
-                    dateStyle: "medium",
-                    timeStyle: "short",
-                  }).format(row.at)}
-                </time>
+                <time dateTime={new Date(row.at).toISOString()}>{eventTime(row.at, lang)}</time>
               </small>
             </article>
           ))}

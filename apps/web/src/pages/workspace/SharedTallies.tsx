@@ -4,7 +4,6 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -61,6 +60,7 @@ import {
 import {
   amountInput,
   entryTimestamp,
+  eventTime,
   localDateValue,
   localTimeValue,
   minorUnits,
@@ -278,16 +278,7 @@ export function SharedTallies({
     tab.parties.b.bound;
   const mutationActive = sharedContactActive(ledger, person);
   const unavailable = !online || busy || loading || readError || !mutationActive;
-  const formatter = useMemo(
-    () =>
-      new Intl.DateTimeFormat(lang === "en" ? "en-GB" : lang === "fa" ? "fa-AF" : "ps-AF", {
-        dateStyle: "medium",
-        timeStyle: "short",
-        calendar: "gregory",
-      }),
-    [lang],
-  );
-  const date = (stamp: number) => formatter.format(new Date(stamp));
+  const date = (stamp: number) => eventTime(stamp, lang);
 
   async function refreshAfterCancellation() {
     const before = version.current;

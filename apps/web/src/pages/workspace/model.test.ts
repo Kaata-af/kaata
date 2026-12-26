@@ -7,6 +7,7 @@ import {
   defaultPersonEntryCurrency,
   entryDate,
   entryTimestamp,
+  eventTime,
   localDateValue,
   localTimeValue,
   minorUnits,
@@ -110,6 +111,13 @@ test("disputed tallies stay in history but never inflate balances or credit expo
   ];
   assert.equal(balanceMap(rows).get("A")?.get("AFN"), 1000n);
   assert.equal(rows.length, 3);
+});
+
+test("an event's day and time use the words and calendar of every other date", () => {
+  const at = new Date(2026, 11, 26, 9, 5).getTime();
+  assert.equal(eventTime(at, "en"), "26 Dec 2026, 09:05");
+  assert.equal(eventTime(at, "fa"), "۲۶ دسمبر ۲۰۲۶، ۰۹:۰۵");
+  assert.equal(eventTime(at, "ps"), "۲۶ دسمبر ۲۰۲۶، ۰۹:۰۵");
 });
 
 test("explicit tally times preserve untouched milliseconds and reject impossible or future times", () => {

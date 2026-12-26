@@ -5,6 +5,7 @@ import {
   type WebPerson,
 } from "../../lib/web-ledger";
 import { minorUnits, type PersonBalanceMap } from "../../lib/web-balances";
+import { formatBillDate, localDigits } from "../../lib/customer-dates";
 import { missingHawalaDescription } from "../../lib/web-hawala-notes";
 import type { Lang } from "../../lib/i18n";
 import { quotePair, quoteUnit } from "./exchange-quote";
@@ -227,6 +228,13 @@ export function localDateValue(ms = Date.now()): string {
 export function localTimeValue(ms = Date.now()): string {
   const date = new Date(ms);
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+/** The day and time of an event. A browser's own Dari has the Iranian months
+ *  and calendar, and it has no Pashto at all. */
+export function eventTime(ms: number, lang: Lang): string {
+  const date = formatBillDate(ms, lang, "gregorian");
+  return `${date}${lang === "en" ? ", " : "، "}${localDigits(localTimeValue(ms), lang)}`;
 }
 
 export function entryDate(value: string): number | null {
