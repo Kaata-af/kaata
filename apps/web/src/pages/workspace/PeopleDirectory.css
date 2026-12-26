@@ -81,13 +81,20 @@
   height: 17px;
 }
 
+.directory-avatar img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
 .directory-person-text {
   display: grid;
   min-width: 0;
   gap: 2px;
 }
 
-.directory-person-text :is(strong, h2) {
+.directory-person-text strong {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -108,7 +115,6 @@
 }
 
 .directory-meta,
-.directory-handle,
 .directory-footnote,
 .directory-chevron {
   color: var(--workspace-muted);
@@ -118,41 +124,4 @@
 
 .directory-back {
   justify-self: start;
-}
-
-.directory-profile {
-  display: grid;
-  align-items: start;
-  gap: 16px;
-  padding: var(--settings-inset);
-  border: 1px solid var(--workspace-line);
-  border-radius: var(--workspace-pane-radius);
-  background: var(--neutral-0);
-}
-
-.directory-identity {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.directory-identity .directory-avatar {
-  width: 56px;
-  height: 56px;
-  font-size: 17px;
-}
-
-.directory-identity h2 {
-  font-size: clamp(20px, 3.8vw, 27px);
-  line-height: 1.3;
-}
-
-.directory-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.directory-actions:empty {
-  display: none;
 }

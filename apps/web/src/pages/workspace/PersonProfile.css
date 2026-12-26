@@ -1,0 +1,280 @@
+/* One sheet for a person: who they are, what you have together in the open
+   kaata, and their year. */
+.profile {
+  --pad: clamp(16px, 4.4cqi, 32px);
+  position: relative;
+  min-width: 0;
+  border: 1px solid var(--workspace-line);
+  border-radius: 16px;
+  background: var(--neutral-0);
+}
+
+.profile-top {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px 18px;
+  padding: var(--pad);
+}
+/* A soft light with a grid of dots, which fades out behind the name. */
+.profile-top::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 15px 15px 0 0;
+  background:
+    radial-gradient(circle at 1px 1px, var(--profile-dots) 1px, transparent 0) 7px 7px / 14px 14px,
+    radial-gradient(75% 170% at 100% 0, var(--profile-lilac), transparent),
+    radial-gradient(95% 190% at 0 0, var(--profile-mint), transparent);
+  mask-image: linear-gradient(#000 10%, transparent);
+  pointer-events: none;
+}
+.profile-top > * {
+  position: relative;
+}
+
+.profile-top > .directory-avatar {
+  width: 72px;
+  height: 72px;
+  background: var(--neutral-0);
+  font-size: 22px;
+  box-shadow: 0 0 0 4px var(--neutral-0);
+}
+
+.profile-name {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.profile-name h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--neutral-900);
+  font-size: clamp(20px, 3.6cqi, 25px);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.profile-name h2:is(:lang(fa), :lang(ps)) {
+  letter-spacing: 0;
+}
+
+.profile-name p {
+  color: var(--neutral-600);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.profile-actions {
+  display: flex;
+  gap: 8px;
+}
+.profile-actions:empty {
+  display: none;
+}
+/* The arrow of a menu comes after its name. */
+.profile-friend > svg {
+  order: 1;
+}
+
+.profile-status {
+  grid-column: 1 / -1;
+  color: var(--neutral-600);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.profile-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border-radius: 99px;
+  color: var(--neutral-600);
+  background: var(--neutral-100);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 22px;
+}
+.profile-badge.gold {
+  color: var(--gold-text);
+  background: var(--gold-surface);
+}
+.profile-badge svg {
+  width: 13px;
+  height: 13px;
+}
+
+.profile-section {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin-inline: var(--pad);
+  padding-block: 22px var(--pad);
+  border-block-start: 1px solid var(--workspace-line);
+}
+
+.profile-section > h3 {
+  color: var(--neutral-900);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.profile-note {
+  color: var(--workspace-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.profile-rows {
+  display: grid;
+}
+
+.profile-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding-block: 10px;
+}
+.profile-row:last-child {
+  padding-block-end: 0;
+}
+
+.profile-row-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  color: var(--neutral-700);
+  background: var(--neutral-100);
+}
+.profile-row-icon svg {
+  width: 19px;
+  height: 19px;
+  stroke-width: 1.7;
+}
+
+.profile-row p {
+  color: var(--workspace-muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.profile-row .profile-row-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  color: var(--neutral-900);
+  font-size: 14px;
+  font-weight: 500;
+}
+.profile-row-name .profile-badge {
+  line-height: 20px;
+}
+
+.profile-row > .workspace-button {
+  min-width: 76px;
+}
+
+@container (max-width: 559px) {
+  .profile-top {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 14px;
+  }
+  .profile-top > .directory-avatar {
+    width: 60px;
+    height: 60px;
+    font-size: 19px;
+  }
+  .profile-actions {
+    grid-column: 1 / -1;
+  }
+  .profile-actions > .workspace-button {
+    flex: 1;
+  }
+  .profile-row {
+    gap: 12px;
+  }
+}
+
+/* The two invitations. */
+.profile-form {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+  margin-block-start: 18px;
+}
+.profile-form > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.profile-form > div > span {
+  color: var(--neutral-700);
+  font-size: 13px;
+  font-weight: 500;
+}
+.profile-form small {
+  color: var(--neutral-550);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.profile-form bdi {
+  overflow-wrap: anywhere;
+}
+
+.profile-find {
+  display: grid;
+  gap: 8px;
+}
+.profile-matches {
+  display: grid;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 12px;
+}
+.profile-matches button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 12px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  color: var(--neutral-900);
+  font-size: 14px;
+  text-align: start;
+}
+.profile-matches button bdi + bdi {
+  color: var(--workspace-muted);
+  font-size: 13px;
+}
+.profile-matches button[aria-pressed="true"] {
+  background: var(--neutral-100);
+  box-shadow: inset 0 0 0 1px var(--neutral-900);
+}
+@media (hover: hover) {
+  .profile-matches button:hover:enabled {
+    background: var(--neutral-100);
+  }
+}
+@media (max-width: 639px) {
+  .profile-matches button {
+    min-height: 44px;
+  }
+}

@@ -49,17 +49,71 @@ export function parseProfileActivityCalendar(value: unknown): ProfileActivityCal
   return { end_date: endDate, days: activity };
 }
 
-/** Counts supplied to the component represent active days, not event totals. */
-export function calendarBlocks(calendar: ProfileActivityCalendarData) {
+export type ActivityDay = { index: number; time: number; level: ActivityLevel | 0 };
+type ActivitySquare = ActivityDay & { week: number; weekday: number };
+type MonthName = { week: number; month: number };
+export type ActivityWeeks = {
+  days: ActivityDay[];
+  /** Weeks and month names count from the start of their own half. */
+  halves: { from: number; weeks: number; days: ActivitySquare[]; months: MonthName[] }[];
+  months: { key: string; month: number; active: number }[];
+};
+
+// A month needs this many weeks for its short name in any language.
+const NAME_WEEKS = 3;
+
+/** The year in columns of weeks, in two halves that a phone puts under each
+ * other. The second half starts with a new month, so no name is cut in two. */
+export function activityWeeks(calendar: ProfileActivityCalendarData): ActivityWeeks | null {
   const end = calendarDay(calendar.end_date);
-  if (end === null) return [];
+  if (end === null) return null;
   const levels = new Map(calendar.days.map(({ date, level }) => [date, level]));
   const start = end - (DAYS - 1) * DAY;
-  return Array.from({ length: DAYS }, (_, index) => {
-    const date = new Date(start + index * DAY).toISOString().slice(0, 10);
-    const level = levels.get(date) ?? 0;
-    return { date, level, count: level ? 1 : 0 };
-  });
+  const offset = new Date(start).getUTCDay();
+  const weeks = Math.ceil((offset + DAYS) / 7);
+  const days: ActivitySquare[] = [];
+  const months: ActivityWeeks["months"] = [];
+  const starts: MonthName[] = [];
+  for (let index = 0; index < DAYS; index++) {
+    const time = start + index * DAY;
+    const date = new Date(time);
+    const day = date.toISOString().slice(0, 10);
+    const week = Math.floor((offset + index) / 7);
+    const month = date.getUTCMonth();
+    const level = levels.get(day) ?? 0;
+    days.push({ index, time, level, week, weekday: (offset + index) % 7 });
+    if (!index || date.getUTCDate() === 1) {
+      starts.push({ week, month });
+      months.push({ key: day.slice(0, 7), month, active: 0 });
+    }
+    if (level) months[months.length - 1].active++;
+  }
+  const fromMiddle = (week: number) => Math.abs(week - weeks / 2);
+  const split = starts
+    .map(({ week }) => week)
+    .reduce((best, week) => (fromMiddle(week) < fromMiddle(best) ? week : best));
+  return {
+    days,
+    months,
+    halves: [
+      [0, split],
+      [split, weeks],
+    ].map(([from, to]) => ({
+      from,
+      weeks: to - from,
+      days: days
+        .filter(({ week }) => week >= from && week < to)
+        .map((day) => ({ ...day, week: day.week - from })),
+      months: starts
+        .filter(
+          ({ week }, index) =>
+            week >= from &&
+            week < to &&
+            Math.min(starts[index + 1]?.week ?? weeks, to) - week >= NAME_WEEKS,
+        )
+        .map(({ week, month }) => ({ week: week - from, month })),
+    })),
+  };
 }
 
 export async function getOwnProfileActivity(

@@ -6,7 +6,9 @@ import { reviewWebBalanceExchange, reviewWebTransfer } from "./web-transfer.ts";
 import { webBillSettings, type WebBillSettings } from "./web-bill-settings.ts";
 import {
   defaultBillTemplate,
+  KAATA_UUID_NAMESPACE,
   usualHawalaNumbering,
+  uuidv5,
   type HawalaNumbering,
 } from "./mobile-domain.ts";
 import { hawalaNoteKey } from "./web-hawala-notes.ts";
@@ -1066,6 +1068,27 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     });
     await client.createWebEntry(ledger, lifecycle, { ...lifecycleEntry, type: "payment" });
     assert.deepEqual(client.privateWebSettlementCurrencies(ledger, lifecycle), ["AFN"]);
+
+    // Somebody added from a profile gets the ids that the phone would give them,
+    // so a second time, or a second device, finds the same customer.
+    const profileAccount = "7b0cbd1e-0f0a-4c39-9b0c-3f1c5f0b2a11";
+    const profileName = "From a profile";
+    const discovered = (kind: string) =>
+      uuidv5(KAATA_UUID_NAMESPACE, `discovered-${kind}:${vaultID}:${profileAccount}`);
+    assert.equal(client.discoveredWebPerson(ledger, profileAccount), undefined);
+    for (let times = 0; times < 2; times++)
+      assert.equal(
+        await client.addDiscoveredWebPerson(ledger, profileAccount, profileName),
+        discovered("relationship"),
+      );
+    const fromProfile = client.discoveredWebPerson(ledger, profileAccount)!;
+    assert.equal(fromProfile.user_id, discovered("person"));
+    assert.equal(ledger.people.filter((p) => p.name === profileName).length, 1);
+    fromProfile.archived_at = Date.now();
+    await assert.rejects(client.addDiscoveredWebPerson(ledger, profileAccount, profileName), {
+      code: "contact_archived",
+    });
+    ledger.people.splice(ledger.people.indexOf(fromProfile), 1);
 
     // An invitation moves this person's private history into the separate
     // ledger list. The same history stays there when the invitation is cancelled.

@@ -46,6 +46,7 @@
 !apps/mobile/lib/cash-copy.ts
 !apps/mobile/lib/sale-cost.ts
 !apps/mobile/lib/kaata-deletion.ts
+!apps/mobile/lib/uuid-v5.ts
 
 # Keep local dependencies, generated output and private environment files out.
 **/node_modules

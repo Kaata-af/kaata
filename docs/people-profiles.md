@@ -25,6 +25,18 @@ tally/member invitations and an active shared tally for the selected Kaata.
 That summary does not expose balances, invite tokens, other senders' pending
 requests or a vault roster.
 
+The web has the same three actions, see [A person's profile](web-workspace.md#a-persons-profile).
+
+## The activity calendar
+
+A profile shows the last 365 days as small squares, from gray for a quiet day to dark green for a busy one. The server sends only a level from 0 to 4 for each day, never a number of entries. Everybody who can find a person sees it.
+
+- The web workspace draws it in `ActivityCalendar.tsx`, on a profile and in the profile settings.
+- The public page `/u/{account_id}` draws it on the server, in `person_page.go`.
+- The phone draws it in `ProfileActivity.tsx`.
+
+A wide page shows the year in one row. A phone shows it in two rows of about six months, so nothing scrolls sideways. Point at a day, tap it, or use the arrow keys to read its date. The colors are `--activity-0` to `--activity-4` in `apps/web/src/globals.css`. The public page repeats their values, so change both.
+
 ## Privacy and compatibility
 
 The authenticated profile endpoint returns only name, username and avatar,

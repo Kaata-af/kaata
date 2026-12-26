@@ -235,15 +235,16 @@ var personPageTemplate = template.Must(template.New("person").Parse(`<!doctype h
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;min-height:100svh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;padding:24px;background:#fff;color:#171717;font:16px/1.7 "Vazirmatn",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
-main{width:100%;max-width:400px;padding:32px 24px 24px;text-align:center;border:1px solid #e5e5e5;border-radius:20px}
+main{position:relative;isolation:isolate;width:100%;max-width:400px;padding:32px 24px 24px;overflow:hidden;text-align:center;border:1px solid #e5e5e5;border-radius:20px}
+main.person::before{content:"";position:absolute;z-index:-1;inset:0 0 auto;height:190px;background:radial-gradient(circle at 1px 1px,rgb(23 117 63/.2) 1px,transparent 0) 7px 7px/14px 14px,radial-gradient(75% 170% at 100% 0,#f4e3ff,transparent),radial-gradient(95% 190% at 0 0,#c4f8d3,transparent);-webkit-mask-image:linear-gradient(#000 10%,transparent);mask-image:linear-gradient(#000 10%,transparent)}
 main.with-activity{max-width:870px}
 a{color:inherit;text-decoration:none}
 a:focus-visible{outline:2px solid #171717;outline-offset:2px}
 .brand{font-size:20px;font-weight:700;letter-spacing:-.02em}
-.photo{position:relative;display:grid;place-items:center;width:88px;height:88px;margin:0 auto 14px;overflow:hidden;border-radius:50%;background:#f5f5f5;color:#525252;font-size:34px;font-weight:600;line-height:1}
+.photo{position:relative;display:grid;place-items:center;width:88px;height:88px;margin:0 auto 14px;overflow:hidden;border-radius:50%;background:#fff;box-shadow:0 0 0 4px #fff;color:#525252;font-size:34px;font-weight:600;line-height:1}
 .photo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 h1{margin:0;font-size:22px;line-height:1.5;overflow-wrap:anywhere}
-.username{margin:2px 0 0;color:#737373;font-size:15px;overflow-wrap:anywhere}
+.username{margin:2px 0 0;color:#525252;font-size:15px;overflow-wrap:anywhere}
 .lead{margin:12px 0 22px;color:#525252}
 .button{display:block;margin-top:10px;padding:11px 16px;border:1px solid #e5e5e5;border-radius:12px;font-weight:600}
 .button:hover{background:#fafafa}
@@ -257,32 +258,33 @@ nav{display:flex;gap:4px;font-size:14px}
 nav a{padding:6px 10px;border-radius:8px;color:#737373}
 nav a:hover{background:#f5f5f5}
 nav [aria-current]{color:#171717;font-weight:600}
-.activity{margin:24px 0 20px;padding:18px;border:1px solid #dfebe3;border-radius:16px;background:linear-gradient(170deg,#f4faf6,#fff 70%);text-align:start}
-.activity h2{margin:0;color:#171717;font-size:16px;font-weight:650;line-height:1.45}
-.activity-summary{margin:3px 0 12px;color:#525252;font-size:13px}
-.activity-scroll{overflow-x:auto;padding:3px 3px 7px;border-radius:4px;scroll-padding-inline:3px;scrollbar-color:#c6ddcf transparent;scrollbar-width:thin}
-.activity-grid{display:flex;gap:3px;width:max-content;direction:ltr}
-.activity-week,.activity-days{display:grid;grid-template-rows:18px repeat(7,11px);gap:3px}
-.activity-week{width:11px}
-.activity-week small,.activity-days small{color:#525252;font-size:10px;line-height:1.15;white-space:nowrap}
-.activity-days{min-width:23px;margin-inline-end:2px}
-.activity-cell,.activity-key i{display:block;width:11px;height:11px;border-radius:3px}
+.activity{margin:24px 0 20px;padding:20px 0;border:solid #e5e5e5;border-width:1px 0;text-align:start}
+.activity-heading{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 16px;margin-bottom:14px}
+.activity h2{margin:0;font-size:15px;font-weight:600;line-height:1.5}
+.activity-summary{margin:0;color:#525252;font-size:13px}
+.activity-grid{--gap:3px;display:grid;grid-template-columns:repeat({{with .Calendar}}{{len .Weeks}}{{end}},minmax(0,1fr));gap:12px var(--gap);direction:ltr}
+.activity-week{display:grid;grid-template-rows:18px;gap:var(--gap)}
+.activity-week small{width:0;color:#737373;font-size:11px;line-height:1.3;white-space:nowrap}
+.activity-cell,.activity-key i{display:block;width:100%;aspect-ratio:1;border-radius:27%}
 button.activity-cell{appearance:none;padding:0;border:0;cursor:pointer}
-.activity-cell:focus-visible,.activity-cell[aria-pressed="true"]{outline:1px solid #206543;outline-offset:1px}
-.activity [data-level="0"]{background:#f0f4f1;box-shadow:inset 0 0 0 1px #e9eeeb}
-.activity [data-level="1"]{background:#ddf3e4}
-.activity [data-level="2"]{background:#a9e3bd}
-.activity [data-level="3"]{background:#70c990}
-.activity [data-level="4"]{background:#379c63}
-.activity-footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 14px;border-top:1px solid #e5eee8;margin-top:8px;padding-top:9px}
-.activity-date{margin:0;color:#305e45;font-size:12px;font-weight:500;overflow-wrap:anywhere}
-.activity-key{display:flex;align-items:center;gap:4px;color:#525252;font-size:11px}
-@media(max-width:420px){body{padding:14px}.with-activity{padding:22px 14px 18px}.activity{padding:13px}}
+.activity-cell:focus-visible,.activity-cell[aria-pressed="true"]{outline:1.5px solid #171717;outline-offset:0}
+.activity [data-level="0"]{background:#edeff0}
+.activity [data-level="1"]{background:#a6e9b8}
+.activity [data-level="2"]{background:#62d086}
+.activity [data-level="3"]{background:#2fae5e}
+.activity [data-level="4"]{background:#17753f}
+.activity-footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 14px;margin-top:14px}
+.activity-date{margin:0;color:#525252;font-size:12px;font-weight:500;overflow-wrap:anywhere}
+.activity-key{display:flex;align-items:center;gap:3px;margin-inline-start:auto;color:#737373;font-size:11px}
+.activity-key i{width:11px}
+.activity-key span{margin-inline:4px}
+@media(max-width:640px){.activity-grid{--gap:2px;grid-template-columns:repeat(27,minmax(0,1fr))}}
+@media(max-width:420px){body{padding:14px}main.with-activity{padding:26px 16px 18px}}
 </style>
 </head>
 <body>
 <a class="brand" href="{{.Site}}/" dir="ltr">kaata.</a>
-<main{{if .Calendar}} class="with-activity"{{end}}>
+<main{{if .Person}} class="person{{if .Calendar}} with-activity{{end}}"{{end}}>
 {{- with .Person}}
 <div class="photo" aria-hidden="true">{{$.Initial}}{{if .PictureURL}}<img src="{{.PictureURL}}" alt="" referrerpolicy="no-referrer">{{end}}</div>
 <h1><bdi>{{.Name}}</bdi></h1>
@@ -292,22 +294,21 @@ button.activity-cell{appearance:none;padding:0;border:0;cursor:pointer}
 <p class="lead">{{$.Lead}}</p>
 {{- with $.Calendar}}
 <section class="activity" aria-labelledby="activity-title">
-<h2 id="activity-title">{{.Title}}</h2>
-<p class="activity-summary">{{.Summary}}</p>
-<div class="activity-scroll" id="activity-scroll" dir="ltr" role="group" aria-labelledby="activity-title">
-  <div class="activity-grid">
-    <div class="activity-days" dir="auto" aria-hidden="true"><small></small>{{range .Days}}<small>{{.}}</small>{{end}}</div>
-    {{- range .Weeks}}
-    <div class="activity-week">
-      <small aria-hidden="true">{{.Month}}</small>
-      {{- range .Cells}}
-        {{- if .Date}}
-        <button class="activity-cell" type="button" dir="auto" data-level="{{.Level}}" title="{{.Label}}" aria-label="{{.Label}}" aria-pressed="{{.Last}}" tabindex="{{if .Last}}0{{else}}-1{{end}}"></button>
-        {{- else}}<span></span>{{end}}
-      {{- end}}
-    </div>
+<div class="activity-heading">
+  <h2 id="activity-title">{{.Title}}</h2>
+  <p class="activity-summary">{{.Summary}}</p>
+</div>
+<div class="activity-grid" id="activity-grid" dir="ltr" role="group" aria-labelledby="activity-title">
+  {{- range .Weeks}}
+  <div class="activity-week">
+    <small aria-hidden="true">{{.Month}}</small>
+    {{- range .Cells}}
+      {{- if .Date}}
+      <button class="activity-cell" type="button" dir="auto" data-level="{{.Level}}" title="{{.Label}}" aria-label="{{.Label}}" aria-pressed="{{.Last}}" tabindex="{{if .Last}}0{{else}}-1{{end}}"></button>
+      {{- else}}<span class="activity-cell"></span>{{end}}
     {{- end}}
   </div>
+  {{- end}}
 </div>
 <div class="activity-footer">
   <p id="activity-date" class="activity-date" role="status" dir="auto">{{.LastLabel}}</p>
@@ -337,9 +338,8 @@ button.activity-cell{appearance:none;padding:0;border:0;cursor:pointer}
   var android = /Android/i.test(agent);
   var ios = /iPhone|iPad|iPod/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1);
   page.className = android ? "android" : ios ? "ios" : "computer";
-  var calendar = document.getElementById("activity-scroll");
+  var calendar = document.getElementById("activity-grid");
   if (calendar) {
-    calendar.scrollLeft = calendar.scrollWidth;
     var days = Array.from(calendar.querySelectorAll("button.activity-cell"));
     var selected = days[days.length - 1], detail = document.getElementById("activity-date");
     var offsets = {ArrowLeft:-7, ArrowRight:7, ArrowUp:-1, ArrowDown:1};

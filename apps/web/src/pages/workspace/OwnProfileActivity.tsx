@@ -5,7 +5,7 @@ import {
   getOwnProfileActivity,
   type ProfileActivityCalendarData,
 } from "../../lib/web-profile-activity";
-import { ProfileActivityCalendar } from "./ProfileActivityCalendar";
+import { ActivityCalendar } from "./ActivityCalendar";
 import { profileActivityCopy } from "./profile-activity-copy";
 import { Button } from "./WorkspaceUI";
 
@@ -75,7 +75,14 @@ export function OwnProfileActivity({
     ) : null;
 
   if (calendar)
-    return <ProfileActivityCalendar calendar={calendar}>{message}</ProfileActivityCalendar>;
+    return (
+      <section className="settings-card">
+        <div className="settings-card-body">
+          <ActivityCalendar calendar={calendar} />
+          {message}
+        </div>
+      </section>
+    );
   return (
     <section className="settings-card" aria-labelledby={`${id}-title`}>
       <div className="settings-card-body">

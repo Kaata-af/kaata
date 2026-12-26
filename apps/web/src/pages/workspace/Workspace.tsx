@@ -920,9 +920,10 @@ export default function LedgerWorkspace({
   }
 
   function openDirectoryContact(id: string) {
-    if (activeVault.current !== ledger?.vault_id || !directoryHasContact(id)) return;
+    const contact = ledger?.people.find((row) => row.relationship_id === id);
+    if (!fullBook || activeVault.current !== ledger?.vault_id || !contact) return;
     focusPerson.current = true;
-    showInLedger({ person: id });
+    showInLedger({ archived: contact.archived_at != null, person: id });
   }
 
   async function refreshCurrentLedger() {
@@ -1331,7 +1332,17 @@ export default function LedgerWorkspace({
               vaultId={fullBook && ledger ? ledger.vault_id : undefined}
               online={online}
               canOpenContact={directoryHasContact}
-              openContact={openDirectoryContact}
+              kaata={
+                fullBook && ledger
+                  ? {
+                      ledger,
+                      canWrite,
+                      refresh: () => refresh(ledger.vault_id),
+                      onPendingChange: setPending,
+                      openCustomer: openDirectoryContact,
+                    }
+                  : undefined
+              }
             />
           ) : settingsRoute ? (
             <WorkspaceSettings route={settingsRoute} bookSections={bookSettingsSections}>

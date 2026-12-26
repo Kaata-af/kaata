@@ -133,3 +133,4 @@ export {
   receiptForTally,
   type ReceiptMethod,
 } from "../../../mobile/lib/receipt-method";
+export { KAATA_UUID_NAMESPACE, uuidv5 } from "../../../mobile/lib/uuid-v5";

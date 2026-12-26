@@ -59,10 +59,12 @@ import {
   canonicalGroupIds,
   defaultBillTemplate,
   isValidGroupName,
+  KAATA_UUID_NAMESPACE,
   normalizeGroupName,
   receiptForTally,
   type ReceiptMethod,
   transferNote,
+  uuidv5,
 } from "./mobile-domain";
 import { checkWebTransfer, isTransferAccount, type WebTransferReview } from "./web-transfer";
 import { balanceMap } from "./web-balances";
@@ -1118,6 +1120,47 @@ export function createWebPerson(ledger: WebLedger, input: WebPersonInput): Promi
     const person = validatePersonInput(fresh, input.name, input.phone_e164);
     const userID = crypto.randomUUID();
     const relationshipID = crypto.randomUUID();
+    return {
+      result: relationshipID,
+      drafts: [
+        {
+          type: "person_added",
+          target: userID,
+          relationship: relationshipID,
+          payload: { user_id: userID, ...person, relationship_context: "peer" },
+        },
+      ],
+    };
+  });
+}
+
+// The same ids as the phone makes for somebody found on Kaata, so adding them
+// on two devices, or again after a lost reply, leaves one customer.
+function discoveredID(kind: "person" | "relationship", ledger: WebLedger, accountID: string) {
+  return uuidv5(KAATA_UUID_NAMESPACE, `discovered-${kind}:${ledger.vault_id}:${accountID}`);
+}
+
+/** The customer that was added from this person's profile, also when archived. */
+export function discoveredWebPerson(ledger: WebLedger, accountID: string): WebPerson | undefined {
+  const id = discoveredID("person", ledger, accountID);
+  return ledger.people.find((person) => person.user_id === id);
+}
+
+export function addDiscoveredWebPerson(
+  ledger: WebLedger,
+  accountID: string,
+  name: string,
+): Promise<string> {
+  const operation = { action: "person-discovered", account: accountID, name };
+  return write(ledger, operation, "person.add", (fresh) => {
+    const known = discoveredWebPerson(fresh, accountID);
+    // An archived customer keeps its history, and only a person may restore it.
+    if (known?.archived_at != null)
+      throw new WebLedgerError("Restore this customer first.", "contact_archived");
+    if (known) return { result: known.relationship_id, drafts: [] };
+    const person = validatePersonInput(fresh, name, null);
+    const userID = discoveredID("person", fresh, accountID);
+    const relationshipID = discoveredID("relationship", fresh, accountID);
     return {
       result: relationshipID,
       drafts: [

@@ -21,7 +21,25 @@ The first browser workspace lives at `/app` in the existing Vite application. It
 - Search 155 ISO currencies, Iranian toman (IRT), gold and silver in troy ounces (XAU and XAG) and fine gold and silver in milligrams (AUM and AGM). Enable up to 64 currencies and change future-entry defaults without relabeling saved money. See [metal weights and balance checks](balance-checks.md).
 - English, Dari, Pashto, RTL, desktop and narrow layouts, in a light or a [dark look](#dark-look).
 
-This release deliberately excludes reminders, contact import, shared-account financial actions/history, member administration, combined credit-alert rule configuration, settlement actions and offline browser editing. People ever linked to a mutual tab are clearly labeled and their incomplete local balances are excluded from totals; their internal team notes and credit settings remain available. Use the phone app for the excluded features. Archived kaatas are view-only for their owner; archived people are hidden. Settled chapters remain visible and immutable.
+This release deliberately excludes reminders, contact import, shared-account financial actions/history, member administration beyond [inviting somebody](#a-persons-profile), combined credit-alert rule configuration, settlement actions and offline browser editing. People ever linked to a mutual tab are clearly labeled and their incomplete local balances are excluded from totals; their internal team notes and credit settings remain available. Use the phone app for the excluded features. Archived kaatas are view-only for their owner; archived people are hidden. Settled chapters remain visible and immutable.
+
+## A person's profile
+
+**Find people** opens the profile of anybody on Kaata at `/app/people/{account_id}`. It shows their photo, name and username, whether they have Kaata Gold, and their [activity](people-profiles.md#the-activity-calendar). The button beside the name adds a friend, answers a request, or removes a friend.
+
+**In {kaata}** holds what you can do with this person in the open kaata. Your role decides which of the three you see:
+
+- **Customer** adds them under the same ID as the phone would, so nobody is added twice. Later it opens their entries.
+- **Shared tally** asks how you both record, and whether it belongs to a new customer or to one you already have. Until they answer, you can cancel the invitation. After a no, **Clear** lets you ask again. If the server refuses the invitation, the customer goes back to being private.
+- **Member** invites them as editor, clerk, viewer, or in one of the owner's limited roles. **Change role** replaces an invitation that is still waiting.
+
+Owners and managers can send both invitations. They need no change on the server: the web uses the same requests as the phone.
+
+These parts still need the phone app:
+
+- Accepting an invitation to a tally or a kaata. The web has no inbox for them yet.
+- Inviting a manager, because only the owner's phone can sign for that.
+- Taking back a member invitation. The server has no request for it, so change the role or let it expire.
 
 ## Delete and restore a kaata
 

@@ -93,6 +93,16 @@
     --pay-mark: #e34c67;
     --pay-text: #a0193a;
     --pay-ink: #821631;
+    /* The days on a profile, from a quiet one to a busy one. Never money. */
+    --activity-0: #edeff0;
+    --activity-1: #a6e9b8;
+    --activity-2: #62d086;
+    --activity-3: #2fae5e;
+    --activity-4: #17753f;
+    /* The soft light behind a name, only on a person's profile. */
+    --profile-mint: #c4f8d3;
+    --profile-lilac: #f4e3ff;
+    --profile-dots: rgb(23 117 63 / 0.2);
     /* A button that deletes. */
     --danger: #a0193a;
     --danger-strong: #821631;
@@ -281,6 +291,14 @@ html[lang="ps"] body {
     --pay-mark: #df576e;
     --pay-text: #fca0a9;
     --pay-ink: #ffccd0;
+    --activity-0: #292929;
+    --activity-1: #1f5535;
+    --activity-2: #2a7d4d;
+    --activity-3: #3bad6c;
+    --activity-4: #7ee0a2;
+    --profile-mint: #17402a;
+    --profile-lilac: #33254a;
+    --profile-dots: rgb(255 255 255 / 0.13);
     --danger: #b92c4c;
     --danger-strong: #cf3f5f;
     color-scheme: dark;

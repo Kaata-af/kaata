@@ -9,7 +9,7 @@ import (
 
 type personCalendarLabels struct {
 	Title, Summary, One, Less, More, NoActivity string
-	Months, Days, Levels                        []string
+	Months, Levels                              []string
 }
 
 var personCalendarCopy = map[string]personCalendarLabels{
@@ -17,19 +17,16 @@ var personCalendarCopy = map[string]personCalendarLabels{
 		Title: "Activity", Summary: "%s active days in the last year", One: "1 active day in the last year",
 		Less: "Less", More: "More", NoActivity: "No recorded activity",
 		Months: []string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"},
-		Days:   []string{"", "Mon", "", "Wed", "", "Fri", ""},
 		Levels: []string{"No activity", "Low activity", "Some activity", "Regular activity", "High activity"},
 	},
 	"fa": {
 		Title: "فعالیت", Summary: "%s روز فعال در یک سال گذشته", Less: "کمتر", More: "بیشتر", NoActivity: "فعالیتی ثبت نشده",
 		Months: []string{"جنوری", "فبروری", "مارچ", "اپریل", "می", "جون", "جولای", "اگست", "سپتمبر", "اکتوبر", "نومبر", "دسمبر"},
-		Days:   []string{"", "دوشنبه", "", "چهارشنبه", "", "جمعه", ""},
 		Levels: []string{"بدون فعالیت", "فعالیت کم", "کمی فعالیت", "فعالیت معمول", "فعالیت زیاد"},
 	},
 	"ps": {
 		Title: "فعالیت", Summary: "په تېر کال کې %s فعالې ورځې", Less: "لږ", More: "ډېر", NoActivity: "هېڅ فعالیت نه دی ثبت شوی",
 		Months: []string{"جنوري", "فبروري", "مارچ", "اپرېل", "مې", "جون", "جولای", "اګست", "سپټمبر", "اکټوبر", "نومبر", "دسمبر"},
-		Days:   []string{"", "دوشنبه", "", "چهارشنبه", "", "جمعه", ""},
 		Levels: []string{"فعالیت نشته", "لږ فعالیت", "یو څه فعالیت", "معمولي فعالیت", "ډېر فعالیت"},
 	},
 }

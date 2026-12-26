@@ -1,0 +1,164 @@
+.activity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.activity-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 16px;
+}
+
+.activity-heading h2 {
+  color: var(--neutral-900);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.activity-heading p {
+  color: var(--workspace-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.activity-heading strong {
+  color: var(--neutral-900);
+  font-weight: 600;
+}
+
+/* The oldest day is always on the left. A finger may slide along the days, and
+   a move up or down still scrolls the page. */
+.activity-chart {
+  --gap: 3px;
+  position: relative;
+  display: flex;
+  gap: var(--gap);
+  direction: ltr;
+  border-radius: 6px;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.activity-chart:focus-visible {
+  outline: 2px solid var(--neutral-600);
+  outline-offset: 6px;
+}
+
+/* Side by side, the two halves have squares of the same size. */
+.activity-half {
+  display: grid;
+  flex: var(--weeks) 1 calc((var(--weeks) - 1) * var(--gap));
+  grid-template-columns: repeat(var(--weeks), minmax(0, 1fr));
+  gap: var(--gap);
+  min-width: 0;
+}
+
+.activity-month {
+  height: 19px;
+  color: var(--workspace-muted);
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.activity [data-level] {
+  aspect-ratio: 1;
+  border-radius: 27%;
+  background: var(--activity-0);
+  forced-color-adjust: none;
+}
+.activity [data-level="1"] {
+  background: var(--activity-1);
+}
+.activity [data-level="2"] {
+  background: var(--activity-2);
+}
+.activity [data-level="3"] {
+  background: var(--activity-3);
+}
+.activity [data-level="4"] {
+  background: var(--activity-4);
+}
+
+@container (max-width: 599px) {
+  .activity-chart {
+    flex-direction: column;
+    gap: 14px;
+  }
+  .activity-half {
+    flex: none;
+    grid-template-columns: repeat(var(--half), minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 419px) {
+  .activity-chart {
+    --gap: 2px;
+  }
+}
+
+/* A ring around the day, and its date above it. */
+.activity-pointed {
+  position: absolute;
+  top: var(--top);
+  left: var(--left);
+  width: var(--size);
+  height: var(--size);
+  border-radius: 27%;
+  box-shadow: 0 0 0 1.5px var(--neutral-900);
+  pointer-events: none;
+}
+
+.activity-pointed > span {
+  position: absolute;
+  z-index: 1;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  padding: 4px 9px;
+  border-radius: 7px;
+  color: var(--neutral-0);
+  background: var(--neutral-900);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.6;
+  white-space: nowrap;
+  translate: -50% 0;
+}
+
+.activity-pointed[data-side="start"] > span {
+  left: -4px;
+  translate: none;
+}
+
+.activity-pointed[data-side="end"] > span {
+  right: -4px;
+  left: auto;
+  translate: none;
+}
+
+.activity-legend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  color: var(--workspace-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.activity-legend > span {
+  display: flex;
+  gap: 3px;
+}
+
+.activity-legend i {
+  width: 11px;
+}
