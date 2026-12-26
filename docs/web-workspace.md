@@ -87,14 +87,14 @@ Windows can cut a long app link short. Above 2,000 characters Kaata copies the m
 
 **Help** opens a card with four subjects. Each one opens our own WhatsApp chat with a first line in the language of the app. A person reads and answers there, so there is no bot and no form.
 
-| Subject                | What the message has as well                  |
-| ---------------------- | --------------------------------------------- |
-| I have a question      |                                               |
-| Something doesn't work | The address of the page, and the account code |
-| Kaata Gold and payment | The account code                              |
-| I have an idea         |                                               |
+| Subject                | What the message has as well                |
+| ---------------------- | ------------------------------------------- |
+| I have a question      |                                             |
+| Something doesn't work | The address of the page, and the account ID |
+| Kaata Gold and payment | The account ID                              |
+| I have an idea         |                                             |
 
-The account code is the first eight characters of the account ID. [Kaata Gold](web-pro.md) explains how to find the account by it. Page addresses never name a customer, and a message never has anything from the ledger. The privacy page describes these messages. Change it together with `supportText` in `SupportMenu.tsx`.
+The account ID is the number from **Account settings → General**. [Kaata Gold](web-pro.md) explains how to find the account by it. Page addresses never name a customer, and a message never has anything from the ledger. The privacy page describes these messages. Change it together with `supportText` in `SupportMenu.tsx`.
 
 The links use `VITE_WHATSAPP_CONTACT_URL`. The card shows `WEB_PRO_CONTACT`, so change both when the number changes. The sign-in page, the first setup and the page that appears when Kaata can't open have a link to the same chat.
 
@@ -206,6 +206,20 @@ If the reply is lost, the tab keeps the sale and locks the cart. **Check sale** 
 
 Open a private customer and choose **Convert balance**. Enter the amount to convert and the agreed amount in the new currency, then review both balances. Kaata records two linked tallies in opposite directions. No cash or stock moves. To exchange money that's already in the drawer, use **Exchange cash** in the Cash book.
 
+## Your account
+
+**Account settings → General** has a card for each thing: the name and phone number, the username, the account ID with **Copy**, **Let people find me** and **Delete account**. The account ID has eight digits and never changes. The username is the name someone chooses. Both find the account while **Let people find me** is on.
+
+**Delete account** names the day the account is gone for good. It first checks that the server keeps the account for 30 days (`GET /v1/account/deletion-policy`), then deletes it and signs this browser out. Signing in again before that day brings everything back. Entries that only a phone has stay on that phone, so the dialog asks to open Kaata there first.
+
+The profile request the workspace starts with carries the username and the account ID, so this page has nothing to wait for. `updateWebSessionProfile` keeps both with the session for the menus and for support messages.
+
+## Active sessions
+
+**Account settings → Security** lists every browser and phone that is signed in, with this one first. Each other row has **Sign out**, and **Sign out everywhere else** ends all of them. Both ask first. A phone that is signed out keeps its records and stops syncing.
+
+Every sign-in still gets a new installation of its own, because the signing key and unconfirmed saves belong to it. A random number in the browser (`kaata_web_browser_v1`) stays across sign-outs, so the server puts a new sign-in in the place of this browser's earlier one. `docs/kaata-accounts.md` (§6.13 and §6.14) describes the endpoints. The server sends fixed words for browsers and systems, and `sessions-copy.ts` writes them in the reader's language. A test compares that list with the server's.
+
 ## Dark look
 
 The account menu and **Preferences** offer Light, Dark and Auto, which follows the phone or computer. Everyone starts with Light. The choice stays in the browser (`kaata_web_appearance`) and covers every page under `/app`, including sign-in and the Gold page. The public pages, bills, invitations, the phone app's payment page and the admin stay light.
@@ -216,23 +230,27 @@ Every color in the workspace is a token from `src/globals.css` with a light and 
 
 ## Routes
 
-| Route                  | Page                                         |
-| ---------------------- | -------------------------------------------- |
-| `/app`                 | Authenticated workspace                      |
-| `/app/hawala`          | Hawala journal and history                   |
-| `/app/hawala/cash`     | Cash side of every hawala                    |
-| `/app/hawala/settings` | Hawala settings beside the journal           |
-| `/app/transactions`    | Daybook                                      |
-| `/app/cashbook`        | Cash book                                    |
-| `/app/dashboard`       | Dashboard                                    |
-| `/app/rates`           | Market rates, once they are switched on      |
-| `/app/inventory`       | Products and stock                           |
-| `/app/inventory/pos`   | Point of sale                                |
-| `/app/subscription`    | Optional Kaata Gold plans and payment status |
-| `/app/sign-in`         | Apple, Google and email options              |
-| `/app/sign-in/email`   | Email sign-in, creation and recovery         |
-| `/app/sign-up`         | Redirect to the provider sign-in screen      |
-| `/app/forgot-password` | Redirect to the provider sign-in screen      |
+| Route                      | Page                                                                                        |
+| -------------------------- | ------------------------------------------------------------------------------------------- |
+| `/app`                     | Authenticated workspace                                                                     |
+| `/app/hawala`              | Hawala journal and history                                                                  |
+| `/app/hawala/cash`         | Cash side of every hawala                                                                   |
+| `/app/hawala/settings`     | Hawala settings beside the journal                                                          |
+| `/app/transactions`        | Daybook                                                                                     |
+| `/app/cashbook`            | Cash book                                                                                   |
+| `/app/dashboard`           | Dashboard                                                                                   |
+| `/app/rates`               | Market rates, once they are switched on                                                     |
+| `/app/inventory`           | Products and stock                                                                          |
+| `/app/inventory/pos`       | Point of sale                                                                               |
+| `/app/settings`            | Settings of the open kaata: members, bills, currencies and so on, each at `/app/settings/…` |
+| `/app/account`             | Your account: name, phone, username, account ID, who can find you, deletion                 |
+| `/app/account/security`    | Active sessions                                                                             |
+| `/app/account/preferences` | Language, appearance and tally labels                                                       |
+| `/app/subscription`        | Optional Kaata Gold plans and payment status                                                |
+| `/app/sign-in`             | Apple, Google and email options                                                             |
+| `/app/sign-in/email`       | Email sign-in, creation and recovery                                                        |
+| `/app/sign-up`             | Redirect to the provider sign-in screen                                                     |
+| `/app/forgot-password`     | Redirect to the provider sign-in screen                                                     |
 
 Inventory and Hawala share the ledger's bookkeeping. Each opens those pages at an address of its own, such as `/app/hawala/cashbook` or `/app/inventory/ledger`, so the sidebar stays on that product, also after a reload. `workspacePath` and `workspacePlace` in `web-routes.ts` translate between a page and its addresses. A person without access to the product lands on the same page in the ledger.
 

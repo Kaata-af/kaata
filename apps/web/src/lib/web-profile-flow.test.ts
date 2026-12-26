@@ -136,6 +136,28 @@ test("reconnect recovers initial failure once and does not replace a profile for
   assert.equal(f.reads.length, 2, "a known incomplete profile keeps its typed draft");
 });
 
+test("a username saved beside the profile survives a slow read and changes nothing else", async () => {
+  const f = fixture();
+  const loading = f.flow.load();
+  f.reads[0].result.resolve({ ...complete, username: "" });
+  await loading;
+  const refresh = f.flow.load();
+  f.flow.update({ username: "ali_shop" });
+  assert.equal(f.reads[1].signal.aborted, true);
+  f.reads[1].result.resolve({ ...complete, username: "" });
+  await refresh;
+  assert.deepEqual(f.flow.getState(), {
+    profile: { ...complete, username: "ali_shop" },
+    loading: false,
+    failed: false,
+    admitted: true,
+  });
+  assert.equal(f.applied.at(-1)?.username, "ali_shop");
+  f.changeSession(null);
+  f.flow.update({ username: "someone_else" });
+  assert.equal(f.flow.getState().profile?.username, "ali_shop");
+});
+
 test("logout, credential replacement and unmount suppress late save side effects", async () => {
   for (const change of ["logout", "epoch", "stop"] as const) {
     const f = fixture();

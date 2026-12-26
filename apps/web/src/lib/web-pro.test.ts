@@ -57,6 +57,7 @@ Object.defineProperty(globalThis, "window", { configurable: true, value: browser
 const ORDER = "10000000-0000-4000-8000-000000000001";
 const REQUEST = "20000000-0000-4000-8000-000000000001";
 const ACCOUNT = "0b7bd806-6cb5-4f06-b491-5f8bf3488965";
+const CODE = "48219073";
 const CHECKOUT = "https://developers.hesab.com/checkout/session?token=sample%2Bsignature%3D";
 const hosts = ["developers.hesab.com"];
 function status(overrides: Partial<WebProStatus> = {}): WebProStatus {
@@ -317,16 +318,16 @@ test("the Gold sales link keeps the configured number and shares no sign-in deta
   }) as typeof fetch;
 
   const recipient = await getWebProSalesPhone();
-  assert.deepEqual(webProSalesDraft(recipient, WEB_PRO_OFFERS[0], false, "en", ACCOUNT), {
+  assert.deepEqual(webProSalesDraft(recipient, WEB_PRO_OFFERS[0], false, "en", CODE), {
     phone: "+12025550123",
-    text: "Hi, I’d like to get Kaata Gold for 1 month at 200 AFN. Please tell me how to pay.\nMy account code: 0b7bd806",
+    text: "Hi, I’d like to get Kaata Gold for 1 month at 200 AFN. Please tell me how to pay.\nMy account ID: 48219073",
   });
 });
 
 test("Gold drafts use the current price, language and renewal intent with the same recipient", () => {
   const [month, year] = WEB_PRO_OFFERS;
   for (const [lang, buy, renew, monthly, yearly, code] of [
-    ["en", "to get", "to renew", "1 month at 225.5 AFN", "1 year at 2,000 AFN", "account code"],
+    ["en", "to get", "to renew", "1 month at 225.5 AFN", "1 year at 2,000 AFN", "account ID"],
     [
       "fa",
       "بگیرم",
@@ -346,12 +347,11 @@ test("Gold drafts use the current price, language and renewal intent with the sa
   ] as const) {
     for (const active of [true, false]) {
       for (const plan of [{ ...month, amount_minor: 22550 }, year]) {
-        const draft = webProSalesDraft("+12025550123", plan, active, lang, ACCOUNT).text ?? "";
+        const draft = webProSalesDraft("+12025550123", plan, active, lang, CODE).text ?? "";
         assert.ok(draft.includes(plan.duration_months === 1 ? monthly : yearly), draft);
         assert.ok(draft.includes(active ? renew : buy), draft);
         assert.ok(!draft.includes(active ? buy : renew), draft);
-        assert.ok(draft.endsWith(webProAccountCode(ACCOUNT)) && draft.includes(code), draft);
-        assert.ok(!draft.includes(ACCOUNT), draft);
+        assert.ok(draft.endsWith(CODE) && draft.includes(code), draft);
       }
     }
   }
@@ -363,20 +363,26 @@ test("an invalid sales number cannot become a WhatsApp recipient", async () => {
   await assert.rejects(getWebProSalesPhone(), { code: "invalid_response" });
 });
 
+test("a message names the account by its ID, or by a part of the internal one until that is known", () => {
+  const user = { has_password: false };
+  assert.equal(webProAccountCode({ account_id: ACCOUNT, user: { ...user, number: CODE } }), CODE);
+  assert.equal(webProAccountCode({ account_id: ACCOUNT, user }), "0b7bd806");
+});
+
 test("payment help names the account and the order, without a checkout link or an email", () => {
   for (const lang of ["en", "fa", "ps"] as const) {
-    const { phone, text = "" } = webProPaymentHelpDraft("+93700000000", lang, ACCOUNT, order);
+    const { phone, text = "" } = webProPaymentHelpDraft("+93700000000", lang, CODE, order);
     assert.equal(phone, "+93700000000");
-    assert.match(text, new RegExp(`${webProAccountCode(ACCOUNT)}\n${ORDER}$`));
+    assert.match(text, new RegExp(`${CODE}\n${ORDER}$`));
     assert.ok(text.includes(webProPrice(order.amount_minor, lang)));
     assert.doesNotMatch(text, /https?:|@|token=/i);
   }
-  const { text } = webProPaymentHelpDraft("+93700000000", "en", ACCOUNT, {
+  const { text } = webProPaymentHelpDraft("+93700000000", "en", CODE, {
     ...order,
     order_id: "unverified-order",
   });
   assert.doesNotMatch(text ?? "", /unverified-order/);
-  assert.match(webProPaymentHelpDraft("+93700000000", "en", ACCOUNT).text ?? "", /code: 0b7bd806$/);
+  assert.match(webProPaymentHelpDraft("+93700000000", "en", CODE).text ?? "", /ID: 48219073$/);
 });
 
 test("browser return only identifies an order and never trusts success flags", () => {

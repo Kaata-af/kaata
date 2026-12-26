@@ -13,6 +13,7 @@ import { AdminNavigation } from "./admin-navigation";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
+import { shownAccountNumber } from "../../lib/web-account";
 import { useAdminToken, useUsers } from "./api";
 import { AdminProPayments } from "./AdminProPayments";
 import {
@@ -120,7 +121,9 @@ export default function Billing() {
         key={id}
         accountID={id}
         accountName={row.name}
-        accountContact={[row.email, row.phone].filter(Boolean).join(" · ")}
+        accountContact={[row.email, row.phone, row.number && `ID ${shownAccountNumber(row.number)}`]
+          .filter(Boolean)
+          .join(" · ")}
         accountPhone={row.phone}
         shopName={row.shop}
         initialAction={shortcut?.account === id ? shortcut.action : undefined}
@@ -337,7 +340,7 @@ function SearchField({ value, onChange }: { value: string; onChange: (value: str
         type="search"
         autoComplete="off"
         aria-label="Search customers"
-        placeholder="Name, phone, email or shop"
+        placeholder="Name, phone, email, shop or account ID"
         value={value}
         onChange={(e) => onChange(e.target.value)}
       />

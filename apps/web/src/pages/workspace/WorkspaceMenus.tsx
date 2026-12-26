@@ -49,7 +49,7 @@ export type BookPickerProps = {
   onRestore: (book: NamedBook) => void;
 };
 export type AccountProps = {
-  id: string;
+  code: string;
   user: WebSession["user"];
   plan?: "free" | "active";
   signOutDisabled: boolean;
@@ -429,7 +429,7 @@ export function AccountMenu({
   settings,
   hint,
   onNavigate,
-}: Omit<AccountProps, "id"> &
+}: Omit<AccountProps, "code"> &
   RailMenuProps & {
     // The settings of the open kaata, for whoever may see them.
     settingsPath?: string;

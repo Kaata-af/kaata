@@ -275,25 +275,25 @@ export async function getWebProSalesPhone(signal?: AbortSignal): Promise<string>
   return contact.whatsapp_e164;
 }
 
-// The first part of the account's ID. The admin search finds the account by it,
-// so nobody has to ask for an email address first. It opens nothing by itself.
-export function webProAccountCode(accountID: string) {
-  return accountID.slice(0, 8);
+// The account ID from the settings, or the first part of the internal one until
+// the profile has been read. The admin search finds the account by either, so
+// nobody has to ask for an email address first. It opens nothing by itself.
+export function webProAccountCode({ account_id, user }: Pick<WebSession, "account_id" | "user">) {
+  return user.number ?? account_id.slice(0, 8);
 }
 const accountLine = {
-  en: "My account code: ",
+  en: "My account ID: ",
   fa: "کد حساب من: ",
   ps: "زما د حساب کوډ: ",
 };
-export const webProAccountLine = (accountID: string, lang: Lang) =>
-  accountLine[lang] + webProAccountCode(accountID);
+export const webProAccountLine = (code: string, lang: Lang) => accountLine[lang] + code;
 
 export function webProSalesDraft(
   phone: string,
   plan: WebProPlan,
   active: boolean,
   lang: Lang,
-  accountID: string,
+  code: string,
 ): WhatsAppDraft {
   const amount = webProAmount(plan.amount_minor, lang);
   const yearly = plan.duration_months === 12;
@@ -308,13 +308,13 @@ export function webProSalesDraft(
     const term = yearly ? "1 year" : "1 month";
     text = `Hi, I’d like to ${active ? "renew" : "get"} Kaata Gold for ${term} at ${amount} AFN. Please tell me how to pay.`;
   }
-  return { phone, text: `${text}\n${webProAccountLine(accountID, lang)}` };
+  return { phone, text: `${text}\n${webProAccountLine(code, lang)}` };
 }
 
 export function webProPaymentHelpDraft(
   phone: string,
   lang: Lang,
-  accountID: string,
+  code: string,
   order?: Pick<WebProOrder, "order_id" | "amount_minor"> | null,
 ): WhatsAppDraft {
   const amount = order ? ` (${webProPrice(order.amount_minor, lang)})` : "";
@@ -323,7 +323,7 @@ export function webProPaymentHelpDraft(
     fa: `سلام، پول کاتا گولد${amount} را پرداخت کردم، اما هنوز فعال نشده است. لطفاً پرداخت مرا بررسی کنید.`,
     ps: `سلام، د کاټه ګولډ پیسې${amount} مې ورکړې، خو لا فعال شوی نه دی. مهرباني وکړئ زما تادیه وګورئ.`,
   }[lang];
-  const lines = [greeting, webProAccountLine(accountID, lang)];
+  const lines = [greeting, webProAccountLine(code, lang)];
   if (order && orderID(order.order_id)) lines.push(order.order_id);
   return { phone, text: lines.join("\n") };
 }

@@ -110,7 +110,7 @@ func TestTransactionsDoNotChangeTalliesAndEnforceCurrentAccess(t *testing.T) {
 			}
 		}
 	}
-	sub, err := f.svc.live.subscribe(owner, []string{book})
+	sub, err := f.svc.live.subscribe(owner, "", []string{book})
 	if err != nil {
 		t.Fatal(err)
 	}

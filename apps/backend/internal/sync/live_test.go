@@ -22,8 +22,9 @@ import (
 // for /v1/sync/live.
 type liveFixture struct {
 	*m1Fixture
-	jwt    string
-	server *httptest.Server
+	jwt       string
+	installID string
+	server    *httptest.Server
 }
 
 func newLiveFixture(t *testing.T) *liveFixture {
@@ -61,7 +62,7 @@ func newLiveFixture(t *testing.T) *liveFixture {
 	srv := httptest.NewServer(chain)
 	t.Cleanup(srv.Close)
 
-	return &liveFixture{m1Fixture: f, jwt: jwt, server: srv}
+	return &liveFixture{m1Fixture: f, jwt: jwt, installID: installID, server: srv}
 }
 
 // dial opens a client socket. authz "" means "no Authorization header".
@@ -127,6 +128,39 @@ func TestLiveRejectsUnauthorized(t *testing.T) {
 	} else if resp == nil || resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("dial with garbage token: response %+v, want 401", resp)
 	}
+}
+
+// A device that was signed out elsewhere loses its open socket; the others of
+// the account keep theirs.
+func TestLiveEndsOnlyTheSignedOutInstall(t *testing.T) {
+	f := newLiveFixture(t)
+	conn := f.dial(t, f.server.URL, "Bearer "+f.jwt)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	f.svc.EndLive(f.accountID, func(id string) bool { return id != f.installID })
+	f.svc.EndLive(uuid.NewString(), func(string) bool { return true })
+	f.svc.NotifyLive(f.vaultID)
+	readUntil(t, conn, "poke", 5*time.Second)
+
+	for range 2 { // ending a session twice is harmless
+		f.svc.EndLive(f.accountID, func(id string) bool { return id == f.installID })
+	}
+	if _, _, err := conn.Read(ctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatalf("the signed-out socket stayed open: %v", err)
+	}
+	for f.svc.live.perAccountCount(f.accountID) != 0 {
+		if ctx.Err() != nil {
+			t.Fatal("the closed socket still counts against the account")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func (b *liveBroker) perAccountCount(accountID string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.perAccount[accountID]
 }
 
 // ==========================================================================
@@ -270,24 +304,24 @@ func TestLiveBrokerAccountLimitAndDrop(t *testing.T) {
 	// Leak guard: the 9th socket for one account is refused.
 	subs := make([]*liveSub, 0, maxLiveSocketsPerAccount)
 	for i := 0; i < maxLiveSocketsPerAccount; i++ {
-		sub, err := b.subscribe("acct-1", []string{vault})
+		sub, err := b.subscribe("acct-1", "", []string{vault})
 		if err != nil {
 			t.Fatalf("subscribe #%d: %v", i, err)
 		}
 		subs = append(subs, sub)
 	}
-	if _, err := b.subscribe("acct-1", []string{vault}); err == nil {
+	if _, err := b.subscribe("acct-1", "", []string{vault}); err == nil {
 		t.Fatalf("subscribe beyond %d sockets succeeded, want refusal", maxLiveSocketsPerAccount)
 	}
 	// Unsubscribing frees the slot.
 	b.unsubscribe(subs[0])
-	if _, err := b.subscribe("acct-1", []string{vault}); err != nil {
+	if _, err := b.subscribe("acct-1", "", []string{vault}); err != nil {
 		t.Fatalf("subscribe after freeing a slot: %v", err)
 	}
 
 	// Drop-on-full: notifies beyond the buffer never block, and the buffer
 	// retains exactly livePokeBuffer pokes.
-	sub, err := b.subscribe("acct-2", []string{vault})
+	sub, err := b.subscribe("acct-2", "", []string{vault})
 	if err != nil {
 		t.Fatalf("subscribe acct-2: %v", err)
 	}

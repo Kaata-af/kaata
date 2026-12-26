@@ -196,6 +196,9 @@ type GoogleSignInResult struct {
 	DefaultVaultID    *string `json:"default_vault_id"`
 	DeletionCancelled bool    `json:"deletion_cancelled,omitempty"`
 	User              User    `json:"user"`
+	// replaced: this browser's earlier installs whose session just ended. The
+	// handler drops their cached verdicts; clients never see them.
+	replaced []string
 }
 
 // SignInWithGoogle is the full Phase 2 sign-in pipeline:
@@ -466,8 +469,24 @@ func (s *Service) CheckCredentialRevoked(ctx context.Context, installID, provide
 }
 
 // IssueRefreshJWT mints a new session JWT for an existing valid claim. The
-// epoch stays: a refresh is the same session.
-func (s *Service) IssueRefreshJWT(claims *SessionClaims) (string, error) {
+// epoch stays: a refresh is the same session. Its stored end moves with it,
+// because the list of devices leaves out a session whose token has run out.
+func (s *Service) IssueRefreshJWT(ctx context.Context, claims *SessionClaims) (string, error) {
+	return s.renewSession(ctx, s.pool, claims)
+}
+
+// renewSession gives a live session another SessionLifetime.
+func (s *Service) renewSession(ctx context.Context, q execQuerier, claims *SessionClaims) (string, error) {
+	tag, err := q.Exec(ctx, `UPDATE auth_credentials SET expires_at=$5
+		WHERE install_id=$1 AND provider=$2 AND COALESCE(account_id,$3::uuid)=$3::uuid AND session_epoch=$4
+		  AND revoked_at IS NULL`,
+		claims.InstallID, claims.Provider, claims.AccountID, claims.Epoch, time.Now().Add(SessionLifetime))
+	if err != nil {
+		return "", fmt.Errorf("renew session: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return "", ErrSessionRevoked
+	}
 	return SignSessionEpoch(s.sessionSecret, claims.AccountID, claims.InstallID, claims.Provider, claims.ProviderSub,
 		claims.Epoch)
 }

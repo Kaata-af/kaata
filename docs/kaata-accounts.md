@@ -55,6 +55,7 @@ visibility on other phones.
 The existing Home search and Add Contact form show saved contacts first, then
 matching discoverable Kaata accounts. Name words and username prefixes require at
 least two characters; phone discovery matches a complete normalized number only.
+A signed-in search also finds an account by its complete account ID (§6.6).
 Search results never contain phone numbers or email addresses. Search is
 authenticated, bounded to 20 results, rate limited, and marked `no-store`.
 `GET /v1/people/search?q=...&vault_id=...` can include an existing relationship ID
@@ -375,10 +376,15 @@ the account's current hash, answers 200 with a fresh session and writes nothing 
 
 ### Session endpoints
 
-6. `GET /v1/account/me` → `{email, login_email, username, has_password, discovery_enabled,
-providers: ["google","apple","email"...], name, setup_email}`. `setup_email` is the
-   address a first-password code goes to (omitted when the user must name one,
-   including when another account already signs in with the account's email).
+6. `GET /v1/account/me` → `{account_number, email, login_email, username, has_password,
+discovery_enabled, providers: ["google","apple","email"...], name, setup_email}`.
+   `setup_email` is the address a first-password code goes to (omitted when the user
+   must name one, including when another account already signs in with the account's
+   email). `account_number` is the account ID people see: eight digits, drawn at random
+   when the account is made (migration `146_account_number.sql`) and never changed.
+   Clients write it as "4821 9073". Someone who wants a name of their own choosing adds
+   a username. Like a username, the ID finds the account while discovery is on. It
+   opens nothing and proves nothing, so support can ask for it.
 7. `POST /v1/account/password/setup/start {email?, lang}`: first password for a
    Google/Apple account. When the account's own email is usable (valid, not an Apple
    relay, not disposable, and no other account signs in with it) the code ALWAYS goes
@@ -437,14 +443,35 @@ providers: ["google","apple","email"...], name, setup_email}`. `setup_email` is 
     old sign-in address. The account keeps its username for discovery. This is
     the way out when someone else added a password.
 13. `GET /v1/account/devices` returns a `devices` array for the authenticated
-    account. The server checks the requesting credential again when reading
-    the list. It marks the installation from the signed session as `current`
-    and puts it first. Other installations follow in descending order of
-    `last_seen_at_ms`, the later of the last sign-in and the last check-in.
-    Each entry includes `platform`, `provider`, `last_sign_in_at_ms` and, when
-    available, a numeric native `app_version`. The response omits identifiers.
-    An installation stays linked while its credential belongs to the account
-    and remains unrevoked. Its token may have expired since the last check-in.
+    account: every place that is signed in now. The server checks the requesting
+    credential again when reading the list. It marks the installation from the
+    signed session as `current` and puts it first. The others follow in
+    descending order of `last_seen_at_ms`, the later of the last sign-in and the
+    last check-in. Each entry has `platform`, `provider` and
+    `last_sign_in_at_ms`, and when known `app_version` and `model` (a phone) or
+    `browser` and `system` (a web session: fixed words from
+    `internal/auth/browser_label.go`, which each client writes in its reader's
+    language). The response never contains an install id, address or location.
+    - **An entry is a device, not a sign-in.** `auth_credentials.expires_at`
+      follows the newest token, and a session whose token has run out is left
+      out. A reinstalled phone (same phone digest) and a browser (same browser
+      number, below) take one row each. Web sessions from before browsers were
+      named share one row once they have been idle for an hour. `sessions` is
+      how many sign-ins such a row stands for.
+    - **Browser number.** A browser sends `browser_id`, 32 random bytes kept in
+      its own storage across sign-outs, with every sign-in and heartbeat. The
+      server keeps an HMAC of it that includes the account id, so the stored
+      value can't link two accounts. A new sign-in ends that browser's earlier
+      session of the same account.
+    - `id` names a row for signing it out. It is an HMAC over account, install
+      and session epoch, so it stops working at the next sign-in. The current
+      device has none.
+14. `POST /v1/account/devices/sign-out {id}` or `{others: true}` → the same
+    response as the list, with what is left. It deletes the credentials, closes
+    the live connections of those installs and clears their cached sessions.
+    `others` also covers sessions the list leaves out. A row that has already
+    gone is a success; naming the current device is 409 `current_session`.
+    A phone that is signed out keeps its records and stops syncing.
 
 ## 7. Mobile
 
@@ -543,7 +570,7 @@ enabled={Platform.OS === "android"}` around a ScrollView using
   `selftest:onboarding-keyboard` checks both files.
 - **Devices** shows local device information immediately. Tap a linked phone,
   tablet or browser for sign-in details and pull down to refresh the list.
-  Reinstalling the app or using another browser can create a separate entry.
+  Each phone or browser has one entry (§6.13).
   The screen discards the previous list when the account changes.
 - **Profile sheet**, signed out: one "Sign in" row on both platforms → `/sign-in`.
   The dedicated page offers email, Google (when configured) and Apple. All three
@@ -652,10 +679,12 @@ selftests' mocks updated, onboarding-keyboard extended, tsc.
   first-password address itself, a session thief could name their own, and the only
   notice goes to that address. Account → Sign-in shows the sign-in address, and
   Remove password (§6.12) is the way out.
-- **Live sockets of revoked sessions** (`/v1/sync/live` re-checks only at connect).
+- **Live sockets on another server.** Signing out, a reset and a password change
+  close the live connections of the sessions they end, in the process that handles
+  the request. With more than one backend, the others keep theirs until the next
+  reconnect.
 - **Remembering deleted identities** for a future trust score (needs a privacy-policy
   disclosure).
-- **A "sign out other phones" button** (reset and password change already do it).
 - **Marking self-chosen names** as unverified in other people's views.
 
 ## 12. Setup runbook

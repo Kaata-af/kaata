@@ -6,6 +6,7 @@ import {
   Languages,
   Route,
   Settings2,
+  ShieldCheck,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -31,6 +32,7 @@ export const settingsCopy = {
     currencies: "Currencies",
     credit: "Credit limits",
     activity: "Activity",
+    security: "Security",
     preferences: "Preferences",
     logo: "Kaata icon",
     slipDescription:
@@ -50,6 +52,7 @@ export const settingsCopy = {
     currencies: "واحدهای پول",
     credit: "حد اعتبار",
     activity: "فعالیت",
+    security: "امنیت",
     preferences: "ترجیحات",
     logo: "نشان کاتا",
     slipDescription: "لوگوی رسید حواله در نوار کناری و فهرست کاتاها نیز نمایش داده می‌شود.",
@@ -68,6 +71,7 @@ export const settingsCopy = {
     currencies: "د پیسو واحدونه",
     credit: "د پور حدونه",
     activity: "فعالیت",
+    security: "امنیت",
     preferences: "غوره توبونه",
     logo: "د کاټې نښه",
     slipDescription: "د حوالې د رسید نښه په اړخ پټه او د کاټو په لړ کې هم ښکاري.",
@@ -84,6 +88,7 @@ const icons: Record<BookSettingsSection | AccountSettingsSection, LucideIcon> = 
   currencies: Coins,
   credit: Gauge,
   activity: Activity,
+  security: ShieldCheck,
   preferences: Languages,
 };
 

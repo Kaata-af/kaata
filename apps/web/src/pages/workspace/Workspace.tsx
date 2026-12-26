@@ -58,6 +58,7 @@ import { CreditPanel } from "./CreditPanel";
 import { CurrencySettings } from "./CurrencySettings";
 import { useWebProStatus, WebProAccess } from "./WebPro";
 import { WebProfilePanel, useProfileFlow } from "./WebProfile";
+import { webProAccountCode } from "../../lib/web-pro";
 import { SharedInvitation } from "./SharedInvitation";
 import { CustomerGroupsDialog } from "./CustomerGroups";
 import { vaultSettingsSections, WebVaultSettings } from "./WebVaultSettings";
@@ -1141,7 +1142,7 @@ export default function LedgerWorkspace({
         }}
         picker={picker}
         account={{
-          id: session.account_id,
+          code: webProAccountCode(session),
           user: { ...session.user, name: profile?.name || session.user.name },
           plan: proAccess === "active" || proAccess === "free" ? proAccess : undefined,
           signOutDisabled: signingOut || retrying,
@@ -1170,7 +1171,7 @@ export default function LedgerWorkspace({
           navigationOpen,
           openNavigation: () => setNavigationOpen(true),
           // Wide screens keep both in the rail, which is always in view.
-          support: smallScreen && <SupportMenu bar accountID={session.account_id} />,
+          support: smallScreen && <SupportMenu bar code={webProAccountCode(session)} />,
           switcher: smallScreen && vaults.length > 0 && (
             <BookPicker
               bar

@@ -150,7 +150,11 @@ test("unpaid invoices retain AFN minor units and become overdue at Kabul midnigh
 
 test("search matches Afghan phone formats, Arabic and Persian spelling, email and account IDs", () => {
   const users = [
-    customer(A, { shop_name: "حکیم", ledger_phone: "+93 700 123 456" }),
+    customer(A, {
+      account_number: "48219073",
+      shop_name: "حکیم",
+      ledger_phone: "+93 700 123 456",
+    }),
     customer(B, { name: "Farid", email: "farid@example.test", ledger_phone: "۰۷۹۹ ۹۹۹ ۹۹۹" }),
   ];
   const rows = billingRows(
@@ -172,11 +176,16 @@ test("search matches Afghan phone formats, Arabic and Persian spelling, email an
     "حكيم",
     " SARA@ ",
     A,
+    // What a support message carries: the account ID, or earlier a part of A.
+    "4821 9073",
+    "۴۸۲۱۹۰۷۳",
+    A.slice(0, 8),
   ]) {
     assert.deepEqual(ids(filterRows(rows, query, "all")), [A], query);
   }
   assert.deepEqual(ids(filterRows(rows, "93799999999", "all")), [B]);
   assert.deepEqual(ids(filterRows(rows, "Farid", "unpaid")), []);
+  assert.deepEqual(ids(filterRows(rows, "4821907", "all")), []);
 });
 
 test("billing account links round-trip and ignore account parameters from other sections", () => {

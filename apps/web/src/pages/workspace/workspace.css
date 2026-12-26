@@ -594,7 +594,7 @@
 .workspace-joined:hover {
   border-color: var(--neutral-400);
 }
-:is(.workspace-dialog, .workspace-form) .workspace-joined > input {
+:is(.workspace-dialog, .workspace-form, .settings-card) .workspace-joined > input {
   flex: 1;
   width: 100%;
   min-width: 0;

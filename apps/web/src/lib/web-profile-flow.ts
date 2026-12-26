@@ -93,6 +93,17 @@ export function createWebProfileFlow(
   }
   return {
     session,
+    /** Something else on the page saved this part of the profile. */
+    update(change: Partial<WebProfile>) {
+      if (stopped || !state.profile || !isSameWebSession(deps.current(), session)) return;
+      // A read that set out earlier may still bring the old value.
+      if (reading) {
+        reading.abort();
+        reading = null;
+        ++version;
+      }
+      accept({ ...state.profile, ...change });
+    },
     getState: () => state,
     subscribe: (listener: () => void) => {
       listeners.add(listener);

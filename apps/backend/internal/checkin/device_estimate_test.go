@@ -52,6 +52,37 @@ func TestValidatedDeviceEstimate(t *testing.T) {
 	}
 }
 
+func TestDeviceModelIsAPlainNameAndSurvivesOlderClients(t *testing.T) {
+	for _, tc := range []struct{ platform, model, want string }{
+		{"android", "Xiaomi 2201117TG", "Xiaomi 2201117TG"},
+		{"android", "  samsung   SM-A145F ", "samsung SM-A145F"},
+		{"ios", "iPhone", "iPhone"},
+		{"web", "iPhone", ""},
+		{"android", "", ""},
+		{"android", "<b>Kaata support</b>", ""},
+		{"android", "a\u202eb", ""},
+		{"android", strings.Repeat("a", 61), ""},
+	} {
+		if got := validatedDeviceModel(tc.platform, tc.model); got != tc.want {
+			t.Errorf("%s %q: got %q", tc.platform, tc.model, got)
+		}
+	}
+	pool := testutil.ConnectTestDB(t)
+	svc := NewService(pool, "", nil)
+	install := uuid.NewString()
+	for _, model := range []string{"Xiaomi 2201117TG", "", "<script>"} {
+		if _, err := svc.Handle(t.Context(), Request{InstallID: install, AppVersion: "3.2.0", Platform: "android",
+			DeviceModel: model}, "203.0.113.9"); err != nil {
+			t.Fatal(err)
+		}
+		var stored string
+		if err := pool.QueryRow(t.Context(), `SELECT COALESCE(device_model,'') FROM installs WHERE install_id=$1`,
+			install).Scan(&stored); err != nil || stored != "Xiaomi 2201117TG" {
+			t.Fatalf("after %q the model is %q (%v)", model, stored, err)
+		}
+	}
+}
+
 func TestDeviceEstimatePreservesInstallHistoryAndPinsFirstValidPair(t *testing.T) {
 	pool := testutil.ConnectTestDB(t)
 	ctx := t.Context()

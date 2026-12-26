@@ -85,7 +85,10 @@ type liveMsg struct {
 // receives unchanged, so a new frame type never touches the socket code.
 type liveSub struct {
 	accountID string
-	ch        chan liveMsg // buffered outbound frames
+	installID string
+	ch        chan liveMsg  // buffered outbound frames
+	ended     chan struct{} // closed when this session is signed out elsewhere
+	endOnce   gosync.Once
 }
 
 // liveAccountKey is the pseudo-key every socket is ALSO subscribed under,
@@ -120,7 +123,7 @@ func newLiveBroker() *liveBroker {
 // liveAccountKey). Returns an error when the account already holds
 // maxLiveSocketsPerAccount sockets — callers must reject BEFORE upgrading so
 // the client sees a plain HTTP 429.
-func (b *liveBroker) subscribe(accountID string, keys []string) (*liveSub, error) {
+func (b *liveBroker) subscribe(accountID, installID string, keys []string) (*liveSub, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.perAccount[accountID] >= maxLiveSocketsPerAccount {
@@ -128,7 +131,9 @@ func (b *liveBroker) subscribe(accountID string, keys []string) (*liveSub, error
 	}
 	sub := &liveSub{
 		accountID: accountID,
+		installID: installID,
 		ch:        make(chan liveMsg, livePokeBuffer),
+		ended:     make(chan struct{}),
 	}
 	for _, k := range keys {
 		set, ok := b.subs[k]
@@ -160,6 +165,24 @@ func (b *liveBroker) unsubscribe(sub *liveSub) {
 		delete(b.perAccount, sub.accountID)
 	} else {
 		b.perAccount[sub.accountID] = n - 1
+	}
+}
+
+// EndLive closes the sockets of an account's installs that were just signed
+// out, so those devices notice at once instead of on their next request. Call
+// it after the sign-out committed: a device that reconnects must be refused.
+// It satisfies auth.LiveSessions.
+func (s *Service) EndLive(accountID string, ended func(installID string) bool) {
+	if s.live == nil {
+		return
+	}
+	b := s.live
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for sub := range b.subs[liveAccountKey(accountID)] {
+		if ended(sub.installID) {
+			sub.endOnce.Do(func() { close(sub.ended) })
+		}
 	}
 }
 
@@ -333,7 +356,7 @@ func (h *Handler) Live(w http.ResponseWriter, r *http.Request) {
 	// The account pseudo-key rides along so mutual-tab pokes (NotifyTab)
 	// reach this socket without the broker knowing the account's tabs.
 	keys := append(vaultIDs, liveAccountKey(claims.AccountID))
-	sub, err := h.svc.live.subscribe(claims.AccountID, keys)
+	sub, err := h.svc.live.subscribe(claims.AccountID, claims.InstallID, keys)
 	if err != nil {
 		httpx.Error(w, http.StatusTooManyRequests, "too many live connections for this account")
 		return
@@ -405,6 +428,9 @@ func (h *Handler) Live(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case <-ctx.Done():
+			return
+		case <-sub.ended:
+			_ = conn.Close(websocket.StatusPolicyViolation, "signed out")
 			return
 		case msg := <-sub.ch:
 			// Forwarded unchanged: the broker decided the frame's shape

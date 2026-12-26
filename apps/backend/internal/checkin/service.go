@@ -75,11 +75,15 @@ type Request struct {
 	AppVersion   string `json:"app_version"`
 	Platform     string `json:"platform"`
 	DeviceLocale string `json:"device_locale"`
-	// Optional analytics-only digest of the platform identifier. Raw Android
-	// IDs / IDFVs never leave the phone. The pair is validated together and the
-	// first valid value is pinned per install; it never identifies a session.
+	// Optional digest of the platform identifier. Raw Android IDs / IDFVs never
+	// leave the phone. The pair is validated together and the first valid value
+	// is pinned per install. It estimates distinct phones and shows a reinstalled
+	// phone once in its owner's list of devices; it never authorizes anything.
 	DeviceIDHash *string `json:"device_id_hash,omitempty"`
 	DeviceIDKind *string `json:"device_id_kind,omitempty"`
+	// DeviceModel is the phone's own model name, shown only to its owner in that
+	// list, so that they recognise it. Empty from older clients.
+	DeviceModel string `json:"device_model,omitempty"`
 	// AppLocale is the resolved IN-APP language ('en'/'fa'/'ps') — what the user
 	// actually runs the app in, distinct from the OS DeviceLocale. Drives the
 	// language split on the admin dashboard. Empty from older clients.
@@ -223,6 +227,7 @@ func (s *Service) Handle(ctx context.Context, req Request, clientIP string) (Res
 	req.SelfPhone = clampRunesPtr(req.SelfPhone, 200)
 	req.ShopName = clampRunesPtr(req.ShopName, 200)
 	deviceIDHash, deviceIDKind := validatedDeviceEstimate(req.Platform, req.DeviceIDHash, req.DeviceIDKind)
+	deviceModel := validatedDeviceModel(req.Platform, req.DeviceModel)
 
 	// Clamp installed_at against device clock skew. A timestamp more than
 	// a few minutes in the future is bogus — fall back to NOW() by passing
@@ -285,7 +290,7 @@ func (s *Service) Handle(ctx context.Context, req Request, clientIP string) (Res
 			usage_entries_created, usage_customers_added, usage_shares_sent,
 			installed_at, has_onboarded, last_activity_at, app_locale,
 			self_name, self_phone, shop_name, account_id,
-			device_id_hash, device_id_kind
+			device_id_hash, device_id_kind, device_model
 		)
 		VALUES (
 			$1, $2, $3, $4, 1, $5, $6,
@@ -295,7 +300,7 @@ func (s *Service) Handle(ctx context.Context, req Request, clientIP string) (Res
 			CASE WHEN $12::boolean THEN NOW() ELSE NULL END,
 			NULLIF($13, ''),
 			NULLIF($14, ''), NULLIF($15, ''), NULLIF($16, ''),
-			NULLIF($17, '')::uuid, $18, $19
+			NULLIF($17, '')::uuid, $18, $19, NULLIF($20, '')
 		)
 		ON CONFLICT (install_id) DO UPDATE
 		SET last_seen_at   = NOW(),
@@ -309,6 +314,7 @@ func (s *Service) Handle(ctx context.Context, req Request, clientIP string) (Res
 		    -- and later values cannot rewrite the first observed identity.
 		    device_id_hash = COALESCE(installs.device_id_hash, EXCLUDED.device_id_hash),
 		    device_id_kind = COALESCE(installs.device_id_kind, EXCLUDED.device_id_kind),
+		    device_model   = COALESCE(EXCLUDED.device_model, installs.device_model),
 		    app_version    = EXCLUDED.app_version,
 		    -- app_locale tracks the CURRENT in-app language: take the latest
 		    -- non-empty value (the user can switch language), keep the old one
@@ -353,7 +359,7 @@ func (s *Service) Handle(ctx context.Context, req Request, clientIP string) (Res
 		req.UsageEntriesCreated, req.UsageCustomersAdded, req.UsageSharesSent,
 		installedAt, req.HasOnboarded, hadUsage, req.AppLocale,
 		req.SelfName, req.SelfPhone, req.ShopName, actorAccountID,
-		deviceIDHash, deviceIDKind,
+		deviceIDHash, deviceIDKind, deviceModel,
 	)
 	if err != nil {
 		return Response{}, err

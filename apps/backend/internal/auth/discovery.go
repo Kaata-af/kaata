@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -72,6 +74,22 @@ func discoveryQuery(raw string) (query, prefix, phone string, err error) {
 	}
 	prefix = strings.Join(parts, " & ")
 	return query, prefix, "", nil
+}
+
+var accountNumberPattern = regexp.MustCompile(`^([1-9][0-9]{3})[ -]?([0-9]{4})$`)
+
+// searchedAccountNumber reads a search for an account ID, with or without the
+// space Kaata writes in it. nil when the search is something else.
+func searchedAccountNumber(query string) *int64 {
+	parts := accountNumberPattern.FindStringSubmatch(query)
+	if parts == nil {
+		return nil
+	}
+	number, err := strconv.ParseInt(parts[1]+parts[2], 10, 64)
+	if err != nil {
+		return nil
+	}
+	return &number
 }
 
 const discoveryDisplayName = `COALESCE(NULLIF(a.display_name,''),a.name,'')`
@@ -157,7 +175,7 @@ func (s *Service) SearchPeopleWithFriends(ctx context.Context, accountID, raw, v
  SELECT CASE WHEN $8<>'' THEN people_name_sound_keys($2,true) END AS keys
  ), matches AS (
  SELECT a.* FROM accounts a WHERE a.discovery_enabled AND a.disabled_at IS NULL AND a.pending_delete_at IS NULL
- AND (($4<>'' AND a.phone_e164=$4) OR ($4='' AND `+nameMatch+`))
+ AND (($4<>'' AND (a.phone_e164=$4 OR a.account_number=$9)) OR ($4='' AND `+nameMatch+`))
  UNION ALL
  SELECT a.* FROM account_friendships friend JOIN accounts a ON a.id=CASE
  WHEN friend.account_low_id=$1::uuid THEN friend.account_high_id ELSE friend.account_low_id END
@@ -178,7 +196,7 @@ func (s *Service) SearchPeopleWithFriends(ctx context.Context, accountID, raw, v
  AND EXISTS(SELECT 1 FROM accounts viewer WHERE viewer.id=$1::uuid AND viewer.disabled_at IS NULL AND viewer.pending_delete_at IS NULL)
  ORDER BY CASE WHEN people_search_text(a.username)=$2 THEN 0
  WHEN `+discoveryNameText+`=$2 THEN 1 WHEN `+directName+` THEN 2 ELSE 3 END,
- `+discoveryNameText+`,a.id LIMIT 21`, accountID, query, like, phone, prefix, vaultID, includeFriends, otherScript)
+ `+discoveryNameText+`,a.id LIMIT 21`, accountID, query, like, phone, prefix, vaultID, includeFriends, otherScript, searchedAccountNumber(query))
 	if err != nil {
 		return page, err
 	}

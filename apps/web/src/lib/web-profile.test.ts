@@ -21,6 +21,20 @@ test("profile completeness comes from the server, not a provider name or a cache
   assert.deepEqual(parseWebProfile(existing), existing);
 });
 
+test("the account ID and the username are optional, and nothing else passes for an ID", () => {
+  const profile = {
+    name: "Owner",
+    phone: "",
+    shop_name: "",
+    needs_setup: false,
+    has_onboarded: true,
+  };
+  const known = { ...profile, account_number: "48219073", username: "" };
+  assert.deepEqual(parseWebProfile(known), known);
+  for (const account_number of [48219073, "4821907", "048219073", "4821 9073", null])
+    assert.deepEqual(parseWebProfile({ ...profile, account_number }), profile);
+});
+
 test("missing or malformed profile flags cannot silently complete setup", () => {
   const profile = {
     name: "Owner",

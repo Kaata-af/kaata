@@ -1,6 +1,9 @@
 import { WebApiError, webRequest } from "./web-auth";
 
 export type WebProfile = {
+  // Both are missing while a server from before them answers.
+  account_number?: string;
+  username?: string;
   name: string;
   phone: string;
   shop_name: string;
@@ -17,7 +20,10 @@ export function parseWebProfile(value: unknown): WebProfile {
     typeof profile.has_onboarded !== "boolean"
   )
     throw invalidProfile();
+  const { account_number: number, username } = profile;
   return {
+    ...(typeof number === "string" && /^[1-9]\d{7}$/.test(number) && { account_number: number }),
+    ...(typeof username === "string" && { username }),
     name: profile.name as string,
     phone: profile.phone as string,
     shop_name: profile.shop_name as string,

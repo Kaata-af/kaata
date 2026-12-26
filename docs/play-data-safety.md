@@ -203,6 +203,12 @@ repeat installations and can be associated with a signed-in account, so it is
 pseudonymous rather than anonymous. Hard account purge clears the stored hash;
 the existing recovery grace period retains it until then. Backend/web deployment
 alone does not add this collection to already installed mobile builds.
+The same hash lets the signed-in account see one phone once in its list of
+devices after a reinstall.
+
+For that list a signed-in phone also sends its **model** (for example "Pixel 9"),
+and a web session keeps the browser's and system's name plus a keyed hash of a
+random number the browser made for itself. Account purge clears all of them.
 The `install_id` is **pseudonymous, not anonymous**
 (matches the Privacy page's "not necessarily anonymous"): it keys the usage counters,
 the check-in self-profile and crash reports, and a claimed web visit's IP. Account

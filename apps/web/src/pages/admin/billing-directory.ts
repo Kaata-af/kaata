@@ -18,6 +18,7 @@ export type BillingFilter = "all" | "unpaid" | "overdue" | "active" | "complimen
 type Customer = Pick<
   UserRow,
   | "account_id"
+  | "account_number"
   | "billing_unavailable"
   | "ledger_name"
   | "name"
@@ -107,6 +108,7 @@ function billingRow(
       ].join(" "),
     ),
     digits: phoneDigits(user.ledger_phone || ""),
+    number: user.account_number,
     summary,
     paid,
     grant,
@@ -137,7 +139,9 @@ export function filterRows(rows: BillingRow[], search: string, filter: BillingFi
   const matches = rows.filter(
     (row) =>
       (filter === "all" || (filter === "complimentary" ? row.grant : row[filter])) &&
-      (!q || row.searchable.includes(q) || (!!digits && row.digits.includes(digits))),
+      (!q ||
+        row.searchable.includes(q) ||
+        (!!digits && (row.digits.includes(digits) || row.number === digits))),
   );
   if (filter === "unpaid" || filter === "overdue") {
     matches.sort((a, b) =>

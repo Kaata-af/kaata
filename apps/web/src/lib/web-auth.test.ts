@@ -17,6 +17,7 @@ import {
   verifyWebEmailReset,
   verifyWebEmailSignup,
   signOut,
+  webBrowserID,
   webRequest,
   WEB_SESSION_EVENT,
   WebApiError,
@@ -97,6 +98,16 @@ test("server profile details update only the same live browser session and prese
   assert.equal(current.account_id, initial.account_id);
   assert.equal(current.install_id, initial.install_id);
   assert.deepEqual(current.user, { ...initial.user, name: "احمد", phone: "+93700123456" });
+
+  // A later answer also knows the account ID, and that the username is gone.
+  const details = { name: "احمد", phone: "+93700123456", account_number: "48219073" };
+  updateWebSessionProfile(initial, { ...details, username: "ahmad" });
+  assert.deepEqual(
+    [getWebSession()!.user.number, getWebSession()!.user.username],
+    ["48219073", "ahmad"],
+  );
+  updateWebSessionProfile(initial, { ...details, username: "" });
+  assert.equal(getWebSession()!.user.username, undefined);
 });
 
 test("late profile replies cannot restore logout or change another account or credential", () => {
@@ -852,4 +863,24 @@ test("a late email login or reconciliation cannot restore a logged-out session",
     );
     assert.equal(getWebSession(), null);
   }
+});
+
+test("a browser keeps one number for all its sign-ins, also after signing out", async () => {
+  const sent: Record<string, string>[] = [];
+  globalThis.fetch = (async (_url, init) => {
+    const body = JSON.parse(String(init?.body ?? "{}"));
+    if (!body.install_id) return Response.json({ ok: true });
+    sent.push(body);
+    return Response.json(session(body.install_id));
+  }) as typeof fetch;
+  await signInWithGoogle("token", createWebAuthNonce());
+  await signOut();
+  assert.equal(getWebSession(), null);
+  await signInWithEmail("owner@example.test", "a private password");
+  assert.match(sent[0].browser_id, /^[0-9a-f]{64}$/);
+  assert.equal(sent[1].browser_id, sent[0].browser_id);
+  assert.notEqual(sent[1].install_id, sent[0].install_id);
+  assert.equal(webBrowserID(), storage.get("kaata_web_browser_v1"));
+  storage.set("kaata_web_browser_v1", "not a number of ours");
+  assert.match(webBrowserID(), /^[0-9a-f]{64}$/);
 });

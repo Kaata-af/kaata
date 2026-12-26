@@ -186,16 +186,14 @@
   align-content: start;
   gap: 16px;
 }
-.web-profile-settings .web-profile-fields,
-.web-profile-account-identifiers {
+.web-profile-settings .web-profile-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
   gap: 16px 24px;
   max-inline-size: 680px;
   margin-block-start: 2px;
 }
-.web-profile-settings .web-profile-fields label,
-.web-profile-account-identifiers dt {
+.web-profile-settings .web-profile-fields label {
   margin-block-end: 6px;
   font-size: 13px;
   font-weight: 500;
@@ -218,18 +216,6 @@
 }
 .web-profile-settings .settings-card-footer {
   margin-block-start: 0;
-}
-.web-profile-account-identifiers {
-  margin-block-end: 0;
-}
-.web-profile-account-identifiers > div {
-  min-inline-size: 0;
-}
-.web-profile-account-identifiers dd {
-  margin: 0;
-  color: var(--neutral-600);
-  font-size: 14px;
-  overflow-wrap: anywhere;
 }
 .web-profile-preference [data-slot="select-trigger"] {
   width: min(100%, 340px);

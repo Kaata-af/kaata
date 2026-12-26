@@ -1,0 +1,163 @@
+/* The account's pages. First a field for the username and a number to copy. */
+.account-username,
+.account-number {
+  width: min(100%, 420px);
+}
+
+.settings-card .account-username > span {
+  padding-inline: 12px 0;
+  color: var(--neutral-450);
+}
+
+.settings-card .account-username > input {
+  padding-inline-start: 3px;
+}
+
+.account-number {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 40px;
+  padding-inline: 12px 4px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 8px;
+  background: var(--neutral-50);
+}
+
+.account-number > bdi {
+  color: var(--neutral-900);
+  font-size: 15px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+  user-select: all;
+}
+
+.account-number svg {
+  width: 14px;
+  height: 14px;
+}
+
+.account-error {
+  color: var(--pay-text);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.account-delete {
+  border-color: var(--pay-border);
+}
+
+.account-delete > .settings-card-footer {
+  border-color: var(--pay-border);
+  background: var(--pay-surface);
+}
+
+/* Rows with an icon, a name, a line about it and one action. */
+.account-rows {
+  display: grid;
+  min-width: 0;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.account-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding-block: 12px;
+  border-block-start: 1px solid var(--neutral-200);
+}
+
+.account-row:last-child {
+  padding-block-end: 0;
+}
+
+.account-row-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 9px;
+  color: var(--neutral-600);
+  background: var(--neutral-50);
+}
+
+.account-row-icon svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.6;
+}
+
+.account-row-text {
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.account-row-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  color: var(--neutral-900);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.6;
+}
+
+.account-badge {
+  flex: none;
+  padding: 0 7px;
+  border-radius: 6px;
+  color: var(--neutral-600);
+  background: var(--neutral-100);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.account-row-details,
+.account-row-help {
+  color: var(--neutral-550);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+/* A part moves to the next line as a whole. The dot before the first part of
+   every line falls outside the text and is cut off. */
+.account-row-details {
+  --dot: 15px;
+  display: flex;
+  flex-wrap: wrap;
+  margin-inline-start: calc(-1 * var(--dot));
+}
+
+.account-row-details > * {
+  position: relative;
+  min-width: 0;
+  padding-inline-start: var(--dot);
+}
+
+.account-row-details > *::before {
+  content: "·";
+  position: absolute;
+  inset-inline-start: 0;
+  width: var(--dot);
+  color: var(--neutral-450);
+  text-align: center;
+}
+
+.account-retry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  color: var(--neutral-600);
+  font-size: 13px;
+  line-height: 1.6;
+}

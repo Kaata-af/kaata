@@ -4,26 +4,23 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { ToastProvider } from "../../components/Toast";
 import { I18nProvider } from "../../lib/i18n";
-import { WEB_PRO_CONTACT, webProAccountCode } from "../../lib/web-pro";
+import { WEB_PRO_CONTACT } from "../../lib/web-pro";
 import { contactHref } from "../../lib/whatsapp";
 import { WorkspaceAuth } from "./Auth";
 import { SUPPORT_TOPICS, supportText } from "./SupportMenu";
 
-const account = "aaaaaaaa-0000-4000-8000-000000000001";
-
 test("a message to us says what it is about and carries only what the answer needs", () => {
   const page = "kaata.af/app/hawala/cash";
-  const code = webProAccountCode(account);
+  const code = "48219073";
   for (const lang of ["en", "fa", "ps"] as const) {
     const openings = new Set<string>();
     for (const topic of SUPPORT_TOPICS) {
-      const text = supportText(topic, lang, "/app/hawala/cash", account);
+      const text = supportText(topic, lang, "/app/hawala/cash", code);
       const [opening, ...facts] = text.trimEnd().split("\n");
       openings.add(opening);
       const expected = { question: [], problem: [page, code], gold: [code], idea: [] }[topic];
       assert.equal(facts.length, expected.length, `${lang} ${topic}`);
       expected.forEach((fact, index) => assert.ok(facts[index].endsWith(fact), facts[index]));
-      assert.ok(!text.includes(account));
       // They go on writing on a line of their own.
       assert.ok(text.endsWith("\n"));
     }

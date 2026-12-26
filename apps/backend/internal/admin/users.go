@@ -41,12 +41,13 @@ type UserKaata struct {
 }
 
 type UserRow struct {
-	AccountID   string `json:"account_id"`
-	Name        string `json:"name"`
-	Email       string `json:"email"`
-	Locale      string `json:"locale"`
-	CreatedAt   string `json:"created_at"`
-	LastLoginAt string `json:"last_login_at"`
+	AccountID     string `json:"account_id"`
+	AccountNumber string `json:"account_number"`
+	Name          string `json:"name"`
+	Email         string `json:"email"`
+	Locale        string `json:"locale"`
+	CreatedAt     string `json:"created_at"`
+	LastLoginAt   string `json:"last_login_at"`
 	// LastSeen = most recent check-in across the account's installs (just opening
 	// the app updates it — no task needed). Empty if the account has no install.
 	LastSeen         string `json:"last_seen"`
@@ -220,7 +221,7 @@ func (s *Service) GetUsers(ctx context.Context) (UsersResult, error) {
 			) activity ON TRUE
 			GROUP BY i.resolved_account_id
 		)
-		SELECT a.id::text, COALESCE(NULLIF(a.display_name, ''), a.name, ''), a.email, COALESCE(a.locale, ''),
+		SELECT a.id::text, a.account_number::text, COALESCE(NULLIF(a.display_name, ''), a.name, ''), a.email, COALESCE(a.locale, ''),
 		       a.created_at, a.last_login_at, als.last_seen, web.last_web_active, als.last_mobile_seen,
 		       NULLIF(a.display_name, '') IS NOT NULL, NULLIF(a.phone_e164, '') IS NOT NULL,
 		       (a.disabled_at IS NOT NULL OR a.pending_delete_at IS NOT NULL) AS billing_unavailable
@@ -237,7 +238,7 @@ func (s *Service) GetUsers(ctx context.Context) (UsersResult, error) {
 		var u UserRow
 		var created, lastLogin time.Time
 		var lastSeen, lastWebActive, lastMobileSeen *time.Time
-		if err := rows.Scan(&u.AccountID, &u.Name, &u.Email, &u.Locale, &created, &lastLogin, &lastSeen, &lastWebActive, &lastMobileSeen,
+		if err := rows.Scan(&u.AccountID, &u.AccountNumber, &u.Name, &u.Email, &u.Locale, &created, &lastLogin, &lastSeen, &lastWebActive, &lastMobileSeen,
 			&u.hasAccountName, &u.hasAccountPhone, &u.BillingUnavailable); err != nil {
 			rows.Close()
 			return out, err

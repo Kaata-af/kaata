@@ -7,6 +7,9 @@ import { SiteFooter, SiteHeader } from "../components/SiteChrome";
 // Every claim here must stay true to what the app + backend actually do:
 //   - in-app path: app/index.tsx (profile chip) -> ProfileSettingsSheet "Account
 //     settings" -> app/account.tsx "Privacy & data" -> "Delete account" -> confirm.
+//   - web path: /app/account (AccountGeneral.tsx DeleteAccountCard) -> "Delete
+//     account" -> confirm. The browser sends the same request; it has no ledger
+//     to clear, and the phones are signed out but keep theirs.
 //   - server erasure: DELETE /v1/account schedules a 30-day recovery window;
 //     the account purge worker then hard-deletes account + credentials + memberships + owned vaults and their
 //     events; retires the account's installs, nulling their self-identity and
@@ -34,7 +37,7 @@ import { SiteFooter, SiteHeader } from "../components/SiteChrome";
 //     NOT erased by account deletion: there is no account linkage. The
 //     snapshot still contains personal data; lack of a FK is not anonymisation.
 // If any of those change, change this page.
-const UPDATED = "10 October 2026";
+const UPDATED = "26 December 2026";
 const EMAIL = "hello@kaata.af";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -101,6 +104,31 @@ export function DeleteAccount() {
             restore your cloud kaatas. Export private reminders and Not sent drafts first; these are
             not in your cloud backup. The “Delete account” option appears only while you are signed
             in, whichever way you signed in.
+          </p>
+        </Section>
+
+        <Section title="Delete your account on the web">
+          <ol className="list-decimal ps-5 space-y-1.5">
+            <li>
+              Sign in at{" "}
+              <Link to="/app" className={linkClass}>
+                kaata.af/app
+              </Link>
+              .
+            </li>
+            <li>
+              Open <strong>“Account settings”</strong> from the menu with your name.
+            </li>
+            <li>
+              Under <strong>“General”</strong>, scroll down to <strong>“Delete account”</strong> and
+              confirm.
+            </li>
+          </ol>
+          <p>
+            This signs you out on every device and starts the same <strong>30 days</strong>. Nothing
+            is cleared from your phones: they keep the records they already have. If a phone still
+            has records that were never backed up, delete your account from that phone instead, so
+            the app can back them up first.
           </p>
         </Section>
 

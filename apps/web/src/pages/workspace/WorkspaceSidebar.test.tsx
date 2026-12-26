@@ -79,7 +79,7 @@ function render(
           access={access}
           picker={picker}
           account={{
-            id: "aaaaaaaa-0000-4000-8000-000000000001",
+            code: "48219073",
             user: { name: "Sample Operator", has_password: true },
             signOutDisabled: false,
             onSignOut() {},
@@ -161,7 +161,7 @@ test("a small screen has the menu button at one end of its bar and the Kaata swi
     );
   const small = bar({
     openNavigation() {},
-    support: <SupportMenu bar accountID="account" />,
+    support: <SupportMenu bar code="48219073" />,
     switcher: <BookPicker {...picker} bar books={[example]} selected={example.vault_id} />,
   });
   inOrder(small, ["workspace-nav-toggle", "<h1", "data-support", ">Add<", "nav-book-bar"]);

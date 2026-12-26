@@ -257,7 +257,7 @@ function Rail(props: ColumnProps) {
             </button>
           </Hint>
         )}
-        <SupportMenu accountID={account.id} onNavigate={dismiss} />
+        <SupportMenu code={account.code} onNavigate={dismiss} />
         <AccountMenu
           {...account}
           settingsPath={props.settingsPath}

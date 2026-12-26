@@ -13,6 +13,9 @@ import { HawalaNumberField, hawalaNumberCopy, HawalaNumberSettings } from "./Haw
 
 const partner = { name: "صابر صراف", phone: "", relationship_id: crypto.randomUUID() };
 const guest = { name: "Ahmad", phone: "" };
+// The newest one first: the next number goes on from the newest hawala.
+const now = Date.now();
+let earlier = 0;
 const row = (number: string, direction: HawalaRecord["direction"], sender = guest) =>
   ({
     id: crypto.randomUUID(),
@@ -26,7 +29,7 @@ const row = (number: string, direction: HawalaRecord["direction"], sender = gues
     recipient: sender === guest ? partner : guest,
     amount_minor: 100,
     currency: "AFN",
-    occurred_at_ms: Date.now(),
+    occurred_at_ms: now - 1000 * earlier++,
   }) as HawalaRecord;
 const rows = [row("HRT-12", "sent"), row("7", "received", partner), row("41", "sent")];
 const ledger = {

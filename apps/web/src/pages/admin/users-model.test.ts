@@ -173,6 +173,25 @@ test("platform rollout keeps latest values, nonstandard labels and true unknowns
   );
 });
 
+test("an account is found by the ID its owner reads out", () => {
+  const rows = userRows(
+    data(
+      [install("device")],
+      [
+        account({ account_number: "48219073" }),
+        account({ account_id: "0b7bd806-6cb5-4f06-b491-5f8bf3488965", email: "b@example.test" }),
+      ],
+    ),
+  );
+  const found = (query: string) =>
+    filterUsers(rows, DEFAULT_FILTERS, query, NOW).visible.map((row) => row.id);
+  for (const query of ["48219073", " 4821 9073", "۴۸۲۱ ۹۰۷۳"])
+    assert.deepEqual(found(query), ["a:account-1"], query);
+  assert.deepEqual(found("0B7BD806"), ["a:0b7bd806-6cb5-4f06-b491-5f8bf3488965"]);
+  assert.deepEqual(found("48219"), []);
+  assert.deepEqual(found("0b7b"), []);
+});
+
 test("facets combine with search across profile fields and normalized phone digits", () => {
   const rows = userRows(
     data(

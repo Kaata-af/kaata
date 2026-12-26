@@ -9,6 +9,7 @@ import {
 export const WEB_SESSION_EVENT = "kaata:web-session-changed";
 const SESSION_KEY = "kaata_web_session_v2";
 const LEGACY_SESSION_KEY = "kaata_web_session_v1";
+const BROWSER_KEY = "kaata_web_browser_v1";
 
 export type WebSession = {
   session_jwt: string;
@@ -21,12 +22,15 @@ export type WebSession = {
     email?: string;
     username?: string;
     phone?: string;
+    // The account ID people see, once the profile has been read.
+    number?: string;
     has_password: boolean;
   };
 };
 
 type SignInResult = Omit<WebSession, "install_id">;
 let memorySession: WebSession | null | undefined;
+let memoryBrowser: string | undefined;
 let authenticationGeneration = 0;
 const observedWindows = new WeakSet<Window>();
 
@@ -98,7 +102,7 @@ export function parseWebSession(raw: string | null, now = Date.now()): WebSessio
       !value.user ||
       typeof value.user !== "object" ||
       typeof value.user.has_password !== "boolean" ||
-      ["name", "email", "username", "phone"].some((key) => {
+      ["name", "email", "username", "phone", "number"].some((key) => {
         const field = (value.user as Record<string, unknown>)[key];
         return field !== undefined && typeof field !== "string";
       }) ||
@@ -214,19 +218,31 @@ export function refreshWebSession(expected: WebSession, token: string): boolean 
   return true;
 }
 
+type WebProfileDetails = {
+  name: string;
+  phone: string;
+  username?: string;
+  account_number?: string;
+};
+
 // Profile replies can arrive after logout or a different sign-in. Refresh only
 // the display cache of the same live account/browser credential.
 export function updateWebSessionProfile(
   expected: WebSession,
-  profile: { name: string; phone: string },
+  { name, phone, username, account_number }: WebProfileDetails,
 ): boolean {
   const current = getWebSession();
   if (!current || !isSameWebSession(current, expected)) return false;
-  if (current.user.name !== profile.name || current.user.phone !== profile.phone)
-    saveSession({
-      ...current,
-      user: { ...current.user, name: profile.name, phone: profile.phone },
-    });
+  const { user } = current;
+  const next = {
+    ...user,
+    name,
+    phone,
+    username: username === undefined ? user.username : username || undefined,
+    number: account_number ?? user.number,
+  };
+  if ((["name", "phone", "username", "number"] as const).some((key) => next[key] !== user[key]))
+    saveSession({ ...current, user: next });
   return true;
 }
 
@@ -351,6 +367,25 @@ export function createWebAuthNonce(): string {
   ).join("");
 }
 
+// One random number per browser, sent with its sign-ins and kept after a
+// sign-out. It lets the server put a new sign-in in the place of this browser's
+// earlier one, instead of listing the same browser twice.
+export function webBrowserID(): string {
+  try {
+    const saved = readWebBrowserValue(BROWSER_KEY);
+    if (saved && /^[0-9a-f]{64}$/.test(saved)) return saved;
+  } catch {
+    // Without storage the number lasts as long as the page, like the session.
+  }
+  memoryBrowser ??= createWebAuthNonce();
+  try {
+    writeWebBrowserValue(BROWSER_KEY, memoryBrowser);
+  } catch {
+    // See above.
+  }
+  return memoryBrowser;
+}
+
 export function validateWebAppleStartURL(value: string): string {
   try {
     const url = new URL(value);
@@ -428,7 +463,12 @@ async function authenticate(
       endpoint,
       {
         method: "POST",
-        body: JSON.stringify({ ...payload, install_id: installID, platform: "web" }),
+        body: JSON.stringify({
+          ...payload,
+          install_id: installID,
+          browser_id: webBrowserID(),
+          platform: "web",
+        }),
       },
       false,
     );
@@ -566,6 +606,22 @@ export function verifyWebEmailReset(
         }
       : undefined,
   );
+}
+
+/** A request for one signed-in account. It never answers with another one's. */
+export async function webSessionRequest<T>(
+  session: WebSession,
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const same = () => {
+    if (!isSameWebSession(getWebSession(), session))
+      throw new WebApiError("Your session has changed. Sign in again.", 401, "session_changed");
+  };
+  same();
+  const value = await webRequest<T>(path, init);
+  same();
+  return value;
 }
 
 export async function signOut(): Promise<void> {

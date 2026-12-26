@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 
 	"github.com/google/uuid"
@@ -34,6 +35,7 @@ type emailSignUpVerifyRequest struct {
 	Lang             string `json:"lang"`
 	CurrentAccountID string `json:"current_account_id,omitempty"`
 	AllowSwitch      bool   `json:"allow_switch,omitempty"`
+	BrowserID        string `json:"browser_id,omitempty"`
 }
 
 type emailSignInRequest struct {
@@ -43,6 +45,7 @@ type emailSignInRequest struct {
 	Password         string `json:"password"`
 	CurrentAccountID string `json:"current_account_id,omitempty"`
 	AllowSwitch      bool   `json:"allow_switch,omitempty"`
+	BrowserID        string `json:"browser_id,omitempty"`
 }
 
 type emailResetVerifyRequest struct {
@@ -54,6 +57,7 @@ type emailResetVerifyRequest struct {
 	Lang             string `json:"lang"`
 	CurrentAccountID string `json:"current_account_id,omitempty"`
 	AllowSwitch      bool   `json:"allow_switch,omitempty"`
+	BrowserID        string `json:"browser_id,omitempty"`
 }
 
 func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
@@ -192,7 +196,8 @@ func (h *Handler) EmailSignUpVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := h.svc.EmailSignUpVerify(r.Context(), req.InstallID, req.Email, req.Code, req.Password,
-		SwitchOptions{CurrentAccountID: req.CurrentAccountID, AllowSwitch: req.AllowSwitch, Platform: req.Platform})
+		SwitchOptions{CurrentAccountID: req.CurrentAccountID, AllowSwitch: req.AllowSwitch, Platform: req.Platform,
+			BrowserID: req.BrowserID, UserAgent: r.UserAgent()})
 	if err != nil {
 		writeEmailError(w, "auth/email/signup/verify", req.InstallID, err)
 		return
@@ -207,7 +212,8 @@ func (h *Handler) EmailSignIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := h.svc.EmailSignIn(r.Context(), req.InstallID, req.Identifier, req.Password,
-		SwitchOptions{CurrentAccountID: req.CurrentAccountID, AllowSwitch: req.AllowSwitch, Platform: req.Platform})
+		SwitchOptions{CurrentAccountID: req.CurrentAccountID, AllowSwitch: req.AllowSwitch, Platform: req.Platform,
+			BrowserID: req.BrowserID, UserAgent: r.UserAgent()})
 	if err != nil {
 		writeEmailError(w, "auth/email/signin", req.InstallID, err)
 		return
@@ -235,21 +241,28 @@ func (h *Handler) EmailResetVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := h.svc.EmailResetVerify(r.Context(), req.InstallID, req.Email, req.Code, req.NewPassword, req.Lang,
-		SwitchOptions{CurrentAccountID: req.CurrentAccountID, AllowSwitch: req.AllowSwitch, Platform: req.Platform})
+		SwitchOptions{CurrentAccountID: req.CurrentAccountID, AllowSwitch: req.AllowSwitch, Platform: req.Platform,
+			BrowserID: req.BrowserID, UserAgent: r.UserAgent()})
 	if err != nil {
 		writeEmailError(w, "auth/email/reset/verify", req.InstallID, err)
 		return
 	}
-	// Every other session of the account was deleted: drop their cached verdicts.
-	if h.authenticator != nil {
-		h.authenticator.InvalidateAccount(result.AccountID)
-	}
+	// Every other session of the account was deleted.
+	h.sessionsEnded(result.AccountID, func(id string) bool { return id != req.InstallID })
 	h.signedIn(w, req.InstallID, result)
 }
 
+// signedIn answers a completed sign-in. It replaced every other credential of
+// the install, so every cached verdict for it goes: a fresh session must not be
+// refused for up to 60 s by a verdict about an earlier JWT (a background
+// check-in after sign-out leaves one), and a replaced one must not keep
+// authorizing. The same holds for the browser sessions it replaced.
 func (h *Handler) signedIn(w http.ResponseWriter, installID string, result GoogleSignInResult) {
 	if h.authenticator != nil {
 		h.authenticator.InvalidateInstall(installID)
+	}
+	if len(result.replaced) > 0 {
+		h.sessionsEnded(result.AccountID, func(id string) bool { return slices.Contains(result.replaced, id) })
 	}
 	httpx.JSON(w, http.StatusOK, result)
 }
@@ -339,10 +352,8 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeAccountError(w, "account/password", claims.InstallID, err)
 		return
 	}
-	// The account's other sessions were deleted: drop their cached verdicts.
-	if h.authenticator != nil {
-		h.authenticator.InvalidateAccount(claims.AccountID)
-	}
+	// The account's other sessions were deleted.
+	h.sessionsEnded(claims.AccountID, func(id string) bool { return id != claims.InstallID })
 	httpx.JSON(w, http.StatusOK, map[string]string{"status": "ok", "session_jwt": sessionJWT})
 }
 

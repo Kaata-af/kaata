@@ -21,7 +21,8 @@ func (h *Handler) WebActivity(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
 	var req struct {
-		Locale string `json:"locale"`
+		Locale    string `json:"locale"`
+		BrowserID string `json:"browser_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		httpx.Error(w, http.StatusBadRequest, "invalid json body")
@@ -31,7 +32,8 @@ func (h *Handler) WebActivity(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, "unsupported locale")
 		return
 	}
-	if err := h.svc.RecordWebActivity(r.Context(), claims, req.Locale); err != nil {
+	presence := WebPresence{Locale: req.Locale, BrowserID: req.BrowserID, UserAgent: r.UserAgent()}
+	if err := h.svc.RecordWebActivity(r.Context(), claims, presence); err != nil {
 		if errors.Is(err, ErrSessionRevoked) {
 			httpx.Error(w, http.StatusUnauthorized, "session has ended; sign in again")
 			return
@@ -43,7 +45,11 @@ func (h *Handler) WebActivity(w http.ResponseWriter, r *http.Request) {
 		// RecordWebActivity checked the exact live account/install/epoch under
 		// locks. Keep that epoch when renewing: a concurrent sign-out or account
 		// deletion still revokes this token through the normal authorization path.
-		refreshed, err := h.svc.IssueRefreshJWT(claims)
+		refreshed, err := h.svc.IssueRefreshJWT(r.Context(), claims)
+		if errors.Is(err, ErrSessionRevoked) {
+			httpx.Error(w, http.StatusUnauthorized, "session has ended; sign in again")
+			return
+		}
 		if err != nil {
 			httpx.Error(w, http.StatusServiceUnavailable, "session renewal unavailable")
 			return
@@ -55,7 +61,15 @@ func (h *Handler) WebActivity(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Service) RecordWebActivity(ctx context.Context, claims *SessionClaims, locale string) error {
+// WebPresence is what one heartbeat of a signed-in browser reports.
+type WebPresence struct {
+	Locale string
+	// BrowserID and UserAgent only name the session in the list of devices.
+	BrowserID string
+	UserAgent string
+}
+
+func (s *Service) RecordWebActivity(ctx context.Context, claims *SessionClaims, presence WebPresence) error {
 	if claims == nil {
 		return ErrSessionRevoked
 	}
@@ -87,8 +101,12 @@ func (s *Service) RecordWebActivity(ctx context.Context, claims *SessionClaims, 
 			SELECT install_id, account_id, (last_seen_at AT TIME ZONE 'Asia/Kabul')::date, last_seen_at FROM seen
 			ON CONFLICT (install_id, account_id, active_day) DO UPDATE
 			SET last_seen_at=GREATEST(web_workspace_days.last_seen_at, EXCLUDED.last_seen_at)
-		`, claims.InstallID, locale)
+		`, claims.InstallID, presence.Locale)
 		if err != nil {
+			return err
+		}
+		if err := nameBrowser(ctx, tx, claims.InstallID, s.browserKey(claims.AccountID, presence.BrowserID),
+			presence.UserAgent); err != nil {
 			return err
 		}
 	}

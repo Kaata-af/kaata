@@ -38,6 +38,7 @@ import {
   webProLinkTerm,
   webProOrderState,
   webProPaidUntil,
+  webProAccountCode,
   webProPaymentHelpDraft,
   webProPayStep,
   webProPrice,
@@ -516,7 +517,7 @@ function PayView({
               <WhatsAppLink
                 className="gold-button"
                 data-look="outline"
-                {...webProPaymentHelpDraft(phone, lang, session.account_id, question)}
+                {...webProPaymentHelpDraft(phone, lang, webProAccountCode(session), question)}
               >
                 <WhatsAppGlyph /> {c.askYes}
               </WhatsAppLink>
@@ -571,7 +572,7 @@ function PayView({
         <WhatsAppLink
           className="gold-button"
           data-look={status.checkout_ready ? "outline" : undefined}
-          {...webProSalesDraft(phone, plan, active, lang, session.account_id)}
+          {...webProSalesDraft(phone, plan, active, lang, webProAccountCode(session))}
         >
           <WhatsAppGlyph /> {c.whatsapp}
         </WhatsAppLink>
@@ -732,7 +733,7 @@ export function GoldPage({ session, returnPath }: { session: WebSession; returnP
       {text}
     </h1>
   );
-  const help = webProPaymentHelpDraft(phone, lang, session.account_id, order);
+  const help = webProPaymentHelpDraft(phone, lang, webProAccountCode(session), order);
   const recent = !!order && Date.now() - Date.parse(order.created_at) < 3 * DAY;
   const orderState = order && status ? webProOrderState(order, status.checkout_hosts) : null;
   const notice =

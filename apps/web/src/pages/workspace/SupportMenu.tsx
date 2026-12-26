@@ -64,12 +64,12 @@ const copy = {
 } as const;
 
 /** The words that wait in WhatsApp. The person reads them before sending. */
-export function supportText(topic: SupportTopic, lang: Lang, path: string, accountID: string) {
+export function supportText(topic: SupportTopic, lang: Lang, path: string, code: string) {
   const c = copy[lang];
   const lines: string[] = [c[topic][1]];
   // An answer starts with where it happened and to whom.
   if (topic === "problem") lines.push(`${c.page}kaata.af${path}`);
-  if (topic === "problem" || topic === "gold") lines.push(webProAccountLine(accountID, lang));
+  if (topic === "problem" || topic === "gold") lines.push(webProAccountLine(code, lang));
   // They go on writing below.
   return lines.join("\n") + "\n";
 }
@@ -84,11 +84,12 @@ const shownNumber = WEB_PRO_CONTACT.replace(/^(\+93)(\d\d)(\d{3})(\d{4})$/, "$1 
 
 /** Help from a person. The rail has it on a computer, the page's bar on a phone. */
 export function SupportMenu({
-  accountID,
+  code,
   bar,
   onNavigate,
 }: {
-  accountID: string;
+  // What we find the account by (webProAccountCode).
+  code: string;
   bar?: boolean;
   onNavigate?: () => void;
 }) {
@@ -149,7 +150,7 @@ export function SupportMenu({
           <ContactLink
             key={topic}
             className="nav-menu-row"
-            text={supportText(topic, lang, pathname, accountID)}
+            text={supportText(topic, lang, pathname, code)}
             onClick={panel.leave}
           >
             <Icon />

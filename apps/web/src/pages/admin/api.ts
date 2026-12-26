@@ -212,6 +212,8 @@ export type UserKaata = {
 export type UserRow = {
   billing_unavailable?: boolean;
   account_id: string;
+  // The account ID people see in their settings. Absent on an older server.
+  account_number?: string;
   name: string;
   email: string;
   locale: string;
@@ -398,7 +400,8 @@ export type GoldSalesContact = {
 };
 
 const GOLD_SALES_CONTACT_PATH = "/v1/admin/pro/sales-contact";
-export const goldSalesContactKey = (token: string) => ["admin", "gold-sales-contact", token] as const;
+export const goldSalesContactKey = (token: string) =>
+  ["admin", "gold-sales-contact", token] as const;
 export const goldSalesPhone = /^\+[1-9][0-9]{7,14}$/;
 
 function readGoldSalesContact(data: GoldSalesContact) {
@@ -414,7 +417,9 @@ function readGoldSalesContact(data: GoldSalesContact) {
 }
 
 export async function getGoldSalesContact(token: string, signal?: AbortSignal) {
-  return readGoldSalesContact(await fetchAdmin<GoldSalesContact>(GOLD_SALES_CONTACT_PATH, token, { signal }));
+  return readGoldSalesContact(
+    await fetchAdmin<GoldSalesContact>(GOLD_SALES_CONTACT_PATH, token, { signal }),
+  );
 }
 
 export async function saveGoldSalesContact(token: string, next: GoldSalesContact) {

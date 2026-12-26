@@ -306,6 +306,8 @@ func main() {
 	}
 	syncSvc.StartCreditPush(ctx, cfg.TabPushEnabled, cfg.ExpoAccessToken)
 	syncH := syncapi.NewHandler(syncSvc)
+	// A session that is signed out from another device loses its open socket too.
+	authH.SetLiveSessions(syncSvc)
 	tabsSvc.SetCreditBalanceReader(syncapi.CreditBalance)
 	tabsSvc.SetGroupCurrencyHistoryReader(syncapi.HasCurrencyHistory)
 	tabsSvc.SetGroupSourceLatestRecordedAtReader(syncapi.GroupSourceLatestRecordedAt)
@@ -639,6 +641,7 @@ func main() {
 		// email-only accounts, the account name.
 		pr.Get("/v1/account/me", authH.AccountMe)
 		pr.With(httpx.RateLimitPerAccount(60, time.Minute)).Get("/v1/account/devices", authH.AccountDevices)
+		pr.With(httpx.RateLimitPerAccount(60, emailWindow)).Post("/v1/account/devices/sign-out", authH.SignOutDevices)
 		pr.With(httpx.RateLimitPerAccount(20, time.Hour)).Put("/v1/account/discovery", authH.SetDiscovery)
 		pr.With(httpx.RateLimitPerAccount(60, time.Minute), httpx.RateLimitPerIP(600, time.Minute)).Get("/v1/people/search", authH.SearchPeople)
 		pr.With(httpx.RateLimitPerAccount(60, time.Minute)).Get("/v1/people/profiles/{account_id}", authH.PeopleProfile)

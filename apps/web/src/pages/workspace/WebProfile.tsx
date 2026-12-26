@@ -23,6 +23,8 @@ import { createWebActivity } from "../../lib/web-activity";
 import type { WebProfile } from "../../lib/web-profile";
 import { createWebProfileFlow, type WebProfileFlow } from "../../lib/web-profile-flow";
 import type { AccountSettingsSection } from "../../lib/web-routes";
+import { AccountNumberCard, DeleteAccountCard, UsernameCard } from "./AccountGeneral";
+import { AccountSessions } from "./AccountSessions";
 import { AppearanceCards } from "./AppearanceChoice";
 import { webProfileCopy } from "./web-profile-copy";
 import { WebDiscoverySetting } from "./WebDiscoverySetting";
@@ -187,48 +189,32 @@ export function WebProfilePanel({
   }
 
   if (section === "preferences") return <ProfilePreferences />;
+  if (section === "security")
+    return (
+      <div className="settings-card-stack">
+        <AccountSessions session={flow.session} online={online} />
+      </div>
+    );
   if (!profile)
     return <ProfileLoad loading={loading} failed={failed} online={online} onRetry={flow.load} />;
   return (
     <div className="web-profile-settings">
       <ProfileForm profile={profile} online={online} onSave={save} inline />
+      {profile.username !== undefined && (
+        <UsernameCard
+          session={flow.session}
+          online={online}
+          username={profile.username}
+          onSaved={(username) => flow.update({ username })}
+        />
+      )}
+      {profile.account_number && <AccountNumberCard number={profile.account_number} />}
       <div className="settings-card">
         <div className="settings-card-body">
           <WebDiscoverySetting session={flow.session} online={online} disabled={false} standalone />
         </div>
       </div>
-      <SignInDetails email={flow.session.user.email} username={flow.session.user.username} />
-    </div>
-  );
-}
-
-function SignInDetails({ email, username }: { email?: string; username?: string }) {
-  const { lang } = useI18n();
-  const c = webProfileCopy[lang];
-  if (!email && !username) return null;
-  return (
-    <div className="settings-card">
-      <div className="settings-card-body">
-        <h2>{c.signInDetails}</h2>
-        <dl className="web-profile-account-identifiers">
-          {email && (
-            <div>
-              <dt>{c.email}</dt>
-              <dd>
-                <bdi dir="ltr">{email}</bdi>
-              </dd>
-            </div>
-          )}
-          {username && (
-            <div>
-              <dt>{c.username}</dt>
-              <dd>
-                <bdi>{username}</bdi>
-              </dd>
-            </div>
-          )}
-        </dl>
-      </div>
+      <DeleteAccountCard session={flow.session} online={online} />
     </div>
   );
 }

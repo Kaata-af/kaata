@@ -30,6 +30,11 @@ type SwitchOptions struct {
 	// Nonce binds a browser provider token to the locally pending sign-in.
 	// Checked against verified provider claims before entering the shared tail.
 	Nonce string
+	// BrowserID is a random number one browser keeps and UserAgent the header it
+	// sends. They only name a web session in the account's list of devices and
+	// let it replace that browser's earlier session; they prove nothing.
+	BrowserID string
+	UserAgent string
 }
 
 // DifferentAccountError: the sign-in resolved another account than the one
@@ -125,7 +130,9 @@ type tailAccount struct {
 //     install's cached verdicts;
 //  6. bind the install, upsert the credential with a fresh session epoch (so
 //     older JWTs of this install stop authorizing), register or read the
-//     default kaata, commit and sign the session.
+//     default kaata, commit and sign the session;
+//  7. one session per browser and account: a browser gets a new install id with
+//     every sign-in, so its earlier session of this account ends here.
 //
 // The caller fills the provider-specific fields of result.User.
 func (s *Service) completeSignIn(ctx context.Context, tx pgx.Tx, t signInTail) (GoogleSignInResult, tailAccount, error) {
@@ -179,6 +186,7 @@ func (s *Service) completeSignIn(ctx context.Context, tx pgx.Tx, t signInTail) (
 		self_name=CASE WHEN platform='web' AND account_id IS DISTINCT FROM $2::uuid THEN NULL ELSE self_name END,
 		self_phone=CASE WHEN platform='web' AND account_id IS DISTINCT FROM $2::uuid THEN NULL ELSE self_phone END,
 		shop_name=CASE WHEN platform='web' AND account_id IS DISTINCT FROM $2::uuid THEN NULL ELSE shop_name END,
+		browser_key=CASE WHEN account_id IS DISTINCT FROM $2::uuid THEN NULL ELSE browser_key END,
 		account_id = $2::uuid WHERE install_id = $1`,
 		t.installID, t.accountID); err != nil {
 		return GoogleSignInResult{}, tailAccount{}, fmt.Errorf("set install account_id: %w", err)
@@ -186,8 +194,8 @@ func (s *Service) completeSignIn(ctx context.Context, tx pgx.Tx, t signInTail) (
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO auth_credentials (
 			install_id, provider, provider_sub, account_id,
-			email, name, picture_url, revoked_at, last_used_at, session_epoch
-		) VALUES ($1, $2, $3, $4::uuid, $5, $6, $7, NULL, NOW(), $8)
+			email, name, picture_url, revoked_at, last_used_at, session_epoch, expires_at
+		) VALUES ($1, $2, $3, $4::uuid, $5, $6, $7, NULL, NOW(), $8, $9)
 		ON CONFLICT (install_id, provider) DO UPDATE
 		SET provider_sub  = EXCLUDED.provider_sub,
 		    account_id    = EXCLUDED.account_id,
@@ -196,9 +204,20 @@ func (s *Service) completeSignIn(ctx context.Context, tx pgx.Tx, t signInTail) (
 		    picture_url   = COALESCE(NULLIF(EXCLUDED.picture_url, ''), auth_credentials.picture_url),
 		    revoked_at    = NULL,
 		    last_used_at  = NOW(),
-		    session_epoch = EXCLUDED.session_epoch
-	`, t.installID, t.provider, t.providerSub, t.accountID, t.credEmail, t.credName, t.credPicture, epoch); err != nil {
+		    session_epoch = EXCLUDED.session_epoch,
+		    expires_at    = EXCLUDED.expires_at
+	`, t.installID, t.provider, t.providerSub, t.accountID, t.credEmail, t.credName, t.credPicture, epoch,
+		time.Now().Add(SessionLifetime)); err != nil {
 		return GoogleSignInResult{}, tailAccount{}, fmt.Errorf("upsert auth credential: %w", err)
+	}
+	var replaced []string
+	if t.sw.Platform == "web" {
+		if err := nameBrowser(ctx, tx, t.installID, s.browserKey(t.accountID, t.sw.BrowserID), t.sw.UserAgent); err != nil {
+			return GoogleSignInResult{}, tailAccount{}, err
+		}
+		if replaced, err = endEarlierBrowserSessions(ctx, tx, t.accountID, t.installID); err != nil {
+			return GoogleSignInResult{}, tailAccount{}, err
+		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE accounts SET last_login_at = NOW() WHERE id = $1::uuid`, t.accountID); err != nil {
 		return GoogleSignInResult{}, tailAccount{}, fmt.Errorf("touch last login: %w", err)
@@ -220,6 +239,7 @@ func (s *Service) completeSignIn(ctx context.Context, tx pgx.Tx, t signInTail) (
 		AccountID:         t.accountID,
 		DefaultVaultID:    defaultVaultID,
 		DeletionCancelled: cancelledDeletion,
+		replaced:          replaced,
 		User: User{
 			Phone:       acct.phone,
 			Username:    acct.username,

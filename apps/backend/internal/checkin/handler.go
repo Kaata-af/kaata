@@ -91,7 +91,7 @@ func (h *Handler) CheckIn(w http.ResponseWriter, r *http.Request) {
 				// deletion/sign-out. Recheck the credential before renewal.
 				if revoked, err := h.authSvc.CheckCredentialRevoked(ctx, claims.InstallID, claims.Provider, claims.AccountID,
 					claims.Epoch); err == nil && !revoked {
-					if newJWT, err := h.authSvc.IssueRefreshJWT(claims); err == nil {
+					if newJWT, err := h.authSvc.IssueRefreshJWT(ctx, claims); err == nil {
 						resp.SessionJWTRefresh = &newJWT
 					}
 				}

@@ -543,7 +543,7 @@ func TestSessionEpochs(t *testing.T) {
 		t.Fatal("a password change keeps the current session")
 	}
 	// A check-in refresh keeps the epoch.
-	refreshed, err := svc.IssueRefreshJWT(c3)
+	refreshed, err := svc.IssueRefreshJWT(ctx, c3)
 	if err != nil {
 		t.Fatal(err)
 	}

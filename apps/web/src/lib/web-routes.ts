@@ -63,6 +63,7 @@ export const BOOK_SETTINGS_PATHS = {
 
 export const ACCOUNT_SETTINGS_PATHS = {
   general: "/app/account",
+  security: "/app/account/security",
   preferences: "/app/account/preferences",
 } as const;
 

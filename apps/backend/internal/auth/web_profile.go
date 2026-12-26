@@ -19,11 +19,13 @@ import (
 // profile. A provider name may prefill the form, but needs confirmation before
 // it completes setup. Native self profiles already supply that confirmation.
 type WebProfile struct {
-	Name         string `json:"name"`
-	Phone        string `json:"phone"`
-	ShopName     string `json:"shop_name"`
-	NeedsSetup   bool   `json:"needs_setup"`
-	HasOnboarded bool   `json:"has_onboarded"`
+	AccountNumber string `json:"account_number"`
+	Username      string `json:"username"`
+	Name          string `json:"name"`
+	Phone         string `json:"phone"`
+	ShopName      string `json:"shop_name"`
+	NeedsSetup    bool   `json:"needs_setup"`
+	HasOnboarded  bool   `json:"has_onboarded"`
 }
 
 type ownProfileState struct {
@@ -101,18 +103,18 @@ func readOwnWebProfiles(ctx context.Context, tx pgx.Tx, accountIDs, installIDs, 
 		return out, nil
 	}
 	states := make(map[string]*ownProfileState, len(accountIDs))
-	rows, err := tx.Query(ctx, `SELECT id::text, COALESCE(display_name,''), COALESCE(name,''), COALESCE(phone_e164,'')
+	rows, err := tx.Query(ctx, `SELECT id::text, account_number::text, COALESCE(username,''), COALESCE(display_name,''), COALESCE(name,''), COALESCE(phone_e164,'')
 		FROM accounts WHERE id=ANY($1::uuid[]) AND disabled_at IS NULL AND pending_delete_at IS NULL`, accountIDs)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var id, explicit, provider, phone string
-		if err := rows.Scan(&id, &explicit, &provider, &phone); err != nil {
+		state := &ownProfileState{}
+		if err := rows.Scan(&id, &state.AccountNumber, &state.Username, &explicit, &provider, &phone); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		state := &ownProfileState{}
 		if name, valid := validWebProfileName(explicit); valid {
 			state.Name, state.confirmedName = name, true
 		} else if name, valid := validWebProfileName(provider); valid {

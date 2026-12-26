@@ -2,6 +2,7 @@ import {
   getWebSession,
   refreshWebSession,
   WEB_SESSION_EVENT,
+  webBrowserID,
   webRequest,
   type WebSession,
 } from "./web-auth";
@@ -38,7 +39,7 @@ export function createWebActivity({
     request: (language, signal) =>
       webRequest("/v1/account/web-activity", {
         method: "POST",
-        body: JSON.stringify({ locale: language }),
+        body: JSON.stringify({ locale: language, browser_id: webBrowserID() }),
         signal,
       }),
     refreshSession: refreshWebSession,

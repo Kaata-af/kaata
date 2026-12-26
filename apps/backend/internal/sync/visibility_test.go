@@ -88,7 +88,7 @@ func TestLimitedClerkCannotReadRawLedgerOrWriteAsAnotherDevice(t *testing.T) {
 	if _, err := f.svc.PullEvents(ctx, pull); err != nil {
 		t.Fatal(err)
 	}
-	sub, err := f.svc.live.subscribe(clerk, []string{f.vaultID, liveAccountKey(clerk)})
+	sub, err := f.svc.live.subscribe(clerk, "", []string{f.vaultID, liveAccountKey(clerk)})
 	if err != nil {
 		t.Fatal(err)
 	}

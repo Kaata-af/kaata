@@ -4,9 +4,9 @@ import "testing"
 
 func TestLiveMembershipReachesNewAccountAndDeduplicatesKnownVault(t *testing.T) {
 	b := newLiveBroker()
-	newMember, _ := b.subscribe("new", []string{liveAccountKey("new")})
-	existing, _ := b.subscribe("owner", []string{"book", liveAccountKey("owner")})
-	unrelated, _ := b.subscribe("unrelated", []string{liveAccountKey("unrelated")})
+	newMember, _ := b.subscribe("new", "", []string{liveAccountKey("new")})
+	existing, _ := b.subscribe("owner", "", []string{"book", liveAccountKey("owner")})
+	unrelated, _ := b.subscribe("unrelated", "", []string{liveAccountKey("unrelated")})
 	b.notifyMembership("book", "new")
 	for _, sub := range []*liveSub{newMember, existing} {
 		if len(sub.ch) != 1 {

@@ -1,3 +1,4 @@
+import { shownAccountNumber } from "../../lib/web-account";
 import type { InstallRow, UserRow } from "./api";
 import { fmtDateTime, fmtInt } from "./ui";
 import { platformLabel, platformsLabel } from "./platforms";
@@ -18,7 +19,10 @@ export function AccountDetail(props: { u: UserRow }) {
   return (
     <div className="min-w-0 max-w-full">
       <dl className="grid min-w-0 grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
-        <DetailItem label="Account ID" value={u.account_id} />
+        {u.account_number ? (
+          <DetailItem label="Account ID" value={shownAccountNumber(u.account_number)} />
+        ) : null}
+        <DetailItem label="Internal ID" value={u.account_id} />
         <DetailItem label="Account name" value={u.name} />
         <DetailItem label="Account created" value={fmtDateTime(u.created_at)} />
         <DetailItem label="Last sign-in" value={fmtDateTime(u.last_login_at)} />

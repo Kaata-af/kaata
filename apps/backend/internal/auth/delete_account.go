@@ -207,7 +207,8 @@ func (s *Service) hardDeleteAccount(ctx context.Context, accountID string, expir
 	}
 	if _, err := tx.Exec(ctx, `UPDATE installs
 		SET account_id = NULL, self_name = NULL, self_phone = NULL, shop_name = NULL,
-		    device_id_hash = NULL, device_id_kind = NULL
+		    device_id_hash = NULL, device_id_kind = NULL,
+		    browser = NULL, system = NULL, device_model = NULL, browser_key = NULL
 		WHERE install_id = ANY($1::uuid[])`, retiredIDs); err != nil {
 		return fmt.Errorf("clear installation identity: %w", err)
 	}

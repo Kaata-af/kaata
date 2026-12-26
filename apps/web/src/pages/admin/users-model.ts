@@ -319,6 +319,7 @@ function matchesSearch(row: UserListRow, search: string): boolean {
   if (/^[+\d\s()\-]+$/.test(query)) {
     const digits = query.replace(/\D/g, "");
     if (digits && compactPhone.includes(digits)) return true;
+    if (digits && row.account?.account_number === digits) return true;
     const international = digits.startsWith("00")
       ? digits.slice(2)
       : digits.length === 10 && digits.startsWith("0")
@@ -326,6 +327,8 @@ function matchesSearch(row: UserListRow, search: string): boolean {
         : digits;
     if (international && compactPhone === international) return true;
   }
+  // Support messages from before the account ID carry the start of this one.
+  if (query.length >= 8 && row.account?.account_id.startsWith(query)) return true;
   // Every word must appear in the profile, allowing “Ahmad grocery”.
   return query.split(/\s+/).every((word) => fields.some((field) => field.includes(word)));
 }

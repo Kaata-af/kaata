@@ -15,6 +15,7 @@ import (
 type Handler struct {
 	svc           *Service
 	authenticator *SessionAuthenticator
+	live          LiveSessions
 	// publicAPIBaseURL: the backend's own public origin (cfg.PublicAPIBaseURL),
 	// used by the Apple web-flow trampoline to build the absolute redirect_uri
 	// Apple posts back to. Empty → derived from the request host.
@@ -41,6 +42,28 @@ func (h *Handler) SetAuthenticator(a *SessionAuthenticator) {
 	h.authenticator = a
 }
 
+// LiveSessions closes the open connections of sessions that were just ended.
+// A live socket outlasts the request that authorized it, so without this a
+// signed-out device only notices on its next request. sync.Service implements
+// it; auth cannot import sync.
+type LiveSessions interface {
+	EndLive(accountID string, ended func(installID string) bool)
+}
+
+// SetLiveSessions wires the live socket broker.
+func (h *Handler) SetLiveSessions(l LiveSessions) { h.live = l }
+
+// sessionsEnded makes ended sessions stop at once: their cached verdicts go
+// first, so a socket that reconnects is refused.
+func (h *Handler) sessionsEnded(accountID string, ended func(installID string) bool) {
+	if h.authenticator != nil {
+		h.authenticator.InvalidateAccount(accountID)
+	}
+	if h.live != nil {
+		h.live.EndLive(accountID, ended)
+	}
+}
+
 type googleSignInRequest struct {
 	InstallID                string                    `json:"install_id"`
 	Platform                 string                    `json:"platform,omitempty"`
@@ -51,6 +74,7 @@ type googleSignInRequest struct {
 	// chose to switch away from it (409 different_account otherwise).
 	CurrentAccountID string `json:"current_account_id,omitempty"`
 	AllowSwitch      bool   `json:"allow_switch,omitempty"`
+	BrowserID        string `json:"browser_id,omitempty"`
 }
 
 // GoogleSignIn — POST /v1/auth/google (PUBLIC).
@@ -84,7 +108,8 @@ func (h *Handler) GoogleSignIn(w http.ResponseWriter, r *http.Request) {
 	}
 
 	result, err := h.svc.SignInWithGoogle(r.Context(), req.InstallID, req.IDToken, req.PendingVaultRegistration,
-		SwitchOptions{CurrentAccountID: req.CurrentAccountID, AllowSwitch: req.AllowSwitch, Platform: req.Platform, Nonce: req.Nonce})
+		SwitchOptions{CurrentAccountID: req.CurrentAccountID, AllowSwitch: req.AllowSwitch, Platform: req.Platform, Nonce: req.Nonce,
+			BrowserID: req.BrowserID, UserAgent: r.UserAgent()})
 	if err != nil {
 		if writeSignInRefusal(w, err) {
 			return
@@ -132,14 +157,7 @@ func (h *Handler) GoogleSignIn(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	// The sign-in replaced every other credential of this install, so drop
-	// every cached verdict for it: a fresh session must not be 401'd for up to
-	// 60s by a verdict cached against a prior JWT, and a replaced one must not
-	// keep authorizing.
-	if h.authenticator != nil {
-		h.authenticator.InvalidateInstall(req.InstallID)
-	}
-	httpx.JSON(w, http.StatusOK, result)
+	h.signedIn(w, req.InstallID, result)
 }
 
 type appleSignInRequest struct {
@@ -150,6 +168,7 @@ type appleSignInRequest struct {
 	DisplayName      string `json:"display_name,omitempty"`
 	CurrentAccountID string `json:"current_account_id,omitempty"`
 	AllowSwitch      bool   `json:"allow_switch,omitempty"`
+	BrowserID        string `json:"browser_id,omitempty"`
 }
 
 // AppleSignIn — POST /v1/auth/apple (PUBLIC).
@@ -173,7 +192,8 @@ func (h *Handler) AppleSignIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := h.svc.SignInWithApple(r.Context(), req.InstallID, req.IDToken, req.DisplayName,
-		SwitchOptions{CurrentAccountID: req.CurrentAccountID, AllowSwitch: req.AllowSwitch, Platform: req.Platform, Nonce: req.Nonce})
+		SwitchOptions{CurrentAccountID: req.CurrentAccountID, AllowSwitch: req.AllowSwitch, Platform: req.Platform, Nonce: req.Nonce,
+			BrowserID: req.BrowserID, UserAgent: r.UserAgent()})
 	if err != nil {
 		if writeSignInRefusal(w, err) {
 			return
@@ -188,14 +208,7 @@ func (h *Handler) AppleSignIn(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusUnauthorized, "apple sign-in failed")
 		return
 	}
-	// Drop any cached "revoked" verdict for this (install, provider): a stale
-	// JWT presented moments before this sign-in (e.g. a background check-in
-	// after sign-out) poisons the 60s LRU, and without this purge the FRESH
-	// session 401s "session has been revoked" on the immediate restore probe.
-	if h.authenticator != nil {
-		h.authenticator.InvalidateInstall(req.InstallID)
-	}
-	httpx.JSON(w, http.StatusOK, result)
+	h.signedIn(w, req.InstallID, result)
 }
 
 type updatePhoneRequest struct {

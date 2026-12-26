@@ -918,7 +918,7 @@ func (s *Service) ChangePassword(ctx context.Context, sess *SessionClaims, curre
 				return "", err
 			}
 			if same {
-				return s.reissueSession(ctx, s.pool, sess)
+				return s.renewSession(ctx, s.pool, sess)
 			}
 		}
 		return "", ErrWrongPassword
@@ -959,7 +959,7 @@ func (s *Service) ChangePassword(ctx context.Context, sess *SessionClaims, curre
 		accountID, installID); err != nil {
 		return "", fmt.Errorf("sign out other installs: %w", err)
 	}
-	sessionJWT, err := s.reissueSession(ctx, tx, sess)
+	sessionJWT, err := s.renewSession(ctx, tx, sess)
 	if err != nil {
 		return "", err
 	}
@@ -974,23 +974,6 @@ func (s *Service) ChangePassword(ctx context.Context, sess *SessionClaims, curre
 		log.Printf("auth/email: clearing a password-change throttle failed: %v", err)
 	}
 	return sessionJWT, nil
-}
-
-// reissueSession signs a fresh JWT for the same session (same epoch) after
-// checking that its credential is still the live one.
-func (s *Service) reissueSession(ctx context.Context, q queryRower, sess *SessionClaims) (string, error) {
-	var epoch int64
-	err := q.QueryRow(ctx, `
-		SELECT session_epoch FROM auth_credentials
-		WHERE install_id = $1 AND provider = $2 AND account_id = $3::uuid AND revoked_at IS NULL
-	`, sess.InstallID, sess.Provider, sess.AccountID).Scan(&epoch)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && epoch != sess.Epoch) {
-		return "", ErrSessionRevoked
-	}
-	if err != nil {
-		return "", fmt.Errorf("read session: %w", err)
-	}
-	return SignSessionEpoch(s.sessionSecret, sess.AccountID, sess.InstallID, sess.Provider, sess.ProviderSub, epoch)
 }
 
 // RemovePassword removes the password, the 'email' identity and every
@@ -1155,6 +1138,8 @@ func sanitizeDisplayName(raw string) string {
 // AccountMe is GET /v1/account/me. SetupEmail is the address a first
 // password's code goes to; empty when the user must name one.
 type AccountMe struct {
+	// Number is the account ID people see: eight digits, the same for ever.
+	Number           string   `json:"account_number"`
 	Email            string   `json:"email"`
 	LoginEmail       string   `json:"login_email,omitempty"`
 	Username         string   `json:"username,omitempty"`
@@ -1173,12 +1158,12 @@ func (s *Service) AccountMe(ctx context.Context, accountID string) (AccountMe, e
 	var me AccountMe
 	var login *string
 	err := s.pool.QueryRow(ctx, `
-		SELECT COALESCE(a.email, ''), COALESCE(a.username, ''), COALESCE(a.display_name, a.name, ''),
+		SELECT a.account_number::text, COALESCE(a.email, ''), COALESCE(a.username, ''), COALESCE(a.display_name, a.name, ''),
 		       COALESCE(a.display_name, '') <> '', p.login_email,
 		       ARRAY(SELECT DISTINCT provider FROM account_identities WHERE account_id = a.id ORDER BY provider), a.discovery_enabled
 		FROM accounts a LEFT JOIN account_passwords p ON p.account_id = a.id
 		WHERE a.id = $1::uuid
-	`, accountID).Scan(&me.Email, &me.Username, &me.Name, &me.NameExplicit, &login, &me.Providers, &me.DiscoveryEnabled)
+	`, accountID).Scan(&me.Number, &me.Email, &me.Username, &me.Name, &me.NameExplicit, &login, &me.Providers, &me.DiscoveryEnabled)
 	if err != nil {
 		return AccountMe{}, fmt.Errorf("read account: %w", err)
 	}

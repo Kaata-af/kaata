@@ -33,7 +33,7 @@ func TestWebActivityUpdatesExistingBrowserWithoutCreatingInstallOrMobileUsage(t 
 	}
 	reportedDays := map[string]struct{}{}
 	for range 2 {
-		if err := svc.RecordWebActivity(t.Context(), claims, "ps"); err != nil {
+		if err := svc.RecordWebActivity(t.Context(), claims, WebPresence{Locale: "ps"}); err != nil {
 			t.Fatal(err)
 		}
 		var day string
@@ -83,7 +83,7 @@ func TestWebActivityNeverRelabelsKnownMobilePlatform(t *testing.T) {
 		last_seen_at=NOW()-INTERVAL '2 days',app_locale='fa' WHERE install_id=$1`, install); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.RecordWebActivity(t.Context(), sessionOf(t, result), "ps"); err != nil {
+	if err := svc.RecordWebActivity(t.Context(), sessionOf(t, result), WebPresence{Locale: "ps"}); err != nil {
 		t.Fatal(err)
 	}
 	var unchanged bool
@@ -105,7 +105,7 @@ func TestWebActivityRollsBackWhenHistoryWriteFails(t *testing.T) {
 		ALTER TABLE web_workspace_days ADD CONSTRAINT reject_heartbeat CHECK (false);`); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.RecordWebActivity(ctx, sessionOf(t, result), "en"); err == nil {
+	if err := svc.RecordWebActivity(ctx, sessionOf(t, result), WebPresence{Locale: "en"}); err == nil {
 		t.Fatal("a failed history write was treated as a successful heartbeat")
 	}
 	var unchanged bool
@@ -148,7 +148,7 @@ func TestWebActivityRejectsRevokedReboundRetiredAndPendingSessions(t *testing.T)
 			if _, err := pool.Exec(t.Context(), `UPDATE installs SET last_seen_at=NOW()-INTERVAL '2 days' WHERE install_id=$1`, install); err != nil {
 				t.Fatal(err)
 			}
-			if err := svc.RecordWebActivity(t.Context(), claims, "en"); !errors.Is(err, ErrSessionRevoked) {
+			if err := svc.RecordWebActivity(t.Context(), claims, WebPresence{Locale: "en"}); !errors.Is(err, ErrSessionRevoked) {
 				t.Fatalf("expected ended session, got %v", err)
 			}
 			req := httptest.NewRequest(http.MethodPost, "/v1/account/web-activity", strings.NewReader(`{"locale":"en"}`))

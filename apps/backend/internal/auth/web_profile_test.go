@@ -57,7 +57,7 @@ func TestWebProfileRequiresConfirmedIdentityAndAcceptedBook(t *testing.T) {
 		t.Fatalf("saved identity=%+v err=%v", profile, err)
 	}
 	seedVaultOwnedBy(t, pool, claims.AccountID)
-	if err := svc.RecordWebActivity(t.Context(), claims, "fa"); err != nil {
+	if err := svc.RecordWebActivity(t.Context(), claims, WebPresence{Locale: "fa"}); err != nil {
 		t.Fatal(err)
 	}
 	profile, err = svc.WebProfile(t.Context(), claims)
@@ -99,7 +99,7 @@ func TestWebProfileReusesOwnNativeIdentityWithoutChangingPhoneTelemetry(t *testi
 	if err != nil || profile.Name != "My Kaata Name" || profile.Phone != "+93700000001" || profile.ShopName != "My Shop" || profile.NeedsSetup || !profile.HasOnboarded {
 		t.Fatalf("native profile=%+v err=%v", profile, err)
 	}
-	if err := svc.RecordWebActivity(t.Context(), claims, "ps"); err != nil {
+	if err := svc.RecordWebActivity(t.Context(), claims, WebPresence{Locale: "ps"}); err != nil {
 		t.Fatal(err)
 	}
 	var untouched bool

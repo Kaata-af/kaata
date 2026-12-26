@@ -71,8 +71,9 @@ export function Privacy() {
               derived on your phone from Android ID or the iPhone vendor ID. We receive the hash,
               not the original identifier, and use it to estimate how many devices installations
               represent, including repeat installations. This identifier can change after a reset or
-              reinstall and may be associated with your account when you sign in. It is not an
-              advertising identifier and is not used to sign you in or restore your ledger.
+              reinstall and may be associated with your account when you sign in, where it lets us
+              show a reinstalled phone once in your list of devices. It is not an advertising
+              identifier and is not used to sign you in or restore your ledger.
             </li>
             <li>
               <strong>App version, platform, and usage counters</strong> (e.g. how many entries you
@@ -126,6 +127,19 @@ export function Privacy() {
               enter in the app is used as your account name.
             </li>
             <li>
+              Every account has an <strong>account ID</strong>, a random number of eight digits that
+              you can give to other people or to us when you ask for help. It says nothing about you
+              and opens nothing.
+            </li>
+            <li>
+              We keep a <strong>list of the devices signed in to your account</strong> so that you
+              can check it and sign any of them out: the kind of device, a phone’s model and app
+              version, or a browser’s name and system, how you signed in, and when the device was
+              last used. To recognize the same browser at its next sign-in, the web app stores a
+              random number in it. We keep only a keyed hash of that number. Account deletion
+              removes this list.
+            </li>
+            <li>
               Your <strong>ledger is backed up to our server</strong> so you can restore it on a new
               phone. This backup includes customer and supplier{" "}
               <strong>names, phone numbers, debt amounts, and notes</strong>, stored in transit over
@@ -156,13 +170,13 @@ export function Privacy() {
             People discovery is on by default for existing and new Kaata accounts. With{" "}
             <strong>Let people find me</strong> enabled in Account settings, signed-in Kaata users
             can search for your account name and username and send you an invitation inside Kaata.
-            Someone who already knows your full phone number can also use it to find you. Search
-            results and people profiles do not reveal your phone number, email address or ledger. A
-            people profile can show your Kaata name, username and profile picture. You can turn
-            discovery off at any time to hide from people who are not your friends. Existing friends
-            can still find you by name or username. Ninja mode uses no account and does not make
-            your local profile searchable. If you later sign in, your account's discovery setting
-            applies.
+            Someone who already knows your full phone number or your account ID can also use it to
+            find you. Search results and people profiles do not reveal your phone number, email
+            address or ledger. A people profile can show your Kaata name, username and profile
+            picture. You can turn discovery off at any time to hide from people who are not your
+            friends. Existing friends can still find you by name or username. Ninja mode uses no
+            account and does not make your local profile searchable. If you later sign in, your
+            account's discovery setting applies.
           </p>
           <p>
             We keep your subscription status and payment details out of the directory. Your
@@ -307,10 +321,10 @@ export function Privacy() {
           </p>
           <p>
             You can also write to us on WhatsApp. When you open the chat, WhatsApp receives a
-            prepared message with your selected period, the price and the first eight characters of
-            your account ID. If you ask about a payment, the message has its order reference too.
-            You can edit the message and choose whether to send it. We use the payment details you
-            share to verify your payment and activate Gold on your account.
+            prepared message with your selected period, the price and your account ID. If you ask
+            about a payment, the message has its order reference too. You can edit the message and
+            choose whether to send it. We use the payment details you share to verify your payment
+            and activate Gold on your account.
           </p>
           <p>
             Some versions of the phone app check your store account’s country for checkout
@@ -332,9 +346,9 @@ export function Privacy() {
           <p>
             The Help button in Kaata web opens our WhatsApp chat with a prepared message. If you
             tell us that something doesn’t work, the message has the address of the page you are on
-            and the first eight characters of your account ID. If you ask about Gold, it has those
-            eight characters. Nothing from your ledger is in it. When you open the chat, WhatsApp
-            receives the message. You can edit it and choose whether to send it.
+            and your account ID. If you ask about Gold, it has your account ID. Nothing from your
+            ledger is in it. When you open the chat, WhatsApp receives the message. You can edit it
+            and choose whether to send it.
           </p>
         </Section>
 
