@@ -1,10 +1,5 @@
 import * as Tooltip from "@radix-ui/react-tooltip";
-import {
-  ChevronLeft,
-  Settings2,
-  UserRoundSearch,
-  type LucideIcon,
-} from "lucide-react";
+import { ChevronLeft, Settings2, UserRoundSearch, type LucideIcon } from "lucide-react";
 import {
   useEffect,
   useLayoutEffect,
