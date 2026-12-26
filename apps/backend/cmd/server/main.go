@@ -728,6 +728,7 @@ func main() {
 		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get(transactions, syncH.BookTransactions)
 		pr.With(httpx.RateLimitPerAccount(300, time.Minute)).Put(transactions+"/{id}", syncH.BookTransactions)
 		pr.With(httpx.RateLimitPerAccount(300, time.Minute)).Put(transactions+"/{id}/bill", syncH.LinkedBill)
+		pr.With(httpx.RateLimitPerAccount(300, time.Minute)).Post(transactions+"/checkouts/{checkout_id}", syncH.BookCheckout)
 		const cashbook = "/v1/vaults/{vault_id}/cashbook"
 		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get(cashbook, syncH.Cashbook)
 		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get("/v1/vaults/{vault_id}/hawalas", syncH.Hawalas)

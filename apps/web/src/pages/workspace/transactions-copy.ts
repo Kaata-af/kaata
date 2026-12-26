@@ -63,6 +63,8 @@ const en = {
   tryOther: "Try another currency, period or search.",
   deleteTitle: "Delete this transaction?",
   deleteHint: "This removes the transaction from every device using this kaata.",
+  deleteBillPartTitle: "Delete this part of the bill?",
+  deleteBillPartHint: "This removes the items and payment shown above from the bill.",
   loadError: "Couldn’t load transactions. Refresh to try again.",
   uncertain:
     "We couldn’t confirm this save. Retry here or check your history before adding it again.",
@@ -72,6 +74,7 @@ const en = {
   hintPlain: "Record sales, purchases, income and expenses.",
   methodHint: "Cash goes into the Cash book.",
   billed: "This sale has a bill. To change its items or price, delete it and sell again.",
+  billedPart: "These transaction settings apply to the {currency} part of the bill.",
 };
 type Copy = Record<keyof typeof en, string>;
 export const transactionsCopy: Record<Lang, Copy> = {
@@ -139,6 +142,8 @@ export const transactionsCopy: Record<Lang, Copy> = {
     tryOther: "واحد پول، دوره یا جستجوی دیگری را امتحان کنید.",
     deleteTitle: "این معامله حذف شود؟",
     deleteHint: "معامله از همهٔ دستگاه‌های این کاتا حذف می‌شود.",
+    deleteBillPartTitle: "این بخش از بل حذف شود؟",
+    deleteBillPartHint: "اجناس و پرداختی که در بالا می‌بینید از بل حذف می‌شوند.",
     loadError: "معاملات باز نشد. دوباره تازه کنید.",
     uncertain: "ثبت تأیید نشد. اینجا دوباره تلاش کنید یا پیش از ثبت دوباره تاریخچه را ببینید.",
     stale: "این معامله در دستگاه دیگری تغییر کرده است. این پنجره را ببندید و آخرین ثبت را ببینید.",
@@ -146,6 +151,7 @@ export const transactionsCopy: Record<Lang, Copy> = {
     hintPlain: "خرید، فروش، درآمد و مصرف را اینجا ثبت کنید.",
     methodHint: "پول نقد در دفتر نقدی حساب می‌شود.",
     billed: "این فروش بل دارد. برای تغییر اجناس یا قیمت، آن را حذف و دوباره ثبت کنید.",
+    billedPart: "این تنظیمات معامله مربوط به بخش {currency} بل است.",
   },
   ps: {
     title: "ورځنی دفتر",
@@ -210,6 +216,8 @@ export const transactionsCopy: Record<Lang, Copy> = {
     tryOther: "بل پولي واحد، موده یا لټون وازمویئ.",
     deleteTitle: "دا راکړه ورکړه ړنګه شي؟",
     deleteHint: "دا راکړه ورکړه د دې کاټې له ټولو وسیلو څخه ړنګېږي.",
+    deleteBillPartTitle: "د بل دا برخه ړنګه شي؟",
+    deleteBillPartHint: "پورته ښودل شوي توکي او ورکړې پیسې له بل څخه ړنګېږي.",
     loadError: "راکړې ورکړې پرانیستل نه شوې. بیا یې تازه کړئ.",
     uncertain: "ثبت تایید نه شو. دلته بیا هڅه وکړئ یا د بیا ثبتولو مخکې تاریخچه وګورئ.",
     stale: "دا راکړه ورکړه په بله وسیله بدله شوې. دا کړکۍ وتړئ او وروستی ثبت وګورئ.",
@@ -217,5 +225,6 @@ export const transactionsCopy: Record<Lang, Copy> = {
     hintPlain: "پېرود، پلور، عاید او لګښتونه دلته ثبت کړئ.",
     methodHint: "نغدې پیسې د نغدو په کتاب کې حسابېږي.",
     billed: "دا پلور بل لري. د توکو یا بیې د بدلولو لپاره یې ړنګ کړئ او بیا یې ثبت کړئ.",
+    billedPart: "د راکړې ورکړې دا امستنې د بل د {currency} برخې لپاره دي.",
   },
 };

@@ -117,7 +117,7 @@ func prepareLinkedBill(ctx context.Context, tx pgx.Tx, in PushInput, state *cred
 	if err != nil {
 		return false, err
 	}
-	previous, changed, err := prepareTransaction(ctx, tx, in.VaultID, in.AccountID, b.id, &b.input, b.canReadInventory)
+	previous, changed, err := prepareTransaction(ctx, tx, in.VaultID, in.AccountID, b.id, &b.input, b.canReadInventory, false)
 	if err != nil {
 		return false, err
 	}

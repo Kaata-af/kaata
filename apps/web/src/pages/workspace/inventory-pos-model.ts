@@ -2,6 +2,7 @@ import {
   addBillProduct,
   BILL_ITEM_LIMIT,
   billNumber,
+  calculateBill,
   changeBillCurrency,
   formatQuantity,
   isMetal,
@@ -17,6 +18,7 @@ import {
   type Product,
   type TransactionInput,
 } from "../../lib/mobile-domain";
+import { catalogPriceText } from "../../../../mobile/lib/exchange-rate";
 import { isTransferAccount } from "../../lib/web-transfer";
 import type { WebLedger, WebPerson } from "../../lib/web-ledger";
 import type { ExchangeRates } from "../../lib/web-rates";
@@ -184,6 +186,93 @@ export function preparePOS(
   };
 }
 
+export function splitPOSDrafts(
+  draft: BillDraft,
+  currencies: readonly string[],
+  splitPrices?: ReadonlyMap<string, string>,
+): BillDraft[] {
+  const groups = new Map<string, BillDraft["items"]>();
+  for (const line of draft.items) {
+    const currency = line.catalog?.currency;
+    if (!line.productId || !currency || !currencies.includes(currency)) return [];
+    const override = splitPrices?.get(line.productId);
+    const keepPrice = currency === draft.currency && line.priceOverride;
+    const price = override ?? (keepPrice ? line.price : catalogPriceText(line.catalog, currency));
+    let items = groups.get(currency);
+    if (!items) {
+      items = [];
+      groups.set(currency, items);
+    }
+    items.push({ ...line, price, priceOverride: override !== undefined || keepPrice });
+  }
+  if (groups.size < 2) return [];
+  return [...groups].map(([currency, items]) => ({
+    ...draft,
+    currency,
+    items,
+    rates: undefined,
+    discount: draft.percent ? draft.discount : "",
+    paid: null,
+  }));
+}
+
+export function prepareSplitPOS(
+  draft: BillDraft,
+  products: ReadonlyMap<string, Product>,
+  currencies: readonly string[],
+  people: readonly WebPerson[],
+  earlier?: Iterable<Pick<TransactionInput, "bill">>,
+  splitPrices?: ReadonlyMap<string, string>,
+):
+  | { changes: TransactionChange[] }
+  | {
+      error:
+        | BillProblem
+        | "productChanged"
+        | "splitUnavailable"
+        | "splitFixedDiscount"
+        | "splitFullPayment";
+      line?: number;
+    } {
+  const sections = splitPOSDrafts(draft, currencies, splitPrices);
+  if (!sections.length) return { error: "splitUnavailable" };
+  if (draft.items.length > BILL_ITEM_LIMIT) return { error: "invalidTotal" };
+  if (draft.paid !== null || draft.payment === "unpaid") return { error: "splitFullPayment" };
+  if (!draft.percent && calculateBill(draft).discount !== 0) return { error: "splitFixedDiscount" };
+
+  const seen = new Set<string>();
+  for (const { productId, catalog } of draft.items) {
+    if (
+      !productId ||
+      seen.has(productId) ||
+      products.get(productId)?.currency !== catalog?.currency
+    )
+      return { error: "productChanged" };
+    seen.add(productId);
+  }
+
+  const inputs: TransactionInput[] = [];
+  for (const section of sections) {
+    const result = preparePOS(section, products, currencies, people);
+    if ("error" in result) {
+      const invalid = result.line && section.items[result.line - 1];
+      if (!invalid) return result;
+      const index = draft.items.findIndex((line) => line.productId === invalid.productId);
+      return { error: result.error, line: index + 1 };
+    }
+    inputs.push(result.input);
+  }
+
+  const checkoutID = crypto.randomUUID();
+  const number = earlier ? nextBillNumber([...earlier]) : billNumber(checkoutID);
+  return {
+    changes: inputs.map((input) => ({
+      ...transactionChange(null, input),
+      bill: { ...input.bill!, number, checkout_id: checkoutID, checkout_size: inputs.length },
+    })),
+  };
+}
+
 // Bills count up like the phone's. Without the earlier ones, the sale's own
 // ID gives a number that no other bill can share.
 export function posSaleChange(
@@ -201,13 +290,8 @@ export function pendingPOSKey(account: string, vaultID: string) {
   return `kaata_pos_sale:${account}:${vaultID}`;
 }
 
-export function readPendingPOS(
-  storage: Pick<Storage, "getItem">,
-  key: string,
-): TransactionChange | null {
-  const value = storage.getItem(key);
-  if (value === null) return null;
-  const change = JSON.parse(value) as TransactionChange;
+function pendingPOSChange(value: unknown): TransactionChange {
+  const change = value as TransactionChange;
   const row = transactionRecord({ ...change, revision: 0 }, true);
   if (
     change.base_revision !== 0 ||
@@ -220,4 +304,44 @@ export function readPendingPOS(
   if (row.bill.paid_minor < row.amount_minor !== !!row.bill.entry_id)
     throw new Error("Invalid pending bill link");
   return change;
+}
+
+export function readPendingPOS(
+  storage: Pick<Storage, "getItem">,
+  key: string,
+): TransactionChange | null {
+  const value = storage.getItem(key);
+  return value === null ? null : pendingPOSChange(JSON.parse(value));
+}
+
+export function readPendingPOSCheckout(
+  storage: Pick<Storage, "getItem">,
+  key: string,
+): TransactionChange[] | null {
+  const value = storage.getItem(key);
+  if (value === null) return null;
+  const parsed: unknown = JSON.parse(value);
+  const changes = (Array.isArray(parsed) ? parsed : [parsed]).map(pendingPOSChange);
+  const bill = changes[0]?.bill;
+  if (changes.length === 1 && !bill?.checkout_id) return changes;
+  if (
+    !bill?.checkout_id ||
+    !bill.number ||
+    changes.length < 2 ||
+    changes.length > BILL_ITEM_LIMIT ||
+    new Set(changes.map((change) => change.id)).size !== changes.length ||
+    new Set(changes.map((change) => change.mutation_id)).size !== changes.length ||
+    new Set(changes.map((change) => change.currency)).size !== changes.length ||
+    changes.some(
+      (change) =>
+        !change.bill ||
+        change.bill.checkout_id !== bill.checkout_id ||
+        change.bill.checkout_size !== changes.length ||
+        change.bill.number !== bill.number ||
+        change.bill.paid_minor !== change.amount_minor,
+    )
+  ) {
+    throw new Error("Invalid pending checkout");
+  }
+  return changes;
 }

@@ -196,11 +196,11 @@ export function Inventory({
             );
           }}
           onShown={setTiles}
-          onSaved={(row) => {
-            inventory.applySale(row);
+          onSaved={(rows) => {
+            inventory.applySales(rows);
             inventory.refresh();
             toast.push(posCopy[lang].complete, "success");
-            if (row.bill?.entry_id) void onCheckout();
+            if (rows.some((row) => row.bill?.entry_id)) void onCheckout();
           }}
           onDenied={onDenied}
           onRefresh={inventory.refresh}

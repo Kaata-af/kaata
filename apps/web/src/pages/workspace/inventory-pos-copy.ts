@@ -32,6 +32,11 @@ const en = {
   limit: "A sale can include up to 50 different products.",
   quoteHint: "How much {from} buys {unit}?",
   quoteInvalid: "Enter a positive rate with up to 12 decimal places.",
+  splitCurrencies: "Pay in item currencies",
+  splitHint: "Charge each item in its own currency and record all payments on one bill.",
+  splitFixedDiscount: "Use a percentage discount to pay in multiple currencies.",
+  splitFullPayment: "Choose full payment to pay in multiple currencies.",
+  splitUnavailable: "Check the currencies of the products in the cart.",
 };
 
 export const posCopy: Record<Lang, typeof en> = {
@@ -68,6 +73,11 @@ export const posCopy: Record<Lang, typeof en> = {
     limit: "در هر فروش حداکثر ۵۰ جنس متفاوت را می‌توان اضافه کرد.",
     quoteHint: "{unit} چند {from} می‌شود؟",
     quoteInvalid: "نرخ مثبت را با حداکثر ۱۲ رقم اعشار وارد کنید.",
+    splitCurrencies: "پرداخت به ارز هر جنس",
+    splitHint: "قیمت هر جنس را به ارز خودش بگیرید و همهٔ پرداخت‌ها را در یک بل ثبت کنید.",
+    splitFixedDiscount: "برای پرداخت با چند ارز، تخفیف درصدی را انتخاب کنید.",
+    splitFullPayment: "برای پرداخت با چند ارز، پرداخت کامل را انتخاب کنید.",
+    splitUnavailable: "ارز اجناس داخل سبد را بررسی کنید.",
   },
   ps: {
     products: "توکي",
@@ -100,5 +110,10 @@ export const posCopy: Record<Lang, typeof en> = {
     limit: "یو پلور تر ۵۰ بېلابېل توکي لرلی شي.",
     quoteHint: "{unit} څو {from} کېږي؟",
     quoteInvalid: "مثبت نرخ تر ۱۲ اعشاري ځایونو پورې ولیکئ.",
+    splitCurrencies: "د هر توکي په اسعارو ورکړه",
+    splitHint: "د هر توکي بیه په خپلو اسعارو واخلئ او ټولې ورکړې په یوه بل کې ثبت کړئ.",
+    splitFixedDiscount: "په څو اسعارو د ورکړې لپاره سلنه تخفیف وټاکئ.",
+    splitFullPayment: "په څو اسعارو د ورکړې لپاره بشپړه ورکړه وټاکئ.",
+    splitUnavailable: "په ټوکرۍ کې د توکو اسعار وګورئ.",
   },
 };

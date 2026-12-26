@@ -396,6 +396,32 @@
 .pos-discount {
   justify-self: start;
 }
+.pos-split {
+  display: grid;
+  gap: 6px;
+}
+.pos-split.pos-split > label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pos-split input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--neutral-900);
+}
+.pos-currency-section h3 {
+  margin-block: 0 4px;
+  color: var(--neutral-600);
+  font-size: 13px;
+  text-align: start;
+}
+.pos-split > small {
+  color: var(--neutral-550);
+  font-size: 12px;
+}
 .pos-total {
   position: sticky;
   inset-block-end: 0;
@@ -474,6 +500,11 @@
 }
 .pos-done > .workspace-button {
   min-height: 44px;
+}
+.pos-amounts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
 }
 .pos-done-mark {
   display: grid;

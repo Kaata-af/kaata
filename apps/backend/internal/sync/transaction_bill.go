@@ -17,6 +17,8 @@ type billItem struct {
 // A snapshot of the printed lines, independent of the optional stock links.
 type transactionBill struct {
 	Number         string     `json:"number,omitempty"`
+	CheckoutID     string     `json:"checkout_id,omitempty"`
+	CheckoutSize   int        `json:"checkout_size,omitempty"`
 	DiscountBPS    int64      `json:"discount_bps,omitempty"`
 	Customer       string     `json:"customer"`
 	CustomerID     string     `json:"customer_id,omitempty"`
@@ -31,7 +33,8 @@ func (b *transactionBill) equal(other *transactionBill) bool {
 	if b == nil || other == nil {
 		return b == other
 	}
-	return b.Number == other.Number && b.DiscountBPS == other.DiscountBPS &&
+	return b.Number == other.Number && b.CheckoutID == other.CheckoutID && b.CheckoutSize == other.CheckoutSize &&
+		b.DiscountBPS == other.DiscountBPS &&
 		b.Customer == other.Customer && b.CustomerID == other.CustomerID &&
 		b.RelationshipID == other.RelationshipID && b.EntryID == other.EntryID && b.DiscountMinor == other.DiscountMinor &&
 		b.PaidMinor == other.PaidMinor && slices.Equal(b.Items, other.Items)
@@ -43,14 +46,18 @@ var errInvalidBill = errors.New("invalid transaction bill")
 
 func (b *transactionBill) UnmarshalJSON(raw []byte) error {
 	var lines []json.RawMessage
-	var customer, relationship, entry, number *string
+	var customer, relationship, entry, number, checkout *string
+	var size *int
 	var bps *int64
 	if !decodeBookObject(raw, map[string]any{
 		"number": &number, "discount_bps": &bps,
+		"checkout_id": &checkout, "checkout_size": &size,
 		"customer": &b.Customer, "items": &lines, "discount_minor": &b.DiscountMinor, "paid_minor": &b.PaidMinor,
 		"customer_id": &customer, "relationship_id": &relationship, "entry_id": &entry,
-	}, "customer_id", "relationship_id", "entry_id", "number", "discount_bps") ||
+	}, "customer_id", "relationship_id", "entry_id", "number", "discount_bps", "checkout_id", "checkout_size") ||
 		(number != nil && !billNumberPattern.MatchString(*number)) ||
+		(checkout == nil) != (size == nil) ||
+		(checkout != nil && (!ledgerUUID(*checkout) || *size < 2 || *size > maxStockLines || number == nil || entry != nil)) ||
 		(bps != nil && (*bps <= 0 || *bps >= 10000)) ||
 		(customer == nil) != (relationship == nil) ||
 		(customer != nil && (!ledgerUUID(*customer) || !ledgerUUID(*relationship))) ||
@@ -60,6 +67,10 @@ func (b *transactionBill) UnmarshalJSON(raw []byte) error {
 		return errInvalidBill
 	}
 	b.Number, b.DiscountBPS = derefStr(number), 0
+	b.CheckoutID, b.CheckoutSize = derefStr(checkout), 0
+	if size != nil {
+		b.CheckoutSize = *size
+	}
 	if bps != nil {
 		b.DiscountBPS = *bps
 	}
@@ -113,5 +124,6 @@ func (b *transactionBill) matches(amount int64) bool {
 	if b.DiscountBPS > 0 && (subtotal*b.DiscountBPS+5000)/10000 != b.DiscountMinor {
 		return false
 	}
-	return amount == subtotal-b.DiscountMinor && b.PaidMinor <= amount
+	return amount == subtotal-b.DiscountMinor && b.PaidMinor <= amount &&
+		(b.CheckoutID == "" || b.PaidMinor == amount)
 }

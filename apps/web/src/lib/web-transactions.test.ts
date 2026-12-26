@@ -14,6 +14,7 @@ import {
   mergeTransactions,
   readTransactions,
   saveTransaction,
+  saveTransactionCheckout,
   transactionAccess,
   transactionChange,
   validTransactionDate,
@@ -361,4 +362,46 @@ test("lost confirmations retry the exact same mutation, conflicts stay explicit"
     saveTransaction(context(), change),
     (error) => error instanceof WebApiError && error.status === 409,
   );
+});
+
+test("checkout retries send every currency again and require a complete confirmation", async () => {
+  const checkoutID = crypto.randomUUID();
+  const changes = ["AFN", "USD"].map((currency) =>
+    transactionChange(null, {
+      ...initial,
+      currency,
+      payment_method: "cash",
+      bill: {
+        number: "12",
+        checkout_id: checkoutID,
+        checkout_size: 2,
+        customer: "",
+        items: [{ name: currency, qty_milli: 1000, unit_minor: initial.amount_minor }],
+        discount_minor: 0,
+        paid_minor: initial.amount_minor,
+      },
+    }),
+  );
+  const rows = changes.map(({ base_revision, ...row }, index) => ({
+    ...row,
+    revision: base_revision + index + 1,
+  }));
+  const requests: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    assert.ok(String(input).endsWith("/transactions/checkouts/" + checkoutID));
+    assert.equal(init?.method, "POST");
+    requests.push(String(init?.body));
+    if (requests.length === 1) throw new Error("response lost");
+    if (requests.length === 2) return Response.json({ transactions: [rows[0]] });
+    if (requests.length === 3) return Response.json({ transactions: [rows[0], rows[0]] });
+    return Response.json({ transactions: [rows[1], rows[0]] });
+  };
+  await assert.rejects(saveTransactionCheckout(context(), changes));
+  await assert.rejects(saveTransactionCheckout(context(), changes), /Unconfirmed checkout/);
+  await assert.rejects(saveTransactionCheckout(context(), changes), /Unconfirmed checkout/);
+  assert.deepEqual(
+    (await saveTransactionCheckout(context(), changes)).map((row) => row.currency),
+    ["AFN", "USD"],
+  );
+  assert.deepEqual(requests, Array(4).fill(JSON.stringify({ changes })));
 });

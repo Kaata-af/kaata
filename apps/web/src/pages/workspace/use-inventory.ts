@@ -132,10 +132,10 @@ export function useInventory(vaultID: string, enabled: boolean, refreshVersion =
         : old,
     );
   }
-  function applySale(row: Transaction) {
+  function applySales(rows: Transaction[]) {
     setData((old) =>
       old?.vaultID === vaultID && !old.transactionStockMilli
-        ? { ...old, transactions: mergeTransactions(old.transactions, [row]) }
+        ? { ...old, transactions: mergeTransactions(old.transactions, rows) }
         : old,
     );
   }
@@ -167,7 +167,7 @@ export function useInventory(vaultID: string, enabled: boolean, refreshVersion =
     accessDenied: failure === "access",
     session,
     apply,
-    applySale,
+    applySales,
     refresh: () => request.current(),
   };
 }

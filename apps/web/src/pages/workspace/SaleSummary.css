@@ -60,3 +60,26 @@
 .sale-summary-total dt {
   color: inherit;
 }
+.sale-summary > .sale-summary-currency {
+  padding: 0;
+}
+.sale-summary-currency > * {
+  margin: 0;
+  padding: 12px 16px;
+}
+.sale-summary-currency h3 {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding-block-end: 0;
+  color: var(--workspace-ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+.sale-summary-currency h3 small {
+  font-weight: 400;
+}
+.sale-summary-currency dl {
+  border-block-start: 1px solid var(--workspace-line);
+}

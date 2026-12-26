@@ -22,6 +22,7 @@ import { WebLedgerError } from "../../lib/web-ledger-protocol";
 import { saveLinkedSale } from "../../lib/web-linked-bill";
 import {
   saveTransaction,
+  saveTransactionCheckout,
   type Transaction,
   type TransactionChange,
 } from "../../lib/web-transactions";
@@ -42,10 +43,12 @@ import {
   posRateCurrencies,
   posSaleChange,
   preparePOS,
+  prepareSplitPOS,
   pricedPOSDraft,
-  readPendingPOS,
+  readPendingPOSCheckout,
   readPOSCart,
   sellable,
+  splitPOSDrafts,
 } from "./inventory-pos-model";
 import { SearchField } from "./ListToolbar";
 import { MenuSheet, usePanel } from "./MenuSheet";
@@ -78,7 +81,7 @@ type Props = {
   start: ReactNode;
   photo: (id: string) => ReactNode;
   onShown: (ids: string[]) => void;
-  onSaved: (row: Transaction) => void;
+  onSaved: (rows: Transaction[]) => void;
   onDenied: () => void;
   onRefresh: () => void;
   onRefreshLedger: () => Promise<void>;
@@ -113,19 +116,40 @@ export function InventoryPOS({
   const cartKey = posCartKey(session.account_id, ledger.vault_id);
   const [initial] = useState(() => {
     try {
-      const pending = readPendingPOS(window.sessionStorage, pendingKey);
+      const pending = readPendingPOSCheckout(window.sessionStorage, pendingKey);
+      const draft = readPOSCart(window.sessionStorage, cartKey, currencies);
+      const saved = draft as BillDraft & {
+        splitPayment?: unknown;
+        splitPrices?: Record<string, unknown>;
+      };
+      const splitPrices = new Map<string, string>();
+      for (const { productId } of draft.items) {
+        if (!productId) continue;
+        const price = saved.splitPrices?.[productId];
+        if (typeof price === "string" && price.length <= 20) splitPrices.set(productId, price);
+      }
       return {
         pending,
         unavailable: false,
-        draft: readPOSCart(window.sessionStorage, cartKey, currencies),
+        draft,
+        splitPayment: saved.splitPayment === true,
+        splitPrices,
       };
     } catch {
-      return { pending: null, unavailable: true, draft: newPOSDraft(currencies[0] ?? "") };
+      return {
+        pending: null,
+        unavailable: true,
+        draft: newPOSDraft(currencies[0] ?? ""),
+        splitPayment: false,
+        splitPrices: new Map<string, string>(),
+      };
     }
   });
   const [draft, setDraft] = useState(initial.draft);
+  const [splitPayment, setSplitPayment] = useState(initial.splitPayment);
+  const [splitPrices, setSplitPrices] = useState(initial.splitPrices);
   const [pending, setPending] = useState(initial.pending);
-  const [receipt, setReceipt] = useState<Transaction | null>(null);
+  const [receipt, setReceipt] = useState<Transaction[] | null>(null);
   const [replaced, setReplaced] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -145,12 +169,16 @@ export function InventoryPOS({
   useEffect(() => () => sending.current?.abort(), []);
   useEffect(() => {
     try {
-      if (draft.items.length) window.sessionStorage.setItem(cartKey, JSON.stringify(draft));
-      else window.sessionStorage.removeItem(cartKey);
+      if (draft.items.length) {
+        window.sessionStorage.setItem(
+          cartKey,
+          JSON.stringify({ ...draft, splitPayment, splitPrices: Object.fromEntries(splitPrices) }),
+        );
+      } else window.sessionStorage.removeItem(cartKey);
     } catch {
       /* The cart still works until this page closes. */
     }
-  }, [cartKey, draft]);
+  }, [cartKey, draft, splitPayment, splitPrices]);
 
   // A scanner types into the search field, so have it ready at a real keyboard.
   const search = useRef<HTMLDivElement>(null);
@@ -184,7 +212,17 @@ export function InventoryPOS({
     [ledger.people, lang],
   );
   const priced = useMemo(() => pricedPOSDraft(draft, rateBoard), [draft, rateBoard]);
-  const { items, subtotal, total, paid, due, discount } = calculateBill(priced);
+  const single = calculateBill(priced);
+  const sections = splitPOSDrafts(draft, currencies, splitPrices);
+  const canSplit = sections.length > 1;
+  const split = splitPayment && canSplit;
+  useEffect(() => {
+    if (!canSplit) setSplitPayment(false);
+  }, [canSplit]);
+  const sales = (split ? sections : [priced]).map((part) => ({
+    draft: part,
+    ...(split ? calculateBill(part) : single),
+  }));
   const foreign = posRateCurrencies(draft);
   const mode = draft.paid === null ? "full" : draft.payment === "unpaid" ? "unpaid" : "partial";
   const blocked = !canSell || !!pending || busy || initial.unavailable;
@@ -195,28 +233,33 @@ export function InventoryPOS({
     </bdi>
   );
 
-  function confirm(row: Transaction, submitted: TransactionChange) {
+  function confirm(rows: Transaction[], submitted: TransactionChange[]) {
     try {
       window.sessionStorage.removeItem(pendingKey);
     } catch {
       setError(p.storage);
       return;
     }
-    setReceipt(row);
-    setReplaced(row.mutation_id !== submitted.mutation_id || row.deleted);
+    setReceipt(rows);
+    setReplaced(
+      rows.some((row, index) => row.mutation_id !== submitted[index].mutation_id || row.deleted),
+    );
     setPending(null);
     setError("");
     setDraft(newPOSDraft(draft.currency, draft.rates));
+    setSplitPayment(false);
+    setSplitPrices(new Map());
     setQuantityToAdd("1");
     setAddIssue(null);
     setDiscounting(false);
     setReviewCurrency(false);
-    onSaved(row);
+    onSaved(rows);
   }
   // A refresh can bring the sale back before its own answer does.
   useEffect(() => {
-    const row = pending && records?.get(pending.id);
-    if (canSell && !busy && pending && row) confirm(row, pending);
+    if (!canSell || busy || !pending || !records) return;
+    const rows = pending.flatMap((change) => records.get(change.id) ?? []);
+    if (rows.length === pending.length) confirm(rows, pending);
   }, [pending, records, canSell, busy]);
 
   function update(patch: Partial<BillDraft>) {
@@ -232,9 +275,13 @@ export function InventoryPOS({
     setError("");
     setAddIssue(null);
   }
+  function remove(id: string) {
+    update({ items: draft.items.filter((line) => line.productId !== id) });
+    setSplitPrices((current) => new Map([...current].filter(([productId]) => productId !== id)));
+  }
   function step(id: string, quantity: string, by: number) {
     const next = (parseQuantity(quantity) ?? 0) + by * 1000;
-    if (next <= 0) update({ items: draft.items.filter((line) => line.productId !== id) });
+    if (next <= 0) remove(id);
     else if (parseQuantity(formatQuantity(next))) revise(id, { quantity: formatQuantity(next) });
   }
   function add(product: Product) {
@@ -272,22 +319,43 @@ export function InventoryPOS({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!canSell || sending.current || initial.unavailable) return;
-    let change = pending;
-    if (!change) {
-      if (foreign.some((code) => badRate(priced.rates?.[code]))) return setError(p.quoteInvalid);
-      const prepared = preparePOS({ ...priced, date: localDateValue() }, byID, currencies, people);
-      if ("error" in prepared) {
-        setError(prepared.error === "productChanged" ? p.unavailable : b[prepared.error]);
-        return;
+    let changes = pending;
+    if (!changes) {
+      const date = localDateValue();
+      if (split) {
+        const prepared = prepareSplitPOS(
+          { ...draft, date },
+          byID,
+          currencies,
+          people,
+          records?.values(),
+          splitPrices,
+        );
+        if ("error" in prepared) {
+          const reason = prepared.error;
+          if (reason === "splitFixedDiscount") return setError(p.splitFixedDiscount);
+          if (reason === "splitFullPayment") return setError(p.splitFullPayment);
+          if (reason === "splitUnavailable") return setError(p.splitUnavailable);
+          return setError(reason === "productChanged" ? p.unavailable : b[reason]);
+        }
+        changes = prepared.changes;
+      } else {
+        if (foreign.some((code) => badRate(priced.rates?.[code]))) return setError(p.quoteInvalid);
+        const prepared = preparePOS({ ...priced, date }, byID, currencies, people);
+        if ("error" in prepared)
+          return setError(prepared.error === "productChanged" ? p.unavailable : b[prepared.error]);
+        changes = [posSaleChange(prepared.input, records?.values())];
       }
-      change = posSaleChange(prepared.input, records?.values());
       try {
-        window.sessionStorage.setItem(pendingKey, JSON.stringify(change));
+        window.sessionStorage.setItem(
+          pendingKey,
+          JSON.stringify(changes.length > 1 ? changes : changes[0]),
+        );
       } catch {
         setError(p.storage);
         return;
       }
-      setPending(change);
+      setPending(changes);
     }
     const controller = new AbortController();
     sending.current = controller;
@@ -295,10 +363,23 @@ export function InventoryPOS({
     setError("");
     try {
       const ctx = { session, vaultID: ledger.vault_id, signal: controller.signal };
-      const row = await (change.bill!.entry_id
-        ? saveLinkedSale(ctx, ledger, change)
-        : saveTransaction(ctx, change));
-      if (!controller.signal.aborted) confirm(row, change);
+      const first = changes[0];
+      const rows =
+        changes.length > 1
+          ? await saveTransactionCheckout(ctx, changes)
+          : [
+              await (first.bill!.entry_id
+                ? saveLinkedSale(ctx, ledger, first)
+                : saveTransaction(ctx, first)),
+            ];
+      if (!controller.signal.aborted)
+        confirm(
+          rows.map((row) => {
+            const latest = records?.get(row.id);
+            return latest && latest.revision > row.revision ? latest : row;
+          }),
+          changes,
+        );
     } catch (cause) {
       if (controller.signal.aborted) return;
       let rejected: string | undefined;
@@ -368,14 +449,22 @@ export function InventoryPOS({
     );
 
   const count = draft.items.length;
-  const line = (item: BillDraft["items"][number], index: number) => {
+  const splitRestriction =
+    mode !== "full"
+      ? p.splitFullPayment
+      : !draft.percent && draft.discount.trim()
+        ? p.splitFixedDiscount
+        : "";
+  const line = (
+    item: BillDraft["items"][number],
+    pricedItem: (typeof single.items)[number],
+    currency: string,
+  ) => {
     const id = item.productId!;
     const product = byID.get(id);
     const quantity = parseQuantity(item.quantity);
     const value =
-      items[index].unit_minor && quantity
-        ? stockTotal([{ ...items[index], product_id: id }])
-        : null;
+      pricedItem.unit_minor && quantity ? stockTotal([{ ...pricedItem, product_id: id }]) : null;
     const listed = item.catalog;
     return (
       <li key={id}>
@@ -389,7 +478,7 @@ export function InventoryPOS({
               </small>
             )}
           </strong>
-          <span>{value === null || !Number.isFinite(value) ? "—" : amount(value)}</span>
+          <span>{value === null || !Number.isFinite(value) ? "—" : amount(value, currency)}</span>
         </div>
         <div className="pos-line-fields">
           <div className="pos-stepper" role="group" aria-label={b.quantity + " · " + item.name}>
@@ -427,15 +516,19 @@ export function InventoryPOS({
               placeholder="0.00"
               aria-label={b.price + " · " + item.name}
               value={item.price}
-              onChange={(event) =>
-                revise(id, { price: event.currentTarget.value, priceOverride: true })
-              }
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                if (split) {
+                  setSplitPrices((current) => new Map(current).set(id, value));
+                  setError("");
+                } else revise(id, { price: value, priceOverride: true });
+              }}
             />
-            <span>{draft.currency}</span>
+            <span dir="ltr">{currency}</span>
           </span>
         </div>
         {!product && <small role="status">{p.unavailable}</small>}
-        {!!listed?.minor && listed.currency !== draft.currency && (
+        {!!listed?.minor && listed.currency !== currency && (
           <small>
             {t.price} · {amount(listed.minor, listed.currency)}
           </small>
@@ -455,7 +548,11 @@ export function InventoryPOS({
       <p className="sr-only" role="status">
         {p.complete}
       </p>
-      {replaced ? <p>{p.alreadyFiled}</p> : <SaleSummary sale={receipt} />}
+      {replaced ? (
+        <p>{p.alreadyFiled}</p>
+      ) : (
+        <SaleSummary sale={receipt[0]} relatedSales={receipt} />
+      )}
       <button
         type="button"
         className="workspace-button primary"
@@ -471,9 +568,13 @@ export function InventoryPOS({
   ) : pending ? (
     <form className="pos-done" onSubmit={(event) => void submit(event)}>
       <h2>
-        {b.bill} <bdi dir="ltr">#{billNumber(pending.id, pending.bill)}</bdi> ·{" "}
-        {amount(pending.amount_minor, pending.currency)}
+        {b.bill} <bdi dir="ltr">#{billNumber(pending[0].id, pending[0].bill)}</bdi>
       </h2>
+      <p className="pos-amounts">
+        {pending.map((change) => (
+          <span key={change.currency}>{amount(change.amount_minor, change.currency)}</span>
+        ))}
+      </p>
       <p role="status">{busy ? c.saving : error || p.pending}</p>
       <button type="submit" className="workspace-button primary" disabled={busy || !canSell}>
         {p.checkSale}
@@ -489,8 +590,39 @@ export function InventoryPOS({
       <fieldset disabled={blocked}>
         {initial.unavailable && <Notice error>{p.storage}</Notice>}
         {count >= BILL_ITEM_LIMIT && <p role="status">{p.limit}</p>}
-        <ul className="pos-lines">{priced.items.map(line)}</ul>
-        {currencies.length > 1 && (
+        {canSplit && (
+          <div className="pos-split">
+            <label>
+              <input
+                type="checkbox"
+                checked={split}
+                disabled={!!splitRestriction}
+                aria-describedby="pos-split-hint"
+                onChange={(event) => {
+                  const enabled = event.currentTarget.checked;
+                  setSplitPayment(enabled);
+                  if (enabled && !draft.percent) update({ percent: true });
+                  setError("");
+                }}
+              />
+              {p.splitCurrencies}
+            </label>
+            <small id="pos-split-hint">{splitRestriction || p.splitHint}</small>
+          </div>
+        )}
+        {sales.map(({ draft: part, items }) => (
+          <div className={split ? "pos-currency-section" : undefined} key={part.currency}>
+            {split && (
+              <h3>
+                <bdi dir="ltr">{part.currency}</bdi>
+              </h3>
+            )}
+            <ul className="pos-lines">
+              {part.items.map((item, index) => line(item, items[index], part.currency))}
+            </ul>
+          </div>
+        ))}
+        {!split && currencies.length > 1 && (
           <label>
             {b.billCurrency}
             <SelectField
@@ -508,25 +640,26 @@ export function InventoryPOS({
             {reviewCurrency && <small role="status">{b.reviewCurrencyAmounts}</small>}
           </label>
         )}
-        {foreign.map((code) => (
-          <RateField
-            key={code}
-            currency={draft.currency}
-            code={code}
-            rate={priced.rates?.[code]}
-            defaulted={priced.rates?.[code] !== draft.rates?.[code]}
-            hint={t.rateBoth}
-            onChange={(rate) => {
-              setDraft((current) => setBillRate(current, code, rate));
-              setError("");
-            }}
-          />
-        ))}
+        {!split &&
+          foreign.map((code) => (
+            <RateField
+              key={code}
+              currency={draft.currency}
+              code={code}
+              rate={priced.rates?.[code]}
+              defaulted={priced.rates?.[code] !== draft.rates?.[code]}
+              hint={t.rateBoth}
+              onChange={(rate) => {
+                setDraft((current) => setBillRate(current, code, rate));
+                setError("");
+              }}
+            />
+          ))}
         <CustomerChoice
           people={people}
           value={draft.customerId}
           disabled={blocked}
-          attention={due !== null && due > 0 && !draft.customerId}
+          attention={!split && !!single.due && !draft.customerId}
           onChange={(person) =>
             update({ customerId: person?.user_id, customer: person?.name ?? "" })
           }
@@ -536,28 +669,30 @@ export function InventoryPOS({
               : undefined
           }
         />
-        <div className="pos-choice" role="group" aria-label={b.payment}>
-          <span>{b.payment}</span>
-          <div className="workspace-segments">
-            {(["full", "partial", "unpaid"] as const).map((choice) => (
-              <button
-                key={choice}
-                type="button"
-                aria-pressed={mode === choice}
-                onClick={() =>
-                  update({
-                    payment:
-                      choice === "unpaid" ? "unpaid" : draft.payment === "bank" ? "bank" : "cash",
-                    paid: choice === "full" ? null : choice === "unpaid" ? "0" : "",
-                  })
-                }
-              >
-                {choice === "partial" ? p.partial : b[choice]}
-              </button>
-            ))}
+        {!split && (
+          <div className="pos-choice" role="group" aria-label={b.payment}>
+            <span>{b.payment}</span>
+            <div className="workspace-segments">
+              {(["full", "partial", "unpaid"] as const).map((choice) => (
+                <button
+                  key={choice}
+                  type="button"
+                  aria-pressed={mode === choice}
+                  onClick={() =>
+                    update({
+                      payment:
+                        choice === "unpaid" ? "unpaid" : draft.payment === "bank" ? "bank" : "cash",
+                      paid: choice === "full" ? null : choice === "unpaid" ? "0" : "",
+                    })
+                  }
+                >
+                  {choice === "partial" ? p.partial : b[choice]}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
-        {mode === "partial" && (
+        )}
+        {!split && mode === "partial" && (
           <label>
             {b.advance}
             <span className="workspace-joined">
@@ -603,20 +738,26 @@ export function InventoryPOS({
                 maxLength={20}
                 placeholder="0"
                 value={draft.discount}
-                aria-invalid={discount === null || total === null}
+                aria-invalid={sales.some(
+                  ({ discount, total }) => discount === null || total === null,
+                )}
                 onChange={(event) => update({ discount: event.currentTarget.value })}
               />
-              <SelectField
-                dir="ltr"
-                aria-label={b.discount + " · " + c.currency}
-                value={draft.percent ? "percent" : "amount"}
-                disabled={blocked}
-                onValueChange={(value) => update({ percent: value === "percent" })}
-                options={[
-                  { value: "amount", label: draft.currency },
-                  { value: "percent", label: "%" },
-                ]}
-              />
+              {split ? (
+                <span dir="ltr">%</span>
+              ) : (
+                <SelectField
+                  dir="ltr"
+                  aria-label={b.discount + " · " + c.currency}
+                  value={draft.percent ? "percent" : "amount"}
+                  disabled={blocked}
+                  onValueChange={(value) => update({ percent: value === "percent" })}
+                  options={[
+                    { value: "amount", label: draft.currency },
+                    { value: "percent", label: "%" },
+                  ]}
+                />
+              )}
             </span>
           </label>
         ) : (
@@ -630,41 +771,43 @@ export function InventoryPOS({
         )}
       </fieldset>
       <footer className="pos-total">
-        <dl>
-          {!!discount && Number.isFinite(subtotal) && (
-            <>
-              <div>
-                <dt>{b.subtotal}</dt>
-                <dd>{amount(subtotal)}</dd>
-              </div>
-              <div>
-                <dt>{b.discount}</dt>
-                <dd>
-                  <bdi dir="ltr">
-                    −{money(BigInt(discount))} {draft.currency}
-                  </bdi>
-                </dd>
-              </div>
-            </>
-          )}
-          <div className="pos-total-sum">
-            <dt>{b.total}</dt>
-            <dd>{total === null ? "—" : amount(total)}</dd>
-          </div>
-          {!!due && (
-            <>
-              <div>
-                <dt>{b.paid}</dt>
-                <dd>{amount(paid ?? 0)}</dd>
-              </div>
-              <div>
-                <dt>{b.due}</dt>
-                <dd>{amount(due)}</dd>
-              </div>
-            </>
-          )}
-        </dl>
-        {!!due && !draft.customerId && <p>{b.choosePrivate}</p>}
+        {sales.map(({ draft: part, subtotal, total, paid, due, discount }) => (
+          <dl key={part.currency}>
+            {!!discount && Number.isFinite(subtotal) && (
+              <>
+                <div>
+                  <dt>{b.subtotal}</dt>
+                  <dd>{amount(subtotal, part.currency)}</dd>
+                </div>
+                <div>
+                  <dt>{b.discount}</dt>
+                  <dd>
+                    <bdi dir="ltr">
+                      −{money(BigInt(discount))} {part.currency}
+                    </bdi>
+                  </dd>
+                </div>
+              </>
+            )}
+            <div className="pos-total-sum">
+              <dt>{b.total}</dt>
+              <dd>{total === null ? "—" : amount(total, part.currency)}</dd>
+            </div>
+            {!!due && (
+              <>
+                <div>
+                  <dt>{b.paid}</dt>
+                  <dd>{amount(paid ?? 0, part.currency)}</dd>
+                </div>
+                <div>
+                  <dt>{b.due}</dt>
+                  <dd>{amount(due, part.currency)}</dd>
+                </div>
+              </>
+            )}
+          </dl>
+        ))}
+        {!split && !!single.due && !draft.customerId && <p>{b.choosePrivate}</p>}
         {error && (
           <p className="workspace-form-error" role="alert">
             {error}
@@ -689,6 +832,8 @@ export function InventoryPOS({
       disabled={blocked}
       onClick={() => {
         setDraft(newPOSDraft(draft.currency, draft.rates));
+        setSplitPayment(false);
+        setSplitPrices(new Map());
         setQuantityToAdd("1");
         setAddIssue(null);
         setDiscounting(false);
@@ -715,7 +860,9 @@ export function InventoryPOS({
             {!receipt && !pending && (
               <>
                 <span className="workspace-count">{count}</span>
-                {total !== null && <span className="pos-open-total">{amount(total)}</span>}
+                {sales.length === 1 && single.total !== null && (
+                  <span className="pos-open-total">{amount(single.total)}</span>
+                )}
               </>
             )}
           </button>
@@ -731,7 +878,8 @@ export function InventoryPOS({
                 className="pos-search"
                 onKeyDown={(event) => {
                   if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-                  if (addSearchMatch() === false) event.currentTarget.querySelector("input")?.select();
+                  if (addSearchMatch() === false)
+                    event.currentTarget.querySelector("input")?.select();
                 }}
               >
                 <SearchField

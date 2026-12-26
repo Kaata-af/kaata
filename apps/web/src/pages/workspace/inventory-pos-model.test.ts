@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { setBillRate, type BillDraft, type Product } from "../../lib/mobile-domain";
+import { calculateBill, setBillRate, type BillDraft, type Product } from "../../lib/mobile-domain";
 import type { WebPerson } from "../../lib/web-ledger";
 import { exchangeRates } from "../../lib/web-rates";
 import { quote, quotedRate } from "./exchange-quote";
@@ -13,9 +13,12 @@ import {
   posCustomers,
   posSaleChange,
   preparePOS,
+  prepareSplitPOS,
   pricedPOSDraft,
   readPendingPOS,
+  readPendingPOSCheckout,
   readPOSCart,
+  splitPOSDrafts,
 } from "./inventory-pos-model";
 
 const product = (name: string, currency: string, price_minor: number): Product => ({
@@ -140,6 +143,139 @@ test("mixed POS prices, money, and stock lines use one settlement currency", () 
   assert.equal(posSaleChange(prepared.input).bill?.entry_id, undefined);
   assert.ok("error" in preparePOS(draft, new Map([[tea.id, tea]]), enabled, []));
   assert.ok("error" in preparePOS(draft, catalog, ["AFN"], []));
+});
+
+test("a split POS checkout settles each product in its catalog currency on the same bill", () => {
+  const costed = { ...flour, cost_minor: 520_000 };
+  const products = new Map([
+    [costed.id, costed],
+    [tea.id, { ...tea, cost_minor: 900 }],
+  ]);
+  const draft = {
+    ...setPOSRate(cart("USD", ...products.values()), "AFN", "65"),
+    discount: "10",
+    percent: true,
+    payment: "bank" as const,
+    customerId: customer.user_id,
+    customer: customer.name,
+  };
+  draft.items[0] = { ...draft.items[0], price: "111", priceOverride: true };
+  draft.items[1] = { ...draft.items[1], price: "12", priceOverride: true, quantity: "1.25" };
+  const sections = splitPOSDrafts(draft, enabled);
+  assert.deepEqual(
+    sections.map((section) => [section.currency, section.items[0].price]),
+    [
+      ["AFN", "6500"],
+      ["USD", "12"],
+    ],
+  );
+  const prices = new Map([[flour.id, "6400"]]);
+  const preview = splitPOSDrafts(draft, enabled, prices);
+  const earlier = [
+    { bill: { items: [], customer: "", discount_minor: 0, paid_minor: 0, number: "7" } },
+  ];
+  const checkout = prepareSplitPOS(draft, products, enabled, [customer], earlier, prices);
+  assert.ok("changes" in checkout);
+  const [afn, usd] = checkout.changes;
+  assert.ok(afn.bill?.checkout_id);
+  assert.equal(afn.bill.checkout_id, usd.bill?.checkout_id);
+  assert.equal(afn.bill.checkout_size, 2);
+  assert.equal(usd.bill?.checkout_size, 2);
+  assert.notEqual(afn.id, usd.id);
+  assert.notEqual(afn.mutation_id, usd.mutation_id);
+  assert.deepEqual(
+    checkout.changes.map((row) => [row.currency, row.amount_minor, row.bill?.paid_minor]),
+    [
+      ["AFN", 576_000, 576_000],
+      ["USD", 1350, 1350],
+    ],
+  );
+  assert.deepEqual(
+    preview.map((section) => calculateBill(section).total),
+    [576_000, 1350],
+  );
+  for (const row of checkout.changes) {
+    assert.equal(row.bill?.number, "8");
+    assert.equal(row.bill?.entry_id, undefined);
+    assert.equal(row.bill?.relationship_id, customer.relationship_id);
+    assert.equal(row.payment_method, "bank");
+  }
+  assert.deepEqual(afn.stock, [
+    { product_id: flour.id, qty_milli: 1000, unit_minor: 640_000, unit_cost_minor: 520_000 },
+  ]);
+  assert.deepEqual(usd.stock, [
+    { product_id: tea.id, qty_milli: 1250, unit_minor: 1200, unit_cost_minor: 900 },
+  ]);
+  assert.equal(draft.items[0].price, "111");
+});
+
+test("a split checkout requires an enabled currency for each item and validates all sections", () => {
+  const rice = product("Rice", "AFN", 100);
+  const draft = cart("AFN", flour, tea, rice);
+  const products = new Map([...catalog, [rice.id, rice]]);
+  assert.deepEqual(prepareSplitPOS(cart("AFN", flour), catalog, enabled, []), {
+    error: "splitUnavailable",
+  });
+  assert.deepEqual(prepareSplitPOS(draft, products, ["AFN"], []), { error: "splitUnavailable" });
+  assert.deepEqual(prepareSplitPOS({ ...draft, paid: "1" }, products, enabled, []), {
+    error: "splitFullPayment",
+  });
+  assert.deepEqual(prepareSplitPOS({ ...draft, discount: "1" }, products, enabled, []), {
+    error: "splitFixedDiscount",
+  });
+  assert.deepEqual(
+    prepareSplitPOS(
+      draft,
+      new Map([
+        [flour.id, flour],
+        [rice.id, rice],
+      ]),
+      enabled,
+      [],
+    ),
+    { error: "productChanged" },
+  );
+  assert.deepEqual(
+    prepareSplitPOS(draft, products, enabled, [], undefined, new Map([[rice.id, "0"]])),
+    { error: "invalidItem", line: 3 },
+  );
+});
+
+test("a split checkout keeps captured prices and checks that catalog currencies still match", () => {
+  const draft = cart("AFN", flour, tea);
+  const repriced = new Map(catalog).set(tea.id, { ...tea, price_minor: 5000 });
+  const checkout = prepareSplitPOS(draft, repriced, enabled, []);
+  assert.ok("changes" in checkout);
+  assert.equal(checkout.changes.find((row) => row.currency === "USD")?.amount_minor, 1250);
+
+  const changed = new Map(catalog).set(tea.id, { ...tea, currency: "AFN" });
+  assert.deepEqual(prepareSplitPOS(draft, changed, enabled, []), { error: "productChanged" });
+  assert.deepEqual(
+    prepareSplitPOS({ ...draft, items: [...draft.items, draft.items[0]] }, catalog, enabled, []),
+    { error: "productChanged" },
+  );
+});
+
+test("the pending checkout journal keeps all sections and accepts older single sales", () => {
+  const journal = storage();
+  const key = pendingPOSKey("account", "vault");
+  const checkout = prepareSplitPOS(cart("USD", flour, tea), catalog, enabled, []);
+  assert.ok("changes" in checkout);
+  assert.equal(readPendingPOSCheckout(journal, key), null);
+  journal.setItem(key, JSON.stringify(checkout.changes));
+  assert.deepEqual(readPendingPOSCheckout(journal, key), checkout.changes);
+  journal.setItem(key, JSON.stringify([checkout.changes[0]]));
+  assert.throws(() => readPendingPOSCheckout(journal, key), /Invalid pending checkout/);
+  journal.setItem(key, JSON.stringify([checkout.changes[0], checkout.changes[0]]));
+  assert.throws(() => readPendingPOSCheckout(journal, key), /Invalid pending checkout/);
+
+  const prepared = preparePOS(cart("USD", tea), catalog, enabled, []);
+  assert.ok("input" in prepared);
+  const single = posSaleChange(prepared.input);
+  for (const saved of [single, [single]]) {
+    journal.setItem(key, JSON.stringify(saved));
+    assert.deepEqual(readPendingPOSCheckout(journal, key), [single]);
+  }
 });
 
 test("the POS midpoint fills converted prices and costs without changing the stored cart", () => {

@@ -122,6 +122,10 @@ func decodeBookFields(raw []byte, fields map[string]any, nullable []string, opti
 }
 
 func parseTransaction(raw []byte) (transactionInput, bool) {
+	return parseTransactionFields(raw, nil)
+}
+
+func parseTransactionFields(raw []byte, id *string) (transactionInput, bool) {
 	var in transactionInput
 	var method json.RawMessage
 	fields := map[string]any{
@@ -129,6 +133,9 @@ func parseTransaction(raw []byte) (transactionInput, bool) {
 		"kind": &in.Kind, "amount_minor": &in.AmountMinor, "currency": &in.Currency,
 		"date": &in.Date, "category": &in.Category, "note": &in.Note, "deleted": &in.Deleted,
 		"stock": &in.Stock, "bill": &in.Bill, "payment_method": &method,
+	}
+	if id != nil {
+		fields["id"] = id
 	}
 	if !decodeBookObject(raw, fields, "stock", "bill", "payment_method") ||
 		(method != nil && (json.Unmarshal(method, &in.PaymentMethod) != nil || !credit.ValidReceiptMethod(in.PaymentMethod))) ||
@@ -257,7 +264,7 @@ func (s *Service) bookTransactions(ctx context.Context, vault, account, device, 
 			return page, false, err
 		}
 		change := *input
-		previous, changed, err := prepareTransaction(ctx, tx, vault, account, id, &change, canReadInventory)
+		previous, changed, err := prepareTransaction(ctx, tx, vault, account, id, &change, canReadInventory, false)
 		if err != nil || !changed {
 			return previous.withVisibleCosts(canReadInventory), false, err
 		}
@@ -420,7 +427,7 @@ func readTransactions(ctx context.Context, tx pgx.Tx, vault string, after int64,
 // commit. With READ COMMITTED, each writer sees the previous commit before
 // choosing the next revision. A sequence alone could commit out of order
 // and leave a phone permanently past an unseen sale.
-func prepareTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, input *transactionInput, canReadInventory bool) (bookTransaction, bool, error) {
+func prepareTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, input *transactionInput, canReadInventory, creatingCheckout bool) (bookTransaction, bool, error) {
 	if !canReadInventory && input.Stock.hasCosts() {
 		return bookTransaction{}, false, errInventoryDenied
 	}
@@ -453,6 +460,19 @@ func prepareTransaction(ctx context.Context, tx pgx.Tx, vault, account, id strin
 			}
 			input.Bill = current.Bill
 		}
+	}
+	if err == nil && current.Bill != nil && current.Bill.CheckoutID != "" {
+		// A client released before split checkout may leave out the checkout fields.
+		bill := *input.Bill
+		if input.Currency != current.Currency || bill.PaidMinor != input.AmountMinor || bill.EntryID != "" ||
+			(bill.CheckoutID != "" && (bill.CheckoutID != current.Bill.CheckoutID || bill.CheckoutSize != current.Bill.CheckoutSize)) ||
+			(bill.Number != "" && bill.Number != current.Bill.Number) {
+			return bookTransaction{}, false, errTransactionConflict
+		}
+		bill.CheckoutID, bill.CheckoutSize, bill.Number = current.Bill.CheckoutID, current.Bill.CheckoutSize, current.Bill.Number
+		input.Bill = &bill
+	} else if input.Bill != nil && input.Bill.CheckoutID != "" && !creatingCheckout {
+		return bookTransaction{}, false, errInvalidBill
 	}
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):

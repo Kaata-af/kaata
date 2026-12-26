@@ -5,6 +5,8 @@ import type { HLC } from "./hlc";
 export type BillItem = { name: string; qty_milli: number; unit_minor: number; product_id?: string };
 export type Bill = {
   number?: string;
+  checkout_id?: string;
+  checkout_size?: number;
   discount_bps?: number;
   customer: string;
   customer_id?: string;
@@ -146,6 +148,16 @@ function saleBill(bill: Bill, amount: number, stock?: StockLine[]): Bill {
     [bill.customer_id, bill.relationship_id, bill.entry_id].some(
       (id) => id !== undefined && (typeof id !== "string" || !transactionUUID.test(id)),
     ) ||
+    (bill.checkout_id === undefined
+      ? bill.checkout_size !== undefined
+      : typeof bill.checkout_id !== "string" ||
+        !transactionUUID.test(bill.checkout_id) ||
+        !bill.number ||
+        !Number.isInteger(bill.checkout_size) ||
+        bill.checkout_size! < 2 ||
+        bill.checkout_size! > 50 ||
+        bill.entry_id !== undefined ||
+        bill.paid_minor !== amount) ||
     (bill.relationship_id !== undefined && !bill.customer_id) ||
     (bill.entry_id !== undefined && (!bill.relationship_id || bill.paid_minor === amount)) ||
     !text(bill.customer, 100) ||
@@ -188,6 +200,9 @@ function saleBill(bill: Bill, amount: number, stock?: StockLine[]): Bill {
     throw new Error("Bill stock must match item quantities and prices");
   return {
     ...(bill.number ? { number: bill.number } : {}),
+    ...(bill.checkout_id
+      ? { checkout_id: bill.checkout_id, checkout_size: bill.checkout_size }
+      : {}),
     ...(bill.discount_bps ? { discount_bps: bill.discount_bps } : {}),
     customer: bill.customer,
     ...(bill.customer_id ? { customer_id: bill.customer_id } : {}),

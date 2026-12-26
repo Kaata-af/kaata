@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState, type FormEvent } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   billBookCopy,
   cashCopy,
@@ -83,6 +83,16 @@ export function TransactionDialog({
   // customer's account also fixes the day, because its tally carries it.
   const billed = !!row?.bill;
   const linked = !!row?.bill?.entry_id;
+  const checkoutID = row?.bill?.checkout_id;
+  const relatedSales = useMemo(
+    () =>
+      checkoutID && !deleting
+        ? [...records.values()].filter(
+            (part) => !part.deleted && part.bill?.checkout_id === checkoutID,
+          )
+        : undefined,
+    [checkoutID, deleting, records],
+  );
   const [kind, setKind] = useState<TransactionKind>(row?.kind ?? preset?.kind ?? "sale");
   const [currency, setCurrency] = useState(row?.currency ?? preset?.currency ?? defaultCurrency);
   const [method, setMethod] = useState<ReceiptMethod | null>(
@@ -98,8 +108,8 @@ export function TransactionDialog({
   const [error, setError] = useState("");
   const [retry, setRetry] = useState<TransactionChange | null>(null);
   const [conflict, setConflict] = useState(false);
-  const stale =
-    conflict || !!(row && row.revision !== records.get(row.id)?.revision && !retry && !busy);
+  const current = row && records.get(row.id);
+  const stale = conflict || !!(row && row.revision !== current?.revision && !retry && !busy);
   const gold = useContext(WebProAccess) === "active";
   const currencies = [...new Set(row ? [row.currency, ...enabled] : enabled)].filter(
     (code) => gold || !isMetal(code) || code === currency,
@@ -233,7 +243,9 @@ export function TransactionDialog({
         <div className="workspace-dialog-heading">
           <h2 id="transaction-title">
             {deleting
-              ? t.deleteTitle
+              ? checkoutID
+                ? t.deleteBillPartTitle
+                : t.deleteTitle
               : row
                 ? t.edit
                 : preset
@@ -253,7 +265,7 @@ export function TransactionDialog({
         {deleting && row ? (
           <>
             {billed ? (
-              <SaleSummary sale={row} />
+              <SaleSummary sale={row} currencyOnly />
             ) : (
               <strong>
                 {t[row.kind]} ·{" "}
@@ -265,7 +277,9 @@ export function TransactionDialog({
             )}
             {row.category && <p dir="auto">{row.category}</p>}
             {row.note && <p dir="auto">{row.note}</p>}
-            <p className="workspace-dialog-description">{t.deleteHint}</p>
+            <p className="workspace-dialog-description">
+              {checkoutID ? t.deleteBillPartHint : t.deleteHint}
+            </p>
             {!!row.stock?.length && (
               <p className="workspace-dialog-description">{inventoryCopy[lang].deleteHint}</p>
             )}
@@ -277,8 +291,13 @@ export function TransactionDialog({
           <fieldset disabled={locked}>
             {billed && row && (
               <>
-                <SaleSummary sale={row} />
-                <small>{t.billed}</small>
+                <SaleSummary
+                  sale={checkoutID && current ? current : row}
+                  relatedSales={relatedSales}
+                />
+                <small>
+                  {checkoutID ? t.billedPart.replace("{currency}", row.currency) : t.billed}
+                </small>
               </>
             )}
             {!billed && (

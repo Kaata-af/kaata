@@ -168,3 +168,26 @@ export async function saveTransaction(ctx: Context, change: TransactionChange) {
   if (!confirmsTransaction(saved, change)) throw new Error("Unconfirmed transaction");
   return transactionRecord(saved);
 }
+
+export async function saveTransactionCheckout(ctx: Context, changes: readonly TransactionChange[]) {
+  const checkoutID = changes[0]?.bill?.checkout_id;
+  if (!checkoutID || !transactionUUID.test(checkoutID)) throw new Error("Invalid checkout");
+  for (const change of changes)
+    transactionRecord({ ...change, revision: change.base_revision }, true);
+  const { transactions } = await webRequest<{ transactions: Transaction[] }>(
+    `${route(ctx)}/checkouts/${checkoutID}`,
+    {
+      method: "POST",
+      body: JSON.stringify({ changes }),
+      signal: ctx.signal,
+    },
+  );
+  route(ctx);
+  if (transactions?.length !== changes.length) throw new Error("Unconfirmed checkout");
+  const byID = new Map(transactions.map((row) => [row.id, row]));
+  return changes.map((change) => {
+    const row = byID.get(change.id);
+    if (!row || !confirmsTransaction(row, change)) throw new Error("Unconfirmed checkout");
+    return transactionRecord(row);
+  });
+}
