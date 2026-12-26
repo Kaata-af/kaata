@@ -13,7 +13,7 @@ export type DirectoryAccount = Pick<
   | "shop_name"
   | "created_at"
   | "excluded"
->;
+> & { first_active_on?: string };
 
 export type DirectoryInstall = {
   install_id: string;

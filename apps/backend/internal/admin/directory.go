@@ -20,6 +20,7 @@ type directoryAccount struct {
 	LedgerPhone        string    `json:"ledger_phone"`
 	ShopName           string    `json:"shop_name"`
 	CreatedAt          time.Time `json:"created_at"`
+	FirstActiveOn      string    `json:"first_active_on,omitempty"`
 	BillingUnavailable bool      `json:"billing_unavailable,omitempty"`
 	Excluded           bool      `json:"excluded,omitempty"`
 }
@@ -46,12 +47,26 @@ func (s *Service) getDirectory(ctx context.Context) (adminDirectory, error) {
 	}
 	defer tx.Rollback(ctx)
 
-	rows, err := tx.Query(ctx, `
+	// A native installation with a check-in establishes a first app opening.
+	// A web sign-in alone does not establish workspace use.
+	rows, err := tx.Query(ctx, userReportInstalls+`,
+		native_activity AS (
+		  SELECT resolved_account_id AS account_id, MIN((first_seen_at AT TIME ZONE 'Asia/Kabul')::date) AS day
+		  FROM report_installs
+		  WHERE resolved_account_id IS NOT NULL AND reported_platform IN ('android', 'ios') AND check_in_count > 0
+		  GROUP BY resolved_account_id
+		), web_activity AS (
+		  SELECT account_id, MIN(active_day) AS day FROM web_workspace_days GROUP BY account_id
+		)
 		SELECT a.id::text, a.account_number::text, COALESCE(NULLIF(a.display_name, ''), a.name, ''),
 		  COALESCE(a.email, ''), a.created_at,
+		  COALESCE(to_char(LEAST(native.day, web.day), 'YYYY-MM-DD'), ''),
 		  a.disabled_at IS NOT NULL OR a.pending_delete_at IS NOT NULL,
 		  EXISTS (SELECT 1 FROM outreach_exclusions e WHERE e.kind = 'account' AND e.id = a.id::text)
-		FROM accounts a WHERE a.id::text <> ALL($1::text[])
+		FROM accounts a
+		LEFT JOIN native_activity native ON native.account_id = a.id
+		LEFT JOIN web_activity web ON web.account_id = a.id
+		WHERE a.id::text <> ALL($1::text[])
 		ORDER BY a.created_at DESC, a.id
 	`, s.operatorAccountIDs)
 	if err != nil {
@@ -61,7 +76,7 @@ func (s *Service) getDirectory(ctx context.Context) (adminDirectory, error) {
 	for rows.Next() {
 		var account directoryAccount
 		if err := rows.Scan(&account.AccountID, &account.AccountNumber, &account.Name, &account.Email,
-			&account.CreatedAt, &account.BillingUnavailable, &account.Excluded); err != nil {
+			&account.CreatedAt, &account.FirstActiveOn, &account.BillingUnavailable, &account.Excluded); err != nil {
 			rows.Close()
 			return out, err
 		}

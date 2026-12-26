@@ -15,6 +15,7 @@ import {
 import type { BillingAction, BillingRow } from "./billing-directory";
 import { billingMethod } from "./gold-slip";
 import { customerURL } from "./customers";
+import { fmtDateTimeParts } from "./dates";
 import { ErrorCard, fmtDateTime, Skeleton } from "./ui";
 
 const sections = { payments: "Payments", invoices: "Invoices", grants: "Complimentary" };
@@ -26,6 +27,7 @@ export function AdminProPayments({
   accountContact,
   accountPhone,
   shopName,
+  firstActiveOn,
   initialAction,
   initialSection = "payments",
   summary,
@@ -36,6 +38,7 @@ export function AdminProPayments({
   accountContact?: string;
   accountPhone?: string;
   shopName?: string;
+  firstActiveOn?: string;
   initialAction?: BillingAction;
   initialSection?: Section;
   summary?: BillingRow["summary"];
@@ -79,6 +82,11 @@ export function AdminProPayments({
           <div className="kb-contacts">
             {shopName && shopName !== accountName && <bdi>{shopName}</bdi>}
             {accountContact && <bdi>{accountContact}</bdi>}
+            <span title="Earliest recorded app opening or web workspace use">
+              Active since {firstActiveOn ? (
+                <time dateTime={firstActiveOn}>{fmtDateTimeParts(firstActiveOn).date}</time>
+              ) : "—"}
+            </span>
           </div>
         </div>
         <a className="ka-btn" href={customerURL(accountID)}>

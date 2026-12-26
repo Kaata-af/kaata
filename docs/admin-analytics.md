@@ -287,6 +287,8 @@ read of contact identity and account state. It skips the report's per-kaata
 metrics, membership and device details. The server reuses the response for
 30 seconds and answers with an ETag. The browser reuses the response in
 memory. People still uses the full report for usage and device filters.
+Gold & billing shows **Active since** beside the customer's contact details.
+It uses the earliest known app opening or web workspace activity day in Kabul.
 
 ### Device estimate and installation history
 

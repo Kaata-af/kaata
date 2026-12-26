@@ -195,7 +195,13 @@ test("admin shows paid time separately and offers grant or revoke according to t
       <QueryClientProvider client={client}>
         <AdminTokenContext.Provider value={TOKEN}>
           {accountPage ? (
-            <AdminProPayments accountID={ACCOUNT} accountName="Customer" initialAction="grant" />
+            <AdminProPayments
+              accountID={ACCOUNT}
+              accountName="Customer"
+              accountContact="+93700111222"
+              firstActiveOn="2026-10-11"
+              initialAction="grant"
+            />
           ) : (
             <AdminProGrants accountID={ACCOUNT} accountName="Customer" status={data} />
           )}
@@ -204,6 +210,7 @@ test("admin shows paid time separately and offers grant or revoke according to t
     );
   };
   const active = render(status, true);
+  assert.match(active, /\+93700111222[\s\S]*Active since <time dateTime="2026-10-11">Oct 11, 2026<\/time>/);
   assert.match(active, /Paid through/);
   assert.match(active, /Dec 8, 2026, 17:00 Kabul time/);
   assert.match(active, /Through Dec 7, 2026, 23:59 Kabul time/);

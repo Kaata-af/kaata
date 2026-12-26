@@ -152,6 +152,7 @@ function BillingView({ accounts, failed, onRetry }: {
           .join(" · ")}
         accountPhone={row.phone}
         shopName={row.shop}
+        firstActiveOn={row.firstActiveOn}
         initialAction={shortcut?.account === id ? shortcut.action : undefined}
         summary={row.summary}
         initialSection={

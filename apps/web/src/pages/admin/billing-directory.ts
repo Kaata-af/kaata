@@ -1,6 +1,7 @@
 import { ADMIN_PRO_UUID, adminProTimestamp } from "./admin-pro-request";
-import { fetchAdmin, type UserRow } from "./api";
+import { fetchAdmin } from "./api";
 import { fmtDateTimeParts, reportingDay } from "./dates";
+import type { DirectoryAccount } from "./directory";
 import { normalizeSearch as normalize, phoneDigits } from "./search";
 
 type Summary = {
@@ -16,18 +17,6 @@ type Summary = {
 export type BillingIndex = Map<string, Summary>;
 export type BillingAction = "payment" | "invoice" | "grant";
 export type BillingFilter = "all" | "unpaid" | "overdue" | "active" | "complimentary";
-type Customer = Pick<
-  UserRow,
-  | "account_id"
-  | "account_number"
-  | "billing_unavailable"
-  | "ledger_name"
-  | "name"
-  | "ledger_phone"
-  | "email"
-  | "shop_name"
-  | "created_at"
->;
 export type BillingRow = ReturnType<typeof billingRow>;
 
 export async function getBillingIndex(token: string, signal: AbortSignal) {
@@ -66,7 +55,7 @@ export function parseBillingIndex(data: { accounts: Summary[] }): BillingIndex {
 }
 
 function billingRow(
-  user: Customer,
+  user: DirectoryAccount,
   index: BillingIndex | null | undefined,
   now: number,
   today: string,
@@ -85,6 +74,7 @@ function billingRow(
     email: user.email,
     phone: user.ledger_phone,
     shop: user.shop_name,
+    firstActiveOn: user.first_active_on,
     searchable: normalize(
       [
         user.ledger_name,
@@ -110,7 +100,7 @@ function billingRow(
 }
 
 export function billingRows(
-  users: Customer[],
+  users: DirectoryAccount[],
   index: BillingIndex | null | undefined,
   now: number,
 ) {
