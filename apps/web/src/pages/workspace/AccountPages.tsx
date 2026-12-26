@@ -7,7 +7,7 @@ import type { AccountSettingsSection } from "../../lib/web-routes";
 import { AccountNumberCard, DeleteAccountCard, UsernameCard } from "./AccountGeneral";
 import { AppearanceCards } from "./AppearanceChoice";
 import { inventoryCopy } from "./inventory-copy";
-import { ProfileActivitySetting } from "./ProfileActivitySetting";
+import { OwnProfileActivity } from "./OwnProfileActivity";
 import { webProfileCopy } from "./web-profile-copy";
 import { WebDiscoverySetting } from "./WebDiscoverySetting";
 import { WebEntryActionSetting } from "./WebEntryActionSetting";
@@ -67,7 +67,7 @@ export function AccountPages({
     return <ProfileLoad loading={loading} failed={failed} online={online} onRetry={flow.load} />;
   return (
     <div className="web-profile-settings">
-      <ProfileActivitySetting session={flow.session} online={online} />
+      <OwnProfileActivity session={flow.session} online={online} />
       <ProfileForm profile={profile} online={online} onSave={save} inline />
       {profile.username !== undefined && (
         <UsernameCard

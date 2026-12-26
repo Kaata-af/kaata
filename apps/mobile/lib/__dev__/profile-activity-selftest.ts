@@ -34,12 +34,13 @@ assert.equal(grid.cells.at(-1)?.level, 0);
 class SessionChangedError extends Error {}
 class SignInFailedError extends Error {}
 
-function fixture() {
+type ActivityReply = { activity_calendar: activity.ActivityCalendar; enabled?: boolean };
+
+function fixture(firstReply?: Promise<ActivityReply>) {
   let account = "owner";
   let bindingVersion = 0;
-  let enabledOnServer = false;
+  let pending = firstReply;
   const ui = uiHooks();
-  const reply = deferred<{ enabled: boolean; activity_calendar: activity.ActivityCalendar }>();
   const dispatched: unknown[][] = [];
   const useOwnProfileActivity = compileUI("../use-own-profile-activity", {
     react: ui.react,
@@ -59,9 +60,9 @@ function fixture() {
       },
       accountRequest: async (method: string, path: string, payload: unknown, token: string) => {
         dispatched.push([method, path, payload, token]);
-        return method === "PUT"
-          ? reply.promise
-          : { enabled: enabledOnServer, activity_calendar: calendar };
+        const reply = pending;
+        pending = undefined;
+        return reply ?? { activity_calendar: calendar };
       },
     },
     "./db-tx": { getSessionAccountIdSync: () => account },
@@ -70,10 +71,6 @@ function fixture() {
     .useOwnProfileActivity as (typeof import("../use-own-profile-activity"))["useOwnProfileActivity"];
   return {
     dispatched,
-    reply,
-    saveOnServer() {
-      enabledOnServer = true;
-    },
     changeSession() {
       bindingVersion++;
       account = "another";
@@ -93,50 +90,44 @@ async function main() {
   normal.render();
   await settleUI();
   const loaded = normal.render();
-  assert.deepEqual(loaded.value, { enabled: false, calendar });
-  const change = loaded.change(true);
-  const duplicate = loaded.change(true);
-  await settleUI();
-  assert.deepEqual(normal.dispatched, [
-    ["GET", path, undefined, "owner-token"],
-    ["PUT", path, { enabled: true }, "owner-token"],
-  ]);
-  assert.equal(
-    normal.render().value?.enabled,
-    false,
-    "sharing is not assumed before server confirmation",
-  );
-  normal.reply.resolve({ enabled: true, activity_calendar: calendar });
-  await Promise.all([change, duplicate]);
-  assert.equal(normal.render().value?.enabled, true);
+  assert.deepEqual(loaded.calendar, calendar);
+  assert.equal(loaded.issue, null);
+  assert.deepEqual(normal.dispatched, [["GET", path, undefined, "owner-token"]]);
 
-  const stale = fixture();
+  const legacy = fixture(Promise.resolve({ enabled: false, activity_calendar: calendar }));
+  legacy.render();
+  await settleUI();
+  assert.deepEqual(
+    legacy.render().calendar,
+    calendar,
+    "legacy sharing state does not hide the owner calendar",
+  );
+
+  const staleReply = deferred<ActivityReply>();
+  const stale = fixture(staleReply.promise);
   stale.render();
   await settleUI();
-  const saving = stale.render().change(true);
-  await settleUI();
+  assert.deepEqual(stale.dispatched, [["GET", path, undefined, "owner-token"]]);
   stale.changeSession();
-  stale.reply.resolve({ enabled: true, activity_calendar: calendar });
-  await saving;
-  assert.equal(
-    stale.render().value?.enabled,
-    false,
-    "late response cannot update a replaced session",
-  );
-  const lost = fixture();
+  staleReply.resolve({ activity_calendar: calendar });
+  await settleUI();
+  assert.equal(stale.render().calendar, null, "late response cannot update a replaced session");
+
+  const lostReply = deferred<ActivityReply>();
+  const lost = fixture(lostReply.promise);
   lost.render();
   await settleUI();
-  const losingReply = lost.render().change(true);
+  lostReply.reject(new Error("response lost"));
   await settleUI();
-  lost.saveOnServer();
-  lost.reply.reject(new Error("response lost"));
-  await losingReply;
-  await settleUI();
-  assert.equal(lost.render().value?.enabled, true, "a lost reply reloads the real setting");
+  assert.equal(lost.render().issue, "load");
+  await lost.render().load();
+  assert.deepEqual(lost.render().calendar, calendar, "retry reloads activity after a lost reply");
   assert.equal(lost.render().issue, null);
-  console.log(
-    "Profile activity validated rolling dates, sparse levels, and account-scoped sharing.",
-  );
+  assert.deepEqual(lost.dispatched, [
+    ["GET", path, undefined, "owner-token"],
+    ["GET", path, undefined, "owner-token"],
+  ]);
+  console.log("Profile activity validated rolling dates, sparse levels, and account-scoped reads.");
 }
 
 void main().catch((err) => {

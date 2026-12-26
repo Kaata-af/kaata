@@ -62,37 +62,12 @@ export function calendarBlocks(calendar: ProfileActivityCalendarData) {
   });
 }
 
-export type OwnProfileActivity = {
-  enabled: boolean;
-  activity_calendar: ProfileActivityCalendarData;
-};
-
-async function ownProfileActivity(
+export async function getOwnProfileActivity(
   session: WebSession,
-  init: RequestInit,
-): Promise<OwnProfileActivity> {
-  const reply = await webSessionRequest<Record<string, unknown> | null>(session, PATH, init);
-  const calendar = parseProfileActivityCalendar(reply?.activity_calendar);
-  if (typeof reply?.enabled !== "boolean" || !calendar)
-    throw new WebApiError("Activity could not be confirmed.", 502, "invalid_response");
-  return { enabled: reply.enabled, activity_calendar: calendar };
-}
-
-export function getOwnProfileActivity(session: WebSession, signal?: AbortSignal) {
-  return ownProfileActivity(session, { signal });
-}
-
-export async function setOwnProfileActivity(
-  session: WebSession,
-  enabled: boolean,
   signal?: AbortSignal,
-) {
-  const result = await ownProfileActivity(session, {
-    method: "PUT",
-    body: JSON.stringify({ enabled }),
-    signal,
-  });
-  if (result.enabled !== enabled)
-    throw new WebApiError("Activity sharing could not be confirmed.", 502, "invalid_response");
-  return result;
+): Promise<ProfileActivityCalendarData> {
+  const reply = await webSessionRequest<Record<string, unknown> | null>(session, PATH, { signal });
+  const calendar = parseProfileActivityCalendar(reply?.activity_calendar);
+  if (!calendar) throw new WebApiError("Activity could not be loaded.", 502, "invalid_response");
+  return calendar;
 }

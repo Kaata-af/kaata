@@ -120,8 +120,3 @@
   border: 1px solid rgb(0 0 0 / 8%);
   border-radius: 3px;
 }
-
-.profile-activity-sharing {
-  border-block-start: 1px solid var(--workspace-line);
-  padding-block-start: 10px;
-}

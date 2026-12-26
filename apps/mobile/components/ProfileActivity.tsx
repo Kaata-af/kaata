@@ -4,7 +4,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   View,
   type ScrollViewInstance,
@@ -262,40 +261,19 @@ export function ProfileActivity({ calendar }: { calendar: ActivityCalendar }) {
 
 export function MyProfileActivity({ accountId, active }: { accountId: string; active: boolean }) {
   const rtl = useIsRTL();
-  const { value, busy, issue, load, change } = useOwnProfileActivity(accountId, active);
+  const { calendar, issue, load } = useOwnProfileActivity(accountId, active);
   if (!active || issue === "unsupported") return null;
-  const label = t("profileActivity.share");
   return (
-    <ActivityCard activeDays={value?.calendar.days.length}>
-      {value ? (
-        <>
-          <ActivityGrid key={value.calendar.end_date} calendar={value.calendar} />
-          <View style={[styles.sharing, rowDir(rtl)]}>
-            <View style={styles.headerText}>
-              <Text style={[styles.settingLabel, textDir(rtl)]}>{label}</Text>
-              <Text style={[styles.hint, textDir(rtl)]}>{t("profileActivity.shareHint")}</Text>
-            </View>
-            <Switch
-              value={value.enabled}
-              onValueChange={(enabled) => void change(enabled)}
-              accessibilityLabel={label}
-              accessibilityHint={t("profileActivity.shareHint")}
-              accessibilityState={{ checked: value.enabled, disabled: busy, busy }}
-              disabled={busy}
-              trackColor={{ false: colors.borderDefault, true: colors.profileActivityInk }}
-              thumbColor={colors.bgDefault}
-            />
-          </View>
-        </>
-      ) : null}
+    <ActivityCard activeDays={calendar?.days.length}>
+      {calendar ? <ActivityGrid key={calendar.end_date} calendar={calendar} /> : null}
       {issue ? (
         <View style={styles.issue}>
           <Text style={[styles.error, textDir(rtl)]} accessibilityRole="alert">
-            {t(issue === "save" ? "profileActivity.saveFailed" : "profileActivity.loadFailed")}
+            {t("profileActivity.loadFailed")}
           </Text>
           <Button label={t("common.retry")} variant="secondary" onPress={() => void load()} />
         </View>
-      ) : !value ? (
+      ) : !calendar ? (
         <View style={styles.issue} accessibilityLiveRegion="polite">
           <LoadingIndicator color={colors.textSubtle} />
           <Text style={[styles.hint, textDir(rtl)]}>{t("common.loading")}</Text>
@@ -373,15 +351,6 @@ const styles = StyleSheet.create({
     textAlign: "center",
     flexShrink: 1,
   },
-  sharing: {
-    borderTopColor: colors.borderSubtle,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingTop: space.sm,
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: space.sm,
-  },
-  settingLabel: { ...typography.labelBold, color: colors.textEmphasis },
   hint: { ...typography.hint, color: colors.textSubtle },
   error: { ...typography.bodySm, color: colors.danger },
   issue: { alignItems: "center", gap: space.sm, paddingVertical: space.sm },

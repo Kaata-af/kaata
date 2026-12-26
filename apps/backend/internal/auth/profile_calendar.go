@@ -27,6 +27,7 @@ type ActivityCalendar struct {
 }
 
 type activityCalendarSettings struct {
+	// Released clients still read this field. Discovery is the only visibility setting.
 	Enabled  bool              `json:"enabled"`
 	Calendar *ActivityCalendar `json:"activity_calendar"`
 }
@@ -45,9 +46,9 @@ type activityCalendarReader interface {
 // dates. A reader only receives dates and broad activity bands.
 const profileCalendarSQL = `
 WITH scope AS MATERIALIZED (
- SELECT id, activity_calendar_public FROM accounts
+ SELECT id FROM accounts
  WHERE id=$1::uuid AND disabled_at IS NULL AND pending_delete_at IS NULL
-   AND (NOT $2::boolean OR (discovery_enabled AND activity_calendar_public))
+   AND (NOT $2::boolean OR discovery_enabled)
 ), activity AS (
  SELECT e.server_received_at AS recorded_at FROM scope a JOIN events e ON e.signed_actor_account_id=a.id
  WHERE e.account_id=e.signed_actor_account_id AND e.redacted_at IS NULL
@@ -73,31 +74,31 @@ WITH scope AS MATERIALIZED (
  SELECT (recorded_at AT TIME ZONE 'Asia/Kabul')::date AS day, count(*) AS records
  FROM activity GROUP BY 1
 )
-SELECT a.activity_calendar_public, to_char(d.day, 'YYYY-MM-DD'),
+SELECT to_char(d.day, 'YYYY-MM-DD'),
  CASE WHEN d.day IS NULL THEN NULL WHEN d.records >= 10 THEN 4
       WHEN d.records >= 5 THEN 3 WHEN d.records >= 2 THEN 2 ELSE 1 END
 FROM scope a LEFT JOIN daily d ON TRUE ORDER BY d.day`
 
-func readActivityCalendar(ctx context.Context, db activityCalendarReader, account string, public bool, now time.Time) (activityCalendarSettings, error) {
+func readActivityCalendar(ctx context.Context, db activityCalendarReader, account string, public bool, now time.Time) (*ActivityCalendar, error) {
 	localNow := now.In(activityCalendarZone)
 	today := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, activityCalendarZone)
 	rows, err := db.Query(ctx, profileCalendarSQL, account, public, today.AddDate(0, 0, 1-activityCalendarDays), now)
 	if err != nil {
-		return activityCalendarSettings{}, err
+		return nil, err
 	}
 	defer rows.Close()
-	var out activityCalendarSettings
+	var out *ActivityCalendar
 	for rows.Next() {
 		var day *string
 		var level *int
-		if err := rows.Scan(&out.Enabled, &day, &level); err != nil {
-			return activityCalendarSettings{}, err
+		if err := rows.Scan(&day, &level); err != nil {
+			return nil, err
 		}
-		if out.Calendar == nil {
-			out.Calendar = &ActivityCalendar{EndDate: today.Format(time.DateOnly), Days: []ActivityCalendarDay{}}
+		if out == nil {
+			out = &ActivityCalendar{EndDate: today.Format(time.DateOnly), Days: []ActivityCalendarDay{}}
 		}
 		if day != nil && level != nil {
-			out.Calendar.Days = append(out.Calendar.Days, ActivityCalendarDay{Date: *day, Level: *level})
+			out.Days = append(out.Days, ActivityCalendarDay{Date: *day, Level: *level})
 		}
 	}
 	return out, rows.Err()
@@ -115,7 +116,7 @@ func (s *Service) optionalActivityCalendar(ctx context.Context, account string, 
 		}
 		return nil
 	}
-	return result.Calendar
+	return result
 }
 
 func (h *Handler) GetActivityCalendar(w http.ResponseWriter, r *http.Request) {
@@ -142,27 +143,21 @@ func (h *Handler) PutActivityCalendar(w http.ResponseWriter, r *http.Request) {
 		httpx.ErrorCode(w, http.StatusBadRequest, "invalid_body", "invalid request body")
 		return
 	}
-	ctx := r.Context()
-	// Publishing and unpublishing must work even if a history source is temporarily unavailable.
-	tag, err := h.svc.pool.Exec(ctx, `UPDATE accounts SET activity_calendar_public=$2 WHERE id=$1::uuid
-	  AND disabled_at IS NULL AND pending_delete_at IS NULL`, c.AccountID, *req.Enabled)
-	if err != nil || tag.RowsAffected() == 0 {
-		writeActivityCalendar(w, activityCalendarSettings{}, err)
-		return
-	}
-	result, err := readActivityCalendar(ctx, h.svc.pool, c.AccountID, false, time.Now())
+	// Keep older clients compatible by returning the effective setting. The
+	// calendar is always enabled and is only public when discovery is on.
+	result, err := readActivityCalendar(r.Context(), h.svc.pool, c.AccountID, false, time.Now())
 	writeActivityCalendar(w, result, err)
 }
 
-func writeActivityCalendar(w http.ResponseWriter, result activityCalendarSettings, err error) {
+func writeActivityCalendar(w http.ResponseWriter, calendar *ActivityCalendar, err error) {
 	if err != nil {
 		log.Printf("account activity calendar: %v", err)
 		httpx.ErrorCode(w, http.StatusInternalServerError, "activity_calendar_unavailable", "activity calendar unavailable")
 		return
 	}
-	if result.Calendar == nil {
+	if calendar == nil {
 		writeFriendError(w, ErrSessionRevoked)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, result)
+	httpx.JSON(w, http.StatusOK, activityCalendarSettings{Enabled: true, Calendar: calendar})
 }

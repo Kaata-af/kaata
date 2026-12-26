@@ -38,7 +38,7 @@ const en = {
   kaataNext: "Next, create your first kaata to finish setting up.",
   discoveryLabel: "Let people find me",
   discoveryHint:
-    "On by default. Other Kaata users can find you by name, username, account ID or full phone number. Search results hide your phone and email. Turn it off to hide from people outside your friends list.",
+    "On by default. Other Kaata users can find you by name, username, account ID or full phone number. Search results hide your phone and email. While discovery is on, visitors can see daily activity levels on your profile. Turn it off to hide from people outside your friends list.",
   discoveryImmediate: "Changes save immediately.",
   discoveryLoading: "Loading your search visibility…",
   discoveryLoadError: "We couldn’t load your search visibility.",
@@ -89,7 +89,7 @@ export const webProfileCopy: Record<Lang, ProfileCopy> = {
     kaataNext: "اکنون اولین کاتای خود را بسازید تا راه‌اندازی تکمیل شود.",
     discoveryLabel: "دیگران مرا پیدا کنند",
     discoveryHint:
-      "به‌صورت پیش‌فرض روشن است. کاربران کاتا می‌توانند با نام، نام کاربری، کد حساب یا شمارۀ کامل تلفون شما را پیدا کنند. شماره و ایمیل در نتایج پنهان می‌ماند. برای پنهان شدن از کسانی که دوست شما نیستند، این گزینه را خاموش کنید.",
+      "به‌صورت پیش‌فرض روشن است. کاربران کاتا می‌توانند با نام، نام کاربری، کد حساب یا شمارۀ کامل تلفون شما را پیدا کنند. شماره و ایمیل در نتایج پنهان می‌ماند. وقتی این گزینه روشن است، بازدیدکنندگان میزان فعالیت روزانۀ شما را در پروفایل می‌بینند. برای پنهان شدن از کسانی که دوست شما نیستند، این گزینه را خاموش کنید.",
     discoveryImmediate: "تغییرات فوراً ذخیره می‌شود.",
     discoveryLoading: "تنظیم پیداشدن شما باز می‌شود…",
     discoveryLoadError: "تنظیم پیداشدن شما باز نشد.",
@@ -136,7 +136,7 @@ export const webProfileCopy: Record<Lang, ProfileCopy> = {
     kaataNext: "اوس خپله لومړۍ کاټه جوړه کړئ ترڅو چمتووالی بشپړ شي.",
     discoveryLabel: "نور خلک مې پیدا کړای شي",
     discoveryHint:
-      "په اصل کې فعال دی. د کاټې کارنان مو په نوم، کارن‌نوم، د حساب کوډ یا بشپړه ټیلیفون شمېره موندلی شي. شمېره او برېښنالیک مو په پایلو کې پټ وي. له هغو کسانو د ځان پټولو لپاره یې بند کړئ چې ملګري مو نه دي.",
+      "په اصل کې فعال دی. د کاټې کارنان مو په نوم، کارن‌نوم، د حساب کوډ یا بشپړه ټیلیفون شمېره موندلی شي. شمېره او برېښنالیک مو په پایلو کې پټ وي. کله چې دا تنظیم فعال وي، لیدونکي مو په پروفایل کې د ورځني فعالیت کچه ویني. له هغو کسانو د ځان پټولو لپاره یې بند کړئ چې ملګري مو نه دي.",
     discoveryImmediate: "بدلونونه سمدستي خوندي کېږي.",
     discoveryLoading: "ستاسو د موندلو تنظیم پرانیستل کېږي…",
     discoveryLoadError: "ستاسو د موندلو تنظیم پرانیستل نه شو.",
