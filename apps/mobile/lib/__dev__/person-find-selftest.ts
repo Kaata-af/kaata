@@ -847,6 +847,7 @@ const componentMocks: Record<string, any> = {
     ToastHost: "ToastHost",
   },
   UpdateBanner: { UpdateBanner: "UpdateBanner" },
+  LostHawalas: { LostHawalas: "LostHawalas" },
   VaultPickerSheet: { VaultPickerSheet: "VaultPicker" },
   CountryPickerSheet: { CountryPickerSheet: "CountryPicker" },
   SettingsScreen: { ScreenHeader: "Header" },

@@ -264,7 +264,10 @@ limit or permission refusal still appears in the form.
 3. Return `mutation_id` in the hawala history.
 4. For stock, sales and cash book, look for the same `mutation_id` in older
    revisions before answering 409.
-5. ETag and `If-None-Match` for `GET /v1/sync/ledger`. The restricted view has the
+5. Say why a hawala without tallies was refused. It has no event to reject, so the
+   409 carries `transfer_customer_pending` or `transfer_requires_private_accounts`
+   instead of `hawala_conflict`.
+6. ETag and `If-None-Match` for `GET /v1/sync/ledger`. The restricted view has the
    current time in its body and is left out.
 
 ### Phone
@@ -285,22 +288,42 @@ Built. The code is in `lib/hawala-queue.ts` (the rows) and `lib/hawala-sync.ts`
   stored before it leaves and repeats unchanged. It is signed again under the
   **same hawala id** only if the server said it saved nothing, if an account was
   settled since, or if the phone has a new install id. The server accepts an id
-  once, so this cannot count twice.
-- **Order:** older unsent tallies of the same customers go first. Settling,
-  archiving and sharing a customer wait while an unsent hawala for them exists.
+  once, so this cannot count twice. After `transfer_requires_private_accounts` the
+  phone first downloads the ledger: another phone may have settled the account, and
+  then a new signature is enough.
+- **Order:** the server must know a customer before a hawala can name them, also
+  one that is paid in cash. Older tallies of the same customers go first too, but a
+  tally that the server already answered, or that belongs to another account, may
+  stay on the phone for good and holds nothing back. Settling, archiving and
+  sharing a customer wait while an unsent hawala for them exists.
+- **Wrong date on the phone:** a request with a clock more than two days ahead is
+  answered with `future_hlc`. The hawala waits, and the phone's own clock value goes
+  back to what it was. If that value is already far ahead, hawalas are signed with
+  today's time, because their entries are new and compete with nothing.
 - **Closing an item:** the download that brings the record deletes the outbox item
   in the same transaction, so cash is never counted twice.
 - **In the form** the phone waits four seconds for an answer. A refusal in that
-  time goes back into the form. Later refusals stay in the list as "Not sent",
-  with "Record again" and "Remove".
+  time goes back into the form. Later refusals stay in the list as "Not accepted",
+  with "Record again" and "Remove". So does a refused hawala that replaced another
+  one, because the old one is already gone from the list. The sheet stays open until
+  the answer is in.
 - **Changing and removing** is possible while the hawala is unsent, but not while
-  a request is unanswered. A confirmed hawala can only be corrected online.
+  a request is unanswered. While somebody has the change open, the old version is
+  not sent. A confirmed hawala can only be corrected online: without internet the
+  buttons are off, and a correction checks that the server answers before it leaves
+  the form.
+- **Two accounts on one phone:** everybody in the kaata sees unsent hawalas of the
+  other account, because their amounts are in the balances. Only that account sends
+  them. Who may cancel hawalas can remove them, after a look into the journal if they
+  were sent before.
 - **Hard credit limit:** both entries, the cash and the slip wait until the server
   has accepted them, as with bills.
 - **Opening offline:** the last grant to the cash book is kept per account and
   kaata for 14 days after the last contact with the server. The journal, the
   numbering and the settings go when access ends. If the whole kaata is denied,
-  unsent rows keep waiting; if only the cash book is, they become "Not sent".
+  unsent rows keep waiting; if only the cash book is, they become "Not accepted" and
+  Home lists them for the member (`LostHawalas.tsx`), who no longer has the page.
+  The first answer after a start that only confirms the grant doesn't close forms.
 - **Restricted seats** record online only.
 - **Everything that asks "is anything unsent?"** knows about hawala: deleting an
   account, backup status, balance check, health report, an unregistered kaata, the
@@ -310,9 +333,10 @@ Built. The code is in `lib/hawala-queue.ts` (the rows) and `lib/hawala-sync.ts`
   unsent hawalas as "Not sent" with the reason "restored" and sends none of them,
   because the first phone may have sent them already.
 
-`npm run selftest:hawala` runs both the screens and `hawala-offline-selftest.ts`,
-which uses a real SQLite database and a pretend server with the rules of
-`internal/sync/hawala.go`.
+`npm run selftest:hawala` runs the screens, `hawala-offline-selftest.ts` with a real
+SQLite database and a pretend server that has the rules of
+`internal/sync/hawala.go`, and `hawala-screen-selftest.ts` with the page and the
+form together while the connection comes and goes.
 
 ### Web
 
@@ -375,7 +399,7 @@ Run it after every change to `web-outbox.ts`, `web-operations.ts`,
 
 ## Order
 
-1. Server changes 1 to 5, and 404 for missing files. Built.
+1. Server changes 1 to 6, and 404 for missing files. Built.
 2. Web: saved copies, outbox and `projectOutbox()` for customers and tallies,
    transfers, settling and archiving. Built, waiting for Matee to try it.
 3. Hawala. On the phone built, not tried on one yet. On the web built, waiting for

@@ -46,12 +46,12 @@ import {
   reviewHawala,
   type HawalaReview,
 } from "./hawalas";
-import { deserializeHLC, serializeHLC, tickLocal } from "./hlc";
+import { deserializeHLC, serializeHLC, tickLocal, type HLC } from "./hlc";
 import { emitLedgerApplied } from "./ledger-events";
 import { getDeviceSigner } from "./mesh/device-key";
 import { readCurrentTallyNoteRole } from "./tally-note-policy";
 import { markBackupChange, TransactionAccessError, withBookStore } from "./transaction-store";
-import { notifyTransactions } from "./transaction-sync";
+import { notifyTransactions, syncTransactions } from "./transaction-sync";
 import { Mutex } from "./util/mutex";
 
 // The hawala journal on this phone, and hawalas on their way to the server.
@@ -67,9 +67,10 @@ export type HawalaJournal = {
 
 const json = (text: string | null) => (text ? JSON.parse(text) : null);
 
-function unsentRow(row: QueuedHawala, revision: number): HawalaRow {
+function unsentRow(row: QueuedHawala, revision: number, owner: string): HawalaRow {
   const { status, reason, deferred } = row;
-  return { ...row.input, revision, unsent: { status, reason, deferred } };
+  const other = row.account_id !== owner && { other: true as const };
+  return { ...row.input, revision, unsent: { status, reason, deferred, ...other } };
 }
 
 async function journalRows(db: SQLiteTx, vault: string, owner: string) {
@@ -80,8 +81,8 @@ async function journalRows(db: SQLiteTx, vault: string, owner: string) {
   const rows: HawalaRow[] = saved.map(({ record }) => JSON.parse(record));
   // What this phone recorded last is also last in the journal's own order.
   const last = rows.at(-1)?.revision ?? 0;
-  const unsent = await queuedHawalas(db, vault, owner);
-  return [...rows, ...unsent.map((row, i) => unsentRow(row, last + 1 + i))];
+  const unsent = await queuedHawalas(db, vault);
+  return [...rows, ...unsent.map((row, i) => unsentRow(row, last + 1 + i, owner))];
 }
 
 export function readJournal(session: SessionSnapshot, vault: string): Promise<HawalaJournal> {
@@ -199,7 +200,7 @@ export async function queueHawala(
       await showQueuedEntries(db, vault, row, recorded);
     }
     await markBackupChange(db);
-    return unsentRow(row, (rows.at(-1)?.revision ?? 0) + 1);
+    return unsentRow(row, (rows.at(-1)?.revision ?? 0) + 1, accountId);
   }).catch((error) => {
     if (error instanceof HawalaError) throw error;
     throw new HawalaError(error instanceof TransactionAccessError ? "access" : "unsaved");
@@ -208,12 +209,19 @@ export async function queueHawala(
   return saved;
 }
 
-/** Take back a hawala that the server doesn't have. */
+/** Take back a hawala that the server doesn't have. One of another account may
+ * have been tried before that account left this phone. Nothing sends it now, so
+ * a fresh journal shows whether it was saved. */
 export async function removeHawala(session: SessionSnapshot, vault: string, id: string) {
-  await withBookStore(session, vault, "write", async (db) => {
+  const asked = await withBookStore(session, vault, "read", (db) => queuedHawala(db, vault, id));
+  if (asked?.status === "uncertain" && asked.account_id !== session.accountId)
+    await pullHawalas(session, vault);
+  await withBookStore(session, vault, "write", async (db, access) => {
     const row = await queuedHawala(db, vault, id);
-    if (!row || row.status === "uncertain" || row.account_id !== session.accountId)
-      throw new HawalaError("stale");
+    if (!row) throw new HawalaError("stale");
+    if (row.account_id !== session.accountId) {
+      if (!access.canAccessTransactions || !access.canDelete) throw new HawalaError("access");
+    } else if (row.status === "uncertain") throw new HawalaError("stale");
     await dropQueued(db, vault, row);
     await markBackupChange(db);
   });
@@ -246,6 +254,9 @@ const HOLD = new Set([
   "visibility_restricted",
 ]);
 const TAKEN = "hawala_number_taken";
+// The server doesn't know this customer yet. Their first entry is on its way.
+const PENDING = "transfer_customer_pending";
+const NOT_PRIVATE = "transfer_requires_private_accounts";
 
 type Answer = Awaited<ReturnType<typeof callHawalas>>;
 type Verdict = {
@@ -265,6 +276,7 @@ function verdict({ status, ok, data }: Answer): Verdict {
   const reason: string | null =
     typeof data?.error_code === "string" ? data.error_code : status === 401 ? "signed_out" : null;
   if (reason === TAKEN || (reason && REFUSED.has(reason))) return { kind: "refused", reason };
+  if (reason === PENDING) return { kind: "again", reason };
   // A page in between, such as a login page of a network, proves nothing.
   if (reason && (HOLD.has(reason) || status === 401)) return { kind: "blocked", reason };
   return { kind: "unknown", reason };
@@ -284,7 +296,8 @@ export async function hawalaBooksDue(db: SQLiteTx, account: string) {
     "SELECT vault_id,id FROM hawala_outbox WHERE status<>'refused' AND account_id=?",
     account,
   );
-  return new Set(rows.filter((row) => !paused(row.id)).map((row) => row.vault_id));
+  const due = rows.filter((row) => !paused(row.id) && !editing.has(row.id));
+  return new Set(due.map((row) => row.vault_id));
 }
 
 /** Somebody asked for it, so don't wait for the pauses. */
@@ -292,13 +305,39 @@ export const retryHawalas = () => pauses.clear();
 
 // Forms that still wait for the answer. Whoever takes the id out decides: a
 // refusal then belongs to the form, or the form has already closed.
-const forms = new Set<string>();
+type Form = {
+  open: () => boolean;
+  // It makes room for a hawala that was in the list. Refused, it stays in the
+  // list too, because closing the form must not lose both.
+  replaces: boolean;
+  keepsNumber: boolean;
+};
+const forms = new Map<string, Form>();
+const inForm = (id: string) => !!forms.get(id)?.open();
+
+// Unsent hawalas that somebody is changing now. The old version stays here.
+const editing = new Set<string>();
+export function holdHawala(vault: string, id: string) {
+  editing.add(id);
+  return () => {
+    editing.delete(id);
+    void syncTransactions(vault).catch(() => {});
+  };
+}
+
 const locks = new Map<string, Mutex>();
 function exclusive<T>(vault: string, work: () => Promise<T>) {
   let lock = locks.get(vault);
   if (!lock) locks.set(vault, (lock = new Mutex()));
   return lock.runExclusive(work);
 }
+
+// When the journal last arrived whole, for a page that failed to load it.
+const pulled = new Map<string, number>();
+export const hawalasPulledAt = (vault: string) => pulled.get(vault) ?? 0;
+/** The journal as the server has it now. Fails without internet. */
+export const pullHawalas = (session: SessionSnapshot, vault: string) =>
+  exclusive(vault, () => pull(session, vault));
 
 /** Bring the journal up to date. Work that turns out to be saved is closed in
  * the same transaction. */
@@ -322,7 +361,7 @@ async function pull(session: SessionSnapshot, vault: string) {
     });
     if (closed) emitLedgerApplied(vault, "remote");
     if (records.length) notifyTransactions(vault);
-    if (!more) return;
+    if (!more) return void pulled.set(vault, Date.now());
   }
 }
 
@@ -330,9 +369,16 @@ async function pullSettings(session: SessionSnapshot, vault: string) {
   await keepHawalaSettings(session, vault, await readHawalaSettings(session, vault, "shamsi"));
 }
 
-/** Older tallies of these customers go first. A payment that is still here
- * could make the server refuse this hawala for its credit limit. */
-async function olderWorkWaits(session: SessionSnapshot, vault: string, relationships: string[]) {
+/** Older work on these customers goes first. The server has to know a customer,
+ * and a payment that is still here could make it refuse this hawala for its
+ * credit limit. A tally that the server didn't take, or that another account
+ * has to send, may stay here for good, so it holds nothing back. */
+async function olderWorkWaits(
+  session: SessionSnapshot,
+  vault: string,
+  { sender, recipient }: HawalaInput,
+) {
+  const customers = [sender.relationship_id, recipient.relationship_id].filter(Boolean);
   const waits = () =>
     withBookStore(
       session,
@@ -342,36 +388,43 @@ async function olderWorkWaits(session: SessionSnapshot, vault: string, relations
         !!(await db.getFirstAsync(
           `SELECT 1 FROM event_log WHERE vault_id=? AND server_acked_at IS NULL
             AND rejected_at IS NULL AND tombstone_reason IS NULL
-            AND relationship_id IN (SELECT value FROM json_each(?)) LIMIT 1`,
+            AND relationship_id IN (SELECT value FROM json_each(?))
+            AND (event_type='person_added' OR (last_reject_reason IS NULL
+              AND COALESCE(actor_account_id,'') IN ('',?))) LIMIT 1`,
           vault,
-          JSON.stringify(relationships),
+          JSON.stringify(customers),
+          session.accountId,
         )),
     );
-  if (!relationships.length || !(await waits())) return false;
+  if (!customers.length || !(await waits())) return false;
   const { pushEvents } = require("./sync/push") as typeof import("./sync/push");
   await pushEvents(vault);
   return waits();
 }
 
-type Ready = { row: QueuedHawala & { request: string }; events: string[]; tried: boolean };
+type Ready = {
+  row: QueuedHawala & { request: string };
+  events: string[];
+  tried: boolean;
+  // The phone's clock before and after this signature.
+  clock?: { from: string; to: string };
+};
 
 /** The request for the next try. It is stored before it leaves, and it stays
  * the same until the server has answered. A request that no longer fits is
  * signed again under the same hawala id, which the server accepts only once. */
-async function sign(session: SessionSnapshot, vault: string, first: QueuedHawala) {
+async function sign(
+  session: SessionSnapshot,
+  vault: string,
+  first: QueuedHawala,
+): Promise<Ready | "older" | null> {
   const accounts = hawalaDeltas(null, first.input);
-  const waits = await olderWorkWaits(
-    session,
-    vault,
-    accounts.map((account) => account.relationship_id),
-  );
-  if (waits) return "older";
-  const signer = accounts.length
-    ? await getDeviceSigner({ interactive: forms.has(first.id) })
-    : null;
+  if (await olderWorkWaits(session, vault, first.input)) return "older";
+  const signer = accounts.length ? await getDeviceSigner({ interactive: inForm(first.id) }) : null;
   return withBookStore(session, vault, "sync", async (db): Promise<Ready | null> => {
     const row = await queuedHawala(db, vault, first.id);
     if (!row || row.status === "refused" || row.account_id !== session.accountId) return null;
+    if (editing.has(row.id)) return null;
     const device = getInstallIdSync();
     const tried = row.status === "uncertain";
     const closed = await lastClosed(db, vault, accounts);
@@ -398,7 +451,11 @@ async function sign(session: SessionSnapshot, vault: string, first: QueuedHawala
         : row.input;
     const recorded = Math.max(now, closed + 1);
     const last = await getAppMetaInTx(db, "hlc_last");
-    let hlc = last ? deserializeHLC(last) : null;
+    let hlc: HLC | null = last ? deserializeHLC(last) : null;
+    // The date was wrong once. The server refuses such a clock until that day
+    // has come. These entries are new and change nothing older, so today is right.
+    const ahead = hlc !== null && hlc.pms > recorded + 86_400_000;
+    if (ahead) hlc = null;
     const events = [];
     for (const payload of queuedPayloads({ input, entries: row.entries }, recorded)) {
       if (!signer) throw new HawalaError("changed");
@@ -424,7 +481,12 @@ async function sign(session: SessionSnapshot, vault: string, first: QueuedHawala
         signer_device_pubkey: signer.pubkey_b64,
       });
     }
-    if (events.length && hlc) await setAppMetaInTx(db, "hlc_last", serializeHLC(hlc));
+    let clock: Ready["clock"];
+    if (events.length && hlc && !ahead) {
+      const to = serializeHLC(hlc);
+      await setAppMetaInTx(db, "hlc_last", to);
+      if (last) clock = { from: last, to };
+    }
     if (!row.deferred) await showQueuedEntries(db, vault, { ...row, input }, recorded);
     const request = JSON.stringify({ vault_id: vault, device_id: device, hawala: input, events });
     await db.runAsync(
@@ -439,6 +501,7 @@ async function sign(session: SessionSnapshot, vault: string, first: QueuedHawala
       row: { ...row, input, request, status: "uncertain", reason: null },
       events: events.map((event) => event.event_id),
       tried,
+      clock,
     };
   });
 }
@@ -447,7 +510,8 @@ async function sign(session: SessionSnapshot, vault: string, first: QueuedHawala
 // for tells the server to keep a number that is in use.
 const keepingNumber = (request: string) => request.slice(0, -1) + ',"offline":true}';
 
-type Result = { saved?: HawalaRecord; refused?: string; stop?: boolean };
+// `typed`: the refusal went back into the form, and nothing is left here.
+type Result = { saved?: HawalaRecord; refused?: string; typed?: boolean; stop?: boolean };
 
 async function send(session: SessionSnapshot, vault: string, first: QueuedHawala): Promise<Result> {
   const { id } = first;
@@ -460,23 +524,24 @@ async function send(session: SessionSnapshot, vault: string, first: QueuedHawala
         id,
       );
     });
-  const ready = await sign(session, vault, first);
-  if (!ready) return {};
-  if (ready === "older") {
-    pause(id);
-    await hold("", "transfer_customer_pending");
-    return {};
-  }
-  const { row, events, tried } = ready;
+  let renewed = false;
+  let ready = await sign(session, vault, first);
   for (;;) {
-    const inForm = forms.has(id);
+    if (!ready) return {};
+    if (ready === "older") {
+      pause(id);
+      await hold("", PENDING);
+      return {};
+    }
+    const { row, events, tried, clock }: Ready = ready;
+    const asking = inForm(id) && !forms.get(id)!.keepsNumber;
     let answer: Answer;
     try {
       answer = await callHawalas(
         session,
         vault,
         "/v1/sync/hawala",
-        inForm ? row.request : keepingNumber(row.request),
+        asking ? row.request : keepingNumber(row.request),
         "POST",
         false,
       );
@@ -503,27 +568,53 @@ async function send(session: SessionSnapshot, vault: string, first: QueuedHawala
       }
       kind = "unknown";
     }
-    if (reason === TAKEN && !forms.has(id)) {
+    if (reason === TAKEN && !inForm(id)) {
       // The form closed in the meantime. Send it as one nobody waits for.
-      if (inForm) continue;
+      if (asking) continue;
       kind = "again";
     }
+    if (reason === NOT_PRIVATE && !renewed) {
+      // Another phone may have settled this account since it was signed. Then
+      // only the signature is too old.
+      renewed = true;
+      try {
+        const { pullEvents } = require("./sync/pull") as typeof import("./sync/pull");
+        await pullEvents(vault, session);
+        const next = await sign(session, vault, first);
+        if (next === null || next === "older" || next.row.request !== row.request) {
+          ready = next;
+          continue;
+        }
+      } catch (error) {
+        if (error instanceof SessionChangedError || error instanceof TransactionAccessError)
+          throw error;
+        kind = "again";
+      }
+    }
+    if (reason === "future_hlc" && clock)
+      // Tallies must not go on from the wrong date either.
+      await withBookStore(session, vault, "sync", async (db) => {
+        if ((await getAppMetaInTx(db, "hlc_last")) === clock.to)
+          await setAppMetaInTx(db, "hlc_last", clock.from);
+      });
     if (kind === "refused" && reason) {
       const why = reason;
-      const form = forms.delete(id);
+      const form = forms.get(id);
+      const typed = !!form?.open() && !form.replaces;
+      forms.delete(id);
       // It could still be an earlier try that was saved.
       if (tried || why === "hawala_conflict") await pull(session, vault);
       const refused = await withBookStore(session, vault, "sync", async (db) => {
         const current = await queuedHawala(db, vault, id);
         if (!current) return false;
-        if (form) await dropQueued(db, vault, current);
+        if (typed) await dropQueued(db, vault, current);
         else await refuseQueued(db, vault, current, why);
         await markBackupChange(db);
         return true;
       });
       pauses.delete(id);
       changed(vault);
-      return refused ? { refused: why } : {};
+      return refused ? { refused: why, typed } : {};
     }
     pause(id);
     if (kind === "again" || (kind === "blocked" && !tried))
@@ -544,13 +635,14 @@ export function syncHawalas(
   return exclusive(vault, async () => {
     if (only && !forms.has(only)) return {};
     await pull(session, vault);
-    const { rows, known } = await withBookStore(session, vault, "sync", async (db, access) => ({
-      rows: await queuedHawalas(db, vault, access.owner),
+    const { rows, known } = await withBookStore(session, vault, "sync", async (db) => ({
+      rows: await queuedHawalas(db, vault),
       known: (await getAppMetaInTx(db, hawalaMeta.settings(vault))) !== null,
     }));
     let failure: unknown;
     for (const row of rows) {
       if (row.status === "refused" || (only ? row.id !== only : forms.has(row.id))) continue;
+      if (row.account_id !== session.accountId || editing.has(row.id)) continue;
       if (!only && paused(row.id)) continue;
       try {
         const result = await send(session, vault, row);
@@ -574,15 +666,20 @@ const PATIENCE = 4000;
 let unreachable = 0;
 
 /** Save a hawala and wait a moment for the server, so that a refusal appears in
- * the form. Without an answer it stays on this phone and goes later. */
+ * the form. Without an answer it stays on this phone and goes later. `open` says
+ * whether somebody still looks at the form. */
 export async function recordHawala(
   session: SessionSnapshot,
   vault: string,
   review: HawalaReview,
+  open: () => boolean = () => true,
 ): Promise<HawalaRow> {
   const row = await queueHawala(session, vault, review);
   if (isLimitedVault(vault)) return row;
-  forms.add(row.id);
+  const { replaces, input } = review;
+  // The slip may already be in the customer's hand with this number.
+  const keepsNumber = !!replaces && replaces.number === input.number;
+  forms.set(row.id, { open, replaces: !!replaces, keepsNumber });
   const work = syncHawalas(session, vault, { only: row.id }).then(
     (result) => {
       unreachable = result.stop ? Date.now() : 0;
@@ -608,6 +705,8 @@ export async function recordHawala(
   ]);
   clearTimeout(timer);
   forms.delete(row.id);
-  if (result.refused) throw hawalaRefusal(result.refused);
+  if (result.typed) throw hawalaRefusal(result.refused);
+  if (result.refused)
+    return { ...row, unsent: { ...row.unsent!, status: "refused", reason: result.refused } };
   return result.saved ?? row;
 }

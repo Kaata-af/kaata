@@ -193,7 +193,8 @@ function backupFixture() {
     pendingLimitNotifications = 0,
     syncError: Error | null = null,
     tabsError: Error | null = null,
-    registrationError: Error | null = null;
+    registrationError: Error | null = null,
+    booksError: Error | null = null;
   let beforeTabIds: string[] = [],
     refusedTabIds: string[] = [];
   type Work = { vault_id: string; account_id: string; id: string; work: string; refused: number };
@@ -240,6 +241,7 @@ function backupFixture() {
     "./transaction-sync": {
       syncTransactions: async (vault: string, cash: boolean) => {
         events.push("books:" + vault + (cash ? ":cash" : ""));
+        if (booksError) throw booksError;
         if (takes)
           for (const key of Object.keys(books))
             books[key] = books[key].filter((row) => row.refused || row.account_id !== "me");
@@ -302,6 +304,9 @@ function backupFixture() {
     },
     registrationError: (e: Error) => {
       registrationError = e;
+    },
+    booksError: (e: Error) => {
+      booksError = e;
     },
     tabIds: (before: string[], refused: string[]) => {
       beforeTabIds = before;
@@ -397,6 +402,14 @@ async function serviceTests() {
     stuck.access.canAccessTransactions = false;
     assert.match(await stuck.module.prepareAccountDeletionBackup(), /"sale"/);
   }
+  // A kaata that refuses this phone doesn't keep the others from being sent.
+  const removed = backupFixture();
+  removed.books.hawala_outbox = [work("h1"), work("h2", { vault_id: "v2" })];
+  removed.booksError(new Error("device_removed"));
+  await assert.rejects(removed.module.prepareAccountDeletionBackup(), /device_removed/);
+  assert.deepEqual(removed.events.slice(-2), ["books:v1", "books:v2"]);
+  removed.access.canAccessTransactions = false;
+  assert.match(await removed.module.prepareAccountDeletionBackup(), /"h1"/);
   const another = backupFixture();
   another.books.book_inventory = [work("stock", { account_id: "earlier" })];
   another.refuseBooks();

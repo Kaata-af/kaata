@@ -68,6 +68,7 @@ import {
 import { useNotificationDropdown } from "../components/NotificationDropdown";
 import { LoadingIndicator } from "../components/LoadingIndicator";
 import { LoadingSkeleton } from "../components/LoadingSkeleton";
+import { LostHawalas } from "../components/LostHawalas";
 import { CustomerRows, type CustomerRowsProps } from "../components/CustomerRows";
 import { HomeBalanceSummary } from "../components/HomeBalanceSummary";
 import { HomeBalanceFilterSwipe } from "../components/HomeBalanceFilterSwipe";
@@ -1290,6 +1291,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     selectionBusyRef.current = true;
     setSelectionBusy(true);
     const removed = new Set<string>();
+    let unsentHawala = false;
     try {
       for (const id of ids) {
         if (!current()) break;
@@ -1297,6 +1299,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
           await archivePerson(id, { vaultId, accountId });
           removed.add(id);
         } catch (err) {
+          if (err instanceof UnsentHawalaError) unsentHawala = true;
           console.warn("[home] selected contact removal failed", err);
         }
       }
@@ -1308,6 +1311,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
         toast.push(t("selection.contactsRemoved", { count: removed.size }), "success");
       if (remaining.length)
         toast.push(t("selection.partialFailure", { count: remaining.length }), "error");
+      if (unsentHawala) toast.push(t("person.hawalaUnsent"), "error");
       await load();
     } finally {
       selectionBusyRef.current = false;
@@ -2898,6 +2902,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                         ) : null,
                     })}
 
+                    {activeVaultId && <LostHawalas key={activeVaultId} vault={activeVaultId} />}
                     <UpdateBanner
                       welcomeGuidance={
                         loaded &&

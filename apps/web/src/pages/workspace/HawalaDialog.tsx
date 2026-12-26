@@ -922,6 +922,7 @@ export function HawalaDialog({
         hawala_conflict: t.stale,
         hawala_cancelled: t.stale,
         hawala_number_taken: duplicate,
+        transfer_customer_pending: t.customerPending,
         credit_limit_exceeded: t.credit,
         stale_hawala: t.changed,
         person_read_only: t.changed,

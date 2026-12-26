@@ -13,11 +13,14 @@ type Decision = {
   owner: boolean;
 };
 const decisions = new Map<string, Decision>();
-const listeners = new Set<(vault: string) => void>();
+// `confirmed`: the first answer after a start allows what is already on the
+// screen because of the last grant. Read again, but keep an open form.
+type Listener = (vault: string, confirmed: boolean) => void;
+const listeners = new Set<Listener>();
 let serial = 0;
 
 export const beginTransactionCheck = () => ++serial;
-export function onTransactionAccessChanged(listener: (vault: string) => void) {
+export function onTransactionAccessChanged(listener: Listener) {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -64,13 +67,9 @@ export function setTransactionAccess(
     owner,
   };
   decisions.set(vault, next);
-  if (
-    previous?.binding !== next.binding ||
-    previous.account !== next.account ||
-    previous.allowed !== allowed ||
-    previous.owner !== owner
-  )
-    for (const listener of listeners) listener(vault);
+  const first = previous?.binding !== next.binding || previous.account !== next.account;
+  if (first || previous?.allowed !== allowed || previous.owner !== owner)
+    for (const listener of listeners) listener(vault, first && allowed);
 }
 
 export function applyTransactionListings(

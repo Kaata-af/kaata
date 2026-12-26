@@ -72,11 +72,16 @@ async function backUpBooks(): Promise<string> {
     const { syncTransactions } = await import("./transaction-sync");
     const { retryHawalas } = await import("./hawala-sync");
     retryHawalas();
+    // A kaata that refuses this phone must not end the deletion. What counts is
+    // whether something is still here that a server would take.
+    let failure: unknown;
     for (const vault of new Set(before.map((row) => row.vault_id)))
       await syncTransactions(
         vault,
         before.some((row) => row.vault_id === vault && row.book === "cash"),
-      );
+      ).catch((error) => {
+        failure ??= error;
+      });
     const left = await waiting();
     if (left.length) {
       const [{ captureCurrentSession }, { withBookStore }] = await Promise.all([
@@ -95,7 +100,7 @@ async function backUpBooks(): Promise<string> {
               ? access?.canUseInventory || access?.canManageInventory
               : access?.canAccessTransactions),
         );
-        if (sendable) throw new Error("account_delete_backup_incomplete");
+        if (sendable) throw failure ?? new Error("account_delete_backup_incomplete");
       }
     }
   }

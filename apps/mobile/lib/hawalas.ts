@@ -53,6 +53,7 @@ export class HawalaError extends Error {
       | "upgrade"
       | "reasonRequired"
       | "noChanges"
+      | "needsInternet"
       | "unsaved",
   ) {
     super(code);

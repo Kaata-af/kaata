@@ -36,7 +36,10 @@ type Stored = Omit<QueuedHawala, "input" | "entries" | "deferred"> & {
 };
 
 /** What this phone recorded without the server's answer, for the journal. */
-export type HawalaUnsent = Pick<QueuedHawala, "status" | "reason" | "deferred">;
+export type HawalaUnsent = Pick<QueuedHawala, "status" | "reason" | "deferred"> & {
+  // Another account recorded it on this phone, and only that account sends it.
+  other?: true;
+};
 export type HawalaRow = HawalaRecord & { unsent?: HawalaUnsent };
 
 /** Whether it counts now, on this phone. A slip is only for these. */
@@ -58,11 +61,12 @@ const read = (row: Stored): QueuedHawala => ({
 });
 const columns = "id,account_id,created_at,input,entries,request,status,reason,deferred";
 
-export async function queuedHawalas(db: SQLiteTx, vault: string, owner: string) {
+/** What waits in this kaata, from every account that used this phone. Their
+ * amounts are in the balances, so nobody may lose sight of one. */
+export async function queuedHawalas(db: SQLiteTx, vault: string) {
   const rows = await db.getAllAsync<Stored>(
-    `SELECT ${columns} FROM hawala_outbox WHERE vault_id=? AND account_id=? ORDER BY created_at,rowid`,
+    `SELECT ${columns} FROM hawala_outbox WHERE vault_id=? ORDER BY created_at,rowid`,
     vault,
-    owner,
   );
   return rows.map(read);
 }
@@ -77,8 +81,8 @@ export async function queuedHawala(db: SQLiteTx, vault: string, id: string) {
 }
 
 /** Cash moves as soon as the hawala is recorded, like the balances do. */
-export async function queuedHawalaCash(db: SQLiteTx, vault: string, owner: string) {
-  return (await queuedHawalas(db, vault, owner))
+export async function queuedHawalaCash(db: SQLiteTx, vault: string) {
+  return (await queuedHawalas(db, vault))
     .filter((row) => row.status !== "refused" && !row.deferred)
     .map(({ input }) => ({
       id: input.id,
@@ -189,7 +193,7 @@ export async function hideQueuedEntries(
   vault: string,
   row: { id: string; entries: string[] },
 ) {
-  await db.runAsync(
+  const { changes } = await db.runAsync(
     `DELETE FROM entries WHERE vault_id=? AND hawala_id=?
       AND id IN (SELECT value FROM json_each(?))
       AND json_extract(field_hlcs,'$.hawala_pending') IS NOT NULL`,
@@ -197,6 +201,7 @@ export async function hideQueuedEntries(
     row.id,
     JSON.stringify(row.entries),
   );
+  return changes > 0;
 }
 
 /** The server has it. Its entries stay as they are until the pull brings the
@@ -222,13 +227,14 @@ export async function refuseQueued(
   row: Pick<QueuedHawala, "id" | "entries">,
   reason: string,
 ) {
-  await hideQueuedEntries(db, vault, row);
+  const hidden = await hideQueuedEntries(db, vault, row);
   await db.runAsync(
     "UPDATE hawala_outbox SET status='refused',request=NULL,reason=? WHERE vault_id=? AND id=?",
     reason,
     vault,
     row.id,
   );
+  return hidden;
 }
 
 export async function dropQueued(db: SQLiteTx, vault: string, row: QueuedHawala) {
@@ -297,13 +303,17 @@ export const hawalaMeta = {
 
 /** This account may no longer read the journal. The server refuses what waits
  * here as well, so it stops counting. If it was saved after all, its entries
- * come with the ledger, and the row closes when access returns. */
+ * come with the ledger, and the row closes when access returns. LostHawalas
+ * tells the person. Returns whether a balance changed. */
 export async function forgetHawalas(db: SQLiteTx, vault: string, owner: string, refuse: boolean) {
   await db.runAsync("DELETE FROM hawala_journal WHERE vault_id=?", vault);
   await db.runAsync("DELETE FROM book_hawala_cash WHERE vault_id=?", vault);
   for (const key of Object.values(hawalaMeta))
     await db.runAsync("DELETE FROM app_meta WHERE key=?", key(vault));
-  if (!refuse) return;
-  for (const row of await queuedHawalas(db, vault, owner))
-    if (row.status !== "refused") await refuseQueued(db, vault, row, "transaction_forbidden");
+  if (!refuse) return false;
+  let hidden = false;
+  for (const row of await queuedHawalas(db, vault))
+    if (row.account_id === owner && row.status !== "refused")
+      hidden = (await refuseQueued(db, vault, row, "transaction_forbidden")) || hidden;
+  return hidden;
 }

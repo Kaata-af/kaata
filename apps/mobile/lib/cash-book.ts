@@ -135,8 +135,11 @@ export function useCashBook(currency: string, date: string) {
     };
     const identity = onAccountIdentityChanged(clear);
     const role = onLimitedAccessChanged(clear);
-    const access = onTransactionAccessChanged((id) => {
-      if (id === vault) clear();
+    const access = onTransactionAccessChanged((id, confirmed) => {
+      if (id !== vault) return;
+      // The grant in use was right, so an open form stays.
+      if (confirmed) void load();
+      else clear();
     });
     return () => {
       identity();

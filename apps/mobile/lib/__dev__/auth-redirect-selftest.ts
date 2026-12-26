@@ -262,6 +262,7 @@ function settingsSignIn() {
     "../lib/primary-theme": mocks["../../lib/primary-theme"],
     "../lib/pro": { usePro: () => ({ active: false }) },
     "../lib/pro-copy": { proCopy: () => ({ title: "Kaata Gold" }) },
+    "../lib/gold-checkout-intent": { goldCheckoutRoute: () => ({ pathname: "/pro" }) },
     "../lib/blur": { SHEET_BLUR_METHOD: "none" },
     "../lib/db-tx": { getAccountIdSync: () => null, getActiveVaultIdSyncMaybe: () => null },
     "../lib/design-tokens": {},

@@ -161,6 +161,9 @@ const en = {
   uncertainNote:
     "It may already have been sent. You can change it after this device connects again.",
   refusedNote: "It doesn’t count in balances or the cash book.",
+  otherAccount:
+    "Recorded on this device with another account. It’s sent when that account signs in here.",
+  needsInternet: "Changing it and its history need internet.",
   customerPending: "Waiting for this customer’s earlier tallies to be sent.",
   wrongClock: "This device’s date is wrong. Correct it so the hawala can be sent.",
   restored: "It comes from a backup. Check whether it was already recorded.",
@@ -334,6 +337,9 @@ export const hawalaCopy: Record<"en" | "fa" | "ps", typeof en> = {
     uncertainNote:
       "شاید پیش از این فرستاده شده باشد. پس از وصل شدن دوبارهٔ این دستگاه می‌توانید آن را تغییر دهید.",
     refusedNote: "در حساب‌ها و دفتر نقدی حساب نمی‌شود.",
+    otherAccount:
+      "در این دستگاه با حساب کاتای دیگری ثبت شده است و وقتی آن حساب اینجا وارد شود، فرستاده می‌شود.",
+    needsInternet: "تغییر این حواله و تاریخچهٔ آن انترنت می‌خواهد.",
     customerPending: "منتظر فرستاده شدن حساب‌های قبلی این مشتری است.",
     wrongClock: "تاریخ این دستگاه درست نیست. آن را درست کنید تا حواله فرستاده شود.",
     restored: "از نسخهٔ پشتیبان آمده است. ببینید که پیش از این ثبت نشده باشد.",
@@ -504,6 +510,9 @@ export const hawalaCopy: Record<"en" | "fa" | "ps", typeof en> = {
     uncertainNote:
       "کېدای شي مخکې لېږل شوې وي. چې دا وسیله بیا ونښلي، بدلولی یې شئ.",
     refusedNote: "په حسابونو او د نغدو په کتاب کې نه شمېرل کېږي.",
+    otherAccount:
+      "په دې وسیله کې د Kaata په بل حساب ثبت شوې ده. چې هغه حساب دلته ننوځي، لېږل کېږي.",
+    needsInternet: "د دې حوالې بدلول او تاریخچه انټرنېټ غواړي.",
     customerPending: "د دې پېرودونکي د پخوانیو حسابونو لېږلو ته په تمه ده.",
     wrongClock: "د دې وسیلې نېټه سمه نه ده. سمه یې کړئ چې حواله ولېږل شي.",
     restored: "له شاتړ څخه راغلې ده. وګورئ چې مخکې نه وي ثبت شوې.",

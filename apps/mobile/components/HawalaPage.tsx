@@ -40,6 +40,7 @@ import {
 import { repeatedHawalaNumbers, usualHawalaNumbering } from "../lib/hawala-numbering";
 import { hawalaCounts, type HawalaRow } from "../lib/hawala-queue";
 import {
+  hawalasPulledAt,
   keepHawala,
   keepHawalaSettings,
   readJournal,
@@ -162,8 +163,15 @@ function Journal({
     mixed: c.mixed,
   };
   const [selection, setSelection] = useState<string | null>(null);
-  const editor =
+  const found: "new" | HawalaRow | undefined =
     selection === "new" ? "new" : entries?.find((e) => e.id === (selection ?? linkedId));
+  // Recording a hawala again takes the old one out of the list. The form stays
+  // until it knows what became of the new one.
+  const saving = useRef(false);
+  const shown = useRef(found);
+  if (found || !saving.current) shown.current = found;
+  const editor = shown.current;
+  const failedAt = useRef(0);
   const latest = useRef(book);
   latest.current = book;
   const generation = useRef(0);
@@ -177,6 +185,11 @@ function Journal({
       if (run !== reads.current || !latest.current.isCurrent()) return;
       setEntries((old) => arrange(old, journal.rows));
       setComplete(journal.complete);
+      // Another sync may have reached the server since this page failed to.
+      if (failedAt.current && hawalasPulledAt(vault) > failedAt.current) {
+        failedAt.current = 0;
+        setError("");
+      }
       setNumbering(journal.numbering ?? usualHawalaNumbering);
       // Until the settings arrive, nobody has agreed to send contact details.
       if (journal.settings) {
@@ -221,6 +234,7 @@ function Journal({
       } catch (error) {
         if (!live()) return;
         const code = error instanceof HawalaError ? error.code : null;
+        failedAt.current = Date.now();
         if (code === "access") clear();
         setError(code === "upgrade" ? c.upgrade : code === "access" ? c.failed : c.offline);
       } finally {
@@ -351,6 +365,10 @@ function Journal({
         repeated={editor !== "new" && repeated.has(editor.id)}
         settings={settings}
         initial={editor}
+        offline={book.offline}
+        onBusy={(busy) => {
+          saving.current = busy;
+        }}
         direction={direction === "received" ? direction : "sent"}
         canCreate={book.canCreate}
         canEdit={book.canCreate && book.canEdit}

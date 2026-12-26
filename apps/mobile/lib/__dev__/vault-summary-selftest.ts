@@ -249,6 +249,7 @@ function settingsVisibilityWiring() {
   const sheet = compileUI("../../components/ProfileSettingsSheet", {
     "../lib/pro": { usePro: () => ({ active: false, ready: true }) },
     "../lib/pro-copy": { proCopy: () => ({ title: "Kaata Gold" }) },
+    "../lib/gold-checkout-intent": { goldCheckoutRoute: () => ({ pathname: "/pro" }) },
     react: hooks.react,
     "react/jsx-runtime": { jsx, jsxs: jsx },
     "./SheetBackdrop": { SheetBackdrop: "Backdrop" },

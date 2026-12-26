@@ -5,6 +5,9 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -164,8 +167,14 @@ func TestHawalaSettlementEligibilityAndCredit(t *testing.T) {
 	}
 	missing := hawalaRequest(t, f, "", "")
 	missing.hawala.Sender.Relationship, missing.hawala.Sender.Settlement = uuid.NewString(), "cash"
-	if _, err := f.svc.PushEvents(ctx, missing); !errors.Is(err, errHawalaConflict) {
+	// The phone waits for the customer's own entry. It must not give up.
+	if _, err := f.svc.PushEvents(ctx, missing); !errors.Is(err, errHawalaConflict) || !errors.Is(err, hawalaRefusal(rejectTransferPending)) {
 		t.Fatalf("accepted missing cash customer: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	writeHawalaResponse(rec, nil, hawalaRefusal(rejectTransferPending))
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"error_code":"transfer_customer_pending"`) {
+		t.Fatalf("the reason is lost: %d %s", rec.Code, rec.Body)
 	}
 	// Leaving the owner role clears previous grants. Grant journal access
 	// to the new editor only after the role change has taken effect.
@@ -193,7 +202,7 @@ func TestHawalaSettlementEligibilityAndCredit(t *testing.T) {
 	exec(`INSERT INTO tab_parties(tab_id,role,token_hash,account_id,vault_id,relationship_id,joined_at,linked_at_ms,history_order)
 		VALUES($1,'a',$2,$3,$4,$5,NOW(),0,nextval('tab_party_history_order_seq'))`, tab, uuid.NewString(), f.ownerAcct, f.vaultID, a)
 	h.Sender.Relationship = ""
-	if _, err := f.svc.PushEvents(ctx, hawalaCorrection(t, f, h, 2, "edit")); !errors.Is(err, errHawalaConflict) {
+	if _, err := f.svc.PushEvents(ctx, hawalaCorrection(t, f, h, 2, "edit")); !errors.Is(err, hawalaRefusal(rejectTransferPrivate)) {
 		t.Fatalf("accepted shared cash customer: %v", err)
 	}
 	tx, err := f.pool.Begin(ctx)

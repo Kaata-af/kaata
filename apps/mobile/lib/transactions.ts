@@ -33,13 +33,22 @@ type Snapshot = Awaited<ReturnType<typeof readTransactions>> & { onlineAccount: 
 
 // A pushed screen can cover a mounted tab while its grant is revoked.
 // Invalidate the cached grant and rows even then. Only focused screens reread.
-function useAccessInvalidation(vault: string | null, clear: () => void, inventory = false) {
+// The first answer after a start confirms the grant that is already in use.
+// Clearing for it would close a form that somebody is filling in.
+function useAccessInvalidation(
+  vault: string | null,
+  clear: () => void,
+  reread: () => void,
+  inventory = false,
+) {
   useEffect(() => {
     if (!vault) return;
     const stopIdentity = onAccountIdentityChanged(clear);
     const stopRole = onLimitedAccessChanged(clear);
-    const stopAccess = onTransactionAccessChanged((id) => {
-      if (id === vault) clear();
+    const stopAccess = onTransactionAccessChanged((id, confirmed) => {
+      if (id !== vault) return;
+      if (confirmed) reread();
+      else clear();
     });
     const stopInventory = inventory
       ? onInventoryAccessChanged((id) => {
@@ -52,7 +61,7 @@ function useAccessInvalidation(vault: string | null, clear: () => void, inventor
       stopAccess();
       stopInventory?.();
     };
-  }, [vault, clear, inventory]);
+  }, [vault, clear, reread, inventory]);
 }
 
 /** Home checks access without loading any sales, expenses or inventory. */
@@ -71,6 +80,7 @@ export function useTransactionAccess(vault: string | null) {
       setChecked(null);
       reload.current();
     }, []),
+    useCallback(() => reload.current(), []),
   );
   useFocusEffect(
     useCallback(() => {
@@ -196,6 +206,9 @@ export function useTransactions(includeInventory = false) {
     useCallback(() => {
       accessRevision.current++;
       setSnapshot(null);
+      if (focused.current) void load();
+    }, [load]),
+    useCallback(() => {
       if (focused.current) void load();
     }, [load]),
     includeInventory,

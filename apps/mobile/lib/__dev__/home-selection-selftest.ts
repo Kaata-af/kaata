@@ -628,6 +628,7 @@ for (const [file, exported] of [
   ["SponsorBanner", "SponsorBanner"],
   ["SponsorButton", "SponsorButton"],
   ["UpdateBanner", "UpdateBanner"],
+  ["LostHawalas", "LostHawalas"],
   ["VaultPickerSheet", "VaultPickerSheet"],
 ])
   mocks[`../components/${file}`] = { [exported]: exported };

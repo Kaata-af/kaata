@@ -66,8 +66,8 @@ export async function outputBill(
   };
   const stopAccount = onAccountIdentityChanged(clear);
   const stopRole = onLimitedAccessChanged(clear);
-  const stopAccess = onTransactionAccessChanged((id) => {
-    if (id === vault) clear();
+  const stopAccess = onTransactionAccessChanged((id, confirmed) => {
+    if (id === vault && !confirmed) clear();
   });
   const check = () => {
     if (

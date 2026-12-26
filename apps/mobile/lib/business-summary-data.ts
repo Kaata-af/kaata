@@ -174,7 +174,7 @@ export function readBusinessSummary(
           ...new Set([
             ...(await getEnabledCurrencies(id)),
             ...(await listLedgerCurrencies(id)),
-            ...(caps.canAccessTransactions ? await hawalaCashCurrencies(db, id, caps.owner) : []),
+            ...(caps.canAccessTransactions ? await hawalaCashCurrencies(db, id) : []),
             ...cashExchangeCurrencies(cashRows, caps.owner),
             ...records.filter((r) => !r.deleted).map((r) => r.currency),
             ...cashRows
@@ -225,7 +225,7 @@ export function readBusinessSummary(
             movements,
             selected,
             missing,
-            await hawalaCashRows(db, id, caps.owner, currency, range.end, range.start),
+            await hawalaCashRows(db, id, currency, range.end, range.start),
           );
           cashDays = [cash.day, ...cash.history];
           cashReview = cash.missing || cash.review;

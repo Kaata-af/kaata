@@ -115,8 +115,11 @@ export function useBusinessSummary(
     };
     const stopIdentity = onAccountIdentityChanged(invalidate);
     const stopLimited = onLimitedAccessChanged(invalidate);
-    const onAccessChanged = (id: string) => {
-      if (target === "all" || id === target || id === active) invalidate();
+    const onAccessChanged = (id: string, confirmed = false) => {
+      if (target !== "all" && id !== target && id !== active) return;
+      // The first answer after a start may only confirm what is shown.
+      if (confirmed) reload.current();
+      else invalidate();
     };
     const stopAccess = onTransactionAccessChanged(onAccessChanged);
     const stopInventory = onInventoryAccessChanged(onAccessChanged);

@@ -464,15 +464,15 @@ export function updateTransactionCostVisibility(session: SessionSnapshot, vault:
 // A verified full seat without cashbook permission can still use the
 // dashboard, transfers and inventory after a previous ledger restriction.
 export async function setBookDenied(session: SessionSnapshot, vault: string, denied: boolean) {
-  await store(session, vault, "sync", async (db, caps) => {
+  const changed = await store(session, vault, "sync", async (db, caps) => {
     if (denied) await setAppMetaInTx(db, deniedKey(vault, caps.owner), "1");
     else await db.runAsync("DELETE FROM app_meta WHERE key=?", deniedKey(vault, caps.owner));
     await db.runAsync("DELETE FROM app_meta WHERE key=?", grantKey(vault, caps.owner));
     // The journal holds names and phone numbers of people who are not customers.
     const { forgetHawalas } = require("./hawala-queue") as typeof import("./hawala-queue");
-    await forgetHawalas(db, vault, caps.owner, !denied);
+    return forgetHawalas(db, vault, caps.owner, !denied);
   });
-  notifyLedger(vault);
+  if (changed) notifyLedger(vault);
 }
 
 /** Forget grants for kaatas that the server no longer lists as readable. */

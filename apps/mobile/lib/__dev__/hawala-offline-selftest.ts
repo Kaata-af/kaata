@@ -1,375 +1,12 @@
-// Hawalas recorded without internet: the real outbox, journal, cash book, clock
-// and entry projection on SQLite, against a server that keeps the rules of
-// internal/sync/hawala.go. Only keys, session and transport are fixtures.
+// Hawalas recorded without internet, from the form to the server and back.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { hawalaCopy } from "../hawala-copy";
-import {
-  hawalaInputOf,
-  sameHawalaInput,
-  type HawalaInput,
-  type HawalaRecord,
-} from "../hawala-model";
 import { repeatedHawalaNumbers, usualHawalaNumbering } from "../hawala-numbering";
+import type { HawalaInput } from "../hawala-model";
 import * as grants from "../transaction-access";
 import { transactionDay, transactionTime } from "../transaction-view";
-import { Mutex } from "../util/mutex";
-import { compileUI } from "./ui-fixture";
-
-const DAY = 86_400_000;
-const vault = randomUUID(),
-  owner = randomUUID();
-const people = ["Karim", "Nadia"].map((name) => ({
-  id: randomUUID(),
-  relationshipId: randomUUID(),
-  name,
-  phone: "",
-}));
-
-/** The server's own ledger, shared by every phone in a test. */
-function server() {
-  const saved = new Map<string, { record: HawalaRecord; events: any[] }>();
-  let revision = 0;
-  const state = {
-    // offline: never arrives. lost: saved, but the answer never comes back.
-    // portal: a login page of a network answers instead.
-    line: "ok" as "ok" | "offline" | "lost" | "portal" | "down",
-    refuse: null as string | null,
-    forbid: null as string | null,
-    posts: [] as { body: string; answer: any }[],
-    before: null as null | (() => void | Promise<void>),
-    saved,
-    put(input: HawalaInput, change: Partial<HawalaRecord> = {}) {
-      const record = { ...hawalaInputOf(input), revision: ++revision, ...change };
-      saved.set(input.id, { record, events: saved.get(input.id)?.events ?? [] });
-      return record;
-    },
-    fetch: async (url: string, init: RequestInit) => {
-      if (state.line === "offline") throw new TypeError("Network request failed");
-      if (state.line === "portal")
-        return new Response("<html>Sign in to the hotel</html>", { status: 200 });
-      if (state.line === "down") return Response.json({ error: "busy" }, { status: 503 });
-      if (init.method === "GET") {
-        if (url.endsWith("/hawala-settings")) return Response.json({ revision: 0 });
-        const after = Number(url.split("after=")[1]);
-        const rows = [...saved.values()]
-          .map((row) => row.record)
-          .filter((row) => row.revision > after)
-          .sort((a, b) => a.revision - b.revision);
-        // Two at a time, so that a journal arrives in parts.
-        return Response.json({ records: rows.slice(0, 2), has_more: rows.length > 2 });
-      }
-      await state.before?.();
-      const body = String(init.body);
-      const answer = state.post(JSON.parse(body));
-      state.posts.push({ body, answer });
-      if ((state.line as string) === "lost") throw new TypeError("Network request failed");
-      return Response.json(answer.data, { status: answer.status });
-    },
-    post(body: any): { status: number; data: any } {
-      const { hawala, events, offline, ...rest } = body;
-      assert.deepEqual(Object.keys(rest).sort(), ["device_id", "vault_id"]);
-      const ids = events.map((event: any) => event.event_id);
-      const old = saved.get(hawala.id);
-      if (old)
-        return sameHawalaInput(old.record, hawala) &&
-          JSON.stringify(old.events) === JSON.stringify(events)
-          ? { status: 200, data: { hawala: old.record, duplicates: ids } }
-          : { status: 409, data: { error_code: "hawala_conflict" } };
-      if (state.forbid) return { status: 403, data: { error_code: state.forbid } };
-      if (state.refuse) return { status: 200, data: { rejected: [{ reason: state.refuse }] } };
-      const taken = [...saved.values()].some(
-        ({ record }) => record.number === hawala.number && record.direction === hawala.direction,
-      );
-      if (taken && !offline) return { status: 409, data: { error_code: "hawala_number_taken" } };
-      const record = state.put(hawala);
-      saved.get(hawala.id)!.events = events;
-      return { status: 200, data: { hawala: record, accepted: events } };
-    },
-  };
-  return state;
-}
-
-const source = readFileSync(require.resolve("../db"), "utf8");
-function phone(
-  net: ReturnType<typeof server>,
-  { account = owner, role = "owner" as string | null } = {},
-) {
-  const sql = new DatabaseSync(":memory:");
-  for (const table of [
-    "book_cashbook",
-    "book_hawala_cash",
-    "book_transactions",
-    "book_inventory",
-    "tally_media_outbox",
-  ])
-    sql.exec(source.match(new RegExp("CREATE TABLE IF NOT EXISTS " + table + " [^`]+"))![0]);
-  for (const migration of ["068", "069"])
-    sql.exec(
-      source.match(new RegExp("async function runMigration" + migration + "[^`]+`([^`]+)`"))![1],
-    );
-  sql.exec(`CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
- CREATE TABLE vaults(id TEXT PRIMARY KEY,currency TEXT,legacy_currency TEXT);
- CREATE TABLE users(id TEXT PRIMARY KEY,display_name TEXT);
- CREATE TABLE relationships(id TEXT PRIMARY KEY,vault_id TEXT,user_b_id TEXT,archived_at INTEGER);
- CREATE TABLE entries(id TEXT PRIMARY KEY,vault_id TEXT,relationship_id TEXT,type TEXT,amount_afn NUMERIC,currency TEXT,original_currency TEXT,created_at INTEGER,updated_at INTEGER,note TEXT,proposed_by_user_id TEXT,current_event_id TEXT,is_deleted INTEGER,is_settled INTEGER,accepted_at INTEGER,disputed_at INTEGER,disputed_reason TEXT,settled_at INTEGER,deleted_at INTEGER,field_hlcs TEXT,transfer_id TEXT,transfer_side TEXT,receipt_method TEXT,hawala_id TEXT);
- CREATE TABLE event_log(event_id TEXT,vault_id TEXT,target_id TEXT,relationship_id TEXT,event_type TEXT,server_acked_at INTEGER,rejected_at INTEGER,tombstone_reason TEXT);
- CREATE TABLE settlements(vault_id TEXT,relationship_id TEXT,currency TEXT,settled_at_ms INTEGER);
- CREATE TABLE tab_failed_ops(vault_id TEXT,id TEXT,op TEXT);
- CREATE TABLE tab_links(tab_id TEXT,vault_id TEXT,relationship_id TEXT,role TEXT,currency TEXT,last_synced_at INTEGER,last_error TEXT,history_order TEXT,closed_at INTEGER,linked_at INTEGER);
- CREATE TABLE tab_entries(id TEXT PRIMARY KEY,tab_id TEXT,kind TEXT,status TEXT,local_pending INTEGER DEFAULT 0,local_action_pending INTEGER DEFAULT 0,direction TEXT,occurred_at INTEGER,amount_minor INTEGER,receipt_method TEXT,voided_by_entry_id TEXT,removal_state TEXT);`);
-  sql.prepare("INSERT INTO vaults VALUES(?,'AFN','AFN')").run(vault);
-  for (const person of people) {
-    sql.prepare("INSERT INTO users VALUES(?,?)").run(person.id, person.name);
-    sql
-      .prepare("INSERT INTO relationships VALUES(?,?,?,NULL)")
-      .run(person.relationshipId, vault, person.id);
-  }
-  const db = {
-    getFirstAsync: async (q: string, ...args: SQLInputValue[]) =>
-      sql.prepare(q).get(...args) ?? null,
-    getAllAsync: async (q: string, ...args: SQLInputValue[]) => sql.prepare(q).all(...args),
-    runAsync: async (q: string, ...args: SQLInputValue[]) => sql.prepare(q).run(...args),
-    withTransactionAsync: async (run: () => Promise<void>) => {
-      sql.exec("BEGIN");
-      try {
-        await run();
-        sql.exec("COMMIT");
-      } catch (error) {
-        sql.exec("ROLLBACK");
-        throw error;
-      }
-    },
-  };
-  const session = { accountId: account, jwt: "token", bindingVersion: 1 };
-  const state = { role, hard: false, signs: true, ledger: 0, ahead: 0, device: randomUUID() };
-  const guard = async (s: unknown, work: () => Promise<unknown>) => {
-    assert.equal(s, session);
-    return work();
-  };
-  const FakeDate = class extends Date {
-    static now() {
-      return Date.now() + state.ahead;
-    }
-  };
-  const balances = () => {
-    const sums = sql
-      .prepare(
-        `SELECT relationship_id AS id, SUM(CASE type WHEN 'debt' THEN amount_afn ELSE -amount_afn END) AS balance
-         FROM entries WHERE is_deleted=0 AND deleted_at IS NULL GROUP BY relationship_id`,
-      )
-      .all() as { id: string; balance: number }[];
-    return people.map((p) => sums.find((sum) => sum.id === p.relationshipId)?.balance ?? 0);
-  };
-  const hlc = require("../hlc");
-  const scope = require("../currency-scope");
-  const meta = (key: string) =>
-    (sql.prepare("SELECT value FROM app_meta WHERE key=?").get(key)?.value as string) ?? null;
-  const common = {
-    "expo-crypto": { randomUUID },
-    "./auth": {
-      SessionChangedError: class extends Error {},
-      captureCurrentSession: async () => session,
-      applyForCurrentSession: guard,
-      applyForUnchangedLocalSession: guard,
-    },
-    "./db-tx": {
-      getInstallIdSync: () => state.device,
-      getDb: async () => db,
-      getActiveVaultIdSyncMaybe: () => vault,
-      isLimitedVault: () => false,
-      getAppMetaInTx: async (_: unknown, key: string) => meta(key),
-      setAppMetaInTx: async (_: unknown, key: string, value: string) =>
-        sql.prepare("INSERT OR REPLACE INTO app_meta VALUES(?,?)").run(key, value),
-    },
-    "./currency": { getEnabledCurrencies: async () => ["AFN", "USD"] },
-    "./currency-scope": scope,
-    "./hlc": hlc,
-    "./money": require("../money"),
-    "./hawala-model": require("../hawala-model"),
-    "./hawala-numbering": require("../hawala-numbering"),
-    "./transaction-access": grants,
-    "./transaction-model": require("../transaction-model"),
-    "./inventory-access": require("../inventory-access"),
-    "./inventory-model": require("../inventory-model"),
-    "./receipt-method": require("../receipt-method"),
-    "./pro": { hasGold: () => false },
-    "./ledger-events": { emitLedgerApplied: () => state.ledger++ },
-    "./tally-note-policy": { readCurrentTallyNoteRole: async () => state.role },
-    "./util/mutex": { Mutex },
-    "./event-sig": {
-      signEvent: async (event: any) => {
-        assert.equal(event.vault_id, vault);
-        assert.equal(event.actor_account_id, account);
-        return "signature:" + event.event_id;
-      },
-    },
-    "./mesh/device-key": {
-      getDeviceSigner: async () => {
-        if (!state.signs) throw new Error("Device key unavailable");
-        return { pubkey_b64: "public", sign: async () => "" };
-      },
-    },
-  };
-  const entries = compileUI("../projection/entries", {
-    "./field-hlc": compileUI("../projection/field-hlc", {
-      "../hlc": hlc,
-      "../db": { FIELD_HLC_INIT: { pms: 0, l: 0, did: "" } },
-    }),
-    "./errors": require("../projection/errors"),
-    "../entry-date": require("../entry-date"),
-    "../currency-scope": scope,
-    "../money": require("../money"),
-    "../hlc": hlc,
-    "../receipt-method": require("../receipt-method"),
-  });
-  const queue = compileUI("../hawala-queue", {
-    ...common,
-    "./projection/entries": entries,
-  }) as typeof import("../hawala-queue");
-  const store = compileUI("../transaction-store", {
-    ...common,
-    "./projection": { applyEventMutex: new Mutex() },
-    "./limited-access": { restrictedVisibility: () => false },
-    "./vault-roles": require("../vault-roles"),
-    "./vault-custom-role-policy": {
-      readCachedCustomRole: async () => null,
-      customRoleAllowsAction: () => true,
-    },
-    "./hawala-queue": queue,
-  }) as typeof import("../transaction-store");
-  const client = compileUI(
-    "../hawalas",
-    {
-      ...common,
-      "./api": { getBackendUrl: async () => "https://test.invalid" },
-      "./credit-limits": { creditWarning: async () => false },
-      "./currency-sync": { currencyRequestHeaders: async () => ({}) },
-      "./transaction-store": store,
-      "./transfers": {
-        readTransferAccounts: async () => ({
-          canCreate: true,
-          accounts: people.map((person, i) => ({ ...person, balances: { AFN: balances()[i] } })),
-        }),
-      },
-    },
-    { fetch: net.fetch, Date: FakeDate },
-  ) as typeof import("../hawalas");
-  const sync = compileUI(
-    "../hawala-sync",
-    {
-      ...common,
-      "./credit-admission": { hardLimitApplies: async () => state.hard },
-      "./hawala-queue": queue,
-      "./hawalas": client,
-      "./transaction-store": store,
-      "./transaction-sync": { notifyTransactions: () => {} },
-      "./sync/push": {
-        pushEvents: async () => {
-          if (net.line === "ok") sql.exec("UPDATE event_log SET server_acked_at=1");
-        },
-      },
-    },
-    // Four seconds of patience pass in a few milliseconds here.
-    {
-      Date: FakeDate,
-      setTimeout: (work: () => void, ms: number) => setTimeout(work, ms / 100),
-      clearTimeout,
-    },
-  ) as typeof import("../hawala-sync");
-  const cash = compileUI("../cash-book-store", {
-    ...common,
-    "./cash-book-model": require("../cash-book-model"),
-    "./cash-count": require("../cash-count"),
-    "./transaction-store": store,
-    "./hawala-queue": queue,
-    "./db": { listLedgerCurrencies: async () => ["AFN"] },
-    "./tabs/history": require("../tabs/history"),
-    "./tally-date-filter": require("../tally-date-filter"),
-    "./transaction-view": require("../transaction-view"),
-  }) as typeof import("../cash-book-store");
-  const rows = async () => (await sync.readJournal(session, vault)).rows;
-  return {
-    sql,
-    state,
-    session,
-    sync,
-    store,
-    queue,
-    client,
-    balances,
-    rows,
-    meta,
-    db: db as any,
-    row: async (id: string) => (await rows()).find((row) => row.id === id),
-    outbox: () =>
-      sql.prepare("SELECT * FROM hawala_outbox ORDER BY created_at,rowid").all() as any[],
-    run: (options?: Parameters<typeof sync.syncHawalas>[2]) =>
-      sync.syncHawalas(session, vault, options),
-    // Opening the app tries at once what was waiting for a pause.
-    again: async () => {
-      sync.retryHawalas();
-      return sync.syncHawalas(session, vault);
-    },
-    record: async (input: HawalaInput, replaces?: import("../hawala-queue").HawalaRow) =>
-      sync.recordHawala(
-        session,
-        vault,
-        await client.reviewHawala(session, vault, input, undefined, replaces),
-      ),
-    drawer: async (at = Date.now()) => {
-      const { day, rows } = await cash.readCashBook(session, vault, "AFN", transactionDay(at));
-      return { expected: day.expected, rows: rows.length };
-    },
-    // The ledger's own sync brings the signed entries.
-    pullLedger: async () => {
-      for (const { events } of net.saved.values())
-        for (const event of events)
-          await entries.applyEntryCreated(db, {
-            ...event,
-            vault_id: vault,
-            hlc: { pms: event.hlc.physical_ms, l: event.hlc.logical, did: event.hlc.device_id },
-            origin: "remote",
-          });
-    },
-    markers: () =>
-      sql
-        .prepare(
-          "SELECT COUNT(*) AS n FROM entries WHERE json_extract(field_hlcs,'$.hawala_pending') IS NOT NULL",
-        )
-        .get()!.n,
-  };
-}
-
-let numbers = 100;
-const hawala = (change: Partial<HawalaInput> = {}): HawalaInput => ({
-  id: randomUUID(),
-  number: String(++numbers),
-  direction: "sent",
-  origin: "Kabul",
-  destination: "Herat",
-  district: "",
-  sender: {
-    name: "Karim",
-    phone: "",
-    relationship_id: people[0].relationshipId,
-    settlement: "ledger",
-  },
-  recipient: { name: "Ahmad", phone: "", settlement: "cash" },
-  currency: "AFN",
-  amount_minor: 100_00,
-  occurred_at_ms: Date.now(),
-  ...change,
-});
-const toNadia = {
-  name: "Nadia",
-  phone: "",
-  relationship_id: people[1].relationshipId,
-  settlement: "ledger" as const,
-};
-const last = <T>(list: T[]) => list[list.length - 1];
+import { DAY, hawala, last, people, phone, server, toNadia, vault } from "./hawala-offline-fixture";
 
 async function saveOnline() {
   const net = server(),
@@ -801,6 +438,212 @@ async function corrected() {
   assert.equal(transactionTime(transactionDay(input.occurred_at_ms)) > 0, true);
 }
 
+// The customer's first entry is still here, and the server doesn't know them.
+async function newCustomer() {
+  const net = server(),
+    p = phone(net);
+  net.line = "offline";
+  const cash = hawala();
+  cash.sender.settlement = "cash";
+  await p.record(cash);
+  p.sql
+    .prepare(
+      "INSERT INTO event_log(event_id,vault_id,relationship_id,event_type) VALUES('e',?,?,'person_added')",
+    )
+    .run(vault, people[0].relationshipId);
+  p.sql.exec("CREATE TRIGGER stuck BEFORE UPDATE ON event_log BEGIN SELECT RAISE(IGNORE); END");
+  net.line = "ok";
+  await p.again();
+  assert.equal(net.posts.length, 0, "A cash hawala names this customer too");
+  assert.equal((await p.row(cash.id))!.unsent?.reason, "transfer_customer_pending");
+  p.sql.exec("DROP TRIGGER stuck");
+  // Another phone added them, or their entry was refused. The server says so.
+  net.fail = { status: 409, data: { error_code: "transfer_customer_pending" } };
+  await p.again();
+  assert.equal(net.posts.length, 1);
+  assert.deepEqual((await p.row(cash.id))!.unsent, {
+    status: "waiting",
+    reason: "transfer_customer_pending",
+    deferred: false,
+  });
+  net.fail = null;
+  await p.again();
+  assert.equal(p.outbox().length, 0);
+}
+
+async function settledElsewhere() {
+  const net = server(),
+    p = phone(net);
+  net.line = "offline";
+  const input = hawala();
+  await p.record(input);
+  net.line = "ok";
+  net.refuse = "transfer_requires_private_accounts";
+  // Another phone settled the account. The refusal is for the old signature.
+  const settled = Date.now() + 5000;
+  p.onLedgerPull(() => {
+    p.sql
+      .prepare("INSERT INTO settlements VALUES(?,?,'AFN',?)")
+      .run(vault, people[0].relationshipId, settled);
+    net.refuse = null;
+  });
+  await p.again();
+  assert.equal(net.posts.length, 2);
+  const [first, second] = net.posts.map(({ body }) => JSON.parse(body));
+  assert.equal(first.hawala.id, second.hawala.id);
+  assert.ok(first.events[0].payload.recorded_at_ms < settled);
+  assert.ok(second.events[0].payload.recorded_at_ms > settled);
+  assert.equal((await p.row(input.id))!.unsent, undefined);
+  assert.deepEqual(p.balances(), [100, 0]);
+
+  // Without the ledger nobody knows why. It waits.
+  net.line = "offline";
+  const shared = await p.record(hawala());
+  net.line = "ok";
+  net.refuse = "transfer_requires_private_accounts";
+  p.onLedgerPull(() => {
+    throw new TypeError("Network request failed");
+  });
+  await p.again();
+  assert.equal((await p.row(shared.id))!.unsent?.status, "waiting");
+  // The account is shared now, so nothing changes with a new signature.
+  p.onLedgerPull(() => {});
+  const tries = net.posts.length;
+  await p.again();
+  assert.equal(net.posts.length, tries + 1);
+  assert.equal((await p.row(shared.id))!.unsent?.status, "refused");
+}
+
+async function stuckTallies() {
+  const net = server(),
+    p = phone(net);
+  const add = p.sql.prepare(
+    "INSERT INTO event_log(event_id,vault_id,relationship_id,event_type,last_reject_reason,actor_account_id) VALUES(?,?,?,'entry_created',?,?)",
+  );
+  add.run("answered", vault, people[0].relationshipId, "invalid_payload", null);
+  add.run("stranger", vault, people[0].relationshipId, null, randomUUID());
+  p.sql.exec("CREATE TRIGGER stuck BEFORE UPDATE ON event_log BEGIN SELECT RAISE(IGNORE); END");
+  assert.equal((await p.record(hawala())).unsent, undefined, "They may stay for good");
+}
+
+async function wrongDate() {
+  const net = server(),
+    p = phone(net);
+  await p.record(hawala());
+  const before = p.meta("hlc_last");
+  p.state.ahead = 5 * DAY;
+  const input = hawala();
+  assert.equal((await p.record(input)).unsent?.status, "waiting");
+  assert.equal((await p.row(input.id))!.unsent?.reason, "future_hlc");
+  assert.equal(p.meta("hlc_last"), before, "Tallies don't go on from the wrong date");
+  p.state.ahead = 0;
+  await p.again();
+  assert.equal(p.outbox().length, 0);
+  // A tally took the wrong date first, and the clock of the ledger stays there.
+  const hlc = require("../hlc");
+  const wrong = hlc.serializeHLC({ pms: Date.now() + 5 * DAY, l: 0, did: p.state.device });
+  p.sql.prepare("UPDATE app_meta SET value=? WHERE key='hlc_last'").run(wrong);
+  assert.equal((await p.record(hawala())).unsent, undefined, "No need to wait for that day");
+  assert.equal(p.meta("hlc_last"), wrong);
+}
+
+async function heldWhileEdited() {
+  const net = server(),
+    p = phone(net);
+  net.line = "offline";
+  const old = await p.record(hawala());
+  const release = p.sync.holdHawala(vault, old.id);
+  net.line = "ok";
+  await p.again();
+  assert.equal(net.posts.length, 0, "The old version doesn't leave during an edit");
+  assert.equal((await p.sync.hawalaBooksDue(p.db, p.session.accountId)).size, 0);
+  let synced = 0;
+  p.transactionSync.syncTransactions = async () => void synced++;
+  release();
+  assert.equal(synced, 1);
+  await p.again();
+  assert.equal(net.posts.length, 1);
+}
+
+async function refusedReplacement() {
+  const net = server(),
+    p = phone(net);
+  net.line = "offline";
+  const old = await p.record(hawala());
+  net.line = "ok";
+  net.refuse = "credit_limit_exceeded";
+  const row = await p.record({ ...hawala(), amount_minor: 70_00 }, old);
+  assert.equal(row.unsent?.status, "refused", "The form says so and doesn't close on nothing");
+  assert.equal((await p.row(row.id))!.unsent?.reason, "credit_limit_exceeded");
+  assert.equal(p.outbox().length, 1);
+  assert.deepEqual(p.balances(), [0, 0]);
+  // Nobody looks at this form any more, so the list keeps it.
+  const closed = await p.record(hawala(), undefined, () => false);
+  assert.equal(closed.unsent?.status, "refused");
+  assert.equal(p.outbox().length, 2);
+  // The number was used elsewhere meanwhile, but this slip is already printed.
+  net.refuse = null;
+  net.put(hawala({ number: row.number, sender: { name: "A", phone: "" } }));
+  const kept = await p.record({ ...hawala(), number: row.number }, row);
+  assert.equal(kept.unsent, undefined);
+  assert.equal(kept.number, row.number);
+}
+
+async function secondAccount() {
+  const net = server(),
+    p = phone(net);
+  net.line = "lost";
+  const tried = await p.record(hawala());
+  net.line = "offline";
+  const never = await p.record(hawala({ sender: { name: "A", phone: "" } }));
+  const first = p.session.accountId;
+  p.session.accountId = randomUUID();
+  net.line = "ok";
+  net.saved.clear();
+  await p.again();
+  assert.equal(net.posts.length, 1, "Only their own account sends them");
+  assert.equal((await p.row(tried.id))!.unsent?.other, true);
+  assert.deepEqual(p.balances(), [100, 0]);
+  assert.deepEqual(await p.drawer(), { expected: -10000n, rows: 3 });
+  net.line = "offline";
+  await assert.rejects(p.sync.removeHawala(p.session, vault, tried.id));
+  assert.equal(p.outbox().length, 2, "It may be saved already, and only the journal knows");
+  p.state.role = "clerk";
+  await assert.rejects(p.sync.removeHawala(p.session, vault, never.id), { code: "access" });
+  p.state.role = "owner";
+  await p.sync.removeHawala(p.session, vault, never.id);
+  net.line = "ok";
+  await p.sync.removeHawala(p.session, vault, tried.id);
+  assert.deepEqual(p.balances(), [0, 0]);
+  p.session.accountId = first;
+  assert.equal(p.outbox().length, 0);
+}
+
+function firstAnswer() {
+  const book = randomUUID();
+  const heard: boolean[] = [];
+  const stop = grants.onTransactionAccessChanged((id, confirmed) => {
+    if (id === book) heard.push(confirmed);
+  });
+  const session = { accountId: randomUUID(), jwt: "token", bindingVersion: 1 };
+  const answer = (allowed: boolean, bindingVersion = 1) =>
+    grants.setTransactionAccess(
+      { ...session, bindingVersion },
+      book,
+      grants.beginTransactionCheck(),
+      allowed,
+      false,
+    );
+  answer(true);
+  answer(true);
+  answer(false);
+  answer(true);
+  answer(true, 2);
+  answer(false, 3);
+  assert.deepEqual(heard, [true, false, false, true, false], "Only a first yes keeps a form open");
+  stop();
+}
+
 function texts() {
   for (const lang of ["fa", "ps"] as const)
     for (const [key, text] of Object.entries(hawalaCopy.en)) {
@@ -822,7 +665,15 @@ async function main() {
     slowAnswer,
     hardLimit,
     olderTallies,
+    newCustomer,
+    settledElsewhere,
+    stuckTallies,
     signedAgain,
+    wrongDate,
+    heldWhileEdited,
+    refusedReplacement,
+    secondAccount,
+    firstAnswer,
     anotherHolds,
     restored,
     memberAccess,

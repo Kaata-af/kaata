@@ -19,7 +19,7 @@ async function checkFocus(cash: boolean) {
   let ledgerStatus = "updated";
   let date = "2026-01-01";
   let notify: (id: string, change: string) => void;
-  let invalidate: (id: string) => void;
+  let invalidate: (id: string, confirmed?: boolean) => void;
   let foreground: (state: string) => void;
   let ledgerChanged: () => void;
   class TransactionAccessError extends Error {}
@@ -223,6 +223,12 @@ async function checkFocus(cash: boolean) {
       await settleUI();
       assert.equal(version(), before + 3, "An old read cannot overwrite today's data");
     }
+
+    const inUse = version();
+    invalidate!(vault, true);
+    assert.equal(version(), inUse, "The first answer after a start keeps an open form");
+    await settleUI();
+    assert.equal(version(), inUse + 1, "It still brings the current rights");
 
     const stale = deferred<void>();
     holdRead = stale.promise;

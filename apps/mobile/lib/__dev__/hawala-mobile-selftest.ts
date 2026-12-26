@@ -184,6 +184,7 @@ function savedJournal() {
         state.settings = value;
       },
       retryHawalas: () => {},
+      hawalasPulledAt: () => 0,
     },
   };
 }
@@ -614,6 +615,8 @@ async function numbers() {
     canCreate: true,
     canEdit: true,
     canCancel: true,
+    offline: false,
+    onBusy: () => {},
     current: () => true,
   };
   const render = () => hooks.render(() => HawalaSheet(props));
@@ -689,6 +692,8 @@ async function editor(lang: keyof typeof hawalaCopy) {
         return record(review.input);
       },
       removeHawala: async (_s: unknown, _v: string, id: string) => removed.push(id),
+      holdHawala: () => () => {},
+      pullHawalas: async () => {},
       keepHawala: async (_s: unknown, _v: string, row: HawalaRecord) => kept.push(row),
     },
   );
@@ -706,6 +711,8 @@ async function editor(lang: keyof typeof hawalaCopy) {
     canCreate: true,
     canEdit: true,
     canCancel: true,
+    offline: false,
+    onBusy: () => {},
     onClose: () => closed++,
     onRefresh: () => {},
     current: () => true,

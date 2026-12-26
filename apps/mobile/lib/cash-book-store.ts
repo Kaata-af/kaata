@@ -119,18 +119,17 @@ export async function customerFlows(
 
 // The journal keeps these rows (keepHawalas). A hawala that waits on this phone
 // moves its cash as soon as it is recorded, like the balances.
-export async function hawalaCashCurrencies(db: SQLiteTx, vault: string, owner: string) {
+export async function hawalaCashCurrencies(db: SQLiteTx, vault: string) {
   const rows = await db.getAllAsync<{ currency: string }>(
     "SELECT DISTINCT currency FROM book_hawala_cash WHERE vault_id=? AND (cash_in OR cash_out)",
     vault,
   );
-  return [...rows, ...(await queuedHawalaCash(db, vault, owner))].map((r) => r.currency);
+  return [...rows, ...(await queuedHawalaCash(db, vault))].map((r) => r.currency);
 }
 
 export async function hawalaCashRows(
   db: SQLiteTx,
   vault: string,
-  owner: string,
   currency: string,
   end: number,
   start = 0,
@@ -146,7 +145,7 @@ export async function hawalaCashRows(
     start,
     end,
   );
-  const unsent = (await queuedHawalaCash(db, vault, owner)).filter(
+  const unsent = (await queuedHawalaCash(db, vault)).filter(
     (row) => row.currency === currency && row.occurred_at_ms >= start && row.occurred_at_ms < end,
   );
   return [...saved, ...unsent];
@@ -181,7 +180,7 @@ async function snapshot(
   const choices = new Set([
     ...enabled,
     ...(await listLedgerCurrencies(vault)).filter(cashCurrency),
-    ...(await hawalaCashCurrencies(db, vault, caps.owner)),
+    ...(await hawalaCashCurrencies(db, vault)),
     ...cashExchangeCurrencies(records, caps.owner),
   ]);
   for (const row of posted) {
@@ -230,7 +229,7 @@ async function snapshot(
     customers,
     tx,
     missing,
-    currency ? await hawalaCashRows(db, vault, caps.owner, currency, end) : [],
+    currency ? await hawalaCashRows(db, vault, currency, end) : [],
     (await getAppMetaInTx(db, exchangeKey(vault))) === "1",
     costs,
   );

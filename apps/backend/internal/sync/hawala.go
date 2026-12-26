@@ -34,6 +34,13 @@ var (
 	hawalaUnsafe        = regexp.MustCompile("[\\p{Cc}\u2028-\u202e\u2066-\u2069]")
 )
 
+// A hawala without postings has no event to reject. Its reason still tells
+// whether it can be sent again, which a plain conflict cannot.
+type hawalaRefusal string
+
+func (r hawalaRefusal) Error() string { return "hawala refused: " + string(r) }
+func (r hawalaRefusal) Unwrap() error { return errHawalaConflict }
+
 // Keep a snapshot of the message details even if a contact is later renamed.
 // A linked customer can settle in cash without creating a customer tally.
 type hawalaParty struct {
@@ -314,7 +321,10 @@ func (h *Handler) pushHawala(w http.ResponseWriter, r *http.Request, changing bo
 }
 
 func writeHawalaResponse(w http.ResponseWriter, result any, err error) {
+	var refusal hawalaRefusal
 	switch {
+	case errors.As(err, &refusal):
+		httpx.ErrorCode(w, http.StatusConflict, string(refusal), err.Error())
 	case errors.Is(err, errHawalaWriter), errors.Is(err, errHawalaSettlement), errors.Is(err, errHawalaSlip), errors.Is(err, errHawalaCommission):
 		httpx.ErrorCode(w, http.StatusUpgradeRequired, "hawala_upgrade_required", err.Error())
 	case errors.Is(err, errInvalidHawala):
@@ -518,7 +528,7 @@ func prepareHawala(ctx context.Context, tx pgx.Tx, in PushInput, high int64, sco
 
 	reject := func(reason string) (*PushResponse, error) {
 		if len(in.Events) == 0 {
-			return nil, errHawalaConflict
+			return nil, hawalaRefusal(reason)
 		}
 		return rejectTransfer(in, high, RejectedEvent{Reason: reason}), nil
 	}

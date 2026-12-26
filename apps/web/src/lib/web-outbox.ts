@@ -879,7 +879,7 @@ const FINAL_REFUSAL =
   /^(credit_limit_exceeded|insufficient_role|invalid_(payload|currency)|seq_conflict|bill_required|shared_tally_required|tally_note_contact_unavailable|person_shared_active|settlement_(empty|not_zero)|transfer_(conflict|immutable|required|requires_private_accounts))$/;
 
 const HAWALA_REFUSAL =
-  /^(hawala_conflict|hawala_number_taken|invalid_hawala|transaction_forbidden)$/;
+  /^(hawala_conflict|hawala_number_taken|invalid_hawala|transaction_forbidden|transfer_requires_private_accounts)$/;
 
 // The table in docs/offline.md. Nothing is refused because an answer is
 // missing, or because a newer server says something this page does not know.
@@ -893,6 +893,8 @@ export function judge(error: unknown, tried: boolean): Verdict {
     if (error.status === 426) return { do: "stop", problem: "reload" };
     if (error.status === 401) return { do: "stop", problem: "session_expired" };
     if (HAWALA_REFUSAL.test(error.code)) return { do: "refuse", reason: error.code };
+    // A cash hawala of a customer who isn't on the server yet.
+    if (error.code === "transfer_customer_pending") return { do: "hold", reason: error.code };
     if (["vault_archived", "membership_unverified"].includes(error.code))
       return { do: "hold", reason: error.code, book: true };
     if (

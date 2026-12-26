@@ -763,6 +763,9 @@ test("only a clear answer refuses work", () => {
   assert.equal(judge(new TypeError("Failed to fetch"), true).do, "stop");
   assert.equal(judge(api(400), true).do, "stop");
   assert.equal(judge(api(400), false).do, "refuse");
+  // A hawala without a tally has no event to reject, so the reason comes as an error.
+  assert.equal(judge(api(409, "transfer_customer_pending"), true).do, "hold");
+  assert.equal(judge(api(409, "transfer_requires_private_accounts"), true).do, "refuse");
   const rejected = (reason: string) => judge(new client.WebLedgerRejection("", reason), true).do;
   assert.equal(rejected("credit_limit_exceeded"), "refuse");
   assert.equal(rejected("person_changed"), "again");
