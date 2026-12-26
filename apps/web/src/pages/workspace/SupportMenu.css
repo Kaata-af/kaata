@@ -46,12 +46,19 @@
   position: relative;
   flex: none;
 }
-.support-person img {
+.support-avatar {
+  display: block;
+  overflow: hidden;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgb(var(--overlay) / 10%);
+}
+.support-avatar img {
   display: block;
   width: 56px;
   height: 56px;
-  border-radius: 50%;
-  box-shadow: 0 0 0 1px rgb(var(--overlay) / 10%);
+  object-fit: cover;
+  object-position: center 25%;
+  transform: scale(1.4);
 }
 /* WhatsApp's mark on the person says where the answer comes. */
 .nav-popover .support-person svg {

@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { useLocation } from "react-router-dom";
-import person from "../../assets/marketing/support-person.webp";
+import supportPortrait from "../../assets/marketing/support-person.jpg";
 import { GoldIcon } from "../../components/GoldIcon";
 import { ContactLink, WhatsAppGlyph } from "../../components/WhatsApp";
 import { useI18n, type Lang } from "../../lib/i18n";
@@ -135,7 +135,9 @@ export function SupportMenu({
     >
       <div className="support-person">
         <span>
-          <img src={person} alt="" width="56" height="56" />
+          <span className="support-avatar">
+            <img src={supportPortrait} alt="" width="56" height="56" decoding="async" />
+          </span>
           <WhatsAppGlyph />
         </span>
         <div>
