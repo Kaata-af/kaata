@@ -219,7 +219,9 @@ test("no page in the second column leaves the product it is listed under", () =>
 
     for (const path of targets(column))
       assert.equal(
-        workspacePlace(path)?.product ?? workspaceSettings(path)?.product,
+        path === WEB_ROUTES.people
+          ? "ledger"
+          : (workspacePlace(path)?.product ?? workspaceSettings(path)?.product),
         product,
         `${path} from ${where}`,
       );
@@ -500,7 +502,7 @@ test("active or unknown membership has no upgrade prompt, menus stay closed init
   }
 });
 
-test("every page has a name in each language, and joining an account belongs to the ledger", () => {
+test("every page has a name in each language and the ledger links to people search", () => {
   for (const lang of ["en", "ps", "fa"] as const) {
     const links = navigationItems(lang, full);
     assert.deepEqual(
@@ -509,11 +511,13 @@ test("every page has a name in each language, and joining an account belongs to 
     );
     for (const item of links) assert.ok(item.label);
   }
-  const join = { open() {}, disabled: true };
   for (const product of workspaceProducts) {
-    const html = render("ledger", full, "active", { product, join });
-    assert.equal(/<button [^>]*data-nav-join="" [^>]*disabled=""/.test(html), product === "ledger");
+    const html = render("ledger", full, "active", { product });
+    assert.equal(/<a [^>]*data-nav-id="people"[^>]*>/.test(html), product === "ledger");
   }
+  const directory = render("ledger", full, "active", { peopleRoute: {} });
+  assert.match(directory, /<a [^>]*aria-current="page"[^>]*data-nav-id="people"[^>]*>/);
+  assert.doesNotMatch(directory, /<a [^>]*aria-current="page"[^>]*data-nav-id="ledger"[^>]*>/);
 });
 
 test("avatars use the first and last names in the user's own script", () => {

@@ -193,6 +193,10 @@ function fixture(state: State = "none", list = false, qrMode?: "scan" | "show") 
     "../../components/ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
     "../../components/InitialAvatar": { InitialAvatar: "Avatar" },
     "../../components/ProfileIdentity": identity,
+    "../../components/ProfileActivity": {
+      MyProfileActivity: "MyProfileActivity",
+      ProfileActivity: "ProfileActivity",
+    },
     "../../components/ProBadge": { ProBadge: "ProBadge" },
     "../../components/PeopleProfileActions": { PeopleProfileActions: "PeopleProfileActions" },
     "../../components/PeopleScreen": { PeopleScreen },
@@ -963,6 +967,20 @@ async function main() {
     assert.equal(f.text("OLD PRIVATE NAME"), false);
     f.hooks.unmount();
   }
+  {
+    const f = fixture();
+    const calendar = { end_date: "2026-12-25", days: [{ date: "2026-12-25", level: 2 }] };
+    f.setGet(Promise.resolve({ person, friendship: { state: "none" }, activity_calendar: calendar }));
+    f.render();
+    await f.flush();
+    assert.deepEqual(f.find("ProfileActivity")?.props.calendar, calendar);
+    f.setGet(undefined);
+    f.setRoute(jane);
+    f.render();
+    await f.flush();
+    assert.equal(f.find("ProfileActivity"), undefined, "another profile without sharing has no grid");
+    f.hooks.unmount();
+  }
   for (const restriction of ["signedOut", "offline", "invalidRoute", "own"] as const) {
     const f = fixture();
     if (restriction === "signedOut") f.identity(null);
@@ -973,6 +991,7 @@ async function main() {
     await f.flush();
     assert.equal(f.find("Button", "peopleProfile.addFriend"), undefined);
     assert.equal(f.find("PeopleProfileActions"), undefined);
+    assert.equal(f.find("MyProfileActivity")?.props.accountId, restriction === "own" ? me : undefined);
     assert.equal(f.calls.length, restriction === "own" ? 1 : 0);
     f.hooks.unmount();
   }

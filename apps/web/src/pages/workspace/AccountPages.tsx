@@ -7,6 +7,7 @@ import type { AccountSettingsSection } from "../../lib/web-routes";
 import { AccountNumberCard, DeleteAccountCard, UsernameCard } from "./AccountGeneral";
 import { AppearanceCards } from "./AppearanceChoice";
 import { inventoryCopy } from "./inventory-copy";
+import { ProfileActivitySetting } from "./ProfileActivitySetting";
 import { webProfileCopy } from "./web-profile-copy";
 import { WebDiscoverySetting } from "./WebDiscoverySetting";
 import { WebEntryActionSetting } from "./WebEntryActionSetting";
@@ -81,6 +82,7 @@ export function AccountPages({
           <WebDiscoverySetting session={flow.session} online={online} disabled={false} standalone />
         </div>
       </div>
+      <ProfileActivitySetting session={flow.session} online={online} />
       <DeleteAccountCard session={flow.session} online={online} />
     </div>
   );

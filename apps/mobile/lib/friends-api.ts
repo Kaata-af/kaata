@@ -2,6 +2,7 @@ import { applyForCurrentSession, captureCurrentSession, type SessionSnapshot } f
 import { peopleRequest } from "./people-connections";
 import { notifyPeopleSearchChanged } from "./people-search-events";
 import type { DiscoveredPerson } from "./people-search";
+import { readActivityCalendar, type ActivityCalendar } from "./profile-activity";
 import { TabApiError } from "./tabs/errors";
 
 export type FriendState = { state: "none" | "incoming" | "outgoing" | "friends"; id?: string };
@@ -16,6 +17,7 @@ export type PersonProfile = {
   friendship: FriendState;
   can_receive_requests: boolean;
   activity?: PersonProfileActivity;
+  activity_calendar?: ActivityCalendar;
 };
 export type FriendRequest = { id: string; from: DiscoveredPerson; created_at_ms: number };
 export type FriendsPage = { friends: DiscoveredPerson[]; next_cursor?: string };
@@ -109,11 +111,13 @@ export async function getPersonProfile(
   const person = parsePerson(value?.person, !!vaultId);
   if (!person || person.account_id !== accountId) return invalidReply();
   const activity = vaultId ? parseActivity(value?.activity) : undefined;
+  const calendar = readActivityCalendar(value?.activity_calendar);
   return {
     person,
     friendship: parseFriendship(value?.friendship),
     can_receive_requests: value?.can_receive_requests === true,
     ...(activity && { activity }),
+    ...(calendar && { activity_calendar: calendar }),
   };
 }
 

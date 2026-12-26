@@ -79,6 +79,16 @@ profile codes. The HTTPS route opens directly on supported, updated native build
 with verified links enabled, and the web page offers **Open in Kaata** for older
 copies of the app. Deploy both `.well-known` association documents with the route.
 
+On the web, **Find people** opens the directory in the Ledger sidebar. A result can
+open a Kaata profile, and any existing contact shortcut is scoped to the selected
+kaata. Existing shared-account links still take recipients to their invitation.
+
+The profile activity calendar covers the last 365 days in Kabul time. Each day
+shows an activity level based on saved Kaata records attributed to that account,
+using their server receipt dates. The account owner can turn on **Show activity on my
+profile** to show the calendar to others while discovery is enabled. Both choices
+are checked when a profile loads.
+
 Direct invitations reuse shared groups and the existing notification inbox and
 join screen. `POST /v1/people/requests {group_id,recipient_account_id}` delivers an
 invitation; `GET /v1/people/requests` lists incoming invitations and

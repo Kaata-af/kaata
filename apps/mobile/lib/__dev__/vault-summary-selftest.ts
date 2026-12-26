@@ -289,6 +289,7 @@ function settingsVisibilityWiring() {
     },
     "./GoldIcon": { GoldIcon: "GoldIcon" },
     "./OptionSheet": { OptionSheet: "OptionSheet" },
+    "./ProfileActivity": { MyProfileActivity: "MyProfileActivity" },
     "./ProfileIdentity": {
       ProfileIdentity: "Identity",
       profileStyles: { content: { paddingBottom: 24 } },

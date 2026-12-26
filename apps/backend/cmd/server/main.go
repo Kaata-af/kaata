@@ -652,6 +652,8 @@ func main() {
 		// Which link brought an account that was just opened in a browser.
 		pr.With(httpx.RateLimitPerAccount(10, time.Hour)).Post("/v1/account/source", visitH.AccountSource)
 		pr.With(httpx.RateLimitPerAccount(60, time.Minute)).Get("/v1/account/web-profile", authH.GetWebProfile)
+		pr.With(httpx.RateLimitPerAccount(60, time.Minute)).Get("/v1/account/activity-calendar", authH.GetActivityCalendar)
+		pr.With(httpx.RateLimitPerAccount(accountSecurityLimit, emailWindow)).Put("/v1/account/activity-calendar", authH.PutActivityCalendar)
 		pr.With(httpx.RateLimitPerAccount(60, time.Minute)).Get("/v1/account/sponsor-placement", sponsorH.AccountSponsorPlacement)
 		pr.With(httpx.RateLimitPerAccount(accountSecurityLimit, emailWindow)).Put("/v1/account/web-profile", authH.PutWebProfile)
 		// Informational billing only: no existing web/native route is gated.

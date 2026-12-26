@@ -26,6 +26,7 @@
     "lucide-react": "^1.94.0",
     "qrcode.react": "^4.2.0",
     "react": "^19.0.0",
+    "react-activity-calendar": "3.2.7",
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.1.5",
     "recharts": "^3.8.1",

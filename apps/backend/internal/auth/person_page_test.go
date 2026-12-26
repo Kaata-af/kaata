@@ -30,6 +30,7 @@ func TestPersonPagePrivacyAndFallback(t *testing.T) {
 		`lang="en" dir="ltr"`, `&lt;script&gt;Profile&lt;/script&gt;`, `@profile_target`,
 		`https://lh3.googleusercontent.com/photo=s256-c`, `https://kaata.af/u/` + f.a,
 		`href="kaata://people/` + f.a + `"`, `intent://people/`, `S.browser_fallback_url`,
+		`href="https://kaata.af/app/people/` + f.a + `"`,
 		`id=af.kaata.app`, `id6789651127`,
 	} {
 		if !strings.Contains(markup, expected) {

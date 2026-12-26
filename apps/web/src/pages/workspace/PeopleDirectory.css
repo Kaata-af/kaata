@@ -1,0 +1,158 @@
+.directory {
+  --settings-inset: clamp(15px, 4vw, 26px);
+  width: 100%;
+  max-width: 860px;
+  margin-inline: auto;
+  gap: 16px;
+}
+
+.directory-search .workspace-search {
+  width: 100%;
+  height: 44px;
+  max-width: 480px;
+}
+
+.directory-message {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  border: 1px solid var(--workspace-line);
+  border-radius: var(--workspace-pane-radius);
+  padding: clamp(24px, 6vw, 48px) 18px;
+  text-align: center;
+  color: var(--workspace-muted);
+}
+
+.directory-message strong {
+  color: var(--neutral-900);
+}
+
+.directory-message > svg {
+  width: 21px;
+  height: 21px;
+  margin-block-end: 4px;
+}
+
+.directory-message > p {
+  max-width: 43ch;
+}
+
+.directory-person {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  padding: 10px clamp(12px, 2.5vw, 18px);
+  color: var(--neutral-900);
+}
+
+.directory .workspace-rows > li + li {
+  border-block-start: 1px solid var(--workspace-line);
+}
+
+@media (hover: hover) {
+  .directory-person:hover {
+    background: var(--neutral-50);
+  }
+}
+
+.directory-person:focus-visible {
+  outline: 2px solid var(--neutral-600);
+  outline-offset: -2px;
+}
+
+.directory-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--workspace-line);
+  border-radius: 50%;
+  color: var(--neutral-700);
+  background: var(--neutral-100);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.directory-avatar svg {
+  width: 17px;
+  height: 17px;
+}
+
+.directory-person-text {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.directory-person-text :is(strong, h2) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.directory-gold {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.directory-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+
+.directory-meta,
+.directory-handle,
+.directory-footnote,
+.directory-chevron {
+  color: var(--workspace-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.directory-back {
+  justify-self: start;
+}
+
+.directory-profile {
+  display: grid;
+  align-items: start;
+  gap: 16px;
+  padding: var(--settings-inset);
+  border: 1px solid var(--workspace-line);
+  border-radius: var(--workspace-pane-radius);
+  background: var(--neutral-0);
+}
+
+.directory-identity {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.directory-identity .directory-avatar {
+  width: 56px;
+  height: 56px;
+  font-size: 17px;
+}
+
+.directory-identity h2 {
+  font-size: clamp(20px, 3.8vw, 27px);
+  line-height: 1.3;
+}
+
+.directory-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.directory-actions:empty {
+  display: none;
+}

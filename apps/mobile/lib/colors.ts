@@ -61,6 +61,9 @@ export const colors = {
   borderDefault: "#E2E2E2",
   borderEmphasis: "#CFCFCF",
 
+  // Profile contribution intensity, independent of money direction.
+  profileActivity: ["#F5F5F5", "#DEDEDE", "#A3A3A3", "#525252", "#171717"],
+
   // Direction / semantic. collect = money TOWARD you (emerald), pay = money
   // AWAY from you (garnet). *Bg is the soft tint behind chips + arrow chips;
   // *Text the readable chip label on that tint; *Strong the saturated accent

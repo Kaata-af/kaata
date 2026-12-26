@@ -12,9 +12,11 @@ import {
   BOOK_SETTINGS_PATHS,
   WEB_ROUTES,
   WORKSPACE_PATHS,
+  personPath,
   workspacePath,
   workspaceSection,
   type BookSettingsSection,
+  type PeopleRoute,
   type SettingsRoute,
   type WorkspaceProduct,
   type WorkspaceSection,
@@ -101,6 +103,7 @@ import { inventoryCopy } from "./inventory-copy";
 import { posCopy } from "./inventory-pos-copy";
 import { transactionsCopy } from "./transactions-copy";
 import { PeoplePane } from "./PeoplePane";
+import { PeopleDirectory } from "./PeopleDirectory";
 import { PersonPane } from "./PersonPane";
 import { SettledListChoice, settledListCopy, useHiddenSettledCustomers } from "./SettledListChoice";
 import { PeopleDock } from "./SelectionDocks";
@@ -170,6 +173,7 @@ export default function LedgerWorkspace({
   section,
   product,
   settingsRoute: requestedSettings,
+  peopleRoute,
   children,
 }: {
   session: WebSession;
@@ -177,6 +181,7 @@ export default function LedgerWorkspace({
   // The product that a page shared by all of them was opened from.
   product: WorkspaceProduct;
   settingsRoute?: SettingsRoute;
+  peopleRoute?: PeopleRoute;
   children?: ReactNode;
 }) {
   const { lang } = useI18n();
@@ -338,7 +343,7 @@ export default function LedgerWorkspace({
           : "hidden",
   };
   const activeSection = availableSection(section, access);
-  const showLedger = !settingsRoute && activeSection === "ledger";
+  const showLedger = !settingsRoute && !peopleRoute && activeSection === "ledger";
   const canReadHawala = transactionAccessAllowed && online && !error;
   const openHawala =
     hawalaVisible && canReadHawala
@@ -365,10 +370,14 @@ export default function LedgerWorkspace({
   // A page opens at its top, and Back returns to where it was left. The card
   // scrolls on wide screens and the document on phones. Gold opening over the
   // page changes nothing.
-  const page = workspacePath(activeSection, visibleProduct);
+  const page = peopleRoute
+    ? peopleRoute.accountId
+      ? personPath(peopleRoute.accountId)
+      : WEB_ROUTES.people
+    : workspacePath(activeSection, visibleProduct);
   const view = settingsRoute
     ? settingsRoute.scope + settingsRoute.section
-    : activeSection === "ledger"
+    : showLedger
       ? `${page} ${archivedPeople} ${personID}`
       : page;
   // Settings lead back to the page they were opened from.
@@ -901,6 +910,16 @@ export default function LedgerWorkspace({
     showInLedger({ archived: archivedPeople, person: id }, replace);
   }
 
+  function directoryHasContact(id: string) {
+    return !!fullBook && !!ledger?.people.some((row) => row.relationship_id === id && row.archived_at == null);
+  }
+
+  function openDirectoryContact(id: string) {
+    if (activeVault.current !== ledger?.vault_id || !directoryHasContact(id)) return;
+    focusPerson.current = true;
+    showInLedger({ person: id });
+  }
+
   async function refreshCurrentLedger() {
     if (ledger && activeVault.current === ledger.vault_id) await refresh(ledger.vault_id);
   }
@@ -1168,7 +1187,9 @@ export default function LedgerWorkspace({
     <>
       {!online && <Notice>{c.offline}</Notice>}
       {/* Without a ledger the page itself says so, next to its retry button. */}
-      {error && !profileSection && (ledger || bookSection) && <Notice error>{loadMessage}</Notice>}
+      {error && !profileSection && !peopleRoute && (ledger || bookSection) && (
+        <Notice error>{loadMessage}</Notice>
+      )}
       {pending && (
         <Notice>
           {c.pending}{" "}
@@ -1182,11 +1203,11 @@ export default function LedgerWorkspace({
           </button>
         </Notice>
       )}
-      {!supported && !profileSection && <Notice>{c.crypto}</Notice>}
+      {!supported && !profileSection && !peopleRoute && <Notice>{c.crypto}</Notice>}
       {ledger?.incomplete_people && !limited && showLedger ? (
         <Notice>{c.sharedNotice}</Notice>
       ) : null}
-      {ledger && limited && !profileSection && (
+      {ledger && limited && !profileSection && !peopleRoute && (
         <Notice>
           {ledger.visibility?.own_entries_only
             ? c.ownEntries
@@ -1195,7 +1216,7 @@ export default function LedgerWorkspace({
               : c.privateEntries}
         </Notice>
       )}
-      {profileSection ? null : ledger?.archived_at_ms ? (
+      {profileSection || peopleRoute ? null : ledger?.archived_at_ms ? (
         <DeletedKaata
           deletedAt={ledger.archived_at_ms}
           disabled={!online || !supported || pending}
@@ -1238,6 +1259,7 @@ export default function LedgerWorkspace({
         open={navigationOpen}
         onOpenChange={setNavigationOpen}
         settings={settingsRoute}
+        peopleRoute={peopleRoute}
         settingsSections={bookSettingsSections}
         settingsPath={settingsPath}
         backPath={lastPage.current}
@@ -1260,14 +1282,6 @@ export default function LedgerWorkspace({
             else void loggedOut();
           },
         }}
-        join={
-          fullBook && ["owner", "manager"].includes(navigationBook.role)
-            ? {
-                disabled: !ledger || !online || pending || !!modal,
-                open: () => setInvitationOpen(true),
-              }
-            : undefined
-        }
       />
 
       <WorkspacePageContext.Provider
@@ -1298,14 +1312,23 @@ export default function LedgerWorkspace({
           onScroll={rememberOffset}
           tabIndex={-1}
         >
-          {!settingsRoute && (activeSection === "ledger" || !ledger) && (
+          {!settingsRoute && !peopleRoute && (activeSection === "ledger" || !ledger) && (
             <WorkspaceHeader
               id="ledger-heading"
               title={pageTitles[activeSection]}
               action={phone ? undefined : addPerson}
             />
           )}
-          {settingsRoute ? (
+          {peopleRoute ? (
+            <PeopleDirectory
+              session={session}
+              route={peopleRoute}
+              vaultId={fullBook && ledger ? ledger.vault_id : undefined}
+              online={online}
+              canOpenContact={directoryHasContact}
+              openContact={openDirectoryContact}
+            />
+          ) : settingsRoute ? (
             <WorkspaceSettings route={settingsRoute} bookSections={bookSettingsSections}>
               {bookSettingsContent && (
                 <div className="settings-card-stack" hidden={!vaultSection}>

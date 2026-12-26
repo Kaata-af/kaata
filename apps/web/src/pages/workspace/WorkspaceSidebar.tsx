@@ -1,10 +1,10 @@
 import * as Tooltip from "@radix-ui/react-tooltip";
 import {
   ChevronLeft,
-  Link2,
   PanelLeftClose,
   PanelLeftOpen,
   Settings2,
+  UserRoundSearch,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -25,9 +25,11 @@ import {
   PRODUCT_SETTINGS_PATHS,
   WEB_ROUTES,
   WORKSPACE_PATHS,
+  personPath,
   workspacePath,
   workspaceProducts,
   type BookSettingsSection,
+  type PeopleRoute,
   type SettingsRoute,
   type WorkspaceProduct,
   type WorkspaceSection,
@@ -61,8 +63,7 @@ type SidebarProps = {
   // The product around that page. The second column lists its pages.
   product: WorkspaceProduct;
   access: SectionAccess;
-  // Joins a customer account that another kaata shared.
-  join?: { disabled: boolean; open: () => void };
+  peopleRoute?: PeopleRoute;
   picker: BookPickerProps;
   account: AccountProps;
   // Where the rail reopens Inventory: the products or the point of sale.
@@ -102,8 +103,14 @@ function scrollPageToTop() {
 
 // One rule for every link in either column. The page that is already open
 // scrolls back to its top, and the ledger also closes its customer.
-function useFollow({ active, product, settings, onLedger, dismiss }: ColumnProps) {
-  const here = settings ? undefined : workspacePath(active, product);
+function useFollow({ active, product, peopleRoute, settings, onLedger, dismiss }: ColumnProps) {
+  const here = settings
+    ? undefined
+    : peopleRoute
+      ? peopleRoute.accountId
+        ? personPath(peopleRoute.accountId)
+        : WEB_ROUTES.people
+      : workspacePath(active, product);
   return (event: MouseEvent<HTMLAnchorElement>) => {
     if (opensElsewhere(event)) return;
     dismiss?.();
@@ -111,13 +118,20 @@ function useFollow({ active, product, settings, onLedger, dismiss }: ColumnProps
     document.getElementById("workspace-main")?.focus({ preventScroll: true });
     if (event.currentTarget.pathname !== here) return;
     event.preventDefault();
-    if (active === "ledger") onLedger();
+    if (active === "ledger" && !peopleRoute) onLedger();
     scrollPageToTop();
   };
 }
 
 // The pages of the open product, then the bookkeeping that every product has.
-function usePages({ access, active, product, settings, settingsSections }: ColumnProps) {
+function usePages({
+  access,
+  active,
+  product,
+  peopleRoute,
+  settings,
+  settingsSections,
+}: ColumnProps) {
   const { lang } = useI18n();
   const links = navigationItems(lang, access, product);
   const names: Partial<Record<WorkspaceSection, string>> = {
@@ -134,7 +148,7 @@ function usePages({ access, active, product, settings, settingsSections }: Colum
         icon,
         label: names[id] ?? label,
         to,
-        current: !settings && id === open,
+        current: !settings && !peopleRoute && id === open,
       }));
   const own = productSections[product].flatMap(page);
   if (product === "hawala" && settingsSections?.includes("hawala"))
@@ -192,6 +206,14 @@ function Rail(props: ColumnProps) {
   // and the journal's menu has the slip settings.
   const above = ["ledger", product, "hawala-settings"];
   const pages = compact ? [...own, ...shared].filter(({ id }) => !above.includes(id)) : [];
+  if (compact && !inSettings && product === "ledger")
+    pages.push({
+      id: "people",
+      icon: UserRoundSearch,
+      label: text.people,
+      to: WEB_ROUTES.people,
+      current: !!props.peopleRoute,
+    });
   const onPage = pages.some(({ current }) => current);
   return (
     <div className="nav-rail">
@@ -346,7 +368,7 @@ function PanelLink({
 }
 
 function Panel(props: ColumnProps) {
-  const { access, account, dismiss, join, onCompact, picker, product } = props;
+  const { access, account, onCompact, picker, product } = props;
   const { lang } = useI18n();
   const text = navigationCopy[lang];
   const follow = useFollow(props);
@@ -426,22 +448,16 @@ function Panel(props: ColumnProps) {
                   <PanelLink key={page.id} {...page} onClick={follow} />
                 ))}
               </PanelGroup>
-              {join && product === "ledger" && (
+              {product === "ledger" && (
                 <PanelGroup>
-                  <button
-                    type="button"
-                    className="nav-item"
-                    data-nav-join=""
-                    aria-haspopup="dialog"
-                    disabled={join.disabled}
-                    onClick={() => {
-                      dismiss?.();
-                      join.open();
-                    }}
-                  >
-                    <Link2 />
-                    <span className="nav-label">{text.join}</span>
-                  </button>
+                  <PanelLink
+                    current={!!props.peopleRoute}
+                    id="people"
+                    icon={UserRoundSearch}
+                    label={text.people}
+                    to={WEB_ROUTES.people}
+                    onClick={follow}
+                  />
                 </PanelGroup>
               )}
             </>

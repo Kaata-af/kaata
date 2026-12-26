@@ -1,0 +1,38 @@
+.profile-activity {
+  min-width: 0;
+}
+
+.profile-activity > .settings-card-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.profile-activity-grid {
+  min-width: 0;
+  margin-block: 14px 8px;
+  color: var(--workspace-muted);
+}
+
+.profile-activity-grid rect[role="button"] {
+  cursor: pointer;
+}
+
+.profile-activity-grid rect[aria-pressed="true"] {
+  outline: 1px solid var(--neutral-700);
+  outline-offset: 1px;
+}
+
+.profile-activity-grid rect[role="button"]:focus-visible {
+  outline: 2px solid var(--neutral-900);
+}
+
+.profile-activity-date {
+  color: var(--workspace-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-activity-sharing {
+  border-block-start: 1px solid var(--workspace-line);
+  margin-block-start: 14px;
+  padding-block-start: 10px;
+}

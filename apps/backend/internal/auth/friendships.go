@@ -38,6 +38,7 @@ type PersonProfileResult struct {
 	Friendship         FriendshipState        `json:"friendship"`
 	CanReceiveRequests bool                   `json:"can_receive_requests"`
 	Activity           *PersonProfileActivity `json:"activity,omitempty"`
+	ActivityCalendar   *ActivityCalendar      `json:"activity_calendar,omitempty"`
 }
 
 type FriendsPage struct {

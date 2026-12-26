@@ -275,6 +275,7 @@ function settingsSignIn() {
     "../lib/use-vault-summary": { useMembersCount: () => 1 },
     "./GoldIcon": { GoldIcon: "GoldIcon" },
     "./OptionSheet": { OptionSheet: "OptionSheet" },
+    "./ProfileActivity": { MyProfileActivity: "MyProfileActivity" },
     "./ProfileIdentity": {
       ProfileIdentity: "Identity",
       profileStyles: { content: { paddingBottom: 24 } },

@@ -18,6 +18,7 @@ import {
   WEB_AUTH_ROUTE_EVENT,
   WEB_ROUTES,
   workspacePlace,
+  workspacePeople,
   workspaceSettings,
   getWebAuthReturn,
   isRetiredWebAuthPath,
@@ -110,7 +111,8 @@ export default function WorkspaceRoutes() {
   const retiredAuth = isRetiredWebAuthPath(pathname);
   const place = workspacePlace(location.pathname);
   const settings = workspaceSettings(location.pathname);
-  const workspace = !!place || !!settings;
+  const people = workspacePeople(location.pathname);
+  const workspace = !!place || !!settings || !!people;
   const subscription = pathname === WEB_ROUTES.subscription;
   // Opening Gold is an overlay. Keep the previous section (and its drafts)
   // mounted until dismissal. A direct checkout visit starts over the ledger.
@@ -123,6 +125,7 @@ export default function WorkspaceRoutes() {
     product: workspaceSettings(background)?.product ?? "ledger",
   };
   const activeSettings = subscription ? workspaceSettings(background) : settings;
+  const activePeople = subscription ? workspacePeople(background) : people;
   const authReturn = getWebAuthReturn(location.search);
 
   // A page opened from a bookmark, a payment or the sign-in screen has nothing
@@ -220,6 +223,7 @@ export default function WorkspaceRoutes() {
             section={activePlace.section}
             product={activePlace.product}
             settingsRoute={activeSettings}
+            peopleRoute={activePeople}
           >
             {subscription && (
               // Loading billing must keep the ledger's layout and scroll position.

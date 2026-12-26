@@ -7,9 +7,11 @@ import {
   isGoldReturn,
   movedSettingsPath,
   normalizeWebAuthReturn,
+  personPath,
   WEB_ROUTES,
   webAuthPath,
   workspacePath,
+  workspacePeople,
   workspacePlace,
   workspaceProducts,
   workspaceSection,
@@ -80,13 +82,15 @@ test("workspace paths resolve exactly", () => {
     assert.equal(workspaceSection(path), undefined);
 });
 
-test("Gold, Hawala and Inventory deep links survive provider and email sign-in", () => {
+test("Gold, Hawala, Inventory and directory deep links survive sign-in", () => {
   for (const destination of [
     WEB_ROUTES.subscription,
     `${WEB_ROUTES.subscription}?plan=month`,
     `${WEB_ROUTES.subscription}?plan=year`,
     WORKSPACE_PATHS.hawala,
     WORKSPACE_PATHS.inventory,
+    WEB_ROUTES.people,
+    personPath("10000000-0000-4000-8000-000000000001"),
   ]) {
     let next = normalizeWebAuthReturn(destination);
     for (const path of [WEB_ROUTES.signin, WEB_ROUTES.emailSignin, WEB_ROUTES.signin] as const) {
@@ -99,7 +103,7 @@ test("Gold, Hawala and Inventory deep links survive provider and email sign-in",
   }
 });
 
-test("sign-in accepts only one canonical Gold, Hawala or Inventory destination", () => {
+test("sign-in accepts only one canonical destination from the allowed routes", () => {
   for (const value of [
     "https://example.invalid/app/subscription",
     "//example.invalid/app/subscription",
@@ -128,6 +132,10 @@ test("sign-in accepts only one canonical Gold, Hawala or Inventory destination",
     "/app/subscription#result",
     "/app/subscription/",
     "/app/../app/subscription",
+    "/app/people/",
+    "/app/people/invalid",
+    "/app/people/00000000-0000-0000-0000-000000000000",
+    "/app/people/10000000-0000-4000-8000-000000000001?next=/app",
   ]) {
     assert.equal(getWebAuthReturn(`?${new URLSearchParams({ next: value })}`), undefined, value);
   }
@@ -135,6 +143,15 @@ test("sign-in accepts only one canonical Gold, Hawala or Inventory destination",
   assert.equal(getWebAuthReturn("?next=/app/subscription&next=/app"), undefined);
   assert.equal(getWebAuthReturn("?next=/app/hawala&next=/app/subscription"), undefined);
   assert.equal(getWebAuthReturn("?next=/app/inventory&next=/app/hawala"), undefined);
+});
+
+test("the people directory and canonical person paths are workspace pages", () => {
+  const id = "10000000-0000-4000-8000-000000000001";
+  assert.deepEqual(workspacePeople(WEB_ROUTES.people), {});
+  assert.deepEqual(workspacePeople(`${personPath(id)}/`), { accountId: id });
+  assert.equal(isWorkspacePath(personPath(id)), true);
+  for (const suffix of ["//", "/settings", "?search=test", "#action", "\n"])
+    assert.equal(isWorkspacePath(`${personPath(id)}${suffix}`), false);
 });
 
 test("signing in for Gold is recognised with and without a chosen period", () => {

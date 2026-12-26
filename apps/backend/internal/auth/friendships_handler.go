@@ -59,6 +59,7 @@ func (h *Handler) PeopleProfile(w http.ResponseWriter, r *http.Request) {
 	if profile.Activity != nil {
 		profile.Person.ExistingRelationshipID = profile.Activity.ExistingRelationshipID
 	}
+	profile.ActivityCalendar = h.svc.optionalActivityCalendar(r.Context(), target, c.AccountID != target)
 	httpx.JSON(w, 200, profile)
 }
 func (h *Handler) Friends(w http.ResponseWriter, r *http.Request) {

@@ -33,7 +33,7 @@ import { transactionsCopy } from "./transactions-copy";
 export const navigationCopy = {
   en: {
     bookkeeping: "Bookkeeping",
-    join: "Join shared account",
+    people: "Find people",
     upgrade: "Upgrade to Kaata Gold",
     manage: "Manage subscription",
     compact: "Collapse sidebar",
@@ -46,7 +46,7 @@ export const navigationCopy = {
   },
   fa: {
     bookkeeping: "حسابداری",
-    join: "پیوستن به حساب مشترک",
+    people: "جستجوی افراد",
     upgrade: "ارتقا به کاتا گولد",
     manage: "مدیریت اشتراک",
     compact: "کوچک کردن نوار کناری",
@@ -59,7 +59,7 @@ export const navigationCopy = {
   },
   ps: {
     bookkeeping: "حسابداري",
-    join: "له ګډ حساب سره یوځای شئ",
+    people: "خلک ولټوئ",
     upgrade: "کاټه ګولډ ته لوړول",
     manage: "د ګډون اداره",
     compact: "اړخ پټه کوچنۍ کړئ",

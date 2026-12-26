@@ -148,6 +148,7 @@ function fixture({ rtl = false, signedIn = true, solo = false, manageable = true
       "./GoldIcon": { GoldIcon: "GoldIcon" },
       "./OptionSheet": { OptionSheet: "OptionSheet" },
       "./ProfileIdentity": identity,
+      "./ProfileActivity": { MyProfileActivity: "MyProfileActivity" },
       "./SettingsScreen": {
         ScreenHeader: "ScreenHeader",
         NavRow: "NavRow",
@@ -202,6 +203,9 @@ for (const rtl of [false, true]) {
   const header = nodes(tree).find((node) => node.type === "TabHeader")!;
   assert.equal(header, form.props.header);
   const scroll = nodes(tree).find((node) => node.type === "ScrollView")!;
+  const activity = nodes(scroll).find((node) => node.type === "MyProfileActivity")!;
+  assert.equal(activity.props.accountId, "account-a");
+  assert.equal(activity.props.active, true);
   assert.equal(flattenStyle(scroll.props.style).flex, 1);
   assert.equal(flattenStyle(scroll.props.style).minHeight, 0);
   assert.equal(

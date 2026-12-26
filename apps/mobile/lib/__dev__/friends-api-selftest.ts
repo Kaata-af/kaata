@@ -89,6 +89,7 @@ function fixture() {
     "./auth": auth,
     "./people-connections": transport,
     "./people-search-events": searchEvents,
+    "./profile-activity": require("../profile-activity"),
     "./tabs/errors": tabErrors,
   }) as typeof import("../friends-api");
   const dbScope = {
@@ -273,6 +274,7 @@ async function main() {
       friendship: { state: "friends", id: requestID },
       can_receive_requests: true,
       activity: { shared_tally: "active", kaata_member_role: "clerk", kaata_invitation_role: "manager", invite_token: "secret" },
+      activity_calendar: { end_date: "2026-12-26", days: [{ date: "2026-12-25", level: 2, count: 50 }] },
     };
     f.replies.push(
       () => result(profile),
@@ -282,12 +284,14 @@ async function main() {
       person: { ...identity, is_gold: true },
       friendship: { state: "friends", id: requestID },
       can_receive_requests: true,
+      activity_calendar: { end_date: "2026-12-26", days: [{ date: "2026-12-25", level: 2 }] },
     });
     assert.deepEqual(await f.api.getPersonProfile(peer, f.session(), vault), {
       person: { ...identity, is_gold: true, existing_relationship_id: relationship },
       friendship: { state: "friends", id: requestID },
       can_receive_requests: true,
       activity: { shared_tally: "active", kaata_member_role: "clerk", kaata_invitation_role: "manager" },
+      activity_calendar: { end_date: "2026-12-26", days: [{ date: "2026-12-25", level: 2 }] },
     });
     assert.equal(f.calls[1].path, `/v1/people/profiles/${peer}?vault_id=${vault}`);
     assert.equal(

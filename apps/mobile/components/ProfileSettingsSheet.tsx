@@ -22,6 +22,7 @@ import { useMembersCount } from "../lib/use-vault-summary";
 import { GoldIcon } from "./GoldIcon";
 import type { DockScroll } from "./HomeTabBar";
 import { OptionSheet } from "./OptionSheet";
+import { MyProfileActivity } from "./ProfileActivity";
 import { ProfileIdentity, profileStyles } from "./ProfileIdentity";
 import { NavRow, SectionHeader } from "./SettingsScreen";
 
@@ -244,6 +245,10 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
           navigate("/guide"),
         )}
       </View>
+
+      {user && props.activeAccountId ? (
+        <MyProfileActivity key={props.activeAccountId} accountId={props.activeAccountId} active={active} />
+      ) : null}
 
       <View style={profileStyles.group}>
         {!user ? (

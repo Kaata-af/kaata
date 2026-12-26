@@ -27,15 +27,15 @@ const (
 )
 
 type personPageText struct {
-	Brand, Unnamed, Lead, App, NoApp     string
-	Gone, GoneHelp, Busy, BusyHelp, Home string
+	Brand, Unnamed, Lead, App, Web, NoApp string
+	Gone, GoneHelp, Busy, BusyHelp, Home  string
 }
 
 var personPageCopy = map[string]personPageText{
 	"en": {
 		Brand: "Kaata", Unnamed: "A Kaata user",
 		Lead: "Open this profile in Kaata to become friends or share an account.",
-		App:  "Open in Kaata", NoApp: "Don’t have the app? It’s free.",
+		App:  "Open in Kaata", Web: "Open in Kaata Web", NoApp: "Don’t have the app? It’s free.",
 		Gone:     "This profile isn’t available",
 		GoneHelp: "The link may be wrong, or this person has turned off “Let people find me”.",
 		Busy:     "This page can’t be opened right now", BusyHelp: "Wait a minute, then open the link again.",
@@ -44,7 +44,7 @@ var personPageCopy = map[string]personPageText{
 	"fa": {
 		Brand: "کاتا", Unnamed: "کاربر کاتا",
 		Lead: "این نمایه را در کاتا باز کنید تا دوست شوید یا حساب مشترک داشته باشید.",
-		App:  "باز کردن در کاتا", NoApp: "اپ را ندارید؟ رایگان است.",
+		App:  "باز کردن در کاتا", Web: "باز کردن در کاتای وب", NoApp: "اپ را ندارید؟ رایگان است.",
 		Gone:     "این نمایه در دسترس نیست",
 		GoneHelp: "شاید لینک درست نباشد، یا این شخص «دیگران مرا پیدا کنند» را خاموش کرده باشد.",
 		Busy:     "این صفحه فعلاً باز نمی‌شود", BusyHelp: "یک دقیقه صبر کنید و لینک را دوباره باز کنید.",
@@ -53,7 +53,7 @@ var personPageCopy = map[string]personPageText{
 	"ps": {
 		Brand: "کاټه", Unnamed: "د کاټې کاروونکی",
 		Lead: "دا پېژندپاڼه په کاټه کې پرانیزئ، څو ملګري شئ یا ګډ حساب ولرئ.",
-		App:  "په کاټه کې پرانیزئ", NoApp: "اپ نه لرئ؟ وړیا دی.",
+		App:  "په کاټه کې پرانیزئ", Web: "په وېب کاټه کې پرانیزئ", NoApp: "اپ نه لرئ؟ وړیا دی.",
 		Gone:     "دا پېژندپاڼه په لاسرسي کې نه ده",
 		GoneHelp: "ښايي لینک سم نه وي، یا دې کس «خلک مې ومومي» بند کړی وي.",
 		Busy:     "دا پاڼه اوس نه پرانیستل کېږي", BusyHelp: "یوه دقیقه صبر وکړئ او لینک بیا پرانیزئ.",
@@ -67,6 +67,7 @@ type personPage struct {
 	RTL                                     bool
 	ShareURL                                string
 	Person                                  *DiscoverablePerson
+	Calendar                                *personPageCalendar
 	Title, Initial                          string
 	Unavailable                             bool
 }
@@ -90,7 +91,13 @@ func (h *Handler) PersonPage(w http.ResponseWriter, r *http.Request) {
 		h.writePersonPage(w, r, http.StatusNotFound, personPage{})
 		return
 	}
-	h.writePersonPage(w, r, http.StatusOK, personPage{Person: person})
+	page := personPage{Person: person}
+	if r.Method == http.MethodGet {
+		if activity := h.svc.optionalActivityCalendar(r.Context(), person.AccountID, true); activity != nil {
+			page.Calendar = makePersonPageCalendar(activity, personPageLanguage(r))
+		}
+	}
+	h.writePersonPage(w, r, http.StatusOK, page)
 }
 
 // publicPerson is nil for an account that doesn't let people find it, as for an
@@ -229,6 +236,7 @@ var personPageTemplate = template.Must(template.New("person").Parse(`<!doctype h
 html{-webkit-text-size-adjust:100%}
 body{margin:0;min-height:100svh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;padding:24px;background:#fff;color:#171717;font:16px/1.7 "Vazirmatn",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
 main{width:100%;max-width:400px;padding:32px 24px 24px;text-align:center;border:1px solid #e5e5e5;border-radius:20px}
+main.with-activity{max-width:870px}
 a{color:inherit;text-decoration:none}
 a:focus-visible{outline:2px solid #171717;outline-offset:2px}
 .brand{font-size:20px;font-weight:700;letter-spacing:-.02em}
@@ -249,11 +257,31 @@ nav{display:flex;gap:4px;font-size:14px}
 nav a{padding:6px 10px;border-radius:8px;color:#737373}
 nav a:hover{background:#f5f5f5}
 nav [aria-current]{color:#171717;font-weight:600}
+.activity{margin:24px 0 20px;padding:15px;border:1px solid #e5e5e5;border-radius:12px;text-align:start}
+.activity h2{margin:0;color:#171717;font-size:15px;font-weight:600;line-height:1.45}
+.activity p{margin:3px 0 9px;color:#525252;font-size:13px}
+.activity-scroll{overflow-x:auto;padding-bottom:5px;border-radius:3px}
+.activity-grid{display:flex;gap:3px;width:max-content;direction:ltr}
+.activity-week,.activity-days{display:grid;grid-template-rows:18px repeat(7,11px);gap:3px}
+.activity-week{width:11px}
+.activity-week small,.activity-days small{color:#525252;font-size:10px;line-height:1.15;white-space:nowrap}
+.activity-days{min-width:23px;margin-inline-end:2px}
+.activity-cell,.activity-key i{display:block;width:11px;height:11px;border-radius:2px}
+button.activity-cell{appearance:none;padding:0;border:0;cursor:pointer}
+.activity-cell:focus-visible,.activity-cell[aria-pressed="true"]{outline:1px solid #171717;outline-offset:1px}
+.activity [data-level="0"]{background:#f0f0f0}
+.activity [data-level="1"]{background:#d4d4d4}
+.activity [data-level="2"]{background:#8f8f8f}
+.activity [data-level="3"]{background:#404040}
+.activity [data-level="4"]{background:#171717}
+.activity-key{display:flex;align-items:center;justify-content:flex-end;gap:4px;margin-top:6px;color:#525252;font-size:11px}
+.activity .activity-date{min-height:1.7em;margin:5px 0 0}
+@media(max-width:420px){body{padding:14px}.with-activity{padding:22px 14px 18px}.activity{padding:12px}}
 </style>
 </head>
 <body>
 <a class="brand" href="{{.Site}}/" dir="ltr">kaata.</a>
-<main>
+<main{{if .Calendar}} class="with-activity"{{end}}>
 {{- with .Person}}
 <div class="photo" aria-hidden="true">{{$.Initial}}{{if .PictureURL}}<img src="{{.PictureURL}}" alt="" referrerpolicy="no-referrer">{{end}}</div>
 <h1><bdi>{{.Name}}</bdi></h1>
@@ -261,7 +289,31 @@ nav [aria-current]{color:#171717;font-weight:600}
 <p class="username"><bdi dir="ltr">@{{.Username}}</bdi></p>
 {{- end}}
 <p class="lead">{{$.Lead}}</p>
+{{- with $.Calendar}}
+<section class="activity" aria-labelledby="activity-title">
+<h2 id="activity-title">{{.Title}}</h2>
+<p>{{.Summary}}</p>
+<div class="activity-scroll" id="activity-scroll" dir="ltr" role="group" aria-labelledby="activity-title">
+  <div class="activity-grid">
+    <div class="activity-days" dir="auto" aria-hidden="true"><small></small>{{range .Days}}<small>{{.}}</small>{{end}}</div>
+    {{- range .Weeks}}
+    <div class="activity-week">
+      <small aria-hidden="true">{{.Month}}</small>
+      {{- range .Cells}}
+        {{- if .Date}}
+        <button class="activity-cell" type="button" dir="auto" data-level="{{.Level}}" title="{{.Label}}" aria-label="{{.Label}}" aria-pressed="{{.Last}}" tabindex="{{if .Last}}0{{else}}-1{{end}}"></button>
+        {{- else}}<span></span>{{end}}
+      {{- end}}
+    </div>
+    {{- end}}
+  </div>
+</div>
+<div class="activity-key"><span>{{.Less}}</span>{{range $level, $label := .Levels}}<i data-level="{{$level}}" aria-hidden="true"></i>{{end}}<span>{{.More}}</span></div>
+<p id="activity-date" class="activity-date" role="status" dir="auto">{{.LastLabel}}</p>
+</section>
+{{- end}}
 <a class="button dark app" id="app" href="kaata://people/{{.AccountID}}">{{$.App}}</a>
+<a class="button web" href="{{$.Site}}/app/people/{{.AccountID}}">{{$.Web}}</a>
 <p class="stores">{{$.NoApp}}<br>
 <a class="google" href="{{$.PlayURL}}" rel="noreferrer">Google Play</a>
 <a class="apple" href="{{$.AppStoreURL}}" rel="noreferrer">App Store</a></p>
@@ -282,6 +334,31 @@ nav [aria-current]{color:#171717;font-weight:600}
   var android = /Android/i.test(agent);
   var ios = /iPhone|iPad|iPod/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1);
   page.className = android ? "android" : ios ? "ios" : "computer";
+  var calendar = document.getElementById("activity-scroll");
+  if (calendar) {
+    calendar.scrollLeft = calendar.scrollWidth;
+    var days = Array.from(calendar.querySelectorAll("button.activity-cell"));
+    var selected = days[days.length - 1], detail = document.getElementById("activity-date");
+    var offsets = {ArrowLeft:-7, ArrowRight:7, ArrowUp:-1, ArrowDown:1};
+    var choose = function (cell) {
+      if (days.indexOf(cell) < 0 || cell === selected) return;
+      selected.setAttribute("aria-pressed", "false");
+      selected.tabIndex = -1;
+      selected = cell;
+      cell.setAttribute("aria-pressed", "true");
+      cell.tabIndex = 0;
+      detail.textContent = cell.getAttribute("aria-label");
+    };
+    calendar.addEventListener("focusin", function (event) { choose(event.target); });
+    calendar.addEventListener("click", function (event) { choose(event.target); });
+    calendar.addEventListener("keydown", function (event) {
+      var index = days.indexOf(event.target), shift = offsets[event.key];
+      if (index < 0 || (shift === undefined && event.key !== "Home" && event.key !== "End")) return;
+      event.preventDefault();
+      var next = event.key === "Home" ? 0 : event.key === "End" ? days.length-1 : index + shift;
+      if (next >= 0 && next < days.length) days[next].focus();
+    });
+  }
 {{- with .Person}}
   // Without the app, Android stays on this person's web profile.
   if (android) app.href = "intent://people/" + {{.AccountID}} + "#Intent;scheme=kaata;package=af.kaata.app;S.browser_fallback_url=" + encodeURIComponent(location.href) + ";end";

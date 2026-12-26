@@ -1,9 +1,36 @@
 export const WEB_ROUTES = {
   workspace: "/app",
+  people: "/app/people",
   subscription: "/app/subscription",
   signin: "/app/sign-in",
   emailSignin: "/app/sign-in/email",
 } as const;
+
+type PersonPath = `${typeof WEB_ROUTES.people}/${string}`;
+export type PeopleRoute = { accountId?: string };
+
+export function isDirectoryID(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length === 36 &&
+    /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value) &&
+    value !== "00000000-0000-0000-0000-000000000000"
+  );
+}
+
+export function personPath(accountId: string): PersonPath {
+  return `${WEB_ROUTES.people}/${accountId}`;
+}
+
+export function workspacePeople(path: string): PeopleRoute | undefined {
+  const normalized = path.replace(/\/$/, "");
+  if (normalized === WEB_ROUTES.people) return {};
+  const prefix = `${WEB_ROUTES.people}/`;
+  if (normalized.startsWith(prefix)) {
+    const accountId = normalized.slice(prefix.length);
+    if (isDirectoryID(accountId)) return { accountId };
+  }
+}
 
 // Only stable section names go in the URL. The open customer stays in the
 // browser's history, and the book and any pending edits in the workspace.
@@ -121,8 +148,9 @@ const authReturns = [
   `${WEB_ROUTES.subscription}?plan=year`,
   WORKSPACE_PATHS.hawala,
   WORKSPACE_PATHS.inventory,
+  WEB_ROUTES.people,
 ] as const;
-export type WebAuthReturn = (typeof authReturns)[number];
+export type WebAuthReturn = (typeof authReturns)[number] | PersonPath;
 type WebAuthPath = typeof WEB_ROUTES.signin | typeof WEB_ROUTES.emailSignin;
 
 export function isGoldReturn(path: WebAuthReturn | undefined): boolean {
@@ -130,6 +158,10 @@ export function isGoldReturn(path: WebAuthReturn | undefined): boolean {
 }
 
 export function normalizeWebAuthReturn(value: unknown): WebAuthReturn | undefined {
+  if (typeof value === "string") {
+    const accountId = workspacePeople(value)?.accountId;
+    if (accountId && personPath(accountId) === value) return personPath(accountId);
+  }
   return authReturns.find((path) => path === value);
 }
 
@@ -159,6 +191,7 @@ export function isRetiredWebAuthPath(pathname: string): boolean {
 export function isWorkspacePath(path: string): boolean {
   return (
     path.replace(/\/$/, "") === WEB_ROUTES.subscription ||
+    !!workspacePeople(path) ||
     !!workspaceSection(path) ||
     !!workspaceSettings(path)
   );

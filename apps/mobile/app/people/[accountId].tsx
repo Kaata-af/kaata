@@ -6,6 +6,7 @@ import { LoadingIndicator } from "../../components/LoadingIndicator";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ProfileIdentity, profileStyles } from "../../components/ProfileIdentity";
+import { MyProfileActivity, ProfileActivity } from "../../components/ProfileActivity";
 import { PeopleProfileActions } from "../../components/PeopleProfileActions";
 import { PeopleScreen } from "../../components/PeopleScreen";
 import { NavRow, ScreenHeader, SectionHeader } from "../../components/SettingsScreen";
@@ -288,6 +289,11 @@ export default function PeopleProfileScreen() {
                 <Text style={styles.goldLabel}>{t("peopleProfile.gold")}</Text>
               ) : null}
             </View>
+            {own ? (
+              <MyProfileActivity key={viewer} accountId={viewer} active={focused && !offline} />
+            ) : profile.activity_calendar ? (
+              <ProfileActivity calendar={profile.activity_calendar} />
+            ) : null}
             {own ? (
               <View style={profileStyles.group}>
                 <NavRow
