@@ -10,12 +10,14 @@ import {
   X,
 } from "lucide-react";
 import { AdminNavigation } from "./admin-navigation";
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { shownAccountNumber } from "../../lib/web-account";
 import { useAdminToken, useUsers } from "./api";
 import { AdminProPayments } from "./AdminProPayments";
+import { useAdminDirectory, type DirectoryAccount } from "./directory";
+import { Dialog, Head } from "./kit/parts";
 import {
   billingAccount,
   billingRows,
@@ -34,17 +36,14 @@ const PAGE_SIZE = 25;
 const actions = {
   payment: {
     label: "Record payment",
-    help: "Choose the customer who paid. A confirmed payment activates or extends Gold.",
     icon: Plus,
   },
   invoice: {
     label: "Create invoice",
-    help: "Choose the customer to bill. An invoice alone does not activate Gold.",
     icon: FilePlus2,
   },
   grant: {
     label: "Grant Gold",
-    help: "Choose a customer for complimentary access. No payment will be recorded.",
     icon: Gift,
   },
 };
@@ -58,8 +57,34 @@ const filters = {
 const money = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 const count = new Intl.NumberFormat("en-US");
 export default function Billing() {
-  const id = billingAccount(useContext(AdminNavigation)?.hash ?? "");
+  const directory = useAdminDirectory();
+  if (directory.data === null) return <LegacyBilling />;
+  return (
+    <BillingView
+      accounts={directory.data?.accounts}
+      failed={directory.isError}
+      onRetry={() => void directory.refetch()}
+    />
+  );
+}
+
+function LegacyBilling() {
   const users = useUsers();
+  return (
+    <BillingView
+      accounts={users.data?.users}
+      failed={users.isError}
+      onRetry={() => void users.refetch()}
+    />
+  );
+}
+
+function BillingView({ accounts, failed, onRetry }: {
+  accounts?: DirectoryAccount[];
+  failed: boolean;
+  onRetry: () => void;
+}) {
+  const id = billingAccount(useContext(AdminNavigation)?.hash ?? "");
   const token = useAdminToken();
   const index = useQuery({
     queryKey: ["admin", "billing-index", token],
@@ -74,8 +99,8 @@ export default function Billing() {
   const summary = index.isError ? null : index.data;
   const selectedFilter = summary ? filter : "all";
   const rows = useMemo(
-    () => billingRows(users.data?.users ?? [], summary, Date.now()),
-    [users.data, summary, index.dataUpdatedAt],
+    () => billingRows(accounts ?? [], summary, Date.now()),
+    [accounts, summary, index.dataUpdatedAt],
   );
   const matches = useMemo(
     () => filterRows(rows, search, selectedFilter),
@@ -86,12 +111,13 @@ export default function Billing() {
   useEffect(() => {
     setPicker(null);
     if (id === null) setShortcut(null);
+    document.getElementById("admin-main")?.scrollTo(0, 0);
     window.scrollTo(0, 0);
   }, [id]);
 
-  if (!users.data) {
-    return users.isError ? (
-      <ErrorCard message="Customers couldn’t be loaded." onRetry={() => void users.refetch()} />
+  if (!accounts) {
+    return failed ? (
+      <ErrorCard message="Customers couldn’t be loaded." onRetry={onRetry} />
     ) : (
       <div role="status" className="space-y-6">
         <span className="sr-only">Loading customers…</span>
@@ -112,7 +138,7 @@ export default function Billing() {
           </a>
           <ErrorCard
             message="This account couldn’t be found. Check the customer list or try again."
-            onRetry={() => void users.refetch()}
+            onRetry={onRetry}
           />
         </>
       );
@@ -135,7 +161,7 @@ export default function Billing() {
               ? "grants"
               : "payments"
         }
-        directoryError={users.isError ? () => void users.refetch() : undefined}
+        directoryError={failed ? onRetry : undefined}
       />
     );
   }
@@ -151,8 +177,7 @@ export default function Billing() {
   const ready = !!summary;
   return (
     <div className="ka-billing">
-      <div className="kb-heading">
-        <h1>Gold &amp; billing</h1>
+      <Head title="Gold & billing">
         <div className="kb-actions">
           {(["payment", "invoice", "grant"] as const).map((action) => {
             const { label, icon: Icon } = actions[action];
@@ -168,11 +193,11 @@ export default function Billing() {
             );
           })}
         </div>
-      </div>
-      {users.isError && (
+      </Head>
+      {failed && (
         <ErrorCard
           message="Customer details may be outdated. Reload them before making changes."
-          onRetry={() => void users.refetch()}
+          onRetry={onRetry}
         />
       )}
       {index.isPending ? (
@@ -203,7 +228,7 @@ export default function Billing() {
             }}
           />
         </div>
-        <div className="kb-table">
+        <div>
           <div className="kb-row kb-columns" aria-hidden="true">
             <span>Customer</span>
             <span>Gold access</span>
@@ -332,15 +357,20 @@ function SummaryFilters({
   );
 }
 
-function SearchField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+function SearchField({ value, onChange, autoFocus = false }: {
+  value: string;
+  onChange: (value: string) => void;
+  autoFocus?: boolean;
+}) {
   return (
     <label className="kb-search">
       <Search size={16} aria-hidden="true" />
       <Input
         type="search"
         autoComplete="off"
+        autoFocus={autoFocus}
         aria-label="Search customers"
-        placeholder="Name, phone, email, shop or account ID"
+        placeholder="Name, phone, email or ID"
         value={value}
         onChange={(e) => onChange(e.target.value)}
       />
@@ -353,13 +383,13 @@ function Identity({ row, detail = false }: { row: BillingRow; detail?: boolean }
     <span className="kb-person">
       <span aria-hidden="true">{Array.from(row.name.trim())[0]?.toUpperCase() || "?"}</span>
       <span>
-        <bdi>{row.name}</bdi>
+        <strong title={row.name}><bdi>{row.name}</bdi></strong>
         <small>
-          {(detail
+          <bdi>{(detail
             ? [row.email, row.phone, row.shop !== row.name ? row.shop : null]
                 .filter(Boolean)
                 .join(" · ")
-            : row.email || row.phone) || row.id}
+            : row.phone || row.email || row.shop) || "—"}</bdi>
         </small>
       </span>
     </span>
@@ -423,35 +453,14 @@ function CustomerPicker({
   close: () => void;
   choose: (id: string) => void;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
   const [search, setSearch] = useState("");
   const [limit, setLimit] = useState(12);
   const matches = filterRows(rows, search, "all");
-  useEffect(() => {
-    const el = ref.current!;
-    el.showModal();
-    el.querySelector("input")?.focus();
-    return () => el.close();
-  }, []);
   return (
-    <dialog
-      ref={ref}
-      onCancel={close}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) close();
-      }}
-      className="kb-picker"
-      aria-labelledby="billing-action"
-    >
-      <div>
-        <div className="flex items-center justify-between gap-2">
-          <h2 id="billing-action">{actions[action].label}</h2>
-          <Button size="icon" variant="ghost" aria-label="Close" onClick={close}>
-            <X />
-          </Button>
-        </div>
-        <p>{actions[action].help}</p>
+    <Dialog title={actions[action].label} sub="Choose a customer" onClose={close}>
+      <div className="ka-dialog-body kb-picker-body">
         <SearchField
+          autoFocus
           value={search}
           onChange={(value) => {
             setSearch(value);
@@ -477,6 +486,6 @@ function CustomerPicker({
           )}
         </div>
       </div>
-    </dialog>
+    </Dialog>
   );
 }

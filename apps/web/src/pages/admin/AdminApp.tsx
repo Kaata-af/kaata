@@ -37,7 +37,6 @@ import {
   Eye,
   EyeOff,
   Handshake,
-  LayoutDashboard,
   Link2,
   ListTodo,
   LogOut,
@@ -45,12 +44,15 @@ import {
   MessageCircle,
   MessagesSquare,
   Presentation,
+  Search,
   ScrollText,
   UsersRound,
   X,
 } from "lucide-react";
 import "./admin-shell.css";
+import { AdminSearch } from "./AdminSearch";
 import { AdminNavigation } from "./admin-navigation";
+import { Loading } from "./kit/parts";
 import { useAdminLive } from "./useAdminLive";
 
 // Signing in and managing billing do not need the analytics chart bundle.
@@ -73,6 +75,9 @@ const Retention = lazy(() => import("./Retention").then((m) => ({ default: m.Ret
 const Users = lazy(() => import("./Users").then((m) => ({ default: m.Users })));
 const Outreach = lazy(() => import("./Outreach").then((m) => ({ default: m.Outreach })));
 const GoldSales = lazy(() => import("./GoldSales").then((m) => ({ default: m.GoldSales })));
+const MessageTemplates = lazy(() =>
+  import("./MessageTemplates").then((m) => ({ default: m.MessageTemplates })),
+);
 
 const BigNetworks = lazy(() => import("./BigNetworks"));
 const Revenue = lazy(() => import("./Revenue"));
@@ -80,8 +85,7 @@ const Billing = lazy(() => import("./Billing"));
 
 const SECTIONS = [
   { id: "today", label: "Today", icon: ListTodo, group: "", component: Today },
-  { id: "overview", label: "Overview", icon: LayoutDashboard, group: "", component: Overview },
-  { id: "users", label: "Users", icon: UsersRound, group: "Customers", component: Users },
+  { id: "users", label: "People", icon: UsersRound, group: "Customers", component: Users },
   {
     id: "billing",
     label: "Gold & billing",
@@ -104,8 +108,9 @@ const SECTIONS = [
     component: Outreach,
   },
   { id: "links", label: "Links", icon: Link2, group: "Growth", component: Links },
+  { id: "overview", label: "Activity", icon: Activity, group: "Growth", component: Overview },
   { id: "revenue", label: "Revenue", icon: ChartColumn, group: "Growth", component: Revenue },
-  { id: "retention", label: "Retention", icon: Activity, group: "Growth", component: Retention },
+  { id: "retention", label: "Retention", icon: ChartColumn, group: "Growth", component: Retention },
   {
     id: "big-networks",
     label: "Big networks",
@@ -140,6 +145,13 @@ const SECTIONS = [
     icon: MessageCircle,
     group: "Settings",
     component: GoldSales,
+  },
+  {
+    id: "message-templates",
+    label: "Message templates",
+    icon: MessagesSquare,
+    group: "Settings",
+    component: MessageTemplates,
   },
 ] as const;
 // Pages that became part of another one. Old bookmarks still open them.
@@ -288,10 +300,12 @@ function KeyPrompt(props: { error: string | null; onSubmit: (key: string) => voi
 function Navigation({
   section,
   onSignOut,
+  onSearch,
   close,
 }: {
   section: SectionId;
   onSignOut: () => void;
+  onSearch?: () => void;
   close?: () => void;
 }) {
   return (
@@ -304,6 +318,13 @@ function Navigation({
           </Button>
         )}
       </div>
+      {onSearch && (
+        <button type="button" className="ka-admin-search-trigger" aria-haspopup="dialog" onClick={onSearch}>
+          <Search aria-hidden="true" />
+          Search
+          <kbd aria-hidden="true">{navigator.platform?.startsWith("Mac") ? "⌘ K" : "Ctrl K"}</kbd>
+        </button>
+      )}
       <nav aria-label="Main navigation">
         {GROUPS.map((group) => (
           <div key={group}>
@@ -332,11 +353,24 @@ function Navigation({
 
 function Shell(props: { token: string; onSignOut: () => void; onUnauthorized: () => void }) {
   const [hash, setHash] = useState(() => window.location.hash);
+  const [searchOpen, setSearchOpen] = useState(false);
   const section = sectionFromHash(hash);
   const guard = useRef<null | (() => boolean)>(null);
   const client = useQueryClient();
   const drawer = useRef<HTMLDialogElement>(null);
+  const main = useRef<HTMLElement>(null);
   useAdminLive(props.token, props.onUnauthorized);
+
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "k" || (!event.metaKey && !event.ctrlKey) || event.altKey ||
+          event.shiftKey || event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      setSearchOpen(true);
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
 
   // Polling keeps counts fresh, but its 60s interval isn't aligned to midnight.
   // Invalidate at the reporting-day boundary, including when a sleeping or
@@ -393,6 +427,7 @@ function Shell(props: { token: string; onSignOut: () => void; onUnauthorized: ()
   useEffect(() => {
     document.title = active.label + " · Kaata Admin";
     drawer.current?.close();
+    main.current?.scrollTo(0, 0);
     window.scrollTo(0, 0);
   }, [active]);
   useEffect(() => {
@@ -414,7 +449,7 @@ function Shell(props: { token: string; onSignOut: () => void; onUnauthorized: ()
         Skip to content
       </a>
       <aside>
-        <Navigation section={section} onSignOut={signOut} />
+        <Navigation section={section} onSignOut={signOut} onSearch={() => setSearchOpen(true)} />
       </aside>
       <header className="ka-admin-mobile">
         <Button
@@ -427,6 +462,16 @@ function Shell(props: { token: string; onSignOut: () => void; onUnauthorized: ()
           <Menu />
         </Button>
         <Wordmark />
+        <Button
+          variant="ghost"
+          size="icon"
+          className="ml-auto"
+          aria-label="Search admin"
+          aria-haspopup="dialog"
+          onClick={() => setSearchOpen(true)}
+        >
+          <Search />
+        </Button>
       </header>
       <dialog
         ref={drawer}
@@ -438,25 +483,22 @@ function Shell(props: { token: string; onSignOut: () => void; onUnauthorized: ()
       >
         <Navigation section={section} onSignOut={signOut} close={() => drawer.current?.close()} />
       </dialog>
-      <main id="admin-main" tabIndex={-1}>
+      <main id="admin-main" ref={main} tabIndex={-1}>
         <Suspense
           key={section}
-          fallback={
-            <p className="text-sm text-brand-muted" role="status">
-              Loading {active.label.toLowerCase()}…
-            </p>
-          }
+          fallback={<Loading />}
         >
           <AdminNavigation.Provider value={{ hash, guard }}>
             <Active />
           </AdminNavigation.Provider>
         </Suspense>
-        {section !== "billing" && section !== "gold-sales" && (
+        {section !== "billing" && active.group !== "Settings" && (
           <footer className="mt-10 border-t border-neutral-200 pt-4">
             <Freshness />
           </footer>
         )}
       </main>
+      {searchOpen && <AdminSearch pages={SECTIONS} onClose={() => setSearchOpen(false)} />}
       <WhatsAppNotice />
     </div>
   );

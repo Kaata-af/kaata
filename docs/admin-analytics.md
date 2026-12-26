@@ -273,7 +273,20 @@ from `apps/web`. They cover cross-hour deduplication, hour/midnight boundaries,
 coverage gaps, multi-day ordering, presets, selection validation, timezone
 independence, common cutoffs, baselines, visibility, preferences and CSV output.
 
-## Users directory
+## People directory
+
+The **People** page keeps the existing `#users` address. The **Activity**
+page keeps `#overview` and its report parameters. **Search** in the sidebar or
+mobile header opens with Ctrl+K or ⌘K and finds pages, signed-in accounts and
+identifiable signed-out installs. Names, numbers, and search text stay in
+memory. Account results open a profile with contact history, product use and
+acquisition details. Device results open their installation history.
+
+Search and Gold & billing share `GET /v1/admin/directory`, an authenticated
+read of contact identity and account state. It skips the report's per-kaata
+metrics, membership and device details. The server reuses the response for
+30 seconds and answers with an ETag. The browser reuses the response in
+memory. People still uses the full report for usage and device filters.
 
 ### Device estimate and installation history
 
@@ -807,6 +820,12 @@ Today (`GET /v1/admin/today`) lists who to write to and why: planned follow-ups,
 Product usage (`GET /v1/admin/product-usage`) counts the accounts that wrote something in Inventory, Roznamcha or Hawala. Stages: new (first use in the last 14 days), active (used in the last 7), quiet (8 to 30 days ago), stopped (longer), tried (one or two days of use, then nothing). Test accounts are left out like everywhere else.
 
 Notes, WhatsApp messages opened from the admin and follow-up dates are stored per account (`customer_notes`, `customer_follow_ups`, migration 151). A WhatsApp note means the chat was opened with that text, not that it was sent. Never keep customer data in browser storage.
+
+**Settings → Message templates** edits customer follow-up wording in Dari,
+Pashto and English. The preview fills in sample details. Defaults can be
+restored per reason and language. The language setting can use the customer's
+app language or a fixed preference. Campaign message templates remain in
+Outreach, alongside its campaign links and queue.
 
 Clicks, installs, sign-ups and Gold per link are described in `links.md`.
 

@@ -1,18 +1,23 @@
 import { languageLabel } from "./outreach-model";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { useContext, useDeferredValue, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { useToast } from "../../components/Toast";
 import { SelectField } from "../../components/ui/select-field";
 import { postExclusion, useAdminToken, useUsers, type OutreachExclusionBody } from "./api";
-import { fmtDateTimeParts, reportingDay } from "./dates";
-import { ErrorCard, SkeletonCard, fmtDateTime, fmtInt, lastSeenInfo } from "./ui";
+import { reportingDay } from "./dates";
+import { ErrorCard, SkeletonCard, fmtDateTime, fmtInt } from "./ui";
 import { AccountDetail, InstallDetail } from "./UsersDetails";
 import { AdminAccountAds } from "./AdminAccountAds";
 import { Button } from "../../components/ui/button";
 import { AdminNavigation } from "./admin-navigation";
-import { CreditCard, ArrowLeft, ArrowUpRight, ChartNoAxesColumn, ChevronDown } from "lucide-react";
+import { ArrowLeft, ChartNoAxesColumn, ChevronDown, ChevronRight } from "lucide-react";
 import { DeviceEstimateCard } from "./DeviceEstimateCard";
 import { platformFacets, platformLabel, platformsLabel } from "./platforms";
+import { AccountOverview } from "./AccountOverview";
+import { customerURL } from "./customers";
+import { ago, shortDay } from "./format";
+import { Head, Segments } from "./kit/parts";
+import "./users.css";
 import {
   DEFAULT_FILTERS,
   PRESETS,
@@ -20,7 +25,6 @@ import {
   activePreset,
   filterUsers,
   isIdentified,
-  isRecentChannelActivity,
   lastSeenAt,
   matchesActivity,
   parseAppVersion,
@@ -152,7 +156,7 @@ function initials(row: UserListRow): string {
     .slice(0, 2)
     .map((part) => Array.from(part)[0])
     .join("")
-    .toUpperCase();
+    .toUpperCase() || "?";
 }
 function displayName(row: UserListRow): string {
   return (
@@ -167,77 +171,34 @@ function humanValue(value: string): string {
   return value === "__unknown__" ? "Unknown" : value;
 }
 
-function PlatformsSummary({ row }: { row: UserListRow }) {
-  return (
-    <>
-      {platformsLabel(row.platforms)}
-      {row.version && row.version !== "web" ? (
-        <span className="mt-0.5 block text-[11px] font-normal text-brand-muted">
-          {row.platforms.length > 1 ? `Latest: ${platformLabel(row.platform)} · ` : ""}v
-          {row.version}
-        </span>
-      ) : null}
-    </>
-  );
-}
-
 export function Users() {
   const nav = useContext(AdminNavigation);
   const params = new URLSearchParams(nav?.hash.split("?")[1]);
   const accountID = params.get("account");
-  return accountID ? (
-    <NetworkUser id={accountID} accounts={params.get("from") === "accounts"} />
-  ) : (
-    <UserDirectory />
-  );
+  const installID = params.get("install");
+  const from = params.get("from");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+  useEffect(() => {
+    document.getElementById("admin-main")?.scrollTo(0, 0);
+    window.scrollTo(0, 0);
+  }, [accountID, installID]);
+  if (accountID) {
+    return (
+      <AccountOverview key={accountID} id={accountID} from={from}>
+        <DirectoryDetails accountID={accountID} />
+      </AccountOverview>
+    );
+  }
+  if (installID) return <InstallOverview key={installID} id={installID} />;
+  return <UserDirectory search={search} setSearch={setSearch} page={page} setPage={setPage} />;
 }
 
-function NetworkUser({ id, accounts }: { id: string; accounts: boolean }) {
-  const users = useUsers();
-  const account = users.data?.users.find((u) => u.account_id === id);
-  return (
-    <div>
-      <a
-        className="ka-admin-back"
-        href={accounts ? "#big-networks?view=accounts" : "#big-networks?view=kaatas"}
-      >
-        <ArrowLeft size={15} aria-hidden />
-        Big networks
-      </a>
-      {users.isPending ? (
-        <SkeletonCard lines={7} />
-      ) : users.isError ? (
-        <ErrorCard
-          message="Account details couldn’t be loaded."
-          onRetry={() => void users.refetch()}
-        />
-      ) : !account ? (
-        <p role="status">This account is no longer in the directory.</p>
-      ) : (
-        <>
-          <h1>
-            <bdi>
-              {account.ledger_name || account.name || account.shop_name || "Unnamed account"}
-            </bdi>
-          </h1>
-          <p className="mt-2 text-sm text-neutral-600 [overflow-wrap:anywhere]">
-            <bdi>{account.email}</bdi>
-          </p>
-          <section className="mt-6 rounded-xl border p-4 sm:p-6" aria-label="Account details">
-            <AccountDetail u={account} />
-          </section>
-        </>
-      )}
-    </div>
-  );
-}
-
-function UserDirectory() {
+function DirectoryDetails({ accountID, installID }: { accountID?: string; installID?: string }) {
   const users = useUsers();
   const token = useAdminToken();
   const client = useQueryClient();
   const toast = useToast();
-  // Every report changes with an exclusion, so every admin query refetches.
   const exclusion = useMutation({
     mutationFn: (body: OutreachExclusionBody) => postExclusion(token, body),
     onError: (error) => toast.push(error.message || "Couldn't update the exclusion.", "error"),
@@ -245,13 +206,64 @@ function UserDirectory() {
   });
   const onExclusion: ExclusionHandler = (body, message) =>
     exclusion.mutate(body, { onSuccess: () => toast.push(message, "success") });
+  const row = useMemo(() => {
+    if (!users.data) return undefined;
+    const account = users.data.users.find((item) => item.account_id === accountID);
+    const install = users.data.anonymous_installs?.find((item) => item.install_id === installID);
+    return userRows({
+      ...users.data,
+      users: account ? [account] : [],
+      anonymous_installs: install ? [install] : [],
+    })[0];
+  }, [users.data, accountID, installID]);
+  if (users.isPending) return <SkeletonCard lines={5} />;
+  if (!row || users.isError) {
+    return (
+      <ErrorCard
+        message={users.isError ? "Details couldn’t be loaded." : "This profile is no longer in the directory."}
+        onRetry={() => void users.refetch()}
+      />
+    );
+  }
+  return (
+    <>
+      {installID && <h1 className="mb-4 [overflow-wrap:anywhere]"><bdi>{displayName(row)}</bdi></h1>}
+      <UserDetails row={row} busy={exclusion.isPending} onExclusion={onExclusion} />
+    </>
+  );
+}
+
+function InstallOverview({ id }: { id: string }) {
+  return (
+    <div className="ka-stack">
+      <a className="ka-admin-back justify-self-start" href="#users">
+        <ArrowLeft size={15} aria-hidden="true" />
+        People
+      </a>
+      <section className="ku-detail-card" aria-label="Installation details">
+        <DirectoryDetails installID={id} />
+      </section>
+    </div>
+  );
+}
+
+function UserDirectory({
+  search,
+  setSearch,
+  page,
+  setPage,
+}: {
+  search: string;
+  setSearch: (search: string) => void;
+  page: number;
+  setPage: (page: number) => void;
+}) {
+  const users = useUsers();
+  const deferredSearch = useDeferredValue(search);
   const [preferences, setPreferences] = useState(initialPreferences);
   const { filters, sortKey, sortDesc, pageSize } = preferences;
-  const [search, setSearch] = useState("");
   const [showSummary, setShowSummary] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
-  const [page, setPage] = useState(0);
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [clockTick, setNow] = useState(Date.now);
   // Fresh query results can contain check-ins after the last local clock tick.
   const now = Math.max(clockTick, users.dataUpdatedAt);
@@ -263,8 +275,8 @@ function UserDirectory() {
     users.data.users.every((user) => user.last_web_active_at === undefined);
   const allRows = useMemo(() => userRows(users.data), [users.data]);
   const result = useMemo(
-    () => filterUsers(allRows, filters, search, now),
-    [allRows, filters, search, now],
+    () => filterUsers(allRows, filters, deferredSearch, now),
+    [allRows, filters, deferredSearch, now],
   );
   const sorted = useMemo(
     () => sortUsers(result.visible, sortKey, sortDesc, channel),
@@ -300,8 +312,8 @@ function UserDirectory() {
     return () => clearInterval(timer);
   }, []);
   useEffect(() => {
-    setPage((current) => Math.min(current, pageCount - 1));
-  }, [pageCount]);
+    if (page >= pageCount) setPage(pageCount - 1);
+  }, [page, pageCount, setPage]);
   useEffect(() => {
     const onHash = () => {
       const preset = presetFromHash();
@@ -309,7 +321,6 @@ function UserDirectory() {
       setPreferences((p) => ({ ...p, filters: presetFilters(preset) }));
       setSearch("");
       setPage(0);
-      setExpanded({});
       // Consume preset links once so later section navigation restores edits.
       window.history.replaceState(
         null,
@@ -320,7 +331,7 @@ function UserDirectory() {
     onHash();
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, []);
+  }, [setPage, setSearch]);
 
   function updateFilters(patch: Partial<UserFilters>) {
     setPreferences((p) => {
@@ -329,14 +340,12 @@ function UserDirectory() {
       return { ...p, filters: next };
     });
     setPage(0);
-    setExpanded({});
   }
   function applyPreset(preset: UserPreset) {
     setShowSummary(false);
     setPreferences((p) => ({ ...p, filters: presetFilters(preset) }));
     setSearch("");
     setPage(0);
-    setExpanded({});
   }
   function reset() {
     applyPreset("all");
@@ -381,9 +390,8 @@ function UserDirectory() {
   };
 
   return (
-    <div className="min-w-0 w-full max-w-full">
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <h1>Users</h1>
+    <div className="ka-stack min-w-0">
+      <Head title="People">
         <Button
           variant="outline"
           aria-expanded={showSummary}
@@ -394,13 +402,16 @@ function UserDirectory() {
           <ChartNoAxesColumn aria-hidden="true" /> Usage summary{" "}
           <ChevronDown aria-hidden="true" className={showSummary ? "rotate-180" : ""} />
         </Button>
-      </header>
-      {users.isPending ? (
+      </Head>
+      {!users.data && users.isPending ? (
         <SkeletonCard lines={10} />
-      ) : users.isError ? (
+      ) : !users.data ? (
         <ErrorCard message="Couldn't load users." onRetry={() => void users.refetch()} />
       ) : (
         <>
+          {users.isError && (
+            <ErrorCard message="Showing the last available directory." onRetry={() => void users.refetch()} />
+          )}
           <div id="user-statistics" hidden={!showSummary}>
             <div className="mb-5 grid min-w-0 grid-cols-2 gap-2 sm:gap-3 xl:grid-cols-4">
               <SummaryCard
@@ -443,41 +454,18 @@ function UserDirectory() {
             </div>
           </div>
           <section
-            className="min-w-0 w-full max-w-full rounded-xl border border-brand-border bg-white"
+            className="ka-card w-full"
             aria-label="User directory"
           >
-            <div className="border-b border-brand-faint px-3 pt-2 sm:px-4">
-              <h2 className="sr-only">People directory</h2>
-              <SelectField
-                className="my-2 h-11 w-full sm:hidden"
-                aria-label="Quick view"
-                placeholder="Custom filters"
+            <div className="ku-toolbar">
+              <Segments
+                label="Quick views"
                 value={selectedPreset ?? ""}
-                onValueChange={(value) => {
-                  const preset = PRESETS.find((p) => p.id === value);
-                  if (preset) applyPreset(preset.id);
+                options={PRESETS.map((preset) => ({ value: preset.id, label: preset.label }))}
+                onChange={(value) => {
+                  if (value) applyPreset(value);
                 }}
-                options={PRESETS.map((p) => ({ value: p.id, label: p.label }))}
               />
-              <div
-                className="hidden min-w-0 gap-1 sm:flex sm:flex-wrap"
-                role="group"
-                aria-label="Quick views"
-              >
-                {PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    onClick={() => applyPreset(preset.id)}
-                    aria-pressed={selectedPreset === preset.id}
-                    title={preset.description}
-                    className={`min-h-11 min-w-0 border-b-2 px-2 py-2 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-primary sm:px-3 ${selectedPreset === preset.id ? "border-brand-primary text-brand-ink" : "border-transparent text-brand-muted hover:text-brand-ink"}`}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="min-w-0 space-y-3 px-3 py-4 sm:space-y-4 sm:px-6 sm:py-5">
               <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2 sm:gap-3">
                 <div className="relative min-w-0">
                   <span className="pointer-events-none absolute left-3 top-3 text-neutral-400">
@@ -514,11 +502,6 @@ function UserDirectory() {
                   />
                 </button>
               </div>
-              {selectedPreset && selectedPreset !== "all" ? (
-                <p className="text-xs leading-5 text-brand-muted">
-                  {PRESETS.find((preset) => preset.id === selectedPreset)?.description}
-                </p>
-              ) : null}
               {webActivityUnavailable ? (
                 <p className="text-xs leading-5 text-brand-muted" role="status">
                   Visible web check-in details are unavailable from this server.
@@ -586,6 +569,31 @@ function UserDirectory() {
                         onChange={(value) => updateFilters({ [field.key]: value })}
                       />
                     ))}
+                  </div>
+                  <div className="mt-3 flex min-w-0 flex-wrap items-center gap-x-4 border-t border-brand-border">
+                    <label className="flex min-h-11 min-w-0 cursor-pointer items-center gap-2 text-xs text-brand-sub">
+                      <input
+                        type="checkbox"
+                        checked={filters.includeUnidentified}
+                        onChange={(event) =>
+                          updateFilters({ includeUnidentified: event.target.checked })
+                        }
+                        className="h-4 w-4 shrink-0 rounded accent-brand-primary"
+                      />
+                      Include unidentified installs
+                    </label>
+                    <label
+                      className="flex min-h-11 min-w-0 cursor-pointer items-center gap-2 text-xs text-brand-sub"
+                      title="Accounts and installations left out of the reports as operator or test data"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={filters.includeExcluded}
+                        onChange={(event) => updateFilters({ includeExcluded: event.target.checked })}
+                        className="h-4 w-4 shrink-0 rounded accent-brand-primary"
+                      />
+                      Include excluded test data
+                    </label>
                   </div>
                   {filters.platform === "web" ? (
                     <p className="mt-2 text-xs leading-5 text-brand-muted">
@@ -698,55 +706,14 @@ function UserDirectory() {
                 </div>
               ) : null}
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-y border-brand-faint bg-brand-ivory px-4 py-3 sm:px-6">
+            <div className="ku-list-controls">
               <p className="min-w-0 text-xs leading-5 text-brand-muted" role="status">
                 <strong className="font-semibold tabular-nums text-brand-ink">
-                  {fmtInt(result.matching.length)} matching rows
+                  {fmtInt(sorted.length)} {sorted.length === 1 ? "profile" : "profiles"}
                 </strong>
-                <span className="mx-1.5">·</span>
-                {fmtInt(result.identified)} identified<span className="mx-1.5">·</span>
-                {fmtInt(result.unidentified)} unidentified
-                {result.hidden ? ` (${fmtInt(result.hidden)} hidden)` : ""}
-                {result.excluded ? (
-                  <>
-                    <span className="mx-1.5">·</span>
-                    {fmtInt(result.excluded)} excluded as test data
-                    {result.excludedHidden ? " (hidden)" : ""}
-                  </>
-                ) : null}
+                {result.hidden ? " · " + fmtInt(result.hidden) + " unidentified hidden" : ""}
+                {result.excludedHidden ? " · " + fmtInt(result.excludedHidden) + " test profiles hidden" : ""}
               </p>
-              <div className="flex min-w-0 flex-wrap items-center gap-x-4">
-                <label className="flex min-h-11 min-w-0 cursor-pointer items-center gap-2 text-xs text-brand-sub">
-                  <input
-                    type="checkbox"
-                    checked={filters.includeUnidentified}
-                    onChange={(event) =>
-                      updateFilters({ includeUnidentified: event.target.checked })
-                    }
-                    className="h-4 w-4 shrink-0 rounded accent-brand-primary"
-                  />
-                  Include unidentified installs
-                </label>
-                <label
-                  className="flex min-h-11 min-w-0 cursor-pointer items-center gap-2 text-xs text-brand-sub"
-                  title="Accounts and installations left out of the reports as operator or test data"
-                >
-                  <input
-                    type="checkbox"
-                    checked={filters.includeExcluded}
-                    onChange={(event) => updateFilters({ includeExcluded: event.target.checked })}
-                    className="h-4 w-4 shrink-0 rounded accent-brand-primary"
-                  />
-                  Include excluded test data
-                </label>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-              <span className="text-xs text-brand-muted">
-                {sorted.length
-                  ? `${currentPage * pageSize + 1}–${Math.min((currentPage + 1) * pageSize, sorted.length)} of ${fmtInt(sorted.length)} visible rows`
-                  : "No visible rows"}
-              </span>
               <div className="flex min-w-0 max-w-full items-center gap-2">
                 <label className="flex min-w-0 items-center gap-2 text-xs text-brand-muted">
                   Sort by
@@ -780,10 +747,6 @@ function UserDirectory() {
                 sortKey={sortKey}
                 sortDesc={sortDesc}
                 onSort={sortBy}
-                expanded={expanded}
-                onToggle={(id) => setExpanded((value) => ({ ...value, [id]: !value[id] }))}
-                busy={exclusion.isPending}
-                onExclusion={onExclusion}
               />
             ) : (
               <div className="flex min-h-64 flex-col items-center justify-center px-6 py-10 text-center">
@@ -836,7 +799,7 @@ function UserDirectory() {
             {sorted.length > 0 ? (
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-brand-faint px-4 py-4 sm:px-6">
                 <label className="flex items-center gap-2 text-xs text-brand-muted">
-                  Rows per page
+                  <span className="hidden sm:inline">Rows per page</span>
                   <SelectField
                     dir="ltr"
                     aria-label="Rows per page"
@@ -861,7 +824,6 @@ function UserDirectory() {
                     disabled={currentPage === 0}
                     onClick={() => {
                       setPage(currentPage - 1);
-                      setExpanded({});
                     }}
                   >
                     <Icon name="chevron" className="rotate-90" />
@@ -869,14 +831,13 @@ function UserDirectory() {
                     <span className="sr-only sm:hidden">Previous page</span>
                   </button>
                   <span className="text-xs tabular-nums text-brand-muted">
-                    Page {currentPage + 1} of {pageCount}
+                    {fmtInt(currentPage * pageSize + 1)}–{fmtInt(Math.min((currentPage + 1) * pageSize, sorted.length))} of {fmtInt(sorted.length)}
                   </span>
                   <button
                     className={BUTTON}
                     disabled={currentPage >= pageCount - 1}
                     onClick={() => {
                       setPage(currentPage + 1);
-                      setExpanded({});
                     }}
                   >
                     <span className="hidden sm:inline">Next</span>
@@ -887,12 +848,13 @@ function UserDirectory() {
               </div>
             ) : null}
           </section>
-          <p className="mt-4 text-xs leading-5 text-brand-muted">
-            Accounts can include several installations. Account entries come from synced kaatas;
-            signed-out entries come from reported usage. “No entries reported” does not prove an
-            empty local ledger. Web and phone times show separate check-ins. A green dot beside
-            either means a check-in within the last 5 minutes.
-          </p>
+          <details className="ku-method">
+            <summary>How activity is counted</summary>
+            <p>
+              Accounts can include several installations. Account entries come from synced kaatas.
+              Signed-out entries come from reported usage. Web and phone check-ins are tracked separately.
+            </p>
+          </details>
         </>
       )}
     </div>
@@ -977,485 +939,134 @@ function SummaryCard(props: {
     </button>
   );
 }
-function Pill(props: { children: ReactNode; tone?: "green" | "amber" | "gray" }) {
-  return (
-    <span
-      className={`inline-flex min-w-0 max-w-full items-center rounded-md px-2 py-0.5 text-[11px] font-medium [overflow-wrap:anywhere] ${props.tone === "green" ? "bg-[#e8f5ed] text-[#116b4f]" : props.tone === "amber" ? "bg-[#fff4df] text-[#8c621a]" : "bg-brand-faint text-brand-muted"}`}
-    >
-      {props.children}
-    </span>
-  );
-}
 const HEADERS: { label: string; key?: SortKey; className?: string }[] = [
-  { label: "Person", key: "name", className: "min-w-[260px]" },
-  { label: "Status" },
-  { label: "Platforms" },
-  { label: "First used", key: "installed_at" },
+  { label: "Person", key: "name" },
+  { label: "Status", className: "ku-wide" },
+  { label: "Platform", className: "ku-tablet" },
+  { label: "First used", key: "installed_at", className: "ku-wide" },
   { label: "Last seen", key: "last_seen" },
-  { label: "Entries", key: "entries", className: "text-right" },
-  { label: "Details" },
+  { label: "Entries", key: "entries", className: "ku-tablet ku-number" },
 ];
-type UserResultsProps = {
+
+function lastSeenLabel(channel: ActivityChannel): string {
+  if (channel === "web") return "Web check-in";
+  if (channel === "phone") return "Phone check-in";
+  return "Last seen";
+}
+
+function UserResults(props: {
   rows: UserListRow[];
   now: number;
   channel: ActivityChannel;
   sortKey: SortKey;
   sortDesc: boolean;
   onSort: (key: SortKey) => void;
-  expanded: Record<string, boolean>;
-  onToggle: (id: string) => void;
-  busy: boolean;
-  onExclusion: ExclusionHandler;
-};
-
-// The install moment as two unbreakable tokens — the Kabul date, then the
-// clock time on its own line — in the list column and the phone card alike.
-function InstalledStamp(props: { at: string }) {
-  const { date, time } = fmtDateTimeParts(props.at);
-  return (
-    <>
-      <span className="block whitespace-nowrap">{date}</span>
-      {time ? (
-        <span className="mt-0.5 block whitespace-nowrap text-[11px] text-brand-muted">{time}</span>
-      ) : null}
-    </>
-  );
-}
-
-function ChannelSeen({ label, at, now }: { label: "Web" | "Phone"; at?: string; now: number }) {
-  const known = at && Date.parse(at) <= now ? at : "";
-  const recent = isRecentChannelActivity(known, now);
-  return (
-    <span
-      className="flex min-w-0 flex-wrap items-center gap-x-1.5"
-      title={known ? `${label} · ${fmtDateTime(known)}` : `${label} check-in not recorded`}
-    >
-      {recent ? (
-        <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
-      ) : null}
-      <span>
-        {label} · {known ? lastSeenInfo(known).label : "—"}
-      </span>
-    </span>
-  );
-}
-
-function lastSeenLabel(channel: ActivityChannel): string {
-  if (channel === "web") return "Last web check-in";
-  if (channel === "phone") return "Last phone check-in";
-  return "Last seen";
-}
-
-function lastSeenDisplay(row: UserListRow, channel: ActivityChannel, now: number) {
-  const at = lastSeenAt(row, channel);
-  const timestamp = Date.parse(at);
-  if (!Number.isFinite(timestamp) || timestamp > now)
-    return { at: "", label: "Not recorded", online: false };
-  const seen = lastSeenInfo(at);
-  return {
-    at,
-    label: seen.label,
-    online: channel === "any" ? seen.online : isRecentChannelActivity(at, now),
-  };
-}
-
-function LastSeenChannels({
-  row,
-  now,
-  channel,
-}: {
-  row: UserListRow;
-  now: number;
-  channel: ActivityChannel;
 }) {
-  if (
-    row.kind !== "account" ||
-    (row.last_web_active_at === undefined && row.last_mobile_seen_at === undefined)
-  )
-    return null;
   return (
-    <div className="mt-1 text-[11px] font-normal leading-5 text-brand-sub">
-      {channel !== "web" ? <ChannelSeen label="Web" at={row.last_web_active_at} now={now} /> : null}
-      {channel !== "phone" ? (
-        <ChannelSeen label="Phone" at={row.last_mobile_seen_at} now={now} />
-      ) : null}
-    </div>
-  );
-}
-
-function UserResults(props: UserResultsProps) {
-  return (
-    <>
-      <UserCards {...props} />
-      <UsersTable {...props} />
-    </>
-  );
-}
-
-// Phones get their own reading layout. The wide sortable table is only
-// displayed from md upward and can scroll inside its bounded container.
-function UserCards(props: UserResultsProps) {
-  return (
-    <div className="grid min-w-0 w-full max-w-full gap-3 border-t border-brand-faint bg-brand-ivory p-3 md:hidden">
-      {props.rows.map((row) => {
-        const open = !!props.expanded[row.id];
-        const detailsId = `user-card-details-${row.id}`;
-        const seen = lastSeenDisplay(row, props.channel, props.now);
-        return (
-          <article
-            key={row.id}
-            className="min-w-0 max-w-full rounded-xl border border-brand-border bg-white p-4"
-            aria-label={displayName(row)}
-          >
-            <div className="flex min-w-0 items-start gap-3">
-              <span
-                aria-hidden="true"
-                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${isIdentified(row) ? "bg-brand-faint text-brand-ink" : "bg-brand-faint text-neutral-400"}`}
-              >
-                {initials(row)}
-              </span>
-              <div className="min-w-0 flex-1">
-                <h3
-                  className="text-sm font-semibold leading-6 text-brand-ink [overflow-wrap:anywhere]"
-                  dir="auto"
-                >
-                  {displayName(row)}
-                </h3>
-                {row.shop && row.shop !== displayName(row) ? (
-                  <p
-                    className="mt-0.5 text-xs leading-5 text-brand-muted [overflow-wrap:anywhere]"
-                    dir="auto"
-                  >
-                    {row.shop}
-                  </p>
-                ) : null}
-                <p
-                  className="mt-0.5 text-xs leading-5 text-brand-muted [overflow-wrap:anywhere]"
-                  dir="ltr"
-                >
-                  {row.phone || row.email || "No contact details"}
-                </p>
-              </div>
-            </div>
-            <div className="mt-3 flex min-w-0 flex-wrap items-center gap-2">
-              <Pill tone={row.kind === "account" ? "green" : "gray"}>
-                {row.kind === "account" ? "Signed in" : "Signed out"}
-              </Pill>
-              <Pill tone={row.onboarded ? "gray" : "amber"}>
-                {row.onboarded ? "Onboarded" : "Not onboarded"}
-              </Pill>
-              {row.excluded ? <Pill tone="gray">Excluded from reports</Pill> : null}
-            </div>
-            <dl className="mt-4 grid min-w-0 grid-cols-2 gap-x-3 gap-y-3 border-y border-brand-faint py-3">
-              <div className="min-w-0">
-                <dt className="text-[11px] text-brand-muted">{lastSeenLabel(props.channel)}</dt>
-                <dd className="mt-1 min-w-0 text-sm font-medium text-brand-ink">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    {seen.online ? (
-                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
-                    ) : null}
-                    <span className="[overflow-wrap:anywhere]">{seen.label}</span>
-                  </span>
-                  {seen.at ? (
-                    <span className="mt-0.5 block text-[11px] font-normal leading-5 text-brand-muted [overflow-wrap:anywhere]">
-                      {fmtDateTime(seen.at)}
-                    </span>
-                  ) : null}
-                  <LastSeenChannels row={row} now={props.now} channel={props.channel} />
-                </dd>
-              </div>
-              <div className="min-w-0">
-                <dt className="text-[11px] text-brand-muted">Entries</dt>
-                <dd className="mt-1 text-sm font-semibold tabular-nums text-brand-ink [overflow-wrap:anywhere]">
-                  {fmtInt(row.entries)}
-                  <span className="mt-0.5 block text-[11px] font-normal text-brand-muted">
-                    {fmtInt(row.customers)} customers
-                  </span>
-                </dd>
-              </div>
-              <div className="min-w-0">
-                <dt className="text-[11px] text-brand-muted">
-                  {row.kind === "account" ? "First used" : "Installed"}
-                </dt>
-                <dd className="mt-1 text-xs leading-5 text-brand-sub">
-                  <InstalledStamp at={row.installed_at} />
-                </dd>
-              </div>
-              <div className="min-w-0">
-                <dt className="text-[11px] text-brand-muted">Platforms</dt>
-                <dd className="mt-1 text-xs leading-5 text-brand-sub [overflow-wrap:anywhere]">
-                  <PlatformsSummary row={row} />
-                </dd>
-              </div>
-            </dl>
-            <button
-              className="mt-2 flex min-h-11 min-w-0 w-full items-center justify-between gap-3 rounded-lg px-1 text-sm font-medium text-brand-ink focus-visible:outline-2 focus-visible:outline-brand-primary"
-              aria-expanded={open}
-              aria-controls={detailsId}
-              aria-label={`${open ? "Hide" : "Show"} details for ${displayName(row)}`}
-              onClick={() => props.onToggle(row.id)}
-            >
-              {open ? "Hide details" : "View details"}
-              <Icon name="chevron" className={open ? "rotate-180" : ""} />
-            </button>
-            {open ? (
-              <div className="mt-2 min-w-0 border-t border-brand-border pt-4">
-                <UserDetails
-                  row={row}
-                  id={detailsId}
-                  busy={props.busy}
-                  onExclusion={props.onExclusion}
-                />
-              </div>
-            ) : null}
-          </article>
-        );
-      })}
-    </div>
-  );
-}
-
-function UsersTable(props: UserResultsProps) {
-  // Contain absolutely positioned sr-only labels inside the local scroll area.
-  return (
-    <div
-      className="relative hidden min-w-0 w-full max-w-full overflow-x-auto overscroll-x-contain focus-visible:outline-2 focus-visible:outline-brand-primary md:block"
-      role="region"
-      aria-label="Scrollable user table"
-      tabIndex={0}
-    >
-      <table
-        className="w-full min-w-[850px] border-collapse text-left"
-        aria-label="Users and reported activity"
-      >
-        <thead>
-          <tr className="border-y border-brand-faint bg-brand-ivory">
-            {HEADERS.map((column) => (
+    <table className="ku-table" aria-label="People and reported activity">
+      <thead>
+        <tr>
+          {HEADERS.map((column) => {
+            const sortKey = column.key;
+            const active = sortKey === props.sortKey;
+            return (
               <th
                 key={column.label}
                 scope="col"
-                aria-sort={
-                  column.key === props.sortKey
-                    ? props.sortDesc
-                      ? "descending"
-                      : "ascending"
-                    : undefined
-                }
-                className={`px-4 py-3 text-xs font-medium text-brand-muted ${column.className ?? ""}`}
+                className={column.className}
+                aria-sort={active ? (props.sortDesc ? "descending" : "ascending") : undefined}
               >
-                {column.key ? (
-                  <button
-                    className="inline-flex items-center gap-1 rounded focus-visible:outline-2 focus-visible:outline-brand-primary"
-                    onClick={() => props.onSort(column.key!)}
-                  >
-                    {column.key === "last_seen" ? lastSeenLabel(props.channel) : column.label}
-                    <span
-                      className={
-                        column.key === props.sortKey ? "text-brand-ink" : "text-neutral-300"
-                      }
-                    >
-                      {column.key === props.sortKey ? (props.sortDesc ? "↓" : "↑") : "↕"}
-                    </span>
+                {sortKey ? (
+                  <button type="button" onClick={() => props.onSort(sortKey)}>
+                    {sortKey === "last_seen" ? lastSeenLabel(props.channel) : column.label}
+                    <span aria-hidden="true">{active ? (props.sortDesc ? "↓" : "↑") : "↕"}</span>
                   </button>
-                ) : column.label === "Details" ? (
-                  <span className="sr-only">Details</span>
                 ) : (
                   column.label
                 )}
               </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {props.rows.map((row) => {
-            const open = !!props.expanded[row.id];
-            const seen = lastSeenDisplay(row, props.channel, props.now);
-            const detailsId = `user-details-${row.id}`;
-            return (
-              <Fragment key={row.id}>
-                <tr
-                  className={`border-b border-brand-faint transition ${open ? "bg-brand-ivory" : "hover:bg-brand-ivory"}`}
-                >
-                  <td className="px-4 py-4">
-                    <div className="flex items-start gap-3">
-                      <span
-                        aria-hidden="true"
-                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${isIdentified(row) ? "bg-brand-faint text-brand-ink" : "bg-brand-faint text-neutral-400"}`}
-                      >
-                        {initials(row)}
-                      </span>
-                      <div className="min-w-0">
-                        <button
-                          className="max-w-[260px] truncate rounded text-left text-sm font-semibold text-brand-ink hover:text-brand-ink focus-visible:outline-2 focus-visible:outline-brand-primary"
-                          aria-expanded={open}
-                          aria-controls={detailsId}
-                          onClick={() => props.onToggle(row.id)}
-                        >
-                          {displayName(row)}
-                        </button>
-                        {row.shop && row.shop !== displayName(row) ? (
-                          <p className="max-w-[260px] truncate text-xs text-brand-muted">
-                            {row.shop}
-                          </p>
-                        ) : null}
-                        <p
-                          dir="ltr"
-                          className="mt-0.5 max-w-[260px] truncate text-xs text-brand-muted"
-                        >
-                          {row.phone || row.email || "No contact details"}
-                        </p>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="px-4 py-4">
-                    <div className="flex flex-col items-start gap-1.5">
-                      <Pill tone={row.kind === "account" ? "green" : "gray"}>
-                        {row.kind === "account" ? "Signed in" : "Signed out"}
-                      </Pill>
-                      <span
-                        className={`text-[11px] ${row.onboarded ? "text-brand-muted" : "font-medium text-[#9a681d]"}`}
-                      >
-                        {row.onboarded ? "Onboarded" : "Not onboarded"}
-                      </span>
-                      {row.excluded ? <Pill tone="gray">Excluded</Pill> : null}
-                    </div>
-                  </td>
-                  <td className="px-4 py-4">
-                    <div className="text-xs font-medium text-brand-sub [overflow-wrap:anywhere]">
-                      <PlatformsSummary row={row} />
-                    </div>
-                    <p
-                      className="mt-1 max-w-36 truncate text-[11px] text-brand-muted"
-                      title={`${languageLabel(row.locale)} · ${row.source || "Unknown source"}`}
-                    >
-                      {languageLabel(row.locale)} · {row.source || "Unattributed"}
-                    </p>
-                  </td>
-                  <td className="px-4 py-4 text-xs text-brand-sub">
-                    <InstalledStamp at={row.installed_at} />
-                  </td>
-                  <td className="px-4 py-4">
-                    <div className="flex items-center gap-1.5 whitespace-nowrap text-xs text-brand-sub">
-                      {seen.online ? (
-                        <>
-                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                          {seen.label}
-                        </>
-                      ) : (
-                        seen.label
-                      )}
-                    </div>
-                    {seen.at ? (
-                      <p className="mt-1 whitespace-nowrap text-[11px] text-neutral-400">
-                        {fmtDateTime(seen.at)}
-                      </p>
-                    ) : null}
-                    <LastSeenChannels row={row} now={props.now} channel={props.channel} />
-                  </td>
-                  <td className="px-4 py-4 text-right">
-                    <p className="text-sm font-semibold tabular-nums text-brand-ink">
-                      {fmtInt(row.entries)}
-                    </p>
-                    <p className="mt-1 whitespace-nowrap text-[11px] text-brand-muted">
-                      {fmtInt(row.customers)} customers
-                    </p>
-                  </td>
-                  <td className="px-3 py-4">
-                    <button
-                      className="rounded-lg p-2 text-brand-muted hover:bg-brand-faint hover:text-brand-ink focus-visible:outline-2 focus-visible:outline-brand-primary"
-                      aria-label={`${open ? "Hide" : "Show"} details for ${displayName(row)}`}
-                      aria-expanded={open}
-                      aria-controls={detailsId}
-                      onClick={() => props.onToggle(row.id)}
-                    >
-                      <Icon name="chevron" className={open ? "rotate-180" : ""} />
-                    </button>
-                  </td>
-                </tr>
-                {open ? (
-                  <tr>
-                    <td
-                      colSpan={HEADERS.length}
-                      className="border-b border-brand-border bg-brand-ivory px-5 py-5"
-                    >
-                      <UserDetails
-                        row={row}
-                        id={detailsId}
-                        busy={props.busy}
-                        onExclusion={props.onExclusion}
-                      />
-                    </td>
-                  </tr>
-                ) : null}
-              </Fragment>
             );
           })}
-        </tbody>
-      </table>
-    </div>
+        </tr>
+      </thead>
+      <tbody>
+        {props.rows.map((row) => {
+          const name = displayName(row);
+          const hint = [...new Set([row.shop, row.phone || row.email])]
+            .filter((value) => value && value !== name);
+          const at = lastSeenAt(row, props.channel);
+          const seen = Date.parse(at) <= props.now ? at : "";
+          const status = row.excluded ? "Excluded" : row.kind === "account" ? "Signed in" : "Signed out";
+          const href = row.account
+            ? customerURL(row.account.account_id)
+            : "#users?install=" + encodeURIComponent(row.id.slice(2));
+          return (
+            <tr key={row.id}>
+              <td>
+                <a className="ku-person" href={href}>
+                  <span className="ku-avatar" aria-hidden="true">{initials(row)}</span>
+                  <span className="ku-identity">
+                    <strong><bdi>{name}</bdi></strong>
+                    <small title={hint.join(" · ")}>
+                      {hint.length ? hint.map((value, index) => (
+                        <span key={value}>{index > 0 && " · "}<bdi>{value}</bdi></span>
+                      )) : status}
+                    </small>
+                  </span>
+                  <ChevronRight size={14} aria-hidden="true" />
+                </a>
+              </td>
+              <td className="ku-wide">
+                <span className="ka-pill">{status}</span>
+                {!row.onboarded && <small>Needs onboarding</small>}
+              </td>
+              <td className="ku-tablet" title={row.version && row.version !== "web" ? "v" + row.version : undefined}>
+                {platformsLabel(row.platforms)}
+              </td>
+              <td className="ku-wide" title={fmtDateTime(row.installed_at)}>
+                {shortDay(row.installed_at, props.now)}
+              </td>
+              <td title={seen ? fmtDateTime(seen) : undefined} className="ku-seen">
+                {seen ? ago(seen, props.now) : "—"}
+              </td>
+              <td className="ku-tablet ku-number">{fmtInt(row.entries)}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }
+
 function UserDetails({
   row,
-  id,
   busy,
   onExclusion,
 }: {
   row: UserListRow;
-  id: string;
   busy: boolean;
   onExclusion: ExclusionHandler;
 }) {
   return (
-    <div id={id} className="min-w-0 max-w-full space-y-4">
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 max-w-full">
-          <h3 className="text-sm font-semibold text-brand-ink [overflow-wrap:anywhere]" dir="auto">
-            {displayName(row)}
-          </h3>
-          <p className="mt-1 text-xs leading-5 text-brand-muted">
-            {row.kind === "account"
-              ? `Signed-in account · ${fmtInt(row.account?.install_count ?? 0)} linked app installations`
-              : "Signed-out installation profile"}
-          </p>
-        </div>
-        <div className="flex min-w-0 max-w-full flex-wrap gap-2">
-          <Pill>{fmtInt(row.entries)} entries</Pill>
-          <Pill>{fmtInt(row.customers)} customers</Pill>
-          <Pill>
-            {row.shares === null
-              ? "Shares not reported per account"
-              : `${fmtInt(row.shares)} shares`}
-          </Pill>
-        </div>
+    <div className="min-w-0 space-y-5">
+      <div className="flex min-w-0 flex-wrap gap-2">
+        <span className="ka-pill">{row.kind === "account" ? "Signed in" : "Signed out"}</span>
+        <span className="ka-pill">{fmtInt(row.entries)} entries</span>
+        <span className="ka-pill">{fmtInt(row.customers)} customers</span>
+        {row.shares !== null && <span className="ka-pill">{fmtInt(row.shares)} shares</span>}
       </div>
-      <div className="grid min-w-0 grid-cols-1 gap-3 border-y border-brand-border py-3 text-xs sm:grid-cols-3">
+      <dl className="grid min-w-0 grid-cols-1 gap-3 border-y border-brand-border py-4 text-xs sm:grid-cols-3">
         <Detail label="Phone" value={row.phone} />
-        <Detail label="Email" value={row.email} />
         <Detail label="Shop" value={row.shop} />
-        <Detail label="Language" value={row.locale} />
+        {row.kind === "account" && <Detail label="Email" value={row.email} />}
+        <Detail label="Language" value={row.locale ? languageLabel(row.locale) : ""} />
         <Detail label="Source" value={row.source} />
-        {/* The one install time (installTime): the earliest record of the
-            account's first device or of this device, in Kabul time. */}
-        <Detail
-          label={row.kind === "account" ? "First used" : "Installed"}
-          value={fmtDateTime(row.installed_at)}
-        />
-      </div>
+        <Detail label="First used" value={fmtDateTime(row.installed_at)} />
+      </dl>
       {row.account ? (
         <>
-          {!row.account.billing_unavailable && (
-            <a
-              className="inline-flex items-center gap-2 rounded-lg border bg-white px-3 py-2 text-sm font-medium shadow-sm hover:bg-neutral-50"
-              href={"#billing?account=" + encodeURIComponent(row.account.account_id)}
-            >
-              <CreditCard size={16} aria-hidden="true" /> Manage Gold &amp; billing{" "}
-              <ArrowUpRight size={14} aria-hidden="true" />
-            </a>
-          )}
           <AccountDetail u={row.account} />
           <AdminAccountAds
-            key={`ads-${row.account.account_id}`}
             accountID={row.account.account_id}
             accountName={displayName(row)}
           />
@@ -1613,10 +1224,10 @@ function ExcludeForm(props: {
 function Detail(props: { label: string; value: string }) {
   return (
     <div className="min-w-0">
-      <p className="text-[11px] font-medium text-brand-muted">{props.label}</p>
-      <p className="mt-1 leading-5 text-brand-ink [overflow-wrap:anywhere]" dir="auto">
-        {props.value || "Not provided"}
-      </p>
+      <dt className="text-[11px] font-medium text-brand-muted">{props.label}</dt>
+      <dd className="mt-1 leading-5 text-brand-ink [overflow-wrap:anywhere]">
+        <bdi>{props.value || "Not provided"}</bdi>
+      </dd>
     </div>
   );
 }

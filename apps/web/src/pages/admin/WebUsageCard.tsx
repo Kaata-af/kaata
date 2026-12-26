@@ -3,7 +3,8 @@ import type { ReactNode } from "react";
 import { Button } from "../../components/ui/button";
 import type { Stats } from "./api";
 import { reportingDay } from "./dates";
-import { C, Card, ErrorCard, fmtDateTime, fmtInt } from "./ui";
+import { reportShade } from "./report-ui";
+import { Card, ErrorCard, fmtDateTime, fmtInt } from "./ui";
 import { type WebUsage, useWebUsage } from "./web-usage";
 
 type WebCounts = Pick<Stats, "web_accounts_total" | "web_active_7d">;
@@ -186,7 +187,9 @@ function WebUsageHistory({ usage }: { usage: WebUsage }) {
                   ? ["Active web accounts", "Returning web users"]
                   : ["Active web accounts"]
               }
-              colors={hasReturningHistory ? [C.blue, C.teal] : [C.blue]}
+              colors={
+                hasReturningHistory ? [reportShade.ink, reportShade.middle] : [reportShade.ink]
+              }
               allowDecimals={false}
               valueFormatter={fmtInt}
               yAxisWidth={32}
@@ -216,7 +219,7 @@ function WebUsageHistory({ usage }: { usage: WebUsage }) {
             data={firstSignIns}
             index="date"
             categories={["First web sign-ins"]}
-            colors={[C.green]}
+            colors={[reportShade.ink]}
             curveType="linear"
             allowDecimals={false}
             valueFormatter={fmtInt}

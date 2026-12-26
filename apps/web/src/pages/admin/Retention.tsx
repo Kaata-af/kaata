@@ -2,42 +2,59 @@
 // (raw retained/eligible so 0/0 renders "—", never a fake 0%) and the weekly
 // cohort grid from /v1/admin/growth.
 
-import { Metric, Text } from "@tremor/react";
 import { format, parseISO } from "date-fns";
+import { ArrowRight } from "lucide-react";
 import { useGrowth, useStats, type Growth, type Stats } from "./api";
-import { Card, ErrorCard, PageHeader, SkeletonCard, fmtInt } from "./ui";
+import { Head } from "./kit/parts";
+import { ReportFigures, ReportHelp } from "./report-ui";
+import { Card, ErrorCard, SkeletonCard, fmtInt } from "./ui";
 import { reportingWeekLabels } from "./weekly-growth";
 
 export function Retention() {
   const stats = useStats();
   const growth = useGrowth();
   return (
-    <div className="min-w-0 max-w-full">
-      <PageHeader
-        title="Retention"
-        description="How often people return after their first check-in."
-      />
+    <div className="ka-stack">
+      <Head title="Retention">
+        <a href="#users?view=onboarding" className="ka-btn">
+          Unfinished onboarding <ArrowRight aria-hidden />
+        </a>
+      </Head>
+      {stats.isError && (
+        <ErrorCard
+          message={
+            stats.data
+              ? "Showing the last return rates. Refresh failed."
+              : "Couldn't load retention."
+          }
+          onRetry={() => void stats.refetch()}
+        />
+      )}
       {stats.isPending ? (
         <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-3">
           {Array.from({ length: 3 }).map((_, i) => (
             <SkeletonCard key={i} lines={2} />
           ))}
         </div>
-      ) : stats.isError ? (
-        <ErrorCard message="Couldn't load retention." onRetry={() => void stats.refetch()} />
       ) : (
-        <DayNCards stats={stats.data} />
+        stats.data && <DayNCards stats={stats.data} />
       )}
 
-      <div className="mt-4 min-w-0">
-        {growth.isPending ? (
-          <SkeletonCard lines={8} />
-        ) : growth.isError ? (
-          <ErrorCard message="Couldn't load cohorts." onRetry={() => void growth.refetch()} />
-        ) : (
-          <CohortGrid growth={growth.data} />
-        )}
-      </div>
+      {growth.isError && (
+        <ErrorCard
+          message={
+            growth.data
+              ? "Showing the last weekly cohorts. Refresh failed."
+              : "Couldn't load cohorts."
+          }
+          onRetry={() => void growth.refetch()}
+        />
+      )}
+      {growth.isPending ? (
+        <SkeletonCard lines={8} />
+      ) : (
+        growth.data !== undefined && <CohortGrid growth={growth.data} />
+      )}
     </div>
   );
 }
@@ -45,43 +62,26 @@ export function Retention() {
 function DayNCards(props: { stats: Stats }) {
   const s = props.stats;
   const rows = [
-    { label: "Day 1 return", day: 1, ret: s.ret_d1_retained, elig: s.ret_d1_eligible },
-    { label: "Day 7 return", day: 7, ret: s.ret_d7_retained, elig: s.ret_d7_eligible },
-    { label: "Day 30 return", day: 30, ret: s.ret_d30_retained, elig: s.ret_d30_eligible },
+    { label: "Day 1 return", ret: s.ret_d1_retained, elig: s.ret_d1_eligible },
+    { label: "Day 7 return", ret: s.ret_d7_retained, elig: s.ret_d7_eligible },
+    { label: "Day 30 return", ret: s.ret_d30_retained, elig: s.ret_d30_eligible },
   ];
-  const any = rows.some((r) => r.elig > 0);
   return (
-    <div className="min-w-0">
-      <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-3">
-        {rows.map((r) => (
-          <Card
-            key={r.label}
-            className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] items-center gap-x-3 sm:block"
-          >
-            <div className="min-w-0">
-              <Text className="text-xs font-medium text-brand-muted">{r.label}</Text>
-              <Metric className="mt-1 break-words text-2xl tabular-nums [overflow-wrap:anywhere] sm:text-3xl">
-                {r.elig ? `${Math.round((r.ret / r.elig) * 100)}%` : "—"}
-              </Metric>
-            </div>
-            <div className="min-w-0">
-              <Text className="break-words text-xs tabular-nums text-tremor-content-subtle [overflow-wrap:anywhere] sm:mt-0.5">
-                {r.elig
-                  ? `${fmtInt(r.ret)} of ${fmtInt(r.elig)} eligible installs`
-                  : "No eligible installs yet"}
-              </Text>
-              <p className="mt-1 text-xs leading-5 text-brand-muted sm:mt-3">
-                Checked in on day {r.day} after first seen.
-              </p>
-            </div>
-          </Card>
-        ))}
-      </div>
-      {!any ? (
-        <p className="mt-2 text-xs text-neutral-400">
-          These rates need installs old enough to have reached each return day.
-        </p>
-      ) : null}
+    <div>
+      <ReportFigures
+        label="Return rates since first check-in"
+        figures={rows.map(({ label, ret, elig }) => ({
+          label,
+          value: elig ? `${Math.round((ret / elig) * 100)}%` : "—",
+          detail: elig
+            ? `${fmtInt(ret)} of ${fmtInt(elig)} eligible installs`
+            : "No eligible installs yet",
+        }))}
+      />
+      <ReportHelp title="How return rates are counted">
+        Day 1, 7 and 30 are measured from an install’s first check-in. Each rate uses installs old
+        enough to have reached that day and counts only those that checked in on that day.
+      </ReportHelp>
     </div>
   );
 }
@@ -116,7 +116,7 @@ function CohortGrid(props: { growth: Growth | null }) {
   return (
     <Card
       title="Weekly cohorts"
-      sub={`Share of each install cohort that checked in during a later ${reporting.range} week`}
+      sub={`Share of each install cohort that checked in again in later weeks · ${reporting.range}`}
     >
       <p className="mb-2 text-xs text-brand-muted sm:hidden">Scroll across to see all weeks.</p>
       <div
@@ -126,69 +126,93 @@ function CohortGrid(props: { growth: Growth | null }) {
         aria-label="Weekly retention table; scroll horizontally for later weeks"
       >
         <table
-          className="w-full min-w-[720px] border-separate text-xs"
+          className="w-full min-w-[680px] border-separate text-xs"
           style={{ borderSpacing: 3 }}
         >
           <thead>
-            <tr className="text-neutral-400">
-              <th className="py-2 pr-2 text-left font-medium">Install week</th>
-              <th className="py-2 pr-3 text-right font-medium">Installs</th>
+            <tr className="text-brand-sub">
+              <th
+                scope="col"
+                className="sticky left-0 z-10 bg-white py-2 pr-2 text-left font-medium"
+              >
+                Install week
+              </th>
+              <th scope="col" className="py-2 pr-3 text-right font-medium">
+                Installs
+              </th>
               {Array.from({ length: maxWeeks }).map((_, i) => (
-                <th key={i} className="w-11 py-1 text-center font-medium">
+                <th key={i} scope="col" className="w-11 py-1 text-center font-medium">
                   W{i}
                 </th>
               ))}
             </tr>
           </thead>
           <tbody className="font-mono tabular-nums">
-            {cohorts.map((cRow) => (
-              <tr key={cRow.week}>
-                <td className="whitespace-nowrap py-2 pr-2 font-sans text-brand-sub">
-                  {weekLabel(cRow.week)}
-                </td>
-                <td className="py-0.5 pr-3 text-right text-brand-ink">{fmtInt(cRow.size)}</td>
-                {Array.from({ length: maxWeeks }).map((_, i) => {
-                  const retained = cRow.retained?.[i];
-                  // Cells beyond the cohort's elapsed weeks are the future —
-                  // blank, not 0% (a cohort can't have churned from a week
-                  // that hasn't happened).
-                  if (retained === undefined) return <td key={i} aria-label="Future week" />;
-                  if (cRow.size === 0)
+            {cohorts
+              .slice()
+              .reverse()
+              .map((cRow) => (
+                <tr key={cRow.week}>
+                  <th
+                    scope="row"
+                    className="sticky left-0 z-10 whitespace-nowrap bg-white py-2 pr-2 text-left font-sans font-medium text-brand-ink"
+                  >
+                    {weekLabel(cRow.week)}
+                  </th>
+                  <td className="py-0.5 pr-3 text-right text-brand-ink">{fmtInt(cRow.size)}</td>
+                  {Array.from({ length: maxWeeks }).map((_, i) => {
+                    const retained = cRow.retained?.[i];
+                    // Cells beyond the cohort's elapsed weeks are the future —
+                    // blank, not 0% (a cohort can't have churned from a week
+                    // that hasn't happened).
+                    if (retained === undefined) return <td key={i} aria-label="Future week" />;
+                    if (cRow.size === 0)
+                      return (
+                        <td
+                          key={i}
+                          className="text-center text-neutral-400"
+                          title="No installs in this cohort"
+                        >
+                          —
+                        </td>
+                      );
+                    const frac = retained / cRow.size;
+                    const heat =
+                      frac === 0
+                        ? 50
+                        : frac < 0.2
+                          ? 150
+                          : frac < 0.4
+                            ? 250
+                            : frac < 0.6
+                              ? 400
+                              : frac < 0.8
+                                ? 600
+                                : 900;
                     return (
                       <td
                         key={i}
-                        className="text-center text-neutral-400"
-                        title="No installs in this cohort"
+                        className="rounded py-2 text-center"
+                        title={`${retained} of ${cRow.size} installs checked in during week ${i}`}
+                        style={{
+                          background: `var(--neutral-${heat})`,
+                          color: frac >= 0.6 ? "var(--neutral-0)" : "var(--neutral-900)",
+                        }}
                       >
-                        —
+                        {Math.round(frac * 100)}%
                       </td>
                     );
-                  const frac = cRow.size > 0 ? retained / cRow.size : 0;
-                  return (
-                    <td
-                      key={i}
-                      className="rounded py-2 text-center"
-                      title={`${retained} of ${cRow.size} installs checked in during week ${i}`}
-                      style={{
-                        // White → brand ink; text flips to white past ~45%.
-                        background: `rgba(16, 24, 40, ${(frac * 0.92).toFixed(3)})`,
-                        color: frac > 0.45 ? "#ffffff" : "#171717",
-                      }}
-                    >
-                      {Math.round(frac * 100)}%
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
+                  })}
+                </tr>
+              ))}
           </tbody>
         </table>
       </div>
-      <p className="mt-3 text-xs leading-relaxed text-brand-muted">
+      <ReportHelp title="How to read weekly cohorts">
         W0 is the install week; W1 is the following week. Weeks start {reporting.start} in the
         reporting calendar. The current week is incomplete. Blank cells are future weeks; a dash
         means no installs in that cohort.
-      </p>
+      </ReportHelp>
     </Card>
   );
 }

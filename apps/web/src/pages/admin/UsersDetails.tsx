@@ -8,8 +8,8 @@ function DetailItem(props: { label: string; value: string }) {
   return (
     <div className="min-w-0">
       <dt className="text-[11px] font-medium text-brand-muted">{props.label}</dt>
-      <dd className="mt-1 text-xs leading-5 text-brand-ink [overflow-wrap:anywhere]" dir="auto">
-        {props.value || "Not provided"}
+      <dd className="mt-1 text-xs leading-5 text-brand-ink [overflow-wrap:anywhere]">
+        <bdi>{props.value || "Not provided"}</bdi>
       </dd>
     </div>
   );
@@ -80,15 +80,14 @@ export function AccountDetail(props: { u: UserRow }) {
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <span
                     className="min-w-0 max-w-full text-sm font-medium text-brand-ink [overflow-wrap:anywhere]"
-                    dir="auto"
                   >
-                    {kaata.name}
+                    <bdi>{kaata.name}</bdi>
                   </span>
                   <span className="max-w-full rounded bg-brand-faint px-1.5 py-0.5 text-[10px] font-semibold uppercase text-brand-ink [overflow-wrap:anywhere]">
                     {kaata.role}
                   </span>
                   {kaata.archived ? (
-                    <span className="rounded bg-[#fff4df] px-1.5 py-0.5 text-[10px] font-medium text-[#8c621a]">
+                    <span className="rounded bg-brand-faint px-1.5 py-0.5 text-[10px] font-medium text-brand-sub">
                       Archived
                     </span>
                   ) : null}
@@ -100,11 +99,12 @@ export function AccountDetail(props: { u: UserRow }) {
                 {kaata.members.length > 0 ? (
                   <p
                     className="mt-1 text-xs leading-5 text-brand-muted [overflow-wrap:anywhere]"
-                    dir="auto"
                   >
-                    {kaata.members
-                      .map((member) => `${member.name || member.email} (${member.role})`)
-                      .join(", ")}
+                    {kaata.members.map((member, index) => (
+                      <span key={index}>
+                        {index > 0 && ", "}<bdi>{member.name || member.email}</bdi> ({member.role})
+                      </span>
+                    ))}
                   </p>
                 ) : null}
               </div>

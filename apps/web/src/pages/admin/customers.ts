@@ -168,12 +168,14 @@ export function customerQuery(token: string, id: string) {
 export const useCustomer = (id: string) => useQuery(customerQuery(useAdminToken(), id));
 
 export type CustomerMessages = { messages: Record<string, string>; lang: "" | "en" | "fa" | "ps" };
+export const customerMessagesKey = (token: string) => ["admin", "customer-messages", token] as const;
 export function useCustomerMessages() {
   const token = useAdminToken();
   return useQuery({
-    queryKey: ["admin", "customer-messages", token],
+    queryKey: customerMessagesKey(token),
     enabled: !!token,
     staleTime: 10 * 60_000,
+    refetchInterval: false,
     queryFn: ({ signal }) =>
       fetchAdmin<CustomerMessages>("/v1/admin/customers/messages", token, {
         signal,

@@ -275,29 +275,31 @@ export function TimeChart({
           ))}
         </div>
       )}
-      <table className="sr-only">
-        <caption>{label}</caption>
-        <thead>
-          <tr>
-            <th scope="col">When</th>
-            {series.map(({ label: name }) => (
-              <th scope="col" key={name}>
-                {name}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {titles.map((title, i) => (
-            <tr key={i}>
-              <th scope="row">{title}</th>
-              {series.map(({ label: name, values }) => (
-                <td key={name}>{values[i] == null ? "—" : format(values[i]!)}</td>
+      <div className="sr-only">
+        <table>
+          <caption>{label}</caption>
+          <thead>
+            <tr>
+              <th scope="col">When</th>
+              {series.map(({ label: name }) => (
+                <th scope="col" key={name}>
+                  {name}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {titles.map((title, i) => (
+              <tr key={i}>
+                <th scope="row">{title}</th>
+                {series.map(({ label: name, values }) => (
+                  <td key={name}>{values[i] == null ? "—" : format(values[i]!)}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

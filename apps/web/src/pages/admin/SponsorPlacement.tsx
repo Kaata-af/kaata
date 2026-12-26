@@ -14,6 +14,7 @@ import {
   type SponsorPlacement as Placement,
 } from "./api";
 import { SponsorBanners } from "./SponsorBanners";
+import "./sponsor-design.css";
 import { makesBannerPublic } from "./sponsor-carousel";
 import { Card, ErrorCard, SkeletonCard } from "./ui";
 
@@ -112,12 +113,11 @@ export function SponsorPlacement() {
 
   return (
     <>
-      <div role="group" aria-label="App language" className="flex flex-wrap gap-2">
+      <div role="group" aria-label="App language" className="ka-segments self-start">
         {languageCodes.map((code) => (
-          <Button
+          <button
             key={code}
             type="button"
-            variant={language === code ? "default" : "outline"}
             aria-pressed={language === code}
             disabled={Boolean(editor) || busy}
             onClick={() => {
@@ -126,15 +126,12 @@ export function SponsorPlacement() {
               setNotice("");
             }}
           >
-            {LANGUAGES[code]}
-          </Button>
+            {LANGUAGES[code]} <small>{locales[code].slides.length}</small>
+          </button>
         ))}
       </div>
       {notice && (
-        <div
-          role="status"
-          className="sticky top-[108px] z-10 flex items-center gap-2 rounded-lg border border-emerald-100 bg-emerald-50 p-2 ps-3 text-sm font-medium text-emerald-900 shadow-sm lg:top-3"
-        >
+        <div role="status" className="ka-notice ka-promotion-flash" data-tone="plain">
           <span className="min-w-0 flex-1">{notice}</span>
           {undo?.updated_at === placement.updated_at && (
             <Button
@@ -168,53 +165,9 @@ export function SponsorPlacement() {
         />
       ) : null}
       {error && (
-        <p
-          role="alert"
-          className="sticky top-[108px] z-10 rounded-lg bg-red-50 p-3 text-sm text-red-700 shadow-sm lg:top-3"
-        >
+        <p role="alert" className="ka-notice" data-tone="problem">
           {error}
         </p>
-      )}
-      {typeof placement.legacy_enabled === "boolean" && (
-        <Card>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-[15px] font-semibold text-brand-ink">Older app versions</h2>
-              <span className="rounded-full bg-brand-faint px-2 py-0.5 text-xs font-medium text-brand-sub">
-                {placement.legacy_enabled ? "General ads allowed" : "Ads off"}
-              </span>
-            </div>
-            <Button
-              type="button"
-              className="h-auto min-h-9 whitespace-normal"
-              variant="outline"
-              disabled={locked}
-              onClick={() =>
-                publish(
-                  { ...placement, legacy_enabled: !placement.legacy_enabled },
-                  placement.legacy_enabled
-                    ? "Ads will stop on older versions when they next refresh."
-                    : "General ads are allowed on older versions.",
-                )
-              }
-            >
-              {placement.legacy_enabled
-                ? "Stop ads on older versions"
-                : "Allow general ads on older versions"}
-            </Button>
-          </div>
-          <p className="mt-2 max-w-3xl text-xs leading-5 text-brand-sub">
-            Older apps request ads anonymously. When enabled, they follow the global banner and
-            promotion button settings. Even Gold accounts and people marked No ads may see general
-            ads. Individual banner choices don’t apply. Banners for selected accounts stay hidden.
-          </p>
-          {placement.supports_app_audience === true && (
-            <p className="mt-2 max-w-3xl text-xs leading-5 text-brand-sub">
-              Set each banner’s app versions in its editor. When allowed, older apps can see banners
-              set to Older apps only or Older and updated apps.
-            </p>
-          )}
-        </Card>
       )}
       <SponsorBanners
         placement={placement}
@@ -237,6 +190,7 @@ export function SponsorPlacement() {
           )
         }
       />
+      <h2 className="mt-2 text-base font-semibold text-brand-ink">Placement settings</h2>
       <Card title="Carousel timing" sub="The same interval applies to all three languages.">
         {editor?.kind === "rotation" ? (
           <RotationEditor
@@ -360,6 +314,50 @@ export function SponsorPlacement() {
           </div>
         )}
       </Card>
+      {typeof placement.legacy_enabled === "boolean" && (
+        <Card>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-[15px] font-semibold text-brand-ink">Older app versions</h2>
+              <span className="rounded-full bg-brand-faint px-2 py-0.5 text-xs font-medium text-brand-sub">
+                {placement.legacy_enabled ? "General ads allowed" : "Ads off"}
+              </span>
+            </div>
+            <Button
+              type="button"
+              className="h-auto min-h-9 whitespace-normal"
+              variant="outline"
+              disabled={locked}
+              onClick={() =>
+                publish(
+                  { ...placement, legacy_enabled: !placement.legacy_enabled },
+                  placement.legacy_enabled
+                    ? "Ads will stop on older versions when they next refresh."
+                    : "General ads are allowed on older versions.",
+                )
+              }
+            >
+              {placement.legacy_enabled
+                ? "Stop ads on older versions"
+                : "Allow general ads on older versions"}
+            </Button>
+          </div>
+          <details className="ka-promotion-details mt-2">
+            <summary>Who can see these ads?</summary>
+            <p className="mt-2 max-w-3xl text-xs leading-5 text-brand-sub">
+              Older apps request ads anonymously. When enabled, they follow the global banner and
+              promotion button settings. Even Gold accounts and people marked No ads may see general
+              ads. Individual banner choices don’t apply. Banners for selected accounts stay hidden.
+            </p>
+            {placement.supports_app_audience === true && (
+              <p className="mt-2 max-w-3xl text-xs leading-5 text-brand-sub">
+                Set each banner’s app versions in its editor. When allowed, older apps can see
+                banners set to Older apps only or Older and updated apps.
+              </p>
+            )}
+          </details>
+        </Card>
+      )}
     </>
   );
 }

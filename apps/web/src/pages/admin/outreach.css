@@ -1,0 +1,49 @@
+.ka-outreach-more {
+  min-width: 0;
+}
+
+.ka-outreach-more > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  min-height: 34px;
+  color: var(--neutral-700);
+  font-size: 13px;
+  font-weight: 500;
+  list-style: none;
+  cursor: pointer;
+}
+
+.ka-outreach-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ka-outreach-more[open] > summary > svg {
+  rotate: 180deg;
+}
+
+.ka-outreach-export {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-block-start: 6px;
+}
+
+.ka-outreach-section {
+  scroll-margin-block-start: 84px;
+}
+
+.ka-outreach-section > summary {
+  justify-content: space-between;
+  width: 100%;
+  min-height: 48px;
+  padding-inline: 16px;
+  border-radius: inherit;
+  color: var(--neutral-900);
+  font-size: 14px;
+}
+
+.ka-outreach-section-body {
+  padding: 0 12px 12px;
+}

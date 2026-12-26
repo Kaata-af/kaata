@@ -29,15 +29,16 @@ test("account detail separates web and phone check-ins while version belongs to 
       }
     />,
   );
-  assert.match(html, /Account ID<\/dt><dd[^>]*>4821 9073<\/dd>/);
-  assert.match(html, /Internal ID<\/dt><dd[^>]*>885fe408-1f07-421e-8521-e6d5f41f593c<\/dd>/);
-  assert.match(html, /Platforms<\/dt><dd[^>]*>Android · iOS · Web/);
-  assert.match(html, /Latest platform<\/dt><dd[^>]*>Web<\/dd>/);
+  assert.match(html, /Account ID<\/dt><dd[^>]*><bdi>4821 9073<\/bdi><\/dd>/);
+  const fields = html.replace(/<\/?bdi>/g, "");
+  assert.match(fields, /Internal ID<\/dt><dd[^>]*>885fe408-1f07-421e-8521-e6d5f41f593c<\/dd>/);
+  assert.match(fields, /Platforms<\/dt><dd[^>]*>Android · iOS · Web/);
+  assert.match(fields, /Latest platform<\/dt><dd[^>]*>Web<\/dd>/);
   assert.doesNotMatch(html, /vweb/);
-  assert.match(html, /Linked app installations<\/dt><dd[^>]*>2/);
-  assert.match(html, /Browser sessions<\/dt><dd[^>]*>3/);
-  assert.match(html, /Last web check-in<\/dt><dd[^>]*>Nov 10, 2026, 05:35/);
-  assert.match(html, /Last phone check-in<\/dt><dd[^>]*>Nov 10, 2026, 05:30/);
+  assert.match(fields, /Linked app installations<\/dt><dd[^>]*>2/);
+  assert.match(fields, /Browser sessions<\/dt><dd[^>]*>3/);
+  assert.match(fields, /Last web check-in<\/dt><dd[^>]*>Nov 10, 2026, 05:35/);
+  assert.match(fields, /Last phone check-in<\/dt><dd[^>]*>Nov 10, 2026, 05:30/);
 });
 
 test("two-step verification can be turned off only for an account that has it", () => {

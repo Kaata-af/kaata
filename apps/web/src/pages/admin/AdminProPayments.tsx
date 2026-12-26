@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ChevronRight } from "lucide-react";
+import { ArrowLeft, ChevronRight, UserRound } from "lucide-react";
 import { useAdminDraft } from "./admin-navigation";
 import { useState } from "react";
 import { useAdminToken } from "./api";
@@ -14,6 +14,7 @@ import {
 } from "./admin-pro";
 import type { BillingAction, BillingRow } from "./billing-directory";
 import { billingMethod } from "./gold-slip";
+import { customerURL } from "./customers";
 import { ErrorCard, fmtDateTime, Skeleton } from "./ui";
 
 const sections = { payments: "Payments", invoices: "Invoices", grants: "Complimentary" };
@@ -72,17 +73,17 @@ export function AdminProPayments({
         <ArrowLeft size={15} />
         Gold &amp; billing
       </a>
-      <header>
-        <h1>
-          <bdi>{accountName}</bdi>
-        </h1>
-        <div className="kb-contacts">
-          {shopName && shopName !== accountName && <bdi>{shopName}</bdi>}
-          {accountContact && <bdi>{accountContact}</bdi>}
+      <header className="kb-account-head">
+        <div className="min-w-0">
+          <h1><bdi>{accountName}</bdi></h1>
+          <div className="kb-contacts">
+            {shopName && shopName !== accountName && <bdi>{shopName}</bdi>}
+            {accountContact && <bdi>{accountContact}</bdi>}
+          </div>
         </div>
-        <p className="kb-id">
-          Account ID <bdi>{accountID}</bdi>
-        </p>
+        <a className="ka-btn" href={customerURL(accountID)}>
+          <UserRound aria-hidden="true" /> Customer profile
+        </a>
       </header>
       {directoryError && (
         <ErrorCard
@@ -117,7 +118,7 @@ export function AdminProPayments({
               manually.
             </p>
           )}
-          <div className="kb-switch" role="group" aria-label="Billing sections">
+          <div className="ka-segments kb-switch" role="group" aria-label="Billing sections">
             {(Object.keys(sections) as Section[]).map((key) => (
               <button
                 type="button"

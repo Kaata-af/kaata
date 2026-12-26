@@ -1,8 +1,9 @@
 import { ArrowDownRight, ArrowUpRight, ChevronDown, CreditCard } from "lucide-react";
 import { useRef, useState } from "react";
-import { SelectField } from "../../components/ui/select-field";
 import { afn, quantity, useRevenue } from "./admin-insights";
 import { fmtDateTimeParts } from "./dates";
+import { Head, Segments } from "./kit/parts";
+import { ReportHelp } from "./report-ui";
 import type { RevenueDays, RevenueMetric, RevenueModel, RevenuePoint } from "./revenue-model";
 import { ErrorCard, Skeleton } from "./ui";
 import "./insights.css";
@@ -34,22 +35,11 @@ export default function Revenue() {
   const data = report.data;
   return (
     <div className="ai-report">
-      <header className="ai-heading">
-        <h1>Revenue</h1>
-        <SelectField
-          aria-label="Revenue period"
-          value={String(days)}
-          className="h-10 w-40 rounded-lg"
-          options={windows.map((days) => ({
-            label: "Last " + days + " days",
-            value: String(days),
-          }))}
-          onValueChange={(next) => {
-            const window = windows.find((d) => String(d) === next);
-            if (window) setDays(window);
-          }}
-        />
-      </header>
+      <Head title="Revenue">
+        <a href="#billing" className="ka-btn">
+          <CreditCard aria-hidden /> Gold &amp; billing
+        </a>
+      </Head>
       {report.isError && (
         <ErrorCard
           onRetry={() => void report.refetch()}
@@ -60,20 +50,34 @@ export default function Revenue() {
           }
         />
       )}
-      {report.isPending && (
-        <div role="status" className="space-y-6">
-          <span className="sr-only">Loading revenue…</span>
-          <Skeleton className="h-96" />
-          <Skeleton className="h-48" />
+      <section className="ar-overview" aria-label="Gold collections" aria-busy={report.isPending}>
+        <div className="ar-toolbar">
+          <div>
+            <h2>Gold collections</h2>
+            {data && <p>{spanLabel(data)} · Kabul time</p>}
+          </div>
+          <Segments
+            label="Revenue period"
+            value={days}
+            options={windows.map((value) => ({ value, label: value + " days" }))}
+            onChange={setDays}
+          />
         </div>
-      )}
-      {data && (
-        <>
-          <section className="ar-overview" aria-label="Gold collections">
+        {report.isPending && (
+          <div role="status" className="ar-graph space-y-4">
+            <span className="sr-only">Loading revenue…</span>
+            <Skeleton className="h-16" />
+            <Skeleton className="h-64" />
+          </div>
+        )}
+        {data && (
+          <>
             <div className="ar-totals">
               <div>
                 <h2>Gold revenue</h2>
-                <strong>{afn(data.amount_minor)}</strong>
+                <strong>
+                  <bdi>{afn(data.amount_minor)}</bdi>
+                </strong>
                 <Comparison data={data} />
               </div>
               <div>
@@ -87,7 +91,9 @@ export default function Revenue() {
               </div>
               <div>
                 <h2>Previous {days} days</h2>
-                <strong>{afn(data.previous_minor)}</strong>
+                <strong>
+                  <bdi>{afn(data.previous_minor)}</bdi>
+                </strong>
                 <span>Through {fmtDateTimeParts(data.generated_at).time} Kabul time</span>
               </div>
             </div>
@@ -98,24 +104,16 @@ export default function Revenue() {
                     {days === 365 ? "Monthly" : days === 90 ? "Weekly" : "Daily"}{" "}
                     {metric === "payments" ? "payments" : "revenue"}
                   </h2>
-                  <p>{spanLabel(data)} · Kabul time</p>
                 </div>
-                <div className="ai-toggle" role="group" aria-label="Chart metric">
-                  <button
-                    type="button"
-                    aria-pressed={metric === "amount_minor"}
-                    onClick={() => setMetric("amount_minor")}
-                  >
-                    AFN
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={metric === "payments"}
-                    onClick={() => setMetric("payments")}
-                  >
-                    Payments
-                  </button>
-                </div>
+                <Segments
+                  label="Chart metric"
+                  value={metric}
+                  options={[
+                    { value: "amount_minor", label: "AFN" },
+                    { value: "payments", label: "Payments" },
+                  ]}
+                  onChange={setMetric}
+                />
               </div>
               {data.payments ? (
                 <RevenueChart key={days} points={data.points} metric={metric} />
@@ -129,23 +127,21 @@ export default function Revenue() {
                 </div>
               )}
             </div>
-          </section>
+          </>
+        )}
+      </section>
+      {data && (
+        <>
           {!!data.payments && (
             <div className="ar-details">
               <Breakdown title="Payment methods" items={data.methods} total={data.amount_minor} />
               <Breakdown title="Gold plans" items={data.plans} total={data.amount_minor} />
             </div>
           )}
-          <div className="ar-source">
-            <p>
-              Gross Gold revenue includes recorded manual payments and paid HesabPay orders.
-              Invoices, receipts and complimentary grants add no revenue. App store amounts are
-              unavailable.
-            </p>
-            <a href="#billing">
-              Gold &amp; billing <ArrowUpRight size={14} aria-hidden />
-            </a>
-          </div>
+          <ReportHelp title="What counts toward Gold revenue?">
+            Gross Gold revenue includes recorded manual payments and paid HesabPay orders. Invoices,
+            receipts and complimentary grants add no revenue. App store amounts are unavailable.
+          </ReportHelp>
         </>
       )}
     </div>
@@ -160,7 +156,7 @@ function Comparison({ data }: { data: RevenueModel }) {
   const percent = (Math.abs(change) / data.previous_minor) * 100;
   return (
     <span>
-      <b className={change > 0 ? "text-collect-strong" : "text-pay-strong"}>
+      <b>
         <Icon size={16} aria-hidden />
         <span className="sr-only">{change > 0 ? "Up" : "Down"} </span>
         {percent < 0.01 ? "<0.01" : number.format(percent)}%
@@ -188,7 +184,9 @@ function Breakdown({
             <div>
               <span>{item.label}</span>
               <span>{quantity(item.payments, "payment")}</span>
-              <strong>{afn(item.amount_minor)}</strong>
+              <strong>
+                <bdi>{afn(item.amount_minor)}</bdi>
+              </strong>
             </div>
             <div className="ar-track" aria-hidden>
               <i style={{ width: (item.amount_minor / total) * 100 + "%" }} />
@@ -212,13 +210,19 @@ function interval(peak: number, minimum: number) {
 function RevenueChart({ points, metric }: { points: RevenuePoint[]; metric: RevenueMetric }) {
   const [active, setActive] = useState<number | null>(null);
   const [cursor, setCursor] = useState(0);
+  const [showData, setShowData] = useState(false);
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const amount = metric === "amount_minor";
   const value = (p: RevenuePoint) => (amount ? p.amount_minor / 100 : p.payments);
   const step = interval(Math.max(...points.map(value)), amount ? 0.01 : 1);
   const item = active === null ? null : points[active];
-  const label = (p: RevenuePoint) =>
-    spanLabel(p) + ", " + afn(p.amount_minor) + ", " + quantity(p.payments, "payment");
+  const label = (p: RevenuePoint, partial: boolean) =>
+    spanLabel(p) +
+    (partial ? " so far" : "") +
+    ", " +
+    afn(p.amount_minor) +
+    ", " +
+    quantity(p.payments, "payment");
   const from = points[0],
     middle = points[Math.floor(points.length / 2)],
     last = points[points.length - 1];
@@ -249,8 +253,9 @@ function RevenueChart({ points, metric }: { points: RevenuePoint[]; metric: Reve
                 buttons.current[i] = el;
               }}
               tabIndex={cursor === i ? 0 : -1}
-              aria-label={label(point)}
+              aria-label={label(point, point === last)}
               data-active={active === i}
+              data-partial={point === last}
               onFocus={() => {
                 setActive(i);
                 setCursor(i);
@@ -297,7 +302,10 @@ function RevenueChart({ points, metric }: { points: RevenuePoint[]; metric: Reve
                     : "middle"
               }
             >
-              <span>{spanLabel(item)}</span>
+              <span>
+                {spanLabel(item)}
+                {item === last ? " · so far" : ""}
+              </span>
               <strong>{afn(item.amount_minor)}</strong>
               <span>{quantity(item.payments, "payment")}</span>
             </div>
@@ -309,29 +317,31 @@ function RevenueChart({ points, metric }: { points: RevenuePoint[]; metric: Reve
           <span>{date(last.through)}</span>
         </div>
       </div>
-      <details className="ar-data">
+      <details className="ar-data" onToggle={(event) => setShowData(event.currentTarget.open)}>
         <summary>
           <ChevronDown size={14} aria-hidden />
           View chart data
         </summary>
-        <table>
-          <thead>
-            <tr>
-              <th>Period</th>
-              <th>Payments</th>
-              <th>Revenue</th>
-            </tr>
-          </thead>
-          <tbody>
-            {[...points].reverse().map((point) => (
-              <tr key={point.from}>
-                <th scope="row">{spanLabel(point)}</th>
-                <td>{number.format(point.payments)}</td>
-                <td>{afn(point.amount_minor)}</td>
+        {showData && (
+          <table>
+            <thead>
+              <tr>
+                <th>Period</th>
+                <th>Payments</th>
+                <th>Revenue</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {[...points].reverse().map((point) => (
+                <tr key={point.from}>
+                  <th scope="row">{spanLabel(point)}</th>
+                  <td>{number.format(point.payments)}</td>
+                  <td>{afn(point.amount_minor)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </details>
     </>
   );

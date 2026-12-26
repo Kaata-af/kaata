@@ -123,7 +123,7 @@ export function SponsorBanners({
             <span
               className={
                 enabled
-                  ? "size-2 shrink-0 rounded-full bg-collect-strong"
+                  ? "size-2 shrink-0 rounded-full bg-brand-ink"
                   : "size-2 shrink-0 rounded-full bg-neutral-400"
               }
             />
@@ -140,7 +140,7 @@ export function SponsorBanners({
             archive.
           </p>
         ) : (
-          <ol aria-label={languageName + " carousel"} className="grid min-w-0 gap-4 md:grid-cols-2">
+          <ol aria-label={languageName + " carousel"} className="ka-banner-grid">
             {slides.map((ad, index) => (
               <li
                 key={index}
@@ -149,14 +149,7 @@ export function SponsorBanners({
                 <div className="flex items-center justify-between gap-2 px-3 py-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-medium">Banner {index + 1}</span>
-                    <span
-                      className={
-                        "rounded-full px-2 py-0.5 text-xs font-medium " +
-                        (isLive(ad)
-                          ? "bg-collect-bg text-collect-text"
-                          : "bg-brand-faint text-brand-sub")
-                      }
-                    >
+                    <span className="ka-pill" data-tone={isLive(ad) ? "dark" : "line"}>
                       {isLive(ad) ? "Live" : "Paused"}
                     </span>
                     {ad.selected_only && <AudienceBadge />}
@@ -248,67 +241,64 @@ export function SponsorBanners({
       </Card>
 
       {archived && (
-        <Card
-          title={`Archived banners (${archived.length})`}
-          sub={`Hidden from the ${languageName} carousel. Restore to the end or swap with a current banner.`}
-        >
-          {!archived.length ? (
-            <p className="text-sm text-brand-muted">No archived banners in {languageName} yet.</p>
-          ) : (
-            <ul
-              aria-label={languageName + " archive"}
-              className="grid min-w-0 gap-4 md:grid-cols-2"
-            >
-              {archived.map((ad) => (
-                <li
-                  key={ad.tracking_id}
-                  className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-brand-border"
-                >
-                  <div className="flex min-h-11 flex-wrap items-center justify-between gap-1 px-3 py-2 text-xs text-brand-sub">
-                    <span className="rounded-full bg-brand-faint px-2 py-0.5 font-medium">
-                      Archived
-                    </span>
-                    {ad.selected_only && <AudienceBadge />}
-                    {ad.hide_ad_indicator && <IndicatorHiddenBadge />}
-                    {supportsAppAudience && <AppAudienceBadge ad={ad} />}
-                    {ad.stopped_at && <span>Last live {fmtDateTime(ad.stopped_at)}</span>}
-                  </div>
-                  <Preview ad={ad} alt={languageName + " archived banner"} />
-                  <div className="mt-auto flex flex-wrap gap-2 px-3 pb-3">
-                    {!full && (
-                      <Button
-                        size="sm"
-                        disabled={locked}
-                        onClick={() =>
-                          apply(
-                            { type: "put", slide: ad },
-                            olderAppsPaused(ad)
-                              ? "Banner restored. Ads are off on older versions."
-                              : available && !enabled
-                                ? "Restored to the paused carousel."
-                                : "Banner restored to the carousel.",
-                          )
-                        }
-                      >
-                        {available || olderAppsPaused(ad) ? "Restore" : "Restore & show"}
-                      </Button>
-                    )}
-                    {slides.length > 0 && (
-                      <Button
-                        size="sm"
-                        variant={full ? "default" : "outline"}
-                        disabled={locked}
-                        onClick={() => open({ kind: "swap", base: placement, archived: ad })}
-                      >
-                        Swap
-                      </Button>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
+        <details className="ka-card ka-promotion-details ka-promotion-section">
+          <summary>Archived banners ({archived.length})</summary>
+          <div className="ka-promotion-section-body">
+            {!archived.length ? (
+              <p className="text-sm text-brand-muted">No archived banners in {languageName} yet.</p>
+            ) : (
+              <ul aria-label={languageName + " archive"} className="ka-banner-grid">
+                {archived.map((ad) => (
+                  <li
+                    key={ad.tracking_id}
+                    className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-brand-border"
+                  >
+                    <div className="flex min-h-11 flex-wrap items-center justify-between gap-1 px-3 py-2 text-xs text-brand-sub">
+                      <span className="rounded-full bg-brand-faint px-2 py-0.5 font-medium">
+                        Archived
+                      </span>
+                      {ad.selected_only && <AudienceBadge />}
+                      {ad.hide_ad_indicator && <IndicatorHiddenBadge />}
+                      {supportsAppAudience && <AppAudienceBadge ad={ad} />}
+                      {ad.stopped_at && <span>Last live {fmtDateTime(ad.stopped_at)}</span>}
+                    </div>
+                    <Preview ad={ad} alt={languageName + " archived banner"} />
+                    <div className="mt-auto flex flex-wrap gap-2 px-3 pb-3">
+                      {!full && (
+                        <Button
+                          size="sm"
+                          disabled={locked}
+                          onClick={() =>
+                            apply(
+                              { type: "put", slide: ad },
+                              olderAppsPaused(ad)
+                                ? "Banner restored. Ads are off on older versions."
+                                : available && !enabled
+                                  ? "Restored to the paused carousel."
+                                  : "Banner restored to the carousel.",
+                            )
+                          }
+                        >
+                          {available || olderAppsPaused(ad) ? "Restore" : "Restore & show"}
+                        </Button>
+                      )}
+                      {slides.length > 0 && (
+                        <Button
+                          size="sm"
+                          variant={full ? "default" : "outline"}
+                          disabled={locked}
+                          onClick={() => open({ kind: "swap", base: placement, archived: ad })}
+                        >
+                          Swap
+                        </Button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </details>
       )}
 
       {editor && (

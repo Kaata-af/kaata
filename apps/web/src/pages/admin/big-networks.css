@@ -1,29 +1,11 @@
-.an-tabs,
-.an-tabs a,
 .an-controls,
 .an-about,
 .an-about a,
-.an-books > div {
+.an-books > div,
+.an-footer {
   display: flex;
   align-items: center;
   gap: 12px;
-}
-.an-tabs {
-  gap: 24px;
-  border-bottom: 1px solid var(--ai-border);
-}
-.an-tabs a {
-  min-height: 44px;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-  padding-bottom: 6px;
-  font-weight: 500;
-  color: var(--ai-muted);
-  gap: 8px;
-}
-.an-tabs a[aria-current="page"] {
-  color: var(--ai-ink);
-  border-color: currentColor;
 }
 .an-tabs a span,
 .an-secondary small {
@@ -36,12 +18,6 @@
 .an-results {
   min-width: 0;
 }
-.an-criteria,
-.an-note {
-  color: var(--ai-muted);
-  line-height: 1.6;
-}
-.an-criteria b,
 .an-size > span,
 .an-identity bdi {
   color: var(--ai-ink);
@@ -49,7 +25,10 @@
 }
 .an-controls {
   justify-content: space-between;
-  margin: 22px 0 16px;
+  margin-bottom: 12px;
+}
+.an-results > .ka-segments {
+  margin-bottom: 12px;
 }
 .an-controls label {
   position: relative;
@@ -73,7 +52,7 @@
   border: 1px solid var(--ai-border);
   border-radius: 12px;
   overflow: hidden;
-  margin-bottom: 16px;
+  margin-bottom: 6px;
 }
 .an-empty {
   margin-top: 20px;
@@ -85,12 +64,11 @@
   display: grid;
   width: 100%;
   align-items: center;
-  gap: 14px;
-  grid-template-columns: minmax(160px, 2fr) minmax(115px, 1fr) minmax(116px, 1fr) minmax(
-      100px,
-      0.72fr
-    ) 16px;
-  padding: 16px 20px;
+  gap: 10px;
+  grid-template-columns:
+    minmax(130px, 2fr) minmax(80px, 1fr) minmax(85px, 1fr) minmax(90px, 0.72fr)
+    16px;
+  padding: 10px 16px;
   font-size: 13px;
   text-align: left;
   outline-offset: -3px;
@@ -104,6 +82,14 @@
 }
 .an-item {
   border-top: 1px solid var(--ai-border);
+}
+.an-footer {
+  min-height: 44px;
+  padding: 5px 16px;
+  border-top: 1px solid var(--ai-border);
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--ai-muted);
 }
 .an-item button:hover,
 .an-item button[aria-expanded="true"] {
@@ -213,8 +199,7 @@
 .an-books > div span {
   flex-shrink: 0;
 }
-.an-id,
-.an-note {
+.an-id {
   font-size: 12px;
   color: var(--ai-muted);
   margin-top: 15px;
@@ -263,7 +248,7 @@
     padding: 0 14px 14px;
   }
   .an-controls {
-    margin: 16px 0 12px;
+    margin: 0 0 12px;
     gap: 10px;
   }
 }
@@ -276,14 +261,5 @@
   }
   .an-secondary small {
     display: none;
-  }
-  .an-tabs {
-    gap: 18px;
-  }
-  .an-tabs a {
-    font-size: 13px;
-  }
-  .an-criteria {
-    font-size: 13px;
   }
 }

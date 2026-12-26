@@ -1,13 +1,16 @@
 import { ChevronDown, ExternalLink, Network, Search } from "lucide-react";
-import { useContext, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { SelectField } from "../../components/ui/select-field";
 import { AdminNavigation } from "./admin-navigation";
 import { quantity, useBigNetworks } from "./admin-insights";
 import { fmtDateTime, fmtDateTimeParts } from "./dates";
+import { Head, Segments } from "./kit/parts";
+import { ReportHelp } from "./report-ui";
 import {
   findNetworks,
+  networkSummary,
   type NetworkRow,
   type NetworkSort,
   type NetworkReport,
@@ -25,12 +28,7 @@ export default function BigNetworks() {
     view === "accounts" || (!view && !data?.kaatas.length && !!data?.accounts.length);
   return (
     <div className="ai-report">
-      <header className="ai-heading">
-        <div>
-          <h1>Big networks</h1>
-          <p>Large kaatas, fast-growing teams and accounts connected to many books.</p>
-        </div>
-      </header>
+      <Head title="Big networks" />
       {report.isPending && (
         <div role="status" className="space-y-5">
           <span className="sr-only">Loading networks…</span>
@@ -50,7 +48,7 @@ export default function BigNetworks() {
       )}
       {data && (
         <>
-          <nav className="an-tabs" aria-label="Network type">
+          <nav className="report-tabs an-tabs" aria-label="Network type">
             <a href="#big-networks?view=kaatas" aria-current={!accounts ? "page" : undefined}>
               Kaatas <span>{fmtInt(data.kaatas.length)}</span>
             </a>
@@ -68,11 +66,21 @@ export default function BigNetworks() {
 function Watchlist({ accounts, report }: { accounts: boolean; report: NetworkReport }) {
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<NetworkSort>("size");
+  const [growth, setGrowth] = useState<"all" | "fast">("all");
   const [limit, setLimit] = useState(25);
   const [open, setOpen] = useState<string>();
   const { thresholds: t } = report;
   const rows = accounts ? report.accounts : report.kaatas;
-  const filtered = findNetworks(rows, search, sort);
+  const summary = useMemo(() => networkSummary(report), [report]);
+  const filtered = useMemo(
+    () =>
+      findNetworks(
+        growth === "fast" ? rows.filter((row) => row.joins >= t.joins) : rows,
+        search,
+        sort,
+      ),
+    [growth, rows, search, sort, t.joins],
+  );
   const options = accounts
     ? [
         { value: "size", label: "Most kaatas" },
@@ -88,24 +96,29 @@ function Watchlist({ accounts, report }: { accounts: boolean; report: NetworkRep
     (size, row) => Math.max(size, "members" in row ? row.members : row.kaatas),
     1,
   );
+  function resetRows() {
+    setOpen(undefined);
+    setLimit(25);
+  }
   return (
     <section
       className="an-results"
       aria-label={accounts ? "Large accounts" : "Large and growing kaatas"}
     >
-      <p className="an-criteria">
-        {accounts ? (
-          <>
-            Accounts in <b>{t.kaatas} or more kaatas</b>, or owners of at least two kaatas with{" "}
-            <b>{t.collaborators} or more distinct collaborators</b> across them.
-          </>
-        ) : (
-          <>
-            Kaatas with <b>{t.members} or more members</b> or <b>{t.joins} or more new members</b>{" "}
-            in the last {t.days} days.
-          </>
-        )}
-      </p>
+      {!accounts && !!rows.length && (
+        <Segments
+          label="Kaata growth"
+          value={growth}
+          options={[
+            { value: "all", label: "All matches", count: summary.books },
+            { value: "fast", label: "Fast growth", count: summary.growing },
+          ]}
+          onChange={(value) => {
+            setGrowth(value);
+            resetRows();
+          }}
+        />
+      )}
       {(!!rows.length || search) && (
         <div className="an-controls">
           <label>
@@ -117,8 +130,7 @@ function Watchlist({ accounts, report }: { accounts: boolean; report: NetworkRep
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);
-                setOpen(undefined);
-                setLimit(25);
+                resetRows();
               }}
             />
           </label>
@@ -129,8 +141,7 @@ function Watchlist({ accounts, report }: { accounts: boolean; report: NetworkRep
             options={options}
             onValueChange={(value) => {
               setSort(value as NetworkSort);
-              setLimit(25);
-              setOpen(undefined);
+              resetRows();
             }}
           />
         </div>
@@ -157,6 +168,17 @@ function Watchlist({ accounts, report }: { accounts: boolean; report: NetworkRep
               />
             );
           })}
+          <div className="an-footer">
+            <p role="status">
+              Showing {fmtInt(Math.min(filtered.length, limit))} of{" "}
+              {quantity(filtered.length, accounts ? "account" : "kaata")}
+            </p>
+            {filtered.length > limit && (
+              <Button variant="outline" onClick={() => setLimit(limit + 25)}>
+                Show more
+              </Button>
+            )}
+          </div>
         </div>
       ) : (
         <div className="ai-empty an-empty">
@@ -170,24 +192,42 @@ function Watchlist({ accounts, report }: { accounts: boolean; report: NetworkRep
             </>
           ) : (
             <>
-              <h2>No {accounts ? "accounts" : "kaatas"} meet these thresholds</h2>
-              <p>New matches appear here automatically.</p>
+              <h2>
+                {growth === "fast"
+                  ? "No kaatas gained enough members"
+                  : `No ${accounts ? "accounts" : "kaatas"} meet these thresholds`}
+              </h2>
+              {growth === "fast" && (
+                <p>
+                  Fast growth starts at {t.joins} new members in {t.days} days.
+                </p>
+              )}
             </>
           )}
         </div>
       )}
-      {filtered.length > limit && (
-        <Button variant="outline" onClick={() => setLimit(limit + 25)}>
-          Show more ({fmtInt(filtered.length - limit)} left)
-        </Button>
-      )}
-      <p className="an-note">
-        {accounts
-          ? "Each collaborator is counted once across the kaatas an account owns."
-          : "Only current members count. New members exclude the owner."}{" "}
-        Pending invitations, archived kaatas and test data are excluded. These thresholds never
-        limit membership.
-      </p>
+      <ReportHelp title="Which networks qualify?">
+        <p>
+          {accounts ? (
+            <>
+              Accounts in <b>{t.kaatas} or more kaatas</b>, or owners of at least two kaatas with{" "}
+              <b>{t.collaborators} or more distinct collaborators</b> across them.
+            </>
+          ) : (
+            <>
+              Kaatas with <b>{t.members} or more members</b> or <b>{t.joins} or more new members</b>{" "}
+              in the last {t.days} days.
+            </>
+          )}
+        </p>
+        <p className="mt-1">
+          {accounts
+            ? "Each collaborator is counted once across the kaatas an account owns."
+            : "Only current members count. New members exclude the owner."}{" "}
+          Pending invitations, archived kaatas and test data are excluded. These thresholds never
+          limit membership.
+        </p>
+      </ReportHelp>
     </section>
   );
 }
@@ -315,7 +355,7 @@ function NetworkItem({
                     : "No recent join recorded"}
                 </p>
               </div>
-              <a href={"#users?account=" + ownerID + (book ? "" : "&from=accounts")}>
+              <a href={"#users?account=" + ownerID + "&from=" + (book ? "kaatas" : "accounts")}>
                 {book ? "View owner" : "View account"} <ExternalLink size={14} aria-hidden />
               </a>
             </div>

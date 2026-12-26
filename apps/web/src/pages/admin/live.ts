@@ -51,6 +51,7 @@ const TOPICS: Record<string, readonly string[]> = {
   "day-comparison": ["people"],
   growth: ["people"],
   users: ["people", "ledger", "money"],
+  directory: ["people", "ledger", "outreach"],
   "web-usage": ["people"],
   "feature-usage": ["ledger"],
   "product-usage": ["ledger", "customers", "money"],
@@ -139,7 +140,7 @@ export function liveRefreshDelay(
     // As long as the server keeps its own answer (internal/admin/cache.go):
     // asking sooner brings the same one back.
     const reuse =
-      kind === "users" || kind === "outreach" || kind === "product-usage" || isInsight(kind)
+      kind === "users" || kind === "directory" || kind === "outreach" || kind === "product-usage" || isInsight(kind)
         ? 30_000
         : kind === "stats" || kind === "growth" || kind === "today"
           ? 15_000

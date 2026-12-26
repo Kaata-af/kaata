@@ -26,6 +26,7 @@ var cachedReads = map[string]time.Duration{
 	"/v1/admin/links":             10 * time.Second,
 	"/v1/admin/product-usage":     30 * time.Second,
 	"/v1/admin/users":             30 * time.Second,
+	"/v1/admin/directory":         30 * time.Second,
 	"/v1/admin/outreach":          30 * time.Second,
 	"/v1/admin/day-comparison":    30 * time.Second,
 	"/v1/admin/web-usage":         30 * time.Second,

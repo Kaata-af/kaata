@@ -1,8 +1,9 @@
-﻿import { AreaChart, BarChart, Metric, ProgressBar, Text, type Color } from "@tremor/react";
+import { BarChart, ProgressBar, type Color } from "@tremor/react";
 import { format, parseISO } from "date-fns";
 import { useQueryClient } from "@tanstack/react-query";
-import { memo, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { SelectField } from "../../components/ui/select-field";
+import { memo, useContext, useEffect, useRef, useState } from "react";
+import { ArrowRight } from "lucide-react";
+import { AdminNavigation } from "./admin-navigation";
 import { comparisonSelection } from "./DayComparison";
 import {
   dayComparisonQuery,
@@ -14,7 +15,7 @@ import {
   type Growth,
   type Stats,
 } from "./api";
-import { C, Card, ErrorCard, SkeletonCard, fmtInt, fmtPct } from "./ui";
+import { Card, ErrorCard, SkeletonCard, fmtInt, fmtPct } from "./ui";
 import { DashboardHighlights } from "./DashboardHighlights";
 import { WeeklyGrowthCard } from "./WeeklyGrowthCard";
 import { ActivityInsights, RecentInstalls, type ActivityView } from "./ActivityInsights";
@@ -23,11 +24,14 @@ import { UserGoalCard } from "./UserGoalCard";
 import { WebUsageSection } from "./WebUsageCard";
 import { FeatureUsageSection } from "./FeatureUsageCard";
 import { hasRecognizedDeviceCounts } from "./hourly-activity";
+import { TimeChart } from "./kit/chart";
+import { Head } from "./kit/parts";
+import { ReportFigures, ReportHelp, reportShade } from "./report-ui";
 
 export { WebAccounts } from "./WebUsageCard";
 
 const reports = [
-  ["activity", "Activity"],
+  ["activity", "App activity"],
   ["summary", "Summary"],
   ["growth", "Growth"],
   ["devices", "Devices"],
@@ -42,44 +46,22 @@ export function overviewReport(hash: string): Report {
   return reports.find(([id]) => id === report)?.[0] ?? "activity";
 }
 
-function subscribeToHash(notify: () => void) {
-  window.addEventListener("hashchange", notify);
-  return () => window.removeEventListener("hashchange", notify);
-}
-
 export function Overview() {
-  const report = useSyncExternalStore(
-    subscribeToHash,
-    () => overviewReport(window.location.hash),
-    () => "activity" as const,
-  );
+  const report = overviewReport(useContext(AdminNavigation)?.hash ?? "");
   return (
-    <div className="min-w-0 max-w-full">
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-2 sm:mb-0">
-        <h1>Overview</h1>
-        <SelectField
-          className="h-10 w-36 sm:hidden"
-          aria-label="Report"
-          value={report}
-          options={reports.map(([id, label]) => ({ value: id, label }))}
-          onValueChange={(next) => {
-            window.location.hash = next === "activity" ? "overview" : "overview?report=" + next;
-          }}
-        />
-      </div>
-      <nav className="mb-6 mt-4 hidden gap-6 border-b sm:flex" aria-label="Overview reports">
+    <div className="ka-stack">
+      <Head title="Activity" />
+      <nav className="report-tabs" aria-label="Activity reports">
         {reports.map(([id, label]) => (
           <a
             key={id}
             href={id === "activity" ? "#overview" : `#overview?report=${id}`}
             aria-current={id === report ? "page" : undefined}
-            className={`-mb-px flex min-h-10 items-center border-b-2 px-1 text-[13px] font-medium transition-colors focus-visible:outline-neutral-600 ${id === report ? "border-neutral-900 text-neutral-900" : "border-transparent text-neutral-600 hover:text-neutral-900"}`}
           >
             {label}
           </a>
         ))}
       </nav>
-      {report === "activity" && <DashboardHighlights />}
       <OverviewReport report={report} />
     </div>
   );
@@ -92,7 +74,14 @@ export function OverviewReport({ report }: { report: Report }) {
     case "activity":
       return <ActivityReport />;
     case "features":
-      return <FeatureUsageSection />;
+      return (
+        <div className="ka-stack">
+          <FeatureUsageSection />
+          <a href="#product-usage" className="ka-btn w-fit">
+            Find customers by product usage <ArrowRight aria-hidden />
+          </a>
+        </div>
+      );
     case "growth":
       return <GrowthReport />;
     default:
@@ -127,29 +116,41 @@ const ActivityReport = memo(function ActivityReport() {
   }, [client, token, ready]);
 
   return (
-    <ActivityInsights
-      stats={stats.data}
-      view={activityView}
-      range={dailyStats ? days : hours}
-      pending={stats.isPending}
-      error={stats.isError}
-      fetching={stats.isFetching}
-      onView={(view) => {
-        if (view === "profile" && hours === 24) setHours(168);
-        setActivityView(view);
-      }}
-      onRange={(points) => (dailyStats ? setDays(points) : setHours(points))}
-      onRetry={() => void stats.refetch({ cancelRefetch: false })}
-      dailyChart={
-        stats.data ? (
-          <ActivityChart
-            series={stats.data.series}
-            points={stats.data.points}
-            activity_timezone_since={stats.data.activity_timezone_since}
-          />
-        ) : null
-      }
-    />
+    <div className="ka-stack">
+      {stats.data && activityView !== "compare" && (
+        <ReportFigures
+          label="Active app installs"
+          figures={[
+            { label: "Today", value: fmtInt(stats.data.dau), detail: "Since Kabul midnight" },
+            { label: "Last 7 days", value: fmtInt(stats.data.wau), detail: "Including today" },
+            { label: "Last 30 days", value: fmtInt(stats.data.mau), detail: "Including today" },
+          ]}
+        />
+      )}
+      <ActivityInsights
+        stats={stats.data}
+        view={activityView}
+        range={dailyStats ? days : hours}
+        pending={stats.isPending}
+        error={stats.isError}
+        fetching={stats.isFetching}
+        onView={(view) => {
+          if (view === "profile" && hours === 24) setHours(168);
+          setActivityView(view);
+        }}
+        onRange={(points) => (dailyStats ? setDays(points) : setHours(points))}
+        onRetry={() => void stats.refetch({ cancelRefetch: false })}
+        dailyChart={
+          stats.data ? (
+            <ActivityChart
+              series={stats.data.series}
+              points={stats.data.points}
+              activity_timezone_since={stats.data.activity_timezone_since}
+            />
+          ) : null
+        }
+      />
+    </div>
   );
 });
 
@@ -182,11 +183,10 @@ function StatsReport({ report }: { report: "summary" | "devices" | "web" }) {
           <RecentInstalls stats={stats.data} />
         </>
       ) : (
-        <>
-          <UserGoalCard stats={stats.data} />
-          <KpiStrip stats={stats.data} />
-        </>
+        <KpiStrip stats={stats.data} />
       )}
+      {report === "summary" && <DashboardHighlights />}
+      {report === "summary" && stats.data && <UserGoalCard stats={stats.data} />}
     </div>
   );
 }
@@ -239,48 +239,22 @@ function GrowthReport() {
 
 function KpiStrip({ stats: s }: { stats: Stats }) {
   return (
-    <div className="min-w-0">
-      <div className="grid min-w-0 grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-5">
-        <Kpi
-          label="Active app installs today"
-          value={fmtInt(s.dau)}
-          sub="DAU · since Kabul midnight"
-          headline
-        />
-        <Kpi
-          label="Active app installs · 7 days"
-          value={fmtInt(s.wau)}
-          sub="WAU · today + previous 6 days"
-        />
-        <Kpi
-          label="Active app installs · 30 days"
-          value={fmtInt(s.mau)}
-          sub="MAU · today + previous 29 days"
-        />
-        <Kpi
-          label="Daily share of MAU"
-          value={fmtPct(s.dau, s.mau)}
-          sub="Active today ÷ active in 30 days"
-        />
-        <Kpi label="Total entries" value={fmtInt(s.entries_sum)} sub="All-time reported entries" />
-      </div>
-      <p className="mt-3 text-xs leading-relaxed text-brand-sub">
+    <div>
+      <ReportFigures
+        label="Activity summary"
+        figures={[
+          { label: "Active today", value: fmtInt(s.dau), detail: "Since Kabul midnight" },
+          { label: "Active · 7 days", value: fmtInt(s.wau), detail: "Including today" },
+          { label: "Active · 30 days", value: fmtInt(s.mau), detail: "Including today" },
+          { label: "Daily share of MAU", value: fmtPct(s.dau, s.mau), detail: "Today ÷ 30 days" },
+          { label: "Entries", value: fmtInt(s.entries_sum), detail: "All-time reported" },
+        ]}
+      />
+      <ReportHelp title="How activity is counted">
         Activity counts distinct app installs that checked in, including people who only opened the
         app. Each install counts once per period. Operator and test devices are left out.
-      </p>
+      </ReportHelp>
     </div>
-  );
-}
-
-function Kpi(props: { label: string; value: string; sub: string; headline?: boolean }) {
-  return (
-    <Card className={`min-w-0 ${props.headline ? "col-span-2 lg:col-span-1" : ""}`}>
-      <Text className="text-xs font-medium text-brand-sub">{props.label}</Text>
-      <Metric className="mt-1.5 break-words text-2xl tabular-nums text-brand-ink [overflow-wrap:anywhere] sm:mt-2 sm:text-3xl">
-        {props.value}
-      </Metric>
-      <p className="mt-1.5 text-xs leading-5 text-brand-sub sm:mt-2">{props.sub}</p>
-    </Card>
   );
 }
 
@@ -301,13 +275,8 @@ const ActivityChart = memo(function ActivityChart(
     (p) =>
       p.active > 0 || (showRecognizedDevices ? (p.first_recognized_devices ?? 0) : p.installs) > 0,
   );
-  const data = s.series.map((p) => ({
-    date: dateLabel(p.t),
-    "Active app installs": p.active,
-    [acquisition]: showRecognizedDevices ? (p.first_recognized_devices ?? null) : p.installs,
-  }));
   return (
-    <div className="min-w-0 max-w-full">
+    <div className="report-activity-chart min-w-0 max-w-full">
       {!hasData ? (
         <div className="flex min-h-44 flex-col items-center justify-center gap-2 py-5 text-center sm:min-h-64">
           <p className="text-sm font-medium text-brand-sub">No activity in these {s.points} days</p>
@@ -318,31 +287,33 @@ const ActivityChart = memo(function ActivityChart(
           </p>
         </div>
       ) : (
-        <AreaChart
-          className="h-56 min-w-0 max-w-full sm:h-64"
-          data={data}
-          index="date"
-          categories={["Active app installs", acquisition]}
-          colors={[C.blue, C.teal]}
-          curveType="monotone"
-          allowDecimals={false}
-          valueFormatter={(v) => v.toLocaleString()}
-          yAxisWidth={44}
-          showAnimation={false}
+        <TimeChart
+          label="Daily app activity"
+          points={s.series.map((p) => dateLabel(p.t))}
+          series={[
+            { label: "Active app installs", values: s.series.map((p) => p.active) },
+            {
+              label: acquisition,
+              values: s.series.map((p) =>
+                showRecognizedDevices ? (p.first_recognized_devices ?? null) : p.installs,
+              ),
+              tone: "gray",
+              dashed: true,
+            },
+          ]}
+          partial
         />
       )}
-      <details className="mt-4 text-xs leading-relaxed text-brand-sub">
-        <summary className="cursor-pointer py-1">
-          Today is still in progress. How are installs counted?
-        </summary>
-        Each install counts once per day, even if it checks in multiple times.
+      <ReportHelp title="How app installs are counted">
+        Today is still in progress. Each install counts once per day, even if it checks in multiple
+        times.
         {showRecognizedDevices
           ? " First recognized devices count once, on the Kabul date their earliest identified setup reached the server."
           : " App setups include reinstalls and resets."}
         {s.activity_timezone_since
           ? ` Activity and app setups before ${s.activity_timezone_since} keep their UTC dates. Later dates use Kabul.`
           : " Earlier activity and app setup history may use UTC dates."}
-      </details>
+      </ReportHelp>
     </div>
   );
 });
@@ -360,7 +331,7 @@ function GrowthAccountingCard({ growth }: { growth: Growth | null }) {
   }));
   return (
     <Card
-      title="Weekly activity"
+      title="Weekly growth sources"
       sub={`New, returning, and inactive installs · ${weeks.length || 11} completed weeks`}
     >
       {!hasData ? (
@@ -375,7 +346,7 @@ function GrowthAccountingCard({ growth }: { growth: Growth | null }) {
           data={data}
           index="week"
           categories={["Retained", "New", "Reactivated", "Churned"]}
-          colors={[C.blue, C.green, C.teal, C.red]}
+          colors={[reportShade.ink, reportShade.middle, reportShade.light, reportShade.dark]}
           stack
           autoMinValue
           allowDecimals={false}
@@ -384,10 +355,10 @@ function GrowthAccountingCard({ growth }: { growth: Growth | null }) {
           showAnimation={false}
         />
       )}
-      <p className="mt-3 text-xs leading-relaxed text-brand-sub">
+      <ReportHelp title="How weekly growth is counted">
         Retained: active in consecutive weeks. Reactivated: returned after a gap. Churned: active
         the week before, then absent. The current week is excluded.
-      </p>
+      </ReportHelp>
     </Card>
   );
 }
@@ -406,13 +377,13 @@ function AdoptionCard({ growth, stats }: { growth: Growth | null; stats: Stats }
             label="Signed in"
             n={a.signed_in}
             total={stats.installs_total}
-            color={C.blue}
+            color={reportShade.ink}
           />
           <AdoptionRow
             label="Sent a share"
             n={a.with_shares}
             total={stats.installs_total}
-            color={C.green}
+            color={reportShade.dark}
           />
           <div className="min-w-0 border-t border-brand-border pt-4">
             <div className="min-w-0">

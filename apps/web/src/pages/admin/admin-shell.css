@@ -7,6 +7,7 @@
   width: 100%;
   color: #171717;
   background: white;
+  color-scheme: only light;
 }
 /* Pages set their own spacing between blocks. */
 .ka-stack {
@@ -133,7 +134,7 @@
   outline: none;
 }
 .ka-admin > main h1 {
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.28;
@@ -175,7 +176,7 @@ html:has(.ka-admin dialog[open]) {
 .ka-admin-nav {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 10px;
   height: 100%;
   padding: 16px 12px;
   background: var(--desk-panel);
@@ -194,7 +195,7 @@ html:has(.ka-admin dialog[open]) {
   margin: -3px;
 }
 .ka-admin-nav h2 {
-  margin: 22px 10px 6px;
+  margin: 16px 10px 4px;
   color: #737373;
   font-size: 13px;
   font-weight: 500;
@@ -229,6 +230,166 @@ html:has(.ka-admin dialog[open]) {
   color: #111;
   font-weight: 600;
 }
+.ka-admin-nav > .ka-admin-search-trigger {
+  min-height: 36px;
+  margin: 3px 0 0;
+  border: 1px solid var(--ka-line);
+  background: white;
+}
+.ka-admin-search-trigger kbd {
+  margin-inline-start: auto;
+  color: #737373;
+  font-size: 11px;
+  font-family: inherit;
+}
+.ka-admin-command {
+  --command-divider: var(--ka-line);
+}
+.ka-dialog:has(.ka-admin-command) {
+  --ka-dialog: 560px;
+}
+.ka-admin-command-input {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 16px 0;
+  padding: 0 12px;
+  min-height: 44px;
+  color: var(--neutral-600);
+  border: 1px solid var(--command-divider);
+  border-radius: 8px;
+}
+.ka-admin-command-input:focus-within {
+  border-color: var(--neutral-500);
+}
+.ka-admin-command-input input {
+  min-width: 0;
+  width: 100%;
+  outline: none;
+  color: var(--ka-ink);
+  font-size: 16px;
+}
+.ka-admin-command svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+}
+.ka-admin-command-results {
+  max-height: min(50dvh, 380px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+}
+.ka-admin-command-results:empty {
+  padding: 0;
+}
+.ka-admin-command-option {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 11px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.ka-admin-command-option[aria-selected="true"],
+.ka-admin-command-option:hover {
+  background: var(--neutral-100);
+}
+.ka-admin-command-option > span {
+  min-width: 0;
+  flex: 1;
+  font-size: 14px;
+  font-weight: 500;
+}
+.ka-admin-command-option small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--neutral-600);
+  font-size: 12px;
+  font-weight: 400;
+}
+.ka-admin-command-option > svg {
+  color: var(--neutral-500);
+}
+.ka-admin-command-status {
+  padding: 10px 16px 16px;
+  color: var(--neutral-600);
+  font-size: 13px;
+}
+.ka-admin-template-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.ka-admin-template-layout > [role] {
+  grid-column: 1 / -1;
+}
+.ka-admin-setting {
+  border: 1px solid var(--ka-line);
+  border-radius: 12px;
+  min-width: 0;
+  overflow: hidden;
+}
+.ka-admin-setting header {
+  padding: 16px 16px 0;
+}
+.ka-admin-setting h2 {
+  font-size: 16px;
+  font-weight: 600;
+}
+.ka-admin-setting header p {
+  margin-block-start: 4px;
+  color: var(--neutral-600);
+  font-size: 13px;
+}
+.ka-admin-setting-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 16px;
+  font-size: 14px;
+}
+.ka-admin-setting-fields > label {
+  font-weight: 500;
+}
+.ka-admin-setting-fields .ka-segments {
+  justify-self: start;
+  margin-block: 4px;
+}
+.ka-admin-setting-fields code {
+  display: inline-block;
+  margin-inline-start: 4px;
+}
+.ka-admin-setting footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px;
+  border-block-start: 1px solid var(--ka-line);
+  background: var(--neutral-50);
+}
+.ka-admin-template-preview {
+  margin-block-start: 8px;
+  padding: 12px;
+  border: 1px solid var(--ka-line);
+  border-radius: 8px;
+  background: var(--neutral-50);
+}
+.ka-admin-template-preview h3 {
+  margin-block-end: 8px;
+  color: var(--neutral-600);
+  font-size: 12px;
+  font-weight: 500;
+}
+.ka-admin-template-preview p {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 .ka-admin-back {
   display: inline-flex;
   align-items: center;
@@ -247,6 +408,7 @@ html:has(.ka-admin dialog[open]) {
     grid-template-columns: 232px minmax(0, 1fr);
     gap: 8px;
     padding: 8px;
+    height: 100dvh;
     background: var(--desk);
   }
   .ka-admin > aside {
@@ -269,8 +431,22 @@ html:has(.ka-admin dialog[open]) {
   }
   .ka-admin > main {
     max-width: none;
-    padding: 28px max(24px, calc((100% - 1232px) / 2)) 40px;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    padding: 24px max(24px, calc((100% - 1232px) / 2)) 36px;
     border-radius: 12px;
     background: white;
+  }
+  .ka-admin-template-layout {
+    grid-template-columns: minmax(0, 2fr) minmax(230px, 1fr);
+  }
+}
+@media print {
+  .ka-admin,
+  .ka-admin > main {
+    height: auto;
+    overflow: visible;
   }
 }

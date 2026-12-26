@@ -9,11 +9,19 @@ import {
   hourlyTimeline,
   type HourlyPeak,
 } from "./hourly-activity";
-import { C, Card, ErrorCard, fmtInt } from "./ui";
+import { Card, ErrorCard, fmtInt } from "./ui";
 import { DayComparison } from "./DayComparison";
 import { platformLabel } from "./platforms";
+import { Segments } from "./kit/parts";
+import { ReportHelp, reportShade } from "./report-ui";
 
 export type ActivityView = "hour" | "day" | "profile" | "compare";
+const views = [
+  { value: "day", label: "Daily" },
+  { value: "compare", label: "Compare days" },
+  { value: "hour", label: "Hourly" },
+  { value: "profile", label: "Busy hours" },
+] as const;
 
 function rangeLabel(points: number, view: ActivityView): string {
   return view === "day"
@@ -51,24 +59,12 @@ export function ActivityInsights(props: {
           : `Last ${reportedRange} · ${props.view === "day" ? "Kabul reporting calendar" : "Kabul time (UTC+04:30)"}`
       }
       action={
-        <div
-          className="grid grid-cols-2 rounded-lg bg-neutral-100 p-1 sm:inline-flex"
-          role="group"
-          aria-label="Activity view"
-        >
-          {(
-            [
-              ["day", "Daily"],
-              ["compare", "Compare days"],
-              ["hour", "Hourly"],
-              ["profile", "Busy hours"],
-            ] as const
-          ).map(([view, label]) => (
-            <Choice key={view} selected={props.view === view} onClick={() => props.onView(view)}>
-              {label}
-            </Choice>
-          ))}
-        </div>
+        <Segments
+          label="Activity view"
+          value={props.view}
+          options={views}
+          onChange={props.onView}
+        />
       }
     >
       {props.view === "compare" ? (
@@ -93,21 +89,12 @@ export function ActivityInsights(props: {
                 <span className="sr-only">{refreshing ? "Updating chart" : ""}</span>
               </span>
             </p>
-            <div
-              className="inline-flex max-w-full rounded-lg bg-neutral-100 p-1"
-              role="group"
-              aria-label="Activity date range"
-            >
-              {ranges.map((points) => (
-                <Choice
-                  key={points}
-                  selected={props.range === points}
-                  onClick={() => props.onRange(points)}
-                >
-                  {rangeLabel(points, props.view)}
-                </Choice>
-              ))}
-            </div>
+            <Segments
+              label="Activity date range"
+              value={props.range}
+              options={ranges.map((value) => ({ value, label: rangeLabel(value, props.view) }))}
+              onChange={props.onRange}
+            />
           </div>
           {props.error && props.stats && (
             <ErrorCard
@@ -127,19 +114,6 @@ export function ActivityInsights(props: {
         </>
       )}
     </Card>
-  );
-}
-
-function Choice(props: { selected: boolean; onClick(): void; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      aria-pressed={props.selected}
-      onClick={props.onClick}
-      className={`min-h-10 rounded-md px-3 py-1.5 text-xs font-medium sm:min-h-8 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-primary ${props.selected ? "bg-white text-neutral-950 shadow-sm" : "text-brand-sub hover:text-brand-ink"}`}
-    >
-      {props.children}
-    </button>
   );
 }
 
@@ -208,7 +182,7 @@ const HourlyChart = memo(function HourlyChart({
           data={data}
           index="time"
           categories={["Active app installs", acquisition]}
-          colors={[C.blue, C.teal]}
+          colors={[reportShade.ink, reportShade.middle]}
           allowDecimals
           valueFormatter={average}
           yAxisWidth={44}
@@ -222,7 +196,7 @@ const HourlyChart = memo(function HourlyChart({
           data={data}
           index="time"
           categories={["Active app installs", acquisition]}
-          colors={[C.blue, C.teal]}
+          colors={[reportShade.ink, reportShade.middle]}
           curveType="linear"
           connectNulls={false}
           allowDecimals={false}
@@ -247,21 +221,24 @@ const HourlyChart = memo(function HourlyChart({
           />
         </div>
       ) : null}
-      <p className="mt-3 text-xs leading-relaxed text-brand-sub">
-        {profile
-          ? "Each bar is an average across completed recorded hours, including hours with zero activity. The current hour is excluded."
-          : "Each point covers one Kabul clock hour. The current hour is still in progress. An install counts once per hour it checks in, so hourly activity cannot be summed into unique daily users."}
-      </p>
-      <p className="mt-2 text-xs leading-relaxed text-brand-sub">
-        {stats.hourly_tracking_since
-          ? `Hourly check-in history starts at ${fmtExactDateTime(stats.hourly_tracking_since)}. Earlier or partly recorded hours have no active-install value.`
-          : "The start of hourly tracking is unavailable. Active-install values remain unknown."}{" "}
-        Check-ins show when devices reach the server, including background checks; they do not
-        measure time spent in the app. Operator and test devices are excluded.
-        {showRecognizedDevices
-          ? " First recognized devices count once, at their earliest known setup with an identifier."
-          : " App setups include reinstalls and resets."}
-      </p>
+      <div className="mt-2">
+        <ReportHelp title="How hourly activity is counted">
+          <p>
+            {profile
+              ? "Each bar is an average across completed recorded hours, including hours with zero activity. The current hour is excluded."
+              : "Each point covers one Kabul clock hour. The current hour is still in progress. An install counts once per hour it checks in, so hourly activity cannot be summed into unique daily users."}
+          </p>
+          <p className="mt-2">
+            {stats.hourly_tracking_since
+              ? `Hourly check-in history starts at ${fmtExactDateTime(stats.hourly_tracking_since)}. Earlier or partly recorded hours have no active-install value.`
+              : "The start of hourly tracking is unavailable. Active-install values remain unknown."}{" "}
+            Check-ins include background checks. Operator and test devices are excluded.
+            {showRecognizedDevices
+              ? " First recognized devices count once, at their earliest known setup with an identifier."
+              : " App setups include reinstalls and resets."}
+          </p>
+        </ReportHelp>
+      </div>
     </div>
   );
 });
@@ -313,8 +290,8 @@ function HourlyTooltip({ active, payload }: CustomTooltipProps) {
       {row.partial ? <p className="mt-1 text-brand-sub">Hour in progress</p> : null}
       {(
         [
-          ["Active app installs", C.blue, row.activitySamples],
-          [row.acquisition, C.teal, row.acquisitionSamples],
+          ["Active app installs", reportShade.ink, row.activitySamples],
+          [row.acquisition, reportShade.middle, row.acquisitionSamples],
         ] as const
       ).map(([label, color, samples]) => (
         <div key={label} className="mt-2 flex justify-between gap-4">

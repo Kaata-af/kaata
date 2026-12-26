@@ -47,6 +47,7 @@
 
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, Search } from "lucide-react";
 import { SelectField } from "../../components/ui/select-field";
 import { useToast } from "../../components/Toast";
 import { WhatsAppGlyph } from "../../components/WhatsApp";
@@ -160,8 +161,10 @@ import {
   type PillTone,
   type SessionLanguage,
 } from "./outreach-model";
-import { Card, ErrorCard, PageHeader, SkeletonCard, fmtDateTime, fmtInt, lastSeenInfo } from "./ui";
+import { Head, Segments } from "./kit/parts";
+import { Card, ErrorCard, SkeletonCard, fmtDateTime, fmtInt, lastSeenInfo } from "./ui";
 import { platformsLabel } from "./platforms";
+import "./outreach.css";
 
 // v2 (2026-09-30): "Messaged before" now follows never_messaged, so a v1
 // value is ignored and a tab that held one opens on Prospects like a fresh one.
@@ -173,18 +176,23 @@ const FIELD =
   "min-h-11 min-w-0 w-full max-w-full rounded-lg border border-brand-border bg-white px-3 py-2 text-base text-brand-ink outline-none transition focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/10 md:text-sm";
 const BUTTON =
   "inline-flex min-h-11 min-w-11 max-w-full items-center justify-center gap-2 rounded-lg border border-brand-border bg-white px-3 py-2 text-sm font-medium text-brand-ink transition hover:border-neutral-300 hover:bg-brand-ivory focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40";
-const PRIMARY =
-  "inline-flex min-h-11 max-w-full items-center justify-center gap-2 rounded-lg bg-brand-primary px-4 py-2 text-sm font-medium text-white transition hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40";
 const SMALL_BUTTON =
   "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-brand-border bg-white px-2.5 py-1 text-xs font-medium text-brand-ink transition hover:bg-brand-ivory focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary disabled:cursor-not-allowed disabled:opacity-40 md:min-h-8";
 const CHECKBOX = "h-4 w-4 shrink-0 rounded accent-brand-primary";
 const SMALL_SELECT =
   "min-h-11 min-w-0 w-auto max-w-full rounded-md border border-brand-border bg-white px-2 py-1.5 text-base text-brand-ink focus-visible:outline-brand-primary md:min-h-8 md:text-xs";
 const PAGE_SIZES = [25, 50, 100];
-const WA_BUTTON =
-  "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md bg-[#e8f5ed] px-2.5 py-1 text-xs font-semibold text-[#116b4f] transition hover:bg-[#d7eede] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary disabled:cursor-not-allowed disabled:opacity-40 md:min-h-8";
 const SMALL_PRIMARY =
   "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md bg-brand-primary px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 md:min-h-8";
+const WA_BUTTON = SMALL_PRIMARY;
+const PRIORITY_VIEWS = [
+  { value: "all", label: "All" },
+  { value: "prospects", label: "Prospects" },
+  { value: "to_contact", label: "To contact" },
+  { value: "follow_ups", label: "Follow-ups due" },
+  { value: "pending", label: "Awaiting outcome" },
+] as const;
+const priorityViewIds = new Set<OutreachPreset>(PRIORITY_VIEWS.map(({ value }) => value));
 
 type SelectKey =
   | "kind"
@@ -1091,123 +1099,41 @@ export function Outreach() {
   };
 
   return (
-    <div className="min-w-0 w-full max-w-full">
-      <PageHeader
-        title="Outreach"
-        description="Every number the server knows, what it knows about it, and where the conversation stands."
-      />
+    <div className="min-w-0 space-y-5">
+      <Head title="Outreach">
+        {data && (
+          <button
+            type="button"
+            className="ka-btn"
+            aria-controls="outreach-templates"
+            onClick={() => {
+              const section = document.querySelector<HTMLDetailsElement>("#outreach-templates");
+              if (!section) return;
+              section.open = true;
+              section.scrollIntoView({ block: "start" });
+              section.querySelector("summary")?.focus({ preventScroll: true });
+            }}
+          >
+            Message templates
+          </button>
+        )}
+      </Head>
       {outreach.isPending ? (
-        <SkeletonCard lines={10} />
-      ) : outreach.isError ? (
+        <SkeletonCard lines={6} />
+      ) : outreach.isError && data === null ? (
         <ErrorCard message="Couldn't load outreach." onRetry={() => void outreach.refetch()} />
       ) : data === null ? (
         <Card>
-          <p className="text-sm text-brand-sub">
-            Backend update pending — the Outreach endpoints are not deployed yet.
-          </p>
+          <p className="text-sm text-brand-sub">Outreach is unavailable on this server.</p>
         </Card>
       ) : (
         <>
-          <div className="mb-3 grid min-w-0 grid-cols-2 gap-2 sm:gap-3 md:grid-cols-4 lg:grid-cols-5">
-            <SummaryCard
-              label="All numbers"
-              value={cards.all}
-              sub={`${fmtInt(data.counts.both)} are both`}
-              onClick={() => applyPreset("all")}
-              icon="people"
+          {outreach.isError && (
+            <ErrorCard
+              message="Couldn't refresh outreach. Showing the last directory."
+              onRetry={() => void outreach.refetch()}
             />
-            <SummaryCard
-              label="Prospects"
-              value={cards.prospects}
-              sub="Customer-only · never messaged · valid mobile · AF"
-              onClick={() => applyPreset("prospects")}
-              icon="list"
-            />
-            <SummaryCard
-              label="Awaiting outcome"
-              value={cards.pending}
-              sub="Chat opened, nothing recorded yet"
-              onClick={() => applyPreset("pending")}
-              icon="hourglass"
-            />
-            <SummaryCard
-              label="Shopkeepers"
-              value={cards.shopkeepers}
-              sub="From installs and accounts"
-              onClick={() => applyPreset("shopkeepers")}
-              icon="shop"
-            />
-            <SummaryCard
-              label="Customers"
-              value={cards.customers}
-              sub="From synced books"
-              onClick={() => applyPreset("customers")}
-              icon="book"
-            />
-            <SummaryCard
-              label="Wholesalers"
-              value={cards.wholesalers}
-              sub="In 2+ books or a supplier"
-              onClick={() => applyPreset("wholesalers")}
-              icon="truck"
-            />
-            <SummaryCard
-              label="To contact"
-              value={cards.to_contact}
-              sub="Status New"
-              onClick={() => applyPreset("to_contact")}
-              icon="send"
-            />
-            <SummaryCard
-              label="Follow-ups due"
-              value={cards.follow_ups}
-              sub="Sent 48 h+ ago, no reply"
-              onClick={() => applyPreset("follow_ups")}
-              icon="clock"
-            />
-            <SummaryCard
-              label="Replied"
-              value={cards.replied}
-              sub="Status Replied"
-              onClick={() => applyPreset("replied")}
-              icon="reply"
-            />
-            <SummaryCard
-              label="Installed after contact"
-              value={cards.converted}
-              sub="Install seen after a send"
-              onClick={() => applyView(CONVERTED_FILTERS, DEFAULT_OUTREACH_SORT)}
-              icon="check"
-            />
-          </div>
-          <div
-            className="mb-5 flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-1 text-xs text-brand-muted"
-            aria-label="Pipeline"
-          >
-            <p className="min-w-0 tabular-nums [overflow-wrap:anywhere]">
-              {[
-                ["New", cards.to_contact],
-                ["Sent", cards.sent],
-                ["Replied", cards.replied],
-                ["Interested", cards.interested],
-                ["Installed", cards.installed],
-              ].map(([label, value], index) => (
-                <Fragment key={label}>
-                  {index > 0 ? <span className="mx-1.5 text-neutral-300">→</span> : null}
-                  <span className="font-medium text-brand-ink">{label}</span>{" "}
-                  {fmtInt(Number(value))}
-                </Fragment>
-              ))}
-              <span className="mx-1.5 text-neutral-300">·</span>
-              Declined {fmtInt(cards.declined)}
-              <span className="mx-1.5 text-neutral-300">·</span>
-              Unreachable {fmtInt(cards.unreachable)}
-            </p>
-            <p className="tabular-nums" role="status">
-              Today: {fmtInt(data.counts.opened_today)} opened · {fmtInt(data.counts.sent_today)}{" "}
-              sent · {fmtInt(data.counts.replied_today)} replied
-            </p>
-          </div>
+          )}
           <QueueCard
             next={next}
             openable={openable}
@@ -1225,45 +1151,66 @@ export function Outreach() {
             onOpenAgain={(contact) => void openChat(contact)}
             onCopyPhone={(contact) => void copyText(contact.phone, "Copied")}
           />
-          <section
-            className="min-w-0 w-full max-w-full rounded-xl border border-brand-border bg-white shadow-sm"
-            aria-label="Outreach directory"
-          >
-            <div className="border-b border-brand-faint px-4 pt-5 sm:px-6">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <h2 className="text-base font-semibold text-brand-ink">Numbers</h2>
-                  <p className="mt-1 text-xs leading-5 text-brand-muted">
-                    One row per phone number. Expand a row for everything the database knows.
-                  </p>
-                </div>
-                <span className="rounded-full bg-brand-faint px-3 py-1 text-xs font-medium tabular-nums text-brand-muted">
-                  {fmtInt(contacts.length)} total rows
-                </span>
+          <section className="ka-list" aria-label="Outreach directory">
+            <div className="min-w-0 space-y-3 border-b border-brand-faint px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-semibold text-brand-ink">Numbers</h2>
+                <p className="text-xs tabular-nums text-brand-muted" role="status">
+                  Today · {fmtInt(data.counts.opened_today)} opened ·{" "}
+                  {fmtInt(data.counts.sent_today)} sent · {fmtInt(data.counts.replied_today)}{" "}
+                  replied
+                </p>
               </div>
-              <div
-                className="mt-4 grid min-w-0 grid-cols-2 gap-1 sm:flex sm:flex-wrap"
-                aria-label="Quick views"
-              >
-                {OUTREACH_PRESETS.map((preset) => (
+              <Segments<OutreachPreset | "custom">
+                label="Priority views"
+                value={selectedPreset ?? "custom"}
+                options={PRIORITY_VIEWS.map((view) => ({ ...view, count: cards[view.value] }))}
+                onChange={(preset) => {
+                  if (preset !== "custom") applyPreset(preset);
+                }}
+              />
+              <details className="ka-outreach-more">
+                <summary>
+                  More views <ChevronDown aria-hidden="true" size={15} />
+                </summary>
+                <div
+                  className="flex flex-wrap gap-2 pt-2"
+                  role="group"
+                  aria-label="More outreach views"
+                >
+                  {OUTREACH_PRESETS.filter((preset) => !priorityViewIds.has(preset.id)).map(
+                    (preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className="ka-btn"
+                        data-small
+                        aria-pressed={selectedPreset === preset.id}
+                        data-look={selectedPreset === preset.id ? "primary" : undefined}
+                        title={presetDescription(preset.id, presetSort(preset.id))}
+                        onClick={() => applyPreset(preset.id)}
+                      >
+                        {preset.label}{" "}
+                        <span className="tabular-nums">{fmtInt(cards[preset.id])}</span>
+                      </button>
+                    ),
+                  )}
                   <button
-                    key={preset.id}
-                    onClick={() => applyPreset(preset.id)}
-                    aria-pressed={selectedPreset === preset.id}
-                    title={presetDescription(preset.id, presetSort(preset.id))}
-                    className={`min-h-11 min-w-0 border-b-2 px-2 py-2 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-primary sm:px-3 ${selectedPreset === preset.id ? "border-brand-primary text-brand-ink" : "border-transparent text-brand-muted hover:text-brand-ink"}`}
+                    type="button"
+                    className="ka-btn"
+                    data-small
+                    onClick={() => applyView(CONVERTED_FILTERS, DEFAULT_OUTREACH_SORT)}
                   >
-                    {preset.label}
+                    Installed after contact{" "}
+                    <span className="tabular-nums">{fmtInt(cards.converted)}</span>
                   </button>
-                ))}
-              </div>
+                </div>
+              </details>
             </div>
-            <div className="min-w-0 space-y-3 px-3 py-4 sm:space-y-4 sm:px-6 sm:py-5">
-              <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2 sm:gap-3">
-                <div className="relative min-w-0">
-                  <span className="pointer-events-none absolute left-3 top-3 text-neutral-400">
-                    <Icon name="search" />
-                  </span>
+            <div className="min-w-0 space-y-3 px-4 py-3">
+              <div className="ka-toolbar">
+                <label className="ka-search">
+                  <Search aria-hidden="true" />
                   <input
                     aria-label="Search by name, shop, owner, person, email or phone"
                     type="search"
@@ -1273,11 +1220,11 @@ export function Outreach() {
                       setPage(0);
                     }}
                     placeholder="Search numbers…"
-                    className={`${FIELD} pl-10`}
                   />
-                </div>
+                </label>
                 <button
-                  className={BUTTON}
+                  type="button"
+                  className="ka-btn"
                   aria-expanded={showFilters}
                   aria-controls="outreach-filters"
                   onClick={() => setShowFilters((show) => !show)}
@@ -1294,6 +1241,28 @@ export function Outreach() {
                     className={`hidden sm:block ${showFilters ? "rotate-180" : ""}`}
                   />
                 </button>
+                <details className="ka-outreach-more">
+                  <summary>
+                    Export <ChevronDown aria-hidden="true" size={15} />
+                  </summary>
+                  <div className="ka-outreach-export">
+                    <button className="ka-btn" onClick={exportCsv} disabled={!sorted.length}>
+                      Download CSV
+                    </button>
+                    <button
+                      className="ka-btn"
+                      disabled={!sorted.length}
+                      onClick={() =>
+                        void copyText(
+                          sorted.map((contact) => contact.phone).join("\n"),
+                          `${fmtInt(sorted.length)} numbers copied`,
+                        )
+                      }
+                    >
+                      Copy all visible numbers
+                    </button>
+                  </div>
+                </details>
               </div>
               {/* The order sentence ("Newest tally first.") only while the
                   preset's own order is on screen (2026-09-30). */}
@@ -1460,40 +1429,6 @@ export function Outreach() {
                 </div>
               ) : null}
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-y border-brand-faint bg-brand-ivory px-4 py-3 sm:px-6">
-              <p className="min-w-0 text-xs leading-5 text-brand-muted" role="status">
-                <strong className="font-semibold tabular-nums text-brand-ink">
-                  {fmtInt(sorted.length)} matching numbers
-                </strong>
-                <span className="mx-1.5">·</span>
-                {fmtInt(sorted.filter((c) => c.outreach.status === "new").length)} new
-                <span className="mx-1.5">·</span>
-                {fmtInt(openable)} openable
-                <span className="mx-1.5">·</span>
-                {fmtInt(sorted.filter((c) => c.follow_up_due).length)} follow-ups due
-              </p>
-              <span className="min-w-0 text-xs leading-5 text-brand-muted">
-                WhatsApp and Copy message record "opened" only — record Sent once the message is
-                out.
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 px-4 py-3 sm:px-6">
-              <button className={BUTTON} onClick={exportCsv} disabled={!sorted.length}>
-                Export CSV
-              </button>
-              <button
-                className={BUTTON}
-                disabled={!sorted.length}
-                onClick={() =>
-                  void copyText(
-                    sorted.map((c) => c.phone).join("\n"),
-                    `${fmtInt(sorted.length)} numbers copied`,
-                  )
-                }
-              >
-                Copy all visible numbers
-              </button>
-            </div>
             {selectedPhones.length > 0 ? (
               <div
                 className="flex flex-wrap items-center gap-2 border-t border-brand-faint bg-brand-ivory px-4 py-3 sm:px-6"
@@ -1543,7 +1478,7 @@ export function Outreach() {
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-brand-faint px-4 py-3 sm:px-6">
               <span className="text-xs text-brand-muted">
                 {sorted.length
-                  ? `${currentPage * pageSize + 1}–${Math.min((currentPage + 1) * pageSize, sorted.length)} of ${fmtInt(sorted.length)} visible rows`
+                  ? `${currentPage * pageSize + 1}–${Math.min((currentPage + 1) * pageSize, sorted.length)} of ${fmtInt(sorted.length)} numbers`
                   : "No visible rows"}
               </span>
               <div className="flex min-w-0 max-w-full items-center gap-2">
@@ -1666,18 +1601,19 @@ export function Outreach() {
               </div>
             ) : null}
           </section>
-          <p className="mt-4 text-xs leading-5 text-brand-muted">
-            Customer numbers exist only for kaatas synced while signed in. Follow-up due = sent 48 h
-            ago with no reply. Last seen is a device check-in, not a ledger edit. Validity comes
-            from the numbering plan (libphonenumber); it says nothing about whether the number uses
-            WhatsApp. Prospects = customer-only mobile numbers (the plan's mobile or
-            fixed-or-mobile), status New, never messaged (no send recorded and every opened chat
-            closed as nothing sent), valid, not awaiting an outcome, not skipped today; Afghanistan
-            by default (change the country filter). Open next and Prospects are first contact only.
-            Prospects, Customers and Wholesalers open on the newest tally; a tie goes to the number
-            more books list. A sort you pick holds until you open another view.
-          </p>
-          <div className="mt-6">
+          <details className="ka-outreach-more ka-card px-4 py-3">
+            <summary>
+              How the directory works <ChevronDown aria-hidden="true" size={15} />
+            </summary>
+            <p className="mt-2 text-xs leading-5 text-brand-muted">
+              Customer numbers come from books synced while signed in. A follow-up is due 48 hours
+              after sending a message without a reply. Last seen comes from an app check-in. A valid
+              number follows its country's numbering plan. The Prospects view shows valid
+              customer-only mobile numbers you haven't contacted in the selected country. Prospects,
+              Customers and Wholesalers start with the latest tally.
+            </p>
+          </details>
+          <OutreachSection id="outreach-templates" title="Message templates">
             <TemplatesCard
               settings={settings}
               preview={sorted[0]}
@@ -1686,8 +1622,8 @@ export function Outreach() {
                 setting.mutate({ key, value }, { onSuccess: () => toast.push(message, "success") })
               }
             />
-          </div>
-          <div className="mt-6">
+          </OutreachSection>
+          <OutreachSection title="Excluded sources and synced books">
             <ExclusionsCard
               exclusions={data.exclusions}
               books={data.books}
@@ -1701,10 +1637,36 @@ export function Outreach() {
                 )
               }
             />
-          </div>
+          </OutreachSection>
         </>
       )}
     </div>
+  );
+}
+
+function OutreachSection({
+  id,
+  title,
+  children,
+}: {
+  id?: string;
+  title: string;
+  children: ReactNode;
+}) {
+  const [visited, setVisited] = useState(false);
+  return (
+    <details
+      id={id}
+      className="ka-outreach-section ka-outreach-more ka-card"
+      onToggle={(event) => {
+        if (event.currentTarget.open) setVisited(true);
+      }}
+    >
+      <summary>
+        {title} <ChevronDown aria-hidden="true" size={15} />
+      </summary>
+      {visited && <div className="ka-outreach-section-body">{children}</div>}
+    </details>
   );
 }
 
@@ -1761,9 +1723,7 @@ function QueueCard(props: {
   const nextMessage = props.next ? props.messageFor(props.next) : null;
   return (
     <Card
-      title="Queue"
-      sub="Open next takes the first openable row of the current directory view — first contact only, never a number messaged before. A chat you opened waits below until you record what happened."
-      className="mb-5"
+      title="WhatsApp queue"
       action={
         <div className="flex min-w-0 max-w-full flex-col gap-1">
           <label
@@ -1787,26 +1747,26 @@ function QueueCard(props: {
             />
           </label>
           <p className="text-[11px] leading-4 text-brand-muted">
-            {props.languageSaving
-              ? "Saving…"
-              : "For every number without its own language (set in its details)."}
+            {props.languageSaving ? "Saving…" : "Used when a number has no language override."}
           </p>
         </div>
       }
     >
       <div className="flex min-w-0 flex-wrap items-center gap-3">
         <button
-          className={PRIMARY}
+          type="button"
+          className="ka-btn"
+          data-look="primary"
           onClick={props.onOpenNext}
-          disabled={props.busy}
+          disabled={props.busy || !props.next}
           title={
             props.next
               ? `Records opened for ${props.next.phone}, then opens the chat`
               : "Nothing to open in this view"
           }
         >
-          <Icon name="send" className="text-white" />
-          Open next{props.next ? ` · ${props.next.phone}` : ""}
+          <WhatsAppGlyph className="h-4 w-4 shrink-0" />
+          Open next chat
         </button>
         <p
           className="min-w-0 text-xs leading-5 text-brand-muted [overflow-wrap:anywhere]"
@@ -1815,9 +1775,7 @@ function QueueCard(props: {
           {props.next && nextMessage ? (
             <>
               Next:{" "}
-              <span className="font-medium text-brand-ink" dir="auto">
-                {contactDisplayName(props.next)}
-              </span>
+              <bdi className="font-medium text-brand-ink">{contactDisplayName(props.next)}</bdi>
               {" · "}
               <span dir="ltr" className="font-mono tabular-nums">
                 {props.next.phone}
@@ -1830,7 +1788,7 @@ function QueueCard(props: {
           )}
           <span className="mx-1.5">·</span>
           <span className="tabular-nums">
-            {fmtInt(props.openable)} openable in this view ({props.viewLabel})
+            {fmtInt(props.openable)} ready in {props.viewLabel}
           </span>
           <span className="mx-1.5">·</span>
           <span className="tabular-nums">
@@ -1849,7 +1807,7 @@ function QueueCard(props: {
           <p className="mt-2 text-xs text-brand-muted">No chats awaiting an outcome.</p>
         ) : (
           <ul
-            className="mt-2 grid min-w-0 grid-cols-1 gap-2"
+            className="ka-rows mt-2 overflow-hidden rounded-lg border border-brand-border"
             aria-label="Chats awaiting an outcome"
           >
             {props.pending.map((contact) => {
@@ -1865,17 +1823,11 @@ function QueueCard(props: {
                 ? `opened in ${LANGUAGE_NAMES[openedIn]}${openedIn === message.language ? "" : ` · reopens in ${LANGUAGE_NAMES[message.language]}`}`
                 : LANGUAGE_NAMES[message.language];
               return (
-                <li
-                  key={contact.phone}
-                  className="min-w-0 max-w-full rounded-lg border border-brand-border bg-brand-ivory p-3"
-                >
+                <li key={contact.phone} className="min-w-0 px-3 py-2">
                   <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-                    <span
-                      className="min-w-0 text-sm font-semibold text-brand-ink [overflow-wrap:anywhere]"
-                      dir="auto"
-                    >
+                    <bdi className="min-w-0 text-sm font-semibold text-brand-ink [overflow-wrap:anywhere]">
                       {contactDisplayName(contact)}
-                    </span>
+                    </bdi>
                     <button
                       dir="ltr"
                       className="min-h-11 rounded font-mono text-sm tabular-nums text-brand-ink hover:underline focus-visible:outline-2 focus-visible:outline-brand-primary"
@@ -1931,11 +1883,16 @@ function QueueCard(props: {
           </ul>
         )}
       </div>
-      <p className="mt-4 text-xs leading-5 text-brand-muted">
-        Opening a chat or copying its message records 'opened' only. Skipped numbers return
-        tomorrow. Not-on-WhatsApp and invalid numbers stay out until you press Retry, and return to
-        the queue only if they were never messaged.
-      </p>
+      <details className="ka-outreach-more mt-3">
+        <summary>
+          How the queue works <ChevronDown aria-hidden="true" size={15} />
+        </summary>
+        <p className="mt-1 text-xs leading-5 text-brand-muted">
+          Open next follows the directory order and only opens first contacts. Opening a chat or
+          copying a message records an open. Choose Sent once the message goes out. Skipped numbers
+          return tomorrow. Invalid numbers and numbers without WhatsApp stay out until you retry.
+        </p>
+      </details>
     </Card>
   );
 }
@@ -2509,39 +2466,12 @@ function NumberFilter(props: { label: string; value: number; onChange: (value: n
     </label>
   );
 }
-function SummaryCard(props: {
-  label: string;
-  value: number;
-  sub: string;
-  onClick: () => void;
-  icon: IconName;
-}) {
-  return (
-    <button
-      onClick={props.onClick}
-      className="group min-w-0 rounded-xl border border-brand-border bg-white p-3 text-left transition hover:border-brand-border hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary sm:p-5"
-    >
-      <div className="flex min-w-0 items-start justify-between gap-2">
-        <span className="min-w-0 text-xs font-medium leading-5 text-brand-muted">
-          {props.label}
-        </span>
-        <span className="hidden shrink-0 rounded-lg bg-brand-faint p-2 text-brand-ink sm:block">
-          <Icon name={props.icon} />
-        </span>
-      </div>
-      <div className="mt-2 text-2xl font-semibold tracking-tight tabular-nums text-brand-ink [overflow-wrap:anywhere] sm:text-3xl">
-        {fmtInt(props.value)}
-      </div>
-      <p className="mt-1 text-[11px] leading-5 text-brand-muted">{props.sub}</p>
-    </button>
-  );
-}
 const PILL_TONE: Record<PillTone, string> = {
-  green: "bg-[#e8f5ed] text-[#116b4f]",
-  amber: "bg-[#fff4df] text-[#8c621a]",
+  green: "bg-brand-ink text-white",
+  amber: "border border-brand-border bg-white text-brand-ink",
   gray: "bg-brand-faint text-brand-muted",
-  red: "bg-[#fdecec] text-[#a32d2d]",
-  blue: "bg-[#e8f0fb] text-[#1f4f8f]",
+  red: "border border-brand-border bg-brand-faint text-brand-ink",
+  blue: "bg-brand-faint text-brand-ink",
 };
 // The caption ("AF · mobile" on an invalid-number pill) is the numbering
 // plan's own description; it rides inside the pill so the verdict and its
@@ -2603,7 +2533,7 @@ function PhoneButton(props: { contact: OutreachContact; onCopy: () => void; clas
     <div className={`min-w-0 ${props.className ?? ""}`}>
       <button
         dir="ltr"
-        className="min-h-11 max-w-full truncate rounded font-mono text-sm tabular-nums text-brand-ink hover:underline focus-visible:outline-2 focus-visible:outline-brand-primary"
+        className="min-h-10 max-w-full truncate rounded font-mono text-sm tabular-nums md:min-h-7 text-brand-ink hover:underline focus-visible:outline-2 focus-visible:outline-brand-primary"
         title="Copy number"
         onClick={props.onCopy}
       >
@@ -2818,7 +2748,7 @@ function Signal(props: { contact: OutreachContact; now: number }) {
     // the same line, in parentheses, so it never reads as a tally's time.
     lines.push(
       <span key="seen" className="flex flex-wrap items-center gap-x-1.5">
-        {seen.online ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" /> : null}
+        {seen.online ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand-ink" /> : null}
         <span className="whitespace-nowrap">Seen {seen.label}</span>
         {seenValid ? (
           <time
@@ -2871,7 +2801,7 @@ function Signal(props: { contact: OutreachContact; now: number }) {
 // Phones get their own reading layout; the wide table appears from md up.
 function ContactCards(props: RowProps) {
   return (
-    <div className="grid min-w-0 w-full max-w-full gap-3 border-t border-brand-faint bg-brand-ivory p-3 md:hidden">
+    <div className="grid min-w-0 w-full max-w-full gap-3 border-t border-brand-faint bg-brand-ivory p-3 lg:hidden">
       {props.rows.map((contact) => {
         const open = !!props.expanded[contact.phone];
         const detailsId = `outreach-card-${contact.phone.replace(/\D/g, "")}`;
@@ -2879,7 +2809,7 @@ function ContactCards(props: RowProps) {
         return (
           <article
             key={contact.phone}
-            className="min-w-0 max-w-full rounded-xl border border-brand-border bg-white p-4"
+            className="min-w-0 max-w-full rounded-lg border border-brand-border bg-white p-3"
             aria-label={contactDisplayName(contact)}
           >
             <div className="flex min-w-0 items-start gap-3">
@@ -2892,26 +2822,22 @@ function ContactCards(props: RowProps) {
               />
               <span
                 aria-hidden="true"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-faint text-xs font-semibold text-brand-ink"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-faint text-xs font-semibold text-brand-ink"
               >
                 {contactInitials(contact)}
               </span>
               <div className="min-w-0 flex-1">
                 <button
                   className="max-w-full text-left text-sm font-semibold leading-6 text-brand-ink [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-brand-primary"
-                  dir="auto"
                   aria-expanded={open}
                   aria-controls={detailsId}
                   onClick={() => props.onToggle(contact.phone)}
                 >
-                  {contactDisplayName(contact)}
+                  <bdi>{contactDisplayName(contact)}</bdi>
                 </button>
                 {line2 ? (
-                  <p
-                    className="mt-0.5 text-xs leading-5 text-brand-muted [overflow-wrap:anywhere]"
-                    dir="auto"
-                  >
-                    {line2}
+                  <p className="mt-0.5 text-xs leading-5 text-brand-muted [overflow-wrap:anywhere]">
+                    <bdi>{line2}</bdi>
                   </p>
                 ) : null}
                 <PhoneButton
@@ -2921,17 +2847,17 @@ function ContactCards(props: RowProps) {
                 />
               </div>
             </div>
-            <div className="mt-3 flex min-w-0 flex-wrap items-center gap-2">
+            <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1">
               {contactPills(contact, props.now).map((pill) => (
                 <Pill key={pill.label} tone={pill.tone} caption={pill.caption}>
                   {pill.label}
                 </Pill>
               ))}
             </div>
-            <div className="mt-3 border-y border-brand-faint py-3">
+            <div className="mt-2 border-b border-brand-faint pb-2">
               <Signal contact={contact} now={props.now} />
             </div>
-            <div className="mt-3 grid min-w-0 grid-cols-2 gap-x-3 gap-y-2">
+            <div className="mt-2 grid min-w-0 grid-cols-2 gap-x-3 gap-y-1">
               <div className="col-span-2 min-w-0">
                 <StatusSelect
                   contact={contact}
@@ -2950,7 +2876,7 @@ function ContactCards(props: RowProps) {
                 onChange={() => props.onReplied(contact)}
               />
             </div>
-            <div className="mt-3">
+            <div className="mt-2">
               <RowActions
                 contact={contact}
                 language={messageLanguage(contact, props.settings)}
@@ -2984,13 +2910,12 @@ function ContactCards(props: RowProps) {
 
 const HEADERS: { label: string; key?: OutreachSortKey; className?: string }[] = [
   { label: "Select" },
-  { label: "Person", key: "name", className: "min-w-[240px]" },
-  { label: "Phone", key: "phone" },
+  { label: "Person", key: "name", className: "min-w-[195px]" },
   { label: "Signal", key: "last_seen" },
   { label: "Status" },
   // Room for the checkbox plus "×12 · Oct 11, 2026" on one line (Stamp).
-  { label: "Sent", key: "contacted", className: "min-w-[10rem]" },
-  { label: "Replied", key: "replied", className: "min-w-[8.5rem]" },
+  { label: "Sent", key: "contacted", className: "min-w-[8.75rem]" },
+  { label: "Replied", key: "replied", className: "min-w-[7.5rem]" },
   { label: "Actions" },
   { label: "Details" },
 ];
@@ -3006,12 +2931,12 @@ function ContactsTable(
   // Contain absolutely positioned sr-only labels inside the local scroll area.
   return (
     <div
-      className="relative hidden min-w-0 w-full max-w-full overflow-x-auto overscroll-x-contain focus-visible:outline-2 focus-visible:outline-brand-primary md:block"
+      className="relative hidden min-w-0 w-full max-w-full overflow-x-auto overscroll-x-contain focus-visible:outline-2 focus-visible:outline-brand-primary lg:block"
       role="region"
       aria-label="Scrollable outreach table"
       tabIndex={0}
     >
-      <table className="w-full min-w-[1180px] border-collapse text-left" aria-label="Numbers">
+      <table className="w-full min-w-[970px] border-collapse text-left" aria-label="Numbers">
         <thead>
           <tr className="border-y border-brand-faint bg-brand-ivory">
             {HEADERS.map((column) => (
@@ -3025,7 +2950,7 @@ function ContactsTable(
                       : "ascending"
                     : undefined
                 }
-                className={`px-3 py-3 text-xs font-medium text-brand-muted ${column.className ?? ""}`}
+                className={`px-2.5 py-2 text-xs font-medium text-brand-muted ${column.className ?? ""}`}
               >
                 {column.label === "Select" ? (
                   <input
@@ -3068,7 +2993,7 @@ function ContactsTable(
                 <tr
                   className={`border-b border-brand-faint transition ${open ? "bg-brand-ivory" : "hover:bg-brand-ivory"}`}
                 >
-                  <td className="px-3 py-4 align-top">
+                  <td className="px-2.5 py-2 align-top">
                     <input
                       type="checkbox"
                       aria-label={`Select ${contact.phone}`}
@@ -3077,30 +3002,30 @@ function ContactsTable(
                       onChange={(event) => props.onSelect(contact.phone, event.target.checked)}
                     />
                   </td>
-                  <td className="px-3 py-4 align-top">
+                  <td className="px-2.5 py-2 align-top">
                     <div className="flex items-start gap-3">
                       <span
                         aria-hidden="true"
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-faint text-xs font-semibold text-brand-ink"
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-faint text-xs font-semibold text-brand-ink"
                       >
                         {contactInitials(contact)}
                       </span>
                       <div className="min-w-0">
                         <button
                           className="max-w-[240px] truncate rounded text-left text-sm font-semibold text-brand-ink focus-visible:outline-2 focus-visible:outline-brand-primary"
-                          dir="auto"
                           aria-expanded={open}
                           aria-controls={detailsId}
                           onClick={() => props.onToggle(contact.phone)}
                         >
-                          {contactDisplayName(contact)}
+                          <bdi>{contactDisplayName(contact)}</bdi>
                         </button>
                         {line2 ? (
-                          <p className="max-w-[240px] truncate text-xs text-brand-muted" dir="auto">
-                            {line2}
+                          <p className="max-w-[200px] truncate text-xs text-brand-muted">
+                            <bdi>{line2}</bdi>
                           </p>
                         ) : null}
-                        <div className="mt-1.5 flex max-w-[260px] flex-wrap gap-1">
+                        <PhoneButton contact={contact} onCopy={() => props.onCopyPhone(contact)} />
+                        <div className="mt-1.5 flex max-w-[224px] flex-wrap gap-1">
                           {contactPills(contact, props.now).map((pill) => (
                             <Pill key={pill.label} tone={pill.tone} caption={pill.caption}>
                               {pill.label}
@@ -3110,34 +3035,31 @@ function ContactsTable(
                       </div>
                     </div>
                   </td>
-                  <td className="px-3 py-4 align-top">
-                    <PhoneButton contact={contact} onCopy={() => props.onCopyPhone(contact)} />
-                  </td>
-                  <td className="px-3 py-4 align-top">
+                  <td className="px-2.5 py-2 align-top">
                     <Signal contact={contact} now={props.now} />
                   </td>
-                  <td className="px-3 py-4 align-top">
+                  <td className="px-2.5 py-2 align-top">
                     <StatusSelect
                       contact={contact}
                       disabled={props.saving}
                       onChange={(status) => props.onStatus(contact, status)}
                     />
                   </td>
-                  <td className="px-3 py-4 align-top">
+                  <td className="px-2.5 py-2 align-top">
                     <SentControl
                       contact={contact}
                       disabled={props.saving}
                       onSent={() => props.onSent(contact)}
                     />
                   </td>
-                  <td className="px-3 py-4 align-top">
+                  <td className="px-2.5 py-2 align-top">
                     <RepliedControl
                       contact={contact}
                       disabled={props.saving}
                       onChange={() => props.onReplied(contact)}
                     />
                   </td>
-                  <td className="px-3 py-4 align-top">
+                  <td className="px-2.5 py-2 align-top">
                     <RowActions
                       contact={contact}
                       language={messageLanguage(contact, props.settings)}
@@ -3147,7 +3069,7 @@ function ContactsTable(
                       onRetry={() => props.onRetry(contact)}
                     />
                   </td>
-                  <td className="px-3 py-4 align-top">
+                  <td className="px-2.5 py-2 align-top">
                     <button
                       className="rounded-lg p-2 text-brand-muted hover:bg-brand-faint hover:text-brand-ink focus-visible:outline-2 focus-visible:outline-brand-primary"
                       aria-label={`${open ? "Hide" : "Show"} details for ${contactDisplayName(contact)}`}
@@ -3336,7 +3258,7 @@ function ContactDetails(props: RowProps & { contact: OutreachContact; id: string
             {openedIn ? (
               <p
                 id={`${props.id}-lang-opened`}
-                className="mt-1 text-[11px] leading-4 text-[#8c621a]"
+                className="mt-1 text-[11px] leading-4 text-brand-ink"
               >
                 This chat was opened in {LANGUAGE_NAMES[openedIn]}; a change applies to the next
                 message.
@@ -3690,7 +3612,7 @@ function CustomerBlock(props: {
                           <span
                             key={row.currency}
                             className={
-                              balance > 0 ? "text-[#116b4f]" : balance < 0 ? "text-[#8c621a]" : ""
+                              balance > 0 ? "text-collect-text" : balance < 0 ? "text-pay-ink" : ""
                             }
                           >
                             {rowIndex > 0 ? " / " : ""}

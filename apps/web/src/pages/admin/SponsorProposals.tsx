@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
-import { Button } from "../../components/ui/button";
-import { Input } from "../../components/ui/input";
+import { useDeferredValue, useState, type FormEvent } from "react";
+import { Search } from "lucide-react";
+import { WhatsAppGlyph } from "../../components/WhatsApp";
+import { openWhatsApp } from "../../lib/whatsapp";
 import {
   saveSponsorProposal,
   sponsorProposalsKey,
@@ -11,7 +12,9 @@ import {
   type SponsorProposalStatus,
 } from "./api";
 import { fmtDateTime } from "./dates";
-import { Card, ErrorCard, PageHeader, SkeletonCard } from "./ui";
+import { Dialog, Head, Segments } from "./kit/parts";
+import { ErrorCard, SkeletonCard, fmtInt } from "./ui";
+import "./sponsor-design.css";
 
 const statuses: { value: SponsorProposalStatus; label: string }[] = [
   { value: "new", label: "New" },
@@ -21,8 +24,7 @@ const statuses: { value: SponsorProposalStatus; label: string }[] = [
   { value: "declined", label: "Declined" },
   { value: "archived", label: "Archived" },
 ];
-const selectClass =
-  "h-10 w-full min-w-0 rounded-md border border-input bg-white px-3 text-sm text-brand-ink";
+const PROPOSALS_PAGE_SIZE = 25;
 const amountFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 
 export function selectSponsorProposals(
@@ -59,6 +61,8 @@ export function SponsorProposals() {
   const query = useSponsorProposals();
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
+  const [limit, setLimit] = useState(PROPOSALS_PAGE_SIZE);
+  const deferredSearch = useDeferredValue(search);
   const [review, setReview] = useState<SponsorProposal | null>(null);
   const [notice, setNotice] = useState("");
   const save = useMutation({
@@ -83,147 +87,210 @@ export function SponsorProposals() {
   }
 
   const proposals = query.data?.proposals ?? [];
-  const visible = selectSponsorProposals(proposals, { search, status });
-  const newCount = proposals.filter((proposal) => proposal.status === "new").length;
+  const visible = selectSponsorProposals(proposals, { search: deferredSearch, status });
+  const counts = new Map<SponsorProposalStatus, number>();
+  for (const proposal of proposals) {
+    counts.set(proposal.status, (counts.get(proposal.status) ?? 0) + 1);
+  }
+  function changeStatus(value: string) {
+    setStatus(value);
+    setLimit(PROPOSALS_PAGE_SIZE);
+  }
 
   return (
-    <div className="min-w-0 max-w-full">
-      <PageHeader
-        title="Promotion proposals"
-        description="Review business proposals and price offers, then keep each conversation’s progress here."
-      />
-      <div className="flex min-w-0 flex-col gap-4">
-        {notice ? (
-          <p role="status" className="text-sm font-medium text-emerald-700">
-            {notice}
-          </p>
-        ) : null}
-        {review ? (
-          <ProposalReview
-            key={review.id}
-            proposal={review}
-            busy={save.isPending}
-            saveError={save.error?.message}
-            onClose={() => openReview(null)}
-            onSave={(nextStatus, notes) =>
-              save.mutate({ proposal: review, status: nextStatus, notes })
-            }
-          />
-        ) : null}
-        {query.isPending ? (
-          <SkeletonCard lines={4} />
-        ) : query.isError ? (
-          <ErrorCard
-            message={`Couldn’t load promotion proposals. ${query.error.message}`}
-            onRetry={() => void query.refetch()}
-          />
-        ) : (
-          <Card title="All proposals" sub={`${proposals.length} received · ${newCount} new`}>
-            <div className="mb-4 grid min-w-0 gap-3 sm:grid-cols-2">
-              <label className="min-w-0 space-y-1.5 text-sm font-medium text-brand-ink">
-                <span>Search</span>
-                <Input
-                  type="search"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Business, contact, proposal or price offer"
-                />
-              </label>
-              <label className="min-w-0 space-y-1.5 text-sm font-medium text-brand-ink">
-                <span>Status</span>
-                <select
-                  className={selectClass}
-                  value={status}
-                  onChange={(event) => setStatus(event.target.value)}
-                >
-                  <option value="">All statuses</option>
-                  {statuses.map((item) => (
-                    <option key={item.value} value={item.value}>
-                      {item.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            {visible.length === 0 ? (
-              <p className="text-sm text-brand-muted">
-                {proposals.length === 0
-                  ? "No promotion proposals yet."
-                  : "No proposals match these filters."}
+    <div className="min-w-0 space-y-5">
+      <Head title="Proposals">
+        <a className="ka-btn" href="#sponsorships">
+          Manage banners
+        </a>
+      </Head>
+      {notice && (
+        <p role="status" className="ka-notice" data-tone="plain">
+          {notice}
+        </p>
+      )}
+      {review && (
+        <ProposalReview
+          key={review.id}
+          proposal={review}
+          busy={save.isPending}
+          saveError={save.error?.message}
+          onClose={() => openReview(null)}
+          onSave={(nextStatus, notes) =>
+            save.mutate({ proposal: review, status: nextStatus, notes })
+          }
+        />
+      )}
+      {query.isError && (
+        <ErrorCard
+          message={
+            query.data
+              ? "Couldn’t refresh proposals. Showing the last inbox."
+              : `Couldn’t load promotion proposals. ${query.error.message}`
+          }
+          onRetry={() => void query.refetch()}
+        />
+      )}
+      {query.isPending && <SkeletonCard lines={4} />}
+      {query.data && (
+        <>
+          <div className="flex min-w-0 flex-col gap-3">
+            <Segments<string>
+              label="Proposal status"
+              value={status}
+              options={[
+                { value: "", label: "All", count: proposals.length },
+                ...statuses.map((item) => ({ ...item, count: counts.get(item.value) ?? 0 })),
+              ]}
+              onChange={changeStatus}
+            />
+            <label className="ka-search">
+              <Search aria-hidden="true" />
+              <input
+                type="search"
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setLimit(PROPOSALS_PAGE_SIZE);
+                }}
+                placeholder="Search business, contact or offer"
+                aria-label="Search proposals"
+              />
+            </label>
+          </div>
+          <section
+            className="ka-list"
+            aria-label="Proposal inbox"
+            aria-busy={search !== deferredSearch}
+          >
+            <header className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-border px-4 py-3">
+              <h2 className="text-sm font-semibold text-brand-ink">Proposal inbox</h2>
+              <p className="ka-muted" role="status">
+                {status || deferredSearch
+                  ? `${fmtInt(visible.length)} matching`
+                  : `${fmtInt(proposals.length)} received · ${fmtInt(counts.get("new") ?? 0)} new`}
               </p>
-            ) : (
-              <ul className="divide-y divide-brand-faint">
-                {visible.map((proposal) => (
-                  <li
-                    key={proposal.id}
-                    className="flex min-w-0 flex-wrap items-start justify-between gap-3 py-4 first:pt-0 last:pb-0"
+            </header>
+            {visible.length === 0 ? (
+              <div className="ka-empty">
+                <strong>
+                  {proposals.length === 0
+                    ? "No promotion proposals yet."
+                    : "No proposals match these filters."}
+                </strong>
+                {proposals.length > 0 && (
+                  <button
+                    type="button"
+                    className="ka-btn"
+                    onClick={() => {
+                      setSearch("");
+                      changeStatus("");
+                    }}
                   >
-                    <div className="min-w-0 flex-1 basis-64">
-                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    Clear filters
+                  </button>
+                )}
+              </div>
+            ) : (
+              <ul className="ka-rows">
+                {visible.slice(0, limit).map((proposal) => (
+                  <li key={proposal.id} className="ka-proposal-row">
+                    <div className="min-w-0">
+                      <div className="ka-person-name">
+                        <bdi>{proposal.business_name || "Business name unavailable"}</bdi>
                         <span
-                          dir="auto"
-                          className="min-w-0 text-sm font-semibold text-brand-ink [overflow-wrap:anywhere]"
-                        >
-                          {proposal.business_name || "Business name unavailable"}
-                        </span>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-xs ${proposal.status === "new" ? "bg-amber-50 text-amber-800" : "bg-brand-ivory text-brand-sub"}`}
+                          className="ka-pill"
+                          data-tone={proposal.status === "new" ? "dark" : "line"}
                         >
                           {statuses.find((item) => item.value === proposal.status)?.label ??
                             proposal.status}
                         </span>
                       </div>
-                      <p dir="auto" className="mt-1 break-words text-sm text-brand-sub">
-                        {proposal.contact_name}
-                        {proposal.contact_name && proposal.phone ? " · " : null}
-                        {proposal.phone ? <bdi dir="ltr">{proposal.phone}</bdi> : null}
-                        {!proposal.contact_name && !proposal.phone
-                          ? "Contact details unavailable"
-                          : null}
+                      <p className="ka-person-sub">
+                        <ProposalContact proposal={proposal} />
+                        {" · "}
+                        {fmtDateTime(proposal.created_at)} Kabul
                       </p>
-                      <p
-                        dir="auto"
-                        className="mt-2 whitespace-pre-wrap break-words text-sm text-brand-sub line-clamp-2"
-                      >
-                        {proposal.proposal}
-                      </p>
-                      <p className="mt-2 text-xs text-brand-muted">
-                        Received {fmtDateTime(proposal.created_at)} Kabul · #{proposal.id}
+                      <p className="mt-1 line-clamp-2 whitespace-pre-wrap text-sm text-brand-sub [overflow-wrap:anywhere]">
+                        <bdi>{proposal.proposal}</bdi>
                       </p>
                     </div>
-                    <div className="flex w-full min-w-0 flex-col items-start gap-2 sm:w-auto sm:max-w-sm sm:items-end">
-                      <p
-                        dir="auto"
-                        className="whitespace-pre-wrap break-words text-sm font-semibold text-brand-ink line-clamp-3"
-                      >
-                        {offeredBudget(proposal)}
+                    <div className="ka-proposal-offer">
+                      <p className="line-clamp-2 whitespace-pre-wrap text-sm font-medium text-brand-ink [overflow-wrap:anywhere]">
+                        <bdi>{offeredBudget(proposal)}</bdi>
                       </p>
-                      {proposal.duration ? (
-                        <p dir="auto" className="max-w-xs break-words text-xs text-brand-muted">
-                          {proposal.duration}
+                      {proposal.duration && (
+                        <p className="ka-person-sub line-clamp-2">
+                          <bdi>{proposal.duration}</bdi>
                         </p>
-                      ) : null}
-                      <Button
-                        variant="outline"
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <ProposalChat proposal={proposal} compact />
+                      <button
+                        type="button"
+                        className="ka-btn"
                         aria-label={
                           proposal.business_name
                             ? `Review proposal from ${proposal.business_name}`
                             : `Review proposal #${proposal.id}`
                         }
-                        disabled={Boolean(review)}
                         onClick={() => openReview(proposal)}
                       >
                         Review
-                      </Button>
+                      </button>
                     </div>
                   </li>
                 ))}
               </ul>
             )}
-          </Card>
-        )}
-      </div>
+            {visible.length > limit && (
+              <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-brand-border px-4 py-3">
+                <p className="ka-muted">
+                  Showing {fmtInt(limit)} of {fmtInt(visible.length)}
+                </p>
+                <button
+                  type="button"
+                  className="ka-btn"
+                  onClick={() => setLimit((count) => count + PROPOSALS_PAGE_SIZE)}
+                >
+                  Show more
+                </button>
+              </footer>
+            )}
+          </section>
+        </>
+      )}
     </div>
+  );
+}
+
+function ProposalContact({ proposal }: { proposal: SponsorProposal }) {
+  return (
+    <>
+      <bdi>{proposal.contact_name}</bdi>
+      {proposal.contact_name && proposal.phone ? " · " : null}
+      {proposal.phone && <bdi dir="ltr">{proposal.phone}</bdi>}
+      {!proposal.contact_name && !proposal.phone && "Contact details unavailable"}
+    </>
+  );
+}
+
+function ProposalChat({ proposal, compact }: { proposal: SponsorProposal; compact?: boolean }) {
+  if (!/^\+[1-9][0-9]{6,14}$/.test(proposal.phone)) return null;
+  return (
+    <button
+      type="button"
+      className="ka-btn"
+      data-look="primary"
+      data-icon={compact || undefined}
+      aria-label={`Open WhatsApp with ${proposal.contact_name || proposal.phone}`}
+      title="Open WhatsApp"
+      onClick={() => void openWhatsApp({ phone: proposal.phone })}
+    >
+      <WhatsAppGlyph />
+      {!compact && "WhatsApp"}
+    </button>
   );
 }
 
@@ -255,86 +322,74 @@ function ProposalReview({
   }
 
   return (
-    <Card
+    <Dialog
       title={proposal.business_name || "Business name unavailable"}
-      sub={`Proposal #${proposal.id} · received ${fmtDateTime(proposal.created_at)} Kabul`}
+      sub={`Proposal #${proposal.id} · ${fmtDateTime(proposal.created_at)} Kabul`}
+      onClose={onClose}
+      busy={busy}
     >
-      <dl className="grid min-w-0 gap-4 text-sm sm:grid-cols-2">
-        <div className="min-w-0">
-          <dt className="text-xs text-brand-muted">Contact</dt>
-          <dd dir="auto" className="mt-1 break-words text-brand-ink">
-            {proposal.contact_name}
-            {proposal.contact_name && proposal.phone ? " · " : null}
-            {proposal.phone ? <bdi dir="ltr">{proposal.phone}</bdi> : null}
-            {!proposal.contact_name && !proposal.phone ? "Contact details unavailable" : null}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-xs text-brand-muted">Price offer</dt>
-          <dd
-            dir="auto"
-            className="mt-1 whitespace-pre-wrap break-words font-semibold text-brand-ink"
+      <form onSubmit={submit}>
+        <div className="ka-dialog-body">
+          <dl className="grid min-w-0 gap-4 text-sm sm:grid-cols-2">
+            <div className="min-w-0">
+              <dt className="ka-muted">Contact</dt>
+              <dd className="mt-1 [overflow-wrap:anywhere]">
+                <ProposalContact proposal={proposal} />
+              </dd>
+            </div>
+            <div className="min-w-0">
+              <dt className="ka-muted">Price offer</dt>
+              <dd className="mt-1 whitespace-pre-wrap font-medium [overflow-wrap:anywhere]">
+                <bdi>{offeredBudget(proposal)}</bdi>
+              </dd>
+            </div>
+            {proposal.duration && (
+              <div className="min-w-0 sm:col-span-2">
+                <dt className="ka-muted">Duration</dt>
+                <dd className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
+                  <bdi>{proposal.duration}</bdi>
+                </dd>
+              </div>
+            )}
+            <div className="min-w-0 sm:col-span-2">
+              <dt className="ka-muted">Proposal</dt>
+              <dd className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
+                <bdi>{proposal.proposal}</bdi>
+              </dd>
+            </div>
+          </dl>
+          <fieldset
+            disabled={busy}
+            className="grid min-w-0 gap-4 border-t border-brand-border pt-4"
           >
-            {offeredBudget(proposal)}
-          </dd>
+            <label className="ka-field">
+              Status
+              <select name="status" className="ka-input" defaultValue={proposal.status}>
+                {statuses.map((item) => (
+                  <option key={item.value} value={item.value}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="ka-field">
+              Internal notes
+              <textarea name="notes" defaultValue={proposal.notes} dir="auto" rows={4} />
+            </label>
+          </fieldset>
+          {(validationError || saveError) && (
+            <p role="alert" className="ka-notice" data-tone="problem">
+              {validationError || saveError}
+            </p>
+          )}
         </div>
-        {proposal.duration ? (
-          <div className="min-w-0 sm:col-span-2">
-            <dt className="text-xs text-brand-muted">Duration</dt>
-            <dd dir="auto" className="mt-1 whitespace-pre-wrap break-words text-brand-ink">
-              {proposal.duration}
-            </dd>
-          </div>
-        ) : null}
-        <div className="min-w-0 sm:col-span-2">
-          <dt className="text-xs text-brand-muted">Proposal</dt>
-          <dd dir="auto" className="mt-1 whitespace-pre-wrap break-words text-brand-ink">
-            {proposal.proposal}
-          </dd>
-        </div>
-      </dl>
-      <form onSubmit={submit} className="mt-5 border-t border-brand-faint pt-5">
-        <fieldset disabled={busy} className="grid min-w-0 gap-4">
-          <label className="max-w-xs space-y-1.5 text-sm font-medium text-brand-ink">
-            <span>Status</span>
-            <select name="status" className={selectClass} defaultValue={proposal.status}>
-              {statuses.map((item) => (
-                <option key={item.value} value={item.value}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="min-w-0 space-y-1.5 text-sm font-medium text-brand-ink">
-            <span>Internal notes</span>
-            <textarea
-              name="notes"
-              defaultValue={proposal.notes}
-              dir="auto"
-              rows={5}
-              className="w-full min-w-0 rounded-md border border-input bg-white px-3 py-2 text-sm font-normal text-brand-ink"
-              placeholder="Keep follow-ups, negotiated terms and next steps here."
-            />
-          </label>
-          <p className="text-xs text-brand-muted">
-            Notes and status are for Kaata operators. Original submitted details stay attached to
-            this proposal.
-          </p>
-        </fieldset>
-        {validationError || saveError ? (
-          <p role="alert" className="mt-3 text-sm text-red-700">
-            {validationError || saveError}
-          </p>
-        ) : null}
-        <div className="mt-4 flex flex-wrap gap-2">
-          <Button type="submit" disabled={busy}>
+        <div className="ka-dialog-foot">
+          <ProposalChat proposal={proposal} />
+          <button type="submit" className="ka-btn" data-look="primary" disabled={busy}>
             {busy ? "Saving…" : "Save review"}
-          </Button>
-          <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
-            Close review
-          </Button>
+          </button>
         </div>
       </form>
-    </Card>
+    </Dialog>
   );
 }

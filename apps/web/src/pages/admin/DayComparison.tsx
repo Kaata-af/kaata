@@ -17,6 +17,7 @@ import {
   type ComparisonPreferences,
 } from "./day-comparison-model";
 import { ErrorCard, fmtInt } from "./ui";
+import { reportShade } from "./report-ui";
 
 const FIELD =
   "mt-1.5 min-h-11 min-w-0 w-full max-w-full rounded-lg border border-brand-border bg-white px-2.5 py-2 text-sm text-brand-ink outline-none focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/10";
@@ -26,15 +27,23 @@ const METRIC_LABELS: Record<ComparisonMetric, string> = {
   first_recognized_devices: "First recognized devices",
   active: "Active installs",
 };
-const COLORS = ["#2a78d6", "#199e70", "#8b5cf6", "#b45309", "#be185d", "#64748b", "#e34948"];
+// Each selected date keeps the same shade and pattern in the chart, legend and
+// tooltip even when another date is hidden. Stroke styles are in report-ui.css.
+const PATTERNS: Readonly<Record<string, string | undefined>> = {
+  [reportShade.ink]: undefined,
+  [reportShade.middle]: "6 4",
+  "#404040": "2 3",
+  "#636363": "9 3 2 3",
+  "#888888": "12 4",
+  "#303030": "4 3 4 6",
+  [reportShade.dark]: "2 3 2 6",
+};
+const COLORS = Object.keys(PATTERNS);
 // Tremor emits these classes dynamically; keep literal scanner entries here.
-// bg-[#2a78d6] text-[#2a78d6] fill-[#2a78d6] stroke-[#2a78d6]
-// bg-[#199e70] text-[#199e70] fill-[#199e70] stroke-[#199e70]
-// bg-[#8b5cf6] text-[#8b5cf6] fill-[#8b5cf6] stroke-[#8b5cf6]
-// bg-[#b45309] text-[#b45309] fill-[#b45309] stroke-[#b45309]
-// bg-[#be185d] text-[#be185d] fill-[#be185d] stroke-[#be185d]
-// bg-[#64748b] text-[#64748b] fill-[#64748b] stroke-[#64748b]
-// bg-[#e34948] text-[#e34948] fill-[#e34948] stroke-[#e34948]
+// bg-[#404040] text-[#404040] fill-[#404040] stroke-[#404040]
+// bg-[#636363] text-[#636363] fill-[#636363] stroke-[#636363]
+// bg-[#888888] text-[#888888] fill-[#888888] stroke-[#888888]
+// bg-[#303030] text-[#303030] fill-[#303030] stroke-[#303030]
 
 export function comparisonSelection(
   preferences = readComparisonPreferences(),
@@ -442,7 +451,7 @@ export function DayComparisonPanel({
         </div>
       ) : (
         <LineChart
-          className="mt-4 h-60 min-w-0 max-w-full sm:h-72"
+          className="comparison-lines mt-4 h-60 min-w-0 max-w-full sm:h-72"
           data={chart}
           index="time"
           categories={model.visibleDates.map((date) => labels[date])}
@@ -508,11 +517,7 @@ export function DayComparisonPanel({
                         disabled={visible && model.visibleDates.length === 1}
                         onChange={() => toggleDate(day.date)}
                       />
-                      <span
-                        className="mt-1 h-2 w-2 shrink-0 rounded-full"
-                        style={{ background: registry.get(day.date) }}
-                        aria-hidden="true"
-                      />
+                      <ComparisonSwatch color={registry.get(day.date)} />
                       <span className="min-w-0 text-brand-ink">
                         {labels[day.date]}
                         {day.date === model.baselineDate ? (
@@ -618,6 +623,22 @@ function percentage(value: number | null): string {
     : `${value > 0 ? "+" : value < 0 ? "−" : ""}${Math.abs(value).toLocaleString("en-US", { maximumFractionDigits: 1 })}%`;
 }
 
+function ComparisonSwatch({ color }: { color?: string }) {
+  return (
+    <svg width="22" height="12" className="mt-0.5 shrink-0" aria-hidden>
+      <line
+        x1="0"
+        x2="22"
+        y1="6"
+        y2="6"
+        stroke={color}
+        strokeWidth="2"
+        strokeDasharray={color && PATTERNS[color]}
+      />
+    </svg>
+  );
+}
+
 function ComparisonTooltip({
   active,
   payload,
@@ -635,11 +656,8 @@ function ComparisonTooltip({
       </p>
       {payload.map((item) => (
         <div key={String(item.dataKey)} className="mt-2 flex justify-between gap-4">
-          <span className="text-brand-sub">
-            <span
-              className="mr-1.5 inline-block h-2 w-2 rounded-full"
-              style={{ background: item.color }}
-            />
+          <span className="flex items-start gap-1.5 text-brand-sub">
+            <ComparisonSwatch color={item.color} />
             {String(item.dataKey)}
           </span>
           <span className="font-medium tabular-nums text-brand-ink">
