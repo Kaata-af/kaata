@@ -722,7 +722,9 @@
   cursor: not-allowed;
 }
 /* High contrast drops every tint. The chosen item takes the system's own
-   highlight instead, and an icon takes the color of the text beside it. */
+   highlight instead, and an icon takes the color of the text beside it. The
+   browser would paint a strip of the page's color behind the chosen words,
+   which hides them in themes with dark text on a light highlight. */
 @media (forced-colors: active) {
   :is(.workspace, .nav-popover)
     :is(
@@ -732,6 +734,18 @@
     ) {
     color: SelectedItemText;
     background: SelectedItem;
+    forced-color-adjust: none;
+  }
+  :is(.workspace, .nav-popover)
+    :is(
+      [aria-pressed="true"],
+      a[aria-current]:not([aria-current="false"]),
+      label:has(> [type="radio"]:checked)
+    )
+    :not(input) {
+    border-color: currentColor;
+    color: inherit;
+    background: none;
   }
   :is(.workspace, .nav-popover) svg {
     color: inherit !important;
