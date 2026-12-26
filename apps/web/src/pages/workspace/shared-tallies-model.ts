@@ -164,6 +164,8 @@ export function sharedHistoryCSV(
   privateEntries: readonly WebEntry[],
   copy: SharedTalliesCopy,
   includeHawalaDetailsIn?: Lang,
+  /** What to call a tally that the server does not have yet. */
+  notSent?: string,
 ) {
   const rows: unknown[][] = [copy.exportColumns];
   const status = {
@@ -193,7 +195,7 @@ export function sharedHistoryCSV(
         type,
         entry.amount,
         entry.note,
-        status[entry.status],
+        entry.rev === 0 && notSent ? notSent : status[entry.status],
         entry.author_name ||
           tab.parties[entry.created_by]?.account_name ||
           tab.parties[entry.created_by]?.label ||

@@ -30,6 +30,8 @@ let sales: typeof import("./web-transactions");
 let stock: typeof import("./web-inventory");
 let cash: typeof import("./web-cashbook");
 let sources: typeof import("./web-cash-sources");
+let tabs: typeof import("./web-tabs");
+let shared: typeof import("./web-shared-work");
 type Ledger = import("./web-ledger").WebLedger;
 
 before(async () => {
@@ -47,6 +49,8 @@ before(async () => {
   stock = await import("./web-inventory");
   cash = await import("./web-cashbook");
   sources = await import("./web-cash-sources");
+  tabs = await import("./web-tabs");
+  shared = await import("./web-shared-work");
 });
 after(() => browser.restore());
 
@@ -733,6 +737,226 @@ for (const [index, seed] of [5, 66, 7777, 8888].entries())
         assert.deepEqual(comparable(shownAfter), comparable(ledger));
       }
       if (index === 3) assert.equal(kindsOfWork.size, 14, [...kindsOfWork].join());
+      stop();
+    },
+  );
+
+// ---- Shared accounts --------------------------------------------------------
+
+type Side = import("./web-tabs").WebTabRole;
+
+/** The person on the other side, who is online all the time. */
+async function otherSide([accountID, installID]: string[], tabID: string, side: Side) {
+  const jwt = await token(accountID, installID);
+  const ask = async (path: string, body?: object) => {
+    const answer = await browser.network.fetch(`${server}/v1/tabs/${tabID}${path}`, {
+      method: body ? "POST" : "GET",
+      headers: {
+        Authorization: `Bearer ${jwt}`,
+        "Content-Type": "application/json",
+        "X-Kaata-Party": side,
+        ...tabs.WEB_TAB_HEADERS,
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    assert.ok(answer.ok, `${path} ${answer.status} ${await answer.clone().text()}`);
+    return answer.json();
+  };
+  return async (next: () => number, steps: number) => {
+    for (let step = 0; step < steps; step++) {
+      const { tab, entries } = tabs.parseWebTabResponse(await ask("?after_rev=0"));
+      const open = entries.filter((row) => row.status === "pending" && !row.voided_by_entry_id);
+      const theirs = open.find((row) => row.created_by !== side && row.kind === "entry");
+      const own = open.find((row) => row.created_by === side && row.kind === "entry");
+      const choice = next();
+      if (theirs && choice < 0.4)
+        await ask(`/entries/${theirs.id}/${choice < 0.3 ? "accept" : "dispute"}`, {
+          expected_rev: theirs.rev,
+        });
+      else if (own && choice < 0.5) await ask(`/entries/${own.id}/void`, {});
+      else if (tab.recording_mode !== "notify_one_way")
+        await ask("/entries", {
+          id: crypto.randomUUID(),
+          direction: next() < 0.5 ? "a_to_b" : "b_to_a",
+          amount: String(Math.ceil(next() * 40) * 25),
+          note: null,
+          occurred_at_ms: Date.now() - Math.floor(next() * 5) * 86_400_000,
+        });
+    }
+  };
+}
+
+/** Two shops, and one account that both of them write. This browser is `side`. */
+async function shareAccount(
+  pairs: Record<Side, string[]>,
+  side: Side,
+  mode: import("./web-tabs").WebTabRecordingMode,
+) {
+  outbox.enableOutbox(false);
+  const signal = new AbortController().signal;
+  const shop = async ([accountID, installID]: string[]) => {
+    const session = await signIn(accountID, installID);
+    const vault = await client.createWebVault({
+      name: "Shared",
+      currency: "AFN",
+      enabled_currencies: ["AFN", "USD"],
+    });
+    await client.createWebPerson(await client.getWebLedger(vault), { name: "Karim" });
+    const ledger = await client.getWebLedger(vault);
+    return { session, vault, ledger, person: ledger.people[0] };
+  };
+  const a = await shop(pairs.a);
+  const draft = tabs.newWebTabGroupDraft("Mine", mode);
+  const created = await tabs.createWebTabGroup(a.ledger, a.person, draft, signal);
+  const invite = created.invite_url!.split("/").at(-1)!;
+  // A browser has one account at a time, and forgets the key of the one before.
+  const key = browser.memory.get(SIGNING_KEY)!;
+  const b = await shop(pairs.b);
+  const invitation = await tabs.previewWebSharedInvitation(invite, signal);
+  await tabs.joinWebSharedInvitation(invitation, invite, b.ledger, b.person, "Theirs", signal);
+  if (side === "b") return b;
+  const session = await signIn(pairs.a[0], pairs.a[1]);
+  browser.memory.set(SIGNING_KEY, key);
+  return { ...a, session };
+}
+
+type Periods = import("./web-tabs").WebTabResponse[];
+const answersTo = new Set<string>();
+const SIGNING_KEY = "kaata_web_signing_v1";
+
+async function randomSharedWork(ledger: Ledger, known: Periods, next: () => number, steps: number) {
+  const pick = <T>(rows: readonly T[]) => rows[Math.floor(next() * rows.length)] as T | undefined;
+  for (let step = 0; step < steps; step++) {
+    const now = show(ledger);
+    const person = now.people.find((row) => row.shared)!;
+    const { tab, entries } = pick(shared.withUnsentShared(known, outbox.outboxItems(), "T"))!;
+    const save = (change: import("./web-tabs").WebTabChange) => {
+      answersTo.add(change.kind);
+      const signal = new AbortController().signal;
+      return shared.saveShared({ ledger: now, person, tab, keep: true, signal }, change);
+    };
+    const rows = entries.filter((row) => row.kind === "entry" && !row.voided_by_entry_id);
+    const mine = (row: (typeof rows)[number]) => row.created_by === tab.you;
+    const theirs = pick(rows.filter((row) => !mine(row) && row.status === "pending"));
+    const own = pick(
+      rows.filter((row) => mine(row) && ["pending", "recorded"].includes(row.status)),
+    );
+    const about = ({ id, rev, direction, amount, status }: (typeof rows)[number]) => ({
+      ...{ id, rev, direction, amount, status },
+    });
+    const choice = next();
+    if (theirs && choice < 0.2) await save({ kind: "accept", entry: about(theirs) });
+    else if (theirs && choice < 0.35)
+      await save({ kind: "dispute", entry: about(theirs), reason: "Not mine " });
+    else if (own && choice < 0.5) await save({ kind: "void", entry: about(own) });
+    else if (choice < 0.6) await client.createWebPerson(now, { name: `P${step}` });
+    else
+      await save({
+        kind: "append",
+        entry: {
+          id: crypto.randomUUID(),
+          direction: next() < 0.5 ? "a_to_b" : "b_to_a",
+          amount: String(Math.ceil(next() * 40) * 25 + (next() < 0.3 ? 0.5 : 0)),
+          note: next() < 0.5 ? null : `note ${step}`,
+          occurred_at_ms: Date.now() - Math.floor(next() * 5) * 86_400_000,
+        },
+      });
+  }
+}
+
+/** The history as a person sees it. The server alone knows numbers and clocks. */
+const historyOf = (periods: Periods) =>
+  periods.map(({ entries }) =>
+    entries
+      .filter((row) => row.kind !== "void")
+      .map((row) => ({
+        id: row.id,
+        by: row.created_by,
+        author: row.author_name,
+        direction: row.direction,
+        amount: Number(row.amount),
+        note: row.note,
+        date: row.occurred_at_ms,
+        status: row.status,
+        reason: row.dispute_reason,
+        cancelled: row.voided_by_entry_id != null,
+      }))
+      .sort((left, right) => left.id.localeCompare(right.id)),
+  );
+const withoutRevisions = (ledger: Ledger) =>
+  JSON.parse(
+    JSON.stringify(comparable(ledger), (key, value) =>
+      key === "rev" ? undefined : ["created_at", "updated_at"].includes(key) ? "set" : value,
+    ),
+  );
+
+for (const [index, [mode, side]] of (
+  [
+    ["review", "a"],
+    ["review", "b"],
+    ["notify", "b"],
+    ["notify_one_way", "a"],
+  ] as const
+).entries())
+  run(
+    `a shared account kept offline ends as it was on the screen (${mode}, ${side})`,
+    { timeout: 120_000 },
+    async () => {
+      browser.forgetDatabases();
+      const { network } = browser;
+      Object.assign(network, { online: true, lose: 0, drop: 0 });
+      const [a, b] = accounts.slice(8 + index * 2);
+      const { vault, session } = await shareAccount({ a, b }, side, mode);
+      outbox.enableOutbox(true);
+      const stop = outbox.startOutbox(session);
+      const next = random(97 + index);
+      const load = async () => {
+        const ledger = await client.getWebLedger(vault);
+        const person = ledger.people.find((row) => row.shared)!;
+        return { ledger, known: await tabs.loadWebSharedTabs(ledger, person) };
+      };
+      let { ledger, known } = await load();
+      const { id } = known[0].tab;
+      const partner = await (side === "a" ? otherSide(b, id, "b") : otherSide(a, id, "a"));
+      for (let round = 0; round < 3; round++) {
+        await partner(next, 8);
+        ({ ledger, known } = await load());
+        const shop = await readShop(vault);
+        network.online = false;
+        await randomSharedWork(ledger, known, next, 25);
+        const page = () => ({
+          history: historyOf(shared.withUnsentShared(known, outbox.outboxItems(), "T")),
+          ledger: withoutRevisions(show(ledger)),
+          sources: shownShop(shop, ledger).sources,
+        });
+        const before = page();
+        network.online = true;
+        Object.assign(network, { lose: 0.33, drop: 0.2 });
+        await settle(400);
+        Object.assign(network, { lose: 0, drop: 0 });
+        const refused = outbox.outboxItems().filter((item) => item.state === "refused");
+        assert.deepEqual(
+          refused.map((item) => [item.reason, item.op]),
+          [],
+        );
+        const after = page();
+        const items = outbox.sentOutboxItems(vault);
+        ({ ledger, known } = await load());
+        const real = {
+          history: historyOf(known),
+          ledger: withoutRevisions(ledger),
+          sources: shownShop(await readShop(vault), ledger).sources,
+        };
+        assert.deepEqual(after, real);
+        assert.deepEqual(before, real);
+        // The answers are still in the browser, and must not count twice.
+        assert.deepEqual(page().history, real.history);
+        assert.deepEqual(page().ledger, real.ledger);
+        await outbox.dropOutboxItems(session, items);
+        assert.deepEqual(outbox.outboxItems(), []);
+      }
+      if (index === 3)
+        assert.deepEqual([...answersTo].sort(), ["accept", "append", "dispute", "void"]);
       stop();
     },
   );

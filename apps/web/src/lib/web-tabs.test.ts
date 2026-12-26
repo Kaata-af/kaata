@@ -3,24 +3,26 @@ import { after, beforeEach, test } from "node:test";
 import { clearWebSession } from "./web-auth";
 import type { WebLedger, WebPerson } from "./web-ledger";
 import {
-  appendWebTabEntry,
+  assertWebTabChange,
   cancelWebInvitation,
   cancelWebInvitationDraft,
   canCancelWebInvitation,
   changeWebDueReminder,
   createWebTabGroup,
   closeWebSharedAccount,
-  disputeWebTabEntry,
   fetchWebDueReminder,
   fetchWebTab,
   findWebSharedInvitationContact,
   joinWebSharedInvitation,
   parseWebTabResponse,
   prepareWebSharedCurrencies,
+  sendWebTabChange,
   webInvitationState,
   webSharedAmount,
   webSharedMinor,
   type WebTab,
+  type WebTabAppend,
+  type WebTabChange,
   type WebSharedInvitation,
 } from "./web-tabs";
 
@@ -234,6 +236,13 @@ test("shared reminder reads preserve chapter eligibility and role-relative push 
   state = { ...(state as object), offer_entry_id: "wrong-tab" };
   await assert.rejects(fetchWebDueReminder(tab()));
 });
+/** Every form checks first. Then the page or its queue sends it. */
+async function save(current: WebTab, change: WebTabChange, signal?: AbortSignal) {
+  assertWebTabChange(current, change);
+  return sendWebTabChange(current, change, signal);
+}
+const append = (current: WebTab, row: WebTabAppend, signal?: AbortSignal) =>
+  save(current, { kind: "append", entry: row }, signal);
 test("only a receiving party can classify a payment and the method survives acknowledgement", async () => {
   let saved = 0;
   globalThis.fetch = (async (url, init) => {
@@ -244,9 +253,9 @@ test("only a receiving party can classify a payment and the method survives ackn
     return Response.json({ tab: tab(), entry: { ...entry, ...body } });
   }) as typeof fetch;
   const payment = { id: ENTRY, amount: "12.34", note: null, occurred_at_ms: 1, receipt_method: "bank" as const };
-  await assert.rejects(appendWebTabEntry(tab(), { ...payment, direction: "a_to_b" }));
-  const response = await appendWebTabEntry(tab(), { ...payment, direction: "b_to_a" });
-  assert.equal(response.entry.receipt_method, "bank");
+  await assert.rejects(append(tab(), { ...payment, direction: "a_to_b" }));
+  const [confirmed] = await append(tab(), { ...payment, direction: "b_to_a" });
+  assert.equal(confirmed.receipt_method, "bank");
   assert.equal(saved, 1);
 });
 test("each financial mutation probes capabilities before sending the stable entry ID", async () => {
@@ -257,7 +266,7 @@ test("each financial mutation probes capabilities before sending the stable entr
     assert.equal(JSON.parse(String(init?.body)).id, ENTRY);
     return Response.json({ tab: tab(), entry });
   }) as typeof fetch;
-  await appendWebTabEntry(tab(), {
+  await append(tab(), {
     id: ENTRY,
     direction: "a_to_b",
     amount: "12.34",
@@ -271,7 +280,7 @@ test("each financial mutation probes capabilities before sending the stable entr
     return Response.json({ multi_currency: true, notification_only_tallies: false });
   }) as typeof fetch;
   await assert.rejects(
-    appendWebTabEntry(tab({ recording_mode: "notify" }), {
+    append(tab({ recording_mode: "notify" }), {
       id: ENTRY,
       direction: "a_to_b",
       amount: "12.34",
@@ -293,7 +302,7 @@ test("logout or abort during the capability probe prevents the write", async () 
       return Response.json({ multi_currency: true });
     }) as typeof fetch;
     await assert.rejects(
-      appendWebTabEntry(
+      append(
         tab(),
         { id: ENTRY, direction: "a_to_b", amount: "1", note: null, occurred_at_ms: 1 },
         controller.signal,
@@ -317,7 +326,7 @@ test("unknown server permissions and one-way recipient permissions fail closed",
     }),
   ])
     await assert.rejects(
-      appendWebTabEntry(current, {
+      append(current, {
         id: ENTRY,
         direction: "a_to_b",
         amount: "1",
@@ -462,7 +471,7 @@ test("append accepts 500 Unicode note characters and dispute keeps its 300-chara
     if (String(url).endsWith("dispute")) assert.equal(body.reason, "r".repeat(300));
     return Response.json({ tab: tab(), entry });
   }) as typeof fetch;
-  await appendWebTabEntry(tab(), {
+  await append(tab(), {
     id: ENTRY,
     direction: "a_to_b",
     amount: "1",
@@ -470,7 +479,7 @@ test("append accepts 500 Unicode note characters and dispute keeps its 300-chara
     occurred_at_ms: 1,
   });
   await assert.rejects(
-    appendWebTabEntry(tab(), {
+    append(tab(), {
       id: ENTRY,
       direction: "a_to_b",
       amount: "1",
@@ -478,8 +487,10 @@ test("append accepts 500 Unicode note characters and dispute keeps its 300-chara
       occurred_at_ms: 1,
     }),
   );
-  await disputeWebTabEntry(tab(), ENTRY, ` ${"r".repeat(300)} `, 1);
-  assert.throws(() => disputeWebTabEntry(tab(), ENTRY, "r".repeat(301), 1));
+  const row = { id: ENTRY, rev: 1, direction: "a_to_b", amount: "1", status: "pending" } as const;
+  const dispute = (reason: string) => save(tab(), { kind: "dispute", entry: row, reason });
+  await dispute(` ${"r".repeat(300)} `);
+  await assert.rejects(dispute("r".repeat(301)));
   assert.equal(writes, 2);
 });
 

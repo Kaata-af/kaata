@@ -94,11 +94,6 @@ export type WebTabResponse = {
   settlements?: WebTabSettlement[];
   full: boolean;
 };
-export type WebTabEntryResponse = {
-  tab: WebTab;
-  entry: WebTabEntry;
-  duplicate_hint?: { entry_id: string; by: WebTabRole; at_ms: number } | null;
-};
 export type WebDueReminder = {
   reminder: { entry_id: string; due_at_ms: number } | null;
   suggested_entry_id?: string;
@@ -153,6 +148,14 @@ export type WebTabAppend = {
   note: string | null;
   occurred_at_ms: number;
 };
+/** What a request needs to know about the account. */
+export type WebTabRef = Pick<WebTab, "id" | "you" | "recording_mode" | "group_id" | "currency">;
+/** One tally of a shared account: a new one, or an answer to one that exists. */
+export type WebTabChange =
+  | { kind: "append"; entry: WebTabAppend }
+  | { kind: "accept" | "void"; entry: WebTabEntryRef }
+  | { kind: "dispute"; entry: WebTabEntryRef; reason: string };
+export type WebTabEntryRef = Pick<WebTabEntry, "id" | "rev" | "direction" | "amount" | "status">;
 export type WebTabGroupDraft = {
   request_id: string;
   invite_token: string;
@@ -423,7 +426,11 @@ export async function loadWebSharedTabs(
   );
   assertCurrent(session, signal);
   if (!ledger.people.some((item) => item.relationship_id === person.relationship_id)) fail();
-  return results.sort((left, right) => {
+  return sortWebTabs(results);
+}
+/** By currency, and the periods of one currency from old to new. */
+export function sortWebTabs(periods: WebTabResponse[]): WebTabResponse[] {
+  return periods.sort((left, right) => {
     const currency = left.tab.currency.localeCompare(right.tab.currency);
     if (currency) return currency;
     const a = BigInt(left.tab.parties[left.tab.you].history_order ?? "0");
@@ -505,95 +512,77 @@ export async function changeWebDueReminder(
   );
 }
 
-async function entryAction(
-  tab: WebTab,
-  path: string,
-  body: unknown,
+/** Checks what the page knows, before anything is sent or kept. */
+export function assertWebTabChange(tab: WebTab, change: WebTabChange) {
+  const { kind, entry } = change;
+  writeAllowed(tab, kind === "append" ? "append" : kind === "void" ? "void" : "review");
+  id(entry.id);
+  if (kind === "append") {
+    const minor = webSharedMinor(entry.amount);
+    if (
+      minor <= 0n ||
+      minor > 999999999999n ||
+      !revision(entry.occurred_at_ms) ||
+      !["a_to_b", "b_to_a"].includes(entry.direction) ||
+      (entry.receipt_method != null &&
+        (!isReceiptMethod(entry.receipt_method) ||
+          entry.direction !== (tab.you === "a" ? "b_to_a" : "a_to_b"))) ||
+      (entry.note != null && Array.from(entry.note.trim()).length > 500)
+    )
+      fail("invalid_shared_entry");
+  } else if (kind !== "void") {
+    if (
+      !revision(entry.rev) ||
+      entry.rev === 0 ||
+      (kind === "dispute" && Array.from(change.reason.trim()).length > 300)
+    )
+      fail("invalid_shared_revision");
+  }
+}
+
+/**
+ * Sends it once, and answers with the rows as the server has them now. The same
+ * call again is safe. The answer says nothing about rows of the other side.
+ */
+export async function sendWebTabChange(
+  tab: WebTabRef,
+  change: WebTabChange,
   signal?: AbortSignal,
-): Promise<WebTabEntryResponse> {
+): Promise<WebTabEntry[]> {
+  const { kind, entry } = change;
+  const entries = `/v1/tabs/${id(tab.id)}/entries`;
   const result = object(
-    await request(`/v1/tabs/${id(tab.id)}/${path}`, {
+    await request(kind === "append" ? entries : `${entries}/${id(entry.id)}/${kind}`, {
       session: capture(),
       signal,
-      body,
       tab,
       mutation: true,
+      body:
+        kind === "append"
+          ? entry
+          : kind === "void"
+            ? {}
+            : {
+                expected_rev: entry.rev,
+                ...(kind === "dispute" ? { reason: change.reason.trim() } : {}),
+              },
     }),
   );
-  const fresh = parseWebTab(result.tab);
-  assertTabMatch(fresh, tab);
-  return { ...result, tab: fresh, entry: parseWebTabEntry(result.entry) } as WebTabEntryResponse;
-}
-export async function appendWebTabEntry(tab: WebTab, input: WebTabAppend, signal?: AbortSignal) {
-  writeAllowed(tab, "append");
-  id(input.id);
-  if (
-    webSharedMinor(input.amount) <= 0n ||
-    webSharedMinor(input.amount) > 999999999999n ||
-    !revision(input.occurred_at_ms) ||
-    !["a_to_b", "b_to_a"].includes(input.direction) ||
-    (input.receipt_method != null &&
-      (!isReceiptMethod(input.receipt_method) ||
-        input.direction !== (tab.you === "a" ? "b_to_a" : "a_to_b"))) ||
-    (input.note != null && Array.from(input.note.trim()).length > 500)
-  )
-    fail("invalid_shared_entry");
-  const result = await entryAction(tab, "entries", input, signal);
-  if (result.entry.id !== input.id) fail();
-  return result;
-}
-export function acceptWebTabEntry(
-  tab: WebTab,
-  entryID: string,
-  expectedRev: number,
-  signal?: AbortSignal,
-) {
-  writeAllowed(tab, "review");
-  if (!revision(expectedRev) || expectedRev === 0) fail("invalid_shared_revision");
-  return entryAction(tab, `entries/${id(entryID)}/accept`, { expected_rev: expectedRev }, signal);
-}
-export function disputeWebTabEntry(
-  tab: WebTab,
-  entryID: string,
-  reason: string,
-  expectedRev: number,
-  signal?: AbortSignal,
-) {
-  writeAllowed(tab, "review");
-  const trimmed = reason.trim();
-  if (!revision(expectedRev) || expectedRev === 0 || Array.from(trimmed).length > 300)
-    fail("invalid_shared_revision");
-  return entryAction(
-    tab,
-    `entries/${id(entryID)}/dispute`,
-    { expected_rev: expectedRev, reason: trimmed },
-    signal,
-  );
-}
-export async function voidWebTabEntry(
-  tab: WebTab,
-  entryID: string,
-  signal?: AbortSignal,
-): Promise<{ voided: WebTabEntry; void: WebTabEntry }> {
-  writeAllowed(tab, "void");
-  const result = object(
-    await request(`/v1/tabs/${id(tab.id)}/entries/${id(entryID)}/void`, {
-      session: capture(),
-      signal,
-      body: {},
-      tab,
-      mutation: true,
-    }),
-  );
-  const voided = parseWebTabEntry(result.voided),
-    cancellation = parseWebTabEntry(result.void);
-  if (
-    voided.id !== entryID ||
-    cancellation.voids_entry_id !== entryID ||
-    voided.voided_by_entry_id !== cancellation.id
-  )
-    fail();
-  return { voided, void: cancellation };
+  if (kind === "void") {
+    const voided = parseWebTabEntry(result.voided);
+    const cancellation = parseWebTabEntry(result.void);
+    if (
+      voided.id !== entry.id ||
+      cancellation.voids_entry_id !== entry.id ||
+      voided.voided_by_entry_id !== cancellation.id
+    )
+      fail();
+    return [voided, cancellation];
+  }
+  assertTabMatch(parseWebTab(result.tab), tab);
+  const saved = parseWebTabEntry(result.entry);
+  if (saved.id !== entry.id) fail();
+  return [saved];
 }
 export async function settleWebTab(tab: WebTab, actionID: string, signal?: AbortSignal) {
   writeAllowed(tab, "settle");

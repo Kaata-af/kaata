@@ -72,12 +72,14 @@ import {
   keepProfileCopy,
   readBooksCopy,
   readLedgerCopy,
+  refreshTabCopies,
 } from "../../lib/web-copies";
 import {
   dropOutboxItems,
   enableOutbox,
   outboxItems,
   projectOutbox,
+  sendOutbox,
   sentOutboxItems,
   startOutbox,
   unsentWork,
@@ -653,6 +655,9 @@ export default function LedgerWorkspace({
           .then(() => dropOutboxItems(signedIn, sent, next))
           .catch(() => {});
         void keepLimitsCopy(signedIn, next).catch(() => {});
+        void refreshTabCopies(signedIn, next).catch(() => {});
+        // This download may show it already. Asking again soon tells which.
+        if (outboxItems().some((item) => item.state === "uncertain")) void sendOutbox();
         setSharedRefreshVersion((value) => value + 1);
         setError(false);
         setErrorCode("");
@@ -1780,6 +1785,7 @@ export default function LedgerWorkspace({
                         }
                         entries={visibleEntries}
                         ready={online && !error && !pending}
+                        canRecordShared={recordsOffline ? !pending : online && !error && !pending}
                         unsent={unsent.has(person.relationship_id)}
                         refreshing={loading || refreshing || retrying}
                         canWrite={canWritePerson}

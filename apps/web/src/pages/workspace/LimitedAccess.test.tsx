@@ -249,6 +249,7 @@ test("a limited clerk can record entries without balances, exports, or customer 
         balances={[{ currency: "AFN", balance: 98765n }]}
         entries={ledger.entries}
         ready
+        canRecordShared
         canWrite
         canAmend={false}
         canEditPeople={false}

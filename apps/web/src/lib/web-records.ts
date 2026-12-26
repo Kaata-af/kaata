@@ -75,10 +75,12 @@ export function recordsNeeded(op: RecordsOperation): string[] {
     for (const { record } of op.changes) {
       if (record.kind === "adjustment") needed.push(`stock:product:${record.product_id}`);
       // The tally that these products belong to.
-      if (record.kind === "private") needed.push(record.id, ...products(record));
+      if (record.kind === "private" || record.kind === "shared")
+        needed.push(record.id, ...products(record));
     }
   if (op.feed === "cash")
-    for (const { record } of op.changes) if (record.kind === "private") needed.push(record.id);
+    for (const { record } of op.changes)
+      if (record.kind === "private" || record.kind === "shared") needed.push(record.id);
   return needed;
 }
 
@@ -208,16 +210,19 @@ export function withUnsentRecords<Feed extends RecordFeed>(
       const change = (
         id: string,
         values: Partial<Extract<InventoryRecord, { stock: unknown }>>,
+        kind: "private" | "shared" = "private",
       ) => {
-        const link = get(`private:${id}`) as InventoryRecord | undefined;
-        if (link?.kind !== "private" || link.voided) return;
+        const link = get(`${kind}:${id}`) as InventoryRecord | undefined;
+        if (link?.kind !== kind || link.voided) return;
         if (Object.entries(values).some(([name, value]) => link[name as "voided"] !== value))
-          set(`private:${id}`, { ...link, ...values } as InventoryRecord);
+          set(`${kind}:${id}`, { ...link, ...values } as InventoryRecord);
       };
       if (op.action === "entries-delete")
         for (const entry of op.entries) change(entry.id, { voided: true });
       if (op.action === "entry-edit")
         change(op.entry.id, { direction: op.input.type === "debt" ? "out" : "in" });
+      if (op.action === "shared" && op.change.kind === "void")
+        change(op.change.entry.id, { voided: true }, "shared");
     }
   }
   return (rows ?? saved) as FeedRows<Feed>;

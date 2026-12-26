@@ -16,6 +16,8 @@ export type StoreName = "copies" | "outbox" | "rows";
 export const limitsKey = (vaultID: string) => `limits:${vaultID}`;
 export const ratesKey = (vaultID: string) => `rates:${vaultID}`;
 export const hawalaSettingsKey = (vaultID: string) => `hawala-settings:${vaultID}`;
+/** One period of a shared account, as its last download had it. */
+export const tabKey = (vaultID: string, tabID: string) => `tab:${vaultID}:${tabID}`;
 
 let opened: { accountID: string; ready: Promise<IDBDatabase> } | undefined;
 

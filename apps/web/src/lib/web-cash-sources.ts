@@ -2,6 +2,7 @@ import { isMetal, type CashSource } from "./mobile-domain";
 import { minorUnits } from "./web-balances";
 import type { WebLedger } from "./web-ledger";
 import type { OutboxItem } from "./web-outbox";
+import { sharedMinor, type SharedOperation } from "./web-shared-work";
 
 /**
  * The server lists the tallies that can move cash. This adds what this browser
@@ -31,8 +32,37 @@ export function withUnsentTallies(
       update(op.entry.id, inventory ? !inventory.stock.length : known().has(key(op.entry.id)));
     }
     if (op.action === "entries-delete") for (const { id } of op.entries) update(id, false);
+    if (op.action === "shared") {
+      const shared = `shared:${op.change.entry.id}`;
+      if (op.change.kind === "append") {
+        const source = sharedSource(ledger, op);
+        if (source) known().set(shared, source);
+      } else if (op.change.kind === "accept") {
+        const source = known().get(shared);
+        if (source) known().set(shared, { ...source, pending: 0 });
+      } else known().delete(shared);
+    }
   }
   return sources ? [...sources.values()] : saved;
+}
+
+function sharedSource(ledger: WebLedger, op: SharedOperation): CashSource | undefined {
+  const { change, tab, person, stock } = op;
+  if (change.kind !== "append" || stock?.stock.length || isMetal(tab.currency)) return;
+  const known = ledger.people.find((row) => row.relationship_id === person.relationship_id);
+  if (!known) return;
+  const minor = Number(sharedMinor(op));
+  return {
+    source: "shared",
+    id: change.entry.id,
+    name: known.archived_at == null ? known.name : "",
+    direction: minor > 0 ? "out" : "in",
+    currency: tab.currency,
+    amount_minor: Math.abs(minor),
+    occurred_at_ms: change.entry.occurred_at_ms,
+    method: change.entry.receipt_method ?? null,
+    pending: tab.recording_mode === "review" ? 1 : 0,
+  };
 }
 
 /** The same rules as readCashSources on the server. */

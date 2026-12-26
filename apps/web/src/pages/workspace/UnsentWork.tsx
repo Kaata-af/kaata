@@ -45,6 +45,7 @@ export function useOutbox() {
 function side(op: OutboxItem["op"], type: "debt" | "payment") {
   if (op.action === "transfer" || op.action === "hawala") return;
   if (op.action === "entries-delete") return "deleted";
+  if (op.action === "shared" && op.change.kind === "void") return "deleted";
   if (op.action === "records") {
     const { record } = op.changes[0];
     // Counted money did not move.
@@ -57,6 +58,11 @@ function side(op: OutboxItem["op"], type: "debt" | "payment") {
 function noteOf(op: OutboxItem["op"]): string | null {
   if (op.action === "entry-create" || op.action === "entry-edit") return op.input.note;
   if (op.action === "transfer") return op.draft.note;
+  if (op.action === "shared") {
+    const { change } = op;
+    if (change.kind === "append") return change.entry.note;
+    return change.kind === "dispute" ? change.reason : null;
+  }
   if (op.action !== "records") return null;
   const { record } = op.changes[0];
   return "note" in record ? record.note : null;

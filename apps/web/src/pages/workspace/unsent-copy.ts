@@ -7,6 +7,7 @@ import type { RecordsOperation } from "../../lib/web-records";
 import { workspaceCopy } from "./copy";
 import { inventoryCopy } from "./inventory-copy";
 import { posCopy } from "./inventory-pos-copy";
+import { sharedTalliesCopy } from "./shared-tallies-copy";
 import { transactionsCopy } from "./transactions-copy";
 
 const en = {
@@ -72,6 +73,7 @@ const en = {
   goldEnded: "This change needs Kaata Gold. It is sent once Gold is active again.",
   currencyOff:
     "This currency is no longer in use in this kaata. Switch it on in the settings, then record this again.",
+  sharedClosed: "This shared account was closed in the meantime.",
   on: "Offline work is on in this browser.",
   off: "Offline work is off in this browser.",
 };
@@ -137,6 +139,7 @@ const fa: Copy = {
   missing: "این بخش هنوز در این دستگاه نیست. یک بار با انترنت بازش کنید تا بدون انترنت هم کار کند.",
   goldEnded: "این تغییر به کاتا گولد نیاز دارد. وقتی گولد دوباره فعال شد، فرستاده می‌شود.",
   currencyOff: "این واحد پول دیگر در این کاتا فعال نیست. در تنظیمات فعالش کنید و دوباره ثبت کنید.",
+  sharedClosed: "این حساب مشترک در این میان بسته شده است.",
   on: "کار بدون انترنت در این مرورگر روشن شد.",
   off: "کار بدون انترنت در این مرورگر خاموش شد.",
 };
@@ -201,6 +204,7 @@ const ps: Copy = {
   goldEnded: "دا بدلون کاټه ګولډ ته اړتیا لري. چې ګولډ بیا فعال شي، لېږل کېږي.",
   currencyOff:
     "دا اسعار نور په دې کاټه کې فعال نه دي. په تنظیماتو کې یې فعال کړئ او بیا یې ثبت کړئ.",
+  sharedClosed: "دا ګډ حساب په دې منځ کې تړل شوی دی.",
   on: "بې انټرنېټه کار په دې براوزر کې چالان شو.",
   off: "بې انټرنېټه کار په دې براوزر کې بند شو.",
 };
@@ -282,6 +286,12 @@ export function operationTitle(op: WebOperation, lang: Lang): string | undefined
       return `${hawalaCopy[lang].title} \u2068#${op.input.number}\u2069`;
     case "records":
       return recordTitle(op, lang);
+    case "shared": {
+      const c = sharedTalliesCopy[lang];
+      const { kind } = op.change;
+      if (kind === "append") return;
+      return `${c.title} · ${kind === "void" ? c.withdraw : c[kind]}`;
+    }
   }
 }
 
@@ -321,6 +331,15 @@ export function refusalText(
     if (/^(customer_missing|bill_requires_private_customer)$/.test(reason ?? ""))
       return t.personGone;
     if (reason === "tally_missing" || recordConflict(reason)) return t.changedFirst;
+  }
+  if (action === "shared") {
+    const c = sharedTalliesCopy[lang];
+    if (reason === "tab_closed") return t.sharedClosed;
+    if (reason === "join_required") return c.notJoined;
+    if (/^(tab_not_found|role_insufficient|not_vault_member|one_way_read_only)$/.test(reason ?? ""))
+      return c.permission;
+    if (/_final$|^(entry_not_found|stale_review|already_voided|settled_record)$/.test(reason ?? ""))
+      return t.changedFirst;
   }
   if (reason === "needs_earlier") return t.needsEarlier;
   if (reason === "maybe_saved") return t.maybeSaved;

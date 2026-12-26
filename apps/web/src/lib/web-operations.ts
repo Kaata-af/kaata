@@ -24,6 +24,7 @@ import {
   type WebHLC,
 } from "./web-ledger-protocol";
 import { billDraft, creditSale, recordPeople, type RecordsOperation } from "./web-records";
+import { assertSharedFits, type SharedOperation } from "./web-shared-work";
 import { closedThrough, isTransferAccount, reviewWebTransfer } from "./web-transfer";
 import type { WebLedgerPermission } from "./web-visibility";
 
@@ -61,7 +62,8 @@ export type WebOperation =
   | { action: "entries-delete"; entries: EntryRef[] }
   | { action: "transfer"; draft: TransferDraft; from: PersonRef; to: PersonRef }
   | { action: "hawala"; input: HawalaInput; people: PersonRef[]; notes?: HawalaNotes }
-  | RecordsOperation;
+  | RecordsOperation
+  | SharedOperation;
 
 export type EventDraft = {
   type: string;
@@ -143,6 +145,9 @@ export function operationPermission(op: WebOperation): WebLedgerPermission {
       return op.changes.some(({ record }) => "deleted" in record && record.deleted)
         ? "entry.delete"
         : "entry.create";
+    case "shared":
+      if (op.change.kind === "append") return "entry.create";
+      return op.change.kind === "void" ? "entry.delete" : "entry.amend";
   }
 }
 
@@ -255,6 +260,10 @@ export function buildOperation(
       return recordHawala(fresh, op, ctx);
     case "records":
       return saveRecords(fresh, op, ctx);
+    case "shared":
+      // It has no part in the kaata's own events. The server keeps it apart.
+      assertSharedFits(fresh, op);
+      return { result: op.change.entry.id, drafts: [] };
   }
 }
 

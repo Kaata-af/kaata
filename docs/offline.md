@@ -1,8 +1,8 @@
 # Working without internet
 
-Status, 2026-12-27: steps 1 to 4 of "Order" are built, and sales, stock and the cash
-book of step 5. On the web they are behind a switch that is off. The rest is a plan. This covers the web workspace and the
-parts of the phone app that still need internet, hawala first.
+Status, 2026-12-27: steps 1 to 5 of "Order" are built. On the web they are behind a
+switch that is off. The rest is a plan. This covers the web workspace and the parts of
+the phone app that still need internet, hawala first.
 
 To try it in one browser, open `/app?offline=on`. `/app?offline=off` ends it and
 deletes the saved copies there. Work that is not sent stays, and is still sent.
@@ -90,7 +90,8 @@ One IndexedDB database per account (`web-store.ts`, `web-copies.ts`): vault list
 profile, Gold state with its end date, and the last ledger answer per kaata with
 its ETag, the credit limits, the slip settings, and the exchange rates for whoever
 switched them on. The long lists (hawalas, sales, stock and cash book) are kept row
-by row with their cursor (`web-feeds.ts`, `use-feed.ts`).
+by row with their cursor (`web-feeds.ts`, `use-feed.ts`). A shared account is one
+copy per period.
 
 - Reads show the saved copy first and then ask the server.
 - The ledger answer gets an ETag, a hash of its body. An unchanged ledger costs a
@@ -190,9 +191,7 @@ limit or permission refusal still appears in the form.
   them, and the customer shows a clock.
 - **An unconfirmed save from before the outbox** blocks new work until it is
   confirmed. It is on no list, so people would record it a second time.
-- **Shared account:** a new shared tally, and accepting or rejecting one, wait in
-  the outbox like the phone's `tab_outbox`. An answer never moves `rev`; only a
-  download does (`docs/mutual-tab-design.md`).
+- **Shared account:** see its own section below.
 
 ### Signing out and sessions that end
 
@@ -415,6 +414,39 @@ asks the server as always.
 - **Not solved:** a sale entered while the clock was ahead keeps its wrong day. The
   form allows days in the future, so nobody can tell the two apart.
 
+## Shared accounts on the web
+
+Built, behind the same switch, for new tallies, accepting, rejecting and cancelling.
+Openings, settling, reminders, currencies, inviting, joining and closing need
+internet, and the page says so. The forms save through `saveShared` in
+`web-shared-work.ts`.
+
+- **Nothing is signed.** The server belongs to both sides and decides. It knows a
+  tally by its id, so an uncertain request goes again unchanged, and nothing is
+  downloaded and compared before.
+- **`already_voided`** for a cancellation means that an earlier try arrived, or that
+  somebody was first. Either way the tally is cancelled. The page fetches the rows and
+  counts the item as sent.
+- **`review_final`:** the first answer counts, also if it came from the other side
+  while this shop was offline. The list says so, and it cannot be done again.
+- **Refused after an uncertain try** may be saved, for example when access ended in
+  between. It says so and cannot be recorded again.
+- **"Record again"** always takes a new id. The server never accepts a refused one.
+- **The balance** moves at once by the rules of the server (`applySharedWork`): under
+  review a new tally counts as pending only. It stops when a downloaded ledger has the
+  `rev` of the answer.
+- **An answer never moves `rev`**, only a download does (`docs/mutual-tab-design.md`).
+  The rows of an answer are laid over the saved history, and a download that began
+  earlier never replaces them (`mergeWebTab`).
+- **Saved copies:** every period of every shared customer, refreshed after each ledger
+  download, only where `rev` changed, at most 40 each time. They go with the customer's
+  access: on 401, 403, 404 and 410 for the account, and when it is no longer shared.
+- **Products of a shared tally** are an item of their own and need the tally.
+- **A strict credit limit** keeps the tally out of the balance until the server has
+  accepted it, as for private tallies.
+- The server allows 600 changes to shared accounts an hour from one internet address.
+  More than that waits and is sent later.
+
 ## Letting it go live safely
 
 - A push to `main` is live for real shops. A switch in the browser decides
@@ -436,8 +468,9 @@ asks the server as always.
 
 `web-outbox.server.test.ts` does random work offline, sends it over a network that
 loses requests and answers, and compares the page with the server field by field.
-One half does it with customers, tallies and hawalas, the other with sales, products,
-tallies with products and the cash book.
+Four tests do it with customers, tallies and hawalas, four with sales, products,
+tallies with products and the cash book, and four with a shared account that the
+other side writes too.
 It is skipped without a server. To run it, all with throwaway data:
 
 1. Start an empty Postgres cluster and create a `kaata` role and database, as
@@ -446,17 +479,18 @@ It is skipped without a server. To run it, all with throwaway data:
    `apps/backend`, so that it does not read `.env` there. It needs `POSTGRES_URL`,
    `BACKEND_PORT`, any `JWT_SECRET` and the keys that `go run ./cmd/genkeypair`
    prints.
-3. For each of the 8 tests add one row to `accounts`, one to `installs` with that
+3. Sixteen times, add one row to `accounts`, one to `installs` with that
    `account_id`, and one to `auth_credentials` with `provider` `google` and
    `provider_sub` `sub-<account id>`. Without the last one the server answers
-   "revoked". The last four accounts also need Gold: a row in
+   "revoked". From the fifth on they also need Gold: a row in
    `web_pro_subscriptions` with a `valid_until` in the future.
 4. Run the test with `KAATA_TEST_SERVER`, `VITE_BACKEND_URL` (the same address),
    `KAATA_TEST_JWT` (the secret) and `KAATA_TEST_ACCOUNTS`
-   (`account:install,account:install,…`, eight pairs).
+   (`account:install,account:install,…`, sixteen pairs). Restart the server before
+   a second run within an hour, because of its limit for shared accounts.
 
 Run it after every change to `web-outbox.ts`, `web-operations.ts`, `web-records.ts`,
-`web-projection.ts` or the code of the server that saves these.
+`web-shared-work.ts`, `web-projection.ts` or the code of the server that saves these.
 
 ## Order
 
@@ -466,6 +500,6 @@ Run it after every change to `web-outbox.ts`, `web-operations.ts`, `web-records.
 3. Hawala. On the phone built, not tried on one yet. On the web built, waiting for
    Matee to try it.
 4. Service worker, manifest, "new version". Built, waiting for Matee to try it.
-5. Sales, stock and cash book on the web. Built, waiting for Matee to try them. Then
-   shared tallies.
+5. Sales, stock, cash book and shared accounts on the web. Built, waiting for Matee to
+   try them.
 6. Remaining phone parts from the audit.

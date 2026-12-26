@@ -30,6 +30,7 @@ import { InventoryModuleVisible, useInventory } from "./use-inventory";
 import { ProductPhoto, useProductPhotos } from "./ProductPhoto";
 import { GoldLink } from "./WebPro";
 import { Icon } from "./WorkspaceUI";
+import { unsentCopy } from "./unsent-copy";
 import "./Inventory.css";
 
 type Source =
@@ -242,13 +243,14 @@ export function useStockPicker({
     };
   }
   const warning = hasLines && total !== unitPrice(amount) && amount.trim();
+  const loading = inventory.missing ? unsentCopy[lang].missing : t.loading;
   const picker = !inventory.access.read ? (
     edited ? (
       <GoldLink />
     ) : null
   ) : canChoose ? (
     <div className="stock-picker">
-      {checkingLink && !selecting && <small role="status">{t.loading}</small>}
+      {checkingLink && !selecting && <small role="status">{loading}</small>}
       {drafts.map((d) => {
         const p = items.get(d.id);
         const qty = parseQuantity(d.quantity);
@@ -441,7 +443,7 @@ export function useStockPicker({
               {!choices.length && <small>{query ? t.noResults : t.noChoices}</small>}
             </>
           ) : (
-            !inventory.failed && <small>{t.loading}</small>
+            !inventory.failed && <small>{loading}</small>
           )}
         </div>
       )}

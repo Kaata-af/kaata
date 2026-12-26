@@ -4,6 +4,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -14,13 +15,23 @@ import { isMetal, metalUnitLabel } from "../../lib/mobile-domain";
 import { GoldLink, refreshWebProDisplays, WebProAccess } from "./WebPro";
 import { SelectField } from "../../components/ui/select-field";
 import { useToast } from "../../components/Toast";
-import { useI18n } from "../../lib/i18n";
+import { useI18n, type Lang } from "../../lib/i18n";
 import { useWebEntryLabels } from "../../lib/web-entry-action-labels";
 import { MediaPicker, useMediaDrafts, useMediaHistory } from "./TallyMedia";
 import { getWebSession, isSameWebSession, WebApiError } from "../../lib/web-auth";
 import type { WebEntry, WebLedger, WebPerson } from "../../lib/web-ledger";
 import { WebStockError, saveTallyStock, hasPendingWebWrite } from "../../lib/web-ledger";
-import { inventoryChange, type InventoryChange } from "../../lib/web-inventory";
+import { forgetTabCopies, keepTabCopies, readTabCopies } from "../../lib/web-copies";
+import { inventoryChange, type InventoryChange, type TallyStock } from "../../lib/web-inventory";
+import { WebLedgerError } from "../../lib/web-ledger-protocol";
+import { outboxStopped, waitsForLimit } from "../../lib/web-outbox";
+import { keepsRecords, saveStock } from "../../lib/web-record-saves";
+import {
+  mergeWebTabs,
+  saveShared,
+  withSharedAnswers,
+  withUnsentShared,
+} from "../../lib/web-shared-work";
 import { inventoryCopy } from "./inventory-copy";
 import { useStockPicker } from "./StockPicker";
 import { InventoryModuleVisible } from "./use-inventory";
@@ -36,23 +47,20 @@ import {
   type ReceiptMethod,
 } from "../../lib/mobile-domain";
 import {
-  acceptWebTabEntry,
-  appendWebTabEntry,
   canCancelWebInvitation,
   cancelWebInvitation,
   cancelWebInvitationDraft,
   closeWebSharedAccount,
   createWebTabGroup,
-  disputeWebTabEntry,
   ensureWebTabCurrency,
   loadWebSharedTabs,
   newWebTabGroupDraft,
   regenerateWebSharedLink,
   settleWebTab,
-  voidWebTabEntry,
   webInvitationState,
   type WebTab,
   type WebTabAppend,
+  type WebTabChange,
   type WebTabEntry,
   type WebTabGroupDraft,
   type WebTabRecordingMode,
@@ -70,6 +78,8 @@ import {
 import { sharedTalliesCopy, type SharedTalliesCopy } from "./shared-tallies-copy";
 import { SharedDueReminder } from "./SharedDueReminder";
 import { BalanceCheck } from "./BalanceCheck";
+import { notKept, unsentCopy } from "./unsent-copy";
+import { UnsentMark, UnsentRows, useOutbox } from "./UnsentWork";
 import {
   sharedDirectionFor,
   sharedAccountCanStart,
@@ -87,7 +97,10 @@ type Props = {
   ledger: WebLedger;
   ledgerRefreshing?: boolean;
   person: WebPerson;
+  /** The server answers. Settling, sharing and closing need it. */
   online: boolean;
+  /** A tally, or an answer to one, can be saved now, here or on the server. */
+  canRecord: boolean;
   onChanged: () => Promise<void>;
   onSettled?: () => Promise<void>;
   onInvitationCancelled?: () => void;
@@ -103,7 +116,11 @@ type ReviewAction =
   | { kind: "settle" }
   | { kind: "close" };
 
-function failureMessage(error: unknown, c: SharedTalliesCopy) {
+function failureMessage(error: unknown, c: SharedTalliesCopy, lang: Lang) {
+  const kept = notKept(error, lang);
+  if (kept) return kept;
+  if (error instanceof WebLedgerError)
+    return error.code === "permission_denied" ? c.permission : c.changed;
   const code = error instanceof WebApiError ? error.code : "";
   if (code === "pro_required") refreshWebProDisplays();
   if (code === "credit_limit_exceeded") return c.credit;
@@ -139,6 +156,7 @@ export function SharedTallies({
   ledgerRefreshing,
   person,
   online,
+  canRecord,
   onChanged,
   onSettled,
   onInvitationCancelled,
@@ -156,11 +174,21 @@ export function SharedTallies({
   const labels = useWebEntryLabels(lang, c);
   const id = useId();
   const toast = useToast();
-  const [periods, setPeriods] = useState<WebTabResponse[]>([]);
+  const keeps = keepsRecords(ledger);
+  const unsent = useContext(UnsentRows);
+  const { items } = useOutbox();
+  // What the server said, and beside it the work that it does not have yet.
+  const [known, setKnown] = useState<WebTabResponse[]>([]);
+  const periods = useMemo(
+    () => withUnsentShared(known, items, getWebSession()?.user.name),
+    [known, items],
+  );
+  // The outbox forgets an answer sooner than the next download brings it here.
+  useEffect(() => setKnown((now) => withSharedAnswers(now, items)), [items, known]);
   const [currency, setCurrency] = useState(ledger.default_entry_currency);
   const [periodID, setPeriodID] = useState("");
   const [loading, setLoading] = useState(true);
-  const [readError, setReadError] = useState(false);
+  const [readError, setReadError] = useState<"" | "network" | "failed">("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [entryType, setEntryType] = useState<"debt" | "payment" | null>(null);
@@ -200,26 +228,37 @@ export function SharedTallies({
     const controller = new AbortController();
     readController.current = controller;
     const requested = ++version.current;
+    const fresh = () =>
+      !controller.signal.aborted && requested === version.current && current();
     setLoading(true);
-    setReadError(false);
+    setReadError("");
+    const { ledger, person } = input.current;
+    const session = identity.current;
+    const copy = session && readTabCopies(session, ledger.vault_id, person);
+    void copy?.then((saved) => {
+      if (saved && fresh()) setKnown((now) => (now.length ? now : saved));
+    });
     try {
-      const next = await loadWebSharedTabs(
-        input.current.ledger,
-        input.current.person,
-        controller.signal,
-      );
-      if (!controller.signal.aborted && requested === version.current && current())
-        setPeriods(next);
+      const next = await loadWebSharedTabs(ledger, person, controller.signal);
+      if (!fresh()) return;
+      setKnown((now) => mergeWebTabs(now, next));
+      if (session) void keepTabCopies(session, ledger.vault_id, next).catch(() => {});
     } catch (cause) {
-      if (!controller.signal.aborted && requested === version.current && current()) {
-        if (cause instanceof WebApiError && [401, 403, 404, 410].includes(cause.status)) {
-          setPeriods([]);
-        }
-        setReadError(true);
+      // The saved copy may take a moment longer than a refused connection.
+      await copy;
+      if (!fresh()) return;
+      if (cause instanceof WebApiError && [401, 403, 404, 410].includes(cause.status)) {
+        setKnown([]);
+        if (session)
+          void forgetTabCopies(
+            session,
+            ledger.vault_id,
+            (person.shared?.tabs ?? []).map(({ id }) => id),
+          );
       }
+      setReadError(cause instanceof WebApiError && cause.status === 0 ? "network" : "failed");
     } finally {
-      if (!controller.signal.aborted && requested === version.current && current())
-        setLoading(false);
+      if (fresh()) setLoading(false);
     }
   }, [ledger.vault_id, person.relationship_id]);
   useEffect(() => {
@@ -244,7 +283,7 @@ export function SharedTallies({
     refreshing.current = true;
     const before = version.current;
     setLoading(true);
-    setReadError(false);
+    setReadError("");
     try {
       await input.current.onChanged();
       // A parent refresh may already have scheduled the new tab read through
@@ -252,7 +291,7 @@ export function SharedTallies({
       if (current() && version.current === before) await reload();
     } catch {
       if (current() && version.current === before) {
-        setReadError(true);
+        setReadError("failed");
         setLoading(false);
       }
     } finally {
@@ -281,7 +320,18 @@ export function SharedTallies({
     tab.parties.a.bound &&
     tab.parties.b.bound;
   const mutationActive = sharedContactActive(ledger, person);
-  const unavailable = !online || busy || loading || readError || !mutationActive;
+  const waiting = unsent.has(person.relationship_id);
+  /** For what only the server can do. It also waits for the work before it. */
+  const unavailable =
+    !online || busy || loading || !!readError || !mutationActive || waiting;
+  /** For tallies, and for the answers to them. */
+  const blocked = keeps ? !canRecord || busy || !mutationActive : unavailable;
+  const latest = selected === choices.at(-1);
+  /** An answer to an opening balance is a part of joining, so it cannot wait. */
+  const waits = (entry: WebTabEntry) => keeps && latest && entry.kind !== "opening";
+  // Without a connection the last copy is no error.
+  const noCopy = readError === "network" && keeps && !loading && !known.length;
+  const failed = !!readError && !noCopy && !(readError === "network" && keeps);
   const date = (stamp: number) => eventTime(stamp, lang);
 
   async function refreshAfterCancellation() {
@@ -292,11 +342,14 @@ export function SharedTallies({
     if (current() && version.current === before) await reload();
   }
 
-  async function mutate(work: (signal: AbortSignal) => Promise<unknown>, action?: "cancel" | "settle") {
+  // `work` may answer with other words for what was saved.
+  async function mutate(
+    work: (signal: AbortSignal) => Promise<unknown>,
+    action?: "cancel" | "settle" | "kept",
+  ) {
+    const kept = action === "kept";
     if (
-      !online ||
-      loading ||
-      readError ||
+      (kept ? !canRecord : !online || loading || readError) ||
       writing.current ||
       !current() ||
       !sharedContactActive(input.current.ledger, input.current.person)
@@ -309,17 +362,23 @@ export function SharedTallies({
     writeController.current = controller;
     const cancelling = action === "cancel";
     try {
-      await work(controller.signal);
+      const message = await work(controller.signal);
       if (controller.signal.aborted || !current()) return false;
       if (cancelling) {
         setInvitation("");
         setManageOpen(false);
         onInvitationCancelled?.();
       }
-      toast.push(cancelling ? c.inviteCancelled : c.saved, "success");
+      toast.push(
+        cancelling ? c.inviteCancelled : typeof message === "string" ? message : c.saved,
+        "success",
+      );
       setAction(null);
       setReason("");
-      if (cancelling) {
+      if (kept) {
+        // It is on the page already, and the download can take its time.
+        void input.current.onChanged().catch(() => {});
+      } else if (cancelling) {
         await refreshAfterCancellation();
       } else {
         await reload();
@@ -331,7 +390,7 @@ export function SharedTallies({
       return true;
     } catch (cause) {
       if (!controller.signal.aborted && current()) {
-        const message = failureMessage(cause, c);
+        const message = failureMessage(cause, c, lang);
         if (cancelling) {
           toast.push(message, "error");
           // A simultaneous join or a lost response must not leave an old
@@ -346,11 +405,28 @@ export function SharedTallies({
       if (current()) setBusy(false);
     }
   }
-  const run = (work: (signal: AbortSignal) => Promise<unknown>, action?: "settle") => {
+  const run = (work: (signal: AbortSignal) => Promise<unknown>, action?: "settle" | "kept") => {
     void mutate(work, action).catch(() => {});
   };
+  async function save(
+    change: WebTabChange,
+    signal: AbortSignal,
+    keep: boolean,
+    stock?: TallyStock,
+  ) {
+    const { ledger, person } = input.current;
+    await saveShared({ ledger, person, tab: tab!, keep, signal }, change, stock);
+    if (keep && waitsForLimit(change.entry.id)) return unsentCopy[lang].limitWaits;
+  }
+  function answer(entry: WebTabEntry, kind: "accept" | "dispute" | "void") {
+    const { id, rev, direction, amount, status } = entry;
+    const row = { id, rev, direction, amount, status };
+    const change =
+      kind === "dispute" ? { kind, entry: row, reason: reason.trim() } : { kind, entry: row };
+    const keep = waits(entry);
+    run((signal) => save(change, signal, keep), keep ? "kept" : undefined);
+  }
 
-  const latest = selected === choices.at(-1);
   const scopeBalance = latest
     ? person.shared?.balances.find((item) => item.currency === selectedCurrency)
     : undefined;
@@ -368,18 +444,25 @@ export function SharedTallies({
     ledger.vault_id,
     "shared",
     (selected?.entries ?? [])
-      .filter((row) => row.kind === "entry" && !row.voided_by_entry_id)
+      .filter((row) => row.kind === "entry" && !row.voided_by_entry_id && row.rev > 0)
       .map((row) => row.id),
     selected,
   );
+  const exportBlocked = busy || (keeps ? !known.length : loading || !!readError);
+  // Its offer is about the account as the server knows it.
+  const server = known.find((period) => period.tab.id === tab?.id);
+  const offerReady = server?.entries.some(
+    (entry) => entry.id === savedEntryID && entry.rev <= server.tab.rev,
+  );
   function exportHistory() {
-    if (loading || readError || !current()) return;
+    if (exportBlocked || !current()) return;
     const content = sharedHistoryCSV(
       person,
       periods,
       ledger.shared_private_entries ?? [],
       c,
       hawalaHistory ? lang : undefined,
+      unsentCopy[lang].notSent,
     );
     const url = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }));
     const anchor = document.createElement("a");
@@ -448,12 +531,12 @@ export function SharedTallies({
           )}
         </div>
       )}
-      {!online && (
+      {!online && !keeps && (
         <p className="shared-notice" role="status">
           {c.offline}
         </p>
       )}
-      {readError && (
+      {failed && (
         <p className="shared-error" role="alert">
           {c.loadError}{" "}
           <Button
@@ -472,7 +555,9 @@ export function SharedTallies({
           {c.loading}
         </p>
       ) : !selected ? (
-        <p className="shared-notice">{c.empty}</p>
+        <p className="shared-notice" role="status">
+          {noCopy ? unsentCopy[lang].missing : c.empty}
+        </p>
       ) : (
         <>
           <div className="shared-selectors">
@@ -555,7 +640,7 @@ export function SharedTallies({
                   key={type}
                   type="button"
                   className={`workspace-button ${type === "debt" ? "gave" : "received"}`}
-                  disabled={unavailable || !!entryType || !!action}
+                  disabled={blocked || !!entryType || !!action}
                   onClick={() => {
                     setSavedEntryID("");
                     setEntryType(type);
@@ -579,10 +664,9 @@ export function SharedTallies({
               type={entryType}
               label={entryType === "debt" ? labels.outgoing : labels.incoming}
               busy={busy}
+              keeps={keeps}
               online={
-                online &&
-                !loading &&
-                !readError &&
+                (keeps ? canRecord : online && !loading && !readError) &&
                 mutationActive &&
                 (gold || !isMetal(tab!.currency))
               }
@@ -593,12 +677,16 @@ export function SharedTallies({
                 // The save may have reached the server after all.
                 if (uncertain) void refreshBoth();
               }}
-              onSave={async (request, upload, confirmed) => {
+              onSave={async (request, goods, upload, confirmed) => {
                 let uploaded = false;
                 const saved = await mutate(async (signal) => {
-                  if (!confirmed) await appendWebTabEntry(tab!, request, signal);
+                  const change = { kind: "append", entry: request } as const;
+                  const message = confirmed
+                    ? undefined
+                    : await save(change, signal, keeps, goods);
                   if (current() && !signal.aborted) uploaded = await upload(request.id);
-                });
+                  return message;
+                }, keeps ? "kept" : undefined);
                 if (saved && uploaded && current()) {
                   setEntryType(null);
                   if (joined && !document.hidden) setSavedEntryID(request.id);
@@ -623,7 +711,11 @@ export function SharedTallies({
                 key={`${tab.id}:${tab.you}:${throughSeq}`}
                 tab={tab}
                 disabled={unavailable}
-                firstEntryID={sharedDueOfferEntry(periods, selected, savedEntryID, throughSeq)}
+                firstEntryID={
+                  server && offerReady
+                    ? sharedDueOfferEntry(known, server, savedEntryID, throughSeq)
+                    : ""
+                }
                 throughSeq={throughSeq}
                 onOfferChecked={() => setSavedEntryID("")}
                 date={date}
@@ -640,7 +732,7 @@ export function SharedTallies({
             <button
               type="button"
               className="workspace-button collapsible"
-              disabled={loading || readError || busy}
+              disabled={exportBlocked}
               title={c.exportHelp}
               onClick={exportHistory}
             >
@@ -667,7 +759,7 @@ export function SharedTallies({
               action={action}
               tab={tab!}
               busy={busy}
-              disabled={unavailable}
+              disabled={"entry" in action && waits(action.entry) ? blocked : unavailable}
               error={error}
               reason={reason}
               onReason={setReason}
@@ -677,14 +769,9 @@ export function SharedTallies({
                 setError("");
               }}
               onConfirm={() => {
+                if ("entry" in action) return answer(action.entry, action.kind);
                 if (unavailable) return;
-                if (action.kind === "dispute")
-                  run((signal) =>
-                    disputeWebTabEntry(tab!, action.entry.id, reason, action.entry.rev, signal),
-                  );
-                else if (action.kind === "void")
-                  run((signal) => voidWebTabEntry(tab!, action.entry.id, signal));
-                else if (action.kind === "settle")
+                if (action.kind === "settle")
                   run((signal) => settleWebTab(tab!, settlementID.current!, signal), "settle");
                 else run((signal) => closeWebSharedAccount(tab!, signal));
               }}
@@ -705,15 +792,20 @@ export function SharedTallies({
                 const entry = item.entry;
                 const cancelled = entry.kind === "void" || entry.voided_by_entry_id != null;
                 const gave = (entry.direction === "a_to_b" ? "a" : "b") === tab!.you;
+                // The other side cannot see it yet, so it is not under review either.
+                const mine = entry.rev === 0 && unsent.has(entry.id);
+                const locked = (waits(entry) ? blocked : unavailable) || !!entryType || !!action;
                 const status = cancelled
                   ? c.voided
-                  : entry.status === "pending"
-                    ? c.pendingStatus
-                    : entry.status === "accepted"
-                      ? c.accepted
-                      : entry.status === "recorded"
-                        ? c.recordedStatus
-                        : c.disputed;
+                  : mine
+                    ? unsentCopy[lang].notSent
+                    : entry.status === "pending"
+                      ? c.pendingStatus
+                      : entry.status === "accepted"
+                        ? c.accepted
+                        : entry.status === "recorded"
+                          ? c.recordedStatus
+                          : c.disputed;
                 const { review: canReview, void: canVoid } = sharedEntryActions(
                   tab!,
                   entry,
@@ -762,11 +854,12 @@ export function SharedTallies({
                     <div className="entry-history-tools">
                       <span
                         className="shared-status"
-                        data-status={cancelled ? "void" : entry.status}
+                        data-status={cancelled ? "void" : mine ? "unsent" : entry.status}
                       >
                         {status}
                       </span>
-                      {media.button(entry.id)}
+                      {!mine && <UnsentMark id={entry.id} />}
+                      {entry.rev > 0 && media.button(entry.id)}
                     </div>
                     <div className="entry-history-note">
                       {entry.note && <p dir="auto">{entry.note}</p>}
@@ -790,12 +883,8 @@ export function SharedTallies({
                               type="button"
                               size="sm"
                               variant="brand"
-                              disabled={unavailable || !!entryType || !!action}
-                              onClick={() =>
-                                run((signal) =>
-                                  acceptWebTabEntry(tab!, entry.id, entry.rev, signal),
-                                )
-                              }
+                              disabled={locked}
+                              onClick={() => answer(entry, "accept")}
                             >
                               {c.accept}
                             </Button>
@@ -803,7 +892,7 @@ export function SharedTallies({
                               type="button"
                               size="sm"
                               variant="outline"
-                              disabled={unavailable || !!entryType || !!action}
+                              disabled={locked}
                               onClick={() => {
                                 setAction({ kind: "dispute", entry });
                                 setError("");
@@ -818,7 +907,7 @@ export function SharedTallies({
                             type="button"
                             size="sm"
                             variant="ghost"
-                            disabled={unavailable || !!entryType || !!action}
+                            disabled={locked}
                             onClick={() => {
                               setAction({ kind: "void", entry });
                               setError("");
@@ -832,7 +921,7 @@ export function SharedTallies({
                             type="button"
                             variant="ghost"
                             size="sm"
-                            disabled={unavailable || !!entryType || !!action}
+                            disabled={locked}
                             onClick={() => setEditingStock(entry.id)}
                           >
                             <Icon name="inventory" /> {inventoryCopy[lang].title}
@@ -843,9 +932,11 @@ export function SharedTallies({
                             key={entry.id}
                             entry={entry}
                             currency={tab!.currency}
-                            vaultID={ledger.vault_id}
+                            ledger={ledger}
+                            person={person.name}
                             direction={gave ? "out" : "in"}
-                            online={online}
+                            keeps={keeps}
+                            online={keeps ? canRecord : online}
                             onClose={(saved) => {
                               setEditingStock("");
                               onPendingChange?.(hasPendingWebWrite());
@@ -865,7 +956,7 @@ export function SharedTallies({
             ledger={ledger}
             person={person}
             currency={selectedCurrency}
-            disabled={unavailable || !!entryType || !!action}
+            disabled={blocked || !!entryType || !!action}
             onEdit={onPrivateEdit}
             onDelete={onPrivateDelete}
           />
@@ -987,21 +1078,26 @@ export function SharedTallies({
 function SharedStockDialog({
   entry,
   currency,
-  vaultID,
+  ledger,
+  person,
   direction,
+  keeps,
   online,
   onClose,
 }: {
   entry: WebTabEntry;
   currency: string;
-  vaultID: string;
+  ledger: WebLedger;
+  person: string;
   direction: "in" | "out";
+  keeps: boolean;
   online: boolean;
   onClose: (saved: boolean) => void;
 }) {
   const { lang } = useI18n();
   const c = workspaceCopy[lang],
     t = inventoryCopy[lang];
+  const vaultID = ledger.vault_id;
   const session = useRef(getWebSession()).current;
   const dialog = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
@@ -1031,9 +1127,15 @@ function SharedStockDialog({
     setBusy(true);
     try {
       const draft = retry ?? inventoryChange(change!, entry.id, change!.base_revision);
-      await saveTallyStock(session, vaultID, draft);
+      if (keeps) {
+        const base = change!.base_mutation;
+        const place = { session, ledger, signal: new AbortController().signal };
+        await saveStock(place, draft, base ? { mutation_id: base } : null, person);
+      } else await saveTallyStock(session, vaultID, draft);
       onClose(true);
     } catch (cause) {
+      const kept = notKept(cause, lang);
+      if (kept) return setError(kept);
       const again = cause instanceof WebStockError && cause.retryable;
       setRetry(again ? cause.change : null);
       setError(again ? t.partial : t.failedLink);
@@ -1100,6 +1202,7 @@ function SharedEntryForm({
   type,
   label,
   busy,
+  keeps,
   online,
   onSave,
   onCancel,
@@ -1110,9 +1213,12 @@ function SharedEntryForm({
   type: "debt" | "payment";
   label: string;
   busy: boolean;
+  /** This browser stores the tally first, together with its products. */
+  keeps: boolean;
   online: boolean;
   onSave: (
     request: WebTabAppend,
+    goods: TallyStock | undefined,
     upload: (entryID: string) => Promise<boolean>,
     confirmed: boolean,
   ) => Promise<void>;
@@ -1144,6 +1250,7 @@ function SharedEntryForm({
     autoSaleRate: type === "debt" && occurred.startsWith(`${localDateValue()}T`),
   });
   const link = useRef<InventoryChange | null>(null);
+  const goods = useRef<TallyStock | undefined>(undefined);
   const [linkError, setLinkError] = useState<"partial" | "failedLink" | null>(null);
   const request = useRef<Parameters<typeof onSave>[0] | null>(null);
   const submitting = useRef(false);
@@ -1164,6 +1271,11 @@ function SharedEntryForm({
     if (!request.current) {
       if (stock.invalid) {
         setError(t.invalid);
+        return;
+      }
+      // The file itself stays with this page, so it cannot wait in the outbox.
+      if (media.drafts.length && keeps && (!navigator.onLine || outboxStopped())) {
+        setError(unsentCopy[lang].media);
         return;
       }
       const normalized = amountInput(amount);
@@ -1187,12 +1299,15 @@ function SharedEntryForm({
         occurred_at_ms: stamp,
       };
       const inventory = stock.link(chosenDate);
-      link.current = inventory ? inventoryChange(inventory, request.current.id, 0) : null;
+      goods.current = inventory;
+      link.current =
+        inventory && !keeps ? inventoryChange(inventory, request.current.id, 0) : null;
     }
     submitting.current = true;
     try {
       await onSave(
         request.current,
+        goods.current,
         async (entryID) => {
           setConfirmed(true);
           setUncertain(false);
@@ -1215,10 +1330,15 @@ function SharedEntryForm({
         confirmed,
       );
     } catch (cause) {
-      const waiting = uncertainResult(cause);
+      if (cause instanceof WebStockError) {
+        // The tally itself was saved, and nobody should record it again.
+        setConfirmed(true);
+        return setLinkError("failedLink");
+      }
+      const waiting = !keeps && uncertainResult(cause);
       setUncertain(waiting);
       if (!waiting) request.current = null;
-      setError(failureMessage(cause, c));
+      setError(failureMessage(cause, c, lang));
     } finally {
       submitting.current = false;
     }
@@ -1617,7 +1737,7 @@ export function SharedAccountStart({
   online,
   onChanged,
   onInvitationCancelled,
-}: Props) {
+}: Omit<Props, "canRecord">) {
   const { lang } = useI18n();
   const c = sharedTalliesCopy[lang];
   const toast = useToast();
@@ -1707,7 +1827,7 @@ export function SharedAccountStart({
         const waiting = uncertainResult(cause);
         setUncertain(waiting);
         if (!waiting) request.current = null;
-        setError(failureMessage(cause, c));
+        setError(failureMessage(cause, c, lang));
       }
     } finally {
       working.current = false;
@@ -1760,7 +1880,7 @@ export function SharedAccountStart({
         setError(
           !tab && cause instanceof WebApiError && cause.status === 404
             ? c.invitationUnconfirmed
-            : failureMessage(cause, c),
+            : failureMessage(cause, c, lang),
         );
         await onChanged().catch(() => {});
       }

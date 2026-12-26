@@ -34,6 +34,7 @@ export function PersonPane({
   balances,
   entries,
   ready,
+  canRecordShared,
   unsent = false,
   refreshing,
   canWrite,
@@ -68,6 +69,8 @@ export function PersonPane({
   balances: readonly CurrencyBalance[];
   entries: readonly WebEntry[];
   ready: boolean;
+  /** A tally of a shared account can be saved now, here or on the server. */
+  canRecordShared: boolean;
   /** Something about this customer is not on the server yet. */
   unsent?: boolean;
   refreshing?: boolean;
@@ -353,6 +356,7 @@ export function PersonPane({
           onPendingChange={onPendingChange}
           person={person}
           online={ready}
+          canRecord={canRecordShared}
           refreshKey={sharedRefreshVersion}
           onPrivateEdit={canAmend ? onEditEntry : undefined}
           onPrivateDelete={canDelete ? onDeleteEntry : undefined}

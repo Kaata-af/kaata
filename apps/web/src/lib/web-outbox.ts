@@ -50,7 +50,18 @@ import {
   type RecordFeed,
   type RecordsOperation,
 } from "./web-records";
+import {
+  aboutShared,
+  addToTabCopy,
+  applySharedWork,
+  sharedAgain,
+  sharedExposure,
+  sharedOnTime,
+  type SharedItem,
+  type SharedOperation,
+} from "./web-shared-work";
 import { canStoreOffline, inWebStore, limitsKey, stored, type StoreName } from "./web-store";
+import { fetchWebTab, sendWebTabChange, type WebTabEntry } from "./web-tabs";
 import { closedThrough } from "./web-transfer";
 import { canActInWebBook, limitedWebBook } from "./web-visibility";
 
@@ -89,6 +100,8 @@ export type OutboxItem = {
   record?: HawalaRecord;
   /** The sales, stock or cash records as the server saved them. */
   records?: FeedRow<RecordFeed>[];
+  /** The rows of the shared account as the server saved them. */
+  shared?: WebTabEntry[];
   /** How often it was built again after the kaata had moved on. */
   attempt?: number;
   /** A strict credit limit covers it, so it counts only once the server agrees. */
@@ -265,6 +278,11 @@ export function projectOutbox(
       for (const id of operationPeople(item.op)) unsent.add(id);
       continue;
     }
+    if (item.op.action === "shared") {
+      ledger = applySharedWork(ledger, item as SharedItem);
+      if (live(item)) unsent.add(item.result).add(item.op.person.relationship_id);
+      continue;
+    }
     if (item.op.action === "records" && live(item))
       for (const { record } of item.op.changes) unsent.add(record.id);
     const changes = itemChanges(ledger, item);
@@ -335,11 +353,13 @@ function references(op: WebOperation): string[] {
   if ((op.action === "group-save" || op.action === "group-archive") && op.original)
     ids.push(op.original.id);
   if (op.action === "records") ids.push(...recordsNeeded(op));
+  if (op.action === "shared" && op.change.kind !== "append") ids.push(op.change.entry.id);
   return ids;
 }
 
 function aboutOperation(ledger: WebLedger, op: WebOperation): OutboxItem["about"] {
   if (op.action === "records") return aboutRecords(op);
+  if (op.action === "shared") return aboutShared(ledger, op);
   const people = operationPeople(op);
   const names =
     "name" in op
@@ -386,9 +406,9 @@ async function planItem(
 ): Promise<{ result: string; item?: Omit<OutboxItem, "n"> }> {
   if (!session || owner !== session.account_id)
     throw new WebLedgerError("Your session has ended. Sign in again.", "session_expired");
-  // The server checks the rights to stock and the cash book. They are no part
-  // of the ledger, and the page has checked what it knows about them.
-  const signs = op.action !== "records" || !!creditSale(op);
+  // The server checks the rights to stock, the cash book and shared accounts.
+  // They are no part of the ledger, and the page has checked what it knows.
+  const signs = op.action === "records" ? !!creditSale(op) : op.action !== "shared";
   if (limitedWebBook(ledger) || (signs && !canActInWebBook(ledger, operationPermission(op))))
     throw new WebLedgerError(
       "You do not have permission to make this change.",
@@ -398,9 +418,10 @@ async function planItem(
   if (signs) await prepareWebSigning(session, ledger);
   const id = crypto.randomUUID();
   const { drafts, result, hawala } = buildOperation(ledger, op, buildContext(id, undefined, saved));
-  if (!drafts.length && !hawala && op.action !== "records") return { result };
+  const unsigned = op.action === "records" || op.action === "shared";
+  if (!drafts.length && !hawala && !unsigned) return { result };
   const wanted = references(op);
-  const deferred = await underStrictLimit(session, ledger, drafts);
+  const deferred = await underStrictLimit(session, ledger, op, drafts);
   const item: Omit<OutboxItem, "n"> = {
     id,
     vault: ledger.vault_id,
@@ -419,6 +440,7 @@ async function planItem(
           : [eventID({ id }, draft)],
       ),
       ...(op.action === "records" ? recordsProvided(op) : []),
+      ...(op.action === "shared" && op.change.kind === "append" ? [result] : []),
     ],
     needs: [...items.filter(live), ...before]
       .filter((earlier) => earlier.provides.some((made) => wanted.includes(made)))
@@ -434,6 +456,7 @@ async function planItem(
 async function underStrictLimit(
   session: WebSession,
   ledger: WebLedger,
+  op: WebOperation,
   drafts: readonly EventDraft[],
 ): Promise<boolean> {
   if (ledger.role !== "clerk" && ledger.role !== "editor") return false;
@@ -460,6 +483,12 @@ async function underStrictLimit(
       count(relationship!, { ...before, ...(payload as { changes: object }).changes });
     }
   }
+  if (op.action === "shared")
+    moved.push({
+      person: op.person.relationship_id,
+      currency: op.tab.currency,
+      minor: sharedExposure(op),
+    });
   if (!moved.length) return false;
   const known = await inWebStore(session, "copies", "readonly", (store) =>
     stored<{ policies: WebCreditPolicy[] } | undefined>(
@@ -508,7 +537,11 @@ export async function queueOperation(
   const session = getWebSession();
   const { result, item: first } = await planItem(session, ledger, op);
   const stock =
-    op.action === "entry-create" || op.action === "entry-edit" ? op.input.inventory : undefined;
+    op.action === "entry-create" || op.action === "entry-edit"
+      ? op.input.inventory
+      : op.action === "shared"
+        ? op.stock
+        : undefined;
   const planned = first ? [first] : [];
   if (stock) {
     const link = tallyStock(result, stock);
@@ -701,7 +734,8 @@ async function drain(session: WebSession) {
       waiting.set(item.id, closed);
       continue;
     }
-    const send = item.op.action === "records" ? sendRecords : sendItem;
+    const { action } = item.op;
+    const send = action === "records" ? sendRecords : action === "shared" ? sendShared : sendItem;
     const verdict = await send(session, item, ledgers);
     if (verdict?.do === "stop") return report(verdict.problem);
     if (verdict?.do === "hold") {
@@ -903,6 +937,40 @@ async function keepSaved(session: WebSession, item: OutboxItem, revision?: numbe
   await put(session, [{ ...item, state: "sent" }, ...later], async (store) => {
     if (item.records) await addToFeedCopy(store, item.vault, op.feed, item.records);
   });
+}
+
+// The server knows a tally of a shared account by its id, and gives the same
+// answer to the same request. Nothing is signed, and nothing has to be compared.
+async function sendShared(session: WebSession, item: OutboxItem): Promise<Verdict | undefined> {
+  const tried = item.state === "uncertain";
+  const op = tried ? (item.op as SharedOperation) : sharedOnTime(item.op as SharedOperation);
+  const { tab, change } = op;
+  const keep = (shared: WebTabEntry[]) =>
+    put(session, [{ ...item, op, state: "sent", shared }], (store) =>
+      addToTabCopy(store, item.vault, tab.id, shared),
+    );
+  try {
+    if (!tried) {
+      if (!navigator.onLine) return { do: "stop", problem: "network" };
+      if (!(await put(session, [{ ...item, op, state: "uncertain" }]))) return;
+    }
+    await keep(await sendWebTabChange(tab, change));
+  } catch (error) {
+    failures.set(item.id, error);
+    if (error instanceof WebApiError && error.code === "already_voided" && change.kind === "void") {
+      // Somebody cancelled it before, or an earlier request did arrive.
+      const period = await fetchWebTab(tab.id, tab.you).catch(() => undefined);
+      if (!period) return { do: "stop", problem: "network" };
+      const { id } = change.entry;
+      await keep(period.entries.filter((row) => row.id === id || row.voids_entry_id === id));
+      return;
+    }
+    const verdict = judgeShared(error, tried, forms.has(item.id));
+    // The server kept nothing, and says so. The next request is the first one.
+    if (verdict.do === "hold" && verdict.reason === "pro_required")
+      await put(session, [{ ...item, op, state: "waiting" }]);
+    return verdict;
+  }
 }
 
 // Somebody else can have used the number in the meantime. The form says so while
@@ -1114,6 +1182,25 @@ function judgeRecords(error: unknown, tried: boolean, form: boolean): Verdict {
   return known ? verdict : { do: "hold", reason: "unconfirmed" };
 }
 
+const SHARED_REFUSAL =
+  /^(tab_closed|entry_not_found|join_required|id_taken|review_final|stale_review|own_entry|not_author|review_not_required|already_voided|settled_record|recorded_(history|opening)_final|one_way_read_only|credit_limit_exceeded)$/;
+
+// The same table for shared accounts. Their server checks who may write before
+// it looks for the id, so a lost seat says nothing about an earlier request.
+function judgeShared(error: unknown, tried: boolean, form: boolean): Verdict {
+  if (error instanceof WebApiError) {
+    const { code, status } = error;
+    if (SHARED_REFUSAL.test(code)) return { do: "refuse", reason: code };
+    if (code === "pro_required") return { do: form ? "refuse" : "hold", reason: code };
+    // The page itself could not read the answer, or the server is older.
+    if (status === 503 && code !== "request_failed") return { do: "hold", reason: "unconfirmed" };
+    const seat = /^(role_insufficient|not_vault_member)$/.test(code);
+    if (seat || [400, 404, 409, 413, 422].includes(status))
+      return { do: "refuse", reason: tried ? "maybe_saved" : code };
+  }
+  return judge(error, tried);
+}
+
 async function refuse(session: WebSession, item: OutboxItem, reason: string) {
   const refused = new Map([[item.id, reason]]);
   for (const later of items) {
@@ -1151,6 +1238,10 @@ export async function removeOutboxItem(session: WebSession, id: string) {
 /** Whether the same work still fits the books as they are now. */
 export function canRedoItem(ledger: WebLedger, item: OutboxItem): boolean {
   if (item.vault !== ledger.vault_id || hasArrived(ledger, item)) return false;
+  // An answer to a tally that changed since is a new decision. And nobody here
+  // can look whether a new tally arrived before the access ended.
+  if (item.op.action === "shared")
+    if (item.op.change.kind !== "append" || item.reason === "maybe_saved") return false;
   if (item.op.action === "records") {
     const { feed, changes } = item.op;
     // A change belongs to the record as it was. Only new records can go again.
@@ -1179,7 +1270,12 @@ export function canRedoItem(ledger: WebLedger, item: OutboxItem): boolean {
 export async function redoRefusedItem(session: WebSession, ledger: WebLedger, id: string) {
   const old = items.find((row) => row.id === id && row.state === "refused");
   if (!old || !canRedoItem(ledger, old)) return;
-  const op = old.op.action === "records" ? recordedAgain(old.op) : old.op;
+  const op =
+    old.op.action === "records"
+      ? recordedAgain(old.op)
+      : old.op.action === "shared"
+        ? sharedAgain(old.op)
+        : old.op;
   const { item } = await planItem(session, ledger, op, true);
   if (!item) return removeOutboxItem(session, id);
   const added: OutboxItem[] = [];
