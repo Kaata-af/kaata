@@ -233,6 +233,7 @@ function fixture() {
     if (name === "./event-sig") return signature;
     if (name === "./projection") return projection;
     if (name === "./entry-date") return require("../entry-date");
+    if (name === "./transaction-model") return require("../transaction-model");
     if (name === "./currency-scope") return require("../currency-scope");
     if (name === "./customer-note") return require("../customer-note");
     if (name === "./tabs/history")

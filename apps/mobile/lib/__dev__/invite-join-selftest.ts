@@ -216,6 +216,7 @@ async function fixture(devWitness = defaultDevWitness) {
     "./money": {},
     "./money-sql": {},
     "./entry-date": require("../entry-date"),
+    "./transaction-model": require("../transaction-model"),
     "./currency-scope": require("../currency-scope"),
     "./customer-note": require("../customer-note"),
     "./tabs/errors": { TabLinkedEntryError: class extends Error {} },

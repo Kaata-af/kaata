@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import postcss from "postcss";
 
 // The web app turns dark because its tokens in src/globals.css change. A color
 // written out in a style or a class stays as it is: a white box on a dark page,
@@ -66,24 +67,34 @@ test("the app's components use no fixed Tailwind color", () => {
 });
 
 test("every token has a light and a dark value, and no style asks for another one", () => {
-  const css = noComments(read("globals.css"));
-  const names = (rule) => {
-    const start = css.indexOf(rule);
-    assert.ok(start >= 0, rule);
-    return new Set(css.slice(start, css.indexOf("}", start)).match(/--[\w-]+(?=:)/g));
+  const css = postcss.parse(read("globals.css"));
+  const names = (selector) => {
+    const tokens = new Set();
+    css.walkRules((rule) => {
+      if (!rule.selectors.includes(selector)) return;
+      for (const node of rule.nodes)
+        if (node.type === "decl" && node.prop.startsWith("--")) tokens.add(node.prop);
+    });
+    assert.ok(tokens.size, `No tokens declared for ${selector}`);
+    return tokens;
   };
-  const light = names(":root,\n  .light {");
-  const dark = names("  .dark {");
+  const light = names(":root");
+  assert.deepEqual([...names(".light")].sort(), [...light].sort(), "Forced light uses the same tokens");
+  const dark = names(".dark");
   // White and black stay themselves, on photos and strong colors.
   for (const same of ["--radius", "--white", "--black"]) assert.ok(light.delete(same));
   assert.deepEqual([...dark].sort(), [...light].sort());
 
   const known = new Set([...light, "--white", "--black"]);
   for (const name of styles) {
-    const css = read(name);
-    for (const [, token] of css.matchAll(
-      /var\((--(?:neutral|collect|pay|gold|danger|desk|tile|white|black|overlay|glass|scrim|sheen|nav-current)\b[\w-]*)/g,
-    ))
-      assert.ok(known.has(token) || css.includes(token + ":"), `${name}: ${token}`);
+    const stylesheet = postcss.parse(read(name));
+    const local = new Set();
+    stylesheet.walkDecls(/^--/, ({ prop }) => local.add(prop));
+    stylesheet.walkDecls(({ value }) => {
+      for (const [, token] of value.matchAll(
+        /var\(\s*(--(?:neutral|collect|pay|gold|danger|desk|tile|white|black|overlay|glass|scrim|sheen|nav-current)\b[\w-]*)/g,
+      ))
+        assert.ok(known.has(token) || local.has(token), `${name}: ${token}`);
+    });
   }
 });

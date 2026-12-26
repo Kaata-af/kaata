@@ -122,6 +122,7 @@ function fixture() {
     "./tabs/errors": require("../tabs/errors"),
     "./tabs/history": require("../tabs/history"),
     "./entry-date": require("../entry-date"),
+    "./transaction-model": require("../transaction-model"),
     "./customer-note": require("../customer-note"),
     "./currency-scope": scope,
     "./currency-settings": settings,

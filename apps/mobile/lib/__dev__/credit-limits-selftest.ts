@@ -140,6 +140,7 @@ const currencyReaders = compile<typeof import("../currency")>("../currency", (na
   if (name === "./db") return ledgerCurrencyReaders;
   if (name === "./db-tx") return { getDb: async () => db };
   if (name === "./i18n") return { getLocale: () => "en" };
+  if (name === "./bidi") return require("../bidi");
   if (name === "react") return {};
   if (name === "./currency-scope") return require("../currency-scope");
   if (name === "./currency-settings") return require("../currency-settings");

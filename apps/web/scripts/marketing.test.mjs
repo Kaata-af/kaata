@@ -17,11 +17,13 @@ const words = (html) =>
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ");
 
-test("marketing pages render through Vite with localized app captures", async (t) => {
+test("marketing pages render through Vite with localized app captures", { timeout: 60_000 }, marketingPages);
+
+async function marketingPages(t) {
   // Vite's SSR module loader and node:test's scoped getter mocks need Node.
   // Run the same suite when invoked as part of the wider Bun test command.
   if (process.versions.bun) {
-    execFileSync("node", ["--test", fileURLToPath(import.meta.url)], { stdio: "inherit" });
+    execFileSync("node", ["--test", fileURLToPath(import.meta.url)], { stdio: "inherit", timeout: 55_000 });
     return;
   }
   const { createServer } = await import("vite");
@@ -233,4 +235,4 @@ test("marketing pages render through Vite with localized app captures", async (t
       }
     });
   }
-});
+}

@@ -13,13 +13,14 @@ import {
   renameSync,
   rmSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 import { sha256 } from "@noble/hashes/sha256";
 import { createDriveBackup, openDriveBackup } from "../drive-backup";
 import { compile, declaration } from "./person-currency-selftest";
 import { compileUI } from "./ui-fixture";
-const temporaryParent = path.resolve(__dirname, "../../../../build");
+const temporaryParent = path.resolve(tmpdir());
 const temporaryRoot = path.resolve(
   mkdtempSync(path.join(temporaryParent, "personal-backup-test-")),
 );

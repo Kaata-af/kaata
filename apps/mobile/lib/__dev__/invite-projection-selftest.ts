@@ -170,6 +170,7 @@ function fixture(interrupted = true, account = OWNER, devWitnessKey?: string) {
     "../events": events,
     "./role-gate": gate,
     "./errors": require("../projection/errors"),
+    "../receipt-method": require("../receipt-method"),
     "../credit-admission": {
       captureCreditMutationBaseline: noop,
       requiresCreditAdmission: async () => false,

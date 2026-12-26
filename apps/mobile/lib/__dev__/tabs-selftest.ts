@@ -25,6 +25,7 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { mock } from "node:test";
 import Database from "better-sqlite3";
 import type { SQLiteTx } from "../db-tx";
 import type { Entry } from "../types";
@@ -153,6 +154,11 @@ stub("../auth", {
 });
 stub("../api", { getBackendUrl: async () => "http://tabs.fixture" });
 stub("../currency-sync", { ensureCurrencySyncSupported: async () => {} });
+// This fixture has no persisted device identities. Keep the real membership
+// lookup, but supply its account IDs without loading native key providers.
+stub("../effective-account", {
+  resolveAccountIdCandidates: async (accountId: string | null) => (accountId ? [accountId] : []),
+});
 stub("../ledger-events", {
   emitLedgerApplied: (vaultId: string, origin: string) => {
     ledgerEmits.push({ vaultId, origin });
@@ -354,6 +360,9 @@ async function openFixture(): Promise<void> {
   server.reset();
   afterMissingRelationshipRead = null;
   observedReads = null;
+  // Finish the lazy database open, including its restore-module import, before
+  // a test starts driving the loop or its timers.
+  await dbTx.getDb();
 }
 
 function count(table: string, where = ""): number {
@@ -651,8 +660,25 @@ function storedLink(): TabLink {
   return fixture.prepare("SELECT * FROM tab_links WHERE tab_id = ?").get(TAB) as TabLink;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function drainFixtureWork(): Promise<void> {
+  // SQLite and fetch are in-memory adapters. Their async replies settle
+  // before the next turn unless a test is deliberately holding a reply.
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+async function deliverTabPokes(count: number): Promise<void> {
+  const before = server.calls.length;
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    for (let i = 0; i < count; i++) sync.requestTabSync(TAB);
+    mock.timers.tick(299);
+    await drainFixtureWork();
+    assert.equal(server.calls.length, before, "a live poke waits for the debounce");
+    mock.timers.tick(1);
+    await drainFixtureWork();
+  } finally {
+    mock.timers.reset();
+  }
 }
 
 /** The server has already produced its response; only delivery to the phone
@@ -2776,10 +2802,7 @@ async function main(): Promise<void> {
     assert.ok(burst.every((r) => r.ok));
     assert.equal(server.calls.length, 2, "one in flight + one trailing");
     server.calls.length = 0;
-    sync.requestTabSync(TAB);
-    sync.requestTabSync(TAB);
-    sync.requestTabSync(TAB);
-    await sleep(450);
+    await deliverTabPokes(3);
     assert.equal(server.calls.length, 1, "300 ms debounce → one pull");
   });
 
@@ -2969,9 +2992,7 @@ async function main(): Promise<void> {
       status_at_ms: 22_000,
     });
     server.mine = [{ tab: server.view("a"), role: "a", vault_id: VAULT, relationship_id: REL }];
-    sync.requestTabSync(TAB);
-    sync.requestTabSync(TAB);
-    await sleep(450);
+    await deliverTabPokes(2);
     assert.equal(count("tab_links"), 1);
     assert.equal(count("tab_entries"), 1);
     assert.equal((await db.listEntries(CONTACT))[0].accepted_at, 22_000);
@@ -3019,7 +3040,7 @@ async function main(): Promise<void> {
     const running = sync.syncAllTabs();
     try {
       await held.wait();
-      for (let i = 0; i < 50 && count("tab_entries") === 0; i++) await sleep(10);
+      await drainFixtureWork();
       assert.equal(
         count("tab_entries", "WHERE id = 'fast-tally'"),
         1,
@@ -3039,23 +3060,42 @@ async function main(): Promise<void> {
     net.connected = false;
     const stop = sync.startTabSyncLoop();
     try {
-      await sleep(20);
+      await sync.syncAllTabs({ discover: false });
       assert.equal(server.calls.length, 0);
-      net.connected = true;
-      for (const listener of networkListeners) listener({ isConnected: true });
-      await sleep(20);
+      const discovery = holdResponse("GET", "/v1/tabs/mine");
+      try {
+        net.connected = true;
+        for (const listener of networkListeners) listener({ isConnected: true });
+        await discovery.wait();
+        const sweep = sync.syncAllTabs({ discover: false });
+        discovery.release();
+        await sweep;
+      } finally {
+        discovery.release();
+        discovery.restore();
+      }
       assert.equal(count("tab_links"), 0, "binding waits for its ordinary vault relationship");
+      assert.equal(sync.tabDiscoveryStatus().skips.waiting, 1);
       fixture
         .prepare(`INSERT INTO relationships VALUES (?, ?, ?, 'peer', ?, 1, 1, NULL, NULL)`)
         .run(REL, SELF, CONTACT, VAULT);
+      const callsBeforeApply = server.calls.length;
       for (const listener of ledgerListeners) listener(VAULT, "remote");
-      await sleep(30);
+      await sync.syncAllTabs({ discover: false });
       assert.equal(count("tab_entries"), 1, "vault apply wakes the pending binding immediately");
+      assert.ok(
+        server.calls.slice(callsBeforeApply).some((call) => call.startsWith("GET /v1/tabs/mine")),
+        "the ledger notification triggered discovery without a later network poll",
+      );
       appState.currentState = "background";
       for (const listener of appStateListeners) listener("background");
       const calls = server.calls.length;
+      net.connected = false;
+      for (const listener of networkListeners) listener({ isConnected: false });
+      net.connected = true;
       for (const listener of networkListeners) listener({ isConnected: true });
-      await sleep(20);
+      // Let the network listener finish requeuing offline operations.
+      await drainFixtureWork();
       assert.equal(server.calls.length, calls);
     } finally {
       stop();
@@ -3112,7 +3152,7 @@ async function main(): Promise<void> {
         .prepare("UPDATE vault_members_mirror SET accepted_at=3,revoked_at=NULL WHERE vault_id=?")
         .run(VAULT);
       for (const listener of ledgerListeners) listener(VAULT, "remote");
-      await sleep(80);
+      await drainFixtureWork();
       const recovered = await tabsDb.getTabLink(TAB, VAULT);
       assert.equal(
         recovered?.rev,
@@ -3129,7 +3169,7 @@ async function main(): Promise<void> {
       );
       const settledCalls = server.calls.length;
       for (const listener of ledgerListeners) listener(VAULT, "remote");
-      await sleep(30);
+      await drainFixtureWork();
       assert.equal(
         server.calls.length,
         settledCalls,
@@ -3143,50 +3183,39 @@ async function main(): Promise<void> {
   await test("foreground fallback pulls a watched tab every 5s; idle links wait for the minute sweep", async () => {
     sync._resetTabSyncPacingForTests();
     await tabsDb.upsertTabLink(link());
-    const realInterval = globalThis.setInterval;
-    const realNow = Date.now;
-    let offset = 0;
-    Date.now = () => realNow() + offset;
-    let tick: (() => void) | null = null;
-    let intervalMs = 0;
-    globalThis.setInterval = ((callback: () => void, delay: number) => {
-      tick = callback;
-      intervalMs = delay;
-      return realInterval(callback, delay);
-    }) as typeof setInterval;
+    mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 });
+    const tick = async (ms: number) => {
+      mock.timers.tick(ms);
+      await drainFixtureWork();
+    };
     const mine = () => server.calls.filter((call) => call.startsWith("GET /v1/tabs/mine")).length;
     const pulls = () =>
       server.calls.filter((call) => call.startsWith(`GET /v1/tabs/${TAB}?`)).length;
     const stop = sync.startTabSyncLoop();
     const unwatch = sync.watchTab(TAB);
     try {
-      await sleep(30);
-      assert.equal(intervalMs, 5_000);
+      await drainFixtureWork();
       assert.equal(mine(), 1);
-      const runTick = tick as (() => void) | null;
-      assert.ok(runTick);
-      runTick();
-      await sleep(30);
-      runTick();
-      await sleep(30);
+      assert.equal(pulls(), 1, "one pull when the loop starts");
+      await tick(4_999);
+      assert.equal(pulls(), 1, "no pull before the 5 s tick");
+      await tick(1);
+      assert.equal(pulls(), 2, "the watched tab is pulled at 5 s");
+      await tick(5_000);
       assert.equal(mine(), 1, "binding discovery keeps its own minute cadence");
       assert.equal(pulls(), 3, "the tab on screen is pulled on every 5 s tick");
       // Polling every link every 5 s spent the per-network read budget
       // (3000/h per IP) at five shared contacts. An idle link waits.
       unwatch();
-      runTick();
-      await sleep(30);
+      await tick(5_000);
       assert.equal(pulls(), 3, "an idle link is not pulled between minute sweeps");
-      offset += 61_000;
-      runTick();
-      await sleep(30);
+      await tick(45_000);
       assert.equal(pulls(), 4, "the minute sweep still pulls every link");
       assert.equal(mine(), 2, "and discovery runs on its minute");
     } finally {
       unwatch();
       stop();
-      globalThis.setInterval = realInterval;
-      Date.now = realNow;
+      mock.timers.reset();
     }
   });
 
@@ -3236,9 +3265,10 @@ async function main(): Promise<void> {
     };
     const stop = sync.startTabSyncLoop();
     try {
-      await sleep(50);
+      await sync.syncAllTabs({ discover: false });
       assert.equal(count("tab_links"), 1, "the racing apply queues a trailing discovery");
       assert.equal(count("tab_entries", "WHERE id = 'racing-contact'"), 1);
+      assert.equal(server.calls.filter((call) => call.startsWith("GET /v1/tabs/mine")).length, 2);
     } finally {
       stop();
       afterMissingRelationshipRead = null;
@@ -3246,28 +3276,28 @@ async function main(): Promise<void> {
   });
 
   await test("foreground timer ticks join a slow sweep without making it run forever", async () => {
-    await tabsDb.upsertTabLink(link());
+    await tabsDb.upsertTabLink(link({ party_token: null, last_synced_at: 1 }));
+    const unwatch = sync.watchTab(TAB);
+    const pulls = () => server.calls.filter((call) => call.startsWith(`GET /v1/tabs/${TAB}?`)).length;
     const held = holdResponse("GET", `/v1/tabs/${TAB}`);
     const running = sync.syncAllTabs();
     try {
       await held.wait();
+      assert.equal(pulls(), 1);
       // The public async wrapper returns a separate promise per caller.
       // Check that every caller waits on the same held network pass.
       let completed = 0;
       const ticks = Array.from({ length: 10 }, () =>
         sync.syncAllTabs({ discover: false }).then(() => { completed++; }),
       );
-      await sleep(0);
+      await drainFixtureWork();
       assert.equal(completed, 0, "timer callers wait for the pending pull");
       held.release();
       await Promise.all([running, ...ticks]);
       assert.equal(completed, ticks.length);
-      assert.equal(
-        server.calls.filter((call) => call.startsWith(`GET /v1/tabs/${TAB}?`)).length,
-        1,
-        "periodic ticks do not queue another slow pull",
-      );
+      assert.equal(pulls(), 1, "periodic ticks do not queue another pull for the watched tab");
     } finally {
+      unwatch();
       held.release();
       await running;
       held.restore();
@@ -3387,8 +3417,7 @@ async function main(): Promise<void> {
       { tab: server.view("b"), role: "b", vault_id: joinedVault, relationship_id: joinedRel },
     ];
     dbTx.setActiveVaultIdCache(joinedVault);
-    sync.requestTabSync(TAB);
-    await sleep(450);
+    await deliverTabPokes(1);
     const recovered = await tabsDb.getTabLink(TAB, joinedVault);
     assert.equal(recovered?.role, "b");
     assert.equal(recovered?.last_error, null);
@@ -4655,7 +4684,7 @@ async function main(): Promise<void> {
     globalThis.fetch = (async (url: string | URL | Request, init: RequestInit = {}) => {
       if (String(url).endsWith("/capabilities")) {
         probes++;
-        await sleep(5);
+        await drainFixtureWork();
         return reply(200, { notification_only_tallies: true, one_way_tallies: oneWaySupport });
       }
       if (init.method === "POST") mutations++;
@@ -4862,7 +4891,7 @@ async function main(): Promise<void> {
     globalThis.fetch = (async (url: string | URL | Request) => {
       if (String(url).endsWith("/capabilities")) {
         probes++;
-        await sleep(5);
+        await drainFixtureWork();
         return reply(200, { notification_only_tallies: supported });
       }
       if (upgrade) return errorReply(426, "recording_upgrade_required");

@@ -26,11 +26,23 @@ func TestAnonymousNinjaCheckInDoesNotCreateDiscoverableAccount(t *testing.T) {
 	if err := pool.QueryRow(t.Context(), `SELECT COUNT(*) FROM installs WHERE install_id=$1::uuid AND account_id IS NULL AND self_name=$2 AND self_phone=$3`, install, name, phone).Scan(&anonymousInstalls); err != nil || anonymousInstalls != 1 {
 		t.Fatalf("anonymous profile changed: count=%d err=%v", anonymousInstalls, err)
 	}
+
+	viewer := seedCheckInAccount(t, pool)
+	// A public account with the same details proves both searches work and
+	// return only the account, even when an anonymous install also matches.
+	var published string
+	if err := pool.QueryRow(t.Context(), `
+		INSERT INTO accounts (email, display_name, phone_e164, discovery_enabled)
+		VALUES ('published-profile@example.test', $1, $2, TRUE)
+		RETURNING id::text
+	`, name, phone).Scan(&published); err != nil {
+		t.Fatal(err)
+	}
 	search := auth.NewService(pool, "", "0123456789abcdef0123456789abcdef")
 	for _, query := range []string{name, phone} {
-		page, err := search.SearchPeople(t.Context(), uuid.NewString(), query)
-		if err != nil || len(page.People) != 0 {
-			t.Fatalf("anonymous profile became searchable: %+v err=%v", page, err)
+		page, err := search.SearchPeople(t.Context(), viewer, query)
+		if err != nil || len(page.People) != 1 || page.People[0].AccountID != published || page.HasMore {
+			t.Fatalf("search %q should return only the public account: %+v err=%v", query, page, err)
 		}
 	}
 }
