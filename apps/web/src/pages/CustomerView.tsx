@@ -27,6 +27,7 @@ import {
 import {
   formatBillDate as fmtDate,
   formatBillAmount as fmtAmount,
+  formatBillMinorAmount,
   resolveBillCalendar,
   resolveQamariOffset,
   type BillCalendar,
@@ -77,6 +78,12 @@ const LABELS = {
     error: "This shared ledger doesn’t exist.",
     debt: "I gave",
     payment: "I received",
+    totalGiven: "Total given",
+    totalReceived: "Total received",
+    givenCount: "{n} given",
+    receivedCount: "{n} received",
+    totalsPeriod: "Totals are for this period.",
+    totalsIncluded: "Totals cover the tallies included in this bill.",
     home: "Go to kaata.af",
     tag: "Powered by",
     wordmark: "kaata.",
@@ -108,6 +115,12 @@ const LABELS = {
     error: "این کاتای مشترک وجود ندارد.",
     debt: "دادم",
     payment: "گرفتم",
+    totalGiven: "مجموع دادم",
+    totalReceived: "مجموع گرفتم",
+    givenCount: "{n} بار دادم",
+    receivedCount: "{n} بار گرفتم",
+    totalsPeriod: "مجموع‌ها مربوط به همین دوره است.",
+    totalsIncluded: "مجموع‌ها بر اساس معاملات درج‌شده در این بل است.",
     home: "رفتن به kaata.af",
     // Deliberately English for Dari too — the translated "قدرت‌گرفته از"
     // reads clunky (operator decision 2026-07-27); the brand line stays
@@ -137,6 +150,12 @@ const LABELS = {
     error: "دا شریکه کاټه نشته.",
     debt: "ورکړل",
     payment: "ترلاسه کړل",
+    totalGiven: "ټول ورکړل شوي",
+    totalReceived: "ټول ترلاسه شوي",
+    givenCount: "{n} ځله ورکړل شوي",
+    receivedCount: "{n} ځله ترلاسه شوي",
+    totalsPeriod: "ټولیزې شمېرې د همدې دورې دي.",
+    totalsIncluded: "ټولیزې شمېرې د همدې بل د راکړو ورکړو پر بنسټ دي.",
     home: "kaata.af ته لاړ شئ",
     tag: "Powered by",
     wordmark: "kaata.",
@@ -443,6 +462,29 @@ export function Ledger({ data, token }: { data: SharedLedger; token?: string }) 
   );
 }
 
+function billMinorAmount(amount: number): bigint | null {
+  const minor = typeof amount === "number" ? amount * 100 : NaN;
+  const rounded = Math.round(minor);
+  return Math.abs(minor) <= Number.MAX_SAFE_INTEGER && Math.abs(minor - rounded) < 0.000001
+    ? BigInt(rounded)
+    : null;
+}
+
+function billTallies(entries: SharedEntry[]) {
+  const given = { amount: 0n, count: 0 };
+  const received = { amount: 0n, count: 0 };
+  for (const entry of entries) {
+    const minor = billMinorAmount(entry.amount);
+    if (minor === null || entry.amount < 0 || (entry.type !== "debt" && entry.type !== "payment")) {
+      return null;
+    }
+    const direction = entry.type === "debt" ? given : received;
+    direction.amount += minor;
+    direction.count++;
+  }
+  return { given, received, net: given.amount - received.amount };
+}
+
 function SingleLedger({
   data: d,
   header = true,
@@ -475,7 +517,7 @@ function SingleLedger({
   // falls open rather than hide entries that account for the number shown.
   // Legacy senders capped their snapshots at 100 entries. Such older partial
   // histories also fall open when they fail coherence. V2 sends complete sections.
-  const boundary = d.settled_boundary_ms ?? null;
+  const boundary = d.settled_boundary_ms || null;
   const chapters = d.settled_chapters ?? 0;
   const [showSettled, setShowSettled] = useState(false);
   useEffect(() => {
@@ -488,8 +530,7 @@ function SingleLedger({
     boundary == null ? d.entries : d.entries.filter((e) => sharedEntryRecordedAt(e) > boundary);
   const settledEntries =
     boundary == null ? [] : d.entries.filter((e) => sharedEntryRecordedAt(e) <= boundary);
-  // Match the app and SSR renderer: sum integer hundredths, never binary
-  // fractions. An unsafe/invalid amount must leave the full history visible.
+  // Keep the SSR transaction list's safe-prefix check for chapter visibility.
   const chapterSum = currentEntries.reduce((sum, e) => {
     const minor = typeof e.amount === "number" ? Math.round(e.amount * 100) : NaN;
     const next = sum + (e.type === "payment" ? -minor : minor);
@@ -497,6 +538,13 @@ function SingleLedger({
   }, 0);
   const balanceMinor = typeof d.balance === "number" ? Math.round(d.balance * 100) : NaN;
   const coherent = Number.isSafeInteger(balanceMinor) && chapterSum === balanceMinor;
+  // Gross totals can exceed a safe JS number while the frozen balance is small.
+  const allTallies = d.entries.length ? billTallies(d.entries) : null;
+  const frozenBalance = billMinorAmount(d.balance);
+  const scopeToChapter = coherent && frozenBalance !== null && settledEntries.length > 0;
+  const tallies = allTallies && scopeToChapter ? billTallies(currentEntries) : allTallies;
+  const totalsReconcile = tallies?.net === frozenBalance;
+  const hasEarlierTallies = scopeToChapter || !!history?.length;
   const collapsed = coherent && !showSettled;
   const shownEntries = collapsed ? currentEntries : d.entries;
 
@@ -530,6 +578,24 @@ function SingleLedger({
       shownItems.push({ kind: "entry", e });
     }
   }
+
+  const balance = (
+    <p
+      className="mt-2 flex flex-wrap items-baseline gap-x-[7px] text-[38px] font-semibold leading-none tracking-[-0.02em] tabular-nums"
+      style={{ color: accent, fontFamily: MONO }}
+    >
+      <bdi dir="ltr" className="min-w-0 [overflow-wrap:anywhere]">
+        {fmtAmount(d.balance, lang)}
+      </bdi>
+      <span
+        className="text-[16px] font-medium"
+        dir="ltr"
+        style={{ color: C.mut, fontFamily: APP_SANS }}
+      >
+        {d.currency}
+      </span>
+    </p>
+  );
 
   return (
     <section dir={rtl ? "rtl" : "ltr"} lang={lang} style={{ fontFamily: APP_SANS }}>
@@ -567,9 +633,6 @@ function SingleLedger({
           </p>
         ) : null}
         {dir === "settled" ? (
-          // SUCCESS state (operator feedback 2026-07-27): a settled account
-          // is an achievement, not an empty ledger — a big "0 ؋" reads as
-          // vague/meaningless. Check mark + "all settled", no number.
           <div
             className="mt-[18px] flex flex-col items-center border-t pt-[22px] text-center"
             style={{ borderColor: C.line }}
@@ -600,6 +663,7 @@ function SingleLedger({
               </span>{" "}
               — {L.clearBody}
             </p>
+            {tallies ? balance : null}
           </div>
         ) : (
           <div className="mt-[18px] border-t pt-[18px]" style={{ borderColor: C.line }}>
@@ -609,20 +673,76 @@ function SingleLedger({
               </span>{" "}
               {L[dir]}
             </p>
-            <p
-              className="mt-2 flex items-baseline gap-[7px] text-[38px] font-semibold leading-none tracking-[-0.02em] tabular-nums"
-              style={{ color: accent, fontFamily: MONO }}
-            >
-              {fmtAmount(d.balance, lang)}
-              <span
-                className="text-[16px] font-medium"
-                style={{ color: C.mut, fontFamily: APP_SANS }}
-              >
-                {d.currency}
-              </span>
-            </p>
+            {balance}
           </div>
         )}
+        {tallies ? (
+          <>
+            <dl className="mt-5 grid grid-cols-2 gap-2.5">
+              {[
+                {
+                  ...tallies.given,
+                  title: L.totalGiven,
+                  countLabel: L.givenCount,
+                  color: C.owe,
+                  background: C.oweBg,
+                  icon: <ArrowUp />,
+                },
+                {
+                  ...tallies.received,
+                  title: L.totalReceived,
+                  countLabel: L.receivedCount,
+                  color: C.credit,
+                  background: C.creditBg,
+                  icon: <ArrowDown />,
+                },
+              ].map(({ title, amount, count, countLabel, color, background, icon }) => (
+                <div
+                  key={title}
+                  className="min-w-0 rounded-xl border px-3 py-2.5"
+                  style={{ borderColor: C.line }}
+                >
+                  <dt
+                    className="flex items-center gap-1.5 text-[12px] font-semibold"
+                    style={{ color: C.sub }}
+                  >
+                    <span
+                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md"
+                      style={{ background, color }}
+                      aria-hidden="true"
+                    >
+                      {icon}
+                    </span>
+                    {title}
+                  </dt>
+                  <dd
+                    className="mt-1 flex flex-wrap items-baseline gap-x-1 text-[16px] font-semibold tabular-nums"
+                    style={{ color: C.ink, fontFamily: MONO }}
+                  >
+                    <bdi dir="ltr" className="min-w-0 [overflow-wrap:anywhere]">
+                      {formatBillMinorAmount(amount, lang)}
+                    </bdi>
+                    <bdi
+                      dir="ltr"
+                      className="text-[11px] font-medium"
+                      style={{ color: C.mut, fontFamily: APP_SANS }}
+                    >
+                      {d.currency}
+                    </bdi>
+                  </dd>
+                  <dd className="mt-0.5 text-[12px]" style={{ color: C.sub }}>
+                    {countLabel.replace("{n}", fmtAmount(count, lang))}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            {!totalsReconcile || hasEarlierTallies ? (
+              <p className="mt-2 text-[12px]" style={{ color: C.sub }}>
+                {totalsReconcile ? L.totalsPeriod : L.totalsIncluded}
+              </p>
+            ) : null}
+          </>
+        ) : null}
       </div>
 
       {/* Transaction history */}

@@ -227,12 +227,18 @@ func TestBillHistoryHTTP(t *testing.T) {
 	}
 	w = httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v3/synthetic-token", nil))
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "https://bill.kaata.af/v3/synthetic-token") || !strings.Contains(w.Body.String(), `class="cur">AFN</span>`) {
+	page := w.Body.String()
+	if w.Code != 200 || !strings.Contains(page, "https://bill.kaata.af/v3/synthetic-token") || !strings.Contains(page, `class="cur">AFN</span>`) {
 		t.Fatal("history page/canonical balance unavailable")
+	}
+	for _, value := range []string{`class="flowamount">10.10</bdi>`, `class="flowcount">1 given</dd>`, `class="flowcount">0 received</dd>`, "Totals are for this period."} {
+		if !strings.Contains(page, value) {
+			t.Fatalf("current chapter summary missing %q", value)
+		}
 	}
 
 	// An AFN-only V3 bill still has its own URL and full history, but its
-	// settled first paint and link preview need no zero amount or currency.
+	// settled first paint now shows the zero balance above the current totals.
 	p.Currencies = p.Currencies[:1]
 	settled := 0.0
 	p.Currencies[0].Balance = &settled
@@ -240,9 +246,9 @@ func TestBillHistoryHTTP(t *testing.T) {
 	store.payload, _ = json.Marshal(p)
 	w = httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v3/synthetic-token", nil))
-	page := w.Body.String()
-	if w.Code != 200 || !strings.Contains(page, `class="cleartitle">All settled</div>`) || strings.Contains(page, `class="cur">AFN</span>`) {
-		t.Fatal("single-currency settled bill should show the existing settlement confirmation")
+	page = w.Body.String()
+	if w.Code != 200 || !strings.Contains(page, `class="cleartitle">All settled</div>`) || !strings.Contains(page, `class="balance">0<span class="cur">AFN</span>`) || !strings.Contains(page, `class="flowcount">0 given</dd>`) {
+		t.Fatal("single-currency settled bill should show the confirmation, zero balance and current totals")
 	}
 	_, meta := previewHead(t, page)
 	if meta["og:url"] != "https://bill.kaata.af/v3/synthetic-token" || meta["og:description"] != "Bill dated 15 Nov 2023 — All settled — nothing owed." {
@@ -337,6 +343,11 @@ func TestMultiCurrencyBillHTTPCompatibility(t *testing.T) {
 	_ = json.Unmarshal(w.Body.Bytes(), &response)
 	if response["bill_version"] != nil || response["url"] != "https://bill.kaata.af/v/synthetic-token" {
 		t.Fatal("legacy single-currency URL/response changed")
+	}
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v/synthetic-token", nil))
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), `class="flowtotals"`) {
+		t.Fatal("legacy balance-only bill must not claim to have transaction totals")
 	}
 	complete := strings.Replace(multiBillFixture, "afn current", strings.Repeat("x", maxPayload-len(multiBillFixture)+len("afn current")), 1)
 	if len(complete) != maxPayload {

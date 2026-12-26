@@ -125,10 +125,21 @@ a{color:inherit;text-decoration:none;}
 .statement{margin-top:18px;padding-top:18px;border-top:1px solid var(--line);}
 .stmt{font-size:15px;color:var(--sub);}
 .stmt .who{font-weight:600;color:var(--ink);}
-.balance{margin-top:8px;font-family:var(--mono);font-size:38px;font-weight:600;letter-spacing:-.02em;line-height:1;display:flex;align-items:baseline;gap:7px;font-variant-numeric:tabular-nums;}
+.balance{margin-top:8px;font-family:var(--mono);font-size:38px;font-weight:600;letter-spacing:-.02em;line-height:1.1;display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 7px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
 .statement.owe .balance{color:var(--owe);}
 .statement.credit .balance{color:var(--credit);}
 .cur{font-family:"Vazirmatn",sans-serif;font-size:16px;font-weight:500;color:var(--mut);letter-spacing:0;}
+.flowtotals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:16px 0 0;}
+.flowtotal{min-width:0;padding:10px;border:1px solid var(--line);border-radius:10px;}
+.flowlabel{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:600;color:var(--sub);}
+.flowicon{width:20px;height:20px;flex:0 0 20px;display:grid;place-items:center;border-radius:6px;}
+.gave .flowicon{background:var(--owebg);color:var(--owe);}
+.recv .flowicon{background:var(--creditbg);color:var(--credit);}
+.flowvalue{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 4px;margin:6px 0 0;}
+.flowamount{min-width:0;font-family:var(--mono);font-size:17px;font-weight:600;line-height:1.25;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
+.flowcurrency,.flowcount,.flowscope{font-size:12px;color:var(--sub);}
+.flowcount{margin:3px 0 0;}
+.flowscope{margin:8px 0 0;}
 .sectionhead{display:flex;align-items:baseline;justify-content:space-between;margin:28px 4px 12px;}
 .sectiontitle{font-size:11px;color:var(--sub);text-transform:uppercase;letter-spacing:.08em;font-weight:600;}
 .sectioncount{font-family:var(--mono);font-size:11px;color:var(--mut);font-weight:500;}
@@ -185,6 +196,7 @@ a{color:inherit;text-decoration:none;}
 .foot a{display:inline-block;margin-top:4px;font-size:12px;text-decoration:underline;text-underline-offset:2px;}
 .sk{background:var(--hair);border-radius:5px;animation:pulse 1.5s ease-in-out infinite;}
 .clearwrap{display:flex;flex-direction:column;align-items:center;text-align:center;padding-top:4px;}
+.clearwrap .balance{justify-content:center;color:var(--credit);}
 .clearic{width:48px;height:48px;border-radius:50%;background:var(--creditbg);color:var(--credit);display:flex;align-items:center;justify-content:center;}
 .cleartitle{margin-top:12px;font-size:19px;font-weight:700;letter-spacing:-.01em;color:var(--ink);}
 .clearsub{margin-top:4px;font-size:13px;color:var(--sub);}
@@ -212,7 +224,7 @@ a{color:inherit;text-decoration:none;}
   }
   .wrap{max-width:none;padding:0;}
   .card,.rows{border-radius:0;}
-  .card,.rows,.billdate{border:0.75pt solid #595959;}
+  .card,.rows,.billdate,.flowtotal{border:0.75pt solid #595959;}
   .statement{border-top:0.75pt solid #595959;}
   .row:not(:last-child),.chline{border-bottom:0.75pt solid #808080;}
   .chrule{border-top:0.75pt solid #595959;opacity:1;}
@@ -242,22 +254,23 @@ a{color:inherit;text-decoration:none;}
     <div class="statement {{.Direction}}">
       <div class="stmt"><span class="who">{{$.Person}}</span> {{.Verb}}</div>
       <div class="balance">{{.AbsBalance}}<span class="cur">{{.Currency}}</span></div>
+      {{with .Totals}}{{template "statementTotals" .}}{{end}}
     </div>
     {{end}}
     {{else}}
     <div class="statement {{.Direction}}">
       {{if eq .Direction "settled"}}
-      <!-- SUCCESS state: a settled account is an achievement, not an empty
-           ledger — check mark + "all settled", no meaningless big zero. -->
       <div class="clearwrap">
         <div class="clearic"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></div>
         <div class="cleartitle">{{if eq .Language "ps"}}حساب تصفیه دی{{else if .RTL}}حساب صاف است{{else}}All settled{{end}}</div>
+        {{if .Totals}}<div class="balance">{{.AbsBalance}}<span class="cur">{{.Currency}}</span></div>{{end}}
         <div class="clearsub"><b>{{.Person}}</b> — {{if eq .Language "ps"}}څه پاتې نه دي.{{else if .RTL}}چیزی باقی نمانده.{{else}}nothing owed.{{end}}</div>
       </div>
       {{else}}
       <div class="stmt"><span class="who">{{.Person}}</span> <span id="stmtVerb"></span></div>
       <div class="balance">{{.AbsBalance}}<span class="cur">{{.Currency}}</span></div>
       {{end}}
+      {{with .Totals}}{{template "statementTotals" .}}{{end}}
     </div>
     {{end}}
   </div>
@@ -618,7 +631,21 @@ a{color:inherit;text-decoration:none;}
 })();
 </script>
 </body>
-</html>`
+</html>{{define "statementTotals"}}
+<dl class="flowtotals">
+  <div class="flowtotal gave">
+    <dt class="flowlabel"><span class="flowicon" aria-hidden="true"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V7m-6 6 6-6 6 6"/></svg></span>{{.Given.Label}}</dt>
+    <dd class="flowvalue"><bdi class="flowamount">{{.Given.Amount}}</bdi><bdi class="flowcurrency">{{.Currency}}</bdi></dd>
+    <dd class="flowcount">{{.Given.Count}}</dd>
+  </div>
+  <div class="flowtotal recv">
+    <dt class="flowlabel"><span class="flowicon" aria-hidden="true"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v12m6-6-6 6-6-6"/></svg></span>{{.Received.Label}}</dt>
+    <dd class="flowvalue"><bdi class="flowamount">{{.Received.Amount}}</bdi><bdi class="flowcurrency">{{.Currency}}</bdi></dd>
+    <dd class="flowcount">{{.Received.Count}}</dd>
+  </div>
+</dl>
+{{if .Scope}}<p class="flowscope">{{.Scope}}</p>{{end}}
+{{end}}`
 
 // Localized by the viewer's Accept-Language (viewData.Lang) — an unknown link
 // has no snapshot locale to follow. The fa strings mirror the web client's

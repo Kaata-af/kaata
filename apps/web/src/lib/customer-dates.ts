@@ -200,16 +200,29 @@ export function formatBillDate(
   return `${num(dt.getDate())} ${GREGORIAN_MONTHS[lang][dt.getMonth()]} ${num(dt.getFullYear())}`;
 }
 
+const BILL_NUMBER_LOCALE = { en: "en-US", fa: "fa-AF", ps: "ps-AF-u-nu-arabext" };
+
 export function formatBillAmount(value: number, lang: Lang): string {
   try {
-    return Math.abs(value).toLocaleString(
-      { en: "en-US", fa: "fa-AF", ps: "ps-AF-u-nu-arabext" }[lang],
-      {
-        minimumFractionDigits: Number.isInteger(value) ? 0 : 2,
-        maximumFractionDigits: 2,
-      },
-    );
+    return Math.abs(value).toLocaleString(BILL_NUMBER_LOCALE[lang], {
+      minimumFractionDigits: Number.isInteger(value) ? 0 : 2,
+      maximumFractionDigits: 2,
+    });
   } catch {
     return String(Math.abs(value));
   }
+}
+
+/** Directional totals can exceed the safe range of a single wire amount. */
+export function formatBillMinorAmount(minor: bigint, lang: Lang): string {
+  const locale = BILL_NUMBER_LOCALE[lang];
+  const whole = (minor / 100n).toLocaleString(locale);
+  const cents = minor % 100n;
+  if (!cents) return whole;
+  const fraction = new Intl.NumberFormat(locale, { minimumFractionDigits: 2 })
+    .formatToParts(Number(cents) / 100)
+    .filter(({ type }) => type === "decimal" || type === "fraction")
+    .map(({ value }) => value)
+    .join("");
+  return whole + fraction;
 }

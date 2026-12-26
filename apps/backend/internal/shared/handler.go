@@ -54,8 +54,8 @@ func (h *Handler) Capabilities(w http.ResponseWriter, r *http.Request) {
 }
 
 // sharePayload is the snapshot shape the mobile app sends and the SSR shell
-// reads. Only the summary fields are used server-side (for the OG preview); the
-// full `entries` list is rendered by the web client from GET /v1/shared/<token>.
+// reads. The server renders the statement summary; the full `entries` list is
+// rendered by the web client from GET /v1/shared/<token>.
 type sharePayload struct {
 	V            int     `json:"v"`
 	Shop         string  `json:"shop"`
@@ -75,10 +75,11 @@ type sharePayload struct {
 	// #15): the tabular Qamari date can sit a day or two off the local moon
 	// sighting. Absent on other calendars and on older bills; see
 	// resolveQamariOffset.
-	QamariOffset *float64              `json:"qamari_offset"`
-	Entries      []shareEntry          `json:"entries,omitempty"`
-	Currencies   []shareCurrencyLedger `json:"currencies"`
-	GeneratedAt  int64                 `json:"generated_at"`
+	QamariOffset      *float64              `json:"qamari_offset"`
+	Entries           []shareEntry          `json:"entries,omitempty"`
+	SettledBoundaryMs *int64                `json:"settled_boundary_ms,omitempty"`
+	Currencies        []shareCurrencyLedger `json:"currencies"`
+	GeneratedAt       int64                 `json:"generated_at"`
 }
 
 // resolveCalendar resolves the frozen bill's calendar.
@@ -252,6 +253,7 @@ func (h *Handler) View(w http.ResponseWriter, r *http.Request) {
 		Currency:     currency,
 		AbsBalance:   absBal,
 		Direction:    dir,
+		Totals:       summarizeStatement(p.Entries, p.SettledBoundaryMs, p.Balance, false, currency, lang),
 		Lang:         lang,
 		RTL:          rtl,
 		Calendar:     calendar,
@@ -276,6 +278,9 @@ func (h *Handler) View(w http.ResponseWriter, r *http.Request) {
 		sections := currencyPreviews(p, lang)
 		if len(sections) == 1 && sections[0].Direction == "settled" {
 			data.Direction = "settled"
+			data.Currency = sections[0].Currency
+			data.AbsBalance = sections[0].AbsBalance
+			data.Totals = sections[0].Totals
 			data.OGDesc = ogDescForLanguage("", "", data.Direction, lang, billDate)
 		} else {
 			data.Currencies = sections
@@ -321,6 +326,7 @@ type viewData struct {
 	OGDesc        string
 	GeneratedAtMs int64 // bill issue date (epoch ms); 0 hides the date line
 	Currencies    []currencyPreview
+	Totals        *statementTotals
 }
 
 func ogTitle(p sharePayload) string {

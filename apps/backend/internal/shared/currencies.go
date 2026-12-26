@@ -56,9 +56,11 @@ func validCurrency(code string) bool {
 	return true
 }
 
+const maxBillMoneyMinor = 1<<53 - 1
+
 func validMoney(value float64) bool {
 	minor := value * 100
-	return !math.IsNaN(minor) && !math.IsInf(minor, 0) && math.Abs(minor) <= 9007199254740991 && math.Abs(minor-math.Round(minor)) < 0.000001
+	return !math.IsNaN(minor) && !math.IsInf(minor, 0) && math.Abs(minor) <= maxBillMoneyMinor && math.Abs(minor-math.Round(minor)) < 0.000001
 }
 
 func validateSharePayload(p sharePayload) error {
@@ -154,7 +156,7 @@ func validateSharePayload(p sharePayload) error {
 					minor = -minor
 				}
 				runningMinor += minor
-				if math.Abs(runningMinor) > 9007199254740991 {
+				if math.Abs(runningMinor) > maxBillMoneyMinor {
 					return errors.New("unsafe historical balance")
 				}
 			}
@@ -197,7 +199,10 @@ func billCurrencyLabel(code, label string) string {
 	return label
 }
 
-type currencyPreview struct{ Currency, AbsBalance, Direction, Verb string }
+type currencyPreview struct {
+	Currency, AbsBalance, Direction, Verb string
+	Totals                                *statementTotals
+}
 
 func currencyPreviews(p sharePayload, lang string) []currencyPreview {
 	result := make([]currencyPreview, 0, len(p.Currencies))
@@ -221,7 +226,14 @@ func currencyPreviews(p sharePayload, lang string) []currencyPreview {
 		if locale.RTL(lang) {
 			amount = localizeNum(amount)
 		}
-		result = append(result, currencyPreview{billCurrencyLabel(statement.CurrencyCode, statement.Currency), amount, direction, verb})
+		currency := billCurrencyLabel(statement.CurrencyCode, statement.Currency)
+		result = append(result, currencyPreview{
+			Currency:   currency,
+			AbsBalance: amount,
+			Direction:  direction,
+			Verb:       verb,
+			Totals:     summarizeStatement(statement.Entries, statement.SettledBoundaryMs, balance, len(statement.History) > 0, currency, lang),
+		})
 	}
 	return result
 }

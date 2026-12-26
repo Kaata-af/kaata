@@ -195,6 +195,12 @@ test("bill settlement membership uses recording time while keeping backdated and
   assert.ok(html.includes("new backdated given") && html.includes("new paid"));
   assert.ok(!html.includes("old future date") && !html.includes("old paid"));
   assert.ok(html.includes("usd current"), "AFN boundaries do not hide another currency");
+  const [afn, usd] = html.match(/<dl\b[^>]*>.*?<\/dl>/g) ?? [];
+  assert.ok(afn && usd, "each currency has its own tally totals");
+  assert.match(afn, /Total given.*2,660.*1 given.*Total received.*2,660.*1 received/);
+  assert.match(usd, /Total given.*>0<.*0 given.*Total received.*10\.10.*1 received/);
+  assert.doesNotMatch(afn, /3,100/, "settled rows do not contribute to this period's totals");
+  assert.match(html, /All settled.*<bdi dir="ltr"[^>]*>0<\/bdi>.*Totals are for this period/);
   assert.equal(JSON.stringify(bill), frozen, "rendering never rewrites a saved statement");
   for (const invalid of [-1, 8640000000000001, 0.5, NaN]) {
     bill.currencies[0].entries[0].recorded_at_ms = invalid;
@@ -306,6 +312,65 @@ const historyFixture = (): MultiCurrencyBill => ({
       ],
     },
   ],
+});
+
+test("bill totals exclude separate earlier periods and disclose incomplete legacy tallies", () => {
+  const historical = render(historyFixture());
+  const [current = ""] = historical.match(/<dl\b[^>]*>.*?<\/dl>/g) ?? [];
+  assert.match(current, /Total given.*>100<.*1 given.*Total received.*>0<.*0 received/);
+  assert.match(historical, /Totals are for this period/);
+  assert.match(historical, /private-received/, "earlier entries still appear in their own group");
+
+  const legacyBill = {
+    v: 1,
+    person: "Legacy customer",
+    locale: "en",
+    currency: "USD",
+    balance: 191,
+    entries: [entry("USD", 10.05, 1), entry("USD", 0, 2), entry("USD", 2.5, 3, "payment")],
+  };
+  const legacy = render(legacyBill);
+  assert.match(legacy, /owes.*>191<.*Total given.*10\.05.*2 given.*Total received.*2\.50.*1 received/);
+  assert.match(legacy, /Totals cover the tallies included in this bill/);
+  legacyBill.entries.push(entry("USD", 0.001, 4));
+  const malformed = render(legacyBill);
+  assert.match(malformed, /owes.*>191</);
+  assert.doesNotMatch(malformed, /Total given|Total received/);
+});
+
+test("settled bills show exact large directional totals and localized counts", () => {
+  const bill = fixture();
+  const huge = 90_071_992_547_400;
+  bill.currencies = [
+    {
+      currency: "AFN",
+      currency_code: "AFN",
+      balance: 0,
+      entries: (["debt", "payment"] as const).flatMap((type) =>
+        [huge, huge, 0.01].map((value) => entry("AFN", value, 300, type)),
+      ),
+    },
+  ];
+  assert.equal(parseSharedLedger(bill), bill);
+  const html = render(bill);
+  assert.match(html, /All settled.*<bdi dir="ltr"[^>]*>0<\/bdi>.*Total given/);
+  assert.match(
+    html,
+    /Total given.*180,143,985,094,800\.01.*3 given.*Total received.*180,143,985,094,800\.01.*3 received/,
+  );
+  bill.locale = "fa";
+  assert.match(render(bill), /مجموع دادم.*۳ بار دادم.*مجموع گرفتم.*۳ بار گرفتم/);
+  bill.locale = "ps";
+  assert.match(render(bill), /ټول ورکړل شوي.*۳ ځله ورکړل شوي.*ټول ترلاسه شوي.*۳ ځله ترلاسه شوي/);
+  bill.locale = "en";
+  bill.currencies[0].settled_boundary_ms = 100;
+  bill.currencies[0].entries.push(
+    entry("AFN", 2, 100, "debt", "old give"),
+    entry("AFN", 2, 90, "payment", "old receive"),
+  );
+  const expanded = render(bill);
+  assert.match(expanded, /Total given.*180,143,985,094,802\.01.*4 given/);
+  assert.match(expanded, /old give.*old receive/, "an unsafe running net keeps all tallies visible");
 });
 
 test("current and historical bill descriptions wrap as escaped text above the unchanged note", () => {
