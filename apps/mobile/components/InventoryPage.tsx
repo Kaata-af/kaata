@@ -55,6 +55,7 @@ import { getLocale, t } from "../lib/i18n";
 import { useInventory } from "../lib/inventory";
 import { usePro } from "../lib/pro";
 import { inventoryCopy, inventoryPreviewCopy } from "../lib/inventory-copy";
+import { inventoryPinsKey, loadInventoryPins, setInventoryPin } from "../lib/inventory-pins";
 import { inventoryPreview } from "../lib/inventory-preview";
 import {
   inventoryValues,
@@ -194,6 +195,7 @@ function InventoryBook({
             products={
               <Catalog
                 key={inventory?.vaultId ?? "preview"}
+                account={account}
                 inventory={inventory}
                 offerGold={offerGold}
                 bottomClearance={bottomClearance}
@@ -218,11 +220,13 @@ function InventoryBook({
 }
 
 function Catalog({
+  account,
   inventory,
   offerGold,
   bottomClearance,
   dockScroll,
 }: {
+  account: string | null;
   inventory?: Inventory;
   offerGold?: boolean;
   bottomClearance: number;
@@ -278,9 +282,68 @@ function Catalog({
     focusList();
   };
   const active = products.find((p) => p.id === open);
+  const pinsKey = inventory?.vaultId ? inventoryPinsKey(account, inventory.vaultId) : null;
+  const [pins, setPins] = useState<ReadonlySet<string> | null>(null);
+  const [pinBusy, setPinBusy] = useState(false);
+  const [pinFailed, setPinFailed] = useState(false);
+  const savingPin = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const pinView = useRef({ inventory, focused, active });
+  pinView.current = { inventory, focused, active };
+  useEffect(() => {
+    if (!pinsKey || !focused) return;
+    let live = true;
+    void loadInventoryPins(pinsKey)
+      .then((stored) => {
+        if (live) setPins(stored);
+      })
+      .catch(() => {
+        if (live) setPins(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [pinsKey, focused]);
+
+  async function changePin(product: string, pin: boolean) {
+    if (!pinsKey || savingPin.current) return;
+    const current = () => {
+      const view = pinView.current;
+      return (
+        mounted.current &&
+        view.focused &&
+        view.inventory?.isCurrent() === true &&
+        view.active?.id === product &&
+        (!pin || !view.active.archived)
+      );
+    };
+    if (!current()) return;
+    savingPin.current = true;
+    setPinBusy(true);
+    setPinFailed(false);
+    try {
+      const next = await setInventoryPin(pinsKey, product, pin, current);
+      if (next && mounted.current && pinView.current.inventory?.isCurrent()) {
+        setPins(next);
+        if (pin && current()) focusList();
+      }
+    } catch {
+      if (current()) setPinFailed(true);
+    } finally {
+      savingPin.current = false;
+      if (mounted.current) setPinBusy(false);
+    }
+  }
+
   const groups = useMemo(() => {
     const rows: Record<Filter, Product[]> = { active: [], low: [], out: [], archived: [] };
-    for (const item of orderCatalog(products, movements, order)) {
+    for (const item of orderCatalog(products, movements, order, pins ?? undefined)) {
       if (item.archived) rows.archived.push(item);
       else {
         rows.active.push(item);
@@ -289,7 +352,7 @@ function Catalog({
       }
     }
     return rows;
-  }, [products, movements, order]);
+  }, [products, movements, order, pins]);
   const visible = useMemo(() => productSearch(groups[filter], query), [groups, filter, query]);
   const problems = records.filter(stockProblem);
   const transactionIssue = movements.some(
@@ -600,6 +663,8 @@ function Catalog({
     </View>
   );
   const listClearance = bottomClearance + (showAdd ? FLOATING_ADD_CLEARANCE : 0);
+  const activePinned = !!active && pins?.has(active.id) === true;
+  const rowIsPinned = (item: Product) => !item.archived && pins?.has(item.id) === true;
   return (
     <>
       <FlatList
@@ -643,6 +708,7 @@ function Catalog({
         renderItem={({ item }) => (
           <Pressable
             accessibilityRole="button"
+            accessibilityHint={rowIsPinned(item) ? copy.pinned : undefined}
             onPress={() => {
               Keyboard.dismiss();
               setOpen(item.id);
@@ -651,6 +717,9 @@ function Catalog({
           >
             {!inventory && <SamplePack sku={item.sku} />}
             <ProductLabel product={item} inventory={inventory} />
+            {rowIsPinned(item) && (
+              <Ionicons name="pin" size={15} color={colors.textSubtle} accessible={false} />
+            )}
             <Ionicons
               name={rtl ? "chevron-back" : "chevron-forward"}
               size={18}
@@ -690,12 +759,25 @@ function Catalog({
           key={active.id}
           product={active}
           inventory={inventory}
+          pinAction={
+            pins && (!active.archived || activePinned)
+              ? {
+                  pinned: activePinned,
+                  busy: pinBusy,
+                  failed: pinFailed,
+                  run: () => changePin(active.id, !activePinned),
+                }
+              : undefined
+          }
           manageLocked={manageLocked}
           tradeLocked={tradeLocked}
           movements={movements}
           openReport={openReport}
           requestUpgrade={() => setUpgrade(true)}
-          close={() => setOpen(null)}
+          close={() => {
+            setPinFailed(false);
+            setOpen(null);
+          }}
         >
           {overlay}
         </ProductDetails>
@@ -712,6 +794,7 @@ function Catalog({
 function ProductDetails({
   product,
   inventory,
+  pinAction,
   manageLocked,
   tradeLocked,
   movements,
@@ -722,6 +805,7 @@ function ProductDetails({
 }: {
   product: Product;
   inventory?: Inventory;
+  pinAction?: { pinned: boolean; busy: boolean; failed: boolean; run: () => Promise<void> };
   manageLocked: boolean;
   tradeLocked: boolean;
   movements: Movement[];
@@ -961,36 +1045,59 @@ function ProductDetails({
           backDisabled={busy}
           trailing={
             inventory ? (
-              <Pressable
-                testID="product-refresh"
-                accessibilityRole="button"
-                accessibilityLabel={t("diagnostics.refresh")}
-                accessibilityState={{
-                  disabled: busy || inventory.refreshing,
-                  busy: inventory.refreshing,
-                }}
-                disabled={busy || inventory.refreshing}
-                hitSlop={8}
-                onPress={() => {
-                  const latest = current.current;
-                  if (!saving.current && latest?.isCurrent() && !latest.refreshing)
-                    void latest.refresh();
-                }}
-                style={({ pressed }) => [local.refreshProduct, pressed && s.pressed]}
-              >
-                {inventory.refreshing ? (
-                  <LoadingIndicator size={18} decorative />
-                ) : (
-                  <Ionicons
-                    name="refresh-outline"
-                    size={22}
-                    color={busy ? colors.textSubtle : colors.textEmphasis}
-                  />
+              <View style={rowDir(rtl)}>
+                {pinAction && (
+                  <Pressable
+                    testID="product-pin"
+                    accessibilityRole="button"
+                    accessibilityLabel={pinAction.pinned ? copy.unpin : copy.pin}
+                    accessibilityState={{ disabled: busy || pinAction.busy, busy: pinAction.busy }}
+                    disabled={busy || pinAction.busy}
+                    onPress={pinAction.run}
+                    style={({ pressed }) => [local.headerAction, pressed && s.pressed]}
+                  >
+                    <Ionicons
+                      name={pinAction.pinned ? "pin" : "pin-outline"}
+                      size={22}
+                      color={busy || pinAction.busy ? colors.textSubtle : colors.textEmphasis}
+                    />
+                  </Pressable>
                 )}
-              </Pressable>
+                <Pressable
+                  testID="product-refresh"
+                  accessibilityRole="button"
+                  accessibilityLabel={t("diagnostics.refresh")}
+                  accessibilityState={{
+                    disabled: busy || inventory.refreshing,
+                    busy: inventory.refreshing,
+                  }}
+                  disabled={busy || inventory.refreshing}
+                  onPress={() => {
+                    const latest = current.current;
+                    if (!saving.current && latest?.isCurrent() && !latest.refreshing)
+                      void latest.refresh();
+                  }}
+                  style={({ pressed }) => [local.headerAction, pressed && s.pressed]}
+                >
+                  {inventory.refreshing ? (
+                    <LoadingIndicator size={18} decorative />
+                  ) : (
+                    <Ionicons
+                      name="refresh-outline"
+                      size={22}
+                      color={busy ? colors.textSubtle : colors.textEmphasis}
+                    />
+                  )}
+                </Pressable>
+              </View>
             ) : undefined
           }
         />
+        {pinAction?.failed && (
+          <Text style={[s.warn, dir, local.pinError]} accessibilityLiveRegion="polite">
+            {copy.pinFailed}
+          </Text>
+        )}
         <SheetFlatList
           data={history}
           keyExtractor={(m) => m.kind + ":" + m.id}
@@ -1561,12 +1668,13 @@ const local = StyleSheet.create({
     paddingTop: space.sm,
   },
   detailLink: { minHeight: TOUCH_MIN, alignItems: "center", gap: 3 },
-  refreshProduct: {
-    width: 28,
+  headerAction: {
+    width: TOUCH_MIN,
     height: TOUCH_MIN,
     alignItems: "center",
     justifyContent: "center",
   },
+  pinError: { paddingHorizontal: space.lg, paddingTop: space.sm },
   hero: {
     borderWidth: 1,
     borderRadius: radius.lg,

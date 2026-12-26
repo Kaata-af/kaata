@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { inventoryView, type Product, type TransactionRecord } from "../../lib/mobile-domain";
 import { mergeInventory } from "../../lib/web-inventory";
-import { filterStock, inventoryCSV, stockState, priceText, unitPrice } from "./inventory-list";
+import {
+  filterStock,
+  inventoryCSV,
+  prioritizePinnedStock,
+  stockState,
+  priceText,
+  unitPrice,
+} from "./inventory-list";
 
 const product: Product = {
   kind: "product",
@@ -110,4 +117,23 @@ test("unit prices use integer hundredths with no rounding or silent currency con
   for (const input of ["", "2.999", "-1", "1e3", "10000000000"])
     assert.equal(unitPrice(input), null);
   assert.equal(unitPrice(priceText(999999999999)), 999999999999);
+});
+
+test("pins move matching products ahead of pagination and preserve the order within both groups", () => {
+  const low = product.low_milli;
+  const apple = { ...product, id: "apple", name: "Apple" };
+  const date = { ...product, id: "date", name: "Date", on_hand_milli: low };
+  const lemon = { ...product, id: "lemon", name: "Lemon" };
+  const peach = { ...product, id: "peach", name: "Peach", on_hand_milli: low };
+  const rows = [apple, date, lemon, peach];
+  const pins = new Set([peach.id, lemon.id]);
+
+  assert.deepEqual(prioritizePinnedStock(rows, pins).slice(0, 2), [lemon, peach]);
+  assert.deepEqual(prioritizePinnedStock(rows, pins), [lemon, peach, apple, date]);
+  assert.deepEqual(prioritizePinnedStock(filterStock(rows, "", "low"), pins), [peach, date]);
+  assert.deepEqual(prioritizePinnedStock(filterStock(rows, "apple", "active"), pins), [apple]);
+  assert.deepEqual(prioritizePinnedStock(rows, new Set()), rows);
+
+  const archived = [apple, lemon].map((row) => ({ ...row, archived: true }));
+  assert.deepEqual(prioritizePinnedStock(archived, pins), archived);
 });

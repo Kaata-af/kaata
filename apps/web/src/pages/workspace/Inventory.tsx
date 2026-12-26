@@ -1,10 +1,12 @@
 import { WorkspaceHeader } from "./WorkspaceHeader";
-import { EllipsisVertical, History } from "lucide-react";
+import { EllipsisVertical, History, Pin, PinOff } from "lucide-react";
 import { useContext, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useI18n } from "../../lib/i18n";
 import { useToast } from "../../components/Toast";
 import { formatQuantity, type InventoryRecord, type Product } from "../../lib/mobile-domain";
+import { useBrowserIdSet } from "../../lib/use-browser-id-set";
+import { getWebSession, isSameWebSession } from "../../lib/web-auth";
 import type { WebLedger } from "../../lib/web-ledger";
 import { WORKSPACE_PATHS } from "../../lib/web-routes";
 import { bookToolAccess } from "../../lib/web-transactions";
@@ -16,7 +18,13 @@ import { workspaceCopy } from "./copy";
 import { inventoryCopy } from "./inventory-copy";
 import { transactionsCopy } from "./transactions-copy";
 import { localDateValue, money } from "./model";
-import { filterStock, inventoryCSV, stockState, type Filter } from "./inventory-list";
+import {
+  filterStock,
+  inventoryCSV,
+  prioritizePinnedStock,
+  stockState,
+  type Filter,
+} from "./inventory-list";
 import { InventoryTransactionAccess, useInventory } from "./use-inventory";
 import { InventoryDialog, type ProductEditor } from "./InventoryDialog";
 import { InventoryPOS } from "./InventoryPOS";
@@ -59,6 +67,10 @@ export function Inventory({
   const selling = page === "pos";
   const allowed = ledger.archived_at_ms == null && !limitedWebBook(ledger);
   const inventory = useInventory(ledger.vault_id, allowed && online, refreshVersion);
+  const pinScope = !selling && allowed && inventory.access.read ? inventory.session : null;
+  const { ids: pinnedProducts, setIncluded: setPinnedProduct } = useBrowserIdSet(
+    pinScope ? `kaata_inventory_pins:${pinScope.account_id}:${ledger.vault_id}` : null,
+  );
   const canManage = inventory.canManage && canWrite && !inventory.failed && online;
   const saleAccess = bookToolAccess(
     ledger,
@@ -74,7 +86,7 @@ export function Inventory({
     [inventory.view, lang],
   );
   const visible = useMemo(() => filterStock(products, query, filter), [products, query, filter]);
-  const displayed = visible.slice(0, limit);
+  const displayed = prioritizePinnedStock(visible, pinnedProducts).slice(0, limit);
   const product = editor?.product ? products.find((p) => p.id === editor.product!.id) : undefined;
   const photos = useProductPhotos(
     ledger.vault_id,
@@ -84,6 +96,15 @@ export function Inventory({
   );
   const open = (action: "history" | "adjust" | "edit", product: Product) =>
     setEditor({ action, product });
+  function pinProduct(productID: string, pinned: boolean) {
+    if (!pinScope || !isSameWebSession(getWebSession(), pinScope)) return;
+    try {
+      setPinnedProduct(productID, pinned);
+      toast.push(pinned ? t.pinned : t.unpinned, "success");
+    } catch {
+      toast.push(t.pinFailed, "error");
+    }
+  }
   function saved(record: InventoryRecord, photoPending = false) {
     inventory.apply(record);
     if (record.kind === "product") {
@@ -290,6 +311,8 @@ export function Inventory({
                   </li>
                   {displayed.map((p) => {
                     const state = stockState(p);
+                    const pinned = pinnedProducts.has(p.id);
+                    const canPin = !!pinScope && (!p.archived || pinned);
                     return (
                       <li className="workspace-row" key={p.id}>
                         {inventory.session && (
@@ -304,9 +327,12 @@ export function Inventory({
                           <button
                             type="button"
                             className="workspace-row-open"
-                            aria-label={p.name + " · " + t.history}
+                            aria-label={[p.name, pinned && t.pinned, t.history]
+                              .filter(Boolean)
+                              .join(" · ")}
                             onClick={() => open("history", p)}
                           >
+                            {pinned && <Pin className="inventory-pin" aria-hidden="true" />}
                             <bdi>{p.name}</bdi>
                           </button>
                           {(p.sku || p.category) && (
@@ -335,9 +361,9 @@ export function Inventory({
                             </div>
                           ))}
                         </div>
-                        {inventory.canManage && (
+                        {(canPin || inventory.canManage) && (
                           <div className="workspace-row-tools">
-                            {!p.archived && (
+                            {inventory.canManage && !p.archived && (
                               <button
                                 type="button"
                                 className="workspace-button small"
@@ -355,6 +381,21 @@ export function Inventory({
                             >
                               {(close) => (
                                 <>
+                                  {canPin && (
+                                    <button
+                                      type="button"
+                                      className="nav-menu-row"
+                                      onClick={() => {
+                                        close();
+                                        pinProduct(p.id, !pinned);
+                                      }}
+                                    >
+                                      {pinned ? <PinOff /> : <Pin />}
+                                      <span className="nav-menu-text">
+                                        {pinned ? t.unpin : t.pin}
+                                      </span>
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     className="nav-menu-row"
@@ -366,18 +407,20 @@ export function Inventory({
                                     <History />
                                     <span className="nav-menu-text">{t.history}</span>
                                   </button>
-                                  <button
-                                    type="button"
-                                    className="nav-menu-row"
-                                    disabled={!canManage}
-                                    onClick={() => {
-                                      close();
-                                      open("edit", p);
-                                    }}
-                                  >
-                                    <Icon name="edit" />
-                                    <span className="nav-menu-text">{t.edit}</span>
-                                  </button>
+                                  {inventory.canManage && (
+                                    <button
+                                      type="button"
+                                      className="nav-menu-row"
+                                      disabled={!canManage}
+                                      onClick={() => {
+                                        close();
+                                        open("edit", p);
+                                      }}
+                                    >
+                                      <Icon name="edit" />
+                                      <span className="nav-menu-text">{t.edit}</span>
+                                    </button>
+                                  )}
                                 </>
                               )}
                             </ActionMenu>

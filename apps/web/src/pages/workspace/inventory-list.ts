@@ -26,6 +26,17 @@ export function filterStock(products: readonly Product[], query: string, filter:
   });
 }
 
+/** Move active pins first while keeping the order of each group. */
+export function prioritizePinnedStock(products: readonly Product[], pins: ReadonlySet<string>) {
+  if (!pins.size) return products;
+  const pinned: Product[] = [];
+  const other: Product[] = [];
+  for (const product of products) {
+    (!product.archived && pins.has(product.id) ? pinned : other).push(product);
+  }
+  return pinned.length ? [...pinned, ...other] : products;
+}
+
 export function priceText(minor: number) {
   return money(BigInt(minor)).replaceAll(",", "");
 }

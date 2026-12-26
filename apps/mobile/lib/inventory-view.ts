@@ -65,6 +65,7 @@ export function orderCatalog(
   products: readonly Product[],
   movements: readonly Movement[],
   order: CatalogOrder,
+  pins?: ReadonlySet<string>,
 ) {
   const dates = new Map<string, string>();
   if (order === "recent" || order === "earliest") {
@@ -73,6 +74,9 @@ export function orderCatalog(
     }
   }
   return [...products].sort((a, b) => {
+    const aPinned = !a.archived && pins?.has(a.id) === true;
+    const bPinned = !b.archived && pins?.has(b.id) === true;
+    if (aPinned !== bPinned) return aPinned ? -1 : 1;
     if (order === "stockAsc" || order === "stockDesc") {
       const delta = a.on_hand_milli - b.on_hand_milli;
       if (delta) return order === "stockAsc" ? delta : -delta;

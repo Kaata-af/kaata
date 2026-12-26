@@ -26,9 +26,18 @@
   min-width: 0;
 }
 .inventory-name > .workspace-row-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   max-width: 100%;
   font-size: 15px;
   font-weight: 500;
+}
+.inventory-name .inventory-pin {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--workspace-muted);
 }
 .inventory-list small {
   color: var(--workspace-muted);

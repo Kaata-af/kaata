@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useSyncExternalStore } from "react";
+import { useEffect, useId, useRef } from "react";
 import { useI18n } from "../../lib/i18n";
-import { readWebBrowserValue, writeWebBrowserValue } from "../../lib/web-browser-storage";
+import { useBrowserIdSet } from "../../lib/use-browser-id-set";
 import { openWebRouteDialog } from "../../lib/web-route-dialog";
 import { workspaceCopy } from "./copy";
 import { Button, Icon } from "./WorkspaceUI";
@@ -35,53 +35,9 @@ export const settledListCopy = {
   },
 };
 
-const CHANGED = "kaata:settled-list-changed";
-
-function parseHiddenSettled(raw: string | null): Set<string> {
-  try {
-    const ids: unknown = JSON.parse(raw ?? "null");
-    if (Array.isArray(ids)) return new Set(ids.filter((id) => typeof id === "string" && id));
-  } catch {
-    // A damaged list preference must not block the ledger.
-  }
-  return new Set();
-}
-
 export function useHiddenSettledCustomers(account: string, vault: string) {
-  const key = `kaata_hidden_settled:${account}:${vault}`;
-  const subscribe = useCallback(
-    (changed: () => void) => {
-      const storage = (event: StorageEvent) => {
-        if (event.key === key || event.key === null) changed();
-      };
-      window.addEventListener("storage", storage);
-      window.addEventListener(CHANGED, changed);
-      return () => {
-        window.removeEventListener("storage", storage);
-        window.removeEventListener(CHANGED, changed);
-      };
-    },
-    [key],
-  );
-  const snapshot = useCallback(() => {
-    try {
-      return readWebBrowserValue(key);
-    } catch {
-      return null;
-    }
-  }, [key]);
-  const raw = useSyncExternalStore(subscribe, snapshot, () => null);
-  return {
-    hiddenSettledIds: useMemo(() => parseHiddenSettled(raw), [raw]),
-    setHidden(relationship: string, hidden: boolean) {
-      const ids = parseHiddenSettled(readWebBrowserValue(key));
-      if (ids.has(relationship) === hidden) return;
-      if (hidden) ids.add(relationship);
-      else ids.delete(relationship);
-      writeWebBrowserValue(key, JSON.stringify([...ids]));
-      window.dispatchEvent(new Event(CHANGED));
-    },
-  };
+  const { ids, setIncluded } = useBrowserIdSet(`kaata_hidden_settled:${account}:${vault}`);
+  return { hiddenSettledIds: ids, setHidden: setIncluded };
 }
 
 export function SettledListChoice({

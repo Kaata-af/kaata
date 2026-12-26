@@ -1510,6 +1510,14 @@ async function inventoryNavigationTest() {
   let refreshes = 0;
   const exportChecks: (() => void)[] = [];
   const adjustments: unknown[] = [];
+  const pinPreferences = new Map<string, string>();
+  const inventoryPins = compileUI("../inventory-pins", {
+    "./db": {
+      getAppMeta: async (key: string) => pinPreferences.get(key) ?? null,
+      setAppMeta: async (key: string, value: string) => pinPreferences.set(key, value),
+    },
+    "./util/mutex": require("../util/mutex"),
+  }) as typeof import("../inventory-pins");
   const copyModule = require("../inventory-copy") as typeof import("../inventory-copy");
   const inventory = {
     ...inventoryView([product], [stockRow]),
@@ -1558,6 +1566,7 @@ async function inventoryNavigationTest() {
       },
     },
     "../lib/inventory-copy": copyModule,
+    "../lib/inventory-pins": inventoryPins,
     "../lib/inventory-preview": require("../inventory-preview"),
     "../lib/inventory-report": require("../inventory-report"),
     "../lib/inventory-report-copy": require("../inventory-report-copy"),
@@ -1714,6 +1723,7 @@ async function inventoryNavigationTest() {
   free.list(0).renderItem({ item: sample }).props.onPress();
   free.render();
   assert.equal(free.find("ScreenHeader")!.title, sample.name);
+  assert.ok(!nodes(free.find("ScreenHeader")!.trailing).some((n) => n.props.testID === "product-pin"));
   const stockCard = (header: unknown) =>
     nodes(header).find((n) => n.props.testID === "product-stock-card")!;
   assert.equal(
@@ -1924,7 +1934,9 @@ async function inventoryNavigationTest() {
   assert.equal(list(1).onRefresh, undefined, "The detail list cannot intercept a downward drag");
   assert.equal(list(1).refreshing, undefined);
   assert.equal(list(0).onRefresh, inventory.refresh, "Catalog pull-to-refresh remains available");
-  const refreshProduct = () => find("ScreenHeader")!.trailing.props;
+  const productControl = (id: string) =>
+    nodes(find("ScreenHeader")!.trailing).find((n) => n.props.testID === id)?.props;
+  const refreshProduct = () => productControl("product-refresh")!;
   assert.equal(refreshProduct().testID, "product-refresh");
   refreshProduct().onPress();
   assert.equal(refreshes, 1, "Product detail can still refresh explicitly");
@@ -1939,6 +1951,57 @@ async function inventoryNavigationTest() {
   refreshProduct().onPress();
   assert.equal(refreshes, 1, "Stale product detail cannot refresh a different scope");
   validGrant = true;
+  await settleUI();
+  render();
+  const productPin = () => productControl("product-pin")!;
+  const earlier = { ...product, id: "earlier", name: "A A", sku: "SKU-EARLIER" };
+  const ordinaryProducts = inventory.products;
+  const visibleIds = () => list(0).data.map((item: Product) => item.id);
+  inventory.products = [product, earlier];
+  inventory.canManage = false;
+  render();
+  assert.deepEqual(visibleIds(), [earlier.id, product.id]);
+  assert.equal(productPin().accessibilityLabel, copy.pin);
+  validGrant = false;
+  await productPin().onPress();
+  assert.equal(pinPreferences.size, 0, "Stale detail cannot write a pin");
+  validGrant = true;
+  await productPin().onPress();
+  render();
+  assert.equal(productPin().accessibilityLabel, copy.unpin);
+  assert.deepEqual(visibleIds(), [product.id, earlier.id]);
+  const storedPins = inventoryPins.inventoryPinsKey(gold.account, vault);
+  assert.equal(pinPreferences.get(storedPins), JSON.stringify([product.id]));
+  assert.equal(list(0).renderItem({ item: product }).props.accessibilityHint, copy.pinned);
+  const reopened = page();
+  reopened.render();
+  await settleUI();
+  reopened.render();
+  assert.equal(reopened.list(0).data[0].id, product.id, "A remounted list reads the saved pin");
+  reopened.hooks.unmount();
+  const signedInAccount = gold.account;
+  const otherAccount = page();
+  gold.account = "another-account";
+  otherAccount.render();
+  await settleUI();
+  otherAccount.render();
+  assert.equal(otherAccount.list(0).data[0].id, earlier.id, "Pins belong to the current account");
+  otherAccount.hooks.unmount();
+  gold.account = signedInAccount;
+  inventory.products = [{ ...product, archived: true }, earlier];
+  render();
+  assert.deepEqual(visibleIds(), [earlier.id], "A pin cannot show an archived product among active ones");
+  assert.equal(productPin().accessibilityLabel, copy.unpin, "Archived stock can still be unpinned");
+  inventory.products = [product, earlier];
+  render();
+  assert.deepEqual(visibleIds(), [product.id, earlier.id], "A restored product keeps its pin");
+  await productPin().onPress();
+  render();
+  assert.deepEqual(visibleIds(), [earlier.id, product.id]);
+  assert.equal(pinPreferences.get(storedPins), "[]");
+  inventory.products = ordinaryProducts;
+  inventory.canManage = true;
+  render();
   const buy = () =>
     nodes(hooks.tree).find((n) => n.type === "Button" && n.props.label === copy.buy);
   buy()!.props.onPress();
