@@ -76,10 +76,14 @@ func TestActivityCalendarAggregatesOnlyItsOwnRecordedWork(t *testing.T) {
 func TestActivityCalendarOptInAndProfilePrivacy(t *testing.T) {
 	f := newFriendFixture(t)
 	book, device := uuid.NewString(), uuid.NewString()
+	// Seed a completed activity record using the handler's clock. PostgreSQL
+	// and the web server may run on hosts with slightly different clocks.
+	recordedAt := time.Now().Add(-time.Hour)
 	f.exec(t, `INSERT INTO vaults(vault_id,owner_account_id,name,currency) VALUES($1,$2,'Hidden book','AFN')`, book, f.a)
 	f.exec(t, `INSERT INTO events(event_id,vault_id,hlc_physical_ms,hlc_logical,hlc_device_id,device_id,
-	  account_id,event_type,payload,server_seq,event_sig_b64)
-	  VALUES($1,$2,1,0,$3,$3,$4,'person_added','{}',1,'fixture-signed-actor')`, uuid.NewString(), book, device, f.a)
+	  account_id,event_type,payload,server_seq,event_sig_b64,server_received_at)
+	  VALUES($1,$2,1,0,$3,$3,$4,'person_added','{}',1,'fixture-signed-actor',$5)`,
+		uuid.NewString(), book, device, f.a, recordedAt)
 	h := NewHandler(f.svc)
 	router := chi.NewRouter()
 	router.Get("/v1/account/activity-calendar", h.GetActivityCalendar)
@@ -119,8 +123,10 @@ func TestActivityCalendarOptInAndProfilePrivacy(t *testing.T) {
 			t.Fatalf("profile calendar, want %t: %d %s", want, w.Code, w.Body)
 		}
 	}
-	if result := settings(http.MethodGet, f.a, ""); result.Enabled || len(result.Calendar.Days) != 1 {
-		t.Fatalf("own calendar must be initially private and populated: %+v", result)
+	wantDays := []ActivityCalendarDay{{Date: recordedAt.In(activityCalendarZone).Format(time.DateOnly), Level: 1}}
+	if result := settings(http.MethodGet, f.a, ""); result.Enabled || !reflect.DeepEqual(result.Calendar.Days, wantDays) {
+		t.Fatalf("own calendar must be initially private with days %+v, got enabled=%t days=%+v",
+			wantDays, result.Enabled, result.Calendar.Days)
 	}
 	if w := request(http.MethodGet, settingsPath, "", ""); w.Code != http.StatusUnauthorized {
 		t.Fatalf("anonymous owner view allowed: %d", w.Code)
