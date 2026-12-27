@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readMobileGoldHandoff } from "./mobile-gold-handoff";
+import { cameFromApp, readMobileGoldHandoff } from "./mobile-gold-handoff";
 
 const route = "/app/checkout-from-app";
 const code = "a4".repeat(32);
 
 function open(pathname: string, hash: string, search = "") {
   const replaces: string[] = [];
+  const kept = new Map<string, string>();
+  const sessionStorage = {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+  } as Storage;
   const result = readMobileGoldHandoff({
+    sessionStorage,
     location: { pathname, search, hash } as Location,
     history: {
       state: { idx: 1 },
@@ -16,6 +22,8 @@ function open(pathname: string, hash: string, search = "") {
       },
     } as History,
   });
+  // Only a tab that the app opened offers the way back to it.
+  assert.equal(cameFromApp({ sessionStorage }), pathname.startsWith(route));
   return { replaces, result };
 }
 

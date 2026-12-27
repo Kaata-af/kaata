@@ -5,6 +5,7 @@ export const goldCopy = {
   en: {
     name: "Kaata Gold",
     back: "Back to your kaatas",
+    app: "Back to the app",
     language: "Language",
     steps: ["Period", "Payment", "Gold starts"],
 
@@ -107,6 +108,7 @@ export const goldCopy = {
   fa: {
     name: "کاتا گولد",
     back: "بازگشت به کاتاهای شما",
+    app: "بازگشت به اپ",
     language: "زبان",
     steps: ["مدت", "پرداخت", "فعال شدن گولد"],
 
@@ -208,6 +210,7 @@ export const goldCopy = {
   ps: {
     name: "کاټه ګولډ",
     back: "بېرته خپلو کاټو ته",
+    app: "بېرته اپ ته",
     language: "ژبه",
     steps: ["موده", "پیسې", "د ګولډ فعالېدل"],
 

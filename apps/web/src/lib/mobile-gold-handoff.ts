@@ -1,6 +1,7 @@
 import type { Lang } from "./language";
 import { WEB_ROUTES, type WebAuthReturn } from "./web-routes";
 
+const marker = "kaata.goldFromApp";
 export const appCheckoutCode = /^[0-9a-f]{64}$/;
 
 export type MobileGoldHandoff = {
@@ -11,10 +12,15 @@ export type MobileGoldHandoff = {
 
 // Strip the short-lived code before mounting the router or tracking a visit.
 export function readMobileGoldHandoff(
-  browser: Pick<Window, "location" | "history">,
+  browser: Pick<Window, "location" | "history" | "sessionStorage">,
 ): MobileGoldHandoff | null {
   const { pathname, search, hash } = browser.location;
   if (pathname !== WEB_ROUTES.appCheckout && pathname !== WEB_ROUTES.appCheckout + "/") return null;
+  try {
+    browser.sessionStorage.setItem(marker, "1");
+  } catch {
+    // A private browser may refuse. The Gold page works without the way back.
+  }
   if (search || hash || pathname !== WEB_ROUTES.appCheckout)
     browser.history.replaceState(browser.history.state, "", WEB_ROUTES.appCheckout);
   const fallback = { code: null, checkout: WEB_ROUTES.subscription } as const;
@@ -38,6 +44,15 @@ export function readMobileGoldHandoff(
           : WEB_ROUTES.subscription,
     ...(lang === "en" || lang === "fa" || lang === "ps" ? { lang } : {}),
   };
+}
+
+/** Whether the phone app opened this tab, so a finished payment can lead back. */
+export function cameFromApp(browser: Pick<Window, "sessionStorage"> = window) {
+  try {
+    return browser.sessionStorage.getItem(marker) === "1";
+  } catch {
+    return false;
+  }
 }
 
 export const mobileGoldHandoff =

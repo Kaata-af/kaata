@@ -26,6 +26,7 @@ import { WhatsAppGlyph, WhatsAppLink } from "../../components/WhatsApp";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n, type Lang } from "../../lib/i18n";
 import { formatCalendarDate } from "../../lib/mobile-domain";
+import { cameFromApp } from "../../lib/mobile-gold-handoff";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
 import { openWebRouteDialog } from "../../lib/web-route-dialog";
 import { WEB_ROUTES, WORKSPACE_PATHS } from "../../lib/web-routes";
@@ -722,6 +723,7 @@ export function GoldPage({ session, returnPath }: { session: WebSession; returnP
   const plan = status?.plans.find((offer) => term && offer.duration_months === WEB_PRO_TERMS[term]);
   const paid = order?.status === "paid" ? order.order_id : null;
   const steps = Number(location.state?.goldSteps) || 0;
+  const [fromApp] = useState(cameFromApp);
 
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -882,14 +884,20 @@ export function GoldPage({ session, returnPath }: { session: WebSession; returnP
             {title(c.paid)}
             <p>{fill(c.paidBody, { date: goldDate(status.subscription_expires_at, lang) })}</p>
             <div className="gold-actions">
-              {showInventory && (
-                <Link className="gold-button" to={WORKSPACE_PATHS.inventory} replace>
-                  {c.next}
-                </Link>
+              {fromApp ? (
+                <a className="gold-button" href="kaata://pro" referrerPolicy="no-referrer">
+                  {c.app}
+                </a>
+              ) : (
+                showInventory && (
+                  <Link className="gold-button" to={WORKSPACE_PATHS.inventory} replace>
+                    {c.next}
+                  </Link>
+                )
               )}
               <Link
                 className="gold-button"
-                data-look={showInventory ? "outline" : undefined}
+                data-look={fromApp || showInventory ? "outline" : undefined}
                 to={returnPath}
                 replace
                 onClick={leave}
