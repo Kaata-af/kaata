@@ -37,6 +37,10 @@ A profile shows the last 365 days as small squares, from gray for a quiet day to
 
 A wide page shows the year in one row. A phone shows it in two rows of about six months, so nothing scrolls sideways. Point at a day, tap it, or use the arrow keys to read its date. The colors are `--activity-0` to `--activity-4` in `apps/web/src/globals.css`. The public page repeats their values, so change both.
 
+The person comes first on every page, then what you can do there, then the calendar.
+
+Your own calendar opens from a saved copy and is refreshed quietly. The card is as high before the first answer, offline and after a failure as with the days in it, and it opens on today. A failure is only mentioned when there is nothing to show. The phone keeps the copy in `lib/profile-activity-cache.ts`, the website in `lib/web-saved-activity.ts`. Both hold one account's copy and drop it when the session ends. On the phone, deleting the account or starting fresh drops it too.
+
 ## Privacy and compatibility
 
 The authenticated profile endpoint returns only name, username and avatar,

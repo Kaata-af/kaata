@@ -99,8 +99,9 @@ respectively. These are persistent native recurrences; reopening Kaata is not
 required to refill future dates. Saves and edits reject a plan that exceeds the
 request budget, with a visible message, rather than leaving some active reminders
 without notices. Editing replaces its own slots; re-enabling an old reminder
-rechecks both limits. Eight iOS pending-request slots remain available for other
-features. On Android, the month plans use Expo's monthly/yearly triggers; on iOS
+rechecks both limits. Undo after a deletion is the same: the reminder comes back
+with the day it had, unless one of the limits is full by then. Eight iOS
+pending-request slots remain available for other features. On Android, the month plans use Expo's monthly/yearly triggers; on iOS
 they use repeating ISO-calendar triggers so a non-Gregorian system calendar
 cannot reinterpret the chosen month/day. Scheduled and delivered
 notifications name the customer to notify (Matee, 2026-10-12: several due

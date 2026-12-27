@@ -1,0 +1,21 @@
+# Live customer links
+
+Anyone with the address can read and forward one customer's current statement. Existing bill links stay frozen. The page shows the shop and customer, the last server update, exact balances by currency and 50 entries at a time. Each row shows the Kabul date, side, kind and amount. The web ledger and shared balance rules apply. Unsent entries and pending proposals stay out.
+
+Notes start off for every new address. Enabling them shares current and future entry notes, including accepted shared notes. A hawala shows only its journal reference. Product lines, sale notes, private person notes, authors, contact fields and photos stay out. Free text can name people or contain other private information.
+
+Any member with full bill-sharing access can manage the link. It belongs to the kaata and survives a member leaving. Archiving the customer or kaata, disabling bill links or disabling or scheduling deletion of the owner suspends access. Restoring access brings the address back unless revoked. An archived kaata's owner can still check the state and turn it off. Renewal immediately retires the old address. Deletion of the kaata removes its links.
+
+## Addresses and controls
+
+- `https://kaata.af/v3/live/<token>` uses the configured bill share origin. Caddy proxies this path to the API and returns a small 503 page in all three languages on upstream failure. The browser opens it. PostgreSQL stores the unique random 192-bit address directly. Protect it as a bearer credential. The Go logger redacts it.
+- JSON uses `?format=json`. Follow `?page=1&mark=<mark>` using the returned older page and mark. A stale mark restarts the first page with `changed: true`. Every request checks the database before cache reuse. Each server keeps up to about 16 MiB of statements. Readers already waiting for a larger statement can reuse the completed result after a fresh access and revision check. The server then discards it. Limits are 300 reads per visitor IP and 600 per link per minute. Revocation cannot erase browser history or copies already shared.
+- Authenticated GET on `/v1/vaults/{vault_id}/live-links/{relationship_id}` returns `active`, `show_notes`, `generation` and `url` (null when off or suspended). POST takes `action` and a UUID `request_id`. For `create`, `renew` and `notes_on`, include the `expected_generation` the person reviewed, starting at zero before the first link. Retry a lost reply with the identical body. Under the write lock the server checks recorded requests first. A superseded receipt returns 404. A stale first delivery returns 409 `link_changed` without changing the link. Concurrent creates from the same inactive generation can return the same newly created address.
+- On `link_changed` the clients read fresh flags and withhold the address. Ask again before sending a new request with the reviewed generation and a new UUID. The phone remembers only flags and generation. While uploads wait, authorized people can still hide notes (`notes_off`) or revoke the address (`off`). Neither requires a generation. The clients update the flags and withhold sharing until uploads finish.
+
+## What people see
+
+- The name is **لینک حساب** in Dari, **د حساب لینک** in Pashto and **Live link** in English. The bill is the account of one day, the live link is the account itself. No clients say "generation", "revoke" or "suspended".
+- The page (`internal/livelink/page.go`, `page.html`, `page.css`) has no script and takes the bill's stylesheet without the rules it doesn't use, about 5 KB on the wire. It follows the customer's bill language, then the kaata's, then the app language of the owner's phone, and only then the reader's browser, because many phones in Afghanistan are set to English.
+- An address that doesn't open gives one page in all three languages, the same bytes for every reason. A database that doesn't answer gives 503 and never says that the link was turned off.
+- `apps/mobile/lib/live-link-copy.ts` has every word and `live-link-view.ts` every state and rule of the sheet, for the phone (`components/LiveLinkSheet.tsx`) and the website (`src/pages/workspace/LiveLink.tsx`). To look at the page, run `go test ./internal/livelink -run TestWritePages -page-out <dir>`.

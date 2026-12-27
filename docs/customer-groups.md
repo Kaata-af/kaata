@@ -42,9 +42,12 @@ complete selection, and leaving it with changes (back or swipe) saves them too;
 a group removed while it is open drops out of the draft. Manage groups keeps its
 name field and Save above the Android keyboard, and each group row opens that
 group's member checklist (`app/group-members.tsx`): searchable, current members
-first, saved on Done or on leaving. A customer's own page lists their groups for
-every role. Editors, managers and owners may create, rename, remove and assign
-groups. Clerks/viewers may sort and filter and see members, but cannot edit the
+first, saved on Done or on leaving. Rename and Delete are the bar at the bottom of
+that page. Deleting asks first, keeps every customer, and has no Undo, because a
+deleted group can't come back under the same identity. Clerks and viewers read
+why the bar is missing. A customer's own page lists their groups for every role.
+Editors, managers and owners may create, rename, remove and assign groups.
+Clerks/viewers may sort and filter and see members, but cannot edit the
 shared classification. Existing person-create authority is unchanged. The member
 count on Manage groups is membership, so it includes customers without tallies
 whom home does not list.

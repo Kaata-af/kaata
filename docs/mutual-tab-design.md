@@ -1,3 +1,76 @@
+## December 27: correcting an agreed tally
+
+POST `/v1/tabs/{tab_id}/entries/{id}/correction` accepts the following JSON.
+Use the authenticated session and the current tab party, as for `/removal`.
+
+```json
+{
+  "action": "request",
+  "request_id": "20000000-0000-4000-8000-000000000001",
+  "expected_rev": 24,
+  "replacement": {
+    "amount": "120.35",
+    "direction": "b_to_a",
+    "occurred_at_ms": 1790000000000,
+    "note": null
+  }
+}
+```
+
+Use a stable lowercase nonzero UUID and the original **entry** revision.
+Send complete terms, with a positive decimal string, absolute `a_to_b` or
+`b_to_a` direction, business date in milliseconds and a nullable note.
+Decisions send `action` (`approve`, `decline` or `withdraw`) and the same
+`request_id`, omitting `replacement`. Include the displayed proposal row's
+current `expected_rev` on decisions. It is mandatory on the initial request.
+A retry uses the same ID and terms. One open proposal per original covers
+both corrections and removals. Closing explicitly ends both without a vote.
+Settlement refuses either with `settlement_pending`.
+
+Any authorized member of the requesting side with `entry.delete` can
+`withdraw` on either endpoint. Preserve the original requester and the
+actual withdrawer separately. The opposite side must use a different
+account to approve (`entry.delete`) or decline (`entry.amend`). Approval
+rechecks both parties' rights and final credit exposure. If the requester
+lost authority or their account was deleted, return HTTP 409
+`proposal_requester_unavailable`. The requesting shop can still withdraw,
+and the peer can decline.
+
+Only live accepted ordinary review tallies outside settled or carried
+history qualify. Return `correction_ineligible` for unsupported entries,
+`correction_stock` for active stock lines and `correction_cash` for a receipt
+method or an actual cash mark in either book. A private `cash:false` never
+blocks. Refusals do not identify a book. Other errors include
+`invalid_correction`, `correction_conflict`, `correction_wrong_party` and
+the existing field validation, stale revision and credit errors.
+
+Entry reads add optional `proposal`, `replaces_entry_id` and
+`replaced_by_entry_id`. A proposal carries `kind` (`correction` or `removal`),
+`request_id`, `requested_by` (party), `requester_account_id`, `waiting_for`
+(opposite party) and `replacement` (null for removal). Continue to serve
+the legacy removal fields. The accepted amount counts until approval.
+
+Approval appends an accepted void and an accepted replacement at one
+revision, retaining the original terms and first review. Live attachments
+keep their IDs, bytes, object keys and original uploader, and move to the
+new entry ID before voiding. Query shared media with that new ID. A due
+reminder pauses while the correction waits. It follows a same-direction
+replacement, subject to the normal outstanding balance checks. A direction
+reversal cancels the old reminder and the approval notice says so.
+
+Correction and withdrawal acknowledgements include `entry`, `tab`,
+`duplicate_hint: null` and `entries` from that entry revision onward.
+Cache the set together without moving the pull cursor. A queued phone
+request adds only `proposal.local_pending` to the reader. Withdrawal of a
+dispatched request reconciles its stable ID first. A kept book under another
+account moves that local intent to failed proposals with `account_changed`.
+Refusals can be dismissed and do not represent unsaved money.
+
+Older clients see the existing money rows and a localized inbox notice.
+Deploy the server before enabling either client. Migration 159 takes the
+ledger locks first and bounds lock waits. On timeout, the migration runner
+rolls back the file and retries it at the next server start.
+
 ## October 28: one invitation for multiple currencies
 
 New shared customer accounts group the existing currency-specific tabs behind

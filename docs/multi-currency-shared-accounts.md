@@ -10,6 +10,51 @@ limits, reviews, source history, settlement boundaries and exports are never
 combined or converted across currencies. Existing independent invitations and
 their immutable recording modes are not merged or rewritten.
 
+## Personal Home visibility in 3.2.0
+
+A shared customer's visibility belongs to the signed-in account, vault and
+relationship across every currency and period. Hiding applies only to the
+Home list. Search, direct links, notifications, exports, totals and every
+other person's view keep using the original data. New activity leaves the
+choice in place. Keep ordinary private customers on the archive flow.
+
+`GET /v1/vaults/{vault_id}/shared-customer-list-preferences` returns
+`{"preferences":[]}` or an array of rows like the following one.
+
+```json
+{
+  "relationship_id": "149991f6-fe43-4327-b2d5-7185c7698a52",
+  "hidden": true,
+  "changed_at_ms": 1798304400000,
+  "mutation_id": "4a342934-30b5-463c-9438-5cb38257cb62",
+  "has_new_activity": true,
+  "pending_for_you": true
+}
+```
+
+`PUT /v1/vaults/{vault_id}/shared-customer-list-preferences/{relationship_id}`
+takes only `hidden`, `changed_at_ms` and `mutation_id` and returns the winning
+row with HTTP 200. Send the original UTC millisecond time of the edit and
+its UUID on every retry. Later edits win, with UUID order breaking ties.
+Keep a shown row (`hidden: false`) so replaying a lost hide response cannot
+hide the customer again. Each client advances the time past its last known
+choice. Cross-device ordering assumes reasonably synchronized clocks.
+The server rejects timestamps more than five minutes ahead with 400
+`invalid_preference`.
+
+All active members who can view shared customers, including viewers,
+can use this preference. Removed or restricted seats receive 403.
+An unrelated or private relationship gives 404 `not_shared_customer`.
+Both open and closed periods qualify. A cancelled, unused invitation alone
+does not make a private customer shared.
+
+For hidden rows, `has_new_activity` reports entries created by the other
+side after the choice, using server creation time even for backdated entries.
+`pending_for_you` reports any unvoided incoming pending tally on an open
+period, including older ones. Clients expose a local `queued` flag while a
+choice awaits delivery. The server stores these preferences independently
+of ledger events. Older clients continue to show the original list.
+
 ## Storage and protocol
 
 Backend migration `072_multi_currency_tab_groups.sql` adds `tab_groups` and the

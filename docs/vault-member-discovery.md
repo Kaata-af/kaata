@@ -43,6 +43,59 @@ Existing members cannot be invited again. Previously removed members require
 owner-signed readmission, which this flow deliberately refuses until the
 membership-chain readmission protocol is supported.
 
+## Sent invitations and withdrawal in 3.2.0
+
+`GET /v1/vaults` adds optional `picture_url` on active members and, for
+the owner, `custom_role_name` on members with an assigned custom role.
+An owner or manager with member-management permission receives
+`sent_invitations` on each vault. An empty array means none are open.
+Absence means the server did not supply this information. The list includes
+other authorized senders' invitations, newest first.
+
+```json
+{
+  "sent_invitations": [
+    {
+      "invite_id": "96c82369-265d-47de-83ad-60f87c442eec",
+      "kind": "account",
+      "account_id": "40c4c11c-dc75-44a1-9fbb-721525ad24f3",
+      "name": "Mina",
+      "picture_url": "https://example.org/photo",
+      "role": "viewer",
+      "custom_role_name": "Stock reader",
+      "invited_at": "2026-12-26T14:00:00Z",
+      "expires_at": "2027-01-02T14:00:00Z",
+      "can_withdraw": true
+    },
+    {
+      "invite_id": "link_512",
+      "kind": "link",
+      "role": "clerk",
+      "invited_at": "2026-12-26T13:00:00Z",
+      "expires_at": "2027-01-02T13:00:00Z",
+      "can_withdraw": true
+    }
+  ]
+}
+```
+
+Name, picture and custom role name are optional. Treat each ID as opaque.
+It identifies one issuance, so a replacement always has a different ID.
+Links expose neither the token nor its hash. Legacy email and ownership
+invitations remain separate. A returning member who has consented moves
+to the owner's readmission queue.
+
+`DELETE /v1/vaults/{vault_id}/invites/{invite_id}` returns 204 on withdrawal
+and on a repeat. The server locks accounts, the vault and the invitation in
+acceptance order. An acceptance or readmission consent that wins first gives
+the sender 409 `invite_already_accepted`. A stale, expired, replaced or
+declined selector gives 404 `invite_ended`. Acceptance after withdrawal also
+returns 404 `invite_ended`. Missing authority gives 403 `owner_only` or
+`not_member`. Managers can withdraw ordinary editor, clerk and viewer grants.
+Only owners can withdraw manager, custom-role and readmission grants.
+Withdrawal handles the request and emits the existing
+`vault_invite_cancelled` notification in the same transaction.
+
 ## Verification
 
 The full backend vault suite passed 104 tests. The focused account-invitation
