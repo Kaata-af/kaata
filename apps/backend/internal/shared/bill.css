@@ -15,6 +15,7 @@
   --neutral-50: #fafafa;
   --neutral-100: #f5f5f5;
   --neutral-200: #e5e5e5;
+  --neutral-250: #dedede;
   --neutral-300: #d4d4d4;
   --neutral-500: #737373;
   --neutral-550: #666;
@@ -24,11 +25,15 @@
   --collect-surface: #f0fdf4;
   --collect-line: #cdf9dd;
   --collect-border: #b9f8cf;
+  --collect-rim: #a4eebf;
+  --collect-mark: #00a63e;
   --collect-text: #016630;
   --collect-ink: #0d542b;
   --pay-surface: #fff1f2;
   --pay-line: #ffdfe1;
   --pay-border: #ffd0d5;
+  --pay-rim: #ffc0c8;
+  --pay-mark: #e34c67;
   --pay-text: #a0193a;
   --pay-ink: #821631;
   box-sizing: border-box;
@@ -75,6 +80,15 @@
 .bill :focus-visible {
   outline: 2px solid var(--neutral-900);
   outline-offset: 2px;
+}
+/* Only a screen reader says these words. */
+.bill .said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* Who the bill is from, and its date. A link lives for good, so the date is
@@ -123,13 +137,130 @@
   line-height: 1.6;
 }
 
+/* A bill in several currencies shows one of them at a time. The strip names
+   them all with what is left in each, so no balance is ever out of sight: when
+   they don't fit one line they take the next. */
+.bill .currencies {
+  position: relative;
+  z-index: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-bottom: 8px;
+  padding: 3px;
+  border: 1px solid var(--neutral-200);
+  border-radius: 12px;
+  background: var(--neutral-100);
+}
+.bill .currency {
+  position: relative;
+  display: grid;
+  flex: 1 1 22%;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 9px;
+  min-width: -webkit-max-content;
+  min-width: max-content;
+  margin: 0;
+  padding: 7px 0 8px;
+  padding-inline-start: 9px;
+  padding-inline-end: 12px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.bill .currency:focus-visible {
+  outline-offset: -2px;
+}
+/* The white tile lies under the words of its currency and slides from one to
+   the next. */
+.bill .tile {
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 0;
+  display: none;
+  width: 100%;
+  height: 100%;
+  border-radius: 9px;
+  background: var(--neutral-0);
+  box-shadow:
+    0 0 0 1px var(--neutral-200),
+    0 1px 3px rgba(0, 0, 0, 0.08);
+}
+.bill .currency[aria-selected="true"] > .tile {
+  display: block;
+}
+.bill .badge {
+  display: grid;
+  place-items: center;
+  grid-row: 1 / 3;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--neutral-250);
+  border-radius: 50%;
+  background: var(--neutral-0);
+  color: var(--neutral-600);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+}
+.bill .badge[data-long] {
+  font-size: 10px;
+}
+.bill .currency[aria-selected="true"] > .badge {
+  border-color: var(--neutral-900);
+  background: var(--neutral-900);
+  color: var(--neutral-0);
+}
+.bill .code {
+  align-self: end;
+  justify-self: start;
+  color: var(--neutral-550);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.bill .currency[aria-selected="true"] > .code {
+  color: var(--neutral-900);
+}
+.bill .left {
+  display: flex;
+  align-items: center;
+  align-self: start;
+  justify-self: start;
+  gap: 3px;
+  color: var(--neutral-600);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.bill .currency.owe > .left {
+  color: var(--pay-text);
+}
+.bill .currency.credit > .left {
+  color: var(--collect-text);
+}
+/* A sideways swipe turns to the next currency. Up and down scroll the page. */
+.bill .currencies + .statements {
+  touch-action: pan-y pinch-zoom;
+}
+
 /* Graph paper behind the figures, as in the web app. The lines soften where
    the words begin. */
 .bill .paper {
+  position: relative;
+  z-index: 0;
   --paper: var(--neutral-50);
   --paper-line: #ececec;
   --paper-edge: var(--neutral-200);
   --paper-ink: var(--neutral-900);
+  --paper-light: var(--neutral-250);
   --paper-fade: right;
   border: 1px solid var(--paper-edge);
   border-radius: 12px;
@@ -143,13 +274,22 @@
 .bill[dir="rtl"] .paper {
   --paper-fade: left;
 }
+/* Light on the squares, drawn by the page's script. */
+.bill .paper-light {
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 11px;
+  -webkit-mask-image: linear-gradient(to var(--paper-fade), transparent 12%, #000 60%);
+  mask-image: linear-gradient(to var(--paper-fade), transparent 12%, #000 60%);
+}
 
-/* One statement for each currency: what is left, then both sides of it. Rose
+/* The statement of one currency: what is left, then both sides of it. Rose
    adds to what the customer owes and green takes from it. What is left is the
    difference, so it wears a lighter shade of its side. */
-.bill .statement + .statement {
-  margin-top: 16px;
-}
 .bill .hero {
   container-type: inline-size;
   padding: 14px 16px 16px;
@@ -158,12 +298,14 @@
   --paper: #fffafa;
   --paper-line: #ffeced;
   --paper-edge: #ffdcdf;
+  --paper-light: var(--pay-border);
   --paper-ink: var(--pay-ink);
 }
 .bill .statement.credit .hero {
   --paper: #fafffb;
   --paper-line: #e6faed;
   --paper-edge: #cdf3da;
+  --paper-light: var(--collect-border);
   --paper-ink: var(--collect-ink);
 }
 .bill .stmt {
@@ -199,6 +341,60 @@
   font-size: 14px;
   font-weight: 500;
   white-space: nowrap;
+}
+/* How much of what the shop gave has come back. */
+.bill .bar {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+  margin-top: 10px;
+}
+.bill .bar > i {
+  flex: 1;
+  min-width: 3px;
+  border-radius: 3px;
+}
+.bill .bar > i:first-child:not(:only-child) {
+  flex: none;
+  width: 50%;
+  width: calc(var(--share, 50) * 1% - 1px);
+}
+.bill .bar > .gave {
+  background: var(--pay-mark);
+}
+.bill .bar > .recv {
+  background: var(--collect-mark);
+}
+/* Digits that turn. The wheels stand over the page's own number, which is only
+   out of sight while they do. */
+.bill .figure {
+  position: relative;
+  min-width: 0;
+}
+.bill .figure.turning {
+  color: transparent;
+}
+.bill .wheels {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  direction: ltr;
+}
+.bill .wheel {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  overflow: hidden;
+  text-align: center;
+  white-space: pre;
+}
+.bill .wheel:not(.mark) {
+  -webkit-mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent);
+  mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent);
+}
+.bill .wheel > span {
+  display: block;
 }
 .bill .clearhead {
   display: flex;
@@ -256,12 +452,14 @@
   --paper-line: var(--pay-line);
   --paper-edge: var(--pay-border);
   --paper-ink: var(--pay-ink);
+  --paper-light: var(--pay-rim);
 }
 .bill .flowtotal.recv {
   --paper: var(--collect-surface);
   --paper-line: var(--collect-line);
   --paper-edge: var(--collect-border);
   --paper-ink: var(--collect-ink);
+  --paper-light: var(--collect-rim);
 }
 .bill .flowlabel {
   display: flex;
@@ -291,9 +489,6 @@
     var(--largest)
   );
   font-size: clamp(13px, calc((100cqi - 40px) / (var(--wide, 6) * 0.62)), var(--largest));
-}
-.bill .flowamount {
-  min-width: 0;
 }
 .bill .flowcurrency {
   font-size: 12px;
@@ -344,6 +539,11 @@
 .bill .listcount:empty {
   display: none;
 }
+.bill .listcur {
+  color: var(--neutral-550);
+  font-size: 13px;
+  font-weight: 500;
+}
 /* Save as PDF. It waits until the tallies are there: over a skeleton it would
    print three gray bars. Its place is kept, so nothing moves when it shows. */
 .bill .dl {
@@ -392,6 +592,11 @@
 }
 .bill .groups > .sectionhead:first-child {
   margin-top: 0;
+}
+/* The strip says which currency this is. Paper has no strip, so there every
+   list gets its own heading. */
+.bill .sectionhead[data-currency] {
+  display: none;
 }
 .bill .rows {
   overflow: hidden;
@@ -753,6 +958,9 @@
   .bill .dl:hover {
     background: var(--neutral-50);
   }
+  .bill .currency:hover > .code {
+    color: var(--neutral-900);
+  }
   .bill .histbtn:hover,
   .bill .row[role="button"]:active,
   .bill .dl:active {
@@ -777,6 +985,20 @@
   .bill .retry {
     transition: background-color 150ms ease;
   }
+  .bill .badge,
+  .bill .code {
+    transition:
+      background-color 260ms ease,
+      border-color 260ms ease,
+      color 260ms ease;
+  }
+  .bill .statements {
+    transform: translateX(var(--pull, 0));
+    transition: transform 340ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .bill .statements[data-pulling] {
+    transition: none;
+  }
   .bill .histbtn svg {
     transition: transform 200ms ease;
   }
@@ -784,6 +1006,7 @@
      arrive. The ones further down are off the screen, and a long kaata has
      hundreds of them. */
   .bill .billhead,
+  .bill .currencies,
   .bill .statement,
   .bill .listhead,
   .bill .foot,
@@ -794,7 +1017,6 @@
   .bill .rows > :nth-child(2) {
     animation-delay: 40ms;
   }
-  .bill .statement + .statement,
   .bill .listhead,
   .bill .rows > :nth-child(3) {
     animation-delay: 80ms;
@@ -808,6 +1030,10 @@
   .bill .rows > :nth-child(n + 6),
   .bill .foot {
     animation-delay: 200ms;
+  }
+  /* Another currency changes the figures on the card, not the card. */
+  .bill[data-turned] .statement {
+    animation: none;
   }
   /* Opening or closing settled history draws the list again. What was there
      stays still, and only what is new comes in. */
@@ -836,6 +1062,19 @@
   }
 }
 
+@media (forced-colors: active) {
+  .bill .paper-light {
+    display: none;
+  }
+  .bill .currency[aria-selected="true"] {
+    outline: 2px solid SelectedItem;
+    outline-offset: -2px;
+  }
+  .bill .bar > i {
+    forced-color-adjust: none;
+  }
+}
+
 /* On paper. A printer drops backgrounds and turns text black unless it is
    told otherwise, and pale lines are lost, so the rules are darker there. */
 @media print {
@@ -850,6 +1089,28 @@
   .bill .foot,
   .bill .rows > * {
     animation: none !important;
+  }
+  /* The whole bill goes on paper, also the currencies that weren't in view. */
+  .bill .currencies,
+  .bill .currencies ~ .listhead .listcount,
+  .bill .listcur,
+  .bill .paper-light,
+  .bill .wheels {
+    display: none !important;
+  }
+  .bill .statement[hidden],
+  .bill .groups > [hidden],
+  .bill .sectionhead[data-currency] {
+    display: block !important;
+  }
+  .bill .statement + .statement {
+    margin-top: 16px;
+  }
+  .bill .figure.turning {
+    color: inherit;
+  }
+  .bill .statements {
+    transform: none;
   }
   .bill .paper,
   .bill .rows,

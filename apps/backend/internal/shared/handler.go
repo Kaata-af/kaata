@@ -404,7 +404,8 @@ func ogDescForLanguage(absBal, currency, dir, lang, dateStr string) string {
 // script). It is the "server-rendered small packet"; the script fetches the full
 // snapshot and renders the entry list on the client.
 var viewTmpl = template.Must(template.New("view").Funcs(template.FuncMap{
-	"billCSS": func() template.CSS { return billCSS },
+	"billCSS":    func() template.CSS { return billCSS },
+	"billMotion": func() template.JS { return billMotion },
 }).Parse(viewHTML))
 var notFoundTmpl = template.Must(template.New("nf").Parse(notFoundHTML))
 

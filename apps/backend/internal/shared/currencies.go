@@ -199,10 +199,26 @@ func billCurrencyLabel(code, label string) string {
 	return label
 }
 
-type currencyPreview struct {
-	Currency, AbsBalance, Direction, Verb string
-	Totals                                *statementTotals
+// currencySymbols are the short signs people know their money by, for the round
+// badge in the strip. A currency without one shows its code there. The list is
+// apps/mobile/lib/currency-catalog.ts, and a test compares the two.
+var currencySymbols = map[string]string{
+	"AED": "د.إ", "AFN": "؋", "AUD": "A$", "BRL": "R$", "CAD": "CA$", "CNY": "CN¥",
+	"EUR": "€", "GBP": "£", "HKD": "HK$", "ILS": "₪", "INR": "₹", "IRR": "﷼",
+	"IRT": "تومان", "JPY": "¥", "KRW": "₩", "MXN": "MX$", "NZD": "NZ$", "PHP": "₱",
+	"PKR": "₨", "TRY": "₺", "TWD": "NT$", "USD": "$", "VND": "₫", "XAF": "FCFA",
+	"XCD": "EC$", "XCG": "Cg.", "XOF": "F\u202fCFA", "XPF": "CFPF",
+	// Metals are weighed in milligrams, which the label beside the badge says.
+	"AUM": "Au", "AGM": "Ag",
 }
+
+type currencyPreview struct {
+	Currency, Symbol, AbsBalance, Direction, Verb string
+	Totals                                        *statementTotals
+}
+
+// LongSymbol says that the badge has to write its sign smaller.
+func (c currencyPreview) LongSymbol() bool { return utf8.RuneCountInString(c.Symbol) > 2 }
 
 // Wide sizes the balance: see amountWide.
 func (c currencyPreview) Wide() float64 { return amountWide(c.AbsBalance) }
@@ -240,8 +256,13 @@ func currencyPreviews(p sharePayload, lang string) []currencyPreview {
 			amount = localizeNum(amount)
 		}
 		currency := billCurrencyLabel(statement.CurrencyCode, statement.Currency)
+		symbol := currencySymbols[statement.CurrencyCode]
+		if symbol == "" {
+			symbol = statement.CurrencyCode
+		}
 		result = append(result, currencyPreview{
 			Currency:   currency,
+			Symbol:     symbol,
 			AbsBalance: amount,
 			Direction:  direction,
 			Verb:       statementVerb(direction, lang),

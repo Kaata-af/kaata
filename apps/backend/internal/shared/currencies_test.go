@@ -228,10 +228,10 @@ func TestBillHistoryHTTP(t *testing.T) {
 	w = httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v3/synthetic-token", nil))
 	page := w.Body.String()
-	if w.Code != 200 || !strings.Contains(page, "https://bill.kaata.af/v3/synthetic-token") || !strings.Contains(page, `class="cur">AFN</span>`) {
+	if w.Code != 200 || !strings.Contains(page, "https://bill.kaata.af/v3/synthetic-token") || !strings.Contains(page, `class="cur unit">AFN</span>`) {
 		t.Fatal("history page/canonical balance unavailable")
 	}
-	for _, value := range []string{`class="flowamount">10.10</bdi>`, `class="flowcount">1 given</dd>`, `class="flowcount">0 received</dd>`, "Totals are for this period."} {
+	for _, value := range []string{`class="flowamount figure">10.10</bdi>`, `class="flowcount">1 given</dd>`, `class="flowcount">0 received</dd>`, "Totals are for this period."} {
 		if !strings.Contains(page, value) {
 			t.Fatalf("current chapter summary missing %q", value)
 		}
@@ -247,7 +247,7 @@ func TestBillHistoryHTTP(t *testing.T) {
 	w = httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v3/synthetic-token", nil))
 	page = w.Body.String()
-	if w.Code != 200 || !strings.Contains(page, `class="cleartitle">All settled</div>`) || !strings.Contains(page, `class="balance">0<span class="cur">AFN</span>`) || !strings.Contains(page, `class="flowcount">0 given</dd>`) {
+	if w.Code != 200 || !strings.Contains(page, `class="cleartitle">All settled</div>`) || !strings.Contains(page, `class="balance"><bdi class="figure">0</bdi><span class="cur unit">AFN</span>`) || !strings.Contains(page, `class="flowcount">0 given</dd>`) {
 		t.Fatal("single-currency settled bill should show the confirmation, zero balance and current totals")
 	}
 	_, meta := previewHead(t, page)
@@ -290,7 +290,7 @@ func TestBillCurrencyLabelsPreserveStoredSnapshot(t *testing.T) {
 			r.Get("/v/{token}", h.View)
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v/synthetic-token", nil))
-			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `class="cur">`+tc.want+`</span>`) {
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `class="cur unit">`+tc.want+`</span>`) {
 				t.Fatalf("single-currency summary must show one unit %q: %d", tc.want, w.Code)
 			}
 			_, meta := previewHead(t, w.Body.String())
@@ -329,7 +329,7 @@ func TestMultiCurrencyBillHTTPCompatibility(t *testing.T) {
 	}
 	w = httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v2/synthetic-token", nil))
-	for _, value := range []string{`class="cur">AFN</span>`, `class="cur">USD</span>`, `class="cur">AUD</span>`, "owes", "is owed", "https://bill.kaata.af/v2/synthetic-token"} {
+	for _, value := range []string{`class="cur unit">AFN</span>`, `class="cur unit">USD</span>`, `class="cur unit">AUD</span>`, "owes", "is owed", "https://bill.kaata.af/v2/synthetic-token"} {
 		if !strings.Contains(w.Body.String(), value) {
 			t.Fatalf("SSR missing %q", value)
 		}
@@ -376,6 +376,21 @@ func TestMultiCurrencyBillInlineRendering(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := page.String()
+	// The strip names every currency with what is left in it, and the first one
+	// is in view. Without the script all of them stand open.
+	for markup, times := range map[string]int{
+		`role="tab" aria-selected="true"`:          1,
+		`role="tab" aria-selected="false"`:         2,
+		`role="tabpanel" aria-label="`:             3,
+		`role="tabpanel" aria-label="AFN">`:        1,
+		`role="tabpanel" aria-label="USD" hidden>`: 1,
+		`role="tabpanel" aria-label="AUD" hidden>`: 1,
+		"<noscript>": 1,
+	} {
+		if got := strings.Count(html, markup); got != times {
+			t.Fatalf("%s: %d times, want %d", markup, got, times)
+		}
+	}
 	if !strings.Contains(html, `.bill .row[aria-expanded="true"] .rmore { display: none; }`) {
 		t.Fatal("expanded notes should hide the more cue")
 	}

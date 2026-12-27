@@ -2,18 +2,22 @@ import {
   Fragment,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ComponentProps,
   type CSSProperties,
+  type KeyboardEvent,
 } from "react";
 import { flushSync } from "react-dom";
 import { Link, useParams } from "react-router-dom";
 import { BACKEND_URL } from "../env";
 import { useI18n } from "../lib/i18n";
 import { isRtlLanguage, languageForLocale, type Lang } from "../lib/language";
+import { CURRENCIES } from "../lib/mobile-domain";
+import { currencyKey, openBill, swipeBill, turnBill } from "./bill-motion.js";
 import { BillAttachments, BillToken } from "./BillAttachments";
 import {
   billCurrencyLabel,
@@ -44,12 +48,14 @@ import "./CustomerView.css";
 // (apps/backend/internal/shared/templates.go), so that WhatsApp can show the
 // customer's name and balance on the link. This page opens when that server
 // can't be reached. The two are one design: CustomerView.css here and bill.css
-// there hold the same text, and both pages write the same class names. A change
-// to one belongs in the other.
+// there hold the same text, and so do bill-motion.js and bill.js. Both pages
+// write the same class names. A change to one belongs in the other.
 //
-// From the top: who the bill is from and its date, one statement for each
-// currency, then the tallies. The shop is the letterhead and the balance is the
-// largest thing on the page, so the two names never compete.
+// From the top: who the bill is from and its date, the statement, then the
+// tallies. A bill in several currencies has a strip that names them all with
+// what is left in each, and shows one of them at a time. The shop is the
+// letterhead and the balance is the largest thing on the page, so the two names
+// never compete.
 
 type Phase =
   | { kind: "loading" }
@@ -66,6 +72,7 @@ const LABELS = {
     settled: "is settled",
     clearTitle: "All settled",
     clearBody: "nothing owed.",
+    currencies: "Currencies",
     tx: "Transactions",
     empty: "No transactions yet.",
     error: "This shared ledger doesn’t exist.",
@@ -106,6 +113,7 @@ const LABELS = {
     settled: "تصفیه شده",
     clearTitle: "حساب صاف است",
     clearBody: "چیزی باقی نمانده.",
+    currencies: "واحدهای پول",
     tx: "معاملات",
     empty: "هنوز معامله‌ای نیست.",
     error: "این کاتای مشترک وجود ندارد.",
@@ -145,6 +153,7 @@ const LABELS = {
     settled: "حساب یې تصفیه شوی",
     clearTitle: "حساب تصفیه دی",
     clearBody: "څه پاتې نه دي.",
+    currencies: "اسعار",
     tx: "راکړې ورکړې",
     empty: "تر اوسه راکړه ورکړه نشته.",
     error: "دا شریکه کاټه نشته.",
@@ -200,16 +209,17 @@ const line = {
 
 // The arrow says which side a tally is on: up for what the shop gave, down for
 // what it received. There are no plus and minus signs on a bill.
-function ArrowUp({ size = 16 }: { size?: number }) {
+type ArrowProps = { size?: number; weight?: string };
+function ArrowUp({ size = 16, weight = "2.2" }: ArrowProps) {
   return (
-    <svg {...line} width={size} height={size} strokeWidth="2.2">
+    <svg {...line} width={size} height={size} strokeWidth={weight}>
       <path d="M12 19V7m-6 6 6-6 6 6" />
     </svg>
   );
 }
-function ArrowDown({ size = 16 }: { size?: number }) {
+function ArrowDown({ size = 16, weight = "2.2" }: ArrowProps) {
   return (
-    <svg {...line} width={size} height={size} strokeWidth="2.2">
+    <svg {...line} width={size} height={size} strokeWidth={weight}>
       <path d="M12 5v12m6-6-6 6-6-6" />
     </svg>
   );
@@ -223,19 +233,19 @@ const wide = (digits: number) => ({ "--wide": digits }) as CSSProperties;
 // late on a slow connection, and a phone gets turned. A phone's address bar
 // changes only the height, all through a scroll, and that cuts no note.
 const noteChecks = new Set<() => void>();
+const checkNotes = () => noteChecks.forEach((run) => run());
 let watchingNotes = false;
 function watchNotes(check: () => void) {
   noteChecks.add(check);
   if (!watchingNotes) {
     watchingNotes = true;
-    const all = () => noteChecks.forEach((run) => run());
     let width = window.innerWidth;
     window.addEventListener("resize", () => {
       if (window.innerWidth === width) return;
       width = window.innerWidth;
-      all();
+      checkNotes();
     });
-    document.fonts?.addEventListener?.("loadingdone", all);
+    document.fonts?.addEventListener?.("loadingdone", checkNotes);
   }
   return () => {
     noteChecks.delete(check);
@@ -462,6 +472,14 @@ type Item =
   | { kind: "entry"; key: string; entry: SharedEntry; settled: boolean }
   | { kind: "marker"; key: string; date: number };
 
+const symbols = new Map(CURRENCIES.map(({ code, symbol }) => [code, symbol]));
+/** The short sign people know their money by. Metals go by their element. */
+function badgeSymbol(code: string | undefined) {
+  if (code === "AUM") return "Au";
+  if (code === "AGM") return "Ag";
+  return (code && symbols.get(code)) || code || "";
+}
+
 /** One currency of a bill, read once: what is left, both totals and the tallies. */
 function readStatement(
   statement: CurrencyStatement,
@@ -502,6 +520,7 @@ function readStatement(
   return {
     key,
     currency: billCurrencyLabel(statement.currency_code, statement.currency),
+    symbol: badgeSymbol(statement.currency_code),
     balance,
     direction:
       balance > 0 ? ("owe" as const) : balance < 0 ? ("credit" as const) : ("settled" as const),
@@ -636,22 +655,48 @@ export function Ledger({
     return () => window.removeEventListener("beforeprint", before);
   }, [count]);
 
+  // One currency at a time, with a strip that names them all. Paper gets the
+  // whole bill, so the styles bring back there what is hidden here.
+  const id = useId();
+  const bill = useRef<HTMLDivElement>(null);
+  const area = useRef<HTMLDivElement>(null);
+  const [chosen, setChosen] = useState(0);
+  const at = chosen < count ? chosen : 0;
+  const many = count > 1;
+  function choose(next: number) {
+    if (next !== at && bill.current)
+      turnBill(bill.current, () => {
+        // A voice note must not go on where nobody can stop it.
+        bill.current!.querySelectorAll("audio").forEach((audio) => audio.pause());
+        flushSync(() => setChosen(next));
+      });
+  }
+  const turn = useRef<(by: number) => void>(() => {});
+  turn.current = (by) => choose((at + by + count) % count);
+  useLayoutEffect(checkNotes, [at]);
+  useLayoutEffect(() => openBill(bill.current!), [data]);
+  useEffect(() => (many ? swipeBill(area.current!, (by) => turn.current(by)) : undefined), [many]);
+  function step(event: KeyboardEvent<HTMLElement>) {
+    const next = currencyKey(event.key, at, count, rtl);
+    if (next < 0) return;
+    event.preventDefault();
+    choose(next);
+    event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
+  }
+
   // One settled currency is good news and says so. Beside other currencies a
   // settled one reads like the rest, so opposite balances never look cancelled.
   const confirmed = statements.length === 1 && statements[0].direction === "settled";
-  const shownCount = statements.reduce(
-    (sum, view, index) =>
-      sum +
-      (view.coherent && !history.open.has(index) ? view.current.length : view.all.length) +
-      view.history.reduce((earlier, group) => earlier + group.entries.length, 0),
-    0,
-  );
+  const inView = statements[at];
+  const shownCount =
+    (inView.coherent && !history.open.has(at) ? inView.current.length : inView.all.length) +
+    inView.history.reduce((earlier, group) => earlier + group.entries.length, 0);
   const mark = data.shop ? shopMark(data.shop) : "";
   const Shop = standalone ? "h1" : "p";
 
   return (
     <BillToken.Provider value={sectioned ? token : undefined}>
-      <div className="bill" dir={rtl ? "rtl" : "ltr"} lang={lang}>
+      <div className="bill" dir={rtl ? "rtl" : "ltr"} lang={lang} ref={bill}>
         {data.shop || data.generated_at > 0 ? (
           <div className="billhead">
             {mark ? (
@@ -677,19 +722,59 @@ export function Ledger({
           </div>
         ) : null}
 
-        {statements.map((view) => (
-          <Statement
-            key={view.key}
-            view={view}
-            person={data.person}
-            confirmed={confirmed}
-            shown={shown}
-          />
-        ))}
+        {many ? (
+          <div className="currencies" role="tablist" aria-label={L.currencies} onKeyDown={step}>
+            {statements.map((view, index) => (
+              <button
+                key={view.key}
+                type="button"
+                className={"currency " + view.direction}
+                role="tab"
+                aria-selected={index === at}
+                aria-controls={id + index}
+                tabIndex={index === at ? 0 : -1}
+                onClick={() => choose(index)}
+              >
+                <span className="tile" aria-hidden="true" />
+                <span
+                  className="badge"
+                  aria-hidden="true"
+                  data-long={Array.from(view.symbol).length > 2 ? "" : undefined}
+                >
+                  {view.symbol}
+                </span>
+                <bdi className="code">{view.currency}</bdi>
+                <span className="left">
+                  <span className="said">{L[view.direction]} </span>
+                  {view.direction === "owe" ? (
+                    <ArrowUp size={13} weight="2.6" />
+                  ) : view.direction === "credit" ? (
+                    <ArrowDown size={13} weight="2.6" />
+                  ) : null}
+                  <bdi dir="ltr">{fmtAmount(view.balance, lang)}</bdi>
+                </span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <div className="statements" ref={area}>
+          {statements.map((view, index) => (
+            <Statement
+              key={view.key}
+              id={many ? id + index : undefined}
+              hidden={index !== at}
+              view={view}
+              person={data.person}
+              confirmed={confirmed}
+              shown={shown}
+            />
+          ))}
+        </div>
 
         <div className="listhead">
           <h2 className="listtitle">
             <span>{L.tx}</span>
+            {many ? <bdi className="listcur">{inView.currency}</bdi> : null}
             <span className="listcount">{shownCount ? fmtAmount(shownCount, lang) : null}</span>
           </h2>
           {/* Save as PDF is the browser's own print dialog. The web app has its
@@ -709,8 +794,13 @@ export function Ledger({
         <div className="groups">
           {statements.map((view, index) => (
             <Fragment key={view.key}>
-              {statements.length > 1 ? <h3 className="sectionhead">{view.currency}</h3> : null}
+              {many ? (
+                <h3 className="sectionhead" data-currency="" hidden={index !== at}>
+                  {view.currency}
+                </h3>
+              ) : null}
               <StatementRows
+                hidden={index !== at}
                 view={view}
                 open={history.open.has(index)}
                 fresh={history.fresh === index}
@@ -718,8 +808,14 @@ export function Ledger({
                 onToggle={() => toggle(index)}
                 shown={shown}
               />
-              {view.history.map((group, at) => (
-                <HistoricalLedger key={at} group={group} currency={view.currency} shown={shown} />
+              {view.history.map((group, order) => (
+                <HistoricalLedger
+                  key={order}
+                  hidden={index !== at}
+                  group={group}
+                  currency={view.currency}
+                  shown={shown}
+                />
               ))}
             </Fragment>
           ))}
@@ -748,11 +844,16 @@ export function Ledger({
 // customer owes and green takes from it. What is left is the difference, so it
 // wears a lighter shade of its side.
 function Statement({
+  id,
+  hidden,
   view,
   person,
   confirmed,
   shown,
 }: {
+  /** Names the panel that a tile of the strip opens. */
+  id?: string;
+  hidden: boolean;
   view: StatementView;
   person: string;
   confirmed: boolean;
@@ -762,8 +863,10 @@ function Statement({
   const amount = fmtAmount(view.balance, lang);
   const balance = (
     <div className="balance">
-      <bdi dir="ltr">{amount}</bdi>
-      <span className="cur">{view.currency}</span>
+      <bdi dir="ltr" className="figure">
+        {amount}
+      </bdi>
+      <span className="cur unit">{view.currency}</span>
     </div>
   );
   const { tallies } = view;
@@ -774,7 +877,14 @@ function Statement({
   // in half of the narrowest screen at a size that still reads.
   const longer = Math.max(billAmountWide(given), billAmountWide(received));
   return (
-    <div className={"statement " + view.direction}>
+    <div
+      className={"statement " + view.direction}
+      data-currency={view.currency}
+      id={id}
+      role={id ? "tabpanel" : undefined}
+      aria-label={id ? view.currency : undefined}
+      hidden={hidden}
+    >
       <div className="hero paper" style={wide(billAmountWide(amount))}>
         {confirmed ? (
           <>
@@ -797,6 +907,9 @@ function Statement({
               <span className="who">{person}</span> {L[view.direction]}
             </p>
             {balance}
+            {tallies ? (
+              <BalanceBar given={tallies.given.amount} received={tallies.received.amount} />
+            ) : null}
           </>
         )}
       </div>
@@ -808,10 +921,10 @@ function Statement({
               {L.totalGiven}
             </dt>
             <dd className="flowvalue">
-              <bdi dir="ltr" className="flowamount">
+              <bdi dir="ltr" className="flowamount figure">
                 {given}
               </bdi>
-              <bdi dir="ltr" className="flowcurrency">
+              <bdi dir="ltr" className="flowcurrency unit">
                 {view.currency}
               </bdi>
             </dd>
@@ -825,10 +938,10 @@ function Statement({
               {L.totalReceived}
             </dt>
             <dd className="flowvalue">
-              <bdi dir="ltr" className="flowamount">
+              <bdi dir="ltr" className="flowamount figure">
                 {received}
               </bdi>
-              <bdi dir="ltr" className="flowcurrency">
+              <bdi dir="ltr" className="flowcurrency unit">
                 {view.currency}
               </bdi>
             </dd>
@@ -843,7 +956,21 @@ function Statement({
   );
 }
 
+/** How much of what the shop gave has come back. */
+function BalanceBar({ given, received }: { given: bigint; received: bigint }) {
+  const moved = given + received;
+  if (!moved) return null;
+  const share = Number((given * 1000n) / moved) / 10;
+  return (
+    <div className="bar" aria-hidden="true" style={{ "--share": share } as CSSProperties}>
+      {share > 0 ? <i className="gave" /> : null}
+      {share < 100 ? <i className="recv" /> : null}
+    </div>
+  );
+}
+
 function StatementRows({
+  hidden,
   view,
   open,
   fresh,
@@ -851,6 +978,7 @@ function StatementRows({
   onToggle,
   shown,
 }: {
+  hidden: boolean;
   view: StatementView;
   open: boolean;
   fresh: boolean;
@@ -865,7 +993,7 @@ function StatementRows({
   let moved = 0;
   const comesIn = (settled: boolean) => fresh && settled && moved++ < 6;
   return (
-    <div className="rows" data-still={still ? "" : undefined}>
+    <div className="rows" data-still={still ? "" : undefined} hidden={hidden}>
       {/* Right after settling the statement already says "all settled", so the
           list holds just the history row. The plain line is for a kaata that
           has no tallies at all. */}
@@ -898,10 +1026,12 @@ function StatementRows({
 }
 
 function HistoricalLedger({
+  hidden,
   group,
   currency,
   shown,
 }: {
+  hidden: boolean;
   group: SharedHistoryGroup;
   currency: string;
   shown: Shown;
@@ -928,7 +1058,7 @@ function HistoricalLedger({
   }
   const title = group.kind === "pre_link" ? L.preLink : L.closedShared;
   return (
-    <section aria-label={title}>
+    <section aria-label={title} hidden={hidden}>
       <h3 className="sectionhead">
         {title} · <bdi>{currency}</bdi>
       </h3>

@@ -169,7 +169,15 @@ test("actual SPA renders all three currencies independently, including zero and 
     ['class="statement owe"', 'class="statement credit"', 'class="statement settled"'],
     "only zero AUD is settled; opposite AFN/USD never cancel",
   );
-  assert.equal((html.match(/is settled/g) ?? []).length, 1);
+  // Once on its statement, and once in the strip for a screen reader.
+  assert.equal((html.match(/is settled/g) ?? []).length, 2);
+  assert.deepEqual(
+    html.match(/aria-selected="\w+"/g),
+    ['aria-selected="true"', 'aria-selected="false"', 'aria-selected="false"'],
+    "the strip names every currency and the first one is in view",
+  );
+  assert.equal((html.match(/role="tabpanel"/g) ?? []).length, 3);
+  assert.equal((html.match(/role="tabpanel"[^>]*hidden=""/g) ?? []).length, 2);
   assert.doesNotMatch(
     html,
     /All settled/,
@@ -235,7 +243,7 @@ test("bill currency display uses one code while preserving legacy symbol-only sn
     "a single currency needs no separate heading",
   );
   assert.equal(
-    (render(fixture()).match(/<h3 class="sectionhead">(AFN|USD|AUD)<\/h3>/g) ?? []).length,
+    (render(fixture()).match(/<h3 class="sectionhead"[^>]*>(AFN|USD|AUD)<\/h3>/g) ?? []).length,
     3,
     "several currencies each head their own tallies",
   );

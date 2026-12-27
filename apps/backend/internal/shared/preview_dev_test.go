@@ -174,6 +174,31 @@ func previewCases() map[string]sharePayload {
 				{kind: "payment", amount: 80000, daysAgo: 10},
 				{kind: "debt", amount: 80000, daysAgo: 14},
 			})),
+		// Two currencies, the ordinary case of several.
+		"bill-fa-two": previewBill("صرافی سرای شهزاده", "موسی شهرک", "fa", "gregorian",
+			previewSection("USD", 1950, []previewEntry{
+				{kind: "debt", amount: 2500, daysAgo: 1, note: "حواله #۷۹۱ · از حساب موسی شهرک به حساب احمد غوری · کابل · نقد"},
+				{kind: "payment", amount: 550, daysAgo: 2, note: "حواله #۷۹۰"},
+			}),
+			previewSection("AFN", 35620, []previewEntry{
+				{kind: "payment", amount: 6000, daysAgo: 4},
+				{kind: "debt", amount: 41620, daysAgo: 4},
+			})),
+		"bill-en-multi": previewBill("Sarai Shahzada Exchange", "Mahmood Rahimi", "en", "gregorian",
+			settledBefore(previewSection("AFN", 3805.5, shopEnglish), 40),
+			previewSection("USD", -150.25, []previewEntry{
+				{kind: "payment", amount: 400.25, daysAgo: 3, note: "Cash"},
+				{kind: "debt", amount: 250, daysAgo: 7},
+			}),
+			previewSection("IRR", 1250000000, []previewEntry{
+				{kind: "payment", amount: 1200000000, daysAgo: 9},
+				{kind: "debt", amount: 2450000000, daysAgo: 20, note: "First shipment"},
+			}),
+			previewSection("SAR", 0, []previewEntry{
+				{kind: "payment", amount: 900, daysAgo: 10},
+				{kind: "debt", amount: 900, daysAgo: 14},
+			}),
+			previewSection("AUM", 4250, []previewEntry{{kind: "debt", amount: 4250, daysAgo: 12}})),
 		// Billions are ordinary in Iranian rial, and not every kaata has a name.
 		"bill-fa-large": previewBill("", "شرکت تجارتی برادران محمدی و پسران لمیتد", "fa", "jalali",
 			previewSection("IRR", 3125500000.75, []previewEntry{

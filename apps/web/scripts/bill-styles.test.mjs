@@ -20,6 +20,15 @@ test("the website and the backend hold the same bill stylesheet", () => {
   );
 });
 
+test("the website and the backend hold the same motion script", () => {
+  assert.equal(
+    read("../src/pages/bill-motion.js"),
+    read("../../backend/internal/shared/bill.js"),
+    "Copy the changed file over the other one: " +
+      "apps/web/src/pages/bill-motion.js and apps/backend/internal/shared/bill.js",
+  );
+});
+
 test("a bill keeps the colors of the light look", () => {
   // The backend's page has no globals.css, and the web app can be dark around
   // the bill. So the bill carries the light values itself.

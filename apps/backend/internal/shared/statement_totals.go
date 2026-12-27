@@ -19,6 +19,10 @@ type statementTotals struct {
 	Given    statementFlow
 	Received statementFlow
 	Scope    string
+	// Moved says that anything was given or received at all, and Share how much
+	// of the two together was given, in percent with one decimal.
+	Moved bool
+	Share float64
 }
 
 // Wide sizes both totals by the longer one, so the pair reads at one size:
@@ -119,7 +123,14 @@ func summarizeStatement(entries []shareEntry, boundary *int64, balance float64, 
 		}
 		return strings.Replace(format, "{n}", amount, 1)
 	}
+	var moved, share big.Int
+	moved.Add(&given, &received)
+	if moved.Sign() > 0 {
+		share.Div(share.Mul(&given, big.NewInt(1000)), &moved)
+	}
 	return &statementTotals{
+		Moved:    moved.Sign() > 0,
+		Share:    float64(share.Int64()) / 10,
 		Currency: currency,
 		Given:    statementFlow{Label: givenLabel, Amount: formatStatementMinor(&given, lang), Count: count(givenCountFmt, givenCount)},
 		Received: statementFlow{Label: receivedLabel, Amount: formatStatementMinor(&received, lang), Count: count(receivedCountFmt, receivedCount)},

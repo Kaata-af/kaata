@@ -19,6 +19,29 @@ var billStylesheet string
 // line breaks. html/template writes a template.CSS as it is.
 var billCSS = template.CSS(compactCSS(billStylesheet))
 
+// The motion script is shared the same way: apps/web/src/pages/bill-motion.js
+// is the website's copy.
+//
+//go:embed bill.js
+var billMotionModule string
+
+// billMotion is that script as the page's own <script> takes it: without the
+// comments, and without "export", which only a module may say.
+var billMotion = template.JS(plainScript(billMotionModule))
+
+func plainScript(module string) string {
+	var b strings.Builder
+	for _, line := range strings.Split(module, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "//") || strings.HasPrefix(line, "/**") {
+			continue
+		}
+		b.WriteString(strings.TrimPrefix(line, "export "))
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
 func compactCSS(css string) string {
 	var b strings.Builder
 	for {
@@ -177,6 +200,8 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
 }
 {{billCSS}}
 </style>
+{{if gt (len .Currencies) 1}}<!-- Without the script nothing can turn to another currency, so all stand open. -->
+<noscript><style>.bill .currencies{display:none}.bill .statement[hidden]{display:block;margin-top:16px}</style></noscript>{{end}}
 </head>
 <body>
 <div class="wrap bill" id="bill" dir="{{if .RTL}}rtl{{else}}ltr{{end}}">
@@ -190,18 +215,34 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
       <div class="billdate" id="billDate" hidden></div>
     </div>
   </div>
+  {{if gt (len .Currencies) 1}}
+  <!-- Every balance at a glance. The statement and the tallies below are those
+       of the currency in view. Printing shows all of them. -->
+  <div class="currencies" id="currencies" role="tablist" aria-label="{{if eq .Language "ps"}}اسعار{{else if .RTL}}واحدهای پول{{else}}Currencies{{end}}">
+    {{range $at, $c := .Currencies}}
+    <button type="button" class="currency {{.Direction}}" role="tab" aria-selected="{{if $at}}false{{else}}true{{end}}" aria-controls="statement{{$at}}"{{if $at}} tabindex="-1"{{end}}>
+      <span class="tile" aria-hidden="true"></span>
+      <span class="badge" aria-hidden="true"{{if .LongSymbol}} data-long{{end}}>{{.Symbol}}</span>
+      <bdi class="code">{{.Currency}}</bdi>
+      <span class="left"><span class="said">{{.Verb}} </span>{{if eq .Direction "owe"}}<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V7m-6 6 6-6 6 6"/></svg>{{else if eq .Direction "credit"}}<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v12m6-6-6 6-6-6"/></svg>{{end}}<bdi>{{.AbsBalance}}</bdi></span>
+    </button>
+    {{end}}
+  </div>
+  {{end}}
+  <div class="statements" id="statements">
   {{if .Currencies}}
-  {{range .Currencies}}
-  <div class="statement {{.Direction}}">
+  {{range $at, $c := .Currencies}}
+  <div class="statement {{.Direction}}" id="statement{{$at}}" data-currency="{{.Currency}}"{{if gt (len $.Currencies) 1}} role="tabpanel" aria-label="{{.Currency}}"{{end}}{{if $at}} hidden{{end}}>
     <div class="hero paper" style="--wide:{{.Wide}}">
       <p class="stmt"><span class="who">{{$.Person}}</span> {{.Verb}}</p>
-      <div class="balance">{{.AbsBalance}}<span class="cur">{{.Currency}}</span></div>
+      <div class="balance"><bdi class="figure">{{.AbsBalance}}</bdi><span class="cur unit">{{.Currency}}</span></div>
+      {{with .Totals}}{{template "bar" .}}{{end}}
     </div>
     {{with .Totals}}{{template "statementTotals" .}}{{end}}
   </div>
   {{end}}
   {{else}}
-  <div class="statement {{.Direction}}">
+  <div class="statement {{.Direction}}" data-currency="{{.Currency}}">
     <div class="hero paper" style="--wide:{{.Wide}}">
       {{if eq .Direction "settled"}}
       <div class="clearhead">
@@ -209,17 +250,19 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
         <div class="cleartitle">{{if eq .Language "ps"}}حساب تصفیه دی{{else if .RTL}}حساب صاف است{{else}}All settled{{end}}</div>
       </div>
       <p class="clearsub"><b>{{.Person}}</b> — {{if eq .Language "ps"}}څه پاتې نه دي.{{else if .RTL}}چیزی باقی نمانده.{{else}}nothing owed.{{end}}</p>
-      {{if .Totals}}<div class="balance">{{.AbsBalance}}<span class="cur">{{.Currency}}</span></div>{{end}}
+      {{if .Totals}}<div class="balance"><bdi class="figure">{{.AbsBalance}}</bdi><span class="cur unit">{{.Currency}}</span></div>{{end}}
       {{else}}
       <p class="stmt"><span class="who">{{.Person}}</span> {{.Verb}}</p>
-      <div class="balance">{{.AbsBalance}}<span class="cur">{{.Currency}}</span></div>
+      <div class="balance"><bdi class="figure">{{.AbsBalance}}</bdi><span class="cur unit">{{.Currency}}</span></div>
+      {{with .Totals}}{{template "bar" .}}{{end}}
       {{end}}
     </div>
     {{with .Totals}}{{template "statementTotals" .}}{{end}}
   </div>
   {{end}}
+  </div>
   <div class="listhead">
-    <h2 class="listtitle"><span id="txTitle"></span><span class="listcount" id="txCount"></span></h2>
+    <h2 class="listtitle"><span id="txTitle"></span>{{if gt (len .Currencies) 1}}<bdi class="listcur" id="txCurrency">{{(index .Currencies 0).Currency}}</bdi>{{end}}<span class="listcount" id="txCount"></span></h2>
     <!-- Save as PDF is the browser's own print dialog: no PDF is made on the
          server, and on Android Chrome and iOS Safari "Save as PDF" is where
          that dialog starts. -->
@@ -241,6 +284,7 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
   </div>
 </div>
 <script>
+{{billMotion}}
 (function(){
   var rtl = {{.RTL}};
   var lang = {{.Language}};
@@ -487,6 +531,49 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
   if(window.addEventListener) window.addEventListener('beforeprint', function(){
     expandAll.forEach(function(expand){ expand(); });
   });
+  // One currency at a time. The server draws the statements, and shows the
+  // first of them. at is the one in view, parts holds what the list below has
+  // of each, and counts how many tallies that is.
+  var bill = document.getElementById('bill'), strip = document.getElementById('currencies');
+  var at = 0, parts = [], counts = [];
+  function addPart(index, part){
+    (parts[index] = parts[index] || []).push(part);
+    if(strip) part.hidden = index !== at;
+    container.appendChild(part);
+  }
+  function showCount(){
+    var total = strip ? counts[at] : counts.reduce(function(sum, count){ return sum + count; }, 0);
+    document.getElementById('txCount').textContent = total ? fmtAmt(total) : '';
+  }
+  if(strip){
+    var tabs = Array.prototype.slice.call(strip.children);
+    var area = document.getElementById('statements');
+    var choose = function(next){
+      if(next === at) return;
+      turnBill(bill, function(){
+        at = next;
+        tabs.forEach(function(tab, index){
+          tab.setAttribute('aria-selected', index === at ? 'true' : 'false');
+          tab.tabIndex = index === at ? 0 : -1;
+          area.children[index].hidden = index !== at;
+          (parts[index] || []).forEach(function(part){ part.hidden = index !== at; });
+        });
+        document.getElementById('txCurrency').textContent = tabs[at].querySelector('.code').textContent;
+        showCount();
+        // A voice note must not go on where nobody can stop it.
+        container.querySelectorAll('audio').forEach(function(audio){ audio.pause(); });
+        rewireNotes();
+      });
+    };
+    tabs.forEach(function(tab, index){ tab.addEventListener('click', function(){ choose(index); }); });
+    strip.addEventListener('keydown', function(ev){
+      var next = currencyKey(ev.key, at, tabs.length, rtl);
+      if(next < 0) return;
+      ev.preventDefault(); choose(next); tabs[next].focus();
+    });
+    swipeBill(area, function(by){ choose((at + by + tabs.length) % tabs.length); });
+  }
+  openBill(bill);
   // A weak connection is the usual reason a bill doesn't load. The page then
   // offers another try, so nobody has to find the link in the chat again.
   function failed(){
@@ -502,7 +589,7 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
       var sectioned = payload && (payload.v === 2 || payload.v === 3);
       var groups = sectioned ? payload.currencies : [payload];
       if(!Array.isArray(groups) || !groups.length) throw new Error('invalid bill');
-      var counts = [];
+      counts = []; parts = [];
       expandAll = [];
       if(sectioned){ container.innerHTML = ''; container.className = 'groups'; }
       groups.forEach(function(p, index){
@@ -511,9 +598,10 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
           if(groups.length > 1){
             var heading = document.createElement('div'); heading.className = 'sectionhead';
             heading.textContent = currencyLabel(p);
-            container.appendChild(heading);
+            heading.setAttribute('data-currency', '');
+            addPart(index, heading);
           }
-          el = document.createElement('div'); el.className = 'rows'; container.appendChild(el);
+          el = document.createElement('div'); el.className = 'rows'; addPart(index, el);
         }
       var all = (p && p.entries) || [];
       function recordedAt(entry){
@@ -558,8 +646,7 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
       function render(quiet){
         var list = open ? all.slice().sort(function(a,b){ return recordedAt(b)-recordedAt(a); }) : current;
         counts[index] = list.length + historyCount;
-        var totalCount = counts.reduce(function(sum, count){ return sum + count; }, 0);
-        document.getElementById('txCount').textContent = totalCount ? fmtAmt(totalCount) : '';
+        showCount();
         var html = '', fresh = 0;
         // What opening the history adds comes in, and what was there stays
         // still. Only the first few move: the rest are below the screen.
@@ -603,7 +690,7 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
       history.forEach(function(group){
         var heading = document.createElement('div'); heading.className = 'sectionhead';
         heading.textContent = historyCopy[group.kind] + ' · ' + cur;
-        container.appendChild(heading);
+        addPart(index, heading);
         var archived = document.createElement('div'); archived.className = 'rows historical-rows';
         var markers = new Map();
         (group.settlements || []).forEach(function(marker){ markers.set(marker.after_entry_id, marker.date); });
@@ -617,7 +704,7 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
           if(markers.has(entry.id)) historyHtml += markerHtml(markers.get(entry.id));
         });
         archived.innerHTML = historyHtml;
-        container.appendChild(archived);
+        addPart(index, archived);
         wireNotes(archived);
       });
       expandAll.push(function(){ if(!open){ open = true; render(true); } });
@@ -632,16 +719,16 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
 })();
 </script>
 </body>
-</html>{{define "statementTotals"}}
+</html>{{define "bar"}}{{if .Moved}}<div class="bar" aria-hidden="true" style="--share:{{.Share}}">{{if gt .Share 0.0}}<i class="gave"></i>{{end}}{{if lt .Share 100.0}}<i class="recv"></i>{{end}}</div>{{end}}{{end}}{{define "statementTotals"}}
 <dl class="flowtotals{{if .Stack}} stack{{end}}" style="--wide:{{.Wide}}">
   <div class="flowtotal gave paper">
     <dt class="flowlabel"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V7m-6 6 6-6 6 6"/></svg>{{.Given.Label}}</dt>
-    <dd class="flowvalue"><bdi class="flowamount">{{.Given.Amount}}</bdi><bdi class="flowcurrency">{{.Currency}}</bdi></dd>
+    <dd class="flowvalue"><bdi class="flowamount figure">{{.Given.Amount}}</bdi><bdi class="flowcurrency unit">{{.Currency}}</bdi></dd>
     <dd class="flowcount">{{.Given.Count}}</dd>
   </div>
   <div class="flowtotal recv paper">
     <dt class="flowlabel"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v12m6-6-6 6-6-6"/></svg>{{.Received.Label}}</dt>
-    <dd class="flowvalue"><bdi class="flowamount">{{.Received.Amount}}</bdi><bdi class="flowcurrency">{{.Currency}}</bdi></dd>
+    <dd class="flowvalue"><bdi class="flowamount figure">{{.Received.Amount}}</bdi><bdi class="flowcurrency unit">{{.Currency}}</bdi></dd>
     <dd class="flowcount">{{.Received.Count}}</dd>
   </div>
 </dl>

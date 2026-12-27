@@ -3,6 +3,7 @@ package shared
 import (
 	"bytes"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -11,16 +12,59 @@ import (
 // is sent from the web app, and when this server can't be reached. A change to
 // only one of the two files makes two different bills.
 func TestBillStylesheetIsTheWebsitesCopy(t *testing.T) {
-	const copy = "../../../web/src/pages/CustomerView.css"
-	web, err := os.ReadFile(copy)
+	for copy, own := range map[string]string{
+		"../../../web/src/pages/CustomerView.css": billStylesheet,
+		"../../../web/src/pages/bill-motion.js":   billMotionModule,
+	} {
+		web, err := os.ReadFile(copy)
+		if os.IsNotExist(err) {
+			t.Skip("the website is not part of this checkout")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(web) != own {
+			t.Fatalf("%s and the backend's copy differ: copy the changed file over the other one", copy)
+		}
+	}
+}
+
+func TestBillMotionIsAPlainScript(t *testing.T) {
+	script := string(billMotion)
+	for _, unwanted := range []string{"export ", "import ", "</", "<!--", "//", "/*"} {
+		if strings.Contains(script, unwanted) {
+			t.Fatalf("the page's script contains %q", unwanted)
+		}
+	}
+	for _, name := range []string{"openBill", "turnBill", "currencyKey", "swipeBill"} {
+		if !strings.Contains(script, "\nfunction "+name+"(") {
+			t.Fatalf("the page's script lost %s", name)
+		}
+	}
+}
+
+// The badges in the strip show the signs that the app shows.
+func TestCurrencySymbolsAreTheApps(t *testing.T) {
+	catalog, err := os.ReadFile("../../../mobile/lib/currency-catalog.ts")
 	if os.IsNotExist(err) {
-		t.Skip("the website is not part of this checkout")
+		t.Skip("the phone app is not part of this checkout")
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(web) != billStylesheet {
-		t.Fatalf("bill.css and %s differ: copy the changed file over the other one", copy)
+	found := 0
+	for _, match := range regexp.MustCompile(`"code": "([A-Z]{3})"[\s\S]*?"symbol": "([^"]+)"`).FindAllStringSubmatch(string(catalog), -1) {
+		code, symbol := match[1], match[2]
+		if symbol == code || code == "AUM" || code == "AGM" {
+			continue
+		}
+		found++
+		if currencySymbols[code] != symbol {
+			t.Errorf("%s is %q in the app and %q on a bill", code, symbol, currencySymbols[code])
+		}
+	}
+	if found < 20 || found != len(currencySymbols)-2 {
+		t.Fatalf("%d signs in the app, %d on a bill", found, len(currencySymbols)-2)
 	}
 }
 

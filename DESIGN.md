@@ -113,10 +113,11 @@ The workspace follows dub.co's layout and finish in Kaata's neutral colors. Use 
 
 The link in a WhatsApp message opens one bill, `kaata.af/v3/<token>`. The backend draws it, and the website has a copy that also shows a bill before it is sent from the web app. Both use one stylesheet (see "The bill's look" in `CLAUDE.md`). A bill is always light, also inside the dark web app, and uses Vazirmatn in every language.
 
-- **Order:** who the bill is from and its date, one statement for each currency, then the tallies with the newest first.
-- **Statement:** what is left sits on the lighter graph paper of its side. Below it are both sides, each with its count: rose for what the shop gave, which Dari calls **طلب**, and green for what it received. A settled bill in one currency is a confirmation with a green tick. In a bill of several currencies a settled one is a gray statement of zero.
+- **Order:** who the bill is from and its date, the statement, then the tallies with the newest first.
+- **Several currencies:** the web app's currency strip stands above the statement. It names every currency with what is left in it, and takes a second line before it would hide one. The bill shows one currency at a time: its statement and its tallies. A tap, an arrow key or a sideways swipe turns to another. It never turns by itself, because someone may be reading the list. Paper gets every currency in full.
+- **Statement:** what is left sits on the lighter graph paper of its side. A bar shows how much of what the shop gave has come back. Below it are both sides, each with its count: rose for what the shop gave, which Dari calls **طلب**, and green for what it received. A settled bill in one currency is a confirmation with a green tick. In a bill of several currencies a settled one is a gray statement of zero.
 - **Amounts:** an amount never breaks in the middle. A long one gets smaller, and two long totals take a line each. Check with billions at 320 px.
 - **Tallies:** one bordered card. An arrow chip says the side, up for gave and down for received, and the date stands at the far end. A long note keeps one line with **more** and opens on a tap. Settled history stays folded behind one button.
 - **Save as PDF** is the browser's print. Paper gets solid rules, whole notes and the settled history.
 - **Waiting and failing:** gray rows stand in for the tallies. A bill that didn't load offers **Try again**. A link that opens nothing says so and leads to kaata.af.
-- **Motion:** the parts rise in once, in 380 ms. Reduced motion shows them at once.
+- **Motion:** the parts rise in once, in 380 ms. As in the web app, digits turn, light runs across the graph paper, and the bar and the white tile slide when the currency changes (`bill-motion.js`). Reduced motion shows everything at once.
