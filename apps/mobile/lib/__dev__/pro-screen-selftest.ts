@@ -184,7 +184,7 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     assert.equal(header?.props.title, titles[locale]);
     assert.equal(flattenStyle(statusCard()?.props.style).backgroundColor, colors.goldLight);
     assert.ok(nodes(statusCard()).some((n) => n.type === "GoldIcon"));
-    for (const feature of [c.metals, c.stock, c.combined, c.media, c.viewing]) {
+    for (const feature of [c.stock, c.combined, c.media, c.viewing]) {
       assert.ok(feature && contains(feature));
     }
     assert.ok(c.signIn.includes(titles[locale]));
@@ -256,7 +256,7 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     offline = true;
     press(c.refresh);
     await flush();
-    assert.equal(result(), c.error);
+    assert.equal(result(), c.errorLocked, "Somebody who paid learns how to open it");
     press(c.statusHelp);
     await flush();
     assert.equal(supportMessages.at(-1), c.statusHelpMessage);
@@ -289,6 +289,13 @@ async function checkScreen(locale: keyof typeof titles, os: "android" | "ios") {
     await flush();
     assert.ok(contains(c.active + " tomorrow"));
     assert.ok(find(c.renew));
+    offline = true;
+    press(c.refresh);
+    await flush();
+    assert.equal(result(), c.error, "Gold that is open here needs no such advice");
+    offline = false;
+    press(c.tryAgain);
+    await flush();
     const beforeGrant = orderReads;
     current = { ...paid, paid_expires_at: null, pending_order_id: id };
     press(c.refresh);

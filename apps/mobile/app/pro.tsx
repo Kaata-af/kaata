@@ -104,7 +104,7 @@ function Membership({ state, checkout }: { state: ReturnType<typeof usePro>; che
   let result: string | null = null;
   if (notice === "linkError") result = c.linkError;
   else if (notice === "webSignIn") result = c.webSignInHint;
-  else if (failed) result = c.error;
+  else if (failed) result = active ? c.error : c.errorLocked;
   else if (status?.store_pending && !active) result = c.purchasePending;
   else if (showOrder)
     result = prior?.can_start_new_checkout

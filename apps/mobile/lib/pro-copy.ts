@@ -135,6 +135,11 @@ export function proCopy() {
       "اشتراک بررسی نشد. دوباره تلاش کنید.",
       "ګډون ونه کتل شو. بیا هڅه وکړئ.",
     ),
+    errorLocked: tr(
+      "We couldn’t check your membership. If you already have Gold, connect to the internet once and it opens by itself.",
+      "اشتراک بررسی نشد. اگر گولد دارید، یک بار به انترنت وصل شوید تا خودش باز شود.",
+      "ګډون ونه کتل شو. که ګولډ لرئ، یو ځل انټرنېټ سره ونښلئ، پخپله به خلاص شي.",
+    ),
     pending: tr(
       "A previous payment is awaiting confirmation. Get help before paying again.",
       "پرداخت قبلی هنوز در انتظار تأیید است. پیش از پرداخت دوباره کمک بگیرید.",
