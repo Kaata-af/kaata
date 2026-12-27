@@ -133,7 +133,9 @@ function picker(
   };
   const field = (label: string) => {
     const list = details().find((node) => node.type === "FlatList")!;
-    return nodes(list.props.ListHeaderComponent).find((node) => node.props.label === label)!.props;
+    return nodes(list.props.ListHeaderComponent).find(
+      (node) => node.props.label === label || node.type === label,
+    )!.props;
   };
   return {
     requiresRepricing: selection.invalid,
@@ -144,7 +146,7 @@ function picker(
     },
     field,
     quote(value: string) {
-      field(copy.exchangeRate + " · AFN / USD").onChangeText(value);
+      field("RateField").onChange(value);
     },
     applyButton: () => details().find((node) => node.props.label?.startsWith(copy.apply))!.props,
     apply() {
@@ -168,7 +170,8 @@ sale.add(afn);
 assert.equal(sale.field(copy.price + " · USD").value, "");
 const quantity = sale.field(copy.qty + " · kg");
 assert.equal(quantity.calculatorPrecision, 3);
-assert.equal(sale.field(copy.exchangeRate + " · AFN / USD").calculatorPrecision, 12);
+const asked = sale.field("RateField");
+assert.deepEqual([asked.currency, asked.code, asked.defaulted], ["USD", "AFN", false]);
 quantity.onChangeText("1.5");
 sale.quote("۳۲٫۵");
 assert.equal(sale.field(copy.price + " · USD").value, "2");

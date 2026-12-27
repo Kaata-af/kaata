@@ -105,7 +105,9 @@ import {
 import { bidiIsolate, rowDir, textDir, useIsRTL } from "../../lib/direction";
 import { exportFailureMessage } from "../../lib/export-feedback";
 import { fonts } from "../../lib/fonts";
+import { useRates } from "../../lib/exchange-rates-store";
 import { getLocale, t, type LocaleCode } from "../../lib/i18n";
+import { ratesCopy, sourceName } from "../../lib/rates-copy";
 import { icon } from "../../lib/tokens";
 import { useVaultPermission, useVaultRole } from "../../lib/use-vault-role";
 import { SOLO_STORE_MODE } from "../../constants/env";
@@ -244,6 +246,7 @@ export default function VaultSettingsScreen() {
   const [exportSheetVisible, setExportSheetVisible] = useState(false);
 
   const vaultId = vault?.id ?? "";
+  const { loaded: rates } = useRates();
   const role: VaultRole = useVaultRole(vaultId, accountId);
   const canRename = useVaultPermission(vaultId, accountId, "vault.rename");
   const canEditCurrencies = useRef(canRename);
@@ -1101,8 +1104,23 @@ export default function VaultSettingsScreen() {
             onPress={() => void openCurrencyChoices()}
             disabled={!canRename || savingCurrency || busy !== null}
             isRTL={isRTL}
-            isLast
+            isLast={!rates}
           />
+          {/* Prices come through the server, so a phone without an account has none. */}
+          {rates ? (
+            <NavRow
+              icon="swap-horizontal-outline"
+              label={ratesCopy[getLocale()].settings}
+              trailing={
+                sourceName(ratesCopy[getLocale()], rates.settings.source) ||
+                ratesCopy[getLocale()].off
+              }
+              onPress={() => router.push("/vault/rates")}
+              disabled={busy !== null}
+              isRTL={isRTL}
+              isLast
+            />
+          ) : null}
           {currencyNeedsPrecisionHint(currency) ? (
             <View style={styles.formInset}>
               <Text style={[styles.fieldHint, textDir(isRTL)]}>{t("currency.precisionHint")}</Text>

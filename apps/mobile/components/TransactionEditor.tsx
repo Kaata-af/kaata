@@ -96,6 +96,7 @@ export function TransactionEditor(props: {
   const canRepeat = !original && !cashEntry && !isMetal(currency) && (kind === "income" || kind === "expense");
   const stock = useStockSelection({
     captureSaleCost: kind === "sale",
+    saleToday: kind === "sale" && !original && day === transactionDay(Date.now()),
     scope: JSON.stringify([book.vaultId, original?.id]),
     direction: kind === "sale" ? "out" : kind === "purchase" ? "in" : null,
     currency,

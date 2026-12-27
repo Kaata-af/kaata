@@ -8,7 +8,7 @@ import { standardPrimary } from "../primary-theme";
 import { redirectSystemPath } from "../../app/+native-intent";
 import type { RecoveryResult } from "../recovery";
 import { hasGoldSignInReturn } from "../sign-in-destination";
-import { compileUI, flattenStyle, mockLoadingComponent } from "./ui-fixture";
+import { compileUI, flattenStyle, mockLoadingComponent, mockRates } from "./ui-fixture";
 
 let slots: any[] = [],
   cursor = 0,
@@ -186,6 +186,8 @@ new Function(
 )((k: string) => {
   const loading = mockLoadingComponent(k, mocks["react-native"].ActivityIndicator);
   if (loading) return loading;
+  const rates = !(k in mocks) && mockRates(k);
+  if (rates) return rates;
   assert.ok(k in mocks, k);
   if (k === "react") return { ...mocks.react, useEffect: (run: () => void) => run() };
   return mocks[k];
@@ -229,8 +231,12 @@ function reset() {
 }
 function settingsSignIn() {
   // Sign in should open once above the Profile tab.
+  let ratesOn = false;
+  let vault: string | null = null;
   const sheetMocks: Record<string, any> = {
     ...mocks,
+    "../lib/exchange-rates-store": { useRates: () => ({ on: ratesOn }) },
+    "../lib/rates-copy": require("../rates-copy"),
     "./SheetBackdrop": { SheetBackdrop: "SheetBackdrop" },
     "./SheetHandle": { SheetHandle: "SheetHandle" },
     "../lib/use-overlay-animation": {
@@ -264,13 +270,13 @@ function settingsSignIn() {
     "../lib/pro-copy": { proCopy: () => ({ title: "Kaata Gold" }) },
     "../lib/gold-checkout-intent": { goldCheckoutRoute: () => ({ pathname: "/pro" }) },
     "../lib/blur": { SHEET_BLUR_METHOD: "none" },
-    "../lib/db-tx": { getAccountIdSync: () => null, getActiveVaultIdSyncMaybe: () => null },
+    "../lib/db-tx": { getAccountIdSync: () => null, getActiveVaultIdSyncMaybe: () => vault },
     "../lib/design-tokens": {},
     "../lib/currency": { getCurrencySymbol: (code: string) => code },
     "../lib/direction": mocks["../../lib/direction"],
     "../lib/fonts": mocks["../../lib/fonts"],
     "../constants/env": { SOLO_STORE_MODE: true },
-    "../lib/i18n": mocks["../../lib/i18n"],
+    "../lib/i18n": { ...mocks["../../lib/i18n"], getLocale: () => "en" },
     "../lib/kaata-use": require("../kaata-use"),
     "../lib/tokens": { radius: {} },
     "../lib/use-vault-summary": { useMembersCount: () => 1 },
@@ -328,7 +334,7 @@ function settingsSignIn() {
       queued = null;
       dismissed = 0;
       timers = 0;
-      const tree = sheet.ProfileSettingsSheet({
+      const props = {
         visible: true,
         focused: true,
         bottomClearance: 94,
@@ -341,7 +347,8 @@ function settingsSignIn() {
         vaults: [],
         shopModeEnabled: false,
         onDismiss: () => dismissed++,
-      });
+      };
+      const tree = sheet.ProfileSettingsSheet(props);
       const signInRows = nodes(tree).filter((n) =>
         n.props.label?.startsWith("menu.account.signIn"),
       );
@@ -356,6 +363,24 @@ function settingsSignIn() {
       assert.equal(timers, 0, "native navigation needs no animation timer");
       assert.deepEqual(routes, ["/sign-in"], "open all providers, not the email-only mode");
       assert.equal(authCalls, 0, "choosing Sign in does not start a provider handshake");
+      // The Rates row is only there for a kaata that switched rates on.
+      routes = [];
+      vault = "shop";
+      for (ratesOn of [true, false]) {
+        slots = [];
+        cursor = 0;
+        const row: any = nodes(
+          sheet.ProfileSettingsSheet({
+            ...props,
+            activeVaultId: vault,
+            vaults: [{ id: vault, name: "Shop" }],
+          }),
+        ).find((n) => n.props.icon === "swap-horizontal-outline");
+        assert.equal(!!row, ratesOn);
+        row?.props.onPress();
+      }
+      assert.deepEqual(routes, ["/rates"]);
+      vault = null;
     }
   }
   mocks["react-native"].Platform.OS = "android";

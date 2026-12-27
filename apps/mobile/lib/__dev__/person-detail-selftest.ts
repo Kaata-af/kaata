@@ -25,7 +25,7 @@ import { tallyScrollTarget } from "../tally-viewport";
 import { compareTallyReviews } from "../tally-review-feedback";
 import { entryTypeFor } from "../tabs/direction";
 import { standardPrimary } from "../primary-theme";
-import { compileUI, deferred, mockLoadingComponent } from "./ui-fixture";
+import { compileUI, deferred, mockLoadingComponent, mockRates } from "./ui-fixture";
 import { ExportScopeError } from "../export/options";
 
 const { summarizeSelectionEntries } = compileUI("../selection-summary", {
@@ -852,6 +852,8 @@ new Function(
   (name: string) => {
     const loading = mockLoadingComponent(name, native.ActivityIndicator);
     if (loading) return loading;
+    const rates = !(name in mocks) && mockRates(name);
+    if (rates) return rates;
     assert.ok(name in mocks, name);
     return mocks[name];
   },

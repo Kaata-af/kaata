@@ -1038,6 +1038,7 @@ function RootLayoutContent() {
                   <Stack.Screen name="customer-search" dangerouslySingular />
                   <Stack.Screen name="transactions" />
                   <Stack.Screen name="summary" />
+                  <Stack.Screen name="rates" />
                   <Stack.Screen name="pro" options={{ presentation: "modal" }} />
                   <Stack.Screen name="inventory" />
                   <Stack.Screen name="transfer" />
@@ -1094,6 +1095,7 @@ function RootLayoutContent() {
                   contract for the post-Phase-7 navigation graph and
                   makes it obvious these are NOT modal sheets. */}
                   <Stack.Screen name="vault/settings" />
+                  <Stack.Screen name="vault/rates" />
                   <Stack.Screen name="vault/members" />
                   <Stack.Screen name="vault/invite" />
                   <Stack.Screen name="vault/audit-log" />

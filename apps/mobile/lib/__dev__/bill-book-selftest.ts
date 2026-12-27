@@ -635,9 +635,9 @@ async function editorTest(
     );
     assert.equal(get(c.quantity).value, "1.5");
     assert.equal(get(c.quantity).calculatorPrecision, 3);
-    const quote = get(inventoryCopy[locale].exchangeRate + " · AFN / USD");
-    assert.equal(quote.calculatorPrecision, 12);
-    quote.onChangeText("32.5");
+    const quote = get("RateField");
+    assert.deepEqual([quote.currency, quote.code, quote.defaulted], ["USD", "AFN", false]);
+    quote.onChange("32.5");
     render();
     const submit = get(c.completeSale).onPress();
     wait.resolve(row.id);
@@ -725,8 +725,7 @@ async function editorTest(
     "The bill keeps the chosen settlement currency",
   );
   assert.equal(get(fixed(c.price, "AFN")).value, "");
-  const rateLabel = inventoryCopy[locale].exchangeRate + " · USD / AFN";
-  get(rateLabel).onChangeText("۰٫۲۵");
+  get("RateField").onChange("۰٫۲۵");
   render("AFN", undefined, product);
   assert.equal(get(fixed(c.price, "AFN")).value, "24");
   get("CurrencySelector").onChange("USD");

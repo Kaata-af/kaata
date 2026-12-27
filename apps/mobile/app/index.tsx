@@ -40,6 +40,7 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { BottomSheet, type SheetAction } from "../components/BottomSheet";
 import { CustomerListOptions } from "../components/CustomerListSheet";
+import { CombinedTotal } from "../components/CombinedTotal";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Button } from "../components/Button";
 import { EmptyState } from "../components/EmptyState";
@@ -3175,6 +3176,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                                   !selecting
                                 }
                               />
+                              <CombinedTotal key={summaryScopeKey + "-total"} balances={visibleBalances} />
                               {showSafety && activeVaultId ? (
                                 <HomeSafetyLine key={summaryScopeKey} vault={activeVaultId} />
                               ) : null}

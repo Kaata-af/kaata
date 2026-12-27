@@ -38,6 +38,7 @@ import {
   transferDescription,
   type TallyReview,
 } from "../../lib/tally-transfer";
+import { transactionDay } from "../../lib/transaction-date";
 import { useTransactionAccess } from "../../lib/transactions";
 import { transferCopy } from "../../lib/transfer-copy";
 import { TransferError, type TransferAccount } from "../../lib/transfers";
@@ -322,6 +323,10 @@ export default function EntryFormScreen({
     currency,
     originalCurrency: editingEntry?.currency,
     entryId: editingEntry?.id,
+    saleToday:
+      !editingEntry &&
+      type === "debt" &&
+      (entryTimestamp === null || transactionDay(entryTimestamp) === transactionDay(Date.now())),
   });
   const hasProducts = stock.lines.length > 0;
   const cashAccess = useTransactionAccess(scope.vaultId);

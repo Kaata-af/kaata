@@ -50,6 +50,7 @@ import { SearchField } from "./ListToolbar";
 import { MenuSheet, usePanel } from "./MenuSheet";
 import { localDateValue, money } from "./model";
 import { RateField } from "./RateField";
+import { ratesCopy } from "./rates-copy";
 import { SaleSummary } from "./SaleSummary";
 import { transactionsCopy } from "./transactions-copy";
 import { notKept, unsentCopy } from "./unsent-copy";
@@ -337,7 +338,8 @@ export function InventoryPOS({
         }
         changes = prepared.changes;
       } else {
-        if (foreign.some((code) => badRate(priced.rates?.[code]))) return setError(p.quoteInvalid);
+        if (foreign.some((code) => badRate(priced.rates?.[code])))
+          return setError(ratesCopy[lang].badRate);
         const prepared = preparePOS({ ...priced, date }, byID, currencies, people);
         if ("error" in prepared)
           return setError(prepared.error === "productChanged" ? p.unavailable : b[prepared.error]);

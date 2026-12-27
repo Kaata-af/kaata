@@ -31,6 +31,7 @@ import { BottomSheet } from "../../components/BottomSheet";
 import { ExportSheet } from "../../components/ExportSheet";
 import { Button } from "../../components/Button";
 import { Chip } from "../../components/Chip";
+import { CombinedTotal } from "../../components/CombinedTotal";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { EmptyState } from "../../components/EmptyState";
 import { TallyHighlight } from "../../components/TallyHighlight";
@@ -3481,6 +3482,12 @@ export default function PersonDetailScreen() {
   const balanceRows = outstandingBalances.length
     ? outstandingBalances.map((state) => state.row)
     : [meaningfulBalances[0]?.row ?? allBalanceRows[0]];
+  const combinedBalances = outstandingBalances.map(({ row, unknown }) => ({
+    currency: row.currency ?? selectedCurrency,
+    collect: Math.max(0, row.balance),
+    pay: Math.max(0, -row.balance),
+    pending: unknown,
+  }));
   const singleBalanceCurrency = meaningfulBalances.length <= 1;
   const hasCustomerPhone = !!person.phone?.trim();
   const canSendHeaderWhatsApp = entries.length > 0 && sharedAccountStatus !== "joined";
@@ -4241,6 +4248,7 @@ export default function PersonDetailScreen() {
                           })
                         }
                       </CustomerBalanceCarousel>
+                      <CombinedTotal balances={combinedBalances} inset={false} />
                     </View>
                     {dueReady &&
                     dueCandidate &&

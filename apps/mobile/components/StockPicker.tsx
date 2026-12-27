@@ -3,7 +3,8 @@ import { useMemo, useRef, useState } from "react";
 import { FlatList, Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
-import { catalogPriceMinor, catalogPriceText, parseExchangeRate, type CatalogPrice } from "../lib/exchange-rate";
+import { catalogPriceMinor, catalogPriceText, type CatalogPrice } from "../lib/exchange-rate";
+import { useRates } from "../lib/exchange-rates-store";
 import { getLocale, t } from "../lib/i18n";
 import { useInventory } from "../lib/inventory";
 import { usePro } from "../lib/pro";
@@ -27,6 +28,7 @@ import {
   type Direction,
 } from "../lib/inventory-view";
 import { parseAmountInput, toMinorUnits } from "../lib/money";
+import { saleRateDefaults } from "../lib/rates-model";
 import { radius, space, TOUCH_MIN } from "../lib/tokens";
 import { formatTransactionAmount } from "../lib/transaction-view";
 import { Button } from "./Button";
@@ -44,6 +46,7 @@ import {
 import { SheetKeyboardAvoidingView, SheetFlatList } from "./PageSheet";
 import { useDraftDismissal } from "./useDraftDismissal";
 import { ProtectedModal } from "./ProtectedModal";
+import { RateField } from "./RateField";
 import { ScreenHeader } from "./SettingsScreen";
 import { useSheetMotionPreference } from "./SheetBackdrop";
 import { SheetSurface } from "./SheetSurface";
@@ -64,6 +67,8 @@ type Props = {
   originalLines?: StockLine[];
   entryId?: string;
   captureSaleCost?: boolean;
+  /** A new sale of today starts with today's middle rate, where rates are on. */
+  saleToday?: boolean;
 };
 
 export function useStockSelection(props: Props) {
@@ -385,7 +390,8 @@ function ChooseProducts({
     selection.captureSaleCost && product.cost_minor > 0
       ? { currency: product.currency, minor: product.cost_minor }
       : undefined;
-  const [rates, setRates] = useState<Record<string, string>>({});
+  const [entered, setEntered] = useState<Readonly<Record<string, string>>>({});
+  const { rates: board } = useRates();
   const original =
     selection.original?.kind === "private"
       ? selection.original.stock
@@ -419,6 +425,12 @@ function ChooseProducts({
         ? [catalog.currency]
         : [],
     ),
+  );
+  const rates = saleRateDefaults(
+    selection.saleToday && direction === "out" ? board : null,
+    currency,
+    [...foreign],
+    entered,
   );
   const entries = drafts.map((d) => {
     const product = itemMap.get(d.id);
@@ -519,29 +531,19 @@ function ChooseProducts({
                     {foreign.size > 0 && (
                       <View style={s.surface}>
                         <Text style={[s.hint, dir]}>{copy.exchangeRateHint}</Text>
-                        {[...foreign].map((source) => {
-                          const rate = rates[source] ?? "";
-                          return (
-                            <FormField
-                              key={source}
-                              label={
-                                copy.exchangeRate + " · " + ltrIsolate(source + " / " + currency)
-                              }
-                              style={LTR_INPUT}
-                              keyboardType="decimal-pad"
-                              calculatorPrecision={12}
-                              value={rate}
-                              maxLength={25}
-                              error={
-                                rate.trim() && !parseExchangeRate(rate) ? copy.invalidRate : null
-                              }
-                              onChangeText={(raw) => {
-                                setDirty(true);
-                                setRates((current) => ({ ...current, [source]: raw }));
-                              }}
-                            />
-                          );
-                        })}
+                        {[...foreign].map((source) => (
+                          <RateField
+                            key={source}
+                            currency={currency}
+                            code={source}
+                            rate={rates[source]}
+                            defaulted={rates[source] !== entered[source]}
+                            onChange={(rate) => {
+                              setDirty(true);
+                              setEntered((current) => ({ ...current, [source]: rate }));
+                            }}
+                          />
+                        ))}
                       </View>
                     )}
                     {entries.map((entry) => {

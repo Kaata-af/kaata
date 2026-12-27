@@ -23,6 +23,7 @@ import {
   type DraftLine,
 } from "../lib/bill-book";
 import { billBookCopy } from "../lib/bill-book-copy";
+import { billRateCurrencies, pricedBillDraft } from "../lib/bill-rates";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
 import {
@@ -34,7 +35,9 @@ import {
 import { customerReference } from "../lib/customer-reference";
 import { listAllPeopleForSearch } from "../lib/db";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
+import { badRate } from "../lib/exchange-quote";
 import { parseExchangeRate } from "../lib/exchange-rate";
+import { useRates } from "../lib/exchange-rates-store";
 import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { useInventory } from "../lib/inventory";
@@ -46,6 +49,7 @@ import { fromMinorUnits } from "../lib/money";
 import { usePro } from "../lib/pro";
 import { goldCheckoutRoute } from "../lib/gold-checkout-intent";
 import { proCopy } from "../lib/pro-copy";
+import { ratesCopy } from "../lib/rates-copy";
 import { isMetal } from "../lib/receipt-method";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
@@ -68,6 +72,7 @@ import { LoadingIndicator } from "./LoadingIndicator";
 import { LoadingSkeleton } from "./LoadingSkeleton";
 import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
+import { RateField } from "./RateField";
 import { ScreenHeader } from "./SettingsScreen";
 import { useSheetMotionPreference } from "./SheetBackdrop";
 import { SheetSurface } from "./SheetSurface";
@@ -138,6 +143,11 @@ export function BillEditor({
   const [initial, setInitial] = useState<BillDraft>();
   const [draft, setDraft] = useState<BillDraft>();
   const latest = useRef<BillDraft | undefined>(undefined);
+  // A sale of today starts with today's middle rate, for a kaata that switched
+  // exchange rates on. The draft keeps only what somebody entered.
+  const { rates: board } = useRates();
+  const pricing = (from: BillDraft) =>
+    pricedBillDraft(from, !original && from.date === transactionDay(Date.now()) ? board : null);
   const [showCalendar, setShowCalendar] = useState(false);
   const [saving, setSaving] = useState(false);
   const busy = saving || media.busy;
@@ -280,7 +290,12 @@ export function BillEditor({
     if (!latest.current || writing.current || media.busy || !mounted.current || !focused) return;
     Keyboard.dismiss();
 
-    const prepared = prepareBill(latest.current, original, customers);
+    const priced = pricing(latest.current);
+    if (billRateCurrencies(priced).some((code) => badRate(priced.rates?.[code]))) {
+      setError(ratesCopy[getLocale()].badRate);
+      return;
+    }
+    const prepared = prepareBill(priced, original, customers);
     if ("error" in prepared) {
       setError((prepared.line ? c.item + " " + prepared.line + " · " : "") + c[prepared.error]);
       return;
@@ -338,7 +353,8 @@ export function BillEditor({
       }
     }
   }
-  const values = draft && calculateBill(draft);
+  const priced = draft && pricing(draft);
+  const values = priced && calculateBill(priced);
   const selected = draft?.customerId
     ? customers?.find((p) => p.id === draft.customerId)
     : undefined;
@@ -359,13 +375,7 @@ export function BillEditor({
   const payment =
     draft?.payment ??
     (!original ? "cash" : !original.bill.paid_minor ? "unpaid" : original.payment_method);
-  const foreignCurrencies = new Set(
-    draft?.items.flatMap(({ catalog, catalogCost }) =>
-      catalog && (catalog.minor || catalogCost?.minor) && catalog.currency !== draft.currency
-        ? [catalog.currency]
-        : [],
-    ),
-  );
+  const foreignCurrencies = draft ? billRateCurrencies(draft) : [];
   const currencySelector =
     showCurrency && draft ? (
       <CurrencySelector
@@ -405,7 +415,7 @@ export function BillEditor({
           onBack={leave}
           backDisabled={busy}
         />
-        {!draft || !choices || !values ? (
+        {!draft || !priced || !choices || !values ? (
           error ? (
             <Text style={[s.message, dir]}>{error}</Text>
           ) : (
@@ -580,33 +590,25 @@ export function BillEditor({
                   {c.reviewCurrencyAmounts}
                 </Text>
               )}
-              {foreignCurrencies.size > 0 && (
+              {foreignCurrencies.length > 0 && (
                 <View style={s.card}>
                   <Text style={[s.hint, dir]}>{stock.exchangeRateHint}</Text>
-                  {[...foreignCurrencies].map((source) => {
-                    const rate = draft.rates?.[source] ?? "";
-                    return (
-                      <FormField
-                        key={source}
-                        label={
-                          stock.exchangeRate + " · " + ltrIsolate(source + " / " + draft.currency)
-                        }
-                        style={LTR_INPUT}
-                        keyboardType="decimal-pad"
-                        calculatorPrecision={12}
-                        editable={!busy}
-                        value={rate}
-                        maxLength={25}
-                        error={rate.trim() && !parseExchangeRate(rate) ? stock.invalidRate : null}
-                        onChangeText={(raw) => {
-                          if (latest.current) update(setBillRate(latest.current, source, raw));
-                        }}
-                      />
-                    );
-                  })}
+                  {foreignCurrencies.map((source) => (
+                    <RateField
+                      key={source}
+                      currency={draft.currency}
+                      code={source}
+                      rate={priced.rates?.[source]}
+                      defaulted={priced.rates?.[source] !== draft.rates?.[source]}
+                      disabled={busy}
+                      onChange={(rate) => {
+                        if (latest.current) update(setBillRate(latest.current, source, rate));
+                      }}
+                    />
+                  ))}
                 </View>
               )}
-              {draft.items.map((item, index) => {
+              {priced.items.map((item, index) => {
                 if (quick) return null;
                 const amount = billSubtotal([values.items[index]]);
                 const product =
@@ -618,7 +620,7 @@ export function BillEditor({
                 const foreignCatalog =
                   item.catalog?.currency !== draft.currency ? item.catalog : undefined;
                 const quote = foreignCatalog?.minor
-                  ? draft.rates?.[foreignCatalog.currency]
+                  ? priced.rates?.[foreignCatalog.currency]
                   : undefined;
                 const line = values.items[index];
                 const after =

@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useI18n } from "../../lib/i18n";
 import { badRate, quote, quotedRate, quoteUnit } from "./exchange-quote";
-import { posCopy } from "./inventory-pos-copy";
 import { RateSuggestion } from "./RateSuggestion";
 import { ratesCopy } from "./rates-copy";
 
@@ -27,19 +26,19 @@ export function RateField({
   onChange: (rate: string) => void;
 }) {
   const { lang } = useI18n();
-  const p = posCopy[lang];
+  const r = ratesCopy[lang];
   const [typed, setTyped] = useState("");
   const asked = quote(currency, code, rate);
   // The rate is kept for one unit, which drops a last point or zero. They stay
   // in the field for as long as it says the same number.
   const value = quotedRate(currency, code, typed, rate) === (rate ?? "") ? typed : asked.value;
   const invalid = badRate(rate);
-  const description = defaulted ? `${ratesCopy[lang].middle} · ${hint}` : hint;
+  const description = defaulted ? `${r.middle} · ${hint}` : hint;
   return (
     <div className="rate-field">
       <label>
         <span>
-          {p.quoteHint.split(/(\{\w+\})/).map((part, index) =>
+          {r.question.split(/(\{\w+\})/).map((part, index) =>
             index % 2 ? (
               <bdi key={index} dir="ltr">
                 {part === "{unit}" ? quoteUnit(asked) : asked.other}
@@ -65,7 +64,7 @@ export function RateField({
           />
           <span dir="ltr">{asked.other}</span>
         </span>
-        <small>{invalid ? p.quoteInvalid : description}</small>
+        <small>{invalid ? r.badRate : description}</small>
       </label>
       {!disabled && (
         <RateSuggestion

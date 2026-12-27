@@ -24,6 +24,21 @@ export function mockLoadingComponent(name: string, nativeIndicator?: unknown) {
   if (component === "LoadingSkeleton") return { LoadingSkeleton: "LoadingSkeleton" };
 }
 
+// Exchange rates are off unless a test is about them, as they are in a kaata.
+const ratesOff = { on: false, rates: null, loaded: null, failed: false };
+const ratesParts: Record<string, () => unknown> = {
+  "exchange-rates-store": () => ({ useRates: () => ratesOff }),
+  RateField: () => ({ RateField: "RateField" }),
+  RateSuggestion: () => ({ RateSuggestion: "RateSuggestion", AmountRate: "AmountRate" }),
+  CombinedTotal: () => ({ CombinedTotal: "CombinedTotal" }),
+  "rates-copy": () => require("../rates-copy"),
+  "rates-model": () => require("../rates-model"),
+  "exchange-quote": () => require("../exchange-quote"),
+  "bill-rates": () => require("../bill-rates"),
+  "transaction-date": () => require("../transaction-date"),
+};
+export const mockRates = (name: string) => ratesParts[name.split("/").at(-1)!]?.();
+
 export function compileUI(
   file: string,
   mocks: Record<string, any>,
@@ -46,6 +61,8 @@ export function compileUI(
       const loading =
         !(name in mocks) && mockLoadingComponent(name, mocks["react-native"]?.ActivityIndicator);
       if (loading) return loading;
+      const rates = !(name in mocks) && mockRates(name);
+      if (rates) return rates;
       assert.ok(name in mocks, `Unexpected dependency ${name} in ${file}`);
       return mocks[name];
     },

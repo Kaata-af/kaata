@@ -19,6 +19,7 @@ import { CurrencySelector } from "./CurrencySelector";
 import { FormField, LTR_INPUT } from "./FormField";
 import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
+import { AmountRate } from "./RateSuggestion";
 import { ScreenHeader } from "./SettingsScreen";
 import { useSheetMotionPreference } from "./SheetBackdrop";
 import { SheetSurface } from "./SheetSurface";
@@ -194,6 +195,15 @@ export function CashExchangeEditor({
                 />
               }
             />
+            {editable && (
+              <AmountRate
+                from={{ currency: draft.from, minor: sent === null ? 0 : toMinorUnits(sent) }}
+                to={{ currency: draft.to, minor: received === null ? 0 : toMinorUnits(received) }}
+                onChange={(side, amount) =>
+                  update(side === "from" ? { sent: amount } : { received: amount })
+                }
+              />
+            )}
             {editable && !!draft.from && !!draft.to && (
               <Button
                 variant="secondary"

@@ -207,7 +207,9 @@ A closed market keeps its last prices, and older ones show their date. Kaata wor
 
 The server reads the markets from [sarafi.af](https://sarafi.af) and the world rates from [ExchangeRate-API](https://www.exchangerate-api.com), whose terms ask for the link on the Rates page. Neither needs a key, and the requests contain nothing about a kaata. One answer serves every kaata for 15 minutes, or for six hours in the case of the world rates. If a source doesn't answer, its last prices stay in `market_rates` and the page says so. `internal/rates` leaves out prices that contain a typing mistake.
 
-`GET` and `PUT /v1/vaults/{vault_id}/exchange-rates` read and save the choice in `exchange_rate_settings`. A save carries the revision it replaces, so two people can't overwrite each other unseen. The ledger response has `exchange_rates: {revision, source}`, which lets open pages follow a change. Phones don't show market rates yet.
+`GET` and `PUT /v1/vaults/{vault_id}/exchange-rates` read and save the choice in `exchange_rate_settings`. A save carries the revision it replaces, so two people can't overwrite each other unseen. The ledger response has `exchange_rates: {revision, source}`, which lets open pages follow a change.
+
+The phone app uses the same rules, words and prices, from `exchange-rates.ts`, `rates-model.ts`, `price-message.ts`, `rates-copy.ts` and `bill-rates.ts` in `apps/mobile/lib`. The switch is under **Kaata settings → Exchange rates** and needs an account and internet. The phone keeps the last answer for each account and kaata, so the prices are there without a connection, with the time they are from. It asks every 5 minutes while rates are on and every hour while they are off, to notice that somebody switched them on.
 
 ## Point of sale
 

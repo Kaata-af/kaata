@@ -17,7 +17,9 @@ import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts } from "../lib/fonts";
 import { goldCheckoutRoute } from "../lib/gold-checkout-intent";
 import { SOLO_STORE_MODE } from "../constants/env";
-import { t } from "../lib/i18n";
+import { useRates } from "../lib/exchange-rates-store";
+import { getLocale, t } from "../lib/i18n";
+import { ratesCopy } from "../lib/rates-copy";
 import { KAATA_USES, type KaataUse } from "../lib/kaata-use";
 import { useMembersCount } from "../lib/use-vault-summary";
 import { GoldIcon } from "./GoldIcon";
@@ -96,6 +98,7 @@ export type ProfileSettingsProps = {
       | "/people/qr"
       | "/dev/btc-test"
       | "/notification-settings"
+      | "/rates"
       | "/backups",
   ) => void;
 };
@@ -178,6 +181,7 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
   const navigate = props.onNavigate;
 
   const membersCount = useMembersCount(props.activeVaultId, active);
+  const { on: ratesOn } = useRates();
   const activeVaults = useMemo(() => props.vaults.filter((v) => !v.archived), [props.vaults]);
   const activeVault = activeVaults.find((v) => v.id === props.activeVaultId);
   const archivedCount = props.archivedCount ?? 0;
@@ -328,8 +332,17 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
             accessibilityHint={t("peopleProfile.currentKaata", { kaata: activeVault.name })}
             onPress={chained(props.onManageCurrentKaata)}
             isRTL={isRTL}
-            isLast
+            isLast={!ratesOn}
           />
+          {ratesOn ? (
+            <NavRow
+              icon="swap-horizontal-outline"
+              label={ratesCopy[getLocale()].title}
+              onPress={chained(() => navigate("/rates"))}
+              isRTL={isRTL}
+              isLast
+            />
+          ) : null}
         </View>
       ) : null}
 

@@ -24,6 +24,7 @@ import { CurrencySelector } from "../components/CurrencySelector";
 import { EmptyState } from "../components/EmptyState";
 import { FormField, LTR_INPUT } from "../components/FormField";
 import { EntrySaveBar } from "../components/EntrySaveBar";
+import { AmountRate } from "../components/RateSuggestion";
 import { ScreenHeader } from "../components/SettingsScreen";
 import { useToast } from "../components/Toast";
 import { captureCurrentSession } from "../lib/auth";
@@ -44,7 +45,7 @@ import { withEntryDay } from "../lib/entry-date";
 import { formatAmount, formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { useLedgerRefresh } from "../lib/ledger-events";
-import { parseAmountInput } from "../lib/money";
+import { parseAmountInput, toMinorUnits } from "../lib/money";
 import { usePro } from "../lib/pro";
 import { isMetal } from "../lib/receipt-method";
 import { PHONE_SEARCH_MIN_DIGITS, searchContacts, searchPeople } from "../lib/search";
@@ -707,6 +708,17 @@ function CustomerTransfer() {
                   </View>
                   {amountField("from", from)}
                   {!same && amountField("to", to)}
+                  {!same && !busy && (
+                    <AmountRate
+                      from={{ currency: from.currency, minor: sent ? toMinorUnits(sent) : 0 }}
+                      to={{ currency: to.currency, minor: received ? toMinorUnits(received) : 0 }}
+                      onChange={(side, text) => {
+                        setError("");
+                        if (side === "from") setFrom({ ...from, text });
+                        else setTo({ ...to, text });
+                      }}
+                    />
+                  )}
                   {rate}
                   <Pressable
                     style={[s.date, row]}

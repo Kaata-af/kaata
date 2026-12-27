@@ -138,16 +138,10 @@ const labels = {
     "سمه بیه تر دوو اعشاریه ځایونو ولیکئ.",
   ],
   catalogPrice: ["Catalog price", "قیمت در موجودی", "په زېرمه کې بیه"],
-  exchangeRate: ["Exchange rate", "نرخ تبدیل", "د تبادلې نرخ"],
   exchangeRateHint: [
-    "Enter the amount in the catalog currency for one unit of the selected currency, or set each unit price directly.",
-    "مقدار پول موجودی را در برابر یک واحد پول انتخاب‌شده وارد کنید، یا قیمت فی واحد هر جنس را مستقیم بنویسید.",
-    "د ټاکل شوي پولي واحد د یوې پیسې په بدل کې د زېرمې د پیسو اندازه ولیکئ، یا د هر توکي بیه په خپله ولیکئ.",
-  ],
-  invalidRate: [
-    "Enter a positive rate with up to 12 decimal places.",
-    "نرخ بیشتر از صفر را با حداکثر ۱۲ رقم اعشار وارد کنید.",
-    "له صفره لوړ نرخ تر ۱۲ اعشاري رقمونو پورې ولیکئ.",
+    "Some products are priced in another currency. Enter the rate, or set each unit price yourself.",
+    "قیمت بعضی جنس‌ها به پول دیگری است. نرخ را وارد کنید یا قیمت فی واحد هر جنس را خودتان بنویسید.",
+    "د ځینو توکو بیه په بلو پیسو ده. نرخ ولیکئ یا د هر توکي بیه پخپله ولیکئ.",
   ],
   rateOutOfRange: [
     "Enter a unit price within the allowed amount range.",

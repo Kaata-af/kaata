@@ -9,7 +9,7 @@ import { colors } from "../colors";
 import { standardPrimary } from "../primary-theme";
 import { sumAmounts } from "../money";
 import { canPerformAction } from "../vault-roles";
-import { mockLoadingComponent, mockNotificationDropdown, uiHooks } from "./ui-fixture";
+import { mockLoadingComponent, mockNotificationDropdown, mockRates, uiHooks } from "./ui-fixture";
 
 type Node = { type: any; props: Record<string, any>; key?: string | number };
 type Effect = { deps?: unknown[]; cleanup?: () => void };
@@ -417,6 +417,8 @@ function compile(file: string, mocks: Record<string, any>) {
       const loading =
         !(name in mocks) && mockLoadingComponent(name, mocks["react-native"]?.ActivityIndicator);
       if (loading) return loading;
+      const rates = !(name in mocks) && mockRates(name);
+      if (rates) return rates;
       assert.ok(name in mocks, `${file}: unexpected dependency ${name}`);
       return mocks[name];
     },
