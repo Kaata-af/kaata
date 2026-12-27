@@ -23,6 +23,7 @@ import (
 	"github.com/matee/kaata-backend/internal/crashreport"
 	"github.com/matee/kaata-backend/internal/db"
 	"github.com/matee/kaata-backend/internal/httpx"
+	"github.com/matee/kaata-backend/internal/livelink"
 	"github.com/matee/kaata-backend/internal/mail"
 	"github.com/matee/kaata-backend/internal/mediastore"
 	"github.com/matee/kaata-backend/internal/mesh"
@@ -309,6 +310,7 @@ func main() {
 	}
 	syncSvc.StartCreditPush(ctx, cfg.TabPushEnabled, cfg.ExpoAccessToken)
 	syncH := syncapi.NewHandler(syncSvc)
+	defer syncH.CloseHistory()
 	// A session that is signed out from another device loses its open socket too.
 	authH.SetLiveSessions(syncSvc)
 	tabsSvc.SetCreditBalanceReader(syncapi.CreditBalance)
@@ -485,6 +487,8 @@ func main() {
 	r.Get("/v/{token}", sharedH.View)
 	r.Get("/v2/{token}", sharedH.View)
 	r.Get("/v3/{token}", sharedH.View)
+	liveLinks := livelink.New(pool, cfg.WebBaseURL, cfg.ShareLinkBaseURL)
+	liveLinks.Public(r)
 	// Mutual tab page (kaata.af/t/<token>, Caddy @sharessr). The token in
 	// the path is an invitation, not read/write authority. The page only opens
 	// the app, and renders a uniform 404 for unknown/rotated links.
@@ -553,6 +557,8 @@ func main() {
 			Post("/v1/tabs/{tab_id}/entries/{id}/void", tabsH.Void)
 		pr.With(httpx.RateLimitPerIP(httpx.TabWriteLimit, httpx.TabWriteWindow)).
 			Post("/v1/tabs/{tab_id}/entries/{id}/removal", tabsH.Removal)
+		pr.With(httpx.RateLimitPerIP(httpx.TabWriteLimit, httpx.TabWriteWindow)).
+			Post("/v1/tabs/{tab_id}/entries/{id}/correction", tabsH.Correction)
 		pr.With(httpx.RateLimitPerIP(httpx.TabJoinLimit, httpx.TabJoinWindow)).
 			Post("/v1/tabs/{tab_id}/close", tabsH.Close)
 		pr.With(httpx.RateLimitPerIP(httpx.TabJoinLimit, httpx.TabJoinWindow)).
@@ -753,10 +759,12 @@ func main() {
 		const inventory = "/v1/vaults/{vault_id}/inventory"
 		pr.With(httpx.RateLimitPerAccount(240, time.Minute)).Get(inventory, syncH.Inventory)
 		pr.With(httpx.RateLimitPerAccount(300, time.Minute)).Put(inventory+"/{kind}/{id}", syncH.Inventory)
+		pr.With(httpx.RateLimitPerAccount(300, time.Minute)).Put(inventory+"/adjustment/{id}/undo", syncH.UndoInventoryAdjustment)
 		// Media publishing accepts references only. Binary uploads stay on
 		// the authenticated attachment route, separate from signed events.
 		pr.With(httpx.RateLimitPerAccount(120, time.Minute)).
 			Post("/v1/vaults/{vault_id}/shared", syncH.ShareBill(sharedH))
+		liveLinks.Protected(pr)
 		const mediaBase = "/v1/vaults/{vault_id}/tally-attachments"
 		const mediaItem = mediaBase + "/{scope}/{entry_id}/{attachment_id}"
 		pr.With(httpx.RateLimitPerAccount(120, time.Minute)).Post(mediaBase+"/query", syncH.TallyAttachments)
@@ -781,6 +789,9 @@ func main() {
 			Post("/v1/vaults/ownership-invites/accept", vaultsH.AcceptOwnershipInvite)
 		pr.Post("/v1/vaults/{vault_id}/members/{account_id}/role", vaultsH.SetMemberRole)
 		pr.Post("/v1/vaults/{vault_id}/members/{account_id}/revoke", vaultsH.RevokeMember)
+		pr.Delete("/v1/vaults/{vault_id}/invites/{invite_id}", vaultsH.WithdrawMemberInvitation)
+		pr.Get("/v1/vaults/{vault_id}/shared-customer-list-preferences", vaultsH.SharedCustomerPreferences)
+		pr.Put("/v1/vaults/{vault_id}/shared-customer-list-preferences/{relationship_id}", vaultsH.SetSharedCustomerPreference)
 		pr.Get("/v1/vaults/{vault_id}/credit-permissions", vaultsH.MemberCreditPermissions)
 		pr.Put("/v1/vaults/{vault_id}/members/{account_id}/credit-permission", vaultsH.SetMemberCreditPermission)
 		pr.Put("/v1/vaults/{vault_id}/members/{account_id}/transaction-permission", vaultsH.SetTransactionPermission)
@@ -843,12 +854,15 @@ func main() {
 		pr.With(httpx.RateLimitPerAccount(httpx.SyncPushLimit, httpx.SyncPushWindow)).
 			Post("/v1/sync/balance-exchange", syncH.PushBalanceExchange)
 		pr.With(httpx.RateLimitPerAccount(httpx.SyncPushLimit, httpx.SyncPushWindow)).
+			Post("/v1/sync/entry-move", syncH.PushEntryMove)
+		pr.With(httpx.RateLimitPerAccount(httpx.SyncPushLimit, httpx.SyncPushWindow)).
 			Post("/v1/sync/hawala", syncH.PushHawala)
 		pr.With(httpx.RateLimitPerAccount(httpx.SyncPushLimit, httpx.SyncPushWindow)).
 			Post("/v1/sync/hawala-change", syncH.PushHawalaChange)
 		pr.With(httpx.RateLimitPerAccount(120, time.Hour)).
 			Post("/v1/sync/member-readmission", syncH.PushMemberReadmission)
 		pr.Get("/v1/sync/pull", syncH.Pull)
+		pr.With(httpx.RateLimitPerAccount(300, time.Hour)).Get("/v1/sync/history-check", syncH.HistoryCheck)
 		pr.Get("/v1/sync/capabilities", syncH.CurrencyCapabilities)
 		pr.With(httpx.RateLimitPerAccount(600, time.Hour)).Get("/v1/sync/person-notes", syncH.PersonNotes)
 		pr.With(httpx.RateLimitPerAccount(600, time.Hour)).Get("/v1/sync/tally-notes", syncH.TallyNotes)

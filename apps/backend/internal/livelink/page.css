@@ -1,0 +1,167 @@
+/* What the live account needs beyond the bill's own stylesheet. */
+.bill .fresh {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--neutral-100);
+  color: var(--neutral-700);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.bill .fresh svg {
+  margin-top: 3px;
+  color: var(--collect-mark);
+}
+.bill .fresh b {
+  color: var(--neutral-900);
+  font-weight: 600;
+}
+.bill .fresh > span > span {
+  display: inline-block;
+}
+.bill .statement + .statement {
+  margin-top: 8px;
+}
+.bill .stmt {
+  font-size: 15px;
+  line-height: 1.6;
+}
+/* Several currencies of one side: each keeps its own line, and there is no sum. */
+.bill .sums {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.bill .sums li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 0;
+}
+.bill .sums .balance {
+  --largest: 28px;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+/* Leave room for larger text and for the badge. The currency may move to
+   the next line, but the digits of the amount belong together. */
+.bill .balance {
+  font-size: clamp(12px, calc((min(100vw, 520px) - 112px) / (var(--wide, 8) * 0.86)), var(--largest));
+  font-size: clamp(12px, calc((100cqi - 46px) / (var(--wide, 8) * 0.86)), var(--largest));
+}
+.bill .figure {
+  white-space: nowrap;
+}
+.bill .owe .hero .badge {
+  border-color: var(--pay-border);
+  color: var(--pay-text);
+}
+.bill .credit .hero .badge {
+  border-color: var(--collect-border);
+  color: var(--collect-text);
+}
+.bill .even {
+  margin-top: 8px;
+  padding: 0 2px;
+  color: var(--neutral-600);
+  font-size: 13px;
+}
+.bill .even b {
+  color: var(--neutral-900);
+  font-weight: 600;
+}
+.bill .key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  margin: 0 2px 10px;
+  color: var(--neutral-700);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.bill .key span {
+  overflow-wrap: anywhere;
+}
+.bill .key svg {
+  display: inline-block;
+  margin-inline-end: 5px;
+  vertical-align: -2px;
+}
+.bill .key .gave svg,
+.bill .rwhat.gave {
+  color: var(--pay-text);
+}
+.bill .key .recv svg,
+.bill .rwhat.recv {
+  color: var(--collect-text);
+}
+.bill .rwhat {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.6;
+}
+.bill .rwhat span {
+  color: var(--neutral-600);
+}
+.bill .words {
+  margin-top: 2px;
+  color: var(--neutral-700);
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.bill .turned {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 1px solid #f3d9a4;
+  border-radius: 10px;
+  background: #fff9ec;
+  color: #6b4a06;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.bill .pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 12px;
+  margin-top: 12px;
+}
+.bill .pager span {
+  color: var(--neutral-600);
+  font-size: 13px;
+}
+.bill .pager a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 18px;
+  border: 1px solid var(--neutral-300);
+  border-radius: 10px;
+  color: var(--neutral-900);
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.bill .pager a:active {
+  background: var(--neutral-100);
+}
+@media print {
+  .bill .fresh {
+    border: 0.75pt solid #595959;
+  }
+  /* Paper doesn't renew itself, so it only says as of when it is. */
+  .bill .fresh b,
+  .bill .fresh svg,
+  .bill .pager a,
+  .bill .foot a {
+    display: none;
+  }
+}

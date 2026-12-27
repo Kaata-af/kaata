@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="{{.Lang}}" dir="{{.Dir}}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#FFFFFF"><meta name="color-scheme" content="only light">
+<meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="no-referrer">
+<title>{{.Words.Title}} · Kaata</title>
+<meta name="description" content="{{.Words.Preview}}">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Kaata">
+<meta property="og:title" content="{{.Words.Title}}"><meta property="og:description" content="{{.Words.Preview}}">
+<meta name="twitter:card" content="summary">
+<style>{{styles .Dir}}</style></head>
+<body><svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="u" viewBox="0 0 24 24"><path d="M12 19V7m-6 6 6-6 6 6"/></symbol><symbol id="d" viewBox="0 0 24 24"><path d="M12 5v12m6-6-6 6-6-6"/></symbol></svg>
+<main class="wrap bill" dir="{{.Dir}}">
+<div class="billhead">{{with .Mark}}<div class="shopmark" aria-hidden="true">{{.}}</div>{{end}}
+<div class="shopid"><h1 class="shophead" dir="auto">{{.Shop}}</h1><div class="billdate">{{.Account}}</div></div></div>
+<p class="fresh"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-3.5L4 9m0-5v5h5M4 13a8 8 0 0 0 14.5 3.5L20 15m0 5v-5h-5"/></svg><span><b>{{.Words.Always}}</b> <span>{{.Updated}}</span></span></p>
+{{if .Clear}}<section class="statement settled"><div class="hero paper"><div class="clearhead">{{if .Rows}}<span class="clearic" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>{{end}}<h2 class="cleartitle">{{.ClearTitle}}</h2></div><p class="clearsub">{{.ClearText}}</p></div></section>
+{{else}}{{range .Sides}}<section class="statement {{.Way}}"><div class="hero paper"><h2 class="stmt">{{.Says}}</h2>
+{{if .One}}{{range .Sums}}<div class="balance" style="--wide:{{.Wide}}">{{with .Metal}}<span class="badge" data-metal aria-hidden="true">{{.}}</span>{{end}}<bdi class="figure">{{.Amount}}</bdi> <span class="cur">{{.Unit}}</span></div>{{end}}
+{{else}}<ul class="sums">{{range .Sums}}<li><span class="badge" aria-hidden="true"{{if .Metal}} data-metal{{else if .Long}} data-long{{end}}>{{or .Metal .Symbol}}</span><div class="balance" style="--wide:{{.Wide}}"><bdi class="figure">{{.Amount}}</bdi> <span class="cur">{{.Unit}}</span></div></li>{{end}}</ul>{{end}}</div></section>
+{{end}}{{with .Even}}<p class="even">{{.}}</p>{{end}}{{end}}
+{{if .Rows}}<div class="listhead" id="list"><h2 class="listtitle">{{.Words.List}}<span class="listcount">{{.Total}}</span></h2></div>{{end}}
+{{if .Changed}}<p class="turned" role="status">{{.Words.Changed}}</p>{{end}}
+{{if .Rows}}
+<p class="key"><span class="gave"><svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#u"/></svg>{{.ShopGave}}</span> <span class="recv"><svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#d"/></svg>{{.ShopGot}}</span></p>
+<div class="rows">{{range .Rows}}<div class="row"><div class="ic {{.Way}}"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#{{.Arrow}}"/></svg></div><div class="rmid"><div class="rtop"><div class="ramtrow {{.Way}}"><bdi class="ramt">{{.Amount}}</bdi> <span class="rcur">{{.Unit}}</span></div> <time class="rwhen">{{.Day}}</time></div><div class="rwhat {{.Way}}">{{.Side}}{{with .Kind}} <span>· {{.}}</span>{{end}}</div>{{with .Note}}<div class="words" dir="auto">{{.}}</div>{{end}}</div></div>
+{{end}}</div>
+{{if .Range}}<nav class="pager">{{with .Newer}}<a href="{{.}}#list" rel="prev">{{$.Words.Newer}}</a>{{end}}<span>{{.Range}}</span>{{with .Older}}<a href="?page={{.}}&amp;mark={{$.Seal}}#list" rel="next">{{$.Words.Older}}</a>{{end}}</nav>{{end}}{{end}}
+<div class="foot"><div class="foottag" dir="ltr">Powered by <b>kaata.</b></div><a href="/download">{{.Words.Download}}</a></div>
+</main></body></html>
