@@ -158,6 +158,9 @@ export function phone(
  CREATE TABLE tab_links(tab_id TEXT,vault_id TEXT,relationship_id TEXT,role TEXT,currency TEXT,last_synced_at INTEGER,last_error TEXT,history_order TEXT,closed_at INTEGER,linked_at INTEGER);
  CREATE TABLE tab_entries(id TEXT PRIMARY KEY,tab_id TEXT,kind TEXT,status TEXT,local_pending INTEGER DEFAULT 0,local_action_pending INTEGER DEFAULT 0,direction TEXT,occurred_at INTEGER,amount_minor INTEGER,receipt_method TEXT,voided_by_entry_id TEXT,removal_state TEXT);`);
   sql.exec("CREATE TABLE vault_settings(vault_id TEXT,key TEXT,value TEXT)");
+  // The rules that a phone has on its tallies before the last hawala migration.
+  for (const rule of ["immutable_transfer_entry", "immutable_hawala_entry"])
+    sql.exec(source.match(new RegExp("CREATE TRIGGER IF NOT EXISTS " + rule + "[^;]+; END;"))![0]);
   sql.exec(source.match(/async function runMigration070[^`]+`([^`]+)`/)![1]);
   sql.prepare("INSERT INTO vaults VALUES(?,'AFN','AFN')").run(vault);
   for (const person of people) {

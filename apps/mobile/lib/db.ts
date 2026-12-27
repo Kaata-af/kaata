@@ -4304,11 +4304,18 @@ async function runMigration069(db: SQLite.SQLiteDatabase): Promise<void> {
 // that a customer reads can change, and the server keeps those beside the
 // ledger. This table holds them, and an entry always shows them, also when it
 // arrives or is restored later. Write rows with INSERT OR REPLACE only.
+// A hawala between two customers is a transfer too. Only its note may change,
+// so its own two rules guard it and the one for transfers leaves it alone.
 async function runMigration070(db: SQLite.SQLiteDatabase): Promise<void> {
   await db.withTransactionAsync(async () => {
     await db.execAsync(`CREATE TABLE IF NOT EXISTS hawala_notes (
         vault_id TEXT NOT NULL, entry_id TEXT NOT NULL, note TEXT NOT NULL,
         PRIMARY KEY(vault_id,entry_id));
+      DROP TRIGGER IF EXISTS immutable_transfer_entry;
+      CREATE TRIGGER immutable_transfer_entry
+        BEFORE UPDATE OF amount_afn,type,note,currency,created_at,deleted_at,is_deleted,relationship_id
+        ON entries WHEN OLD.transfer_id IS NOT NULL AND OLD.hawala_id IS NULL
+        BEGIN SELECT RAISE(ABORT,'Transfer entries must be reversed together'); END;
       DROP TRIGGER IF EXISTS immutable_hawala_entry;
       CREATE TRIGGER immutable_hawala_entry
         BEFORE UPDATE OF amount_afn,type,currency,created_at,deleted_at,is_deleted,relationship_id,

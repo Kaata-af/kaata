@@ -361,6 +361,12 @@ SQLite database and a pretend server that has the rules of
 `internal/sync/hawala.go`, and `hawala-screen-selftest.ts` with the page and the
 form together while the connection comes and goes.
 
+`npm run selftest:real-database` starts the app's own code on the database that
+`initDb()` makes, without internet: a day of work, the app closed and opened again,
+and its backup on a new phone. The others make small tables themselves, so only this
+one sees what the real triggers and migrations do. New work that is saved on the
+phone belongs in it.
+
 ### Web
 
 Built, behind the same switch as the rest. A hawala is one item of the outbox

@@ -594,6 +594,12 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
           normalizedSQL("amount_afn,type,note,currency,"),
         );
       }
+      if (item.name === TRANSFER_TRIGGER && !hasHawalaNotes) {
+        expectedSQL = expectedSQL.replace(
+          normalizedSQL("OLD.transfer_id IS NOT NULL AND OLD.hawala_id IS NULL"),
+          normalizedSQL("OLD.transfer_id IS NOT NULL"),
+        );
+      }
       if (item.name === "book_cashbook" && !hasCashExchanges) {
         expectedSQL = expectedSQL.replace(
           normalizedSQL("CHECK(kind IN ('day','private','shared','exchange'))"),
