@@ -268,6 +268,8 @@ export type WebProSalesContact = {
   whatsapp_e164: string;
   telegram_username: string;
   message: string;
+  monthly_message: string;
+  yearly_message: string;
   help_message: string;
 };
 export type WebProChatDraft =
@@ -279,6 +281,8 @@ export const DEFAULT_WEB_PRO_SALES_CONTACT: WebProSalesContact = {
   whatsapp_e164: WEB_PRO_CONTACT,
   telegram_username: "",
   message: "",
+  monthly_message: "",
+  yearly_message: "",
   help_message: "",
 };
 
@@ -310,6 +314,8 @@ export async function getWebProSalesContact(signal?: AbortSignal): Promise<WebPr
     whatsapp_e164: contact.whatsapp_e164,
     telegram_username: telegram,
     message: salesContactMessage(contact.message),
+    monthly_message: salesContactMessage(contact.monthly_message),
+    yearly_message: salesContactMessage(contact.yearly_message),
     help_message: salesContactMessage(contact.help_message),
   };
 }
@@ -346,6 +352,7 @@ export function webProSalesDraft(
 ): WebProChatDraft {
   const amount = webProAmount(plan.amount_minor, lang);
   const yearly = plan.duration_months === 12;
+  const message = (yearly ? contact.yearly_message : contact.monthly_message) || contact.message;
   let greeting: string;
   let details: string;
   if (lang === "fa") {
@@ -363,9 +370,7 @@ export function webProSalesDraft(
   }
   return webProChatDraft(
     contact,
-    [contact.message ? `${contact.message}\n${details}` : greeting, webProAccountLine(code, lang)].join(
-      "\n",
-    ),
+    [message ? `${message}\n${details}` : greeting, webProAccountLine(code, lang)].join("\n"),
   );
 }
 

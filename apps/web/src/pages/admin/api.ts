@@ -401,6 +401,8 @@ export type GoldSalesContact = {
   whatsapp_e164: string;
   telegram_username: string;
   message: string;
+  monthly_message: string;
+  yearly_message: string;
   help_message: string;
   revision: number;
 };
@@ -414,6 +416,8 @@ export const goldSalesTelegramUsername = /^[A-Za-z][A-Za-z0-9_]{4,31}$/;
 function readGoldSalesContact(data: GoldSalesContact) {
   const destination = data?.destination ?? "website";
   const telegram_username = data?.telegram_username ?? "";
+  const monthly_message = data?.monthly_message ?? "";
+  const yearly_message = data?.yearly_message ?? "";
   const help_message = data?.help_message ?? "";
   if (
     (destination !== "website" && destination !== "whatsapp" && destination !== "telegram") ||
@@ -423,12 +427,14 @@ function readGoldSalesContact(data: GoldSalesContact) {
     ((destination === "telegram" || telegram_username) &&
       !goldSalesTelegramUsername.test(telegram_username)) ||
     typeof data.message !== "string" ||
+    typeof monthly_message !== "string" ||
+    typeof yearly_message !== "string" ||
     typeof help_message !== "string" ||
     !Number.isSafeInteger(data.revision) ||
     data.revision < 1
   )
     throw new Error("The Gold sales settings were incomplete.");
-  return { ...data, destination, telegram_username, help_message };
+  return { ...data, destination, telegram_username, monthly_message, yearly_message, help_message };
 }
 
 export async function getGoldSalesContact(token: string, signal?: AbortSignal) {

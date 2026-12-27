@@ -38,10 +38,11 @@ func TestGoldSalesContactHTTP(t *testing.T) {
 		res := request(http.MethodGet, publicPath, "", "")
 		var body map[string]string
 		if res.Code != http.StatusOK || res.Header().Get("Cache-Control") != "no-store" ||
-			json.Unmarshal(res.Body.Bytes(), &body) != nil || len(body) != 5 ||
+			json.Unmarshal(res.Body.Bytes(), &body) != nil || len(body) != 7 ||
 			body["whatsapp_e164"] != want.WhatsAppE164 || body["message"] != want.Message ||
 			body["destination"] != want.Destination || body["telegram_username"] != want.TelegramUsername ||
-			body["help_message"] != want.HelpMessage {
+			body["help_message"] != want.HelpMessage || body["monthly_message"] != want.MonthlyMessage ||
+			body["yearly_message"] != want.YearlyMessage {
 			t.Fatalf("public sales contact = %d %s", res.Code, res.Body)
 		}
 	}
@@ -88,6 +89,10 @@ func TestGoldSalesContactHTTP(t *testing.T) {
 		withUpdate(`"help_message":null`),
 		withUpdate(`"help_message":"\u0000"`),
 		withUpdate(`"help_message":"` + strings.Repeat("ش", 501) + `"`),
+		withUpdate(`"monthly_message":null`),
+		withUpdate(`"monthly_message":"` + strings.Repeat("ش", 501) + `"`),
+		withUpdate(`"yearly_message":123`),
+		withUpdate(`"yearly_message":"\u0000"`),
 	} {
 		if res := request(http.MethodPut, adminPath, key, body); res.Code != http.StatusBadRequest {
 			t.Fatalf("malformed sales settings = %d %s", res.Code, res.Body)
@@ -105,7 +110,7 @@ func TestGoldSalesContactHTTP(t *testing.T) {
 		WhatsAppE164: "+12025550123", Message: "سلام\nI’d like Kaata Gold.", Destination: "website",
 	})
 
-	const telegram = `{"whatsapp_e164":"+12025550123","message":"Please help me subscribe.","destination":"telegram","telegram_username":"@KaataGold","help_message":"سلام\nPlease help me with Gold.","revision":2}`
+	const telegram = `{"whatsapp_e164":"+12025550123","message":"Please help me subscribe.","destination":"telegram","telegram_username":"@KaataGold","help_message":"سلام\nPlease help me with Gold.","monthly_message":"  Please send me a monthly invoice.  ","yearly_message":"Please send me a yearly invoice.","revision":2}`
 	res = request(http.MethodPut, adminPath, key, telegram)
 	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &saved) != nil ||
 		saved.Revision != 3 || saved.Destination != "telegram" || saved.TelegramUsername != "KaataGold" {
@@ -114,6 +119,10 @@ func TestGoldSalesContactHTTP(t *testing.T) {
 	want := SalesContact{
 		WhatsAppE164: "+12025550123", Message: "Please help me subscribe.", Destination: "telegram",
 		TelegramUsername: "KaataGold", HelpMessage: "سلام\nPlease help me with Gold.",
+		MonthlyMessage: "Please send me a monthly invoice.", YearlyMessage: "Please send me a yearly invoice.",
+	}
+	if saved.SalesContact != want {
+		t.Fatalf("saved sales settings = %#v, want %#v", saved.SalesContact, want)
 	}
 	checkPublic(want)
 
@@ -129,8 +138,13 @@ func TestGoldSalesContactHTTP(t *testing.T) {
 	}
 	checkPublic(want)
 
-	if res := request(http.MethodPut, adminPath, key, `{"whatsapp_e164":"+12025550123","message":"","destination":"whatsapp","telegram_username":"","help_message":"","revision":4}`); res.Code != http.StatusOK {
+	if res := request(http.MethodPut, adminPath, key, `{"whatsapp_e164":"+12025550123","message":"","destination":"whatsapp","telegram_username":"","help_message":"","monthly_message":"","revision":4}`); res.Code != http.StatusOK {
 		t.Fatalf("switch to WhatsApp and clear optional settings = %d %s", res.Code, res.Body)
+	}
+	checkPublic(SalesContact{WhatsAppE164: "+12025550123", Destination: "whatsapp", YearlyMessage: want.YearlyMessage})
+
+	if res := request(http.MethodPut, adminPath, key, `{"whatsapp_e164":"+12025550123","message":"","yearly_message":"","revision":5}`); res.Code != http.StatusOK {
+		t.Fatalf("clear yearly message = %d %s", res.Code, res.Body)
 	}
 	checkPublic(SalesContact{WhatsAppE164: "+12025550123", Destination: "whatsapp"})
 }

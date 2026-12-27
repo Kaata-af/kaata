@@ -17,11 +17,13 @@ const settings: GoldSalesContact = {
   whatsapp_e164: "+93781696644",
   telegram_username: "kaata_sales",
   message: "Hello, I’d like Gold.",
+  monthly_message: "Please send me a monthly Gold invoice.",
+  yearly_message: "Please send me a yearly Gold invoice.",
   help_message: "سلام، در مورد گولد کمک می‌خواهم.",
   revision: 4,
 };
 
-test("the sales settings editor shows all three destinations and both saved drafts", () => {
+test("the sales settings editor shows all destinations and separate monthly and yearly drafts", () => {
   const client = new QueryClient();
   client.setQueryData(goldSalesContactKey("test"), settings);
   const html = renderToStaticMarkup(
@@ -37,6 +39,10 @@ test("the sales settings editor shows all three destinations and both saved draf
   assert.match(html, /option value="telegram" selected="">Telegram/);
   assert.ok(html.includes(settings.telegram_username));
   assert.ok(html.includes(settings.message));
+  assert.match(html, /for="gold-sales-monthly_message"[^>]*>Monthly invoice message/);
+  assert.match(html, /for="gold-sales-yearly_message"[^>]*>Yearly invoice message/);
+  assert.ok(html.includes(settings.monthly_message));
+  assert.ok(html.includes(settings.yearly_message));
   assert.ok(html.includes(settings.help_message));
 });
 
@@ -59,7 +65,7 @@ test("saving sends the destination and drafts with the current settings revision
   }
 });
 
-test("older settings open the website by default and Telegram still requires a username", async () => {
+test("older settings use blank plan drafts and website by default", async () => {
   const original = globalThis.fetch;
   const { whatsapp_e164, message, revision } = settings;
   try {
@@ -70,6 +76,8 @@ test("older settings open the website by default and Telegram still requires a u
       revision,
       destination: "website",
       telegram_username: "",
+      monthly_message: "",
+      yearly_message: "",
       help_message: "",
     });
 
