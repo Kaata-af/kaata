@@ -153,6 +153,7 @@ function fixture(name: string, directory: string) {
       },
     },
     "./db-health": health,
+    "./deletion-undo": { withFinalizedDeletions: (work: () => Promise<unknown>) => work() },
     "./db-tx": {
       DB_NAME,
       getDb,

@@ -8,6 +8,7 @@ import * as recordingMode from "../tabs/recording-mode";
 import * as roles from "../vault-roles";
 import type { TabLink, TabResponse, SettlementResponse } from "../tabs/types";
 import type { VaultRole } from "../vault-roles";
+import { compileUI } from "./ui-fixture";
 
 const source = readFileSync(require.resolve("../tabs/link"), "utf8");
 const compiled = ts.transpileModule(source, {
@@ -136,6 +137,7 @@ function harness(options: Options = {}) {
     "./inbox-reads": {},
     "./wire": {},
     "./history": require("../tabs/history"),
+    "./change-capabilities": require("../tabs/change-capabilities"),
     "../db-tx": { getAccountIdSync: () => "account", getDb: async () => nativeDb },
     "../auth": {
       SessionChangedError,
@@ -169,6 +171,16 @@ function harness(options: Options = {}) {
       },
     },
     "../vault-roles": roles,
+    "../vault-custom-role-policy": compileUI("../vault-custom-role-policy", {
+      "./vault-roles": roles,
+      "./db-tx": {
+        getAppMetaInTx: async (db: unknown, key: string) => {
+          assert.equal(db, nativeDb);
+          assert.equal(key, `vault_custom_role:${displayed.vault_id}:account`);
+          return null;
+        },
+      },
+    }),
     "./errors": errors,
     "./recording-mode": recordingMode,
     "./sync": {

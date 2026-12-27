@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import Database from "better-sqlite3";
+import { migrateTabProposals } from "../tabs/proposal-migration";
 import { migrateSharedTabBindings } from "../shared-tab-bindings-migration";
 import ts from "typescript";
 import { Mutex } from "../util/mutex";
@@ -77,6 +78,7 @@ const tabDb = compile<typeof import("../tabs/db")>("../tabs/db", (name) => {
   if (name === "../projection") return { applyEventMutex: mutex };
   if (name === "../ledger-events") return { emitLedgerApplied() {} };
   if (name === "./events") return { emitTabApplied() {} };
+  if (name === "./waiting-tally") return {};
   return dependency(name);
 });
 const db = compile<
@@ -88,6 +90,7 @@ const db = compile<
   (name) => {
     if (name === "./db-tx") return dbTx;
     if (name === "./tabs/db") return tabDb;
+    if (name === "./projection/waiting") return require("../projection/waiting");
     if (name === "./projection") return { applyEventMutex: mutex };
     if (
       [
@@ -139,6 +142,8 @@ const data = compile<typeof import("../export/data")>("../export/data", (name) =
   if (name === "../projection") return { applyEventMutex: mutex };
   if (name === "../calendar") return { getEffectiveCalendar: () => "gregorian" };
   if (name === "../currency") return { getCurrencySymbol: (code: string) => code };
+  if (name === "../currency-catalog") return require("../currency-catalog");
+  if (name === "../metal-weight") return require("../metal-weight");
   if (name === "../jalali") return {};
   if (name === "../money") return require("../money");
   if (name === "./shared-record") return require("../export/shared-record");
@@ -152,6 +157,8 @@ const evidence = compile<typeof import("../export/evidence")>("../export/evidenc
 }));
 const csv = compile<typeof import("../export/csv")>("../export/csv", (name) => {
   if (name === "../i18n") return { tIn: (_locale: string, key: string) => key };
+  if (name === "../export-copy")
+    return compile("../export-copy", () => ({ getLocale: () => "en" }));
   if (name === "./evidence") return evidence;
   if (name === "./shared-record") return require("../export/shared-record");
   if (name === "./data") return { isoDate: String, shamsiDate: String, qamariDate: String };
@@ -166,6 +173,8 @@ const pdfEvidence = compile<{ recordDetailHtml(entry: Entry, locale: string): st
     if (name === "../i18n") return { tIn: (_locale: string, key: string) => key };
     if (name === "./evidence") return evidence;
     if (name === "../colors") return require("../colors");
+    if (name === "../currency-catalog") return require("../currency-catalog");
+    if (name === "../metal-weight") return require("../metal-weight");
     if (name === "./shared-record") return require("../export/shared-record");
     return {};
   },
@@ -188,6 +197,9 @@ async function reset(
     CREATE TABLE entries(id TEXT PRIMARY KEY,vault_id TEXT,relationship_id TEXT,type TEXT,amount_afn NUMERIC,currency TEXT,note TEXT,created_at INTEGER,updated_at INTEGER,deleted_at INTEGER,field_hlcs TEXT,proposed_by_user_id TEXT,accepted_at INTEGER,disputed_at INTEGER,disputed_reason TEXT,settled_at INTEGER);
     CREATE TABLE settlements(id TEXT,vault_id TEXT,relationship_id TEXT,currency TEXT,settled_at_ms INTEGER);
     CREATE TABLE vault_settings(vault_id TEXT,key TEXT,value TEXT);
+    CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
+    CREATE TABLE event_log(vault_id,relationship_id,target_id,event_type,payload_json,
+      server_acked_at,applied_at,rejected_at,tombstone_reason,quarantine_reason);
     CREATE TABLE schema_migrations(name TEXT PRIMARY KEY,applied_at INTEGER);
     INSERT INTO vaults VALUES('vault','AFN','AFN','AFN');
     INSERT INTO users VALUES('person','Customer',NULL,1);
@@ -198,6 +210,7 @@ async function reset(
       ('private-loan','vault','relationship','debt',120,'AFN','First line\nSecond line',400,450,NULL,'{"recorded_at_ms":{"pms":350,"l":0,"did":"fixture"}}',NULL,NULL,NULL,NULL,NULL),
       ('usd-private','vault','relationship','debt',70,'USD','Other currency',50,50,NULL,NULL,NULL,NULL,NULL,NULL,NULL);
     INSERT INTO settlements VALUES('private-chapter','vault','relationship','AFN',200);
+    ALTER TABLE entries ADD COLUMN current_event_id TEXT;
     ALTER TABLE entries ADD COLUMN transfer_id TEXT;
     ALTER TABLE entries ADD COLUMN hawala_id TEXT;
     ALTER TABLE entries ADD COLUMN transfer_side TEXT;
@@ -217,6 +230,7 @@ async function reset(
     store.exec(ddl);
   }
   await migrateSharedTabBindings(sqlite as never);
+  await migrateTabProposals(sqlite as never);
   store.exec("ALTER TABLE tab_entries ADD COLUMN receipt_method TEXT");
   store
     .prepare(
@@ -1027,6 +1041,15 @@ async function main() {
       assert.equal(current[header.indexOf("export.record.recordedBalance")], String(sign * 120));
       assert.equal(current[header.indexOf("export.record.acknowledgedBalance")], "0");
       assert.equal(current[header.indexOf("export.record.status")], "export.record.recorded");
+      for (const change of [
+        { direct_change: { action: "remove" as const, request_id: "remove", replacement: null } },
+        { proposal: { kind: "correction" as const, request_id: "request", requested_by: "a" as const,
+          requester_account_id: "account", waiting_for: "b" as const, local_pending: true,
+          replacement: { amount: "80", direction: "a_to_b" as const, note: null, occurred_at_ms: 1 } } },
+      ]) {
+        const fields = evidence.evidenceCells({ ...rows[0].tab!, ...change }, "en");
+        assert.deepEqual(fields.slice(0, 2), ["export.record.awaitingSync", "export.record.awaitingSync"]);
+      }
       const html = pdfEvidence.recordDetailHtml(rows[0], "en");
       assert.ok(html.includes("export.record.recorded"));
       assert.ok(!html.includes("export.record.reviewer"));

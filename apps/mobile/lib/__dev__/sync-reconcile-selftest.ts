@@ -1,6 +1,7 @@
 // Real reconciliation SQL and control flow against synthetic in-memory SQLite.
 // Never opens a phone database, a real network endpoint or a user backup.
 import assert from "node:assert/strict";
+import { migrateTabProposals } from "../tabs/proposal-migration";
 import { migrateSharedTabBindings } from "../shared-tab-bindings-migration";
 import { readFileSync } from "node:fs";
 import Database from "better-sqlite3";
@@ -40,8 +41,17 @@ function stub(name: string, exports: object): void {
 let jwt: string | null = "synthetic-session";
 let online = true;
 let recoveryChecks = 0;
+let ownerChecks = 0;
 const pulls: string[] = [];
 const pushes: string[] = [];
+const historyChecks: string[][] = [];
+stub("../sync/history-check", {
+  checkPulledHistory: async (_session: unknown, eligible: string[]) => {
+    historyChecks.push(eligible);
+    // An unresponsive optional check must never hold the ordinary sweep.
+    await new Promise(() => {});
+  },
+});
 const registrations: string[] = [];
 const currentPubkey = Buffer.alloc(32, 1).toString("base64");
 const retiredPubkey = Buffer.alloc(32, 2).toString("base64");
@@ -82,6 +92,10 @@ stub("../sync/pull", {
   },
 });
 stub("../recovery", {
+  findMissingVaults: async (_: unknown, listings: unknown) => {
+    assert.deepEqual(listings, []);
+    ownerChecks++;
+  },
   retryPendingVaultRecovery: async () => {
     recoveryChecks++;
     return true;
@@ -165,6 +179,7 @@ async function tabParticipationReconcileTests(): Promise<void> {
     };
     store.exec("CREATE TABLE vaults(id TEXT PRIMARY KEY); INSERT INTO vaults VALUES('vault');");
     await migrateSharedTabBindings(tx as never);
+    await migrateTabProposals(tx as never);
     const dbTx = {
       getDb: async () => tx,
       getAccountIdSync: () => "account",
@@ -179,6 +194,8 @@ async function tabParticipationReconcileTests(): Promise<void> {
       "./errors": require("../tabs/errors"),
       "./wire": require("../tabs/wire"),
       "./history": require("../tabs/history"),
+      "./tally-policy": require("../tabs/tally-policy"),
+      "./waiting-tally": {},
       "./recording-mode": require("../tabs/recording-mode"),
       "./events": { emitTabApplied() {} },
       "../ledger-events": { emitLedgerApplied() {} },
@@ -326,12 +343,15 @@ async function run(): Promise<void> {
       ].sort(),
       "active memberships join the fallback sweep even without a registration stamp",
     );
+    assert.equal(historyChecks.length, 1);
+    assert.ok(historyChecks[0].includes("active") && historyChecks[0].includes("member-inactive"));
     assert.ok(pushes.includes("member-inactive"));
     assert.ok(pushes.includes("member-local-key"));
     assert.ok(pushes.includes("member-retired-key"));
     assert.ok(pushes.includes("member-slow"), "a transient pull failure still allows upload");
     assert.ok(!pushes.includes("member-denied"), "a membership refusal never triggers upload");
     assert.equal(recoveryChecks, 1, "sweep retries books missing after partial sign-in");
+    assert.equal(ownerChecks, 1, "sweep also discovers new owner books from anchor maintenance");
     assert.equal(
       (
         fixture
@@ -352,6 +372,7 @@ async function run(): Promise<void> {
       before,
       "offline and signed-out sweeps make no requests",
     );
+    assert.equal(historyChecks.length, 1, "no repair while offline or signed out");
     console.log(
       "PASS: owned and joined non-active vault fallback, accepted/current-account/revoked/archive gates, registration ownership, per-vault failure, offline and sign-out",
     );

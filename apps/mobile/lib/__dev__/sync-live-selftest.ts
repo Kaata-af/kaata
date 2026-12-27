@@ -145,8 +145,10 @@ const scheduler = load<typeof import("../sync/scheduler")>("../sync/scheduler", 
   },
   "../auth": {
     getSessionJWT: async () => storedJwt,
-    clearLocalSession: async ({ onlyIfJwt }: { onlyIfJwt?: string | null } = {}) => {
-      if (!onlyIfJwt || storedJwt === onlyIfJwt) storedJwt = null;
+    confirmSessionRefusal: async (jwt: string | null) => {
+      if (!jwt || jwt !== storedJwt || sessionUnreadable || signingOut) return false;
+      storedJwt = null;
+      return true;
     },
     captureCurrentSession: async () => {
       if (sessionUnreadable) throw new Error("temporarily locked");
@@ -367,6 +369,7 @@ async function main() {
       void scheduler.syncActiveVaultNow(8_000).then((status) => (late = status));
       await advance(7_000);
       assert.equal(late, undefined);
+      assert.equal(retryRestores, 2, "a hung active pull cannot delay owner book discovery");
       await advance(1_500);
       assert.equal(late, "pending", "a hung cycle releases the spinner without claiming success");
     } finally {

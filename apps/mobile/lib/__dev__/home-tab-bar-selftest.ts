@@ -4,6 +4,14 @@ import { colors } from "../colors";
 import type { KaataUse } from "../kaata-use";
 import { compileUI, flattenStyle, jsx, nodes, uiHooks } from "./ui-fixture";
 
+/** The photo on top, or the letter or icon that stands there alone. */
+const front = (avatar: any) =>
+  avatar.type === "View"
+    ? nodes(avatar)
+        .filter(({ type }) => type === "Image")
+        .at(-1)!
+    : avatar;
+
 const { tIn } = compileUI("../i18n", {
   "expo-localization": { getLocales: () => [] },
   "./db": {},
@@ -100,11 +108,12 @@ function fixture({
   );
   const profile = compileUI("../../components/HomeProfileButton", {
     react: avatarHooks.react,
-    "react/jsx-runtime": { jsx },
+    "react/jsx-runtime": { jsx, jsxs: jsx },
     "react-native": {
       Image: "Image",
       Pressable: "Pressable",
       StyleSheet: { create: (value: unknown) => value },
+      View: "View",
     },
     "@expo/vector-icons": { Ionicons: "Icon" },
     "../lib/colors": { colors },
@@ -244,6 +253,8 @@ function fixture({
   return {
     props,
     retryPhotos: profilePhoto.retryFailedProfilePhotos,
+    photoKnown: (url: string): boolean =>
+      (avatarHooks.render(() => profilePhoto.useProfilePhoto(null, url)) as any).loaded,
     retries,
     HomeNotificationButton,
     homeTabCopy,
@@ -381,7 +392,7 @@ for (const locale of ["en", "fa", "ps"] as const) {
     assert.equal(props.testID, "home-tab-profile");
     assert.equal(props.accessibilityRole, "tab");
     assert.equal(props.accessibilityLabel, "Profile");
-    return props.children;
+    return front(props.children);
   };
   assert.equal(render().props.name, "person-circle-outline");
   assert.equal(render("   ", null).props.size, 32);
@@ -397,6 +408,10 @@ for (const locale of ["en", "fa", "ps"] as const) {
   assert.equal(photo.props.style.width, 32);
   assert.equal(photo.props.style.height, 32);
   assert.equal(photo.props.style.borderRadius, 16);
+  // A photo Home has drawn is known to the profile page before it opens.
+  assert.equal(f.photoKnown(url), false);
+  photo.props.onLoad();
+  assert.equal(f.photoKnown(url), true);
   photo.props.onError();
   assert.equal(render(" سمیرا", url).props.label, "س");
   assert.equal(render(null, url).props.name, "person-circle-outline");
@@ -415,13 +430,35 @@ for (const locale of ["en", "fa", "ps"] as const) {
   [...f.retries][0]();
   const onlineRetry = render("زیبا", updated, gravatar);
   assert.equal(onlineRetry.props.source.cache, "reload");
+  const layers = () =>
+    nodes(f.items().at(-1)!.props.children)
+      .map(({ type }) => type)
+      .filter((type) => type !== "View");
+  assert.deepEqual(
+    layers(),
+    ["Avatar", "Image"],
+    "The letter stays while the photo is tried again",
+  );
   onlineRetry.props.onError();
-  assert.equal(render("زیبا", updated, gravatar).props.source.uri, gravatar);
+  const other = render("زیبا", updated, gravatar);
+  assert.equal(other.props.source.uri, gravatar);
+  other.props.onLoad();
   assert.equal(f.retries.size, 0, "A broken provider cannot cause a retry loop");
   f.retryPhotos();
   const retried = render("زیبا", updated, gravatar);
   assert.equal(retried.props.source.uri, updated);
   assert.equal(retried.props.source.cache, "reload", "Reconnect bypasses a cached failure");
+  assert.deepEqual(layers(), ["Image", "Image"], "And so does the other photo");
+  retried.props.onLoad();
+  render("زیبا", updated, gravatar);
+  assert.deepEqual(layers(), ["Image"]);
+  // Most people have no Gravatar: asking again must not blank their letter.
+  const none = "https://gravatar.com/avatar/" + "b".repeat(64);
+  render("زیبا", null, none).props.onError();
+  assert.equal(render("زیبا", null, none).props.label, "ز");
+  f.retryPhotos();
+  assert.equal(render("زیبا", null, none).props.source.uri, none);
+  assert.deepEqual(layers(), ["Avatar", "Image"]);
   f.items().at(-1)!.props.onPress();
   assert.deepEqual(f.selected, ["profile"]);
   assert.equal(render(null, null).props.name, "person-circle-outline");
@@ -568,7 +605,7 @@ for (const locale of ["en", "fa", "ps"] as const) {
     assert.equal(props["aria-selected"], selected);
     assert.equal(props.children.type, "ProfileGoldRing");
     assert.equal(props.children.props.size, 32);
-    return props.children.props.children;
+    return front(props.children.props.children);
   };
   const preferred = avatar(false);
   assert.equal(preferred.type, "Image");

@@ -16,6 +16,8 @@ async function main() {
       CREATE TABLE entries(id, vault_id, relationship_id, type, amount_afn, currency, note, created_at, is_deleted);
       INSERT INTO entries VALUES('private','shop','contact','debt',25.75,NULL,'Tea',1700000000000,0);
       INSERT INTO entries VALUES('deleted','shop','contact','debt',99,NULL,'Hidden',1700000000000,1);
+      ALTER TABLE entries ADD COLUMN current_event_id TEXT;
+      CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
       CREATE TABLE tab_links(tab_id, relationship_id, vault_id, role, currency, other_label);
       INSERT INTO tab_links VALUES('tab','contact','shop','b','USD','Ahmad');
       CREATE TABLE tab_entries(id, tab_id, direction, amount_minor, note, kind, occurred_at, status, voided_by_entry_id, local_pending);
@@ -29,7 +31,8 @@ async function main() {
       CREATE TABLE book_inventory(id,vault_id,kind,confirmed,pending,event_id);
       CREATE TABLE event_log(event_id,vault_id,rejected_at,server_acked_at);
       CREATE TABLE credit_admission_intents(event_id,vault_id,status);
-      CREATE TABLE tab_outbox(id,vault_id,op);
+      CREATE TABLE tab_outbox(id,vault_id,op,tab_id,payload);
+      INSERT INTO tab_outbox VALUES ('change','shop','proposal','tab','{"entry_id":"shared","direct":"remove"}');
       CREATE TABLE tab_failed_ops(id,vault_id,op);
       INSERT INTO book_inventory VALUES ('sku','shop','product',NULL,
         '{"name":"Flour","sku":"F","category":"Food","unit":"kg","opening_milli":10000,"low_milli":1000,"currency":"AFN","price_minor":5000,"cost_minor":4400,"archived":false}',NULL);
@@ -57,7 +60,7 @@ async function main() {
     assert.match(strFromU8(members["Contacts.csv"]), /احمد.*'\+93700000000.*' =1\+1/);
     assert.match(strFromU8(members["Private tallies.csv"]), /"Gave",25.75,"AFN","Tea"/);
     assert.doesNotMatch(strFromU8(members["Private tallies.csv"]), /Hidden/);
-    assert.match(strFromU8(members["Shared tallies.csv"]), /"Gave",10.75,"USD","Bread"/);
+    assert.match(strFromU8(members["Shared tallies.csv"]), /"Gave",10.75,"USD","Bread","entry","accepted","No","Yes","shared"/);
     assert.match(strFromU8(members["Settlements.csv"]), /"Shared","cleared"/);
     assert.match(strFromU8(members["Tally notes.csv"]), /"Check with Ahmad","5\.00"/);
     assert.match(

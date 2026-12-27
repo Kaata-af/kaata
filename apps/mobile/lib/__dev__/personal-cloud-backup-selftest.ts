@@ -15,6 +15,7 @@ async function main() {
   let failWrite = false;
   let empty = false;
   let uploads = 0;
+  let kaatas = ["one", "two"];
   let downloads = 0;
   let changedDuringConnect = false;
   const meta = new Map<string, string>();
@@ -80,7 +81,7 @@ async function main() {
       },
       withReadablePersonalBackup: async (_session: unknown, work: (file: string, coverage: unknown) => unknown) => {
         if (empty) throw new PersonalBackupError("empty");
-        return work("private archive", { included: 2, skipped: 1, skippedPending: 1 });
+        return work("private archive", { included: 2, skipped: 1, skippedPending: 1, vaults: kaatas });
       },
       restoreDownloadedPersonalBackup: async (session: Parameters<typeof check>[0], download: (file: string) => Promise<void>) => {
         check(session);
@@ -121,13 +122,16 @@ async function main() {
   await settle();
   assert.equal(uploads, 1);
   assert.deepEqual((await cloud.readPersonalCloudBackupStatuses()).googleDrive.coverage, {
-    included: 2, skipped: 1, skippedPending: 1,
+    included: 2, skipped: 1, skippedPending: 1, vaults: ["one", "two"],
   });
+  const confirmed = async (id: string) => (await cloud.readPersonalCloudBackupStatuses())[id].confirmed;
+  assert.deepEqual(await confirmed("googleDrive"), { at: now, vaults: ["one", "two"] });
   const saved = now;
   await cloud.runPersonalCloudBackupIfDue();
   assert.equal(uploads, 1);
 
   revision++;
+  assert.equal((await cloud.readPersonalCloudBackupStatuses()).googleDrive.changed, true);
   now += 16 * 60_000;
   online = false;
   await cloud.runPersonalCloudBackupIfDue();
@@ -147,11 +151,37 @@ async function main() {
   await cloud.enablePersonalCloudBackup("icloudDrive");
   await settle();
   assert.equal((await cloud.readPersonalCloudBackupStatuses()).icloudDrive.pending, true);
+  assert.equal(await confirmed("icloudDrive"), undefined, "a queued copy is not in iCloud yet");
+  const queued = now;
   now += 16 * 60_000;
   pending = false;
   await cloud.runPersonalCloudBackupIfDue();
   assert.equal((await cloud.readPersonalCloudBackupStatuses()).icloudDrive.pending, false);
   assert.equal(uploads, 3);
+  assert.deepEqual(await confirmed("icloudDrive"), { at: queued, vaults: ["one", "two"] });
+  // iCloud keeps that file until a newer one has arrived.
+  pending = true;
+  kaatas = ["one", "two", "three"];
+  await cloud.backUpToPersonalCloudNow("icloudDrive");
+  assert.equal((await cloud.readPersonalCloudBackupStatuses()).icloudDrive.savedAt, now);
+  assert.deepEqual(await confirmed("icloudDrive"), { at: queued, vaults: ["one", "two"] });
+  const newer = now;
+  now += 16 * 60_000;
+  pending = false;
+  await cloud.runPersonalCloudBackupIfDue();
+  assert.deepEqual(await confirmed("icloudDrive"), { at: newer, vaults: kaatas });
+  // What an earlier version wrote down still counts, unless it was only queued.
+  const [name, raw] = [...meta].find(([key]) => /^personal_cloud_backup:/.test(key))!;
+  const old = JSON.parse(raw);
+  for (const drive of Object.values<any>(old)) {
+    delete drive.confirmed;
+    delete drive.coverage.vaults;
+  }
+  old.icloudDrive.pending = true;
+  meta.set(name, JSON.stringify(old));
+  assert.deepEqual(await confirmed("googleDrive"), { at: old.googleDrive.savedAt, vaults: undefined });
+  assert.equal(await confirmed("icloudDrive"), undefined);
+  uploads = 3;
 
   // Another phone can read the latest copy without consenting to automatic uploads.
   install = "new-phone";

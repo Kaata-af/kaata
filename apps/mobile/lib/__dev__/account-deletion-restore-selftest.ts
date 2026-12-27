@@ -1,5 +1,6 @@
 import { onboardingJSX, onboardingMock } from "./onboarding-fixture";
 import assert from "node:assert/strict";
+import Database from "better-sqlite3";
 import { hasGoldSignInReturn, rememberGoldSignInReturn } from "../sign-in-destination";
 import { compileUI, deferred, nodes, settleUI, uiHooks } from "./ui-fixture";
 
@@ -24,6 +25,9 @@ function restoreFixture(marker = "account-a", options: Options = {}) {
     toasts: { message: string; kind: string }[] = [],
     writes: [string, string][] = [];
   const backHandlers = new Set<() => boolean>();
+  const appHandlers = new Set<(state: string) => void>();
+  const timers = new Map<() => void, number>();
+  let offline = false;
   let recoveries = 0,
     listings = 0;
   const strictRecoveries: boolean[] = [];
@@ -52,6 +56,18 @@ function restoreFixture(marker = "account-a", options: Options = {}) {
   class RestoreTimeoutError extends Error {}
   class SessionChangedError extends Error {}
   const Screen = compileUI("../../app/onboarding/restore", {
+    "expo-network": {
+      useNetworkState: () => ({ isConnected: !offline, isInternetReachable: !offline }),
+    },
+    // The query itself is checked against a real database below.
+    "../../lib/restore-resume": {
+      readRestoreResumeState: async (id: string) =>
+        meta.get("account_id") === id && meta.get(requiredKey) === id
+          ? (["downloading", "applying"].find((state) =>
+              [...meta].some(([key, value]) => key.startsWith("vault_restore:") && value === state),
+            ) ?? null)
+          : null,
+    },
     "react/jsx-runtime": { jsx: onboardingJSX, jsxs: onboardingJSX, Fragment: "Fragment" },
     react: hooks.react,
     "expo-router": {
@@ -69,6 +85,12 @@ function restoreFixture(marker = "account-a", options: Options = {}) {
         addEventListener: (_event: string, handler: () => boolean) => {
           backHandlers.add(handler);
           return { remove: () => backHandlers.delete(handler) };
+        },
+      },
+      AppState: {
+        addEventListener: (_event: string, handler: (state: string) => void) => {
+          appHandlers.add(handler);
+          return { remove: () => appHandlers.delete(handler) };
         },
       },
       ActivityIndicator: "Spinner",
@@ -155,6 +177,12 @@ function restoreFixture(marker = "account-a", options: Options = {}) {
         ];
       },
     },
+  }, {
+    setTimeout: (work: () => void, wait: number) => {
+      timers.set(work, wait);
+      return work;
+    },
+    clearTimeout: (work: () => void) => timers.delete(work),
   }).default;
   const render = () => hooks.render(() => Screen());
   render();
@@ -165,6 +193,8 @@ function restoreFixture(marker = "account-a", options: Options = {}) {
     toasts,
     writes,
     backHandlers,
+    appHandlers,
+    timers,
     render,
     strictRecoveries,
     archivedRecoveries,
@@ -184,6 +214,18 @@ function restoreFixture(marker = "account-a", options: Options = {}) {
     switchAccount: (id: string) => {
       meta.set("account_id", id);
       generation++;
+    },
+    listing: (value: Options["listing"]) => {
+      options.listing = value;
+    },
+    network: (on: boolean) => {
+      offline = !on;
+      render();
+    },
+    runTimer: () => {
+      const [work] = timers.keys();
+      timers.delete(work);
+      work();
     },
     focus: (value: boolean) => {
       focused = value;
@@ -210,6 +252,163 @@ function assertNoBypass(f: ReturnType<typeof restoreFixture>) {
   ]) {
     assert.equal(button(f, label), undefined, label);
   }
+}
+
+/** A first restore that waits says so calmly, and goes on by itself. */
+async function waitingRestore() {
+  const meta = { [requiredKey]: "account-a", "vault_restore:only": "downloading" };
+  const text = (f: ReturnType<typeof restoreFixture>, key: string) =>
+    nodes(f.hooks.tree).some((node) => node.type === "Text" && node.props.children === key);
+  const calm = (f: ReturnType<typeof restoreFixture>, busy = false) => {
+    assert.ok(text(f, "onboardingRestore.resumeTitle"));
+    assert.ok(text(f, "onboardingRestore.resumeBody"));
+    assert.ok(!text(f, "onboardingRestore.errorTitle"));
+    assertNoBypass(f);
+    const buttons = nodes(f.hooks.tree).filter((node) => node.type === "Button");
+    assert.deepEqual(
+      buttons.map((node) => node.props.label),
+      ["onboardingRestore.tryAgain"],
+      "one button only",
+    );
+    assert.equal(buttons[0].props.loading, busy);
+  };
+
+  for (const state of ["downloading", "applying"]) {
+    const f = restoreFixture("", {
+      listing: "offline",
+      meta: { ...meta, "vault_restore:only": state },
+    });
+    f.network(false);
+    await f.flush();
+    calm(f);
+    assert.equal(f.timers.size, 0, "nothing is tried without internet");
+    const before = f.listings;
+    button(f, "onboardingRestore.tryAgain").props.onPress();
+    f.render();
+    calm(f, true);
+    await f.flush();
+    calm(f);
+    assert.equal(f.listings, before + 1);
+    [...f.appHandlers].forEach((handler) => handler("background"));
+    await f.flush();
+    assert.equal(f.listings, before + 1);
+    [...f.appHandlers].forEach((handler) => handler("active"));
+    await f.flush();
+    assert.equal(f.listings, before + 2, "opening the app again goes on");
+
+    f.network(true);
+    assert.deepEqual([...f.timers.values()], [0], "internet back: at once");
+    f.runTimer();
+    f.render();
+    calm(f, true);
+    await f.flush();
+    calm(f);
+    assert.deepEqual([...f.timers.values()], [30_000], "the server was away: a little later");
+    f.listing(undefined);
+    f.runTimer();
+    const rest = deferred<any>();
+    f.gate(rest.promise);
+    await f.flush();
+    assert.ok(button(f, "normal-progress"), "the progress follows once it moves");
+    assert.equal(f.timers.size, 0);
+    rest.resolve({ recovered: ["kaata-a", "kaata-b"], failed: [] });
+    await f.flush();
+    assert.deepEqual(f.routes, ["/"]);
+    f.hooks.unmount();
+    assert.equal(f.appHandlers.size, 0);
+  }
+
+  // Interrupted for the first time while this screen is open.
+  for (const cut of ["incomplete", "thrown"]) {
+    const f = restoreFixture("", { noSelf: true });
+    const job = deferred<any>();
+    f.gate(job.promise);
+    await f.flush();
+    f.meta.set("vault_restore:only", "downloading");
+    if (cut === "thrown") job.reject(new Error("Connection lost"));
+    else job.resolve({ recovered: [], failed: [{ vaultId: "kaata-a", reason: "timeout" }] });
+    await f.flush();
+    calm(f);
+    assert.deepEqual(f.routes, []);
+    assert.equal([...f.backHandlers][0](), true);
+    await f.flush();
+    assert.deepEqual(f.routes, ["/onboarding/auth"], "Back still works");
+    f.hooks.unmount();
+  }
+
+  // The most common cut: the very first piece never arrived, so nothing on the
+  // phone tells that a restore had begun.
+  for (const how of ["offline", "slow"]) {
+    const f = restoreFixture("", { noSelf: true });
+    const job = deferred<any>();
+    f.gate(job.promise);
+    await f.flush();
+    if (how === "offline") f.network(false);
+    job.resolve({
+      recovered: [],
+      failed: [{ vaultId: "kaata-a", error: how === "slow" ? "restore_timeout" : "Unknown" }],
+    });
+    await f.flush();
+    calm(f);
+    f.listing("offline");
+    button(f, "onboardingRestore.tryAgain").props.onPress();
+    await f.flush();
+    calm(f);
+    f.listing(undefined);
+    f.gate(null);
+    f.network(true);
+    f.runTimer();
+    await f.flush();
+    assert.deepEqual(f.routes, ["/"], "and it goes on by itself");
+    f.hooks.unmount();
+  }
+  // Internet can't help a kaata the server refuses. That stays an error.
+  const refused = restoreFixture("", { noSelf: true });
+  const answer = deferred<any>();
+  refused.gate(answer.promise);
+  await refused.flush();
+  answer.resolve({
+    recovered: [],
+    failed: [{ vaultId: "kaata-a", error: "restore_fetch_failed:403" }],
+  });
+  await refused.flush();
+  assert.ok(text(refused, "onboardingRestore.errorTitle"));
+  assert.ok(button(refused, "onboardingRestore.tryAgain"));
+  assert.equal(refused.timers.size, 0);
+  refused.hooks.unmount();
+  // Nor is anything promised before a kaata was found.
+  const nothing = restoreFixture("", { noSelf: true, listing: "offline" });
+  nothing.network(false);
+  await nothing.flush();
+  assert.ok(text(nothing, "onboardingRestore.errorTitle"));
+  nothing.hooks.unmount();
+
+  // Internet alone can't help an expired sign-in, and another account's
+  // unfinished kaata says nothing about this one.
+  const expired = restoreFixture("", { listing: "expired", meta });
+  await expired.flush();
+  assert.ok(text(expired, "onboardingRestore.errorTitle"));
+  assert.ok(button(expired, "onboardingRestore.signInAgain"));
+  assert.equal(expired.timers.size, 0);
+  expired.hooks.unmount();
+  const others = restoreFixture("", {
+    listing: "offline",
+    meta: { ...meta, [requiredKey]: "account-b" },
+  });
+  await others.flush();
+  assert.ok(text(others, "onboardingRestore.errorTitle"));
+  assert.ok(button(others, "onboardingRestore.startFresh"));
+  assert.equal(others.timers.size, 0);
+  others.hooks.unmount();
+  const switched = restoreFixture("", { listing: "offline", meta });
+  await switched.flush();
+  calm(switched);
+  switched.switchAccount("account-b");
+  switched.listing(undefined);
+  button(switched, "onboardingRestore.tryAgain").props.onPress();
+  await switched.flush();
+  assert.ok(button(switched, "onboardingRestore.fresh.title"), "a new account gets its own choice");
+  switched.hooks.unmount();
 }
 
 async function freshRestore() {
@@ -297,6 +496,39 @@ async function freshRestore() {
   assert.deepEqual(offline.routes, [], "a failed listing is not proof there are no Kaatas");
   offline.hooks.unmount();
 
+  // The first page created a profile and a hidden shell before the process
+  // died. A new screen must keep the required marker even with a local self.
+  const resumedOffline = restoreFixture("", {
+    listing: "offline",
+    meta: { [requiredKey]: "account-a", "vault_restore:only": "downloading" },
+  });
+  await resumedOffline.flush();
+  assertNoBypass(resumedOffline);
+  assert.equal(resumedOffline.recoveries, 0);
+  assert.deepEqual(resumedOffline.routes, []);
+  assert.deepEqual(resumedOffline.writes, []);
+  assert.ok(button(resumedOffline, "onboardingRestore.tryAgain"));
+  assert.equal(resumedOffline.meta.has("active_vault_id"), false);
+  const db = new Database(":memory:");
+  db.exec(`CREATE TABLE vaults(id TEXT PRIMARY KEY,archived_at INTEGER);
+           INSERT INTO vaults VALUES('only',NULL);
+           CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);`);
+  for (const [key, value] of resumedOffline.meta)
+    db.prepare("INSERT INTO app_meta VALUES(?,?)").run(key, value);
+  const resume = compileUI("../restore-resume", {
+    "./db-tx": { getDb: async () => ({
+      getFirstAsync: async (query: string, ...args: unknown[]) => db.prepare(query).get(...args),
+    }) },
+  }) as typeof import("../restore-resume");
+  assert.equal(await resume.readRestoreResumeState("account-a"), "downloading");
+  assert.equal(await resume.readRestoreResumeState("account-b"), null);
+  db.exec("UPDATE app_meta SET value='applying' WHERE key='vault_restore:only'");
+  assert.equal(await resume.readRestoreResumeState("account-a"), "applying");
+  db.exec("DELETE FROM app_meta WHERE key='onboarding_restore_account'");
+  assert.equal(await resume.readRestoreResumeState("account-a"), null);
+  db.close();
+  resumedOffline.hooks.unmount();
+
   for (const listing of ["empty", "archived"] as const) {
     const empty = restoreFixture("", {
       noSelf: true,
@@ -380,6 +612,7 @@ async function restoreDestinations() {
 
 async function main() {
   await freshRestore();
+  await waitingRestore();
   await restoreDestinations();
   const normal = restoreFixture(),
     finished = deferred<any>();

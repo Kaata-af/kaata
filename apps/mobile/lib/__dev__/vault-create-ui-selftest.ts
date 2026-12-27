@@ -505,6 +505,7 @@ async function main() {
     );
     assert.deepEqual(f.routes, ["/"]);
     assert.equal(f.toasts.at(-1)?.[1], "success");
+    assert.match(String(f.toasts.at(-1)?.[0]), /\u2068New shop\u2069/, "the shop name has its own reading direction");
     assert.equal(
       f.registrations.length,
       account ? 1 : 0,

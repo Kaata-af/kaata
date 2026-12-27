@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
+import { migrateTabProposals } from "../tabs/proposal-migration";
 import { migrateSharedTabBindings } from "../shared-tab-bindings-migration";
 import ts from "typescript";
 import type { TabLink, TabResponse, WireEntry, WireTab } from "../tabs/types";
@@ -91,13 +92,21 @@ const sqlite = {
 };
 const dbTx = {
   getDb: async () => sqlite,
+  getAppMetaInTx: async (db: typeof sqlite, key: string) =>
+    (await db.getFirstAsync("SELECT value FROM app_meta WHERE key=?", key) as { value: string } | null)?.value ?? null,
   getAccountIdSync: () => accountId,
   getActiveVaultIdSyncMaybe: () => activeVault,
   setActiveVaultId: async (id: string) => {
     activeVault = id;
   },
 };
-const tabsDb = compile<typeof import("../tabs/db")>("../tabs/db", (name) => {
+const customRolePolicy = compile<typeof import("../vault-custom-role-policy")>("../vault-custom-role-policy", (name) => {
+  if (name === "./db-tx") return dbTx;
+  if (name === "./vault-roles") return require("../vault-roles");
+  throw new Error(`Unexpected custom role dependency ${name}`);
+});
+const tabsDb = compile<typeof import("../tabs/db")>("../tabs/db", function tabDependency(name): unknown {
+  if (name === "./waiting-tally") return compile("../tabs/waiting-tally", tabDependency);
   if (name === "../db-tx") return dbTx;
   if (name === "../projection")
     return { applyEventMutex: { runExclusive: (run: () => unknown) => run() } };
@@ -153,6 +162,7 @@ const flows = compile<typeof import("../tabs/link")>("../tabs/link", (name) => {
         return role;
       },
     };
+  if (name === "../vault-custom-role-policy") return customRolePolicy;
   if (name === "../credit-admission") return { hardLimitApplies: async () => false };
   if (name === "../receipt-method") return require("../receipt-method");
   if (name === "../entry-date") return require("../entry-date");
@@ -265,7 +275,8 @@ function ddl(marker: string) {
 async function reset() {
   fixture?.close();
   fixture = new Database(":memory:");
-  fixture.exec(`CREATE TABLE vaults(id TEXT PRIMARY KEY,currency TEXT);
+  fixture.exec(`CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
+    CREATE TABLE vaults(id TEXT PRIMARY KEY,currency TEXT);
     CREATE TABLE users(id TEXT PRIMARY KEY,display_name TEXT,is_local_self INTEGER);
     INSERT INTO users VALUES('self','Synthetic writer',1);
     CREATE TABLE relationships(id TEXT PRIMARY KEY,vault_id TEXT,user_b_id TEXT,archived_at INTEGER,created_at INTEGER);
@@ -281,6 +292,7 @@ async function reset() {
   ])
     fixture.exec(ddl(marker));
   await migrateSharedTabBindings(sqlite as never);
+  await migrateTabProposals(sqlite as never);
   fixture.exec("ALTER TABLE tab_entries ADD COLUMN receipt_method TEXT");
   jwt = "fixture-jwt";
   accountId = "account";

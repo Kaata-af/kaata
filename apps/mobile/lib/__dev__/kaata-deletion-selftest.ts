@@ -1,6 +1,6 @@
 // Deleting a kaata and restoring it within 30 days: the real list query, the
-// real router, the real page and the switcher's three dots, against synthetic
-// in-memory SQLite.
+// real router, the real page and the kaata switcher, against synthetic in-memory
+// SQLite.
 import assert from "node:assert/strict";
 import Database from "better-sqlite3";
 import * as deletion from "../kaata-deletion";
@@ -10,6 +10,7 @@ const DAY = 86_400_000;
 const now = Date.now();
 const store = new Database(":memory:");
 store.exec(`
+  CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
   CREATE TABLE vaults(id TEXT PRIMARY KEY,name TEXT,currency TEXT,archived_at INTEGER,updated_at INTEGER,
     registered_with_server_at INTEGER,vault_trust_anchor_pubkey TEXT);
   CREATE TABLE vault_members_mirror(vault_id TEXT,account_id TEXT,role TEXT,revoked_at INTEGER);
@@ -39,8 +40,11 @@ member.run("transferred-away", "my-phone", "editor");
 // The kaata whose role can't be read, and a read that waits.
 let unreadable = "";
 let gate: Promise<void> | null = null;
+let customReads = 0, batches = 0;
 const sqlite = {
   getAllAsync: async (sql: string, ...args: unknown[]) => {
+    if (sql.includes("FROM app_meta WHERE key IN")) customReads++;
+    if (sql.includes("FROM vault_members_mirror") && sql.includes("vault_id IN")) batches++;
     if (unreadable && args[0] === unreadable) throw new Error("locked");
     const rows = store.prepare(sql).all(...args);
     await gate;
@@ -96,6 +100,7 @@ const db = compileUI(
     "./tabs/db": {},
     "./tabs/direction": require("../tabs/direction"),
     "./tabs/history": require("../tabs/history"),
+    "./projection/waiting": require("../projection/waiting"),
     "./tabs/errors": {},
   },
   { __DEV__: false },
@@ -153,6 +158,10 @@ const text = (node: any): string =>
         : "";
 
 async function main() {
+  store.prepare("INSERT INTO app_meta VALUES('vault_restore:open','downloading')").run();
+  assert.equal((await db.listActiveVaults()).some((v) => v.id === "open"), false);
+  store.prepare("DELETE FROM app_meta WHERE key='vault_restore:open'").run();
+  assert.equal((await db.listActiveVaults()).some((v) => v.id === "open"), true);
   // Days count down, today included, and the server's cutoff is the same 30.
   const left = (passed: number) => deletion.restoreDaysLeft(now, now + passed);
   assert.deepEqual([left(0), left(DAY), left(30 * DAY - 1), left(30 * DAY)], [30, 29, 1, 0]);
@@ -273,6 +282,7 @@ const says = (key: string, vars: object = {}) => [key, ...Object.values(vars)].j
 const books = (...ids: string[]) => {
   store.exec("DELETE FROM vaults; DELETE FROM vault_members_mirror");
   roles.clear();
+  store.exec("DELETE FROM app_meta WHERE key LIKE 'vault_custom_role:%'");
   calls.length = 0;
   openId = ids[0] ?? null;
   for (const id of ids) {
@@ -290,54 +300,103 @@ const archivedAt = (id: string) =>
   (store.prepare("SELECT archived_at at FROM vaults WHERE id=?").get(id) as { at: number | null })
     .at;
 
-// The three dots beside every kaata, over the real roles, router and queries.
+// The switcher: the three dots and what they open, over the real rights, roles,
+// router and queries. One window from start to end.
 async function checkSwitcher() {
   const ui = uiHooks();
+  const react = { ...ui.react, memo: (component: unknown) => component };
+  const policy = compileUI("../vault-custom-role-policy", {
+    "./db-tx": dbTx,
+    "./vault-roles": require("../vault-roles"),
+  });
   const roleReader = compileUI("../use-vault-role", {
     "expo-router": {},
-    react: ui.react,
+    react,
     "react-native": {},
     "./db-tx": dbTx,
     "./effective-account": { resolveAccountIdCandidates: async (id: string | null) => [id] },
+    "./keep-same": require("../keep-same"),
     "./ledger-events": {},
-    "./projection/role-gate": {},
+    "./projection/role-gate": { invalidateRoleGateCache() {} },
     "./tally-note-policy": {},
     "./vault-roles": require("../vault-roles"),
     "./vault-custom-role-policy": {},
   }) as typeof import("../use-vault-role");
-  const toasts: string[] = [];
+  const rightsReader = compileUI(
+    "../use-kaata-rights",
+    {
+      react,
+      "./db": db,
+      "./db-tx": dbTx,
+      "./use-vault-role": roleReader,
+      "./vault-custom-role-policy": policy,
+      "./vault-roles": require("../vault-roles"),
+    },
+    { __DEV__: false },
+  );
+  type ToastPush = { message: string; kind: string; action?: { label: string; run: () => void } };
+  const toasts: ToastPush[] = [];
+  const said = () => toasts.splice(0).map((toast) => toast.message);
   const synced: string[] = [];
   const edited: string[] = [];
   const picked: string[] = [];
+  let added = 0;
   // The kaata that was open each time Home was asked to read again.
   const reloads: (string | null)[] = [];
-  let timers: (() => void)[] = [];
+  const timers = new Map<number, () => void>();
+  let timerId = 0;
+  const runTimers = () => {
+    const due = [...timers.values()];
+    timers.clear();
+    due.forEach((run) => run());
+  };
+  let clock = now;
+  let binding = 1;
   let rtl = false;
+  let screen = { width: 390, fontScale: 1 };
+  // A window that stays until the busy phone has taken it away.
+  let windowStays = false;
+  const scrolls: number[] = [];
   const Picker = compileUI(
     "../../components/VaultPickerSheet",
     {
-      react: ui.react,
+      react,
       "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
       "react-native": {
+        AccessibilityInfo: { announceForAccessibility() {} },
         Animated: { View: "Animated.View" },
         Pressable: "Pressable",
         ScrollView: "ScrollView",
         StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1, absoluteFill: {} },
         Text: "Text",
         View: "View",
+        useWindowDimensions: () => screen,
       },
       "@expo/vector-icons": { Ionicons: "Ionicons" },
       "./ProtectedModal": { ProtectedModal: "ProtectedModal" },
-      "./BottomSheet": { BottomSheet: "BottomSheet" },
-      "./ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
-      "./SheetBackdrop": { SheetBackdrop: "SheetBackdrop" },
+      "./ConfirmDialog": { DESTRUCTIVE_ARM_MS: 350 },
+      "./LoadingIndicator": { LoadingIndicator: "LoadingIndicator" },
+      "./SheetBackdrop": {
+        SheetBackdrop: "SheetBackdrop",
+        useSheetMotionPreference: () => false,
+      },
       "./SheetHandle": { SheetHandle: "SheetHandle" },
       "./SheetSurface": { SheetSurface: "SheetSurface" },
-      "./Toast": { useToast: () => ({ push: (text: string) => toasts.push(text) }) },
-      "../lib/use-overlay-animation": {
-        useOverlayAnimation: (visible: boolean) => ({ rendered: visible }),
+      "./Toast": {
+        useToast: () => ({
+          push: (message: string, kind: string, action?: ToastPush["action"]) =>
+            toasts.push({ message, kind, action }),
+        }),
       },
-      "../lib/use-sheet-drag": { useSheetDrag: () => ({}) },
+      "../lib/use-overlay-animation": {
+        useOverlayAnimation: (visible: boolean) => ({ rendered: visible || windowStays }),
+      },
+      "../lib/use-sheet-drag": {
+        useSheetDrag: (_visible: boolean, _position: unknown, dismiss: () => void) => ({
+          dismiss,
+          scrollProps: { ref() {}, onScroll() {} },
+        }),
+      },
       "../lib/colors": require("../colors"),
       "../lib/currency": { getCurrencyLabel: (code: string) => code },
       "../lib/db": db,
@@ -349,7 +408,6 @@ async function checkSwitcher() {
         trackingSafe: () => null,
         useIsRTL: () => rtl,
       },
-      "../lib/fonts": { fonts: {} },
       "../lib/i18n": { t: says },
       "../lib/kaata-deletion": deletion,
       "../lib/sync": {
@@ -358,34 +416,36 @@ async function checkSwitcher() {
           throw new Error("offline");
         },
       },
-      "../lib/tokens": { icon: { row: 22 }, radius: {}, ROW_MIN: 52 },
-      "../lib/use-vault-role": roleReader,
-      "../lib/vault-custom-role-policy": compileUI("../vault-custom-role-policy", {
-        "./db-tx": dbTx,
-        "./vault-roles": require("../vault-roles"),
+      "../lib/tokens": compileUI("../tokens", {
+        "./fonts": {
+          fonts: {},
+          sansLineHeight: (_size: number, height: number) => height,
+          monoLineHeight: (_size: number, height: number) => height,
+        },
       }),
-      "../lib/vault-roles": require("../vault-roles"),
+      "../lib/auth": { getSessionBindingVersion: () => binding },
+      "../lib/use-kaata-rights": rightsReader,
       "../lib/vault-router": router,
     },
     {
       __DEV__: false,
-      setTimeout: (run: () => void, ms: number) => {
-        assert.equal(ms, 220, "the next sheet waits until this one has closed");
-        return timers.push(run);
+      Date: { now: () => clock },
+      setTimeout: (run: () => void) => {
+        timers.set(++timerId, run);
+        return timerId;
       },
-      clearTimeout: () => {
-        timers = [];
-      },
+      clearTimeout: (id: number) => timers.delete(id),
     },
   ).VaultPickerSheet as typeof import("../../components/VaultPickerSheet").VaultPickerSheet;
   const props = {
     visible: false,
+    prepared: null as import("../use-kaata-rights").PreparedRights | null,
     activeVaultId: null as string | null,
     accountId: "me" as string | null,
     vaults: [] as Awaited<ReturnType<typeof db.listActiveVaults>>,
     deleted: [] as Awaited<ReturnType<typeof db.listRestorableVaults>>,
     onSelectVault: (id: string) => void picked.push(id),
-    onAddVault() {},
+    onAddVault: () => void added++,
     onEdit: (id: string) => void edited.push(id),
     onChanged: () => void reloads.push(openId),
     onDismiss: () => {
@@ -399,206 +459,544 @@ async function checkSwitcher() {
       ui.render();
     }
   };
-  const open = async () => {
+  // Home has read its kaatas, and the switcher is still closed.
+  const home = async () => {
     props.visible = false;
     ui.render();
+    runTimers();
     props.vaults = await db.listActiveVaults();
     props.deleted = await db.listRestorableVaults();
     props.activeVaultId = openId;
+    ui.render();
+    await settle();
+  };
+  const show = () => {
+    clock += 1000;
     props.visible = true;
     ui.render();
-    await settle();
   };
-  const rows = () =>
-    nodes(ui.tree)
-      .filter((node) => typeof node.type === "function")
-      .map((node) => node.type(node.props));
+  const open = async () => {
+    await home();
+    show();
+  };
+  // The rows as they are drawn, without the one part that has its own hooks.
+  const drawn = (node: any): any[] =>
+    Array.isArray(node)
+      ? node.flatMap(drawn)
+      : !node || typeof node !== "object"
+        ? []
+        : typeof node.type === "function" && node.type.name !== "Appear"
+          ? drawn(node.type(node.props))
+          : [node, ...drawn(node.props?.children)];
+  const all = () => drawn(ui.tree);
   const button = (label: string) =>
-    rows()
-      .flatMap(nodes)
-      .find((node) => node.type === "Pressable" && node.props.accessibilityLabel === label);
+    all().find((node) => node.type === "Pressable" && node.props.accessibilityLabel === label);
+  const labels = () =>
+    all()
+      .filter((node) => node.type === "Pressable")
+      .map((node) => node.props.accessibilityLabel);
+  const shows = (words: string) =>
+    all().some((node) => node.type === "Text" && node.props.children === words);
   const dots = (name: string) => button("menu.allKaatas.options " + name);
-  const only = (type: string) => nodes(ui.tree).find((node) => node.type === type)!.props;
-  const menu = async (name: string) => {
-    only("BottomSheet").onDismiss();
-    await open();
-    dots(name)!.props.onPress();
+  // A press that starts now, as a finger does.
+  const press = (label: string) => {
+    const target = button(label);
+    assert.ok(target, `no button ${label} in ${labels().join(" | ")}`);
+    assert.ok(!target.props.disabled, label + " is off");
+    target.props.onPressIn?.();
+    target.props.onPress();
     ui.render();
-    assert.equal(props.visible, false);
-    assert.equal(only("BottomSheet").visible, false, "the menu waits for the switcher to close");
-    timers.splice(0).forEach((run) => run());
-    ui.render();
-    assert.equal(only("BottomSheet").visible, true);
-    assert.equal(only("BottomSheet").title, name);
-    return only("BottomSheet").actions.map((action: { label: string }) => action.label);
   };
-  const choose = async (label: string) => {
-    const { actions, onDismiss } = only("BottomSheet");
-    onDismiss();
-    actions.find((action: { label: string }) => action.label === label).onPress();
-    await settle();
-    assert.equal(only("BottomSheet").visible, false);
-  };
+  const read = () => (clock += 1000);
   const EDIT = "person.sheet.edit";
   const DELETE = "vaultSettings.confirm.archive.cta";
   const RESTORE = "vaultArchived.restoreButton";
+  const OPTIONS = "menu.allKaatas.options ";
+  const HINT = "menu.allKaatas.deleteHint";
+  const OWNER_ONLY = "menu.allKaatas.deleteOwnerOnly";
+  const question = (name: string) => shows("vaultSettings.confirm.archive.titleNamed " + name);
+  const oneWindow = () =>
+    assert.equal(all().filter((node) => node.type === "ProtectedModal").length, 1);
+  const menuOf = (name: string) =>
+    labels().filter((label) => label === `${EDIT}, ${name}` || label === `${DELETE}, ${name}`);
+  const ask = async (name: string) => {
+    await open();
+    press(OPTIONS + name);
+    read();
+    press(`${DELETE}, ${name}`);
+    assert.ok(question(name));
+    read();
+  };
+
+  const many = Array.from({length: 30}, (_, i) => "Manager" + i);
+  books(...many);
+  for (const id of many) roleIn(id, "manager");
+  props.vaults = await db.listActiveVaults();
+  const ids = props.vaults.map(v => v.id);
+  const slowFirst = deferred<void>();
+  gate = slowFirst.promise;
+  batches = customReads = 0;
+  props.prepared = rightsReader.prepareKaataRights(null, ids, "me");
+  assert.equal(rightsReader.prepareKaataRights(props.prepared, ids, "me"), props.prepared);
+  show();
+  assert.equal(ui.tree, null, "No incomplete native window while the first rights read is running");
+  await settleUI();
+  gate = null;
+  slowFirst.resolve();
+  await settle();
+  oneWindow();
+  assert.equal(labels().filter(label => label?.startsWith(OPTIONS)).length, 30);
+  assert.deepEqual([batches, customReads], [1, 1]);
+  props.prepared = null;
+  books("Open");
+  kaata("expiring", 29.99);
+  kaata("local", 31, false);
+  await open();
+  assert.ok(button(RESTORE + ", expiring"));
+  const priorClock = clock;
+  clock += DAY;
+  runTimers();
+  ui.render();
+  assert.equal(button(RESTORE + ", expiring"), undefined);
+  assert.ok(button(RESTORE + ", local"));
+  clock = priorClock;
 
   // An owner edits and deletes, a manager edits, everybody else has no dots.
-  books("Own", "Managed", "Staff", "Edited", "Viewed", "Limited", "Broken");
+  // They are there in the first frame, without waiting for anything.
+  books("Own", "Managed", "Staff", "Edited", "Viewed", "Limited");
   roleIn("Managed", "manager");
   roleIn("Staff", "manager");
   roles.set(
     "vault_custom_role:Staff:me",
     JSON.stringify({ id: "r", name: "Helper", base_role: "manager", permissions: [] }),
   );
+  for (const [key, value] of roles) store.prepare("INSERT INTO app_meta VALUES(?,?)").run(key, value);
   roleIn("Edited", "editor");
   roleIn("Viewed", "viewer");
   limited = "Limited";
-  unreadable = "Broken";
-  assert.deepEqual(await menu("Own"), [EDIT, DELETE]);
-  assert.deepEqual(await menu("Managed"), [EDIT]);
-  await open();
-  for (const name of ["Staff", "Edited", "Viewed", "Broken"]) {
-    assert.ok(button(name + ", AFN"), name + " can still be opened");
-    assert.equal(dots(name), undefined, name);
-  }
+  await home();
   // Home adds the limited ones to the list itself.
   props.vaults = [...props.vaults, { ...props.vaults[0], id: "Limited", name: "Limited" }];
   await settle();
-  assert.ok(button("Limited, AFN"));
-  assert.equal(dots("Limited"), undefined);
-  unreadable = limited = "";
+  gate = new Promise(() => {});
+  show();
+  oneWindow();
+  assert.deepEqual(
+    labels().filter((label) => label?.startsWith(OPTIONS)),
+    [OPTIONS + "Managed", OPTIONS + "Own"],
+    "the dots are part of the first frame, also while a new read hangs",
+  );
+  for (const name of ["Staff", "Edited", "Viewed", "Limited"])
+    assert.ok(button(name + ", AFN"), name + " can still be opened");
+  gate = null;
+  limited = "";
 
-  // The dots are their own button: 44 or wider, on the far side of the row, and
-  // a tap on them opens nothing else.
-  for (rtl of [false, true]) {
-    await open();
-    const row = rows().find((node) =>
-      nodes(node).some((n) => n.props.accessibilityLabel === "menu.allKaatas.options Own"),
-    )!;
-    assert.equal(flattenStyle(row.props.style).flexDirection, rtl ? "row-reverse" : "row");
-    const buttons = nodes(row).filter((node) => node.type === "Pressable");
-    assert.equal(buttons.length, 2);
-    assert.equal(buttons[1].props.accessibilityRole, "button");
-    assert.equal(buttons[1].props.hitSlop, undefined);
-    assert.ok(flattenStyle(buttons[1].props.style({ pressed: false })).width >= 44);
-  }
+  // One tap opens the row in place, in the same window, and one row at a time.
+  await open();
+  assert.deepEqual(menuOf("Own"), []);
+  press(OPTIONS + "Own");
+  oneWindow();
+  assert.equal(props.visible, true, "the switcher stays");
+  assert.deepEqual(menuOf("Own"), [`${EDIT}, Own`, `${DELETE}, Own`], "Edit first, Delete last");
+  assert.equal(dots("Own")!.props.accessibilityState.expanded, true);
+  press(OPTIONS + "Managed");
+  assert.deepEqual(menuOf("Own"), []);
+  assert.deepEqual(menuOf("Managed"), [`${EDIT}, Managed`]);
+  assert.ok(button(`Managed, ${OWNER_ONLY}`), "a manager reads why Delete is missing");
+  read();
+  press(OPTIONS + "Managed");
+  assert.deepEqual(menuOf("Managed"), [], "the same place closes it");
+
+  // The second tap of a double tap does not close what the first one opened.
+  press(OPTIONS + "Own");
+  clock += 200;
+  press(OPTIONS + "Own");
+  assert.equal(menuOf("Own").length, 2);
+
+  // Back closes the row, then the sheet. A tap on another kaata only closes too.
+  const back = () => {
+    all()
+      .find((node) => node.type === "ProtectedModal")!
+      .props.onRequestClose();
+    ui.render();
+  };
+  back();
+  assert.deepEqual([menuOf("Own").length, props.visible], [0, true]);
+  press(OPTIONS + "Own");
+  press("Managed, AFN");
+  assert.deepEqual([menuOf("Own").length, props.visible], [0, true]);
+  press(OPTIONS + "Own");
+  all()
+    .find((node) => node.type === "SheetBackdrop")!
+    .props.onDismiss();
+  ui.render();
+  assert.equal(props.visible, false, "a tap outside closes the sheet at once");
+  show();
+  assert.deepEqual(menuOf("Own"), [], "it opens closed again");
+  back();
+  assert.equal(props.visible, false);
+  assert.deepEqual([picked, edited, calls], [[], [], []]);
+
+  // Every target is 44 or more, in both directions and on a narrow phone.
+  for (rtl of [false, true])
+    for (screen of [
+      { width: 390, fontScale: 1 },
+      { width: 320, fontScale: 1 },
+      { width: 390, fontScale: 1.6 },
+    ]) {
+      await open();
+      press(OPTIONS + "Own");
+      const beside = all().find(
+        (node) =>
+          node.type === "View" &&
+          nodes(node.props.children).some((n) => n.props.accessibilityLabel === OPTIONS + "Own") &&
+          flattenStyle(node.props.style).flexDirection,
+      )!;
+      assert.equal(flattenStyle(beside.props.style).flexDirection, rtl ? "row-reverse" : "row");
+      const below = screen.width < 360 * screen.fontScale;
+      assert.equal(
+        drawn(beside).some((n) => n.props.accessibilityLabel === `${DELETE}, Own`),
+        !below,
+      );
+      for (const target of all().filter((node) => node.type === "Pressable")) {
+        const style = flattenStyle(target.props.style({ pressed: false }));
+        const name = target.props.accessibilityLabel;
+        assert.equal(target.props.hitSlop, undefined, name);
+        // The dots are as tall as their row.
+        if (name.startsWith(OPTIONS)) assert.ok(style.width >= 44);
+        else assert.ok(style.minHeight >= 44, name);
+      }
+      // Below the name, Delete stands where the dots were: the second tap waits.
+      if (below) {
+        press(`${DELETE}, Own`);
+        assert.ok(!question("Own"));
+      }
+      read();
+      press(`${DELETE}, Own`);
+      assert.ok(question("Own"));
+    }
   rtl = false;
-  assert.deepEqual(picked, []);
-  button("Managed, AFN")!.props.onPress();
-  timers.splice(0).forEach((run) => run());
-  assert.deepEqual(picked, ["Managed"]);
+  screen = { width: 390, fontScale: 1 };
 
-  // Edit is Home's to do. Deleting asks first, by name.
-  await menu("Managed");
-  await choose(EDIT);
+  // A row that grows below the edge of a long list scrolls into view.
+  await ask("Own");
+  const list = () => all().find((node) => node.type === "ScrollView")!;
+  list().props.ref({ scrollTo: ({ y }: { y: number }) => scrolls.push(y) });
+  list().props.onLayout({ nativeEvent: { layout: { height: 400 } } });
+  const asked = () =>
+    all().find(
+      (node) =>
+        node.type === "View" &&
+        node.props.onLayout &&
+        nodes(node.props.children).some((n) => n.props.children === HINT),
+    )!;
+  asked().props.onLayout({ nativeEvent: { layout: { y: 100, height: 130 } } });
+  assert.deepEqual(scrolls, []);
+  asked().props.onLayout({ nativeEvent: { layout: { y: 360, height: 130 } } });
+  assert.deepEqual(scrolls, [90]);
+
+  // What leads out waits until the window is really gone, however long that takes,
+  // and happens once. Until then a tap on the leaving sheet does nothing.
+  await open();
+  windowStays = true;
+  const managed = button("Managed, AFN")!;
+  managed.props.onPress();
+  managed.props.onPress();
+  ui.render();
+  managed.props.onPress();
+  runTimers();
+  assert.deepEqual([picked, props.visible], [[], false], "the window still stands");
+  windowStays = false;
+  ui.render();
+  assert.deepEqual(picked, []);
+  runTimers();
+  assert.deepEqual(picked, ["Managed"]);
+  await open();
+  press("Own, AFN");
+  runTimers();
+  assert.deepEqual([picked, props.visible], [["Managed"], false], "the open one only closes");
+  await open();
+  press("menu.allKaatas.add");
+  runTimers();
+  assert.equal(added, 1);
+  await open();
+  press(OPTIONS + "Managed");
+  press(`${EDIT}, Managed`);
+  runTimers();
   assert.deepEqual(edited, ["Managed"]);
+
+  // Closed and opened again in one go: nothing of before is left or comes later.
+  await open();
+  press(OPTIONS + "Own");
+  windowStays = true;
+  props.onDismiss();
+  ui.render();
+  show();
+  windowStays = false;
+  ui.render();
+  runTimers();
+  oneWindow();
+  assert.deepEqual(menuOf("Own"), []);
+  assert.ok(dots("Own"), "the dots stay");
+  press(OPTIONS + "Own");
+  assert.equal(menuOf("Own").length, 2);
+  assert.deepEqual([picked, edited, added], [["Managed"], ["Managed"], 1]);
+
+  // Deleting asks once, by name, and says that it can come back.
   books("Bazaar", "Shop", "Depot");
-  await menu("Shop");
-  await choose(DELETE);
-  assert.equal(only("ConfirmDialog").visible, true);
-  assert.equal(only("ConfirmDialog").title, "vaultSettings.confirm.archive.titleNamed Shop");
-  assert.equal(only("ConfirmDialog").destructive, true);
-  only("ConfirmDialog").onCancel();
+  await ask("Shop");
+  oneWindow();
+  assert.ok(shows(HINT));
+  assert.equal(dots("Shop"), undefined, "the question takes the whole row");
+  const cancelled = button(DELETE)!.props.onPress;
+  press("common.cancel");
+  read();
+  cancelled();
   await settle();
+  assert.ok(!question("Shop"));
   assert.deepEqual([archivedAt("Shop"), calls, reloads, toasts], [null, [], [], []]);
 
+  // The second tap of a double tap on Delete lands on the question's own Delete.
+  press(OPTIONS + "Shop");
+  read();
+  press(`${DELETE}, Shop`);
+  button(DELETE)!.props.onPressIn();
+  clock += 500;
+  button(DELETE)!.props.onPress();
+  await settle();
+  assert.ok(question("Shop"), "a press that began too early confirms nothing");
+  assert.deepEqual(calls, []);
+
   const confirm = async () => {
-    only("ConfirmDialog").onConfirm();
-    await settle();
-    // It still takes taps while it fades out.
-    assert.equal(only("ConfirmDialog").visible, false);
-    only("ConfirmDialog").onConfirm();
+    const yes = button(DELETE)!;
+    yes.props.onPressIn();
+    yes.props.onPress();
+    yes.props.onPress();
+    ui.render();
+    assert.equal(button(DELETE)!.props.accessibilityState.busy, true, "it answers at once");
+    assert.equal(button("common.cancel")!.props.disabled, true);
     await settle();
   };
-  await menu("Shop");
-  await choose(DELETE);
   await confirm();
   assert.ok(archivedAt("Shop"));
+  assert.equal(props.visible, false);
+  assert.deepEqual([reloads, toasts], [[], []], "Home reads again once the window is gone");
+  runTimers();
   assert.deepEqual(calls.splice(0), ["event Shop archived_at time"], "a second tap does nothing");
   assert.equal(openId, "Bazaar", "the open kaata stays open");
   assert.deepEqual(synced.splice(0), ["Shop"]);
   assert.deepEqual(reloads.splice(0), ["Bazaar"]);
-  assert.deepEqual(toasts.splice(0), ["vaultSettings.archive.success"]);
+  const undoOf = () => {
+    const { action } = toasts.at(-1)!;
+    assert.equal(action?.label, "common.undo");
+    return action!.run;
+  };
+  let undo = undoOf();
+  assert.deepEqual(said(), ["vaultSettings.archive.success"]);
 
-  // Deleting the open one: Home reads again when another is already open.
-  await menu("Bazaar");
-  await choose(DELETE);
+  // Undo brings it back and leaves the open one alone.
+  undo();
+  await settle();
+  assert.equal(archivedAt("Shop"), null);
+  assert.equal(openId, "Bazaar");
+  assert.deepEqual(said(), ["vaultArchived.restoredToast Shop"]);
+  await ask("Shop");
   await confirm();
+  runTimers();
+  reloads.length = toasts.length = 0;
+
+  // Deleting the open one: Home reads again when another is already open, and
+  // Undo opens it again.
+  await ask("Bazaar");
+  await confirm();
+  runTimers();
   assert.deepEqual(reloads.splice(0), ["Depot"]);
-  assert.deepEqual(toasts.splice(0), ["vaultSettings.archive.successSwitched Bazaar Depot"]);
-  await menu("Depot");
-  await choose(DELETE);
+  undo = undoOf();
+  assert.deepEqual(said(), ["vaultSettings.archive.successSwitched Bazaar Depot"]);
+  undo();
+  await settle();
+  assert.equal(openId, "Bazaar");
+  assert.equal(archivedAt("Bazaar"), null);
+  reloads.length = toasts.length = 0;
+  await ask("Bazaar");
   await confirm();
-  assert.deepEqual(reloads.splice(0), [null], "no kaata is left");
-  assert.deepEqual(toasts.splice(0), ["vaultSettings.archive.success"]);
+  runTimers();
+  await ask("Depot");
+  await confirm();
+  runTimers();
+  assert.deepEqual(reloads.splice(0), ["Depot", null], "no kaata is left");
+  assert.equal(said().at(-1), "vaultSettings.archive.success");
 
-  // Deleted ones stand under their own heading and come back from there.
+  // Deleted ones stand under their own heading with Restore beside them.
   store.prepare("UPDATE vaults SET archived_at=? WHERE id='Shop'").run(now - 29.5 * DAY);
   await open();
   assert.ok(
-    nodes(ui.tree).some(
+    all().some(
       (node) =>
         node.props.accessibilityRole === "header" && node.props.children === "vaultArchived.title",
     ),
   );
-  assert.ok(button("Shop, vaultArchived.lastDay"));
-  assert.ok(button("Bazaar, vaultArchived.daysLeft 30"));
-  assert.deepEqual(await menu("Shop"), [RESTORE]);
-  await choose(RESTORE);
+  assert.ok(shows("vaultArchived.lastDay"));
+  assert.ok(shows("vaultArchived.daysLeft 30"));
+  assert.ok(!labels().some((label) => label?.startsWith(OPTIONS)));
+  press(`${RESTORE}, Shop`);
+  assert.equal(button(`${RESTORE}, Bazaar`)!.props.disabled, true, "one at a time");
+  await settle();
+  runTimers();
   assert.equal(archivedAt("Shop"), null);
   assert.equal(openId, "Shop", "with none open, the restored one opens");
-  assert.deepEqual(toasts.splice(0), ["vaultArchived.restoredToast Shop"]);
-  await menu("Bazaar");
-  await choose(RESTORE);
+  assert.deepEqual(said(), ["vaultArchived.restoredToast Shop"]);
+  await open();
+  press(`${RESTORE}, Bazaar`);
+  await settle();
+  runTimers();
   assert.equal(openId, "Shop");
   assert.deepEqual(reloads.splice(0), ["Shop", "Shop"]);
   toasts.length = synced.length = 0;
 
-  // A refusal, or no connection for an old kaata, says so and changes nothing.
+  // A refusal, or no connection for an old kaata, says so in the row, changes
+  // nothing and can be tried again.
   answer = () => {
     throw new TypeError("Network request failed");
   };
   books("Offline", "Shop");
-  await menu("Offline");
-  await choose(DELETE);
+  await ask("Offline");
   await confirm();
-  assert.deepEqual([archivedAt("Offline"), openId], [null, "Offline"]);
-  assert.deepEqual(toasts.splice(0), ["vaultSettings.toast.archiveFailed"]);
+  assert.deepEqual([archivedAt("Offline"), openId, props.visible], [null, "Offline", true]);
+  assert.ok(question("Offline") && shows("vaultSettings.toast.archiveFailed"));
+  assert.equal(button(DELETE)!.props.disabled, false);
   add.run("refused", "refused", now, 1, null);
-  await menu("refused");
-  await choose(RESTORE);
+  await open();
+  assert.ok(!shows("vaultSettings.toast.archiveFailed"));
+  press(`${RESTORE}, refused`);
+  await settle();
   assert.ok(archivedAt("refused"));
-  assert.deepEqual(toasts.splice(0), ["vaultArchived.restoreFailed"]);
-  assert.deepEqual([reloads, synced], [[], []]);
+  assert.ok(shows("vaultArchived.restoreFailed"));
+  assert.deepEqual([reloads, synced, toasts], [[], [], []]);
+
+  // Closed, or closed and opened again, before the answer: a message says it,
+  // and the new sheet stays as the person has it.
+  for (const again of [false, true]) {
+    const slow = deferred<void>();
+    answer = (() => slow.promise.then(() => Response.json({}, { status: 410 }))) as any;
+    await ask("Offline");
+    button(DELETE)!.props.onPress();
+    await settle();
+    props.onDismiss();
+    ui.render();
+    if (again) show();
+    slow.resolve();
+    await settle();
+    assert.deepEqual(said(), ["vaultSettings.toast.archiveFailed"]);
+    assert.equal(props.visible, again);
+    assert.equal(archivedAt("Offline"), null);
+  }
+
+  books("Shop");
+  kaata("Old", 1);
+  await open();
+  const priorRestore = button(RESTORE + ", Old")!.props.onPress;
+  const waitRestore = deferred<void>();
+  gate = waitRestore.promise;
+  priorRestore();
+  await settle();
+  props.onDismiss();
+  ui.render();
+  show();
+  gate = null;
+  waitRestore.resolve();
+  await settle();
+  priorRestore();
+  await settle();
+  assert.ok(archivedAt("Old"), "A restore belongs to its original opening");
+  assert.deepEqual(calls, []);
+
+  for (const stop of ["close", "account", "session"]) {
+    books("Shop", "Other");
+    await ask("Shop");
+    const held = deferred<void>();
+    gate = held.promise;
+    button(DELETE)!.props.onPress();
+    await settle();
+    button("Other, AFN")!.props.onPress();
+    button("menu.allKaatas.add")!.props.onPress();
+    assert.equal(props.visible, true);
+    if (stop === "close") props.onDismiss();
+    if (stop === "account") props.accountId = "other";
+    if (stop === "session") binding++;
+    ui.render();
+    gate = null;
+    held.resolve();
+    await settle();
+    assert.equal(archivedAt("Shop"), null, stop);
+    assert.deepEqual(calls, []);
+    props.accountId = "me";
+  }
+  books("Shop", "Other");
+  await ask("Shop");
+  await confirm();
+  runTimers();
+  const obsolete = undoOf();
+  binding++;
+  obsolete();
+  await settle();
+  assert.ok(archivedAt("Shop"), "Undo is bound to the session that issued it");
+  toasts.length = synced.length = reloads.length = 0;
+
+  // The remembered rights only draw the buttons. Whoever lost them meanwhile
+  // deletes nothing and reads why, and the dots go.
+  books("Shop");
+  await ask("Shop");
+  roleIn("Shop", "clerk");
+  await confirm();
+  assert.deepEqual([archivedAt("Shop"), calls, toasts], [null, [], []]);
+  assert.ok(shows(OWNER_ONLY));
+  assert.equal(dots("Shop"), undefined);
+  roleIn("Shop", "owner");
+  roleReader.invalidateVaultRoleCache("Shop");
+  await settle();
+  assert.ok(dots("Shop"), "a changed role shows while the sheet is open");
+  // A read that fails keeps what was known, and never lets a delete through.
+  unreadable = "Shop";
+  await ask("Shop");
+  await confirm();
+  unreadable = "";
+  assert.equal(archivedAt("Shop"), null);
+  assert.ok(shows("vaultSettings.toast.archiveFailed"));
 
   // An answer that comes after the account has changed gives no rights, and an
   // open question goes away with the account.
-  books("Shop");
   roleIn("Shop", "viewer", "other");
+  await ask("Shop");
   const late = deferred<void>();
-  props.vaults = await db.listActiveVaults();
-  props.deleted = [];
   gate = late.promise;
-  props.visible = true;
-  ui.render();
+  roleReader.invalidateVaultRoleCache("Shop");
   await settle();
   gate = null;
   props.accountId = "other";
   ui.render();
-  await settle();
+  assert.ok(!question("Shop"));
+  assert.equal(dots("Shop"), undefined);
   late.resolve();
   await settle();
   assert.ok(button("Shop, AFN"));
   assert.equal(dots("Shop"), undefined);
-  props.accountId = "me";
-  await menu("Shop");
-  await choose(DELETE);
-  props.accountId = "other";
-  ui.render();
-  assert.equal(only("ConfirmDialog").visible, false);
   assert.equal(archivedAt("Shop"), null);
-  console.log("PASS the switcher's three dots: rights, edit, delete, restore and their failures");
+  props.accountId = "me";
+  books("Shop");
+  await ask("Shop");
+  const last = deferred<void>();
+  gate = last.promise;
+  button(DELETE)!.props.onPress();
+  await settle();
+  ui.unmount();
+  gate = null;
+  last.resolve();
+  await settleUI();
+  assert.deepEqual([calls, reloads, toasts, ui.lateWrites], [[], [], [], 0]);
+  console.log(
+    "PASS the switcher: one window, dots in the first frame, the question in its row, undo, double taps, quick reopening and refusals",
+  );
 }
 
 // Deleting the open kaata on its settings page lands on one that can be opened,
@@ -694,8 +1092,12 @@ async function checkSettings() {
       "../../lib/export-feedback": {},
       "../../lib/fonts": { fonts: {} },
       "../../lib/i18n": { getLocale: () => "en", t: says },
+      "../../lib/members-store": { warmMembers: () => {} },
+      "../../lib/home-scope": { customerScope: () => null },
+      "../../lib/removed-people": { readRemovedList: async () => null },
       "../../lib/sync": { syncOnce: async () => {} },
       "../../lib/tokens": { icon: { row: 22 } },
+      "../../lib/use-leave-kaata": { useLeaveKaata: () => ({ ask: () => {}, dialogs: null }) },
       "../../lib/use-vault-role": { useVaultPermission: () => true, useVaultRole: () => "owner" },
       "../../lib/vault-router": router,
     },

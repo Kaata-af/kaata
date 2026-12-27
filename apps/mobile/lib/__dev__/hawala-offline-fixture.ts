@@ -186,7 +186,15 @@ export function phone(
     },
   };
   const session = { accountId: account, jwt: "token", bindingVersion: 1 };
-  const state = { role, hard: false, signs: true, ledger: 0, ahead: 0, device: randomUUID() };
+  const state = {
+    role,
+    hard: false,
+    warns: false,
+    signs: true,
+    ledger: 0,
+    ahead: 0,
+    device: randomUUID(),
+  };
   // Screens put the real transaction sync here.
   const transactionSync: Record<string, any> = {
     notifyTransactions: () => {},
@@ -290,6 +298,7 @@ export function phone(
     "./transaction-date": require("../transaction-date"),
   });
   const store = compileUI("../transaction-store", {
+    "./deletion-undo-state": require("../deletion-undo-state"),
     "./profit-data": profit,
     ...common,
     "./projection": { applyEventMutex: new Mutex() },
@@ -306,7 +315,7 @@ export function phone(
     {
       ...common,
       "./api": { getBackendUrl: async () => "https://test.invalid" },
-      "./credit-limits": { creditWarning: async () => false },
+      "./credit-limits": { creditWarning: async () => state.warns },
       "./currency-sync": { currencyRequestHeaders: async () => ({}) },
       "./transaction-store": store,
       "./transfers": {

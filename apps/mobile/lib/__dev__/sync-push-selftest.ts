@@ -17,7 +17,7 @@ fixture.exec(`
     appended_at INTEGER, author_seq INTEGER, event_sig_b64 TEXT,
     signer_device_pubkey TEXT, push_attempts INTEGER DEFAULT 0,
     server_acked_at INTEGER, rejected_at INTEGER, tombstone_reason TEXT,
-    next_push_at INTEGER, last_reject_reason TEXT, applied_at INTEGER
+    next_push_at INTEGER, last_reject_reason TEXT, applied_at INTEGER, origin TEXT DEFAULT 'local'
   );
   CREATE TABLE credit_admission_intents(event_id TEXT PRIMARY KEY,vault_id TEXT,relationship_id TEXT,status TEXT,reason TEXT);
   CREATE TABLE credit_mutation_baselines(event_id TEXT PRIMARY KEY,vault_id TEXT,entry_id TEXT,row_json TEXT);

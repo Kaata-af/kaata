@@ -33,6 +33,11 @@ async function checkListings() {
   let body: unknown;
   let status = 200;
   let requests = 0;
+  const invitation = {
+    invite_id: randomUUID(), account_id: randomUUID(), role: "viewer", kind: "account",
+    invited_at: "2026-12-27T07:00:00Z", expires_at: "2027-01-03T07:00:00Z",
+    picture_url: "https://example.test/p", can_withdraw: true,
+  };
   const applied: VaultListing[][] = [];
   const limited: VaultListing[][] = [];
   const kept: string[][] = [];
@@ -76,6 +81,10 @@ async function checkListings() {
     },
     {
       fetch: async (url: string, options: RequestInit) => {
+        if (options.method === "DELETE") {
+          assert.equal(url, `https://fixture.invalid/v1/vaults/${live.vault_id}/invites/${invitation.invite_id}`);
+          return status === 204 ? new Response(null, { status }) : Response.json(body, { status });
+        }
         if (options.method === "PUT") {
           assert.equal(
             url,
@@ -149,6 +158,15 @@ async function checkListings() {
     /Invalid inventory access response/,
   );
 
+  body = { vaults: [{ ...live, sent_invitations: [invitation, { ...invitation, role: "owner" }] }] };
+  assert.deepEqual((await api.listVaults(session))[0].sent_invitations, [invitation]);
+  status = 204;
+  assert.deepEqual(await api.withdrawMemberInvitation(live.vault_id, invitation.invite_id, session), { ok: true });
+  status = 409;
+  body = { error_code: "invite_already_accepted" };
+  assert.deepEqual(await api.withdrawMemberInvitation(live.vault_id, invitation.invite_id, session), {
+    ok: false, reason: "already_accepted",
+  });
   status = 401;
   const expired = (error: unknown) => error instanceof api.ApiError && error.status === 401;
   await assert.rejects(api.listVaults(session), expired);

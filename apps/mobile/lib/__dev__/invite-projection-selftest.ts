@@ -165,7 +165,10 @@ function fixture(interrupted = true, account = OWNER, devWitnessKey?: string) {
     "../hlc": hlc,
     "../use-vault-role": { invalidateVaultRoleCache: () => {} },
   });
+  const applyEventMutex = new mutex.Mutex();
   const replay = compileUI("../projection/replay", {
+    "../db-tx": dbModule,
+    get "../entry-move-pair"() { return require("../entry-move-pair"); },
     "../db": dbModule,
     "../events": events,
     "./role-gate": gate,
@@ -176,7 +179,7 @@ function fixture(interrupted = true, account = OWNER, devWitnessKey?: string) {
       requiresCreditAdmission: async () => false,
     },
     "./index": {
-      applyEventMutex: new mutex.Mutex(),
+      applyEventMutex,
       APPLIERS: {
         vault_member_added: members.applyVaultMemberAdded,
         person_added: (database: typeof db, event: LedgerEvent) =>
@@ -185,6 +188,14 @@ function fixture(interrupted = true, account = OWNER, devWitnessKey?: string) {
     },
   });
   const sweep = compileUI("../projection/sweep", {
+    "./index": { applyEventMutex },
+    "../sync/priority": require("../sync/priority"),
+    "../recurring-tally-conflict": {
+      RECURRING_PULL_PREFIX: "recurring_tally_pull:",
+      applyRecurringTallyPulls: async () => 0,
+    },
+    get "../entry-move-pair"() { return require("../entry-move-pair"); },
+    "./waiting": require("../projection/waiting"),
     "../util/mutex": mutex,
     "../db": dbModule,
     "./replay": replay,

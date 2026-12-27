@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { askBackups, takeBackupRequest } from "../backup-request";
 import type { PersonalBackupCoverage } from "../personal-backup-db";
 import type { PersonalCloudProviderId, PersonalCloudStatus } from "../personal-cloud-backup";
 import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
@@ -13,7 +14,13 @@ class PersonalCloudProviderError extends PersonalBackupError {}
 type BackupChoice = { name: string; createdAt: number };
 type SavedFile = { displayName: string; coverage: PersonalBackupCoverage };
 
-function fixture({ signedIn = true, platform = "android", directRestore = false } = {}) {
+function fixture({
+  signedIn = true,
+  platform = "android",
+  directRestore = false,
+  startOffline = false,
+  connected = {} as Partial<Record<PersonalCloudProviderId, PersonalCloudStatus>>,
+} = {}) {
   const hooks = uiHooks();
   const identityListeners = new Set<() => void>();
   const stateListeners = new Set<() => void>();
@@ -25,7 +32,7 @@ function fixture({ signedIn = true, platform = "android", directRestore = false 
   let focused = true;
   let account = signedIn ? "account-a" : "local:a";
   let session: string | null = signedIn ? "account-a" : null;
-  let offline = false;
+  let offline = startOffline;
   let reads = 0;
   let syncs = 0;
   let syncError: Error | null = null;
@@ -49,7 +56,7 @@ function fixture({ signedIn = true, platform = "android", directRestore = false 
     vaults: signedIn ? [{ id: "vault-a", name: "Shop", lastPushAt: 1000, pending: true }] : [],
     localBackupAt: 500,
   };
-  const providers: Partial<Record<PersonalCloudProviderId, PersonalCloudStatus>> = {};
+  const providers = { ...connected };
   const supported = { googleDrive: true, icloudDrive: true };
   const notify = () => providerListeners.forEach((listener) => listener());
   const AppState = {
@@ -116,6 +123,7 @@ function fixture({ signedIn = true, platform = "android", directRestore = false 
         SectionGap: "Gap",
         SectionHeader: "SectionHeader",
       },
+      "../lib/backup-request": { takeBackupRequest },
       "../lib/backup-status": {
         readBackupStatus: async () => {
           reads++;
@@ -355,6 +363,11 @@ async function main() {
   await ninja.flush();
   assert.ok(ninja.find("backups.googleDrive")!.props.hint.includes("date:2000"));
   assert.equal(ninja.find("backups.backupSaved")!.props.variant, "success");
+  ninja.providers.googleDrive!.changed = true;
+  ninja.notify();
+  await ninja.flush();
+  assert.equal(ninja.find("backups.backupSaved"), undefined);
+  assert.equal(ninja.find("backups.backUpNow")!.props.disabled, false);
   ninja.press("backups.icloudDrive");
   ninja.press("backups.connect");
   await ninja.flush();
@@ -562,6 +575,36 @@ async function main() {
   assert.ok(lifecycle.text().includes('backups.lastUpload{"when":"date:1000"}'));
   lifecycle.hooks.unmount();
   assert.equal(lifecycle.timers.size, 0);
+
+  // The line on Home asks for one drive, once and never through the address.
+  const cut: PersonalCloudStatus = { connection: { id: "cloud-account" }, error: "reconnect" };
+  for (const [startOffline, status, connect, connects] of [
+    [false, cut, true, true],
+    [true, cut, true, false],
+    [false, { ...cut, error: undefined }, true, false],
+    [false, { ...cut, error: "tooLarge" }, false, false],
+  ] as const) {
+    askBackups({ drive: "googleDrive", connect });
+    const f = fixture({ startOffline, connected: { googleDrive: status } });
+    await f.flush();
+    assert.ok(f.find("backups.restoreLatest"), "the drive is unfolded");
+    assert.deepEqual(f.operations, connects ? [["connect", "googleDrive"]] : []);
+    f.notify();
+    await f.flush();
+    assert.equal(f.operations.length, connects ? 1 : 0, "it starts once");
+    f.hooks.unmount();
+    const again = fixture({ connected: { googleDrive: cut } });
+    await again.flush();
+    assert.equal(again.find("backups.restoreLatest"), undefined);
+    assert.deepEqual(again.operations, []);
+    again.hooks.unmount();
+  }
+  askBackups({ drive: "googleDrive", connect: true });
+  const switched = fixture({ connected: { googleDrive: cut } });
+  switched.identity("account-b");
+  await switched.flush();
+  assert.deepEqual(switched.operations, [], "another account didn't ask for this");
+  switched.hooks.unmount();
 
   console.log(
     "PASS Backups UI: opt-in destinations, provider status, read-only recovery, files and session isolation",

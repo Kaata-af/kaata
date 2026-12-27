@@ -143,9 +143,9 @@ const cached = (viewer = "viewer-a") =>
       "SELECT display_name, email FROM vault_member_profiles WHERE viewer_account_id = ? AND vault_id = 'v'",
     )
     .all(viewer);
-const memberScreen = readFileSync(require.resolve("../../app/vault/members"), "utf8");
+const memberScreen = readFileSync(require.resolve("../members-store"), "utf8");
 const memberSQL = memberScreen.match(/`(SELECT vmm\.account_id[\s\S]+?)`/)?.[1];
-assert.ok(memberSQL, "the screen's actual member query exists");
+assert.ok(memberSQL, "the actual member query exists");
 const visiblePeer = (viewer: string, vault = "v") =>
   fixture
     .prepare(memberSQL)

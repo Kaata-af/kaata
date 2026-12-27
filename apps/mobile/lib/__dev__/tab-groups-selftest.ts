@@ -224,6 +224,13 @@ function fixture() {
     },
   };
   const module = compileUI("../tabs/groups", {
+    "../hawala-queue": compileUI("../hawala-queue", {
+      "./currency-scope": require("../currency-scope"),
+      "./db-tx": {},
+      "./hawala-model": require("../hawala-model"),
+      "./hlc": require("../hlc"),
+      "./projection/entries": {},
+    }),
     "../receipt-method": require("../receipt-method"),
     "expo-crypto": { randomUUID, getRandomBytesAsync: async (count: number) => randomBytes(count) },
     "../auth": auth,
@@ -281,6 +288,10 @@ function fixture() {
       getDb: async () => ({
         getAllAsync: async () => recordedCurrencies.map((currency) => ({ currency })),
         getFirstAsync: async (sql: string, ...args: unknown[]) => {
+          if (sql.includes("FROM hawala_outbox")) {
+            assert.deepEqual(args, [vault, "rel"]);
+            return null;
+          }
           if (sql.includes("FROM tab_outbox")) {
             assert.equal(args[0], vault);
             assert.ok(sql.includes("o.op='append'"));

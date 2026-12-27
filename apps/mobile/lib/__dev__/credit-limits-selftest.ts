@@ -214,7 +214,7 @@ const credit = compile<typeof import("../credit-limits")>("../credit-limits", (n
   if (name === "./credit-alert-policy") return require("../credit-alert-policy");
   if (name === "./credit-limit-notifications")
     return { refreshCreditLimitNotifications: async () => {} };
-  if (name === "./db-tx") return { getDb: async () => db, getActiveVaultIdSyncMaybe: () => active };
+  if (name === "./db-tx") return { getDb: async () => db, getActiveVaultIdSyncMaybe: () => active, getAccountIdSync: () => session.accountId };
   if (name === "./auth")
     return {
       captureCurrentSession: async () => ({ ...session }),
@@ -224,7 +224,8 @@ const credit = compile<typeof import("../credit-limits")>("../credit-limits", (n
   if (name === "./api") return { getBackendUrl: async () => "https://credit.fixture.invalid" };
   if (name === "./use-vault-role") return { readVaultRole: async () => role };
   if (name === "./effective-account") return { resolveAccountIdCandidates: async () => identities };
-  if (name === "./money") return { toMinorUnits };
+  if (name === "./money") return require("../money");
+  if (name === "./tabs/wire") return require("../tabs/wire");
   if (name === "./money-sql") return { signedEntryMinorSumSql };
   if (name === "./entry-date") return require("../entry-date");
   if (name === "./tabs/history") return require("../tabs/history");
@@ -265,6 +266,8 @@ const tabs = compile<typeof import("../tabs/db")>("../tabs/db", (name) => {
   if (name === "../entry-date") return require("../entry-date");
   if (name === "./direction") return require("../tabs/direction");
   if (name === "./history") return require("../tabs/history");
+  if (name === "./tally-policy") return require("../tabs/tally-policy");
+  if (name === "./waiting-tally") return {};
   if (name === "./recording-mode") return require("../tabs/recording-mode");
   if (name === "./errors") return require("../tabs/errors");
   if (name === "./wire") return require("../tabs/wire");
@@ -1363,7 +1366,7 @@ async function run() {
       id: "queued",
       tab_id: "t1",
       op: "append",
-      payload: JSON.stringify({ direction: "b_to_a", amount: "12.34", occurred_at_ms: 301 }),
+      payload: (fixture.prepare("SELECT payload FROM tab_outbox WHERE id='queued'").get() as { payload: string }).payload,
       created_at: 301,
       attempts: 0,
       next_at: null,

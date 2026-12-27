@@ -444,6 +444,8 @@ async function testCurrentSessionResponseGuard() {
   );
   account = "account-b";
   await auth.rotateSessionJWT("session-b-refreshed");
+  assert.equal(store.get("kaata.session.jwt"), "session-b", "unreadable refresh is ignored");
+  store.set("kaata.session.jwt", "session-b-refreshed");
   await assert.rejects(
     auth.applyForCurrentSession(beforeSwitch, async () => cache.push("old token")),
     auth.SessionChangedError,

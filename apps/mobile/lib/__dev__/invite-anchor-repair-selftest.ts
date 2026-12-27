@@ -216,7 +216,7 @@ function fixture() {
       },
     },
     "./tabs/sync": {},
-    "./tabs/api": {},
+    "./tabs/api": { fetchMine: async () => ({ tabs: [] }) },
     "./tabs/db": {},
     "./trust/backfill": {
       JoinProofPendingError: class extends Error {},
@@ -416,8 +416,12 @@ async function main() {
 
   const fresh = fixture();
   await fresh.seed();
+  assert.equal(fresh.meta("vault_restore:joined"), "downloading");
   assert.equal(fresh.pin(), null);
   assert.equal(await fresh.recovery.recoverJoinedVault("joined"), true);
+  assert.equal(fresh.meta("vault_restore:joined"), null);
+  await fresh.seed();
+  assert.equal(fresh.meta("vault_restore:joined"), null, "repeated accept keeps a usable book ready");
   assert.equal(fresh.pin(), "server-anchor", "no snapshot enriches the existing minimal seed");
   assert.equal(fresh.zeroEventPulls, 1);
   assert.deepEqual(fresh.sweeps, ["joined"], "caught-up zero-event pull still gets a local sweep");
@@ -556,6 +560,12 @@ async function main() {
   );
   failedSeed.storage.close();
 
+  const skipped = fixture();
+  skipped.setListings([{ ...skipped.listing, joined_by_invite: true }]);
+  skipped.storage.exec("INSERT INTO app_meta VALUES('restore_skipped_for_account_joiner','1')");
+  await skipped.reconcile.healMissingServerAnchors();
+  assert.equal(skipped.pin(), null, "Start fresh also skips automatic recovery of old invitations");
+  skipped.storage.close();
   const deniedMissing = fixture();
   deniedMissing.setListings([{ ...deniedMissing.listing, joined_by_invite: true }]);
   deniedMissing.storage

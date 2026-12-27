@@ -185,7 +185,7 @@ async function snapshotChecks() {
     "./customer-group-restore": {},
     "./projection": { applyEventMutex: new Mutex() },
     "./projection/ingest-row": { ingestPulledEvents: async () => 0 },
-    "./projection/sweep": { sweepVaultNow: async () => {} },
+    "./projection/sweep": { sweepVaultNow: async () => ({ pendingApply: false }) },
     "./sync/cursor": {},
   }) as typeof import("../restore");
   const snapshot = {

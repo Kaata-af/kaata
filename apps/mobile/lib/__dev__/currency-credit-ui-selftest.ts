@@ -54,7 +54,11 @@ function fixture() {
       captureCurrentSession: async () => session,
       applyForUnchangedLocalSession: async (_s: any, work: any) => work(),
     },
-    "../lib/db-tx": { getActiveVaultIdSyncMaybe: () => "v", getDb: async () => ({}) },
+    "../lib/db-tx": {
+      getActiveVaultIdSyncMaybe: () => "v",
+      getAccountIdSync: () => session.accountId,
+      getDb: async () => ({}),
+    },
     "../lib/fonts": { fonts: {} },
     "../lib/i18n": {
       getLocale: () => "en",
@@ -117,6 +121,18 @@ function fixture() {
       },
     },
   };
+  // The real answers, kept from one visit to the next.
+  common["../lib/last-answer"] = compileUI("../last-answer", {
+    react: hooks.react,
+    "./db-tx": common["../lib/db-tx"],
+  });
+  common["../lib/customer-credit"] = compileUI("../customer-credit", {
+    "./auth": common["../lib/auth"],
+    "./credit-limits": common["../lib/credit-limits"],
+    "./credit-policy": common["../lib/credit-policy"],
+    "./db-tx": common["../lib/db-tx"],
+    "./last-answer": common["../lib/last-answer"],
+  });
   return {
     hooks,
     calls,
@@ -254,6 +270,24 @@ async function main() {
   assert.equal(loadedStatus(), "", "A settled account with a zero cap has no limit warning");
   reached.hooks.unmount();
   assert.equal(reached.hooks.lateWrites, 0);
+
+  // The customer's page reads both together with the tallies. Then neither the limit nor
+  // a waiting tally appears a moment after them.
+  const early = fixture();
+  await early.common["../lib/customer-credit"].prepareCustomerCredit("p", "v", ["USD", "AFN"]);
+  const EarlyBadge = compileUI("../../components/CreditStatusBadge", early.common).CreditStatusBadge;
+  early.hooks.render(() => {
+    const node = EarlyBadge({ personId: "p", vaultId: "v", currency: "USD" });
+    return node.type(node.props);
+  });
+  assert.match(text(early.hooks.tree), /100 USD/, "the limit is there on the first frame");
+  early.hooks.unmount();
+  const waiting = fixture();
+  await waiting.common["../lib/customer-credit"].prepareCustomerCredit("p", "v", ["AFN"]);
+  const EarlyList = compileUI("../../components/CreditIntentList", waiting.common).CreditIntentList;
+  waiting.hooks.render(() => EarlyList({ personId: "p", vaultId: "v", allCurrencies: true }));
+  assert.match(text(waiting.hooks.tree), /2\s+USD/, "and so are the waiting tallies");
+  waiting.hooks.unmount();
 
   const intent = fixture();
   const List = compileUI("../../components/CreditIntentList", intent.common).CreditIntentList;

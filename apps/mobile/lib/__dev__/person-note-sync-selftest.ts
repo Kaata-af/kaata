@@ -35,6 +35,8 @@ async function main() {
   await f.auth.switchSession("account", "synthetic-session");
   const ingester = compileUI("../projection/ingest-row", {
     "../db-tx": f.dbTx,
+    "../entry-move-pair": require("../entry-move-pair"),
+    "../recurring-tally-conflict": { stageRecurringTallyPull: async () => false },
     "../events": require("../events"),
     "../hlc": require("../hlc"),
     "./index": f.projection,

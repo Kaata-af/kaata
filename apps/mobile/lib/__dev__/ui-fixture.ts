@@ -37,6 +37,11 @@ const ratesParts: Record<string, () => unknown> = {
   "exchange-quote": () => require("../exchange-quote"),
   "bill-rates": () => require("../bill-rates"),
   "transaction-date": () => require("../transaction-date"),
+  // Gold and silver: the words are the real ones, the drawing is a name.
+  MetalMark: () => ({ MetalMark: "MetalMark" }),
+  "metal-weight": () => require("../metal-weight"),
+  "currency-catalog": () => require("../currency-catalog"),
+  currency: () => ({ getCurrencyLabel: (code: string) => code }),
 };
 export const mockRates = (name: string) => ratesParts[name.split("/").at(-1)!]?.();
 /** What a kaata with the market's prices has when a dollar costs this much. */
@@ -67,6 +72,21 @@ export function compileUI(
   }).outputText;
   new Function("require", "exports", ...Object.keys(globals), code)(
     (name: string) => {
+      if (name === "./home-scope" && !(name in mocks) && mocks["./db-tx"]) {
+        const tx=mocks["./db-tx"];
+        let epoch=0;
+        if (file === "../home-memory") {
+          tx.onAccountIdentityChanged?.(()=>epoch++);
+          tx.onLimitedAccessChanged?.(()=>epoch++);
+        }
+        const customerScope=(vaultId=tx.getActiveVaultIdSyncMaybe())=>
+          vaultId && vaultId===tx.getActiveVaultIdSyncMaybe() && !tx.isLimitedVault?.(vaultId)
+            ? {vaultId,accountId:tx.getAccountIdSync(),epoch} : null;
+        const currentAmounts=(scope:ReturnType<typeof customerScope>)=>
+          !!scope && JSON.stringify(scope)===JSON.stringify(customerScope());
+        return {customerScope,currentAmounts,belongsToOpenKaata:currentAmounts};
+      }
+      if (name === "./vault-preferences-model") return require("../vault-preferences-model");
       if (name.endsWith("/lib/primary-theme") && !(name in mocks))
         return { usePrimary: () => standardPrimary };
       if (name.endsWith("/EntrySaveBar") && !(name in mocks))

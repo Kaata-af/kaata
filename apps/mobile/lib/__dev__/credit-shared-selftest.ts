@@ -9,6 +9,7 @@ import type { SQLiteTx } from "../db-tx";
 import type { VaultRole } from "../events";
 import type { TabLink, TabOutboxRow } from "../tabs/types";
 import { Mutex } from "../util/mutex";
+import { migrateTabProposals } from "../tabs/proposal-migration";
 import { migrateSharedTabBindings } from "../shared-tab-bindings-migration";
 
 (globalThis as { __DEV__?: boolean }).__DEV__ = false;
@@ -44,6 +45,8 @@ const db = {
 } as unknown as SQLiteTx;
 const dbTx = {
   getDb: async () => db,
+  getAppMetaInTx: async (tx: SQLiteTx, key: string) =>
+    (await tx.getFirstAsync<{ value: string }>("SELECT value FROM app_meta WHERE key=?", key))?.value ?? null,
   getAccountIdSync: () => ACCOUNT,
   getActiveVaultIdSyncMaybe: () => VAULT,
 };
@@ -57,6 +60,12 @@ function compile<T>(path: string, required: (name: string) => unknown): T {
   return exports as T;
 }
 
+const customRolePolicy = compile<typeof import("../vault-custom-role-policy")>("../vault-custom-role-policy", (name) => {
+  if (name === "./db-tx") return dbTx;
+  if (name === "./vault-roles") return require("../vault-roles");
+  throw new Error(`Unexpected custom role dependency ${name}`);
+});
+
 const tabsDb = compile<typeof import("../tabs/db")>("../tabs/db", (name) => {
   if (name === "../db-tx") return dbTx;
   if (name === "../projection") return { applyEventMutex };
@@ -64,6 +73,8 @@ const tabsDb = compile<typeof import("../tabs/db")>("../tabs/db", (name) => {
   if (name === "../money") return require("../money");
   if (name === "../entry-date") return require("../entry-date");
   if (name === "../currency-scope") return require("../currency-scope");
+  if (name === "./waiting-tally") return compile("../tabs/waiting-tally", (dep) =>
+    dep === "../db-tx" ? dbTx : require("../tabs/" + dep.slice(2)));
   if (name.startsWith("./")) return require("../tabs/" + name.slice(2));
   throw new Error(`Unexpected shared-db dependency ${name}`);
 });
@@ -106,6 +117,7 @@ const flows = compile<typeof import("../tabs/link")>("../tabs/link", (name) => {
     };
   if (name === "../db-tx") return dbTx;
   if (name === "../use-vault-role") return { readVaultRole: async () => role };
+  if (name === "../vault-custom-role-policy") return customRolePolicy;
   if (name === "../credit-admission") return require("../credit-admission");
   if (name === "../receipt-method") return require("../receipt-method");
   if (name === "../money") return require("../money");
@@ -166,10 +178,11 @@ async function reset(): Promise<void> {
   fixture?.close();
   fixture = new Database(":memory:");
   fixture.pragma("foreign_keys = ON");
-  fixture.exec(`CREATE TABLE vaults(id TEXT PRIMARY KEY,currency TEXT DEFAULT 'AFN',legacy_currency TEXT DEFAULT 'AFN');
+  fixture.exec(`CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
+    CREATE TABLE vaults(id TEXT PRIMARY KEY,currency TEXT DEFAULT 'AFN',legacy_currency TEXT DEFAULT 'AFN');
     CREATE TABLE relationships(id TEXT PRIMARY KEY,vault_id TEXT,user_b_id TEXT,archived_at INTEGER,created_at INTEGER);
     CREATE TABLE users(id TEXT PRIMARY KEY,is_local_self INTEGER,display_name TEXT);
-    CREATE TABLE event_log(event_id TEXT PRIMARY KEY,payload_json TEXT,event_type TEXT,appended_at INTEGER,vault_id TEXT,target_id TEXT,server_acked_at INTEGER);
+    CREATE TABLE event_log(event_id TEXT PRIMARY KEY,payload_json TEXT,event_type TEXT,appended_at INTEGER,vault_id TEXT,target_id TEXT,server_acked_at INTEGER,rejected_at INTEGER);
     CREATE TABLE entries(id TEXT PRIMARY KEY,vault_id TEXT,type TEXT,amount_afn NUMERIC,note TEXT,currency TEXT DEFAULT 'AFN');
     INSERT INTO vaults(id) VALUES('${VAULT}');
     INSERT INTO relationships VALUES('${REL}','${VAULT}','${PERSON}',NULL,1);
@@ -187,6 +200,7 @@ async function reset(): Promise<void> {
   ])
     fixture.exec(ddl(marker));
   await migrateSharedTabBindings(db as never);
+  await migrateTabProposals(db as never);
   fixture.exec("ALTER TABLE tab_entries ADD COLUMN receipt_method TEXT");
   fixture.exec(
     "ALTER TABLE customer_credit_limits ADD COLUMN restrict_editors INTEGER NOT NULL DEFAULT 0; ALTER TABLE kaata_credit_defaults ADD COLUMN restrict_editors INTEGER NOT NULL DEFAULT 0; ALTER TABLE customer_credit_limits ADD COLUMN currency TEXT DEFAULT 'AFN'; ALTER TABLE kaata_credit_defaults ADD COLUMN currency TEXT DEFAULT 'AFN';",
@@ -386,6 +400,25 @@ async function main(): Promise<void> {
       `${scenario.label}: visibility before acknowledgment`,
     );
     assert.equal(balance(), scenario.defer ? 0 : 1234, `${scenario.label}: exact recorded money`);
+  }
+
+  for (const direct of ["replace", "remove"] as const) {
+    await reset();
+    await seed("target", "a");
+    const terms = { amount: "18.09", direction: "a_to_b" as const, note: "change", occurred_at_ms: 100 };
+    verdict = "refuse";
+    await assert.rejects(direct === "replace" ? flows.replaceTallyDirect(link, "target", 1, terms)
+      : flows.removeTallyDirect(link, "target", 1), { code: "credit_limit_exceeded" });
+    const [intent] = await creditLists.listCreditIntents(PERSON, VAULT);
+    assert.equal(intent.mutation, direct === "remove" ? "delete" : "edit");
+    assert.equal(intent.admission_status, "refused");
+    assert.equal(intent.amount_afn, direct === "remove" ? 10 : 18.09);
+    const [failure] = await tabsDb.listFailedCorrections(link);
+    assert.equal(failure.kind, direct);
+    assert.equal(failure.oldAmount, "10");
+    assert.equal(failure.newAmount, direct === "remove" ? null : "18.09");
+    await tabsDb.dismissFailedCorrection(link, failure.requestId);
+    assert.deepEqual(await creditLists.listCreditIntents(PERSON, VAULT), []);
   }
 
   // Rejections and cancellations that could increase exposure remain intent

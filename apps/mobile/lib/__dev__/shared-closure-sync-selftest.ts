@@ -13,6 +13,7 @@ import type {
   WireEntry,
 } from "../tabs/types";
 import { Mutex } from "../util/mutex";
+import { migrateTabProposals } from "../tabs/proposal-migration";
 import { migrateSharedTabBindings } from "../shared-tab-bindings-migration";
 
 (globalThis as { __DEV__?: boolean }).__DEV__ = false;
@@ -93,7 +94,8 @@ const sqlite = {
     }
   },
 };
-const tabsDb = compile<typeof import("../tabs/db")>("../tabs/db", (name) => {
+const tabsDb = compile<typeof import("../tabs/db")>("../tabs/db", function tabDependency(name): unknown {
+  if (name === "./waiting-tally") return compile("../tabs/waiting-tally", tabDependency);
   if (name === "../db-tx")
     return {
       getDb: async () => sqlite,
@@ -345,6 +347,7 @@ async function test(name: string, run: () => Promise<void>) {
 async function main() {
   fixture.exec("CREATE TABLE vaults(id TEXT PRIMARY KEY); INSERT INTO vaults VALUES('vault');");
   await migrateSharedTabBindings(sqlite as never);
+  await migrateTabProposals(sqlite as never);
   fixture.exec("ALTER TABLE tab_entries ADD COLUMN receipt_method TEXT");
   await test("successful refresh retires only a server-confirmed legacy unused opening and caches its full audit response", async () => {
     seedLegacyUnused();

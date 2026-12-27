@@ -19,8 +19,7 @@
 //   - the read-site integration in the REAL lib/db.ts (people balance CASE,
 //     listEntries routing, the immutability guards, the export UNION).
 // Native Expo adapters are replaced at the Node module boundary, exactly as
-// person-save-selftest does; lib/tabs/link.ts (react-native Linking, the
-// role hook) is deliberately out of scope here.
+// person-save-selftest does. Proposal tests call the real link.ts exports.
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -30,6 +29,7 @@ import Database from "better-sqlite3";
 import type { SQLiteTx } from "../db-tx";
 import type { Entry } from "../types";
 import { entryRecordedAt } from "../entry-date";
+import { migrateTabProposals } from "../tabs/proposal-migration";
 import { migrateSharedTabBindings } from "../shared-tab-bindings-migration";
 import type {
   TabLink,
@@ -317,7 +317,7 @@ async function openFixture(): Promise<void> {
       appended_at INTEGER NOT NULL, server_acked_at INTEGER, rejected_at INTEGER,
       origin TEXT NOT NULL, event_sig_b64 TEXT, signer_device_pubkey TEXT,
       ingested_at INTEGER NOT NULL, applied_at INTEGER, author_seq INTEGER,
-      quarantine_reason TEXT, UNIQUE(vault_id, device_id, author_seq)
+      quarantine_reason TEXT, tombstone_reason TEXT, UNIQUE(vault_id, device_id, author_seq)
     );
     ${VAULT_SETTINGS_DDL}
     ${MIGRATION_028_DDL}
@@ -352,6 +352,13 @@ async function openFixture(): Promise<void> {
     DROP INDEX idx_tab_links_open_rel;
     CREATE UNIQUE INDEX idx_tab_links_open_rel ON tab_links(relationship_id,currency) WHERE closed_at IS NULL;`);
   await migrateSharedTabBindings(sqlite as never);
+  await migrateTabProposals(sqlite as never);
+  fixture.exec(`CREATE TABLE IF NOT EXISTS book_cashbook
+    (vault_id TEXT,kind TEXT,id TEXT,pending TEXT,sending TEXT,confirmed TEXT)`);
+  fixture.exec(`CREATE TABLE IF NOT EXISTS book_inventory
+    (vault_id TEXT,kind TEXT,id TEXT,pending TEXT,sending TEXT,confirmed TEXT)`);
+  fixture.exec(`CREATE TABLE IF NOT EXISTS tally_media_outbox
+    (id TEXT, vault_id TEXT, scope TEXT, entry_id TEXT, data BLOB)`);
   dbTx._resetDbHandleForReset();
   dbTx.setInstallIdCache("fixture-device");
   dbTx.setLocalSelfUserIdCache(SELF);
@@ -523,6 +530,8 @@ const fakeFetch = async (
     role = init.headers!["X-Kaata-Party"] as TabRole;
   const body = init.body ? (JSON.parse(init.body) as Record<string, unknown>) : {};
 
+  if (u.pathname === "/v1/sync/capabilities")
+    return reply(200, { notification_only_tallies: true, one_way_tallies: true });
   if (u.pathname === "/v1/tabs/mine") {
     if (!authz.startsWith("Bearer ")) return errorReply(401, "unauthorized");
     if (server.revokedMineVaults.has(u.searchParams.get("vault_id") ?? ""))
@@ -560,6 +569,7 @@ const fakeFetch = async (
     const entry = server.seed({
       id: String(body.id),
       created_by: role,
+      status: server.view(role).recording_mode === "review" ? "pending" : "recorded",
       direction: body.direction as ServerEntry["direction"],
       amount: String(body.amount),
       receipt_method: body.receipt_method as ServerEntry["receipt_method"],
@@ -1442,6 +1452,9 @@ async function main(): Promise<void> {
       "review_semantics_version",
       "local_action_pending",
       "receipt_method",
+      "proposal_json",
+      "replaces_entry_id",
+      "replaced_by_entry_id",
     ]);
     assert.deepEqual(cols("tab_outbox"), [
       "id",
@@ -1545,6 +1558,618 @@ async function main(): Promise<void> {
       assert.deepEqual(old.prepare("SELECT * FROM tab_outbox").get(), outbox);
     } finally {
       old.close();
+    }
+  });
+
+  await test("proposal migration preserves outbox order, vault and backoff", async () => {
+    const old = new Database(":memory:");
+    try {
+      old.exec(MIGRATION_028_DDL!);
+      old.exec(`ALTER TABLE tab_outbox ADD COLUMN vault_id TEXT NOT NULL DEFAULT '';
+        CREATE INDEX idx_tab_outbox_scope ON tab_outbox(tab_id,vault_id);
+        INSERT INTO tab_outbox VALUES('op','t','append','{}',1,2,99,'offline','v');
+        INSERT INTO tab_outbox VALUES('later','t','close','{}',1,0,NULL,NULL,'v');`);
+      const before = old.prepare("SELECT rowid,* FROM tab_outbox").all();
+      await migrateTabProposals({ execAsync: async (sql: string) => { old.exec(sql); } } as never);
+      assert.deepEqual(old.prepare("SELECT rowid,* FROM tab_outbox").all(), before);
+    } finally {
+      old.close();
+    }
+  });
+
+  for (const mode of ["review", "notify", "notify_one_way"] as const) {
+    for (const kind of ["opening", "entry"] as const) {
+      await test(`${mode} ${kind} direct edits and deletions wait offline and keep the original pull cursor`, async () => {
+        stub("../sync/push", { pushEvents: async () => {} });
+        stub("../currency", { applyVaultCurrency: async () => {} });
+        const actions = require("../tabs/link") as typeof import("../tabs/link");
+        dbTx.setAccountIdCache(randomUUID());
+        fixture.exec("ALTER TABLE tab_links ADD COLUMN group_id TEXT");
+        const review = mode === "review";
+        const status = review ? "pending" : "recorded";
+        const e = server.seed({ kind, amount: "100", created_by: "a", direction: "a_to_b", status });
+        server.parties.b.joined_at_ms = 6000;
+        const originalView = server.view;
+        const originalFetch = globalThis.fetch;
+        const replacement = { direction: "b_to_a" as const, amount: "12.34", occurred_at_ms: 6500, note: "changed" };
+        server.view = (role) => ({ ...originalView.call(server, role), recording_mode: mode, unjoined_invitation: false });
+        try {
+          fixture.prepare("INSERT INTO entries(id,vault_id,relationship_id,type,amount_afn,created_at,updated_at) VALUES ('pre-link',?,?,'debt',777,100,100)").run(VAULT, REL);
+          await tabsDb.upsertTabLink(link({ recording_mode: mode }));
+          await sync.syncTab(TAB);
+          const tl = storedLink();
+          const row = async (id: string) => (await db.listEntries(CONTACT)).find((item) => item.id === id)!;
+          const check = async (amount: number) => {
+            const person = (await db.getPerson(CONTACT))!;
+            assert.equal(person.tab_recorded_balance, amount);
+            assert.equal(person.tab_pending_balance, review ? amount : 0);
+            assert.equal(person.balance, review ? 0 : amount);
+          };
+          await check(100);
+          const entry = await row(e.id);
+          const caps = actions.getTallyChangeCapabilities;
+          const owner = { role: "owner" as const };
+          assert.deepEqual(caps(tl, entry, owner), { edit: "direct", remove: "direct" });
+          assert.equal(caps(tl, entry, { role: "clerk" }).reason, "role_insufficient");
+          assert.equal(caps(tl, entry, { role: "viewer" }).reason, "role_insufficient");
+          assert.equal(caps(tl, entry, { role: "editor", canDelete: false }).remove, null);
+          assert.equal(caps(tl, entry, { role: "manager", canAmend: false }).edit, null);
+          assert.equal(caps(tl, entry, { ...owner, settledThroughSeq: e.seq }).reason, "settled_record");
+          assert.equal(caps(tl, entry, { ...owner, historyFinal: true }).reason, "recorded_history_final");
+          assert.equal(caps(tl, entry, { ...owner, hasStock: true }).editReason, "correction_stock");
+          assert.equal(caps(tl, entry, { ...owner, cash: true }).editReason, "correction_cash");
+          assert.equal(caps({ ...tl, closed_at: 1 }, entry, owner).reason, "tab_closed");
+          const peer = caps({ ...tl, role: "b" }, entry, owner);
+          if (mode === "notify") {
+            assert.equal(peer.reason, "written_by_other_side");
+            const theirRow = { ...entry, tab: { ...entry.tab!, created_by: "b" as const } };
+            assert.equal(caps(tl, theirRow, owner).reason, "written_by_other_side");
+            assert.deepEqual(caps({ ...tl, role: "b" }, theirRow, owner), { edit: "direct", remove: "direct" });
+          } else assert.equal(peer.reason, mode === "notify_one_way" ? "one_way_read_only" : "not_author");
+          if (review) {
+            const closed = caps({ ...tl, closed_at: 1 }, entry, owner);
+            assert.equal(closed.edit, null);
+            assert.equal(closed.remove, "direct");
+          }
+
+          if (kind === "opening") {
+            const prior = randomUUID();
+            await tabsDb.upsertTabLink(link({ tab_id: prior, recording_mode: mode, history_order: "2",
+              closed_at: 6000, unjoined_invitation: 1 }));
+            const opening = async () => (await tabsDb.listTabEntriesAsEntries(tl)).find((r) => r.id === e.id)!;
+            assert.deepEqual(caps(tl, await opening(), owner), { edit: "direct", remove: "direct" });
+            fixture.prepare("UPDATE tab_links SET unjoined_invitation=0 WHERE tab_id=?").run(prior);
+            const inherited = await opening();
+            assert.equal(caps(tl, inherited, owner).editReason, "recorded_history_final");
+            assert.equal(caps(tl, inherited, owner).remove, review ? "direct" : null);
+            if (review) {
+              net.connected = false;
+              const { requestId } = await actions.removeTallyDirect(tl, e.id, e.rev);
+              assert.deepEqual(await actions.withdrawDirectChange(tl, e.id, requestId), { ok: true });
+              assert.equal(caps({ ...tl, closed_at: 1 }, inherited, owner).remove, "direct");
+            }
+            fixture.prepare("DELETE FROM tab_links WHERE tab_id=?").run(prior);
+          }
+
+          for (const action of ["replace", "remove"] as const) {
+            const before = action === "replace" ? e : server.entries.at(-1)!;
+            const cursor = storedLink().rev;
+            net.connected = false;
+            const { requestId: cancelId } = action === "replace"
+              ? await actions.replaceTallyDirect(tl, before.id, before.rev, replacement)
+              : await actions.removeTallyDirect(tl, before.id, before.rev);
+            assert.deepEqual(await actions.withdrawDirectChange(tl, before.id, randomUUID()), { ok: false, reason: "too_late" });
+            assert.deepEqual(await actions.withdrawDirectChange(tl, before.id, cancelId), { ok: true });
+            assert.equal(count("tab_outbox"), 0);
+            assert.equal((await row(before.id)).tab?.direct_change, undefined);
+            const { requestId, status: savedStatus } = action === "replace"
+              ? await actions.replaceTallyDirect(tl, before.id, before.rev, replacement)
+              : await actions.removeTallyDirect(tl, before.id, before.rev);
+            assert.equal(savedStatus, "waiting");
+            assert.equal(count("tab_outbox"), 1);
+            const waiting = await row(before.id);
+            assert.equal(waiting.tab?.direct_change?.request_id, requestId);
+            assert.equal(waiting.tab?.direct_change?.action, action);
+            assert.equal(waiting.tab?.local_pending, false);
+            assert.equal(caps(tl, waiting, owner).reason, "local_pending");
+            await check(action === "replace" ? 100 : -12.34);
+            let sends = 0;
+            globalThis.fetch = (async (url: string, init: Parameters<typeof fakeFetch>[1]) => {
+              if (!url.endsWith("/correction")) return fakeFetch(url, init);
+              assert.deepEqual(JSON.parse(init.body!), { action, request_id: requestId, expected_rev: before.rev,
+                ...(action === "replace" && { replacement }) });
+              if (++sends === 1) return errorReply(503, "unavailable");
+              const v = server.seed({ kind: "void", amount: before.amount, created_by: "a",
+                direction: before.direction === "a_to_b" ? "b_to_a" : "a_to_b", status: "accepted", voids_entry_id: before.id });
+              before.voided_by_entry_id = v.id;
+              const entries = [before, v];
+              if (action === "replace") {
+                const next = server.seed({ ...replacement, kind, status, created_by: "a", replaces_entry_id: before.id });
+                before.replaced_by_entry_id = next.id;
+                entries.push(next);
+              }
+              before.rev = v.rev = server.rev;
+              return reply(200, { tab: server.view("a"), entry: before, entries });
+            }) as typeof fetch;
+            net.connected = true;
+            await sync.syncTab(TAB);
+            assert.equal(count("tab_outbox"), 1);
+            assert.deepEqual(await actions.withdrawDirectChange(tl, before.id, requestId), { ok: false, reason: "too_late" });
+            await tabsDb.makeWaitingTabOpsDueNow();
+            await sync.syncTab(TAB);
+            assert.equal(sends, 2);
+            assert.ok(server.calls.at(-1)?.includes("after_rev=" + cursor));
+            assert.equal(count("tab_outbox"), 0);
+            assert.equal((await row(before.id)).tab?.voided, true);
+            assert.equal((await row(before.id)).tab?.direct_change, undefined);
+            await check(action === "replace" ? -12.34 : 0);
+          }
+        } finally {
+          globalThis.fetch = originalFetch;
+          server.view = originalView;
+        }
+      });
+    }
+  }
+
+  for (const kind of ["entry", "opening"] as const) {
+    for (const status of ["accepted", "disputed"] as const) {
+      await test(`offline ${kind} edit after ${status} sends nothing and saves the refused terms`, async () => {
+        const actions = require("../tabs/link") as typeof import("../tabs/link");
+        dbTx.setAccountIdCache(randomUUID());
+        const e = server.seed({ kind, amount: "8", status: "pending", created_by: "a", direction: "a_to_b" });
+        await tabsDb.upsertTabLink(link());
+        await sync.syncTab(TAB);
+        const tl = storedLink();
+        net.connected = false;
+        const terms = { amount: "3.45", direction: "b_to_a" as const, occurred_at_ms: 5000, note: null };
+        const { requestId } = await actions.replaceTallyDirect(tl, e.id, e.rev, terms);
+        e.status = status;
+        e.rev = ++server.rev;
+        net.connected = true;
+        await sync.syncTab(TAB);
+        assert.equal(server.calls.some((url) => url.includes("/correction")), false);
+        assert.equal(count("tab_outbox"), 0);
+        const failed = (await tabsDb.listFailedCorrections(tl))[0];
+        assert.equal(failed.code, "stale_review");
+        assert.equal(failed.requestId, requestId);
+        assert.equal(failed.replacement?.amount, "3.45");
+        assert.equal((await db.listEntries(CONTACT)).find((row) => row.id === e.id)?.tab?.status, status);
+      });
+    }
+  }
+
+  await test("an unsent append can be edited, undone or erased before its first dispatch", async () => {
+    const actions = require("../tabs/link") as typeof import("../tabs/link");
+    dbTx.setAccountIdCache(randomUUID());
+    await tabsDb.upsertTabLink(link());
+    const tl = storedLink();
+    net.connected = false;
+    fixture.exec("ALTER TABLE tab_links ADD COLUMN group_id TEXT");
+    const terms = { amount: "3.45", direction: "b_to_a" as const, occurred_at_ms: 5000, note: "final" };
+    const { entryId } = await actions.addTabEntry(CONTACT, "debt", 7, "old");
+    const row = async () => (await db.listEntries(CONTACT)).find((entry) => entry.id === entryId)!;
+    assert.equal((await row()).tab?.seq, undefined);
+    const caps = actions.getTallyChangeCapabilities(tl, await row(), { role: "owner" });
+    assert.equal(caps.edit, "direct");
+    assert.equal(caps.remove, "direct");
+    const snapshot = (await tabsDb.listDueTabOps(TAB, VAULT))[0];
+    const { requestId: undo, status } = await actions.replaceTallyDirect(tl, entryId, 0, terms);
+    assert.equal(status, "waiting");
+    assert.equal((await row()).tab?.direct_change?.request_id, undo);
+    assert.equal(await tabsDb.claimAppend(snapshot), false);
+    assert.equal((await row()).note, "final");
+    assert.deepEqual(await actions.withdrawDirectChange(tl, entryId, undo), { ok: true });
+    assert.equal((await row()).note, "old");
+    const { requestId: id } = await actions.replaceTallyDirect(tl, entryId, 0, terms);
+    const other = await actions.addTabEntry(CONTACT, "debt", 9, "delete");
+    fixture.prepare("INSERT INTO book_cashbook VALUES (?,'shared',?,'{}',NULL,NULL)").run(VAULT, other.entryId);
+    await assert.rejects(actions.replaceTallyDirect(tl, other.entryId, 0, terms), { code: "correction_cash" });
+    assert.equal((await actions.removeTallyDirect(tl, other.entryId, 0)).status, "done");
+    assert.equal(count("book_cashbook"), 0);
+    assert.equal(count("tab_outbox"), 1);
+    const original = globalThis.fetch;
+    let sent = 0;
+    globalThis.fetch = (async (url: string, init: Parameters<typeof fakeFetch>[1]) => {
+      if (url.endsWith("/entries")) {
+        assert.deepEqual(JSON.parse(init.body!), { id: entryId, ...terms });
+        sent++;
+      }
+      return fakeFetch(url, init);
+    }) as typeof fetch;
+    try {
+      net.connected = true;
+      await sync.syncTab(TAB);
+      assert.equal(sent, 1);
+      assert.equal(server.entries.length, 1);
+      assert.equal(server.entries[0].id, entryId);
+      assert.deepEqual(await actions.withdrawDirectChange(tl, entryId, id), { ok: false, reason: "too_late" });
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  await test("one-way creator can add offline and the recipient cannot add or change", async () => {
+    const actions = require("../tabs/link") as typeof import("../tabs/link");
+    dbTx.setAccountIdCache(randomUUID());
+    const originalView = server.view;
+    server.view = (role) => ({ ...originalView.call(server, role), recording_mode: "notify_one_way" });
+    try {
+      await tabsDb.upsertTabLink(link({ recording_mode: "notify_one_way" }));
+      net.connected = false;
+      const { entryId } = await actions.addTabEntry(CONTACT, "debt", 1.25, null);
+      await sync.syncTab(TAB);
+      assert.equal(count("tab_outbox"), 1);
+      net.connected = true;
+      await sync.syncTab(TAB);
+      assert.equal(count("tab_outbox"), 0);
+      const saved = server.entries.find((e) => e.id === entryId)!;
+      assert.equal(saved.status, "recorded");
+      assert.equal((await db.getPerson(CONTACT))?.balance, 1.25);
+      net.connected = false;
+      fixture.prepare("UPDATE tab_links SET role='b'").run();
+      const recipient = storedLink();
+      const denied = (err: unknown) => err instanceof errors.TabApiError && err.code === "one_way_read_only";
+      await assert.rejects(actions.addTabEntry(CONTACT, "debt", 1, null), denied);
+      await assert.rejects(actions.replaceTallyDirect(recipient, saved.id, saved.rev,
+        { amount: "1", direction: "a_to_b", note: null, occurred_at_ms: 2000 }), denied);
+      await assert.rejects(actions.removeTallyDirect(recipient, saved.id, saved.rev), denied);
+      assert.equal(count("tab_outbox"), 0);
+    } finally {
+      server.view = originalView;
+    }
+  });
+
+  await test("a slow direct change stops waiting at three seconds and keeps one durable request", async () => {
+    const actions = require("../tabs/link") as typeof import("../tabs/link");
+    dbTx.setAccountIdCache(randomUUID());
+    const e = server.seed({ created_by: "a", direction: "a_to_b", amount: "10" });
+    await tabsDb.upsertTabLink(link());
+    await sync.syncTab(TAB);
+    const tl = storedLink();
+    const delayed = holdResponse("GET", `/v1/tabs/${TAB}`);
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const task = actions.replaceTallyDirect(tl, e.id, e.rev,
+        { amount: "1", direction: "a_to_b", note: null, occurred_at_ms: 2000 });
+      await delayed.wait();
+      mock.timers.tick(3000);
+      await drainFixtureWork();
+      const result = await Promise.race([task, Promise.resolve(null)]);
+      assert.equal(result?.status, "waiting");
+      assert.equal(count("tab_outbox"), 1);
+      assert.equal((await db.getPerson(CONTACT))?.tab_recorded_balance, 10);
+    } finally {
+      delayed.restore();
+      delayed.release();
+      mock.timers.reset();
+      await drainFixtureWork();
+    }
+  });
+
+  await test("withdrawal during the review check cannot report a completed edit", async () => {
+    fixture.exec("ALTER TABLE tab_links ADD COLUMN group_id TEXT");
+    const actions = require("../tabs/link") as typeof import("../tabs/link");
+    dbTx.setAccountIdCache(randomUUID());
+    const e = server.seed({ created_by: "a", direction: "a_to_b", amount: "10" });
+    await tabsDb.upsertTabLink(link());
+    await sync.syncTab(TAB);
+    const tl = storedLink();
+    const delayed = holdResponse("GET", `/v1/tabs/${TAB}`);
+    const id = randomUUID();
+    const task = actions.replaceTallyDirect(tl, e.id, e.rev,
+      { amount: "1", direction: "a_to_b", note: null, occurred_at_ms: 2000 }, id);
+    try {
+      await delayed.wait();
+      assert.deepEqual(await actions.withdrawDirectChange(tl, e.id, id), { ok: true });
+    } finally {
+      delayed.restore();
+      delayed.release();
+      await assert.rejects(task, { code: "too_late" });
+    }
+    assert.equal(count("tab_outbox"), 0);
+    assert.equal((await db.getPerson(CONTACT))?.tab_recorded_balance, 10);
+  });
+
+  await test("an unused review invitation keeps the opening until join", async () => {
+    const actions = require("../tabs/link") as typeof import("../tabs/link");
+    dbTx.setAccountIdCache(randomUUID());
+    const e = server.seed({ created_by: "a", kind: "opening", direction: "a_to_b", amount: "500", status: "pending" });
+    await tabsDb.upsertTabLink(link());
+    await sync.syncTab(TAB);
+    fixture.exec("UPDATE tab_links SET unjoined_invitation=1,other_joined_at=NULL");
+    const tl = storedLink();
+    net.connected = false;
+    const entry = (await tabsDb.listTabEntriesAsEntries(tl)).find((row) => row.id === e.id)!;
+    const caps = actions.getTallyChangeCapabilities(tl, entry, { role: "owner" });
+    assert.equal(caps.edit, "direct");
+    assert.equal(caps.remove, null);
+    assert.equal(caps.removeReason, "join_required");
+    await assert.rejects(actions.removeTallyDirect(tl, e.id, e.rev), { code: "join_required" });
+    await assert.rejects(actions.voidEntry(tl, e.id), { code: "join_required" });
+    assert.equal(count("tab_outbox"), 0);
+  });
+
+  await test("accepted opening uses review proposals, remains counted, and blocks another proposal", async () => {
+    const actions = require("../tabs/link") as typeof import("../tabs/link");
+    dbTx.setAccountIdCache(randomUUID());
+    const opening = server.seed({ created_by: "a", kind: "opening", direction: "a_to_b", amount: "100", status: "accepted" });
+    await tabsDb.upsertTabLink(link());
+    await sync.syncTab(TAB);
+    const tl = storedLink();
+    const caps = async () => actions.getTallyChangeCapabilities(tl, (await db.listEntries(CONTACT))[0], { role: "editor" });
+    assert.deepEqual(await caps(), { edit: "ask", remove: "ask" });
+    net.connected = false;
+    await assert.rejects(actions.removeTallyDirect(tl, opening.id, opening.rev));
+    await actions.requestCorrection(tl, opening.id, opening.rev, { amount: "75", direction: "a_to_b", note: null, occurred_at_ms: 6000 });
+    assert.equal((await caps()).reason, "correction_conflict");
+    assert.equal((await db.getPerson(CONTACT))?.balance, 100);
+  });
+
+  await test("offline correction keeps both balances, survives pulls, withdraws and flushes from the old cursor", async () => {
+    stub("../sync/push", { pushEvents: async () => {} });
+    stub("../currency", { applyVaultCurrency: async () => {} });
+    const actions = require("../tabs/link") as typeof import("../tabs/link");
+    const account = randomUUID();
+    dbTx.setAccountIdCache(account);
+    const e = server.seed({ created_by: "b", direction: "a_to_b", amount: "100", status: "accepted" });
+    await tabsDb.upsertTabLink(link());
+    await sync.syncTab(TAB);
+    const tl = storedLink();
+    const replacement = { direction: "b_to_a" as const, amount: "120.35", occurred_at_ms: 6000, note: "new" };
+    const row = async () => (await db.listEntries(CONTACT)).find((item) => item.id === e.id)!;
+    const unchanged = async () => {
+      const person = (await db.getPerson(CONTACT))!;
+      assert.equal(person.balance, 100);
+      assert.equal(person.tab_recorded_balance, 100);
+      assert.equal(person.tab_pending_balance, 0);
+      assert.equal((await row()).tab?.local_pending, false);
+      assert.equal((await row()).amount_afn, 100);
+    };
+    net.connected = false;
+    const first = await actions.requestCorrection(tl, e.id, e.rev, replacement);
+    assert.equal((await row()).tab?.proposal?.local_pending, true);
+    await unchanged();
+    await actions.withdrawProposal(tl, e.id, e.rev, first, "correction");
+    assert.equal(count("tab_outbox"), 0);
+    assert.equal((await row()).tab?.proposal, null);
+    let requestId = await actions.requestCorrection(tl, e.id, e.rev, replacement);
+    await assert.rejects(actions.requestCorrection(tl, e.id, e.rev, replacement),
+      (err: unknown) => err instanceof errors.TabApiError && err.code === "correction_conflict");
+    await tabsDb.upsertTabFromWire(tl, { tab: server.view("a"), entries: [e], full: true });
+    assert.deepEqual((await row()).tab?.proposal?.replacement, replacement);
+    await unchanged();
+    fixture.prepare("UPDATE tab_outbox SET next_at=?").run(Date.now() + 3600000);
+    dbTx.setAccountIdCache(randomUUID());
+    const sent = server.calls.length;
+    await sync.syncTab(TAB);
+    assert.equal(server.calls.length, sent, "different-account intent never reached the server");
+    assert.equal(count("tab_outbox"), 0, "a different account cannot leave a blocking intent");
+    assert.deepEqual(await tabsDb.listFailedCorrections(tl), [], "a different account cannot see the refusal");
+    await tabsDb.dismissFailedCorrection(tl, requestId);
+    dbTx.setAccountIdCache(account);
+    assert.deepEqual(await tabsDb.listFailedCorrections(tl), [{
+      entryId: e.id, requestId, replacement, code: "account_changed", kind: "request",
+      oldAmount: "100", newAmount: "120.35",
+    }]);
+    await tabsDb.dismissFailedCorrection(tl, requestId);
+    assert.deepEqual(await tabsDb.listFailedCorrections(tl), []);
+    dbTx.setAccountIdCache(account);
+    net.connected = true;
+    await sync.syncTab(TAB);
+    net.connected = false;
+    requestId = await actions.requestCorrection(tl, e.id, e.rev, replacement);
+    net.connected = true;
+    const originalFetch = globalThis.fetch;
+    let sends = 0;
+    const cursor = storedLink().rev;
+    const other = server.seed({ created_by: "b", amount: "9", status: "disputed", direction: "b_to_a" });
+    globalThis.fetch = (async (url: string, init: Parameters<typeof fakeFetch>[1]) => {
+      if (!url.endsWith("/correction")) return fakeFetch(url, init);
+      assert.equal(init.headers?.["X-Kaata-Party"], "a");
+      assert.deepEqual(JSON.parse(init.body!), {
+        action: "request", request_id: requestId, expected_rev: cursor, replacement,
+      });
+      if (++sends === 1) return errorReply(503, "unavailable");
+      e.proposal = { request_id: requestId, requested_by: "a", requester_account_id: account,
+        kind: "correction", replacement, waiting_for: "b" };
+      e.rev = ++server.rev;
+      return reply(200, { tab: server.view("a"), entry: e, entries: [e] });
+    }) as typeof fetch;
+    try {
+      await sync.syncTab(TAB);
+      assert.equal(count("tab_outbox"), 1);
+      assert.equal((await row()).tab?.proposal?.local_pending, true);
+      await unchanged();
+      const after = storedLink().rev;
+      const between = server.seed({ created_by: "b", amount: "1", status: "disputed", direction: "a_to_b" });
+      await tabsDb.makeWaitingTabOpsDueNow();
+      await sync.syncTab(TAB);
+      assert.equal(sends, 2);
+      assert.equal(count("tab_outbox"), 0);
+      assert.ok(server.calls.at(-1)?.includes("after_rev=" + after));
+      for (const id of [between.id, other.id])
+        assert.ok((await db.listEntries(CONTACT)).some((r) => r.id === id));
+      assert.equal((await row()).tab?.proposal?.request_id, requestId);
+      assert.equal((await row()).tab?.proposal?.local_pending, undefined);
+      await unchanged();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    const staleEntry = { ...e };
+    const staleTab = server.view("a");
+    const reversal = server.seed({ kind: "void", created_by: "a", amount: "100", status: "accepted",
+      direction: "b_to_a", voids_entry_id: e.id });
+    const next = server.seed({ ...replacement, created_by: "a", status: "accepted", replaces_entry_id: e.id });
+    e.rev = reversal.rev = next.rev;
+    e.voided_by_entry_id = reversal.id;
+    e.replaced_by_entry_id = next.id;
+    e.proposal = null;
+    fixture.prepare("INSERT INTO tally_media_outbox VALUES ('photo',?,'shared',?,x'CAFE')").run(VAULT, e.id);
+    const beforeApproval = storedLink().rev;
+    const ack = { tab: server.view("a"), entry: e, entries: [e, reversal, next], duplicate_hint: null };
+    assert.throws(() => sync.proposalAck(tl, e.id, { ...ack, entries: [e] }));
+    await tabsDb.upsertTabFromWire(tl, sync.proposalAck(tl, e.id, ack), { advanceCursor: false });
+    assert.equal(storedLink().rev, beforeApproval);
+    const moved = fixture.prepare("SELECT entry_id FROM tally_media_outbox WHERE id='photo' AND hex(data)='CAFE'")
+      .get() as { entry_id: string } | undefined;
+    assert.equal(moved?.entry_id, next.id);
+    for (const full of [false, true]) {
+      await tabsDb.upsertTabFromWire(tl, { tab: staleTab, entries: [staleEntry], full });
+      assert.equal((await db.getPerson(CONTACT))?.balance, -120.35, "late pull did not revive original");
+    }
+    assert.equal((await db.getPerson(CONTACT))?.balance, -120.35);
+    await sync.syncTab(TAB);
+    assert.equal((await row()).tab?.replaced_by_entry_id, next.id);
+    const history = chapters.sharedHistory(await db.listEntries(CONTACT), []);
+    for (const id of [e.id, next.id])
+      assert.ok(history.some((item) => item.kind === "entry" && item.entry.id === id));
+    assert.equal((await row()).tab?.voided, true);
+    assert.equal((await db.listEntries(CONTACT)).find((r) => r.id === next.id)?.tab?.replaces_entry_id, e.id);
+    assert.equal((await db.getPerson(CONTACT))?.balance, -120.35);
+    server.failNext = { status: 409, code: "correction_stock" };
+    await assert.rejects(actions.requestCorrection(storedLink(), next.id, next.rev,
+      { ...replacement, amount: "1" }),
+      (err: unknown) => err instanceof errors.TabApiError && err.code === "correction_stock");
+    const failed = (await tabsDb.listFailedCorrections(tl))[0];
+    assert.equal(failed?.code, "correction_stock");
+    net.connected = false;
+    const retry = await actions.requestCorrection(storedLink(), next.id, next.rev, { ...replacement, amount: "2" });
+    assert.deepEqual(await tabsDb.listFailedCorrections(tl), []);
+    await actions.withdrawProposal(storedLink(), next.id, next.rev, retry, "correction");
+    assert.equal(count("tab_failed_ops", "WHERE json_extract(payload,'$._kaata_dismissed')=1"), 2);
+    assert.deepEqual(await tabsDb.listFailedCorrections(tl), []);
+    assert.equal((await db.getPerson(CONTACT))?.balance, -120.35);
+  });
+
+  for (const scenario of ["backoff", "in-flight"] as const)
+    await test("withdraw a correction while its first send is " + scenario, async () => {
+      const actions = require("../tabs/link") as typeof import("../tabs/link");
+      const account = randomUUID(), id = randomUUID();
+      dbTx.setAccountIdCache(account);
+      const e = server.seed({ created_by: "b", direction: "a_to_b", amount: "5", status: "accepted" });
+      await tabsDb.upsertTabLink(link());
+      await sync.syncTab(TAB);
+      const tl = storedLink(), before = e.rev;
+      const replacement = { direction: "b_to_a" as const, amount: "3", occurred_at_ms: 7000, note: null };
+      const previous = globalThis.fetch;
+      const posts: string[] = [];
+      let release!: () => void, saved!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const ready = new Promise<void>((resolve) => { saved = resolve; });
+      globalThis.fetch = (async (url: string, init: Parameters<typeof fakeFetch>[1]) => {
+        if (!url.endsWith("/correction")) return fakeFetch(url, init);
+        const body = JSON.parse(init.body!);
+        posts.push(body.action);
+        assert.equal(body.request_id, id);
+        if (body.action === "request") {
+          if (scenario === "backoff" && posts.length === 1) return errorReply(503, "unavailable");
+          e.proposal = { kind: "correction", request_id: id, requested_by: "a", requester_account_id: account,
+            waiting_for: "b", replacement };
+          e.rev = ++server.rev;
+          saved();
+          if (scenario === "in-flight") await gate;
+        } else {
+          assert.equal(body.action, "withdraw");
+          assert.equal(body.expected_rev, e.rev, "use the server proposal revision");
+          assert.equal(e.proposal?.request_id, id);
+          e.proposal = null;
+          e.rev = ++server.rev;
+        }
+        return reply(200, { tab: server.view("a"), entry: e, entries: [e] });
+      }) as typeof fetch;
+      try {
+        const send = actions.requestCorrection(tl, e.id, before, replacement, id);
+        if (scenario === "backoff") {
+          await send;
+          assert.equal(count("tab_outbox", "WHERE next_at IS NOT NULL"), 1);
+          net.connected = false;
+          await assert.rejects(actions.withdrawProposal(tl, e.id, before, id, "correction"),
+            (err: unknown) => err instanceof errors.TabApiError && err.code === "network");
+          net.connected = true;
+        } else await Promise.race([ready, send.then(() => assert.fail("send did not pause"))]);
+        const withdraw = actions.withdrawProposal(tl, e.id, before, id, "correction");
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        release();
+        await Promise.all([send, withdraw]);
+        await sync.syncTab(TAB);
+        assert.deepEqual(posts, scenario === "backoff" ? ["request", "request", "withdraw"] : ["request", "withdraw"]);
+        assert.equal(count("tab_outbox"), 0);
+        assert.equal((await db.listEntries(CONTACT))[0]?.tab?.proposal, null);
+        assert.equal((await db.getPerson(CONTACT))?.balance, 5);
+      } finally {
+        release();
+        globalThis.fetch = previous;
+      }
+    });
+
+  for (const ended of [false, true]) await test("a remote request end stays on its row once " + ended, async () => {
+    const account = randomUUID();
+    dbTx.setAccountIdCache(account);
+    const e = server.seed({ created_by: "a", direction: "a_to_b", amount: "60", status: "accepted" });
+    const id = randomUUID();
+    e.proposal = { kind: "correction", request_id: id, requested_by: "a", requester_account_id: account,
+      waiting_for: "b", replacement: { direction: "a_to_b", amount: "70", occurred_at_ms: 6000, note: null } };
+    await tabsDb.upsertTabLink(link());
+    await sync.syncTab(TAB);
+    const tl = storedLink();
+    e.rev = ++server.rev;
+    e.proposal = null;
+    const response = { tab: { ...server.view("a"), closed_at_ms: ended ? Date.now() : null }, entries: [e], full: false };
+    await tabsDb.upsertTabFromWire(tl, response);
+    const [refusal] = await tabsDb.listFailedCorrections(tl);
+    assert.equal(refusal.entryId, e.id);
+    assert.equal(refusal.newAmount, "70");
+    assert.equal(refusal.oldAmount, "60");
+    assert.equal(refusal.code, ended ? "request_ended" : "request_unaccepted");
+    dbTx.setAccountIdCache(randomUUID());
+    assert.deepEqual(await tabsDb.listFailedCorrections(tl), []);
+    dbTx.setAccountIdCache(account);
+    await tabsDb.dismissFailedCorrection(tl, id);
+    await tabsDb.upsertTabFromWire(tl, { ...response, full: true });
+    assert.deepEqual(await tabsDb.listFailedCorrections(tl), []);
+  });
+
+  await test("approval and remote correction do not announce cancellation", async () => {
+    const actions = require("../tabs/link") as typeof import("../tabs/link");
+    dbTx.setAccountIdCache(randomUUID());
+    const e = server.seed({ created_by: "b", direction: "a_to_b", amount: "5", status: "accepted" });
+    const id = randomUUID();
+    const replacement = { direction: "b_to_a" as const, amount: "3", occurred_at_ms: 6000, note: null };
+    e.proposal = { kind: "correction", request_id: id, requested_by: "b", requester_account_id: randomUUID(),
+      waiting_for: "a", replacement };
+    await tabsDb.upsertTabLink(link());
+    await sync.syncTab(TAB);
+    const original = { ...e };
+    const tl = storedLink();
+    const applied: import("../tabs/types").TabAppliedEvent[] = [];
+    const off = events.onTabApplied((event) => applied.push(event));
+    const previous = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init: Parameters<typeof fakeFetch>[1]) => {
+      if (!url.endsWith("/correction")) return fakeFetch(url, init);
+      const reversal = server.seed({ kind: "void", created_by: "b", amount: "5", direction: "b_to_a",
+        status: "accepted", voids_entry_id: e.id });
+      const next = server.seed({ ...replacement, created_by: "b", status: "accepted", replaces_entry_id: e.id });
+      e.rev = reversal.rev = next.rev;
+      e.replaced_by_entry_id = next.id;
+      e.voided_by_entry_id = reversal.id;
+      e.proposal = null;
+      return reply(200, { tab: server.view("a"), entry: e, entries: [e, reversal, next] });
+    }) as typeof fetch;
+    try {
+      await actions.decideCorrection(tl, e.id, original.rev, id, "approve");
+      assert.equal(applied[0]?.origin, "local");
+      await sync.syncTab(TAB);
+      for (const by of ["a", "b"]) {
+        fixture.prepare("UPDATE tab_entries SET created_by=?,voided_by_entry_id=NULL,replaced_by_entry_id=NULL,rev=? WHERE id=?")
+          .run(by, original.rev, e.id);
+        await tabsDb.upsertTabFromWire(tl, { tab: server.view("a"), entries: [{ ...e, created_by: by as "a" | "b" }], full: false });
+      }
+      assert.ok(applied.some((event) => event.origin === "pull"));
+      assert.ok(!applied.some((event) => event.changes?.some((change) => change.kind === "entry_voided")));
+    } finally {
+      off();
+      globalThis.fetch = previous;
     }
   });
 
@@ -2548,6 +3173,7 @@ async function main(): Promise<void> {
   });
 
   await test("syncTab: a verdict drops the op, removes the optimistic row, and forces a full pull", async () => {
+    dbTx.setAccountIdCache("original-writer");
     await tabsDb.upsertTabLink(link());
     server.seed({ id: "b1", created_by: "b", direction: "b_to_a", amount: "9" });
     await sync.syncTab(TAB); // cache warm, cursor at 1
@@ -2582,6 +3208,7 @@ async function main(): Promise<void> {
       last_error: null,
       payload: JSON.stringify({
         id: "my-1",
+        _local: { account_id: "original-writer", role: "a" },
         direction: "a_to_b",
         amount: "1",
         note: null,
@@ -2597,6 +3224,8 @@ async function main(): Promise<void> {
     const kept = await tabsDb.listFailedTabEntries(REL);
     assert.equal(kept.length, 1, "refused tally stays visible in its separate fold");
     assert.equal(kept[0].amount_afn, 1);
+    dbTx.setAccountIdCache("another-writer");
+    assert.deepEqual(await tabsDb.listFailedTabEntries(REL), []);
     assert.equal(count("tab_entries", "WHERE id = 'my-1'"), 0, "refused append is gone");
     assert.deepEqual(sync.takeAppendOutcome("my-1"), { hint: null, rejected: "tab_closed" });
     assert.equal(

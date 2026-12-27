@@ -116,7 +116,7 @@ CREATE TABLE tab_links(tab_id TEXT ${schemaVersion >= 55 ? "NOT NULL" : "PRIMARY
 CREATE UNIQUE INDEX idx_tab_links_open_rel ON tab_links(${schemaVersion >= 55 ? "vault_id," : ""}relationship_id,currency) WHERE closed_at IS NULL;
 CREATE TABLE tab_entries(id TEXT PRIMARY KEY,tab_id TEXT REFERENCES ${schemaVersion >= 55 ? "tab_books" : "tab_links"}(tab_id),note TEXT);
 CREATE TABLE tab_settlements(id TEXT PRIMARY KEY,tab_id TEXT REFERENCES ${schemaVersion >= 55 ? "tab_books" : "tab_links"}(tab_id),note TEXT);
-CREATE TABLE tab_outbox(id TEXT PRIMARY KEY,tab_id TEXT,attempts INTEGER,next_at INTEGER,last_error TEXT,payload TEXT${schemaVersion >= 55 ? ",vault_id TEXT NOT NULL DEFAULT ''" : ""});
+CREATE TABLE tab_outbox(id TEXT PRIMARY KEY,tab_id TEXT,op TEXT CHECK(op IN ('append','accept','dispute','void','label','close'${schemaVersion >= 71 ? ",'proposal'" : ""})),attempts INTEGER,next_at INTEGER,last_error TEXT,payload TEXT${schemaVersion >= 55 ? ",vault_id TEXT NOT NULL DEFAULT ''" : ""});
 CREATE TABLE tab_failed_ops(id TEXT PRIMARY KEY,tab_id TEXT,last_error TEXT${schemaVersion >= 55 ? ",vault_id TEXT NOT NULL DEFAULT ''" : ""});
 ${
   schemaVersion >= 55
@@ -131,7 +131,7 @@ CREATE INDEX idx_tab_failed_ops_scope ON tab_failed_ops(tab_id,vault_id);`
     : ""
 }
 CREATE TABLE customer_groups(id TEXT PRIMARY KEY,vault_id TEXT REFERENCES vaults(id));`;
-function fixture(name: string, account: string | null = null, schemaVersion = 70) {
+function fixture(name: string, account: string | null = null, schemaVersion = 72) {
   const dir = path.join(temporaryRoot, name);
   mkdirSync(dir);
   const dbPath = path.join(dir, "kaata.db");
@@ -173,6 +173,13 @@ function fixture(name: string, account: string | null = null, schemaVersion = 70
   if (schemaVersion < 70)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(hawalaNotesMigration);
   else raw.exec(hawalaNotesSchema!);
+  if (schemaVersion < 72)
+    raw.prepare("DELETE FROM schema_migrations WHERE name=?").run("072_check_pulled_history");
+  if (schemaVersion < 71)
+    raw.prepare("DELETE FROM schema_migrations WHERE name=?").run("071_tab_proposals");
+  else raw.exec(`ALTER TABLE tab_entries ADD COLUMN proposal_json TEXT;
+    ALTER TABLE tab_entries ADD COLUMN replaces_entry_id TEXT;
+    ALTER TABLE tab_entries ADD COLUMN replaced_by_entry_id TEXT;`);
   if (schemaVersion < 58)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(inventoryMigration);
   else raw.exec(inventorySchema!);
@@ -321,6 +328,7 @@ CREATE INDEX idx_tally_notes_relationship ON tally_notes(vault_id,relationship_i
         "@noble/hashes/sha256": { sha256 },
         "../constants/env": { BACKEND_URL_FALLBACK: "https://trusted.example" },
         "./auth": auth,
+        "./deletion-undo": { withFinalizedDeletions: (work: () => Promise<unknown>) => work() },
         "./db-tx": { DB_NAME: "kaata.db", getDb },
         "./drive-backup": require("../drive-backup"),
         "./transaction-model": require("../transaction-model"),
@@ -837,7 +845,7 @@ async function main() {
     "INSERT INTO tab_links(tab_id,vault_id,party_token,invite_url,last_synced_at,rev,invitation_declined_at) VALUES('shared',?,'TOKEN_SECRET_654','URL_SECRET_321',1,99,1234)",
     VAULT,
   );
-  source.sql("INSERT INTO tab_entries VALUES('shared-tally','shared','Shared history','cash')");
+  source.sql("INSERT INTO tab_entries(id,tab_id,note,receipt_method) VALUES('shared-tally','shared','Shared history','cash')");
   source.sql("INSERT INTO tally_notes VALUES('note-1',?,'person','Review this','12.500')", VAULT);
   const product = JSON.stringify({
     id: INSTALL,
@@ -1099,7 +1107,7 @@ async function main() {
     "INSERT INTO tab_entries VALUES('legacy-entry','legacy-tab','Legacy shared history')",
   );
   beforeBindings.sql(
-    "INSERT INTO tab_outbox VALUES('legacy-intent','legacy-tab',0,NULL,NULL,'{}')",
+    "INSERT INTO tab_outbox VALUES('legacy-intent','legacy-tab','append',0,NULL,NULL,'{}')",
   );
   const afterBindings = fixture("after-shared-bindings");
   await afterBindings.module.stagePersonalBackupRestore(await exported(beforeBindings));
@@ -1185,6 +1193,12 @@ async function main() {
   const afterOffline = fixture("after-hawala-offline");
   await afterOffline.module.stagePersonalBackupRestore(await exported(beforeOffline));
   ok(await afterOffline.boot(), "schema68 restores without unsent hawalas");
+  for (const restored of [afterOffline, target]) {
+    assert.deepEqual(restored.rows("SELECT key,value FROM app_meta WHERE key GLOB 'history_check_320:*'"),
+      [{ key: "history_check_320:" + VAULT, value: '{"through":0,"due":0}' }],
+      "both 3.1.1 and 3.2.0 copies request fresh verification on the destination");
+    assert.deepEqual(restored.rows("SELECT * FROM sync_state"), []);
+  }
   const beforeCash = fixture("before-cash", null, 60);
   beforeCash.seed();
   const afterCash = fixture("after-cash");
@@ -1258,7 +1272,12 @@ async function main() {
   });
   let offlineBytes: Uint8Array;
   try {
-    assert.deepEqual(offline.coverage, { included: 1, skipped: 1, skippedPending: 1 });
+    assert.deepEqual(offline.coverage, {
+      included: 1,
+      skipped: 1,
+      skippedPending: 1,
+      vaults: [VAULT],
+    });
     offlineBytes = openDriveBackup(createDriveBackup(offline.file.bytesSync(), {}));
   } finally {
     offline.dispose();
@@ -1425,7 +1444,12 @@ async function main() {
   const mixedBackup = await mixed.module.createPersonalBackupSnapshot();
   let mixedBytes: Uint8Array;
   try {
-    assert.deepEqual(mixedBackup.coverage, { included: 1, skipped: 2, skippedPending: 1 });
+    assert.deepEqual(mixedBackup.coverage, {
+      included: 1,
+      skipped: 2,
+      skippedPending: 1,
+      vaults: [VAULT],
+    });
     mixedBytes = mixedBackup.file.bytesSync();
     ok(
       !Buffer.from(mixedBytes).includes("PRIVATE_JOINED_"),
@@ -1488,7 +1512,7 @@ async function main() {
   try {
     assert.deepEqual(
       ownedPendingCopy.coverage,
-      { included: 1, skipped: 1, skippedPending: 0 },
+      { included: 1, skipped: 1, skippedPending: 0, vaults: [VAULT] },
       "owned intent must not be counted as skipped through the other binding",
     );
   } finally {
@@ -1653,6 +1677,8 @@ async function main() {
     "DELETE FROM schema_migrations WHERE name='068_hawala_cash_amounts'",
     "DELETE FROM schema_migrations WHERE name='069_hawala_offline'",
     "DELETE FROM schema_migrations WHERE name='070_hawala_notes'",
+    "DELETE FROM schema_migrations WHERE name='071_tab_proposals'",
+    "ALTER TABLE tab_entries DROP COLUMN proposal_json",
     "DROP TABLE hawala_notes",
     "DROP TRIGGER immutable_hawala_note",
     "DROP TRIGGER hawala_note_shown",

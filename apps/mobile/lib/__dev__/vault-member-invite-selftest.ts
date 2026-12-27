@@ -14,7 +14,16 @@ class ApiError extends Error {
   }
 }
 
-function fixture(options: { profileAccountId?: string; limited?: boolean } = {}) {
+function fixture(
+  options: {
+    profileAccountId?: string;
+    from?: string;
+    limited?: boolean;
+    /** What Members knows already. */
+    known?: { ownRoles: any[] | null; invited: any[] };
+    roles?: Promise<unknown>;
+  } = {},
+) {
   const hooks = uiHooks();
   let account = "account-owner",
     vault = "vault-a",
@@ -37,6 +46,8 @@ function fixture(options: { profileAccountId?: string; limited?: boolean } = {})
   const links: Array<{ vault: string; input: any; session: any }> = [];
   const copies: string[] = [];
   const shares: unknown[] = [];
+  const remembered: Array<{ vault: string; rows: any[] }> = [];
+  const pushed: unknown[] = [];
   const messages: unknown[] = [];
   const profileReads: Array<{
     id: string;
@@ -46,9 +57,10 @@ function fixture(options: { profileAccountId?: string; limited?: boolean } = {})
   }> = [];
   const toast = { push: (...args: unknown[]) => messages.push(args) };
   const destinations: unknown[] = [];
+  const backs: string[] = [];
   const router = {
-    back: () => {},
-    push: () => {},
+    back: () => backs.push("back"),
+    push: (route: unknown) => pushed.push(route),
     dismissTo: (route: unknown) => destinations.push(route),
   };
   const translate = (key: string, params?: any) =>
@@ -78,7 +90,10 @@ function fixture(options: { profileAccountId?: string; limited?: boolean } = {})
       },
       "expo-router": {
         useRouter: () => router,
-        useLocalSearchParams: () => ({ profileAccountId: options.profileAccountId }),
+        useLocalSearchParams: () => ({
+          profileAccountId: options.profileAccountId,
+          from: options.from,
+        }),
         useIsFocused: () => focused,
         useFocusEffect: (fn: () => void) =>
           hooks.react.useEffect(() => {
@@ -106,6 +121,18 @@ function fixture(options: { profileAccountId?: string; limited?: boolean } = {})
       "../../components/ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
       "../../components/PeopleSearchSection": { PeopleSearchSection: "PeopleSearchSection" },
       "../../components/PublicPersonAvatar": { PublicPersonAvatar: "PublicPersonAvatar" },
+      "../../components/members/RoleChoices": { RoleChoices: "RoleChoices" },
+      "../../lib/members-copy": {
+        membersText: translate,
+        memberRoleName: (role: string) => `invite.role.${role}`,
+      },
+      "../../lib/members-store": {
+        membersChanged: () => {},
+        peekMembers: () => options.known ?? null,
+        noteInvitations: async (vault: string, _: unknown, change: (rows: any[]) => any[]) => {
+          remembered.push({ vault, rows: change([]) });
+        },
+      },
       "../../components/OptionSheet": { OptionSheet: "OptionSheet", SHEET_EXIT_MS: 220 },
       "../../components/SettingsScreen": Object.fromEntries(
         ["EmptyHint", "NavRow", "ScreenHeader", "SectionGap", "SectionHeader"].map((name) => [
@@ -177,10 +204,10 @@ function fixture(options: { profileAccountId?: string; limited?: boolean } = {})
       },
       "../../lib/custom-role-copy": {
         customRoleText: translate,
-        visibilitySummary: () => "Only their own tallies",
+        visibilitySummary: (v?: unknown) => (v ? "Only their own tallies" : ""),
       },
       "../../lib/vault-custom-roles": {
-        readCustomRoles: async () => ({
+        readCustomRoles: async () => (await options.roles, {
           roles: options.limited
             ? [
                 {
@@ -189,6 +216,7 @@ function fixture(options: { profileAccountId?: string; limited?: boolean } = {})
                   base_role: "clerk",
                   visibility: { own_entries_only: true, hide_totals: true, hide_members: true },
                 },
+                { id: "night", name: "Night shift", base_role: "editor" },
               ]
             : [],
         }),
@@ -266,21 +294,12 @@ function fixture(options: { profileAccountId?: string; limited?: boolean } = {})
     nav("invite.link.title").props.onPress();
     render();
   };
-  const chooseRole = () => {
-    const row = all().find(
-      (item) => item.type === "NavRow" && item.props.icon === "shield-outline",
-    );
-    assert.ok(row);
-    row.props.onPress();
-    render();
-    const sheet = all().find(
-      (node) => node.type === "OptionSheet" && node.props.title === "invite.section.role",
-    );
-    assert.ok(sheet?.props.visible);
-    return sheet;
-  };
+  const chooseRole = () => one("RoleChoices");
   const pick = (key: string) => {
-    chooseRole().props.onSelect(key);
+    const { props } = chooseRole();
+    const own = props.ownRoles.find((role: any) => role.id === key);
+    if (own) props.onOwnRole(own);
+    else props.onRole(key);
     render();
   };
   render();
@@ -301,9 +320,12 @@ function fixture(options: { profileAccountId?: string; limited?: boolean } = {})
     links,
     copies,
     shares,
+    remembered,
+    pushed,
     messages,
     profileReads,
     destinations,
+    backs,
     setOnline: (value: boolean) => {
       online = value;
       render();
@@ -354,6 +376,53 @@ function fixture(options: { profileAccountId?: string; limited?: boolean } = {})
 
 async function main() {
   {
+    // An open invitation with an own role, changed from its page in Members.
+    const limitedSeat = {
+      id: "limited-seat",
+      name: "Private cashier",
+      base_role: "clerk",
+      visibility: { own_entries_only: true, hide_totals: true, hide_members: true },
+    };
+    for (const cached of [true, false]) {
+      const roles = deferred<void>();
+      const f = fixture({
+        profileAccountId: john.account_id,
+        from: "member",
+        limited: true,
+        roles: roles.promise,
+        known: {
+          ownRoles: cached ? [limitedSeat] : null,
+          invited: [{ id: john.account_id, roleName: "Private cashier" }],
+        },
+      });
+      await f.settle();
+      f.profileReads[0].reply.resolve({
+        person: john,
+        can_receive_requests: true,
+        activity: { kaata_invitation_role: "clerk" },
+      });
+      await f.settle();
+      assert.equal(f.chooseRole().props.ownRoleId, cached ? "limited-seat" : null);
+      assert.equal(f.chooseRole().props.makeOwnRoleUnder, "clerk");
+      assert.equal(
+        f.button("invite.people.send").props.disabled,
+        true,
+        "never the plain role, which allows more, and never an unconfirmed one",
+      );
+      roles.resolve();
+      await f.settle();
+      assert.equal(f.chooseRole().props.ownRoleId, "limited-seat");
+      const sending = f.confirm().props.onConfirm();
+      await f.settle();
+      assert.equal(f.writes[0].input.customRoleId, "limited-seat");
+      f.writes[0].reply.resolve({ invite_id: "sent-2", expires_at: Date.now() + 86400_000 });
+      await sending;
+      await f.settle();
+      f.button("common.done").props.onPress();
+      assert.deepEqual([f.backs, f.destinations], [["back"], []], "back to the page it was opened from");
+    }
+  }
+  {
     const f = fixture({ limited: true });
     await f.settle();
     f.openLink();
@@ -363,21 +432,51 @@ async function main() {
     assert.deepEqual(f.links[0].input, { email: "", role: "clerk", customRoleId: "limited-seat" });
   }
   {
+    // An own role that hides nothing can only be given to somebody who is in.
+    const f = fixture({ limited: true });
+    await f.settle();
+    await f.select();
+    const { props } = f.chooseRole();
+    const [limited, night] = props.ownRoles;
+    assert.equal(props.ownRolesReason(limited), null);
+    assert.equal(props.ownRolesReason(night), "ownRoleLater");
+    f.pick("night");
+    assert.equal(f.chooseRole().props.ownRoleId, null);
+    // Making one leaves the page. The chosen person is still there on return.
+    f.chooseRole().props.onMakeOwnRole();
+    assert.deepEqual(f.pushed, [
+      { pathname: "/vault/custom-roles", params: { vaultId: "vault-a", baseRole: "clerk" } },
+    ]);
+    f.setFocus(false);
+    f.setFocus(true);
+    await f.settle();
+    assert.ok(f.all().some((node) => node.props.testID === "member-invite-recipient"));
+    f.setFocus(false);
+    f.setFocus(true);
+    await f.settle();
+    assert.equal(
+      f.all().some((node) => node.props.testID === "member-invite-recipient"),
+      false,
+      "only that one time",
+    );
+  }
+  {
     const f = fixture();
     await f.settle();
     assert.equal(
-      f.all().some((node) => node.type === "NavRow" && node.props.icon === "shield-outline"),
+      f.all().some((node) => node.type === "RoleChoices"),
       false,
     );
     f.openLink();
-    const roles = f.chooseRole();
-    assert.deepEqual(
-      roles.props.options.map((row: any) => row.key),
-      ["editor", "clerk", "viewer"],
-    );
-    roles.props.onSelect("manager");
-    f.render();
-    assert.equal(f.nav("invite.role.editor").props.hint, "invite.link.editorDisclosure");
+    const says = (words: string) =>
+      f.all().some((node) => node.type === "Text" && node.props.children === words);
+    assert.equal(f.chooseRole().props.value, "clerk", "the first choice gives away little");
+    assert.equal(f.chooseRole().props.reasons.manager, "linkNoAdmin");
+    assert.ok(says("invite.link.clerkDisclosure"));
+    f.pick("manager");
+    assert.equal(f.chooseRole().props.value, "clerk", "a link never makes an admin");
+    f.pick("editor");
+    assert.ok(says("invite.link.editorDisclosure"));
     await f.settle();
     assert.equal(f.links.length, 0, "Opening the link form never creates a link");
   }
@@ -385,38 +484,46 @@ async function main() {
     const f = fixture();
     await f.settle();
     await f.select();
-    const roleSheet = f.chooseRole();
-    assert.deepEqual(
-      roleSheet.props.options.map((row: any) => row.key),
-      ["manager", "editor", "clerk", "viewer"],
-    );
-    roleSheet.props.onSelect("manager");
-    f.render();
+    assert.equal(f.chooseRole().props.reasons, undefined, "an owner may choose every role");
+    f.pick("manager");
     const dialog = f.confirm();
     assert.match(dialog.props.description, /invite.role.manager/);
     const sending = dialog.props.onConfirm();
     await f.settle();
     assert.equal(f.writes[0].input.role, "manager");
-    f.writes[0].reply.resolve({ expires_at: Date.now() + 86400_000 });
+    const ends = Date.now() + 86400_000;
+    f.writes[0].reply.resolve({ invite_id: "sent-1", expires_at: ends });
     await sending;
     await f.settle();
     assert.ok(
-      f
-        .all()
-        .some(
-          (node) =>
-            typeof node.props.children === "string" &&
-            node.props.children.includes('"role":"invite.role.manager"'),
-        ),
+      f.all().some((node) => node.props.children === 'sentHint:{"name":"John Smith"}'),
+      "it says who finds it, and when they are in",
     );
+    assert.deepEqual(f.remembered, [
+      {
+        vault: "vault-a",
+        rows: [
+          {
+            id: john.account_id,
+            inviteId: "sent-1",
+            kind: "account",
+            name: "John Smith",
+            picture: null,
+            role: "manager",
+            roleName: null,
+            endsAt: ends,
+            canTakeBack: true,
+          },
+        ],
+      },
+    ]);
   }
   {
     const f = fixture();
     await f.settle();
     await f.select();
     const admin = f.chooseRole();
-    admin.props.onSelect("manager");
-    f.render();
+    f.pick("manager");
     const gate = deferred<void>();
     f.pauseGuard(gate.promise);
     const sending = f.confirm().props.onConfirm();
@@ -429,13 +536,14 @@ async function main() {
       0,
       "losing ownership stops an unsent Admin invitation",
     );
-    assert.ok(!f.chooseRole().props.options.some((option: any) => option.key === "manager"));
-    admin.props.onSelect("manager");
+    assert.equal(f.chooseRole().props.reasons.manager, "ownerPicksAdmin");
+    assert.equal(f.chooseRole().props.value, "clerk");
+    admin.props.onRole("manager");
     f.render();
     assert.equal(
-      f.nav("invite.role.editor").props.hint,
-      "invite.link.editorDisclosure",
-      "a retained Admin selector cannot grant Admin after ownership changes",
+      f.chooseRole().props.value,
+      "clerk",
+      "a retained Admin choice cannot grant Admin after ownership changes",
     );
   }
   {
@@ -575,7 +683,7 @@ async function main() {
     f.writes[0].reply.resolve({ expires_at: Date.now() + 86400_000, delivery: "in_app" });
     await Promise.all([first, second]);
     await f.settle();
-    assert.ok(f.button("invite.people.sendAnother"));
+    assert.ok(f.button("addAnother"));
     assert.equal(
       f.all().some((node) => node.props.children === "invite.people.readmissionSent"),
       false,
@@ -601,7 +709,7 @@ async function main() {
     });
     await sending;
     await f.settle();
-    assert.ok(f.button("invite.people.sendAnother"));
+    assert.ok(f.button("addAnother"));
     assert.ok(
       f
         .all()
@@ -692,7 +800,7 @@ async function main() {
     if (change !== "unmount") {
       await f.settle();
       assert.equal(
-        f.all().some((n) => n.props.label === "invite.people.sendAnother"),
+        f.all().some((n) => n.props.label === "addAnother"),
         false,
         `Old ${change} response must not show success`,
       );
@@ -778,7 +886,7 @@ async function main() {
     await f.button("invite.link.create").props.onPress();
     await f.settle();
     assert.equal(f.links.length, 1);
-    assert.deepEqual(f.links[0].input, { email: "", role: "editor" });
+    assert.deepEqual(f.links[0].input, { email: "", role: "clerk" });
     assert.equal(f.links[0].session.accountId, "account-owner");
     const copy = f.all().find((n) => n.props.label === "invite.copy");
     assert.ok(copy);
