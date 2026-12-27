@@ -23,12 +23,40 @@ test("every message can be written in each language without a leftover placehold
   for (const { id } of MESSAGE_KINDS)
     for (const { value } of MESSAGE_LANGS) {
       const text = fillMessage(messageTemplate(id, value), {}, value);
+      assert.doesNotMatch(text, /·|:\s*$|\n{3,}/m);
       assert.ok(text && !/[{}]|undefined/.test(text), `${id} ${value}: ${text}`);
     }
   assert.equal(fillMessage("Salaam {name}.", {}, "en"), "Salaam.");
   assert.equal(messageTemplate("hello", "en", { "message.hello.en": "Hi" }), "Hi");
   assert.equal(messageLang("ps-AF"), "ps");
   assert.equal(messageLang(""), "fa");
+});
+
+test("payment reminders keep the plan, total and credit rates readable on separate lines", () => {
+  for (const [lang, plan, amount, hawala, date] of [
+    ["en", "1 year", "2,000.5\u00a0AFN", "M-Hawala", "1 Apr 2026"],
+    ["fa", "۱ سال", "\u2066۲٬۰۰۰٫۵\u2069\u00a0افغانی", "ام‌حواله", "۱۲ حمل ۱۴۰۵"],
+    ["ps", "۱ کال", "\u2066۲٬۰۰۰٫۵\u2069\u00a0افغانۍ", "ام‌حواله", "۱۲ وری ۱۴۰۵"],
+  ] as const) {
+    const facts = { plan: "web_pro_yearly", amount_minor: 200050, day: "2026-03-31T19:30:00Z" };
+    for (const kind of ["invoice", "checkout"] as const) {
+      const template = messageTemplate(kind, lang);
+      const text = fillMessage(template, facts, lang);
+      const lines = text.split("\n");
+      assert.doesNotMatch(text, /·|<[^>]*>/);
+      assert.ok(lines[2].endsWith(": " + plan));
+      assert.ok(lines[3].endsWith(": " + amount));
+      assert.ok(!text.includes(date)); // A follow-up time is not a due date.
+      const noPlan = fillMessage(template, { amount_minor: facts.amount_minor }, lang);
+      assert.ok(noPlan.split("\n")[2].endsWith(": " + amount));
+      if (kind === "checkout") {
+        assert.ok(text.includes(hawala));
+        assert.match(text, /220|۲۲۰/);
+        assert.match(text, /2,400|۲٬۴۰۰/);
+      }
+    }
+    assert.equal(fillMessage("{day}", facts, lang), date);
+  }
 });
 
 test("a person is found by part of a name or by a phone number", () => {

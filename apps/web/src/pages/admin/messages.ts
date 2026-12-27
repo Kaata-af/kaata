@@ -5,8 +5,7 @@ import { reportingDay } from "./dates";
 
 // What the operator writes on WhatsApp, by reason and language. Each can be
 // replaced with an own wording in Settings. {name}, {day}, {amount}, {invoice}
-// and {plan} are filled in; a placeholder without a value takes its space or
-// its dot along.
+// and {plan} are filled in. Missing facts leave no empty labels.
 export type MessageLang = "en" | "fa" | "ps";
 export const MESSAGE_LANGS: readonly { value: MessageLang; label: string }[] = [
   { value: "fa", label: "Dari" },
@@ -34,6 +33,22 @@ export const MESSAGE_KINDS = [
 export type MessageKind = (typeof MESSAGE_KINDS)[number]["id"];
 export const messageKey = (kind: MessageKind, lang: MessageLang) => `message.${kind}.${lang}`;
 
+// WhatsApp displays the drafts as plain text. Keep the sign and digits in
+// reading order inside RTL lines and keep the unit beside the number.
+export function messageNumber(value: string, lang: MessageLang) {
+  return lang === "en" ? value : "\u2066" + value + "\u2069";
+}
+
+const AFN = { en: "AFN", fa: "افغانی", ps: "افغانۍ" };
+
+export function messageAmount(minor: number, lang: MessageLang) {
+  return messageNumber(webProAmount(minor, lang), lang) + "\u00a0" + AFN[lang];
+}
+
+export function mobileCreditPrice(plan: "monthly" | "yearly", lang: MessageLang) {
+  return messageAmount(plan === "monthly" ? 22000 : 240000, lang);
+}
+
 const WORDS: Record<MessageKind, Record<MessageLang, string>> = {
   hello: {
     en: "Salaam {name}. This is the Kaata team. How is Kaata working for you? If something is missing or hard to use, write to me here.",
@@ -46,9 +61,30 @@ const WORDS: Record<MessageKind, Record<MessageLang, string>> = {
     ps: "سلام {name}. موږ د کاټه ټیم یو.",
   },
   checkout: {
-    en: "Salaam {name}. This is the Kaata team. You started to get Kaata Gold, but the payment did not go through. Did something go wrong? Write to me here and I will help. You can also pay with Atoma Pay, Etisalat M-Hawala or another way. Mobile credit works too, at 220 AFN a month.",
-    fa: "سلام {name}. از تیم کاتا هستیم. می‌خواستید کاتا گولد را بگیرید، اما پرداخت تکمیل نشد. مشکلی پیش آمد؟ همین‌جا بنویسید تا کمک کنم. با اتوما پی، ام‌حوالهٔ اتصالات یا راه دیگر هم می‌توانید پرداخت کنید. با کریدیت موبایل هم می‌شود، ۲۲۰ افغانی برای یک ماه.",
-    ps: "سلام {name}. موږ د کاټه ټیم یو. کاټه ګولډ مو اخیستل غوښتل، خو تادیه بشپړه نه شوه. کومه ستونزه وه؟ همدلته راته ولیکئ چې مرسته وکړم. په اتوما پې، د اتصالات ام‌حواله یا بله لاره هم پیسې ورکولی شئ. د موبایل کریډیټ له لارې هم کېږي، د یوې میاشتې لپاره ۲۲۰ افغانۍ.",
+    en: [
+      "Salaam {name}. This is the Kaata team. Your Kaata Gold payment didn’t go through.",
+      "Plan: {plan}\nPrice: {amount}",
+      "How to pay\nAtoma Pay, Etisalat M-Hawala or another method",
+      "Mobile credit for 1 month: " + mobileCreditPrice("monthly", "en") +
+        "\nMobile credit for 1 year: " + mobileCreditPrice("yearly", "en"),
+      "Did something go wrong? Reply here and I’ll help.",
+    ].join("\n\n"),
+    fa: [
+      "سلام {name}. از تیم کاتا هستیم. پرداخت شما برای کاتا گولد تکمیل نشد.",
+      "بسته: {plan}\nقیمت: {amount}",
+      "روش پرداخت\nاتوما پی، ام‌حوالهٔ اتصالات یا راه دیگر",
+      "کریدیت موبایل برای یک ماه: " + mobileCreditPrice("monthly", "fa") +
+        "\nکریدیت موبایل برای یک سال: " + mobileCreditPrice("yearly", "fa"),
+      "مشکلی پیش آمد؟ همین‌جا بنویسید تا کمک کنم.",
+    ].join("\n\n"),
+    ps: [
+      "سلام {name}. موږ د کاټه ټیم یو. د کاټه ګولډ لپاره مو تادیه بشپړه نه شوه.",
+      "ګډون: {plan}\nبیه: {amount}",
+      "د پیسو ورکولو لارې\nاتوما پې، د اتصالات ام‌حواله یا بله لاره",
+      "د یوې میاشتې موبایل کریډیټ: " + mobileCreditPrice("monthly", "ps") +
+        "\nد یوه کال موبایل کریډیټ: " + mobileCreditPrice("yearly", "ps"),
+      "کومه ستونزه وه؟ همدلته راته ولیکئ چې مرسته درسره وکړم.",
+    ].join("\n\n"),
   },
   gold_ending: {
     en: "Salaam {name}. This is the Kaata team. Your Kaata Gold ends on {day}. Would you like to renew it? Reply here and I will tell you how to pay. If you don’t renew, all your customers and tallies stay, and they stay free.",
@@ -66,9 +102,21 @@ const WORDS: Record<MessageKind, Record<MessageLang, string>> = {
     ps: "سلام {name}. موږ د کاټه ټیم یو. ستاسو وړیا کاټه ګولډ په {day} پای ته رسېږي. ګټور و؟ که غواړئ وې ساتئ، همدلته ځواب راکړئ چې د پیسو ورکولو لار درته ووایم.",
   },
   invoice: {
-    en: "Salaam {name}. This is the Kaata team. The bill for your Kaata Gold ({amount}) is still open. If you already paid, please send me the receipt here. If not, I can tell you how to pay.",
-    fa: "سلام {name}. از تیم کاتا هستیم. بل کاتا گولد شما ({amount}) هنوز پرداخت نشده است. اگر پرداخت کرده‌اید، لطفاً رسیدش را همین‌جا بفرستید. اگر نه، راه پرداخت را برایتان می‌گویم.",
-    ps: "سلام {name}. موږ د کاټه ټیم یو. ستاسو د کاټه ګولډ بل ({amount}) لا نه دی ورکړل شوی. که مو پیسې ورکړې وي، مهرباني وکړئ رسید یې همدلته راولېږئ. که نه، د پیسو ورکولو لار درته وایم.",
+    en: [
+      "Salaam {name}. This is the Kaata team. Your Kaata Gold invoice is still unpaid.",
+      "Plan: {plan}\nPrice: {amount}",
+      "How to pay\nReply here for payment details. If you’ve already paid, please send your receipt here.",
+    ].join("\n\n"),
+    fa: [
+      "سلام {name}. از تیم کاتا هستیم. بل کاتا گولد شما هنوز پرداخت نشده است.",
+      "بسته: {plan}\nقیمت: {amount}",
+      "روش پرداخت\nبرای جزئیات پرداخت همین‌جا پیام بدهید. اگر پرداخت کرده‌اید، لطفاً رسید را بفرستید.",
+    ].join("\n\n"),
+    ps: [
+      "سلام {name}. موږ د کاټه ټیم یو. د کاټه ګولډ د بېل پیسې مو لا نه دي ورکړې.",
+      "ګډون: {plan}\nبیه: {amount}",
+      "د پیسو ورکولو لار\nد تادیې د معلوماتو لپاره همدلته پیغام راولېږئ. که مو پیسې ورکړې وي، مهرباني وکړئ رسید یې راولېږئ.",
+    ].join("\n\n"),
   },
   welcome: {
     en: "Salaam {name}. This is the Kaata team. Thank you for getting Kaata Gold. What would you like to set up first: your stock, or photos with your entries? Write to me here whenever something is not clear.",
@@ -133,17 +181,21 @@ const PLAN = {
   fa: { web_pro_monthly: "۱ ماه", web_pro_yearly: "۱ سال" },
   ps: { web_pro_monthly: "۱ میاشت", web_pro_yearly: "۱ کال" },
 } as const;
-const AFN = { en: "AFN", fa: "افغانی", ps: "افغانۍ" };
-
 export function fillMessage(template: string, facts: MessageFacts, lang: MessageLang) {
   const at = facts.day ? Date.parse(facts.day) : NaN;
   const values: Record<string, string> = {
     name: facts.name?.trim() ?? "",
     day: Number.isNaN(at) ? "" : messageDay(at, lang),
-    amount: facts.amount_minor ? webProAmount(facts.amount_minor, lang) + " " + AFN[lang] : "",
+    amount: facts.amount_minor ? messageAmount(facts.amount_minor, lang) : "",
     invoice: facts.invoice ?? "",
     plan: PLAN[lang][facts.plan as keyof (typeof PLAN)["en"]] ?? "",
   };
+  // Only the built-in payment drafts give these optional facts their own lines.
+  if (template === WORDS.invoice[lang] || template === WORDS.checkout[lang]) {
+    template = template
+      .replace(/^[^{}\n]+: \{(plan|amount)\}\n/gm, (line, key) => values[key] ? line : "")
+      .replace(/\n{3,}/g, "\n\n");
+  }
   return template
     .replace(/( ?\(?)\{(name|day|amount|invoice|plan)\}(\)?)/g, (_, before, name, after) =>
       values[name] ? before + values[name] + after : "",
@@ -151,7 +203,7 @@ export function fillMessage(template: string, facts: MessageFacts, lang: Message
     .trim();
 }
 // Noon of the day in Kabul, so another time zone cannot move the date.
-function messageDay(at: number, lang: MessageLang) {
+export function messageDay(at: number, lang: MessageLang) {
   const noon = Date.parse(reportingDay(at) + "T12:00:00");
   return formatBillDate(noon, lang, lang === "en" ? "gregorian" : "jalali");
 }

@@ -19,7 +19,8 @@ import {
   type BillingOperation,
 } from "./admin-pro-invoices";
 import { AdminTokenContext, AuthError } from "./api";
-import { billingAmount, billingDateLabel, goldSlip } from "./gold-slip";
+import { billingDateLabel, goldSlip } from "./gold-slip";
+import { messageAmount, messageDay } from "./messages";
 
 const ACCOUNT = "00000000-0000-4000-8000-000000000001";
 const REQUEST = "00000000-0000-4000-8000-000000000002";
@@ -609,11 +610,11 @@ test("an open invoice shows existing Gold access separately from the money still
   assert.match(html, /Amount due\s*<strong>200 AFN/);
   assert.match(html, /<dt>Gold active until<\/dt><dd>Jan 1, 2099<\/dd>/);
   assert.match(html, /<dt>Due date<\/dt><dd>Nov 14, 2026<\/dd>/);
-  assert.match(html, /Gold is active on your account until Jan 1, 2099/);
+  assert.match(html, /Gold active until: 1 Jan 2099 ✅/);
   const paper = html.match(/<article\b[\s\S]*?<\/article>/)?.[0];
   assert.ok(paper);
   assert.doesNotMatch(paper, /Sample Recipient|\+93700000001|HesabPay|Atoma Pay/);
-  assert.match(html, /\+93700000001\nSample Recipient/);
+  assert.match(html, /Send to: \+93700000001\nRecipient: Sample Recipient/);
   assert.doesNotMatch(html, /Set after payment|Amount paid|Payment received/);
 });
 
@@ -631,30 +632,43 @@ test("unpaid WhatsApp drafts include the plan, amount, deadline and how to pay w
     const until = billingDateLabel(THROUGH, lang);
     assert.equal(slip.details[1].value, until);
     assert.equal(slip.messageExpiresAt, Date.parse(THROUGH));
-    assert.ok(slip.message.split("\n")[0].includes(until));
+    const lines = slip.message.split("\n");
+    const activeDate = { en: "11 Dec 2026", fa: "۲۰ قوس ۱۴۰۵", ps: "۲۰ لیندۍ ۱۴۰۵" }[lang];
+    const dueDate = { en: "14 Nov 2026", fa: "۲۳ عقرب ۱۴۰۵", ps: "۲۳ لړم ۱۴۰۵" }[lang];
+    assert.ok(lines[2].endsWith(": " + activeDate + " ✅"));
+    assert.ok(lines[3].endsWith(": " + dueDate));
     assert.ok(slip.message.includes(slip.details[0].value));
-    assert.ok(slip.message.includes(billingAmount(invoice.amount_minor, lang)));
-    assert.ok(slip.message.includes(billingDateLabel(DUE, lang)));
+    assert.ok(lines[1].endsWith(": " + messageAmount(invoice.amount_minor, lang)));
     assert.ok(slip.message.includes(method));
     assert.ok(slip.message.includes(otherMethod));
     assert.ok(slip.message.includes(hawala));
     // Phone credit has its own price, for a year and for a month.
-    assert.ok(slip.message.includes(billingAmount(240000, lang)));
+    const annualCredit = {
+      en: "2,400\u00a0AFN",
+      fa: "\u2066۲٬۴۰۰\u2069\u00a0افغانی",
+      ps: "\u2066۲٬۴۰۰\u2069\u00a0افغانۍ",
+    }[lang];
+    assert.ok(lines.some((line) => line.endsWith(": " + annualCredit)));
     const monthly = goldSlip({ kind: "invoice", invoice: open }, lang, { recipient, now });
-    assert.ok(monthly.message.includes(billingAmount(22000, lang)));
+    assert.ok(monthly.message.includes(messageAmount(22000, lang)));
+    assert.ok(!monthly.message.includes(annualCredit));
     assert.ok(slip.message.includes(receiptWord));
-    const phone = (lang === "en" ? "" : "\u200e") + recipient.phone;
-    assert.ok(slip.message.includes(`\n${phone}\n${recipient.name}`));
+    const phone = lang === "en" ? recipient.phone : "\u2066" + recipient.phone + "\u2069";
+    const numberAt = lines.findIndex((line) => line.endsWith(": " + phone));
+    assert.ok(numberAt > 0);
+    assert.ok(lines[numberAt + 1].endsWith(": " + recipient.name));
     // The wallet changes only the WhatsApp draft, never the invoice sent as a file.
     const withoutRecipient = goldSlip(data, lang, { currentAccessUntil, now });
     assert.deepEqual({ ...slip, message: withoutRecipient.message }, withoutRecipient);
-    assert.ok(!withoutRecipient.message.includes(billingAmount(240000, lang)));
+    assert.ok(!withoutRecipient.message.includes(annualCredit));
+    assert.ok(!withoutRecipient.message.includes(recipient.phone));
     assert.doesNotMatch(slip.message, /https?:/);
     assert.ok(!slip.message.includes(open.bill_to_email));
     assert.ok(!slip.message.includes(invoice.invoice_number));
     const expired = goldSlip(data, lang, { currentAccessUntil, now: Date.parse(THROUGH) });
     assert.equal(expired.messageExpiresAt, undefined);
     assert.ok(!JSON.stringify(expired).includes(until));
+    assert.ok(!expired.message.includes(activeDate));
     assert.doesNotMatch(expired.message, /✅|فعال|is active/);
     const withoutDue = goldSlip({ kind: "invoice", invoice: { ...invoice, due_on: null } }, lang, {
       now,
@@ -689,10 +703,33 @@ test("a WhatsApp sale quotes the term from activation, even when payment is due 
           slip.details.some((row) => row.value === value),
           day !== "2027-01-31",
         );
-        assert.ok(slip.message.includes(value));
+        const at = day === "2027-01-31" ? 4 : day === end ? 5 : 6;
+        assert.ok(slip.message.split("\n")[at].endsWith(": " + messageDay(Date.parse(day), lang)));
       }
       const expired = goldSlip(data, lang, { ...context, now: Date.parse(currentAccessUntil) });
       assert.doesNotMatch(expired.message, /✅|فعال|is active/);
+    }
+  }
+});
+
+test("Gold WhatsApp drafts use named lines and never join facts with dots", () => {
+  const context = {
+    recipient, activatedAt: ISSUED, currentAccessUntil: THROUGH, now: Date.parse(PAID),
+  };
+  for (const lang of ["en", "fa", "ps"] as const) {
+    for (const data of [
+      { kind: "invoice", invoice: open },
+      { kind: "invoice", invoice: { ...open, plan_id: "web_pro_yearly" } },
+      { kind: "invoice", invoice: paid },
+      { kind: "invoice", invoice: voided },
+      { kind: "receipt", receipt },
+      { kind: "grant", name: "Fixture", grantedAt: ISSUED, expiresAt: THROUGH },
+    ] as const) {
+      const { message } = goldSlip(data, lang, context);
+      assert.doesNotMatch(message, /·|<[^>]*>|\n{3,}/);
+      for (const line of message.split("\n").filter((line) => /[0-9۰-۹]/.test(line))) {
+        assert.match(line, /^[^:\n]+: [^:.]+$/);
+      }
     }
   }
 });
@@ -802,8 +839,10 @@ test("slips and WhatsApp messages use the chosen language, actual plan and payme
     assert.equal(bill.dir, lang === "en" ? "ltr" : "rtl");
     assert.equal(bill.number, INVOICE_CODE);
     assert.equal(bill.messageExpiresAt, Date.parse(expires));
-    assert.ok(bill.message.includes(billingDateLabel(expires, lang)));
-    assert.ok(bill.message.includes(monthly));
+    assert.ok(bill.message.includes(messageDay(Date.parse(expires), lang)));
+    assert.ok(bill.message.includes(messageDay(Date.parse(PAID), lang)));
+    assert.ok(bill.message.includes(messageAmount(paid.amount_minor, lang)));
+    assert.ok(bill.message.toLowerCase().includes(monthly));
     assert.match(bill.message, /✅[\s\S]*💛🙏/);
     assert.ok(!bill.message.includes(open.bill_to_email));
     const payment = { ...manualPayment, plan_id: "web_pro_yearly" } as const;
@@ -811,7 +850,8 @@ test("slips and WhatsApp messages use the chosen language, actual plan and payme
       paidExpiresAt: expires,
       now,
     });
-    assert.ok(proof.message.includes(yearly));
+    assert.ok(proof.message.toLowerCase().includes(yearly));
+    assert.ok(proof.message.includes(messageAmount(payment.amount_minor, lang)));
     assert.equal(proof.details.at(-1)?.value, "CASH-1042");
     assert.doesNotMatch(proof.message, /CASH-1042/);
     const unpaid = goldSlip({ kind: "invoice", invoice: open }, lang, {
@@ -842,6 +882,7 @@ test("a complimentary slip shows the Kabul expiry without a price or invoice num
   );
   assert.equal(slip.number, "");
   assert.equal(slip.total, "Jan 1, 2028");
-  assert.match(slip.message, /complimentary Kaata Gold access is active through Jan 1, 2028/);
+  assert.match(slip.message, /complimentary Kaata Gold access is active/);
+  assert.match(slip.message, /From: 8 Nov 2026\nUntil: 1 Jan 2028/);
   assert.doesNotMatch(JSON.stringify(slip), /AFN|Amount paid/);
 });
