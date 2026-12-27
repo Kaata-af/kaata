@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createWebRefresh } from "./web-refresh";
+import { createDownloadOrder, createWebRefresh } from "./web-refresh";
 
 async function microtasks() {
   for (let i = 0; i < 4; i++) await Promise.resolve();
@@ -191,4 +191,27 @@ test("cooldown during an in-flight read holds its dirty follow-up and never crea
   f.stop();
   await f.advance(60_000);
   assert.equal(f.starts.length, 2, "stop also cancels a deferred follow-up");
+});
+
+test("a download is shown although another one has started, and never after a newer one", () => {
+  const downloads = createDownloadOrder();
+  const afterSaving = downloads.start();
+  const announced = downloads.start();
+  assert.equal(downloads.isNewest(afterSaving), false);
+  assert.equal(downloads.accept(afterSaving), true);
+  assert.equal(downloads.accept(announced), true);
+
+  const slow = downloads.start();
+  const quick = downloads.start();
+  assert.equal(downloads.accept(quick), true);
+  assert.equal(downloads.accept(slow), false);
+});
+
+test("nothing that was on its way is shown after another kaata was opened", () => {
+  const downloads = createDownloadOrder();
+  const before = downloads.start();
+  downloads.drop();
+  assert.equal(downloads.isNewest(before), false);
+  assert.equal(downloads.accept(before), false);
+  assert.equal(downloads.accept(downloads.start()), true);
 });

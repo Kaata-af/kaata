@@ -88,3 +88,26 @@ export function createWebRefresh({
     },
   };
 }
+
+/**
+ * Several downloads of one kaata can run at the same time. Each one that brings
+ * something newer than the page shows is shown, and never an older one after it.
+ */
+export function createDownloadOrder() {
+  let started = 0;
+  let shown = 0;
+  return {
+    start: () => ++started,
+    isNewest: (download: number) => download === started,
+    /** False when the page already has a newer answer. A failure is an answer too. */
+    accept(download: number): boolean {
+      if (download <= shown) return false;
+      shown = download;
+      return true;
+    },
+    /** Whatever is still on its way belongs to another kaata, or to a seat that is gone. */
+    drop() {
+      shown = ++started;
+    },
+  };
+}

@@ -26,7 +26,7 @@ import { AppOpening } from "../../components/AppOpening";
 import { paintBrowserBar, useDark } from "../../lib/appearance";
 import { useI18n } from "../../lib/i18n";
 import { createWebLive } from "../../lib/web-live";
-import { createWebRefresh } from "../../lib/web-refresh";
+import { createDownloadOrder, createWebRefresh } from "../../lib/web-refresh";
 import { transactionAccess } from "../../lib/web-transactions";
 import { inventorySeatAccess } from "../../lib/web-inventory-access";
 import { canWebBalanceExchange, canWebTransfer, isTransferAccount } from "../../lib/web-transfer";
@@ -293,7 +293,7 @@ export default function LedgerWorkspace({
   const [invitationOpen, setInvitationOpen] = useState(() => !!pendingSharedInvitation());
   const activeVault = useRef(vaultID);
   activeVault.current = vaultID;
-  const requestVersion = useRef(0);
+  const [downloads] = useState(createDownloadOrder);
   const booksVersion = useRef(0);
   const supportsSyncedBook = useRef(false);
   const bookChoiceSave = useRef(Promise.resolve());
@@ -495,7 +495,7 @@ export default function LedgerWorkspace({
     if (activeVault.current && !leaving) returnToList.current();
     // Invalidate old reads immediately, before React renders the new selection.
     activeVault.current = id;
-    requestVersion.current++;
+    downloads.drop();
     setLedger(null);
     setRefreshing(false);
     setLoading(!!id);
@@ -508,7 +508,7 @@ export default function LedgerWorkspace({
 
   useEffect(
     () => () => {
-      requestVersion.current++;
+      downloads.drop();
       booksVersion.current++;
     },
     [],
@@ -639,7 +639,7 @@ export default function LedgerWorkspace({
       setLoading(false);
       return;
     }
-    const version = ++requestVersion.current;
+    const version = downloads.start();
     if (initial) setLoading(true);
     setRefreshing(true);
     // The download that starts now has everything the server accepted before.
@@ -647,7 +647,7 @@ export default function LedgerWorkspace({
     try {
       const next = await getWebLedger(id);
       if (id !== activeVault.current) return;
-      if (version === requestVersion.current) {
+      if (downloads.accept(version)) {
         setLedger(next);
         setReachable(true);
         setCheckedAt(Date.now());
@@ -665,7 +665,8 @@ export default function LedgerWorkspace({
       }
       return next;
     } catch (cause) {
-      if (version !== requestVersion.current || id !== activeVault.current) return;
+      if (!downloads.isNewest(version) || id !== activeVault.current) return;
+      downloads.accept(version);
       setError(true);
       setReachable(!noAnswer(cause));
       setErrorCode(cause instanceof WebApiError ? cause.code : "");
@@ -682,7 +683,7 @@ export default function LedgerWorkspace({
         setToolsDialog(null);
       }
     } finally {
-      if (version === requestVersion.current && id === activeVault.current) {
+      if (downloads.isNewest(version) && id === activeVault.current) {
         firstRead.current = "";
         setLoading(false);
         setRefreshing(false);
@@ -742,7 +743,7 @@ export default function LedgerWorkspace({
     }
     return () => {
       left = true;
-      requestVersion.current++;
+      downloads.drop();
     };
   }, [vaultID, selectedScope, limited, refresh]);
   // The lists beside the ledger. This browser keeps those that somebody used,
@@ -780,7 +781,7 @@ export default function LedgerWorkspace({
   }, [arrived, online]);
   useEffect(() => {
     if (!limited || online) return;
-    requestVersion.current++;
+    downloads.drop();
     setLedger(null);
     setModal(null);
     setLoading(false);
