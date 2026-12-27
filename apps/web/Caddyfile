@@ -3,6 +3,32 @@
 # proxies the shared-ledger SSR to the Go backend, so WhatsApp link cards show
 # the per-customer balance and bill preview instead of the homepage preview.
 
+# The server is away for a moment. The page says so in the reader's language,
+# whichever of the three it is, and never that the link was switched off. The
+# words are the ones of `busy` in apps/backend/internal/livelink/page.go. Keep
+# braces out of the page: Caddy would read them as placeholders.
+(live_unavailable) {
+	header {
+		Cache-Control "no-store"
+		Referrer-Policy "no-referrer"
+		X-Robots-Tag "noindex, nofollow, noarchive"
+		Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+		Content-Type "text/html; charset=utf-8"
+		Retry-After "10"
+	}
+	respond `<!doctype html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Kaata</title></head>
+<body style="max-width:340px;margin:0 auto;padding:18vh 24px 24px;background:#fff;color:#171717;font:15px/1.7 system-ui,sans-serif;text-align:center">
+<p dir="ltr" style="font-size:18px;font-weight:600">kaata.</p>
+<h1 style="margin:0;padding-top:16px;border-top:1px solid #e5e5e5;font-size:16px">حساب همین حالا باز نشد</h1>
+<p style="margin:0 0 16px">کمی بعد دوباره بازش کنید.</p>
+<h2 lang="ps" style="margin:0;padding-top:16px;border-top:1px solid #e5e5e5;font-size:15px">حساب همدا اوس پرانیستل نه شو</h2>
+<p lang="ps" style="margin:0 0 16px">لږ وروسته یې بیا پرانیزئ.</p>
+<h2 lang="en" dir="ltr" style="margin:0;padding-top:16px;border-top:1px solid #e5e5e5;font-size:15px">The account can’t be opened right now</h2>
+<p lang="en" dir="ltr" style="margin:0">Open it again in a moment.</p>
+</body></html>` 503
+}
+
 :80 {
 	encode gzip
 
@@ -30,6 +56,17 @@
 	# backend error, handle_errors below serves the SPA instead, so this can never
 	# hard-fail the page (worst case = today's generic preview; the SPA has no
 	# /t/ route, so a tab link then lands on its NotFound).
+	# Live statements must never enter the SPA, including on upstream failure.
+	handle /v3/live/* {
+		reverse_proxy https://api.kaata.af {
+			header_up Host api.kaata.af
+			header_up X-Kaata-Visitor-IP {header.CF-Connecting-IP}
+			@failed status 5xx
+			handle_response @failed {
+				import live_unavailable
+			}
+		}
+	}
 	@sharessr path /v/* /v2/* /v3/* /v1/shared/* /t/* /v1/tabs/* /u/*
 	handle @sharessr {
 		reverse_proxy https://api.kaata.af {
@@ -187,8 +224,13 @@
 	# Backend unreachable / 5xx → fall back to the SPA shell (its React
 	# /v/:token, /v2/:token and /v3/:token views still render bills from the API).
 	handle_errors {
-		root * /srv
-		rewrite * /index.html
-		file_server
+		handle /v3/live/* {
+			import live_unavailable
+		}
+		handle {
+			root * /srv
+			rewrite * /index.html
+			file_server
+		}
 	}
 }

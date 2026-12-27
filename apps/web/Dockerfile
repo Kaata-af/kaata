@@ -29,8 +29,11 @@ COPY apps/web/ ./
 COPY apps/_shared/brand-palette.json /app/apps/_shared/brand-palette.json
 # Portable domain logic also used by the released mobile app; no native code.
 COPY apps/mobile/lib/currency-catalog.ts apps/mobile/lib/calculator.ts apps/mobile/lib/calculator-input.ts \
-     apps/mobile/lib/money.ts apps/mobile/lib/digits.ts apps/mobile/lib/transaction-model.ts apps/mobile/lib/inventory-model.ts \
-     apps/mobile/lib/transfer-model.ts apps/mobile/lib/transfer-copy.ts \
+     apps/mobile/lib/vault-preferences-model.ts apps/mobile/lib/customer-list-preferences.ts \
+     apps/mobile/lib/live-link-model.ts apps/mobile/lib/inventory-undo-types.ts \
+     apps/mobile/lib/live-link-copy.ts apps/mobile/lib/live-link-view.ts \
+     apps/mobile/lib/money.ts apps/mobile/lib/digits.ts apps/mobile/lib/bidi.ts apps/mobile/lib/transaction-model.ts apps/mobile/lib/inventory-model.ts \
+     apps/mobile/lib/transfer-model.ts apps/mobile/lib/transfer-copy.ts apps/mobile/lib/from-to.ts \
      apps/mobile/lib/hawala-model.ts apps/mobile/lib/hawala-copy.ts apps/mobile/lib/hawala-numbering.ts apps/mobile/lib/hawala-notes.ts \
      apps/mobile/lib/entry-action-presets.ts \
      apps/mobile/lib/jalali.ts apps/mobile/lib/tally-date-filter.ts apps/mobile/lib/typed-date.ts apps/mobile/lib/running-balance.ts \
@@ -42,8 +45,12 @@ COPY apps/mobile/lib/currency-catalog.ts apps/mobile/lib/calculator.ts apps/mobi
      apps/mobile/lib/cash-book-model.ts apps/mobile/lib/cash-count.ts apps/mobile/lib/cash-copy.ts \
      apps/mobile/lib/sale-cost.ts apps/mobile/lib/profit.ts apps/mobile/lib/profit-copy.ts \
      apps/mobile/lib/exchange-rates.ts apps/mobile/lib/exchange-quote.ts apps/mobile/lib/price-message.ts apps/mobile/lib/rates-copy.ts apps/mobile/lib/rates-model.ts apps/mobile/lib/bill-rates.ts \
-     apps/mobile/lib/kaata-deletion.ts apps/mobile/lib/uuid-v5.ts /app/apps/mobile/lib/
-COPY apps/mobile/lib/tabs/types.ts /app/apps/mobile/lib/tabs/
+     apps/mobile/lib/kaata-deletion.ts apps/mobile/lib/uuid-v5.ts apps/mobile/lib/entry-correction-model.ts \
+     apps/mobile/lib/entry-correction-ids.ts apps/mobile/lib/edit-copy.ts apps/mobile/lib/record-view.ts \
+     apps/mobile/lib/recurring-tally-conflict-types.ts /app/apps/mobile/lib/
+COPY apps/mobile/lib/tabs/types.ts apps/mobile/lib/tabs/tally-policy.ts apps/mobile/lib/tabs/direction.ts apps/mobile/lib/tabs/wire.ts \
+     /app/apps/mobile/lib/tabs/
+COPY apps/mobile/lib/export/shared-record.ts /app/apps/mobile/lib/export/
 RUN bun run build
 
 # -----------------------------------------------------------------------------
