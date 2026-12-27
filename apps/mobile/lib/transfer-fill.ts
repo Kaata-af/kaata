@@ -1,0 +1,141 @@
+// The transfer page, opened filled in: again after a transfer that was undone, and
+// the other way round after one that could not be undone. The page only shows these
+// values. Everything can be changed there, and nothing is written before "Review".
+import { toAsciiDigits } from "./digits";
+import { fromMinorUnits, parseAmountInput } from "./money";
+import { moneyOf, type PeerFact } from "./record-view";
+import { transferCopy } from "./transfer-copy";
+import type { Entry } from "./types";
+
+/** The query of /transfer. All of it is text, as in every route. */
+export type TransferParams = {
+  from?: string;
+  to?: string;
+  /** Instead of both: one customer whose balance changes its currency. */
+  convert?: string;
+  /** What goes out, and its currency. */
+  amount?: string;
+  currency?: string;
+  /** What arrives. Left out while both sides have the same currency. */
+  toAmount?: string;
+  toCurrency?: string;
+  note?: string;
+  /** Epoch ms. */
+  date?: string;
+  /** The customer whose page comes back after saving. */
+  returnTo?: string;
+};
+
+export type TransferLeg = { personId: string; minor: number; currency: string };
+
+const amountOf = (minor: number) => String(fromMinorUnits(Math.abs(minor)));
+
+export function transferParams(
+  from: TransferLeg,
+  to: TransferLeg,
+  more: { note?: string | null; date?: number | null; returnTo?: string | null } = {},
+): TransferParams {
+  const same = from.currency === to.currency;
+  return {
+    ...(from.personId === to.personId
+      ? { convert: from.personId }
+      : { from: from.personId, to: to.personId }),
+    amount: amountOf(from.minor),
+    currency: from.currency,
+    ...(same ? {} : { toAmount: amountOf(to.minor), toCurrency: to.currency }),
+    ...(more.note ? { note: more.note } : {}),
+    ...(more.date ? { date: String(more.date) } : {}),
+    ...(more.returnTo ? { returnTo: more.returnTo } : {}),
+  };
+}
+
+/** For the two buttons of an opened transfer. "Record again" after it was undone:
+ * the same values and day. "New transfer" after undoing was refused: the same
+ * amounts from the other customer back to this one, today. */
+export function transferAgain(
+  entry: Entry,
+  peer: PeerFact,
+  personId: string,
+  action: "recordAgain" | "newTransfer",
+): TransferParams {
+  const mine: TransferLeg = { personId, ...moneyOf(entry) };
+  const other: TransferLeg = {
+    personId: peer.personId,
+    minor: peer.minor,
+    currency: peer.currency,
+  };
+  const out = entry.transfer_side === "from";
+  // Changing a currency starts at the balance that gets smaller.
+  const otherFirst = peer.same ? (peer.first ?? !out) : !out;
+  const turned = action === "newTransfer" && !peer.same;
+  const [from, to] = otherFirst !== turned ? [other, mine] : [mine, other];
+  return transferParams(from, to, {
+    note: plainTransferNote(entry.note),
+    date: turned ? null : entry.created_at,
+    returnTo: personId,
+  });
+}
+
+const labels = Object.values(transferCopy).flatMap((copy) => [
+  copy.transferOut,
+  copy.transferIn,
+  copy.convertFrom,
+  copy.convertTo,
+]);
+
+/** A saved transfer carries its own words and number in front of the note
+ * (transferNote in lib/transfer-model.ts). What the person wrote comes after. */
+export function plainTransferNote(note: string | null | undefined): string {
+  const text = note?.trim() ?? "";
+  const label = labels.find((words) => text.startsWith(`${words} #`));
+  if (!label) return text;
+  const rest = /^[0-9A-F]{12}(?: · ([\s\S]*))?$/.exec(text.slice(label.length + 2));
+  return rest ? (rest[1] ?? "").trim() : text;
+}
+
+export type FilledLeg = { id: string; currency: string; text: string; currencyChosen?: boolean };
+export type TransferFill = {
+  conversion: boolean;
+  from: FilledLeg;
+  to: FilledLeg;
+  note: string;
+  day: number | null;
+};
+
+const code = (value: unknown) =>
+  typeof value === "string" && /^[A-Z]{3}$/.test(value) ? value : "";
+/** Text of a field, or empty for what is no amount. */
+const typed = (value: unknown) => {
+  const amount = typeof value === "string" ? parseAmountInput(toAsciiDigits(value)) : null;
+  return amount == null ? "" : String(amount);
+};
+
+/** What the page starts with. An amount never changes its currency: without a
+ * currency of its own it is left out, and the page asks for it. */
+export function readTransferFill(params: TransferParams): TransferFill {
+  const conversion = !!params.convert;
+  const text = typed(params.amount);
+  const currency = text ? code(params.currency) : "";
+  const other = currency ? code(params.toCurrency) : "";
+  const differs = !!other && other !== currency;
+  const day = Number(params.date);
+  return {
+    conversion,
+    from: {
+      id: params.convert ?? params.from ?? "",
+      currency,
+      text: currency ? text : "",
+      ...(currency ? { currencyChosen: true } : {}),
+    },
+    to: {
+      id: params.convert ?? (params.to === params.from ? "" : (params.to ?? "")),
+      // In one currency there is one amount field, the first.
+      currency: differs ? other : conversion ? "" : currency,
+      text: differs ? typed(params.toAmount) : "",
+      ...(differs || (currency && !conversion) ? { currencyChosen: true } : {}),
+    },
+    note: typeof params.note === "string" ? params.note.trim() : "",
+    day:
+      Number.isSafeInteger(day) && day >= 86_400_000 && day <= 8_640_000_000_000_000 ? day : null,
+  };
+}
