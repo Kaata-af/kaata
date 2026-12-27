@@ -1,0 +1,105 @@
+/* Edit at the start, Delete at the end. In a narrow place they are two halves as
+   on the phone, in a wide one they stand together at the end of the line. The
+   place around them is a size container (`container-type: inline-size`). */
+.record-actions {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+/* Twice the class: workspace.css comes later and gives every button of a page 40px. */
+.record-actions > .workspace-button.workspace-button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 10px;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: normal;
+  text-align: center;
+}
+/* The sign stays beside its first word when a long word needs two lines. */
+.record-label {
+  min-width: 0;
+  overflow-wrap: break-word;
+  text-wrap: balance;
+}
+.record-label > :is(svg, .workspace-spinner) {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  margin-inline-end: 8px;
+  vertical-align: -3px;
+}
+/* Letters of Dari and Pashto stand lower on their line. */
+[dir="rtl"] .record-label > :is(svg, .workspace-spinner) {
+  vertical-align: -5px;
+}
+.record-actions[data-long] > .workspace-button.workspace-button {
+  padding-inline: 6px;
+  font-size: 14px;
+}
+/* While one of them works, neither takes a press, and nothing changes its look. */
+.record-actions > .workspace-button[aria-disabled="true"] {
+  cursor: default;
+}
+/* A button that stands alone keeps its side: Delete is never found where Edit was
+   a moment ago. It grows with its word. */
+.record-actions[data-alone] > .workspace-button.workspace-button {
+  flex: 0 1 auto;
+  min-width: calc(50% - 4px);
+}
+.record-actions[data-alone="end"] {
+  justify-content: flex-end;
+}
+.record-word {
+  display: grid;
+  flex: 1 1 0;
+  place-items: center;
+  max-width: calc(50% - 4px);
+  min-width: 0;
+  min-height: 44px;
+  margin-inline-start: auto;
+  color: var(--neutral-550);
+  font-size: 14px;
+  text-align: center;
+}
+/* Large text on a small phone: under each other, Edit first. */
+@container (max-width: 13.5rem) {
+  .record-actions {
+    flex-direction: column;
+  }
+  .record-actions > .workspace-button.workspace-button {
+    flex: none;
+    width: 100%;
+  }
+  .record-word {
+    flex: none;
+    max-width: none;
+    margin: 0;
+  }
+}
+@container (min-width: 34rem) {
+  .record-actions,
+  .record-actions[data-alone] {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 100%;
+  }
+  .record-actions > .workspace-button.workspace-button,
+  .record-actions:is([data-alone], [data-long]) > .workspace-button.workspace-button {
+    flex: 0 1 auto;
+    min-width: 0;
+    min-height: 36px;
+    padding: 6px 12px;
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .record-word {
+    flex: none;
+    max-width: none;
+    min-height: 36px;
+    margin: 0;
+    padding-inline: 8px 4px;
+  }
+}

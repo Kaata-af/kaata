@@ -1,0 +1,208 @@
+/* The form of one tally. Its lines keep their place while it is filled in: what was
+   there before stands at the end of a label, and the line above Save is always there. */
+.tally-form-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.tally-form-label > :first-child {
+  flex: none;
+}
+.tally-form-label > small,
+.tally-form-day > small {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--neutral-550);
+  font-size: 12px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tally-form-amount {
+  position: relative;
+}
+/* The digits run from left to right in every language, and the cross stands where
+   they end. */
+.workspace-dialog .tally-form-amount .workspace-entry-amount > input {
+  padding-right: 48px;
+}
+.tally-form-amount > .workspace-icon-button {
+  position: absolute;
+  inset-block-end: 6px;
+  right: 6px;
+  width: 40px;
+  height: 40px;
+}
+.tally-form-amount + .entry-calculator {
+  margin-top: -10px;
+}
+.tally-form-side {
+  display: grid;
+  gap: 7px;
+  color: var(--neutral-700);
+  font-size: 14px;
+  font-weight: 500;
+}
+.tally-form-side .workspace-direction-toggle > button {
+  min-height: 48px;
+}
+.tally-form-side .workspace-direction-toggle > button:disabled {
+  opacity: 0.55;
+}
+.tally-form-day {
+  position: relative;
+}
+.tally-form-day > small {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-end: 0;
+  max-width: calc(100% - 56px);
+}
+.tally-form-day[data-was] > label > span {
+  visibility: hidden;
+}
+
+/* The customer, with the way to another one. */
+.tally-form-person {
+  display: grid;
+  gap: 7px;
+  font-size: 14px;
+}
+.tally-form-person > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding-block: 4px;
+  padding-inline: 12px 4px;
+  border: 1px solid var(--neutral-200);
+  border-radius: 8px;
+}
+.tally-form-person strong {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.tally-form-person > .tally-form-label {
+  color: var(--neutral-700);
+  font-weight: 500;
+}
+.tally-form-lock {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-inline-end: 10px;
+  color: var(--neutral-500);
+}
+.tally-form-why {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  color: var(--neutral-600);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.tally-form-why > p {
+  flex: 1 1 200px;
+}
+.tally-form-help {
+  color: var(--neutral-600);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.tally-form-footer {
+  flex-wrap: wrap;
+}
+.tally-form-line {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  color: var(--neutral-800);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.tally-form-line > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.tally-form-line > p {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tally-form-line > p > span {
+  display: block;
+  color: var(--neutral-600);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+/* Whose tally is it? */
+.tally-picker-list {
+  display: grid;
+  margin: 12px 0 0;
+  padding: 0 0 8px;
+  list-style: none;
+}
+.tally-picker-list > li + li {
+  border-block-start: 1px solid var(--neutral-150);
+}
+.tally-picker-list button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 12px;
+  align-items: center;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 4px;
+  text-align: start;
+}
+@media (hover: hover) {
+  .tally-picker-list button:hover:enabled {
+    background: var(--neutral-50);
+  }
+}
+.tally-picker-list strong {
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+.tally-picker-list small {
+  grid-column: 1;
+  color: var(--neutral-550);
+  font-size: 12px;
+}
+.tally-picker-list button > span {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+  text-align: end;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.tally-picker-list button > span[data-side="gave"] {
+  color: var(--pay-text);
+}
+.tally-picker-list button > span[data-side="received"] {
+  color: var(--collect-text);
+}
+
+@media (max-width: 639px) {
+  /* The cross above and Back close it. The space is for the two that matter. */
+  .tally-form-footer > .footer-close {
+    display: none;
+  }
+  .tally-form-footer > .footer-remove {
+    flex: none;
+  }
+  .tally-form-footer > .workspace-button {
+    white-space: normal;
+  }
+}

@@ -1,0 +1,136 @@
+.live-link {
+  display: grid;
+  gap: 14px;
+  /* The first look takes a moment. The dialog has its size before the answer. */
+  min-height: 210px;
+  align-content: start;
+}
+.live-link p {
+  margin: 0;
+}
+.live-link-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 210px;
+  color: var(--neutral-600);
+}
+.live-link-facts {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.live-link-facts > li,
+.live-link-status,
+.live-link-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  line-height: 1.7;
+}
+.live-link-facts svg,
+.live-link-notice > svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-block-start: 2px;
+}
+.live-link-status > span {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--neutral-100);
+  color: var(--neutral-600);
+}
+.live-link-status[data-on] > span {
+  background: var(--collect-soft);
+  color: var(--collect-text);
+}
+.live-link-status svg {
+  width: 20px;
+  height: 20px;
+}
+.live-link-status > div,
+.live-link-notice > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.live-link-status strong,
+.live-link-notice strong {
+  display: block;
+  color: var(--neutral-900);
+  font-weight: 600;
+}
+.live-link-status p,
+.live-link-notice p {
+  color: var(--neutral-600);
+  font-size: 14px;
+}
+.live-link-notice {
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--neutral-100);
+}
+.live-link-notice > svg {
+  color: var(--neutral-900);
+}
+.live-link-notice[data-calm] > svg {
+  color: var(--neutral-500);
+}
+.live-link-again {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--neutral-900);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.live-link > .workspace-button {
+  width: 100%;
+}
+.live-link .workspace-button {
+  height: auto;
+  min-height: 44px;
+  padding-block: 8px;
+  white-space: normal;
+}
+.live-link-pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.live-link-pair > .workspace-button {
+  flex: 1 1 130px;
+}
+.live-link-address {
+  width: 100%;
+}
+.workspace-dialog .live-link label.settings-switch {
+  align-items: center;
+  margin: 0;
+  padding-block: 12px;
+  border-block: 1px solid var(--neutral-200);
+}
+.live-link .settings-switch > span {
+  color: var(--neutral-900);
+  font-weight: 500;
+}
+.live-link .settings-switch small {
+  color: var(--neutral-600);
+  font-size: 13px;
+  font-weight: 400;
+}

@@ -5,7 +5,10 @@ const buttonLook = {
   brand: "primary",
   outline: "",
   ghost: "ghost",
+  /** Filled red. Only the question before something disappears has it. */
   destructive: "danger",
+  /** White with a red word, always with the bin: Delete beside other buttons. */
+  dangerQuiet: "danger-quiet",
 };
 
 export function Button({
@@ -92,7 +95,7 @@ export function Empty({
   );
 }
 
-type IconName =
+export type IconName =
   | "plus"
   | "download"
   | "trash"
@@ -116,7 +119,14 @@ type IconName =
   | "chevron"
   | "settings"
   | "bell"
-  | "subscription";
+  | "subscription"
+  | "check"
+  | "undo"
+  | "correct"
+  | "bill"
+  | "eye"
+  | "box"
+  | "signIn";
 export function Icon({ name }: { name: IconName }) {
   const paths: Record<IconName, ReactNode> = {
     plus: <path d="M12 5v14M5 12h14" />,
@@ -174,6 +184,24 @@ export function Icon({ name }: { name: IconName }) {
     settings: <path d="M4 7h16M4 17h16M9 4v6m6 4v6" />,
     bell: <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0" />,
     subscription: <path d="M3 6h18v12H3zM3 10h18m-14 4h4" />,
+    check: <path d="m5 12.5 4.5 4.5L19 7" />,
+    undo: <path d="M8 5 4 9l4 4M4 9h10a5.5 5.5 0 0 1 0 11H9" />,
+    correct: (
+      <>
+        <circle cx="6" cy="6" r="2.5" />
+        <circle cx="18" cy="18" r="2.5" />
+        <path d="M6 8.5V16a2 2 0 0 0 2 2h4.5m-2.5-2.5 2.5 2.5-2.5 2.5M18 15.5V8a2 2 0 0 0-2-2h-4.5M14 3.5 11.5 6 14 8.5" />
+      </>
+    ),
+    bill: <path d="M6 3h12v18l-3-2-3 2-3-2-3 2ZM9 8h6m-6 4h6" />,
+    eye: (
+      <>
+        <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" />
+        <circle cx="12" cy="12" r="3" />
+      </>
+    ),
+    box: <path d="M3 5h18v4H3zM5 9v11h14V9M10 13h4" />,
+    signIn: <path d="M15 3h5v18h-5m1-9H3m9-4 4 4-4 4" />,
     info: (
       <>
         <circle cx="12" cy="12" r="9" />

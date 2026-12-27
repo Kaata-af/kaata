@@ -1,0 +1,548 @@
+/* One tally in a list. The list measures itself: in a narrow one a row looks as it
+   does in the phone app, in a wide one every tally is a line of columns that stand
+   under each other down the whole list. */
+.tally-box {
+  container-type: inline-size;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--workspace-line);
+  border-radius: var(--workspace-pane-radius);
+  color: var(--workspace-ink);
+}
+.tally-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tally-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  grid-template-areas:
+    "side head open"
+    "side note tools"
+    "side left tools"
+    "side title tools"
+    "panel panel panel";
+  column-gap: 12px;
+  align-items: start;
+  padding: 12px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.tally-list > * + *,
+.tally-hint + .tally-list {
+  border-block-start: 1px solid var(--workspace-line);
+}
+.tally-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 12px;
+  color: var(--workspace-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+.tally-hint > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+/* Inside a box that has a border already. */
+.tally-box.is-inside {
+  border: 0;
+  border-radius: 0;
+}
+.tally-row[data-open],
+.tally-row:has(> .tally-panel) {
+  background: var(--neutral-50);
+}
+.tally-row[data-picked],
+.tally-row:has(> .pick-row:active) {
+  background: var(--neutral-100);
+}
+@media (hover: hover) {
+  .tally-row:hover:not([data-picked]) {
+    background: var(--neutral-50);
+  }
+}
+
+/* The tile says the side with an arrow, and the color says it once more. */
+.tally-side {
+  grid-area: side;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+}
+.tally-side > svg {
+  width: 16px;
+  height: 16px;
+}
+.tally-side[data-side="gave"] {
+  color: var(--pay-text);
+  background: var(--pay-surface);
+}
+.tally-side[data-side="received"] {
+  color: var(--collect-text);
+  background: var(--collect-surface);
+}
+.tally-head {
+  grid-area: head;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  column-gap: 12px;
+  min-width: 0;
+}
+.tally-amount {
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.tally-amount[data-side="gave"] {
+  color: var(--pay-text);
+}
+.tally-amount[data-side="received"] {
+  color: var(--collect-text);
+}
+.tally-amount small {
+  font-size: 12px;
+  font-weight: 500;
+}
+.tally-head > time {
+  color: var(--workspace-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+}
+.tally-title {
+  grid-area: title;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-width: 0;
+}
+.tally-title > strong {
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 22px;
+}
+.tally-note {
+  grid-area: note;
+  min-width: 0;
+  color: var(--neutral-700);
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.tally-note p {
+  /* Notes in the other writing direction still start where the row does. */
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
+  white-space: pre-wrap;
+}
+.tally-row .tally-asks {
+  color: var(--neutral-900);
+  font-size: 13px;
+  font-weight: 600;
+}
+.tally-note > .tally-message {
+  color: var(--gold-text);
+  font-size: 13px;
+}
+.tally-left {
+  grid-area: left;
+  min-width: 0;
+  color: var(--workspace-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+}
+.tally-tools {
+  grid-area: tools;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+/* On a phone the opened row has these buttons, with their words. */
+.tally-short {
+  display: none;
+}
+.tally-open {
+  grid-area: open;
+  margin-block: -4px;
+  margin-inline: -4px -6px;
+}
+.tally-row[data-open] > .tally-open > svg {
+  rotate: 180deg;
+}
+
+/* A state has a word and a dot, never a tint on the row. */
+.tally-pill {
+  --dot: var(--neutral-400);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 0 8px;
+  border: 1px solid var(--neutral-200);
+  border-radius: 99px;
+  color: var(--neutral-600);
+  background: var(--neutral-0);
+  font-size: 12px;
+  line-height: 20px;
+}
+.tally-pill[data-status]::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dot);
+}
+.tally-pill:is([data-status="pending"], [data-status="fix"], [data-status="drop"]) {
+  --dot: var(--gold-mark);
+}
+.tally-pill[data-status="accepted"] {
+  --dot: var(--collect-mark);
+}
+.tally-pill:is([data-status="rejected"], [data-status="notSent"]) {
+  --dot: var(--pay-mark);
+}
+
+/* It counts no more, and stays where it was until the page is opened again. */
+.tally-row[data-struck] > .tally-head > .tally-amount {
+  color: var(--neutral-500);
+  text-decoration: line-through;
+}
+.tally-row[data-gone] > .tally-side {
+  color: var(--neutral-500);
+  background: var(--neutral-150);
+}
+.tally-row[data-gone] > :is(.tally-title, .tally-note) {
+  color: var(--neutral-500);
+}
+
+/* What the row opens to. Its last line is the bar. */
+.tally-panel {
+  grid-area: panel;
+  /* Above the edge of the row that starts a selection. */
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding-block-start: 12px;
+  cursor: auto;
+  scroll-margin-block: 80px 24px;
+}
+.tally-says {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  color: var(--neutral-600);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.tally-says:empty {
+  display: none;
+}
+/* My change that did not get through, with a cross for when it was read. */
+.tally-lost {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tally-lost > p {
+  color: var(--neutral-900);
+  font-weight: 600;
+}
+.tally-lost > .workspace-icon-button {
+  flex: none;
+  margin-block: -8px;
+}
+.tally-change {
+  display: grid;
+  gap: 2px;
+  margin-block-end: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--neutral-200);
+  border-radius: 8px;
+  background: var(--neutral-0);
+}
+.tally-change > strong {
+  color: var(--neutral-900);
+  font-weight: 600;
+}
+.tally-change-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+}
+.tally-change-line > span:first-child {
+  color: var(--neutral-500);
+}
+.tally-change-line > i {
+  color: var(--neutral-400);
+  font-style: normal;
+}
+.tally-change-line > b {
+  color: var(--neutral-900);
+  font-weight: 600;
+}
+.tally-link {
+  position: relative;
+  justify-self: start;
+  border-radius: 4px;
+  color: var(--neutral-900);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 22px;
+  text-decoration: underline;
+  text-decoration-color: var(--neutral-300);
+  text-underline-offset: 3px;
+}
+/* A finger finds it too. */
+.tally-link::after {
+  content: "";
+  position: absolute;
+  inset: -10px -8px;
+}
+@media (hover: hover) {
+  .tally-link:hover:not(:disabled) {
+    text-decoration-color: currentcolor;
+  }
+}
+
+/* While selecting, the row is one checkbox. Rows that can't be chosen step back. */
+.tally-row > .pick-row {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
+.tally-row > .pick-row:focus-visible {
+  outline: 2px solid var(--neutral-600);
+  outline-offset: -2px;
+}
+.tally-row[data-off] {
+  opacity: 0.45;
+}
+.tally-row > :is(.tally-tools, .tally-open)[inert] {
+  visibility: hidden;
+}
+
+@container (max-width: 45.99rem) {
+  /* The arrow says the side. The word is there for screen readers. */
+  .tally-title > strong[data-plain] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  /* A name of its own stands above the note. */
+  .tally-row:has(> .tally-title > strong:not([data-plain])) {
+    grid-template-areas:
+      "side head open"
+      "side title tools"
+      "side note tools"
+      "side left tools"
+      "panel panel panel";
+  }
+  .tally-title > .tally-pill {
+    margin-block: 4px 0;
+  }
+  /* A closed row is quiet while everything is as it should be, as in the phone app,
+     and where a sentence says already what is asked for. */
+  .tally-row:not([data-open])
+    .tally-pill:is([data-status="accepted"], [data-status="recorded"], [data-status="settled"]),
+  .tally-row:not([data-open]):has(.tally-asks) .tally-pill {
+    position: absolute;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  /* "Deleted" and Undo take the line of what was left, so the row stays as high. */
+  .tally-row[data-gone]:not([data-open]) > .tally-title {
+    grid-area: left;
+    height: 19px;
+  }
+  .tally-row[data-gone]:not([data-open]) .tally-pill {
+    margin: 0;
+    line-height: 18px;
+  }
+}
+/* An amount never breaks. A very long one gets smaller on a small phone. */
+@container (max-width: 24rem) {
+  .tally-amount > [data-long] {
+    font-size: 14px;
+  }
+}
+/* Large text on a small phone: the currency may stand under its number. */
+@container (max-width: 15rem) {
+  .tally-amount {
+    white-space: normal;
+  }
+  .tally-amount > [data-long] {
+    font-size: 12px;
+  }
+}
+/* Wide enough for the pencil and the bin, and for the bar at the end of the line. */
+@container (min-width: 34rem) {
+  .tally-hint {
+    display: none;
+  }
+  .tally-hint + .tally-list {
+    border-block-start: 0;
+  }
+  .tally-row {
+    padding-inline: 16px;
+  }
+  .tally-short {
+    display: flex;
+    gap: 2px;
+  }
+  .tally-short[data-resting] {
+    visibility: hidden;
+  }
+  .tally-panel {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 10px 16px;
+    margin-inline-start: 44px;
+    padding-block-start: 10px;
+  }
+  .tally-says {
+    flex: 1 1 16rem;
+    align-content: center;
+    min-height: 36px;
+  }
+  .tally-change {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  .tally-panel > .record-actions {
+    flex: 0 1 auto;
+    margin-inline-start: auto;
+  }
+}
+@container (min-width: 34rem) and (max-width: 45.99rem) {
+  .tally-row {
+    grid-template-columns: 32px minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "side head tools open"
+      "side note note note"
+      "side left left left"
+      "side title title title"
+      "panel panel panel panel";
+  }
+  .tally-row:has(> .tally-title > strong:not([data-plain])) {
+    grid-template-areas:
+      "side head tools open"
+      "side title title title"
+      "side note note note"
+      "side left left left"
+      "panel panel panel panel";
+  }
+  .tally-tools {
+    margin-block: -4px;
+  }
+  /* Room for both, so that the dates stand under each other. */
+  .tally-short {
+    justify-content: flex-end;
+    min-width: 66px;
+  }
+}
+/* A table: every part has its column down the whole list. */
+@container (min-width: 46rem) {
+  .tally-list {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) repeat(4, auto);
+    column-gap: 16px;
+  }
+  .tally-list > * {
+    grid-column: 1 / -1;
+  }
+  .tally-row {
+    grid-template-columns: subgrid;
+    /* Both lines keep their place when the row is empty, opened or deleted. */
+    grid-template-rows: minmax(22px, auto) minmax(20px, auto);
+    grid-template-areas:
+      "side title date amount tools open"
+      "side note date left tools open";
+    column-gap: 16px;
+    padding-block: 9px;
+  }
+  .tally-row:has(> .tally-panel) {
+    grid-template-rows: minmax(22px, auto) minmax(20px, auto) auto;
+    grid-template-areas:
+      "side title date amount tools open"
+      "side note date left tools open"
+      ". panel panel panel panel panel";
+    padding-block-end: 14px;
+  }
+  /* Next to a long note everything else stays beside its first two lines. */
+  .tally-side {
+    margin-block: 5px;
+    margin-inline-end: -4px;
+  }
+  .tally-tools {
+    min-height: 42px;
+  }
+  .tally-open {
+    margin-block: 5px;
+    margin-inline: -14px -6px;
+  }
+  .tally-head {
+    display: contents;
+  }
+  .tally-head > time {
+    grid-area: date;
+    line-height: 42px;
+    white-space: nowrap;
+  }
+  .tally-note {
+    font-size: 13px;
+    line-height: 20px;
+  }
+  .tally-amount {
+    grid-area: amount;
+    justify-self: end;
+    font-size: 15px;
+    line-height: 22px;
+  }
+  .tally-left {
+    justify-self: end;
+  }
+  /* What has no second line stands in the middle of both. */
+  .tally-row:has(> .tally-left:empty) > .tally-head > .tally-amount,
+  .tally-row:has(> .tally-note:empty) > .tally-title {
+    grid-row: 1 / 3;
+    align-content: center;
+    height: 42px;
+  }
+  .tally-panel {
+    margin-inline-start: 0;
+  }
+}
+/* On a small screen two large buttons float at the bottom of the page. */
+@media (max-width: 1024px) {
+  .tally-panel {
+    scroll-margin-block-end: 104px;
+  }
+}

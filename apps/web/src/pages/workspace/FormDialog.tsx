@@ -1,6 +1,8 @@
 import { useId, useLayoutEffect, useRef, type FormEvent, type ReactNode } from "react";
 import { useI18n } from "../../lib/i18n";
+import { useArmedPress } from "./armed-press";
 import { workspaceCopy } from "./copy";
+import { useFocusKept } from "./use-focus-kept";
 import { Icon } from "./WorkspaceUI";
 
 /** A small form over the page: a title, what it asks, and its buttons. */
@@ -14,6 +16,7 @@ export function FormDialog({
   step,
   keep,
   noCancel,
+  cancel,
   onSubmit,
   onClose,
   children,
@@ -32,6 +35,9 @@ export function FormDialog({
   keep?: string | boolean;
   /** There is nothing to cancel, or not anymore. */
   noCancel?: boolean;
+  /** The word of the quiet button in a question, such as "Keep it". It gets the
+   * focus, so that Enter never confirms by accident. */
+  cancel?: string;
   onSubmit?: () => void;
   onClose: () => void;
   children: ReactNode;
@@ -42,6 +48,8 @@ export function FormDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const shown = useRef(0);
+  const quiet = useRef<HTMLButtonElement>(null);
+  const armed = useArmedPress(step);
   useLayoutEffect(() => {
     const element = dialog.current;
     element?.showModal();
@@ -50,13 +58,14 @@ export function FormDialog({
   useLayoutEffect(() => {
     shown.current = performance.now();
     const field = dialog.current?.querySelector<HTMLInputElement>("fieldset input");
-    (field ?? (step ? heading.current : null))?.focus();
+    (field ?? quiet.current ?? (step ? heading.current : null))?.focus();
   }, [step]);
   useLayoutEffect(() => {
     // The buttons stay in view and would cover it.
     if (error && !busy)
       dialog.current?.querySelector(".workspace-form-error")?.scrollIntoView({ block: "nearest" });
   }, [error, busy]);
+  useFocusKept(busy);
   return (
     <dialog
       ref={dialog}
@@ -111,8 +120,14 @@ export function FormDialog({
         {(submit || !noCancel) && (
           <div className="workspace-dialog-footer">
             {!noCancel && (
-              <button type="button" className="workspace-button" disabled={busy} onClick={onClose}>
-                {c.cancel}
+              <button
+                type="button"
+                ref={cancel ? quiet : undefined}
+                className="workspace-button"
+                disabled={busy}
+                onClick={onClose}
+              >
+                {cancel ?? c.cancel}
               </button>
             )}
             {submit && (
@@ -120,6 +135,11 @@ export function FormDialog({
                 type="submit"
                 className={`workspace-button ${danger ? "danger" : "primary"}`}
                 disabled={busy || disabled}
+                onPointerDown={armed.onPointerDown}
+                // The second tap of a double tap never deletes anything.
+                onClick={(event) => {
+                  if (danger && !armed.takes(event)) event.preventDefault();
+                }}
               >
                 {busy && <span className="workspace-spinner" aria-hidden="true" />}
                 {submit}

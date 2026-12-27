@@ -1,0 +1,24 @@
+/* A line of the books that opens in place. Its panel and its arrow are those of a
+   tally (TallyRow.css), so both open the same way. */
+.book-line {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.book-line[data-open] {
+  background: var(--neutral-50);
+}
+.book-line[data-open] > .tally-open > svg {
+  rotate: 180deg;
+}
+.book-line > .tally-panel {
+  min-width: 0;
+  margin-inline-start: 0;
+}
+.book-line[data-undone] > :not(.tally-panel, .tally-open) {
+  color: var(--neutral-500);
+}
+@media (hover: hover) {
+  .book-line:hover {
+    background: var(--neutral-50);
+  }
+}
