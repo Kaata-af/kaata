@@ -13,6 +13,22 @@ export const TALLY_NOTE_MAX_LENGTH = 500;
 const NOTE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const NOTE_NUMBER = /^(?:0|[1-9][0-9]{0,17})(?:\.[0-9]{1,6})?$/;
 
+// Version 8 IDs are reserved for replacements. The first 48 bits carry the
+// original display time, leaving the remaining random bits of a fresh UUID.
+// The old payload stays valid and the event's HLC still describes this write.
+export function tallyNoteReplacementId(createdAt: number, randomId: string): string {
+  if (!Number.isSafeInteger(createdAt) || createdAt < 0 || createdAt > 0xffffffffffff)
+    throw new RangeError("Invalid tally note date");
+  const time = createdAt.toString(16).padStart(12, "0");
+  return `${time.slice(0, 8)}-${time.slice(8)}-8${randomId.slice(15)}`;
+}
+
+export function tallyNoteCreatedAt(id: string, eventTime: number): number {
+  if (id[14] !== "8") return eventTime;
+  const time = Number.parseInt(id.slice(0, 8) + id.slice(9, 13), 16);
+  return time <= eventTime ? time : eventTime;
+}
+
 export function normalizeTallyNote(note: string): string | null {
   // Unicode White_Space matches the server's strings.TrimSpace. Reject NUL
   // (JSONB cannot store it) and unpaired surrogates (not Unicode scalars).

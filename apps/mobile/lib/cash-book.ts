@@ -188,6 +188,10 @@ export function useCashBook(currency: string, date: string) {
     valid() && !unavailable && snapshot?.requested === currency && snapshot.date === date
       ? snapshot.data
       : null;
+  // Another day or currency takes a moment to read. Until then the page keeps what it
+  // shows, with that day's own date. Nothing can be written from it: every write
+  // needs `data`.
+  const shown = data ?? (valid() && !unavailable && !loadingError ? snapshot?.data ?? null : null);
 
   async function commit(edit: Parameters<typeof changeCash>[3] | {
     exchange: CashExchangeDraft | "void" | "discard";
@@ -226,6 +230,7 @@ export function useCashBook(currency: string, date: string) {
 
   return {
     data,
+    shown,
     vaultId: vault,
     loadingError,
     unavailable: !valid() || unavailable,

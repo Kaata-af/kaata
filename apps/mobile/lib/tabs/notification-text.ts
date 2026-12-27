@@ -1,3 +1,5 @@
+import { getCurrencyUnitForLocale } from "../currency-catalog";
+import { getLocale } from "../i18n";
 import { minorToWire } from "./wire";
 import { sourceOf } from "./direction";
 import type { TabEntryRow, TabLink } from "./types";
@@ -16,7 +18,7 @@ export function notificationVars(link: TabLink, entry: TabEntryRow, fallback: st
   const sign = sourceOf(entry.direction) === link.role ? "+" : "−";
   return {
     name: `\u2068${name}${Array.from(label).length > 60 ? "…" : ""}\u2069`,
-    amount: `\u2066${sign}${minorToWire(entry.amount_minor)} ${link.currency}\u2069`,
+    amount: `\u2066${sign}${minorToWire(entry.amount_minor)} ${getCurrencyUnitForLocale(link.currency, getLocale())}\u2069`,
   };
 }
 

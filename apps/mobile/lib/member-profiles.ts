@@ -3,7 +3,7 @@
 import { applyForCurrentSession, captureCurrentSession } from "./auth";
 import { getDb } from "./db-tx";
 import { isPlaceholderSelfName, t } from "./i18n";
-import { ApiError, listVaults } from "./vault-api";
+import { ApiError, listVaults, type InventoryAccess, type SentInvitation } from "./vault-api";
 import type { VaultRole } from "./events";
 
 const requests = new Map<string, number>();
@@ -17,7 +17,16 @@ export type MemberRosterSnapshot = {
     role: VaultRole;
     display_name: string | null;
     is_gold?: boolean;
+    can_access_transactions?: boolean;
+    inventory_access?: InventoryAccess;
+    picture_url?: string;
+    custom_role_name?: string;
   }[];
+  /** What the server allows this account itself, for people who aren't told
+   *  about anybody else. */
+  viewerAccess?: { daybook: boolean; inventory?: InventoryAccess };
+  /** Open invitations. Absent when the server doesn't tell. */
+  sentInvitations?: SentInvitation[];
 };
 
 /** Refresh only cosmetic identity data. Never creates or changes membership. */
@@ -121,9 +130,30 @@ export async function refreshMemberProfiles(
                 role: member.role as VaultRole,
                 display_name: realName(member.name),
                 ...(member.is_gold === true ? { is_gold: true } : {}),
+                ...(typeof member.can_access_transactions === "boolean"
+                  ? { can_access_transactions: member.can_access_transactions }
+                  : {}),
+                ...(member.inventory_access ? { inventory_access: member.inventory_access } : {}),
+                ...(typeof member.picture_url === "string" && member.picture_url
+                  ? { picture_url: member.picture_url }
+                  : {}),
+                ...(typeof member.custom_role_name === "string" && member.custom_role_name
+                  ? { custom_role_name: member.custom_role_name }
+                  : {}),
               },
             ];
           }),
+          ...(typeof listing?.can_access_transactions === "boolean"
+            ? {
+                viewerAccess: {
+                  daybook: listing.can_access_transactions,
+                  ...(listing.inventory_access ? { inventory: listing.inventory_access } : {}),
+                },
+              }
+            : {}),
+          ...(listing?.sent_invitations !== undefined
+            ? { sentInvitations: listing.sent_invitations }
+            : {}),
         });
       }
       return applied;

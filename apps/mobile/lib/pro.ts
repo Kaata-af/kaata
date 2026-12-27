@@ -59,6 +59,12 @@ let expiry: ReturnType<typeof setTimeout> | undefined;
 let recheck: ReturnType<typeof setTimeout> | undefined;
 let stop: (() => void) | undefined;
 const cacheKey = (id: string) => "pro.expiry." + id;
+/** Zero without a saved grant, null when its status cannot be read. */
+export const savedGoldUntil = (account: string) =>
+  SecureStore.getItemAsync(cacheKey(account)).then(
+    (saved) => saved == null ? 0 : /^\d+$/.test(saved) && Number.isSafeInteger(Number(saved)) ? Number(saved) : null,
+    () => null,
+  );
 function publish(next: Snapshot) {
   // Avoid rerendering the whole ledger on an unchanged background check.
   const changed = JSON.stringify(snapshot) !== JSON.stringify(next);
@@ -135,9 +141,9 @@ async function readStatus(
   if (!snapshot.ready) {
     // Resolve the saved expiry even when the network fails immediately.
     // Never treat an expired grant as eligible for offline access.
-    const until = Number(await SecureStore.getItemAsync(cacheKey(account)).catch(() => null));
+    const until = await savedGoldUntil(account);
     if (!current()) return null;
-    if (Number.isFinite(until) && until > Date.now()) publish({ account, until, ready: true });
+    if (until !== null && until > Date.now()) publish({ account, until, ready: true });
   }
   try {
     const session = expected ?? (await captureCurrentSession());

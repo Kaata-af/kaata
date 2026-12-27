@@ -1,9 +1,10 @@
 import type { Entry } from "../types";
 import type { TabSettlement } from "./types";
 
-// Cancellation remains in the evidence/export cache, not the everyday list.
+// Keep corrected originals in the timeline as evidence. Their void flag
+// still excludes them from all balances. Ordinary removals stay hidden.
 export function visibleTally(entry: Entry): boolean {
-  return !entry.tab?.voided && entry.tab?.kind !== "void";
+  return entry.tab?.kind !== "void" && (!entry.tab?.voided || !!entry.tab.replaced_by_entry_id);
 }
 
 // Server sequence is the boundary, never a device clock or business date.

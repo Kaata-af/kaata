@@ -105,6 +105,11 @@ function hasBill(row: BookTransaction | null | undefined): row is BillRow {
   return !!row?.bill;
 }
 
+/** A confirmed bill is still on the server until the deletion is acknowledged.
+ * Only a deferred posting keeps the old amount in the local totals. */
+export const deletionWaits = (row: BookTransaction) =>
+  row.deleted && row.status === "pending" && (row.revision > 0 || !!row.server);
+
 // Pending corrections keep the original sale in the totals. Show and search
 // that same sale in the list, while opening the draft for review on tap.
 export function listedBill(row: BillRow): BillRow {
@@ -116,7 +121,8 @@ export function listBills(rows: readonly BookTransaction[], query: string) {
   const terms = normalize(query).replace(/^#/, "").split(/\s+/).filter(Boolean);
   return rows
     .filter((row): row is BillRow => {
-      if (!hasBill(row) || (row.deleted && !needsReview(row))) return false;
+      // A deletion that waits for the server has moved nothing, so the bill stays.
+      if (!hasBill(row) || (row.deleted && !needsReview(row) && !deletionWaits(row))) return false;
       if (!terms.length) return true;
       const shown = listedBill(row);
       const text = normalize(

@@ -24,6 +24,14 @@ import {
   setAppMetaInTx,
 } from "./db-tx";
 import type { VaultRole } from "./events";
+import {
+  parseVaultProfiles,
+  validInviteId,
+  withdrawalFailure,
+  type SentInvitation,
+  type WithdrawMemberInvitationResult,
+} from "./vault-preferences-model";
+export type { SentInvitation, WithdrawMemberInvitationResult } from "./vault-preferences-model";
 
 const TIMEOUT_MS = 15_000;
 
@@ -138,6 +146,9 @@ export type VaultListingMember = {
   name?: string;
   /** Verified account email; only disclosed to active co-members of this vault. */
   email?: string;
+  /** Absent on servers before 3.2.0. The own role's name goes to the owner only. */
+  picture_url?: string;
+  custom_role_name?: string;
 };
 
 /** One vault the signed-in account is a member of (GET /v1/vaults). */
@@ -174,6 +185,9 @@ export type VaultListing = {
    * legacy admission-name fallbacks. Absent on pre-names backends.
    */
   members?: VaultListingMember[];
+  /** Open invitations of this kaata, for its owner and admins. Absent means the
+   *  server doesn't tell (older, or not allowed), never "none". */
+  sent_invitations?: SentInvitation[];
 };
 
 // Never silently drop a malformed row. This list decides whether a fresh
@@ -217,6 +231,7 @@ export async function listVaults(expectedSession?: SessionSnapshot): Promise<Vau
     });
     throw new Error("Invalid vault listing");
   }
+  vaults.forEach(parseVaultProfiles);
   if (!vaults.length || vaults.some((item) => item.visibility || item.limited_access_active != null))
     await updateLimitedListings(vaults, session, request);
   await applyForCurrentSession(session, async () => {
@@ -338,8 +353,8 @@ export async function unarchiveVault(vaultId: string): Promise<void> {
   if (!(answer as { vault_id?: string } | null)?.vault_id) throw new Error("vault not unarchived");
 }
 
-export async function leaveVault(vaultId: string): Promise<void> {
-  await httpThrowing("POST", `/v1/vaults/${encodeURIComponent(vaultId)}/leave`);
+export async function leaveVault(vaultId: string, session?: SessionSnapshot): Promise<void> {
+  await httpThrowing("POST", `/v1/vaults/${encodeURIComponent(vaultId)}/leave`, undefined, session, session ? () => {} : undefined);
 }
 
 export async function transferOwnership(
@@ -368,6 +383,39 @@ export async function setMemberRole(
     `/v1/vaults/${encodeURIComponent(vaultId)}/members/${encodeURIComponent(accountId)}/role`,
     { role },
   );
+}
+
+export async function withdrawMemberInvitation(
+  vaultId: string,
+  inviteId: string,
+  expectedSession?: SessionSnapshot,
+): Promise<WithdrawMemberInvitationResult> {
+  if (!validInviteId(inviteId)) return { ok: false, reason: "already_ended" };
+  try {
+    const session = expectedSession ?? (await captureCurrentSession());
+    if (!session.jwt) return { ok: false, reason: "session_changed" };
+    await httpThrowing(
+      "DELETE",
+      `/v1/vaults/${encodeURIComponent(vaultId)}/invites/${inviteId}`,
+      undefined,
+      session,
+    );
+    await applyForCurrentSession(session, async () => {});
+    return { ok: true };
+  } catch (err) {
+    if (err instanceof ApiError) return withdrawalFailure(err.status, err.code);
+    return { ok: false, reason: err instanceof SessionChangedError ? "session_changed" : "unavailable" };
+  }
+}
+
+export function sharedCustomerRequest(
+  session: SessionSnapshot,
+  method: "GET" | "PUT",
+  path: string,
+  body?: unknown,
+) {
+  if (!path.startsWith("/v1/vaults/")) throw new Error("invalid_path");
+  return httpThrowing(method, path, body, session);
 }
 
 export async function revokeMember(vaultId: string, accountId: string): Promise<void> {

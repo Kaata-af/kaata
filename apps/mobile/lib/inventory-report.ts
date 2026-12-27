@@ -1,6 +1,7 @@
 import { addCatalogCost } from "./business-summary";
 import type { Calendar } from "./calendar";
 import type { LocaleCode } from "./i18n";
+import { getCurrencyUnitForLocale } from "./currency-catalog";
 import { inventoryCopy } from "./inventory-copy";
 import { formatQuantity, type Movement, type Product } from "./inventory-model";
 import { inventoryReportCopy } from "./inventory-report-copy";
@@ -56,8 +57,6 @@ export function inventoryValues(products: readonly Product[]) {
   });
 }
 
-const money = (minor: number | bigint | null, currency: string) =>
-  minor === null ? "—" : formatTransactionAmount(minor) + " " + currency;
 const name = (p: Product) => (p.sku ? p.name + " / " + p.sku : p.name);
 const units = (qty: number, p: Product) =>
   formatQuantity(qty) + " " + p.unit.trim().replace(/\s+/g, " ");
@@ -86,6 +85,9 @@ export function buildInventoryReport({
   const c = inventoryReportCopy[locale],
     stock = inventoryCopy[locale],
     tx = transactionCopy[locale];
+  const unit = (currency: string) => getCurrencyUnitForLocale(currency, locale);
+  const money = (minor: number | bigint | null, currency: string) =>
+    minor === null ? "—" : formatTransactionAmount(minor) + " " + unit(currency);
   const title = c[kind];
   const moving = kind === "in" || kind === "out";
   const selected = productSearch(products, query).filter((p) => moving || !p.archived);
@@ -183,7 +185,7 @@ export function buildInventoryReport({
   }
   for (const { currency, value, incomplete } of grouped(sums)) {
     const label = incomplete || missingRate ? c.subtotal : c.total;
-    totals.push(label + "   " + (value === null ? "— " + currency : money(value, currency)));
+    totals.push(label + "   " + (value === null ? "— " + unit(currency) : money(value, currency)));
   }
   return { kind, title, subtitle: notes.join("\n"), columns, rows, totals };
 }

@@ -3,7 +3,8 @@ import { getBackendUrl } from "./api";
 import { applyForCurrentSession, type SessionSnapshot } from "./auth";
 import { renderBillTemplate } from "./bill-template";
 import { getEffectiveCalendar, getQamariOffset } from "./calendar";
-import { getCurrentCurrencyCode, getCurrencyLabel } from "./currency";
+import { getCurrentCurrencyCode } from "./currency";
+import { getCurrencyUnitForLocale } from "./currency-catalog";
 import { assertSingleCurrency } from "./currency-totals";
 import { bumpUsageCounter } from "./db";
 import { formatAmount } from "./format";
@@ -293,7 +294,7 @@ export async function shareKaataCurrenciesViaWhatsApp(
     codes.add(code);
     if (statement.pending) throw new Error("Shared bill is not fully synced");
     toMinorUnits(statement.balance);
-    return { currency: getCurrencyLabel(code), balance: statement.balance };
+    return { currency: getCurrencyUnitForLocale(code, lang), balance: statement.balance };
   });
   const accountWith = billSenderName(self);
   const draft = {
@@ -545,7 +546,7 @@ export async function shareKaataViaWhatsApp(
   const accountWith = billSenderName(self);
   // Freeze the selected currency before upload; changing the view while the
   // request is in flight must never relabel this permanent statement.
-  const currency = getCurrencyLabel(currencyCode);
+  const currency = getCurrencyUnitForLocale(currencyCode, lang);
   const draft = {
     phone: person.phone,
     message: currencyMessage(

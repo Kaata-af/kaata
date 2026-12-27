@@ -15,6 +15,9 @@ export function gravatarUrl(email?: string) {
   return `https://gravatar.com/avatar/${hash}?s=320&d=404&r=g`;
 }
 
+// Photos this run of the app has already drawn come back from memory at once.
+const loadedPhotos = new Set<string>();
+
 // Only mounted portraits with an actual load failure need another attempt.
 const retryListeners = new Set<() => void>();
 export function retryFailedProfilePhotos() {
@@ -24,6 +27,7 @@ export function retryFailedProfilePhotos() {
 export function useProfilePhoto(gravatar?: string | null, picture?: string | null) {
   const [failed, setFailed] = useState<string[]>([]);
   const [retryUrl, setRetryUrl] = useState<string | null>(null);
+  const [, setLoaded] = useState<string | null>(null);
   const photo = [picture, gravatar].find(
     (url): url is string => !!url && /^https:\/\/\S+$/i.test(url) && !failed.includes(url),
   );
@@ -44,8 +48,14 @@ export function useProfilePhoto(gravatar?: string | null, picture?: string | nul
       retryListeners.delete(retry);
     };
   }, [failedPicture, failedGravatar, retryUrl]);
+  const onLoad = () => {
+    if (!photo) return;
+    loadedPhotos.add(photo);
+    setLoaded(photo);
+  };
   const onError = () => {
     if (!photo) return;
+    loadedPhotos.delete(photo);
     setFailed((previous) => {
       if (previous.includes(photo)) return previous;
       const active = previous.filter((url) => url === gravatar || url === picture);
@@ -54,11 +64,20 @@ export function useProfilePhoto(gravatar?: string | null, picture?: string | nul
     });
   };
   // Reuse Google's cached image offline. Bypass failed cache entries on retry.
-  const cache =
-    photo === retryUrl
-      ? "reload"
-      : photo && /^https:\/\/[\w.-]+\.googleusercontent\.com\//i.test(photo)
-        ? "force-cache"
-        : "default";
-  return { photo, source: { uri: photo, cache } as const, onError };
+  const sourceOf = (uri?: string) =>
+    ({
+      uri,
+      cache:
+        uri === retryUrl
+          ? "reload"
+          : uri && /^https:\/\/[\w.-]+\.googleusercontent\.com\//i.test(uri)
+            ? "force-cache"
+            : "default",
+    }) as const;
+  /** Until a photo is here, the initial stands in its place. */
+  const loaded = !!photo && loadedPhotos.has(photo);
+  // While the account's own picture is tried again, the other photo stays.
+  const behind =
+    !loaded && gravatar && gravatar !== photo && loadedPhotos.has(gravatar) ? gravatar : null;
+  return { photo, source: sourceOf(photo), loaded, behind, sourceOf, onLoad, onError };
 }

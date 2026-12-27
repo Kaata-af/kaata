@@ -109,6 +109,10 @@ export async function readCachedCustomRole(
 ): Promise<CachedCustomRole> {
   if (!accountId) return null;
   const raw = await getAppMetaInTx(db, customRoleCacheKey(vaultId, accountId));
+  return parseCachedCustomRole(raw);
+}
+
+export function parseCachedCustomRole(raw: string | null): CachedCustomRole {
   if (raw === null || raw === "null") return null;
   try {
     const role: unknown = JSON.parse(raw);

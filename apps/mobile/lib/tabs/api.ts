@@ -32,6 +32,7 @@ import type {
   JoinTabGroupRequest,
   GroupCurrencyRequest,
   TabRemovalAction,
+  TabReplacement,
 } from "./types";
 
 export { TabApiError, TabAuthUnavailableError } from "./errors";
@@ -594,6 +595,26 @@ export async function voidTabEntry(
     `/v1/tabs/${encodeURIComponent(tabId)}/entries/${encodeURIComponent(entryId)}/void`,
     auth,
     {},
+  );
+}
+
+export async function changeTabProposal(
+  auth: TabAuth,
+  tabId: string,
+  entryId: string,
+  kind: "correction" | "removal",
+  body: {
+    action: TabRemovalAction | "withdraw" | "replace" | "remove";
+    request_id: string;
+    expected_rev?: number;
+    replacement?: TabReplacement;
+  },
+): Promise<EntryResponse> {
+  return request<EntryResponse>(
+    "POST",
+    `/v1/tabs/${encodeURIComponent(tabId)}/entries/${encodeURIComponent(entryId)}/${kind}`,
+    auth,
+    body,
   );
 }
 

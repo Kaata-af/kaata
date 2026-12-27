@@ -59,6 +59,10 @@ export function noticeAllowedAfterUnlink(kind: unknown): boolean {
     "entry_voided",
     "entry_removal_approved",
     "entry_removal_declined",
+    "entry_removal_withdrawn",
+    "entry_correction_approved",
+    "entry_correction_declined",
+    "entry_correction_withdrawn",
     "invitation_accepted",
     "invitation_declined",
   ].includes(String(kind));

@@ -377,6 +377,9 @@ export function preparePrivateEntry(
 export async function appendEntryCreated(args: PrivateEntryInput & {
   media?: import("./tally-media").PreparedMedia;
   occurrence?: OccurrencePosting;
+  recordedAtMs?: number;
+  preflight?: (tx: SQLiteTx) => Promise<void>;
+  guard?: () => void;
   saveBookDetails?: (tx: SQLiteTx, id: string, kind: "private", ms: number, eventId: string) => Promise<void>;
 }): Promise<{
   event_id: string;
@@ -395,12 +398,15 @@ export async function appendEntryCreated(args: PrivateEntryInput & {
   // The locked preflight can recognize a replay even if the account has
   // since become shared. A new occurrence still needs the ordinary check.
   const boundary = occurrence ? -1 : await assertPrivateGroupWrite(args.relationshipId, vaultId);
-  const recordedAtMs = Math.max(event.payload.recorded_at_ms!, boundary + 1);
+  const requestedRecording = args.recordedAtMs ?? event.payload.recorded_at_ms!;
+  if (!isValidEntryDate(requestedRecording)) throw new Error("Invalid recording time");
+  const recordedAtMs = Math.max(requestedRecording, boundary + 1);
   event.payload.recorded_at_ms = recordedAtMs;
 
   const replay: { status?: TallyOccurrenceStatus } = {};
   const result = await applyEvent(event, {
     origin: "local",
+    guard: args.guard,
     onLocalAdmission:
       (args.media || args.saveBookDetails || occurrence?.onPosted) &&
       (async (tx) => {
@@ -427,6 +433,7 @@ export async function appendEntryCreated(args: PrivateEntryInput & {
             "private",
           );
       }
+      await args.preflight?.(tx);
       const latestBoundary = await assertPrivateGroupWrite(args.relationshipId, vaultId, tx);
       if (!occurrence && recordedAtMs <= latestBoundary)
         throw new TabApiError(
@@ -736,20 +743,30 @@ export async function appendEntryAmended(args: {
   return { event_id: eventId };
 }
 
+export function prepareEntryDeleted(entryId: string, relationshipId: string | null): EntryDeletedEvent {
+  const installId = getInstallIdSync();
+  return {
+    event_id: Crypto.randomUUID(), event_type: "entry_deleted", vault_id: getActiveVaultIdSync(),
+    target_id: entryId, relationship_id: relationshipId, hlc: { pms: 0, l: 0, did: installId },
+    device_id: installId, author_user_id_local_only: requireLocalSelfUserId(), actor_account_id: getAccountIdSync(),
+    payload_schema: CURRENT_PAYLOAD_SCHEMA, appended_at: 0, server_acked_at: null, rejected_at: null,
+    origin: "local", payload: {},
+  };
+}
+
 export async function appendEntryDeleted(args: {
   entryId: string;
+  preflight?: (tx: SQLiteTx) => Promise<void>;
+  guard?: () => void;
 }): Promise<{ event_id: string; pending_admission?: boolean } | null> {
-  const eventId = Crypto.randomUUID();
-  const installId = getInstallIdSync();
-  const authorUserId = requireLocalSelfUserId();
   const vaultId = getActiveVaultIdSync();
-  const accountId = getAccountIdSync();
+  const draft = prepareEntryDeleted(args.entryId, null);
 
   const db = await getDb();
   const row = await db.getFirstAsync<{
     relationship_id: string;
     is_deleted: number | null;
-  }>("SELECT relationship_id, is_deleted FROM entries WHERE id = ?", args.entryId);
+  }>("SELECT relationship_id, is_deleted FROM entries WHERE id = ? AND vault_id = ?", args.entryId, vaultId);
   if (!row) return null;
   // Sticky tombstone: deleting twice is a no-op, not an error. The first
   // entry_deleted event already won — appending a second would just churn
@@ -757,30 +774,17 @@ export async function appendEntryDeleted(args: {
   if (row.is_deleted === 1) return null;
   await assertPrivateGroupWrite(row.relationship_id, vaultId);
 
-  const event: EntryDeletedEvent = {
-    event_id: eventId,
-    event_type: "entry_deleted",
-    vault_id: vaultId,
-    target_id: args.entryId,
-    relationship_id: row.relationship_id,
-    hlc: { pms: 0, l: 0, did: installId },
-    device_id: installId,
-    author_user_id_local_only: authorUserId,
-    actor_account_id: accountId,
-    payload_schema: CURRENT_PAYLOAD_SCHEMA,
-    appended_at: 0,
-    server_acked_at: null,
-    rejected_at: null,
-    origin: "local",
-    payload: {},
-  };
+  const event: EntryDeletedEvent = { ...draft, relationship_id: row.relationship_id };
+  const eventId = event.event_id;
 
   const result = await applyEvent(event, {
     origin: "local",
+    guard: args.guard,
     // Inside-tx re-check: another local delete might have landed between
     // the pre-flight SELECT and the tx open. Abort the second delete to
     // keep the log clean (sticky tombstone).
     preflightAbort: async (tx) => {
+      await args.preflight?.(tx);
       await assertPrivateGroupWrite(row.relationship_id, vaultId, tx);
       const r = await tx.getFirstAsync<{ is_deleted: number | null }>(
         "SELECT is_deleted FROM entries WHERE id = ?",
@@ -1240,13 +1244,16 @@ export async function appendPersonArchived(args: {
     origin: "local",
     preflightAbort: async (tx) => {
       assertExpectedMutationScope(args.vaultId, expectedAccountId);
-      const r = await tx.getFirstAsync<{ archived_at: number | null }>(
-        "SELECT archived_at FROM relationships WHERE id = ? AND vault_id = ?",
+      const r = await tx.getFirstAsync<{ archived_at: number | null; shared:number }>(
+        `SELECT archived_at,EXISTS(SELECT 1 FROM tab_links t
+           WHERE t.relationship_id=relationships.id) AS shared
+           FROM relationships WHERE id = ? AND vault_id = ?`,
         args.relationshipId,
         args.vaultId,
       );
       assertExpectedMutationScope(args.vaultId, expectedAccountId);
       if (!r || r.archived_at != null) return true;
+      if (r.shared) throw new Error("shared_customer");
       await requireSentHawalas(tx, args.vaultId, args.relationshipId);
       return false;
     },
@@ -1264,7 +1271,10 @@ export async function appendPersonUnarchived(args: {
   userId: string;
   relationshipId: string;
   vaultId: string;
+  guard?: () => void;
+  preflight?: (tx: SQLiteTx) => Promise<void>;
 }): Promise<{ event_id: string } | null> {
+  args.guard?.();
   const db = await getDb();
   const row = await db.getFirstAsync<{ archived_at: number | null }>(
     "SELECT archived_at FROM relationships WHERE id = ? AND vault_id = ?",
@@ -1299,7 +1309,9 @@ export async function appendPersonUnarchived(args: {
 
   const result = await applyEvent(event, {
     origin: "local",
+    guard: args.guard,
     preflightAbort: async (tx) => {
+      await args.preflight?.(tx);
       const r = await tx.getFirstAsync<{ archived_at: number | null }>(
         "SELECT archived_at FROM relationships WHERE id = ? AND vault_id = ?",
         args.relationshipId,

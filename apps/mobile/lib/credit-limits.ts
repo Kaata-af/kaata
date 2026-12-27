@@ -21,7 +21,7 @@ import {
   type CreditAlertGroup,
 } from "./credit-alert-policy";
 import type { SQLiteTx } from "./db-tx";
-import { getActiveVaultIdSyncMaybe, getDb } from "./db-tx";
+import { getAccountIdSync, getActiveVaultIdSyncMaybe, getDb } from "./db-tx";
 import {
   applyForCurrentSession,
   applyForUnchangedLocalSession,
@@ -31,6 +31,7 @@ import {
 import { getBackendUrl } from "./api";
 import { readVaultRole } from "./use-vault-role";
 import { fromMinorUnits, toMinorUnits } from "./money";
+import { wireToMinor } from "./tabs/wire";
 import { signedEntryMinorSumSql } from "./money-sql";
 import {
   getLedgerCurrencyCode,
@@ -732,7 +733,16 @@ export async function listCreditIntents(
     entry_amount: number | null;
     entry_note: string | null;
   }>(
-    `SELECT ${entryCurrency} AS currency,i.event_id,e.payload_json,e.event_type,e.appended_at,i.status,i.reason,x.type AS entry_type,x.amount_afn AS entry_amount,x.note AS entry_note FROM credit_admission_intents i JOIN event_log e ON e.event_id=i.event_id LEFT JOIN entries x ON x.id=e.target_id AND x.vault_id=e.vault_id WHERE i.vault_id=? AND i.relationship_id=? AND e.server_acked_at IS NULL ${options?.allCurrencies ? "" : `AND ${entryCurrency}=${currencySqlLiteral(currencyCode)}`} ORDER BY e.appended_at DESC`,
+    `SELECT ${entryCurrency} AS currency,i.event_id,e.payload_json,e.event_type,e.appended_at,i.status,i.reason,x.type AS entry_type,x.amount_afn AS entry_amount,x.note AS entry_note
+     FROM credit_admission_intents i JOIN event_log e ON e.event_id=i.event_id
+     LEFT JOIN entries x ON x.id=e.target_id AND x.vault_id=e.vault_id
+     WHERE i.vault_id=? AND i.relationship_id=? AND e.server_acked_at IS NULL
+       AND (i.status<>'refused' OR (json_extract(e.payload_json,'$.entry_move_id') IS NULL
+         AND NOT EXISTS (SELECT 1 FROM event_log d WHERE d.vault_id=e.vault_id AND d.target_id=e.target_id
+           AND d.event_type='entry_deleted' AND d.rejected_at=e.rejected_at
+           AND json_extract(d.payload_json,'$.entry_move_id')=d.event_id)))
+       ${options?.allCurrencies ? "" : `AND ${entryCurrency}=${currencySqlLiteral(currencyCode)}`}
+     ORDER BY e.appended_at DESC`,
     vaultId,
     rel,
   );
@@ -756,6 +766,7 @@ export async function listCreditIntents(
           : {}),
     };
   });
+  const account = getAccountIdSync();
   const tabCurrencyFilter = options?.allCurrencies ? "" : " AND l.currency=?";
   const tabParams = options?.allCurrencies ? [vaultId, rel] : [vaultId, rel, currencyCode];
   const ops = await db.getAllAsync<{
@@ -765,27 +776,35 @@ export async function listCreditIntents(
     role: "a" | "b";
     created_at: number;
     admission_status: "pending" | "refused";
-    op: "append" | "accept" | "dispute" | "void";
+    op: "append" | "accept" | "dispute" | "void" | "proposal";
     entry_direction: string | null;
     entry_amount_minor: number | null;
     entry_note: string | null;
   }>(
-    `SELECT l.currency,o.id,o.payload,l.role,o.created_at,'pending' AS admission_status,o.op,x.direction AS entry_direction,x.amount_minor AS entry_amount_minor,x.note AS entry_note FROM tab_outbox o JOIN tab_links l ON l.tab_id=o.tab_id AND l.vault_id=o.vault_id LEFT JOIN tab_entries x ON x.id=json_extract(o.payload,'$.entry_id') AND x.tab_id=o.tab_id WHERE l.vault_id=? AND l.relationship_id=?${tabCurrencyFilter} AND ((o.op='append' AND NOT EXISTS(SELECT 1 FROM tab_entries e WHERE e.id=o.id)) OR (o.op IN ('accept','dispute','void') AND COALESCE(x.local_action_pending,0)=0)) UNION ALL SELECT l.currency,o.id,o.payload,l.role,o.created_at,'refused' AS admission_status,o.op,x.direction AS entry_direction,x.amount_minor AS entry_amount_minor,x.note AS entry_note FROM tab_failed_ops o JOIN tab_links l ON l.tab_id=o.tab_id AND l.vault_id=o.vault_id LEFT JOIN tab_entries x ON x.id=json_extract(o.payload,'$.entry_id') AND x.tab_id=o.tab_id WHERE l.vault_id=? AND l.relationship_id=?${tabCurrencyFilter} AND o.op IN ('append','accept','dispute','void') AND o.reason='credit_limit_exceeded'`,
+    `SELECT l.currency,o.id,o.payload,l.role,o.created_at,'pending' AS admission_status,o.op,x.direction AS entry_direction,x.amount_minor AS entry_amount_minor,x.note AS entry_note FROM tab_outbox o JOIN tab_links l ON l.tab_id=o.tab_id AND l.vault_id=o.vault_id LEFT JOIN tab_entries x ON x.id=json_extract(o.payload,'$.entry_id') AND x.tab_id=o.tab_id WHERE l.vault_id=? AND l.relationship_id=?${tabCurrencyFilter} AND ((o.op='append' AND NOT EXISTS(SELECT 1 FROM tab_entries e WHERE e.id=o.id)) OR (o.op IN ('accept','dispute','void') AND COALESCE(x.local_action_pending,0)=0)) UNION ALL SELECT l.currency,o.id,o.payload,l.role,o.created_at,'refused' AS admission_status,o.op,x.direction AS entry_direction,x.amount_minor AS entry_amount_minor,x.note AS entry_note FROM tab_failed_ops o JOIN tab_links l ON l.tab_id=o.tab_id AND l.vault_id=o.vault_id LEFT JOIN tab_entries x ON x.id=json_extract(o.payload,'$.entry_id') AND x.tab_id=o.tab_id WHERE l.vault_id=? AND l.relationship_id=?${tabCurrencyFilter} AND o.op IN ('append','accept','dispute','void','proposal')
+       AND o.reason='credit_limit_exceeded' AND json_extract(o.payload,'$._kaata_dismissed') IS NULL
+       AND (o.op NOT IN ('append','proposal') OR
+         COALESCE(json_extract(o.payload,'$._local.account_id'),json_extract(o.payload,'$.account_id'))=?)`,
     ...tabParams,
     ...tabParams,
+    account,
   );
   for (const o of ops) {
     const p = JSON.parse(o.payload);
-    const direction = p.direction ?? o.entry_direction;
+    const terms = p.replacement ?? p;
+    const direction = terms.direction ?? o.entry_direction;
+    const mutation = o.op === "proposal" ? (p.direct === "remove" ? "delete" : "edit")
+      : o.op === "append" ? undefined : o.op;
+    const amount = terms.amount ?? p.old_amount;
     out.push({
       id: o.id,
       currency: o.currency,
       type: (o.role === "a" ? direction === "a_to_b" : direction === "b_to_a") ? "debt" : "payment",
-      amount_afn: p.amount == null ? fromMinorUnits(o.entry_amount_minor ?? 0) : Number(p.amount),
-      note: p.note ?? o.entry_note,
-      created_at: p.occurred_at_ms ?? o.created_at,
+      amount_afn: fromMinorUnits(amount == null ? o.entry_amount_minor ?? 0 : wireToMinor(amount)),
+      note: terms.note === undefined ? o.entry_note : terms.note,
+      created_at: terms.occurred_at_ms ?? o.created_at,
       admission_status: o.admission_status,
-      ...(o.op !== "append" ? { mutation: o.op } : {}),
+      ...(mutation && { mutation }),
     });
   }
   return options?.allCurrencies

@@ -160,7 +160,12 @@ export function notificationAllowed(
             : kind === "entry_voided" ||
                 kind === "entry_removal_requested" ||
                 kind === "entry_removal_approved" ||
-                kind === "entry_removal_declined"
+                kind === "entry_removal_declined" ||
+                kind === "entry_removal_withdrawn" ||
+                kind === "entry_correction_requested" ||
+                kind === "entry_correction_approved" ||
+                kind === "entry_correction_declined" ||
+                kind === "entry_correction_withdrawn"
               ? "cancellations"
               : "connections";
   if (!policy[category]) return false;

@@ -100,15 +100,19 @@ export function useBusinessSummary(
     snapshot.current = next;
     setData(next);
   }, []);
-  const coverage = useRef<Coverage>({ allowed: null, stale: !!account });
+  // stale: a refresh really didn't work. While the first one runs nothing is said, or
+  // the line would stand there for a moment on every opening and move the page.
+  const coverage = useRef<Coverage>({ allowed: null, stale: false });
   const refresh = useRef<() => void>(() => {});
   const reload = useRef<() => void>(() => {});
   const changeRequest = useRef<() => void>(() => {});
   const requested = useRef<Request>({ currency, months });
   requested.current = { currency, months };
   const invalidateRead = useRef<() => void>(() => {});
+  const mounted = useRef(false);
   // A covered screen must also forget protected rows on revocation.
   useEffect(() => {
+    mounted.current = true;
     const invalidate = () => {
       publish(null);
       invalidateRead.current();
@@ -124,6 +128,7 @@ export function useBusinessSummary(
     const stopAccess = onTransactionAccessChanged(onAccessChanged);
     const stopInventory = onInventoryAccessChanged(onAccessChanged);
     return () => {
+      mounted.current = false;
       stopIdentity();
       stopLimited();
       stopAccess();
@@ -212,8 +217,14 @@ export function useBusinessSummary(
         let needsRead = manual;
         try {
           const session = await captureCurrentSession();
-          if (!session.jwt || !session.accountId || account !== session.accountId || !valid())
+          if (!session.jwt || !session.accountId || account !== session.accountId || !valid()) {
+            // Signed out here: nothing new can arrive until the sign-in.
+            if (valid() && account === session.accountId && !coverage.current.stale) {
+              coverage.current = { ...coverage.current, stale: true };
+              needsRead = true;
+            }
             return;
+          }
           needsRead = true;
           const before = generation;
           const listing = await listVaults(session);
@@ -230,7 +241,7 @@ export function useBusinessSummary(
           );
           // The sync workers may drop unregistered books. Publish that result
           // only if this Dashboard still owns the refresh when it finishes.
-          coverage.current = { allowed: new Set(allowed), stale: true };
+          coverage.current = { allowed: new Set(allowed), stale: coverage.current.stale };
           const local = await readBusinessSummaryAccess(session, active, allowed, target);
           if (!valid()) return;
           const permitted = new Set(local.choices.map((b) => b.id));
@@ -314,6 +325,9 @@ export function useBusinessSummary(
       return () => {
         live = false;
         generation++;
+        // The hidden dashboard isn't listening to ledger changes. Its next
+        // frame must wait for a fresh count even when the vault is unchanged.
+        if (mounted.current) publish(null);
         invalidateRead.current =
           reload.current =
           refresh.current =

@@ -39,6 +39,7 @@ function savedTallyInPeriod(
     tab.by !== "me" ||
     !countsAsTally(entry) ||
     tab.removal_state === "pending" ||
+    tab.proposal != null ||
     entry.settled_at != null ||
     entry.transfer_id != null ||
     entry.hawala_id != null ||

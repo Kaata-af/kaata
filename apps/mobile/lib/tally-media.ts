@@ -420,9 +420,16 @@ async function drain() {
     await db.runAsync(
       `DELETE FROM tally_media_outbox AS m WHERE ${owned} AND (
       (scope='private' AND (
-        EXISTS (SELECT 1 FROM entries e WHERE e.id=m.entry_id AND e.vault_id=m.vault_id AND e.deleted_at IS NOT NULL)
-        OR EXISTS (SELECT 1 FROM event_log ev WHERE ev.target_id=m.entry_id AND ev.vault_id=m.vault_id
-          AND ev.event_type='entry_created' AND ev.rejected_at IS NOT NULL)))
+        EXISTS (SELECT 1 FROM entries e WHERE e.id=m.entry_id AND e.vault_id=m.vault_id AND e.deleted_at IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM app_meta d JOIN event_log ev ON ev.event_id=e.current_event_id
+            WHERE d.key='deletion_undo_ref:'||e.current_event_id AND ev.server_acked_at IS NULL)
+          AND NOT EXISTS (SELECT 1 FROM event_log ev WHERE ev.event_id=e.current_event_id AND ev.server_acked_at IS NULL
+            AND ev.rejected_at IS NULL AND json_extract(ev.payload_json,'$.record_again')=1))
+        OR (EXISTS (SELECT 1 FROM event_log ev WHERE ev.target_id=m.entry_id AND ev.vault_id=m.vault_id
+          AND ev.event_type='entry_created' AND ev.rejected_at IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM event_log correction WHERE correction.vault_id=m.vault_id
+            AND correction.target_id=m.entry_id AND correction.rejected_at IS NOT NULL
+            AND json_extract(correction.payload_json,'$.entry_move_id') IS NOT NULL))))
       OR (scope='shared' AND (
         EXISTS (SELECT 1 FROM tab_failed_ops f WHERE f.id=m.entry_id AND f.vault_id=m.vault_id AND f.op='append')
         OR EXISTS (SELECT 1 FROM tab_entries e JOIN tab_links l ON l.tab_id=e.tab_id WHERE e.id=m.entry_id
@@ -431,8 +438,10 @@ async function drain() {
       ...principal(session),
     );
     return db.getAllAsync<Pending>(
-      `SELECT ${columns} FROM tally_media_outbox WHERE ${owned} AND blocked=0 AND next_at<=?
-      AND bill_mutation IS NULL
+      `SELECT ${columns} FROM tally_media_outbox AS m WHERE ${owned} AND blocked=0 AND next_at<=?
+      AND bill_mutation IS NULL AND (scope<>'private' OR NOT EXISTS
+        (SELECT 1 FROM event_log ev WHERE ev.vault_id=m.vault_id AND ev.target_id=m.entry_id
+          AND ev.event_type='entry_created' AND ev.rejected_at IS NOT NULL))
       ORDER BY next_at,rowid LIMIT 10`,
       ...principal(session),
       Date.now(),

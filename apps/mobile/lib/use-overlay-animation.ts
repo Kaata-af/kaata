@@ -57,8 +57,11 @@ export function useOverlayAnimation(visible: boolean, from = 600, scale = false)
           useNativeDriver: true,
         }),
       ]);
-      animation.start(({ finished }) => {
-        if (finished && request === generation.current) {
+      animation.start(() => {
+        // Also when the exit was cut short, such as by App Lock taking the sheet
+        // off the screen. The window would otherwise stay: nothing to see, and
+        // it takes every tap. A reopened overlay has a newer generation.
+        if (request === generation.current) {
           presented.current = false;
           setRendered(false);
         }

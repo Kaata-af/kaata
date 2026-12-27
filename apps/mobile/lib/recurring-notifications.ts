@@ -39,6 +39,7 @@ type Notice = {
   plan_id: string;
   due_date: string;
   notice_mode: "due" | "day-before";
+  plan_revision?: number;
 };
 
 let generation = 0;
@@ -104,6 +105,8 @@ function noticeData(value: unknown): Notice | null {
     typeof data.plan_id === "string" &&
     UUID.test(data.plan_id) &&
     isRecurringDate(data.due_date) &&
+    (data.plan_revision === undefined ||
+      (Number.isSafeInteger(data.plan_revision) && data.plan_revision > 0)) &&
     (data.notice_mode === "due" || data.notice_mode === "day-before")
     ? (data as Notice)
     : null;
@@ -114,6 +117,7 @@ function relevant(plan: RecurringPlan | undefined, data: Notice): plan is Recurr
     plan?.dueDate &&
     !plan.paused &&
     plan.notification === data.notice_mode &&
+    plan.notificationRevision === data.plan_revision &&
     data.due_date >= plan.dueDate &&
     !(plan.posting && data.due_date === plan.dueDate) &&
     nextRecurringDate(plan.schedule, data.due_date) === data.due_date
@@ -146,6 +150,7 @@ function desiredNotices(
           plan_id: plan.id,
           due_date: due,
           notice_mode: mode,
+          ...(plan.notificationRevision !== undefined && { plan_revision: plan.notificationRevision }),
         };
         if (
           at !== null &&
@@ -215,7 +220,9 @@ export function reconcileRecurringNotifications(): Promise<void> {
     const channelId = notificationChannel(policy, true);
     for (const { id, data, at } of wanted) {
       if (!current()) return;
-      const fingerprint = `${at}:${locale}:${channelId}:${data.notice_mode}`;
+      const fingerprint = `${at}:${locale}:${channelId}:${data.notice_mode}${
+        data.plan_revision === undefined ? "" : `:${data.plan_revision}`
+      }`;
       const old = existingById.get(id);
       if (old?.content.data?.fingerprint === fingerprint) continue;
       if (old) await n.cancelScheduledNotificationAsync(id);

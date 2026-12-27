@@ -12,6 +12,18 @@
 
 export class Mutex {
   private tail: Promise<unknown> = Promise.resolve();
+  private pending = 0;
+
+  /** Includes queued callers. Check immediately before optional work. */
+  get busy(): boolean {
+    return this.pending > 0;
+  }
+
+  /** A queued writer changes this token even if it finishes during an
+   * optimistic read. The token grants no permission to write. */
+  get idleToken(): object | null {
+    return this.busy ? null : this.tail;
+  }
 
   /**
    * Run a callback under exclusive lock. The callback is queued behind
@@ -28,12 +40,14 @@ export class Mutex {
       release = resolve;
     });
     const previousTail = this.tail;
+    this.pending++;
     this.tail = previousTail.then(() => slot);
     // Wait our turn.
     await previousTail;
     try {
       return await callback();
     } finally {
+      this.pending--;
       release();
     }
   }

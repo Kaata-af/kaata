@@ -86,7 +86,7 @@ export async function signedBillEvent(
   };
 }
 
-async function account(
+export async function billCustomerRelationship(
   db: SQLiteTx,
   vault: string,
   session: SessionSnapshot,
@@ -111,6 +111,28 @@ async function account(
   if (rows.length !== 1) fail("bill_customer_missing");
   if (privateRequired && rows[0].shared) fail("bill_requires_private_customer");
   return rows[0].id;
+}
+
+export async function requireCurrentBillDebt(
+  db: SQLiteTx,
+  vault: string,
+  bill: TransactionRecord,
+  relationship: string,
+) {
+  const active = await db.getFirstAsync<{ amount: number; date: number }>(
+    `SELECT ROUND(e.amount_afn*100) AS amount,e.created_at AS date FROM entries e
+     WHERE e.vault_id=? AND e.id=? AND e.relationship_id=? AND e.type='debt' AND e.currency=?
+      AND e.disputed_at IS NULL AND e.is_deleted=0 AND e.deleted_at IS NULL AND e.settled_at IS NULL
+      AND json_extract(e.field_hlcs,'$.bill_balance') IS NOT NULL AND ${privateEntryCurrentSql("e")}
+      AND NOT EXISTS (SELECT 1 FROM settlements s WHERE s.vault_id=e.vault_id AND s.relationship_id=e.relationship_id
+       AND ${entryCurrencyMatchesSql("s", bill.currency)} AND s.settled_at_ms>=${entryRecordedAtSql("e")})`,
+    vault,
+    bill.bill?.entry_id ?? "",
+    relationship,
+    bill.currency,
+  );
+  if (!active || active.amount !== due(bill) || active.date !== dateMs(bill))
+    fail("bill_balance_locked");
 }
 
 // A provisional amount is visible immediately, including on a local-only
@@ -204,7 +226,7 @@ export async function preparePosting(
   if (existing && (customer !== old?.bill?.customer_id || row.currency !== old?.currency))
     fail("bill_balance_locked");
   const relationship = customer
-    ? await account(db, vault, session, customer, !!(remaining || existing))
+    ? await billCustomerRelationship(db, vault, session, customer, !!(remaining || existing))
     : undefined;
   if (existing && old?.bill?.relationship_id !== relationship) fail("bill_balance_locked");
   const entry = remaining ? (existing ?? randomUUID().toLowerCase()) : undefined;
@@ -225,22 +247,7 @@ export async function preparePosting(
     fail("bill_balance_locked");
   const recorded = Date.now();
   if (dateMs(row) < 1) fail("bill_balance_locked");
-  if (existing && old) {
-    const active = await db.getFirstAsync<{ amount: number; date: number }>(
-      `SELECT ROUND(e.amount_afn*100) AS amount,e.created_at AS date FROM entries e
-     WHERE e.vault_id=? AND e.id=? AND e.relationship_id=? AND e.type='debt' AND e.currency=?
-      AND e.disputed_at IS NULL AND e.is_deleted=0 AND e.deleted_at IS NULL AND e.settled_at IS NULL
-      AND json_extract(e.field_hlcs,'$.bill_balance') IS NOT NULL AND ${privateEntryCurrentSql("e")}
-      AND NOT EXISTS (SELECT 1 FROM settlements s WHERE s.vault_id=e.vault_id AND s.relationship_id=e.relationship_id
-       AND ${entryCurrencyMatchesSql("s", row.currency)} AND s.settled_at_ms>=${entryRecordedAtSql("e")})`,
-      vault,
-      existing,
-      relationship,
-      row.currency,
-    );
-    if (!active || active.amount !== due(old) || active.date !== dateMs(old))
-      fail("bill_balance_locked");
-  }
+  if (existing && old) await requireCurrentBillDebt(db, vault, old, relationship);
   const role = await readCurrentTallyNoteRole(db, vault, caps.owner || null);
   if (!role) fail("bill_balance_locked");
   const deferred = await hardLimitApplies(

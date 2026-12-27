@@ -20,6 +20,7 @@ import {
   normalizeTallyNote,
   normalizeTallyNoteNumber,
   readCurrentTallyNoteRole,
+  tallyNoteReplacementId,
 } from "./tally-note-policy";
 
 export {
@@ -38,6 +39,7 @@ export type TallyNote = {
 };
 
 class NoteAlreadyRemoved extends Error {}
+class NoteUnavailable extends Error {}
 
 function assertActiveVault(vaultId: string): void {
   if (getActiveVaultIdSyncMaybe() !== vaultId) throw new SessionChangedError();
@@ -88,12 +90,15 @@ export async function listTallyNotes(vaultId: string, personId: string): Promise
 async function writeTallyNote(
   vaultId: string,
   personId: string,
-  operation: TallyNoteAddedEvent["payload"] | { removeId: string },
+  operation:
+    | TallyNoteAddedEvent["payload"]
+    | { removeId: string }
+    | { removeId: string; replacement: TallyNoteAddedEvent["payload"]; keepNumber: boolean },
   expectedSession?: SessionSnapshot,
-): Promise<void> {
+): Promise<string | null> {
   assertActiveVault(vaultId);
   const session = expectedSession ?? (await captureCurrentSession());
-  await applyForUnchangedLocalSession(session, async () => {
+  return applyForUnchangedLocalSession(session, async () => {
     const deviceId = getInstallIdSync();
     const authorId = getLocalSelfUserIdSync();
     if (!authorId) throw new Error("Tally notes require a local profile");
@@ -103,8 +108,16 @@ async function writeTallyNote(
         throw new SessionChangedError();
     };
     guard();
-    const relationship = await activeRelationship(await getDb(), vaultId, personId);
-    if (!relationship) throw new Error("The contact is no longer active in this Kaata");
+    const db = await getDb();
+    const relationship = await activeRelationship(db, vaultId, personId);
+    if (!relationship) throw new NoteUnavailable("The contact is no longer active in this Kaata");
+    const readNote = (tx: SQLiteTx, noteId: string) =>
+      tx.getFirstAsync<{ created_at: number; removed_at: number | null; number_text: string | null }>(
+        "SELECT created_at,removed_at,number_text FROM tally_notes WHERE vault_id=? AND relationship_id=? AND id=?",
+        vaultId,
+        relationship.id,
+        noteId,
+      );
     const eventId = Crypto.randomUUID();
     const base = {
       event_id: eventId,
@@ -129,29 +142,46 @@ async function writeTallyNote(
             payload: operation,
           }
         : { ...base, event_type: "tally_note_removed", target_id: operation.removeId, payload: {} };
+    let originalTime: number | undefined;
+    const events = [event];
+    if ("replacement" in operation) {
+      const original = await readNote(db, operation.removeId);
+      if (!original) throw new NoteUnavailable("The tally note no longer exists on this contact");
+      if (original.removed_at !== null) throw new NoteAlreadyRemoved();
+      originalTime = original.created_at;
+      const replacementId = tallyNoteReplacementId(original.created_at, Crypto.randomUUID());
+      const payload = operation.keepNumber && original.number_text !== null
+        ? { ...operation.replacement, number: original.number_text }
+        : operation.replacement;
+      events.push({
+        ...base,
+        event_id: replacementId,
+        target_id: replacementId,
+        event_type: "tally_note_added",
+        payload,
+      });
+    }
     const preflight = async (tx: SQLiteTx) => {
       guard();
       if ((await activeRelationship(tx, vaultId, personId))?.id !== relationship.id)
-        throw new Error("The contact is no longer active in this Kaata");
+        throw new NoteUnavailable("The contact is no longer active in this Kaata");
       if (event.event_type === "tally_note_removed") {
-        const row = await tx.getFirstAsync<{ removed_at: number | null }>(
-          "SELECT removed_at FROM tally_notes WHERE vault_id=? AND relationship_id=? AND id=?",
-          vaultId,
-          relationship.id,
-          event.target_id,
-        );
-        if (!row) throw new Error("The tally note no longer exists on this contact");
+        const row = await readNote(tx, event.target_id);
+        if (!row) throw new NoteUnavailable("The tally note no longer exists on this contact");
         if (row.removed_at !== null) throw new NoteAlreadyRemoved();
+        if (originalTime !== undefined && row.created_at !== originalTime)
+          throw new SessionChangedError();
       }
     };
     try {
-      await applyLocalEventsAtomically([event], { preflight, guard });
+      await applyLocalEventsAtomically(events, { preflight, guard });
     } catch (err) {
-      if (err instanceof NoteAlreadyRemoved) return;
+      if (err instanceof NoteAlreadyRemoved && !("replacement" in operation)) return null;
       if (err instanceof AtomicEventRejectionError && err.result.role_gate)
         throw new RoleGateRejectionError(err.result.role_gate);
       throw err;
     }
+    return events.find((item) => item.event_type === "tally_note_added")?.target_id ?? null;
   });
 }
 
@@ -174,6 +204,42 @@ export async function addTallyNote(
   );
 }
 
-export function removeTallyNote(vaultId: string, personId: string, noteId: string): Promise<void> {
-  return writeTallyNote(vaultId, personId, { removeId: noteId });
+export async function removeTallyNote(vaultId: string, personId: string, noteId: string): Promise<void> {
+  await writeTallyNote(vaultId, personId, { removeId: noteId });
+}
+
+export type TallyNoteEditResult =
+  | { ok: true; id: string }
+  | {
+      ok: false;
+      reason: "invalid_note" | "invalid_number" | "missing" | "removed" | "forbidden" | "changed" | "unavailable";
+    };
+
+/** Uses the two existing events and commits both locally in one transaction. */
+export async function editTallyNote(
+  vaultId: string,
+  personId: string,
+  noteId: string,
+  value: string,
+  numberValue?: string,
+  expectedSession?: SessionSnapshot,
+): Promise<TallyNoteEditResult> {
+  const note = normalizeTallyNote(value);
+  if (note === null) return { ok: false, reason: "invalid_note" };
+  const number = normalizeTallyNoteNumber(numberValue ?? "");
+  if (number === null) return { ok: false, reason: "invalid_number" };
+  try {
+    const id = await writeTallyNote(vaultId, personId, {
+      removeId: noteId,
+      replacement: number === undefined ? { note } : { note, number },
+      keepNumber: numberValue === undefined,
+    }, expectedSession);
+    return id ? { ok: true, id } : { ok: false, reason: "unavailable" };
+  } catch (error) {
+    if (error instanceof NoteUnavailable) return { ok: false, reason: "missing" };
+    if (error instanceof NoteAlreadyRemoved) return { ok: false, reason: "removed" };
+    if (error instanceof RoleGateRejectionError) return { ok: false, reason: "forbidden" };
+    if (error instanceof SessionChangedError) return { ok: false, reason: "changed" };
+    return { ok: false, reason: "unavailable" };
+  }
 }

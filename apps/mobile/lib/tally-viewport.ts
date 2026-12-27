@@ -30,3 +30,24 @@ export function tallyScrollTarget({
     return null;
   return Math.max(0, top - Math.max(margin, (visibleHeight - height) / 2));
 }
+
+/** After a tap opened a tally: scroll just as far as its last line needs to stand
+ * above the action bar, and never so far that its amount leaves at the top. */
+export function openedScrollTarget({
+  top,
+  height,
+  offset,
+  viewport,
+  bottomInset,
+}: {
+  top: number;
+  height: number;
+  offset: number;
+  viewport: number;
+  bottomInset: number;
+}): number | null {
+  const visibleHeight = viewport - bottomInset;
+  if (visibleHeight <= 0 || height <= 0) return null;
+  const target = Math.min(top + height + 12 - visibleHeight, top);
+  return target > offset ? target : null;
+}

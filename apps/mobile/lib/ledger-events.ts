@@ -22,7 +22,7 @@ import { useEffect, useRef } from "react";
 import { AppState } from "react-native";
 
 export type LedgerOrigin = "local" | "remote" | "backfill";
-type Listener = (vaultId: string, origin: LedgerOrigin) => void;
+type Listener = (vaultId: string, origin: LedgerOrigin, eventType?: string) => void;
 
 const listeners = new Set<Listener>();
 
@@ -35,10 +35,10 @@ export function onLedgerApplied(fn: Listener): () => void {
 }
 
 /** Fire after a ledger event has been applied + committed for `vaultId`. */
-export function emitLedgerApplied(vaultId: string, origin: LedgerOrigin): void {
+export function emitLedgerApplied(vaultId: string, origin: LedgerOrigin, eventType?: string): void {
   for (const fn of listeners) {
     try {
-      fn(vaultId, origin);
+      fn(vaultId, origin, eventType);
     } catch (err) {
       if (__DEV__) console.warn("[ledger-events] listener threw", err);
     }

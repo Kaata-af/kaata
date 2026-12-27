@@ -28,6 +28,7 @@ import { getLocale } from "./i18n";
 import { getSyncIndicator } from "./sync/cursor";
 import { getLastSyncError } from "./sync/last-error";
 import { getLastPersonSaveError } from "./person-save-error";
+import { WAITING_EVENT_SQL } from "./projection/waiting";
 import { isTabVaultRevoked } from "./tabs/binding-access";
 
 function mb(kb: number | null | undefined): string {
@@ -418,6 +419,20 @@ export async function buildDiagnosticsReport(): Promise<string> {
     } catch {
       push("Unsent/rejected events: —");
     }
+  }
+  // Include interrupted restores even if no book is active. Only allowlisted
+  // event types and counts leave the database, never targets or payloads.
+  try {
+    const db = await getDb();
+    const waiting = await db.getAllAsync<{ event_type: string; n: number }>(
+      `SELECT p.event_type, COUNT(*) AS n FROM event_log p
+        WHERE ${WAITING_EVENT_SQL} GROUP BY p.event_type ORDER BY p.event_type`,
+    );
+    const total = waiting.reduce((sum, row) => sum + row.n, 0);
+    const types = waiting.map((row) => `${row.event_type}=${row.n}`).join(" ");
+    push(`Waiting to apply: ${total}${types ? " " + types : ""}`);
+  } catch {
+    push("Waiting to apply: —");
   }
   // Orphan events with no vault can never push — surface only when present.
   try {

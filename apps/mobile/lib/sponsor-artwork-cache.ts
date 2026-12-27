@@ -36,11 +36,12 @@ async function download(
   path: string,
   signal: AbortSignal,
   animated = false,
+  renew = false,
 ): Promise<string> {
   const name = animated ? `${path.slice(-64)}.gif` : fileName(path);
   const limit = animated ? MAX_GIF_BYTES : MAX_IMAGE_BYTES;
   const destination = new File(directory, name);
-  if (usable(destination, limit)) return destination.uri;
+  if (!renew && usable(destination, limit)) return destination.uri;
   // Only completed downloads become visible. Android may leave a partial
   // file when a request is cancelled.
   const pendingName = `${name}.${Date.now()}-${++downloadSequence}.part`;
@@ -48,7 +49,7 @@ async function download(
     const pending = new File(directory, pendingName);
     await File.downloadFileAsync(`${backend}${path}`, pending, { signal });
     if (signal.aborted || !usable(pending, limit)) throw new Error("sponsor_artwork_unavailable");
-    if (!usable(destination, limit)) pending.moveSync(destination, { overwrite: true });
+    if (renew || !usable(destination, limit)) pending.moveSync(destination, { overwrite: true });
     return destination.uri;
   } finally {
     const pending = new File(directory, pendingName);
@@ -79,6 +80,24 @@ export async function loadSponsorAnimation({
   });
   animations.set(url, pending);
   return pending;
+}
+
+/** Fetch a saved picture again because it cannot be drawn, for example a sign-in
+ * page that a Wi-Fi network sent in its place. The old file stays until the new
+ * one is complete. */
+export async function renewSponsorArtwork(backend: string, uri: string): Promise<void> {
+  const image = /\/([a-f0-9]{64})\.img$/.exec(uri)?.[1];
+  if (Platform.OS === "web" || !image) return;
+  const directory = artworkDirectory();
+  directory.create({ idempotent: true, intermediates: true });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 25_000);
+  try {
+    const path = "/v1/sponsor-images/" + image;
+    await download(directory, backend, path, controller.signal, false, true);
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 export async function stageSponsorArtwork(

@@ -89,7 +89,8 @@ export async function fetchLocalAuditLog(
 
   // Cursor format: "<pms>:<logical>:<did>". Page starts strictly BEFORE the
   // (pms, logical, did) triple, descending — matches the ORDER BY below.
-  let where = `vault_id = ? AND event_type IN (${placeholders})`;
+  let where = `vault_id = ? AND event_type IN (${placeholders})
+    AND applied_at IS NOT NULL AND rejected_at IS NULL AND tombstone_reason IS NULL`;
   const params: (string | number)[] = [vaultId, ...AUDITED_EVENT_TYPES];
 
   if (opts.cursor) {

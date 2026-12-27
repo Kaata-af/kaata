@@ -1,6 +1,6 @@
 import type { SQLiteTx } from "../db-tx";
 import type { LedgerEvent } from "../events";
-import { validTallyNoteEvent } from "../tally-note-policy";
+import { tallyNoteCreatedAt, validTallyNoteEvent } from "../tally-note-policy";
 import { MissingPrereqError } from "./errors";
 
 export async function applyTallyNote(
@@ -31,7 +31,7 @@ export async function applyTallyNote(
       ...scope,
       event.payload.note,
       event.payload.number ?? null,
-      event.hlc.pms,
+      tallyNoteCreatedAt(event.target_id, event.hlc.pms),
       authenticatedAccountId,
       event.device_id,
     );

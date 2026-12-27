@@ -38,7 +38,8 @@ export async function applyPersonAdded(tx: SQLiteTx, event: PersonAddedEvent): P
        id, phone_e164, display_name, is_local_self,
        google_sub, account_id,
        created_at, updated_at, archived_at, field_hlcs
-     ) VALUES (?, ?, ?, 0,  NULL, NULL,  ?, ?, NULL, ?)`,
+     ) VALUES (?, ?, ?, 0,  NULL, NULL,  ?, ?, NULL, ?)
+     ${event.origin === "remote" ? "ON CONFLICT(id) DO NOTHING" : ""}`,
     p.user_id,
     p.phone_e164,
     p.name,

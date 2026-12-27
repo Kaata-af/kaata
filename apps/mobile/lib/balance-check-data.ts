@@ -63,7 +63,7 @@ export async function readBalanceCheck(vault: string, personId: string) {
            OR l.unjoined_invitation IS NULL OR (l.unjoined_invitation=1 AND l.closed_at IS NULL)
            OR EXISTS (SELECT 1 FROM tab_outbox o WHERE o.tab_id=l.tab_id AND o.vault_id=l.vault_id)
            OR EXISTS (SELECT 1 FROM tab_entries t WHERE t.tab_id=l.tab_id
-             AND (t.local_pending<>0 OR t.local_action_pending<>0 OR t.removal_state='pending'
+             AND (t.local_pending<>0 OR t.local_action_pending<>0 OR t.removal_state='pending' OR t.proposal_json IS NOT NULL
                OR (t.voided_by_entry_id IS NULL AND t.kind<>'void' AND t.status='pending'))))`,
       vault,
       personId,

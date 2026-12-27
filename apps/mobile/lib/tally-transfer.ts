@@ -1,4 +1,5 @@
 import type { SessionSnapshot } from "./auth";
+import { getCurrencyUnitForLocale } from "./currency-catalog";
 import { customerReference } from "./customer-reference";
 import { bidiIsolate, ltrIsolate } from "./direction";
 import { formatAmount } from "./format";
@@ -58,20 +59,20 @@ export async function reviewTallyTransfer(
 
 export function transferDescription({ draft, from, to, after, warning }: TallyReview) {
   const copy = transferCopy[draft.locale];
-  const code = draft.fromCurrency;
+  const unit = getCurrencyUnitForLocale(draft.fromCurrency, draft.locale);
   const line = (account: TransferAccount, balance: number, verb: string) => {
     const result =
       balance === 0
         ? copy.settled
         : (balance > 0 ? copy.theyOwe : copy.weOwe) +
           " " +
-          ltrIsolate(formatAmount(Math.abs(balance)) + " " + code);
+          ltrIsolate(formatAmount(Math.abs(balance)) + " " + unit);
     return (
       verb + " · " + bidiIsolate(account.name) + " " + customerReference(account) + "\n" + result
     );
   };
   return [
-    ltrIsolate(formatAmount(draft.fromAmount) + " " + code),
+    ltrIsolate(formatAmount(draft.fromAmount) + " " + unit),
     line(from, after.from, copy.gave),
     line(to, after.to, copy.received),
     warning ? copy.creditWarning : copy.recordOnly,

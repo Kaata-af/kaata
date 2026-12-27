@@ -60,7 +60,18 @@ export function visibleInventory(state: InventoryState, owner: string): Inventor
 
 export function mergeInventory(state: InventoryState, remote: InventoryRecord): InventoryState {
   const { confirmed, pending, sending } = state;
-  if (confirmed && confirmed.revision >= remote.revision) return state;
+  if (confirmed && confirmed.revision >= remote.revision) {
+    // Older clients kept the immutable adjustment but discarded this link.
+    if (confirmed.kind === "adjustment" && remote.kind === "adjustment" &&
+        confirmed.revision === remote.revision && confirmed.id === remote.id &&
+        confirmed.mutation_id === remote.mutation_id && !confirmed.undoes_adjustment_id &&
+        remote.undoes_adjustment_id && confirmed.product_id === remote.product_id &&
+        confirmed.delta_milli === remote.delta_milli && confirmed.date === remote.date &&
+        confirmed.note === remote.note) {
+      return { ...state, confirmed: { ...confirmed, undoes_adjustment_id: remote.undoes_adjustment_id } };
+    }
+    return state;
+  }
   if (!pending || ("voided" in remote && remote.voided)) return inventoryBase(remote);
   const matches = (record: InventoryRecord) =>
     record.mutation_id === remote.mutation_id &&
@@ -77,6 +88,15 @@ export function mergeInventory(state: InventoryState, remote: InventoryRecord): 
   // Keep local work for review. Only an explicit edit may replace another
   // device's revision, never an automatic retry.
   return { ...state, confirmed: remote, sending: null, problem: "conflict" };
+}
+
+/** What was seen is not what is stored any more. The screens ask for the code. */
+export class InventoryChangedError extends Error {
+  readonly code = "changed";
+
+  constructor() {
+    super("Inventory changed");
+  }
 }
 
 export function assertInventoryOriginal(
@@ -96,7 +116,7 @@ export function assertInventoryOriginal(
         (original.revision !== row.revision &&
           !(original.status === "pending" && (row.status === "saved" || row.status === "pending")))
   )
-    throw new Error("Inventory changed");
+    throw new InventoryChangedError();
 }
 
 // Join only on the originating book. In particular, two Kaata books on the
@@ -113,7 +133,10 @@ export const inventorySources = `SELECT i.*,
     LEFT JOIN event_log old ON old.vault_id=i.vault_id AND old.event_id=json_extract(previous.value,'$.event_id')
     LEFT JOIN credit_admission_intents decision ON decision.vault_id=i.vault_id AND decision.event_id=old.event_id
     WHERE old.rejected_at IS NULL AND decision.status IS NULL ORDER BY previous.key DESC LIMIT 1) AS fallback,
-  (coalesce(e.is_deleted,0)=1 OR t.voided_by_entry_id IS NOT NULL) AS removed,
+  ((coalesce(e.is_deleted,0)=1 AND NOT EXISTS (SELECT 1 FROM app_meta d
+     JOIN event_log deletion ON deletion.event_id=e.current_event_id
+     WHERE d.key='deletion_undo_ref:'||e.current_event_id AND deletion.server_acked_at IS NULL))
+   OR t.voided_by_entry_id IS NOT NULL) AS removed,
   (ev.rejected_at IS NOT NULL OR coalesce(c.status,'')='refused' OR
     (i.kind='shared' AND EXISTS (SELECT 1 FROM tab_failed_ops f WHERE f.vault_id=i.vault_id AND f.id=i.id AND f.op='append'))) AS refused,
   (coalesce(c.status,'')='pending' OR

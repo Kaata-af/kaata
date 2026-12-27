@@ -13,6 +13,7 @@ import {
   type MediaItem,
   type MediaTarget,
 } from "./tally-media";
+import { rememberPhotoCounts } from "./tally-photos";
 import type { Entry } from "./types";
 
 export function mediaText(en: string, fa: string, ps: string) {
@@ -39,8 +40,14 @@ export function targetFor(row: Row): MediaTarget {
   return { scope: row.tab ? "shared" : "private", entry_id: row.id };
 }
 
+type Catalog = ReadonlyMap<string, Access>;
+
 // One metadata query per batch of tallies. Only the details screen ever
 // downloads media. Ignore replies after navigation or a change of identity.
+//
+// `catalog` answers for exactly these rows. `local` is what this phone holds, there
+// before the network has answered. `latest` is the last answer for this kaata and
+// account, kept while a new one is read, so nothing on a list goes and comes back.
 export function useMediaCatalog(vault: string | null, rows: readonly Row[]) {
   const focused = useIsFocused();
   const account = useSyncExternalStore(
@@ -48,7 +55,8 @@ export function useMediaCatalog(vault: string | null, rows: readonly Row[]) {
     getSessionAccountIdSync,
     getSessionAccountIdSync,
   );
-  const [result, setResult] = useState<{ key: string; data: Map<string, Access> }>();
+  const [result, setResult] = useState<{ key: string; scope: string; data: Catalog }>();
+  const [queue, setQueue] = useState<{ key: string; data: Catalog }>();
   const [revision, setRevision] = useState(0);
   const reload = useCallback(() => setRevision((n) => n + 1), []);
   const serialized = useMemo(
@@ -68,7 +76,8 @@ export function useMediaCatalog(vault: string | null, rows: readonly Row[]) {
       ]),
     [rows],
   );
-  const key = JSON.stringify([vault, account, getAccountIdSync(), serialized]);
+  const scope = JSON.stringify([vault, account, getAccountIdSync()]);
+  const key = scope + serialized;
   useEffect(() => {
     if (!vault || !focused) return;
     let changed: ReturnType<typeof setTimeout> | undefined;
@@ -96,7 +105,15 @@ export function useMediaCatalog(vault: string | null, rows: readonly Row[]) {
       const session = await captureCurrentSession();
       if (!active) return;
       const queued = await queuedTallyMedia(session, vault, targets);
+      if (!active) return;
+      const mine = (k: string) => queued.filter((item) => mediaTargetKey(item) === k);
+      const unanswered = (target: MediaTarget): [string, Access] => {
+        const k = mediaTargetKey(target);
+        return [k, { session, items: mine(k), writable: false, supportsPdf: false, offline: true }];
+      };
+      setQueue({ key, data: new Map(targets.map(unanswered)) });
       const data = new Map<string, Access>();
+      const answered = new Map<string, number>();
       for (let i = 0; active && i < targets.length; i += 100) {
         const batch = targets.slice(i, i + 100);
         const catalog =
@@ -107,9 +124,9 @@ export function useMediaCatalog(vault: string | null, rows: readonly Row[]) {
         for (const target of batch) {
           const k = mediaTargetKey(target);
           const remote = catalog?.attachments.filter((item) => mediaTargetKey(item) === k) ?? [];
-          const local = queued.filter(
-            (item) => mediaTargetKey(item) === k && !remote.some((r) => r.id === item.id),
-          );
+          const local = mine(k).filter((item) => !remote.some((r) => r.id === item.id));
+          if (catalog && (target.scope === "private" || target.scope === "shared"))
+            answered.set(target.entry_id, remote.length);
           data.set(k, {
             session,
             items: [...remote, ...local],
@@ -118,36 +135,47 @@ export function useMediaCatalog(vault: string | null, rows: readonly Row[]) {
             offline: !catalog,
           });
         }
-        setResult({ key, data: new Map(data) });
         if (!catalog && session.jwt) {
           // A disconnected phone should still see the rest of its pending files.
-          for (const target of targets.slice(i + 100)) {
-            const k = mediaTargetKey(target);
-            data.set(k, {
-              session,
-              items: queued.filter((row) => mediaTargetKey(row) === k),
-              writable: false,
-              supportsPdf: false,
-              offline: true,
-            });
-          }
-          setResult({ key, data });
+          for (const target of targets.slice(i + 100)) data.set(...unanswered(target));
+          setResult({ key, scope, data });
           break;
         }
+        setResult({ key, scope, data: new Map(data) });
       }
+      if (session.accountId && answered.size)
+        void rememberPhotoCounts(vault, session.accountId, answered);
     };
     void load().catch(() => {
-      if (active) setResult({ key, data: new Map() });
+      if (active) setResult({ key, scope, data: new Map() });
     });
     return () => {
       active = false;
     };
-  }, [key, vault, focused, serialized, revision]);
-  return { catalog: result?.key === key ? result.data : undefined, reload };
+  }, [key, scope, vault, focused, serialized, revision]);
+  return {
+    catalog: result?.key === key ? result.data : undefined,
+    local: queue?.key === key ? queue.data : undefined,
+    latest: result?.scope === scope ? result.data : undefined,
+    reload,
+  };
+}
+
+/** How many photos a tally has, as the network has just said it. null: ask what the
+ *  page has read from this phone (EntryFacts.photos). */
+export function useTallyPhotos(vault: string | null, rows: readonly Row[]) {
+  const { latest } = useMediaCatalog(vault, rows);
+  return useCallback(
+    (entry: Row): number | null => {
+      const access = latest?.get(mediaTargetKey(targetFor(entry)));
+      return access && !access.offline ? access.items.length : null;
+    },
+    [latest],
+  );
 }
 
 export function useTallyAttachments(vault: string | null, rows: readonly Row[]) {
-  const { catalog } = useMediaCatalog(vault, rows);
+  const { latest: catalog } = useMediaCatalog(vault, rows);
   const router = useRouter();
   return useMemo(() => {
     const buttons = new Map<string, AttachmentButton>();
