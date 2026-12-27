@@ -2,6 +2,7 @@ import { CircleCheck, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { useI18n } from "../../lib/i18n";
 import { metalUnitLabel } from "../../lib/mobile-domain";
+import { MetalMark } from "../../components/MetalMark";
 import { workspaceCopy } from "./copy";
 import { money } from "./model";
 import { RollingNumber } from "./RollingNumber";
@@ -134,7 +135,7 @@ export function SelectionPanel({
               {totals.map(({ currency, incoming, outgoing, net }) => (
                 <tr key={currency}>
                   <th scope="row">
-                    <bdi>{metalUnitLabel(currency)}</bdi>
+                    <MetalMark code={currency} /> <bdi>{metalUnitLabel(currency, lang)}</bdi>
                   </th>
                   {sum(incoming, "collect")}
                   {sum(outgoing, "pay")}

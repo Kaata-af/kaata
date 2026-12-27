@@ -1,8 +1,8 @@
-import { useId, useMemo, useRef } from "react";
+import { useContext, useId, useMemo, useRef, useState } from "react";
+import { useToast } from "../../components/Toast";
 import { useI18n } from "../../lib/i18n";
 import { useWebEntryLabels } from "../../lib/web-entry-action-labels";
 import { transferCopy, metalUnitLabel } from "../../lib/mobile-domain";
-import { isTransferAccount } from "../../lib/web-transfer";
 import {
   onlyUnusedInvitations,
   type WebEntry,
@@ -13,15 +13,30 @@ import { PersonTotal } from "./CombinedTotal";
 import { CreditPanel } from "./CreditPanel";
 import { BalanceCheck } from "./BalanceCheck";
 import { customerGroupCopy } from "./CustomerGroups";
+import { ConfirmDelete } from "./ConfirmDelete";
+import { CustomerEditor } from "./CustomerEditor";
+import {
+  leaveWay,
+  needsQuestion,
+  removalQuestion,
+  type RemovalQuestion,
+} from "./customer-removal";
 import { EntryHistory } from "./EntryHistory";
+import { HawalaHistoryAccess } from "./EntryNote";
 import { PersonLifecycle } from "./PersonLifecycle";
 import { settledListCopy } from "./SettledListChoice";
 import { PersonNotePanel } from "./PersonNotePanel";
+import { RecordActions } from "./RecordActions";
 import { SharedAccountStart, SharedTallies } from "./SharedTallies";
 import { UnsentMark } from "./UnsentWork";
+import { LiveLink } from "./LiveLink";
 import { WebBillShare } from "./WebBillShare";
 import { WhatsAppReminder } from "./WhatsAppReminder";
 import { workspaceCopy } from "./copy";
+import { tallyPlaces } from "./tally-entry";
+import { useTallyWords } from "./tally-words";
+import { useCustomerRemoval } from "./use-customer-removal";
+import type { TallyRoads, TransferStart } from "./use-private-tallies";
 import { canCreateInWebBook, hideWebTotals, limitedWebBook } from "../../lib/web-visibility";
 import { money, sharingBadge, type CurrencyBalance } from "./model";
 import { PHONE, useMedia } from "./use-media";
@@ -37,30 +52,31 @@ export function PersonPane({
   canRecordShared,
   unsent = false,
   refreshing,
+  opened,
   canWrite,
   canAmend,
-  canDelete = canAmend,
   canEditPeople,
   canEditPerson = canEditPeople,
   canManageGroups = canEditPeople,
+  books = false,
+  keepSettled = false,
   canEditNote,
   canConfigure,
   canStartShared,
   sharedRefreshVersion,
   onBack,
-  onEditPerson,
+  onKeepSettled,
   onNewEntry,
   onTransfer,
+  onTransferAgain,
   onConvertBalance,
   onOpenPeer,
-  onEditEntry,
-  onDeleteEntry,
+  onOpenBill,
   onExport,
   onAssignGroups,
   onPendingChange,
   onNoteSettled,
   onChanged,
-  onLifecycleChanged,
   onRemoved,
   onSettled,
   onShowInSettledList,
@@ -75,30 +91,36 @@ export function PersonPane({
   /** Something about this customer is not on the server yet. */
   unsent?: boolean;
   refreshing?: boolean;
+  /** The tally that was recorded a moment ago. It stands open. */
+  opened?: string;
   canWrite: boolean;
   canAmend: boolean;
-  canDelete?: boolean;
   canEditPerson?: boolean;
   canEditPeople: boolean;
   canManageGroups?: boolean;
+  /** Bills and hawalas can be opened. */
+  books?: boolean;
+  /** They stay in the main list once they are settled. */
+  keepSettled?: boolean;
   canEditNote: boolean;
   canConfigure: boolean;
   canStartShared: boolean;
   sharedRefreshVersion: number;
   onBack: () => void;
-  onEditPerson: () => void;
+  /** False when this browser could not keep it. */
+  onKeepSettled?: (keep: boolean) => boolean;
   onNewEntry: (type: WebEntry["type"]) => void;
   onTransfer?: () => void;
+  /** The transfer page with these values. */
+  onTransferAgain?: (start: TransferStart) => void;
   onConvertBalance?: () => void;
-  onOpenPeer?: (id: string, trigger: HTMLButtonElement) => void;
-  onEditEntry: (entry: WebEntry) => void;
-  onDeleteEntry: (entry: WebEntry) => void;
+  onOpenPeer?: (id: string) => void;
+  onOpenBill?: (number: string) => void;
   onExport: () => void;
   onAssignGroups: () => void;
   onPendingChange: (pending: boolean) => void;
   onNoteSettled: () => void;
   onChanged: () => Promise<void>;
-  onLifecycleChanged: () => Promise<void>;
   onRemoved: () => void;
   onSettled?: () => Promise<void>;
   onShowInSettledList?: () => void;
@@ -114,38 +136,30 @@ export function PersonPane({
   const isShared = person.read_only_reason === "shared_tab" && !onlyUnusedInvitations(person);
   const limited = limitedWebBook(ledger);
   const hideTotals = hideWebTotals(ledger);
-  const peers = useMemo(() => {
-    if (limited || !onOpenPeer) return;
-    const transfers = (isShared ? (ledger.shared_private_entries ?? []) : entries).filter(
-      (row) => row.relationship_id === person.relationship_id && row.transfer_id && !row.is_deleted,
-    );
-    if (!transfers.length) return;
-    const currenciesByTransfer = new Map<string, string>();
-    const balanceExchanges = new Set<string>();
-    for (const row of transfers) {
-      if (!row.transfer_id) continue;
-      const earlier = currenciesByTransfer.get(row.transfer_id);
-      if (earlier && earlier !== row.currency) balanceExchanges.add(row.transfer_id);
-      currenciesByTransfer.set(row.transfer_id, row.currency);
-    }
-    const references = currenciesByTransfer;
-    const customers = new Map(
-      ledger.people.filter(isTransferAccount).map((row) => [row.relationship_id, row]),
-    );
-    const linked = new Map<string, WebPerson>();
-    for (const row of [...ledger.entries, ...(ledger.shared_private_entries ?? [])]) {
-      if (
-        !row.transfer_id ||
-        !references.has(row.transfer_id) ||
-        row.is_deleted ||
-        row.relationship_id === person.relationship_id
-      )
-        continue;
-      const peer = customers.get(row.relationship_id);
-      if (peer) linked.set(row.transfer_id, peer);
-    }
-    return { linked, balanceExchanges, open: onOpenPeer };
-  }, [limited, isShared, onOpenPeer, entries, ledger, person.relationship_id]);
+  const words = useTallyWords();
+  const { push } = useToast();
+  const hawala = useContext(HawalaHistoryAccess)?.open;
+  const roads: TallyRoads = {
+    person: onOpenPeer,
+    hawala,
+    bill: onOpenBill,
+    transfer: onTransferAgain,
+  };
+  // Whether they may at all. A lost connection takes no button away.
+  const places = useMemo(
+    () =>
+      tallyPlaces({
+        ledger,
+        person,
+        writable:
+          person.archived_at == null &&
+          (!person.read_only || !!person.shared) &&
+          canCreateInWebBook(ledger, "entry.create"),
+        books,
+        hawalas: !!hawala,
+      }),
+    [ledger, person, books, !!hawala],
+  );
   const assignedGroups = ledger.customer_groups?.filter((group) =>
     person.group_ids?.includes(group.id),
   );
@@ -154,8 +168,39 @@ export function PersonPane({
     heading.current?.focus();
   };
 
+  // ─── Changing the customer, and off the list ────────────────────────────────
+  const settled = (saved: boolean) => {
+    onNoteSettled();
+    if (saved) void onChanged();
+  };
+  const removal = useCustomerRemoval(ledger, settled);
+  const [editing, setEditing] = useState(false);
+  const [asking, setAsking] = useState<RemovalQuestion | null>(null);
+  const way = limited ? null : leaveWay(ledger, person);
+  const leave = way === "remove" && !canEditPeople ? null : way;
+  const question = () =>
+    leave === "remove" && needsQuestion(ledger, [person])
+      ? removalQuestion([person], () => balances, words)
+      : null;
+  const removeNow = () => {
+    const asks = question();
+    if (asks) setAsking(asks);
+    else removal.remove([person], onRemoved);
+  };
+  const archived = person.archived_at != null;
+  const editWord = canEditPerson
+    ? leave === "hide"
+      ? "editOrHide"
+      : leave
+        ? "editOrRemove"
+        : "edit"
+    : leave
+      ? "hide"
+      : null;
+
+  const phone = useMedia(PHONE);
   // On a phone these sit in the bar below the history, which also selects.
-  const docked = useMedia(PHONE) && (!isShared || limited);
+  const docked = phone && (!isShared || limited);
   const entryActions = canCreateInWebBook(ledger, "entry.create") &&
     (!isShared || person.shared?.private_writable) && (
       <div className="person-entry-actions">
@@ -178,6 +223,39 @@ export function PersonPane({
       </div>
     );
 
+  const meta = (
+    <div className="person-meta">
+      <span>
+        {person.phone_e164 ? <bdi dir="ltr">{person.phone_e164}</bdi> : words.edit("noPhone")}
+      </span>
+      {badge && <span>{c[badge]}</span>}
+    </div>
+  );
+  const change = archived
+    ? canEditPeople &&
+      !limited && (
+        <button
+          type="button"
+          className="workspace-button"
+          disabled={removal.busy}
+          onClick={() => removal.bringBack(person)}
+        >
+          <Icon name="undo" />
+          {words.edit("bringBack")}
+        </button>
+      )
+    : editWord && (
+        <button
+          type="button"
+          className="workspace-button"
+          aria-haspopup="dialog"
+          onClick={() => setEditing(true)}
+        >
+          <Icon name={editWord === "hide" ? "box" : "edit"} />
+          {words.edit(editWord)}
+        </button>
+      );
+
   return (
     <section className="workspace-detail" aria-labelledby={headingId}>
       <header className="person-header">
@@ -198,25 +276,16 @@ export function PersonPane({
             <bdi dir="auto">{person.name}</bdi>
             <UnsentMark id={person.relationship_id} />
           </h2>
-          {(person.phone_e164 || badge) && (
-            <div className="person-meta">
-              {person.phone_e164 && <bdi dir="ltr">{person.phone_e164}</bdi>}
-              {badge && <span>{c[badge]}</span>}
-            </div>
-          )}
+          {!phone && meta}
         </div>
-        {canEditPerson && (
-          <button
-            type="button"
-            className="workspace-button icon-only"
-            aria-label={c.editPerson}
-            title={c.editPerson}
-            onClick={onEditPerson}
-          >
-            <Icon name="edit" />
-          </button>
-        )}
+        {!phone && change}
       </header>
+      {phone && (
+        <div className="person-line">
+          {meta}
+          {change}
+        </div>
+      )}
 
       <div className="person-overview">
         {!isShared && !hideTotals && (
@@ -240,17 +309,22 @@ export function PersonPane({
           </div>
         )}
         {!docked && entryActions}
-        {!isShared && !limited && (
+        {!limited && (
           <div className="person-share-actions">
-            <WhatsAppReminder
-              ledger={ledger}
-              person={person}
-              balances={balances}
-              ready={ready && !unsent}
-            />
-            {/* A bill keeps its amounts for good, so it waits for them to be saved. */}
-            <WebBillShare ledger={ledger} person={person} online={ready && !unsent} />
-            {entries.length > 0 && (
+            {!isShared && (
+              <>
+                <WhatsAppReminder
+                  ledger={ledger}
+                  person={person}
+                  balances={balances}
+                  ready={ready && !unsent}
+                />
+                {/* A bill keeps its amounts for good, so it waits for them to be saved. */}
+                <WebBillShare ledger={ledger} person={person} online={ready && !unsent} />
+              </>
+            )}
+            <LiveLink key={`${ledger.vault_id}:${person.relationship_id}`} ledger={ledger} person={person} />
+            {!isShared && entries.length > 0 && (
               <BalanceCheck
                 ledger={ledger}
                 person={person}
@@ -334,11 +408,9 @@ export function PersonPane({
               <PersonLifecycle
                 ledger={ledger}
                 person={person}
-                canChange={canEditPeople}
                 canSettle={canAmend}
                 onPendingChange={onPendingChange}
-                onChanged={onLifecycleChanged}
-                onRemoved={onRemoved}
+                onChanged={onChanged}
                 onSettled={onSettled}
               />
             </div>
@@ -353,37 +425,93 @@ export function PersonPane({
       )}
       {isShared && !limited ? (
         <SharedTallies
-          peers={peers}
           ledgerRefreshing={refreshing}
           ledger={ledger}
           onPendingChange={onPendingChange}
           person={person}
+          places={places}
+          roads={roads}
+          opened={opened}
           online={ready}
           canRecord={canRecordShared}
           refreshKey={sharedRefreshVersion}
-          onPrivateEdit={canAmend ? onEditEntry : undefined}
-          onPrivateDelete={canDelete ? onDeleteEntry : undefined}
           onInvitationCancelled={focusPrivateCustomer}
           onChanged={onChanged}
           onSettled={onSettled}
         />
       ) : (
         <EntryHistory
-          peers={peers}
           ledger={ledger}
+          person={person}
           entries={entries}
           balances={balances}
+          places={places}
+          ready={canRecordShared}
+          opened={opened}
+          roads={roads}
           actions={docked ? entryActions : undefined}
-          onDeleted={(saved) => {
-            onNoteSettled();
-            if (saved) void onChanged();
-          }}
-          canAmend={canAmend}
-          canDelete={canDelete}
+          empty={
+            canEditPerson &&
+            leave === "remove" && (
+              <RecordActions
+                start={{
+                  label: words.edit("edit"),
+                  icon: "edit",
+                  onPress: () => setEditing(true),
+                }}
+                end={{
+                  label: words.edit("removeFromList"),
+                  icon: "box",
+                  busy: removal.busy,
+                  onPress: removeNow,
+                }}
+              />
+            )
+          }
+          onSettled={settled}
           hideTotals={hideTotals}
           onExport={limited ? undefined : onExport}
-          onEdit={onEditEntry}
-          onDelete={onDeleteEntry}
+        />
+      )}
+      {editing && (
+        <CustomerEditor
+          ledger={ledger}
+          person={person}
+          canEdit={canEditPerson}
+          leave={leave}
+          question={question()}
+          keepSettled={keepSettled}
+          onKeepSettled={onKeepSettled}
+          onLeave={async () => {
+            await removal.off([person]);
+            setEditing(false);
+            settled(true);
+            onRemoved();
+          }}
+          onSaved={() => {
+            setEditing(false);
+            push(c.saved, "success");
+            settled(true);
+          }}
+          onUnsure={() => {
+            setEditing(false);
+            settled(false);
+          }}
+          onClose={() => setEditing(false)}
+        />
+      )}
+      {asking && (
+        <ConfirmDelete
+          title={asking.title}
+          body={asking.lines}
+          confirm={asking.confirm}
+          red={false}
+          onConfirm={() => removal.off([person])}
+          onClose={(saved) => {
+            setAsking(null);
+            settled(saved);
+            if (saved) onRemoved();
+          }}
         />
       )}
     </section>

@@ -38,13 +38,13 @@
 .workspace-currency-picker summary span {
   flex: 1;
 }
-.workspace-currency-picker summary svg {
+.workspace-currency-picker summary > svg {
   flex-shrink: 0;
   width: 16px;
   height: 16px;
   color: var(--neutral-500);
 }
-.workspace-currency-picker details[open] summary svg {
+.workspace-currency-picker details[open] summary > svg {
   transform: rotate(180deg);
 }
 .workspace-currency-options {
@@ -96,10 +96,16 @@
   color: var(--neutral-550);
   font-size: 12px;
 }
+.workspace-currency-list span > small {
+  display: block;
+}
 .workspace-currency-list svg {
   flex: none;
   width: 16px;
   height: 16px;
+}
+.workspace-currency-list .metal-mark {
+  display: block;
 }
 .workspace-currency-list > label > input[type="checkbox"] {
   flex: none;

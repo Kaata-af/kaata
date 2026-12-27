@@ -38,7 +38,7 @@ type CommissionIncome = Pick<
   deleted: false;
   hawalaId: string;
 };
-type DaybookRow = Transaction | CommissionIncome;
+export type DaybookRow = Transaction | CommissionIncome;
 
 export function hawalaIncomeRows(heads: readonly HawalaRecord[], lang: Lang): CommissionIncome[] {
   const rows: CommissionIncome[] = [];

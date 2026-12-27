@@ -13,7 +13,14 @@ import {
   WebCreditError,
   type WebCreditPolicy,
 } from "../../lib/web-credit";
-import { CURRENCIES, getCurrencyNameForLocale, searchCurrencies } from "../../lib/mobile-domain";
+import {
+  CURRENCIES,
+  getCurrencyNameForLocale,
+  metalOf,
+  metalUnitLabel,
+  searchCurrencies,
+} from "../../lib/mobile-domain";
+import { MetalMark } from "../../components/MetalMark";
 import { useI18n, type Lang } from "../../lib/i18n";
 import type { WebLedger, WebPerson } from "../../lib/web-ledger";
 import { LedgerRefresh } from "./ledger-refresh";
@@ -381,7 +388,9 @@ export function CreditPanel({
             return (
               <div className="web-credit-currency" key={currency}>
                 <div className="web-credit-currency-label">
-                  <strong dir="ltr">{currency}</strong>
+                  <strong dir="ltr">
+                    <MetalMark code={currency} /> {metalUnitLabel(currency, lang)}
+                  </strong>
                   <small>
                     {policy
                       ? policy.relationship_id === WEB_DEFAULT_CREDIT_ID
@@ -413,14 +422,16 @@ export function CreditPanel({
                       <span>
                         {c.cap}:{" "}
                         <bdi>
-                          {cap === null ? c.unlimited : `${money(BigInt(cap))} ${currency}`}
+                          {cap === null
+                            ? c.unlimited
+                            : `${money(BigInt(cap))} ${metalUnitLabel(currency, lang)}`}
                         </bdi>
                       </span>
                       {exposureKnown && detail.remaining !== null && (
                         <small>
                           {detail.remaining < 0n ? c.overBy : c.remaining}:{" "}
                           <bdi>
-                            {money(detail.remaining)} {currency}
+                            {money(detail.remaining)} {metalUnitLabel(currency, lang)}
                           </bdi>
                           {detail.status !== "none" && (
                             <strong className="web-credit-status">{c[detail.status]}</strong>
@@ -738,7 +749,8 @@ function CreditDialog({
                     disabled={busy || !allowed}
                     options={[...new Set([currency, ...matches])].map((code) => ({
                       value: code,
-                      label: `${code} · ${getCurrencyNameForLocale(code, lang)}`,
+                      label:
+                        (metalOf(code) ? "" : code + " · ") + getCurrencyNameForLocale(code, lang),
                     }))}
                   />
                   {!matches.length && <small>{c.noCurrencies}</small>}
@@ -747,7 +759,7 @@ function CreditDialog({
               <div className="web-credit-amounts">
                 {(["collect", "pay"] as const).map((direction) => (
                   <label className="web-credit-field" key={direction}>
-                    <AmountLabel currency={currency}>
+                    <AmountLabel currency={metalUnitLabel(currency, lang)}>
                       {direction === "collect" ? c.collectCap : c.payCap}
                     </AmountLabel>
                     <input

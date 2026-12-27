@@ -52,6 +52,17 @@
 .hawala-panel-end > .workspace-dialog-footer {
   border: 0;
 }
+.hawala-panel-end .record-actions {
+  flex: 1;
+  min-width: 0;
+}
+.hawala-history-link {
+  justify-self: start;
+}
+.hawala-dialog > .workspace-question {
+  padding: var(--dialog-pad, 24px);
+  overflow-y: auto;
+}
 .hawala-panel-end > .workspace-form-error {
   margin: 12px var(--dialog-pad, 24px) 0;
 }

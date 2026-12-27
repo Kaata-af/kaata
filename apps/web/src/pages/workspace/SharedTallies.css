@@ -145,60 +145,12 @@
   gap: 8px;
 }
 
-/* Rows are the ledger's own; these are the parts only a shared one has. */
-.shared-entry .entry-history-tools {
-  gap: 4px;
-  margin-inline-end: 0;
-}
-.shared-entry-actions {
-  grid-column: 2 / -1;
-  margin-block: 8px 4px;
-}
-/* A quiet button's words line up with the text above it. */
-.shared-entry-actions > .ghost:first-child {
-  margin-inline-start: -10px;
-}
+/* What only the row of a shared account has. */
 .shared-entry-evidence {
   color: var(--neutral-500);
   font-size: 12px;
 }
-.shared-entry.is-cancelled .entry-history-amount {
-  color: var(--neutral-400);
-  text-decoration: line-through;
-}
-.shared-status {
-  --status: var(--neutral-400);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 8px;
-  border: 1px solid var(--neutral-200);
-  border-radius: 99px;
-  color: var(--neutral-600);
-  background: var(--neutral-0);
-  font-size: 12px;
-  line-height: 1.5;
-  white-space: nowrap;
-}
-.shared-status::before {
-  content: "";
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--status);
-}
-.shared-status[data-status="pending"] {
-  --status: var(--gold-mark);
-}
-.shared-status[data-status="accepted"] {
-  --status: var(--collect-mark);
-}
-.shared-status[data-status="disputed"] {
-  --status: var(--pay-mark);
-}
 .shared-settlement {
-  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -208,17 +160,6 @@
   color: var(--neutral-550);
   background: var(--neutral-50);
   font-size: 12px;
-}
-.shared-settlement ~ .shared-settlement,
-.entry-history-row + .shared-settlement,
-.shared-settlement + .entry-history-row {
-  border-block-start: 1px solid var(--neutral-200);
-}
-.shared-action-amount {
-  margin-block: 14px;
-  font-size: 20px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
 }
 .shared-form-media {
   margin-block-start: 18px;

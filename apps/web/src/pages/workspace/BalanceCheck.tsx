@@ -95,12 +95,12 @@ function BalanceCheckDialog({
       {rows.map(({ currency, balance }) =>
         balance === null ? (
           <p key={currency} role="status">
-            <bdi>{metalUnitLabel(currency)}</bdi> · {c.unavailable}
+            <bdi>{metalUnitLabel(currency, lang)}</bdi> · {c.unavailable}
           </p>
         ) : (
           <CheckRow
             key={currency + ":" + balance}
-            unit={metalUnitLabel(currency)}
+            unit={metalUnitLabel(currency, lang)}
             balance={balance}
             ready={ready}
             c={c}

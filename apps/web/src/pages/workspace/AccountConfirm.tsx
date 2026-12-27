@@ -3,7 +3,7 @@ import { useI18n } from "../../lib/i18n";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
 import { hasPendingWebWrite } from "../../lib/web-ledger";
 import { unsentWork } from "../../lib/web-outbox";
-import { leaveWeb, UnsentWorkError } from "../../lib/web-store";
+import { leaveWeb, UnsentWorkError, WebStoreUpgradeBlocked } from "../../lib/web-store";
 import {
   confirmWebAccount,
   neededConfirmation,
@@ -97,11 +97,16 @@ function ConfirmDialog({
     if (!method) {
       const unsent = unsentWork();
       if (lost === undefined && (hasPendingWebWrite() || unsent)) return setLost(unsent);
-      return void run(() =>
-        leaveWeb(lost).catch((cause) => {
-          if (!(cause instanceof UnsentWorkError)) throw cause;
-          setLost(cause.count);
-        }),
+      return void run(
+        () =>
+          leaveWeb(lost).catch((cause) => {
+            if (!(cause instanceof UnsentWorkError)) throw cause;
+            setLost(cause.count);
+          }),
+        (cause) =>
+          cause instanceof WebStoreUpgradeBlocked
+            ? workspaceCopy[lang].closeOtherTab
+            : securityError(cause, lang),
       );
     }
     if (mailing) return mailCode();

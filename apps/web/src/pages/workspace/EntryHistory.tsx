@@ -1,22 +1,15 @@
-import {
-  useContext,
-  useEffect,
-  useId,
-  useMemo,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
+import { useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useI18n, type Lang } from "../../lib/i18n";
-import { leftAfterEach, metalUnitLabel } from "../../lib/mobile-domain";
-import type { WebEntry, WebLedger } from "../../lib/web-ledger";
+import { editCopy, leftAfterEach, metalUnitLabel } from "../../lib/mobile-domain";
+import type { WebEntry, WebLedger, WebPerson } from "../../lib/web-ledger";
+import { canActInWebBook } from "../../lib/web-visibility";
 import { DateField } from "./DateField";
-import { EntryLeft } from "./EntryLeft";
-import { EditNoteButton, EntryNote, type TransferPeers } from "./EntryNote";
-import { formatBillDate } from "../../lib/customer-dates";
+import { EditNoteButton, EntryNote } from "./EntryNote";
 import { FilterChip, FilterMenu, SearchField } from "./ListToolbar";
 import { MenuChoices } from "./MenuSheet";
-import { unsentCopy } from "./unsent-copy";
+import { showTally, TallyList, TallyRow, type TallyRowParts } from "./TallyRow";
+import type { TallyPlaces } from "./tally-entry";
+import { wantsTallyHint } from "./tally-hint";
 import { UnsentRows } from "./UnsentWork";
 import { Icon } from "./WorkspaceUI";
 import { selectionCopy } from "./selection-copy";
@@ -30,9 +23,11 @@ import {
 } from "../../lib/web-history";
 import { minorUnits, money, type CurrencyBalance } from "./model";
 import { EntriesDock } from "./SelectionDocks";
-import { PickMark, SelectButton } from "./SelectionPanel";
+import { SelectButton } from "./SelectionPanel";
 import { useMediaHistory } from "./TallyMedia";
+import { usePrivateTallies, type TallyRoads } from "./use-private-tallies";
 import { useHoldToSelect, useSelection } from "./use-selection";
+import { useKnownFacts } from "./use-tally-facts";
 import "./EntryHistory.css";
 
 const en = {
@@ -41,10 +36,10 @@ const en = {
   given: "I gave",
   received: "I received",
   whole: "History totals",
-  entry: "{count} entry",
-  entries: "{count} entries",
-  match: "{count} matching entry",
-  matches: "{count} matching entries",
+  entry: "{count} tally",
+  entries: "{count} tallies",
+  match: "{count} matching tally",
+  matches: "{count} matching tallies",
   search: "Search notes or exact amount",
   currency: "Currency",
   allCurrencies: "All currencies",
@@ -59,15 +54,10 @@ const en = {
   to: "To",
   dateError: "Choose a valid range with the start date before or on the end date.",
   clear: "Clear filters",
-  settled: "Settled",
   settledHistory: "Settled history",
-  disputed: "Disputed",
-  disputedHelp: "Given/received totals and entry counts exclude disputed entries.",
-  empty: "No entries yet.",
-  noMatches: "No entries match these filters.",
-  noCurrent: "No current entries. Earlier entries are in settled history.",
-  edit: "Edit entry",
-  remove: "Delete entry",
+  disputedHelp: "Rejected tallies are left out of the totals and the numbers.",
+  noMatches: "No tallies match these filters.",
+  noCurrent: "No tallies now. Earlier ones are in the settled history.",
 };
 type Copy = { [K in keyof typeof en]: string };
 const fa: Copy = {
@@ -94,15 +84,10 @@ const fa: Copy = {
   to: "تا",
   dateError: "بازهٔ معتبری انتخاب کنید که تاریخ آغاز پس از پایان نباشد.",
   clear: "پاک کردن فیلترها",
-  settled: "تصفیه‌شده",
   settledHistory: "تاریخچۀ تصفیه‌شده",
-  disputed: "مورد اختلاف",
-  disputedHelp: "در مجموع و تعداد «دادم» و «گرفتم»، ثبت‌های مورد اختلاف حساب نمی‌شوند.",
-  empty: "هنوز ثبتی وجود ندارد.",
+  disputedHelp: "ثبت‌های رد شده در مجموع و تعداد حساب نمی‌شود.",
   noMatches: "هیچ ثبتی مطابق این فیلترها نیست.",
-  noCurrent: "ثبت جاری وجود ندارد. ثبت‌های پیشین در تاریخچۀ تصفیه‌شده‌اند.",
-  edit: "ویرایش ثبت",
-  remove: "حذف ثبت",
+  noCurrent: "حالا ثبتی نیست. ثبت‌های قبلی در تاریخچۀ تصفیه‌شده است.",
 };
 const ps: Copy = {
   history: "تاریخچه",
@@ -128,15 +113,10 @@ const ps: Copy = {
   to: "تر",
   dateError: "سمه موده وټاکئ چې د پیل نېټه له پای وروسته نه وي.",
   clear: "چاڼونه پاک کړئ",
-  settled: "تصفیه شوی",
   settledHistory: "تصفیه شوې تاریخچه",
-  disputed: "لانجمن",
-  disputedHelp: "لانجمن ثبتونه د ورکړو او اخیستنو په مجموع او شمېر کې نه حسابېږي.",
-  empty: "تراوسه ثبت نشته.",
+  disputedHelp: "رد شوي ثبتونه په مجموع او شمېر کې نه حسابېږي.",
   noMatches: "له دې چاڼونو سره برابر ثبت نشته.",
-  noCurrent: "اوسني ثبتونه نشته. پخواني ثبتونه په تصفیه شوې تاریخچه کې دي.",
-  edit: "ثبت سمول",
-  remove: "ثبت ړنګول",
+  noCurrent: "اوس ثبت نشته. پخواني ثبتونه په تصفیه شوې تاریخچه کې دي.",
 };
 const copies: Record<Lang, Copy> = { en, fa, ps };
 
@@ -144,6 +124,8 @@ function writable(entry: WebEntry) {
   return !entry.read_only && !entry.transfer_id && !entry.hawala_id && entry.disputed_at == null;
 }
 const datePresets: HistoryDatePreset[] = ["all", "today", "last7", "last30", "month", "custom"];
+/** The first rows answer one after the other when selecting starts. */
+const IN_ORDER = 12;
 
 /** Settled entries stand below the current ones, whatever their dates are. */
 function leftAfterEntries(entries: readonly WebEntry[], balances: readonly CurrencyBalance[]) {
@@ -168,44 +150,56 @@ function leftAfterEntries(entries: readonly WebEntry[], balances: readonly Curre
 
 export function EntryHistory({
   ledger,
+  person,
   entries,
   balances,
+  places,
+  ready,
+  opened,
+  roads,
   actions,
-  canAmend,
-  canDelete = canAmend,
-  onEdit,
-  onDelete,
-  onDeleted,
+  empty,
+  onSettled,
   onExport,
   hideTotals,
-  peers,
 }: {
   ledger: WebLedger;
+  person: WebPerson;
   entries: readonly WebEntry[];
   balances: readonly CurrencyBalance[];
+  /** Whose tallies these are and what may be done with them. */
+  places: TallyPlaces;
+  /** A save can begin now. The buttons keep their place while it can't. */
+  ready: boolean;
+  /** The tally that was saved a moment ago. */
+  opened?: string;
+  roads: TallyRoads;
   // The buttons for a new entry, when they share the bar at the bottom.
   actions?: ReactNode;
-  canAmend: boolean;
-  canDelete?: boolean;
-  onEdit: (entry: WebEntry) => void;
-  onDelete: (entry: WebEntry) => void;
-  onDeleted?: (saved: boolean) => void;
+  /** Under "Nothing written yet". */
+  empty?: ReactNode;
+  /** A save ended, or got no answer. */
+  onSettled: (saved: boolean) => void;
   onExport?: () => void;
   hideTotals: boolean;
-  peers?: TransferPeers;
 }) {
   const { lang } = useI18n();
   const c = copies[lang];
   const unsent = useContext(UnsentRows);
   const id = useId();
   const [filters, setFilters] = useState({ ...EMPTY_HISTORY_FILTERS });
-  const [settledOpen, setSettledOpen] = useState(false);
+  const [settledOpen, setSettledOpen] = useState(() =>
+    !!opened && entries.some((row) => row.id === opened && row.settled_at != null),
+  );
+  useEffect(() => {
+    if (opened) showTally(opened);
+  }, [opened]);
   const active = historyFiltersActive(filters);
   const whole = useMemo(() => entries.filter((entry) => !entry.is_deleted), [entries]);
   const media = useMediaHistory(
     ledger.vault_id,
     "private",
-    whole.map((entry) => entry.id),
+    useMemo(() => whole.map((entry) => entry.id), [whole]),
     entries,
   );
   const summary = useMemo(
@@ -216,6 +210,30 @@ export function EntryHistory({
     () => (hideTotals ? new Map<string, number>() : leftAfterEntries(entries, balances)),
     [entries, balances, hideTotals],
   );
+  const known = useKnownFacts({
+    ledger,
+    kind: "private",
+    count: whole.length,
+    photos: media.count,
+    bills: useMemo(() => whole.some((entry) => entry.bill_balance), [whole]),
+  });
+  const desk = usePrivateTallies({
+    ledger,
+    person,
+    entries: whole,
+    known,
+    places,
+    left,
+    balanceOf: (currency) => {
+      if (hideTotals) return null;
+      const now = balances.find((row) => row.currency === currency);
+      return now ? Number(now.balance) : 0;
+    },
+    hideTotals,
+    opened,
+    roads,
+    onSettled,
+  });
   const currencies = useMemo(
     () =>
       [
@@ -226,10 +244,16 @@ export function EntryHistory({
       ].sort(),
     [whole, filters.currency],
   );
-  const matches = useMemo(() => filterEntryHistory(entries, filters), [entries, filters]);
+  const matches = useMemo(() => filterEntryHistory(desk.rows, filters), [desk.rows, filters]);
+  const canDelete = canActInWebBook(ledger, "entry.delete");
   const removable = useMemo(
-    () => (canDelete ? whole.filter((row) => writable(row) && row.settled_at == null) : []),
-    [whole, canDelete],
+    () =>
+      canDelete
+        ? whole.filter(
+            (row) => writable(row) && row.settled_at == null && !desk.gone.has(row.id),
+          )
+        : [],
+    [whole, canDelete, desk.gone],
   );
   const removableIDs = useMemo(() => new Set(removable.map((entry) => entry.id)), [removable]);
   const canSelect = removable.length > 0 && !hideTotals;
@@ -243,13 +267,23 @@ export function EntryHistory({
   });
   const picking = selection.active;
   const hold = useHoldToSelect(canSelect ? selection : undefined);
+  const latest = useRef(selection);
+  latest.current = selection;
+  const pick = useMemo(
+    () => ({
+      onPick: (id: string, range: boolean) => latest.current.toggle(id, range),
+      onPickStart: (id: string) => latest.current.start(id),
+      pickLabel: selectionCopy[lang].select,
+    }),
+    [lang],
+  );
   const current = matches.filter((entry) => entry.settled_at == null);
   const settled = matches.filter((entry) => entry.settled_at != null);
   const countFormatter = useMemo(() => new Intl.NumberFormat(lang), [lang]);
   const count = (value: number) =>
     (value === 1 ? c.entry : c.entries).replace("{count}", countFormatter.format(value));
   const range = historyDateRange(filters);
-  const searchable = whole.length > 0 || active;
+  const searchable = desk.rows.length > 0 || active;
   const dates =
     filters.preset === "all"
       ? ""
@@ -261,100 +295,47 @@ export function EntryHistory({
     setSettledOpen(active);
   }, [active, filters.query, filters.currency, filters.preset, filters.from, filters.to]);
 
+  const { rows: all } = desk;
+  const parts = useMemo<TallyRowParts>(() => {
+    const byID = new Map(all.map((entry) => [entry.id, entry]));
+    return {
+      note: (id) => {
+        const entry = byID.get(id);
+        return entry && <EntryNote entry={entry} />;
+      },
+      tools: (id) => {
+        const entry = byID.get(id);
+        return (
+          <>
+            {media.button(id)}
+            {entry?.hawala_id && <EditNoteButton entry={entry} />}
+          </>
+        );
+      },
+    };
+  }, [all, media.button]);
   const rows = (values: readonly WebEntry[]) =>
-    values.map((entry, row) => {
-      const date = formatBillDate(entry.created_at, lang, "gregorian");
-      const amount = money(minorUnits(String(entry.amount_afn)));
-      const amountLabel = `${amount} ${metalUnitLabel(entry.currency)}`;
-      const given = entry.type === "debt";
-      const pickable = canSelect && removableIDs.has(entry.id);
-      const picked = picking && selection.ids.has(entry.id);
-      const name = `${given ? c.given : c.received} · ${date} · ${amountLabel}`;
-      return (
-        <li
-          className="entry-history-row"
-          key={entry.id}
-          data-pick={pickable ? entry.id : undefined}
-          data-picked={picked || undefined}
-          style={{ "--pick-order": row } as CSSProperties}
-        >
-          {pickable && !picking && (
-            <button
-              type="button"
-              className="pick-handle"
-              tabIndex={-1}
-              aria-label={`${selectionCopy[lang].select} · ${name}`}
-              onClick={() => selection.start(entry.id)}
-            />
-          )}
-          {pickable && picking && (
-            <button
-              type="button"
-              className="pick-row"
-              role="checkbox"
-              aria-checked={picked}
-              aria-label={name}
-              onClick={(event) => selection.toggle(entry.id, event.shiftKey)}
-            />
-          )}
-          <span
-            className={`entry-history-direction pick-slot ${given ? "is-given" : "is-received"}`}
-            aria-hidden="true"
-          >
-            <Icon name={given ? "up" : "down"} />
-            {pickable && <PickMark />}
-          </span>
-          <strong className="entry-history-title">{given ? c.given : c.received}</strong>
-          <time dateTime={new Date(entry.created_at).toISOString()}>{date}</time>
-          <div className="entry-history-note">
-            <EntryNote entry={entry} peers={peers} />
-            {(entry.settled_at != null || entry.disputed_at != null || unsent.has(entry.id)) && (
-              <div className="entry-history-tags">
-                {unsent.has(entry.id) && <span>{unsentCopy[lang].notSent}</span>}
-                {entry.settled_at != null && <span>{c.settled}</span>}
-                {entry.disputed_at != null && <span className="is-disputed">{c.disputed}</span>}
-              </div>
-            )}
-          </div>
-          <strong className={`entry-history-amount ${given ? "is-given" : "is-received"}`}>
-            <bdi dir="ltr">
-              {amount} <small>{metalUnitLabel(entry.currency)}</small>
-            </bdi>
-          </strong>
-          <EntryLeft minor={left.get(entry.id)} />
-          <div className="entry-history-tools" inert={picking}>
-            {media.button(entry.id)}
-            <EditNoteButton entry={entry} />
-            {writable(entry) && (canAmend || canDelete) && (
-              <div className="entry-history-controls">
-                {canAmend && (
-                  <button
-                    type="button"
-                    className="workspace-icon-button"
-                    aria-label={`${c.edit} · ${date} · ${amountLabel}`}
-                    title={c.edit}
-                    onClick={() => onEdit(entry)}
-                  >
-                    <Icon name="edit" />
-                  </button>
-                )}
-                {canDelete && (
-                  <button
-                    type="button"
-                    className="workspace-icon-button"
-                    aria-label={`${c.remove} · ${date} · ${amountLabel}`}
-                    title={c.remove}
-                    onClick={() => onDelete(entry)}
-                  >
-                    <Icon name="trash" />
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        </li>
-      );
-    });
+    values.map((entry, row) => (
+      <TallyRow
+        key={entry.id}
+        {...desk.rowOf(entry)}
+        {...pick}
+        parts={parts}
+        unsent={unsent.has(entry.id)}
+        // Undo has its own time and never waits for the page.
+        disabled={!ready && !desk.gone.has(entry.id)}
+        picking={picking}
+        pickable={canSelect && removableIDs.has(entry.id)}
+        picked={picking && selection.ids.has(entry.id)}
+        order={row < IN_ORDER ? row : undefined}
+      />
+    ));
+  // It is there from the first frame or not at all.
+  const [wanted] = useState(wantsTallyHint);
+  const hint =
+    wanted && (canDelete || canActInWebBook(ledger, "entry.amend"))
+      ? editCopy[lang].tapHint
+      : undefined;
 
   const history = (
     <section
@@ -481,6 +462,7 @@ export function EntryHistory({
       )}
       <div className="entry-history-records">
         {media.dialog}
+        {desk.dialogs}
         {!!summary.length && (
           <details className="entry-history-summary">
             <summary>
@@ -517,16 +499,19 @@ export function EntryHistory({
             </div>
           </details>
         )}
-        {!whole.length ? (
-          <p className="entry-history-empty">{c.empty}</p>
+        {!desk.rows.length ? (
+          <div className="entry-history-empty">
+            <p>{editCopy[lang].noTallies}</p>
+            {empty}
+          </div>
         ) : !matches.length ? (
           <p className="entry-history-empty">{range.valid ? c.noMatches : c.dateError}</p>
         ) : (
           <>
             {current.length ? (
-              <ul className="entry-history-list" role="list">
+              <TallyList className="is-inside" picking={picking} hint={hint}>
                 {rows(current)}
-              </ul>
+              </TallyList>
             ) : (
               <p className="entry-history-empty">{c.noCurrent}</p>
             )}
@@ -542,9 +527,9 @@ export function EntryHistory({
                   <Icon name="chevron" />
                 </summary>
                 {settledOpen && (
-                  <ul className="entry-history-list" role="list">
+                  <TallyList className="is-inside" picking={picking}>
                     {rows(settled)}
-                  </ul>
+                  </TallyList>
                 )}
               </details>
             )}
@@ -558,10 +543,10 @@ export function EntryHistory({
       {history}
       {(canSelect || actions) && (
         <EntriesDock
-          ledger={ledger}
           selection={selection}
           entries={removable}
-          ready={canDelete}
+          ready={ready}
+          onDelete={(picked) => desk.deleteMany(picked, selection.stop)}
           rest={
             actions && (
               <>
@@ -572,7 +557,6 @@ export function EntryHistory({
               </>
             )
           }
-          onSettled={(saved) => onDeleted?.(saved)}
         />
       )}
     </>

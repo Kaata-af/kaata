@@ -1,5 +1,4 @@
 .entry-history {
-  container: entry-history / inline-size;
   min-width: 0;
   margin-block-start: 8px;
   color: var(--workspace-ink);
@@ -18,167 +17,10 @@
   border: 1px solid var(--workspace-line);
   border-radius: var(--workspace-pane-radius);
 }
-.entry-history-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-/* Two or three short lines on narrow screens. */
-.entry-history-row {
-  display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) auto;
-  grid-template-rows: auto auto auto 1fr;
-  grid-template-areas:
-    "icon title amount"
-    "icon date tools"
-    "icon left tools"
-    "icon note tools";
-  column-gap: 12px;
-  padding: 10px 12px;
-  transition: background-color 150ms ease;
-}
-.entry-history-row {
-  position: relative;
-}
-.entry-history-row + .entry-history-row {
-  border-block-start: 1px solid var(--workspace-line);
-}
-/* While selecting, the row is one checkbox. Rows that cannot go step back. */
-.pick-row {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-}
-.entry-history-row:has(> .pick-row:active),
-.entry-history-row[data-picked] {
-  background: var(--neutral-100);
-}
-.entry-history .pick-row:focus-visible {
-  outline: 2px solid var(--neutral-600);
-  outline-offset: -2px;
-}
-.entry-history[data-picking] .entry-history-tools {
-  visibility: hidden;
-}
-.entry-history[data-picking] .entry-history-row:not([data-pick]) {
-  opacity: 0.45;
-}
-@media (hover: hover) {
-  .entry-history-row:hover {
-    background: var(--neutral-50);
-  }
-}
-.entry-history-direction {
-  grid-area: icon;
-  align-self: start;
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-}
-.entry-history-direction svg {
-  width: 16px;
-  height: 16px;
-}
-.entry-history-direction.is-given {
-  color: var(--workspace-gave-ink);
-  background: var(--workspace-gave-surface);
-}
-.entry-history-direction.is-received {
-  color: var(--workspace-received-ink);
-  background: var(--workspace-received-surface);
-}
-.entry-history-title {
-  grid-area: title;
-  min-width: 0;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.6;
-}
-.entry-history-row > time {
-  grid-area: date;
-  color: var(--workspace-muted);
-  font-size: 13px;
-  line-height: 1.6;
-}
-.entry-history-note {
-  grid-area: note;
-  min-width: 0;
-  color: var(--neutral-700);
-  font-size: 13px;
-  line-height: 1.65;
-  overflow-wrap: anywhere;
-}
-.entry-history-note p {
-  /* Notes in the other writing direction still start where the row does. */
-  text-align: -webkit-match-parent;
-  text-align: match-parent;
-  white-space: pre-wrap;
-}
-.entry-history-amount {
-  grid-area: amount;
-  justify-self: end;
-  max-width: 100%;
-  font-size: 15px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-.entry-history-left {
-  grid-area: left;
-  color: var(--workspace-muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.6;
-}
-.entry-history-amount small {
-  font-size: 12px;
-  font-weight: 500;
-}
-.entry-history-amount.is-given {
-  color: var(--pay-text);
-}
-.entry-history-amount.is-received {
-  color: var(--collect-text);
-}
-.entry-history-tools,
 .entry-history-controls {
   display: flex;
   align-items: center;
   gap: 2px;
-}
-.entry-history-tools {
-  grid-area: tools;
-  align-self: start;
-  justify-content: flex-end;
-  margin-inline-end: -8px;
-}
-.entry-transfer summary {
-  cursor: pointer;
-  font-weight: 500;
-}
-.entry-transfer .workspace-button {
-  margin-block: 6px;
-}
-.entry-history-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-block-start: 4px;
-}
-.entry-history-tags span {
-  padding: 1px 8px;
-  border-radius: 6px;
-  color: var(--neutral-600);
-  background: var(--neutral-150);
-  font-size: 12px;
-}
-.entry-history-tags .is-disputed {
-  color: var(--gold-text);
-  background: var(--gold-surface);
 }
 .entry-history-empty {
   padding: 40px 20px;
@@ -225,7 +67,7 @@
 .entry-history-settled {
   border-block-start: 1px solid var(--workspace-line);
 }
-.entry-history-settled > ul {
+.entry-history-settled > .tally-box.is-inside {
   border-block-start: 1px solid var(--workspace-line);
 }
 .entry-history-summary table {
@@ -257,47 +99,4 @@
   display: block;
   color: var(--workspace-muted);
   font-size: 12px;
-}
-
-/* One line per entry, in columns that line up down the whole list. */
-@container entry-history (min-width: 34rem) {
-  .entry-history-list {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto auto auto;
-    column-gap: 16px;
-  }
-  .entry-history-row {
-    grid-column: 1 / -1;
-    grid-template-columns: subgrid;
-    grid-template-rows: auto auto;
-    grid-template-areas:
-      "icon title date amount tools"
-      "icon note date left tools";
-    column-gap: 16px;
-    align-content: center;
-    min-height: 60px;
-    padding: 9px 16px;
-  }
-  .entry-history-direction {
-    margin-inline-end: -4px;
-  }
-  .entry-history-direction,
-  .entry-history-row > time,
-  .entry-history-tools {
-    align-self: center;
-  }
-  .entry-history-left {
-    justify-self: end;
-  }
-  /* A disputed entry leaves nothing under its amount. */
-  .entry-history-row:not(:has(> .entry-history-left)) > .entry-history-amount {
-    grid-row: 1 / 3;
-    align-self: center;
-  }
-}
-@media (max-width: 639px) {
-  .entry-history-title,
-  .entry-history-amount {
-    font-size: 15px;
-  }
 }

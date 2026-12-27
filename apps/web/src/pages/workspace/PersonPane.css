@@ -44,6 +44,29 @@
   border-inline-start: 1px solid var(--workspace-line);
 }
 
+/* The line under the name on a phone. Its end is the way to change or remove them. */
+.person-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  min-height: 44px;
+}
+.person-line > .person-meta {
+  flex: 1 1 0;
+  font-size: 13px;
+}
+.person-line > .workspace-button {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Nothing was written yet: the way out stands where one looks. */
+.entry-history-empty > .record-actions {
+  max-width: 400px;
+  margin: 20px auto 0;
+}
+
 .person-overview {
   display: grid;
   gap: 12px;

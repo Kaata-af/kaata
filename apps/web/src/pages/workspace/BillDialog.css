@@ -1,0 +1,67 @@
+/* The lines of a saved bill in its form. They look as in the cart (InventoryPOS.css). */
+.bill-lines {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.bill-line-name {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--neutral-300);
+  border-radius: 8px;
+  color: var(--neutral-900);
+  background: var(--neutral-0);
+  font-size: 14px;
+}
+.bill-lines .pos-line-name {
+  align-items: center;
+}
+.bill-line-remove {
+  flex: none;
+  margin-inline-end: -6px;
+}
+.bill-add-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bill-sum {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--neutral-50);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.bill-sum > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+}
+.bill-sum dd {
+  margin: 0;
+  font-weight: 600;
+}
+.bill-sum > div:not([data-due]):last-child {
+  color: var(--neutral-550);
+}
+.bill-sum > div:not([data-due]):last-child dd {
+  font-weight: 400;
+}
+@media (max-width: 639px) {
+  .bill-line-remove {
+    width: 44px;
+    height: 44px;
+  }
+}
+/* Large text on a small phone: the price goes under the quantity. */
+@media (max-width: 379px) {
+  .bill-lines .pos-line-fields {
+    flex-wrap: wrap;
+  }
+}

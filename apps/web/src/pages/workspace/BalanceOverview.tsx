@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { Link } from "react-router-dom";
+import { MetalMark } from "../../components/MetalMark";
 import { useI18n } from "../../lib/i18n";
 import { getCurrencyNameForLocale, metalUnitLabel } from "../../lib/mobile-domain";
 import { BOOK_SETTINGS_PATHS } from "../../lib/web-routes";
@@ -68,7 +69,7 @@ export function BalanceOverview({
     const all: CurrencyLine[] = totals.map((total) => ({
       ...total,
       key: total.currency,
-      label: metalUnitLabel(total.currency),
+      label: metalUnitLabel(total.currency, lang),
       name: getCurrencyNameForLocale(total.currency, lang),
     }));
     const r = ratesCopy[lang];
@@ -263,6 +264,7 @@ function BalanceBar({ total: { collect, pay } }: { total: CurrencyTotal }) {
 }
 
 function NetBalance({ line, copy }: { line: CurrencyLine; copy: WorkspaceCopy }) {
+  const { lang } = useI18n();
   const { net, side } = netOf(line);
   const label =
     side === "collect" ? copy.netCollect : side === "pay" ? copy.netPay : copy.netBalance;
@@ -283,7 +285,7 @@ function NetBalance({ line, copy }: { line: CurrencyLine; copy: WorkspaceCopy })
       </div>
       <div className="balance-overview-value" dir="ltr">
         <Figure value={money(net)} about={line.key === COMBINED} />{" "}
-        <span key={line.currency}>{metalUnitLabel(line.currency)}</span>
+        <span key={line.currency}>{metalUnitLabel(line.currency, lang)}</span>
       </div>
       <BalanceBar total={line} />
     </div>
@@ -310,6 +312,7 @@ export function OtherCurrencies({
   copy: WorkspaceCopy;
   onPick: (currency: string) => void;
 }) {
+  const { lang } = useI18n();
   const id = useId();
   if (!totals.length) return null;
   return (
@@ -322,8 +325,9 @@ export function OtherCurrencies({
           className="workspace-button small"
           onClick={() => onPick(currency)}
         >
+          <MetalMark code={currency} />
           <bdi dir="ltr">
-            {metalUnitLabel(currency)}{" "}
+            <bdi dir="ltr">{metalUnitLabel(currency, lang)}</bdi>{" "}
             <b data-side={amount > 0n ? "collect" : amount < 0n ? "pay" : undefined}>
               {amount > 0n ? "+" : amount < 0n ? "−" : ""}
               {money(amount)}
@@ -359,6 +363,7 @@ export function BalanceCard({
   waiting?: boolean;
   detail?: ReactNode;
 }) {
+  const { lang } = useI18n();
   return (
     <div
       className={`balance-overview-cell balance-overview-card money-paper ${className}`}
@@ -387,7 +392,7 @@ export function BalanceCard({
               ) : (
                 <Figure value={value} about={about} />
               )}{" "}
-              <span key={currency}>{metalUnitLabel(currency)}</span>
+              <span key={currency}>{metalUnitLabel(currency, lang)}</span>
             </div>
           );
         })}

@@ -8,6 +8,7 @@ import {
   billNumber,
   calculateBill,
   formatQuantity,
+  metalUnitLabel,
   parseQuantity,
   productSearch,
   sameProductCode,
@@ -231,7 +232,7 @@ export function InventoryPOS({
   const validQuantityToAdd = !!parseQuantity(quantityToAdd);
   const amount = (minor: number, code = draft.currency) => (
     <bdi dir="ltr">
-      {money(BigInt(minor))} {code}
+      {money(BigInt(minor))} {metalUnitLabel(code, lang)}
     </bdi>
   );
 

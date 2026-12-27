@@ -1,6 +1,6 @@
 import type { Lang } from "../../lib/i18n";
 
-// The phone app's own words for selecting, and the web's for what is selected.
+// The phone app's own words for selecting.
 const en = {
   select: "Select",
   count: "{count} selected",
@@ -8,22 +8,10 @@ const en = {
   none: "Deselect all",
   done: "Done",
   empty: "Tap items to select them",
-  remove: "Remove",
-  removeOne: "Remove 1 person?",
-  removeMany: "Remove {count} people?",
-  removeHelp: "They leave your list with their history. You can restore them from Removed people.",
-  removedOne: "1 person removed",
-  removedMany: "{count} people removed",
-  removedName: "{name} removed",
-  undo: "Undo",
-  undone: "Everything is back",
-  staying: "Shared accounts stay in the list: {names}. Close them first.",
-  delete: "Delete",
-  deleteOne: "Delete 1 entry?",
-  deleteMany: "Delete {count} entries?",
-  deleteHelp: "The balances will update. This can’t be undone.",
-  deletedOne: "1 entry deleted",
-  deletedMany: "{count} entries deleted",
+  removeMany: "Remove {count} customers from your list?",
+  removeHelp: "Their tallies stay, and you can bring them back.",
+  back: "{name} is back in your list",
+  backMany: "{count} customers are back in your list",
 };
 export const selectionCopy: Record<Lang, typeof en> = {
   en,
@@ -34,23 +22,10 @@ export const selectionCopy: Record<Lang, typeof en> = {
     none: "لغو انتخاب همه",
     done: "تمام",
     empty: "برای انتخاب موارد، روی آن‌ها ضربه بزنید",
-    remove: "برداشتن",
-    removeOne: "1 شخص برداشته شود؟",
-    removeMany: "{count} شخص برداشته شود؟",
-    removeHelp:
-      "با تاریخچه‌شان از فهرست شما برداشته می‌شوند. می‌توانید آن‌ها را از بخش اشخاص حذف‌شده برگردانید.",
-    removedOne: "1 شخص برداشته شد",
-    removedMany: "{count} شخص برداشته شد",
-    removedName: "{name} برداشته شد",
-    undo: "برگرداندن",
-    undone: "دوباره برگشت",
-    staying: "حساب‌های مشترک در فهرست می‌مانند: {names}. اول آن‌ها را ببندید.",
-    delete: "حذف",
-    deleteOne: "1 ثبت حذف شود؟",
-    deleteMany: "{count} ثبت حذف شود؟",
-    deleteHelp: "بیلانس‌ها تغییر می‌کنند. این کار قابل برگشت نیست.",
-    deletedOne: "1 ثبت حذف شد",
-    deletedMany: "{count} ثبت حذف شد",
+    removeMany: "{count} مشتری از فهرست شما حذف شود؟",
+    removeHelp: "ثبت‌ها می‌ماند و می‌توانید آن‌ها را دوباره بیاورید.",
+    back: "{name} دوباره در فهرست شما است",
+    backMany: "{count} مشتری دوباره در فهرست شما است",
   },
   ps: {
     select: "غوره کړئ",
@@ -59,25 +34,12 @@ export const selectionCopy: Record<Lang, typeof en> = {
     none: "د ټولو ټاکنه لرې کړئ",
     done: "بشپړ شو",
     empty: "د توکو د غوره کولو لپاره پرې ټک وکړئ",
-    remove: "لرې کړئ",
-    removeOne: "1 کس لرې شي؟",
-    removeMany: "{count} کسان لرې شي؟",
-    removeHelp:
-      "له خپلې تاریخچې سره ستاسو له لېست څخه لرې کېږي. د «لرې شوي کسان» له برخې یې بېرته راوستلی شئ.",
-    removedOne: "1 کس لرې شو",
-    removedMany: "{count} کسان لرې شول",
-    removedName: "{name} لرې شو",
-    undo: "بېرته راګرځول",
-    undone: "بېرته راغی",
-    staying: "ګډ حسابونه په لېست کې پاتې کېږي: {names}. لومړی یې وتړئ.",
-    delete: "ړنګ کړئ",
-    deleteOne: "1 ثبت ړنګ شي؟",
-    deleteMany: "{count} ثبتونه ړنګ شي؟",
-    deleteHelp: "بیلانسونه به نوي شي. دا کار بېرته نه شي راګرځېدای.",
-    deletedOne: "1 ثبت ړنګ شو",
-    deletedMany: "{count} ثبتونه ړنګ شول",
+    removeMany: "{count} پېرودونکي ستاسو له لېسته لرې شي؟",
+    removeHelp: "ثبتونه پاتې کېږي او بېرته یې راوستلی شئ.",
+    back: "{name} بېرته ستاسو په لېست کې دی",
+    backMany: "{count} پېرودونکي بېرته ستاسو په لېست کې دي",
   },
 };
 export function counted(count: number, one: string, many: string) {
-  return count === 1 ? one : many.replace("{count}", String(count));
+  return count === 1 && one ? one : many.replace("{count}", String(count));
 }

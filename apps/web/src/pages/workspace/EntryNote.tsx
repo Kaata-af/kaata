@@ -1,17 +1,11 @@
 import { createContext, useContext } from "react";
 import { useI18n } from "../../lib/i18n";
-import { hawalaCopy, transferCopy, transferNote } from "../../lib/mobile-domain";
+import { hawalaCopy, transferNote } from "../../lib/mobile-domain";
 import { missingHawalaDescription, readHawalaNote } from "../../lib/web-hawala-notes";
-import type { WebEntry, WebPerson } from "../../lib/web-ledger";
+import type { WebEntry } from "../../lib/web-ledger";
 import { HawalaNoteAccess, hawalaNoteCopy, HawalaNoteLanguage } from "./HawalaNotes";
 import { UnsentRows } from "./UnsentWork";
 import { Icon } from "./WorkspaceUI";
-
-export type TransferPeers = {
-  linked: ReadonlyMap<string, WebPerson>;
-  balanceExchanges?: ReadonlySet<string>;
-  open: (id: string, trigger: HTMLButtonElement) => void;
-};
 
 // The authorized workspace supplies the history and, if enabled, its journal link.
 export const HawalaHistoryAccess = createContext<{ open?: (id: string) => void } | undefined>(
@@ -40,7 +34,8 @@ export function EditNoteButton({ entry }: { entry: WebEntry }) {
   );
 }
 
-export function EntryNote({ entry, peers }: { entry: WebEntry; peers?: TransferPeers }) {
+/** The note of a private tally. The other side of a transfer stands in the opened row. */
+export function EntryNote({ entry }: { entry: WebEntry }) {
   const { lang } = useI18n();
   const access = useContext(HawalaHistoryAccess);
   const open = access?.open;
@@ -70,26 +65,12 @@ export function EntryNote({ entry, peers }: { entry: WebEntry; peers?: TransferP
       </>
     );
   }
-  if (entry.hawala_id || !entry.transfer_id || peers?.balanceExchanges?.has(entry.transfer_id))
-    return entry.note && <p dir="auto">{entry.note}</p>;
   const side = entry.transfer_side ?? (entry.type === "debt" ? "from" : "to");
-  const peer = peers?.linked.get(entry.transfer_id);
-  const t = transferCopy[lang];
-  return (
-    <details className="entry-transfer">
-      <summary>
-        <bdi>{entry.note || transferNote(entry.transfer_id, side, null, lang)}</bdi>
-      </summary>
-      {peer && (
-        <button
-          type="button"
-          className="workspace-button"
-          onClick={(event) => peers?.open(peer.relationship_id, event.currentTarget)}
-        >
-          {side === "from" ? t.to : t.from} <bdi>{peer.name}</bdi>
-        </button>
-      )}
-      <p>{t.reverseHint}</p>
-    </details>
-  );
+  const note =
+    entry.note ||
+    (!entry.hawala_id &&
+      !entry.balance_exchange &&
+      entry.transfer_id &&
+      transferNote(entry.transfer_id, side, null, lang));
+  return note ? <p dir="auto">{note}</p> : null;
 }

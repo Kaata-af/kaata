@@ -70,7 +70,7 @@
 }
 .ka-btn[data-look="danger"] {
   border-color: var(--danger);
-  color: var(--neutral-0);
+  color: var(--white);
   background: var(--danger);
 }
 .ka-btn[data-look="danger"]:disabled {

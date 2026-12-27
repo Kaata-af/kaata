@@ -79,7 +79,7 @@
 }
 .nav-menu-row.danger,
 .nav-menu-row.danger > svg {
-  color: var(--pay-text);
+  color: var(--danger-text);
 }
 .nav-menu-text {
   flex: 1;

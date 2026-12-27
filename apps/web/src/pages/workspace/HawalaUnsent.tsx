@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useToast } from "../../components/Toast";
 import { useI18n } from "../../lib/i18n";
 import { hawalaCopy } from "../../lib/mobile-domain";
 import { getWebSession } from "../../lib/web-auth";
-import { heldReason, outboxItems, removeOutboxItem } from "../../lib/web-outbox";
+import { holdOutboxItem, heldReason, outboxItems, removeOutboxItem } from "../../lib/web-outbox";
 import { workspaceCopy } from "./copy";
-import { FormDialog } from "./FormDialog";
+import { QuestionFrame } from "./QuestionStep";
+import { useTallyWords } from "./tally-words";
 import type { JournalRow } from "./hawala-journal-model";
 import { refusalText, unsentCopy } from "./unsent-copy";
 import { useOutbox } from "./UnsentWork";
@@ -49,11 +50,17 @@ export function UnsentHawalaNote({ unsent, repeated }: { unsent?: Unsent; repeat
   );
 }
 
-export function RemoveHawalaDialog({
+export function RemoveHawalaStep({
+  current,
+  busy,
+  setBusy,
   id,
   onRemoved,
   onClose,
 }: {
+  current?: Unsent;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
   /** Of the unsent work, not of the hawala. */
   id: string;
   onRemoved: () => void;
@@ -62,11 +69,15 @@ export function RemoveHawalaDialog({
   const { lang } = useI18n();
   const t = hawalaCopy[lang];
   const toast = useToast();
-  const [busy, setBusy] = useState(false);
+  const words = useTallyWords();
+  const stale = current?.id !== id || !canReplaceUnsent(current);
+  useEffect(() => holdOutboxItem(id), [id]);
   const [error, setError] = useState("");
   async function remove() {
     const session = getWebSession();
-    if (!session) return;
+    if (!session || busy || stale || !outboxItems().some((item) =>
+      item.id === id && item.op.action === "hawala" &&
+      (item.state === "waiting" || item.state === "refused"))) return setError(t.stale);
     setBusy(true);
     setError("");
     try {
@@ -74,7 +85,7 @@ export function RemoveHawalaDialog({
       // It can have been sent while the question was open.
       if (outboxItems().some((item) => item.id === id)) setError(t.stale);
       else {
-        toast.push(t.removed, "success");
+        toast.push(words.edit("hawalaDeleted"), "success");
         onRemoved();
       }
     } catch {
@@ -83,16 +94,18 @@ export function RemoveHawalaDialog({
     setBusy(false);
   }
   return (
-    <FormDialog
-      title={t.removeTitle}
-      submit={t.remove}
-      danger
+    <QuestionFrame
+      titleId="hawala-title"
+      title={words.edit("askDeleteHawala")}
+      lines={[words.edit("hawalaNeverSent"), words.edit("cantUndo")]}
+      confirm={words.edit("delete")}
+      keep={words.edit("keep")}
+      red
+      disabled={stale}
       busy={busy}
-      error={error}
-      onSubmit={() => void remove()}
-      onClose={onClose}
-    >
-      <p className="workspace-dialog-description">{t.removeBody}</p>
-    </FormDialog>
+      error={stale ? t.stale : error}
+      onConfirm={() => void remove()}
+      onKeep={onClose}
+    />
   );
 }

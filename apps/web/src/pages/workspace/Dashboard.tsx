@@ -102,7 +102,7 @@ export function Dashboard({ ledger, vaults, online, gold }: Props) {
     : [single];
   const currencies = [...new Set(reports?.flatMap((book) => [...book.currencies.keys()]))];
   const currency = currencies.includes(requested) ? requested : ledger.default_entry_currency;
-  const unit = metalUnitLabel(currency);
+  const unit = metalUnitLabel(currency, lang);
   const { collect, pay, days, rows } = dashboardTotals(reports ?? [], currency, today);
   const maximum = days.flatMap((d) => [d.gave, d.received]).reduce((a, b) => (a > b ? a : b));
   const step = maximum > 0n ? tickSize(maximum) : 0n;
@@ -157,7 +157,7 @@ export function Dashboard({ ledger, vaults, online, gold }: Props) {
               value={currency}
               onValueChange={setRequested}
               dir="ltr"
-              options={currencies.map((value) => ({ value, label: metalUnitLabel(value) }))}
+              options={currencies.map((value) => ({ value, label: metalUnitLabel(value, lang) }))}
             />
           )}
         </div>

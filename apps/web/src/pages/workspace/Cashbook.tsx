@@ -31,7 +31,7 @@ import { WebApiError, type WebSession } from "../../lib/web-auth";
 import { cashbookCurrencies, cashChange, cashKey, webCashbookView } from "../../lib/web-cashbook";
 import { withUnsentTallies } from "../../lib/web-cash-sources";
 import type { HawalaRecord } from "../../lib/web-hawala";
-import type { WebLedger, WebVault } from "../../lib/web-ledger";
+import type { WebLedger, WebPerson, WebVault } from "../../lib/web-ledger";
 import { saveCash, saveSales } from "../../lib/web-record-saves";
 import {
   transactionAccess,
@@ -42,8 +42,14 @@ import { BalanceCard, OtherCurrencies } from "./BalanceOverview";
 import { CashbookEditor, type CashbookAction } from "./CashbookEditor";
 import { CashHistory } from "./CashHistory";
 import { DateButton } from "./DateField";
-import { ListFooter, listCopy } from "./ListToolbar";
-import { ActionMenu } from "./MenuSheet";
+import { ListFooter } from "./ListToolbar";
+import { BookLine, LineShortcuts, type LinePanel } from "./BookLine";
+import { recordBarButton, type BarButton } from "./RecordActions";
+import { useBookTally } from "./use-book-tally";
+import { useTallyWords } from "./tally-words";
+import type { OpenTally } from "./Transactions";
+import { rightsReason } from "./TransactionLine";
+import { wasSaved } from "./use-transaction-removal";
 import { ReportLoading } from "./ReportControls";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import { Empty, Icon, Notice } from "./WorkspaceUI";
@@ -96,7 +102,12 @@ export function Cashbook({
   refreshInputs,
   tabs,
   onTransactionSaved,
+  onAddTransaction,
   onEditTransaction,
+  onDeleteTransaction,
+  onOpenBill,
+  onOpenTally,
+  onBringBack,
   onOpenHawala,
   onDenied,
 }: {
@@ -119,7 +130,12 @@ export function Cashbook({
   refreshInputs: () => void;
   tabs: ReactNode;
   onTransactionSaved: (row: Transaction) => void;
-  onEditTransaction: (editor: TransactionEditor) => void;
+  onAddTransaction: (preset: NonNullable<Extract<TransactionEditor, { action: "create" }>["preset"]>) => void;
+  onEditTransaction: (row: Transaction) => void;
+  onDeleteTransaction: (row: Transaction) => void;
+  onOpenBill: (id: string) => void;
+  onOpenTally?: OpenTally;
+  onBringBack?: (person: WebPerson) => void;
   onOpenHawala?: (id: string) => void;
   onDenied: () => void;
 }) {
@@ -129,6 +145,9 @@ export function Cashbook({
   const cash = cashCopy[lang];
   const kinds = transactionsCopy[lang];
   const toast = useToast();
+  const words = useTallyWords();
+  const [opened, setOpened] = useState("");
+  const tally = useBookTally(ledger, session, words, opened, onOpenTally);
   const vaultID = ledger.vault_id;
   const [action, setAction] = useState<CashbookAction | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -278,12 +297,13 @@ export function Cashbook({
     onPlace({ currency, ...next, date: day === today ? undefined : day });
     setLimit(pageSize);
     setReviewing(false);
+    setOpened("");
   }
   function reload() {
     feed.reload();
     refreshInputs();
   }
-  function saved(row: CashRecord) {
+  function saved(row: CashRecord, sent: boolean, removed: boolean) {
     feed.merge([row]);
     setAction(null);
     if (row.kind === "exchange") {
@@ -291,8 +311,11 @@ export function Cashbook({
         date: row.date,
         currency: currency === row.to_currency ? row.to_currency : row.from_currency,
       });
-      toast.push(row.voided ? t.voidedExchange : t.savedExchange, "success");
-    } else toast.push(t.counted, "success");
+    }
+    const message = row.kind === "exchange"
+      ? row.voided ? words.edit("exchangeDeleted") : t.savedExchange
+      : removed ? words.edit("deletedHere") : t.counted;
+    toast.push(sent ? message : words.edit("savedLater"), "success");
     feed.reload();
   }
 
@@ -303,7 +326,9 @@ export function Cashbook({
     marking.current = controller;
     const place = { session, ledger, signal: controller.signal };
     try {
+      let sent = true;
       for (const row of targets) {
+        if (!row.canClassify || controller.signal.aborted) return;
         setSaving(row.source + ":" + row.id);
         if (row.transaction) {
           const { kind, amount_minor, category, note } = row.transaction;
@@ -317,13 +342,15 @@ export function Cashbook({
             note,
             payment_method: isCash ? "cash" : "other",
           });
-          onTransactionSaved((await saveSales(place, [change], sale))[0]);
+          const [saved] = await saveSales(place, [change], sale);
+          sent &&= wasSaved(saved, change.base_revision);
+          onTransactionSaved(saved);
           continue;
         }
         const source = snapshot.sources.find(
           (item) => item.source === row.source && item.id === row.id,
         );
-        if (!source) continue;
+        if (!source) throw new Error("Cash source changed");
         const { id, direction, amount_minor, occurred_at_ms } = source;
         const before = feed.rows.get(source.source + ":" + id);
         const record = cashChange(
@@ -338,9 +365,14 @@ export function Cashbook({
           id,
           before?.revision,
         );
-        feed.merge([await saveCash(place, record, before, source.name)]);
+        const saved = await saveCash(place, record, before, source.name);
+        sent &&= wasSaved(saved, record.revision);
+        feed.merge([saved]);
       }
-      if (!controller.signal.aborted) toast.push(t.marked, "success");
+      if (!controller.signal.aborted) {
+        setOpened("");
+        toast.push(sent ? t.marked : words.edit("savedLater"), "success");
+      }
     } catch (cause) {
       if (controller.signal.aborted) return;
       toast.push(notKept(cause, lang) ?? t.failed, "error");
@@ -354,7 +386,7 @@ export function Cashbook({
   if (!visible && snapshot) return null;
   const canAdd = !!view && create && enabled.includes(currency);
   const add = (kind: "income" | "expense") =>
-    onEditTransaction({ action: "create", row: null, preset: { kind, date, currency } });
+    onAddTransaction({ kind, date, currency });
   const header = (
     <WorkspaceHeader
       id="cashbook-heading"
@@ -423,6 +455,9 @@ export function Cashbook({
   const savedDay = records.find(
     (row) => row.kind === "day" && row.id === cashDayId(currency, date),
   );
+  const exchangeRow = action?.kind === "exchange" && action.previous
+    ? view.rows.find((row) => row.source === "exchange" && row.id === action.previous?.id)
+    : undefined;
   const openCount = (field: "opening" | "counted") =>
     setAction({ kind: "count", field, previous: savedDay?.kind === "day" ? savedDay : undefined });
   // Goods sold on credit are the usual reason, so these wait behind one line.
@@ -451,21 +486,60 @@ export function Cashbook({
     const exchange = row.exchange && records.find((item) => cashKey(item) === key);
     const busy = !canMutate || !!saving;
     const current = row.transaction && transactions.get(row.id);
-    const open = hawala
-      ? onOpenHawala && (() => onOpenHawala(hawala.id))
-      : exchange?.kind === "exchange"
-        ? row.canEditExchange || row.canVoidExchange
-          ? () =>
-              setAction({
-                kind: "exchange",
-                previous: exchange,
-                canVoid: row.canVoidExchange,
-                void: !row.canEditExchange,
-              })
-          : undefined
-        : current && amend && row.cash !== null
-          ? () => onEditTransaction({ action: "amend", row: current })
-          : undefined;
+    const open = opened === key;
+    const direct = !!current && !current.bill;
+    const edit = direct && amend ? () => onEditTransaction(current)
+      : exchange?.kind === "exchange" && row.canEditExchange ? () =>
+        setAction({ kind: "exchange", previous: exchange, canVoid: row.canVoidExchange }) : null;
+    const del = direct && remove ? () => onDeleteTransaction(current)
+      : exchange?.kind === "exchange" && row.canVoidExchange ? () =>
+        setAction({ kind: "exchange", previous: exchange, canVoid: true, void: true }) : null;
+    const label = words.list([name || kind, words.amount(Number(row.amount), currency), words.date(transactionTime(row.date))]);
+    const editing = edit && recordBarButton({ action: "edit" }, words, edit, { about: label, disabled: busy });
+    const deleting = del && recordBarButton({ action: "delete" }, words, del, { about: label, disabled: busy });
+    const panel = (): LinePanel => {
+      const more = row.canClassify && (
+        <div className="cash-classify" role="group" aria-label={words.edit("cashIsCash")}>
+          <span>{words.edit("cashIsCash")}</span>
+          {[true, false].map((value) => (
+            <button key={String(value)} type="button" className="workspace-button"
+              disabled={busy} aria-pressed={row.cash === value}
+              onClick={() => { if (row.cash !== value) void mark([row], value); }}>
+              {words.edit(value ? "cashYes" : "cashNo")}
+            </button>
+          ))}
+        </div>
+      );
+      if (current?.bill) {
+        const number = billNumber(current.id, current.bill);
+        return { more, says: [words.edit("whyBill", { number })],
+          start: recordBarButton({ action: "openBill", values: { number: { text: number } } },
+            words, () => onOpenBill(current.id)) };
+      }
+      if (hawala) {
+        const number = hawala.number;
+        return onOpenHawala ? {
+          says: [words.edit("whyHawala", { number })],
+          start: recordBarButton({ action: "openHawala", values: { number: { text: number } } },
+            words, () => onOpenHawala(hawala.id)),
+        } : { says: [words.edit("whyHawalaClosed", { owner: words.edit("ownerWord") })] };
+      }
+      if (row.source === "private" || row.source === "shared") {
+        const person = row.source === "private" && tally.people.get(row.id);
+        if (person && person.archived_at != null) {
+          // The web ledger rejects writes to a removed customer, including deletes.
+          return { more, says: [words.edit("cashOrphan", { name: person.name }),
+            words.edit("whyRemoved", { name: person.name })],
+            start: onBringBack && recordBarButton({ action: "bringBack" }, words, () => onBringBack(person), { disabled: busy }) };
+        }
+        const start = tally.button(row.id, row.source === "shared", currency, row.name);
+        return { more, start, says: [
+          start && row.name ? words.edit("cashFromTally", { name: row.name }) : words.edit("fromTallyOnly"),
+          tally.failed === row.id && t.failed,
+        ] };
+      }
+      return { more, start: editing, end: deleting, says: [rightsReason({ create, amend, delete: remove }, words)] };
+    };
     const title = (
       <>
         {hawala ? (
@@ -479,7 +553,8 @@ export function Cashbook({
       </>
     );
     return (
-      <li key={key} className="workspace-row" data-cash={row.cash ?? "unknown"}>
+      <BookLine key={key} id={key} className="workspace-row" data-cash={row.cash ?? "unknown"}
+        open={open} label={label} onToggle={() => setOpened(open ? "" : key)} panel={panel}>
         <span
           className="workspace-tile"
           data-side={row.cash ? (incoming ? "collect" : "pay") : undefined}
@@ -498,18 +573,7 @@ export function Cashbook({
           )}
         </span>
         <div className="cash-entry-title">
-          {open ? (
-            <button
-              type="button"
-              className="workspace-row-open"
-              disabled={!hawala && busy}
-              onClick={open}
-            >
-              {title}
-            </button>
-          ) : (
-            <strong>{title}</strong>
-          )}
+          <strong>{title}</strong>
           <small>
             {row.cash === null
               ? incoming
@@ -541,58 +605,9 @@ export function Cashbook({
             {money(row.amount)} {currency}
           </bdi>
         </div>
-        {row.cash === null && row.canClassify ? (
-          <div className="cash-entry-answer">
-            <button
-              type="button"
-              className="workspace-button small"
-              disabled={busy}
-              onClick={() => void mark([row], true)}
-            >
-              {incoming ? cash.markIn : cash.markOut}
-            </button>
-            <button
-              type="button"
-              className="workspace-button small"
-              disabled={busy}
-              onClick={() => void mark([row], false)}
-            >
-              {cash.exclude}
-            </button>
-          </div>
-        ) : (
-          <div className="workspace-row-tools">
-            {open && <ChevronRight className="cash-entry-open" aria-hidden="true" />}
-            {!row.transaction && row.canClassify && (
-              <ActionMenu
-                className="ghost"
-                label={listCopy[lang].more + " · " + (name || kind)}
-                icon={<Icon name="edit" />}
-                disabled={busy}
-              >
-                {(close) =>
-                  [true, false].map((isCash) => (
-                    <button
-                      key={String(isCash)}
-                      type="button"
-                      className="nav-menu-row"
-                      aria-pressed={row.cash === isCash}
-                      onClick={() => {
-                        close();
-                        if (row.cash !== isCash) void mark([row], isCash);
-                      }}
-                    >
-                      <span className="nav-menu-text">
-                        {!isCash ? cash.exclude : incoming ? cash.markIn : cash.markOut}
-                      </span>
-                    </button>
-                  ))
-                }
-              </ActionMenu>
-            )}
-          </div>
-        )}
-      </li>
+        <LineShortcuts open={open} about={label}
+          items={[editing, deleting].filter((item): item is BarButton => !!item)} />
+      </BookLine>
     );
   }
   function line(key: CashMovement["kind"]) {
@@ -834,7 +849,7 @@ export function Cashbook({
                         ? t.reviewOne
                         : t.review.replace("{count}", String(outside.length))}
                   </span>
-                  {inReview && unclear.length > 1 && unclear.every((row) => row.transaction) && (
+                  {inReview && unclear.length > 1 && unclear.every((row) => row.transaction && row.canClassify) && (
                     <button
                       type="button"
                       className="workspace-button small"
@@ -900,7 +915,13 @@ export function Cashbook({
       {action && (
         <CashbookEditor
           key={action.kind + (action.previous?.id ?? "")}
-          action={action}
+          action={action.kind === "exchange"
+            ? { ...action, canVoid: exchangeRow?.canVoidExchange }
+            : action}
+          current={action.kind === "count" ? savedDay ?? null
+            : action.previous ? feed.rows?.get(cashKey(action.previous)) ?? null : null}
+          canWrite={canMutate && (action.kind === "count" ? view.canSave
+            : !action.previous ? create : action.void ? !!exchangeRow?.canVoidExchange : !!exchangeRow?.canEditExchange)}
           day={day}
           currency={currency}
           enabled={enabled}

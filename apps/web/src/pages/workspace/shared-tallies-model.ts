@@ -1,5 +1,4 @@
 import type {
-  WebTab,
   WebTabEntry,
   WebTabResponse,
   WebTabRole,
@@ -102,23 +101,6 @@ export function sharedDueTimestamp(value: string, now = Date.now()) {
   )
     return null;
   return stamp;
-}
-
-export function sharedEntryActions(tab: WebTab, entry: WebTabEntry, throughSeq: number) {
-  const cancelled = entry.kind === "void" || entry.voided_by_entry_id != null;
-  return {
-    review:
-      !!tab.access?.review &&
-      !cancelled &&
-      entry.status === "pending" &&
-      entry.created_by !== tab.you,
-    void:
-      !!tab.access?.void &&
-      !cancelled &&
-      entry.created_by === tab.you &&
-      (entry.status === "pending" ||
-        (entry.status === "recorded" && entry.kind !== "opening" && entry.seq > throughSeq)),
-  };
 }
 
 export function sharedPeriodCanSettle(period: WebTabResponse, financial: string, pending: string) {

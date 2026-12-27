@@ -70,7 +70,6 @@ export function AccountPages({
     return <ProfileLoad loading={loading} failed={failed} online={online} onRetry={flow.load} />;
   return (
     <div className="web-profile-settings">
-      <OwnProfileActivity session={flow.session} online={online} />
       <ProfileForm profile={profile} online={online} onSave={save} inline />
       {profile.username !== undefined && (
         <UsernameCard
@@ -81,6 +80,7 @@ export function AccountPages({
         />
       )}
       {profile.account_number && <AccountNumberCard number={profile.account_number} />}
+      <OwnProfileActivity session={flow.session} online={online} />
       <div className="settings-card">
         <div className="settings-card-body">
           <WebDiscoverySetting session={flow.session} online={online} disabled={false} standalone />

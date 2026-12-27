@@ -103,9 +103,13 @@
     --profile-mint: #c4f8d3;
     --profile-lilac: #f4e3ff;
     --profile-dots: rgb(23 117 63 / 0.2);
-    /* A button that deletes. */
-    --danger: #a0193a;
-    --danger-strong: #821631;
+    /* Delete, and nothing else: a clear red, so it never reads as "I gave".
+       The words on a page, the filled button in the question, and the soft
+       ground behind both. */
+    --danger: #dc2626;
+    --danger-strong: #b91c1c;
+    --danger-text: #dc2626;
+    --danger-soft: #fee2e2;
   }
   * {
     @apply border-border;
@@ -299,8 +303,10 @@ html[lang="ps"] body {
     --profile-mint: #17402a;
     --profile-lilac: #33254a;
     --profile-dots: rgb(255 255 255 / 0.13);
-    --danger: #b92c4c;
-    --danger-strong: #cf3f5f;
+    --danger: #dc2626;
+    --danger-strong: #b91c1c;
+    --danger-text: #f87171;
+    --danger-soft: #451a1a;
     color-scheme: dark;
   }
   .dark body {

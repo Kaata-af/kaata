@@ -23,8 +23,8 @@ type Toast = {
   kind: ToastKind;
   action?: ToastAction;
 };
-/** One way back, such as Undo. */
-export type ToastAction = { label: string; run: () => void };
+/** One way back, such as Undo. `until`: when that is over, and the message with it. */
+export type ToastAction = { label: string; run: () => void; until?: number };
 
 type ToastContextValue = {
   push: (message: string, kind?: ToastKind, action?: ToastAction) => void;
@@ -51,7 +51,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       setToasts((prev) => [...prev, { id, message, kind, action }]);
       window.setTimeout(
         () => remove(id),
-        Math.max(action ? ACTION_DURATION_MS : TOAST_DURATION_MS, message.length * READING_MS),
+        action?.until
+          ? Math.max(0, action.until - Date.now())
+          : Math.max(
+              action ? ACTION_DURATION_MS : TOAST_DURATION_MS,
+              message.length * READING_MS,
+            ),
       );
     },
     [remove],

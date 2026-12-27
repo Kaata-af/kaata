@@ -67,6 +67,7 @@ export function useInventory(vaultID: string, enabled: boolean, online = true, r
     useRequiresGold: plan === "free" && inventorySeatAccess(seat, true).use,
     view,
     records,
+    supportsAdjustmentUndo: !!about?.supportsAdjustmentUndo,
     // Only when this seat can read them. An empty book is not the same thing.
     transactions,
     permissions: ready ? permissions : NO_PERMISSIONS,

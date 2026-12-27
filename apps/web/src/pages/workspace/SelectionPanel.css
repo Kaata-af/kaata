@@ -104,7 +104,7 @@
   line-height: 1.5;
 }
 .pick-remove {
-  color: var(--pay-text);
+  color: var(--danger-text);
 }
 @container dock (min-width: 520px) {
   .pick-panel {

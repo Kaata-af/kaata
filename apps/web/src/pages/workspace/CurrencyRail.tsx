@@ -8,14 +8,21 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
+import { MetalMark } from "../../components/MetalMark";
 import { useI18n } from "../../lib/i18n";
-import { CURRENCIES } from "../../lib/mobile-domain";
+import { CURRENCIES, metalOf } from "../../lib/mobile-domain";
 import type { WorkspaceCopy } from "./copy";
 import { money, type CurrencyTotal } from "./model";
 
 const symbols = new Map(CURRENCIES.map(({ code, symbol }) => [code, symbol]));
 export function CurrencyBadge({ code }: { code: string }) {
-  const symbol = code === "AUM" ? "Au" : code === "AGM" ? "Ag" : (symbols.get(code) ?? code);
+  const symbol = symbols.get(code) ?? code;
+  if (metalOf(code))
+    return (
+      <span className="currency-badge" data-metal="" aria-hidden="true">
+        <MetalMark code={code} size={32} />
+      </span>
+    );
   return (
     <span className="currency-badge" data-long={symbol.length > 2 || undefined} aria-hidden="true">
       {symbol}

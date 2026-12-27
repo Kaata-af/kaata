@@ -1,95 +1,60 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useToast } from "../../components/Toast";
-import { canActInWebBook } from "../../lib/web-visibility";
 import { useI18n } from "../../lib/i18n";
 import {
-  archiveWebPerson,
-  canArchiveWebPerson,
-  emptyWebPeople,
   hasPendingWebWrite,
   privateWebSettlementCurrencies,
-  restoreWebPerson,
   settleWebPerson,
   type WebLedger,
   type WebPerson,
 } from "../../lib/web-ledger";
+import { metalUnitLabel } from "../../lib/mobile-domain";
 import { getWebSession, isSameWebSession } from "../../lib/web-auth";
 import { openWebRouteDialog } from "../../lib/web-route-dialog";
 import { Button, Icon } from "./WorkspaceUI";
 import { workspaceCopy } from "./copy";
-import { useQuickRemoval } from "./use-quick-removal";
 
 const copy = {
   en: {
-    archive: "Archive person",
-    remove: "Remove person",
-    restore: "Restore person",
     settle: "Settle account",
-    archived: "This person is archived. Their history is available below.",
-    archiveHelp:
-      "This removes the person from your active list and keeps their tally history. You can restore them later.",
-    restoreHelp:
-      "This brings the person back to your active list with their tally history. You can add their phone number again if needed.",
     settleHelp:
       "This closes the current chapter at a zero balance. Earlier tallies stay in settled history, and new tallies start a new chapter.",
-    shared: "Close the shared account and resolve pending tallies before archiving this person.",
+    shared: "This account is shared now. Refresh it before trying again.",
     changed: "The account changed. Refresh it before trying again.",
     notZero: "The balance is no longer zero. Review the latest tallies before settling.",
     empty: "There are no new tallies to settle.",
     failed: "We couldn’t save this change. Try again.",
     pending: "The save hasn’t been confirmed. Retry the same action to check it.",
-    archivedSuccess: "Person archived",
-    restoredSuccess: "Person restored",
     settledSuccess: "Account settled",
     saving: "Saving…",
     retry: "Retry save",
     cancel: "Cancel",
   },
   fa: {
-    archive: "بایگانی شخص",
-    remove: "برداشتن شخص",
-    restore: "بازگرداندن شخص",
     settle: "تصفیۀ حساب",
-    archived: "این شخص بایگانی شده است. تاریخچه در پایین دیده می‌شود.",
-    archiveHelp:
-      "این شخص از فهرست فعال برداشته می‌شود و تاریخچۀ ثبت‌ها باقی می‌ماند. بعداً او را بازگردانده می‌توانید.",
-    restoreHelp:
-      "این شخص با تاریخچۀ ثبت‌ها به فهرست فعال برمی‌گردد. در صورت نیاز شمارۀ تلفون را دوباره اضافه کنید.",
     settleHelp:
       "این فصل با بیلانس صفر بسته می‌شود. ثبت‌های قبلی در تاریخچۀ تصفیه می‌مانند و ثبت‌های تازه فصل جدید را آغاز می‌کنند.",
-    shared: "پیش از بایگانی، حساب مشترک را ببندید و ثبت‌های در انتظار را بررسی کنید.",
+    shared: "این حساب حالا مشترک است. پیش از کوشش دوباره آن را تازه کنید.",
     changed: "حساب تغییر کرده است. پیش از کوشش دوباره آن را تازه کنید.",
     notZero: "بیلانس دیگر صفر نیست. پیش از تصفیه آخرین ثبت‌ها را ببینید.",
     empty: "ثبت تازه‌ای برای تصفیه وجود ندارد.",
     failed: "این تغییر ذخیره نشد. دوباره کوشش کنید.",
     pending: "ذخیره هنوز تأیید نشده است. برای بررسی همان کار را دوباره انجام دهید.",
-    archivedSuccess: "شخص بایگانی شد",
-    restoredSuccess: "شخص بازگردانده شد",
     settledSuccess: "حساب تصفیه شد",
     saving: "در حال ذخیره…",
     retry: "کوشش دوبارۀ ذخیره",
     cancel: "انصراف",
   },
   ps: {
-    archive: "کس ارشیف کړئ",
-    remove: "کس لرې کړئ",
-    restore: "کس بېرته راوګرځوئ",
     settle: "حساب تصفیه کړئ",
-    archived: "دا کس ارشیف شوی دی. تاریخچه یې لاندې لیدلی شئ.",
-    archiveHelp:
-      "دا کس له فعال لېست څخه وځي او د ثبتونو تاریخچه یې پاتې کېږي. وروسته یې بېرته راوګرځولی شئ.",
-    restoreHelp:
-      "دا کس له خپلې تاریخچې سره فعال لېست ته راګرځي. که اړتیا وي، د تلفون شمېره یې بېرته زیاته کړئ.",
     settleHelp:
       "دا فصل په صفر بیلانس بندېږي. پخواني ثبتونه په تصفیه شوې تاریخچه کې پاتې کېږي او نوي ثبتونه نوی فصل پیلوي.",
-    shared: "له ارشیف کولو مخکې ګډ حساب بند کړئ او پاتې ثبتونه وڅېړئ.",
+    shared: "دا حساب اوس ګډ دی. له بیا هڅې مخکې یې تازه کړئ.",
     changed: "حساب بدل شوی دی. له بیا هڅې مخکې یې تازه کړئ.",
     notZero: "بیلانس نور صفر نه دی. له تصفیې مخکې وروستي ثبتونه وګورئ.",
     empty: "د تصفیې لپاره نوي ثبتونه نشته.",
     failed: "دا بدلون خوندي نه شو. بیا هڅه وکړئ.",
     pending: "خوندي کول لا نه دي تایید شوي. هماغه کار بیا وکړئ څو وکتل شي.",
-    archivedSuccess: "کس ارشیف شو",
-    restoredSuccess: "کس بېرته راوګرځېد",
     settledSuccess: "حساب تصفیه شو",
     saving: "خوندي کېږي…",
     retry: "بیا د خوندي کولو هڅه وکړئ",
@@ -97,32 +62,26 @@ const copy = {
   },
 };
 
-type Action = { kind: "archive" | "restore" } | { kind: "settle"; currency: string };
-
+/** Settling an account of its own. It stands under Details. */
 export function PersonLifecycle({
   ledger,
   person,
-  canChange,
   canSettle,
   onChanged,
   onPendingChange,
   onSettled,
-  onRemoved,
 }: {
   ledger: WebLedger;
   person: WebPerson;
-  canChange: boolean;
   canSettle: boolean;
   onChanged: () => Promise<void> | void;
   onPendingChange?: (pending: boolean) => void;
   onSettled?: () => Promise<void>;
-  /** They are gone from every list, so the page about them closes. */
-  onRemoved?: () => void;
 }) {
   const { lang } = useI18n();
   const c = copy[lang];
   const toast = useToast();
-  const [action, setAction] = useState<Action | null>(null);
+  const [currency, setCurrency] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [pendingRetry, setPendingRetry] = useState(false);
   const [error, setError] = useState("");
@@ -137,26 +96,16 @@ export function PersonLifecycle({
     };
   }, []);
 
-  const archived = person.archived_at != null;
-  const showArchive = ledger.observed_lifecycle === true && canActInWebBook(ledger, "person.edit");
-  const archiveAllowed = canArchiveWebPerson(person);
-  // There is no history to keep, so there is nothing to ask either.
-  const empty = archiveAllowed && emptyWebPeople(ledger)(person);
-  const quick = useQuickRemoval(ledger, () => {
-    onPendingChange?.(hasPendingWebWrite());
-    void onChanged();
-  });
   const currencies = privateWebSettlementCurrencies(ledger, person);
-  const canConfirm = action?.kind === "settle" ? canSettle : canChange;
 
-  function open(next: Action) {
-    setAction(next);
+  function open(next: string) {
+    setCurrency(next);
     setError("");
     setPendingRetry(false);
   }
 
   async function confirm() {
-    if (!action || working.current || (!canConfirm && !pendingRetry)) return;
+    if (!currency || working.current || (!canSettle && !pendingRetry)) return;
     const session = getWebSession();
     const target = scope.current;
     const current = () =>
@@ -169,23 +118,14 @@ export function PersonLifecycle({
     setBusy(true);
     setError("");
     try {
-      if (action.kind === "archive") await archiveWebPerson(ledger, person);
-      else if (action.kind === "restore") await restoreWebPerson(ledger, person);
-      else if (action.kind === "settle") await settleWebPerson(ledger, person, action.currency);
+      await settleWebPerson(ledger, person, currency);
       if (!current()) return;
-      setAction(null);
+      setCurrency(null);
       setPendingRetry(false);
       onPendingChange?.(hasPendingWebWrite());
-      toast.push(
-        action.kind === "archive"
-          ? c.archivedSuccess
-          : action.kind === "restore"
-            ? c.restoredSuccess
-            : c.settledSuccess,
-        "success",
-      );
+      toast.push(c.settledSuccess, "success");
       await Promise.resolve()
-        .then(action.kind === "settle" && onSettled ? onSettled : onChanged)
+        .then(onSettled ?? onChanged)
         .catch(() => {});
     } catch (cause) {
       if (!current()) return;
@@ -217,69 +157,41 @@ export function PersonLifecycle({
   }
 
   return (
-    <div className="space-y-2">
-      {archived && <p className="text-sm text-muted-foreground">{c.archived}</p>}
-      {(showArchive || currencies.length > 0) && (
+    <>
+      {currencies.length > 0 && (
         <div className="flex flex-wrap gap-2">
-          {showArchive &&
-            (archived ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={!canChange}
-                onClick={() => open({ kind: "restore" })}
-              >
-                {c.restore}
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={!canChange || !archiveAllowed || quick.busy}
-                onClick={() =>
-                  empty ? quick.remove([person], onRemoved) : open({ kind: "archive" })
-                }
-              >
-                {empty ? c.remove : c.archive}
-              </Button>
-            ))}
-          {currencies.map((currency) => (
+          {currencies.map((code) => (
             <Button
-              key={currency}
+              key={code}
               type="button"
               variant="outline"
               size="sm"
               disabled={!canSettle}
-              onClick={() => open({ kind: "settle", currency })}
+              onClick={() => open(code)}
             >
-              {c.settle} · {currency}
+              {c.settle} · {metalUnitLabel(code, lang)}
             </Button>
           ))}
         </div>
       )}
-      {showArchive && !archived && !archiveAllowed && (
-        <p className="text-xs text-muted-foreground">{c.shared}</p>
-      )}
-      {action && (
-        <LifecycleDialog
-          action={action}
+      {currency && (
+        <SettleDialog
+          currency={currency}
           person={person}
           busy={busy}
-          enabled={canConfirm || pendingRetry}
+          enabled={canSettle || pendingRetry}
           pending={pendingRetry}
           error={error}
-          onCancel={() => setAction(null)}
+          onCancel={() => setCurrency(null)}
           onConfirm={() => void confirm()}
         />
       )}
-    </div>
+    </>
   );
 }
 
-function LifecycleDialog({
-  action,
+function SettleDialog({
+  currency,
   person,
   busy,
   enabled,
@@ -288,7 +200,7 @@ function LifecycleDialog({
   onCancel,
   onConfirm,
 }: {
-  action: Action;
+  currency: string;
   person: WebPerson;
   busy: boolean;
   enabled: boolean;
@@ -302,13 +214,7 @@ function LifecycleDialog({
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => (dialog.current ? openWebRouteDialog(dialog.current) : undefined), []);
-  const title = action.kind === "settle" ? `${c.settle} · ${action.currency}` : c[action.kind];
-  const description =
-    action.kind === "settle"
-      ? c.settleHelp
-      : action.kind === "archive"
-        ? c.archiveHelp
-        : c.restoreHelp;
+  const title = `${c.settle} · ${metalUnitLabel(currency, lang)}`;
   return (
     <dialog
       ref={dialog}
@@ -343,7 +249,7 @@ function LifecycleDialog({
             <Icon name="close" />
           </Button>
         </div>
-        <p className="workspace-dialog-description">{description}</p>
+        <p className="workspace-dialog-description">{c.settleHelp}</p>
         {error && (
           <p className="workspace-form-error" role="alert">
             {error}
@@ -355,10 +261,10 @@ function LifecycleDialog({
           </Button>
           <Button
             type="submit"
-            variant={action.kind === "archive" ? "destructive" : "brand"}
+            variant="brand"
             disabled={busy || !enabled}
           >
-            {busy ? c.saving : pending ? c.retry : c[action.kind]}
+            {busy ? c.saving : pending ? c.retry : c.settle}
           </Button>
         </div>
       </form>

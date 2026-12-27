@@ -230,6 +230,8 @@ export function problemText(problem: string | undefined, lang: Lang): string {
       return t.clock;
     case "reload":
       return t.update;
+    case "close_other_tab":
+      return workspaceCopy[lang].closeOtherTab;
     case "storage":
     case "secure_storage":
       return t.storage;

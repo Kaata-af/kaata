@@ -268,7 +268,7 @@
   .workspace-button.danger:hover:not(:disabled) {
     background: var(--danger-strong);
     border-color: var(--danger-strong);
-    box-shadow: 0 0 0 4px var(--pay-line);
+    box-shadow: 0 0 0 4px var(--danger-soft);
   }
 }
 .workspace-button.danger:active:not(:disabled) {
@@ -279,6 +279,17 @@
   color: var(--neutral-500);
   background: var(--neutral-100);
   border-color: var(--neutral-200);
+}
+/* Delete beside other buttons: the word and its bin are red, the ground stays
+   as on any button. Only the question fills it. */
+.workspace-button.danger-quiet:not(:disabled) {
+  color: var(--danger-text);
+}
+@media (hover: hover) {
+  .workspace-button.danger-quiet:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--danger) 30%, var(--neutral-200));
+    background: color-mix(in srgb, var(--danger-soft) 40%, var(--neutral-0));
+  }
 }
 .workspace-icon-button {
   display: inline-flex;
@@ -957,7 +968,10 @@ html:has(.workspace-dialog[open]) {
 /* Taking something back sits apart from saving it. */
 .workspace-dialog-footer > .footer-remove {
   margin-inline-end: auto;
-  color: var(--pay-text);
+  color: var(--danger-text);
+}
+.workspace-dialog-footer > .footer-remove[data-quiet] {
+  color: inherit;
 }
 .workspace-dialog-person {
   margin-top: 1px;

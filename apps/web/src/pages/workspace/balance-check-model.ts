@@ -137,7 +137,7 @@ export function balanceCheckRows(
             !entries.some(
               (entry) =>
                 entry.kind !== "void" &&
-                (entry.status === "pending" || entry.removal_state === "pending") &&
+                (entry.status === "pending" || entry.removal_state === "pending" || entry.proposal != null) &&
                 entry.voided_by_entry_id == null,
             )),
       );

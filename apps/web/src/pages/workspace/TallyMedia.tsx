@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "../../lib/i18n";
 import { getWebSession, WebApiError } from "../../lib/web-auth";
@@ -589,35 +589,45 @@ export function useMediaHistory(
       (rows) => {
         if (!ctx.signal.aborted) setIndex({ key, rows });
       },
-      () => {
-        if (!ctx.signal.aborted) setIndex(null);
+      (cause) => {
+        // Without a connection the answer from before stays, and with it whether a
+        // deletion can be undone.
+        const away = cause instanceof WebApiError && cause.status === 0;
+        if (!ctx.signal.aborted && !away) setIndex(null);
       },
     );
     return () => controller.abort();
   }, [key, targets, refresh, download, revision, session]);
   const rows = index?.key === key ? index.rows : undefined;
   const selected = entry && ids.includes(entry) ? rows?.get(entry) : undefined;
-  function button(id: string) {
-    const row = rows?.get(id);
-    if (!row || (!row.items.length && (!row.writable || access !== "active"))) return null;
-    const count = row.items.length;
-    return (
-      <button
-        type="button"
-        className={count ? "media-chip has-files" : "media-chip"}
-        aria-label={count ? c.attachments + " · " + count : c.add}
-        title={count ? c.attachments : c.add}
-        onClick={() => setEntry(id)}
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="m18 10-8 8a4 4 0 0 1-5.66-5.66l9-9a5.5 5.5 0 1 1 7.78 7.78l-9.5 9.5a7 7 0 0 1-9.9-9.9l8-8M8 14l8-8" />
-        </svg>
-        <span aria-hidden="true">{count || "+"}</span>
-      </button>
-    );
-  }
+  // Both stay the same until the files change, so a long list is not drawn again.
+  const button = useCallback(
+    (id: string) => {
+      const row = rows?.get(id);
+      if (!row || (!row.items.length && (!row.writable || access !== "active"))) return null;
+      const count = row.items.length;
+      return (
+        <button
+          type="button"
+          className={count ? "media-chip has-files" : "media-chip"}
+          aria-label={count ? c.attachments + " · " + count : c.add}
+          title={count ? c.attachments : c.add}
+          onClick={() => setEntry(id)}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m18 10-8 8a4 4 0 0 1-5.66-5.66l9-9a5.5 5.5 0 1 1 7.78 7.78l-9.5 9.5a7 7 0 0 1-9.9-9.9l8-8M8 14l8-8" />
+          </svg>
+          <span aria-hidden="true">{count || "+"}</span>
+        </button>
+      );
+    },
+    [rows, access, c],
+  );
+  /** How many files a tally has, or null while that is not known. */
+  const count = useCallback((id: string) => rows?.get(id)?.items.length ?? null, [rows]);
   return {
     button,
+    count,
     dialog:
       selected &&
       (selected.writable || selected.items.length > 0) &&

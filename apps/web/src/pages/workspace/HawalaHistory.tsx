@@ -10,6 +10,7 @@ import {
 import { Fragment, type ReactNode } from "react";
 import { useI18n } from "../../lib/i18n";
 import {
+  fromTo,
   hawalaAmounts,
   hawalaCommissionCopy,
   hawalaCopy,
@@ -150,7 +151,9 @@ export function HawalaRow({
     const method = hawalaSettlement(row[side]);
     return (
       <span className="hawala-row-party">
-        <bdi>{name}</bdi>
+        <span>
+          {t[side]} · <bdi>{name}</bdi>
+        </span>
         {method === "ledger" && <BookOpen aria-hidden="true" />}
         <small data-method={method}>
           {t[method]}
@@ -171,9 +174,12 @@ export function HawalaRow({
     >
       {children}
       <div className="hawala-row-who">
-        {party("sender")}
-        <ArrowRight aria-hidden="true" />
-        {party("recipient")}
+        {fromTo.map(({ party: side }, index) => (
+          <Fragment key={side}>
+            {index > 0 && <ArrowRight aria-hidden="true" />}
+            {party(side)}
+          </Fragment>
+        ))}
       </div>
       {!!notes?.size && (
         <small className="hawala-row-note">

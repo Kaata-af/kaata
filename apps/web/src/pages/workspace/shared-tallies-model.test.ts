@@ -8,12 +8,14 @@ import {
   sharedDirectionFor,
   sharedAccountCanStart,
   sharedContactActive,
-  sharedEntryActions,
   sharedHistoryCSV,
   sharedPeriodHistory,
   sharedPeriodCanSettle,
 } from "./shared-tallies-model";
 import { sharedTalliesCopy } from "./shared-tallies-copy";
+import { NO_FACTS, recordView } from "../../lib/mobile-domain";
+import { settledOn, sharedRecord, tallyPlaces } from "./tally-entry";
+import { book, customer, sharedRow, sharedTab } from "./tally-fixture";
 import type { WebEntry, WebPerson, WebSharedBinding } from "../../lib/web-ledger";
 
 const tab = {
@@ -158,33 +160,65 @@ test("local reminder times must be real, future times", () => {
   assert.equal(sharedDueTimestamp("", stamp), null);
 });
 
-test("only peer proposals can be reviewed and accepted/disputed decisions stay final", () => {
-  assert.deepEqual(sharedEntryActions(tab, entry, 0), { review: true, void: false });
-  assert.deepEqual(sharedEntryActions(tab, { ...entry, created_by: "b" }, 0), {
-    review: false,
-    void: true,
+// What the row offers. The rules are the phone's, and the account itself says what
+// may be done (`getTallyChangeCapabilities`).
+const offers = (
+  period: Partial<WebTab>,
+  row: Partial<WebTabEntry>,
+  throughSeq = 0,
+): { answer: boolean; remove: string | null } => {
+  const shared = sharedTab(period.recording_mode ?? "review", { you: "b", ...period });
+  const entry = sharedRow({ seq: 3, status: "pending", created_by: "a", ...row });
+  const place = tallyPlaces({ ledger: book(), person: customer(), writable: true, books: true });
+  const { account, rights } = place.shared(shared);
+  const settled = throughSeq
+    ? settledOn([{ id: "line", through_seq: throughSeq, settled_at_ms: 5 }] as WebTabSettlement[], entry)
+    : null;
+  const { start, end } = recordView(sharedRecord(shared, entry, false), NO_FACTS, rights, settled, account);
+  return {
+    answer: start?.action === "reject" && end?.action === "accept",
+    remove: end?.action === "delete" || end?.action === "askDelete" ? end.action : null,
+  };
+};
+
+test("only peer proposals can be answered, and an answer stays until both agree", () => {
+  assert.deepEqual(offers({}, {}), { answer: true, remove: null });
+  assert.deepEqual(offers({}, { created_by: "b" }), { answer: false, remove: "delete" });
+  // Accepted: it can only be asked for. Rejected: it does not count any more.
+  assert.deepEqual(offers({}, { created_by: "b", status: "accepted" }), {
+    answer: false,
+    remove: "askDelete",
   });
-  for (const status of ["accepted", "disputed"] as const) {
-    assert.deepEqual(sharedEntryActions(tab, { ...entry, created_by: "b", status }, 0), {
-      review: false,
-      void: false,
+  assert.deepEqual(offers({}, { created_by: "b", status: "disputed" }), {
+    answer: false,
+    remove: null,
+  });
+  for (const created_by of ["a", "b"] as const) {
+    assert.deepEqual(offers({ access: undefined }, { created_by }), { answer: false, remove: null });
+    assert.deepEqual(offers({}, { created_by, voided_by_entry_id: "void" }), {
+      answer: false,
+      remove: null,
     });
   }
-  assert.deepEqual(sharedEntryActions({ ...tab, access: undefined }, entry, 0), {
-    review: false,
-    void: false,
-  });
-  assert.deepEqual(sharedEntryActions(tab, { ...entry, voided_by_entry_id: "void" }, 0), {
-    review: false,
-    void: false,
-  });
 });
 
-test("recorded cancellations respect opening and settled chapter boundaries", () => {
-  const recorded = { ...entry, created_by: "b", status: "recorded" } as WebTabEntry;
-  assert.equal(sharedEntryActions(tab, recorded, 2).void, true);
-  assert.equal(sharedEntryActions(tab, recorded, 3).void, false);
-  assert.equal(sharedEntryActions(tab, { ...recorded, kind: "opening" }, 0).void, false);
+test("deleting at once respects who wrote it, the settled chapter and the invitation", () => {
+  const recorded = { created_by: "b", status: "recorded" } as const;
+  assert.equal(offers({ recording_mode: "notify" }, recorded, 2).remove, "delete");
+  assert.equal(offers({ recording_mode: "notify" }, recorded, 3).remove, null);
+  assert.equal(offers({ recording_mode: "notify" }, { ...recorded, created_by: "a" }).remove, null);
+  assert.equal(offers({ recording_mode: "notify_one_way" }, recorded).remove, null);
+  const opening = { ...recorded, kind: "opening" } as const;
+  assert.equal(offers({ recording_mode: "notify" }, opening).remove, "delete");
+  // The balance from before belongs to the invitation as long as nobody accepted it.
+  for (const status of ["pending", "recorded"] as const)
+    assert.equal(
+      offers(
+        { recording_mode: status === "pending" ? "review" : "notify", unjoined_invitation: true },
+        { ...opening, status },
+      ).remove,
+      null,
+    );
 });
 
 test("settlement lines use server sequence even when dates move backwards", () => {
@@ -254,6 +288,6 @@ test("shared history export retains exact amounts, currencies, cancellation evid
   assert.ok(csv.includes('"\'=HYPERLINK(unsafe)"'));
   assert.ok(csv.includes('"\'+SUM(A1)"'));
   assert.equal(csv.match(/9999999999\.99/g)?.length, 2);
-  for (const expected of ["AFN", "USD", "EUR", "cancel-id", "private-id", "Disputed", "0.01"])
+  for (const expected of ["AFN", "USD", "EUR", "cancel-id", "private-id", "Rejected", "0.01"])
     assert.ok(csv.includes(`\"${expected}\"`));
 });

@@ -2,6 +2,7 @@ import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../lib/i18n";
 import {
   formatQuantity,
+  metalUnitLabel,
   parseExchangeRate,
   parseQuantity,
   type StockLine,
@@ -294,7 +295,7 @@ export function useStockPicker({
                 />
               </label>
               <label>
-                {t.priceEach} · {currency}
+                {t.priceEach} · {metalUnitLabel(currency, lang)}
                 <input
                   dir="ltr"
                   required
@@ -343,7 +344,7 @@ export function useStockPicker({
             {t.lineTotal}{" "}
             <strong>
               <bdi dir="ltr">
-                {priceText(total)} {currency}
+                {priceText(total)} {metalUnitLabel(currency, lang)}
               </bdi>
             </strong>
           </span>

@@ -51,6 +51,7 @@ import { ChevronDown, Search } from "lucide-react";
 import { SelectField } from "../../components/ui/select-field";
 import { useToast } from "../../components/Toast";
 import { WhatsAppGlyph } from "../../components/WhatsApp";
+import { metalUnitLabel } from "../../lib/mobile-domain";
 import { openWhatsApp } from "../../lib/whatsapp";
 import {
   ConflictError,
@@ -2132,7 +2133,7 @@ function BookName(props: { book: OutreachBook }) {
       </span>
       {b.currency ? (
         <span className="rounded bg-brand-faint px-1.5 py-0.5 text-[10px] font-medium text-brand-sub">
-          {b.currency}
+          {metalUnitLabel(b.currency, "en")}
         </span>
       ) : null}
       {b.archived ? <Pill tone="amber">Archived</Pill> : null}
@@ -2767,9 +2768,9 @@ function Signal(props: { contact: OutreachContact; now: number }) {
   if (contact.customer) {
     for (const b of balanceSummary(contact.customer)) {
       const parts: string[] = [];
-      if (b.owes) parts.push(`owes ${formatMoney(b.owes, true)} ${b.currency}`);
-      if (b.owed) parts.push(`owed ${formatMoney(b.owed, true)} ${b.currency}`);
-      if (!parts.length) parts.push(`settled · ${b.currency}`);
+      if (b.owes) parts.push(`owes ${formatMoney(b.owes, true)} ${metalUnitLabel(b.currency, "en")}`);
+      if (b.owed) parts.push(`owed ${formatMoney(b.owed, true)} ${metalUnitLabel(b.currency, "en")}`);
+      if (!parts.length) parts.push(`settled · ${metalUnitLabel(b.currency, "en")}`);
       lines.push(
         <span key={`bal-${b.currency}`} className="whitespace-nowrap tabular-nums">
           {parts.join(" · ")}
@@ -3379,13 +3380,19 @@ function ShopkeeperBlock(props: {
             <DetailItem
               label="Receivable"
               value={outreachCurrencyTotals(s)
-                .map((row) => `${formatMoney(parseMoney(row.receivable), true)} ${row.currency}`)
+                .map(
+                  (row) =>
+                    `${formatMoney(parseMoney(row.receivable), true)} ${metalUnitLabel(row.currency, "en")}`,
+                )
                 .join(" · ")}
             />
             <DetailItem
               label="Payable"
               value={outreachCurrencyTotals(s)
-                .map((row) => `${formatMoney(parseMoney(row.payable), true)} ${row.currency}`)
+                .map(
+                  (row) =>
+                    `${formatMoney(parseMoney(row.payable), true)} ${metalUnitLabel(row.currency, "en")}`,
+                )
                 .join(" · ")}
             />
             <DetailItem label="Last tally" value={fmtDateTime(s.last_tally_at)} />
@@ -3475,7 +3482,7 @@ function ShopkeeperBlock(props: {
                         {kaata.role}
                       </span>
                       <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-brand-sub">
-                        {kaata.currency}
+                        {metalUnitLabel(kaata.currency, "en")}
                       </span>
                       {kaata.archived ? <Pill tone="amber">Archived</Pill> : null}
                     </div>
@@ -3487,7 +3494,7 @@ function ShopkeeperBlock(props: {
                       {outreachCurrencyTotals(kaata)
                         .map(
                           (row) =>
-                            `Receivable ${formatMoney(parseMoney(row.receivable), true)} ${row.currency} · Payable ${formatMoney(parseMoney(row.payable), true)} ${row.currency}`,
+                            `Receivable ${formatMoney(parseMoney(row.receivable), true)} ${metalUnitLabel(row.currency, "en")} · Payable ${formatMoney(parseMoney(row.payable), true)} ${metalUnitLabel(row.currency, "en")}`,
                         )
                         .join(" / ")}{" "}
                       · Last tally {fmtDateTime(kaata.last_tally_at)}
@@ -3616,7 +3623,7 @@ function CustomerBlock(props: {
                             }
                           >
                             {rowIndex > 0 ? " / " : ""}
-                            {formatMoney(balance, true)} {row.currency}
+                            {formatMoney(balance, true)} {metalUnitLabel(row.currency, "en")}
                           </span>
                         );
                       })}{" "}

@@ -11,12 +11,9 @@ import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
-  Ban,
   ChevronRight,
   History,
-  Pencil,
   Plus,
-  Trash2,
 } from "lucide-react";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n, type Lang } from "../../lib/i18n";
@@ -99,7 +96,9 @@ import {
   HawalaNoteDialog,
   HawalaNoteField,
 } from "./HawalaNotes";
-import { canReplaceUnsent, RemoveHawalaDialog, UnsentHawalaNote } from "./HawalaUnsent";
+import { RecordActions, recordBarButton } from "./RecordActions";
+import { useTallyWords } from "./tally-words";
+import { canReplaceUnsent, RemoveHawalaStep, UnsentHawalaNote } from "./HawalaUnsent";
 import { exceedsHawalaCredit, reviewHawala, type HawalaReview } from "./hawala-review";
 import { workspaceCopy } from "./copy";
 import { refusalText } from "./unsent-copy";
@@ -501,6 +500,7 @@ export function HawalaDialog({
   const { lang } = useI18n();
   const t = hawalaCopy[lang];
   const outbox = useOutbox();
+  const words = useTallyWords();
   const dialog = useRef<HTMLDialogElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
@@ -509,6 +509,7 @@ export function HawalaDialog({
   const reviewedAt = useRef(0);
   const currencies = ledger.enabled_currencies.filter((c) => !isMetal(c));
   const accounts = useMemo(() => ledger.people.filter(isTransferAccount), [ledger.people]);
+  const [again, setAgain] = useState(false);
   const [draft, setDraft] = useState<HawalaDraft>(() => ({
     id: existing?.id ?? crypto.randomUUID(),
     calendar: settings?.calendar ?? (lang === "en" ? "miladi" : "shamsi"),
@@ -549,7 +550,7 @@ export function HawalaDialog({
     number: draft.number,
   }));
   if (
-    !existing &&
+    (!existing || again) &&
     (suggested.revision !== numbering.revision ||
       !sameHawalaCount(numbering, suggested.hawala, toNumber))
   ) {
@@ -560,7 +561,7 @@ export function HawalaDialog({
   }
   // An unsent hawala that is changed is saved in place of the first one.
   const [replacing, setReplacing] = useState<JournalRow | null>(null);
-  const [removing, setRemoving] = useState(false);
+  const [removing, setRemoving] = useState("");
   const others = useMemo(
     () => (replacing ? rows.filter((row) => row.id !== replacing.id) : rows),
     [rows, replacing],
@@ -576,7 +577,7 @@ export function HawalaDialog({
   const byPartner = numbering.count === "partner";
   const duplicate = byPartner ? numberCopy.usedWith : t.duplicate;
   const numberHint =
-    existing || !byPartner || draft.number !== suggested.number
+    (existing && !again) || !byPartner || draft.number !== suggested.number
       ? ""
       : partner
         ? numberCopy.nextWith((direction === "sent" ? recipient : sender).name)
@@ -626,7 +627,7 @@ export function HawalaDialog({
     action: HawalaChange["action"];
   } | null>(null);
   const [reason, setReason] = useState("");
-  const saved = correction || replacing ? null : existing;
+  const saved = correction || replacing || again ? null : existing;
   const unsent = existing?.unsent;
   const cancelling = correction?.action === "cancel";
   const [busy, setBusy] = useState(false);
@@ -692,9 +693,39 @@ export function HawalaDialog({
       !(action === "edit" ? canEdit : canCancel)
     )
       return;
+    if (action === "cancel") {
+      // Show what will come off each account on the question itself. Keep the
+      // version, notes and credit checks of an ordinary review.
+      try {
+        const input = hawalaInputOf(saved);
+        const impacts = reviewHawala(ledger, saved, null);
+        const notes = ledger.hawala_notes && impacts.accounts.length
+          ? hawalaChangeNotes(ledger, saved, null, impacts.accounts) : undefined;
+        reviewedAt.current = performance.now();
+        setCredit(impacts.accounts.length ? "loading" : "ok");
+        setReview({ input, book: ledger, impacts, notes, change: {
+          action, id: crypto.randomUUID(), reason: "", expected_revision: saved.revision,
+        } });
+      } catch {
+        setError(t.changed);
+        return;
+      }
+    }
     openDraft(saved);
     setReason("");
     setCorrection({ previous: saved, action });
+  }
+  function recordAgain() {
+    if (!saved?.cancelled || !canRecord || !writable) return;
+    const copy = hawalaEditDraft(saved, settings?.amount_mode ?? "commission");
+    const number = nextHawalaNumber(rows, numbering, saved);
+    setSuggested({ revision: numbering.revision, hawala: saved, number });
+    setDraft({ ...copy, id: crypto.randomUUID(), number });
+    setDate(localDateValue(copy.occurred_at_ms));
+    setOwnNotes({});
+    setReason("");
+    setError("");
+    setAgain(true);
   }
   // The server never had it, so it needs no correction in the history.
   function startReplacing() {
@@ -806,6 +837,10 @@ export function HawalaDialog({
     event.preventDefault();
     if (disabled || submitting.current || saved) return;
     setError("");
+    const explanation = reason.trim();
+    if (correction && (!explanation || Array.from(explanation).length > 240 ||
+        /[\p{Cc}\p{Cs}\u2028-\u202e\u2066-\u2069]/u.test(explanation)))
+      return setError(t.reasonRequired);
     if (!review) {
       if (
         draft.sender.relationship_id &&
@@ -819,15 +854,6 @@ export function HawalaDialog({
       });
       if (gone && !correction)
         return setError(`${draft[gone].name}: ${refusalText("person_read_only", lang)}`);
-      const explanation = reason.trim();
-      if (
-        correction &&
-        (!explanation ||
-          Array.from(explanation).length > 240 ||
-          /[\p{Cc}\p{Cs}\u2028-\u202e\u2066-\u2069]/u.test(explanation))
-      ) {
-        return setError(t.reasonRequired);
-      }
       try {
         if (!cancelling && invalidFee) {
           dialog.current
@@ -881,6 +907,7 @@ export function HawalaDialog({
         finished = true;
         if (record) setConfirmedRevision(record.revision);
         setRecordedID(id);
+        setAgain(false);
         setCorrection(null);
         setReplacing(null);
         setReview(null);
@@ -894,7 +921,7 @@ export function HawalaDialog({
           review.book,
           correction.previous,
           review.input,
-          review.change,
+          cancelling ? { ...review.change, reason: explanation } : review.change,
           confirmed,
           review.notes,
         );
@@ -914,8 +941,10 @@ export function HawalaDialog({
       }
       const code =
         cause instanceof WebApiError || cause instanceof WebLedgerError ? cause.code : "";
-      setReview(null);
-      setCredit("ok");
+      if (!cancelling) {
+        setReview(null);
+        setCredit("ok");
+      }
       if (code === "transaction_forbidden" && onDenied) return onDenied();
       const messages: Record<string, string> = {
         hawala_upgrade_required: t.upgrade,
@@ -946,8 +975,9 @@ export function HawalaDialog({
   function stepBack() {
     if (picker) return setPicker(null);
     if (history) return setHistory(false);
-    if (!review && !correction && !replacing) return onClose();
-    if (!review || stale) {
+    if (!review && !correction && !replacing && !again) return onClose();
+    if (!review) setAgain(false);
+    if (!review || stale || cancelling) {
       setCorrection(null);
       setReplacing(null);
     }
@@ -959,7 +989,7 @@ export function HawalaDialog({
     if (history) return t.history;
     if (cancelling) return t.cancelHawala;
     if (review) return t.review;
-    if (replacing?.unsent?.state === "refused") return t.recordAgain;
+    if (again || replacing?.unsent?.state === "refused") return words.edit("recordAgain");
     if (correction || replacing) return t.edit;
     if (saved?.unsent) return saved.unsent.state === "refused" ? t.refused : t.notSent;
     if (
@@ -979,20 +1009,31 @@ export function HawalaDialog({
       className="workspace-dialog hawala-dialog"
       data-layout={editing ? "edit" : sharing ? "share" : "single"}
       data-keep={saved ? "false" : touched || undefined}
-      data-steps={1 + [picker, history, correction ?? replacing, review].filter(Boolean).length}
+      data-steps={1 + [picker, history, correction ?? replacing ?? again, (!cancelling && review), removing].filter(Boolean).length}
       data-peek={picker || history || review ? "" : undefined}
       aria-labelledby="hawala-title"
       onCancel={(event) => {
         event.preventDefault();
-        if (!adding && !editingNote && !removing && !busy) stepBack();
+        if (removing && !busy) setRemoving("");
+        else if (!adding && !editingNote && !busy) stepBack();
       }}
     >
+      {removing ? (
+        <RemoveHawalaStep
+          id={removing}
+          current={saved?.unsent}
+          busy={busy}
+          setBusy={setBusy}
+          onRemoved={onClose}
+          onClose={() => setRemoving("")}
+        />
+      ) : (
       <form onSubmit={submit}>
         <div className="workspace-dialog-heading">
           <div className="workspace-dialog-path">
             <span className="workspace-dialog-crumb">
               <Icon name="transfer" />
-              <span>{existing ? <bdi>#{existing.number}</bdi> : t.title}</span>
+              <span>{existing && !again ? <bdi>#{existing.number}</bdi> : t.title}</span>
             </span>
             <ChevronRight aria-hidden="true" />
             <h2 id="hawala-title" ref={title} tabIndex={-1}>
@@ -1036,7 +1077,13 @@ export function HawalaDialog({
                   cancelled={saved?.cancelled}
                   calendar={settings?.calendar}
                 />
-                {review?.change && (
+                {saved && !unsent && (
+                  <button type="button" className="workspace-button ghost hawala-history-link"
+                    disabled={!online} onClick={() => setHistory(true)}>
+                    <History aria-hidden="true" />{words.edit("hawalaHistory")}
+                  </button>
+                )}
+                {review?.change && !cancelling && (
                   <p className="hawala-reason">
                     {t.reason} · <bdi>{review.change.reason}</bdi>
                   </p>
@@ -1076,15 +1123,10 @@ export function HawalaDialog({
                     )}
                     {credit === "unavailable" && <p role="status">{creditCopy[lang].loadError}</p>}
                     <p className="workspace-dialog-description">
-                      {cancelling ? t.cancelWarning : correction ? t.changeWarning : t.recordOnly}
+                      {cancelling ? words.edit("hawalaCancelBody") : correction ? t.changeWarning : t.recordOnly}
                     </p>
                   </>
                 )}
-              </>
-            ) : cancelling && correction ? (
-              <>
-                <HawalaSummary row={correction.previous} calendar={settings?.calendar} />
-                <p className="workspace-dialog-description">{t.cancelWarning}</p>
               </>
             ) : (
               <>
@@ -1355,9 +1397,9 @@ export function HawalaDialog({
                 </div>
               </>
             )}
-            {correction && !review && (
+            {correction && (!review || cancelling) && (
               <label className="hawala-reason">
-                {t.reason}
+                {cancelling ? words.edit("hawalaReason") : t.reason}
                 <input
                   type="text"
                   dir="auto"
@@ -1400,80 +1442,30 @@ export function HawalaDialog({
           {/* The keys keep each button its own element. Without them, a pressed
               "Cancel hawala" turns into the submit button and submits the form. */}
           <div className="workspace-dialog-footer">
-            {saved?.unsent ? (
+            {history ? (
+              <button type="button" className="workspace-button" onClick={() => setHistory(false)}>
+                {t.back}
+              </button>
+            ) : saved?.unsent ? (
               canReplaceUnsent(unsent) && (
-                <>
-                  <button
-                    key="remove"
-                    type="button"
-                    className="workspace-button hawala-cancel-action"
-                    onClick={() => setRemoving(true)}
-                  >
-                    <Trash2 aria-hidden="true" />
-                    {t.remove}
-                  </button>
-                  {writable && (
-                    <button
-                      key="replace"
-                      type="button"
-                      className="workspace-button"
-                      disabled={!canRecord}
-                      onClick={startReplacing}
-                    >
-                      <Pencil aria-hidden="true" />
-                      {unsent?.state === "refused" ? t.recordAgain : t.edit}
-                    </button>
-                  )}
-                </>
+                <RecordActions
+                  start={writable ? recordBarButton(
+                    { action: unsent?.state === "refused" ? "recordAgain" : "edit" },
+                    words, startReplacing, { disabled: !canRecord }) : null}
+                  end={recordBarButton({ action: "delete" }, words, () => setRemoving(saved.unsent!.id))}
+                />
               )
             ) : saved ? (
-              history ? (
-                <button
-                  type="button"
-                  className="workspace-button"
-                  onClick={() => setHistory(false)}
-                >
-                  {t.back}
-                </button>
-              ) : (
-                <>
-                  <button
-                    key="history"
-                    type="button"
-                    className="workspace-button collapsible"
-                    title={t.history}
-                    disabled={!online}
-                    onClick={() => setHistory(true)}
-                  >
-                    <History aria-hidden="true" />
-                    <span className="workspace-button-text">{t.history}</span>
-                  </button>
-                  {!saved.cancelled && canCancel && (
-                    <button
-                      key="cancel-hawala"
-                      type="button"
-                      className="workspace-button hawala-cancel-action"
-                      disabled={!canWrite}
-                      onClick={() => startCorrection("cancel")}
-                    >
-                      <Ban aria-hidden="true" />
-                      {t.cancelHawala}
-                    </button>
-                  )}
-                  {!saved.cancelled && canEdit && (
-                    <button
-                      key="edit"
-                      type="button"
-                      className="workspace-button"
-                      disabled={!canWrite}
-                      onClick={() => startCorrection("edit")}
-                    >
-                      <Pencil aria-hidden="true" />
-                      {t.edit}
-                    </button>
-                  )}
-                </>
-              )
+              <RecordActions
+                start={saved.cancelled
+                  ? writable ? recordBarButton({ action: "recordAgain" }, words, recordAgain, { disabled: !canRecord }) : null
+                  : canEdit ? recordBarButton({ action: "edit" }, words,
+                    () => startCorrection("edit"), { disabled: !canWrite }) : null}
+                end={!saved.cancelled && canCancel ? {
+                  label: words.edit("cancelHawala"), icon: "close", red: true, disabled: !canWrite,
+                  onPress: () => startCorrection("cancel"),
+                } : null}
+              />
             ) : (
               <>
                 <button
@@ -1483,7 +1475,7 @@ export function HawalaDialog({
                   disabled={busy}
                   onClick={stepBack}
                 >
-                  {review || correction || replacing || picker ? t.back : t.cancel}
+                  {cancelling ? words.edit("keep") : review || correction || replacing || picker || again ? t.back : t.cancel}
                 </button>
                 <button
                   key="submit"
@@ -1507,6 +1499,7 @@ export function HawalaDialog({
           </div>
         </div>
       </form>
+      )}
       {adding && (
         <HawalaAccountDialog
           side={adding.side}
@@ -1520,13 +1513,6 @@ export function HawalaDialog({
             setPicker((current) => (current === adding.side ? null : current));
             setAdding(null);
           }}
-        />
-      )}
-      {removing && saved?.unsent && (
-        <RemoveHawalaDialog
-          id={saved.unsent.id}
-          onRemoved={onClose}
-          onClose={() => setRemoving(false)}
         />
       )}
       {editingNote && (

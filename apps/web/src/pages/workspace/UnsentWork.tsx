@@ -17,6 +17,7 @@ import {
   subscribeOutbox,
   type OutboxItem,
 } from "../../lib/web-outbox";
+import { operationPeople } from "../../lib/web-operations";
 import { ReloadButton } from "./AppUpdate";
 import { workspaceCopy } from "./copy";
 import { FormDialog } from "./FormDialog";
@@ -68,18 +69,32 @@ function noteOf(op: OutboxItem["op"]): string | null {
   return "note" in record ? record.note : null;
 }
 
-const isWaiting = (item: OutboxItem) => item.state === "waiting" || item.state === "uncertain";
+/** A deletion that can still be undone stands on its own row, with that button. It is
+ *  not late, and not a word to anybody yet. */
+const undoable = (item: OutboxItem) =>
+  item.state === "waiting" && !!item.undo_until && Date.now() < item.undo_until;
+
+const isWaiting = (item: OutboxItem) =>
+  (item.state === "waiting" || item.state === "uncertain") && !undoable(item);
 
 /** A small clock beside a customer with work that is not sent. */
 export function UnsentMark({ id }: { id: string }) {
+  return useContext(UnsentRows).has(id) ? <Mark id={id} /> : null;
+}
+
+function Mark({ id }: { id: string }) {
   const { lang } = useI18n();
+  const { items } = useOutbox();
   const label = unsentCopy[lang].notSent;
-  return useContext(UnsentRows).has(id) ? (
+  // A clock that comes for the seconds of Undo and leaves again says nothing.
+  const about = items.filter((item) => operationPeople(item.op).includes(id));
+  if (about.some(undoable) && !about.some(isWaiting)) return null;
+  return (
     <span className="unsent-mark" title={label}>
       <Clock aria-hidden="true" />
       <span className="sr-only">{label}</span>
     </span>
-  ) : null;
+  );
 }
 
 export function UnsentNotices({
@@ -102,14 +117,17 @@ export function UnsentNotices({
   const { items, problem } = useOutbox();
   const waiting = items.filter(isWaiting);
   const refused = items.filter((item) => item.state === "refused").length;
-  const quietUntil = Math.max(0, ...waiting.map((item) => item.made_at_ms)) + QUIET_MS;
+  const quietUntil =
+    Math.max(0, ...waiting.map((item) => item.undo_until ?? item.made_at_ms)) + QUIET_MS;
+  const undoUntil = Math.min(...items.filter(undoable).map((item) => item.undo_until!));
   const [, look] = useState(0);
   useEffect(() => {
-    const left = quietUntil - Date.now();
-    if (left <= 0) return;
-    const timer = setTimeout(() => look((count) => count + 1), left);
+    const now = Date.now();
+    const next = Math.min(undoUntil, quietUntil > now ? quietUntil : Infinity);
+    if (next === Infinity) return;
+    const timer = setTimeout(() => look((count) => count + 1), Math.max(0, next - now) + 1);
     return () => clearTimeout(timer);
-  }, [quietUntil]);
+  }, [quietUntil, undoUntil]);
   const stuck = !!problem && problem !== "network";
   const cut = keeps && !reachable;
   const late = waiting.length > 0 && (!reachable || stuck || Date.now() >= quietUntil);
@@ -228,7 +246,7 @@ export function UnsentWorkDialog({
               {amounts.slice(0, 3).map(({ type, amount, currency }, index) => (
                 <li key={index} data-side={side(item.op, type)}>
                   <bdi dir="ltr">
-                    {money(minorUnits(amount))} <small>{metalUnitLabel(currency)}</small>
+                    {money(minorUnits(amount))} <small>{metalUnitLabel(currency, lang)}</small>
                   </bdi>
                 </li>
               ))}

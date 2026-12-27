@@ -5,7 +5,14 @@ import { WorkspaceToolDialog } from "./WorkspaceToolDialog";
 import { Icon } from "./WorkspaceUI";
 import "./CurrencySettings.css";
 import { useI18n } from "../../lib/i18n";
-import { CURRENCIES, getCurrencyNameForLocale, searchCurrencies } from "../../lib/mobile-domain";
+import { MetalMark } from "../../components/MetalMark";
+import {
+  CURRENCIES,
+  getCurrencyNameForLocale,
+  metalHint,
+  metalOf,
+  searchCurrencies,
+} from "../../lib/mobile-domain";
 import {
   getWebLedger,
   updateWebCurrencies,
@@ -76,6 +83,21 @@ const copy = {
   },
 };
 
+// A metal shows its stamp and what it weighs. Nobody knows its code.
+function CurrencyChoice({ code }: { code: string }) {
+  const { lang } = useI18n();
+  const hint = metalHint(code, lang);
+  return (
+    <>
+      <bdi>{metalOf(code) ? <MetalMark code={code} size={24} /> : code}</bdi>
+      <span>
+        {getCurrencyNameForLocale(code, lang)}
+        {hint && <small>{hint}</small>}
+      </span>
+    </>
+  );
+}
+
 export function CurrencyPicker({
   value,
   onChange,
@@ -125,7 +147,7 @@ export function CurrencyPicker({
             if (disabled) event.preventDefault();
           }}
         >
-          {value && <bdi>{value}</bdi>}
+          {value && <bdi>{metalOf(value) ? <MetalMark code={value} size={20} /> : value}</bdi>}
           <span>{value ? getCurrencyNameForLocale(value, lang) : placeholder}</span>
           <Icon name="chevron" />
         </summary>
@@ -147,8 +169,7 @@ export function CurrencyPicker({
                   setQuery("");
                 }}
               >
-                <bdi>{code}</bdi>
-                <span>{getCurrencyNameForLocale(code, lang)}</span>
+                <CurrencyChoice code={code} />
                 {code === value && <Check aria-hidden="true" />}
               </button>
             ))}
@@ -221,8 +242,7 @@ export function EnabledCurrencies({
                 )
               }
             />
-            <bdi>{code}</bdi>
-            <span>{getCurrencyNameForLocale(code, lang)}</span>
+            <CurrencyChoice code={code} />
             {code === defaultCurrency && <small>{c.currentDefault}</small>}
           </label>
         ))}

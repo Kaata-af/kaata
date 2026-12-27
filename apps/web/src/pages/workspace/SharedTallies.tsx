@@ -12,7 +12,7 @@ import {
 import { Input } from "../../components/ui/input";
 import { DateTimeField } from "./DateField";
 import { MetalWeight } from "./MetalWeight";
-import { leftAfterEach, metalUnitLabel } from "../../lib/mobile-domain";
+import { editCopy, leftAfterEach, metalOf, metalUnitLabel } from "../../lib/mobile-domain";
 import { refreshWebProDisplays, WebProAccess } from "./WebPro";
 import { SelectField } from "../../components/ui/select-field";
 import { useToast } from "../../components/Toast";
@@ -21,13 +21,19 @@ import { useWebEntryLabels } from "../../lib/web-entry-action-labels";
 import { MediaPicker, useMediaDrafts, useMediaHistory } from "./TallyMedia";
 import { getWebSession, isSameWebSession, WebApiError } from "../../lib/web-auth";
 import type { WebEntry, WebLedger, WebPerson } from "../../lib/web-ledger";
-import { WebStockError, saveTallyStock, hasPendingWebWrite } from "../../lib/web-ledger";
+import {
+  WebStockError,
+  createWebEntry,
+  hasPendingWebWrite,
+  saveTallyStock,
+} from "../../lib/web-ledger";
 import { forgetTabCopies, keepTabCopies, readTabCopies } from "../../lib/web-copies";
 import { inventoryChange, type InventoryChange, type TallyStock } from "../../lib/web-inventory";
 import { WebLedgerError } from "../../lib/web-ledger-protocol";
 import { outboxStopped, waitsForLimit } from "../../lib/web-outbox";
 import { keepsRecords, saveStock } from "../../lib/web-record-saves";
 import {
+  mergeWebTab,
   mergeWebTabs,
   saveShared,
   withSharedAnswers,
@@ -39,8 +45,7 @@ import { InventoryModuleVisible } from "./use-inventory";
 import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
 import { workspaceCopy } from "./copy";
 import { AmountLabel, Button, CardAmount, Icon } from "./WorkspaceUI";
-import { EntryLeft } from "./EntryLeft";
-import { EditNoteButton, EntryNote, HawalaHistoryAccess, type TransferPeers } from "./EntryNote";
+import { EditNoteButton, EntryNote, HawalaHistoryAccess } from "./EntryNote";
 import {
   CURRENCIES,
   canClassifyReceipt,
@@ -81,17 +86,24 @@ import { sharedTalliesCopy, type SharedTalliesCopy } from "./shared-tallies-copy
 import { SharedDueReminder } from "./SharedDueReminder";
 import { BalanceCheck } from "./BalanceCheck";
 import { notKept, unsentCopy } from "./unsent-copy";
-import { UnsentMark, UnsentRows, useOutbox } from "./UnsentWork";
+import { UnsentRows, useOutbox } from "./UnsentWork";
 import {
   sharedDirectionFor,
   sharedAccountCanStart,
   sharedContactActive,
   sharedDueOfferEntry,
-  sharedEntryActions,
   sharedHistoryCSV,
   sharedPeriodCanSettle,
-  sharedPeriodHistory,
 } from "./shared-tallies-model";
+import { SharedTallyRows } from "./SharedTallyRows";
+import type { SharedDraft } from "./SharedTallyEditor";
+import type { TallyPlaces } from "./tally-entry";
+import { amountText } from "./tally-form-model";
+import { TallyProblem } from "./tally-problem";
+import { showTally, TallyList, TallyRow, type TallyRowParts } from "./TallyRow";
+import { usePrivateTallies, type TallyRoads } from "./use-private-tallies";
+import { useSharedTallies, type SharedSave } from "./use-shared-tallies";
+import { useKnownFacts } from "./use-tally-facts";
 import "./EntryHistory.css";
 import "./SharedTallies.css";
 
@@ -99,6 +111,12 @@ type Props = {
   ledger: WebLedger;
   ledgerRefreshing?: boolean;
   person: WebPerson;
+  /** Whose tallies these are and what may be done with them. */
+  places: TallyPlaces;
+  /** The ways to another customer, a hawala, a bill or a transfer. */
+  roads: TallyRoads;
+  /** The tally that was saved a moment ago. */
+  opened?: string;
   /** The server answers. Settling, sharing and closing need it. */
   online: boolean;
   /** A tally, or an answer to one, can be saved now, here or on the server. */
@@ -107,16 +125,9 @@ type Props = {
   onSettled?: () => Promise<void>;
   onInvitationCancelled?: () => void;
   refreshKey?: number;
-  onPrivateEdit?: (entry: WebEntry) => void;
-  peers?: TransferPeers;
-  onPrivateDelete?: (entry: WebEntry) => void;
   onPendingChange?: (pending: boolean) => void;
 };
-type ReviewAction =
-  | { kind: "dispute"; entry: WebTabEntry }
-  | { kind: "void"; entry: WebTabEntry }
-  | { kind: "settle" }
-  | { kind: "close" };
+type AccountAction = "settle" | "close";
 
 function failureMessage(error: unknown, c: SharedTalliesCopy, lang: Lang) {
   const kept = notKept(error, lang);
@@ -145,27 +156,19 @@ function signedAmount(value: string, c: SharedTalliesCopy) {
 function defaultDateTime(now: number) {
   return `${localDateValue(now)}T${localTimeValue(now)}`;
 }
-function partyName(tab: WebTab, role: "a" | "b", c: SharedTalliesCopy) {
-  return (
-    tab.parties[role]?.account_name ||
-    tab.parties[role]?.label ||
-    (tab.you === role ? c.you : c.other)
-  );
-}
-
 export function SharedTallies({
   ledger,
   ledgerRefreshing,
   person,
+  places,
+  roads,
+  opened,
   online,
   canRecord,
   onChanged,
   onSettled,
   onInvitationCancelled,
   refreshKey,
-  onPrivateEdit,
-  peers,
-  onPrivateDelete,
   onPendingChange,
 }: Props) {
   const { lang } = useI18n();
@@ -173,6 +176,7 @@ export function SharedTallies({
   const showInventory = useContext(InventoryModuleVisible);
   const gold = useContext(WebProAccess) === "active";
   const c = sharedTalliesCopy[lang];
+  const { takeBackInvite, inviteTaken } = editCopy[lang];
   const labels = useWebEntryLabels(lang, c);
   const id = useId();
   const toast = useToast();
@@ -187,7 +191,11 @@ export function SharedTallies({
   );
   // The outbox forgets an answer sooner than the next download brings it here.
   useEffect(() => setKnown((now) => withSharedAnswers(now, items)), [items, known]);
-  const [currency, setCurrency] = useState(ledger.default_entry_currency);
+  const linkedPrivate = opened && ledger.shared_private_entries?.find((entry) =>
+    entry.id === opened && entry.relationship_id === person.relationship_id);
+  const [currency, setCurrency] = useState(
+    (linkedPrivate && linkedPrivate.currency) || ledger.default_entry_currency,
+  );
   const [periodID, setPeriodID] = useState("");
   const [loading, setLoading] = useState(true);
   const [readError, setReadError] = useState<"" | "network" | "failed">("");
@@ -208,8 +216,7 @@ export function SharedTallies({
       document.removeEventListener("visibilitychange", forget);
     };
   }, [savedEntryID]);
-  const [action, setAction] = useState<ReviewAction | null>(null);
-  const [reason, setReason] = useState("");
+  const [action, setAction] = useState<AccountAction | null>(null);
   const [invitation, setInvitation] = useState("");
   const [newCurrency, setNewCurrency] = useState("");
   const [addingCurrency, setAddingCurrency] = useState(false);
@@ -300,6 +307,13 @@ export function SharedTallies({
       refreshing.current = false;
     }
   }
+  const [target, setTarget] = useState(opened);
+  const wanted = target && periods.find((p) => p.entries.some((e) => e.id === target));
+  if (wanted) {
+    setTarget(undefined);
+    setCurrency(wanted.tab.currency);
+    setPeriodID(wanted.tab.id);
+  }
   const currencies = [...new Set(periods.map((item) => item.tab.currency))];
   const selectedCurrency = currencies.includes(currency) ? currency : currencies[0];
   const choices = periods.filter((item) => item.tab.currency === selectedCurrency);
@@ -308,6 +322,13 @@ export function SharedTallies({
     [...choices].reverse().find((item) => item.tab.closed_at_ms == null) ??
     choices.at(-1);
   const tab = selected?.tab;
+  const arrived = useRef("");
+  useEffect(() => {
+    if (opened && arrived.current !== opened && selected?.entries.some((e) => e.id === opened)) {
+      arrived.current = opened;
+      showTally(opened);
+    }
+  }, [opened, selected]);
   const access = tab?.access;
   const pendingInvitation =
     tab && webInvitationState(tab)
@@ -329,12 +350,10 @@ export function SharedTallies({
   /** For tallies, and for the answers to them. */
   const blocked = keeps ? !canRecord || busy || !mutationActive : unavailable;
   const latest = selected === choices.at(-1);
-  /** An answer to an opening balance is a part of joining, so it cannot wait. */
-  const waits = (entry: WebTabEntry) => keeps && latest && entry.kind !== "opening";
   // Without a connection the last copy is no error.
   const noCopy = readError === "network" && keeps && !loading && !known.length;
   const failed = !!readError && !noCopy && !(readError === "network" && keeps);
-  const date = (stamp: number) => eventTime(stamp, lang);
+  const date = useCallback((stamp: number) => eventTime(stamp, lang), [lang]);
 
   async function refreshAfterCancellation() {
     const before = version.current;
@@ -344,12 +363,98 @@ export function SharedTallies({
     if (current() && version.current === before) await reload();
   }
 
+  // The saves of the rows, one after the other. What went wrong goes back to the row.
+  const line = useRef<Promise<unknown>>(Promise.resolve());
+  const saveRow: SharedSave = (work, kept) => {
+    const saving = line.current.then(async () => {
+      if (!current()) throw new TallyProblem(c.saveError);
+      writing.current = true;
+      const controller = new AbortController();
+      writeController.current = controller;
+      let done = false;
+      try {
+        const period = await work(controller.signal);
+        done = true;
+        if (!current()) return;
+        if (period)
+          setKnown((now) =>
+            now.map((row) => (row.tab.id === period.tab.id ? mergeWebTab(row, period) : row)),
+          );
+        else if (!kept) await reload();
+      } finally {
+        writing.current = false;
+        if (current()) {
+          if (done) void input.current.onChanged().catch(() => {});
+          // Somebody else was first, or this page is behind.
+          else void refreshBoth();
+        }
+      }
+    });
+    line.current = saving.catch(() => {});
+    return saving;
+  };
+  /** A new tally in the account that is open now with this customer. The ended part
+   *  of an account, and what was written before it, stay as they are. */
+  async function recordNew(
+    code: string,
+    { minor, side, occurred, note }: SharedDraft,
+    request: string,
+  ): Promise<string> {
+    const { ledger, person } = input.current;
+    const type = side === "gave" ? "debt" : "payment";
+    const open = (code: string) =>
+      periods.filter(({ tab }) => tab.currency === code && tab.closed_at_ms == null).at(-1)?.tab;
+    let target = open(code);
+    if (!target && person.shared?.private_writable) {
+      const id = await createWebEntry(ledger, person, {
+        type,
+        amount: amountText(minor),
+        currency: code,
+        note,
+        occurred_at_ms: occurred,
+      });
+      void onChanged().catch(() => {});
+      return id;
+    }
+    if (!target) {
+      // The account is open, and only this currency is missing in it.
+      const beside = periods.find(({ tab }) => tab.group_id && tab.closed_at_ms == null)?.tab;
+      if (!beside) throw new TallyProblem(c.changed);
+      await saveRow(async (signal) => {
+        const group = await ensureWebTabCurrency(beside, ledger, person, code, signal);
+        target = group.tabs.find(({ tab }) => tab.currency === code)?.tab;
+      }, false);
+      if (!target) throw new TallyProblem(c.changed);
+    }
+    const tab = target;
+    await saveRow(
+      (signal) =>
+        saveShared(
+          { ledger, person, tab, keep: keeps, signal },
+          {
+            kind: "append",
+            entry: {
+              id: request,
+              direction: sharedDirectionFor(tab.you, type),
+              amount: amountText(minor),
+              note,
+              occurred_at_ms: occurred,
+            },
+          },
+        ),
+      keeps,
+    );
+    setPeriodID("");
+    return request;
+  }
+
   // `work` may answer with other words for what was saved.
   async function mutate(
     work: (signal: AbortSignal) => Promise<unknown>,
     action?: "cancel" | "settle" | "kept",
   ) {
     const kept = action === "kept";
+    await line.current;
     if (
       (kept ? !canRecord : !online || loading || readError) ||
       writing.current ||
@@ -372,11 +477,10 @@ export function SharedTallies({
         onInvitationCancelled?.();
       }
       toast.push(
-        cancelling ? c.inviteCancelled : typeof message === "string" ? message : c.saved,
+        cancelling ? inviteTaken : typeof message === "string" ? message : c.saved,
         "success",
       );
       setAction(null);
-      setReason("");
       if (kept) {
         // It is on the page already, and the download can take its time.
         void input.current.onChanged().catch(() => {});
@@ -407,7 +511,7 @@ export function SharedTallies({
       if (current()) setBusy(false);
     }
   }
-  const run = (work: (signal: AbortSignal) => Promise<unknown>, action?: "settle" | "kept") => {
+  const run = (work: (signal: AbortSignal) => Promise<unknown>, action?: "settle") => {
     void mutate(work, action).catch(() => {});
   };
   async function save(
@@ -420,47 +524,102 @@ export function SharedTallies({
     await saveShared({ ledger, person, tab: tab!, keep, signal }, change, stock);
     if (keep && waitsForLimit(change.entry.id)) return unsentCopy[lang].limitWaits;
   }
-  function answer(entry: WebTabEntry, kind: "accept" | "dispute" | "void") {
-    const { id, rev, direction, amount, status } = entry;
-    const row = { id, rev, direction, amount, status };
-    const change =
-      kind === "dispute" ? { kind, entry: row, reason: reason.trim() } : { kind, entry: row };
-    const keep = waits(entry);
-    run((signal) => save(change, signal, keep), keep ? "kept" : undefined);
-  }
 
   const scopeBalance = latest
     ? person.shared?.balances.find((item) => item.currency === selectedCurrency)
     : undefined;
-  const financial = scopeBalance?.recorded ?? tab?.recorded_balance?.[tab.you] ?? "0";
-  const confirmed = scopeBalance?.confirmed ?? tab?.confirmed_balance?.[tab.you] ?? "0";
-  const pending = scopeBalance?.pending ?? tab?.pending_balance?.[tab.you] ?? "0";
+  // The account answered a moment ago, and the list of customers is still on its way.
+  // Both are the server's own figures, and the newer ones are shown.
+  const binding = person.shared?.tabs.find(({ id }) => id === tab?.id);
+  const ahead =
+    !!tab &&
+    !!binding &&
+    tab.rev > binding.rev &&
+    choices.length === 1 &&
+    !waiting &&
+    !Number(scopeBalance?.private ?? 0);
+  const { recorded, confirmed: agreed, pending: open } = (!ahead && scopeBalance) || {};
+  const financial = recorded ?? tab?.recorded_balance?.[tab.you] ?? "0";
+  const confirmed = agreed ?? tab?.confirmed_balance?.[tab.you] ?? "0";
+  const pending = open ?? tab?.pending_balance?.[tab.you] ?? "0";
   const cards = [
     { title: c.recorded, help: c.recordedHelp, value: financial },
     { title: c.confirmed, help: c.confirmedHelp, value: confirmed },
     { title: c.pending, help: c.pendingHelp, value: pending },
   ];
   const throughSeq = Math.max(0, ...(selected?.settlements ?? []).map((item) => item.through_seq));
-  const history = selected ? sharedPeriodHistory(selected) : [];
-  const left = leftAfterEach(
-    history.flatMap((item) => (item.kind === "entry" ? [item.entry] : [])),
-    Number(minorUnits(financial)),
-    (entry) =>
-      entry.kind === "void" ||
-      entry.voided_by_entry_id != null ||
-      (entry.status !== "accepted" && entry.status !== "recorded")
-        ? null
-        : Number(minorUnits(entry.amount)) *
-          ((entry.direction === "a_to_b" ? "a" : "b") === tab!.you ? 1 : -1),
-  );
+  const left = useMemo(() => {
+    if (!selected) return NOTHING_LEFT;
+    const { you, recorded_balance } = selected.tab;
+    const rows = [...selected.entries].sort((a, b) => b.seq - a.seq);
+    const after = (balance: string) =>
+      leftAfterEach(rows, Number(minorUnits(balance)), (entry) =>
+        entry.kind === "void" ||
+        entry.voided_by_entry_id != null ||
+        (entry.status !== "accepted" && entry.status !== "recorded")
+          ? null
+          : Number(minorUnits(entry.amount)) *
+            ((entry.direction === "a_to_b" ? "a" : "b") === you ? 1 : -1),
+      );
+    // While one of the two downloads is behind, the figures stay where they are. They
+    // are only there when the tallies add up to the balance.
+    const found = after(financial);
+    return found.size ? found : after(recorded_balance?.[you] ?? "0");
+  }, [selected, financial]);
   const media = useMediaHistory(
     ledger.vault_id,
     "shared",
-    (selected?.entries ?? [])
-      .filter((row) => row.kind === "entry" && !row.voided_by_entry_id && row.rev > 0)
-      .map((row) => row.id),
+    useMemo(
+      () =>
+        (selected?.entries ?? [])
+          .filter((row) => row.kind === "entry" && !row.voided_by_entry_id && row.rev > 0)
+          .map((row) => row.id),
+      [selected],
+    ),
     selected,
   );
+  const desk = useSharedTallies({
+    ledger,
+    person,
+    period: selected,
+    latest,
+    places,
+    known: useKnownFacts({
+      ledger,
+      kind: "shared",
+      count: selected?.entries.length ?? 0,
+      photos: media.count,
+      bills: false,
+    }),
+    // An ended part has no balance of its own any more that a change could move.
+    balance: latest && tab ? Number(minorUnits(financial)) : null,
+    left,
+    keeps,
+    canRecord,
+    online,
+    opened,
+    onSave: saveRow,
+    onRecord: recordNew,
+    onRestored: () => void onChanged().catch(() => {}),
+  });
+  const canStock =
+    showInventory && gold && ["owner", "editor", "manager"].includes(ledger.role);
+  const goods = useCallback(
+    (entry: WebTabEntry) =>
+      canStock &&
+      !!tab &&
+      tab.closed_at_ms == null &&
+      entry.kind === "entry" &&
+      entry.voided_by_entry_id == null &&
+      entry.created_by === tab.you &&
+      entry.seq > throughSeq && (
+        <button type="button" className="tally-link" onClick={() => setEditingStock(entry.id)}>
+          {inventoryCopy[lang].title}
+        </button>
+      ),
+    [canStock, tab, throughSeq, lang],
+  );
+  const stocked = selected?.entries.find((entry) => entry.id === editingStock);
   const exportBlocked = busy || (keeps ? !known.length : loading || !!readError);
   // Its offer is about the account as the server knows it.
   const server = known.find((period) => period.tab.id === tab?.id);
@@ -539,7 +698,7 @@ export function SharedTallies({
                 );
               }}
             >
-              {c.cancelInvite}
+              {takeBackInvite}
             </Button>
           )}
         </div>
@@ -698,6 +857,8 @@ export function SharedTallies({
                 }, keeps ? "kept" : undefined);
                 if (saved && uploaded && current()) {
                   setEntryType(null);
+                  // Edit and Delete stand in it, for what was written a moment ago.
+                  desk.show(request.id);
                   if (joined && !document.hidden) setSavedEntryID(request.id);
                 }
               }}
@@ -755,7 +916,7 @@ export function SharedTallies({
                 disabled={unavailable || !!entryType || !!action}
                 onClick={() => {
                   settlementID.current = crypto.randomUUID();
-                  setAction({ kind: "settle" });
+                  setAction("settle");
                   setError("");
                 }}
               >
@@ -766,209 +927,70 @@ export function SharedTallies({
           {action && (
             <SharedActionDialog
               action={action}
-              tab={tab!}
               busy={busy}
-              disabled={"entry" in action && waits(action.entry) ? blocked : unavailable}
+              disabled={unavailable}
               error={error}
-              reason={reason}
-              onReason={setReason}
               onCancel={() => {
                 setAction(null);
-                setReason("");
                 setError("");
               }}
               onConfirm={() => {
-                if ("entry" in action) return answer(action.entry, action.kind);
                 if (unavailable) return;
-                if (action.kind === "settle")
+                if (action === "settle")
                   run((signal) => settleWebTab(tab!, settlementID.current!, signal), "settle");
                 else run((signal) => closeWebSharedAccount(tab!, signal));
               }}
             />
           )}
-          <div className="entry-history shared-history">
-            <ol className="entry-history-list entry-history-records">
-              {history.length === 0 && <li className="entry-history-empty">{c.empty}</li>}
-              {history.map((item) => {
-                if (item.kind === "settlement")
-                  return (
-                    <li key={`settlement:${item.settlement.id}`} className="shared-settlement">
-                      <span>{c.settled}</span>
-                      <time>{date(item.settlement.settled_at_ms)}</time>
-                      {item.settlement.actor_name && <small>{item.settlement.actor_name}</small>}
-                    </li>
-                  );
-                const entry = item.entry;
-                const cancelled = entry.kind === "void" || entry.voided_by_entry_id != null;
-                const gave = (entry.direction === "a_to_b" ? "a" : "b") === tab!.you;
-                // The other side cannot see it yet, so it is not under review either.
-                const mine = entry.rev === 0 && unsent.has(entry.id);
-                const locked = (waits(entry) ? blocked : unavailable) || !!entryType || !!action;
-                const status = cancelled
-                  ? c.voided
-                  : mine
-                    ? unsentCopy[lang].notSent
-                    : entry.status === "pending"
-                      ? c.pendingStatus
-                      : entry.status === "accepted"
-                        ? c.accepted
-                        : entry.status === "recorded"
-                          ? c.recordedStatus
-                          : c.disputed;
-                const { review: canReview, void: canVoid } = sharedEntryActions(
-                  tab!,
-                  entry,
-                  throughSeq,
-                );
-                const canStock =
-                  showInventory &&
-                  gold &&
-                  !cancelled &&
-                  entry.kind === "entry" &&
-                  entry.created_by === tab!.you &&
-                  tab!.closed_at_ms == null &&
-                  entry.seq > throughSeq &&
-                  ["owner", "editor", "manager"].includes(ledger.role);
-                return (
-                  <li
-                    key={entry.id}
-                    className={`entry-history-row shared-entry ${cancelled ? "is-cancelled" : ""}`}
-                  >
-                    <span
-                      className={`entry-history-direction ${gave ? "is-given" : "is-received"}`}
-                      aria-hidden="true"
-                    >
-                      <Icon name={gave ? "up" : "down"} />
-                    </span>
-                    <strong className="entry-history-title">
-                      {entry.kind === "opening"
-                        ? entry.status === "pending"
-                          ? c.proposal
-                          : c.opening
-                        : entry.kind === "void"
-                          ? c.void
-                          : gave
-                            ? c.gave
-                            : c.received}
-                    </strong>
-                    <time dateTime={new Date(entry.occurred_at_ms).toISOString()}>
-                      {date(entry.occurred_at_ms)}
-                    </time>
-                    <strong className={`entry-history-amount ${gave ? "is-given" : "is-received"}`}>
-                      <bdi dir="ltr">
-                        {money(minorUnits(entry.amount))}{" "}
-                        <small>{metalUnitLabel(tab!.currency)}</small>
-                      </bdi>
-                    </strong>
-                    <EntryLeft minor={left.get(entry.id)} />
-                    <div className="entry-history-tools">
-                      <span
-                        className="shared-status"
-                        data-status={cancelled ? "void" : mine ? "unsent" : entry.status}
-                      >
-                        {status}
-                      </span>
-                      {!mine && <UnsentMark id={entry.id} />}
-                      {entry.rev > 0 && media.button(entry.id)}
-                    </div>
-                    <div className="entry-history-note">
-                      {entry.note && <p dir="auto">{entry.note}</p>}
-                      <p className="shared-entry-evidence">
-                        {c.by} · {entry.author_name || partyName(tab!, entry.created_by, c)}
-                        {entry.author_member_role ? ` · ${entry.author_member_role}` : ""}
-                      </p>
-                      {entry.reviewer_name && (
-                        <p className="shared-entry-evidence">
-                          {c.reviewedBy} · {entry.reviewer_name}
-                          {entry.reviewer_member_role ? ` · ${entry.reviewer_member_role}` : ""}
-                        </p>
-                      )}
-                      {entry.dispute_reason && <p dir="auto">{entry.dispute_reason}</p>}
-                    </div>
-                    {(canReview || canVoid || canStock) && (
-                      <div className="shared-actions shared-entry-actions">
-                        {canReview && (
-                          <>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="brand"
-                              disabled={locked}
-                              onClick={() => answer(entry, "accept")}
-                            >
-                              {c.accept}
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              disabled={locked}
-                              onClick={() => {
-                                setAction({ kind: "dispute", entry });
-                                setError("");
-                              }}
-                            >
-                              {c.dispute}
-                            </Button>
-                          </>
-                        )}
-                        {canVoid && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            disabled={locked}
-                            onClick={() => {
-                              setAction({ kind: "void", entry });
-                              setError("");
-                            }}
-                          >
-                            {c.withdraw}
-                          </Button>
-                        )}
-                        {canStock && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            disabled={locked}
-                            onClick={() => setEditingStock(entry.id)}
-                          >
-                            <Icon name="inventory" /> {inventoryCopy[lang].title}
-                          </Button>
-                        )}
-                        {canStock && editingStock === entry.id && (
-                          <SharedStockDialog
-                            key={entry.id}
-                            entry={entry}
-                            currency={tab!.currency}
-                            ledger={ledger}
-                            person={person.name}
-                            direction={gave ? "out" : "in"}
-                            keeps={keeps}
-                            online={keeps ? canRecord : online}
-                            onClose={(saved) => {
-                              setEditingStock("");
-                              onPendingChange?.(hasPendingWebWrite());
-                              if (saved) toast.push(c.saved, "success");
-                            }}
-                          />
-                        )}
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ol>
-          </div>
+          {desk.dialogs}
+          {stocked && (
+            <SharedStockDialog
+              key={stocked.id}
+              entry={stocked}
+              currency={tab!.currency}
+              ledger={ledger}
+              person={person.name}
+              direction={(stocked.direction === "a_to_b" ? "a" : "b") === tab!.you ? "out" : "in"}
+              keeps={keeps}
+              online={keeps ? canRecord : online}
+              onClose={(saved) => {
+                setEditingStock("");
+                onPendingChange?.(hasPendingWebWrite());
+                if (saved) toast.push(c.saved, "success");
+              }}
+            />
+          )}
+          <SharedTallyRows
+            period={selected}
+            rows={desk.rows}
+            rowOf={desk.rowOf}
+            lost={desk.lost}
+            lostRowOf={desk.lostRowOf}
+            locked={desk.locked}
+            tools={media.button}
+            more={goods}
+            canChange={!!access?.amend || !!access?.void}
+            date={date}
+            lang={lang}
+          />
           <PrivateHistory
-            peers={peers}
+            // Another currency has other tallies, and none of them is open.
+            key={selectedCurrency}
+            opened={linkedPrivate && linkedPrivate.currency === selectedCurrency ? opened : undefined}
             ledger={ledger}
             person={person}
             currency={selectedCurrency}
-            disabled={blocked || !!entryType || !!action}
-            onEdit={onPrivateEdit}
-            onDelete={onPrivateDelete}
+            places={places}
+            roads={roads}
+            onCorrect={async (entry, draft, request) => {
+              const id = await recordNew(entry.currency, draft, request);
+              desk.said(id, workspaceCopy[lang].saved);
+              desk.reveal(id);
+            }}
+            onSettled={(saved) => {
+              onPendingChange?.(hasPendingWebWrite());
+              if (saved) void onChanged().catch(() => {});
+            }}
           />
           {access?.manage && tab!.closed_at_ms == null && (
             <details
@@ -1016,7 +1038,7 @@ export function SharedTallies({
                     variant="ghost"
                     disabled={unavailable || !!action || !!entryType}
                     onClick={() => {
-                      setAction({ kind: "close" });
+                      setAction("close");
                       setError("");
                     }}
                   >
@@ -1050,7 +1072,8 @@ export function SharedTallies({
                       options={CURRENCIES.filter((item) => !currencies.includes(item.code)).map(
                         (item) => ({
                           value: item.code,
-                          label: `${item.code} · ${getCurrencyNameForLocale(item.code, lang)}`,
+                          label: (metalOf(item.code) ? "" : item.code + " · ") +
+                            getCurrencyNameForLocale(item.code, lang),
                         }),
                       )}
                       onValueChange={setNewCurrency}
@@ -1477,22 +1500,16 @@ function SharedEntryForm({
 
 function SharedActionDialog({
   action,
-  tab,
   busy,
   disabled,
   error,
-  reason,
-  onReason,
   onCancel,
   onConfirm,
 }: {
-  action: ReviewAction;
-  tab: WebTab;
+  action: AccountAction;
   busy: boolean;
   disabled: boolean;
   error: string;
-  reason: string;
-  onReason: (reason: string) => void;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -1504,15 +1521,12 @@ function SharedActionDialog({
   useLayoutEffect(() => {
     const element = dialog.current;
     element?.showModal();
-    element?.querySelector<HTMLInputElement>("input")?.focus();
     return () => element?.close();
   }, []);
   const text = {
-    dispute: { title: c.confirmDispute, confirm: c.confirmDispute },
-    void: { title: c.confirmWithdraw, confirm: c.withdraw, help: c.withdrawHelp },
     settle: { title: c.settle, confirm: c.settle, help: c.settleHelp },
     close: { title: c.close, confirm: c.confirmClose, help: c.closeHelp },
-  }[action.kind] as { title: string; confirm: string; help?: string };
+  }[action];
   return (
     <dialog
       ref={dialog}
@@ -1541,25 +1555,7 @@ function SharedActionDialog({
             <Icon name="close" />
           </button>
         </div>
-        {text.help && <p className="workspace-dialog-description">{text.help}</p>}
-        {"entry" in action && (
-          <p className="shared-action-amount">
-            <bdi dir="ltr">
-              {money(minorUnits(action.entry.amount))} {metalUnitLabel(tab.currency)}
-            </bdi>
-          </p>
-        )}
-        {action.kind === "dispute" && (
-          <label>
-            {c.reason}
-            <input
-              value={reason}
-              disabled={busy}
-              maxLength={300}
-              onChange={(event) => onReason(event.target.value)}
-            />
-          </label>
-        )}
+        <p className="workspace-dialog-description">{text.help}</p>
         {error && (
           <p role="alert" className="workspace-form-error">
             {error}
@@ -1571,7 +1567,7 @@ function SharedActionDialog({
           </Button>
           <Button
             type="submit"
-            variant={action.kind === "settle" ? "brand" : "destructive"}
+            variant={action === "settle" ? "brand" : "destructive"}
             disabled={disabled}
           >
             {busy ? c.saving : text.confirm}
@@ -1582,42 +1578,107 @@ function SharedActionDialog({
   );
 }
 
+/** What was written before the account was shared. It stays as it is, and a correction
+ *  goes into the shared account. */
 function PrivateHistory({
+  opened,
   ledger,
-  peers,
   person,
   currency,
-  disabled,
-  onEdit,
-  onDelete,
+  places,
+  roads,
+  onCorrect,
+  onSettled,
 }: {
+  opened?: string;
   ledger: WebLedger;
   person: WebPerson;
   currency: string;
-  peers?: TransferPeers;
-  disabled: boolean;
-  onEdit?: (entry: WebEntry) => void;
-  onDelete?: (entry: WebEntry) => void;
+  places: TallyPlaces;
+  roads: TallyRoads;
+  onCorrect: (entry: WebEntry, draft: SharedDraft, request: string) => Promise<void>;
+  onSettled: (saved: boolean) => void;
 }) {
   const { lang } = useI18n();
   const c = sharedTalliesCopy[lang];
-  const rows = (ledger.shared_private_entries ?? [])
-    .filter(
-      (entry) =>
-        entry.relationship_id === person.relationship_id &&
-        entry.currency === currency &&
-        !entry.is_deleted,
-    )
-    .sort((a, b) => b.created_at - a.created_at);
+  const entries = useMemo(
+    () =>
+      (ledger.shared_private_entries ?? []).filter(
+        (entry) =>
+          entry.relationship_id === person.relationship_id &&
+          entry.currency === currency &&
+          !entry.is_deleted,
+      ),
+    [ledger, person.relationship_id, currency],
+  );
+  const [open, setOpen] = useState(!!opened);
+  useEffect(() => {
+    if (opened) showTally(opened);
+  }, [opened]);
   const media = useMediaHistory(
     ledger.vault_id,
     "private",
-    rows.map((row) => row.id),
+    useMemo(() => entries.map((row) => row.id), [entries]),
     ledger,
   );
+  /** The same correction keeps its id and its time until it is saved. */
+  const draft = useRef<{ of: string; id: string; at: number } | null>(null);
+  const desk = usePrivateTallies({
+    opened,
+    ledger,
+    person,
+    entries,
+    known: useKnownFacts({
+      ledger,
+      kind: "private",
+      count: entries.length,
+      photos: media.count,
+      bills: useMemo(() => entries.some((entry) => entry.bill_balance), [entries]),
+    }),
+    places,
+    left: NOTHING_LEFT,
+    // What is owed is told by the shared account, and this is only a part of it.
+    balanceOf: () => null,
+    hideTotals: false,
+    roads,
+    onCorrect: async (entry, { minor, side }, note) => {
+      if (draft.current?.of !== entry.id)
+        draft.current = { of: entry.id, id: crypto.randomUUID(), at: Date.now() };
+      const { id, at } = draft.current;
+      await onCorrect(entry, { minor, side, note, occurred: at }, id);
+      draft.current = null;
+    },
+    onSettled,
+  });
+  const rows = useMemo(
+    () => [...desk.rows].sort((a, b) => b.created_at - a.created_at || b.id.localeCompare(a.id)),
+    [desk.rows],
+  );
+  const parts = useMemo<TallyRowParts>(() => {
+    const byID = new Map(rows.map((entry) => [entry.id, entry]));
+    return {
+      note: (id) => {
+        const entry = byID.get(id);
+        return entry && <EntryNote entry={entry} />;
+      },
+      tools: (id) => {
+        const entry = byID.get(id);
+        return (
+          <>
+            {media.button(id)}
+            {entry?.hawala_id && <EditNoteButton entry={entry} />}
+          </>
+        );
+      },
+    };
+  }, [rows, media.button]);
   if (!rows.length) return null;
   return (
-    <details className="person-details shared-private-history">
+    <details
+      className="person-details shared-private-history"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
       <summary>
         <Icon name="book" />
         {c.privateHistory}
@@ -1625,80 +1686,26 @@ function PrivateHistory({
         <Icon name="chevron" />
       </summary>
       {media.dialog}
-      <div className="person-details-content entry-history">
-        <p className="shared-notice">{c.privateHelp}</p>
-        <ol className="entry-history-list entry-history-records">
-          {rows.map((entry) => {
-            const gave = entry.type === "debt";
-            return (
-              <li key={entry.id} className="entry-history-row">
-                <span
-                  className={`entry-history-direction ${gave ? "is-given" : "is-received"}`}
-                  aria-hidden="true"
-                >
-                  <Icon name={gave ? "up" : "down"} />
-                </span>
-                <strong className="entry-history-title">{gave ? c.gave : c.received}</strong>
-                <time>{localDateValue(entry.created_at)}</time>
-                <div className="entry-history-note">
-                  <EntryNote entry={entry} peers={peers} />
-                  {(entry.disputed_at != null || entry.settled_at != null) && (
-                    <div className="entry-history-tags">
-                      {entry.disputed_at != null && (
-                        <span className="is-disputed">{c.disputed}</span>
-                      )}
-                      {entry.settled_at != null && <span>{c.settled}</span>}
-                    </div>
-                  )}
-                </div>
-                <strong className={`entry-history-amount ${gave ? "is-given" : "is-received"}`}>
-                  <bdi dir="ltr">
-                    {money(minorUnits(entry.amount_afn))} <small>{metalUnitLabel(currency)}</small>
-                  </bdi>
-                </strong>
-                <div className="entry-history-tools">
-                  {media.button(entry.id)}
-                  <EditNoteButton entry={entry} />
-                  {!entry.read_only &&
-                    !entry.transfer_id &&
-                    !entry.hawala_id &&
-                    (onEdit || onDelete) && (
-                      <div className="entry-history-controls">
-                        {onEdit && (
-                          <button
-                            type="button"
-                            className="workspace-icon-button"
-                            aria-label={c.edit}
-                            title={c.edit}
-                            disabled={disabled}
-                            onClick={() => onEdit(entry)}
-                          >
-                            <Icon name="edit" />
-                          </button>
-                        )}
-                        {onDelete && (
-                          <button
-                            type="button"
-                            className="workspace-icon-button"
-                            aria-label={c.remove}
-                            title={c.remove}
-                            disabled={disabled}
-                            onClick={() => onDelete(entry)}
-                          >
-                            <Icon name="trash" />
-                          </button>
-                        )}
-                      </div>
-                    )}
-                </div>
-              </li>
-            );
-          })}
-        </ol>
-      </div>
+      {desk.dialogs}
+      {open && (
+        <div className="person-details-content">
+          <p className="shared-notice">{c.privateHelp}</p>
+          <TallyList>
+            {rows.map((entry) => (
+              <TallyRow
+                key={entry.id}
+                {...desk.rowOf(entry)}
+                parts={parts}
+                disabled={hasPendingWebWrite()}
+              />
+            ))}
+          </TallyList>
+        </div>
+      )}
     </details>
   );
 }
+const NOTHING_LEFT: ReadonlyMap<string, number> = new Map();
 
 function InvitationLink({ url }: { url: string }) {
   const { lang } = useI18n();
@@ -1739,9 +1746,10 @@ export function SharedAccountStart({
   online,
   onChanged,
   onInvitationCancelled,
-}: Omit<Props, "canRecord">) {
+}: Pick<Props, "ledger" | "person" | "online" | "onChanged" | "onInvitationCancelled">) {
   const { lang } = useI18n();
   const c = sharedTalliesCopy[lang];
+  const { takeBackInvite, inviteTaken } = editCopy[lang];
   const toast = useToast();
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -1856,7 +1864,7 @@ export function SharedAccountStart({
       if (!current()) return;
       clear();
       onInvitationCancelled?.();
-      toast.push(c.inviteCancelled, "success");
+      toast.push(inviteTaken, "success");
       await onChanged().catch(() => {});
     } catch (cause) {
       if (!current()) return;
@@ -1894,7 +1902,7 @@ export function SharedAccountStart({
                 if (invitation.tab) void keepPrivate(invitation.tab);
               }}
             >
-              {c.cancelInvite}
+              {takeBackInvite}
             </Button>
           </div>
         )}
@@ -1956,7 +1964,7 @@ export function SharedAccountStart({
                 disabled={!online || !mutationActive || busy}
                 onClick={() => void keepPrivate()}
               >
-                {c.cancelInvite}
+                {takeBackInvite}
               </Button>
             ) : (
               <Button type="button" variant="ghost" disabled={busy} onClick={() => setOpen(false)}>

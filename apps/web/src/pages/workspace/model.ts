@@ -136,8 +136,11 @@ export function peopleInView(
     group?: string | null;
     sort?: PeopleSort;
     hiddenSettledIds?: ReadonlySet<string>;
+    keepSettledIds?: ReadonlySet<string>;
   } = {},
 ): WebPerson[] {
+  const inSettledList = (person: WebPerson) =>
+    person.is_settled === true && !options.keepSettledIds?.has(person.relationship_id);
   let needle = asciiDigits(query).trim().toLocaleLowerCase(locale);
   const rank = numberSearch(needle);
   // One or two digits can also be the start of a phone number. With no such
@@ -146,7 +149,7 @@ export function peopleInView(
   return people
     .filter((person) => {
       if ((person.archived_at != null) !== !!options.archived) return false;
-      if (!needle && !options.archived && person.is_settled === true &&
+      if (!needle && !options.archived && inSettledList(person) &&
         options.hiddenSettledIds?.has(person.relationship_id)) return false;
       if (options.group === null && person.group_ids?.length) return false;
       if (typeof options.group === "string" && !person.group_ids?.includes(options.group))
@@ -183,7 +186,7 @@ export function peopleInView(
       if (options.sort === "name_desc") return -names() || identity();
       if (options.sort === "oldest") return -activity || names() || identity();
       return (
-        Number(a.is_settled === true) - Number(b.is_settled === true) ||
+        Number(inSettledList(a)) - Number(inSettledList(b)) ||
         activity ||
         names() ||
         identity()

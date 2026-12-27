@@ -1,3 +1,6 @@
+import { QuestionStep } from "./QuestionStep";
+import { deleteCountQuestion, deleteExchangeQuestion } from "./book-questions";
+import { useTallyWords } from "./tally-words";
 import { ArrowUpDown, Check } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { SelectField } from "../../components/ui/select-field";
@@ -7,6 +10,7 @@ import {
   cashCopy,
   cashDayId,
   previewCount,
+  sameCountBasis,
   transactionTime,
   transferCopy,
   type CashDay,
@@ -50,8 +54,10 @@ function countValue(value: string) {
 
 export function CashbookEditor({
   action,
-  day,
-  currency,
+  day: latest,
+  currency: shown,
+  current,
+  canWrite = true,
   enabled,
   session,
   ledger,
@@ -62,17 +68,22 @@ export function CashbookEditor({
 }: {
   action: CashbookAction;
   day: CashDay;
+  current?: CashRecord | null;
+  canWrite?: boolean;
   currency: string;
   enabled: readonly string[];
   session: WebSession;
   ledger: WebLedger;
   onClose: () => void;
-  onSaved: (saved: CashRecord) => void;
+  onSaved: (saved: CashRecord, sent: boolean, removed: boolean) => void;
   onConflict: () => void;
   onDenied: () => void;
 }) {
   const { lang } = useI18n();
   const c = workspaceCopy[lang];
+  const words = useTallyWords();
+  const [day] = useState(latest);
+  const [currency] = useState(shown);
   const cash = cashCopy[lang];
   const t = webCashCopy[lang];
   const exchange = action.kind === "exchange" ? action.previous : undefined;
@@ -95,14 +106,29 @@ export function CashbookEditor({
   const [opening, setOpening] = useState(inputText(count?.opening_minor));
   const [counted, setCounted] = useState(inputText(count?.counted_minor));
   const [error, setError] = useState("");
-  const [stale, setStale] = useState(false);
+  const [conflict, setStale] = useState(false);
+  const changed = (
+    (current !== undefined && current?.mutation_id !== action.previous?.mutation_id) ||
+    (action.kind === "count" && (shown !== currency || !sameCountBasis(day, latest)))
+  );
   // A lost answer may still have been saved. Send exactly the same record again.
   const [retry, setRetry] = useState<CashRecord | null>(null);
   const [busy, setBusy] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const request = useRef<AbortController | null>(null);
   const titleID = useId();
-  const editable = !busy && !retry && !stale;
+  const stale = conflict || (!retry && changed);
+  const editable = canWrite && !busy && !retry && !stale;
+  const question = exchange ? deleteExchangeQuestion(exchange)
+    : count?.counted_minor != null ? deleteCountQuestion(count.counted_minor, currency, day.date) : null;
+  const canDelete = action.kind === "exchange" ? action.canVoid : count?.counted_minor != null;
+  const permitted = canWrite && (!voiding || !!canDelete);
+  function keep() {
+    if (busy) return;
+    if (retry || (action.kind === "exchange" && action.void)) return onClose();
+    setVoiding(false);
+    setError("");
+  }
   const choices = [...new Set([first.from.currency, first.to.currency, ...enabled])].filter(
     Boolean,
   );
@@ -122,8 +148,6 @@ export function CashbookEditor({
   const title =
     action.kind === "count"
       ? cash.count
-      : voiding
-        ? cash.exchangeVoid
         : exchange
           ? t.editExchange
           : cash.exchange;
@@ -138,12 +162,13 @@ export function CashbookEditor({
   }, []);
 
   function draft(): CashRecord | string {
+    if (voiding && exchange) return cashChange({ ...exchange, voided: true }, exchange.id, current?.revision ?? exchange.revision);
     if (action.kind === "count") {
-      if (openingMinor === undefined || countedMinor === undefined) return cash.invalid;
+      if (openingMinor === undefined || (!voiding && countedMinor === undefined)) return cash.invalid;
       return cashChange(
-        { kind: "day", opening_minor: openingMinor, counted_minor: countedMinor },
+        { kind: "day", opening_minor: openingMinor, counted_minor: voiding ? null : countedMinor ?? null },
         cashDayId(currency, day.date),
-        count?.revision,
+        current?.revision ?? count?.revision,
       );
     }
     if (!validTransactionDate(date)) return transactionsCopy[lang].invalidDate;
@@ -159,21 +184,30 @@ export function CashbookEditor({
         to_currency: to.currency,
         from_minor,
         to_minor,
-        note: voiding ? (exchange?.note ?? "") : note.trim(),
-        voided: voiding,
+        note: note.trim(),
+        voided: false,
       },
       exchange?.id,
-      exchange?.revision,
+      current?.revision ?? exchange?.revision,
     );
     // The server reads at most 2 KB. Persian text takes two bytes a letter.
     return new TextEncoder().encode(JSON.stringify(record)).length > 1900 ? t.shortenNote : record;
   }
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (request.current || stale) return;
+  async function submit(event?: FormEvent) {
+    event?.preventDefault();
+    if (request.current || stale || !permitted) return;
+    if (!voiding && !retry && count?.counted_minor != null && countedMinor === null) {
+      setVoiding(true);
+      return;
+    }
     setError("");
-    const change = retry ?? draft();
+    let change;
+    try {
+      change = retry ?? draft();
+    } catch {
+      return setError(cash.invalid);
+    }
     if (typeof change === "string") return setError(change);
     const controller = new AbortController();
     request.current = controller;
@@ -181,7 +215,7 @@ export function CashbookEditor({
     try {
       const place = { session, ledger, signal: controller.signal };
       const saved = await saveCash(place, change, action.previous);
-      if (!controller.signal.aborted) onSaved(saved);
+      if (!controller.signal.aborted) onSaved(saved, saved.revision > change.revision, voiding);
     } catch (cause) {
       if (controller.signal.aborted) return;
       const status = cause instanceof WebApiError ? cause.status : 0;
@@ -225,7 +259,7 @@ export function CashbookEditor({
             maxLength={24}
             placeholder="0.00"
             value={value.amount}
-            onChange={(event) => change({ ...value, amount: event.target.value })}
+            onChange={(event) => change({ ...value, amount: asciiDigits(event.target.value) })}
           />
           <SelectField
             dir="ltr"
@@ -262,7 +296,7 @@ export function CashbookEditor({
           placeholder="0.00"
           value={value}
           aria-invalid={countValue(value) === undefined}
-          onChange={(event) => change(event.target.value)}
+          onChange={(event) => change(asciiDigits(event.target.value))}
         />
         <small>{hint}</small>
       </label>
@@ -276,9 +310,21 @@ export function CashbookEditor({
       aria-labelledby={titleID}
       onCancel={(event) => {
         event.preventDefault();
-        if (!request.current) onClose();
+        if (!request.current) voiding ? keep() : onClose();
       }}
     >
+      {voiding && question ? (
+        <QuestionStep
+          question={question}
+          words={words}
+          titleId={titleID}
+          busy={busy}
+          error={stale ? t.conflict : !permitted ? c.forbidden : error}
+          onKeep={keep}
+          onConfirm={() => void submit()}
+          disabled={stale || !permitted || (!!count && openingMinor === undefined)}
+        />
+      ) : (
       <form onSubmit={(event) => void submit(event)}>
         <div className="workspace-dialog-heading">
           <div>
@@ -299,16 +345,7 @@ export function CashbookEditor({
             <Icon name="close" />
           </button>
         </div>
-        {voiding && exchange ? (
-          <>
-            <p className="cash-exchange-pair">
-              {amount(BigInt(exchange.from_minor), exchange.from_currency)}
-              <Icon name="transactions" />
-              {amount(BigInt(exchange.to_minor), exchange.to_currency)}
-            </p>
-            <p className="workspace-dialog-description">{cash.exchangeVoidConfirm}</p>
-          </>
-        ) : action.kind === "exchange" ? (
+        {action.kind === "exchange" ? (
           <fieldset disabled={!editable}>
             <p className="workspace-dialog-description">{cash.exchangeHelp}</p>
             {exchangeField(cash.exchangeGiven, from, to, setFrom, !exchange)}
@@ -411,25 +448,20 @@ export function CashbookEditor({
             </dl>
           </fieldset>
         )}
-        {error && (
+        {(stale || !canWrite || error) && (
           <p className="workspace-form-error" role="alert">
-            {error}
+            {stale ? t.conflict : !canWrite ? c.forbidden : error}
           </p>
         )}
         <div className="workspace-dialog-footer">
-          {action.kind === "exchange" && action.canVoid && !voiding && editable && (
+          {canDelete && (
             <button
-              key="void"
               type="button"
-              className="workspace-button collapsible footer-remove"
-              title={cash.exchangeVoid}
-              onClick={() => {
-                setVoiding(true);
-                setError("");
-              }}
+              className="workspace-button footer-remove"
+              disabled={!editable || (!!count && openingMinor === undefined)}
+              onClick={() => { setError(""); setVoiding(true); }}
             >
-              <Icon name="trash" />
-              <span className="workspace-button-text">{cash.exchangeVoid}</span>
+              <Icon name="trash" />{words.edit("delete")}
             </button>
           )}
           <button
@@ -443,16 +475,16 @@ export function CashbookEditor({
           </button>
           {!stale && (
             <button
-              key={voiding ? "confirm-void" : "save"}
               type="submit"
-              className={`workspace-button ${voiding ? "danger" : "primary"}`}
-              disabled={busy}
+              className="workspace-button primary"
+              disabled={busy || !canWrite}
             >
-              {busy ? c.saving : retry ? c.retry : voiding ? cash.exchangeVoid : c.save}
+              {busy ? c.saving : retry ? c.retry : c.save}
             </button>
           )}
         </div>
       </form>
+      )}
     </dialog>
   );
 }

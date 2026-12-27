@@ -19,10 +19,11 @@ import { SelectField } from "../../components/ui/select-field";
 import { useToast } from "../../components/Toast";
 import { useI18n, type Lang } from "../../lib/i18n";
 import { isSameWebSession, WebApiError, type WebSession } from "../../lib/web-auth";
-import { leaveWeb, UnsentWorkError } from "../../lib/web-store";
+import { leaveWeb, UnsentWorkError, WebStoreUpgradeBlocked } from "../../lib/web-store";
 import { createWebActivity } from "../../lib/web-activity";
 import type { WebProfile } from "../../lib/web-profile";
 import { createWebProfileFlow, type WebProfileFlow } from "../../lib/web-profile-flow";
+import { workspaceCopy } from "./copy";
 import { unsentWarning } from "./unsent-copy";
 import { webProfileCopy } from "./web-profile-copy";
 import { WebDiscoverySetting } from "./WebDiscoverySetting";
@@ -117,7 +118,13 @@ function ProfileAdmission({ children }: { children: ReactNode }) {
       await leaveWeb(agreed);
     } catch (cause) {
       if (cause instanceof UnsentWorkError) setLost(cause.count);
-      else toast.push(c.signOutError, "error");
+      else
+        toast.push(
+          cause instanceof WebStoreUpgradeBlocked
+            ? workspaceCopy[lang].closeOtherTab
+            : c.signOutError,
+          "error",
+        );
     } finally {
       setSigningOut(false);
     }

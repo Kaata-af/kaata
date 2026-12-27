@@ -7,12 +7,8 @@ import {
   createWebEntry,
   createWebPerson,
   createWebVault,
-  deleteWebEntry,
-  updateWebEntry,
-  updateWebPerson,
   saveTallyStock,
   WebStockError,
-  type WebEntry,
   type WebLedger,
   type WebPerson,
 } from "../../lib/web-ledger";
@@ -21,7 +17,7 @@ import { CurrencyPicker, EnabledCurrencies } from "./CurrencySettings";
 import { DateField } from "./DateField";
 import { EntryCalculator } from "./EntryCalculator";
 import { MetalWeight } from "./MetalWeight";
-import { isFineMetal, metalUnitLabel } from "../../lib/mobile-domain";
+import { isFineMetal, metalOf, metalUnitLabel } from "../../lib/mobile-domain";
 import { refreshWebProDisplays, WebProAccess } from "./WebPro";
 import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
 import { canClassifyReceipt, receiptForTally, type ReceiptMethod } from "../../lib/mobile-domain";
@@ -29,6 +25,7 @@ import { MediaPicker, useMediaDrafts } from "./TallyMedia";
 import { useStockPicker } from "./StockPicker";
 import { inventoryCopy } from "./inventory-copy";
 import { unsentCopy } from "./unsent-copy";
+import { TallyProblem } from "./tally-problem";
 import { AmountLabel, Icon } from "./WorkspaceUI";
 import type { WorkspaceCopy } from "./copy";
 import {
@@ -40,10 +37,10 @@ import {
   localTimeValue,
 } from "./model";
 
+/** Something new. What is there already is changed where it stands. */
 export type Modal =
-  | { kind: "person"; person?: WebPerson }
-  | { kind: "entry"; person: WebPerson; entry?: WebEntry; direction: "debt" | "payment" }
-  | { kind: "delete"; entry: WebEntry }
+  | { kind: "person" }
+  | { kind: "entry"; person: WebPerson; direction: "debt" | "payment" }
   | { kind: "vault" };
 
 export function WorkspaceModal({
@@ -57,7 +54,12 @@ export function WorkspaceModal({
   ledger: WebLedger | null;
   c: WorkspaceCopy;
   onClose: () => void;
-  onSaved: (result: { message: string; vaultID?: string; personID?: string }) => Promise<void>;
+  onSaved: (result: {
+    message: string;
+    vaultID?: string;
+    personID?: string;
+    entryID?: string;
+  }) => Promise<void>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
@@ -65,23 +67,20 @@ export function WorkspaceModal({
   const [confirmedID, setConfirmedID] = useState("");
   const submitting = useRef(false);
   const [error, setError] = useState("");
-  const initialPerson = modal.kind === "person" ? modal.person : undefined;
-  const entry = modal.kind === "entry" ? modal.entry : undefined;
-  const [name, setName] = useState(initialPerson?.name ?? "");
-  const [phone, setPhone] = useState(initialPerson?.phone_e164 ?? "");
-  const [amount, setAmount] = useState(entry ? String(entry.amount_afn) : "");
-  const [note, setNote] = useState(entry?.note ?? "");
-  const [method, setMethod] = useState<ReceiptMethod | null>(entry?.receipt_method ?? null);
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
+  const [method, setMethod] = useState<ReceiptMethod | null>(null);
   const [openedAt] = useState(Date.now);
-  const [date, setDate] = useState(localDateValue(entry?.created_at ?? openedAt));
-  const [time, setTime] = useState(localTimeValue(entry?.created_at ?? openedAt));
+  const [date, setDate] = useState(localDateValue(openedAt));
+  const [time, setTime] = useState(localTimeValue(openedAt));
   const [code, setCode] = useState(
-    entry?.currency ??
-      (modal.kind === "entry" && ledger
-        ? defaultPersonEntryCurrency(ledger, modal.person)
-        : modal.kind === "vault"
-          ? "AFN"
-          : ledger?.default_entry_currency || "AFN"),
+    modal.kind === "entry" && ledger
+      ? defaultPersonEntryCurrency(ledger, modal.person)
+      : modal.kind === "vault"
+        ? "AFN"
+        : ledger?.default_entry_currency || "AFN",
   );
   const [direction, setDirection] = useState(modal.kind === "entry" ? modal.direction : "debt");
   const [enabledCurrencies, setEnabledCurrencies] = useState([code]);
@@ -93,14 +92,13 @@ export function WorkspaceModal({
   const [stockError, setStockError] = useState<WebStockError | null>(null);
   const stock = useStockPicker({
     vaultID: modal.kind === "entry" && ledger && !limitedWebBook(ledger) ? ledger.vault_id : "",
-    source: { kind: "private", entryID: entry?.id },
+    source: { kind: "private" },
     direction: direction === "debt" ? "out" : "in",
     currency: code,
     amount,
     setAmount,
     disabled: busy || !!confirmedID,
-    autoSaleRate:
-      modal.kind === "entry" && !entry && direction === "debt" && date === localDateValue(),
+    autoSaleRate: modal.kind === "entry" && direction === "debt" && date === localDateValue(),
   });
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -118,21 +116,15 @@ export function WorkspaceModal({
   const title =
     modal.kind === "vault"
       ? c.createKaata
-      : modal.kind === "delete"
-        ? c.deleteTitle
-        : modal.kind === "person"
-          ? modal.person
-            ? c.editPerson
-            : c.newPerson
-          : entry
-            ? c.editEntry
-            : direction === "debt"
-              ? labels.outgoing
-              : labels.incoming;
+      : modal.kind === "person"
+        ? c.newPerson
+        : direction === "debt"
+          ? labels.outgoing
+          : labels.incoming;
 
   function dismiss() {
     if (submitting.current) return;
-    if (confirmedID) void onSaved({ message: c.saved });
+    if (confirmedID) void onSaved({ message: c.saved, entryID: confirmedID });
     else onClose();
   }
   async function submit(event: FormEvent) {
@@ -149,7 +141,7 @@ export function WorkspaceModal({
           setStockError(null);
         }
         if (!media.drafts.length || (await media.upload(confirmedID)))
-          await onSaved({ message: c.saved });
+          await onSaved({ message: c.saved, entryID: confirmedID });
       } else if (modal.kind === "vault") {
         if (!name.trim()) throw new Error(c.nameRequired);
         const id = await createWebVault({
@@ -164,16 +156,8 @@ export function WorkspaceModal({
         const normalized = asciiDigits(phone).replace(/[\s()-]/g, "");
         if (normalized && !/^\+[1-9]\d{6,14}$/.test(normalized)) throw new Error(c.phoneInvalid);
         const value = { name: name.trim(), phone_e164: normalized || null };
-        if (modal.person) {
-          await updateWebPerson(ledger, modal.person, value);
-          await onSaved({ message: c.saved });
-        } else {
-          const id = await createWebPerson(ledger, value);
-          await onSaved({ message: c.personCreated, personID: id });
-        }
-      } else if (modal.kind === "delete") {
-        await deleteWebEntry(ledger, modal.entry);
-        await onSaved({ message: c.deleted });
+        const id = await createWebPerson(ledger, value);
+        await onSaved({ message: c.personCreated, personID: id });
       } else {
         if (stock.invalid) return setError(t.invalid);
         const parsed = amountInput(amount);
@@ -181,10 +165,9 @@ export function WorkspaceModal({
         // The file itself stays with this page, so it cannot wait in the outbox.
         if (media.drafts.length && outboxEnabled() && (!navigator.onLine || outboxStopped()))
           return setError(unsentCopy[lang].media);
-        const occurred = entryTimestamp(date, openedAt, entry?.created_at, time);
+        const occurred = entryTimestamp(date, openedAt, undefined, time);
         if (occurred === null) throw new Error(c.dateInvalid);
-        // Preserve original timestamp when only amount/note changes.
-        const inventory = stock.link(date, !!entry && date === localDateValue(entry.created_at));
+        const inventory = stock.link(date, false);
         const value = {
           ...(inventory ? { inventory } : {}),
           type: direction as "debt" | "payment",
@@ -194,16 +177,15 @@ export function WorkspaceModal({
           receipt_method: receiptForTally(direction, code, !!stock.lines.length, method),
           occurred_at_ms: occurred,
         };
-        let id = entry?.id;
-        if (entry) await updateWebEntry(ledger, entry, value);
-        else {
-          id = await createWebEntry(ledger, modal.person, value);
-          if (media.drafts.length) {
-            setConfirmedID(id);
-            if (!(await media.upload(id))) return;
-          }
+        const id = await createWebEntry(ledger, modal.person, value);
+        if (media.drafts.length) {
+          setConfirmedID(id);
+          if (!(await media.upload(id))) return;
         }
-        await onSaved({ message: waitsForLimit(id!) ? unsentCopy[lang].limitWaits : c.saved });
+        await onSaved({
+          message: waitsForLimit(id) ? unsentCopy[lang].limitWaits : c.saved,
+          entryID: id,
+        });
       }
     } catch (cause) {
       if (cause instanceof WebStockError) {
@@ -249,177 +231,173 @@ export function WorkspaceModal({
             <Icon name="close" />
           </button>
         </div>
-        {modal.kind === "delete" ? (
-          <p className="workspace-dialog-description">{c.deleteText}</p>
-        ) : (
-          <fieldset disabled={busy || !!confirmedID}>
-            {(modal.kind === "vault" || modal.kind === "person") && (
-              <label>
-                {modal.kind === "vault" ? c.kaataName : c.name}
+        <fieldset disabled={busy || !!confirmedID}>
+          {(modal.kind === "vault" || modal.kind === "person") && (
+            <label>
+              {modal.kind === "vault" ? c.kaataName : c.name}
+              <input
+                autoFocus
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                maxLength={120}
+                required
+                autoComplete="off"
+              />
+            </label>
+          )}
+          {modal.kind === "person" && (
+            <label>
+              {c.phone}
+              <input
+                value={phone}
+                onChange={(event) => setPhone(event.target.value)}
+                maxLength={32}
+                type="tel"
+                dir="ltr"
+                autoComplete="off"
+                placeholder="+93"
+              />
+              <small>{c.phoneHintInput}</small>
+            </label>
+          )}
+          {modal.kind === "entry" && (
+            <>
+              <div className="workspace-direction-toggle">
+                <button
+                  type="button"
+                  aria-pressed={direction === "payment"}
+                  disabled={stock.locked}
+                  className={direction === "payment" ? "received" : ""}
+                  onClick={() => setDirection("payment")}
+                >
+                  <Icon name="down" /> {labels.incoming}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={direction === "debt"}
+                  disabled={stock.locked}
+                  className={direction === "debt" ? "gave" : ""}
+                  onClick={() => setDirection("debt")}
+                >
+                  <Icon name="up" /> {labels.outgoing}
+                </button>
+              </div>
+              <label className="workspace-entry-amount">
+                <AmountLabel currency={!chooseCurrency ? metalUnitLabel(code) : undefined}>
+                  {c.amount}
+                  {chooseCurrency && metalOf(code) && (
+                    <>
+                      {" "}
+                      · <bdi dir="ltr">{metalUnitLabel(code)}</bdi>
+                    </>
+                  )}
+                </AmountLabel>
                 <input
                   autoFocus
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  maxLength={120}
+                  inputMode="decimal"
+                  dir="ltr"
+                  value={amount}
+                  onChange={(event) => stock.manualAmount(event.target.value)}
+                  placeholder="0.00"
+                  maxLength={16}
                   required
                   autoComplete="off"
                 />
               </label>
-            )}
-            {modal.kind === "person" && (
-              <label>
-                {c.phone}
-                <input
-                  value={phone}
-                  onChange={(event) => setPhone(event.target.value)}
-                  maxLength={32}
-                  type="tel"
-                  dir="ltr"
-                  autoComplete="off"
-                  placeholder="+93"
-                />
-                <small>{c.phoneHintInput}</small>
-              </label>
-            )}
-            {modal.kind === "entry" && (
-              <>
-                <div className="workspace-direction-toggle">
-                  <button
-                    type="button"
-                    aria-pressed={direction === "payment"}
-                    disabled={stock.locked}
-                    className={direction === "payment" ? "received" : ""}
-                    onClick={() => setDirection("payment")}
-                  >
-                    <Icon name="down" /> {labels.incoming}
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={direction === "debt"}
-                    disabled={stock.locked}
-                    className={direction === "debt" ? "gave" : ""}
-                    onClick={() => setDirection("debt")}
-                  >
-                    <Icon name="up" /> {labels.outgoing}
-                  </button>
-                </div>
-                <label className="workspace-entry-amount">
-                  <AmountLabel currency={!chooseCurrency ? metalUnitLabel(code) : undefined}>
-                    {c.amount}
-                    {chooseCurrency && isFineMetal(code) && (
-                      <>
-                        {" "}
-                        · <bdi dir="ltr">{metalUnitLabel(code)}</bdi>
-                      </>
-                    )}
-                  </AmountLabel>
-                  <input
-                    autoFocus
-                    inputMode="decimal"
-                    dir="ltr"
-                    value={amount}
-                    onChange={(event) => stock.manualAmount(event.target.value)}
-                    placeholder="0.00"
-                    maxLength={16}
-                    required
-                    autoComplete="off"
-                  />
-                </label>
-                <EntryCalculator
-                  amount={amount}
-                  onApply={stock.manualAmount}
-                  disabled={busy}
-                  currency={code}
-                />
-              </>
-            )}
-            {(modal.kind === "vault" || (modal.kind === "entry" && chooseCurrency)) && (
-              <CurrencyPicker
-                label={c.currency}
-                value={code}
-                codes={modal.kind === "vault" ? undefined : currencies}
-                disabled={busy || stock.locked || !!confirmedID}
-                onChange={(next) => {
-                  if (modal.kind === "vault") {
-                    if (!enabledCurrencies.includes(next) && enabledCurrencies.length >= 64) return;
-                    setEnabledCurrencies((current) =>
-                      current.includes(next) ? current : [...current, next],
-                    );
-                  }
-                  if (
-                    modal.kind === "entry" &&
-                    code !== next &&
-                    (isFineMetal(code) || isFineMetal(next))
-                  ) {
-                    stock.manualAmount("");
-                  }
-                  setCode(next);
-                }}
-              />
-            )}
-            {modal.kind === "vault" && (
-              <EnabledCurrencies
-                value={enabledCurrencies}
-                defaultCurrency={code}
-                onChange={setEnabledCurrencies}
+              <EntryCalculator
+                amount={amount}
+                onApply={stock.manualAmount}
                 disabled={busy}
+                currency={code}
               />
-            )}
-            {modal.kind === "entry" && (
-              <>
-                {gold && (
-                  <MetalWeight
-                    key={code}
-                    code={code}
-                    amount={amount}
-                    disabled={busy || stock.checkingLink || !!confirmedID}
-                    onApply={stock.manualAmount}
+            </>
+          )}
+          {(modal.kind === "vault" || (modal.kind === "entry" && chooseCurrency)) && (
+            <CurrencyPicker
+              label={c.currency}
+              value={code}
+              codes={modal.kind === "vault" ? undefined : currencies}
+              disabled={busy || stock.locked || !!confirmedID}
+              onChange={(next) => {
+                if (modal.kind === "vault") {
+                  if (!enabledCurrencies.includes(next) && enabledCurrencies.length >= 64) return;
+                  setEnabledCurrencies((current) =>
+                    current.includes(next) ? current : [...current, next],
+                  );
+                }
+                if (
+                  modal.kind === "entry" &&
+                  code !== next &&
+                  (isFineMetal(code) || isFineMetal(next))
+                ) {
+                  stock.manualAmount("");
+                }
+                setCode(next);
+              }}
+            />
+          )}
+          {modal.kind === "vault" && (
+            <EnabledCurrencies
+              value={enabledCurrencies}
+              defaultCurrency={code}
+              onChange={setEnabledCurrencies}
+              disabled={busy}
+            />
+          )}
+          {modal.kind === "entry" && (
+            <>
+              {gold && (
+                <MetalWeight
+                  key={code}
+                  code={code}
+                  amount={amount}
+                  disabled={busy || stock.checkingLink || !!confirmedID}
+                  onApply={stock.manualAmount}
+                />
+              )}
+              {!stock.checkingLink &&
+                canClassifyReceipt(direction, code, !!stock.lines.length) && (
+                  <ReceiptMethodPicker
+                    value={method}
+                    onChange={setMethod}
+                    disabled={busy || !!confirmedID}
                   />
                 )}
-                {!stock.checkingLink &&
-                  canClassifyReceipt(direction, code, !!stock.lines.length) && (
-                    <ReceiptMethodPicker
-                      value={method}
-                      onChange={setMethod}
-                      disabled={busy || !!confirmedID}
-                    />
-                  )}
-                {stock.picker}
-                <div className="workspace-entry-date">
-                  <DateField
-                    label={c.date}
-                    required
-                    disabled={stock.checkingLink}
-                    min="1970-01-01"
-                    max={localDateValue()}
-                    value={date}
-                    onChange={setDate}
-                  />
-                  <label>
-                    {c.time}
-                    <input
-                      type="time"
-                      value={time}
-                      onChange={(event) => setTime(event.target.value)}
-                      required
-                      dir="ltr"
-                    />
-                  </label>
-                </div>
+              {stock.picker}
+              <div className="workspace-entry-date">
+                <DateField
+                  label={c.date}
+                  required
+                  disabled={stock.checkingLink}
+                  min="1970-01-01"
+                  max={localDateValue()}
+                  value={date}
+                  onChange={setDate}
+                />
                 <label>
-                  {c.note}
-                  <textarea
-                    value={note}
-                    onChange={(event) => setNote(event.target.value)}
-                    rows={2}
-                    maxLength={500}
+                  {c.time}
+                  <input
+                    type="time"
+                    value={time}
+                    onChange={(event) => setTime(event.target.value)}
+                    required
+                    dir="ltr"
                   />
                 </label>
-                {!entry && <MediaPicker media={media} disabled={busy} retryOnly={!!confirmedID} />}
-              </>
-            )}
-          </fieldset>
-        )}
+              </div>
+              <label>
+                {c.note}
+                <textarea
+                  value={note}
+                  onChange={(event) => setNote(event.target.value)}
+                  rows={2}
+                  maxLength={500}
+                />
+              </label>
+              <MediaPicker media={media} disabled={busy} retryOnly={!!confirmedID} />
+            </>
+          )}
+        </fieldset>
         {confirmedID && !busy && (
           <p role="status" className="workspace-dialog-description">
             {stockError ? (stockError.retryable ? t.partial : t.failedLink) : media.c.savedPartial}
@@ -436,7 +414,7 @@ export function WorkspaceModal({
           </button>
           <button
             type="submit"
-            className={`workspace-button ${modal.kind === "delete" ? "danger" : "primary"}`}
+            className="workspace-button primary"
             disabled={
               busy ||
               media.busy ||
@@ -450,11 +428,9 @@ export function WorkspaceModal({
                 ? stockError?.retryable
                   ? c.retry
                   : media.c.retry
-                : modal.kind === "delete"
-                  ? c.deleteConfirm
-                  : modal.kind === "vault"
-                    ? c.create
-                    : c.save}
+                : modal.kind === "vault"
+                  ? c.create
+                  : c.save}
           </button>
         </div>
       </form>
@@ -463,6 +439,7 @@ export function WorkspaceModal({
 }
 
 export function mutationError(error: unknown, c: WorkspaceCopy): string {
+  if (error instanceof TallyProblem) return error.message;
   const code =
     error && typeof error === "object"
       ? "code" in error
@@ -479,6 +456,7 @@ export function mutationError(error: unknown, c: WorkspaceCopy): string {
   if (/credit/.test(code)) return c.credit;
   if (/pending/.test(code)) return c.pending;
   if (/permission|insufficient_role/.test(code)) return c.forbidden;
+  if (code === "close_other_tab") return c.closeOtherTab;
   if (/secure_storage|browser/.test(code)) return c.crypto;
   if (code === "duplicate_phone") return c.duplicatePhone;
   if (code === "self_phone") return c.selfPhone;

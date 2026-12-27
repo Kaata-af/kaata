@@ -65,11 +65,7 @@ export function CombinedNote({ total }: { total: CombinedTotal }) {
               : without.map((code, place) => (
                   <Fragment key={index + code}>
                     {place > 0 && (lang === "en" ? ", " : "، ")}
-                    <bdi>
-                      {isMetal(code)
-                        ? getCurrencyNameForLocale(code, lang).replace(/ \(.*\)$/, "")
-                        : code}
-                    </bdi>
+                    <bdi>{isMetal(code) ? getCurrencyNameForLocale(code, lang) : code}</bdi>
                   </Fragment>
                 )),
           )}

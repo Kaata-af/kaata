@@ -13,6 +13,7 @@ import {
 } from "../../lib/web-product-photo";
 import {
   formatQuantity,
+  metalUnitLabel,
   parseQuantity,
   type InventoryRecord,
   type Movement,
@@ -23,12 +24,16 @@ import { DateField } from "./DateField";
 import { inventoryCopy } from "./inventory-copy";
 import { transactionsCopy } from "./transactions-copy";
 import { priceText, unitPrice } from "./inventory-list";
-import { localDateValue } from "./model";
+import { asciiDigits, localDateValue } from "./model";
 import { AmountLabel, Icon } from "./WorkspaceUI";
 import { ProductPhoto } from "./ProductPhoto";
 import { tallyMediaCopy } from "./tally-media-copy";
 import { notKept, unsentCopy } from "./unsent-copy";
-import { UnsentMark } from "./UnsentWork";
+import { StockHistory, type StockLinks } from "./StockHistory";
+import { undoInventoryAdjustment } from "../../lib/web-inventory-undo";
+import { removeProductQuestion, undoAdjustQuestion } from "./book-questions";
+import { QuestionStep } from "./QuestionStep";
+import { useTallyWords } from "./tally-words";
 import { refreshWebProDisplays } from "./WebPro";
 
 export type ProductEditor =
@@ -49,7 +54,8 @@ export function InventoryDialog({
   onSaved,
   onClose,
   onRefresh,
-}: {
+  ...links
+}: StockLinks & {
   editor: ProductEditor;
   current?: Product;
   ledger: WebLedger;
@@ -61,7 +67,7 @@ export function InventoryDialog({
   canWrite: boolean;
   enabled: string[];
   movements: Movement[];
-  onSaved: (record: InventoryRecord, photoPending?: boolean) => void;
+  onSaved: (record: InventoryRecord, photoPending?: boolean, sent?: boolean) => void;
   onClose: () => void;
   onRefresh: () => void;
 }) {
@@ -84,7 +90,11 @@ export function InventoryDialog({
   const [price, setPrice] = useState(priceText(product?.price_minor ?? 0));
   const [opening, setOpening] = useState(formatQuantity(product?.opening_milli ?? 0));
   const [low, setLow] = useState(formatQuantity(product?.low_milli ?? 0));
-  const [archived, setArchived] = useState(product?.archived ?? false);
+  const words = useTallyWords();
+  const [removing, setRemoving] = useState(false);
+  const [undo, setUndo] = useState<{ m: Movement; revision: number; after: number }>();
+  const [undone, setUndone] = useState<ReadonlySet<string>>(new Set());
+  const archived = product?.archived ?? false;
   const [reason, setReason] = useState("");
   const [amount, setAmount] = useState("");
   const [date, setDate] = useState(localDateValue());
@@ -165,12 +175,53 @@ export function InventoryDialog({
       current?.revision ?? 0,
     );
   }
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  async function reverse() {
+    if (!undo || !current || disabled || sending.current || !links.stock || !links.permissions) return;
+    if (current.on_hand_milli - undo.m.delta_milli !== undo.after)
+      return setError(words.edit("changedSince"));
+    if (!online) return setError(words.edit("needsInternet"));
+    const controller = new AbortController();
+    sending.current = controller;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await undoInventoryAdjustment(session, vaultID, undo.m.id, undo.revision, {
+        signal: controller.signal,
+        snapshot: { rows: links.stock.values(), permissions: links.permissions,
+          supportsAdjustmentUndo: !!links.supportsUndo },
+      });
+      if (controller.signal.aborted || !isSameWebSession(getWebSession(), session)) return;
+      if (result.ok || result.reason === "already_undone") {
+        setUndone((ids) => new Set(ids).add(undo.m.id));
+        setUndo(undefined);
+      } else {
+        setError(result.reason === "negative_stock" ? words.edit("undoAdjustShort")
+          : result.reason === "pending" ? words.edit("undoAdjustLater")
+          : result.reason === "forbidden" ? c.forbidden
+          : result.reason === "pro_required" ? c.goldRequired
+          : result.reason === "changed" ? words.edit("changedSince") : words.edit("failed"));
+      }
+      onRefresh();
+    } finally {
+      sending.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+  function keep() {
+    if (busy) return;
+    if (retry) return onClose();
+    setRemoving(false);
+    setUndo(undefined);
+    setError("");
+  }
+  async function submit(event?: FormEvent, listOnly = false) {
+    event?.preventDefault();
     if (disabled || sending.current || history) return;
     let submission: InventorySubmission;
     try {
-      submission = retry ?? { change: build(), photo };
+      submission = retry ?? (listOnly && current
+        ? { change: inventoryChange({ ...current, archived: !current.archived }, current.id, current.revision), photo: null }
+        : { change: build(), photo });
     } catch {
       setError(t.invalid);
       return;
@@ -197,7 +248,7 @@ export function InventoryDialog({
         setPhotoConflict(changed);
         setError(changed ? t.photoChanged : t.photoPartial);
         onSaved(result.record, true);
-      } else onSaved(result.record);
+      } else onSaved(result.record, false, result.record.revision > submission.change.base_revision);
     } catch (cause) {
       if (controller.signal.aborted) return;
       const unkept = notKept(cause, lang);
@@ -230,13 +281,28 @@ export function InventoryDialog({
     <dialog
       ref={dialog}
       className="workspace-dialog inventory-dialog"
-      aria-labelledby="inventory-title"
+      aria-labelledby={removing || undo ? "inventory-question" : "inventory-title"}
       onCancel={(event) => {
         event.preventDefault();
-        if (!busy) onClose();
+        if (!busy) removing || undo ? keep() : onClose();
       }}
     >
-      <form onSubmit={submit}>
+      {(removing || undo) && product && (
+        <QuestionStep
+          titleId="inventory-question"
+          words={words}
+          question={undo ? undoAdjustQuestion(
+            formatQuantity(undo.m.delta_milli) + " " + product.unit,
+            formatQuantity(undo.after) + " " + product.unit, undo.m.date, undo.m.note,
+          ) : removeProductQuestion(product)}
+          error={stale ? t.conflict : !canWrite ? c.forbidden : error}
+          disabled={disabled}
+          busy={busy}
+          onKeep={keep}
+          onConfirm={() => undo ? void reverse() : void submit(undefined, true)}
+        />
+      )}
+      <form hidden={!!undo || removing} onSubmit={submit}>
         <div className="workspace-dialog-heading">
           <h2 id="inventory-title">{title}</h2>
           <button
@@ -279,24 +345,14 @@ export function InventoryDialog({
         {history ? (
           <>
             <p className="workspace-dialog-description">{t.historyHint}</p>
-            <ul className="inventory-history">
-              {movements.slice(0, limit).map((m) => (
-                <li key={m.kind + ":" + m.id}>
-                  <div>
-                    <strong>
-                      {m.kind === "sale" || m.kind === "purchase" ? tc[m.kind] : t[m.kind]}
-                    </strong>
-                    {m.date && <time dir="ltr">{m.date}</time>}
-                    <UnsentMark id={m.id} />
-                    {m.note && <p dir="auto">{m.note}</p>}
-                  </div>
-                  <strong dir="ltr">
-                    {m.delta_milli > 0 ? "+" : ""}
-                    {formatQuantity(m.delta_milli)}
-                  </strong>
-                </li>
-              ))}
-            </ul>
+            {current && (
+              <StockHistory ledger={ledger} session={session} product={current} links={links}
+                movements={movements.slice(0, limit)} canWrite={canWrite} undone={undone}
+                onAsk={(m, revision) => {
+                  setError("");
+                  setUndo({ m, revision, after: current.on_hand_milli - m.delta_milli });
+                }} />
+            )}
             {!movements.length && <p>{t.noMovements}</p>}
             {movements.length > limit && (
               <button
@@ -339,7 +395,7 @@ export function InventoryDialog({
                       maxLength={16}
                       dir="ltr"
                       value={amount}
-                      onChange={(e) => setAmount(e.target.value)}
+                      onChange={(e) => setAmount(asciiDigits(e.target.value))}
                     />
                   </label>
                   <DateField
@@ -488,12 +544,17 @@ export function InventoryDialog({
                             setCost("");
                           }
                         }}
-                        options={currencies.map((value) => ({ value, label: value }))}
+                        options={currencies.map((value) => ({
+                          value,
+                          label: metalUnitLabel(value, lang),
+                        }))}
                       />
                     </label>
                   )}
                   <label>
-                    <AmountLabel currency={chooseCurrency ? undefined : currency}>
+                    <AmountLabel
+                      currency={chooseCurrency ? undefined : metalUnitLabel(currency, lang)}
+                    >
                       {t.price}
                     </AmountLabel>
                     <input
@@ -502,11 +563,13 @@ export function InventoryDialog({
                       maxLength={18}
                       dir="ltr"
                       value={price}
-                      onChange={(e) => setPrice(e.target.value)}
+                      onChange={(e) => setPrice(asciiDigits(e.target.value))}
                     />
                   </label>
                   <label>
-                    <AmountLabel currency={chooseCurrency ? undefined : currency}>
+                    <AmountLabel
+                      currency={chooseCurrency ? undefined : metalUnitLabel(currency, lang)}
+                    >
                       {t.cost}
                     </AmountLabel>
                     <input
@@ -515,7 +578,7 @@ export function InventoryDialog({
                       maxLength={18}
                       dir="ltr"
                       value={cost}
-                      onChange={(e) => setCost(e.target.value)}
+                      onChange={(e) => setCost(asciiDigits(e.target.value))}
                     />
                   </label>
                   <label>
@@ -527,7 +590,7 @@ export function InventoryDialog({
                       maxLength={16}
                       dir="ltr"
                       value={opening}
-                      onChange={(e) => setOpening(e.target.value)}
+                      onChange={(e) => setOpening(asciiDigits(e.target.value))}
                     />
                   </label>
                   <label>
@@ -538,25 +601,10 @@ export function InventoryDialog({
                       maxLength={16}
                       dir="ltr"
                       value={low}
-                      onChange={(e) => setLow(e.target.value)}
+                      onChange={(e) => setLow(asciiDigits(e.target.value))}
                     />
                   </label>
                 </div>
-                {product && (
-                  <div className="inventory-archive">
-                    <label className="inventory-check">
-                      <input
-                        type="checkbox"
-                        checked={archived !== product.archived}
-                        onChange={(e) =>
-                          setArchived(e.target.checked ? !product.archived : product.archived)
-                        }
-                      />
-                      {product.archived ? t.restore : t.archive}
-                    </label>
-                    {!product.archived && <small>{t.archiveHint}</small>}
-                  </div>
-                )}
               </>
             )}
           </fieldset>
@@ -567,6 +615,17 @@ export function InventoryDialog({
           </p>
         )}
         <div className="workspace-dialog-footer">
+          {action === "edit" && product && (
+            <button type="button" className="workspace-button" disabled={locked}
+              onClick={() => {
+                setError("");
+                if (archived) void submit(undefined, true);
+                else setRemoving(true);
+              }}>
+              <Icon name={archived ? "undo" : "trash"} />
+              {words.edit(archived ? "bringBack" : "removeFromList")}
+            </button>
+          )}
           <button type="button" className="workspace-button" onClick={onClose} disabled={busy}>
             {history || stale || pendingPhoto ? c.close : c.cancel}
           </button>

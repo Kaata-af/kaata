@@ -1,18 +1,32 @@
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import { Fragment, useContext, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useToast } from "../../components/Toast";
 import { SelectField } from "../../components/ui/select-field";
 import { formatBillDate } from "../../lib/customer-dates";
 import { useI18n } from "../../lib/i18n";
-import { billNumber, cashCopy, hawalaCopy, profitOf } from "../../lib/mobile-domain";
+import {
+  billBookCopy,
+  billNumber,
+  cashCopy,
+  editCopy,
+  hawalaCopy,
+  isMetal,
+  metalUnitLabel,
+  profitOf,
+} from "../../lib/mobile-domain";
 import { workspacePath, type WorkspaceProduct } from "../../lib/web-routes";
-import { inventoryCopy } from "./inventory-copy";
 import type { WebSession } from "../../lib/web-auth";
-import type { WebLedger, WebVault } from "../../lib/web-ledger";
+import type { WebLedger, WebPerson, WebVault } from "../../lib/web-ledger";
 import { transactionAccess, transactionKinds, type Transaction } from "../../lib/web-transactions";
+import { openPage } from "./back-stack";
 import { BalanceCard, OtherCurrencies } from "./BalanceOverview";
+import { isBill, linesFixed } from "./bill-form";
+import { BillDialog } from "./BillDialog";
+import { deleteTransactionQuestion } from "./book-questions";
+import { keepFocusNear } from "./BookLine";
 import { Cashbook, type CashPlace } from "./Cashbook";
+import { ConfirmDelete } from "./ConfirmDelete";
 import { DateField } from "./DateField";
 import { FilterChip, FilterMenu, ListFooter, SearchField } from "./ListToolbar";
 import { MenuChoices } from "./MenuSheet";
@@ -21,18 +35,25 @@ import { ReportLoading } from "./ReportControls";
 import { workspaceCopy } from "./copy";
 import { localDateValue, money } from "./model";
 import { useMediaHistory } from "./TallyMedia";
-import { TransactionDialog, type TransactionEditor } from "./TransactionDialog";
+import { useTallyWords, type QuestionWords } from "./tally-words";
+import {
+  TransactionDialog,
+  type TransactionEditor,
+  type TransactionFormProps,
+} from "./TransactionDialog";
+import { TransactionLine } from "./TransactionLine";
 import { HawalaCash } from "./HawalaCash";
 import { unsentCopy } from "./unsent-copy";
-import { UnsentMark, UnsentRows } from "./UnsentWork";
+import { UnsentRows } from "./UnsentWork";
 import { useCatalogCosts } from "./use-catalog-costs";
 import { useFeed } from "./use-feed";
 import { useHawalaRows } from "./useHawalaRows";
+import { deletedText, useTransactionRemoval } from "./use-transaction-removal";
+import { GoldLink, WebProAccess } from "./WebPro";
 import { transactionsCopy } from "./transactions-copy";
 import {
   allTransactions,
   hawalaIncomeRows,
-  incoming,
   lacksCosts,
   transactionCSV,
   transactionsInView,
@@ -46,10 +67,30 @@ const pageSize = 50;
 const NO_PERMISSIONS: string[] = [];
 const NO_SALES: ReadonlyMap<string, Transaction> = new Map();
 
+export type OpenedTransaction = { id: string } | { bill: string };
+export type OpenTally = (tally: { id: string; relationship_id: string }) => void;
+
+function findOpened(opened: OpenedTransaction, records: ReadonlyMap<string, Transaction>) {
+  if ("id" in opened) {
+    const row = records.get(opened.id);
+    return row?.deleted ? undefined : row;
+  }
+  for (const row of records.values())
+    if (!row.deleted && row.bill && billNumber(row.id, row.bill) === opened.bill) return row;
+}
+/** The bill by its number, anything else by its day. */
+const filtersFor = (opened: OpenedTransaction, row?: Transaction): TransactionFilters => ({
+  ...allTransactions,
+  ...("bill" in opened
+    ? { query: opened.bill }
+    : row && { period: "custom", from: row.date, to: row.date }),
+});
+
 // The Daybook, the Cash book and the hawala cash read the same transactions and
 // hawalas, so one mounted component serves all three and none starts over.
 export function Transactions({
   page,
+  start,
   product,
   showHawala,
   showProducts,
@@ -60,10 +101,14 @@ export function Transactions({
   online,
   canWrite,
   onOpenHawala,
+  onOpenTally,
+  onBringBack,
   onLedgerChanged,
   refreshVersion,
 }: {
   page: "transactions" | "cashbook" | "hawalacash";
+  /** What was opened from another page, by its id or by the number of its bill. */
+  start?: OpenedTransaction;
   product: WorkspaceProduct;
   showHawala: boolean;
   showProducts: boolean;
@@ -74,6 +119,8 @@ export function Transactions({
   online: boolean;
   canWrite: boolean;
   onOpenHawala?: (id: string) => void;
+  onOpenTally?: OpenTally;
+  onBringBack?: (person: WebPerson) => void;
   // A sale can leave or remove a balance on a customer's account.
   onLedgerChanged: () => void;
   refreshVersion: number;
@@ -81,12 +128,20 @@ export function Transactions({
   const { lang } = useI18n();
   const c = workspaceCopy[lang];
   const t = transactionsCopy[lang];
+  const words = useTallyWords();
   const toast = useToast();
+  const navigate = useNavigate();
+  const gold = useContext(WebProAccess) === "active";
   const vaultID = ledger.vault_id;
   const isOwner = vault.role === "owner";
   const { visible } = transactionAccess(vault, NO_PERMISSIONS);
   const [editor, setEditor] = useState<TransactionEditor | null>(null);
-  const [filters, setFilters] = useState(allTransactions);
+  const [asked, setAsked] = useState<{ row: Transaction; text: QuestionWords } | null>(null);
+  const [filters, setFilters] = useState(() => (start ? filtersFor(start) : allTransactions));
+  const [openID, setOpenID] = useState("");
+  // It is shown as soon as the records are here.
+  const [wanted, setWanted] = useState(start);
+  const [arrived, setArrived] = useState("");
   const [selected, setSelected] = useState("");
   const [drawer, setDrawer] = useState<CashPlace>({ currency: ledger.default_entry_currency });
   const [limit, setLimit] = useState(pageSize);
@@ -97,10 +152,12 @@ export function Transactions({
     active: visible,
     onRefused: () => {
       setEditor(null);
+      setAsked(null);
       if (!isOwner) onDenied();
     },
   });
   const records = sales.rows ?? NO_SALES;
+  const remove = useTransactionRemoval({ session, ledger, words, onRefresh: sales.reload });
   const canReadCosts = sales.about?.canReadCosts ?? false;
   const access = transactionAccess(vault, sales.about?.permissions ?? NO_PERMISSIONS);
   // This browser can keep a new entry until the server gets it.
@@ -169,11 +226,11 @@ export function Transactions({
           }),
     [daybook, used, currency, filters, today, lang, canReadCosts, catalog, waiting],
   );
-  const hasActions = access.amend || access.delete;
   const filtered = !!(filters.query || filters.kind || filters.period !== "all");
   // Itemized sales have their own permissions and files, independent of any
   // linked debt. Never look up a bill using the customer's tally ID.
-  const visibleRows = view?.rows.slice(0, limit) ?? [];
+  const openAt = view && openID ? view.rows.findIndex((row) => row.id === openID) : -1;
+  const visibleRows = view?.rows.slice(0, Math.max(limit, openAt + 1)) ?? [];
   const unsent = useContext(UnsentRows);
   const media = useMediaHistory(
     vaultID,
@@ -187,6 +244,8 @@ export function Transactions({
   );
 
   function updateFilters(changes: Partial<TransactionFilters>) {
+    setWanted(undefined);
+    setArrived("");
     setFilters((old) => ({ ...old, ...changes }));
     setLimit(pageSize);
   }
@@ -194,19 +253,45 @@ export function Transactions({
     setSelected(code);
     setLimit(pageSize);
   }
-  function saved(row: Transaction) {
+  const found = wanted && findOpened(wanted, records);
+  if (found) {
+    setWanted(undefined);
+    setSelected(found.currency);
+    setFilters(filtersFor(wanted, found));
+    setLimit(pageSize);
+    setOpenID(found.id);
+    setArrived(found.id);
+  }
+  function openTransaction(opened: OpenedTransaction) {
+    updateFilters(filtersFor(opened));
+    setWanted(opened);
+    openPage(navigate, workspacePath("transactions", product));
+  }
+  function saved(row: Transaction, sent: boolean) {
     sales.merge([row]);
     setEditor(null);
-    if (!row.deleted) {
-      setSelected(row.currency);
-      setDrawer({ date: row.date === today ? undefined : row.date, currency: row.currency });
-      if (!transactionsInView([row], row.currency, filters, today, lang)?.rows.length)
-        updateFilters(allTransactions);
-    }
-    toast.push(row.deleted ? c.deleted : c.saved, "success");
+    setSelected(row.currency);
+    setDrawer({ date: row.date === today ? undefined : row.date, currency: row.currency });
+    if (!transactionsInView([row], row.currency, filters, today, lang)?.rows.length)
+      updateFilters(allTransactions);
+    toast.push(sent ? c.saved : editCopy[lang].savedLater, "success");
     sales.reload();
-    if (row.bill?.entry_id) onLedgerChanged();
+    if (row.bill || records.get(row.id)?.bill) onLedgerChanged();
   }
+  function deleted(row: Transaction, sent: boolean) {
+    keepFocusNear(row.id);
+    sales.merge([row]);
+    setEditor(null);
+    setOpenID("");
+    const again = sent && access.create && isBill(row) && !linesFixed(row) && !isMetal(row.currency);
+    toast.push(deletedText(row, sent, words), "success", again ? {
+      label: words.edit("recordAgain"),
+      run: () => setEditor((current) => current ?? { action: "amend", row }),
+    } : undefined);
+    sales.reload();
+    if (row.bill || records.get(row.id)?.bill) onLedgerChanged();
+  }
+  const ask = (row: Transaction) => setAsked({ row, text: deleteTransactionQuestion(row, words) });
   function download() {
     if (!complete || !view?.rows.length) return;
     const url = URL.createObjectURL(
@@ -247,26 +332,63 @@ export function Transactions({
       {showHawala && (hasHawalas || cash) && tab("hawalacash", t.hawalaCash, listed)}
     </nav>
   );
-  const dialog = editor && (
-    <TransactionDialog
-      key={editor.action + (editor.row?.id ?? "")}
-      editor={editor}
-      ledger={ledger}
-      session={session}
-      canWrite={canWrite && connected && access[editor.action]}
-      defaultCurrency={enabled.includes(currency) ? currency : ledger.default_entry_currency}
-      enabled={enabled}
-      categories={categories}
-      records={records}
-      onClose={() => setEditor(null)}
-      onSaved={saved}
-      onRefresh={sales.reload}
-      onDelete={
-        editor.action === "amend" && access.delete
-          ? () => setEditor({ action: "delete", row: editor.row })
-          : undefined
-      }
-    />
+  const form: Omit<TransactionFormProps, "canWrite"> = {
+    ledger,
+    session,
+    canDelete: writable && access.delete,
+    categories,
+    records,
+    onClose: () => setEditor(null),
+    onSaved: saved,
+    onDeleted: deleted,
+    onRefresh: sales.reload,
+  };
+  // The products of a deleted sale go back into the stock, and that belongs to Gold.
+  const needsGold = !gold && !!asked?.row.stock?.length;
+  const dialog = (
+    <>
+      {editor?.row && isBill(editor.row) ? (
+        <BillDialog
+          key={editor.row.id}
+          {...form}
+          row={editor.row}
+          canWrite={writable && (editor.row.deleted ? access.create : access.amend)}
+        />
+      ) : (
+        editor && (
+          <TransactionDialog
+            key={editor.action + (editor.row?.id ?? "")}
+            {...form}
+            editor={editor}
+            canWrite={writable && access[editor.action]}
+            defaultCurrency={enabled.includes(currency) ? currency : ledger.default_entry_currency}
+            enabled={enabled}
+          />
+        )
+      )}
+      {asked && (
+        <ConfirmDelete
+          title={asked.text.title}
+          body={asked.text.lines}
+          confirm={asked.text.confirm}
+          keep={asked.text.keep}
+          red={asked.text.red}
+          note={
+            !form.canDelete ? c.forbidden : needsGold && (
+              <>
+                {asked.row.bill ? billBookCopy[lang].deleteGold : c.goldRequired} <GoldLink />
+              </>
+            )
+          }
+          disabled={needsGold || !form.canDelete}
+          onConfirm={async () => {
+            const { row, saved: sent } = await remove(asked.row, records.get(asked.row.id));
+            deleted(row, sent);
+          }}
+          onClose={() => setAsked(null)}
+        />
+      )}
+    </>
   );
   if (page === "cashbook")
     return (
@@ -293,8 +415,13 @@ export function Transactions({
           }}
           tabs={tabs}
           onTransactionSaved={(row) => sales.merge([row])}
-          onEditTransaction={setEditor}
+          onAddTransaction={(preset) => setEditor({ action: "create", row: null, preset })}
+          onEditTransaction={(row) => setEditor({ action: "amend", row })}
+          onDeleteTransaction={ask}
+          onOpenBill={(id) => openTransaction({ id })}
           onOpenHawala={onOpenHawala}
+          onOpenTally={onOpenTally}
+          onBringBack={onBringBack}
           onDenied={onDenied}
         />
         {dialog}
@@ -448,7 +575,10 @@ export function Transactions({
                     value={currency}
                     dir="ltr"
                     onValueChange={pickCurrency}
-                    options={currencies.map((value) => ({ value, label: value }))}
+                    options={currencies.map((value) => ({
+                      value,
+                      label: metalUnitLabel(value, lang),
+                    }))}
                   />
                 )}
                 {filtered && (
@@ -500,7 +630,7 @@ export function Transactions({
                               <small className="transaction-commission">
                                 {t.includesCommission}{" "}
                                 <bdi dir="ltr">
-                                  {money(view.commission)} {currency}
+                                  {money(view.commission)} {metalUnitLabel(currency, lang)}
                                 </bdi>
                               </small>
                             )
@@ -550,15 +680,10 @@ export function Transactions({
                           aria-labelledby="transactions-heading"
                         >
                           {visibleRows.map((row, index) => {
-                            const linked = "hawalaId" in row;
-                            const side = incoming(row.kind) ? "collect" : "pay";
-                            const signed = side === "collect" ? "+" : "−";
-                            const amount =
-                              signed + money(BigInt(row.amount_minor)) + " " + row.currency;
-                            const label = [t[row.kind], row.date, amount].join(" · ");
-                            const about = [!linked && row.bill?.customer, row.category].filter(
-                              Boolean,
-                            );
+                            const hawala =
+                              "hawalaId" in row
+                                ? hawalas.find(({ id }) => id === row.hawalaId)
+                                : undefined;
                             return (
                               <Fragment key={row.id}>
                                 {row.date !== visibleRows[index - 1]?.date && (
@@ -569,95 +694,33 @@ export function Transactions({
                                     </time>
                                   </li>
                                 )}
-                                <li className="workspace-row">
-                                  <span
-                                    className="workspace-tile"
-                                    data-side={side}
-                                    aria-hidden="true"
-                                  >
-                                    <Icon name={side === "collect" ? "down" : "up"} />
-                                  </span>
-                                  <div className="transaction-title">
-                                    <strong>
-                                      {t[row.kind]}
-                                      <UnsentMark id={linked ? row.hawalaId : row.id} />
-                                    </strong>
-                                    {about.length > 0 && (
-                                      <span>
-                                        {about.map((part, at) => (
-                                          <bdi key={at}>{part}</bdi>
-                                        ))}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="transaction-note">
-                                    {linked && onOpenHawala ? (
-                                      <button
-                                        type="button"
-                                        className="hawala-ref"
-                                        aria-label={hawalaCopy[lang].viewHawala + " · " + row.note}
-                                        onClick={() => onOpenHawala(row.hawalaId)}
-                                      >
-                                        <bdi>
-                                          {/* "#1042" stays whole inside a right-to-left note. */}
-                                          {row.note.split(/(#\S+)/).map((part, at) =>
-                                            at % 2 ? (
-                                              <bdi key={at} dir="ltr">
-                                                {part}
-                                              </bdi>
-                                            ) : (
-                                              part
-                                            ),
-                                          )}
-                                        </bdi>
-                                      </button>
-                                    ) : (
-                                      row.note && <bdi>{row.note}</bdi>
-                                    )}
-                                    {!linked && (row.bill || !!row.stock?.length) && (
-                                      <span className="transaction-tags">
-                                        {row.bill && <bdi>#{billNumber(row.id, row.bill)}</bdi>}
-                                        {!!row.stock?.length && (
-                                          <span>
-                                            {inventoryCopy[lang].title} · {row.stock.length}
-                                          </span>
-                                        )}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="workspace-row-amount" data-side={side}>
-                                    <bdi dir="ltr">{amount}</bdi>
-                                  </div>
-                                  {!linked && (row.bill || hasActions) && (
-                                    <div className="workspace-row-tools">
-                                      {row.bill && media.button(row.id)}
-                                      {access.amend && (
-                                        <button
-                                          type="button"
-                                          className="workspace-icon-button"
-                                          disabled={!writable}
-                                          title={c.edit}
-                                          aria-label={c.edit + " · " + label}
-                                          onClick={() => setEditor({ action: "amend", row })}
-                                        >
-                                          <Icon name="edit" />
-                                        </button>
-                                      )}
-                                      {access.delete && (
-                                        <button
-                                          type="button"
-                                          className="workspace-icon-button"
-                                          disabled={!writable}
-                                          title={c.delete}
-                                          aria-label={c.delete + " · " + label}
-                                          onClick={() => setEditor({ action: "delete", row })}
-                                        >
-                                          <Icon name="trash" />
-                                        </button>
-                                      )}
-                                    </div>
-                                  )}
-                                </li>
+                                <TransactionLine
+                                  row={row}
+                                  words={words}
+                                  open={openID === row.id}
+                                  arrive={arrived === row.id}
+                                  unsent={unsent.has(row.id)}
+                                  may={access}
+                                  disabled={!writable}
+                                  photos={
+                                    !("hawalaId" in row) && row.bill
+                                      ? media.button(row.id)
+                                      : undefined
+                                  }
+                                  hawala={
+                                    hawala && {
+                                      number: hawala.number,
+                                      open: onOpenHawala && (() => onOpenHawala(hawala.id)),
+                                    }
+                                  }
+                                  onToggle={() => {
+                                    setWanted(undefined);
+                                    setArrived("");
+                                    setOpenID(openID === row.id ? "" : row.id);
+                                  }}
+                                  onEdit={(row) => setEditor({ action: "amend", row })}
+                                  onDelete={ask}
+                                />
                               </Fragment>
                             );
                           })}

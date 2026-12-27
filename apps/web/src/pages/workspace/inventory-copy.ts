@@ -32,7 +32,7 @@ const en = {
   low: "Low stock",
   out: "Out of stock",
   negative: "Negative stock",
-  archived: "Archived",
+  archived: "Removed from the list",
   archive: "Archive product",
   restore: "Restore product",
   archiveHint:
@@ -55,7 +55,7 @@ const en = {
   loading: "Loading inventory…",
   error: "Couldn’t load inventory. Refresh to try again.",
   conflict: "Inventory changed. Refresh and review before saving.",
-  duplicate: "This SKU is already in use. Check active and archived products.",
+  duplicate: "This SKU is already in use. Check active and removed products.",
   invalid:
     "Check quantities and prices. Use up to three decimals for quantities and two for prices.",
   select: "Add products",
@@ -120,7 +120,7 @@ export const inventoryCopy: Record<Lang, Copy> = {
     low: "موجودی کم",
     out: "تمام شده",
     negative: "موجودی منفی",
-    archived: "آرشیف",
+    archived: "حذف‌شده از فهرست",
     archive: "آرشیف جنس",
     restore: "بازگرداندن جنس",
     archiveHint: "این جنس از فروش و حساب‌های جدید پنهان می‌شود. سوابق و موجودی آن باقی می‌ماند.",
@@ -141,7 +141,7 @@ export const inventoryCopy: Record<Lang, Copy> = {
     loading: "در حال دریافت موجودی…",
     error: "موجودی دریافت نشد. دوباره تازه کنید.",
     conflict: "موجودی تغییر کرده است. تازه کنید و پیش از ذخیره بررسی کنید.",
-    duplicate: "کد جنس تکراری است. اجناس فعال و آرشیف‌شده را بررسی کنید.",
+    duplicate: "کد جنس تکراری است. اجناس فعال و حذف‌شده را بررسی کنید.",
     invalid:
       "مقدار و قیمت را بررسی کنید. برای مقدار تا سه رقم اعشار و برای قیمت تا دو رقم اعشار وارد کنید.",
     select: "افزودن اجناس",
@@ -202,7 +202,7 @@ export const inventoryCopy: Record<Lang, Copy> = {
     low: "کمه موجودي",
     out: "خلاص شوي",
     negative: "منفي موجودي",
-    archived: "آرشیف",
+    archived: "له لېسته لرې شوي",
     archive: "توکی آرشیف کړئ",
     restore: "توکی بېرته راوړئ",
     archiveHint: "دا توکی په نویو پلورونو او حسابونو کې پټېږي. پخواني ثبتونه او موجودي پاتې کېږي.",
@@ -223,7 +223,7 @@ export const inventoryCopy: Record<Lang, Copy> = {
     loading: "موجودي راوړل کېږي…",
     error: "موجودي ترلاسه نه شوه. بیا تازه کړئ.",
     conflict: "موجودي بدله شوې. تازه یې کړئ او له خوندي کولو مخکې یې وګورئ.",
-    duplicate: "دا کوډ بل توکی لري. فعال او آرشیف شوي توکي وګورئ.",
+    duplicate: "دا کوډ بل توکی لري. فعال او لرې شوي توکي وګورئ.",
     invalid:
       "مقدار او بیه وګورئ. د مقدار لپاره تر درېیو او د بیې لپاره تر دوو اعشاري رقمونو کار واخلئ.",
     select: "توکي زیات کړئ",

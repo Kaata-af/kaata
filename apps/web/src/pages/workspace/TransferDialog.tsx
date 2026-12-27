@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { SelectField } from "../../components/ui/select-field";
 import { formatBillDate } from "../../lib/customer-dates";
 import { useI18n } from "../../lib/i18n";
-import { isMetal, metalUnitLabel, transactionTime, transferCopy } from "../../lib/mobile-domain";
+import { isMetal, metalUnitLabel, transactionTime, transferCopy, transferSides } from "../../lib/mobile-domain";
 import { balanceMap } from "../../lib/web-balances";
 import { loadWebCreditPolicies } from "../../lib/web-credit";
 import {
@@ -32,6 +32,7 @@ import {
   peopleInView,
   quoteRate,
 } from "./model";
+import type { TransferStart } from "./use-private-tallies";
 import { mutationError } from "./WorkspaceModal";
 import { AmountRate } from "./RateSuggestion";
 import { AmountLabel, Icon } from "./WorkspaceUI";
@@ -42,6 +43,7 @@ type Side = "from" | "to";
 export function TransferDialog({
   ledger,
   initialFrom,
+  start,
   conversion = false,
   canWrite,
   onRefresh,
@@ -49,6 +51,8 @@ export function TransferDialog({
 }: {
   ledger: WebLedger;
   initialFrom: WebPerson | null;
+  /** The same transfer once more, or its way back. Nothing is saved until it is confirmed. */
+  start?: TransferStart;
   conversion?: boolean;
   canWrite: boolean;
   onRefresh: () => Promise<void>;
@@ -92,12 +96,19 @@ export function TransferDialog({
   const [credit, setCredit] = useState<"loading" | "ok" | "over" | "unavailable">("loading");
   const [picking, setPicking] = useState<Side | null>(null);
   const [query, setQuery] = useState("");
-  const [from, setFrom] = useState(() => ({
+  // A currency that is off now, or an account that is shared now, has to be chosen again.
+  const again = (side: "from" | "to") => {
+    const { id, currency, amount } = start![side];
+    return currencies.includes(currency)
+      ? { id, currency, amount: side === "to" && start!.from.currency === currency ? "" : amount }
+      : { id, currency: defaultCurrency, amount: "" };
+  };
+  const [from, setFrom] = useState(() => start ? again("from") : ({
     id: initialFrom?.relationship_id ?? "",
     currency: originalCurrency,
     amount: "",
   }));
-  const [to, setTo] = useState(() => ({
+  const [to, setTo] = useState(() => start ? again("to") : ({
     id: conversion ? (initialFrom?.relationship_id ?? "") : "",
     currency: conversion
       ? (currencies.find((code) => code !== originalCurrency) ?? "")
@@ -276,7 +287,7 @@ export function TransferDialog({
               disabled={disabled}
               options={currencies
                 .filter((code) => code !== other.currency)
-                .map((code) => ({ value: code, label: code }))}
+                .map((code) => ({ value: code, label: metalUnitLabel(code, lang) }))}
             />
           </span>
         </label>
@@ -336,7 +347,10 @@ export function TransferDialog({
                 if (side === "from" && currency === to.currency) setTo({ ...to, amount: "" });
               }}
               disabled={disabled}
-              options={currencies.map((code) => ({ value: code, label: code }))}
+              options={currencies.map((code) => ({
+                value: code,
+                label: metalUnitLabel(code, lang),
+              }))}
             />
           </label>
         )}
@@ -348,7 +362,7 @@ export function TransferDialog({
     const [value, setValue] = side === "from" ? [from, setFrom] : [to, setTo];
     return (
       <label>
-        <AmountLabel currency={value.currency ? metalUnitLabel(value.currency) : undefined}>
+        <AmountLabel currency={value.currency ? metalUnitLabel(value.currency, lang) : undefined}>
           {!cross ? t.amount : side === "from" ? t.sourceAmount : t.destinationAmount}
         </AmountLabel>
         <input
@@ -368,7 +382,7 @@ export function TransferDialog({
       <span>
         {value > 0n ? t.theyOwe : value < 0n ? t.weOwe : t.settled}{" "}
         <bdi dir="ltr">
-          {money(value)} {currency}
+          {money(value)} {metalUnitLabel(currency, lang)}
         </bdi>
       </span>
     );
@@ -388,8 +402,7 @@ export function TransferDialog({
       }
     />
   );
-  const reviewSides: readonly Side[] =
-    review?.draft.exchangeSource === "to" ? ["to", "from"] : ["from", "to"];
+  const reviewSides = transferSides(review?.draft.exchangeSource);
   const title = conversion
     ? review
       ? t.convertReview
@@ -487,7 +500,7 @@ export function TransferDialog({
                       )}
                     </span>
                     <strong dir="ltr">
-                      {money(amount)} {currency}
+                      {money(amount)} {metalUnitLabel(currency, lang)}
                     </strong>
                   </div>
                   <div>

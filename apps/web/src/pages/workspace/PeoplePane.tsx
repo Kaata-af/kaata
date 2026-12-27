@@ -2,7 +2,7 @@ import { Archive, UsersRound } from "lucide-react";
 import type { CSSProperties } from "react";
 import { formatBillDate } from "../../lib/customer-dates";
 import { useI18n } from "../../lib/i18n";
-import { metalUnitLabel } from "../../lib/mobile-domain";
+import { editCopy, metalUnitLabel } from "../../lib/mobile-domain";
 import type { WebCustomerGroup, WebPerson } from "../../lib/web-ledger";
 import { customerGroupCopy } from "./CustomerGroups";
 import { FilterChip, FilterMenu, listCopy, MoreMenu, SearchField } from "./ListToolbar";
@@ -26,7 +26,7 @@ import "./PeoplePane.css";
 const FILTERS: readonly BalanceFilter[] = ["all", "collect", "pay", "settled"];
 const SORTS: readonly PeopleSort[] = ["recent", "name_asc", "name_desc", "oldest"];
 const columns = {
-  en: { phone: "Phone", last: "Last entry", status: "Status" },
+  en: { phone: "Phone", last: "Last tally", status: "Status" },
   fa: { phone: "تلفون", last: "آخرین ثبت", status: "وضعیت" },
   ps: { phone: "ټیلیفون", last: "وروستی ثبت", status: "حالت" },
 };
@@ -37,6 +37,8 @@ function toneOf(balance: bigint) {
 
 type PeoplePaneProps = {
   people: readonly WebPerson[];
+  /** Shared accounts that this person has hidden from the list. */
+  hidden?: readonly WebPerson[];
   showActivity: boolean;
   hideTotals: boolean;
   balances: PersonBalanceMap;
@@ -61,10 +63,15 @@ type PeoplePaneProps = {
   onManageGroups: () => void;
   onToggleArchived: () => void;
   onSelect: (id: string, trigger: HTMLButtonElement) => void;
+  /** Back into the list, for a removed or a hidden customer. */
+  onBringBack?: (person: WebPerson) => void;
+  /** One of them is on its way back. */
+  bringing?: boolean;
 };
 
 export function PeoplePane({
   people,
+  hidden = [],
   showActivity,
   hideTotals,
   balances,
@@ -88,6 +95,8 @@ export function PeoplePane({
   onManageGroups,
   onToggleArchived,
   onSelect,
+  onBringBack,
+  bringing = false,
 }: PeoplePaneProps) {
   const { lang } = useI18n();
   const c = workspaceCopy[lang];
@@ -135,7 +144,7 @@ export function PeoplePane({
               }}
             >
               <Archive aria-hidden="true" />
-              <span className="nav-menu-text">{groups.archived}</span>
+              <span className="nav-menu-text">{editCopy[lang].removedList}</span>
               <small>{archivedCount}</small>
             </button>
           )}
@@ -150,6 +159,119 @@ export function PeoplePane({
     onQueryChange("");
     document.getElementById("workspace-search")?.focus();
   }
+
+  /** `back`: the word that brings this customer back into the list. */
+  const line = (person: WebPerson, row: number, back?: string) => {
+    const badge = sharingBadge(person);
+    const id = person.relationship_id;
+    const picks = back ? undefined : selection;
+    const picking = !!picks?.active;
+    const picked = picking && picks.ids.has(id);
+    return (
+      <li
+        key={id}
+        data-back={(back && !!onBringBack) || undefined}
+        data-pick={picks ? id : undefined}
+        data-picked={picked || undefined}
+        style={{ "--pick-order": row } as CSSProperties}
+      >
+        {picks && !picking && (
+          <button
+            type="button"
+            className="pick-handle"
+            // The list's own Select button does the same with a keyboard.
+            tabIndex={-1}
+            aria-label={`${selectionCopy[lang].select} · ${person.name}`}
+            onClick={() => picks.start(id)}
+          />
+        )}
+        <button
+          type="button"
+          className="people-pane-row"
+          {...(picking
+            ? { role: "checkbox", "aria-checked": picked }
+            : { "aria-pressed": selectedId === id })}
+          onClick={(event) =>
+            picking ? picks.toggle(id, event.shiftKey) : onSelect(id, event.currentTarget)
+          }
+        >
+          <span className="people-pane-avatar pick-slot" aria-hidden="true">
+            <span>{Array.from(person.name.trim())[0]?.toLocaleUpperCase(lang)}</span>
+            {picks && <PickMark />}
+          </span>
+          <span className="people-pane-identity">
+            <strong>
+              <bdi>{person.name}</bdi>
+              <UnsentMark id={id} />
+            </strong>
+            {badge && <small>{c[badge]}</small>}
+            {!badge && person.phone_e164 && (
+              <small className="people-inline-phone">
+                <bdi dir="ltr">{person.phone_e164}</bdi>
+              </small>
+            )}
+          </span>
+          <span className="people-phone">
+            <span className="sr-only">{labels.phone} </span>
+            <bdi dir="ltr">{person.phone_e164 || "—"}</bdi>
+          </span>
+          {showActivity && (
+            <span className="people-date">
+              <span className="sr-only">{labels.last} </span>
+              {person.last_entry_at
+                ? formatBillDate(person.last_entry_at, lang, "gregorian")
+                : "—"}
+            </span>
+          )}
+          {hideTotals ||
+          (person.read_only_reason === "shared_tab" && !person.shared) ? null : (
+            <span className="people-pane-balances">
+              {personBalances(balances, person.relationship_id, defaultCurrency).map(
+                ({ currency, balance }, index, all) => {
+                  const tone = toneOf(balance);
+                  return (
+                    <span
+                      className="people-pane-balance"
+                      data-tone={tone}
+                      // On narrow screens one label covers a run of the same direction.
+                      data-same-after={
+                        index < all.length - 1 && toneOf(all[index + 1].balance) === tone
+                      }
+                      key={currency}
+                    >
+                      <strong>
+                        <bdi dir="ltr">
+                          {money(balance)} <small>{metalUnitLabel(currency)}</small>
+                        </bdi>
+                      </strong>
+                      <span>
+                        {tone !== "settled" && (
+                          <Icon name={tone === "collect" ? "down" : "up"} />
+                        )}
+                        {c[tone]}
+                      </span>
+                    </span>
+                  );
+                },
+              )}
+            </span>
+          )}
+          <Icon name="chevron" />
+        </button>
+        {back && onBringBack && (
+          <button
+            type="button"
+            className="workspace-button people-bring"
+            disabled={bringing}
+            aria-label={`${back} · ${person.name}`}
+            onClick={() => onBringBack(person)}
+          >
+            {back}
+          </button>
+        )}
+      </li>
+    );
+  };
 
   return (
     <section
@@ -171,7 +293,7 @@ export function PeoplePane({
               <Icon name="back" />
             </button>
           )}
-          <h2 id="people-pane-title">{archived ? groups.archived : c.people}</h2>
+          <h2 id="people-pane-title">{archived ? editCopy[lang].removedList : c.people}</h2>
           <span className="workspace-tally" aria-live="polite">
             {people.length}
           </span>
@@ -262,105 +384,9 @@ export function PeoplePane({
             data-picking={picking || undefined}
             {...hold}
           >
-            {people.map((person, row) => {
-              const badge = sharingBadge(person);
-              const id = person.relationship_id;
-              const picked = picking && selection.ids.has(id);
-              return (
-                <li
-                  key={id}
-                  data-pick={selection ? id : undefined}
-                  data-picked={picked || undefined}
-                  style={{ "--pick-order": row } as CSSProperties}
-                >
-                  {selection && !picking && (
-                    <button
-                      type="button"
-                      className="pick-handle"
-                      // The list's own Select button does the same with a keyboard.
-                      tabIndex={-1}
-                      aria-label={`${selectionCopy[lang].select} · ${person.name}`}
-                      onClick={() => selection.start(id)}
-                    />
-                  )}
-                  <button
-                    type="button"
-                    className="people-pane-row"
-                    {...(picking
-                      ? { role: "checkbox", "aria-checked": picked }
-                      : { "aria-pressed": selectedId === id })}
-                    onClick={(event) =>
-                      picking
-                        ? selection.toggle(id, event.shiftKey)
-                        : onSelect(id, event.currentTarget)
-                    }
-                  >
-                    <span className="people-pane-avatar pick-slot" aria-hidden="true">
-                      <span>{Array.from(person.name.trim())[0]?.toLocaleUpperCase(lang)}</span>
-                      {selection && <PickMark />}
-                    </span>
-                    <span className="people-pane-identity">
-                      <strong>
-                        <bdi>{person.name}</bdi>
-                        <UnsentMark id={id} />
-                      </strong>
-                      {badge && <small>{c[badge]}</small>}
-                      {!badge && person.phone_e164 && (
-                        <small className="people-inline-phone">
-                          <bdi dir="ltr">{person.phone_e164}</bdi>
-                        </small>
-                      )}
-                    </span>
-                    <span className="people-phone">
-                      <span className="sr-only">{labels.phone} </span>
-                      <bdi dir="ltr">{person.phone_e164 || "—"}</bdi>
-                    </span>
-                    {showActivity && (
-                      <span className="people-date">
-                        <span className="sr-only">{labels.last} </span>
-                        {person.last_entry_at
-                          ? formatBillDate(person.last_entry_at, lang, "gregorian")
-                          : "—"}
-                      </span>
-                    )}
-                    {hideTotals ||
-                    (person.read_only_reason === "shared_tab" && !person.shared) ? null : (
-                      <span className="people-pane-balances">
-                        {personBalances(balances, person.relationship_id, defaultCurrency).map(
-                          ({ currency, balance }, index, all) => {
-                            const tone = toneOf(balance);
-                            return (
-                              <span
-                                className="people-pane-balance"
-                                data-tone={tone}
-                                // On narrow screens one label covers a run of the same direction.
-                                data-same-after={
-                                  index < all.length - 1 && toneOf(all[index + 1].balance) === tone
-                                }
-                                key={currency}
-                              >
-                                <strong>
-                                  <bdi dir="ltr">
-                                    {money(balance)} <small>{metalUnitLabel(currency)}</small>
-                                  </bdi>
-                                </strong>
-                                <span>
-                                  {tone !== "settled" && (
-                                    <Icon name={tone === "collect" ? "down" : "up"} />
-                                  )}
-                                  {c[tone]}
-                                </span>
-                              </span>
-                            );
-                          },
-                        )}
-                      </span>
-                    )}
-                    <Icon name="chevron" />
-                  </button>
-                </li>
-              );
-            })}
+            {people.map((person, row) =>
+              line(person, row, archived ? editCopy[lang].bringBack : undefined),
+            )}
           </ul>
         </div>
       ) : (
@@ -379,6 +405,21 @@ export function PeoplePane({
             </button>
           )}
         </div>
+      )}
+      {hidden.length > 0 && (
+        <details className="person-details people-hidden">
+          <summary>
+            <Icon name="eye" />
+            {editCopy[lang].hiddenList}
+            <span className="workspace-tally">{hidden.length}</span>
+            <Icon name="chevron" />
+          </summary>
+          <div className="people-pane-results">
+            <ul className="people-pane-list" role="list">
+              {hidden.map((person, row) => line(person, row, editCopy[lang].showAgain))}
+            </ul>
+          </div>
+        </details>
       )}
     </section>
   );

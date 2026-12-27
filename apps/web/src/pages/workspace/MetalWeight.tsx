@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { MetalMark } from "../../components/MetalMark";
 import { useI18n } from "../../lib/i18n";
 import {
   fineGrams,
@@ -49,7 +50,7 @@ export function MetalWeight({
     >
       <div className="metal-line">
         <span>
-          {code === "AUM" ? copy.gold : copy.silver}
+          <MetalMark code={code} size={20} /> {code === "AUM" ? copy.gold : copy.silver}
           {current && (
             <>
               {" "}
@@ -108,7 +109,10 @@ export function MetalWeight({
             {result ? (
               <>
                 <strong dir="ltr">
-                  {result.amount} {metalUnitLabel(code)} · {result.grams} g
+                  <bdi dir="ltr">
+                    {result.amount} {metalUnitLabel(code, lang)}
+                  </bdi>{" "}
+                  · {result.grams} g
                 </strong>
                 {result.rounded && <div>{copy.rounded}</div>}
               </>

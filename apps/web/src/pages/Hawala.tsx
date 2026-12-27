@@ -18,6 +18,7 @@ import {
   type SampleAmounts,
   type SampleDirection,
 } from "../lib/hawala-example";
+import { fromTo } from "../../../mobile/lib/from-to";
 import { formatMinorAmount } from "../../../mobile/lib/money";
 import { counterCopy } from "./hawala-copy";
 import "./Hawala.css";
@@ -325,12 +326,11 @@ function SlipPicture() {
         </span>
       </p>
       <p>
-        <span>
-          {slip.sender.name} · {slip.origin}
-        </span>
-        <span>
-          {slip.recipient.name} · {slip.destination}
-        </span>
+        {fromTo.map(({ party, place, receipt }) => (
+          <span key={party}>
+            {receipt} · <bdi>{slip[party].name}</bdi> · <bdi>{slip[place]}</bdi>
+          </span>
+        ))}
       </p>
     </div>
   );

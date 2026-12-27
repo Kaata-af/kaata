@@ -86,7 +86,7 @@ import {
   unsentWork,
 } from "../../lib/web-outbox";
 import { refreshFeedCopy, type FeedName } from "../../lib/web-feeds";
-import { leaveWeb, UnsentWorkError } from "../../lib/web-store";
+import { leaveWeb, UnsentWorkError, WebStoreUpgradeBlocked } from "../../lib/web-store";
 import { NewVersionNotice } from "./AppUpdate";
 import { UnsentNotices, UnsentRows, UnsentWorkDialog, useOutbox } from "./UnsentWork";
 import { unsentCopy } from "./unsent-copy";
@@ -138,6 +138,10 @@ import { SettledListChoice, settledListCopy, useHiddenSettledCustomers } from ".
 import { PeopleDock } from "./SelectionDocks";
 import { SelectButton } from "./SelectionPanel";
 import { PHONE, SMALL_SCREEN, useMedia } from "./use-media";
+import { isSharedCustomer } from "./customer-removal";
+import { useCustomerRemoval } from "./use-customer-removal";
+import { useHiddenCustomers, useKeptInList } from "./use-list-preferences";
+import type { TransferStart } from "./use-private-tallies";
 import { useSelection } from "./use-selection";
 import { WorkspaceHeader, WorkspacePageContext } from "./WorkspaceHeader";
 import { BookPicker, type BookPickerProps } from "./WorkspaceMenus";
@@ -170,7 +174,12 @@ import {
   setTransactionPermission,
   type WebVaultSettingsBook,
 } from "../../lib/web-vault-settings";
-import { clearSharedInvitation, pendingSharedInvitation } from "../../lib/web-shared-invite";
+import {
+  clearSharedInvitation,
+  pendingSharedInvitation,
+  watchSharedInvitation,
+} from "../../lib/web-shared-invite";
+import { setKeepSettledCustomer } from "../../lib/web-keep-settled-customers";
 import { rememberWorkspaceReturn } from "../../lib/web-workspace-return";
 import {
   balanceMap,
@@ -194,11 +203,9 @@ function noAnswer(cause: unknown): boolean {
 function permissionForModal(modal: Exclude<Modal, { kind: "vault" }>): WebLedgerPermission {
   switch (modal.kind) {
     case "person":
-      return modal.person ? "person.edit" : "person.add";
+      return "person.add";
     case "entry":
-      return modal.entry ? "entry.amend" : "entry.create";
-    case "delete":
-      return "entry.delete";
+      return "entry.create";
   }
 }
 
@@ -266,6 +273,14 @@ export default function LedgerWorkspace({
     "groups" | "assign-group" | "customer-transfer" | "balance-exchange" | null
   >(null);
   const [hawalaSource, setHawalaSource] = useState<{ scope: string; id: string } | null>(null);
+  /** The bill that a tally came from, looked up in the Daybook. */
+  const [billSource, setBillSource] = useState<{ scope: string; target: { id: string } | { bill: string } } | null>(null);
+  /** An undone transfer that is recorded once more. */
+  const [transferStart, setTransferStart] = useState<TransferStart>();
+  /** The tally that was recorded a moment ago stands open. */
+  const [recorded, setRecorded] = useState<{ person: string; entry: string }>();
+  const hiddenIds = useHiddenCustomers(vaultID);
+  const keepSettledIds = useKeptInList(vaultID);
   useDialogGestures((text = c.backAgain) => push(text));
   const [navigationOpen, setNavigationOpen] = useState(false);
   const main = useRef<HTMLElement>(null);
@@ -290,7 +305,10 @@ export default function LedgerWorkspace({
   const [confirmSignout, setConfirmSignout] = useState<number>();
   const [deleting, setDeleting] = useState<NamedBook | null>(null);
   const [sharedRefreshVersion, setSharedRefreshVersion] = useState(0);
-  const [invitationOpen, setInvitationOpen] = useState(() => !!pendingSharedInvitation());
+  // A second invitation must start with a fresh preview and contact selection.
+  const [invitationVersion, setInvitationVersion] = useState(() =>
+    pendingSharedInvitation() ? 1 : 0,
+  );
   const activeVault = useRef(vaultID);
   activeVault.current = vaultID;
   const [downloads] = useState(createDownloadOrder);
@@ -348,6 +366,13 @@ export default function LedgerWorkspace({
   const selectedScope = webBookScope(selectedVault);
   const scopeChanged = !!loadedLedger && webBookScope(loadedLedger) !== selectedScope;
   const limited = limitedWebBook(selectedVault);
+  useEffect(
+    () =>
+      watchSharedInvitation((valid) =>
+        setInvitationVersion((version) => (valid && !limited ? version + 1 : 0)),
+      ),
+    [limited],
+  );
   const hideTotals = hideWebTotals(selectedVault);
   // What is on its way counts already, as if the server had it.
   const { ledger: latestLedger, unsent } = useMemo(
@@ -414,8 +439,16 @@ export default function LedgerWorkspace({
         }
       : undefined;
 
+  const openBill = transactionAccessAllowed
+    ? (number: string) => {
+        setBillSource({ scope: selectedScope, target: { bill: number } });
+        openPage(navigate, WORKSPACE_PATHS.transactions);
+      }
+    : undefined;
+
   useEffect(() => {
     if (activeSection !== "hawala") setHawalaSource(null);
+    if (activeSection !== "transactions") setBillSource(null);
   }, [activeSection]);
 
   // Inventory reopens on Products or Point of sale, whichever was last in use.
@@ -722,7 +755,7 @@ export default function LedgerWorkspace({
     setGroupFilter("");
     setModal((current) => (current?.kind === "vault" ? current : null));
     setCheckedAt(undefined);
-    if (limited) setInvitationOpen(false);
+    if (limited) setInvitationVersion(0);
     let left = false;
     firstRead.current = vaultID;
     if (vaultID) {
@@ -858,10 +891,26 @@ export default function LedgerWorkspace({
     const empty = emptyWebPeople(ledger);
     return ledger.people.filter((row) => row.archived_at == null || !empty(row));
   }, [ledger]);
+  // Hidden ones have their own place at the end, and a search still finds them.
+  const searching = query.trim() !== "";
+  const { shownPeople, hiddenPeople } = useMemo(() => {
+    const hides = (row: WebPerson) =>
+      row.archived_at == null &&
+      isSharedCustomer(row) &&
+      hiddenIds.has(row.relationship_id);
+    const hiddenPeople = listedPeople.filter(hides);
+    return {
+      hiddenPeople,
+      shownPeople:
+        searching || !hiddenPeople.length
+          ? listedPeople
+          : listedPeople.filter((row) => !hides(row)),
+    };
+  }, [listedPeople, hiddenIds, searching]);
   const people = useMemo(
     () =>
       peopleInView(
-        listedPeople,
+        shownPeople,
         balances,
         query,
         archivedPeople || hideTotals ? "all" : filter,
@@ -871,9 +920,22 @@ export default function LedgerWorkspace({
           group: archivedPeople ? undefined : group,
           sort,
           hiddenSettledIds: hideTotals ? undefined : hiddenSettledIds,
+          keepSettledIds,
         },
       ),
-    [listedPeople, balances, query, filter, lang, archivedPeople, group, sort, hideTotals, hiddenSettledIds],
+    [
+      shownPeople,
+      balances,
+      query,
+      filter,
+      lang,
+      archivedPeople,
+      group,
+      sort,
+      hideTotals,
+      hiddenSettledIds,
+      keepSettledIds,
+    ],
   );
   const removedPeopleCount = listedPeople.filter((row) => row.archived_at != null).length;
   const hasPeople = listedPeople.length > removedPeopleCount;
@@ -883,6 +945,19 @@ export default function LedgerWorkspace({
   useEffect(() => {
     if (missingPerson) returnToList.current();
   }, [missingPerson]);
+  const customerRemoval = useCustomerRemoval(ledger, (saved) => {
+    setPending(hasPendingWebWrite());
+    if (saved) void refreshCurrentLedger();
+  });
+  // It stands open while one stays, and is closed on the next visit.
+  useEffect(() => {
+    if (recorded && personID !== recorded.person) setRecorded(undefined);
+  }, [personID, recorded]);
+  // Somebody who was brought back is not among the removed any more.
+  const broughtBack = inLedger && archivedPeople && !!person && person.archived_at == null;
+  useEffect(() => {
+    if (broughtBack && person) showInLedger({ person: person.relationship_id }, true);
+  }, [broughtBack]);
   const mayWrite =
     !!ledger &&
     ["owner", "manager", "editor", "clerk"].includes(ledger.role) &&
@@ -911,7 +986,14 @@ export default function LedgerWorkspace({
   function openTransfer(customer: WebPerson, conversion = false) {
     if (!allowTransfer || !canRecord || !isTransferAccount(customer)) return;
     if (conversion && (!ledger || !canWebBalanceExchange(ledger, customer))) return;
+    setTransferStart(undefined);
     setToolsDialog(conversion ? "balance-exchange" : "customer-transfer");
+  }
+  /** The same transfer with its values filled in. */
+  function openTransferAgain(start: TransferStart) {
+    if (!person) return;
+    openTransfer(person, start.conversion);
+    setTransferStart(start);
   }
   // Resolve access against the current seat before remembering the page.
   const awaitingInventory =
@@ -952,7 +1034,6 @@ export default function LedgerWorkspace({
     (!person.read_only || !!person.shared?.private_writable);
   const canWritePerson = personWritable && allowNewEntry;
   const canAmendPerson = personWritable && !!ledger && canActInWebBook(ledger, "entry.amend");
-  const canDeleteEntry = personWritable && !!ledger && canActInWebBook(ledger, "entry.delete");
   const [noteEntry, setNoteEntry] = useState<WebEntry | null>(null);
   const canEditHawalaNotes =
     canAmendPerson && canReadHawala && online && !error && ledger?.hawala_notes === true;
@@ -1098,6 +1179,12 @@ export default function LedgerWorkspace({
     showInLedger({ archived: archivedPeople, person: id }, replace);
   }
 
+  function openBookTally({ id, relationship_id }: { id: string; relationship_id: string }) {
+    if (!fullBook || !ledger || activeVault.current !== ledger.vault_id) return;
+    setRecorded({ person: relationship_id, entry: id });
+    openDirectoryContact(relationship_id);
+  }
+
   function directoryHasContact(id: string) {
     return !!fullBook && !!ledger?.people.some((row) => row.relationship_id === id && row.archived_at == null);
   }
@@ -1151,7 +1238,7 @@ export default function LedgerWorkspace({
       await leaveWeb(agreed);
     } catch (cause) {
       if (cause instanceof UnsentWorkError) setConfirmSignout(cause.count);
-      else toast.push(c.unknown, "error");
+      else toast.push(cause instanceof WebStoreUpgradeBlocked ? c.closeOtherTab : c.unknown, "error");
     } finally {
       setSigningOut(false);
     }
@@ -1689,6 +1776,11 @@ export default function LedgerWorkspace({
               canWrite={canRecord}
               refreshVersion={sharedRefreshVersion}
               onCheckout={refreshCurrentLedger}
+              onOpenTally={fullBook ? openBookTally : undefined}
+              onOpenTransaction={transactionAccessAllowed ? (id) => {
+                setBillSource({ scope: selectedScope, target: { id } });
+                openPage(navigate, WORKSPACE_PATHS.transactions);
+              } : undefined}
               onDenied={onTransactionDenied}
             />
           ) : activeSection === "hawala" ? (
@@ -1716,6 +1808,9 @@ export default function LedgerWorkspace({
             <Transactions
               key={selectedScope}
               page={activeSection}
+              start={billSource?.scope === selectedScope ? billSource.target : undefined}
+              onOpenTally={fullBook ? openBookTally : undefined}
+              onBringBack={canEditPeople && !customerRemoval.busy ? customerRemoval.bringBack : undefined}
               product={visibleProduct}
               showHawala={hawalaVisible}
               showProducts={access.inventory !== "hidden"}
@@ -1741,6 +1836,7 @@ export default function LedgerWorkspace({
               <div className={`workspace-ledger ${person ? "has-selection" : ""}`}>
                 <PeoplePane
                   people={people}
+                  hidden={archivedPeople || searching || limited ? undefined : hiddenPeople}
                   showActivity={!limited}
                   hideTotals={hideTotals}
                   balances={balances}
@@ -1769,6 +1865,10 @@ export default function LedgerWorkspace({
                     else showInLedger({ archived: true }, !!personID);
                     setQuery("");
                   }}
+                  onBringBack={
+                    archivedPeople && !canEditPeople ? undefined : customerRemoval.bringBack
+                  }
+                  bringing={customerRemoval.busy}
                   // Beside the list, the next customer takes this one's place.
                   onSelect={(id, trigger) => openPerson(id, trigger, !!personID)}
                 />
@@ -1797,9 +1897,21 @@ export default function LedgerWorkspace({
                         canRecordShared={recordsOffline ? !pending : online && !error && !pending}
                         unsent={unsent.has(person.relationship_id)}
                         refreshing={loading || refreshing || retrying}
+                        opened={
+                          recorded?.person === person.relationship_id ? recorded.entry : undefined
+                        }
                         canWrite={canWritePerson}
                         canAmend={canAmendPerson}
-                        canDelete={canDeleteEntry}
+                        books={transactionAccessAllowed}
+                        keepSettled={keepSettledIds.has(person.relationship_id)}
+                        onKeepSettled={(keep) =>
+                          setKeepSettledCustomer(
+                            session,
+                            ledger.vault_id,
+                            person.relationship_id,
+                            keep,
+                          ).ok
+                        }
                         canEditPerson={canEditPeople && personWritable}
                         canEditPeople={canEditPeople}
                         canManageGroups={canManageGroups}
@@ -1808,7 +1920,6 @@ export default function LedgerWorkspace({
                         canStartShared={canConfigure}
                         sharedRefreshVersion={sharedRefreshVersion}
                         onBack={() => leaveLedgerPlace()}
-                        onEditPerson={() => setModal({ kind: "person", person })}
                         onNewEntry={(direction) => setModal({ kind: "entry", person, direction })}
                         onTransfer={
                           allowTransfer && isTransferAccount(person)
@@ -1818,11 +1929,9 @@ export default function LedgerWorkspace({
                         onConvertBalance={
                           allowBalanceExchange ? () => openTransfer(person, true) : undefined
                         }
-                        onOpenPeer={openPerson}
-                        onEditEntry={(entry) =>
-                          setModal({ kind: "entry", person, entry, direction: entry.type })
-                        }
-                        onDeleteEntry={(entry) => setModal({ kind: "delete", entry })}
+                        onTransferAgain={allowTransfer ? openTransferAgain : undefined}
+                        onOpenPeer={(id) => openPerson(id, null)}
+                        onOpenBill={openBill}
                         onExport={exportPerson}
                         onAssignGroups={() => setToolsDialog("assign-group")}
                         onPendingChange={setPending}
@@ -1833,11 +1942,6 @@ export default function LedgerWorkspace({
                           hiddenSettledIds.has(person.relationship_id)
                             ? () => saveSettledListChoice(false) : undefined}
                         onRemoved={() => leaveLedgerPlace()}
-                        onLifecycleChanged={async () => {
-                          await refreshCurrentLedger();
-                          if (person.archived_at != null && activeVault.current === ledger.vault_id)
-                            showInLedger({ person: person.relationship_id }, true);
-                        }}
                       />
                     </HawalaNoteAccess.Provider>
                   </HawalaHistoryAccess.Provider>
@@ -1882,14 +1986,14 @@ export default function LedgerWorkspace({
             onClose={() => setSettledListPrompt(null)}
           />
         )}
-      {invitationOpen && ledger && !limited && (
+      {invitationVersion > 0 && ledger && !limited && (
         <SharedInvitation
-          key={`${session.install_id}:${ledger.vault_id}`}
+          key={`${session.install_id}:${ledger.vault_id}:${invitationVersion}`}
           ledger={ledger}
           online={online && !pending && !error && !ledger.archived_at_ms}
           onClose={() => {
             clearSharedInvitation();
-            setInvitationOpen(false);
+            setInvitationVersion(0);
           }}
           onJoined={async (relationshipID) => {
             if (activeVault.current === ledger.vault_id) {
@@ -1959,6 +2063,7 @@ export default function LedgerWorkspace({
             key={ledger.vault_id + ":" + person.relationship_id + ":" + toolsDialog}
             ledger={ledger}
             initialFrom={person}
+            start={transferStart}
             conversion={convertingBalance}
             canWrite={canRecord}
             onRefresh={refreshCurrentLedger}
@@ -1982,7 +2087,7 @@ export default function LedgerWorkspace({
         )}
       {modal && modalAllowed && (
         <WorkspaceModal
-          key={modal.kind + ("entry" in modal ? (modal.entry?.id ?? "") : "")}
+          key={modal.kind}
           modal={modal}
           ledger={ledger}
           c={c}
@@ -1998,6 +2103,8 @@ export default function LedgerWorkspace({
               await loadVaults(result.vaultID);
               if (result.vaultID === vaultID) await refresh(vaultID);
             } else {
+              if (result.entryID && modal.kind === "entry")
+                setRecorded({ person: modal.person.relationship_id, entry: result.entryID });
               await refreshCurrentLedger();
               if (result.personID && activeVault.current === vaultID)
                 openPerson(result.personID, null, !!personID);

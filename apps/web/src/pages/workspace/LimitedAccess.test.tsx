@@ -17,6 +17,11 @@ import { PersonPane } from "./PersonPane";
 import { TransferDialog } from "./TransferDialog";
 import { EntryHistory } from "./EntryHistory";
 import { WorkspaceModal } from "./WorkspaceModal";
+import { NO_FACTS } from "../../lib/mobile-domain";
+import type { CurrencyBalance } from "./model";
+import { tallyPlaces } from "./tally-entry";
+import { tallyWords } from "./tally-words";
+import { TallyEditor } from "./TallyEditor";
 import { workspaceCopy } from "./copy";
 import { WebVaultSettings } from "./WebVaultSettings";
 import { CustomerBillLanguages } from "./CustomerBillLanguages";
@@ -65,6 +70,36 @@ const book: WebLedger = {
     },
   ],
 };
+
+/** The tallies of one customer as the page shows them. */
+function history(
+  ledger: WebLedger,
+  {
+    balances = [],
+    hideTotals = false,
+    opened,
+  }: { balances?: CurrencyBalance[]; hideTotals?: boolean; opened?: string } = {},
+) {
+  const [who] = ledger.people;
+  return renderToStaticMarkup(
+    <I18nProvider>
+      <ToastProvider>
+        <EntryHistory
+          ledger={ledger}
+          person={who}
+          entries={ledger.entries.filter((row) => row.relationship_id === who.relationship_id)}
+          balances={balances}
+          places={tallyPlaces({ ledger, person: who, writable: true, books: true })}
+          ready
+          opened={opened}
+          roads={{ person: () => {}, transfer: () => {} }}
+          hideTotals={hideTotals}
+          onSettled={() => {}}
+        />
+      </ToastProvider>
+    </I18nProvider>,
+  );
+}
 
 const full = { own_entries_only: false, hide_totals: false, hide_members: false };
 const restricted = { ...full, own_entries_only: true, hide_totals: true };
@@ -243,6 +278,7 @@ test("a limited clerk can record entries without balances, exports, or customer 
   const noop = () => {};
   const html = renderToStaticMarkup(
     <I18nProvider>
+      <ToastProvider>
       <PersonPane
         ledger={ledger}
         person={ledger.people[0]}
@@ -258,22 +294,24 @@ test("a limited clerk can record entries without balances, exports, or customer 
         canStartShared={false}
         sharedRefreshVersion={0}
         onBack={noop}
-        onEditPerson={noop}
+        opened="entry"
         onNewEntry={noop}
         onTransfer={noop}
-        onEditEntry={noop}
-        onDeleteEntry={noop}
         onExport={noop}
         onAssignGroups={noop}
         onPendingChange={noop}
         onNoteSettled={noop}
         onChanged={async () => {}}
-        onLifecycleChanged={async () => {}}
         onRemoved={noop}
       />
+      </ToastProvider>
     </I18nProvider>,
   );
   assert.match(html, /My entry/);
+  // The tally is open, and what is in it stays hidden from this seat too.
+  assert.match(html, /tally-panel/);
+  assert.match(html, /Record a correction/);
+  assert.doesNotMatch(html, />Edit<|>Delete<|Edit or|Remove from list|Hide from my list/);
   assert.match(html, /person-entry-actions/);
   assert.doesNotMatch(
     html,
@@ -320,11 +358,11 @@ test("the transfer draft offers private accounts and review before recording", (
     enabled_currencies: ["AUM", "AFN"],
   };
   const free = render(metalsBook);
-  assert.match(free, /Amount for destination <bdi dir="ltr">\(Au mg\)<\/bdi>/);
+  assert.match(free, /Amount to the second account <bdi dir="ltr">\(mg gold\)<\/bdi>/);
   assert.equal(free.match(/aria-label="[^"]+ · Currency"/g)?.length, 2);
   const metalOnly = render({ ...metalsBook, enabled_currencies: ["AUM"] });
   assert.doesNotMatch(metalOnly, /Kaata Gold/);
-  assert.match(metalOnly, /Amount <bdi dir="ltr">\(Au mg\)<\/bdi>/);
+  assert.match(metalOnly, /Amount <bdi dir="ltr">\(mg gold\)<\/bdi>/);
 });
 
 test("the balance conversion draft keeps one customer and requires two cash denominations", () => {
@@ -360,8 +398,8 @@ test("the balance conversion draft keeps one customer and requires two cash deno
   assert.doesNotMatch(unavailable, /type="submit"|Kaata Gold/);
 });
 
-test("a one-currency tally shows its unit in Amount and preserves historical choices on edit", () => {
-  const render = (ledger: WebLedger, currency?: string) =>
+test("a one-currency tally shows its unit in Amount, and editing keeps the currency it has", () => {
+  const render = (ledger: WebLedger) =>
     renderToStaticMarkup(
       <I18nProvider>
         <WorkspaceModal
@@ -370,7 +408,6 @@ test("a one-currency tally shows its unit in Amount and preserves historical cho
             kind: "entry",
             person,
             direction: "debt",
-            entry: currency ? { ...book.entries[0], currency } : undefined,
           }}
           c={workspaceCopy.en}
           onClose={() => {}}
@@ -385,9 +422,31 @@ test("a one-currency tally shows its unit in Amount and preserves historical cho
     render({ ...book, enabled_currencies: ["AFN", "USD"] }),
     /workspace-currency-picker/,
   );
-  const historical = render(book, "USD");
-  assert.match(historical, /workspace-currency-picker/);
-  assert.match(historical, /<summary[^>]*><bdi>USD<\/bdi>/);
+  // Its own currency is not in use any more, and it is not turned into another one.
+  const old = { ...book.entries[0], read_only: false, currency: "USD" };
+  const edit = renderToStaticMarkup(
+    <I18nProvider>
+      <TallyEditor
+        ledger={{ ...book, role: "owner" }}
+        person={person}
+        entry={old}
+        live={old}
+        facts={NO_FACTS}
+        canMove
+        removal={null}
+        balanceOf={() => null}
+        hideTotals={false}
+        words={tallyWords("en", { incoming: "I received", outgoing: "I gave" })}
+        onMoving={() => () => {}}
+        onSaved={() => {}}
+        onUnsure={() => {}}
+        onClose={() => {}}
+      />
+    </I18nProvider>,
+  );
+  assert.match(edit, /workspace-currency-picker/);
+  assert.match(edit, /<summary[^>]*><bdi>USD<\/bdi>/);
+  assert.match(edit, /value="13"/);
 });
 
 test("full visibility preserves independent server restrictions on private writes", () => {
@@ -405,30 +464,24 @@ test("full visibility preserves independent server restrictions on private write
   assert.equal(canActInWebBook({ ...custom, permissions: undefined }, "entry.amend"), true);
   assert.equal(canActInWebBook({ ...custom, role: "clerk" }, "entry.delete"), false);
   assert.equal(canActInWebBook({ ...custom, permissions: [] }, "person.edit"), false);
-  const render = (canAmend: boolean, canDelete: boolean) =>
-    renderToStaticMarkup(
-      <I18nProvider>
-        <ToastProvider>
-          <EntryHistory
-            ledger={book}
-            entries={[{ ...book.entries[0], read_only: false }]}
-            balances={[]}
-            canAmend={canAmend}
-            canDelete={canDelete}
-            hideTotals={false}
-            onEdit={() => {}}
-            onDelete={() => {}}
-          />
-        </ToastProvider>
-      </I18nProvider>,
-    );
-  const deleting = render(false, true);
-  assert.match(deleting, /title="Delete entry"/);
-  assert.doesNotMatch(deleting, /title="Edit entry"/);
+  const render = (permissions: WebLedger["permissions"], opened?: string) => {
+    const ledger = { ...custom, permissions, entries: [{ ...book.entries[0], read_only: false }] };
+    return history(ledger, { opened });
+  };
+  // The pencil and the bin on the closed row, and the same two with words when it is open.
+  const deleting = render(["entry.delete"]);
+  assert.match(deleting, /title="Delete"/);
+  assert.doesNotMatch(deleting, /title="Edit"/);
   assert.doesNotMatch(deleting, /aria-label="Currency"/);
-  const editing = render(true, false);
-  assert.match(editing, /title="Edit entry"/);
-  assert.doesNotMatch(editing, /title="Delete entry"/);
+  assert.match(render(["entry.delete"], "entry"), /<span>Delete<\/span>/);
+  assert.doesNotMatch(render(["entry.delete"], "entry"), /<span>Edit<\/span>/);
+  const editing = render(["entry.amend"]);
+  assert.match(editing, /title="Edit"/);
+  assert.doesNotMatch(editing, /title="Delete"/);
+  assert.match(render(["entry.amend"], "entry"), /<span>Edit<\/span>/);
+  assert.doesNotMatch(render(["entry.amend"], "entry"), /<span>Delete<\/span>/);
+  const both = render(undefined);
+  assert.match(both, /title="Edit"[\s\S]*title="Delete"/);
 });
 
 test("each entry says what was left after it, and only when the account adds up", () => {
@@ -451,23 +504,15 @@ test("each entry says what was left after it, and only when the account adds up"
     row("dollars", "debt", "7", 3, { currency: "USD" }),
   ];
   const left = (balance: bigint, hideTotals = false) => {
-    const html = renderToStaticMarkup(
-      <I18nProvider>
-        <ToastProvider>
-          <EntryHistory
-            ledger={book}
-            entries={entries}
-            balances={[
-              { currency: "AFN", balance },
-              { currency: "USD", balance: 700n },
-            ]}
-            canAmend={false}
-            hideTotals={hideTotals}
-            onEdit={() => {}}
-            onDelete={() => {}}
-          />
-        </ToastProvider>
-      </I18nProvider>,
+    const html = history(
+      { ...book, entries },
+      {
+        hideTotals,
+        balances: [
+          { currency: "AFN", balance },
+          { currency: "USD", balance: 700n },
+        ],
+      },
     );
     return html
       .split("<li ")
@@ -482,36 +527,35 @@ test("each entry says what was left after it, and only when the account adds up"
   assert.deepEqual(left(-76_550n, true), ["-", "-", "-", "-"]);
 });
 
-test("a transfer reference replaces the controls for independently editing or deleting its leg", () => {
-  const html = renderToStaticMarkup(
-    <I18nProvider>
-      <ToastProvider>
-        <EntryHistory
-          ledger={book}
-          entries={[
-            {
-              ...book.entries[0],
-              read_only: false,
-              note: null,
-              transfer_id: "abcdef123456",
-              transfer_side: "from",
-            },
-          ]}
-          balances={[]}
-          canAmend
-          hideTotals={false}
-          onEdit={() => {}}
-          onDelete={() => {}}
-          peers={{
-            linked: new Map([["abcdef123456", { ...person, name: "Recipient" }]]),
-            open: () => {},
-          }}
-        />
-      </ToastProvider>
-    </I18nProvider>,
+test("a transfer names the other customer and is undone as a whole, never edited in one half", () => {
+  const leg = {
+    ...book.entries[0],
+    read_only: true,
+    note: null,
+    transfer_id: "7b0c0f2e-1d5b-4a35-9c5f-1a2b3c4d5e6f",
+  };
+  const recipient = { ...person, relationship_id: "recipient", user_id: "other", name: "Recipient" };
+  const html = history(
+    {
+      ...book,
+      role: "owner",
+      people: [person, recipient],
+      entries: [
+        { ...leg, transfer_side: "from" },
+        {
+          ...leg,
+          id: "other-half",
+          relationship_id: "recipient",
+          type: "payment",
+          transfer_side: "to",
+        },
+      ],
+    },
+    { opened: "entry" },
   );
-  assert.match(html, /Transfer out #ABCDEF123456/);
-  assert.match(html, /Recipient/);
-  assert.match(html, /opposite direction/);
-  assert.doesNotMatch(html, /entry-history-controls/);
+  assert.match(html, /Transfer to \u2068?Recipient/);
+  assert.match(html, /To change it, undo it first/);
+  assert.match(html, /Open \u2068?Recipient/);
+  assert.match(html, /<span>Undo transfer<\/span>/);
+  assert.doesNotMatch(html, /title="Edit"|title="Delete"|<span>Edit<|<span>Delete</);
 });

@@ -2,7 +2,7 @@ import * as Popover from "@radix-ui/react-popover";
 import { ChevronRight, CircleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { useI18n } from "../../lib/i18n";
-import { profitCopy, type Profit } from "../../lib/mobile-domain";
+import { metalUnitLabel, profitCopy, type Profit } from "../../lib/mobile-domain";
 import { WORKSPACE_PATHS } from "../../lib/web-routes";
 import { BalanceCard } from "./BalanceOverview";
 import { MenuSheet, usePanel } from "./MenuSheet";
@@ -29,7 +29,7 @@ export function ProfitCard({
   const amount = (minor: bigint) => (
     <bdi dir="ltr">
       {minor < 0n && "−"}
-      {money(minor)} {currency}
+      {money(minor)} {metalUnitLabel(currency, lang)}
     </bdi>
   );
   const lines: readonly [string, bigint, ReactNode?][] = [

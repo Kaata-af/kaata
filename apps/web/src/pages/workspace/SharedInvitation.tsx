@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { WorkspaceToolDialog } from "./WorkspaceToolDialog";
 import { Input } from "../../components/ui/input";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n } from "../../lib/i18n";
+import { metalUnitLabel } from "../../lib/mobile-domain";
 import { getWebSession, isSameWebSession, WebApiError } from "../../lib/web-auth";
 import { createWebPerson, getWebLedger, type WebLedger } from "../../lib/web-ledger";
 import {
@@ -190,7 +191,7 @@ export function SharedInvitation({
       if (controller.signal.aborted || !isSameWebSession(getWebSession(), session.current)) return;
       clearSharedInvitation();
       await onJoined(relationshipID);
-      onClose();
+      if (!controller.signal.aborted) onClose();
     } catch (cause) {
       if (!controller.signal.aborted)
         setError(
@@ -262,11 +263,15 @@ export function SharedInvitation({
                   : c.notify}
             </p>
             <p className="shared-invitation-currencies">
-              <bdi dir="ltr">
-                {invitation.kind === "group"
-                  ? invitation.group.currencies.join(" · ")
-                  : invitation.tab.currency}
-              </bdi>
+              {(invitation.kind === "group"
+                ? invitation.group.currencies
+                : [invitation.tab.currency]
+              ).map((code, at) => (
+                <Fragment key={code}>
+                  {at > 0 && " · "}
+                  <bdi dir="ltr">{metalUnitLabel(code, lang)}</bdi>
+                </Fragment>
+              ))}
             </p>
             <label htmlFor={`${id}-person`}>{c.contact}</label>
             <SelectField

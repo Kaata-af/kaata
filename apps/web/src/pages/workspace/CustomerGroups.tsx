@@ -1,3 +1,6 @@
+import { deleteGroupQuestion } from "./book-questions";
+import { QuestionStep } from "./QuestionStep";
+import { useTallyWords } from "./tally-words";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Input } from "../../components/ui/input";
 import { SelectField } from "../../components/ui/select-field";
@@ -41,9 +44,8 @@ export const customerGroupCopy = {
     name_asc: "Name (A to Z)",
     name_desc: "Name (Z to A)",
     oldest: "Oldest activity",
-    archived: "Removed people",
-    active: "Active people",
-    emptyArchived: "No removed people.",
+    active: "Back to the list",
+    emptyArchived: "Nobody was removed from the list.",
   },
   fa: {
     title: "گروه‌های مشتریان",
@@ -70,9 +72,8 @@ export const customerGroupCopy = {
     name_asc: "نام (الف تا ی)",
     name_desc: "نام (ی تا الف)",
     oldest: "قدیمی‌ترین فعالیت",
-    archived: "اشخاص حذف‌شده",
-    active: "اشخاص فعال",
-    emptyArchived: "شخص حذف‌شده‌ای وجود ندارد.",
+    active: "بازگشت به فهرست",
+    emptyArchived: "کسی از فهرست حذف نشده است.",
   },
   ps: {
     title: "د پېرودونکو ډلې",
@@ -100,9 +101,8 @@ export const customerGroupCopy = {
     name_asc: "نوم (الف تر ی)",
     name_desc: "نوم (ی تر الف)",
     oldest: "تر ټولو پخوانی فعالیت",
-    archived: "لرې شوي کسان",
-    active: "فعال کسان",
-    emptyArchived: "لرې شوي کسان نشته.",
+    active: "بېرته لېست ته",
+    emptyArchived: "له لېسته څوک نه دي لرې شوي.",
   },
 };
 
@@ -123,6 +123,7 @@ export function CustomerGroupsDialog({
 }) {
   const { lang } = useI18n();
   const c = customerGroupCopy[lang];
+  const words = useTallyWords();
   const titleID = useId();
   const groupID = useId();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -140,8 +141,8 @@ export function CustomerGroupsDialog({
     if (dialog.current) return openWebRouteDialog(dialog.current);
   }, []);
 
-  async function save(event: FormEvent) {
-    event.preventDefault();
+  async function save(event?: FormEvent) {
+    event?.preventDefault();
     if (working.current || !canChange) return;
     working.current = true;
     setBusy(true);
@@ -172,6 +173,10 @@ export function CustomerGroupsDialog({
     onClose();
   }
 
+  const keep = () => {
+    setConfirmRemove(false);
+    setError("");
+  };
   return (
     <dialog
       ref={dialog}
@@ -179,9 +184,23 @@ export function CustomerGroupsDialog({
       aria-labelledby={titleID}
       onCancel={(event) => {
         event.preventDefault();
-        if (!busy) onClose();
+        if (!busy) confirmRemove ? keep() : onClose();
       }}
     >
+      {confirmRemove && original ? (
+        <QuestionStep
+          titleId={titleID}
+          words={words}
+          question={deleteGroupQuestion(original.name, ledger.people.filter(
+            (p) => p.archived_at == null && p.group_ids?.includes(original.id),
+          ).length)}
+          busy={busy}
+          error={error}
+          onKeep={keep}
+          onConfirm={() => void save()}
+        />
+      ) : (
+      <>
       <div className="workspace-dialog-heading">
         <h2 id={titleID}>{person ? c.assign : c.title}</h2>
         <Button
@@ -240,9 +259,6 @@ export function CustomerGroupsDialog({
                 setError("");
               }}
             />
-            {confirmRemove ? (
-              <p className="workspace-dialog-description">{c.removeHelp}</p>
-            ) : (
               <label>
                 {c.name}
                 <Input
@@ -252,12 +268,6 @@ export function CustomerGroupsDialog({
                   required
                 />
               </label>
-            )}
-            {original && !confirmRemove && (
-              <Button type="button" variant="outline" onClick={() => setConfirmRemove(true)}>
-                {c.remove}
-              </Button>
-            )}
           </fieldset>
         )}
         {error && (
@@ -266,25 +276,33 @@ export function CustomerGroupsDialog({
           </p>
         )}
         <div className="workspace-dialog-footer">
+          {original && !person && (
+            <button type="button" className="workspace-button footer-remove"
+              disabled={!canChange || busy} onClick={() => { setError(""); setConfirmRemove(true); }}>
+              <Icon name="trash" />{words.edit("delete")}
+            </button>
+          )}
           <Button
             type="button"
             variant="outline"
             disabled={busy}
-            onClick={() => (confirmRemove ? setConfirmRemove(false) : onClose())}
+            onClick={onClose}
           >
             {c.cancel}
           </Button>
           <Button
             type="submit"
-            variant={confirmRemove ? "destructive" : "brand"}
+            variant="brand"
             disabled={
-              busy || !canChange || (person ? !groups.length : !confirmRemove && !name.trim())
+              busy || !canChange || (person ? !groups.length : !name.trim())
             }
           >
-            {busy ? c.saving : confirmRemove ? c.remove : c.save}
+            {busy ? c.saving : c.save}
           </Button>
         </div>
       </form>
+      </>
+      )}
     </dialog>
   );
 }

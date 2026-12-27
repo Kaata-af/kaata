@@ -1,12 +1,21 @@
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import { EllipsisVertical, History, Pin, PinOff } from "lucide-react";
-import { useContext, useMemo, useState } from "react";
+import { useContext, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useI18n } from "../../lib/i18n";
 import { useToast } from "../../components/Toast";
-import { formatQuantity, type InventoryRecord, type Product } from "../../lib/mobile-domain";
+import {
+  formatQuantity,
+  metalUnitLabel,
+  type InventoryRecord,
+  type Product,
+} from "../../lib/mobile-domain";
 import { useBrowserIdSet } from "../../lib/use-browser-id-set";
 import { getWebSession, isSameWebSession } from "../../lib/web-auth";
+import { inventoryChange } from "../../lib/web-inventory";
+import { saveStock } from "../../lib/web-record-saves";
+import type { OpenTally } from "./Transactions";
+import { useTallyWords } from "./tally-words";
 import type { WebLedger } from "../../lib/web-ledger";
 import { WORKSPACE_PATHS } from "../../lib/web-routes";
 import { bookToolAccess } from "../../lib/web-transactions";
@@ -45,6 +54,8 @@ export function Inventory({
   online,
   canWrite,
   onCheckout,
+  onOpenTally,
+  onOpenTransaction,
   onDenied,
 }: {
   page: InventorySection;
@@ -53,6 +64,8 @@ export function Inventory({
   online: boolean;
   canWrite: boolean;
   onCheckout: () => Promise<void>;
+  onOpenTally?: OpenTally;
+  onOpenTransaction?: (id: string) => void;
   onDenied: () => void;
 }) {
   const { lang } = useI18n();
@@ -60,6 +73,7 @@ export function Inventory({
     t = inventoryCopy[lang],
     transactions = transactionsCopy[lang];
   const toast = useToast();
+  const words = useTallyWords();
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("active");
@@ -90,6 +104,8 @@ export function Inventory({
       ),
     [inventory.view, lang],
   );
+  const latest = useRef(products);
+  latest.current = products;
   const visible = useMemo(() => filterStock(products, query, filter), [products, query, filter]);
   const displayed = prioritizePinnedStock(visible, pinnedProducts).slice(0, limit);
   const product = editor?.product ? products.find((p) => p.id === editor.product!.id) : undefined;
@@ -112,17 +128,43 @@ export function Inventory({
       toast.push(t.pinFailed, "error");
     }
   }
-  function saved(record: InventoryRecord, photoPending = false) {
+  function saved(record: InventoryRecord, photoPending = false, sent = true) {
     inventory.apply(record);
     if (record.kind === "product") {
       photos.refresh();
       if (photoPending) return;
-      setFilter(record.archived ? "archived" : "active");
-      setQuery("");
+      if (!record.archived) {
+        setFilter("active");
+        setQuery("");
+      }
     }
     inventory.refresh();
     setEditor(null);
-    toast.push(c.saved, "success");
+    const session = inventory.session;
+    if (session && record.kind === "product" && record.archived && !editor?.product?.archived) {
+      toast.push(sent ? words.edit("removed", { name: record.name }) : words.edit("savedLater"), "success", {
+        label: words.edit("undo"),
+        run: async () => {
+          if (!isSameWebSession(getWebSession(), session)) return;
+          const current = latest.current.find((p) => p.id === record.id);
+          if (current && current.mutation_id !== record.mutation_id) {
+            toast.push(words.edit("changedSince"), "error");
+            return;
+          }
+          const before = current ?? record;
+          try {
+            const change = inventoryChange({ ...before, archived: false }, before.id, before.revision);
+            const result = await saveStock({ session, ledger, signal: new AbortController().signal },
+              change, before, before.name);
+            inventory.apply(result);
+            toast.push(result.revision > before.revision ? c.saved : words.edit("savedLater"), "success");
+          } catch {
+            toast.push(words.edit("restoreFailed"), "error");
+          }
+          inventory.refresh();
+        },
+      });
+    } else toast.push(sent ? c.saved : words.edit("savedLater"), "success");
   }
   function download() {
     const href = URL.createObjectURL(
@@ -368,7 +410,7 @@ export function Inventory({
                             <div key={key} className={"inventory-" + key}>
                               <bdi dir="ltr">
                                 {money(BigInt(key === "price" ? p.price_minor : p.cost_minor))}{" "}
-                                {p.currency}
+                                {metalUnitLabel(p.currency, lang)}
                               </bdi>
                               <small>{t[key]}</small>
                             </div>
@@ -385,6 +427,13 @@ export function Inventory({
                                 onClick={() => open("adjust", p)}
                               >
                                 {t.adjust}
+                              </button>
+                            )}
+                            {inventory.canManage && (
+                              <button type="button" className="workspace-button small"
+                                aria-label={words.about(words.edit("edit"), p.name)}
+                                disabled={!canManage} onClick={() => open("edit", p)}>
+                                <Icon name="edit" />{words.edit("edit")}
                               </button>
                             )}
                             <ActionMenu
@@ -420,20 +469,6 @@ export function Inventory({
                                     <History />
                                     <span className="nav-menu-text">{t.history}</span>
                                   </button>
-                                  {inventory.canManage && (
-                                    <button
-                                      type="button"
-                                      className="nav-menu-row"
-                                      disabled={!canManage}
-                                      onClick={() => {
-                                        close();
-                                        open("edit", p);
-                                      }}
-                                    >
-                                      <Icon name="edit" />
-                                      <span className="nav-menu-text">{t.edit}</span>
-                                    </button>
-                                  )}
                                 </>
                               )}
                             </ActionMenu>
@@ -467,6 +502,13 @@ export function Inventory({
           canWrite={canManage}
           enabled={[...new Set([ledger.default_entry_currency, ...ledger.enabled_currencies])]}
           movements={inventory.view.movements.filter((m) => m.product_id === editor.product?.id)}
+          onOpenTally={onOpenTally}
+          onOpenTransaction={onOpenTransaction}
+          onAdjust={product && !product.archived && inventory.canManage
+            ? () => open("adjust", product) : undefined}
+          stock={inventory.records}
+          supportsUndo={inventory.supportsAdjustmentUndo}
+          permissions={inventory.permissions}
           onClose={() => setEditor(null)}
           onSaved={saved}
           onRefresh={inventory.refresh}

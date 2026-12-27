@@ -5,6 +5,7 @@ import {
   calculatorKey,
   evaluateCalculation,
   MAX_CALCULATION_LENGTH,
+  metalUnitLabel,
   normalizeCalculationInput,
   selectCalculation,
 } from "../../lib/mobile-domain";
@@ -321,7 +322,7 @@ export function EntryCalculator({
             <span>{copy.result}</span>
             <output htmlFor={`${id}-expression`} dir="ltr" aria-live="polite">
               {result.status === "valid" ? result.display : "—"}
-              {currency && <small>{currency}</small>}
+              {currency && <small>{metalUnitLabel(currency, lang)}</small>}
             </output>
           </div>
           <p

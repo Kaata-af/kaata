@@ -208,14 +208,13 @@
   flex: none;
 }
 .cash-entries .workspace-row {
-  grid-template-areas:
-    "tile title amount"
-    "tile answer answer";
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "title open" "amount open" "panel panel";
   align-items: center;
+  overflow-wrap: anywhere;
 }
 .cash-entries .workspace-tile {
-  align-self: start;
-  margin-block-start: 5px;
+  display: none;
 }
 .cash-entry-title {
   grid-area: title;
@@ -242,56 +241,33 @@
   color: var(--workspace-muted);
   font-weight: 500;
 }
-.cash-entry-answer {
-  grid-area: answer;
+.cash-classify {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  margin-block: 6px 2px;
 }
-.cash-entries .workspace-row:not(:has(> .cash-entry-answer)) {
-  grid-template-columns: 32px minmax(0, 1fr) auto 16px;
-  grid-template-areas: "tile title amount answer";
-  column-gap: 10px;
+.cash-classify .workspace-button[aria-pressed="true"] {
+  background: var(--neutral-100);
+  border-color: var(--neutral-500);
 }
-.cash-entries .workspace-row:not(:has(> .cash-entry-answer)) .workspace-tile {
-  align-self: center;
-  margin: 0;
-}
-.cash-entries .workspace-row-tools {
-  grid-area: answer;
-}
-.cash-entries .workspace-row-tools > .workspace-button {
-  margin-inline: -12px;
-}
-.cash-entry-open {
-  width: 16px;
-  height: 16px;
-  color: var(--neutral-400);
-}
-.cash-entry-open:dir(rtl) {
-  scale: -1 1;
-}
-@container cash-entries (min-width: 36rem) {
-  .cash-entries .workspace-row.workspace-row {
-    grid-template-columns: 32px minmax(0, 1fr) auto auto;
-    grid-template-areas: "tile title amount answer";
-    column-gap: 12px;
+@container cash-entries (min-width: 34rem) {
+  .cash-entries .workspace-row {
+    grid-template-columns: 32px minmax(0, 1fr) auto auto auto;
+    grid-template-areas: "tile title amount tools open" "panel panel panel panel panel";
+    column-gap: 10px;
     min-height: 60px;
     padding-inline: 16px;
   }
   .cash-entries .workspace-tile {
-    align-self: center;
-    margin: 0;
+    display: flex;
+    grid-area: tile;
+  }
+  .cash-entries .tally-short {
+    grid-area: tools;
   }
   .cash-entry-title > :first-child {
     font-size: 14px;
-  }
-  .cash-entry-answer {
-    margin: 0;
-  }
-  .cash-entries .workspace-row-tools {
-    min-width: 16px;
   }
 }
 

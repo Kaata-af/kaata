@@ -65,9 +65,15 @@
   border-block-start: 1px solid var(--workspace-line);
 }
 .transaction-list .workspace-row {
+  grid-template-columns: 32px minmax(0, 1fr) auto auto;
   grid-template-areas:
-    "tile title amount"
-    "tile note  tools";
+    "tile title amount open"
+    "tile note  tools  tools"
+    "panel panel panel panel";
+}
+.transaction-list .tally-says > .sale-summary {
+  max-width: 32rem;
+  margin-block-end: 6px;
 }
 .transaction-title {
   grid-area: title;
@@ -121,10 +127,11 @@
 /* On a phone the word, the sign and the colour already say which way it went. */
 @container transactions (max-width: 39.99rem) {
   .transaction-list .workspace-row {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     grid-template-areas:
-      "title amount"
-      "note  tools";
+      "title amount open"
+      "note  tools  tools"
+      "panel panel  panel";
     padding-inline: 14px;
   }
   .transaction-list .workspace-tile {
@@ -134,7 +141,7 @@
 @container transactions (min-width: 40rem) {
   .transaction-list > .workspace-rows {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.5fr) auto auto;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.5fr) auto auto auto;
     column-gap: 14px;
   }
   .transaction-list > .workspace-rows > * {
@@ -142,7 +149,9 @@
   }
   .transaction-list .workspace-row {
     grid-template-columns: subgrid;
-    grid-template-areas: "tile title note amount tools";
+    grid-template-areas:
+      "tile title note amount tools open"
+      "panel panel panel panel panel panel";
     align-items: center;
     column-gap: 14px;
     min-height: 60px;
@@ -172,9 +181,6 @@
 }
 
 /* The form */
-.transactions-dialog {
-  overflow-wrap: anywhere;
-}
 .transaction-kinds {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -199,12 +205,20 @@
   gap: 7px;
   min-width: 0;
 }
-.transactions-dialog .transaction-amount > .workspace-joined > input {
+.workspace-dialog .transaction-amount > .workspace-joined > input {
   min-height: 46px;
   font-size: 20px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-.transactions-dialog .workspace-dialog-description {
-  margin-block-start: 12px;
+
+@container transactions (max-width: 25rem) {
+  .transaction-list .workspace-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "title open"
+      "amount open"
+      "note tools"
+      "panel panel";
+  }
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, StickyNote } from "lucide-react";
 import { useI18n } from "../../lib/i18n";
 import {
+  fromTo,
   hawalaAmounts,
   hawalaCommissionCopy,
   hawalaCopy,
@@ -77,7 +78,7 @@ export function HawalaSummary({
         )}
       </div>
       <div className="hawala-summary-parties">
-        {(["sender", "recipient"] as const).map((side) => {
+        {fromTo.map(({ party: side }) => {
           const party = row[side];
           const method = hawalaSettlement(party);
           const effect = t[hawalaEffect(side, party)];

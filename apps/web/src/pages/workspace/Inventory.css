@@ -12,7 +12,8 @@
   grid-template-columns: 40px minmax(0, 1fr) auto;
   grid-template-areas:
     "photo name   stock"
-    "price price tools";
+    "price price price"
+    "tools tools tools";
   gap: 8px 12px;
 }
 .inventory-list .workspace-row > .inventory-photo {
@@ -88,6 +89,7 @@
   grid-area: tools;
   align-self: center;
   margin-inline-end: -8px;
+  flex-wrap: wrap;
 }
 .workspace-rows-head {
   display: none;
@@ -263,19 +265,27 @@
   margin-block-end: 18px;
 }
 .inventory-history {
+  container-type: inline-size;
   max-height: 55dvh;
   overflow-y: auto;
 }
 .inventory-history li {
   padding: 11px 0;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: "name amount open" "panel panel panel";
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   font-size: 14px;
   overflow-wrap: anywhere;
 }
+.inventory-history li > :first-child {
+  grid-area: name;
+  min-width: 0;
+}
 .inventory-history li > strong {
+  grid-area: amount;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }

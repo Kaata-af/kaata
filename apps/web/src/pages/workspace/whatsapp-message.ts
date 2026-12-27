@@ -80,7 +80,7 @@ export function whatsAppReminderBody({
   const lines: string[] = [];
 
   function balanceLine({ balance, currency: code }: CurrencyBalance) {
-    const currency = metalUnitLabel(code);
+    const currency = metalUnitLabel(code, lang);
     if (balance === 0n) return format(c.currencySettled, { currency });
     return format(balance > 0n ? c.theyOweAmount : c.youOweAmount, {
       amount: money(balance),
