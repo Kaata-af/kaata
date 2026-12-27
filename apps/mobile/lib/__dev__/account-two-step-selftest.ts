@@ -52,6 +52,16 @@ let shared: string[] = [];
 let logged: unknown[][] = [];
 let backHandlers: (() => boolean)[] = [];
 let params: { codes?: string } = {};
+const { newCodesRoute, takeNewCodes } = compileUI(
+  "../account-security",
+  { "./auth": {} },
+  { Date: { now: () => now } },
+) as typeof import("../account-security");
+// The route that Security opens after its question.
+const askNewCodes = () => {
+  params = { codes: new URLSearchParams(newCodesRoute().split("?")[1]).get("codes")! };
+};
+let replaced: string[] = [];
 let noApp = false;
 let focused = true;
 // They close "Confirm it's you" before the change is made.
@@ -169,6 +179,7 @@ const mocks = {
     setUpTwoStep: server("setup"),
     turnOnTwoStep: server("enable"),
     newRecoveryCodes: server("codes"),
+    takeNewCodes,
   },
   "../lib/auth": {
     EmailAuthError,
@@ -201,6 +212,7 @@ const router = {
   back: () => {
     backs++;
   },
+  replace: (route: string) => replaced.push(route),
 };
 const toast = { push: (...args: unknown[]) => toasts.push(args) };
 const codeField = compileUI("../../components/AuthenticatorCodeField", {
@@ -506,7 +518,7 @@ const cases: [string, () => Promise<void>][] = [
   [
     "new recovery codes: one request, and a lost answer is not left unsaid",
     async () => {
-      params = { codes: "new" };
+      askNewCodes();
       // A key that waits for its code has nothing to do with it.
       meta.set(PENDING, JSON.stringify({ account_id: "owner", at: now }));
       const answer = deferred<unknown>();
@@ -533,9 +545,23 @@ const cases: [string, () => Promise<void>][] = [
       assert.deepEqual(toasts, [], "it was on already");
       assert.equal(backs, 1);
 
+      askNewCodes();
       await open(no(new EmailAuthError("mfa_off")));
       assert.deepEqual(toasts, [["security.outdated", "info"]]);
       assert.equal(backs, 2);
+    },
+  ],
+  [
+    "a link can't replace the recovery codes",
+    async () => {
+      askNewCodes();
+      assert.ok(takeNewCodes());
+      await open();
+      askNewCodes();
+      now += 60_001;
+      await open();
+      assert.deepEqual(requests, []);
+      assert.deepEqual(replaced, ["/account-security", "/account-security"]);
     },
   ],
   [
@@ -556,7 +582,7 @@ const cases: [string, () => Promise<void>][] = [
   [
     "an explicit refusal does not imply that recovery codes changed",
     async () => {
-      params = { codes: "new" };
+      askNewCodes();
       await open(no(new EmailAuthError("unavailable", {}, 503)));
       assert.deepEqual(texts(), ["security.unavailable"]);
     },
@@ -613,6 +639,7 @@ async function main() {
     shared = [];
     logged = [];
     params = {};
+    replaced = [];
     backs = 0;
     noApp = closesQuestion = false;
     try {

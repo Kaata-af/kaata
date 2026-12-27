@@ -25,6 +25,7 @@ import {
   connectProvider,
   disconnectProvider,
   fetchAccountSecurity,
+  newCodesRoute,
   type Provider,
   turnOffTwoStep,
 } from "../lib/account-security";
@@ -253,7 +254,7 @@ function Security({ accountId, isRTL }: { accountId: string; isRTL: boolean }) {
       title: t("security.askNewCodes"),
       body: t("security.askNewCodesBody"),
       confirm: t("security.makeCodes"),
-      onConfirm: () => router.navigate("/account-two-step?codes=new"),
+      onConfirm: () => router.navigate(newCodesRoute()),
     });
   }
 

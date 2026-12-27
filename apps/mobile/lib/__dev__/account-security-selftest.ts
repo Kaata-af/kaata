@@ -213,6 +213,7 @@ function openPage(options: { google?: boolean; apple?: boolean } = {}) {
       disconnectProvider: (session: Session, provider: string) =>
         send(`disconnect ${provider}`)(session),
       turnOffTwoStep: send("two-step off"),
+      newCodesRoute: () => "/account-two-step?codes=new",
     },
     "../lib/db-tx": { getSessionAccountIdSync: () => accountId, onAccountIdentityChanged: null },
   }).default;

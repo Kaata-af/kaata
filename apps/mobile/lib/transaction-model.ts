@@ -249,8 +249,14 @@ export function transactionInput(data: TransactionInput): TransactionInput {
 }
 
 function sameFields(a: TransactionInput, b: TransactionInput, compareCosts = true) {
+  // An edit leaves out which split sale the bill is a part of. The server keeps it.
+  const split = a.bill?.checkout_id && b.bill?.checkout_id;
   const fields = (row: TransactionInput) => transactionInput({
     ...row,
+    bill:
+      split || !row.bill
+        ? row.bill
+        : { ...row.bill, checkout_id: undefined, checkout_size: undefined },
     stock: compareCosts ? row.stock ?? [] : stockLines(row.stock ?? []),
   });
   return JSON.stringify(fields(a)) === JSON.stringify(fields(b));

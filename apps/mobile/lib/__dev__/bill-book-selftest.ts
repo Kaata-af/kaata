@@ -28,6 +28,12 @@ import { inventoryCopy, inventoryPreviewCopy } from "../inventory-copy";
 import { inventoryView, type Product } from "../inventory-model";
 import { goldPrimary, standardPrimary } from "../primary-theme";
 import { transactionCopy } from "../transaction-copy";
+import {
+  changeTransaction,
+  confirmedState,
+  mergeTransaction,
+  visibleTransaction,
+} from "../transaction-model";
 import { transactionDay, transactionTime } from "../transaction-view";
 import {
   compileUI,
@@ -246,6 +252,30 @@ for (const method of [undefined, "bank", "other"] as const) {
     customers,
   );
   assert.ok("input" in updated && updated.input.payment_method === (method ?? "cash"));
+}
+{
+  // One part of a sale in several currencies, corrected here. The server fills
+  // in how the parts belong together. 3.1.1 kept its rows without that.
+  const link = { checkout_id: randomUUID(), checkout_size: 2 };
+  const { customer_id, relationship_id, entry_id, ...paid } = row.bill;
+  const saved = { ...row, bill: { ...paid, number: "12", paid_minor: row.amount_minor } };
+  const { status, ...stored } = saved;
+  const part = { ...stored, deleted: false, bill: { ...saved.bill, ...link } };
+  for (const known of [part, { ...part, bill: saved.bill }]) {
+    const original = visibleTransaction(confirmedState(known)) as BillRow;
+    const edited = prepareBill({ ...startBill("AFN", original), note: "Door 3" }, original);
+    assert.ok("input" in edited);
+    const { input } = edited;
+    const id = randomUUID();
+    const waiting = changeTransaction(confirmedState(known), original, input, known.id, id);
+    const answer = { ...part, ...input, mutation_id: id, revision: known.revision + 1 };
+    answer.bill = { ...input.bill!, ...link };
+    assert.deepEqual(mergeTransaction(waiting, answer), confirmedState(answer));
+    const other = { ...answer, note: "Somebody else", mutation_id: randomUUID() };
+    assert.equal(mergeTransaction(waiting, other).problem, "conflict");
+    const strange = { ...answer, bill: { ...answer.bill, customer: "Somebody else" } };
+    assert.equal(mergeTransaction(waiting, strange).problem, "conflict");
+  }
 }
 assert.equal(startBill("USD", row).currency, "AFN");
 assert.equal(startBill("USD", row).paid, "0.1");

@@ -145,6 +145,19 @@ export async function turnOnTwoStep(
   return recoveryCodes(await send(session, "POST", "/v1/account/mfa/enable", { code, lang }));
 }
 
+// New codes end the ones that someone wrote down. A link can open the page for
+// them too, so the page needs the answer to the question on Security as well.
+let codesAskedAt = 0;
+export function newCodesRoute() {
+  codesAskedAt = Date.now();
+  return "/account-two-step?codes=new" as const;
+}
+export function takeNewCodes(): boolean {
+  const asked = Math.abs(Date.now() - codesAskedAt) < 60_000;
+  codesAskedAt = 0;
+  return asked;
+}
+
 /** Ten new codes. The old ones stop working. */
 export async function newRecoveryCodes(session: SessionSnapshot): Promise<string[]> {
   return recoveryCodes(await send(session, "POST", "/v1/account/mfa/recovery-codes", {}));

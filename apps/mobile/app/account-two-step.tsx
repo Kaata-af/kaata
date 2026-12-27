@@ -39,6 +39,7 @@ import {
   type Authenticator,
   newRecoveryCodes,
   setUpTwoStep,
+  takeNewCodes,
   turnOnTwoStep,
 } from "../lib/account-security";
 import {
@@ -111,7 +112,9 @@ export default function AccountTwoStepScreen() {
     // opened on top of this one and closed.
     if (!started.current) {
       started.current = true;
-      void run(onlyCodes ? "makeCodes" : "setUp");
+      if (!onlyCodes) void run("setUp");
+      else if (takeNewCodes()) void run("makeCodes");
+      else router.replace("/account-security");
     }
     return () => {
       left.current = true;

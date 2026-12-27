@@ -101,6 +101,24 @@ const db = compileUI(
   { __DEV__: false },
 ) as typeof import("../db");
 
+// What the server answers next, for a kaata without a key.
+let answer = () => Response.json({ status: "archived", vault_id: "old" });
+const api = compileUI(
+  "../vault-api",
+  {
+    "./api": { getBackendUrl: async () => "https://api.example" },
+    "./auth": { getSessionJWT: async () => "token" },
+    "./db": {},
+    "./db-tx": {},
+  },
+  {
+    fetch: async (url: string) => {
+      calls.push("request " + url.split("/vaults/")[1]);
+      return answer();
+    },
+  },
+) as typeof import("../vault-api");
+
 const calls: string[] = [];
 const router = compileUI("../vault-router", {
   "./auth": {},
@@ -120,16 +138,7 @@ const router = compileUI("../vault-router", {
       return { event_id: "event" };
     },
   },
-  "./vault-api": {
-    archiveVault: async (id: string) => {
-      calls.push("request archive " + id);
-      if (id === "Offline") throw new Error("no connection");
-    },
-    unarchiveVault: async (id: string) => {
-      calls.push("request unarchive " + id);
-      if (id === "refused") throw new Error("410");
-    },
-  },
+  "./vault-api": api,
   "./ownership-transfer-readiness": {},
 }) as typeof import("../vault-router");
 
@@ -168,11 +177,35 @@ async function main() {
   assert.ok((await listed()).includes("old"));
   assert.equal((await router.unarchiveVault("old")).kind, "server");
   assert.ok(!(await listed()).includes("old"));
-  assert.deepEqual(calls.splice(0), ["request archive old", "request unarchive old"]);
-  add.run("refused", "refused", now, 1, null);
-  await assert.rejects(router.unarchiveVault("refused"));
-  assert.ok((await listed()).includes("refused"), "a refused restore changes nothing here");
-  store.prepare("DELETE FROM vaults WHERE id IN ('old','refused')").run();
+  assert.deepEqual(calls.splice(0), ["request old/archive", "request old/unarchive"]);
+
+  // The server did it, but its answer got lost. Asking again says so.
+  const refuse = (error_code: string) => () => Response.json({ error_code }, { status: 409 });
+  answer = refuse("already_archived");
+  await router.archiveVaultRouted("old");
+  assert.ok((await listed()).includes("old"));
+  answer = refuse("not_archived");
+  await router.unarchiveVault("old");
+  assert.ok(!(await listed()).includes("old"));
+
+  // Anything else changes nothing here: it was refused, other owners have to
+  // agree first, or a hotel's sign-in page answered.
+  for (const no of [
+    () => Response.json({ error: "gone" }, { status: 410 }),
+    refuse("last_owner"),
+    () => Response.json({ status: "pending" }, { status: 202 }),
+    () => new Response("<html>Sign in</html>", { headers: { "Content-Type": "text/html" } }),
+  ]) {
+    answer = no;
+    await assert.rejects(router.archiveVaultRouted("old"));
+    assert.ok(!(await listed()).includes("old"));
+    store.prepare("UPDATE vaults SET archived_at=? WHERE id='old'").run(now);
+    await assert.rejects(router.unarchiveVault("old"));
+    assert.ok((await listed()).includes("old"));
+    store.prepare("UPDATE vaults SET archived_at=NULL WHERE id='old'").run();
+  }
+  calls.length = 0;
+  store.prepare("DELETE FROM vaults WHERE id='old'").run();
 
   // The page shows the days left and restores the row that was tapped.
   const ui = uiHooks();
@@ -523,6 +556,9 @@ async function checkSwitcher() {
   toasts.length = synced.length = 0;
 
   // A refusal, or no connection for an old kaata, says so and changes nothing.
+  answer = () => {
+    throw new TypeError("Network request failed");
+  };
   books("Offline", "Shop");
   await menu("Offline");
   await choose(DELETE);

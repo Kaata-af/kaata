@@ -325,12 +325,17 @@ export async function patchVault(
   await httpThrowing("PATCH", `/v1/vaults/${encodeURIComponent(vaultId)}`, body);
 }
 
+// A 200 alone proves nothing: other owners may have to agree first, and the
+// sign-in page of a hotel's network answers every request.
 export async function archiveVault(vaultId: string): Promise<void> {
-  await httpThrowing("POST", `/v1/vaults/${encodeURIComponent(vaultId)}/archive`);
+  const answer = await httpThrowing("POST", `/v1/vaults/${encodeURIComponent(vaultId)}/archive`);
+  if ((answer as { status?: string } | null)?.status !== "archived")
+    throw new Error("vault not archived");
 }
 
 export async function unarchiveVault(vaultId: string): Promise<void> {
-  await httpThrowing("POST", `/v1/vaults/${encodeURIComponent(vaultId)}/unarchive`);
+  const answer = await httpThrowing("POST", `/v1/vaults/${encodeURIComponent(vaultId)}/unarchive`);
+  if (!(answer as { vault_id?: string } | null)?.vault_id) throw new Error("vault not unarchived");
 }
 
 export async function leaveVault(vaultId: string): Promise<void> {

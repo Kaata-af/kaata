@@ -85,9 +85,10 @@ kaata. Existing shared-account links still take recipients to their invitation.
 
 The profile activity calendar covers the last 365 days in Kabul time. Each day
 shows an activity level based on saved Kaata records attributed to that account,
-using their server receipt dates. The account owner can turn on **Show activity on my
-profile** to show the calendar to others while discovery is enabled. Both choices
-are checked when a profile loads.
+using their server receipt dates. It has no switch of its own: others see it while
+discovery is on, also on the web profile without signing in, and the hint under
+**Let people find me** says so. The owner always sees it. Discovery is checked in
+the query that reads the activity.
 
 Direct invitations reuse shared groups and the existing notification inbox and
 join screen. `POST /v1/people/requests {group_id,recipient_account_id}` delivers an

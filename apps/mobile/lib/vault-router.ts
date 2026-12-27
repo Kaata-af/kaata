@@ -25,6 +25,7 @@ import {
   appendVaultCurrencySettings,
 } from "./event-log";
 import {
+  ApiError,
   archiveVault as apiArchiveVault,
   leaveVault as apiLeaveVault,
   patchVault as apiPatchVault,
@@ -278,6 +279,12 @@ async function mirrorArchivedAt(vaultId: string, archivedAt: number | null): Pro
   );
 }
 
+// When the first answer got lost, or it was done on another device, the server
+// refuses it with this code. That is as good as a yes.
+const alreadyDone = (code: string) => (error: unknown) => {
+  if (!(error instanceof ApiError) || error.code !== code) throw error;
+};
+
 /**
  * Routes vault archival. For local-CA: emit vault_setting_set with key
  * 'archived_at' carrying the wall-ms-as-string; the applier's reserved-
@@ -299,7 +306,7 @@ export async function archiveVaultRouted(vaultId: string): Promise<VaultOpResult
     });
     return { kind: "local", eventId: event_id };
   }
-  await apiArchiveVault(vaultId);
+  await apiArchiveVault(vaultId).catch(alreadyDone("already_archived"));
   await mirrorArchivedAt(vaultId, Date.now());
   return { kind: "server" };
 }
@@ -328,7 +335,7 @@ export async function unarchiveVault(vaultId: string): Promise<VaultOpResult> {
     });
     return { kind: "local", eventId: event_id };
   }
-  await apiUnarchiveVault(vaultId);
+  await apiUnarchiveVault(vaultId).catch(alreadyDone("not_archived"));
   await mirrorArchivedAt(vaultId, null);
   return { kind: "server" };
 }
