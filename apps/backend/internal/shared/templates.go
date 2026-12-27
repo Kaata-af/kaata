@@ -230,7 +230,7 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
     {{range $at, $c := .Currencies}}
     <button type="button" class="currency {{.Direction}}" role="tab" aria-selected="{{if $at}}false{{else}}true{{end}}" aria-controls="statement{{$at}}"{{if $at}} tabindex="-1"{{end}}>
       <span class="tile" aria-hidden="true"></span>
-      <span class="badge" aria-hidden="true"{{if .LongSymbol}} data-long{{end}}>{{.Symbol}}</span>
+      <span class="badge" aria-hidden="true"{{if .Metal}} data-metal{{else if .LongSymbol}} data-long{{end}}>{{or .Metal .Symbol}}</span>
       <bdi class="code">{{.Currency}}</bdi>
       <span class="left"><span class="said">{{.Verb}} </span>{{if eq .Direction "owe"}}<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V7m-6 6 6-6 6 6"/></svg>{{else if eq .Direction "credit"}}<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v12m6-6-6 6-6-6"/></svg>{{end}}<bdi>{{.AbsBalance}}</bdi></span>
     </button>
@@ -262,7 +262,7 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
       <p class="stmt">{{.Together.Before}}<span class="who">{{.Person}}</span>{{.Together.After}}</p>
       <ul>
         {{range .Currencies}}<li style="--wide:{{.Wide}}"><div class="{{.Direction}}">
-          <span class="badge" aria-hidden="true"{{if .LongSymbol}} data-long{{end}}>{{.Symbol}}</span>
+          <span class="badge" aria-hidden="true"{{if .Metal}} data-metal{{else if .LongSymbol}} data-long{{end}}>{{or .Metal .Symbol}}</span>
           <bdi class="code">{{.Currency}}</bdi> <span class="verb">{{.Verb}}</span>
           <span class="worth">{{if eq .Direction "owe"}}<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V7m-6 6 6-6 6 6"/></svg>{{else if eq .Direction "credit"}}<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v12m6-6-6 6-6-6"/></svg>{{end}}<bdi>{{.AbsBalance}}</bdi></span>
           <span class="about" hidden></span>
@@ -417,10 +417,9 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
   function localNum(s){return rtl?s.replace(/[0-9,.]/g,function(c){return c===','?'٬':c==='.'?'٫':'۰۱۲۳۴۵۶۷۸۹'[+c];}):s;}
   function fmtAmt(n){try{return localNum(Math.abs(n).toLocaleString('en-US',{minimumFractionDigits:Number.isInteger(n)?0:2,maximumFractionDigits:2}));}catch(e){return Math.abs(n);}}
   function moneyMinor(n){var minor=typeof n==='number'?Math.round(n*100):NaN;return Number.isSafeInteger(minor)?minor:NaN;}
+  var metalUnits = {{.MetalUnits}};
   function currencyLabel(p){
-    if (p && p.currency_code === 'AUM') return 'Au mg';
-    if (p && p.currency_code === 'AGM') return 'Ag mg';
-    return (p && (p.currency_code || p.currency)) || '';
+    return (p && (metalUnits[p.currency_code] || p.currency_code || p.currency)) || '';
   }
   // Bill issue date at first paint (no fetch needed — server passed the ms).
   // 0 = pre-paper-rule snapshot without generated_at; leave the pill hidden.
@@ -689,7 +688,7 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
   var unit = '', rates = null, asking = false, codes = [];
   var oneUnit = document.getElementById('oneUnit');
   function drawChoice(){
-    codes = books.map(function(book){ return book.code; }).filter(function(code){ return code && code !== 'AUM' && code !== 'AGM'; });
+    codes = books.map(function(book){ return book.code; }).filter(function(code){ return code && !metalUnits[code]; });
     if(!oneUnit || codes.length < 2 || codes.length > 24) return;
     oneUnit.innerHTML = '<p class="ask">'+esc(L.one)+'</p><div class="sides units" role="group">'
       + [''].concat(codes).map(function(code){

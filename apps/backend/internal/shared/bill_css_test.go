@@ -59,7 +59,7 @@ func TestCurrencySymbolsAreTheApps(t *testing.T) {
 	found := 0
 	for _, match := range regexp.MustCompile(`"code": "([A-Z]{3})"[\s\S]*?"symbol": "([^"]+)"`).FindAllStringSubmatch(string(catalog), -1) {
 		code, symbol := match[1], match[2]
-		if symbol == code || code == "AUM" || code == "AGM" {
+		if symbol == code {
 			continue
 		}
 		found++
@@ -67,8 +67,8 @@ func TestCurrencySymbolsAreTheApps(t *testing.T) {
 			t.Errorf("%s is %q in the app and %q on a bill", code, symbol, currencySymbols[code])
 		}
 	}
-	if found < 20 || found != len(currencySymbols)-2 {
-		t.Fatalf("%d signs in the app, %d on a bill", found, len(currencySymbols)-2)
+	if found < 20 || found != len(currencySymbols) {
+		t.Fatalf("%d signs in the app, %d on a bill", found, len(currencySymbols))
 	}
 }
 

@@ -219,6 +219,17 @@ func previewCases() map[string]sharePayload {
 				{kind: "debt", amount: 900, daysAgo: 14},
 			}),
 			previewSection("AUM", 4250, []previewEntry{{kind: "debt", amount: 4250, daysAgo: 12}})),
+		// A goldsmith's customer: gold and silver by weight, beside money.
+		"bill-fa-metals": previewBill("زرگری نور", "حاجی عبدالرحمن نوری", "fa", "jalali",
+			previewSection("AUM", 128450.75, []previewEntry{
+				{kind: "payment", amount: 21549.25, daysAgo: 2, note: "یک چوری کهنه"},
+				{kind: "debt", amount: 150000, daysAgo: 9, note: "گلوبند عروسی"},
+			}),
+			previewSection("XAU", -2, []previewEntry{{kind: "payment", amount: 2, daysAgo: 5}}),
+			previewSection("AGM", 1000000, []previewEntry{{kind: "debt", amount: 1000000, daysAgo: 12}}),
+			previewSection("AFN", 35620, []previewEntry{{kind: "debt", amount: 35620, daysAgo: 4}})),
+		"bill-ps-metals": previewBill("د نور زرګري", "حاجي محمد اخلاص", "ps", "jalali",
+			previewSection("AGM", 128450.75, []previewEntry{{kind: "debt", amount: 128450.75, daysAgo: 2}})),
 		// Billions are ordinary in Iranian rial, and not every kaata has a name.
 		"bill-fa-large": previewBill("", "شرکت تجارتی برادران محمدی و پسران لمیتد", "fa", "jalali",
 			previewSection("IRR", 3125500000.75, []previewEntry{

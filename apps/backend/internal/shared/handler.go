@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/matee/kaata-backend/internal/httpx"
 	"github.com/matee/kaata-backend/internal/locale"
+	"github.com/matee/kaata-backend/internal/metal"
 )
 
 // Complete bills are bounded, never truncated into a misleading partial bill.
@@ -245,7 +246,7 @@ func (h *Handler) View(w http.ResponseWriter, r *http.Request) {
 	if rtl {
 		absBal = localizeNum(absBal)
 	}
-	currency := billCurrencyLabel(p.CurrencyCode, p.Currency)
+	currency := billCurrencyLabel(p.CurrencyCode, p.Currency, lang)
 	billDate := billDateForLanguage(p.GeneratedAt, lang, calendar, qamariOffset)
 
 	data := viewData{
@@ -330,6 +331,9 @@ type viewData struct {
 	Currencies    []currencyPreview
 	Totals        *statementTotals
 }
+
+// MetalUnits is what the page's own script writes after gold and silver.
+func (v viewData) MetalUnits() map[string]string { return metal.Units(v.Language()) }
 
 func ogTitle(p sharePayload) string {
 	if p.Shop != "" {

@@ -2,6 +2,7 @@ package shared
 
 import (
 	"errors"
+	"html/template"
 	"math"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/matee/kaata-backend/internal/locale"
+	"github.com/matee/kaata-backend/internal/metal"
 )
 
 type shareEntry struct {
@@ -185,15 +187,9 @@ func validateSharePayload(p sharePayload) error {
 	return nil
 }
 
-func billCurrencyLabel(code, label string) string {
-	switch code {
-	case "AUM":
-		return "Au mg"
-	case "AGM":
-		return "Ag mg"
-	}
+func billCurrencyLabel(code, label, lang string) string {
 	if code != "" {
-		return code
+		return metal.Unit(code, lang)
 	}
 	// Older single-currency bills can have only a frozen symbol, without an
 	// ISO code. Keep that label rather than guessing which dollar it means.
@@ -209,12 +205,13 @@ var currencySymbols = map[string]string{
 	"IRT": "تومان", "JPY": "¥", "KRW": "₩", "MXN": "MX$", "NZD": "NZ$", "PHP": "₱",
 	"PKR": "₨", "TRY": "₺", "TWD": "NT$", "USD": "$", "VND": "₫", "XAF": "FCFA",
 	"XCD": "EC$", "XCG": "Cg.", "XOF": "F\u202fCFA", "XPF": "CFPF",
-	// Metals are weighed in milligrams, which the label beside the badge says.
-	"AUM": "Au", "AGM": "Ag",
+	// The badge of a metal is its stamp. These are the letters in it.
+	"AUM": "Au", "XAU": "Au", "AGM": "Ag", "XAG": "Ag",
 }
 
 type currencyPreview struct {
 	Currency, Symbol, AbsBalance, Direction, Verb string
+	Metal                                         template.HTML // the stamp of gold or silver
 	Totals                                        *statementTotals
 }
 
@@ -275,7 +272,7 @@ func currencyPreviews(p sharePayload, lang string) []currencyPreview {
 		if locale.RTL(lang) {
 			amount = localizeNum(amount)
 		}
-		currency := billCurrencyLabel(statement.CurrencyCode, statement.Currency)
+		currency := billCurrencyLabel(statement.CurrencyCode, statement.Currency, lang)
 		symbol := currencySymbols[statement.CurrencyCode]
 		if symbol == "" {
 			symbol = statement.CurrencyCode
@@ -283,6 +280,7 @@ func currencyPreviews(p sharePayload, lang string) []currencyPreview {
 		result = append(result, currencyPreview{
 			Currency:   currency,
 			Symbol:     symbol,
+			Metal:      metal.Mark(statement.CurrencyCode, 32),
 			AbsBalance: amount,
 			Direction:  direction,
 			Verb:       statementVerb(direction, lang),
