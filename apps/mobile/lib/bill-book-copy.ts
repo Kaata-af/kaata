@@ -135,7 +135,7 @@ export const billBookCopy: Record<"en" | "fa" | "ps", typeof en> = {
     customerHint: "نام مشتری گذری (اختیاری)",
     chooseAccount: "انتخاب مشتری",
     accountSearch: "جستجوی نام یا شماره تماس",
-    noCustomers: "اول به این کاته مشتری بیفزایید یا تمام پول را از مشتری گذری بگیرید.",
+    noCustomers: "اول به این کاتا مشتری بیفزایید یا تمام پول را از مشتری گذری بگیرید.",
     unlink: "برداشتن حساب",
     account: "حساب مشتری",
     shared: "حساب مشترک",
