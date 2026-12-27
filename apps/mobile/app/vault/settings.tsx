@@ -54,7 +54,6 @@ import {
   changeVaultCurrencySettings,
   CurrencySettingsChangedError,
   changeVaultName,
-  leaveVaultRouted,
   unarchiveVault,
 } from "../../lib/vault-router";
 import { colors } from "../../lib/colors";
@@ -94,7 +93,6 @@ import {
   listRestorableVaults,
   setAppMeta,
 } from "../../lib/db";
-import { resolveAccountIdCandidates } from "../../lib/effective-account";
 import {
   exportVaultReport,
   savedMessage,
@@ -108,7 +106,11 @@ import { fonts } from "../../lib/fonts";
 import { useRates } from "../../lib/exchange-rates-store";
 import { getLocale, t, type LocaleCode } from "../../lib/i18n";
 import { ratesCopy, sourceName } from "../../lib/rates-copy";
+import { customerScope } from "../../lib/home-scope";
+import { readRemovedList } from "../../lib/removed-people";
+import { warmMembers } from "../../lib/members-store";
 import { icon } from "../../lib/tokens";
+import { useLeaveKaata } from "../../lib/use-leave-kaata";
 import { useVaultPermission, useVaultRole } from "../../lib/use-vault-role";
 import { SOLO_STORE_MODE } from "../../constants/env";
 import type { VaultRole } from "../../lib/events";
@@ -236,12 +238,6 @@ export default function VaultSettingsScreen() {
   const billLinksOperation = useRef(0);
 
   const [archiveConfirm, setArchiveConfirm] = useState(false);
-  const [leaveConfirm, setLeaveConfirm] = useState(false);
-  // D-LAST-OWNER: when an owner taps Leave on a vault where they are the
-  // only remaining owner, we surface an inline "Archive instead?" dialog
-  // instead of letting the call go through and produce a backend 4xx
-  // (server-anchored) or silently break the vault (local-CA).
-  const [lastOwnerConfirm, setLastOwnerConfirm] = useState(false);
   const [busy, setBusy] = useState<"archive" | "leave" | "transfer" | "export" | null>(null);
   const [exportSheetVisible, setExportSheetVisible] = useState(false);
 
@@ -367,6 +363,8 @@ export default function VaultSettingsScreen() {
             return;
           currencySession.current = session;
           currencyLoadedVault.current = targetVaultId;
+          // Members opens with its people already there.
+          if (targetVaultId === getActiveVaultIdSyncMaybe()) warmMembers(targetVaultId);
           setVault(row);
           // Keep an in-progress draft across a child-screen round trip
           // (Members, Invite): only sync the field to the row while clean.
@@ -395,9 +393,10 @@ export default function VaultSettingsScreen() {
 
           // Removed-people row: active vault only (see state comment).
           const activeId = getActiveVaultIdSyncMaybe();
-          setRemovedPeopleCount(
-            activeId === targetVaultId ? await countArchivedPeople(targetVaultId) : 0,
-          );
+          const removed = activeId === targetVaultId ? await countArchivedPeople(targetVaultId) : 0;
+          setRemovedPeopleCount(removed);
+          // The page behind the row opens complete.
+          if (removed) void readRemovedList(customerScope(targetVaultId)).catch(() => {});
         } catch (err) {
           if (cancelled || scopeVersion !== currencyScopeVersion.current) return;
           console.warn("[vault/settings] load failed", err);
@@ -865,140 +864,21 @@ export default function VaultSettingsScreen() {
     }
   }
 
-  // D-LAST-OWNER: returns true iff the current user is the sole remaining
-  // owner of the vault. Reads from vault_members_mirror, which is the
-  // authoritative projection on both local-CA and server-anchored vaults.
-  // Also treats the 0-owner edge case (data corruption / replay glitch) as
-  // last-owner so we don't accidentally allow the user to "complete" a
-  // last-owner-leaves transition that would leave the vault ownerless.
-  async function isLastOwner(): Promise<boolean> {
-    if (!vault) return false;
-    // "Can't just leave" = there is no OTHER active owner to hold the kaata.
-    //
-    // We count active owner rows that are NOT me — me being ANY of my account
-    // ids (the Google account_id AND the local device-key id; see
-    // resolveAccountIdCandidates). A plain "count < 2" broke on a corrupted
-    // solo store that had BOTH a device-key owner row and a Google-id owner row
-    // (both me) → count 2 → looked like a co-owned vault → fell through to
-    // leaveVaultRouted → "Failed to leave". Excluding all of my ids means: if
-    // nobody ELSE owns this kaata, leaving ends it → route to "Archive
-    // instead?" and never error. (Matee: "leave still says failed to leave".)
-    const candidates = await resolveAccountIdCandidates(accountId);
-    if (candidates.length === 0) return true; // no identity → lone local owner
-    const db = await getDb();
-    const placeholders = candidates.map(() => "?").join(",");
-    const otherOwners = await db.getFirstAsync<{ n: number }>(
-      `SELECT COUNT(*) AS n FROM vault_members_mirror
-        WHERE vault_id = ? AND role = 'owner' AND revoked_at IS NULL
-          AND account_id NOT IN (${placeholders})`,
-      vault.id,
-      ...candidates,
-    );
-    return (otherOwners?.n ?? 0) === 0;
-  }
-
-  async function onLeave() {
-    if (!vault) return;
-    setLeaveConfirm(false);
-
-    // Client-side last-owner gate runs first on BOTH local-CA and
-    // server-anchored vaults. For local-CA we have no server to bounce
-    // off — a vault with zero owners is unrecoverable. For server-
-    // anchored we still check first so the user sees a helpful inline
-    // dialog instead of a generic "Failed to leave" toast from a 4xx.
-    if (role === "owner") {
-      try {
-        if (await isLastOwner()) {
-          setLastOwnerConfirm(true);
-          return;
-        }
-      } catch (err) {
-        console.warn("[vault/settings] last-owner check failed", err);
-        // Fall through and let the leave attempt fail loudly — better
-        // than silently allowing a leave on a last-owner vault.
-      }
-    }
-
-    setBusy("leave");
-    try {
-      const res = await leaveVaultRouted(vault.id, accountId);
-      if (!res.ok) {
-        if (res.error.kind === "last_owner") {
-          // Race: between isLastOwner() and leaveVaultRouted's own check
-          // some other event landed. Surface the same dialog.
-          setLastOwnerConfirm(true);
-          return;
-        }
-        // Both no_account and not_member surface the same toast (the user
-        // doesn't need to know whether they're missing an account binding
-        // or a membership row — either way "leaving" failed). The
-        // previous ternary mapped both branches to the SAME string;
-        // collapsing it removes the dead code without losing copy.
-        toast.push(t("vaultSettings.toast.leaveFailed"), "error");
-        return;
-      }
-      // Queue the success toast for the destination screen — toast.push
-      // here would not survive the router.replace below (the toast
-      // viewport unmounts before the queue tick fires).
-      queuePendingToast(t("vaultSettings.toast.left"), "success");
-
-      // D-POST-LEAVE-SWITCH: the kaata I just left must stop being the active
-      // one (it's gone from the switcher list too). If it was active, move to
-      // another kaata I'm still in; if none remain, clear the pointer and route
-      // to restore/create. Mirrors D-POST-ARCHIVE-SWITCH. (Matee: "I leave a
-      // kaata ... but it still shows in the switcher and still opened.")
-      if (getActiveVaultIdSyncMaybe() === vault.id) {
-        // listActiveVaults already excludes the just-left vault (revoked
-        // membership) + archived; filter the id too for belt-and-suspenders
-        // (server-anchored leaves don't update the local mirror immediately).
-        const remaining = (await listActiveVaults()).filter((v) => v.id !== vault.id);
-        if (remaining.length > 0) {
-          await setActiveVaultId(remaining[0].id);
-          router.replace("/");
-        } else {
-          await clearActiveVaultId();
-          if ((await listRestorableVaults()).length > 0) {
-            router.replace("/vault/archived");
-          } else {
-            // No kaatas left → home's "no kaatas yet" screen.
-            router.replace("/");
-          }
-        }
-      } else {
-        router.replace("/");
-      }
-    } catch (err) {
-      console.warn("[vault/settings] leave failed", err);
-      toast.push(t("vaultSettings.toast.leaveFailed"), "error");
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  // User accepted "Archive instead" from the last-owner dialog. Routes
-  // through the same onArchive path so server-vs-local branching stays
-  // in one place.
-  async function onArchiveFromLastOwner() {
-    setLastOwnerConfirm(false);
-    await onArchive();
-  }
-
-  // User picked "Transfer ownership" from the last-owner dialog — gives
-  // them a forward path to actually leave (transfer + then leave) without
-  // having to dismiss this dialog manually and hunt for the row in
-  // settings. Routes through the existing onTransfer path so the
-  // member-picker flow doesn't fork.
-  function onTransferFromLastOwner() {
-    setLastOwnerConfirm(false);
-    onTransfer();
-  }
-
   function onTransfer() {
     if (!vault || role !== "owner") return;
     router.push({
       pathname: "/vault/transfer",
     });
   }
+
+  const leaving = useLeaveKaata({
+    vaultId: vault?.id ?? null,
+    accountId,
+    role,
+    onBusy: (on) => setBusy(on ? "leave" : null),
+    onDelete: () => void onArchive(),
+    onTransfer,
+  });
 
   if (!loaded || !vault) {
     // Same title / onBack / edges as the loaded branch below. The old bare
@@ -1354,7 +1234,7 @@ export default function VaultSettingsScreen() {
               <NavRow
                 icon="exit-outline"
                 label={t("vaultSettings.row.leave")}
-                onPress={() => setLeaveConfirm(true)}
+                onPress={leaving.ask}
                 isRTL={isRTL}
                 disabled={busy !== null}
                 danger
@@ -1407,42 +1287,7 @@ export default function VaultSettingsScreen() {
         onConfirm={onArchive}
         onCancel={() => setArchiveConfirm(false)}
       />
-      <ConfirmDialog
-        visible={leaveConfirm}
-        title={t("vaultSettings.confirm.leave.title")}
-        description={
-          role === "owner"
-            ? t("vaultSettings.confirm.leave.body.owner")
-            : t("vaultSettings.confirm.leave.body.member")
-        }
-        confirmLabel={t("vaultSettings.confirm.leave.cta")}
-        destructive
-        onConfirm={onLeave}
-        onCancel={() => setLeaveConfirm(false)}
-      />
-      {/* D-LAST-OWNER protection — surfaced when an owner taps Leave on a
-          vault where they are the sole remaining owner. The Archive
-          affordance is the only forward action; Cancel returns the user
-          to the settings screen unchanged. Replaces the previous backend-
-          error toast ("only owner cannot leave") which read as a system
-          failure rather than guidance. */}
-      <ConfirmDialog
-        visible={lastOwnerConfirm}
-        title={t("vaultSettings.leave.lastOwner.title")}
-        description={t("vaultSettings.leave.lastOwner.body")}
-        // Primary confirm = Archive (destructive); tertiary = Transfer
-        // (non-destructive primary, sits between Cancel and Archive). The
-        // tertiary slot gives the user a forward path that doesn't end the
-        // Kaata's life — most last-owners actually want "promote Ahmad to
-        // owner and then I leave", not "kill it".
-        confirmLabel={t("vaultSettings.leave.lastOwner.archive")}
-        cancelLabel={t("vaultSettings.leave.lastOwner.cancel")}
-        tertiaryLabel={t("vaultSettings.leave.lastOwner.transfer")}
-        onTertiary={onTransferFromLastOwner}
-        destructive
-        onConfirm={onArchiveFromLastOwner}
-        onCancel={() => setLastOwnerConfirm(false)}
-      />
+      {leaving.dialogs}
       <EnabledCurrenciesSheet
         visible={
           !!currencyChoicesDraft &&

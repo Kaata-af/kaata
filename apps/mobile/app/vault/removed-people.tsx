@@ -1,146 +1,172 @@
-// Removed people — the surface that makes the remove dialog's promise real.
+// Customers who were taken off the list. Their tallies stay on the phone, and this is
+// the way back to them: name, what is still open in each currency, how many tallies,
+// when, and "Bring back". That clears the archive flag through person_unarchived
+// events, so the history and the settled chapters return as they were.
 //
-// archivePerson keeps a removed person's entries on the device (archive
-// semantics), but until this screen existed there was NO way to see them
-// again: the home list and search only show active relationships, and
-// re-adding the person mints a brand-new user + relationship, so the old
-// book stayed orphaned forever while the remove dialog said "entries are
-// kept". This screen closes that loop: it lists archived people for the
-// ACTIVE vault (name, outstanding balance, entry count, when removed) with
-// a Restore action that clears the archive flag via person_unarchived
-// events — full history and settlement chapters return intact.
+// Entered from kaata settings, only while there is somebody. Settings reads the list
+// before the page opens (lib/removed-people.ts), so it is complete on its first frame.
 //
-// Modeled on app/vault/archived.tsx (the archived-KAATAS screen) so the two
-// "removed things live here, restorable" surfaces read identically. Entered
-// from a "Removed people" row in vault settings, rendered only when the
-// active vault has >= 1 removed person — zero clutter for everyone else.
-//
-// Restore is gated on the person_unarchived role tier (editor+, same as
-// remove) via useActiveVaultWriteCaps; viewers/clerks see a read-only list.
+// Bringing back needs the same role as removing (useActiveVaultWriteCaps). Somebody
+// who may only read sees the list without buttons.
 
-import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FlatList, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { LoadingIndicator } from "../../components/LoadingIndicator";
 import { Button } from "../../components/Button";
 import { EmptyState } from "../../components/EmptyState";
 import { ScreenHeader } from "../../components/SettingsScreen";
 import { useToast } from "../../components/Toast";
 import { colors } from "../../lib/colors";
-import { getCurrentCurrencySymbol } from "../../lib/currency";
-import { listArchivedPeople, unarchivePerson, type ArchivedPersonRow } from "../../lib/db";
+import { belongsToOpenKaata, canRestorePerson, useCustomerScope } from "../../lib/home-scope";
+import { SETTINGS_ROW_PADDING_X } from "../../lib/design-tokens";
+import { bidiIsolate, rowDir, textDir, useIsRTL } from "../../lib/direction";
+import { amountText, editText } from "../../lib/edit-text";
 import { EventSigningUnavailableError, RoleGateRejectionError } from "../../lib/event-log";
-import { getActiveVaultId, getActiveVaultIdSyncMaybe } from "../../lib/db-tx";
-import { SETTINGS_ROW_MIN_HEIGHT, SETTINGS_ROW_PADDING_X } from "../../lib/design-tokens";
-import { rowDir, textDir, useIsRTL } from "../../lib/direction";
-import { fonts } from "../../lib/fonts";
-import { formatAmount } from "../../lib/format";
 import { t } from "../../lib/i18n";
-import { icon } from "../../lib/tokens";
+import { toMinorUnits } from "../../lib/money";
+import {
+  currentRemovedList,
+  readRemovedList,
+  rememberedRemoved,
+  restoreRemovedPerson,
+  type RemovedList,
+  type RemovedPerson,
+} from "../../lib/removed-people";
+import { space, TOUCH_MIN, typography } from "../../lib/tokens";
 import { useActiveVaultWriteCaps } from "../../lib/use-vault-role";
 
 export default function RemovedPeopleScreen() {
   const router = useRouter();
   const isRTL = useIsRTL();
   const toast = useToast();
-  // entry.amend maps to the same editor tier as person_unarchived — a member
-  // who can amend the book can restore into it.
-  const { canAmend } = useActiveVaultWriteCaps(getActiveVaultIdSyncMaybe());
-
-  const [loaded, setLoaded] = useState(false);
-  const [rows, setRows] = useState<ArchivedPersonRow[]>([]);
+  const scope = useCustomerScope();
+  const caps = useActiveVaultWriteCaps(scope?.vaultId ?? null);
+  const capsRef = useRef(caps);
+  capsRef.current = caps;
+  const [list, setList] = useState<RemovedList | null>(() => {
+    const first = rememberedRemoved(scope?.vaultId ?? null);
+    return first?.amounts === "current" ? first : null;
+  });
+  const [failed, setFailed] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    const vaultId = await getActiveVaultId();
-    if (!vaultId) {
-      setRows([]);
-      return;
-    }
-    setRows(await listArchivedPeople(vaultId));
-  }, []);
+  const restoring = useRef(false);
+  const generation = useRef(0);
+  const shown = scope && list && currentRemovedList(list) ? list : null;
+  const warm = !shown && scope ? rememberedRemoved(scope.vaultId) : null;
+  const visible = shown ?? (warm?.amounts === "current" ? warm : null);
+  const rows: (Pick<RemovedPerson, "name" | "id"> & { lines?: number })[] | undefined =
+    visible?.people ?? (warm?.amounts === "unknown" ? warm.people : undefined);
 
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        await load();
-      } catch (err) {
-        if (__DEV__) console.warn("[vault/removed-people] load failed", err);
-      } finally {
-        if (!cancelled) setLoaded(true);
-      }
-    })();
+    const ticket = ++generation.current;
+    restoring.current = false;
+    setRestoringId(null);
+    setFailed(false);
+    if (!scope) return;
+    void readRemovedList(scope)
+      .then((next) => {
+        if (ticket === generation.current && next && currentRemovedList(next)) setList(next);
+      })
+      .catch(() => {
+        if (ticket === generation.current && belongsToOpenKaata(scope)) setFailed(true);
+      });
     return () => {
-      cancelled = true;
+      generation.current++;
     };
-  }, [load]);
+  }, [scope]);
 
-  async function onRestore(row: ArchivedPersonRow) {
-    if (restoringId) return;
+  async function onRestore(row: Pick<RemovedPerson, "name" | "id">) {
+    if (
+      restoring.current ||
+      !visible ||
+      !currentRemovedList(visible) ||
+      !canRestorePerson(visible.scope, capsRef.current)
+    )
+      return;
+    const ticket = ++generation.current;
+    restoring.current = true;
     setRestoringId(row.id);
     try {
-      const vaultId = await getActiveVaultId();
-      if (!vaultId) throw new Error("no active vault");
-      await unarchivePerson(row.id, vaultId);
-      // Optimistic dropout — the applier cleared archived_at inside the same
-      // transaction as the event append, so a re-query would agree.
-      setRows((prev) => prev.filter((r) => r.id !== row.id));
-      toast.push(t("peopleRemoved.restoredToast", { name: row.name }), "success");
-    } catch (err) {
-      if (__DEV__) console.warn("[vault/removed-people] restore failed", err);
-      // Same typed-error split as entry/new.tsx: "try again" is WRONG advice
-      // for a cold signing cache (only an app reopen cures it) and for a role
-      // demotion that synced in after the Restore button rendered.
-      if (err instanceof RoleGateRejectionError) {
-        toast.push(t("projectionConflicts.toast.roleGate"), "error");
-      } else if (err instanceof EventSigningUnavailableError) {
-        toast.push(t("entry.signingUnavailable"), "error");
+      const result = await restoreRemovedPerson(visible, row.id);
+      if (!belongsToOpenKaata(visible.scope)) return;
+      if (result.ok) {
+        toast.push(
+          result.phoneTaken
+            ? editText("restoredWithoutPhone", { name: row.name })
+            : t("peopleRemoved.restoredToast", { name: bidiIsolate(row.name) }),
+          "success",
+        );
+        if (result.list && currentRemovedList(result.list)) setList(result.list);
+        else if (!result.list && ticket === generation.current) {
+          // The write committed. A failed or superseded read cannot turn it into a failed restore.
+          const fresh = await readRemovedList().catch(() => null);
+          if (fresh && currentRemovedList(fresh)) setList(fresh);
+          else if (ticket === generation.current) setFailed(true);
+        }
       } else {
-        toast.push(t("peopleRemoved.restoreFailed"), "error");
+        toast.push(
+          t(
+            result.reason === "not_allowed"
+              ? "projectionConflicts.toast.roleGate"
+              : "peopleRemoved.restoreFailed",
+          ),
+          "error",
+        );
+        const refreshed = await readRemovedList(visible.scope);
+        if (refreshed && currentRemovedList(refreshed)) setList(refreshed);
       }
+    } catch (err) {
+      if (!belongsToOpenKaata(visible.scope)) return;
+      toast.push(
+        t(
+          err instanceof RoleGateRejectionError
+            ? "projectionConflicts.toast.roleGate"
+            : err instanceof EventSigningUnavailableError
+              ? "entry.signingUnavailable"
+              : "peopleRemoved.restoreFailed",
+        ),
+        "error",
+      );
     } finally {
-      setRestoringId(null);
+      if (ticket === generation.current) {
+        restoring.current = false;
+        setRestoringId(null);
+      }
     }
-  }
-
-  if (!loaded) {
-    return (
-      <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
-        <ScreenHeader
-          title={t("peopleRemoved.title")}
-          onBack={() => router.back()}
-          isRTL={isRTL}
-          backLabel={t("common.back")}
-        />
-        <View style={styles.fillCenter}>
-          <LoadingIndicator color={colors.textDefault} />
-        </View>
-      </SafeAreaView>
-    );
   }
 
   return (
     <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
       <ScreenHeader
-        title={t("peopleRemoved.title")}
+        title={editText("removedList")}
         onBack={() => router.back()}
         isRTL={isRTL}
         backLabel={t("common.back")}
       />
-
-      {rows.length === 0 ? (
-        // Same stranded-user fix as vault/archived: the last restore leaves
-        // an empty screen, so give a forward path instead of bare copy.
+      {rows?.length ? (
+        <FlatList
+          key={scope?.epoch}
+          data={rows}
+          keyExtractor={(row) => row.id}
+          contentContainerStyle={styles.listContent}
+          renderItem={({ item, index }) => (
+            <RemovedPersonRow
+              row={item}
+              details={visible?.people[index]}
+              pendingLines={item.lines}
+              isRTL={isRTL}
+              busy={restoringId === item.id}
+              anyBusy={restoringId !== null}
+              canRestore={!!visible && canRestorePerson(visible.scope, caps)}
+              onRestore={() => void onRestore(item)}
+            />
+          )}
+        />
+      ) : rows || failed ? (
         <View style={styles.emptyWrap}>
           <EmptyState
-            title={t("peopleRemoved.empty")}
-            subtitle={t("peopleRemoved.emptySubtitle")}
-            // Same escape hatch as vault/archived — bgInverted pill via
-            // primary+pill. Button announces `label`, i.e. the same string the
-            // explicit accessibilityLabel used to pass.
+            title={failed && !rows ? t("home.loadFailed") : t("peopleRemoved.empty")}
             action={
               <Button
                 label={t("peopleRemoved.emptyCta")}
@@ -149,32 +175,18 @@ export default function RemovedPeopleScreen() {
               />
             }
             isRTL={isRTL}
-            icon="person-remove-outline"
+            icon="people-outline"
           />
         </View>
-      ) : (
-        <FlatList
-          data={rows}
-          keyExtractor={(r) => r.id}
-          contentContainerStyle={styles.listContent}
-          renderItem={({ item }) => (
-            <RemovedPersonRow
-              row={item}
-              isRTL={isRTL}
-              busy={restoringId === item.id}
-              anyBusy={restoringId !== null}
-              canRestore={canAmend}
-              onRestore={() => onRestore(item)}
-            />
-          )}
-        />
-      )}
+      ) : null}
     </SafeAreaView>
   );
 }
 
 function RemovedPersonRow(props: {
-  row: ArchivedPersonRow;
+  row: Pick<RemovedPerson, "name" | "id">;
+  details?: RemovedPerson;
+  pendingLines?: number;
   isRTL: boolean;
   busy: boolean;
   anyBusy: boolean;
@@ -182,44 +194,37 @@ function RemovedPersonRow(props: {
   onRestore: () => void;
 }) {
   const { row, isRTL, busy, anyBusy, canRestore, onRestore } = props;
-  const subBits = [t("peopleRemoved.removedAt", { relative: formatRelative(row.archived_at) })];
-  if (row.entry_count === 1) {
-    subBits.push(t("peopleRemoved.entryCount.one"));
-  } else if (row.entry_count > 1) {
-    subBits.push(t("peopleRemoved.entryCount", { n: row.entry_count }));
-  }
-  // Outstanding balance at removal time, colored by direction — the thing a
-  // shopkeeper actually checks here ("how much was Ahmad's page at?").
-  const balColor =
-    row.balance > 0 ? colors.collectStrong : row.balance < 0 ? colors.payStrong : colors.textMuted;
+  const info = props.details;
+  const facts = info
+    ? [t("peopleRemoved.removedAt", { relative: formatRelative(info.archivedAt) })]
+    : [" "];
+  if (info?.entries === 1) facts.push(t("peopleRemoved.entryCount.one"));
+  else if (info && info.entries > 1) facts.push(t("peopleRemoved.entryCount", { n: info.entries }));
   return (
-    <View style={[styles.row, rowDir(isRTL)]}>
-      <Ionicons
-        name="person-outline"
-        size={icon.row}
-        color={colors.textMuted}
-        style={isRTL ? { marginLeft: 14 } : { marginRight: 14 }}
-      />
-      <View style={styles.rowTextCol}>
-        <Text style={[styles.rowName, textDir(isRTL)]} numberOfLines={1}>
-          {row.name}
-        </Text>
-        <Text style={[styles.rowSub, textDir(isRTL)]} numberOfLines={1}>
-          {subBits.join(" · ")}
-        </Text>
+    <View testID={`removed-person-${row.id}`} style={[styles.row, rowDir(isRTL)]}>
+      <View style={styles.rowTextCol} accessible>
+        <Text style={[styles.rowName, textDir(isRTL)]}>{row.name}</Text>
+        {!info && Array.from({ length: props.pendingLines ?? 0 }, (_, i) => (
+          <Text key={i} style={styles.rowOpen} accessible={false}> </Text>
+        ))}
+        {info?.open.map(({ currency, balance }) => (
+          <Text
+            key={currency}
+            style={[
+              styles.rowOpen,
+              textDir(isRTL),
+              { color: balance > 0 ? colors.collectStrong : colors.payStrong },
+            ]}
+          >
+            {`${t(balance > 0 ? "home.tab.collect" : "home.tab.pay")} ${amountText(toMinorUnits(Math.abs(balance)), currency)}`}
+          </Text>
+        ))}
+        <Text style={[styles.rowSub, textDir(isRTL)]}>{facts.join(" · ")}</Text>
       </View>
-      {row.balance !== 0 ? (
-        <Text style={[styles.rowBalance, { color: balColor }]} numberOfLines={1}>
-          {formatAmount(row.balance)} {getCurrentCurrencySymbol()}
-        </Text>
-      ) : null}
       {canRestore ? (
-        // Same list CTA as vault/archived's Restore, same pill geometry and the
-        // same filled bgMuted weight (`muted`). The anyBusy dim + press guard
-        // collapse into `disabled` (Button dims and blocks the press) and the
-        // in-row spinner into `loading`.
         <Button
-          label={t("peopleRemoved.restoreButton")}
+          label={editText("bringBack")}
+          accessibilityLabel={`${editText("bringBack")}, ${row.name}`}
           onPress={onRestore}
           variant="muted"
           size="pill"
@@ -249,37 +254,22 @@ function formatRelative(epochMs: number): string {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bgDefault },
-  fillCenter: { flex: 1, alignItems: "center", justifyContent: "center" },
-
   listContent: { paddingBottom: 32 },
-
   row: {
-    flexDirection: "row",
     alignItems: "center",
+    // Name and button share a line where both fit, and take one each where they don't.
+    flexWrap: "wrap",
+    columnGap: 12,
+    rowGap: space.sm,
     paddingHorizontal: SETTINGS_ROW_PADDING_X,
     paddingVertical: 12,
-    minHeight: SETTINGS_ROW_MIN_HEIGHT,
+    minHeight: TOUCH_MIN + 20,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.borderSubtle,
   },
-  rowTextCol: { flex: 1 },
-  rowName: {
-    fontSize: 15,
-    fontFamily: fonts.sansMedium,
-    color: colors.textDefault,
-  },
-  rowSub: {
-    fontSize: 12,
-    fontFamily: fonts.sansRegular,
-    color: colors.textSubtle,
-    marginTop: 2,
-  },
-  rowBalance: {
-    fontSize: 13,
-    fontFamily: fonts.monoMedium,
-    marginHorizontal: 8,
-  },
-  // Centering box only. The horizontal padding and 12px gap moved into
-  // EmptyState (which pads 24/56 itself) — keeping them here would double up.
+  rowTextCol: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 150 },
+  rowName: { ...typography.label, color: colors.textDefault },
+  rowOpen: { ...typography.bodySm, marginTop: 2 },
+  rowSub: { ...typography.hint, color: colors.textSubtle, marginTop: 2 },
   emptyWrap: { flex: 1, alignItems: "center", justifyContent: "center" },
 });

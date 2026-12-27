@@ -402,7 +402,9 @@ export default function OnboardingKaataScreen() {
               ISO code is a Latin token in Dari prose — isolate it). */}
             <Text style={[styles.fieldHint, textDir(isRTL)]}>
               {presetCurrency && currency === presetCurrency
-                ? t("tab.join.currencyPreset", { currency: bidiIsolate(presetCurrency) })
+                ? t("tab.join.currencyPreset", {
+                    currency: bidiIsolate(getCurrencyLabel(presetCurrency)),
+                  })
                 : t("vaultNew.currency.hint")}
             </Text>
             {enabledCurrencies.some(currencyNeedsPrecisionHint) ? (

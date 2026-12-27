@@ -21,6 +21,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { RoleChoices } from "../../components/members/RoleChoices";
 import { PeopleSearchSection } from "../../components/PeopleSearchSection";
 import { PublicPersonAvatar } from "../../components/PublicPersonAvatar";
 import { OptionSheet, SHEET_EXIT_MS } from "../../components/OptionSheet";
@@ -50,6 +51,8 @@ import { ltrIsolate, rowDir, textDir, useIsRTL } from "../../lib/direction";
 import { fonts, sansLineHeight } from "../../lib/fonts";
 import { getBillLanguage } from "../../lib/bill-link-settings";
 import { resolveShareLang, t, tIn, type LocaleCode } from "../../lib/i18n";
+import { memberRoleName, membersText } from "../../lib/members-copy";
+import { membersChanged, noteInvitations, peekMembers } from "../../lib/members-store";
 import { icon, radius } from "../../lib/tokens";
 import { useVaultPermission, useVaultRole } from "../../lib/use-vault-role";
 import { useLedgerRefresh } from "../../lib/ledger-events";
@@ -62,7 +65,6 @@ import { getPersonProfile } from "../../lib/friends-api";
 import { ApiError, createVaultInvite, listVaults } from "../../lib/vault-api";
 import { readCustomRoles, type CustomVaultRole } from "../../lib/vault-custom-roles";
 import { customRoleText, visibilitySummary } from "../../lib/custom-role-copy";
-import type { VaultRole } from "../../lib/events";
 
 type InviteResult = {
   customName?: string;
@@ -81,11 +83,8 @@ type RecipientChoice = {
   generation: number;
   vaultName?: string;
 };
-type SentInvitation = {
-  customName?: string;
+type Sent = {
   person: DiscoveredPerson;
-  role: VaultRole;
-  expires_at: number;
   member_readmission: boolean;
 };
 
@@ -93,12 +92,19 @@ type SentInvitation = {
  *  literal 22 that can drift from the diameter (lib/tokens rule 3). */
 const AVATAR_SIZE = 44;
 
+/** The server lets an invitation carry only an own role that hides something. */
+const canCarry = (role: CustomVaultRole) =>
+  (role.base_role === "clerk" || role.base_role === "viewer") &&
+  !!visibilitySummary(role.visibility);
+
 export default function VaultInviteScreen() {
   const primary = usePrimary();
   const router = useRouter();
-  const params = useLocalSearchParams<{ profileAccountId?: string }>();
+  const params = useLocalSearchParams<{ profileAccountId?: string; from?: string }>();
   const profileAccountId =
     typeof params.profileAccountId === "string" ? params.profileAccountId : "";
+  // Opened from their page in Members, which is right behind this one.
+  const fromMember = params.from === "member";
   const isRTL = useIsRTL();
   const toast = useToast();
 
@@ -139,17 +145,27 @@ export default function VaultInviteScreen() {
   // checks via requireJwt(), so we mirror that contract in the UI gate.
   // `null` = unknown until the effect resolves.
   const [hasJwt, setHasJwt] = useState<boolean | null>(null);
-  const [role, setRole] = useState<VaultMemberInviteRole>("editor");
+  const [role, setRole] = useState<VaultMemberInviteRole>("clerk");
   const [storedLinkMode, setLinkMode] = useState(false);
-  const [rolePicker, setRolePicker] = useState(false);
-  const [limitedRoles, setLimitedRoles] = useState<CustomVaultRole[]>([]);
+  const [confirmedRoles, setConfirmedRoles] = useState<CustomVaultRole[] | null>(null);
+  // Members has read them already, so the list doesn't grow under the finger.
+  // Only a role that the server has just confirmed can be sent.
+  const ownRoles = confirmedRoles ?? peekMembers()?.ownRoles ?? [];
+  const limitedRoles = ownRoles.filter(canCarry);
+  // Changing an open invitation starts from the own role it carries.
+  const carried = profileAccountId
+    ? peekMembers()?.invited.find((item) => item.id === profileAccountId)?.roleName
+    : null;
+  const roleTouched = useRef(false);
+  // Making an own role leaves this page; whom it was for is still here after.
+  const makingRole = useRef<{ scope: string; person: DiscoveredPerson | null } | null>(null);
   const [custom, setCustom] = useState<CustomVaultRole | null>(null);
   const [busy, setBusy] = useState(false);
   const [storedResult, setResult] = useState<InviteResult | null>(null);
   const [storedQuery, setQuery] = useState("");
   const [storedRecipient, setRecipient] = useState<DiscoveredPerson | null>(null);
   const [storedConfirmation, setConfirmation] = useState<RecipientChoice | null>(null);
-  const [storedSent, setSent] = useState<SentInvitation | null>(null);
+  const [storedSent, setSent] = useState<Sent | null>(null);
   // Hide old account/vault content during render, before effect cleanup runs.
   const result = viewCurrent ? storedResult : null;
   const query = viewCurrent ? storedQuery : "";
@@ -194,11 +210,14 @@ export default function VaultInviteScreen() {
   const currentScope = !!vaultId && getActiveVaultIdSyncMaybe() === vaultId;
   const canSend =
     canInvite &&
+    // Without this, a fast tap would send the plain role, which allows more.
+    !(carried && !custom && !confirmedRoles && !roleTouched.current && canInviteAdmin) &&
     (!custom ||
       (canInviteAdmin &&
         role === custom.base_role &&
-        limitedRoles.some(
+        (confirmedRoles ?? []).some(
           (item) =>
+            canCarry(item) &&
             item.id === custom.id &&
             item.name === custom.name &&
             visibilitySummary(item.visibility) === visibilitySummary(custom.visibility),
@@ -269,14 +288,16 @@ export default function VaultInviteScreen() {
     const generation = ++scopeGeneration.current;
     let alive = true;
     screenSession.current = null;
-    setLimitedRoles([]);
+    setConfirmedRoles(null);
+    const kept =
+      focused && makingRole.current?.scope === `${vaultId}\0${identity}` ? makingRole.current : null;
+    if (focused) makingRole.current = null;
     // Keep a limited choice across focus changes. The refreshed list must
     // confirm it before sending. Never fall back to the unrestricted preset.
     setLoadedViewIdentity(viewIdentity);
     setQuery("");
-    setRecipient(null);
-    setLinkMode(false);
-    setRolePicker(false);
+    setRecipient(kept?.person ?? null);
+    setLinkMode(!!kept && !kept.person);
     setConfirmation(null);
     setSent(null);
     setSendError(null);
@@ -328,7 +349,7 @@ export default function VaultInviteScreen() {
 
   useEffect(() => {
     if (!canInviteAdmin) {
-      setRole((current) => (current === "manager" ? "editor" : current));
+      setRole((current) => (current === "manager" ? "clerk" : current));
       setConfirmation((current) => (current?.role === "manager" ? null : current));
     }
   }, [canInviteAdmin]);
@@ -354,14 +375,8 @@ export default function VaultInviteScreen() {
           setVaultName(book?.name ?? null);
           if (book?.role === "owner" && screenSession.current) {
             const choices = await readCustomRoles(vaultId, screenSession.current).catch(() => null);
-            if (choices && alive && generation === scopeGeneration.current)
-              setLimitedRoles(
-                choices.roles.filter(
-                  (item) =>
-                    (item.base_role === "clerk" || item.base_role === "viewer") &&
-                    !!visibilitySummary(item.visibility),
-                ),
-              );
+            if (alive && generation === scopeGeneration.current)
+              setConfirmedRoles(choices?.roles ?? []);
           }
         }
       } catch {
@@ -401,8 +416,11 @@ export default function VaultInviteScreen() {
         await applyForCurrentSession(session, async () => {
           if (!current()) return;
           setRecipient(profile.person);
-          const invitedRole = profile.activity?.kaata_invitation_role ?? "editor";
-          setRole(invitedRole === "manager" && !canInviteAdminRef.current ? "editor" : invitedRole);
+          const invitedRole = profile.activity?.kaata_invitation_role ?? "clerk";
+          if (!roleTouched.current)
+            setRole(
+              invitedRole === "manager" && !canInviteAdminRef.current ? "clerk" : invitedRole,
+            );
           setProfileLoading(false);
         });
       })
@@ -425,6 +443,14 @@ export default function VaultInviteScreen() {
     canInvite,
     profileAttempt,
   ]);
+
+  const carriedRole =
+    carried && !custom && !roleTouched.current && canInviteAdmin && recipient
+      ? limitedRoles.find((item) => item.name === carried && item.base_role === role)
+      : undefined;
+  useEffect(() => {
+    if (carriedRole) setCustom(carriedRole);
+  }, [carriedRole]);
 
   function changeQuery(value: string) {
     if (submittingRef.current) return;
@@ -450,11 +476,21 @@ export default function VaultInviteScreen() {
       (value === "manager" && (!canInviteAdminRef.current || linkMode))
     )
       return;
+    roleTouched.current = true;
     setRole(value);
     setCustom(selected ?? null);
-    setRolePicker(false);
     setConfirmation(null);
     setSendError(null);
+  }
+
+  function makeOwnRole() {
+    if (submittingRef.current || !canInviteAdminRef.current || !currentView()) return;
+    makingRole.current = { scope: `${vaultId}\0${identity}`, person: recipient };
+    setCustom(null);
+    router.push({
+      pathname: "/vault/custom-roles",
+      params: { vaultId, baseRole: role === "viewer" ? "viewer" : "clerk" },
+    });
   }
 
   function confirmRecipient() {
@@ -506,13 +542,26 @@ export default function VaultInviteScreen() {
         },
         session,
       );
+      // Members has the invited person on its next first frame.
+      await noteInvitations(choice.vaultId, session, (invited) => [
+        {
+          id: choice.person.account_id,
+          inviteId: response.invite_id,
+          kind: "account",
+          name: choice.person.name,
+          picture: choice.person.picture_url ?? null,
+          role: choice.role,
+          roleName: choice.custom?.name ?? null,
+          endsAt: response.expires_at,
+          canTakeBack: true,
+        },
+        ...invited.filter((item) => item.id !== choice.person.account_id),
+      ]);
+      membersChanged();
       await applyForCurrentSession(session, async () => {
         if (!scopeCurrent(choice)) return;
         setSent({
           person: choice.person,
-          customName: choice.custom?.name,
-          role: choice.role,
-          expires_at: response.expires_at,
           member_readmission: response.member_readmission === true,
         });
         setRecipient(null);
@@ -575,6 +624,7 @@ export default function VaultInviteScreen() {
         { email: "", role, ...(custom ? { customRoleId: custom.id } : {}) },
         session,
       );
+      membersChanged();
       await applyForCurrentSession(session, async () => {
         if (!scopeCurrent(target)) return;
         setResult({ ...r, role, customName: custom?.name });
@@ -663,12 +713,11 @@ export default function VaultInviteScreen() {
       if (submittingRef.current) return;
       setLinkMode(false);
       setResult(null);
-      setRolePicker(false);
-      setRole("editor");
+      setRole("clerk");
       setCustom(null);
       return;
     }
-    if (!profileAccountId || !viewSession || !currentView()) {
+    if (!profileAccountId || fromMember || !viewSession || !currentView()) {
       router.back();
       return;
     }
@@ -686,35 +735,18 @@ export default function VaultInviteScreen() {
     });
   }
 
-  const baseRoles: VaultMemberInviteRole[] =
-    canInviteAdmin && !linkMode
-      ? ["manager", "editor", "clerk", "viewer"]
-      : ["editor", "clerk", "viewer"];
-  const roleOptions = [
-    ...baseRoles.map((value) => ({
-      value,
-      key: value,
-      label: roleLabel(value),
-      hint: roleHint(value),
-    })),
-    ...(canInviteAdmin
-      ? limitedRoles.map((entry) => ({
-          value: entry.base_role === "viewer" ? ("viewer" as const) : ("clerk" as const),
-          key: entry.id,
-          label: entry.name,
-          hint: [roleLabel(entry.base_role), visibilitySummary(entry.visibility)].join(" · "),
-          custom: entry,
-        }))
-      : []),
-  ];
   const showRole = canInvite && (recipient !== null || linkMode) && !sent && !result;
-  const selectedRoleName = custom?.name ?? roleLabel(role);
-  const selectedRoleHint = custom ? customRoleText("limitedHelp") : roleDisclosure(role);
+  // What the chosen role means for somebody who can't be asked first.
+  const roleNote = custom
+    ? customRoleText("limitedHelp")
+    : linkMode
+      ? roleDisclosure(role)
+      : null;
 
   return (
     <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
       <ScreenHeader
-        title={t(linkMode ? "invite.link.title" : "members.row.addMember")}
+        title={linkMode ? t("invite.link.title") : membersText("add")}
         onBack={goBack}
         backDisabled={linkMode && busy}
         isRTL={isRTL}
@@ -729,7 +761,12 @@ export default function VaultInviteScreen() {
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.scrollContent}
         >
-          {!canInvite ? <EmptyHint label={t("invite.ownerOnly")} isRTL={isRTL} /> : null}
+          {!canInvite ? (
+            <EmptyHint
+              label={membersText(actorRole === "manager" ? "adminOff" : "cantAdd")}
+              isRTL={isRTL}
+            />
+          ) : null}
           {viewCurrent && vaultName ? (
             <EmptyHint
               label={t("peopleProfile.currentKaata", { kaata: vaultName })}
@@ -786,11 +823,7 @@ export default function VaultInviteScreen() {
                     {t("invite.people.sent")}
                   </Text>
                   <Text style={[styles.identitySub, textDir(isRTL)]}>
-                    {t("invite.people.sentHint", {
-                      name: sent.person.name,
-                      role: sent.customName ?? roleLabel(sent.role),
-                      when: formatExpires(sent.expires_at),
-                    })}
+                    {membersText("sentHint", { name: sent.person.name })}
                   </Text>
                   {sent.member_readmission ? (
                     <Text style={[styles.identitySub, textDir(isRTL)]}>
@@ -801,16 +834,18 @@ export default function VaultInviteScreen() {
               </View>
               <View style={[styles.formInset, styles.actionInset]}>
                 <Button
-                  label={t(profileAccountId ? "peopleProfile.backToProfile" : "common.done")}
+                  label={t(
+                    profileAccountId && !fromMember ? "peopleProfile.backToProfile" : "common.done",
+                  )}
                   onPress={goBack}
                 />
                 {!profileAccountId ? (
                   <Button
-                    label={t("invite.people.sendAnother")}
+                    label={membersText("addAnother")}
                     variant="secondary"
                     onPress={() => {
                       setSent(null);
-                      setRole("editor");
+                      setRole("clerk");
                       setCustom(null);
                       changeQuery("");
                     }}
@@ -857,7 +892,7 @@ export default function VaultInviteScreen() {
                     onPress={() => {
                       if (!canSendRef.current || !currentView() || submittingRef.current) return;
                       Keyboard.dismiss();
-                      setRole("editor");
+                      setRole("clerk");
                       setCustom(null);
                       setLinkMode(true);
                     }}
@@ -915,23 +950,36 @@ export default function VaultInviteScreen() {
               {showRole ? (
                 <>
                   <SectionHeader label={t("invite.section.role")} isRTL={isRTL} />
-                  <NavRow
-                    icon="shield-outline"
-                    label={selectedRoleName}
-                    labelLines={0}
-                    hint={selectedRoleHint}
-                    hintLines={0}
-                    trailing={
-                      <Ionicons
-                        name={isRTL ? "chevron-back" : "chevron-forward"}
-                        size={icon.trailing}
-                        color={colors.textSubtle}
-                      />
+                  <RoleChoices
+                    value={role}
+                    ownRoleId={custom?.id ?? null}
+                    reasons={
+                      linkMode
+                        ? { manager: membersText("linkNoAdmin") }
+                        : canInviteAdmin
+                          ? undefined
+                          : { manager: membersText("ownerPicksAdmin") }
                     }
-                    disabled={!canSend || busy}
-                    onPress={() => setRolePicker(true)}
+                    disabled={!viewCurrent || busy}
+                    ownRoles={ownRoles}
+                    ownRolesUnder={() => canInviteAdmin}
+                    ownRolesReason={(item) =>
+                      limitedRoles.includes(item) ? null : membersText("ownRoleLater")
+                    }
+                    onRole={(value) => selectRole(value)}
+                    onOwnRole={(item) => {
+                      if (item.base_role === "clerk" || item.base_role === "viewer")
+                        selectRole(item.base_role, item);
+                    }}
+                    onMakeOwnRole={canInviteAdmin ? makeOwnRole : undefined}
+                    makeOwnRoleUnder="clerk"
                     isRTL={isRTL}
                   />
+                  {roleNote ? (
+                    <View style={styles.formInset}>
+                      <Text style={[styles.identitySub, textDir(isRTL)]}>{roleNote}</Text>
+                    </View>
+                  ) : null}
                   <View style={[styles.formInset, styles.actionInset]}>
                     {sendError ? (
                       <Text accessibilityRole="alert" style={[styles.sendError, textDir(isRTL)]}>
@@ -963,7 +1011,7 @@ export default function VaultInviteScreen() {
                   </Text>
                   <Text style={[styles.identitySub, textDir(isRTL)]} numberOfLines={2}>
                     {t("invite.link.readySub", {
-                      role: result.customName ?? roleLabel(result.role),
+                      role: result.customName ?? memberRoleName(result.role),
                       when: formatExpires(result.expires_at),
                     })}
                   </Text>
@@ -1001,7 +1049,7 @@ export default function VaultInviteScreen() {
                   variant="secondary"
                   onPress={() => {
                     setResult(null);
-                    setRole("editor");
+                    setRole("clerk");
                     setCustom(null);
                   }}
                 />
@@ -1018,7 +1066,7 @@ export default function VaultInviteScreen() {
           confirmation
             ? t("invite.people.confirmBody", {
                 name: confirmation.person.name,
-                role: confirmation.custom?.name ?? roleLabel(confirmation.role),
+                role: confirmation.custom?.name ?? memberRoleName(confirmation.role),
               }) +
               (confirmation.vaultName
                 ? `\n\n${t("peopleProfile.currentKaata", { kaata: confirmation.vaultName })}`
@@ -1028,19 +1076,6 @@ export default function VaultInviteScreen() {
         confirmLabel={t("invite.people.send")}
         onConfirm={sendToRecipient}
         onCancel={() => setConfirmation(null)}
-      />
-
-      <OptionSheet
-        visible={showRole && canSend && rolePicker}
-        title={t("invite.section.role")}
-        options={roleOptions}
-        selected={custom?.id ?? role}
-        onSelect={(key) => {
-          const option = roleOptions.find((item) => item.key === key);
-          if (option) selectRole(option.value, "custom" in option ? option.custom : undefined);
-        }}
-        onDismiss={() => setRolePicker(false)}
-        isRTL={isRTL}
       />
 
       {/* Per-send message-language picker (bill language is 'ask'). */}
@@ -1065,22 +1100,6 @@ export default function VaultInviteScreen() {
       />
     </SafeAreaView>
   );
-}
-
-function roleLabel(role: VaultRole): string {
-  return t(
-    role === "manager"
-      ? "invite.role.manager"
-      : role === "viewer"
-        ? "invite.role.viewer"
-        : role === "clerk"
-          ? "invite.role.clerk"
-          : "invite.role.editor",
-  );
-}
-
-function roleHint(role: VaultMemberInviteRole): string {
-  return t(`invite.role.${role}.hint`);
 }
 
 function roleDisclosure(role: VaultMemberInviteRole): string {

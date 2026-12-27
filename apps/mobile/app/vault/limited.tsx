@@ -17,9 +17,14 @@ import { LoadingIndicator } from "../../components/LoadingIndicator";
 import { Button } from "../../components/Button";
 import { CurrencySelector } from "../../components/CurrencySelector";
 import { CalculatorTextInput } from "../../components/FormField";
+import { LeaveLimited } from "../../components/members/LeaveLimited";
 import { ScreenHeader } from "../../components/SettingsScreen";
 import { colors } from "../../lib/colors";
-import { amountLabelWithCurrency, hasCurrencyChoice } from "../../lib/currency";
+import {
+  amountLabelWithCurrency,
+  getCurrencyLabel,
+  hasCurrencyChoice,
+} from "../../lib/currency";
 import { usePrimary } from "../../lib/primary-theme";
 import {
   getLimitedState,
@@ -156,7 +161,8 @@ function Workspace({ id }: { id: string }) {
     [entries, people, person, search],
   );
   const busy = loading || saving;
-  const money = (n: number, code: string) => ltrIsolate(formatAmount(n) + " " + code);
+  const money = (n: number, code: string) =>
+    ltrIsolate(formatAmount(n) + " " + getCurrencyLabel(code));
 
   function select(relationship: string | null) {
     setSelected(relationship);
@@ -479,6 +485,13 @@ function Workspace({ id }: { id: string }) {
             keyExtractor={(item) => ("id" in item ? item.id : item.relationship_id)}
             contentContainerStyle={s.body}
             ListHeaderComponent={header ?? undefined}
+            ListFooterComponent={
+              !person && !adding && !book?.pending ? (
+                <View style={s.leave}>
+                  <LeaveLimited vaultId={id} disabled={busy} isRTL={rtl} />
+                </View>
+              ) : undefined
+            }
             keyboardShouldPersistTaps="handled"
             refreshing={loading}
             onRefresh={() => void refresh()}
@@ -538,6 +551,8 @@ const s = StyleSheet.create({
   flex: { flex: 1 },
   body: { padding: 18, gap: 10 },
   gap: { gap: 12 },
+  // The settings row brings its own edges.
+  leave: { marginHorizontal: -18, marginTop: 24 },
   line: { alignItems: "center", gap: 8 },
   icon: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   card: { gap: 8, padding: 12, borderRadius: radius.lg, backgroundColor: colors.bgMuted },

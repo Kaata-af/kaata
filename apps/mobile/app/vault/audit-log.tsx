@@ -38,10 +38,11 @@ import { initialOf, loadMemberNames, memberTintFor } from "../../lib/attribution
 import { colors } from "../../lib/colors";
 import { getActiveVaultId, getDb } from "../../lib/db-tx";
 import { getAppMeta } from "../../lib/db";
-import { rowDir, textDir, useIsRTL } from "../../lib/direction";
+import { bidiIsolate, rowDir, textDir, useIsRTL } from "../../lib/direction";
+import { activityDetail, humanizeKind } from "../../lib/audit-text";
+import { formatRelative, formatTimestamp } from "../../lib/format";
 import { fonts } from "../../lib/fonts";
-import { getLocale, t } from "../../lib/i18n";
-import { transactionCopy } from "../../lib/transaction-copy";
+import { t } from "../../lib/i18n";
 import { fetchLocalAuditLog, isLocalCAVault } from "../../lib/projection/audit-log-local";
 import { icon, radius } from "../../lib/tokens";
 import { useVaultRole } from "../../lib/use-vault-role";
@@ -410,12 +411,8 @@ function AuditRow(props: {
   isRTL: boolean;
 }) {
   const { entry, actorName, expanded, onToggle, isRTL } = props;
-  const display = actorName ?? shortId(entry.actor_id) ?? t("auditLog.system");
-  const detail =
-    typeof entry.payload?.key === "string" && entry.payload.key.startsWith("bill_message_")
-      ? { key: entry.payload.key }
-      : entry.payload;
-  const preview = expanded || entry.kind === "person_note_set" ? "" : previewPayload(entry.payload);
+  const display = actorName || t(entry.actor_id ? "entry.by.someone" : "auditLog.system");
+  const preview = activityDetail(entry.kind, entry.payload);
   // Same tint the tally rows give this member, so a colour learned on the
   // ledger still means the same person here. Actor-less (system) rows stay
   // neutral — a hue would imply a member who isn't there.
@@ -423,6 +420,8 @@ function AuditRow(props: {
   return (
     <Pressable
       onPress={onToggle}
+      accessibilityRole="button"
+      accessibilityState={{ expanded }}
       style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.bgMuted }]}
     >
       <View style={[styles.rowMain, rowDir(isRTL)]}>
@@ -434,14 +433,14 @@ function AuditRow(props: {
           style={isRTL ? { marginLeft: 14 } : { marginRight: 14 }}
         />
         <View style={styles.rowTextCol}>
-          <Text style={[styles.rowKind, textDir(isRTL)]} numberOfLines={1}>
+          <Text style={[styles.rowKind, textDir(isRTL)]} numberOfLines={expanded ? undefined : 2}>
             {humanizeKind(entry.kind, entry.payload)}
           </Text>
-          <Text style={[styles.rowMeta, textDir(isRTL)]} numberOfLines={1}>
-            {display} · {formatRelative(entry.occurred_at)}
+          <Text style={[styles.rowMeta, textDir(isRTL)]} numberOfLines={expanded ? undefined : 2}>
+            {bidiIsolate(display)} · {formatRelative(entry.occurred_at)}
           </Text>
           {preview ? (
-            <Text style={[styles.previewText, textDir(isRTL)]} numberOfLines={1}>
+            <Text style={[styles.previewText, textDir(isRTL)]} numberOfLines={expanded ? undefined : 2}>
               {preview}
             </Text>
           ) : null}
@@ -455,169 +454,15 @@ function AuditRow(props: {
       </View>
       {expanded ? (
         <View style={[styles.payloadBox, isRTL ? { marginRight: 58 } : { marginLeft: 58 }]}>
-          <Text style={styles.payloadText}>{JSON.stringify(detail, null, 2)}</Text>
-          {entry.target_id ? (
-            <Text style={styles.payloadMeta}>
-              {t("auditLog.target", { id: shortId(entry.target_id) ?? "" })}
-            </Text>
-          ) : null}
+          <Text style={[styles.payloadText, textDir(isRTL)]}>
+            {formatTimestamp(entry.occurred_at)}
+          </Text>
         </View>
       ) : null}
     </Pressable>
   );
 }
 
-// Kind humanizer covers both server-emitted audit kinds AND raw event_type
-// values used by the local-CA derivation. Falls back to the raw value so we
-// never render a blank row. Every branch now routes through t() so Dari
-// (and future Persian) locales render correctly — previously the local-CA
-// raw-event-type branches hardcoded English which leaked into the audit
-// log in non-English locales.
-function humanizeKind(kind: string, payload: Record<string, unknown> | null): string {
-  switch (kind) {
-    // ----- server audit kinds -----
-    case "invite_issued":
-      return t("auditLog.kind.inviteIssued");
-    case "invite_accepted":
-      return t("auditLog.kind.inviteAccepted");
-    case "role_changed":
-      return t("auditLog.kind.roleChanged");
-    case "transaction_permission_changed":
-      return transactionCopy[getLocale()].accessSaved;
-    case "member_revoked":
-      return t("auditLog.kind.memberRevoked");
-    case "member_left":
-      return t("auditLog.kind.memberLeft");
-    case "vault_archived":
-      return t("auditLog.kind.vaultArchived");
-    case "transfer_initiated":
-      return t("auditLog.kind.transferInitiated");
-    case "transfer_completed":
-      return t("auditLog.kind.transferCompleted");
-    // ----- local-CA raw event types -----
-    case "vault_member_added": {
-      const role = payload && typeof payload.role === "string" ? payload.role : "";
-      return role
-        ? t("auditLog.kind.local.addedMemberAs", { role })
-        : t("auditLog.kind.local.addedMember");
-    }
-    case "vault_member_role_changed": {
-      const role = payload && typeof payload.role === "string" ? payload.role : "";
-      return role
-        ? t("auditLog.kind.local.roleChangedTo", { role })
-        : t("auditLog.kind.roleChanged");
-    }
-    case "vault_member_removed":
-      return t("auditLog.kind.memberRevoked");
-    case "vault_settings_updated":
-    case "vault_setting_set": {
-      const k = payload && typeof payload.key === "string" ? payload.key : "";
-      const v = payload && typeof payload.value === "string" ? payload.value : "";
-      if (k === "share_bill_links" && !v) return t("vaultSettings.billLinks.saved");
-      if (k === "share_bill_links")
-        return t(
-          v === "false" ? "vaultSettings.billLinks.disabled" : "vaultSettings.billLinks.enabled",
-        );
-      if (k === "bill_language") return t("settings.messageLang.changed");
-      if (k.startsWith("bill_language:")) return t("vaultSettings.billCustomers.saved");
-      if (k === "bill_message_en" || k === "bill_message_fa" || k === "bill_message_ps")
-        return t("vaultSettings.billMessage.saved");
-      if (k === "currency")
-        return v
-          ? t("auditLog.kind.local.currencyChangedTo", { value: v })
-          : t("auditLog.kind.local.currencyChanged");
-      if (k === "name")
-        return v
-          ? t("auditLog.kind.local.renamedTo", { value: v })
-          : t("auditLog.kind.local.renamed");
-      if (k === "archived_at")
-        return v && v.trim() !== ""
-          ? t("auditLog.kind.vaultArchived")
-          : t("auditLog.kind.vaultUnarchived");
-      return k
-        ? t("auditLog.kind.local.settingChangedKey", { key: k })
-        : t("auditLog.kind.local.settingChanged");
-    }
-    case "shop_profile_updated":
-      return t("auditLog.kind.local.shopProfileUpdated");
-    case "entry_created":
-      return t("auditLog.kind.local.entryAdded");
-    case "entry_amended":
-      return t("auditLog.kind.local.entryEdited");
-    case "entry_deleted":
-      return t("auditLog.kind.local.entryDeleted");
-    case "person_added":
-      return t("auditLog.kind.local.personAdded");
-    case "person_renamed":
-      return t("auditLog.kind.local.personRenamed");
-    case "person_note_set":
-      return t("auditLog.kind.local.personNoteUpdated");
-    case "person_default_currency_set":
-      return payload && typeof payload.currency === "string"
-        ? t("auditLog.kind.local.personDefaultCurrencySet", { code: payload.currency })
-        : t("auditLog.kind.local.personDefaultCurrencyReset");
-    case "person_archived":
-      return t("auditLog.kind.local.personArchived");
-    case "person_unarchived":
-      return t("auditLog.kind.local.personUnarchived");
-    default:
-      return kind;
-  }
-}
-
-function previewPayload(p: Record<string, unknown> | null): string {
-  if (!p) return "";
-  if (p.key === "share_bill_links") return "";
-  // A language identifies the edited template without showing the whole
-  // message or an internal setting key in the collapsed activity list.
-  if (
-    p.key === "bill_language" ||
-    (typeof p.key === "string" && p.key.startsWith("bill_language:")) ||
-    (typeof p.key === "string" && p.key.startsWith("bill_message_"))
-  ) {
-    const language = p.key.startsWith("bill_message_")
-      ? p.key.slice("bill_message_".length)
-      : p.value;
-    if (language === "default") return t("vaultSettings.billCustomers.default");
-    if (language === "en" || language === "fa" || language === "ps")
-      return t(`settings.language.option.${language}`);
-    if (language === "auto" || language === "ask")
-      return t(`settings.messageLang.option.${language}`);
-    return "";
-  }
-  const parts: string[] = [];
-  for (const [k, v] of Object.entries(p)) {
-    if (v == null) continue;
-    // Skip technical id/UUID columns — they leak implementation detail
-    // into the user-visible row preview (e.g. "relationship_id: 7e0…").
-    // The expanded payload box still shows the full JSON for debugging.
-    if (k === "vault_id" || k.endsWith("_id")) continue;
-    if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
-      parts.push(`${k}: ${v}`);
-    }
-    if (parts.length >= 3) break;
-  }
-  return parts.join(" · ");
-}
-
-function shortId(id: string | null): string | null {
-  if (!id) return null;
-  if (id.length <= 8) return id;
-  return `${id.slice(0, 8)}…`;
-}
-
-function formatRelative(epochMs: number): string {
-  const diff = Date.now() - epochMs;
-  if (diff < 60_000) return t("auditLog.relative.justNow");
-  const minutes = Math.floor(diff / 60_000);
-  if (minutes < 60) return t("auditLog.relative.minutesAgo", { n: minutes });
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return t("auditLog.relative.hoursAgo", { n: hours });
-  const days = Math.floor(hours / 24);
-  if (days < 30) return t("auditLog.relative.daysAgo", { n: days });
-  const months = Math.floor(days / 30);
-  return t("auditLog.relative.monthsAgo", { n: months });
-}
 
 // AbortSignal-aware sleep used by the server-mode backoff loop. Resolves
 // early (without rejecting) when the signal aborts so the calling while-loop
@@ -686,14 +531,8 @@ const styles = StyleSheet.create({
   },
   payloadText: {
     fontSize: 12,
-    fontFamily: fonts.monoRegular,
+    fontFamily: fonts.sansRegular,
     color: colors.textEmphasis,
-  },
-  payloadMeta: {
-    fontSize: 11,
-    fontFamily: fonts.monoRegular,
-    color: colors.textMuted,
-    marginTop: 6,
   },
 
   // Centering box only. The horizontal padding and 12px gap moved into

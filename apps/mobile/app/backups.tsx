@@ -16,6 +16,7 @@ import { Button } from "../components/Button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { NavRow, ScreenHeader, SectionGap, SectionHeader } from "../components/SettingsScreen";
 import { useToast } from "../components/Toast";
+import { takeBackupRequest, type BackupRequest } from "../lib/backup-request";
 import { readBackupStatus, syncBackupNow } from "../lib/backup-status";
 import { colors } from "../lib/colors";
 import { getAccountIdSync, getSessionAccountIdSync, onAccountIdentityChanged } from "../lib/db-tx";
@@ -180,6 +181,7 @@ export default function BackupsScreen() {
   const [form, setForm] = useState<{ scope: string; mode: PersonalCloudProviderId } | null>(null);
   const [candidate, setCandidate] = useState<RestoreCandidate | null>(null);
   const pendingRestore = useRef<RestoreCandidate | null>(null);
+  const request = useRef<(BackupRequest & { scope: string }) | null>(null);
   const view = stored?.scope === scope ? stored : null;
   const mode = form?.scope === scope ? form.mode : null;
   const currentCandidate = candidate?.scope === scope ? candidate : null;
@@ -215,6 +217,8 @@ export default function BackupsScreen() {
 
   useEffect(() => {
     mounted.current = true;
+    const asked = takeBackupRequest();
+    if (asked) request.current = { ...asked, scope };
     return () => {
       mounted.current = false;
       readVersion.current++;
@@ -307,6 +311,26 @@ export default function BackupsScreen() {
       }
     }
   }
+  function connect(destination: PersonalCloudProviderId) {
+    if (offline || !view?.personal) return;
+    return run(
+      "connect",
+      async () => {
+        await enablePersonalCloudBackup(destination);
+      },
+      destination,
+    );
+  }
+  // Home asked for one drive: unfold it, and connect it as its button would.
+  // Once, and only when the page knows that this is still needed.
+  useEffect(() => {
+    if (!view || !request.current || !canAct()) return;
+    const { drive, connect: start, scope: from } = request.current;
+    request.current = null;
+    if (from !== scope || !isPersonalCloudBackupSupported(drive)) return;
+    setForm({ scope, mode: drive });
+    if (start && view.personal?.[drive]?.error === "reconnect") void connect(drive);
+  }, [view]);
   function find(destination: PersonalCloudProviderId) {
     if (offline || pendingRestore.current || !isPersonalCloudBackupSupported(destination)) return;
     return run(
@@ -467,7 +491,7 @@ export default function BackupsScreen() {
                   : t("backups.statusUnknown");
             const reconnect = status?.error === "reconnect";
             const queued = Boolean(status?.pending && !status.error);
-            const saved = Boolean(status?.savedAt && !status.pending && !status.error);
+            const saved = Boolean(status?.savedAt && !status.pending && !status.changed && !status.error);
             return (
               <View key={destination}>
                 <NavRow
@@ -500,16 +524,7 @@ export default function BackupsScreen() {
                           })}
                           disabled={locked || offline || !view?.personal}
                           loading={busy === "connect"}
-                          onPress={() => {
-                            if (offline || !view?.personal) return;
-                            void run(
-                              "connect",
-                              async () => {
-                                await enablePersonalCloudBackup(destination);
-                              },
-                              destination,
-                            );
-                          }}
+                          onPress={() => void connect(destination)}
                           wrapLabel
                         />
                       </>

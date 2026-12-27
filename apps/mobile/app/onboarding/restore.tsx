@@ -2,9 +2,10 @@
 // checked. Recovery creates the self row before downloading the first kaata,
 // so the account marker, not that row, owns a retry after interruption.
 import { Ionicons } from "@expo/vector-icons";
+import * as Network from "expo-network";
 import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BackHandler, ScrollView, StyleSheet, Text, View } from "react-native";
+import { AppState, BackHandler, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -31,6 +32,7 @@ import {
 } from "../../lib/auth";
 import { recoverAllVaults, recoveryPendingKey, type RecoveryProgress } from "../../lib/recovery";
 import { RestoreSessionExpiredError, RestoreTimeoutError } from "../../lib/restore";
+import { readRestoreResumeState } from "../../lib/restore-resume";
 import {
   parseProfileSignInAccountId,
   pendingSignInDestination,
@@ -39,11 +41,20 @@ import {
 import { icon, typography } from "../../lib/tokens";
 import { listVaults } from "../../lib/vault-api";
 
-type Phase =
+type Phase = (
   | { kind: "loading" }
   | { kind: "ready"; vaultIds: string[] }
   | { kind: "restoring" }
-  | { kind: "error"; message: string; retryable: boolean; expired?: boolean };
+  | { kind: "error"; message: string; retryable: boolean; expired?: boolean }
+) & {
+  /** The kaata is known, and only its download waits for internet. */
+  resumes?: boolean;
+};
+
+/** A restore that waits is tried again by itself, also when only the server was away. */
+const RESUME_MS = 30_000;
+/** Recovery reports each kaata by its message. In these the connection gave up. */
+const CUT = /restore_timeout|vault_list_failed|network|timed out|abort/i;
 
 export default function OnboardingRestoreScreen() {
   const router = useRouter();
@@ -95,6 +106,50 @@ export default function OnboardingRestoreScreen() {
       setNavigating(false);
     }
   }, [isFocused]);
+
+  const retry = useCallback(() => {
+    if (navigatingRef.current || restoringRef.current || phaseRef.current.kind !== "error") return;
+    setPhase({ kind: "loading", resumes: phaseRef.current.resumes });
+    // Re-run the probe; changing the phase alone cannot retry it.
+    setRetryNonce((n) => n + 1);
+  }, [setPhase]);
+
+  // The account whose first restore found kaatas in the cloud.
+  const found = useRef<string | null>(null);
+  // A first restore that was interrupted goes on where it stopped, so it isn't
+  // shown as an error. Only an expired sign-in needs the person first. While the
+  // first piece is still downloading the phone has no trace of it, so there it
+  // counts that a kaata was found and that the connection was cut.
+  async function failed(failure: Phase, cut: boolean): Promise<Phase> {
+    const accountId = probedSession.current?.accountId;
+    if (!accountId || (failure.kind === "error" && failure.expired)) return failure;
+    if (cut && found.current === accountId) return { ...failure, resumes: true };
+    const state = await readRestoreResumeState(accountId).catch(() => null);
+    return state ? { ...failure, resumes: true } : failure;
+  }
+
+  const network = Network.useNetworkState();
+  const offline = network.isConnected === false || network.isInternetReachable === false;
+  const offlineNow = useRef(offline);
+  offlineNow.current = offline;
+  const wasOffline = useRef(false);
+  const waiting = isFocused && phase.kind === "error" && !!phase.resumes;
+  useEffect(() => {
+    if (offline) wasOffline.current = true;
+    if (!waiting) return;
+    const app = AppState.addEventListener("change", (state) => {
+      if (state === "active") retry();
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (!offline) {
+      timer = setTimeout(retry, wasOffline.current ? 0 : RESUME_MS);
+      wasOffline.current = false;
+    }
+    return () => {
+      app.remove();
+      clearTimeout(timer);
+    };
+  }, [offline, waiting, retry]);
 
   // Invoked only inside the originating session's local-write guard. Clear
   // the marker last, so a killed process always resumes an unfinished restore.
@@ -149,6 +204,7 @@ export default function OnboardingRestoreScreen() {
           return { mandatory, deletion };
         });
         if (!active()) return;
+        if (!mandatory) found.current = null;
         setRequired(mandatory);
         setCancelledDeletion(deletion);
         const vaults = await listVaults(session);
@@ -156,13 +212,23 @@ export default function OnboardingRestoreScreen() {
         const live = deletion ? vaults : vaults.filter((v) => v.archived_at_ms == null);
         await applyForCurrentSession(session, async () => {
           if (!active()) return;
-          if (!live.length) await finish(accountId, false, mandatory);
-          else setPhase({ kind: "ready", vaultIds: live.map((v) => v.vault_id) });
+          if (!live.length) {
+            await finish(accountId, false, mandatory);
+            return;
+          }
+          if (mandatory) found.current = accountId;
+          setPhase({
+            kind: "ready",
+            vaultIds: live.map((v) => v.vault_id),
+            resumes: mandatory && phaseRef.current.resumes,
+          });
         });
       } catch (err) {
+        // Once a kaata was found, a list that doesn't load is only the connection.
+        const next = await failed(restoreError(err), !(err instanceof SessionChangedError));
         if (!active()) return;
         if (err instanceof SessionChangedError) setRequired(true);
-        setPhase(restoreError(err));
+        setPhase(next);
       }
     })();
     return () => {
@@ -232,11 +298,21 @@ export default function OnboardingRestoreScreen() {
         });
         return;
       }
-      setPhase({ kind: "error", message: t("auth.error.recoveryUnavailable"), retryable: true });
+      const next = await failed(
+        { kind: "error", message: t("auth.error.recoveryUnavailable"), retryable: true },
+        offlineNow.current || result.failed.some(({ error }) => CUT.test(error)),
+      );
+      if (!mounted.current || !focused.current) return;
+      setPhase(next);
     } catch (err) {
+      const next = await failed(
+        restoreError(err),
+        !(err instanceof SessionChangedError) &&
+          (offlineNow.current || (err instanceof Error && CUT.test(err.message))),
+      );
       if (!mounted.current || !focused.current) return;
       if (err instanceof SessionChangedError) setRequired(true);
-      setPhase(restoreError(err));
+      setPhase(next);
     } finally {
       restoringRef.current = false;
       // A link or external screen can take focus during recovery. Recheck on
@@ -360,6 +436,28 @@ export default function OnboardingRestoreScreen() {
 
   // ---------- render ----------
 
+  // Stays as it is while it is tried again; the progress follows once it moves.
+  if (phase.resumes && phase.kind !== "restoring") {
+    const busy = phase.kind !== "error";
+    return (
+      <SafeAreaView style={onboardingStyles.screen}>
+        <OnboardingHeader onBack={onSignInAgain} disabled={busy || navigating} />
+        <ScrollView contentContainerStyle={onboardingStyles.content}>
+          <OnboardingIntro
+            title={t("onboardingRestore.resumeTitle")}
+            description={t("onboardingRestore.resumeBody")}
+          />
+          <OnboardingAction
+            label={t("onboardingRestore.tryAgain")}
+            loading={busy}
+            disabled={navigating}
+            onPress={retry}
+          />
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
   if (phase.kind === "loading" || (required && phase.kind === "ready")) {
     return (
       <SafeAreaView style={onboardingStyles.screen}>
@@ -435,12 +533,7 @@ export default function OnboardingRestoreScreen() {
               <OnboardingAction
                 label={t("onboardingRestore.tryAgain")}
                 disabled={navigating}
-                onPress={() => {
-                  if (navigatingRef.current || restoringRef.current) return;
-                  setPhase({ kind: "loading" });
-                  // Re-run the probe; changing the phase alone cannot retry it.
-                  setRetryNonce((n) => n + 1);
-                }}
+                onPress={retry}
               />
             ) : null}
             {personalRestoreAction}

@@ -390,7 +390,7 @@ export default function VaultNewScreen() {
         })();
       }
 
-      toast.push(t("vaultNew.created", { name: trimmedShop }), "success");
+      toast.push(t("vaultNew.created", { name: bidiIsolate(trimmedShop) }), "success");
       // Mutual-tab handoff (docs/mutual-tab-design.md §4.4, D9): a tab can only
       // be joined into a kaata of the tab's own currency, so app/t/[token].tsx
       // sends a user with no matching kaata here with pending_tab_token armed.
@@ -517,7 +517,9 @@ export default function VaultNewScreen() {
                 ISO code is a Latin token in Dari prose — isolate it). */}
             <Text style={[styles.fieldHint, textDir(isRTL)]}>
               {presetCurrency && currency === presetCurrency
-                ? t("tab.join.currencyPreset", { currency: bidiIsolate(presetCurrency) })
+                ? t("tab.join.currencyPreset", {
+                    currency: bidiIsolate(getCurrencyLabel(presetCurrency)),
+                  })
                 : t("vaultNew.currency.hint")}
             </Text>
             {enabledCurrencies.some(currencyNeedsPrecisionHint) ? (
