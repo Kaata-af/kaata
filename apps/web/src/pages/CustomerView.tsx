@@ -1303,6 +1303,9 @@ function Together({
           : null;
   const sum = known ? fmtAmount(known.sum, lang) : "";
   const without = views.filter(({ code = "" }) => total?.without.includes(code));
+  // While the rates are on their way the card already stands where the estimate
+  // will, so nothing jumps when they come.
+  const getting = unit !== "" && !rates && !failed;
   return (
     <div
       className={side ? "statement all " + side : "statement all"}
@@ -1365,10 +1368,16 @@ function Together({
             ))}
           </div>
           <div role="status">
-            {known ? (
-              <div className="hero paper" style={wide(billAmountWide(sum) + 1.5)}>
+            {known || getting ? (
+              <div
+                className="hero paper"
+                data-getting={getting ? "" : undefined}
+                style={known ? wide(billAmountWide(sum) + 1.5) : undefined}
+              >
                 <p className="stmt">
-                  {side ? (
+                  {getting ? (
+                    L.ratesWait
+                  ) : side ? (
                     <>
                       <span className="who">{person}</span> {L[side]}
                     </>
@@ -1421,7 +1430,7 @@ function Together({
                     </button>
                   </>
                 ) : (
-                  L.ratesWait
+                  <span className="sk" />
                 )}
               </div>
             ) : null}

@@ -747,7 +747,16 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
     var side = !known ? '' : total.sum > 0 ? 'owe' : total.sum < 0 ? 'credit' : books.every(function(book){ return !book.balance; }) ? 'settled' : '';
     panel.className = 'statement all ' + side;
     var hero = oneUnit.querySelector('.hero'), note = oneUnit.querySelector('.ratenote');
-    hero.hidden = !known;
+    // While the rates are on their way the card already stands where the
+    // estimate will, so nothing jumps when they come.
+    var getting = !!unit && !ready && asking;
+    hero.hidden = !known && !getting;
+    if(getting){
+      hero.setAttribute('data-getting', '');
+      hero.querySelector('.stmt').textContent = L.wait;
+      hero.querySelector('.figure').textContent = '';
+      hero.querySelector('.unit').textContent = unit;
+    } else hero.removeAttribute('data-getting');
     if(known){
       var sum = fmtAmt(total.sum);
       hero.style.setProperty('--wide', sum.replace(/[.,٬٫]/g, '').length + sum.replace(/[^.,٬٫]/g, '').length / 2 + 1.5);
@@ -758,8 +767,8 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
       hero.querySelector('.unit').textContent = unit;
     }
     note.hidden = !unit;
-    note.innerHTML = !unit ? '' : !ready
-      ? esc(asking ? L.wait : L.norates) + (asking ? '' : ' <button type="button" class="again">'+esc(L.retry)+'</button>')
+    note.innerHTML = !unit ? '' : getting ? '<span class="sk"></span>' : !ready
+      ? esc(L.norates) + ' <button type="button" class="again">'+esc(L.retry)+'</button>'
       : (total.without.length ? '<p class="without">'+esc(L.without.replace('{codes}', books.filter(function(book){ return total.without.indexOf(book.code) >= 0; }).map(function(book){ return book.currency; }).join(rtl ? '، ' : ', ')))+'</p>' : '')
         + '<ul class="rates">' + bySource(total.used).map(function(group){
           return '<li>' + group.rates.map(function(rate){
