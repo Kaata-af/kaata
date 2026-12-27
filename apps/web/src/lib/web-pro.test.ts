@@ -328,6 +328,41 @@ test("the Gold sales link uses the saved message and preserves checkout details"
   });
 });
 
+test("monthly and yearly invoice requests use their own message and keep the selected price", async () => {
+  globalThis.fetch = async () =>
+    Response.json({
+      ...DEFAULT_WEB_PRO_SALES_CONTACT,
+      destination: "whatsapp",
+      message: "Please send me a Gold invoice.",
+      monthly_message: "  Please send me a monthly invoice.  ",
+      yearly_message: "Please send me a yearly invoice.",
+    });
+  const contact = await getWebProSalesContact();
+  const [month, year] = WEB_PRO_OFFERS;
+  assert.deepEqual(webProSalesDraft(contact, month, false, "en", CODE), {
+    channel: "whatsapp",
+    phone: contact.whatsapp_e164,
+    text: `Please send me a monthly invoice.\nKaata Gold purchase · 1 month · 200 AFN\nMy account ID: ${CODE}`,
+  });
+  assert.match(
+    webProSalesDraft(contact, year, true, "en", CODE).text,
+    /^Please send me a yearly invoice\.\nKaata Gold renewal · 1 year · 2,000 AFN\n/,
+  );
+  const general = { ...contact, monthly_message: "" };
+  assert.match(
+    webProSalesDraft(general, month, false, "en", CODE).text,
+    /^Please send me a Gold invoice\./,
+  );
+  assert.match(
+    webProSalesDraft(general, year, true, "en", CODE).text,
+    /^Please send me a yearly invoice\./,
+  );
+  assert.match(
+    webProSalesDraft({ ...general, message: "" }, month, false, "en", CODE).text,
+    /^Hi, I’d like to get Kaata Gold for 1 month at 200 AFN/,
+  );
+});
+
 test("configured Telegram sales and help drafts target the direct chat with encoded text", async () => {
   const response = {
     destination: "telegram",
@@ -400,6 +435,8 @@ test("invalid contact data cannot create a chat destination or draft", async () 
     { destination: "telegram", telegram_username: "kaata_sales?text=other" },
     { destination: "https://outside.invalid" },
     { message: "\u0000" },
+    { monthly_message: null },
+    { yearly_message: "A".repeat(501) },
     { help_message: "A".repeat(501) },
   ]) {
     globalThis.fetch = async () => Response.json({ ...DEFAULT_WEB_PRO_SALES_CONTACT, ...fields });

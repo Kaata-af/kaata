@@ -17,6 +17,8 @@ import { Card, ErrorCard, Skeleton, PageHeader } from "./ui";
 
 const messages = [
   { field: "message", label: "Gold sales message" },
+  { field: "monthly_message", label: "Monthly invoice message" },
+  { field: "yearly_message", label: "Yearly invoice message" },
   { field: "help_message", label: "Gold support message" },
 ] as const;
 
@@ -45,16 +47,22 @@ export function GoldSales() {
   const phone = current?.whatsapp_e164.trim() ?? "";
   const telegram = current?.telegram_username.trim().replace(/^@/, "") ?? "";
   const message = current?.message.trim() ?? "";
+  const monthlyMessage = current?.monthly_message.trim() ?? "";
+  const yearlyMessage = current?.yearly_message.trim() ?? "";
   const help = current?.help_message.trim() ?? "";
   const phoneValid = goldSalesPhone.test(phone);
   const telegramValid =
     (!telegram && destination !== "telegram") || goldSalesTelegramUsername.test(telegram);
-  const messageValid = Array.from(message).length <= 500 && Array.from(help).length <= 500;
+  const messageValid = [message, monthlyMessage, yearlyMessage, help].every(
+    (value) => Array.from(value).length <= 500,
+  );
   const changed =
     destination !== query.data?.destination ||
     phone !== query.data?.whatsapp_e164 ||
     telegram !== query.data?.telegram_username ||
     message !== query.data?.message ||
+    monthlyMessage !== query.data?.monthly_message ||
+    yearlyMessage !== query.data?.yearly_message ||
     help !== query.data?.help_message;
   const stale =
     save.error instanceof ConflictError || (!!draft && draft.revision !== query.data?.revision);
@@ -92,6 +100,8 @@ export function GoldSales() {
                   whatsapp_e164: phone,
                   telegram_username: telegram,
                   message,
+                  monthly_message: monthlyMessage,
+                  yearly_message: yearlyMessage,
                   help_message: help,
                 });
             }}
@@ -188,8 +198,9 @@ export function GoldSales() {
                 </div>
               ))}
               <p id="gold-sales-message-hint" className="text-xs text-brand-muted">
-                Leave a message blank to use the default in the customer’s language. Each message
-                can be up to 500 characters.
+                Blank invoice messages use the Gold sales message. Blank sales and support messages
+                use the default in the customer’s language. Each message can be up to 500
+                characters.
               </p>
             </fieldset>
             {stale ? (
