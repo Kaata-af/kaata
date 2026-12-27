@@ -119,6 +119,27 @@ export function queuedPayloads(row: Pick<QueuedHawala, "input" | "entries">, rec
   return hawalaPayloads(row.input, () => row.entries[next++], recorded);
 }
 
+/** Notes that differ from the reference in the signed entry: the ones chosen
+ * here for a hawala that isn't sent yet, and later wording from the server. */
+export async function keepHawalaNotes(db: SQLiteTx, vault: string, notes: [string, string][]) {
+  for (const [entry, note] of notes)
+    await db.runAsync(
+      "INSERT OR REPLACE INTO hawala_notes(vault_id,entry_id,note) VALUES(?,?,?)",
+      vault,
+      entry,
+      note,
+    );
+}
+export async function keptHawalaNotes(db: SQLiteTx, vault: string, entries: string[]) {
+  const rows = await db.getAllAsync<{ entry_id: string; note: string }>(
+    `SELECT entry_id,note FROM hawala_notes
+     WHERE vault_id=? AND entry_id IN (SELECT value FROM json_each(?))`,
+    vault,
+    JSON.stringify(entries),
+  );
+  return new Map(rows.map((row) => [row.entry_id, row.note]));
+}
+
 /** When these accounts were last settled or shared. A new entry has to be newer,
  * also when it is backdated or this phone's clock is slow. */
 export async function lastClosed(
@@ -239,6 +260,11 @@ export async function refuseQueued(
 
 export async function dropQueued(db: SQLiteTx, vault: string, row: QueuedHawala) {
   await hideQueuedEntries(db, vault, row);
+  await db.runAsync(
+    "DELETE FROM hawala_notes WHERE vault_id=? AND entry_id IN (SELECT value FROM json_each(?))",
+    vault,
+    JSON.stringify(row.entries),
+  );
   await db.runAsync("DELETE FROM hawala_outbox WHERE vault_id=? AND id=?", vault, row.id);
 }
 
@@ -299,6 +325,7 @@ export const hawalaMeta = {
   complete: (vault: string) => "hawala_complete:" + vault,
   numbering: (vault: string) => "hawala_numbering:" + vault,
   settings: (vault: string) => "hawala_settings:" + vault,
+  notes: (vault: string) => "hawala_notes:" + vault,
 };
 
 /** This account may no longer read the journal. The server refuses what waits

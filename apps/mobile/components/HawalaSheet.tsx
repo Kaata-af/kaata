@@ -40,6 +40,12 @@ import {
   type HawalaNumbering,
   type HawalaToNumber,
 } from "../lib/hawala-numbering";
+import {
+  hawalaDetails,
+  hawalaNoteKey,
+  savedHawalaNote,
+  type HawalaNote,
+} from "../lib/hawala-notes";
 import { hawalaCounts, type HawalaRow, type HawalaUnsent } from "../lib/hawala-queue";
 import {
   holdHawala,
@@ -76,6 +82,7 @@ import { CurrencySelector } from "./CurrencySelector";
 import { EmptyState } from "./EmptyState";
 import { FormField, LTR_INPUT } from "./FormField";
 import { EntrySaveBar } from "./EntrySaveBar";
+import { HawalaNoteField } from "./HawalaNote";
 import { HawalaPngPreview, HawalaSlipOptions } from "./HawalaSlipOptions";
 import { LoadingIndicator } from "./LoadingIndicator";
 import { SheetFlatList, SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
@@ -164,6 +171,8 @@ export function HawalaSheet({
   const numberTyped = useRef(false);
   const calendar = draft.calendar ?? settings.calendar;
   const [review, setReview] = useState<HawalaReview | null>(null);
+  // Kept while somebody goes back to the form, because they wrote them.
+  const [notes, setNotes] = useState<Record<string, HawalaNote>>({});
   const [intent, setIntent] = useState<{
     previous: HawalaRecord;
     action: HawalaChange["action"];
@@ -304,6 +313,7 @@ export function HawalaSheet({
     setReplaces(null);
     setReason("");
     setReview(null);
+    setNotes({});
     setError("");
     setDiscard(false);
     setDirty(false);
@@ -432,7 +442,10 @@ export function HawalaSheet({
           correction,
           replaces ?? undefined,
         );
-        if (live()) setReview(snapshot);
+        if (live()) {
+          setNotes((typed) => ({ ...snapshot.drafts, ...typed }));
+          setReview(snapshot);
+        }
         return;
       }
       const session = await captureCurrentSession();
@@ -452,7 +465,16 @@ export function HawalaSheet({
         record = await submitHawala(pending.current);
         // Without this the next sync brings it.
         await keepHawala(session, vault, record).catch(() => {});
-      } else record = await recordHawala(session, vault, review, live);
+      } else {
+        const source = noteSource(review.input);
+        const text = Object.fromEntries(
+          Object.keys(review.drafts).map((key) => [
+            key,
+            savedHawalaNote(notes[key] ?? review.drafts[key], source),
+          ]),
+        );
+        record = await recordHawala(session, vault, { ...review, notes: text }, live);
+      }
       if (live()) {
         reset();
         onSaved(record);
@@ -742,7 +764,11 @@ export function HawalaSheet({
               <LoadingIndicator color={colors.textDefault} style={s.grow} />
             )
           ) : detail ? (
-            <SheetScrollView key={saved ? "receipt" : "review"} contentContainerStyle={s.form}>
+            <SheetScrollView
+              key={saved ? "receipt" : "review"}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={s.form}
+            >
               {unsent && <UnsentNote unsent={unsent} />}
               {saved && repeated && <Text style={[s.error, dir]}>{c.usedTwiceNote}</Text>}
               {saved && removable && (
@@ -800,7 +826,24 @@ export function HawalaSheet({
                 (review.correction ? (
                   <CorrectionReview review={review} calendar={settings.calendar} />
                 ) : (
-                  <HawalaDetails input={detail} review={review} calendar={settings.calendar} />
+                  <>
+                    <HawalaDetails input={detail} review={review} calendar={settings.calendar} />
+                    {review.deltas.map(({ relationship_id: id, currency, name }) => {
+                      const key = hawalaNoteKey(id, currency);
+                      const note = notes[key] ?? review.drafts[key];
+                      if (!note) return null;
+                      return (
+                        <HawalaNoteField
+                          key={key}
+                          name={name}
+                          note={note}
+                          source={noteSource(review.input)}
+                          disabled={busy}
+                          onChange={(next) => setNotes((typed) => ({ ...typed, [key]: next }))}
+                        />
+                      );
+                    })}
+                  </>
                 ))}
               {(!saved || hawalaCounts(saved)) && !cancel && (
                 <>
@@ -1183,6 +1226,8 @@ export function HawalaSheet({
     </ProtectedModal>
   );
 }
+
+const noteSource = (input: HawalaInput) => ({ number: input.number, about: hawalaDetails(input) });
 
 // One that may already be on the server can only be corrected there. One of
 // another account can only be sent by that account.

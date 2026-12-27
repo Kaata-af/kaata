@@ -80,6 +80,7 @@ function rowFixture(kind: "contact" | "tally") {
     "./EntryStock": { EntryStock: "EntryStock" },
     "./TransferPeerDetails": { TransferPeerDetails: "TransferPeerDetails" },
     "./BookSourceLink": { BookSourceLink: "BookSourceLink" },
+    "./HawalaNote": { EditHawalaNote: "EditHawalaNote" },
     "./InitialAvatar": { InitialAvatar: "InitialAvatar" },
     "./SelectionMark": { SelectionMark: "SelectionMark" },
     "./PublicPersonAvatar": { PublicPersonAvatar: "PublicPersonAvatar" },
@@ -96,6 +97,8 @@ function rowFixture(kind: "contact" | "tally") {
       getCurrentCurrencyCode: () => "AFN",
       getCurrencyLabel: (code: string) => code,
     },
+    "../lib/bidi": require("../bidi"),
+    "../lib/money": require("../money"),
     "../lib/direction": {
       useIsRTL: () => false,
       rowDir: () => ({ flexDirection: "row" }),

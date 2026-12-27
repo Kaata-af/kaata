@@ -130,6 +130,32 @@ func TestHawalaNoteEdits(t *testing.T) {
 		return got
 	}
 	owner := f.ownerAcct
+	// A phone keeps its own copy and names the version that it has.
+	router.Get("/v1/vaults/{vault_id}/hawalas", NewHandler(f.svc).Hawalas)
+	phone := func(query string) *hawalaNoteList {
+		t.Helper()
+		token, err := auth.SignSession(testJWTSecret, owner, f.anchorDeviceID, "google", "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest("GET", "/v1/vaults/"+f.vaultID+"/hawalas?after=0"+query, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Kaata-Hawala", "5")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		var page struct {
+			Records []json.RawMessage `json:"records"`
+			Notes   *hawalaNoteList   `json:"notes"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || w.Code != 200 || len(page.Records) != 1 {
+			t.Fatalf("journal %d %s: %v", w.Code, w.Body.String(), err)
+		}
+		return page.Notes
+	}
+	unedited := phone("&notes=")
+	if unedited == nil || len(unedited.Notes) != 0 || phone("&notes="+unedited.Version) != nil || phone("") != nil {
+		t.Fatalf("notes before any edit: %+v", unedited)
+	}
 	const mine = "برای احمد خان"
 	put("", f.vaultID, second, body(mine, automatic), 401, "")
 	put(owner, f.vaultID, second, body(mine, automatic), 426, "hawala_upgrade_required")
@@ -166,6 +192,15 @@ func TestHawalaNoteEdits(t *testing.T) {
 	if live() != before {
 		t.Fatal("a note edit became a ledger event")
 	}
+	edited := phone("&notes=" + unedited.Version)
+	if edited == nil || len(edited.Notes) != 1 || edited.Notes[second] != mine || phone("&notes="+edited.Version) != nil {
+		t.Fatalf("notes after an edit: %+v", edited)
+	}
+	put(owner, f.vaultID, second, body("Again", mine), 200, "Again")
+	if again := phone("&notes=" + edited.Version); again == nil || again.Notes[second] != "Again" {
+		t.Fatalf("notes after a second edit: %+v", again)
+	}
+	put(owner, f.vaultID, second, body(mine, "Again"), 200, mine)
 
 	// The signed entry, and so every phone, keeps its original reference.
 	tx, err := f.pool.Begin(ctx)

@@ -5,6 +5,7 @@ import { Button } from "./Button";
 import { EntryStock } from "./EntryStock";
 import { TransferPeerDetails } from "./TransferPeerDetails";
 import { BookSourceLink } from "./BookSourceLink";
+import { EditHawalaNote } from "./HawalaNote";
 import { InitialAvatar } from "./InitialAvatar";
 import { SelectionMark } from "./SelectionMark";
 import { chipActorFor, initialOf, memberTintFor, type EntryAttribution } from "../lib/attribution";
@@ -480,6 +481,9 @@ export const EntryRow = memo(function EntryRow(props: {
                 account={props.selfAccountId}
                 id={entry.id}
               />
+            ) : null}
+            {rowOpen && !props.selecting && !tab && entry.hawala_id && props.stockVaultId ? (
+              <EditHawalaNote key={props.stockVaultId + entry.id} vault={props.stockVaultId} entry={entry.id} />
             ) : null}
             {rowOpen && !props.selecting && (!!entry.bill_balance || (!tab && !!entry.hawala_id)) && props.stockVaultId &&
               props.selfAccountId !== undefined ? (

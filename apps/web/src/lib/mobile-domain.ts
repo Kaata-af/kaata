@@ -108,6 +108,7 @@ export {
 export { transferCopy } from "../../../mobile/lib/transfer-copy";
 export * from "./web-hawala";
 export * from "../../../mobile/lib/hawala-numbering";
+export * from "../../../mobile/lib/hawala-notes";
 export {
   calendarDay,
   calendarMonthDays,

@@ -30,6 +30,16 @@ import {
   type HawalaRecord,
   type HawalaSettings,
 } from "./hawala-model";
+import {
+  hawalaChangeNote,
+  hawalaDetails,
+  hawalaNoteKey,
+  openHawalaNote,
+  postedHawalaNote,
+  type HawalaLanguage,
+  type HawalaNote,
+  type HawalaNotes,
+} from "./hawala-notes";
 import { hawalaNumbering, type HawalaNumbering } from "./hawala-numbering";
 import type { HawalaRow } from "./hawala-queue";
 import { deserializeHLC, serializeHLC, tickLocal } from "./hlc";
@@ -192,6 +202,21 @@ export async function saveHawalaSettings(
   return saved;
 }
 
+/** Every note that was reworded after its hawala was saved. */
+export type EditedNotes = { version: string; notes: [string, string][] };
+function editedNotes(raw: unknown): EditedNotes | null {
+  const list = raw as { version?: unknown; notes?: unknown } | null | undefined;
+  // An older server doesn't send them, and neither does one with nothing new.
+  if (!list) return null;
+  const notes = Object.entries(list.notes ?? {});
+  if (
+    typeof list.version !== "string" ||
+    !notes.every(([id, note]) => transactionUUID.test(id) && typeof note === "string" && !!note)
+  )
+    throw new HawalaError("storage");
+  return { version: list.version, notes: notes as [string, string][] };
+}
+
 // Never advance the journal's cursor from a POST response. Another device could
 // have recorded a different hawala between the last page and our submission.
 // The rule is null when this version doesn't know it.
@@ -199,9 +224,19 @@ export async function hawalaPage(
   session: SessionSnapshot,
   vault: string,
   after: number,
-): Promise<{ records: HawalaRecord[]; more: boolean; numbering: HawalaNumbering | null }> {
+  notes = "",
+): Promise<{
+  records: HawalaRecord[];
+  more: boolean;
+  numbering: HawalaNumbering | null;
+  notes: EditedNotes | null;
+}> {
   if (!Number.isSafeInteger(after) || after < 0) throw new HawalaError("invalid");
-  const page = await request(session, vault, "/v1/vaults/" + vault + "/hawalas?after=" + after);
+  const page = await request(
+    session,
+    vault,
+    "/v1/vaults/" + vault + "/hawalas?after=" + after + "&notes=" + encodeURIComponent(notes),
+  );
   if (
     !Array.isArray(page.records) ||
     page.records.length > 250 ||
@@ -214,7 +249,12 @@ export async function hawalaPage(
     if (record.revision <= after) throw new HawalaError("storage");
     after = record.revision;
   }
-  return { records, more: page.has_more, numbering: hawalaNumbering(page.numbering) };
+  return {
+    records,
+    more: page.has_more,
+    numbering: hawalaNumbering(page.numbering),
+    notes: editedNotes(page.notes),
+  };
 }
 
 export async function hawalaHistory(session: SessionSnapshot, vault: string, id: string) {
@@ -235,6 +275,96 @@ export async function hawalaHistory(session: SessionSnapshot, vault: string, id:
     history.push(row);
   }
   return history;
+}
+
+/** What each customer reads: their own bill language, else the kaata's, else Dari. */
+export async function hawalaNoteLanguages(vault: string, relationships: string[]) {
+  const rows = await (
+    await getDb()
+  ).getAllAsync<{ id: string; own: string | null; usual: string | null }>(
+    `SELECT r.id,
+      (SELECT value FROM vault_settings WHERE vault_id=r.vault_id
+        AND key='bill_language:'||r.user_b_id) AS own,
+      (SELECT value FROM vault_settings WHERE vault_id=r.vault_id AND key='bill_language') AS usual
+     FROM relationships r WHERE r.vault_id=? AND r.id IN (SELECT value FROM json_each(?))`,
+    vault,
+    JSON.stringify(relationships),
+  );
+  const known = (value: string | null) => value === "en" || value === "fa" || value === "ps";
+  const languages = new Map(
+    rows.map(({ id, own, usual }) => [id, (known(own) ? own : usual) as HawalaLanguage]),
+  );
+  return (id: string): HawalaLanguage => {
+    const language = languages.get(id) ?? null;
+    return known(language) ? language! : "fa";
+  };
+}
+
+type Change = { relationship_id: string; currency: string };
+/** The first note of this hawala in each account. */
+async function firstNotes(vault: string, id: string) {
+  const rows = await (
+    await getDb()
+  ).getAllAsync<{ relationship_id: string; note: string | null }>(
+    `SELECT relationship_id,note FROM entries WHERE vault_id=? AND hawala_id=? AND is_deleted=0
+     ORDER BY COALESCE(json_extract(field_hlcs,'$.recorded_at_ms.pms'),created_at) DESC,id DESC`,
+    vault,
+    id,
+  );
+  return new Map(rows.map((row) => [row.relationship_id, row.note]));
+}
+
+/** What a new hawala says in each account. One that takes the place of another
+ * keeps the words that were written there. */
+async function noteDrafts(vault: string, changes: Change[], replaces?: HawalaRow) {
+  if (!changes.length) return {};
+  const language = await hawalaNoteLanguages(
+    vault,
+    changes.map((change) => change.relationship_id),
+  );
+  const old = replaces ? await firstNotes(vault, replaces.id) : null;
+  const drafts: Record<string, HawalaNote> = {};
+  for (const { relationship_id: id, currency } of changes) {
+    const note = old?.get(id);
+    drafts[hawalaNoteKey(id, currency)] =
+      replaces && note
+        ? openHawalaNote(
+            {
+              note,
+              hawala_description: { ...hawalaDetails(replaces), number: replaces.number },
+            },
+            language(id),
+          ).note
+        : { language: language(id), follows: "all", words: "" };
+  }
+  return drafts;
+}
+
+async function changeNotes(
+  vault: string,
+  previous: HawalaRecord,
+  next: HawalaInput | null,
+  changes: Change[],
+) {
+  const language = await hawalaNoteLanguages(
+    vault,
+    changes.map((change) => change.relationship_id),
+  );
+  const first = await firstNotes(vault, previous.id);
+  const details = { ...hawalaDetails(previous), number: previous.number };
+  const notes: HawalaNotes = {};
+  for (const change of changes) {
+    const { relationship_id: id, currency } = change;
+    const note = first.get(id);
+    notes[hawalaNoteKey(id, currency)] = hawalaChangeNote(
+      previous,
+      next,
+      change,
+      language(id),
+      note === undefined ? undefined : { note, hawala_description: details },
+    );
+  }
+  return notes;
 }
 
 export type HawalaAccount = Awaited<ReturnType<typeof readTransferAccounts>>["accounts"][number];
@@ -304,7 +434,19 @@ export async function reviewHawala(
     const type = delta.amount_minor > 0 ? "debt" : "payment";
     if (await creditWarning(account.id, type, amount, vault, delta.currency)) warning = true;
   }
-  return { input, parties, warning, deltas, correction, replaces };
+  return {
+    input,
+    parties,
+    warning,
+    deltas,
+    correction,
+    replaces,
+    // Written by the person for a new hawala, and by Kaata for a correction.
+    drafts: correction ? {} : await noteDrafts(vault, changes, replaces),
+    notes: correction
+      ? await changeNotes(vault, correction.previous, cancellation ? null : input, changes)
+      : ({} as HawalaNotes),
+  };
 }
 
 /** Reserve only clocks locally. The server admits the journal row and all
@@ -360,8 +502,9 @@ export async function prepareHawala(session: SessionSnapshot, vault: string, rev
     const payloads = correction
       ? hawalaChangePayloads(correction.previous, input, correction.change, randomUUID, recorded)
       : hawalaPayloads(input, randomUUID, recorded);
-    for (const payload of payloads) {
+    for (const posting of payloads) {
       if (!signer) throw new HawalaError("changed");
+      const payload = { ...posting, note: postedHawalaNote(review.notes, posting) };
       hlc = tickLocal(hlc, recorded, device);
       const event = {
         event_id: randomUUID(),

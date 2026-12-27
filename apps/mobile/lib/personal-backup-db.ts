@@ -70,6 +70,8 @@ const CASH_SCHEMA = "061_book_cashbook";
 const CASH_EXCHANGE_SCHEMA = "067_cashbook_exchanges";
 const HAWALA_CASH_AMOUNTS_SCHEMA = "068_hawala_cash_amounts";
 const HAWALA_OFFLINE_SCHEMA = "069_hawala_offline";
+const HAWALA_NOTES_SCHEMA = "070_hawala_notes";
+const HAWALA_NOTE_TRIGGERS = ["immutable_hawala_note", "hawala_note_shown"];
 const TRANSFER_TRIGGER = "immutable_transfer_entry";
 const TRANSFER_INDEX = "idx_customer_transfer_side";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -89,6 +91,7 @@ const TABLES = new Set([
   "book_hawala_cash",
   "hawala_journal",
   "hawala_outbox",
+  "hawala_notes",
   "event_log",
   "vaults",
   "vault_members_mirror",
@@ -373,6 +376,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
         "tab_links_delete_book",
         TRANSFER_TRIGGER,
         HAWALA_TRIGGER,
+        "hawala_note_saved",
+        ...HAWALA_NOTE_TRIGGERS,
       ].includes(item.name)
     )
       fail("unsupported");
@@ -400,6 +405,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
   const hasCashExchanges = migrations.some((row) => row.name === CASH_EXCHANGE_SCHEMA);
   const hasHawalaCashAmounts = migrations.some((row) => row.name === HAWALA_CASH_AMOUNTS_SCHEMA);
   const hasHawalaOffline = migrations.some((row) => row.name === HAWALA_OFFLINE_SCHEMA);
+  const hasHawalaNotes = migrations.some((row) => row.name === HAWALA_NOTES_SCHEMA);
   const hawalaCashAmountColumns = ["cash_in_minor", "cash_out_minor"];
   const expectedMigrations =
     51 +
@@ -422,6 +428,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       hasCashExchanges,
       hasHawalaCashAmounts,
       hasHawalaOffline,
+      hasHawalaNotes,
     ].filter(Boolean).length;
   if (
     migrations.length !== expectedMigrations ||
@@ -443,6 +450,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     (hasCashExchanges && !hasHawalaRecovery) ||
     (hasHawalaCashAmounts && !hasCashExchanges) ||
     (hasHawalaOffline && !hasHawalaCashAmounts) ||
+    (hasHawalaNotes && !hasHawalaOffline) ||
+    names.has("hawala_notes") !== hasHawalaNotes ||
     names.has("hawala_journal") !== hasHawalaOffline ||
     names.has("hawala_outbox") !== hasHawalaOffline ||
     names.has("book_hawala_cash") !== hasHawalas ||
@@ -481,6 +490,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     [TRANSFER_TRIGGER, "trigger", hasTransfers],
     [TRANSFER_INDEX, "index", hasTransfers],
     [HAWALA_TRIGGER, "trigger", hasHawalas],
+    ...HAWALA_NOTE_TRIGGERS.map((name) => [name, "trigger", hasHawalaNotes] as const),
   ] as const) {
     const item = items.find((row) => row.name === name);
     if (!!item !== expected || (item && (item.type !== type || item.tbl_name !== "entries")))
@@ -521,6 +531,11 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
           (row.tbl_name !== "hawala_journal" && row.tbl_name !== "hawala_outbox"),
       )
       .filter(
+        (row) =>
+          hasHawalaNotes ||
+          (row.tbl_name !== "hawala_notes" && !HAWALA_NOTE_TRIGGERS.includes(row.name)),
+      )
+      .filter(
         (row) => hasTransfers || (row.name !== TRANSFER_TRIGGER && row.name !== TRANSFER_INDEX),
       )
       .filter((row) => hasInventory || row.tbl_name !== "book_inventory")
@@ -554,7 +569,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
           .filter((name) => hasHawalaRecovery || name !== HAWALA_RECOVERY)
           .filter((name) => hasCashExchanges || name !== CASH_EXCHANGE_SCHEMA)
           .filter((name) => hasHawalaCashAmounts || name !== HAWALA_CASH_AMOUNTS_SCHEMA)
-          .filter((name) => hasHawalaOffline || name !== HAWALA_OFFLINE_SCHEMA),
+          .filter((name) => hasHawalaOffline || name !== HAWALA_OFFLINE_SCHEMA)
+          .filter((name) => hasHawalaNotes || name !== HAWALA_NOTES_SCHEMA),
       )
     )
       fail("unsupported");
@@ -572,6 +588,12 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       const prior = known.find((r) => r.name === item.name && r.type === item.type);
       if (!prior) fail("unsupported");
       let expectedSQL = normalizedSQL(prior.sql);
+      if (item.name === HAWALA_TRIGGER && !hasHawalaNotes) {
+        expectedSQL = expectedSQL.replace(
+          normalizedSQL("amount_afn,type,currency,"),
+          normalizedSQL("amount_afn,type,note,currency,"),
+        );
+      }
       if (item.name === "book_cashbook" && !hasCashExchanges) {
         expectedSQL = expectedSQL.replace(
           normalizedSQL("CHECK(kind IN ('day','private','shared','exchange'))"),
@@ -880,6 +902,7 @@ async function assertLedgerScope(db: DB, accountId: string | null): Promise<void
     "book_hawala_cash",
     "hawala_journal",
     "hawala_outbox",
+    "hawala_notes",
     "event_log",
     "shop_profile",
     "tab_links",

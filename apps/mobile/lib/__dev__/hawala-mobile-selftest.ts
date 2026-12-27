@@ -93,7 +93,7 @@ const client = compileUI(
     "./db-tx": {
       getInstallIdSync: () => device,
       getActiveVaultIdSyncMaybe: () => vault,
-      getDb: async () => ({}),
+      getDb: async () => ({ getAllAsync: async () => [] }),
       getAppMetaInTx: async () => null,
       setAppMetaInTx: async () => {},
       isLimitedVault: () => limited,
@@ -112,6 +112,7 @@ const client = compileUI(
     },
     "./hawala-model": require("../hawala-model"),
     "./hawala-numbering": require("../hawala-numbering"),
+    "./hawala-notes": require("../hawala-notes"),
     "./hlc": require("../hlc"),
     "./money": require("../money"),
     "./transaction-access": {
@@ -207,14 +208,16 @@ async function protocol() {
     records: [r, next],
     more: true,
     numbering: null,
+    notes: null,
   });
-  assert.ok(requests[0].url.endsWith("/hawalas?after=0"));
+  assert.ok(requests[0].url.endsWith("/hawalas?after=0&notes="));
   const updated = { ...r, revision: 3, destination: "غزنی" };
   respond = () => ({ records: [updated], has_more: false, numbering: rule });
   assert.deepEqual(await client.hawalaPage(session, vault, 2), {
     records: [updated],
     more: false,
     numbering: rule,
+    notes: null,
   });
   respond = () => ({ records: [], has_more: false, numbering: { ...rule, count: "province" } });
   assert.equal(
@@ -561,6 +564,7 @@ function compileSheet(
     "../lib/hawala-copy": { hawalaCopy },
     "../lib/hawala-model": require("../hawala-model"),
     "../lib/hawala-numbering": require("../hawala-numbering"),
+    "../lib/hawala-notes": require("../hawala-notes"),
     "../lib/hawala-queue": queue,
     "../lib/hawala-sync": outbox,
     "../lib/hawalas": client,
@@ -582,6 +586,7 @@ function compileSheet(
     "./EmptyState": { EmptyState: "Empty" },
     "./FormField": { FormField: "Field" },
     "./HawalaSlipOptions": { HawalaSlipOptions: "SlipOptions", HawalaPngPreview: "Png" },
+    "./HawalaNote": { HawalaNoteField: "NoteField" },
     "./PageSheet": {
       SheetFlatList: "List",
       SheetKeyboardAvoidingView: "Keyboard",

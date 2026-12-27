@@ -42,6 +42,8 @@ export function server() {
     posts: [] as { body: string; answer: any }[],
     before: null as null | (() => void | Promise<void>),
     saved,
+    // Notes that somebody reworded after the hawala was saved.
+    notes: {} as Record<string, string>,
     put(input: HawalaInput, change: Partial<HawalaRecord> = {}) {
       const record = { ...hawalaInputOf(input), revision: ++revision, ...change };
       saved.set(input.id, { record, events: saved.get(input.id)?.events ?? [] });
@@ -65,13 +67,33 @@ export function server() {
             supports_hawalas: true,
             supports_cashbook: true,
           });
-        const after = Number(url.split("after=")[1]);
+        const { searchParams } = new URL(url);
+        const after = Number(searchParams.get("after"));
         const rows = [...saved.values()]
           .map((row) => row.record)
           .filter((row) => row.revision > after)
           .sort((a, b) => a.revision - b.revision);
         // Two at a time, so that a journal arrives in parts.
-        return Response.json({ records: rows.slice(0, 2), has_more: rows.length > 2 });
+        const has_more = rows.length > 2;
+        const version = JSON.stringify(state.notes);
+        const notes =
+          has_more || version === searchParams.get("notes")
+            ? undefined
+            : { version, notes: state.notes };
+        return Response.json({ records: rows.slice(0, 2), has_more, notes });
+      }
+      if (init.method === "PUT") {
+        const id = url.split("/").at(-1)!;
+        const { note, previous } = JSON.parse(String(init.body));
+        const event = [...saved.values()]
+          .flatMap((row) => row.events)
+          .find((e) => e.target_id === id);
+        if (!event) return Response.json({ error_code: "hawala_note_missing" }, { status: 404 });
+        const now = state.notes[id] ?? event.payload.note;
+        if (now !== note && now !== previous)
+          return Response.json({ error_code: "hawala_note_conflict" }, { status: 409 });
+        state.notes[id] = note;
+        return Response.json({ note });
       }
       await state.before?.();
       const body = String(init.body);
@@ -135,6 +157,8 @@ export function phone(
  CREATE TABLE tab_failed_ops(vault_id TEXT,id TEXT,op TEXT);
  CREATE TABLE tab_links(tab_id TEXT,vault_id TEXT,relationship_id TEXT,role TEXT,currency TEXT,last_synced_at INTEGER,last_error TEXT,history_order TEXT,closed_at INTEGER,linked_at INTEGER);
  CREATE TABLE tab_entries(id TEXT PRIMARY KEY,tab_id TEXT,kind TEXT,status TEXT,local_pending INTEGER DEFAULT 0,local_action_pending INTEGER DEFAULT 0,direction TEXT,occurred_at INTEGER,amount_minor INTEGER,receipt_method TEXT,voided_by_entry_id TEXT,removal_state TEXT);`);
+  sql.exec("CREATE TABLE vault_settings(vault_id TEXT,key TEXT,value TEXT)");
+  sql.exec(source.match(/async function runMigration070[^`]+`([^`]+)`/)![1]);
   sql.prepare("INSERT INTO vaults VALUES(?,'AFN','AFN')").run(vault);
   for (const person of people) {
     sql.prepare("INSERT INTO users VALUES(?,?)").run(person.id, person.name);
@@ -213,6 +237,7 @@ export function phone(
     "./money": require("../money"),
     "./hawala-model": require("../hawala-model"),
     "./hawala-numbering": require("../hawala-numbering"),
+    "./hawala-notes": require("../hawala-notes"),
     "./transaction-access": grants,
     "./transaction-model": require("../transaction-model"),
     "./inventory-access": require("../inventory-access"),

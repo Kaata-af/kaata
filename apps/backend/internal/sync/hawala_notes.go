@@ -99,6 +99,25 @@ func editedEntryNotes(ctx context.Context, tx pgx.Tx, vault string) (map[string]
 	return notes, rows.Err()
 }
 
+// Every later wording in this kaata, for phones that keep their own copy.
+type hawalaNoteList struct {
+	Version string            `json:"version"`
+	Notes   map[string]string `json:"notes"`
+}
+
+// Nil when the phone already has this version. The writes hold the vault lock
+// and only add or replace a row, so the count and the last change name one state.
+func changedHawalaNotes(ctx context.Context, tx pgx.Tx, vault, known string) (*hawalaNoteList, error) {
+	var list hawalaNoteList
+	err := tx.QueryRow(ctx, `SELECT count(*) || '-' || COALESCE((extract(epoch FROM max(updated_at))*1000000)::bigint,0)
+		FROM entry_notes WHERE vault_id=$1::uuid`, vault).Scan(&list.Version)
+	if err != nil || list.Version == known {
+		return nil, err
+	}
+	list.Notes, err = editedEntryNotes(ctx, tx, vault)
+	return &list, err
+}
+
 // Everyone who can read a posting reads its current wording, including a
 // limited seat. This runs after the reader's own entries were selected.
 func populateEditedNotes(ctx context.Context, tx pgx.Tx, view *WebLedger) error {

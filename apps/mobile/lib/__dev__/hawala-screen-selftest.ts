@@ -124,6 +124,7 @@ function open({
     "../lib/hawala-copy": { hawalaCopy },
     "../lib/hawala-model": require("../hawala-model"),
     "../lib/hawala-numbering": require("../hawala-numbering"),
+    "../lib/hawala-notes": require("../hawala-notes"),
     "../lib/hawala-queue": p.queue,
     "../lib/hawala-sync": p.sync,
     "../lib/hawalas": p.client,
@@ -166,6 +167,7 @@ function open({
     "./ConfirmDialog": { ConfirmDialog: "Confirm" },
     "./CurrencySelector": { CurrencySelector: "Currency" },
     "./HawalaSlipOptions": { HawalaSlipOptions: "SlipOptions", HawalaPngPreview: "Png" },
+    "./HawalaNote": { HawalaNoteField: "NoteField" },
     "./PageSheet": {
       SheetFlatList: "List",
       SheetKeyboardAvoidingView: "Keyboard",

@@ -150,6 +150,7 @@ type hawalaPage struct {
 	// The next number follows from the journal and this rule together.
 	Numbering          hawalaNumbering `json:"numbering"`
 	CanManageNumbering bool            `json:"can_manage_numbering,omitempty"`
+	Notes              *hawalaNoteList `json:"notes,omitempty"`
 }
 
 func supportsHawalaJournal(r *http.Request) bool {
@@ -222,7 +223,12 @@ func (h *Handler) Hawalas(w http.ResponseWriter, r *http.Request) {
 			}
 			page.Records = append(page.Records, record)
 		}
-		return page, false, rows.Err()
+		if err := rows.Err(); err != nil || page.HasMore || !r.URL.Query().Has("notes") {
+			return page, false, err
+		}
+		rows.Close()
+		page.Notes, err = changedHawalaNotes(ctx, tx, vault, r.URL.Query().Get("notes"))
+		return page, false, err
 	})
 	writeHawalaResponse(w, result, err)
 }

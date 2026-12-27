@@ -77,6 +77,7 @@ const mocks: Record<string, any> = {
   "./EntryStock": { EntryStock: "EntryStock" },
   "./TransferPeerDetails": { TransferPeerDetails: "TransferPeerDetails" },
   "./BookSourceLink": { BookSourceLink: "BookSourceLink" },
+  "./HawalaNote": { EditHawalaNote: "EditHawalaNote" },
   "./InitialAvatar": { InitialAvatar: "Avatar" },
   "./SelectionMark": { SelectionMark: "SelectionMark" },
   "./CreditStatusBadge": { CreditStatusBadge: "CreditStatusBadge" },

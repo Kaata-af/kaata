@@ -18,6 +18,14 @@ import {
   type HawalaSettings,
 } from "./hawala-model";
 import {
+  hawalaDetails,
+  hawalaNoteKey,
+  postedHawalaNote,
+  savedHawalaNote,
+  type HawalaDetails,
+  type HawalaLanguage,
+} from "./hawala-notes";
+import {
   hawalaNumbering,
   hawalaNumberUsed,
   usualHawalaNumbering,
@@ -26,7 +34,9 @@ import {
 import {
   dropQueued,
   hawalaMeta,
+  keepHawalaNotes,
   keepHawalas,
+  keptHawalaNotes,
   lastClosed,
   queuedHawala,
   queuedHawalas,
@@ -40,6 +50,7 @@ import {
   callHawalas,
   confirmedHawala,
   HawalaError,
+  hawalaNoteLanguages,
   hawalaPage,
   hawalaRefusal,
   readHawalaSettings,
@@ -136,6 +147,14 @@ export async function queueHawala(
   )
     throw new HawalaError("changed");
   const accounts = hawalaDeltas(null, input);
+  // Nobody opened a note, so each says the usual thing in the customer's language.
+  const source = { number: input.number, about: hawalaDetails(input) };
+  const notes = Object.fromEntries(
+    accounts.map(({ relationship_id: id, currency }) => {
+      const key = hawalaNoteKey(id, currency);
+      return [key, review.notes[key] ?? savedHawalaNote(fresh.drafts[key], source)];
+    }),
+  );
   // Say in the form that this phone cannot sign, not hours later in a list.
   if (accounts.length) await getDeviceSigner({ interactive: true });
   const saved = await withBookStore(session, vault, "write", async (db, access) => {
@@ -172,12 +191,19 @@ export async function queueHawala(
       )
         deferred = true;
     const now = Date.now();
+    const postings = hawalaPayloads(input, randomUUID, now);
+    // Their notes are kept by entry, so what waits here already reads like that.
+    await keepHawalaNotes(
+      db,
+      vault,
+      postings.map((posting) => [posting.entry_id, postedHawalaNote(notes, posting)]),
+    );
     const row: QueuedHawala = {
       id: input.id,
       account_id: accountId,
       created_at: now,
       input,
-      entries: hawalaPayloads(input, randomUUID, now).map((payload) => payload.entry_id),
+      entries: postings.map((posting) => posting.entry_id),
       request: null,
       status: "waiting",
       reason: null,
@@ -342,16 +368,23 @@ export const pullHawalas = (session: SessionSnapshot, vault: string) =>
 /** Bring the journal up to date. Work that turns out to be saved is closed in
  * the same transaction. */
 async function pull(session: SessionSnapshot, vault: string) {
-  let after = await withBookStore(session, vault, "sync", async (db, access) => {
+  let { after, known } = await withBookStore(session, vault, "sync", async (db, access) => {
     if (!access.canAccessTransactions) throw new HawalaError("access");
-    return Number((await getAppMetaInTx(db, hawalaMeta.cursor(vault))) ?? 0);
+    return {
+      after: Number((await getAppMetaInTx(db, hawalaMeta.cursor(vault))) ?? 0),
+      known: (await getAppMetaInTx(db, hawalaMeta.notes(vault))) ?? "",
+    };
   });
   for (;;) {
-    const { records, more, numbering } = await hawalaPage(session, vault, after);
+    const { records, more, numbering, notes } = await hawalaPage(session, vault, after, known);
     after = records.at(-1)?.revision ?? after;
     const closed = await withBookStore(session, vault, "sync", async (db, access) => {
       if (!access.canAccessTransactions) throw new HawalaError("access");
       const closed = await keepHawalas(db, vault, records);
+      if (notes) {
+        await keepHawalaNotes(db, vault, notes.notes);
+        await setAppMetaInTx(db, hawalaMeta.notes(vault), notes.version);
+      }
       await setAppMetaInTx(db, hawalaMeta.cursor(vault), String(after));
       if (!more) await setAppMetaInTx(db, hawalaMeta.complete(vault), "1");
       if (numbering)
@@ -359,7 +392,7 @@ async function pull(session: SessionSnapshot, vault: string) {
       if (closed) await markBackupChange(db);
       return closed;
     });
-    if (closed) emitLedgerApplied(vault, "remote");
+    if (closed || notes?.notes.length) emitLedgerApplied(vault, "remote");
     if (records.length) notifyTransactions(vault);
     if (!more) return void pulled.set(vault, Date.now());
   }
@@ -457,8 +490,10 @@ async function sign(
     const ahead = hlc !== null && hlc.pms > recorded + 86_400_000;
     if (ahead) hlc = null;
     const events = [];
-    for (const payload of queuedPayloads({ input, entries: row.entries }, recorded)) {
+    const notes = await keptHawalaNotes(db, vault, row.entries);
+    for (const posting of queuedPayloads({ input, entries: row.entries }, recorded)) {
       if (!signer) throw new HawalaError("changed");
+      const payload = { ...posting, note: notes.get(posting.entry_id) ?? posting.note };
       hlc = tickLocal(hlc, recorded, device);
       const event = {
         event_id: randomUUID(),
@@ -504,6 +539,89 @@ async function sign(
       clock,
     };
   });
+}
+
+export type HawalaNoteEntry = {
+  id: string;
+  note: string;
+  name: string;
+  language: HawalaLanguage;
+  details: (HawalaDetails & { number: string }) | undefined;
+};
+
+/** A saved note that this person may reword. Null for one that isn't on the
+ * server yet: its note is written in the hawala itself. */
+export function readNoteEntry(
+  session: SessionSnapshot,
+  vault: string,
+  id: string,
+): Promise<HawalaNoteEntry | null> {
+  return withBookStore(session, vault, "read", async (db, access) => {
+    if (!session.jwt || !access.canAccessTransactions || !access.canEdit) return null;
+    const row = await db.getFirstAsync<{
+      note: string | null;
+      name: string;
+      relationship_id: string;
+      record: string | null;
+    }>(
+      `SELECT e.note,u.display_name AS name,e.relationship_id,j.record FROM entries e
+        JOIN relationships r ON r.id=e.relationship_id JOIN users u ON u.id=r.user_b_id
+        LEFT JOIN hawala_journal j ON j.vault_id=e.vault_id AND j.id=e.hawala_id
+       WHERE e.vault_id=? AND e.id=? AND e.hawala_id IS NOT NULL AND e.is_deleted=0
+        AND NOT EXISTS (SELECT 1 FROM hawala_outbox o,json_each(o.entries) posted
+          WHERE o.vault_id=e.vault_id AND posted.value=e.id)`,
+      vault,
+      id,
+    );
+    if (!row) return null;
+    const record: HawalaRecord | null = json(row.record);
+    const language = await hawalaNoteLanguages(vault, [row.relationship_id]);
+    return {
+      id,
+      note: row.note ?? "",
+      name: row.name,
+      language: language(row.relationship_id),
+      details: record ? { ...hawalaDetails(record), number: record.number } : undefined,
+    };
+  });
+}
+
+/** Reword a saved note. The server compares it with what was read before, so
+ * nobody writes over somebody else's words. Needs internet. */
+export async function saveHawalaNote(
+  session: SessionSnapshot,
+  vault: string,
+  entry: Pick<HawalaNoteEntry, "id" | "note">,
+  note: string,
+) {
+  let answer: Answer;
+  try {
+    answer = await callHawalas(
+      session,
+      vault,
+      "/v1/vaults/" + vault + "/hawala-notes/" + entry.id,
+      JSON.stringify({ note, previous: entry.note }),
+      "PUT",
+    );
+  } catch (error) {
+    if (error instanceof SessionChangedError || error instanceof HawalaError) throw error;
+    throw new HawalaError("needsInternet");
+  }
+  const { ok, status, data } = answer;
+  if (!ok || data?.note !== note) {
+    if (data?.error_code === "hawala_note_conflict") {
+      await pullHawalas(session, vault);
+      throw new HawalaError("stale");
+    }
+    throw new HawalaError(
+      [401, 403, 404].includes(status) && data?.error_code ? "access" : "storage",
+    );
+  }
+  await withBookStore(session, vault, "sync", async (db) => {
+    await keepHawalaNotes(db, vault, [[entry.id, note]]);
+    await markBackupChange(db);
+  });
+  changed(vault);
 }
 
 // The slip may already be in the customer's hand. A request that nobody waits

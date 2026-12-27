@@ -177,6 +177,7 @@ const MIGRATION_066 = "066_hawala_recovery";
 const MIGRATION_067 = "067_cashbook_exchanges";
 const MIGRATION_068 = "068_hawala_cash_amounts";
 const MIGRATION_069 = "069_hawala_offline";
+const MIGRATION_070 = "070_hawala_notes";
 
 // Phase 5 mesh: app_meta keys used by the lib/mesh package. They are NOT
 // referenced from db.ts directly — the table itself is the generic key/value
@@ -645,6 +646,7 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
   if (!applied.has(MIGRATION_067)) await runMigration067(db);
   if (!applied.has(MIGRATION_068)) await runMigration068(db);
   if (!applied.has(MIGRATION_069)) await runMigration069(db);
+  if (!applied.has(MIGRATION_070)) await runMigration070(db);
 }
 
 async function tableExists(db: SQLite.SQLiteDatabase, name: string): Promise<boolean> {
@@ -4298,6 +4300,44 @@ async function runMigration069(db: SQLite.SQLiteDatabase): Promise<void> {
   });
 }
 
+// A hawala's account entries are signed and stay as they are. Only the words
+// that a customer reads can change, and the server keeps those beside the
+// ledger. This table holds them, and an entry always shows them, also when it
+// arrives or is restored later. Write rows with INSERT OR REPLACE only.
+async function runMigration070(db: SQLite.SQLiteDatabase): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    await db.execAsync(`CREATE TABLE IF NOT EXISTS hawala_notes (
+        vault_id TEXT NOT NULL, entry_id TEXT NOT NULL, note TEXT NOT NULL,
+        PRIMARY KEY(vault_id,entry_id));
+      DROP TRIGGER IF EXISTS immutable_hawala_entry;
+      CREATE TRIGGER immutable_hawala_entry
+        BEFORE UPDATE OF amount_afn,type,currency,created_at,deleted_at,is_deleted,relationship_id,
+          receipt_method,transfer_id,transfer_side,hawala_id
+        ON entries WHEN OLD.hawala_id IS NOT NULL
+        BEGIN SELECT RAISE(ABORT,'Hawala entries are read-only'); END;
+      CREATE TRIGGER IF NOT EXISTS immutable_hawala_note BEFORE UPDATE OF note ON entries
+        WHEN OLD.hawala_id IS NOT NULL AND NEW.note IS NOT OLD.note AND NEW.note IS NOT
+          (SELECT note FROM hawala_notes WHERE vault_id=OLD.vault_id AND entry_id=OLD.id)
+        BEGIN SELECT RAISE(ABORT,'Hawala entries are read-only'); END;
+      CREATE TRIGGER IF NOT EXISTS hawala_note_saved AFTER INSERT ON hawala_notes BEGIN
+        UPDATE entries SET note=NEW.note
+          WHERE id=NEW.entry_id AND vault_id=NEW.vault_id AND hawala_id IS NOT NULL;
+      END;
+      CREATE TRIGGER IF NOT EXISTS hawala_note_shown AFTER UPDATE OF hawala_id ON entries
+        WHEN NEW.hawala_id IS NOT NULL BEGIN
+        UPDATE entries SET note=(SELECT note FROM hawala_notes
+            WHERE vault_id=NEW.vault_id AND entry_id=NEW.id)
+          WHERE id=NEW.id AND EXISTS (SELECT 1 FROM hawala_notes
+            WHERE vault_id=NEW.vault_id AND entry_id=NEW.id);
+      END;`);
+    await db.runAsync(
+      "INSERT INTO schema_migrations(name,applied_at) VALUES (?,?)",
+      MIGRATION_070,
+      Date.now(),
+    );
+  });
+}
+
 async function runMigration066(db: SQLite.SQLiteDatabase): Promise<void> {
   const { recoverHawalaTallies, recoveryKey } = await import("./hawala-recovery");
   await db.withTransactionAsync(async () => {
@@ -4401,6 +4441,7 @@ export async function resetAllLocalData(opts: { keepLocalBackups?: boolean } = {
     DROP TABLE IF EXISTS book_hawala_cash;
     DROP TABLE IF EXISTS hawala_journal;
     DROP TABLE IF EXISTS hawala_outbox;
+    DROP TABLE IF EXISTS hawala_notes;
     DROP TABLE IF EXISTS relationships;
     DROP TABLE IF EXISTS relationships_new;
     DROP TABLE IF EXISTS shop_profile;
