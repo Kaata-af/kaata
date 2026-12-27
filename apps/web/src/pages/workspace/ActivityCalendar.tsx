@@ -7,10 +7,12 @@ import {
   type CSSProperties,
   type KeyboardEvent,
   type PointerEvent,
+  type ReactNode,
 } from "react";
 import { useI18n } from "../../lib/i18n";
 import {
   activityWeeks,
+  blankProfileActivity,
   type ActivityDay,
   type ActivityWeeks,
   type ProfileActivityCalendarData,
@@ -62,8 +64,16 @@ const Squares = memo(function Squares({
   ));
 });
 
-/** A year of days as small squares: one row on a wide page, two on a phone. */
-export function ActivityCalendar({ calendar }: { calendar: ProfileActivityCalendarData }) {
+/** A year of days as small squares: one row on a wide page, two on a phone.
+ * Without a calendar the same squares stand empty behind `note`, so the page
+ * below doesn't move when the days arrive. */
+export function ActivityCalendar({
+  calendar,
+  note,
+}: {
+  calendar: ProfileActivityCalendarData | null;
+  note?: ReactNode;
+}) {
   const { lang, isRTL } = useI18n();
   const c = profileActivityCopy[lang];
   const id = useId();
@@ -87,7 +97,7 @@ export function ActivityCalendar({ calendar }: { calendar: ProfileActivityCalend
       long: names("long"),
     };
   }, [locale]);
-  const weeks = useMemo(() => activityWeeks(calendar), [calendar]);
+  const weeks = useMemo(() => activityWeeks(calendar ?? blankProfileActivity()), [calendar]);
   const chart = useRef<HTMLDivElement>(null);
   const [pointed, setPointed] = useState<Pointed | null>(null);
   if (!weeks) return null;
@@ -95,8 +105,13 @@ export function ActivityCalendar({ calendar }: { calendar: ProfileActivityCalend
   const { days } = weeks;
   const last = days.length - 1;
   const name = (day: ActivityDay) => formats.day.format(day.time) + " · " + c.levels[day.level];
-  const count = calendar.days.length;
+  // The hidden count has the width of a real one, and breaks its line alike.
+  const count = calendar ? calendar.days.length : days.length;
   const [before, after = ""] = (count === 1 ? c.day : c.days).split("{count}");
+
+  const size = {
+    "--half": Math.max(...weeks.halves.map((half) => half.weeks)),
+  } as CSSProperties;
 
   function point(square: HTMLElement | null | undefined) {
     const box = chart.current?.getBoundingClientRect();
@@ -138,53 +153,63 @@ export function ActivityCalendar({ calendar }: { calendar: ProfileActivityCalend
     <div className="activity">
       <div className="activity-heading">
         <h2 id={`${id}-title`}>{c.title}</h2>
-        <p id={`${id}-summary`}>
+        <p id={`${id}-summary`} className={calendar ? undefined : "activity-held"}>
           {before}
           <strong>{formats.number.format(count)}</strong>
           {after}
         </p>
       </div>
-      <div
-        ref={chart}
-        className="activity-chart"
-        role="slider"
-        tabIndex={0}
-        aria-labelledby={`${id}-title`}
-        aria-describedby={`${id}-summary`}
-        aria-valuemin={0}
-        aria-valuemax={last}
-        aria-valuenow={pointed?.index ?? last}
-        aria-valuetext={name(days[pointed?.index ?? last])}
-        style={{ "--half": Math.max(...weeks.halves.map((half) => half.weeks)) } as CSSProperties}
-        onPointerDown={onPointer}
-        onPointerMove={onPointer}
-        onPointerLeave={(event) => {
-          if (event.pointerType === "mouse") setPointed(null);
-        }}
-        onKeyDown={onKeyDown}
-        onFocus={(event) => {
-          if (event.currentTarget.matches(":focus-visible")) pointAt(pointed?.index ?? last);
-        }}
-        onBlur={() => setPointed(null)}
-      >
-        <Squares weeks={weeks} months={formats.short} />
-        {pointed && (
-          <span
-            className="activity-pointed"
-            data-side={pointed.side}
-            aria-hidden="true"
-            style={
-              {
-                "--left": `${pointed.left}px`,
-                "--top": `${pointed.top}px`,
-                "--size": `${pointed.size}px`,
-              } as CSSProperties
-            }
-          >
-            <span dir={isRTL ? "rtl" : "ltr"}>{name(days[pointed.index])}</span>
-          </span>
-        )}
-      </div>
+      {!calendar && (
+        <div className="activity-waiting">
+          <div className="activity-chart" aria-hidden="true" style={size}>
+            <Squares weeks={weeks} months={formats.short} />
+          </div>
+          <div className="activity-note">{note}</div>
+        </div>
+      )}
+      {calendar && (
+        <div
+          ref={chart}
+          className="activity-chart"
+          role="slider"
+          tabIndex={0}
+          aria-labelledby={`${id}-title`}
+          aria-describedby={`${id}-summary`}
+          aria-valuemin={0}
+          aria-valuemax={last}
+          aria-valuenow={pointed?.index ?? last}
+          aria-valuetext={name(days[pointed?.index ?? last])}
+          style={size}
+          onPointerDown={onPointer}
+          onPointerMove={onPointer}
+          onPointerLeave={(event) => {
+            if (event.pointerType === "mouse") setPointed(null);
+          }}
+          onKeyDown={onKeyDown}
+          onFocus={(event) => {
+            if (event.currentTarget.matches(":focus-visible")) pointAt(pointed?.index ?? last);
+          }}
+          onBlur={() => setPointed(null)}
+        >
+          <Squares weeks={weeks} months={formats.short} />
+          {pointed && (
+            <span
+              className="activity-pointed"
+              data-side={pointed.side}
+              aria-hidden="true"
+              style={
+                {
+                  "--left": `${pointed.left}px`,
+                  "--top": `${pointed.top}px`,
+                  "--size": `${pointed.size}px`,
+                } as CSSProperties
+              }
+            >
+              <span dir={isRTL ? "rtl" : "ltr"}>{name(days[pointed.index])}</span>
+            </span>
+          )}
+        </div>
+      )}
       <div className="activity-legend" aria-hidden="true">
         {c.less}
         <span>
@@ -194,13 +219,15 @@ export function ActivityCalendar({ calendar }: { calendar: ProfileActivityCalend
         </span>
         {c.more}
       </div>
-      <ul className="sr-only" aria-labelledby={`${id}-title`}>
-        {weeks.months.map(({ key, month, active }) => (
-          <li key={key}>
-            {formats.long[month]}: {formats.number.format(active)}
-          </li>
-        ))}
-      </ul>
+      {calendar && (
+        <ul className="sr-only" aria-labelledby={`${id}-title`}>
+          {weeks.months.map(({ key, month, active }) => (
+            <li key={key}>
+              {formats.long[month]}: {formats.number.format(active)}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

@@ -10,9 +10,11 @@ export type WebVaultMember = {
   role: WebRole;
   name?: string;
   email?: string;
+  picture_url?: string;
+  custom_role_name?: string;
 };
 
-export type WebVaultSettingsBook = WebVault & { members?: WebVaultMember[] | null };
+export type WebVaultSettingsBook = WebVault;
 
 type AuditEntry = {
   id: number;

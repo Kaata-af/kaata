@@ -1,4 +1,4 @@
-import { hawalaSlip, type HawalaInput, type HawalaSettings } from "./mobile-domain";
+import { fromTo, hawalaSlip, type HawalaInput, type HawalaSettings } from "./mobile-domain";
 import { downloadSlipImage, shareSlipImage } from "./whatsapp-image";
 import {
   amountBand,
@@ -168,8 +168,7 @@ function paint(ctx: CanvasRenderingContext2D, s: Slip, logo: HTMLImageElement | 
     rule(y);
     y += 30;
   }
-  party("از طرف", s.sender);
-  party("برای", s.recipient);
+  for (const side of fromTo) party(side.receipt, s[side.party]);
   let place = type("ولایت", R, y, 464, 31, 500, muted);
   place = type(s.destination, R, place + 4, s.district ? 466 : R - L, 41, 700);
   if (s.district) {

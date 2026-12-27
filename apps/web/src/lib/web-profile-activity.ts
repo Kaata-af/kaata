@@ -1,4 +1,5 @@
 import { WebApiError, webSessionRequest, type WebSession } from "./web-auth";
+import { keepSavedActivity, readSavedActivity } from "./web-saved-activity";
 
 type ActivityLevel = 1 | 2 | 3 | 4;
 export type ProfileActivityCalendarData = {
@@ -8,6 +9,7 @@ export type ProfileActivityCalendarData = {
 
 const DAY = 86_400_000;
 const DAYS = 365;
+const KABUL = 4.5 * 3_600_000;
 const PATH = "/v1/account/activity-calendar";
 
 function calendarDay(value: unknown): number | null {
@@ -116,7 +118,47 @@ export function activityWeeks(calendar: ProfileActivityCalendarData): ActivityWe
   };
 }
 
-export async function getOwnProfileActivity(
+/** The empty year shown before the first answer. The server ends the year on
+ * today in Kabul, so the answer fills these squares without moving any. */
+export function blankProfileActivity(now = Date.now()): ProfileActivityCalendarData {
+  return { end_date: new Date(now + KABUL).toISOString().slice(0, 10), days: [] };
+}
+
+export function profileActivityThrough(
+  saved: ProfileActivityCalendarData, today: string,
+): ProfileActivityCalendarData {
+  if (saved.end_date === today) return saved;
+  const start = new Date(calendarDay(today)! - (DAYS - 1) * DAY).toISOString().slice(0, 10);
+  return { end_date: today, days: saved.days.filter(({date}) => date >= start && date <= today) };
+}
+
+export function untilKabulMidnight(now = Date.now()): number {
+  return DAY - (now + KABUL) % DAY;
+}
+
+let latestRead = 0;
+
+export function savedProfileActivity(session: WebSession): ProfileActivityCalendarData | null {
+  return parseProfileActivityCalendar(readSavedActivity(session.account_id));
+}
+
+/** Asks the server and keeps the answer for the next visit. An answer that says
+ * the same as `shown` is `shown` itself, so nothing is drawn again. */
+export async function refreshProfileActivity(
+  session: WebSession,
+  shown: ProfileActivityCalendarData | null,
+  signal?: AbortSignal,
+): Promise<ProfileActivityCalendarData> {
+  const request = ++latestRead;
+  const calendar = await getOwnProfileActivity(session, signal);
+  if (signal?.aborted || request !== latestRead)
+    throw new DOMException("Superseded", "AbortError");
+  if (shown && JSON.stringify(shown) === JSON.stringify(calendar)) return shown;
+  keepSavedActivity(session.account_id, calendar);
+  return calendar;
+}
+
+async function getOwnProfileActivity(
   session: WebSession,
   signal?: AbortSignal,
 ): Promise<ProfileActivityCalendarData> {

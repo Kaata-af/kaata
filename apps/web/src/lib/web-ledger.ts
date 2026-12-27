@@ -34,6 +34,9 @@ import {
   type TallyStock,
 } from "./web-inventory";
 import type { InventorySeat } from "./web-inventory-access";
+import type { WebVaultMember } from "./web-vault-settings";
+import { parseVaultProfiles, type SentInvitation } from "../../../mobile/lib/vault-preferences-model";
+import { flushHiddenSharedCustomers } from "./hidden-shared-customers";
 import { hawalaNoteKey, type HawalaNotes } from "./web-hawala-notes";
 import {
   canActInWebBook,
@@ -110,6 +113,8 @@ export {
 } from "./web-operations";
 export type WebRole = "owner" | "manager" | "editor" | "clerk" | "viewer";
 export type WebVault = {
+  sent_invitations?: SentInvitation[];
+  members?: WebVaultMember[] | null;
   vault_id: string;
   can_access_transactions?: boolean;
   inventory_access?: InventorySeat;
@@ -131,6 +136,7 @@ export type WebPerson = {
   bill_language?: CustomerBillLanguage;
   name: string;
   phone_e164: string | null;
+  released_phone_e164?: string | null;
   // Optional while the web and backend deployments roll out independently.
   created_at?: number;
   last_entry_at?: number | null;
@@ -203,6 +209,7 @@ export type WebEntry = {
     number?: string;
   };
   transfer_side?: "from" | "to" | null;
+  balance_exchange?: "source" | "destination" | null;
 };
 export type WebLedger = {
   vault_id: string;
@@ -454,6 +461,8 @@ export async function listWebVaults(): Promise<WebVaultList> {
   const session = currentSession();
   const result = await webRequest<WebVaultList>("/v1/vaults", { headers: WEB_SYNC_HEADERS });
   assertSession(session);
+  result.vaults.forEach(parseVaultProfiles);
+  void flushHiddenSharedCustomers(null).catch(() => {});
   return result;
 }
 
@@ -489,9 +498,12 @@ export async function getWebLedger(vaultID: string, signal?: AbortSignal): Promi
     known?.version,
   );
   assertSession(session);
-  if (!answer) return known!.ledger;
-  if (answer.value.vault_id !== vaultID)
+  if (answer && answer.value.vault_id !== vaultID)
     throw new WebLedgerError("The selected kaata changed.", "permission_denied");
+  // Personal preferences can change on another phone without changing the ledger ETag.
+  if (!limitedWebBook(answer?.value ?? known!.ledger))
+    void flushHiddenSharedCustomers(vaultID).catch(() => {});
+  if (!answer) return known!.ledger;
   const ledger = privateWebLedger(answer.value);
   if (answer.version) rememberWebLedger(session, ledger, answer.version);
   else knownLedgers.delete(vaultID);
@@ -625,9 +637,10 @@ async function pushEvents(
   const exchange = events.some(
     ({ payload }) => payload && typeof payload === "object" && "balance_exchange" in payload,
   );
+  const move = events.some(({ payload }) => payload && typeof payload === "object" && "entry_move_id" in payload);
   const route = change
     ? "/v1/sync/hawala-change"
-    : hawala
+    : move ? "/v1/sync/entry-move" : hawala
       ? "/v1/sync/hawala"
       : exchange
         ? "/v1/sync/balance-exchange"
@@ -646,11 +659,29 @@ async function pushEvents(
       // Left out unless it is true, because it is only known for a new hawala.
       offline: offline || undefined,
     }),
+  }).catch((error) => {
+    if (move && error instanceof WebApiError && (error.status === 404 || error.status === 405) &&
+      (error.code === "request_failed" || error.code === "not_found" || error.code === "method_not_allowed"))
+      throw new WebLedgerRejection("This server cannot move a tally yet.", "entry_move_unsupported");
+    throw error;
   });
   assertSession(session);
+  // Ordinary pushes admit deletions independently. Keep event identity on
+  // mixed replies, including a retry that returns duplicate acknowledgements.
+  if (events.length > 1 && events.every((e) => e.event_type === "entry_deleted") && result.rejected.length) {
+    const saved = new Set([...result.accepted.map((e) => e.event_id), ...result.duplicates]);
+    const rejected = new Map(result.rejected.map((e) => [e.event_id, e.reason]));
+    const outcomes = events.map(({ event_id, target_id }) => {
+      const reason = rejected.get(event_id);
+      if (saved.has(event_id) === !!reason)
+        throw new WebLedgerError("Incomplete deletion response.", "pending_write");
+      return { entryId: target_id, eventId: event_id, status: reason ? "refused" as const : "recorded" as const, reason };
+    });
+    throw new WebDeletionRejection(outcomes);
+  }
   if (result.rejected.length) {
     const reason = result.rejected[0].reason;
-    if ((transfer || hawala) && reason === "transfer_customer_pending")
+    if (((transfer || hawala) && reason === "transfer_customer_pending") || (move && reason === "entry_move_pending"))
       throw Object.assign(
         new WebLedgerError("Wait for both customers to finish syncing.", "pending_write"),
         { cause: reason },
@@ -691,6 +722,14 @@ export class WebLedgerRejection extends WebLedgerError {
     public reason: string,
   ) {
     super(message, reason);
+  }
+}
+
+export class WebDeletionRejection extends WebLedgerRejection {
+  constructor(public outcomes: {
+    entryId: string; eventId: string; status: "pending" | "recorded" | "refused"; reason?: string;
+  }[]) {
+    super("Check deletion results.", outcomes.find((row) => row.reason)?.reason ?? "refused");
   }
 }
 
@@ -786,7 +825,8 @@ export function signWebBillBalance(
   customerID: string,
   draft: EventDraft & { relationship: string },
 ) {
-  const permission = draft.type === "entry_deleted" ? "entry.delete" : "entry.create";
+  const permission = draft.type === "entry_deleted" ? "entry.delete"
+    : draft.type === "entry_amended" ? "entry.amend" : "entry.create";
   return serialized(async () => {
     assertSession(session);
     let ledger = await getWebLedger(vaultID);
@@ -1181,8 +1221,9 @@ export function archiveWebPerson(ledger: WebLedger, person: WebPerson): Promise<
   return archiveWebPeople(ledger, [person]);
 }
 
-export async function restoreWebPerson(ledger: WebLedger, person: WebPerson): Promise<void> {
-  await save(ledger, { action: "people-restore", people: [personRef(person)] });
+export async function restoreWebPerson(ledger: WebLedger, person: WebPerson): Promise<{ phoneTaken: boolean }> {
+  const result = await save(ledger, { action: "people-restore", people: [personRef(person)] });
+  return { phoneTaken: result === "phone_taken" };
 }
 
 /** Everything as it was before they were removed, their numbers too. */
@@ -1205,8 +1246,7 @@ export function undoWebArchive(ledger: WebLedger, people: readonly WebPerson[]):
   );
 }
 
-// A selection is saved in a few signed requests. Each one goes through whole,
-// or not at all.
+// Bound each signed request. Ordinary sync can accept only part of a selection.
 const BATCH = 50;
 async function inBatches<T>(rows: readonly T[], save: (batch: readonly T[]) => Promise<unknown>) {
   for (let at = 0; at < rows.length; at += BATCH) await save(rows.slice(at, at + BATCH));

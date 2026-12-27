@@ -81,8 +81,9 @@ export function isMultiCurrencyBill(bill: SharedLedger): bill is MultiCurrencyBi
   return bill.v === 2 || bill.v === 3;
 }
 
-export function billCurrencyLabel(code: string | undefined, label: string): string {
-  return code ? metalUnitLabel(code) : label;
+/** What stands after an amount on a bill, in the language of that bill. */
+export function billCurrencyLabel(code: string | undefined, label: string, lang: string): string {
+  return code ? metalUnitLabel(code, lang) : label;
 }
 
 function validMoney(value: unknown): value is number {

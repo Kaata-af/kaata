@@ -12,13 +12,19 @@ export {
   renderBillTemplate,
   type BillLanguage,
 } from "../../../mobile/lib/bill-template";
+import { metalUnitLabel as unitLabel } from "../../../mobile/lib/metal-weight";
+import { shownLanguage } from "./language";
+/** What stands after an amount: "mg gold", and for money its code. */
+export const metalUnitLabel = (code: string, lang: string = shownLanguage()) =>
+  unitLabel(code, lang);
 export {
-  metalUnitLabel,
   isFineMetal,
   fineMetalWeight,
   fineGrams,
   metalCopy,
   metalFinenessChoices,
+  metalHint,
+  metalOf,
 } from "../../../mobile/lib/metal-weight";
 export {
   CURRENCIES,
@@ -55,14 +61,18 @@ export {
 export {
   addBillProduct,
   BILL_ITEM_LIMIT,
+  billStockMatches,
+  blankLine,
   calculateBill,
   changeBillCurrency,
   nextBillNumber,
   prepareBill,
+  readBillLine,
   setBillRate,
   startBill,
   type BillDraft,
   type BillProblem,
+  type BillRow,
 } from "../../../mobile/lib/bill-draft";
 export { billBookCopy } from "../../../mobile/lib/bill-book-copy";
 export { toAsciiDigits } from "../../../mobile/lib/digits";
@@ -81,7 +91,7 @@ export {
   type CashRecord,
   type CashSource,
 } from "../../../mobile/lib/cash-book-model";
-export { previewCount } from "../../../mobile/lib/cash-count";
+export { previewCount, sameCountBasis } from "../../../mobile/lib/cash-count";
 export { cashCopy } from "../../../mobile/lib/cash-copy";
 export { type CostCatalog } from "../../../mobile/lib/sale-cost";
 export { profitOf, type Profit } from "../../../mobile/lib/profit";
@@ -107,6 +117,7 @@ export {
   validateTransfer,
   type TransferDraft,
 } from "../../../mobile/lib/transfer-model";
+export { fromTo, transferSides } from "../../../mobile/lib/from-to";
 export { transferCopy } from "../../../mobile/lib/transfer-copy";
 export * from "./web-hawala";
 export * from "../../../mobile/lib/hawala-numbering";
@@ -139,3 +150,54 @@ export {
   type ReceiptMethod,
 } from "../../../mobile/lib/receipt-method";
 export { KAATA_UUID_NAMESPACE, uuidv5 } from "../../../mobile/lib/uuid-v5";
+// Editing and deleting: the same words, and the same buttons in every state, as
+// on the phone. `pages/workspace/tally-words.ts` puts them into words here.
+export { editCopy, fillEditCopy, type EditKey } from "../../../mobile/lib/edit-copy";
+export {
+  balanceText,
+  balanceWithout,
+  canUndoDelete,
+  deletedView,
+  deleteManyQuestion,
+  deleteQuestion,
+  isRedAction,
+  moneyOf,
+  NO_FACTS,
+  notSentView,
+  recordRights,
+  recordView,
+  refusalOn,
+  refusalText,
+  requestDeleteQuestion,
+  requestOn,
+  sharedRefusal,
+  sideOf,
+  tallyValue,
+  transferUndoStep,
+  undoTransferQuestion,
+  yesDeleteQuestion,
+  type BalanceNow,
+  type CompareLine,
+  type EntryFacts,
+  type MoveFact,
+  type PeerFact,
+  type RecordAccount,
+  type RecordAction,
+  type RecordButton,
+  type RecordPill,
+  type RecordQuestion,
+  type RecordRights,
+  type RecordState,
+  type RecordText,
+  type RecordValue,
+  type RecordView,
+  type RefusalContext,
+  type SharedAccount,
+  type Side,
+  type SourceFact,
+  type StockFact,
+  type TallyChange,
+  type TransferUndoFact,
+} from "../../../mobile/lib/record-view";
+export type { Entry as RecordEntry } from "../../../mobile/lib/types";
+export { isTransferUndoEntry, transferUndoId } from "../../../mobile/lib/entry-correction-ids";

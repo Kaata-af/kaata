@@ -93,15 +93,65 @@
     flex-direction: column;
     gap: 14px;
   }
+  /* The longer half has 26 to 29 weeks, depending on the day. The squares are
+     always as large as 29 fit, and the space between the weeks takes the rest:
+     the page below never moves with the date. */
   .activity-half {
+    --square: calc((100cqw - 28 * var(--gap)) / 29);
     flex: none;
-    grid-template-columns: repeat(var(--half), minmax(0, 1fr));
+    grid-template-columns: repeat(var(--half), var(--square));
+    column-gap: calc((100cqw - var(--half) * var(--square)) / (var(--half) - 1));
   }
 }
 
 @container (max-width: 419px) {
   .activity-chart {
     --gap: 2px;
+  }
+}
+
+/* A narrow card: the count always has its own line, with one digit or three. */
+@container (max-width: 299px) {
+  .activity-heading p {
+    flex-basis: 100%;
+  }
+}
+
+/* Before the first answer: empty squares of the same size, with a word on top. */
+.activity-held {
+  visibility: hidden;
+}
+
+.activity-waiting {
+  position: relative;
+}
+
+.activity-note {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 10px;
+  color: var(--workspace-muted);
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.activity-note > * {
+  padding: 4px 12px;
+  border-radius: 8px;
+  background: var(--neutral-0);
+}
+
+/* On a phone it lies on the squares of the first half, not on month names. */
+@container (max-width: 599px) {
+  .activity-note {
+    bottom: 50%;
+    padding-top: 12px;
   }
 }
 

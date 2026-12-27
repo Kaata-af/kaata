@@ -231,12 +231,13 @@ test("bill settlement membership uses recording time while keeping backdated and
 });
 
 test("bill currency display uses one code while preserving legacy symbol-only snapshots", () => {
-  assert.equal(billCurrencyLabel("AUD", "A$"), "AUD");
-  assert.equal(billCurrencyLabel("USD", "$ USD"), "USD");
-  assert.equal(billCurrencyLabel("AFN", "AFN ؋"), "AFN");
-  assert.equal(billCurrencyLabel(undefined, "؋"), "؋");
-  assert.equal(billCurrencyLabel("AUM", "AUM"), "Au mg");
-  assert.equal(billCurrencyLabel("AGM", "AGM"), "Ag mg");
+  assert.equal(billCurrencyLabel("AUD", "A$", "en"), "AUD");
+  assert.equal(billCurrencyLabel("USD", "$ USD", "fa"), "USD");
+  assert.equal(billCurrencyLabel("AFN", "AFN ؋", "ps"), "AFN");
+  assert.equal(billCurrencyLabel(undefined, "؋", "en"), "؋");
+  assert.equal(billCurrencyLabel("AUM", "AUM", "en"), "mg gold");
+  assert.equal(billCurrencyLabel("AGM", "AGM", "fa"), "\u200fmg نقره");
+  assert.equal(billCurrencyLabel("XAU", "XAU", "ps"), "اونس سره زر");
   const singleSettled = fixture();
   singleSettled.currencies = singleSettled.currencies.filter(
     ({ currency_code }) => currency_code === "AUD",

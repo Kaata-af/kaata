@@ -9,6 +9,7 @@ import {
   pushWebOperation,
   signWebOperation,
   WebLedgerRejection,
+  WebDeletionRejection,
   WebStockError,
   type SignedPushEvent,
   type WebEntry,
@@ -59,11 +60,12 @@ import {
   sharedExposure,
   sharedOnTime,
   sharedRevision,
+  type SharedChangeContext,
   type SharedItem,
   type SharedOperation,
 } from "./web-shared-work";
-import { canStoreOffline, inWebStore, limitsKey, stored, type StoreName } from "./web-store";
-import { fetchWebTab, sendWebTabChange, type WebTabEntry } from "./web-tabs";
+import { canStoreOffline, inWebStore, limitsKey, stored, onWebStoreUpgrade, WebStoreUpgradeBlocked, type StoreName } from "./web-store";
+import { checkUnanswered, fetchWebTab, sendWebTabChange, type WebTabAppend, type WebTabChange, type WebTabEntry, type WebTabReplacement } from "./web-tabs";
 import { closedThrough } from "./web-transfer";
 import { canActInWebBook, limitedWebBook } from "./web-visibility";
 
@@ -104,12 +106,18 @@ export type OutboxItem = {
   records?: FeedRow<RecordFeed>[];
   /** The rows of the shared account as the server saved them. */
   shared?: WebTabEntry[];
+  /** Local only. The network receives just the final append. */
+  local_edit?: { request_id: string; previous: WebTabAppend; replacement: WebTabReplacement };
   /** The shared account's last known revision before this was sent for the first time. */
   before_rev?: number;
   /** How often it was built again after the kaata had moved on. */
   attempt?: number;
   /** A strict credit limit covers it, so it counts only once the server agrees. */
   deferred?: boolean;
+  /** A private deletion is visible on this device while its Undo is open. */
+  undo_until?: number;
+  deletion_group?: string;
+  deletion_count?: number;
   reason?: string;
 };
 
@@ -226,7 +234,7 @@ export async function dropOutboxItems(
   publish();
 }
 
-const MOVES_LISTS = new Set(["entry-create", "entry-edit", "entries-delete", "shared"]);
+const MOVES_LISTS = new Set(["entry-create", "entry-edit", "entry-move", "entries-delete", "shared"]);
 
 /** False when a copy could not be renewed, and would miss work that is dropped now. */
 async function refreshLists(session: WebSession, { vault_id, role }: WebLedger) {
@@ -245,11 +253,20 @@ async function refreshLists(session: WebSession, { vault_id, role }: WebLedger) 
 async function remove(session: WebSession, chosen: readonly OutboxItem[]) {
   if (!chosen.length) return;
   const gone: OutboxItem[] = [];
-  await inWebStore(session, "outbox", "readwrite", async (store) => {
+  await inWebStore(session, ["outbox", "copies"], "readwrite", async (store) => {
     for (const item of chosen) {
       // Another tab may have sent it, or recorded it again, in the meantime.
       const row = await stored<OutboxItem | undefined>(store("outbox").get(item.n));
       if (row && (row.id !== item.id || row.state !== item.state)) continue;
+      if (item.state === "sent" && item.op.action === "entry-move") {
+        store("copies").put({ key: entryMoveReceiptKey(item.op.moveId) });
+      }
+      if (item.deletion_group && item.undo_until && (item.state === "sent" || item.state === "refused")) {
+        store("copies").put({
+          key: deletionReceiptKey(item.vault, item.deletion_group, item.result),
+          state: item.state, reason: item.reason,
+        });
+      }
       store("outbox").delete(item.n);
       gone.push(item);
     }
@@ -314,8 +331,16 @@ export function projectOutbox(
       continue;
     }
     if (item.op.action === "shared") {
+      const previous = ledger;
       ledger = applySharedWork(ledger, item as SharedItem, added);
       if (item.op.change.kind === "append") added.add(item.result);
+      if (item.op.change.kind === "replace" && previous !== ledger) {
+        // A second edit may already refer to the acknowledged replacement
+        // while the ledger download is still at the original revision.
+        const originalID = item.op.change.entry.id;
+        const next = item.shared?.find((row) => row.id === originalID)?.replaced_by_entry_id;
+        if (next) added.add(next);
+      }
       if (live(item)) unsent.add(item.result).add(item.op.person.relationship_id);
       continue;
     }
@@ -381,7 +406,7 @@ function eventID(
 /** The rows this operation relies on, by id. */
 function references(op: WebOperation): string[] {
   const ids = operationPeople(op);
-  if (op.action === "entry-edit") ids.push(op.entry.id, op.entry.current_event_id);
+  if (op.action === "entry-edit" || op.action === "entry-move") ids.push(op.entry.id, op.entry.current_event_id);
   if (op.action === "entries-delete")
     for (const entry of op.entries) ids.push(entry.id, entry.current_event_id);
   if (op.action === "person-note" && op.person.note_event_id) ids.push(op.person.note_event_id);
@@ -405,7 +430,7 @@ function aboutOperation(ledger: WebLedger, op: WebOperation): OutboxItem["about"
         : ledger.people
             .filter((row) => people.includes(row.relationship_id))
             .map((row) => row.name);
-  if (op.action === "entry-create" || op.action === "entry-edit")
+  if (op.action === "entry-create" || op.action === "entry-edit" || op.action === "entry-move")
     return { names, amounts: [op.input] };
   if (op.action === "transfer") {
     const { fromAmount, fromCurrency } = op.draft;
@@ -546,6 +571,22 @@ async function underStrictLimit(
   });
 }
 
+// Plan each deletion against its own credit exposure. The rows share one
+// deadline and are committed together, but can be admitted independently.
+async function planSelection(session: WebSession | null, ledger: WebLedger, op: WebOperation) {
+  if (op.action !== "entries-delete") {
+    const { result, item } = await planItem(session, ledger, op);
+    return { result, planned: item ? [item] : [] };
+  }
+  const planned: Omit<OutboxItem, "n">[] = [];
+  for (const entry of op.entries) {
+    const { item } = await planItem(session, ledger, { ...op, entries: [entry] });
+    if (!item) throw new WebLedgerError("The entry changed.", "stale_entry");
+    planned.push({ ...item, deletion_group: planned[0]?.id ?? item.id, deletion_count: op.entries.length });
+  }
+  return { result: planned.length === 1 ? planned[0].result : ledger.vault_id, planned };
+}
+
 const notStored = () =>
   new WebLedgerError("Browser storage is unavailable. Enable it before saving.", "secure_storage");
 
@@ -572,14 +613,14 @@ export async function queueOperation(
   replaces?: string,
 ): Promise<string> {
   const session = getWebSession();
-  const { result, item: first } = await planItem(session, ledger, op);
+  const { result, planned } = await planSelection(session, ledger, op);
+  const first = planned[0];
   const stock =
     op.action === "entry-create" || op.action === "entry-edit"
       ? op.input.inventory
       : op.action === "shared"
         ? op.stock
         : undefined;
-  const planned = first ? [first] : [];
   if (stock) {
     const link = tallyStock(result, stock);
     const { item } = await planItem(session, ledger, link, false, planned);
@@ -605,6 +646,7 @@ export async function queueOperation(
         added.push({ ...item, n: Number(await stored(store("outbox").add(item))) });
     });
   } catch (error) {
+    if (error instanceof WebStoreUpgradeBlocked) throw error;
     throw error instanceof WebLedgerError ? error : notStored();
   }
   items = [...items.filter((row) => row.id !== replaces), ...added];
@@ -612,6 +654,17 @@ export async function queueOperation(
   announce(replaces ? [replaces] : []);
   const refused = await sentAtOnce(added);
   if (refused.length) {
+    if (op.action === "entries-delete" && added.length > 1) {
+      // Keep each refused row on Not sent, and preserve successful overlays.
+      throw new WebDeletionRejection(added.map((row) => {
+        const answer = refused.find((failed) => failed.id === row.id) ?? items.find((item) => item.id === row.id);
+        return {
+          entryId: row.result, eventId: answer?.events?.[0]?.event_id ?? row.provides[0],
+          status: answer?.state === "refused" ? "refused" : answer?.state === "sent" ? "recorded" : "pending",
+          reason: answer?.reason,
+        };
+      }));
+    }
     // The form is still open and says why. Only what was on the list before
     // the form opened stays there.
     if (!replaces) await remove(session!, refused);
@@ -621,6 +674,156 @@ export async function queueOperation(
     if (stock && first && refused[0].id !== first.id)
       throw new WebStockError({ ...stock, id: result, mutation_id: "" }, false);
     throw cause;
+  }
+  return result;
+}
+
+/** Replace a waiting append in place or retract a waiting direct change.
+ * A new outbox id invalidates any stale sender's put. The tally id, order
+ * and dependencies on earlier work survive. A claimed row is immutable. */
+export async function changeWaitingShared(
+  { ledger, tab, person, signal }: SharedChangeContext, entryId: string, requestId: string,
+  change?: Extract<WebTabChange, { kind: "remove" | "replace" }>,
+): Promise<boolean> {
+  const session = getWebSession();
+  if (!session || owner !== session.account_id || signal.aborted) return false;
+  const old = items.find((row): row is SharedItem => row.state === "waiting" &&
+    row.vault === ledger.vault_id && row.op.action === "shared" &&
+    row.op.person.relationship_id === person.relationship_id && row.op.tab.id === tab.id &&
+    row.op.tab.you === tab.you && row.op.tab.currency === tab.currency &&
+    row.op.tab.group_id === tab.group_id && row.op.tab.recording_mode === tab.recording_mode &&
+    row.op.change.entry.id === entryId &&
+    (row.op.change.kind === "append" ? change ? !row.local_edit : row.local_edit?.request_id === requestId :
+      !change && (row.op.change.kind === "replace" || row.op.change.kind === "remove") &&
+        row.op.change.request_id === requestId));
+  if (!old) return false;
+  let updated: OutboxItem | undefined;
+  if (old.op.change.kind === "append") {
+    if (old.op.stock) throw new WebLedgerError("This tally has stock.", "correction_stock");
+    const previous = old.op.change.entry;
+    if (change?.kind === "replace" && previous.receipt_method)
+      throw new WebLedgerError("This tally has a cash mark.", "correction_cash");
+    if (change?.kind !== "remove") {
+      const { amount, direction, occurred_at_ms, note } = change?.replacement ?? old.local_edit!.previous;
+      const entry = { ...previous, amount, direction, occurred_at_ms, note };
+      const op: SharedOperation = { ...old.op, change: { kind: "append", entry } };
+      const { item } = await planItem(session, ledger, op);
+      if (!item) return false;
+      updated = { ...item, n: old.n, made_at_ms: old.made_at_ms, needs: old.needs,
+        ...(change && { local_edit: { previous, request_id: requestId, replacement: change.replacement } }) };
+    }
+  }
+  const ok = await inWebStore(session, "outbox", "readwrite", async (store) => {
+    const all = await stored<OutboxItem[]>(store("outbox").getAll());
+    if (signal.aborted || !isSameWebSession(getWebSession(), session) ||
+        !all.some((row) => row.n === old.n && row.id === old.id && row.state === "waiting") ||
+        all.some((row) => row.needs.includes(old.id))) return false;
+    if (updated) store("outbox").put(updated);
+    else store("outbox").delete(old.n);
+    return true;
+  });
+  if (!ok) return false;
+  if (isSameWebSession(getWebSession(), session)) {
+    items = items.filter((item) => item.id !== old.id);
+    if (updated) items = [...items, updated].sort((a, b) => a.n - b.n);
+    publish();
+    announce([old.id]);
+    if (updated) {
+      const refused = await sentAtOnce([updated]);
+      if (refused.length) throw refusal(refused[0]);
+    }
+  }
+  return true;
+}
+
+type CorrectionOperation = Extract<WebOperation, { action: "entry-move" | "entries-delete" | "transfer" }>;
+
+/** These changes always use durable storage, including when normal writes are online-only. */
+export async function queueEntryCorrection(ledger: WebLedger, op: CorrectionOperation, windowMs = 0): Promise<OutboxItem> {
+  const session = getWebSession();
+  if (!session || !canStoreOffline()) throw notStored();
+  const { planned } = await planSelection(session, ledger, op);
+  if (!planned.length) throw new WebLedgerError("The entry changed.", "stale_entry");
+  const added = await inWebStore(session, "outbox", "readwrite", async (store) => {
+    const all = await stored<OutboxItem[]>(store("outbox").getAll());
+    const original = op.action === "entry-move" ? [op.entry.id]
+      : op.action === "entries-delete" ? op.entries.map((entry) => entry.id) : [];
+    for (const earlier of all.filter((row) => row.vault === ledger.vault_id)) {
+      const work = earlier.op;
+      if (op.action === "transfer" && op.undo && work.action === "transfer") {
+        if (work.undo === op.undo && earlier.state !== "refused") return [earlier];
+        if (earlier.result === op.undo) {
+          if (earlier.state === "refused") throw new WebLedgerError("Original refused.", "stale_transfer");
+          if (live(earlier)) planned[0].needs.push(earlier.id);
+        }
+      }
+      if (!live(earlier)) continue;
+      if ((work.action === "entry-move" && original.includes(work.entry.id)) ||
+        (work.action === "entries-delete" && work.entries.some((entry) => original.includes(entry.id))))
+        throw new WebLedgerError("This tally already has a pending correction.", "pending_write");
+    }
+    const undoUntil = windowMs ? Date.now() + windowMs : undefined;
+    const rows: OutboxItem[] = [];
+    for (const draft of planned) {
+      const row = undoUntil ? { ...draft, undo_until: undoUntil } : draft;
+      rows.push({ ...row, n: Number(await stored(store("outbox").add(row))) });
+    }
+    return rows;
+  });
+  items = [...items, ...added.filter((row) => !items.some(({ id }) => id === row.id))];
+  publish();
+  announce();
+  void sendOutbox();
+  return { ...added[0], deferred: added.some((row) => row.deferred) };
+}
+
+export const readEntryCorrectionItems = (session: WebSession) => readAll(session);
+
+const entryMoveReceiptKey = (id: string) => `entry-move-saved:${id}`;
+export const wasEntryMoveSaved = (session: WebSession, id: string) =>
+  inWebStore(session, "copies", "readonly", (store) => stored<{ key: string } | undefined>(store("copies").get(entryMoveReceiptKey(id))));
+
+const deletionReceiptKey = (vault: string, group: string, entry: string) =>
+  `deletion-result:${vault}:${group}:${entry}`;
+
+export function readDeletionGroup(session: WebSession, vault: string, group: string, ids: readonly string[]) {
+  return inWebStore(session, ["outbox", "copies"], "readonly", async (store) => {
+    const all = await stored<OutboxItem[]>(store("outbox").getAll());
+    const rows = all.filter((row) => row.vault === vault && (row.deletion_group ?? row.id) === group);
+    const withdrawn = !!(await stored(store("copies").get(`undone-entry:${vault}:${group}`)));
+    const results = await Promise.all(ids.map(async (id) => {
+      const current = rows.find((row) => row.result === id);
+      if (current) return current;
+      return stored<Pick<OutboxItem, "state" | "reason" | "deferred" | "undo_until"> | undefined>(
+        store("copies").get(deletionReceiptKey(vault, group, id)),
+      );
+    }));
+    return { withdrawn, results };
+  });
+}
+
+export async function withdrawEntryDeletion(session: WebSession, vault: string, id: string): Promise<"undone" | "already_undone" | "too_late"> {
+  const gone = new Set<string>();
+  const result = await inWebStore(session, ["outbox", "copies"], "readwrite", async (store) => {
+    const key = `undone-entry:${vault}:${id}`;
+    const all = await stored<OutboxItem[]>(store("outbox").getAll());
+    const rows = all.filter((item) => (item.deletion_group ?? item.id) === id && item.vault === vault && item.op.action === "entries-delete");
+    if (!rows.length || rows.length !== (rows[0].deletion_count ?? 1) ||
+        rows.some((row) => row.state !== "waiting" || !row.undo_until || Date.now() >= row.undo_until))
+      return await stored(store("copies").get(key)) ? "already_undone" : "too_late";
+    for (const row of rows) {
+      gone.add(row.id);
+      store("outbox").delete(row.n);
+    }
+    store("copies").put({ key });
+    return "undone";
+  });
+  if (result === "undone") {
+    items = items.filter((item) => !gone.has(item.id));
+    leaving = leaving.filter((item) => !gone.has(item.id));
+    publish();
+    announce([...gone]);
+    void sendOutbox();
   }
   return result;
 }
@@ -715,7 +918,9 @@ async function sendWhileAsked() {
   // In the same step as the last look at `again`, so that no call gets lost.
   sending = undefined;
   if (useful && items.some(live)) {
-    timer = setTimeout(sendOutbox, PAUSES_MS[Math.min(pauses, PAUSES_MS.length - 1)]);
+    const now = Date.now();
+    const nextUndo = Math.min(...items.flatMap((item) => live(item) && item.undo_until && item.undo_until > now ? [item.undo_until - now] : []));
+    timer = setTimeout(sendOutbox, Math.min(nextUndo, PAUSES_MS[Math.min(pauses, PAUSES_MS.length - 1)]));
     pauses++;
   } else pauses = 0;
 }
@@ -725,6 +930,7 @@ async function sendOnce(): Promise<boolean> {
   try {
     const session = getWebSession();
     if (!session || owner !== session.account_id || !canStoreOffline()) return false;
+    if (firstLoad) await firstLoad;
     if (!items.some(live)) {
       held = new Map();
       report(undefined);
@@ -737,8 +943,8 @@ async function sendOnce(): Promise<boolean> {
         if (lock) await drain(session);
       },
     );
-  } catch {
-    report("storage");
+  } catch (error) {
+    report(error instanceof WebStoreUpgradeBlocked ? error.code : "storage");
   }
   return true;
 }
@@ -765,7 +971,7 @@ async function drain(session: WebSession) {
   await reload(session);
   for (;;) {
     if (!isSameWebSession(getWebSession(), session)) return;
-    const item = nextItem(items, waiting);
+    let item = nextItem(items, waiting);
     if (!item) break;
     if (editing.has(item.id)) {
       waiting.set(item.id, "");
@@ -777,6 +983,15 @@ async function drain(session: WebSession) {
       continue;
     }
     const { action } = item.op;
+    if (action === "entries-delete" && item.deletion_group && (item.deletion_count ?? 0) > 1) {
+      const result = await sendDeletions(session, item, waiting, ledgers);
+      if (result === "network") return report("network");
+      if (result === "done") continue;
+      // A failed batch may have persisted its signatures before the failure.
+      const currentID = item.id;
+      item = items.find((row) => row.id === currentID);
+      if (!item || !live(item)) continue;
+    }
     const send = action === "records" ? sendRecords : action === "shared" ? sendShared : sendItem;
     const verdict = await send(session, item, ledgers);
     if (verdict?.do === "stop") return report(verdict.problem);
@@ -808,6 +1023,7 @@ function nextItem(
     const about = [...operationPeople(item.op), ...item.provides];
     if (
       !held.has(item.id) &&
+      !(item.undo_until && Date.now() < item.undo_until) &&
       !item.needs.some((id) => waiting.has(id)) &&
       !about.some((id) => people.has(id))
     )
@@ -815,6 +1031,76 @@ function nextItem(
     waiting.add(item.id);
     for (const id of about) people.add(id);
   }
+}
+
+// Batch only siblings that could each be sent now. If any row has already
+// arrived or changed, let the normal single-item path reconcile it first.
+async function sendDeletions(
+  session: WebSession,
+  first: OutboxItem,
+  waiting: Map<string, string>,
+  ledgers: Map<string, WebLedger>,
+): Promise<"done" | "single" | "network"> {
+  const group = [first];
+  const chosen = new Set([first.id]);
+  while (group.length < 50) {
+    const next = nextItem(items.filter((row) => !chosen.has(row.id)), waiting);
+    if (!next || next.deletion_group !== first.deletion_group || next.vault !== first.vault ||
+        next.state !== first.state || next.op.action !== "entries-delete" || editing.has(next.id)) break;
+    group.push(next);
+    chosen.add(next.id);
+  }
+  if (group.length === 1) return "single";
+  let signed: OutboxItem[];
+  try {
+    const fresh = await getWebLedger(first.vault);
+    if (first.events) {
+      for (const row of group) {
+        if (row.events?.length !== 1 || hasArrived(fresh, row)) return "single";
+        assertStillFits(fresh, row);
+      }
+      signed = group;
+    } else {
+      const { events } = await signWebOperation(session, fresh, "entry.delete", (ledger) =>
+        group.map((row) => {
+          const [draft] = buildOperation(ledger, row.op, buildContext(row.id, undefined, true)).drafts;
+          return { ...draft, eventID: eventID(row, draft) };
+        }),
+      );
+      signed = group.map((row, index) => ({ ...row, state: "uncertain", events: [events[index]] }));
+      if (!(await put(session, signed))) return "done";
+    }
+  } catch {
+    // Revalidate and classify a bad row individually.
+    return "single";
+  }
+  const events = signed.map((row) => row.events![0]);
+  const rejected = new Map<string, string>();
+  try {
+    await pushWebOperation(session, first.vault, events);
+  } catch (error) {
+    if (!(error instanceof WebDeletionRejection)) {
+      // The exact envelopes stay durable. Retry individually for request-wide
+      // permission or size errors, and wait on an unknown network outcome.
+      const decision = judge(error, true);
+      if (decision.do === "stop" && decision.problem === "network") return "network";
+      return "single";
+    }
+    for (const { eventId, reason } of error.outcomes)
+      if (reason) rejected.set(eventId, reason);
+  }
+  ledgers.delete(first.vault);
+  const answers = signed.map((row, i): OutboxItem => {
+    const reason = rejected.get(events[i].event_id);
+    if (!reason) return { ...row, state: "sent" };
+    const error = new WebLedgerRejection("Deletion refused.", reason);
+    failures.set(row.id, error);
+    if (judge(error, true).do === "refuse") return { ...row, state: "refused", reason };
+    waiting.set(row.id, reason);
+    return { ...row, state: "waiting", events: undefined };
+  });
+  await put(session, answers);
+  return "done";
 }
 
 async function sendItem(
@@ -1006,12 +1292,13 @@ async function sendShared(session: WebSession, item: OutboxItem): Promise<Verdic
   try {
     if (!tried) {
       if (!navigator.onLine) return { do: "stop", problem: "network" };
+      await checkUnanswered(tab, change);
       // Until now no download can have it, whatever its revision.
       const known = await knownTabRevision(session, item.vault, tab.id);
       item = { ...item, op, before_rev: Math.max(item.before_rev ?? 0, known) };
       if (!(await put(session, [{ ...item, state: "uncertain" }]))) return;
     }
-    await keep(await sendWebTabChange(tab, change));
+    await keep(await sendWebTabChange(tab, change, undefined, session));
   } catch (error) {
     failures.set(item.id, error);
     if (error instanceof WebApiError && error.code === "already_voided" && change.kind === "void") {
@@ -1019,6 +1306,11 @@ async function sendShared(session: WebSession, item: OutboxItem): Promise<Verdic
       const period = await fetchWebTab(tab.id, tab.you).catch(() => undefined);
       if (!period) return { do: "stop", problem: "network" };
       const { id } = change.entry;
+      const original = period.entries.find((row) => row.id === id);
+      if (original?.replaced_by_entry_id) {
+        // A correction won. A partial cancellation would hide its replacement.
+        return judgeShared(error, tried, forms.has(item.id));
+      }
       await keep(period.entries.filter((row) => row.id === id || row.voids_entry_id === id));
       return;
     }
@@ -1159,7 +1451,7 @@ function startOver(item: OutboxItem): OutboxItem[] {
 }
 
 const FINAL_REFUSAL =
-  /^(credit_limit_exceeded|insufficient_role|invalid_(payload|currency)|seq_conflict|bill_required|shared_tally_required|tally_note_contact_unavailable|person_shared_active|settlement_(empty|not_zero)|transfer_(conflict|immutable|required|requires_private_accounts))$/;
+  /^(credit_limit_exceeded|insufficient_role|invalid_(payload|currency|entry_move)|seq_conflict|bill_required|shared_tally_required|tally_note_contact_unavailable|person_shared_active|settlement_(empty|not_zero)|transfer_(conflict|immutable|required|requires_private_accounts)|entry_move_(unsupported|changed|archived|settled|hawala|shared|stock|attachment|cash|currency|limited))$/;
 
 const HAWALA_REFUSAL =
   /^(hawala_conflict|hawala_number_taken|invalid_hawala|transaction_forbidden|transfer_requires_private_accounts)$/;
@@ -1169,6 +1461,8 @@ const HAWALA_REFUSAL =
 export function judge(error: unknown, tried: boolean): Exclude<Verdict, { do: "saved" }> {
   if (error instanceof WebLedgerRejection) {
     const { reason } = error;
+    if (reason === "transfer_original_settled" || reason === "invalid_transfer")
+      return { do: "refuse", reason };
     if (["person_changed", "settlement_changed"].includes(reason)) return { do: "again", reason };
     return { do: FINAL_REFUSAL.test(reason) ? "refuse" : "hold", reason };
   }
@@ -1177,7 +1471,7 @@ export function judge(error: unknown, tried: boolean): Exclude<Verdict, { do: "s
     if (error.status === 401) return { do: "stop", problem: "session_expired" };
     if (HAWALA_REFUSAL.test(error.code)) return { do: "refuse", reason: error.code };
     // A cash hawala of a customer who isn't on the server yet.
-    if (error.code === "transfer_customer_pending") return { do: "hold", reason: error.code };
+    if (error.code === "transfer_customer_pending" || error.code === "entry_move_pending") return { do: "hold", reason: error.code };
     if (["vault_archived", "membership_unverified"].includes(error.code))
       return { do: "hold", reason: error.code, book: true };
     if (
@@ -1191,7 +1485,7 @@ export function judge(error: unknown, tried: boolean): Exclude<Verdict, { do: "s
     return { do: "stop", problem: "network" };
   }
   if (error instanceof WebLedgerError) {
-    if (error.cause === "transfer_customer_pending") return { do: "hold", reason: error.cause };
+    if (error.cause === "transfer_customer_pending" || error.cause === "entry_move_pending") return { do: "hold", reason: error.cause };
     if (["session_expired", "secure_storage", "signing_key_missing"].includes(error.code))
       return { do: "stop", problem: error.code };
     if (["device_unverified", "lifecycle_upgrade_required"].includes(error.code))
@@ -1240,7 +1534,7 @@ function judgeRecords(error: unknown, tried: boolean, form: boolean): Verdict {
 }
 
 const SHARED_REFUSAL =
-  /^(tab_closed|entry_not_found|join_required|id_taken|review_final|stale_review|own_entry|not_author|review_not_required|already_voided|settled_record|recorded_(history|opening)_final|one_way_read_only|credit_limit_exceeded)$/;
+  /^(tab_closed|entry_not_found|join_required|id_taken|review_final|stale_review|own_entry|not_author|written_by_other_side|review_not_required|already_voided|settled_record|recorded_(history|opening)_final|one_way_read_only|credit_limit_exceeded|correction_(conflict|ineligible|cash|stock)|invalid_correction)$/;
 
 // The same table for shared accounts. Their server checks who may write before
 // it looks for the id, so a lost seat says nothing about an earlier request.
@@ -1259,17 +1553,24 @@ function judgeShared(error: unknown, tried: boolean, form: boolean): Verdict {
 }
 
 async function refuse(session: WebSession, item: OutboxItem, reason: string) {
-  const refused = new Map([[item.id, reason]]);
-  for (const later of items) {
-    if (live(later) && later.needs.some((id) => refused.has(id)))
-      refused.set(later.id, "needs_earlier");
-  }
-  await put(
-    session,
-    items
-      .filter((row) => refused.has(row.id) && live(row))
-      .map((row) => ({ ...row, state: "refused", reason: refused.get(row.id) })),
-  );
+  // Another tab can queue Undo while this tab awaits the original transfer.
+  // Resolve dependencies from durable rows and withdraw both overlays at once.
+  const rows = await inWebStore(session, "outbox", "readwrite", async (store) => {
+    const all = await stored<OutboxItem[]>(store("outbox").getAll());
+    if (!all.some((row) => row.id === item.id && live(row))) return all;
+    const refused = new Map([[item.id, reason]]);
+    return all.map((row): OutboxItem => {
+      if (!live(row)) return row;
+      if (row.needs.some((id) => refused.has(id))) refused.set(row.id, "needs_earlier");
+      if (!refused.has(row.id)) return row;
+      const failed = { ...row, state: "refused" as const, reason: refused.get(row.id) };
+      store("outbox").put(failed);
+      return failed;
+    });
+  });
+  items = rows;
+  publish();
+  announce();
 }
 
 // ---- The "Not sent" list --------------------------------------------------
@@ -1370,6 +1671,7 @@ function followers(
   item: Omit<OutboxItem, "n">,
 ): OutboxItem[] {
   const names = new Map([[old.id, item.id]]);
+  if (old.op.action === "transfer") names.set(old.result, item.result);
   for (const name of ["person", "relationship", "group", "entry"])
     names.set(uuidv5(old.id, name), uuidv5(item.id, name));
   if (old.provides.length === item.provides.length)
@@ -1390,6 +1692,17 @@ function followers(
 
 // ---- Starting -------------------------------------------------------------
 
+let firstLoad: Promise<void> | undefined;
+
+/** The empty array published during startup is not an answer about unsent work. */
+export async function outboxReady(session: WebSession): Promise<boolean> {
+  if (!canStoreOffline()) return true;
+  const loading = firstLoad;
+  if (!loading || owner !== session.account_id) return false;
+  await loading;
+  return loading === firstLoad && owner === session.account_id;
+}
+
 /** Loads this account's items and keeps sending them while the page is open. */
 export function startOutbox(session: WebSession): () => void {
   if (!canStoreOffline()) return () => {};
@@ -1400,6 +1713,15 @@ export function startOutbox(session: WebSession): () => void {
   held = new Map();
   problem = undefined;
   pauses = 0;
+  const load = () => {
+    firstLoad = reload(session);
+    void firstLoad.then(sendOutbox).catch((error) =>
+      report(error instanceof WebStoreUpgradeBlocked ? error.code : "storage"));
+  };
+  const unsubscribe = onWebStoreUpgrade((accountID) => {
+    if (accountID === owner && isSameWebSession(getWebSession(), session)) load();
+  });
+  load();
   publish();
   if (typeof BroadcastChannel !== "undefined") {
     channel = new BroadcastChannel(`kaata-outbox:${owner}`);
@@ -1417,10 +1739,8 @@ export function startOutbox(session: WebSession): () => void {
   };
   window.addEventListener("online", wake);
   window.addEventListener("focus", wake);
-  void reload(session)
-    .then(sendOutbox)
-    .catch(() => report("storage"));
   return () => {
+    unsubscribe();
     window.removeEventListener("online", wake);
     window.removeEventListener("focus", wake);
     clearTimeout(timer);
@@ -1428,6 +1748,7 @@ export function startOutbox(session: WebSession): () => void {
     if (channel === mine) channel = undefined;
     if (owner === session.account_id) {
       owner = "";
+      firstLoad = undefined;
       items = [];
       leaving = [];
       publish();

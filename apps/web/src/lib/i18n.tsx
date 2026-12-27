@@ -7,7 +7,14 @@ import {
   useMemo,
   useState,
 } from "react";
-import { canonicalHref, detectLanguage, isRtlLanguage, isSitePath, type Lang } from "./language";
+import {
+  canonicalHref,
+  detectLanguage,
+  isRtlLanguage,
+  isSitePath,
+  setShownLanguage,
+  type Lang,
+} from "./language";
 export type { Lang } from "./language";
 
 // Tiny home-rolled i18n for the funnel site, mirroring the mobile app's
@@ -887,6 +894,7 @@ export function I18nProvider({
   // language change still takes precedence and persists as usual.
   const visitKey = visit?.key;
   const lang = visit && preference.chosenOn !== visitKey ? visit.lang : preference.lang;
+  setShownLanguage(lang);
 
   // Keep the document element in sync so native form controls, text
   // alignment defaults, scrollbars and the title all follow the language.

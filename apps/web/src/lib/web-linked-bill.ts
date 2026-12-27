@@ -1,7 +1,8 @@
 import { transactionRecord, transactionUUID } from "./mobile-domain";
 import { getWebSession, isSameWebSession, webRequest, type WebSession } from "./web-auth";
 import { signWebBillBalance, type SignedPushEvent, type WebLedger } from "./web-ledger";
-import { billDraft } from "./web-records";
+import { billDraft, type BillBalanceCorrection } from "./web-records";
+import { readWebBrowserValue, removeWebBrowserValue, writeWebBrowserValue } from "./web-browser-storage";
 import { WEB_SYNC_HEADERS } from "./web-sync-headers";
 import { confirmsTransaction, type Transaction, type TransactionChange } from "./web-transactions";
 
@@ -14,7 +15,12 @@ function assertContext({ session, signal }: Context) {
 
 // A sale that leaves a balance reaches the server together with the signed
 // tally for that balance. Deleting the sale removes the tally the same way.
-export async function saveLinkedSale(ctx: Context, ledger: WebLedger, change: TransactionChange) {
+export async function saveLinkedSale(
+  ctx: Context,
+  ledger: WebLedger,
+  change: TransactionChange,
+  correction?: BillBalanceCorrection,
+) {
   assertContext(ctx);
   const { bill, base_revision, deleted, mutation_id } = change;
   const sale = transactionRecord({ ...change, revision: base_revision }, true);
@@ -22,18 +28,23 @@ export async function saveLinkedSale(ctx: Context, ledger: WebLedger, change: Tr
     !transactionUUID.test(ctx.vaultID) ||
     ledger.vault_id !== ctx.vaultID ||
     change.kind !== "sale" ||
-    deleted !== base_revision > 0 ||
     !bill?.customer_id ||
     !bill.relationship_id ||
-    !bill.entry_id ||
-    bill.paid_minor >= change.amount_minor
+    (correction
+      ? deleted || base_revision < 1 || !transactionUUID.test(correction.entryId) ||
+        (correction.type === "entry_deleted"
+          ? !!bill.entry_id || bill.paid_minor !== change.amount_minor
+          : bill.entry_id !== correction.entryId || bill.paid_minor >= change.amount_minor)
+      : deleted !== (base_revision > 0) || !bill.entry_id || bill.paid_minor >= change.amount_minor)
   )
     throw new Error("Invalid linked sale");
 
   // The signed event contains only the unpaid tally. Keep the exact signature
   // across a lost response or tab reload so the server can confirm a retry.
-  const key = `kaata_web_linked_sale:${ctx.session.install_id}:${ctx.vaultID}${deleted ? ":delete" : ""}`;
-  const stored = sessionStorage.getItem(key);
+  const key = correction
+    ? `kaata_web_bill_edit:${ctx.session.install_id}:${ctx.vaultID}:${mutation_id}`
+    : `kaata_web_linked_sale:${ctx.session.install_id}:${ctx.vaultID}${deleted ? ":delete" : ""}`;
+  const stored = correction ? readWebBrowserValue(key) : sessionStorage.getItem(key);
   const previous = stored ? (JSON.parse(stored) as SignedPushEvent) : null;
   const event =
     previous?.event_id === mutation_id
@@ -43,13 +54,18 @@ export async function saveLinkedSale(ctx: Context, ledger: WebLedger, change: Tr
           ctx.vaultID,
           mutation_id,
           bill.customer_id,
-          billDraft(sale, Date.now()),
+          billDraft(sale, Date.now(), correction),
         );
   assertContext(ctx);
-  sessionStorage.setItem(key, JSON.stringify(event));
+  if (correction) writeWebBrowserValue(key, JSON.stringify(event));
+  else sessionStorage.setItem(key, JSON.stringify(event));
   // The caller clears its pending change after this returns. Leave the
   // signature available for the gap between confirmation and that clear.
-  return putLinkedSale(ctx, change, event);
+  const saved = await putLinkedSale(ctx, change, event);
+  if (correction) {
+    try { removeWebBrowserValue(key); } catch { /* The confirmed save can still be used. */ }
+  }
+  return saved;
 }
 
 export async function putLinkedSale(

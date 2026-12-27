@@ -16,7 +16,8 @@ import { Link, useParams } from "react-router-dom";
 import { BACKEND_URL } from "../env";
 import { useI18n } from "../lib/i18n";
 import { isRtlLanguage, languageForLocale, type Lang } from "../lib/language";
-import { CURRENCIES } from "../lib/mobile-domain";
+import { CURRENCIES, metalOf } from "../lib/mobile-domain";
+import { MetalMark } from "../components/MetalMark";
 import {
   aboutAmount,
   aboutTotal,
@@ -567,11 +568,24 @@ type Item =
   | { kind: "marker"; key: string; date: number };
 
 const symbols = new Map(CURRENCIES.map(({ code, symbol }) => [code, symbol]));
-/** The short sign people know their money by. Metals go by their element. */
-function badgeSymbol(code: string | undefined) {
-  if (code === "AUM") return "Au";
-  if (code === "AGM") return "Ag";
-  return (code && symbols.get(code)) || code || "";
+/** The short sign people know their money by. Metals have a stamp instead. */
+function Badge({ code }: { code: string | undefined }) {
+  if (code && metalOf(code))
+    return (
+      <span className="badge" aria-hidden="true" data-metal="">
+        <MetalMark code={code} size={32} />
+      </span>
+    );
+  const symbol = (code && symbols.get(code)) || code || "";
+  return (
+    <span
+      className="badge"
+      aria-hidden="true"
+      data-long={Array.from(symbol).length > 2 ? "" : undefined}
+    >
+      {symbol}
+    </span>
+  );
 }
 
 /** One currency of a bill, read once: what is left, both totals and the tallies. */
@@ -579,6 +593,7 @@ function readStatement(
   statement: CurrencyStatement,
   history: readonly SharedHistoryGroup[] | null | undefined,
   key: string,
+  lang: Lang,
 ) {
   // Settled-chapter collapse: the customer sees the CURRENT account; ruled-off
   // history sits behind one quiet row — mirroring the app's person screen.
@@ -614,8 +629,7 @@ function readStatement(
   return {
     key,
     code: statement.currency_code,
-    currency: billCurrencyLabel(statement.currency_code, statement.currency),
-    symbol: badgeSymbol(statement.currency_code),
+    currency: billCurrencyLabel(statement.currency_code, statement.currency, lang),
     balance,
     direction:
       balance > 0 ? ("owe" as const) : balance < 0 ? ("credit" as const) : ("settled" as const),
@@ -714,10 +728,11 @@ export function Ledger({
               statement,
               data.v === 3 ? statement.history : undefined,
               statement.currency_code ?? String(index),
+              lang,
             ),
           )
-        : [readStatement(data, undefined, "0")],
-    [data],
+        : [readStatement(data, undefined, "0", lang)],
+    [data, lang],
   );
 
   // Which currencies show their settled history. `fresh` is the one a tap just
@@ -775,7 +790,7 @@ export function Ledger({
   // asked for, before someone chooses that here. The balances and the tallies
   // keep their own amounts, and an estimate stands beside each.
   const codes = many
-    ? statements.flatMap(({ code }) => (code && code !== "AUM" && code !== "AGM" ? [code] : []))
+    ? statements.flatMap(({ code }) => (code && !metalOf(code) ? [code] : []))
     : [];
   const wanted = codes.join(",");
   const [chosenUnit, setUnit] = useState("");
@@ -933,13 +948,7 @@ export function Ledger({
                 onClick={() => choose(index)}
               >
                 <span className="tile" aria-hidden="true" />
-                <span
-                  className="badge"
-                  aria-hidden="true"
-                  data-long={Array.from(view.symbol).length > 2 ? "" : undefined}
-                >
-                  {view.symbol}
-                </span>
+                <Badge code={view.code} />
                 <bdi className="code">{view.currency}</bdi>
                 <span className="left">
                   <span className="said">{L[view.direction]} </span>
@@ -1324,13 +1333,7 @@ function Together({
             return (
               <li key={view.key} style={wide(billAmountWide(amount))}>
                 <div className={view.direction} data-about={part === null ? undefined : ""}>
-                  <span
-                    className="badge"
-                    aria-hidden="true"
-                    data-long={Array.from(view.symbol).length > 2 ? "" : undefined}
-                  >
-                    {view.symbol}
-                  </span>
+                  <Badge code={view.code} />
                   <bdi className="code">{view.currency}</bdi>{" "}
                   <span className="verb">{L[view.direction]}</span>
                   <span className="worth">

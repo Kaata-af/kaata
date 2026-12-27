@@ -4,7 +4,7 @@ import type { TallyStock } from "./web-inventory";
 import type { WebLedger, WebPerson } from "./web-ledger";
 import { WebLedgerError } from "./web-ledger-protocol";
 import { personRef } from "./web-operations";
-import { queueOperation, type OutboxItem } from "./web-outbox";
+import { changeWaitingShared, queueOperation, type OutboxItem } from "./web-outbox";
 import { checkedKey, inWebStore, stored, tabKey, type StoreName } from "./web-store";
 import {
   assertWebTabChange,
@@ -15,6 +15,7 @@ import {
   type WebTabChange,
   type WebTabEntry,
   type WebTabRef,
+  type WebTabReplacement,
   type WebTabResponse,
 } from "./web-tabs";
 
@@ -71,6 +72,13 @@ export async function saveShared(
   stock?: TallyStock,
 ): Promise<void> {
   assertWebTabChange(tab, change);
+  if ((change.kind === "replace" || change.kind === "remove") && change.entry.rev === 0) {
+    const changed = keep && await changeWaitingShared(
+      { ledger, person, tab, keep, signal }, change.entry.id, change.request_id, change,
+    );
+    if (!changed) throw new WebLedgerError("This tally may have been sent.", "too_late");
+    return;
+  }
   if (!keep) {
     await sendWebTabChange(tab, change, signal);
     return;
@@ -93,6 +101,37 @@ export async function saveShared(
   }
 }
 
+export type SharedChangeContext = Parameters<typeof saveShared>[0];
+
+// Keep only the evidence the outbox needs. In particular, don't copy names,
+// notes or another person's identity into a queued deletion.
+function directEntry(row: WebTabEntry) {
+  const { id, seq, rev, kind, direction, amount, created_by, status, voided_by_entry_id,
+    dispatch_pending, direct_change, proposal, removal_state, receipt_method, change_blocked } = row;
+  return { id, seq, rev, kind, direction, amount, created_by, status, voided_by_entry_id,
+    dispatch_pending, direct_change, proposal, removal_state, receipt_method, change_blocked };
+}
+
+export function replaceTallyDirect(
+  context: SharedChangeContext, entry: WebTabEntry, replacement: WebTabReplacement,
+  requestId: string = crypto.randomUUID(),
+): Promise<void> {
+  return saveShared(context, { kind: "replace", entry: directEntry(entry), request_id: requestId, replacement });
+}
+
+export function removeTallyDirect(
+  context: SharedChangeContext, entry: WebTabEntry, requestId: string = crypto.randomUUID(),
+): Promise<void> {
+  return saveShared(context, { kind: "remove", entry: directEntry(entry), request_id: requestId });
+}
+
+export async function withdrawDirectChange(
+  context: SharedChangeContext, entryId: string, requestId: string,
+): Promise<{ ok: true } | { ok: false; reason: "too_late" }> {
+  const ok = await changeWaitingShared(context, entryId, requestId);
+  return ok ? { ok } : { ok, reason: "too_late" };
+}
+
 /** The account that the change is for, as the ledger knows it. */
 const bindingOf = (ledger: WebLedger, { person, tab }: SharedOperation) =>
   ledger.people
@@ -105,8 +144,22 @@ export const sharedRevision = (ledger: WebLedger, op: SharedOperation) =>
 /** A closed account takes no new tallies. What is in it can still be answered. */
 export function assertSharedFits(ledger: WebLedger, op: SharedOperation) {
   const binding = bindingOf(ledger, op);
-  if (!binding || (op.change.kind === "append" && binding.closed_at_ms != null))
+  const direct = op.change.kind === "replace" || op.change.kind === "remove";
+  const takeBack = op.change.kind === "remove" && op.change.entry.status === "pending" &&
+    op.change.entry.created_by === op.tab.you && op.tab.recording_mode === "review";
+  if (!binding || (!takeBack && (direct || op.change.kind === "append") && binding.closed_at_ms != null))
     throw new WebLedgerError("This shared account is no longer open.", "tab_closed");
+  if (direct && (binding.role !== op.tab.you || binding.currency !== op.tab.currency ||
+      binding.recording_mode !== op.tab.recording_mode))
+    throw new WebLedgerError("Refresh this shared account.", "stale_review");
+  // The full tab reader checks for live rows, and the server repeats that
+  // check under lock. A binding alone cannot tell us what an unused invite held.
+  if (!takeBack && (op.change.kind === "replace" || op.change.kind === "remove") && op.change.entry.kind === "opening" &&
+      ledger.people.find((row) => row.relationship_id === op.person.relationship_id)?.shared?.tabs.some(
+        (row) => row.id !== binding.id && row.currency === binding.currency &&
+          !(row.closed_at_ms != null && row.unjoined_invitation),
+      ))
+    throw new WebLedgerError("This opening carries earlier history.", "recorded_history_final");
 }
 
 /** What it adds to what this customer owes. */
@@ -177,7 +230,23 @@ export function applySharedWork(
   const review = tab.recording_mode === "review";
   const under = change.kind === "append" ? review : change.entry.status === "pending";
   const move = { recorded: 0n, confirmed: 0n, pending: 0n, count: 0, mine: 0 };
-  if (change.kind === "append") {
+  if (change.kind === "replace" || change.kind === "remove") {
+    // No speculative movement. For a replay after another decision, a
+    // missing base, or an unjoined private offset wait for the ledger pull.
+    const original = shared?.find((row) => row.id === change.entry.id);
+    if (!original?.voided_by_entry_id || original.rev <= binding.rev || unknown ||
+        (original.kind === "opening" && binding.unjoined_invitation)) return ledger;
+    let delta = -minor;
+    if (change.kind === "replace") {
+      const next = shared?.find((row) => row.id === original.replaced_by_entry_id);
+      if (!next || next.rev !== original.rev || next.status !== original.status || next.voided_by_entry_id)
+        return ledger;
+      const amount = webSharedMinor(next.amount);
+      delta += (next.direction === "a_to_b" ? "a" : "b") === tab.you ? amount : -amount;
+    }
+    if (under) Object.assign(move, { pending: delta, count: change.kind === "remove" ? -1 : 0 });
+    else move.recorded = delta;
+  } else if (change.kind === "append") {
     if (under) Object.assign(move, { pending: minor, count: 1 });
     else move.recorded = minor;
   } else if (unknown) {
@@ -304,7 +373,7 @@ export function withUnsentShared(
     if (item.op.action !== "shared" || !live(item) || item.deferred) continue;
     const { op, made_at_ms, id } = item as SharedItem;
     shown = shown.map((period) =>
-      period.tab.id === op.tab.id ? withChange(period, op.change, made_at_ms, id, author) : period,
+      period.tab.id === op.tab.id ? withChange(period, op.change, made_at_ms, id, item, author) : period,
     );
   }
   return shown;
@@ -315,6 +384,7 @@ function withChange(
   change: WebTabChange,
   at: number,
   item: string,
+  work: OutboxItem,
   author?: string,
 ): WebTabResponse {
   const { tab, entries } = period;
@@ -325,6 +395,9 @@ function withChange(
       ...change.entry,
       seq: Math.max(0, ...entries.map((entry) => entry.seq)) + 1,
       rev: 0,
+      ...(work.state !== "waiting" && { dispatch_pending: true }),
+      ...(work.local_edit && { direct_change: { action: "replace" as const,
+        request_id: work.local_edit.request_id, replacement: work.local_edit.replacement } }),
       created_by: tab.you,
       kind: "entry",
       created_at_ms: at,
@@ -340,6 +413,13 @@ function withChange(
   const index = entries.findIndex((row) => row.id === change.entry.id);
   const before = entries[index] as WebTabEntry | undefined;
   if (!before || before.voided_by_entry_id != null) return period;
+  if (change.kind === "replace" || change.kind === "remove") {
+    if (before.rev !== change.entry.rev) return period;
+    const next = [...entries];
+    next[index] = { ...before, direct_change: { action: change.kind, request_id: change.request_id,
+      replacement: change.kind === "replace" ? change.replacement : null } };
+    return { ...period, entries: next };
+  }
   if (change.kind !== "void" && before.status !== "pending") return period;
   const next = [...entries];
   next[index] =

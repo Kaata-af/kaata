@@ -12,6 +12,7 @@ type Page = {
   records: InventoryRecord[];
   has_more: boolean;
   permissions: string[];
+  supports_adjustment_undo?: boolean;
   transaction_stock_milli?: unknown;
 };
 export type InventoryChange = InventoryInput & {
@@ -61,6 +62,7 @@ export async function readInventory(ctx: Context, after: number) {
         after,
         rows,
         permissions: page.permissions,
+        supportsAdjustmentUndo: page.supports_adjustment_undo === true,
         ...(page.transaction_stock_milli !== undefined && {
           transactionStockMilli: parseTransactionStock(page.transaction_stock_milli),
         }),

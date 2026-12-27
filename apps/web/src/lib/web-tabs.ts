@@ -8,11 +8,16 @@ import {
 import { hasPendingWebWrite, type WebLedger, type WebPerson } from "./web-ledger";
 import { unsentForPerson } from "./web-outbox";
 import { isReceiptMethod, type ReceiptMethod } from "./mobile-domain";
+import {
+  tallyCapabilities, type TallyChangeContext, type TallyChangeCapabilities,
+} from "../../../mobile/lib/tabs/tally-policy";
+export type { TallyChangeContext, TallyChangeCapabilities, TallyChangeReason } from "../../../mobile/lib/tabs/tally-policy";
 
 export type WebTabRole = "a" | "b";
 export type WebTabRecordingMode = "review" | "notify" | "notify_one_way";
 export type WebTabDirection = "a_to_b" | "b_to_a";
 export type WebTabAccess = {
+  amend?: boolean;
   append: boolean;
   review: boolean;
   void: boolean;
@@ -50,7 +55,30 @@ export type WebTab = {
   invitation_expires_at_ms?: number | null;
   access?: WebTabAccess;
 };
+export type WebTabReplacement = {
+  amount: string;
+  direction: WebTabDirection;
+  occurred_at_ms: number;
+  note: string | null;
+};
+export type WebTabProposal = {
+  request_id: string;
+  requested_by: WebTabRole;
+  requester_account_id: string;
+  waiting_for: WebTabRole;
+} & (
+  | { kind: "correction"; replacement: WebTabReplacement }
+  | { kind: "removal"; replacement: null }
+);
 export type WebTabEntry = {
+  change_blocked?: "settled_record" | "recorded_history_final";
+  dispatch_pending?: boolean;
+  direct_change?: { action: "replace" | "remove"; request_id: string; replacement: WebTabReplacement | null };
+  proposal?: WebTabProposal | null;
+  replaces_entry_id?: string | null;
+  replaced_by_entry_id?: string | null;
+  removal_request_id?: string | null;
+  removal_requested_by?: WebTabRole | null;
   receipt_method?: ReceiptMethod | null;
   removal_state?: "pending" | "approved" | "declined" | null;
   id: string;
@@ -153,9 +181,13 @@ export type WebTabRef = Pick<WebTab, "id" | "you" | "recording_mode" | "group_id
 /** One tally of a shared account: a new one, or an answer to one that exists. */
 export type WebTabChange =
   | { kind: "append"; entry: WebTabAppend }
+  | { kind: "replace"; entry: WebDirectEntry; request_id: string; replacement: WebTabReplacement }
+  | { kind: "remove"; entry: WebDirectEntry; request_id: string }
   | { kind: "accept" | "void"; entry: WebTabEntryRef }
   | { kind: "dispute"; entry: WebTabEntryRef; reason: string };
 export type WebTabEntryRef = Pick<WebTabEntry, "id" | "rev" | "direction" | "amount" | "status">;
+export type WebDirectEntry = WebTabEntryRef & Pick<WebTabEntry, "change_blocked" | "kind" | "created_by" | "seq" | "voided_by_entry_id" |
+  "dispatch_pending" | "proposal" | "removal_state" | "direct_change" | "receipt_method">;
 export type WebTabGroupDraft = {
   request_id: string;
   invite_token: string;
@@ -267,6 +299,7 @@ export function parseWebTab(raw: unknown): WebTab {
   if (tab.access != null) {
     const access = object(tab.access);
     if (
+      (access.amend !== undefined && typeof access.amend !== "boolean") ||
       ["append", "review", "void", "settle", "manage"].some(
         (key) => typeof access[key] !== "boolean",
       )
@@ -275,6 +308,24 @@ export function parseWebTab(raw: unknown): WebTab {
   }
   return tab as WebTab;
 }
+function validReplacement(value: unknown): value is WebTabReplacement {
+  if (!value || typeof value !== "object") return false;
+  const r = value as Partial<WebTabReplacement>;
+  return typeof r.amount === "string" && /^\d{1,10}(?:\.\d{1,2})?$/.test(r.amount) &&
+    webSharedMinor(r.amount) > 0n && (r.direction === "a_to_b" || r.direction === "b_to_a") &&
+    revision(r.occurred_at_ms) && r.occurred_at_ms > 0 && r.occurred_at_ms <= 8640000000000000 &&
+    (r.note === null || (typeof r.note === "string" && !r.note.includes("\0") && Array.from(r.note.trim()).length <= 500));
+}
+
+function validProposal(value: unknown): boolean {
+  const p = object(value);
+  return typeof p.request_id === "string" && UUID.test(p.request_id) &&
+    typeof p.requester_account_id === "string" && UUID.test(p.requester_account_id) &&
+    role(p.requested_by) && role(p.waiting_for) && p.waiting_for !== p.requested_by &&
+    ((p.kind === "removal" && p.replacement == null) ||
+      (p.kind === "correction" && validReplacement(p.replacement)));
+}
+
 export function parseWebTabEntry(raw: unknown): WebTabEntry {
   const entry = object(raw);
   if (
@@ -286,6 +337,12 @@ export function parseWebTabEntry(raw: unknown): WebTabEntry {
     !["a_to_b", "b_to_a"].includes(String(entry.direction)) ||
     !["entry", "opening", "void"].includes(String(entry.kind)) ||
     !["pending", "accepted", "disputed", "recorded"].includes(String(entry.status)) ||
+    [entry.replaces_entry_id, entry.replaced_by_entry_id, entry.removal_request_id].some(
+      (key) => key != null && (typeof key !== "string" || !UUID.test(key)),
+    ) ||
+    (entry.removal_requested_by != null && !role(entry.removal_requested_by)) ||
+    (entry.proposal != null && (!validProposal(entry.proposal) || entry.status !== "accepted" ||
+      (entry.kind !== "entry" && entry.kind !== "opening") || entry.voided_by_entry_id != null)) ||
     (entry.removal_state != null &&
       entry.removal_state !== "pending" &&
       entry.removal_state !== "approved" &&
@@ -330,6 +387,10 @@ export function parseWebTabResponse(raw: unknown): WebTabResponse {
       typeof marker.semantics_version !== "string"
     )
       fail();
+  }
+  const through = (settlements as WebTabSettlement[]).reduce((seq, marker) => Math.max(seq, marker.through_seq), 0);
+  for (const row of entries) {
+    if (through && row.seq <= through) row.change_blocked = "settled_record";
   }
   return { tab, entries, settlements: settlements as WebTabSettlement[], full: true };
 }
@@ -425,6 +486,14 @@ export async function loadWebSharedTabs(
     }),
   );
   assertCurrent(session, signal);
+  for (const { tab, entries } of results) {
+    if (results.some((other) => other.tab.id !== tab.id && other.tab.currency === tab.currency &&
+        !(other.tab.closed_at_ms != null && other.tab.unjoined_invitation &&
+          !other.entries.some((e) => e.kind !== "void" && e.voided_by_entry_id == null && e.status !== "disputed")))) {
+      for (const row of entries)
+        if (row.kind === "opening" && !row.change_blocked) row.change_blocked = "recorded_history_final";
+    }
+  }
   if (!ledger.people.some((item) => item.relationship_id === person.relationship_id)) fail();
   return sortWebTabs(results);
 }
@@ -512,11 +581,35 @@ export async function changeWebDueReminder(
   );
 }
 
+export function getTallyChangeCapabilities(
+  tab: WebTab, entry: WebDirectEntry, context: TallyChangeContext = {},
+): TallyChangeCapabilities {
+  return tallyCapabilities(tab.recording_mode, tab.you, tab.closed_at_ms != null, entry, {
+    ...context, unjoinedInvitation: tab.unjoined_invitation, canAmend: tab.access?.amend === true, canDelete: tab.access?.void === true,
+  });
+}
+
 /** Checks what the page knows, before anything is sent or kept. */
 export function assertWebTabChange(tab: WebTab, change: WebTabChange) {
   const { kind, entry } = change;
-  writeAllowed(tab, kind === "append" ? "append" : kind === "void" ? "void" : "review");
   id(entry.id);
+  if (tab.recording_mode === "notify_one_way" && tab.you !== "a")
+    throw new WebApiError("This account is read only.", 403, "one_way_read_only");
+  if (kind === "void" && tab.unjoined_invitation && "kind" in entry && entry.kind === "opening")
+    throw new WebApiError("Wait for the invitation to be accepted.", 409, "join_required");
+  if (kind === "replace" || kind === "remove") {
+    parseWebTab(tab);
+    const caps = getTallyChangeCapabilities(tab, entry);
+    if ((kind === "replace" ? caps.edit : caps.remove) !== "direct")
+      throw new WebApiError("This tally cannot be changed.", 409,
+        (kind === "replace" ? caps.editReason : caps.removeReason) ?? "review_final");
+    if (!UUID.test(change.request_id) || change.request_id !== change.request_id.toLowerCase() ||
+        change.request_id === "00000000-0000-0000-0000-000000000000" || !revision(entry.rev) ||
+        (kind === "replace" && !validReplacement(change.replacement)))
+      throw new WebApiError("Invalid correction.", 400, "invalid_correction");
+    return;
+  }
+  writeAllowed(tab, kind === "append" ? "append" : kind === "void" ? "void" : "review");
   if (kind === "append") {
     const minor = webSharedMinor(entry.amount);
     if (
@@ -540,6 +633,22 @@ export function assertWebTabChange(tab: WebTab, change: WebTabChange) {
   }
 }
 
+/** Before the first dispatch, avoid submitting a replacement for a row
+ * already answered on another device. The transaction handles a later race. */
+export async function checkUnanswered(
+  tab: WebTabRef, change: WebTabChange, signal?: AbortSignal,
+): Promise<void> {
+  if (change.kind !== "replace" || tab.recording_mode !== "review") return;
+  const period = await fetchWebTab(tab.id, tab.you, signal);
+  assertTabMatch(period.tab, tab);
+  const original = period.entries.find((row) => row.id === change.entry.id);
+  if (!original || original.rev < change.entry.rev)
+    throw new WebApiError("Incomplete review history.", 503, "invalid_correction");
+  // A retry after a lost response can already have its own replacement.
+  if (!original.voided_by_entry_id && (original.status !== "pending" || original.rev !== change.entry.rev))
+    throw new WebApiError("This tally has been answered.", 409, "stale_review");
+}
+
 /**
  * Sends it once, and answers with the rows as the server has them now. The same
  * call again is safe. The answer says nothing about rows of the other side.
@@ -548,9 +657,37 @@ export async function sendWebTabChange(
   tab: WebTabRef,
   change: WebTabChange,
   signal?: AbortSignal,
+  checkedSession?: WebSession,
 ): Promise<WebTabEntry[]> {
   const { kind, entry } = change;
   const entries = `/v1/tabs/${id(tab.id)}/entries`;
+  if (kind === "replace" || kind === "remove") {
+    if (entry.rev === 0) throw new WebApiError("This tally is local.", 409, "too_late");
+    const session = checkedSession ?? capture();
+    if (!checkedSession) await checkUnanswered(tab, change, signal);
+    assertCurrent(session, signal);
+    const result = object(await request(`${entries}/${id(entry.id)}/correction`, {
+      session, signal, tab, mutation: true,
+      body: { action: kind, request_id: change.request_id, expected_rev: entry.rev,
+        replacement: kind === "replace" ? change.replacement : undefined },
+    }));
+    const ack = parseWebTab(result.tab);
+    assertTabMatch(ack, tab);
+    const saved = parseWebTabEntry(result.entry);
+    if (saved.id !== entry.id || !saved.voided_by_entry_id || saved.rev <= entry.rev ||
+        (kind === "replace") !== !!saved.replaced_by_entry_id || !Array.isArray(result.entries)) fail();
+    const rows = result.entries.map(parseWebTabEntry);
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const original = byId.get(saved.id);
+    if (original?.rev !== saved.rev || original.voided_by_entry_id !== saved.voided_by_entry_id ||
+        original.replaced_by_entry_id !== saved.replaced_by_entry_id || byId.size !== rows.length ||
+        rows.some((row) => row.rev > ack.rev ||
+          (row.voided_by_entry_id && byId.get(row.voided_by_entry_id)?.voids_entry_id !== row.id) ||
+          (row.replaced_by_entry_id && (!row.voided_by_entry_id ||
+            byId.get(row.replaced_by_entry_id)?.kind !== row.kind ||
+            byId.get(row.replaced_by_entry_id)?.replaces_entry_id !== row.id)))) fail();
+    return rows;
+  }
   const result = object(
     await request(kind === "append" ? entries : `${entries}/${id(entry.id)}/${kind}`, {
       session: capture(),
@@ -582,8 +719,74 @@ export async function sendWebTabChange(
   assertTabMatch(parseWebTab(result.tab), tab);
   const saved = parseWebTabEntry(result.entry);
   if (saved.id !== entry.id) fail();
+  // A late append retry may already have been corrected on another device.
+  if (saved.replaced_by_entry_id) return (await fetchWebTab(tab.id, tab.you, signal)).entries;
   return [saved];
 }
+// Proposal acknowledgements are not complete histories. Fetch the whole
+// account under the same session before replacing the page's data.
+async function changeProposal(
+  tab: WebTab, entryId: string, expectedRev: number, requestId: string,
+  kind: WebTabProposal["kind"], action: "request" | "approve" | "decline" | "withdraw",
+  replacement?: WebTabReplacement, signal?: AbortSignal,
+): Promise<WebTabResponse> {
+  writeAllowed(tab, action === "decline" ? "review" : "void");
+  if (tab.closed_at_ms != null) throw new WebApiError("Account closed.", 409, "tab_closed");
+  if (tab.recording_mode !== "review")
+    throw new WebApiError("Reviews are disabled.", 409, `${kind}_ineligible`);
+  if (!revision(expectedRev) || !expectedRev || !UUID.test(requestId) ||
+      requestId.toLowerCase() !== requestId || requestId === "00000000-0000-0000-0000-000000000000" ||
+      (action === "request" && kind === "correction" && !validReplacement(replacement)))
+    throw new WebApiError("Invalid proposal.", 400, `invalid_${kind}`);
+  const session = capture();
+  const path = `/v1/tabs/${id(tab.id)}`;
+  const result = object(await request(`${path}/entries/${id(entryId)}/${kind}`, {
+    session, signal, tab, mutation: true,
+    body: { action, request_id: requestId, expected_rev: expectedRev, replacement },
+  }));
+  const ack = parseWebTab(result.tab);
+  assertTabMatch(ack, tab);
+  if (parseWebTabEntry(result.entry).id !== entryId) fail();
+  const refreshed = parseWebTabResponse(await request(`${path}?after_rev=0`, { session, signal, tab }));
+  assertTabMatch(refreshed.tab, tab);
+  if (refreshed.tab.rev < ack.rev || !refreshed.entries.some((row) => row.id === entryId)) fail();
+  return refreshed;
+}
+
+export function requestCorrection(
+  tab: WebTab, entryId: string, expectedRev: number, replacement: WebTabReplacement,
+  requestId: string, signal?: AbortSignal,
+) {
+  return changeProposal(tab, entryId, expectedRev, requestId, "correction", "request", replacement, signal);
+}
+
+export function decideCorrection(
+  tab: WebTab, entryId: string, expectedRev: number, requestId: string,
+  action: "approve" | "decline", signal?: AbortSignal,
+) {
+  return changeProposal(tab, entryId, expectedRev, requestId, "correction", action, undefined, signal);
+}
+
+export function withdrawProposal(
+  tab: WebTab, entryId: string, expectedRev: number, requestId: string,
+  kind: WebTabProposal["kind"], signal?: AbortSignal,
+) {
+  return changeProposal(tab, entryId, expectedRev, requestId, kind, "withdraw", undefined, signal);
+}
+
+export function requestRemoval(
+  tab: WebTab, entryId: string, expectedRev: number, requestId: string, signal?: AbortSignal,
+) {
+  return changeProposal(tab, entryId, expectedRev, requestId, "removal", "request", undefined, signal);
+}
+
+export function decideRemoval(
+  tab: WebTab, entryId: string, expectedRev: number, requestId: string,
+  action: "approve" | "decline", signal?: AbortSignal,
+) {
+  return changeProposal(tab, entryId, expectedRev, requestId, "removal", action, undefined, signal);
+}
+
 export async function settleWebTab(tab: WebTab, actionID: string, signal?: AbortSignal) {
   writeAllowed(tab, "settle");
   id(actionID);

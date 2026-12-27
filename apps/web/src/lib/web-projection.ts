@@ -119,6 +119,7 @@ function apply(next: WebLedger, change: LedgerChange, touched: Set<string>) {
         read_only: true,
         read_only_reason: person.read_only_reason ?? "archived",
         shared: person.shared && { ...person.shared, private_writable: false },
+        released_phone_e164: person.phone_e164 ?? undefined,
         // The number is free again once nobody active uses it.
         phone_e164: next.people.some(
           (row) =>
@@ -135,6 +136,7 @@ function apply(next: WebLedger, change: LedgerChange, touched: Set<string>) {
       if (!person || person.archived_at == null) return;
       update({
         archived_at: null,
+        released_phone_e164: undefined,
         ...(person.read_only_reason === "archived"
           ? { read_only: false, read_only_reason: null }
           : {}),

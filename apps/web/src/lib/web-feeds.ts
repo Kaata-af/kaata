@@ -19,7 +19,11 @@ type Feeds = {
   sales: { row: Transaction; about: { permissions: string[]; canReadCosts: boolean } };
   stock: {
     row: InventoryRecord;
-    about: { permissions: string[]; transactionStockMilli?: Record<string, number> };
+    about: {
+      permissions: string[];
+      transactionStockMilli?: Record<string, number>;
+      supportsAdjustmentUndo?: boolean;
+    };
   };
   cash: { row: CashRow; about: Omit<WebCashbook, "after" | "records"> };
   hawalas: { row: HawalaRecord; about: { numbering?: HawalaNumbering; managesNumbers: boolean } };
@@ -84,8 +88,8 @@ async function read(feed: FeedName, place: Place, after: number): Promise<Change
     return { ...page, about: { permissions, canReadCosts }, whole: !after };
   }
   if (feed === "stock") {
-    const { permissions, transactionStockMilli, ...page } = await readInventory(place, after);
-    return { ...page, about: { permissions, transactionStockMilli }, whole: !after };
+    const { permissions, transactionStockMilli, supportsAdjustmentUndo, ...page } = await readInventory(place, after);
+    return { ...page, about: { permissions, transactionStockMilli, supportsAdjustmentUndo }, whole: !after };
   }
   if (feed === "cash") {
     const { after: end, records, ...about } = await readWebCashbook(place, after);

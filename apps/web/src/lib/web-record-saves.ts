@@ -6,7 +6,7 @@ import type { WebLedger } from "./web-ledger";
 import { WebLedgerError } from "./web-ledger-protocol";
 import { saveLinkedSale } from "./web-linked-bill";
 import { outboxEnabled, queueOperation, savedRecords } from "./web-outbox";
-import { creditSale, type RecordsOperation } from "./web-records";
+import { creditSale, type BillBalanceCorrection, type RecordsOperation } from "./web-records";
 import {
   saveTransaction,
   saveTransactionCheckout,
@@ -59,12 +59,14 @@ export function saveSales(
   place: Place,
   changes: readonly TransactionChange[],
   original?: Original,
+  billBalanceCorrection?: BillBalanceCorrection,
 ): Promise<Transaction[]> {
   const base = original?.mutation_id ?? null;
   const op: RecordsOperation = {
     action: "records",
     feed: "sales",
     changes: changes.map((change) => ({ record: asRecord(change), base })),
+    ...(billBalanceCorrection && { billBalanceCorrection }),
   };
   const { session, ledger, signal } = place;
   const ctx = { session, vaultID: ledger.vault_id, signal };
@@ -72,7 +74,9 @@ export function saveSales(
     if (changes.length > 1) return saveTransactionCheckout(ctx, changes);
     const [change] = changes;
     return [
-      await (creditSale(op) ? saveLinkedSale(ctx, ledger, change) : saveTransaction(ctx, change)),
+      await (creditSale(op)
+        ? saveLinkedSale(ctx, ledger, change, billBalanceCorrection)
+        : saveTransaction(ctx, change)),
     ];
   });
 }

@@ -26,13 +26,18 @@ import {
 import { billDraft, creditSale, recordPeople, type RecordsOperation } from "./web-records";
 import { assertSharedFits, type SharedOperation } from "./web-shared-work";
 import { closedThrough, isTransferAccount, reviewWebTransfer } from "./web-transfer";
-import { limitedWebBook, type WebLedgerPermission } from "./web-visibility";
+import { canActInWebBook, limitedWebBook, type WebLedgerPermission } from "./web-visibility";
+import { isTransferUndoEntry, transferUndoEntryId, transferUndoId } from "../../../mobile/lib/entry-correction-ids";
+import { matchesEntryVersion } from "../../../mobile/lib/entry-correction-model";
 
 // What a person did, in plain data. The same steps turn it into ledger events
 // when it is shown, when it is sent, and when it is sent days later.
 
 type PersonRef = { relationship_id: string; user_id: string };
-type EntryRef = Pick<WebEntry, "id" | "relationship_id" | "current_event_id" | "receipt_method">;
+type EntryRef = Pick<WebEntry, "id" | "relationship_id" | "current_event_id" | "receipt_method"> & {
+  updated_at?: number;
+  seen?: Pick<WebEntry, "type" | "amount_afn" | "currency" | "note" | "created_at">;
+};
 type NoteRef = PersonRef & {
   note: string | null;
   note_event_id?: string | null;
@@ -59,8 +64,9 @@ export type WebOperation =
   | { action: "group-archive"; original: WebCustomerGroup }
   | { action: "entry-create"; person: PersonRef; input: WebEntryInput }
   | { action: "entry-edit"; entry: EntryRef; input: WebEntryInput }
+  | { action: "entry-move"; moveId: string; entry: EntryRef; person: PersonRef; input: WebEntryInput }
   | { action: "entries-delete"; entries: EntryRef[] }
-  | { action: "transfer"; draft: TransferDraft; from: PersonRef; to: PersonRef }
+  | { action: "transfer"; draft: TransferDraft; from: PersonRef; to: PersonRef; undo?: string }
   | { action: "hawala"; input: HawalaInput; people: PersonRef[]; notes?: HawalaNotes }
   | RecordsOperation
   | SharedOperation;
@@ -140,14 +146,17 @@ export function operationPermission(op: WebOperation): WebLedgerPermission {
     case "hawala":
       return "entry.create";
     case "entries-delete":
+    case "entry-move":
       return "entry.delete";
     case "records":
+      if (op.billBalanceCorrection?.type === "entry_amended") return "entry.amend";
+      if (op.billBalanceCorrection?.type === "entry_deleted") return "entry.delete";
       return op.changes.some(({ record }) => "deleted" in record && record.deleted)
         ? "entry.delete"
         : "entry.create";
     case "shared":
       if (op.change.kind === "append") return "entry.create";
-      return op.change.kind === "void" ? "entry.delete" : "entry.amend";
+      return op.change.kind === "void" || op.change.kind === "remove" ? "entry.delete" : "entry.amend";
   }
 }
 
@@ -160,6 +169,8 @@ export function operationPeople(op: WebOperation): string[] {
       return op.people.map((person) => person.relationship_id);
     case "entry-edit":
       return [op.entry.relationship_id];
+    case "entry-move":
+      return [op.entry.relationship_id, op.person.relationship_id];
     case "entries-delete":
       return [...new Set(op.entries.map((entry) => entry.relationship_id))];
     case "transfer":
@@ -179,7 +190,8 @@ export function operationPeople(op: WebOperation): string[] {
 // Archiving and settling carry the ledger's own count of events, and the server
 // refuses them if anything else arrived in between.
 export function needsLatestLedger(op: WebOperation): boolean {
-  return ["people-archive", "people-restore", "person-settle"].includes(op.action);
+  return ["people-archive", "people-restore", "person-settle", "entry-move", "entries-delete"].includes(op.action) ||
+    (op.action === "transfer" && !!op.undo);
 }
 
 export function buildOperation(
@@ -239,6 +251,8 @@ export function buildOperation(
       return createEntry(fresh, op, ctx);
     case "entry-edit":
       return editEntry(fresh, op, ctx);
+    case "entry-move":
+      return moveEntry(fresh, op, ctx);
     case "entries-delete":
       return {
         result: op.entries.length === 1 ? op.entries[0].id : fresh.vault_id,
@@ -276,7 +290,7 @@ function saveRecords(fresh: WebLedger, op: Op<"records">, ctx: BuildContext): Bu
   if (customer.user_id !== sale.bill!.customer_id)
     throw new WebLedgerError("This customer changed. Refresh and review the sale.", "stale_person");
   const recordedAt = Math.max(ctx.now, closedThrough(customer, sale.currency) + 1);
-  return { result, drafts: [billDraft(sale, recordedAt)] };
+  return { result, drafts: [billDraft(sale, recordedAt, op.billBalanceCorrection)] };
 }
 
 function addPerson(
@@ -339,6 +353,9 @@ function writableEntry(ledger: WebLedger, original: EntryRef): WebEntry {
   writablePerson(ledger, entry.relationship_id);
   if (
     entry.current_event_id !== original.current_event_id ||
+    (original.updated_at !== undefined && !matchesEntryVersion(entry, { ...original, updated_at: original.updated_at })) ||
+    (original.seen && (entry.type !== original.seen.type || String(entry.amount_afn) !== String(original.seen.amount_afn) ||
+      entry.currency !== original.seen.currency || entry.note !== original.seen.note || entry.created_at !== original.seen.created_at)) ||
     (entry.receipt_method ?? null) !== (original.receipt_method ?? null)
   )
     throw new WebLedgerError(
@@ -346,6 +363,29 @@ function writableEntry(ledger: WebLedger, original: EntryRef): WebEntry {
       "stale_entry",
     );
   return entry;
+}
+
+function moveEntry(fresh: WebLedger, op: Op<"entry-move">, ctx: BuildContext): BuiltOperation {
+  const before = writableEntry(fresh, op.entry);
+  const source = fresh.people.find((person) => person.relationship_id === before.relationship_id);
+  const target = fresh.people.find((person) => person.relationship_id === op.person.relationship_id);
+  if (!canActInWebBook(fresh, "entry.create")) throw new WebLedgerError("Cannot replace this tally.", "permission_denied");
+  if (!source || !target || source.user_id === target.user_id || target.user_id !== op.person.user_id)
+    throw new WebLedgerError("This customer changed.", "stale_entry");
+  if (!isTransferAccount(source) || !isTransferAccount(target))
+    throw new WebLedgerError("Choose a private account.", "entry_move_shared");
+  if (before.disputed_at) throw new WebLedgerError("This tally changed.", "stale_entry");
+  const replacement = createEntry(fresh, { action: "entry-create", person: op.person, input: op.input }, ctx);
+  const created = replacement.drafts[0];
+  return { result: replacement.result, drafts: [{
+    type: "entry_deleted", target: before.id, relationship: before.relationship_id, eventID: op.moveId,
+    payload: { entry_move_id: op.moveId, move_before: {
+      type: before.type, amount_afn: before.amount_afn, currency: before.currency, note: before.note,
+      receipt_method: before.receipt_method ?? null, occurred_at_ms: before.created_at,
+      recorded_at_ms: before.recorded_at_ms ?? before.created_at,
+    } },
+  }, { ...created, payload: { ...(created.payload as object), entry_move_id: op.moveId,
+    ...(op.input.note === before.note ? { note: before.note } : {}) } }] };
 }
 
 function validatePersonInput(
@@ -456,18 +496,24 @@ function lifecycleDrafts(
   ];
 }
 
-// Removing someone frees their number for a new person. An undo brings it back,
+// Removing someone frees their number for a new person. Bringing them back restores it,
 // unless somebody else has it by now.
 function restorePeople(fresh: WebLedger, op: Op<"people-restore">): BuiltOperation {
   const drafts: EventDraft[] = [];
   const taken = new Set(
     fresh.people.filter((row) => row.archived_at == null).map((row) => row.phone_e164),
   );
+  let phoneTaken = false;
   for (const person of op.people) {
     const back = lifecycleDrafts(fresh, person, false, drafts.length);
     drafts.push(...back);
-    const phone = person.phone_e164;
-    if (!back.length || !phone || taken.has(phone)) continue;
+    const removed = fresh.people.find((row) => row.relationship_id === person.relationship_id);
+    const phone = removed?.released_phone_e164 ?? person.phone_e164;
+    if (!back.length || !phone || removed?.phone_e164) continue;
+    if (taken.has(phone)) {
+      phoneTaken = true;
+      continue;
+    }
     taken.add(phone);
     drafts.push({
       type: "person_phone_changed",
@@ -477,7 +523,9 @@ function restorePeople(fresh: WebLedger, op: Op<"people-restore">): BuiltOperati
     });
   }
   return {
-    result: op.people.length === 1 ? op.people[0].relationship_id : fresh.vault_id,
+    result: op.people.length === 1
+      ? phoneTaken ? "phone_taken" : op.people[0].relationship_id
+      : fresh.vault_id,
     drafts,
   };
 }
@@ -798,17 +846,17 @@ function editEntry(
 }
 
 function transfer(fresh: WebLedger, op: Op<"transfer">, ctx: BuildContext): BuiltOperation {
-  const { draft } = op;
+  const draft = op.undo ? webTransferUndoDraft(fresh, op.undo, op.draft.occurredAtMs) : op.draft;
   const current = reviewWebTransfer(fresh, draft);
   if (
     current.from.person.user_id !== op.from.user_id ||
     current.to.person.user_id !== op.to.user_id
   )
     throw new WebLedgerError("Review the account changes first.", "stale_transfer");
-  const transferID = ctx.id("transfer");
+  const transferID = op.undo ? transferUndoId(op.undo)! : ctx.id("transfer");
   const recordedAt = Math.max(ctx.now, current.from.boundary + 1, current.to.boundary + 1);
   const drafts = (["from", "to"] as const).map((side) => {
-    const id = ctx.id(side);
+    const id = op.undo ? transferUndoEntryId(transferID, side) : ctx.id(side);
     const { person, currency } = current[side];
     return {
       type: "entry_created",
@@ -830,6 +878,7 @@ function transfer(fresh: WebLedger, op: Op<"transfer">, ctx: BuildContext): Buil
         relationship_id: person.relationship_id,
         recorded_at_ms: recordedAt,
         transfer_id: transferID,
+        ...(op.undo ? { transfer_undo_of: op.undo } : {}),
         transfer_side: side,
         ...(draft.exchangeSource
           ? { balance_exchange: draft.exchangeSource === side ? "source" : "destination" }
@@ -838,6 +887,48 @@ function transfer(fresh: WebLedger, op: Op<"transfer">, ctx: BuildContext): Buil
     };
   });
   return { result: transferID, drafts };
+}
+
+export function webTransferUndoDraft(ledger: WebLedger, original: string, at: number = Date.now()): TransferDraft {
+  const undo = transferUndoId(original);
+  if (!undo) throw new WebLedgerError("Transfer not found.", "missing");
+  const rows = [...ledger.entries, ...(ledger.shared_private_entries ?? [])];
+  const legs = rows.filter((row) => row.transfer_id === original && !row.is_deleted);
+  if (legs.some((row) => isTransferUndoEntry(original, row.transfer_side, row.id)))
+    throw new WebLedgerError("This transfer is itself a reversal.", "is_undo");
+  if (rows.some((row) => row.transfer_id === undo && !row.is_deleted))
+    throw new WebLedgerError("This transfer has already been undone.", "already_undone");
+  const from = legs.find((row) => row.transfer_side === "from" && row.type === "debt");
+  const to = legs.find((row) => row.transfer_side === "to" && row.type === "payment");
+  if (legs.length !== 2 || !from || !to) throw new WebLedgerError("Transfer not confirmed.", "unverified");
+  if (from.hawala_id || to.hawala_id) throw new WebLedgerError("Hawala uses its journal.", "hawala");
+  // Both immutable legs have read_only on the server. Undo posts a new
+  // pair and must recheck each account both at review and before signing.
+  if (ledger.archived_at_ms != null) throw new WebLedgerError("Archived kaata.", "archived");
+  if (limitedWebBook(ledger)) throw new WebLedgerError("Limited visibility.", "limited");
+  if (!canActInWebBook(ledger, "entry.create")) throw new WebLedgerError("Cannot transfer.", "permission_denied");
+  for (const leg of [from, to]) {
+    const person = ledger.people.find((row) => row.relationship_id === leg.relationship_id);
+    if (!person) throw new WebLedgerError("Missing account.", "missing");
+    if (person.archived_at != null || person.read_only_reason === "archived")
+      throw new WebLedgerError("Archived account.", "archived");
+    if (leg.bill_balance) throw new WebLedgerError("Sale posting.", "bill_required");
+    if (leg.disputed_at != null) throw new WebLedgerError("Disputed transfer.", "stale_transfer");
+    if (leg.settled_at != null || (person.settled_through?.[leg.currency] ?? 0) >= (leg.recorded_at_ms ?? leg.created_at))
+      throw new WebLedgerError("This account has been settled.", "settled");
+    if (!isTransferAccount(person) || (leg.recorded_at_ms ?? leg.created_at) <= closedThrough(person, leg.currency))
+      throw new WebLedgerError("This account is shared.", "transfer_requires_private_accounts");
+  }
+  const same = from.relationship_id === to.relationship_id;
+  const exchangeSource = same ? to.balance_exchange === "source" ? "from" : from.balance_exchange === "source" ? "to" : null : undefined;
+  if (exchangeSource === null) throw new WebLedgerError("Conversion source unavailable.", "unverified");
+  if (!ledger.enabled_currencies.includes(from.currency) || !ledger.enabled_currencies.includes(to.currency))
+    throw new WebLedgerError("This currency is disabled.", "currency_disabled");
+  return {
+    fromId: to.relationship_id, toId: from.relationship_id, fromCurrency: to.currency, toCurrency: from.currency,
+    fromAmount: Number(to.amount_afn), toAmount: Number(from.amount_afn), occurredAtMs: at,
+    locale: "en", note: "", ...(exchangeSource ? { exchangeSource } : {}),
+  };
 }
 
 export const staleHawala = () => new WebLedgerError("Review the hawala again.", "stale_hawala");

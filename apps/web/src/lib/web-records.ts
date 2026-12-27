@@ -14,6 +14,11 @@ import { saveTransaction, saveTransactionCheckout, type Transaction } from "./we
 
 export type RecordFeed = Exclude<FeedName, "hawalas">;
 
+export type BillBalanceCorrection = {
+  type: "entry_created" | "entry_amended" | "entry_deleted";
+  entryId: string;
+};
+
 /** A record as it should be. Its revision is the one that it replaces. */
 export type RecordChange<Feed extends RecordFeed> = {
   record: FeedRow<Feed>;
@@ -29,6 +34,7 @@ export type RecordsOperation = {
     changes: RecordChange<Feed>[];
     /** What the "Not sent" list calls it when the record has no name of its own. */
     label?: string;
+    billBalanceCorrection?: Feed extends "sales" ? BillBalanceCorrection : never;
   };
 }[RecordFeed];
 type RecordRow = FeedRow<RecordFeed>;
@@ -40,7 +46,8 @@ type RecordRow = FeedRow<RecordFeed>;
 export function creditSale(op: RecordsOperation): Transaction | undefined {
   if (op.feed !== "sales") return;
   const [{ record, base }] = op.changes;
-  return record.bill?.entry_id && (base === null || record.deleted) ? record : undefined;
+  if (op.billBalanceCorrection || (record.bill?.entry_id && (base === null || record.deleted)))
+    return record;
 }
 
 /** The customers whose balance moves. */
@@ -88,14 +95,28 @@ export function recordsNeeded(op: RecordsOperation): string[] {
 export function billDraft(
   sale: Transaction,
   recordedAt: number,
+  correction?: BillBalanceCorrection,
 ): EventDraft & { relationship: string } {
   const bill = sale.bill!;
   const target = {
     eventID: sale.mutation_id,
-    target: bill.entry_id!,
+    target: correction?.entryId ?? bill.entry_id!,
     relationship: bill.relationship_id!,
   };
-  if (sale.deleted) return { ...target, type: "entry_deleted", payload: { bill_balance: true } };
+  if (sale.deleted || correction?.type === "entry_deleted")
+    return { ...target, type: "entry_deleted", payload: { bill_balance: true } };
+  if (correction?.type === "entry_amended")
+    return {
+      ...target,
+      type: "entry_amended",
+      payload: {
+        bill_balance: true,
+        changes: {
+          amount_afn: (sale.amount_minor - bill.paid_minor) / 100,
+          occurred_at_ms: Date.parse(`${sale.date}T12:00:00Z`),
+        },
+      },
+    };
   return {
     ...target,
     type: "entry_created",

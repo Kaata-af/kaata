@@ -95,6 +95,14 @@ export function languageForLocale(value: string | null | undefined): Lang | unde
   return primary === "en" ? "en" : undefined;
 }
 
+// What the page is written in now, for words that are made outside a component,
+// such as the unit of a metal. The page's one language provider sets it.
+let shown: Lang = "en";
+export const shownLanguage = () => shown;
+export function setShownLanguage(lang: Lang) {
+  shown = lang;
+}
+
 export function isRtlLanguage(lang: Lang): boolean {
   return lang !== "en";
 }

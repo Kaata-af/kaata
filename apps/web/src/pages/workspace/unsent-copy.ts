@@ -1,5 +1,5 @@
 import type { Lang } from "../../lib/i18n";
-import { cashCopy, hawalaCopy } from "../../lib/mobile-domain";
+import { cashCopy, editCopy, hawalaCopy, metalUnitLabel } from "../../lib/mobile-domain";
 import { WebLedgerError } from "../../lib/web-ledger-protocol";
 import type { WebOperation } from "../../lib/web-operations";
 import { recordConflict } from "../../lib/web-outbox";
@@ -175,7 +175,7 @@ const ps: Copy = {
   noInternet: "انټرنېټ لا نشته. چې وصل شي، کاټه ستاسو بدلونونه لېږي.",
   noServer: "کاټه اوس ځواب نه ورکوي. ستاسو بدلونونه وروسته لېږل کېږي.",
   notYet: "ټول بدلونونه لا نه دي لېږل شوي. کاټه پخپله بیا هڅه کوي.",
-  signIn: "د بدلونونو د لېږلو لپاره بیا ننوزئ. بدلونونه په همدې وسیله کې پاتې کېږي.",
+  signIn: "د بدلونونو د لېږلو لپاره بیا ننوځئ. بدلونونه په همدې وسیله کې پاتې کېږي.",
   signInButton: "بیا ننوتل",
   bookDeleted: "د کاټې خاوند هغه ړنګه کړې ده. که بېرته راوګرځول شي، دا بدلون لېږل کېږي.",
   limitWaits: "دا پېرودونکی د پور سخت حد لري. مبلغ د کاټې له کتلو وروسته حسابېږي.",
@@ -274,7 +274,7 @@ export function operationTitle(op: WebOperation, lang: Lang): string | undefined
     case "people-restore":
       return t.restored;
     case "person-settle":
-      return `${t.settled} · ${op.currency}`;
+      return `${t.settled} · ${metalUnitLabel(op.currency, lang)}`;
     case "person-note":
       return t.note;
     case "person-groups":
@@ -293,7 +293,10 @@ export function operationTitle(op: WebOperation, lang: Lang): string | undefined
       const c = sharedTalliesCopy[lang];
       const { kind } = op.change;
       if (kind === "append") return;
-      return `${c.title} · ${kind === "void" ? c.withdraw : c[kind]}`;
+      if (kind === "replace" || kind === "remove")
+        return `${c.title} · ${kind === "replace" ? t.edited : t.removedEntry}`;
+      if (kind === "void") return `${c.title} · ${t.removedEntry}`;
+      return `${c.title} · ${editCopy[lang][kind === "accept" ? "accept" : "reject"]}`;
     }
   }
 }

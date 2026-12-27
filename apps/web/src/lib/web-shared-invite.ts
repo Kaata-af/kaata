@@ -25,9 +25,10 @@ export function sharedInvitationToken(value: string): string | null {
   return null;
 }
 
-export function captureSharedInvitation(): void {
+/** Returns whether the fragment explicitly supplied an invitation, even an invalid one. */
+export function captureSharedInvitation(): boolean {
   const params = new URLSearchParams(window.location.hash.slice(1));
-  if (!params.has("shared_invite")) return;
+  if (!params.has("shared_invite")) return false;
   clearSharedInvitation();
   // Scrub before authentication SDKs or requests can observe the invitation.
   window.history.replaceState(
@@ -47,6 +48,17 @@ export function captureSharedInvitation(): void {
       /* In-memory fallback. */
     }
   }
+  return true;
+}
+
+/** Pasting /app#shared_invite=… into an open ledger only changes the fragment. */
+export function watchSharedInvitation(onChange: (valid: boolean) => void): () => void {
+  const receive = () => {
+    if (captureSharedInvitation()) onChange(!!pendingSharedInvitation());
+  };
+  window.addEventListener("hashchange", receive);
+  receive();
+  return () => window.removeEventListener("hashchange", receive);
 }
 
 export function pendingSharedInvitation(): string | null {
