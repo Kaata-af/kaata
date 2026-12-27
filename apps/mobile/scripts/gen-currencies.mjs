@@ -103,7 +103,7 @@ const overrides = {
   SVC: { nameFa: "کولون السالوادور", namePs: "د السلوادور کولون" },
   VED: { name: "Venezuelan Digital Bolívar", nameFa: "بولیوار دیجیتال ونزوئلا", namePs: "د وینزویلا ډیجیټل بولیوار" },
 };
-const priorityCodes = ["AFN", "USD", "EUR", "AUD", "GBP", "PKR", "IRT", "IRR", "AED", "TRY", "XAU", "XAG", "AUM", "AGM"];
+const priorityCodes = ["AFN", "USD", "EUR", "AUD", "GBP", "PKR", "IRT", "IRR", "AED", "TRY", "AUM", "XAU", "AGM", "XAG"];
 const currencies = [...isoCurrencies.values()].map((iso) => {
   const english = localizedCurrencies.en[iso.code];
   const item = {
@@ -161,41 +161,50 @@ currencies.push({
   searchAliases: ["Tomaan", "Tooman", "Touman", "Tuman", "تومن"],
 });
 
-// CLDR measures these metals in troy ounces and lacks Pashto names for both.
-// ISO assigns no minor units, so keep Kaata's two-decimal ledger precision.
-for (const [code, pashtoName] of Object.entries({ XAU: "سره زر", XAG: "سپین زر" })) {
-  const english = localizedCurrencies.en[code];
-  const dari = localizedCurrencies["fa-AF"][code];
-  if (!otherIsoCodes.has(code) || !english?.displayName || !dari?.displayName) {
-    throw new Error(`Review ISO and CLDR data for ${code}`);
-  }
-  currencies.push({
-    code,
-    name: `${english.displayName} (troy ounce)`,
-    nameFa: `${dari.displayName} (اونس تروا)`,
-    namePs: `${pashtoName} (ټرای اونس)`,
-    symbol: code,
-    minorUnits: 2,
-    searchAliases: [english["displayName-count-other"], "oz", "ozt", "اونس تروی"],
-  });
-}
-
-// Separate Kaata units for an agreed fine-metal balance. Never reinterpret
-// existing ounce amounts. The stored number is always in the displayed unit.
-for (const [code, symbol, name, nameFa, namePs] of [
-  ["AUM", "Au mg", "Fine gold", "طلای خالص", "خالص سره زر"],
-  ["AGM", "Ag mg", "Fine silver", "نقرهٔ خالص", "خالص سپین زر"],
+// Gold and silver by weight. ISO's ounce codes and Kaata's own milligram codes
+// are separate units, so an amount is never reinterpreted or converted. The
+// name says the metal, then the unit. `unit` stands after an amount, where
+// money has its code. Never shorten the Pashto names: زر alone also means 1,000.
+const metals = {
+  gold: {
+    symbol: "Au", names: ["Gold", "طلا", "سره زر"], inText: "gold",
+    aliases: ["pure gold", "fine gold", "طلای خالص", "زر", "خالص سره زر"],
+  },
+  silver: {
+    symbol: "Ag", names: ["Silver", "نقره", "سپین زر"], inText: "silver",
+    aliases: ["pure silver", "fine silver", "نقرهٔ خالص", "سیم", "خالص سپین زر"],
+  },
+};
+const weights = {
+  mg: {
+    // The mark in front (U+200F) keeps "mg" beside the amount in a line that
+    // reads from right to left. Without it the metal would come between them.
+    names: ["in milligrams", "به میلی‌گرام", "په ملي ګرام"], short: ["mg", "\u200fmg", "\u200fmg"],
+    // Goldsmiths think in grams, mithqal and tola. They find the unit by these
+    // words, and its name says that amounts are in milligrams.
+    aliases: ["mg", "milligram", "g", "gram", "grams", "mithqal", "tola", "عیار", "گرام", "گرم",
+      "ملی گرام", "ملی‌گرام", "مثقال", "توله", "سوت", "ګرام", "تولې"],
+  },
+  oz: {
+    names: ["in ounces", "به اونس", "په اونس"], short: ["oz", "اونس", "اونس"],
+    aliases: ["oz", "ozt", "troy ounce", "troy ounces", "اونس تروا", "اونس تروی", "انس", "ټرای اونس"],
+  },
+};
+for (const [code, metal, weight] of [
+  ["AUM", "gold", "mg"], ["XAU", "gold", "oz"], ["AGM", "silver", "mg"], ["XAG", "silver", "oz"],
 ]) {
-  if (isoCurrencies.has(code) || otherIsoCodes.has(code)) {
-    throw new Error(`Review the fine-metal code ${code} before updating the ISO source`);
+  // ISO assigns no minor units to its two ounce codes, and the milligram codes
+  // are Kaata's own. All four keep the ledger's two decimals.
+  if (isoCurrencies.has(code) || otherIsoCodes.has(code) !== (weight === "oz")) {
+    throw new Error(`Review the metal code ${code} before updating the ISO source`);
   }
+  const { symbol, names, inText, aliases } = metals[metal];
+  const { names: inUnit, short, aliases: unitAliases } = weights[weight];
+  const [name, nameFa, namePs] = names.map((word, index) => `${word} ${inUnit[index]}`);
+  const [en, fa, ps] = [inText, names[1], names[2]].map((word, index) => `${short[index]} ${word}`);
   currencies.push({
-    code, symbol, minorUnits: 2,
-    name: `${name} (milligrams)`,
-    nameFa: `${nameFa} (میلی‌گرام)`,
-    namePs: `${namePs} (ملي ګرام)`,
-    searchAliases: ["grams", "mg", "milligram", "g", "عیار", "گرام", "ګرام",
-      code === "AUM" ? "gold grams" : "silver grams"],
+    code, name, nameFa, namePs, symbol, unit: { en, fa, ps }, minorUnits: 2,
+    searchAliases: [...aliases, ...unitAliases],
   });
 }
 
@@ -220,12 +229,14 @@ export type Currency = {
   nameFa: string;
   namePs: string;
   symbol: string;
+  /** Gold and silver only: what stands after an amount, where money has its code. */
+  unit?: { en: string; fa: string; ps: string };
   // Display metadata only. Kaata stores amounts with two decimals for every code.
   minorUnits: number;
   searchAliases: ReadonlyArray<string>;
 };
 
-export const CURRENCIES: ReadonlyArray<Currency> = ${JSON.stringify(currencies, null, 2)};
+export const CURRENCIES: ReadonlyArray<Currency> = ${JSON.stringify(currencies, null, 2).replaceAll("\u200f", "\\u200f")};
 
 const currenciesByCode = new Map(CURRENCIES.map((currency) => [currency.code, currency]));
 
@@ -236,9 +247,22 @@ export function getCurrencyNameForLocale(code: string, locale: string): string {
   return language === "fa" ? currency.nameFa : language === "ps" ? currency.namePs : currency.name;
 }
 
+/** What people read after an amount: "mg gold", and for money its ISO code. */
+export function getCurrencyUnitForLocale(code: string, locale: string): string {
+  const unit = currenciesByCode.get(code)?.unit;
+  if (!unit) return code;
+  const language = locale.toLowerCase().split(/[-_]/)[0];
+  return language === "fa" ? unit.fa : language === "ps" ? unit.ps : unit.en;
+}
+
+/** The sign for a round badge or a stamp, without an amount: "؋", "$", "Au". */
+export function getCurrencySign(code: string): string {
+  return currenciesByCode.get(code)?.symbol ?? code;
+}
+
 function normalizeCurrencySearch(value: string): string {
   return value.normalize("NFD").replace(/\\p{M}/gu, "")
-    .replace(/[يى]/g, "ی").replace(/ك/g, "ک").replace(/\\u200c/g, " ")
+    .replace(/[يى]/g, "ی").replace(/ك/g, "ک").replace(/[\\u200c\\u200f]/g, " ")
     .toLowerCase().trim().replace(/\\s+/g, " ");
 }
 
@@ -250,7 +274,7 @@ function getSearchIndex(): ReadonlyArray<{ currency: Currency; text: string }> {
     currency,
     text: normalizeCurrencySearch([
       currency.code, currency.name, currency.nameFa, currency.namePs,
-      currency.symbol, ...currency.searchAliases,
+      currency.symbol, ...Object.values(currency.unit ?? {}), ...currency.searchAliases,
     ].join(" ")),
   }));
 }

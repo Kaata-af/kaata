@@ -10,6 +10,8 @@ export type Currency = {
   nameFa: string;
   namePs: string;
   symbol: string;
+  /** Gold and silver only: what stands after an amount, where money has its code. */
+  unit?: { en: string; fa: string; ps: string };
   // Display metadata only. Kaata stores amounts with two decimals for every code.
   minorUnits: number;
   searchAliases: ReadonlyArray<string>;
@@ -450,67 +452,133 @@ export const CURRENCIES: ReadonlyArray<Currency> = [
     ]
   },
   {
-    "code": "XAU",
-    "name": "Gold (troy ounce)",
-    "nameFa": "طلا (اونس تروا)",
-    "namePs": "سره زر (ټرای اونس)",
-    "symbol": "XAU",
-    "minorUnits": 2,
-    "searchAliases": [
-      "troy ounces of gold",
-      "oz",
-      "ozt",
-      "اونس تروی"
-    ]
-  },
-  {
-    "code": "XAG",
-    "name": "Silver (troy ounce)",
-    "nameFa": "نقره (اونس تروا)",
-    "namePs": "سپین زر (ټرای اونس)",
-    "symbol": "XAG",
-    "minorUnits": 2,
-    "searchAliases": [
-      "troy ounces of silver",
-      "oz",
-      "ozt",
-      "اونس تروی"
-    ]
-  },
-  {
     "code": "AUM",
-    "symbol": "Au mg",
+    "name": "Gold in milligrams",
+    "nameFa": "طلا به میلی‌گرام",
+    "namePs": "سره زر په ملي ګرام",
+    "symbol": "Au",
+    "unit": {
+      "en": "mg gold",
+      "fa": "\u200fmg طلا",
+      "ps": "\u200fmg سره زر"
+    },
     "minorUnits": 2,
-    "name": "Fine gold (milligrams)",
-    "nameFa": "طلای خالص (میلی‌گرام)",
-    "namePs": "خالص سره زر (ملي ګرام)",
     "searchAliases": [
-      "grams",
+      "pure gold",
+      "fine gold",
+      "طلای خالص",
+      "زر",
+      "خالص سره زر",
       "mg",
       "milligram",
       "g",
+      "gram",
+      "grams",
+      "mithqal",
+      "tola",
       "عیار",
       "گرام",
+      "گرم",
+      "ملی گرام",
+      "ملی‌گرام",
+      "مثقال",
+      "توله",
+      "سوت",
       "ګرام",
-      "gold grams"
+      "تولې"
+    ]
+  },
+  {
+    "code": "XAU",
+    "name": "Gold in ounces",
+    "nameFa": "طلا به اونس",
+    "namePs": "سره زر په اونس",
+    "symbol": "Au",
+    "unit": {
+      "en": "oz gold",
+      "fa": "اونس طلا",
+      "ps": "اونس سره زر"
+    },
+    "minorUnits": 2,
+    "searchAliases": [
+      "pure gold",
+      "fine gold",
+      "طلای خالص",
+      "زر",
+      "خالص سره زر",
+      "oz",
+      "ozt",
+      "troy ounce",
+      "troy ounces",
+      "اونس تروا",
+      "اونس تروی",
+      "انس",
+      "ټرای اونس"
     ]
   },
   {
     "code": "AGM",
-    "symbol": "Ag mg",
+    "name": "Silver in milligrams",
+    "nameFa": "نقره به میلی‌گرام",
+    "namePs": "سپین زر په ملي ګرام",
+    "symbol": "Ag",
+    "unit": {
+      "en": "mg silver",
+      "fa": "\u200fmg نقره",
+      "ps": "\u200fmg سپین زر"
+    },
     "minorUnits": 2,
-    "name": "Fine silver (milligrams)",
-    "nameFa": "نقرهٔ خالص (میلی‌گرام)",
-    "namePs": "خالص سپین زر (ملي ګرام)",
     "searchAliases": [
-      "grams",
+      "pure silver",
+      "fine silver",
+      "نقرهٔ خالص",
+      "سیم",
+      "خالص سپین زر",
       "mg",
       "milligram",
       "g",
+      "gram",
+      "grams",
+      "mithqal",
+      "tola",
       "عیار",
       "گرام",
+      "گرم",
+      "ملی گرام",
+      "ملی‌گرام",
+      "مثقال",
+      "توله",
+      "سوت",
       "ګرام",
-      "silver grams"
+      "تولې"
+    ]
+  },
+  {
+    "code": "XAG",
+    "name": "Silver in ounces",
+    "nameFa": "نقره به اونس",
+    "namePs": "سپین زر په اونس",
+    "symbol": "Ag",
+    "unit": {
+      "en": "oz silver",
+      "fa": "اونس نقره",
+      "ps": "اونس سپین زر"
+    },
+    "minorUnits": 2,
+    "searchAliases": [
+      "pure silver",
+      "fine silver",
+      "نقرهٔ خالص",
+      "سیم",
+      "خالص سپین زر",
+      "oz",
+      "ozt",
+      "troy ounce",
+      "troy ounces",
+      "اونس تروا",
+      "اونس تروی",
+      "انس",
+      "ټرای اونس"
     ]
   },
   {
@@ -2791,9 +2859,22 @@ export function getCurrencyNameForLocale(code: string, locale: string): string {
   return language === "fa" ? currency.nameFa : language === "ps" ? currency.namePs : currency.name;
 }
 
+/** What people read after an amount: "mg gold", and for money its ISO code. */
+export function getCurrencyUnitForLocale(code: string, locale: string): string {
+  const unit = currenciesByCode.get(code)?.unit;
+  if (!unit) return code;
+  const language = locale.toLowerCase().split(/[-_]/)[0];
+  return language === "fa" ? unit.fa : language === "ps" ? unit.ps : unit.en;
+}
+
+/** The sign for a round badge or a stamp, without an amount: "؋", "$", "Au". */
+export function getCurrencySign(code: string): string {
+  return currenciesByCode.get(code)?.symbol ?? code;
+}
+
 function normalizeCurrencySearch(value: string): string {
   return value.normalize("NFD").replace(/\p{M}/gu, "")
-    .replace(/[يى]/g, "ی").replace(/ك/g, "ک").replace(/\u200c/g, " ")
+    .replace(/[يى]/g, "ی").replace(/ك/g, "ک").replace(/[\u200c\u200f]/g, " ")
     .toLowerCase().trim().replace(/\s+/g, " ");
 }
 
@@ -2805,7 +2886,7 @@ function getSearchIndex(): ReadonlyArray<{ currency: Currency; text: string }> {
     currency,
     text: normalizeCurrencySearch([
       currency.code, currency.name, currency.nameFa, currency.namePs,
-      currency.symbol, ...currency.searchAliases,
+      currency.symbol, ...Object.values(currency.unit ?? {}), ...currency.searchAliases,
     ].join(" ")),
   }));
 }

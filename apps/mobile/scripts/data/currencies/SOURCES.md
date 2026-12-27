@@ -36,13 +36,13 @@ precision. Its localized names, symbol and search aliases live in the generator.
 ## Gold and silver
 
 Gold (`XAU`) and silver (`XAG`) use troy ounces as specified in the pinned
-CLDR currency names. The generator includes the unit in all three languages
-and supplies the missing Pashto names. ISO lists their minor units as `N.A.`,
+CLDR currency names. The generator writes the names of all four metal units in
+three languages, and what stands after an amount (`unit`). ISO lists their minor units as `N.A.`,
 so Kaata records quantities to 0.01 troy ounce. Each metal has its own
 balance. Kaata does not apply market prices or convert quantities to cash.
 
-Kaata also defines two independent units, `AUM` (fine gold, Au mg) and
-`AGM` (fine silver, Ag mg). These are application codes, outside ISO 4217.
+Kaata also defines two independent units, `AUM` (fine gold, mg gold) and
+`AGM` (fine silver, mg silver). These are application codes, outside ISO 4217.
 One unit is one milligram of fine metal. This keeps the ledger's two decimal
 places and preserves a scale reading of 0.001 g. No saved ounce balance is
 converted or relabeled.
