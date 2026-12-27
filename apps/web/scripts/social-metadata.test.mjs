@@ -103,14 +103,17 @@ test("every public page is written in the language of its address", () => {
   const share = evaluate("../src/lib/share-image.ts", {});
   // Exercise the prerender step in memory. The marketing tests cover the page body.
   evaluate("../src/prerender.tsx", {
+    "node:crypto": require("node:crypto"),
     "node:fs": {
-      readFileSync: () => html,
+      readFileSync: (file) => (file.endsWith(".json") ? "{}" : html),
       mkdirSync() {},
+      rmSync() {},
       writeFileSync: (file, content) => documents.set(file, content),
     },
     "react/jsx-runtime": { jsx: () => null },
     "react-dom/server": { renderToStaticMarkup: () => "" },
     "react-router-dom": {},
+    "./app-files": { appFiles: () => [] },
     "./lib/appearance": { appearanceScript: "look()" },
     "./lib/i18n": i18n,
     "./lib/language": language,
@@ -130,6 +133,7 @@ test("every public page is written in the language of its address", () => {
 
   // Only the web app can be dark, so only its page decides that before it is drawn.
   for (const [file, content] of documents) {
+    if (!file.endsWith(".html")) continue;
     const head = content.slice(0, content.indexOf("</head>"));
     assert.equal(head.includes("<script>look()</script>"), file === "dist/_workspace.html", file);
   }
