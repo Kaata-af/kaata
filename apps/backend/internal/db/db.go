@@ -3,12 +3,14 @@ package db
 import (
 	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -108,24 +110,56 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 			return fmt.Errorf("read migration %s: %w", f, err)
 		}
 
-		tx, err := pool.Begin(ctx)
-		if err != nil {
-			return fmt.Errorf("begin tx for %s: %w", f, err)
-		}
-		if _, err := tx.Exec(ctx, string(body)); err != nil {
-			_ = tx.Rollback(ctx)
-			return fmt.Errorf("apply migration %s: %w", f, err)
-		}
-		if _, err := tx.Exec(ctx,
-			"INSERT INTO schema_migrations(name) VALUES ($1)", f,
-		); err != nil {
-			_ = tx.Rollback(ctx)
-			return fmt.Errorf("record migration %s: %w", f, err)
-		}
-		if err := tx.Commit(ctx); err != nil {
-			return fmt.Errorf("commit migration %s: %w", f, err)
+		for attempt := 0; ; attempt++ {
+			err := applyMigration(ctx, pool, f, string(body))
+			if err == nil {
+				break
+			}
+			var pgErr *pgconn.PgError
+			if !shortLockMigration(f) || attempt >= 7 || !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
+				return err
+			}
+			// The failed transaction has released its locks. Leave time
+			// for the existing service to finish requests before trying again.
+			timer := time.NewTimer(time.Second)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
 		}
 		fmt.Printf("applied migration: %s\n", f)
+	}
+	return nil
+}
+
+func shortLockMigration(name string) bool {
+	switch name {
+	case "159_tab_corrections.sql", "160_shared_customer_list_preferences.sql",
+		"161_inventory_adjustment_undo.sql", "162_live_links.sql", "163_tab_direct_changes.sql",
+		"164_inventory_adjustment_undo_registry.sql", "165_bill_replacements.sql", "166_living_bill_replacements.sql",
+		"167_bill_replacement_refusals.sql", "168_private_invitation_entries.sql":
+		return true
+	default:
+		return false
+	}
+}
+
+func applyMigration(ctx context.Context, pool *pgxpool.Pool, name, body string) error {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin tx for %s: %w", name, err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, body); err != nil {
+		return fmt.Errorf("apply migration %s: %w", name, err)
+	}
+	if _, err := tx.Exec(ctx, "INSERT INTO schema_migrations(name) VALUES ($1)", name); err != nil {
+		return fmt.Errorf("record migration %s: %w", name, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit migration %s: %w", name, err)
 	}
 	return nil
 }
