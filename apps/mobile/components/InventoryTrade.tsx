@@ -88,6 +88,7 @@ export function InventoryTrade({ product, inventory, kind, close }: Props) {
   const [error, setError] = useState("");
   const pending = useRef<Question | null>(null);
   const writing = useRef(false);
+  const typingDate = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -144,6 +145,10 @@ export function InventoryTrade({ product, inventory, kind, close }: Props) {
   };
   const review = () => {
     if (busy || !mounted.current || blocked() || draft !== latest.current.draft) return;
+    if (typingDate.current) {
+      Keyboard.dismiss();
+      return setError(t("person.date.typeFinish"));
+    }
     if (!result.input) {
       setError(result.error === "textLimit" ? tx.textLimit : stock[result.error]);
       return;
@@ -303,6 +308,10 @@ export function InventoryTrade({ product, inventory, kind, close }: Props) {
                       onChange={(value) => {
                         update({ date: transactionDay(value) });
                         setDateOpen(false);
+                      }}
+                      onTyping={(typing) => {
+                        typingDate.current = typing;
+                        if (!typing) setError("");
                       }}
                     />
                   )}

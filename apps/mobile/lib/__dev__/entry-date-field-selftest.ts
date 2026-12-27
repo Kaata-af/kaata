@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import type { Calendar } from "../calendar";
-import { withEntryDay } from "../entry-date";
+import { isValidEntryDate, withEntryDay } from "../entry-date";
 import { faDigits, formatCalendarDate } from "../jalali";
 import { compileUI, flattenStyle, jsx, nodes, uiHooks } from "./ui-fixture";
 
@@ -32,6 +32,7 @@ for (const calendar of ["gregorian", "jalali", "qamari"] as Calendar[])
         disabled = false,
         blocked = false,
         reducedMotion = false;
+      let keyboardClosed = 0;
       const events: string[] = [],
         opened: any[] = [],
         dismissed: string[] = [];
@@ -57,6 +58,7 @@ for (const calendar of ["gregorian", "jalali", "qamari"] as Calendar[])
           react: hooks.react,
           "react/jsx-runtime": { jsx, jsxs: jsx },
           "react-native": {
+            Keyboard: { dismiss: () => keyboardClosed++ },
             Platform: { OS: os },
             Pressable: "Pressable",
             Text: "Text",
@@ -227,7 +229,8 @@ for (const calendar of ["gregorian", "jalali", "qamari"] as Calendar[])
       assert.equal(nodes(initialPopup).filter((node) => node.type === "ScrollView").length, 1);
       assert.equal(initialGrid.props.calendar, calendar);
       assert.equal(initialGrid.props.isRTL, locale !== "en");
-      assert.equal(initialGrid.props.minimum, undefined);
+      assert.equal(initialGrid.props.minimum, new Date(1970, 0, 2).getTime());
+      assert.ok(isValidEntryDate(withEntryDay(now, initialGrid.props.minimum)));
       reducedMotion = true;
       render();
       assert.equal(popup().props.animationType, "none");
@@ -304,6 +307,11 @@ for (const calendar of ["gregorian", "jalali", "qamari"] as Calendar[])
       const oldGrid = grid(),
         oldTime = timeCallback(),
         beforeDone = value;
+      grid().props.onTyping(true);
+      control(words["common.done"]).props.onPress();
+      assert.equal(keyboardClosed, 1);
+      assert.equal(expanded, true, "Done waits for a date that is still being typed");
+      grid().props.onTyping(false);
       control(words["common.done"]).props.onPress();
       assert.equal(expanded, false);
       assert.equal(value, beforeDone);

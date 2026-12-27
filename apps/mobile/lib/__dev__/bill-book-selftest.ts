@@ -742,6 +742,23 @@ async function editorTest(
     get(fixed(c.amount, "AFN")).onChangeText("10");
     render();
     assert.equal(get(fixed(c.advance, "AFN")).value, "10");
+    editorNodes()
+      .find(
+        (n) =>
+          n.props.accessibilityState?.expanded === false &&
+          nodes(n).some((icon) => icon.props.name === "calendar-outline"),
+      )!
+      .props.onPress();
+    render();
+    const day = get("CalendarDayPicker");
+    day.onTyping(true);
+    await get(c.save).onPress();
+    render();
+    assert.equal(saved.length, 0, "Save waits for a date that is still being typed");
+    assert.ok(has("person.date.typeFinish"));
+    day.onTyping(false);
+    render();
+    assert.ok(!has("person.date.typeFinish"));
     const submit = get(c.save).onPress();
     wait.resolve(row.id);
     await submit;
@@ -2072,11 +2089,19 @@ async function inventoryNavigationTest() {
     .find((n) => n.props.icon === "calendar-outline")!
     .props.onPress();
   render();
+  const save = () =>
+    nodes(hooks.tree)
+      .find((n) => n.props.label === "entry.save")!
+      .props.onPress();
+  find("CalendarDayPicker")!.onTyping(true);
+  await save();
+  render();
+  assert.deepEqual(adjustments, [], "Save waits for a date that is still being typed");
+  assert.ok(nodes(hooks.tree).some((n) => n.props.children === "person.date.typeFinish"));
+  find("CalendarDayPicker")!.onTyping(false);
   find("CalendarDayPicker")!.onChange(new Date(2026, 1, 10, 16).getTime());
   render();
-  await nodes(hooks.tree)
-    .find((n) => n.props.label === "entry.save")!
-    .props.onPress();
+  await save();
   render();
   assert.deepEqual(adjustments, [
     { product_id: product.id, delta_milli: 1500, note: "Stock count", date: "2026-02-10" },

@@ -48,7 +48,8 @@ async function editorTests() {
     saves: any[] = [];
   let platform = "android",
     busy = false,
-    calendar = "gregorian";
+    calendar = "gregorian",
+    keyboardClosed = 0;
   const { ReminderEditor } = compileUI("../../components/ReminderEditor", {
     "react/jsx-runtime": jsxRuntime,
     react: hooks.react,
@@ -65,6 +66,7 @@ async function editorTests() {
     },
     "react-native": {
       ...primitives,
+      Keyboard: { dismiss: () => keyboardClosed++ },
       Platform: {
         get OS() {
           return platform;
@@ -159,6 +161,14 @@ async function editorTests() {
   assert.equal(find(hooks.tree, "Picker"), undefined);
   const grid = find(hooks.tree, "CalendarDayPicker");
   assert.equal(grid.props.calendar, "jalali");
+  const beforeTyping = saves.length;
+  grid.props.onTyping(true);
+  for (const button of ["entry.save", "common.done"]) label(hooks.tree, button).props.onPress();
+  render();
+  assert.equal(saves.length, beforeTyping, "Save waits for a date that is still being typed");
+  assert.ok(find(hooks.tree, "CalendarDayPicker"), "and Done too");
+  assert.equal(keyboardClosed, 2);
+  grid.props.onTyping(false);
   grid.props.onChange(new Date(2027, 1, 10).getTime());
   render();
   label(hooks.tree, "entry.save").props.onPress();

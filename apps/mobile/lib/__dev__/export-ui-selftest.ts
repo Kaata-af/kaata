@@ -134,6 +134,14 @@ for (const locale of ["en", "fa", "ps"] as LocaleCode[]) {
 
   tap(copy.tExport("custom"));
   const picker = () => nodes(hooks.tree).find((n) => n.type === "CalendarDayPicker")!;
+  for (const typing of [true, false]) {
+    picker().props.onTyping(typing);
+    render();
+    assert.ok(
+      [action(0), action(1)].every((button) => button.disabled === typing),
+      "No export while a date is still being typed",
+    );
+  }
   picker().props.onChange(new Date(2026, 4, 12).getTime());
   render();
   picker().props.onChange(new Date(2026, 4, 11).getTime());

@@ -1293,6 +1293,7 @@ function Adjust({
   const [initialDay] = useState(() => Date.now());
   const [day, setDay] = useState(initialDay);
   const [showCalendar, setShowCalendar] = useState(false);
+  const typingDate = useRef(false);
   const [quantity, setQuantity] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false),
@@ -1311,6 +1312,10 @@ function Adjust({
   const after = product.on_hand_milli + delta;
   const save = async () => {
     if (!inventory.canManage || saving.current || product.archived) return;
+    if (typingDate.current) {
+      Keyboard.dismiss();
+      return setError(t("person.date.typeFinish"));
+    }
     if (!qty) return setError(copy.invalidQty);
     if (!reason.trim() || Array.from(reason.trim()).length > 250) return setError(copy.needReason);
     saving.current = true;
@@ -1415,6 +1420,10 @@ function Adjust({
                 onChange={(value) => {
                   setDay(value);
                   setShowCalendar(false);
+                }}
+                onTyping={(typing) => {
+                  typingDate.current = typing;
+                  if (!typing) setError("");
                 }}
               />
             )}

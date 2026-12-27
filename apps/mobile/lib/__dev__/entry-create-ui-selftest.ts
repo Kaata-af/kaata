@@ -1026,6 +1026,16 @@ async function main() {
     assert.equal(editors().length, 1, "A schedule that is on never hides");
     assert.ok(editors()[0].props.value);
     assert.equal(f.button().props.label, recurringCopy.en.saveSchedule);
+    editors()[0].props.onTyping(true);
+    await f.button().props.onPress();
+    f.render();
+    const waiting = () =>
+      nodes(f.hooks.tree).some((node) => node.props.children === "person.date.typeFinish");
+    assert.equal(f.schedules.length, 0, "Save waits for a date that is still being typed");
+    assert.ok(waiting());
+    editors()[0].props.onTyping(false);
+    f.render();
+    assert.ok(!waiting());
     await f.button().props.onPress();
     assert.equal(f.writes.length, 0, "enabling Repeat saves a plan without recording a tally");
     assert.equal(f.schedules.length, 1);

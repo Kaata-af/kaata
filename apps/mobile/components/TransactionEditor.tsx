@@ -111,6 +111,12 @@ export function TransactionEditor(props: {
   const [busy, setBusy] = useState(false),
     writing = useRef(false);
   const [error, setError] = useState("");
+  // Dates that are typed but not chosen yet.
+  const typing = useRef({ day: false, repeat: false });
+  const onTyping = (field: "day" | "repeat") => (value: boolean) => {
+    typing.current[field] = value;
+    if (!value) setError("");
+  };
   const review = !!original && needsReview(original);
   const removed = !!original?.server?.deleted;
   const editable = original ? book.canEdit && !original.deleted && !removed : book.canCreate;
@@ -248,7 +254,8 @@ export function TransactionEditor(props: {
     label: recurring ? repeat.saveSchedule : original ? t("entry.saveChanges") : t("entry.save"),
     onPress: () => {
       Keyboard.dismiss();
-      if (review && original.server) ask("save");
+      if (typing.current.day || typing.current.repeat) setError(t("person.date.typeFinish"));
+      else if (review && original.server) ask("save");
       else void apply("save");
     },
   } : undefined;
@@ -457,6 +464,7 @@ export function TransactionEditor(props: {
                           setDay(transactionDay(value));
                           setCalendarOpen(false);
                         }}
+                        onTyping={onTyping("day")}
                       />
                     )}
                   </View>
@@ -501,6 +509,7 @@ export function TransactionEditor(props: {
                     onChange={setRecurring}
                     disabled={busy}
                     defaultStartDate={day >= transactionDay(Date.now()) ? day : transactionDay(Date.now())}
+                    onTyping={onTyping("repeat")}
                   />
                 )}
               </>

@@ -272,6 +272,7 @@ export default function EntryFormScreen({
   }, [amount, personId, type, currency, editingEntry?.id]);
   const [saveError, setSaveError] = useState<string | null>(null);
   const saveErrorRef = useRef(saveError);
+  const typingRepeat = useRef(false);
   saveErrorRef.current = saveError;
   const amountRef = useRef<TextInputInstance>(null);
   const noteRef = useRef<TextInputInstance>(null);
@@ -691,6 +692,11 @@ export default function EntryFormScreen({
       !isCurrent(renderAttempt)
     )
       return;
+    if (typingRepeat.current) {
+      Keyboard.dismiss();
+      setSaveError(t("person.date.typeFinish"));
+      return;
+    }
     // Evaluate the latest key synchronously. A pending operator or bad result
     // must never save the previous valid preview, even before React repaints.
     const expression = calculationRef.current.expression;
@@ -1297,6 +1303,10 @@ export default function EntryFormScreen({
       onChange={setRecurring}
       disabled={busy || mediaBusy}
       defaultStartDate={localRecurringDate()}
+      onTyping={(typing) => {
+        typingRepeat.current = typing;
+        if (!typing) setSaveError(null);
+      }}
     />
   );
   return (

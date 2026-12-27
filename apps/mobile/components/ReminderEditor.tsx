@@ -1,7 +1,7 @@
 import DateTimePicker, { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { Button } from "./Button";
 import { CalendarDayPicker } from "./CalendarDayPicker";
 import { useCalendar } from "../lib/calendar";
@@ -67,6 +67,9 @@ export function ReminderEditor({
     androidMode = useRef<"date" | "time" | null>(null);
   const focused = useRef(false),
     busyRef = useRef(busy);
+  // A date that is typed but not chosen yet. Without the keyboard it is chosen,
+  // or the field says why not.
+  const typing = useRef(false);
   busyRef.current = busy;
   useFocusEffect(
     useCallback(() => {
@@ -267,6 +270,9 @@ export function ReminderEditor({
             isRTL={rtl}
             minimum={Date.now()}
             disabled={busy}
+            onTyping={(value) => {
+              typing.current = value;
+            }}
             onChange={(day) => {
               if (busyRef.current || !mounted.current || !focused.current) return;
               setWhen((previous) => {
@@ -279,7 +285,10 @@ export function ReminderEditor({
           <Button
             variant="secondary"
             label={t("common.done")}
-            onPress={() => setPicker(null)}
+            onPress={() => {
+              if (typing.current) Keyboard.dismiss();
+              else setPicker(null);
+            }}
             disabled={busy}
           />
         </View>
@@ -329,7 +338,8 @@ export function ReminderEditor({
         <Button
           label={oneOffAction ?? t("entry.save")}
           onPress={() => {
-            if (valid) onSave(schedule);
+            if (typing.current) Keyboard.dismiss();
+            else if (valid) onSave(schedule);
           }}
           loading={busy}
           disabled={busy || !valid}

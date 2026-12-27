@@ -37,6 +37,7 @@ export function TransactionDates({
   const [anchor, setAnchor] = useState(Date.now);
   const [first, setFirst] = useState<number | null>(null);
   const [last, setLast] = useState<number | null>(null);
+  const [typing, setTyping] = useState(false);
   const custom = typeof value === "object";
   const label = (range: TallyDateRange) => formatDateRangeLabel(range, getLocale(), calendar);
   const draft = first === null ? null : dateRangeBetween(first, last ?? first);
@@ -107,10 +108,11 @@ export function TransactionDates({
                 setLast(null);
               } else setLast(day);
             }}
+            onTyping={setTyping}
           />
           <Button
             label={t("person.date.apply")}
-            disabled={!draft || last === null}
+            disabled={!draft || last === null || typing}
             fullWidth
             onPress={() => {
               if (draft && last !== null) {

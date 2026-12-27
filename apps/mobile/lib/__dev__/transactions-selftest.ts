@@ -526,6 +526,14 @@ async function checkTransactionEditors() {
         assert.equal(fields[2].props.value, options.original.note);
         datePicker.props.onPress();
         render();
+        one("Calendar").onTyping(true);
+        one("Button").onPress();
+        render();
+        assert.equal(saved.length, 0, "Save waits for a date that is still being typed");
+        assert.ok(
+          nodes(hooks.tree).some((node) => node.props.children === "person.date.typeFinish"),
+        );
+        one("Calendar").onTyping(false);
         one("Calendar").onChange(transactionTime("2024-03-01"));
       }
     }

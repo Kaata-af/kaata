@@ -64,7 +64,7 @@ import {
   type HawalaAccount,
   type HawalaReview,
 } from "../lib/hawalas";
-import { getLocale } from "../lib/i18n";
+import { getLocale, t } from "../lib/i18n";
 import { toMinorUnits } from "../lib/money";
 import { isMetal } from "../lib/receipt-method";
 import { PHONE_SEARCH_MIN_DIGITS, searchContacts, searchPeople } from "../lib/search";
@@ -195,6 +195,7 @@ export function HawalaSheet({
   const [load, setLoad] = useState(0);
   const mounted = useRef(true);
   const writing = useRef(false);
+  const typingDate = useRef(false);
   const pending = useRef<Awaited<ReturnType<typeof prepareHawala>> | null>(null);
   const callbacks = useRef({ isCurrent: current, onRefresh });
   callbacks.current = { isCurrent: current, onRefresh };
@@ -411,6 +412,7 @@ export function HawalaSheet({
   async function submit() {
     if (!live() || writing.current || saved || (!currencies && !cancel) || stale || revoked) return;
     Keyboard.dismiss();
+    if (typingDate.current) return setError(t("person.date.typeFinish"));
     setWriting(true);
     setError("");
     try {
@@ -1190,6 +1192,10 @@ export function HawalaSheet({
                     onChange={(day) => {
                       update({ occurred_at_ms: withEntryDay(draft.occurred_at_ms, day) });
                       setDateOpen(false);
+                    }}
+                    onTyping={(typing) => {
+                      typingDate.current = typing;
+                      if (!typing) setError("");
                     }}
                   />
                 )}

@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import type { Calendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
@@ -34,6 +34,9 @@ export function CalendarDayPicker(props: {
   disabled?: boolean;
   /** The start of the chosen local day. */
   onChange: (day: number) => void;
+  /** True while a typed date is not chosen yet. Save and Done wait for it, or
+   *  they would quietly keep the old day. */
+  onTyping?: (typing: boolean) => void;
 }) {
   const primary = usePrimary();
   const locale = getLocale();
@@ -61,6 +64,14 @@ export function CalendarDayPicker(props: {
     setTyped(null);
     setProblem(null);
   }, [props.value, props.calendar]);
+  const typing = !!typed;
+  const tell = useRef(props.onTyping);
+  tell.current = props.onTyping;
+  useEffect(() => {
+    if (!typing) return;
+    tell.current?.(true);
+    return () => tell.current?.(false);
+  }, [typing]);
   const example = ltrIsolate(digits(typedDate(today, props.calendar)));
   const choose = (text: string) => {
     const day = parseTypedDate(text, props.calendar);
@@ -178,7 +189,12 @@ export function CalendarDayPicker(props: {
                 accessibilityLabel={label(day)}
                 accessibilityState={{ selected, disabled: unavailable || disabled }}
                 disabled={unavailable || disabled}
-                onPress={() => props.onChange(day)}
+                onPress={() => {
+                  // Tapping the day that is chosen already also drops what was typed.
+                  setTyped(null);
+                  setProblem(null);
+                  props.onChange(day);
+                }}
               >
                 <Text style={[styles.dayText, selected && { color: colors.textInverted }]}>
                   {locale !== "en" ? faDigits(number) : number}

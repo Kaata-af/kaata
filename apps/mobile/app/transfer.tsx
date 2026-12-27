@@ -126,6 +126,7 @@ function CustomerTransfer() {
   const focused = useRef(false);
   const generation = useRef(0);
   const writing = useRef(false);
+  const typingDate = useRef(false);
   const savedWhileAway = useRef(false);
   const [busy, setBusy] = useState(false);
   const [book, setBook] = useState<Book | null>(null);
@@ -283,6 +284,7 @@ function CustomerTransfer() {
   async function submit() {
     if (!book || !vault || writing.current || !current()) return;
     Keyboard.dismiss();
+    if (typingDate.current) return setError(t("person.date.typeFinish"));
     if (!source || !destination) return setError(copy.shared);
     if (!conversion && source.id === destination.id) return setError(copy.sameCustomer);
     if (!sent || !received) return setError(t("entry.invalidAmount"));
@@ -750,6 +752,10 @@ function CustomerTransfer() {
                       onChange={(value) => {
                         setDay(value);
                         setCalendarOpen(false);
+                      }}
+                      onTyping={(typing) => {
+                        typingDate.current = typing;
+                        if (!typing) setError("");
                       }}
                     />
                   )}

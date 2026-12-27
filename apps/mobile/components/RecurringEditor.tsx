@@ -106,11 +106,14 @@ export function RecurringEditor({
   onChange,
   disabled = false,
   defaultStartDate,
+  onTyping,
 }: {
   value: RecurringDraft | null;
   onChange: (value: RecurringDraft | null) => void;
   disabled?: boolean;
   defaultStartDate: string;
+  /** True while a typed date is not chosen yet. */
+  onTyping?: (typing: boolean) => void;
 }) {
   const rtl = useIsRTL();
   const dir = textDir(rtl);
@@ -239,6 +242,7 @@ export function RecurringEditor({
               isRTL={rtl}
               disabled={disabled}
               minimum={dateTime(today)}
+              onTyping={onTyping}
               onChange={(ms) => {
                 const startDate = localRecurringDate(new Date(ms));
                 if (!isRecurringDate(startDate) || startDate < localRecurringDate() || disabled)

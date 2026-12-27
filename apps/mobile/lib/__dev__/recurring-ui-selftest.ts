@@ -61,6 +61,7 @@ function checkEditor() {
       "./OptionSheet": { OptionSheet: "OptionSheet" },
     },
   );
+  const onTyping = () => {};
   const render = () =>
     hooks.render(() =>
       RecurringEditor({
@@ -69,6 +70,7 @@ function checkEditor() {
         onChange: (next: RecurringDraft | null) => {
           value = next;
         },
+        onTyping,
       }),
     );
   const find = (type: string, key: string, expected: unknown) =>
@@ -118,6 +120,7 @@ function checkEditor() {
   render();
   const calendar = find("Calendar", "calendar", "gregorian")!;
   assert.equal(calendar.props.minimum, today.getTime());
+  assert.equal(calendar.props.onTyping, onTyping, "Save hears about a half typed date");
   calendar.props.onChange(yesterday.getTime());
   render();
   assert.equal(recurringDraftProblem(value), "customDatesRequired");

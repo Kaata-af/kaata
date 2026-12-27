@@ -155,6 +155,7 @@ export function BillEditor({
     return pricedBillDraft(from, board.current);
   };
   const [showCalendar, setShowCalendar] = useState(false);
+  const typingDate = useRef(false);
   const [saving, setSaving] = useState(false);
   const busy = saving || media.busy;
   const [error, setError] = useState("");
@@ -295,6 +296,7 @@ export function BillEditor({
   async function save() {
     if (!latest.current || writing.current || media.busy || !mounted.current || !focused) return;
     Keyboard.dismiss();
+    if (typingDate.current) return setError(t("person.date.typeFinish"));
 
     const priced = pricing(latest.current);
     if (billRateCurrencies(priced).some((code) => badRate(priced.rates?.[code]))) {
@@ -483,6 +485,10 @@ export function BillEditor({
                   onChange={(value) => {
                     update({ date: transactionDay(value) });
                     setShowCalendar(false);
+                  }}
+                  onTyping={(typing) => {
+                    typingDate.current = typing;
+                    if (!typing) setError("");
                   }}
                 />
               )}

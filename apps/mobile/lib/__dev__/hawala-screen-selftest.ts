@@ -234,6 +234,13 @@ function open({
       find("Field", label)!.onChangeText(value);
       await wait(0);
     },
+    calendar: async () => {
+      nodes(ui.tree)
+        .find((n) => n.props.icon === "calendar-outline")!
+        .props.onPress();
+      await wait(0);
+      return find("Calendar")!;
+    },
     rows: () => list()?.data as { id: string }[] | undefined,
     show: async (id: string) => {
       await until(() => list()?.data.some((row: { id: string }) => row.id === id), "row in list");
@@ -316,6 +323,27 @@ async function editOffline() {
     [...app.net.saved.values()].map(({ record }) => record.amount_minor),
     [75_00],
   );
+  app.stop();
+}
+
+async function typedDate() {
+  const app = open();
+  const row = await offlineHawala(app);
+  app.start();
+  app.line("offline");
+  await app.show(row.id);
+  await app.press(c.edit);
+  await until(() => app.find("Field", c.amount), "form");
+  const day = await app.calendar();
+  day.onTyping(true);
+  await app.press(c.review);
+  assert.ok(app.text("person.date.typeFinish"));
+  await wait(10);
+  assert.ok(!app.find("Button", c.confirm), "Half a typed date is not reviewed");
+  day.onTyping(false);
+  await app.press(c.review);
+  await until(() => app.find("Button", c.confirm), "review");
+  assert.ok(!app.text("person.date.typeFinish"));
   app.stop();
 }
 
@@ -456,6 +484,7 @@ async function main() {
     recordAgainFromTally: () => recordAgain(true, false),
     recordAgainFromTallyRefused: () => recordAgain(true, true),
     editOffline,
+    typedDate,
     leaveEdit,
     correction,
     history,

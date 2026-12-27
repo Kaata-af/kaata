@@ -1,8 +1,8 @@
 import { ProtectedModal as Modal } from "./ProtectedModal";
 import { Ionicons } from "@expo/vector-icons";
 import DateTimePicker, { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
-import { useEffect, useRef } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { getAppLockPrivacy, useAppLockPrivacy } from "../lib/app-lock-privacy";
 import { useCalendar } from "../lib/calendar";
@@ -40,6 +40,8 @@ export function EntryDateField(props: {
   const generation = useRef(0);
   const timeRequest = useRef(0);
   const androidOpen = useRef(false);
+  const typing = useRef(false);
+  const [round, setRound] = useState(0);
   const dismissTime = () => {
     timeRequest.current++;
     if (androidOpen.current) {
@@ -103,6 +105,17 @@ export function EntryDateField(props: {
   const chooseDay = (day: number) => {
     if (!canChange() || !Number.isFinite(day)) return;
     latest.current.onChange(withEntryDay(latest.current.value, day));
+  };
+  const chooseToday = () => {
+    if (!canChange()) return;
+    chooseDay(Date.now());
+    // The calendar starts again: half a typed date is gone and this month shows.
+    setRound((count) => count + 1);
+  };
+  const done = () => {
+    // Without the keyboard a typed date is chosen, or the field says why not.
+    if (typing.current) Keyboard.dismiss();
+    else toggle();
   };
   const chooseTime = (selected: Date) => {
     if (!canChange() || !Number.isFinite(selected.getTime())) return;
@@ -203,11 +216,17 @@ export function EntryDateField(props: {
                 bounces={false}
               >
                 <CalendarDayPicker
+                  key={round}
                   value={props.value}
                   calendar={calendar}
                   isRTL={isRTL}
+                  // An entry can't be saved with an earlier date.
+                  minimum={new Date(1970, 0, 2).getTime()}
                   disabled={props.disabled}
                   onChange={chooseDay}
+                  onTyping={(value) => {
+                    typing.current = value;
+                  }}
                 />
                 <View style={styles.timeSection}>
                   <Text style={[styles.label, textDir(isRTL)]}>{timeLabel}</Text>
@@ -253,7 +272,7 @@ export function EntryDateField(props: {
                     accessibilityLabel={t("person.date.today")}
                     accessibilityState={{ disabled: !!props.disabled }}
                     disabled={props.disabled}
-                    onPress={() => chooseDay(Date.now())}
+                    onPress={chooseToday}
                     style={styles.action}
                   >
                     <Text style={[styles.actionText, primary.text]}>{t("person.date.today")}</Text>
@@ -263,7 +282,7 @@ export function EntryDateField(props: {
                     accessibilityLabel={t("common.done")}
                     accessibilityState={{ disabled: !!props.disabled }}
                     disabled={props.disabled}
-                    onPress={toggle}
+                    onPress={done}
                     style={styles.action}
                   >
                     <Text style={[styles.actionText, primary.text]}>{t("common.done")}</Text>

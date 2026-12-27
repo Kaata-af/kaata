@@ -65,9 +65,10 @@ export function CashExchangeEditor({
   const [draft, setDraft] = useState(start);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [confirm, setConfirm] = useState<"void" | "discard" | null>(null);
-  const [failure, setFailure] = useState(false);
+  const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
   const writing = useRef(false);
+  const typingDate = useRef(false);
   const canEdit = !original || !!original.canEditExchange;
   const dirty = draft !== start;
   const sent = parseAmountInput(draft.sent);
@@ -78,16 +79,17 @@ export function CashExchangeEditor({
 
   function update(change: Partial<typeof start>) {
     setDraft((current) => ({ ...current, ...change }));
-    setFailure(false);
+    setFailure("");
   }
 
   async function submit(action: "save" | "void" | "discard") {
     if (writing.current) return;
     if (action === "save" && (!canEdit || !valid)) return;
+    Keyboard.dismiss();
+    if (action === "save" && typingDate.current) return setFailure(t("person.date.typeFinish"));
     writing.current = true;
     setBusy(true);
-    setFailure(false);
-    Keyboard.dismiss();
+    setFailure("");
     try {
       if (action === "void") await voidExchange();
       else if (action === "discard") await discard();
@@ -106,7 +108,7 @@ export function CashExchangeEditor({
       }
       close();
     } catch {
-      setFailure(true);
+      setFailure(tx.saveFailed);
     } finally {
       setBusy(false);
       writing.current = false;
@@ -242,6 +244,10 @@ export function CashExchangeEditor({
                   update({ date: transactionDay(selected) });
                   setCalendarOpen(false);
                 }}
+                onTyping={(typing) => {
+                  typingDate.current = typing;
+                  if (!typing) setFailure("");
+                }}
               />
             )}
             <FormField
@@ -253,9 +259,9 @@ export function CashExchangeEditor({
               multiline
             />
             {original?.problem && <Text style={[s.hint, dir]}>{tx.reviewHint}</Text>}
-            {failure && (
+            {!!failure && (
               <Text accessibilityLiveRegion="polite" style={[s.error, dir]}>
-                {tx.saveFailed}
+                {failure}
               </Text>
             )}
             {confirm ? (

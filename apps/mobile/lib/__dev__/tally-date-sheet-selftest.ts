@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { compileUI, flattenStyle, jsx, nodes, uiHooks } from "./ui-fixture";
 import type { Calendar } from "../calendar";
 import { faDigits, formatCalendarDate } from "../jalali";
@@ -514,6 +516,7 @@ for (const calendar of ["gregorian", "jalali", "qamari"] as Calendar[])
   for (const locale of ["en", "fa", "ps"] as const) {
     const hooks = uiHooks();
     const picks: number[] = [];
+    const typing: boolean[] = [];
     let value = now;
     const { CalendarDayPicker } = compileUI(
       "../../components/CalendarDayPicker",
@@ -564,6 +567,7 @@ for (const calendar of ["gregorian", "jalali", "qamari"] as Calendar[])
             picks.push(day);
             value = day;
           },
+          onTyping: (unfinished: boolean) => typing.push(unfinished),
         }),
       );
     render();
@@ -652,10 +656,13 @@ for (const calendar of ["gregorian", "jalali", "qamari"] as Calendar[])
       "and says that numbers are missing",
     );
     assert.equal(alert(), undefined);
+    assert.deepEqual(typing, [true], "the form hears that the date is unfinished");
     input().onBlur();
     render();
     assert.ok(String(alert()).startsWith("person.date.typeInvalid"));
+    assert.deepEqual(typing, [true], "a wrong date is unfinished too");
     enter(keys);
+    assert.deepEqual(typing, [true, false]);
     assert.deepEqual(picks, [far], "the last digit chooses the day");
     assert.equal(alert(), undefined);
     assert.equal(input().value, shown(far));
@@ -669,12 +676,41 @@ for (const calendar of ["gregorian", "jalali", "qamari"] as Calendar[])
     enter("99999999");
     assert.ok(String(alert()).startsWith("person.date.typeInvalid"));
     assert.deepEqual(picks, [far]);
+    typing.length = 0;
+    dayButtons()
+      .find((n: any) => n.props.accessibilityState.selected)!
+      .props.onPress();
+    render();
+    assert.equal(input().value, shown(far), "tapping the chosen day drops what was typed");
+    assert.equal(alert(), undefined);
+    assert.deepEqual(typing, [false]);
     enter("");
     input().onBlur();
     render();
     assert.equal(input().value, shown(far), "an empty field goes back to the chosen day");
+    assert.deepEqual(typing, [false]);
+    enter(keys.slice(0, 4));
     hooks.unmount();
+    assert.deepEqual(typing, [false, true, false], "a closed calendar holds nothing back");
   }
+// Save, Apply and Done must know about a half typed date. The cash book has
+// none of them: it opens the chosen day at once.
+let forms = 0;
+for (const folder of ["components", "app"])
+  for (const file of readdirSync(join(__dirname, "../..", folder), { recursive: true }).map(
+    String,
+  )) {
+    if (!file.endsWith(".tsx") || file === "CashBookPage.tsx") continue;
+    const code = readFileSync(join(__dirname, "../..", folder, file), "utf8");
+    const calendars = code.match(/<(CalendarDayPicker|RecurringEditor)\b/g)?.length ?? 0;
+    forms += calendars;
+    assert.equal(
+      code.match(/onTyping=\{/g)?.length ?? 0,
+      calendars,
+      `${file} ignores a date that is still being typed`,
+    );
+  }
+assert.ok(forms >= 14, "the forms are found");
 console.log(
   "PASS: real date/time sheet, presets, inclusive boundaries, validation/reopen, request-keyed iOS wheels, retryable Android errors and stale native callbacks in EN/FA/PS across all three calendars",
 );

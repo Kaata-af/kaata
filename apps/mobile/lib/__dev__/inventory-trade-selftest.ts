@@ -184,6 +184,12 @@ async function main() {
   sell.one("Pressable")!.onPress();
   sell.render();
   const picker = sell.one("CalendarDayPicker")!;
+  picker.onTyping(true);
+  sell.one("Button")!.onPress();
+  sell.render();
+  assert.ok(!sell.one("ConfirmDialog")!.visible, "Half a typed date is not reviewed");
+  assert.ok(sell.text().includes("person.date.typeFinish"));
+  picker.onTyping(false);
   const businessDate = new Date(2026, 1, 1, 23, 30).getTime();
   picker.onChange(businessDate);
   sell.render();

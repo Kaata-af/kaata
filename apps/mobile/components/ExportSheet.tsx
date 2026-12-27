@@ -35,6 +35,8 @@ export function ExportSheet(props: {
   const [first, setFirst] = useState(() => localDayStart(Date.now()));
   const [last, setLast] = useState(() => localDayStart(Date.now()));
   const [dateField, setDateField] = useState<"first" | "last" | null>(null);
+  // A typed date that is not chosen yet: the export would use the old one.
+  const [typing, setTyping] = useState(false);
   const [more, setMore] = useState(false);
   const [detailed, setDetailed] = useState(false);
   const [includeNotes, setIncludeNotes] = useState(false);
@@ -114,13 +116,13 @@ export function ExportSheet(props: {
         {
           label: t(format === "pdf" ? "export.action.sharePdf" : "export.action.shareCsv"),
           icon: "share-outline",
-          disabled: invalid,
+          disabled: invalid || typing,
           onPress: () => send("share"),
         },
         {
           label: t(format === "pdf" ? "export.action.savePdf" : "export.action.saveCsv"),
           icon: "download-outline",
-          disabled: invalid,
+          disabled: invalid || typing,
           onPress: () => send("save"),
         },
       ]}
@@ -170,6 +172,7 @@ export function ExportSheet(props: {
             </View>
             {dateField ? (
               <CalendarDayPicker
+                key={dateField}
                 value={dateField === "first" ? first : last}
                 calendar={calendar}
                 isRTL={isRTL}
@@ -183,6 +186,7 @@ export function ExportSheet(props: {
                     setDateField(null);
                   }
                 }}
+                onTyping={setTyping}
               />
             ) : null}
           </>

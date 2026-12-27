@@ -434,6 +434,17 @@ async function main() {
   await f.ready();
   f.select();
   f.enter("1");
+  nodes(f.hooks.tree)
+    .find((n) => n.props.accessibilityState?.expanded === false)!
+    .props.onPress();
+  f.render();
+  const day = f.get("Calendar");
+  day.onTyping(true);
+  await f.get("Button").onPress();
+  await f.flush();
+  assert.equal(f.get("Button").label, f.copy.review, "Half a typed date is not reviewed");
+  assert.ok(f.text().includes("person.date.typeFinish"));
+  day.onTyping(false);
   await f.review();
   f.state.accounts[1].balances.USD = 3;
   await f.get("Button").onPress();
