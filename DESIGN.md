@@ -108,3 +108,15 @@ The workspace follows dub.co's layout and finish in Kaata's neutral colors. Use 
 - **Cash book:** one day and one currency at a time. Cash in and cash out sit on the graph paper with the expected cash beside them. Sales and profit get a card of their own. Entries outside the total wait behind a single amber line. `OtherCurrencies` names the currencies that aren't on screen, so a day never looks empty by mistake.
 - **Point of sale:** products are tiles and the cart stays beside them. Below 760 px the cart becomes a button that opens it as a dialog, or as a sheet on a phone. A chosen tile gets a black outline and its quantity. Ask for an exchange rate once, as the price of the dearer currency. `RateField.tsx` does this for the cart and for every other form with products.
 - **Money:** green comes toward the shopkeeper and rose goes away, always with a label or an arrow. Use the `--collect-*` and `--pay-*` steps in `apps/web/src/globals.css`. Both scales share the same lightness, so they read as a pair. Keep the graph paper (`.money-paper`) for a page's main figures: green, rose, a lighter shade for their difference, and gray for figures without a side. A few squares light up when the currency changes (`PaperWave.tsx`), and digits turn like a counter (`RollingNumber.tsx`). An amount never breaks in the middle: `CardAmount` makes a long one smaller to fit its card. Check new layouts with billions, which are normal in Iranian rial. **I received** and **I gave** are pale buttons with a solid round arrow. Stock movements and payment methods stay neutral.
+
+## The bill a customer opens
+
+The link in a WhatsApp message opens one bill, `kaata.af/v3/<token>`. The backend draws it, and the website has a copy that also shows a bill before it is sent from the web app. Both use one stylesheet (see "The bill's look" in `CLAUDE.md`). A bill is always light, also inside the dark web app, and uses Vazirmatn in every language.
+
+- **Order:** who the bill is from and its date, one statement for each currency, then the tallies with the newest first.
+- **Statement:** what is left sits on the lighter graph paper of its side. Below it are both sides, each with its count: rose for what the shop gave, which Dari calls **طلب**, and green for what it received. A settled bill in one currency is a confirmation with a green tick. In a bill of several currencies a settled one is a gray statement of zero.
+- **Amounts:** an amount never breaks in the middle. A long one gets smaller, and two long totals take a line each. Check with billions at 320 px.
+- **Tallies:** one bordered card. An arrow chip says the side, up for gave and down for received, and the date stands at the far end. A long note keeps one line with **more** and opens on a tap. Settled history stays folded behind one button.
+- **Save as PDF** is the browser's print. Paper gets solid rules, whole notes and the settled history.
+- **Waiting and failing:** gray rows stand in for the tallies. A bill that didn't load offers **Try again**. A link that opens nothing says so and leads to kaata.af.
+- **Motion:** the parts rise in once, in 380 ms. Reduced motion shows them at once.

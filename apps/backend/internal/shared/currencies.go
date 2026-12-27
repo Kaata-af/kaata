@@ -204,23 +204,36 @@ type currencyPreview struct {
 	Totals                                *statementTotals
 }
 
+// Wide sizes the balance: see amountWide.
+func (c currencyPreview) Wide() float64 { return amountWide(c.AbsBalance) }
+
+// statementVerb is what a statement says about the person, from the
+// customer's side: a positive balance means they owe the shop.
+func statementVerb(direction, lang string) string {
+	if direction != "owe" && direction != "credit" {
+		direction = "settled"
+	}
+	if lang == "ps" {
+		return map[string]string{"owe": "پوروړی دی", "credit": "طلبکار دی", "settled": "حساب یې تصفیه شوی"}[direction]
+	}
+	if locale.RTL(lang) {
+		return map[string]string{"owe": "قرضدار است", "credit": "طلبکار است", "settled": "تصفیه شده"}[direction]
+	}
+	return map[string]string{"owe": "owes", "credit": "is owed", "settled": "is settled"}[direction]
+}
+
 func currencyPreviews(p sharePayload, lang string) []currencyPreview {
 	result := make([]currencyPreview, 0, len(p.Currencies))
 	for _, statement := range p.Currencies {
-		direction, verb := "settled", "is settled"
+		direction := "settled"
 		balance := 0.0
 		if statement.Balance != nil {
 			balance = *statement.Balance
 		}
 		if balance > 0 {
-			direction, verb = "owe", "owes"
+			direction = "owe"
 		} else if balance < 0 {
-			direction, verb = "credit", "is owed"
-		}
-		if lang == "ps" {
-			verb = map[string]string{"owe": "پوروړی دی", "credit": "طلبکار دی", "settled": "حساب یې تصفیه شوی"}[direction]
-		} else if locale.RTL(lang) {
-			verb = map[string]string{"owe": "قرضدار است", "credit": "طلبکار است", "settled": "تصفیه شده"}[direction]
+			direction = "credit"
 		}
 		amount := absFmt(balance)
 		if locale.RTL(lang) {
@@ -231,7 +244,7 @@ func currencyPreviews(p sharePayload, lang string) []currencyPreview {
 			Currency:   currency,
 			AbsBalance: amount,
 			Direction:  direction,
-			Verb:       verb,
+			Verb:       statementVerb(direction, lang),
 			Totals:     summarizeStatement(statement.Entries, statement.SettledBoundaryMs, balance, len(statement.History) > 0, currency, lang),
 		})
 	}

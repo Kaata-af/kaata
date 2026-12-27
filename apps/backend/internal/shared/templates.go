@@ -1,10 +1,58 @@
 package shared
 
 import (
+	_ "embed"
+	"html/template"
 	"math"
 	"strconv"
 	"strings"
 )
+
+// The bill's styles are a real stylesheet, because the website shows the same
+// bill with the same file: apps/web/src/pages/CustomerView.css is a copy, and
+// a test on each side fails when the two differ.
+//
+//go:embed bill.css
+var billStylesheet string
+
+// billCSS is what the page carries: the stylesheet without its comments and
+// line breaks. html/template writes a template.CSS as it is.
+var billCSS = template.CSS(compactCSS(billStylesheet))
+
+func compactCSS(css string) string {
+	var b strings.Builder
+	for {
+		start := strings.Index(css, "/*")
+		if start < 0 {
+			break
+		}
+		b.WriteString(css[:start])
+		end := strings.Index(css[start:], "*/")
+		if end < 0 {
+			css = ""
+			break
+		}
+		css = css[start+end+2:]
+	}
+	b.WriteString(css)
+	return strings.Join(strings.Fields(b.String()), " ")
+}
+
+// amountWide says how many digits wide a formatted amount is. bill.css picks a
+// size from it, so that a long amount gets smaller and never breaks in the
+// middle. A comma or a point takes half a digit, in either script.
+func amountWide(amount string) float64 {
+	wide := 0.0
+	for _, r := range amount {
+		switch r {
+		case ',', '.', '٬', '٫':
+			wide += 0.5
+		default:
+			wide++
+		}
+	}
+	return math.Max(wide, 1)
+}
 
 // localizeNum rewrites ASCII digits + thousands commas to their Dari (fa-AF)
 // equivalents — Persian digits (U+06F0..U+06F9) and the Arabic thousands
@@ -73,6 +121,9 @@ func groupThousands(s string) string {
 // the summary + per-person OG meta and generic bill artwork + a skeleton, so the
 // link opens to a styled page instantly; the
 // inline script then fetches the snapshot and fills in the transaction list.
+//
+// Its look is bill.css. The script writes rows with the class names found
+// there, and apps/web/src/pages/CustomerView.tsx writes the same ones.
 const viewHTML = `<!doctype html>
 <html lang="{{.Language}}" dir="{{if .RTL}}rtl{{else}}ltr{{end}}">
 <head>
@@ -84,6 +135,10 @@ const viewHTML = `<!doctype html>
 <!-- "only light" disables Chrome's Auto Dark Theme on Android, which would
      otherwise darken this light page when the phone is in dark mode. -->
 <meta name="color-scheme" content="only light">
+<!-- The two files most of the first screen is written in. Asked for here, they
+     arrive with the stylesheet that names them, not after it. -->
+<link rel="preload" href="/fonts/vazirmatn-{{if .RTL}}arabic{{else}}latin{{end}}-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/vazirmatn-{{if .RTL}}arabic{{else}}latin{{end}}-500-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/fonts/ledger.css">
 <title>{{.OGTitle}}</title>
 <meta name="description" content="{{.OGDesc}}">
@@ -106,187 +161,78 @@ const viewHTML = `<!doctype html>
 <meta name="twitter:title" content="{{.OGTitle}}">
 <meta name="twitter:description" content="{{.OGDesc}}">
 <style>
-/* Product reading surfaces stay neutral; the marketing palette is separate.
-   The direction palette keeps Khatabook flow (credit = money toward you, owe =
-   money away), in sync with web/src/theme.ts + mobile/lib/colors.ts. */
-:root{--brand:#000000;--bg:#FFFFFF;--card:#fff;--ink:#171717;--sub:#616161;--mut:#6B6B6B;--line:#E2E2E2;--hair:#F7F7F7;--owe:#A3203A;--owebg:#F8EAEC;--credit:#0C745A;--creditbg:#E8F4EF;--mono:'JetBrains Mono','Vazirmatn',ui-monospace,'Menlo',monospace;}
-*{box-sizing:border-box}
+/* The page around the bill. The bill itself is bill.css, the same file the
+   website uses for its own copy of this page. */
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font-family:"Vazirmatn",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;}
-a{color:inherit;text-decoration:none;}
-.wrap{max-width:520px;margin:0 auto;padding:40px 22px 56px;}
-.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:26px 24px;}
-.shophead{font-size:17px;font-weight:700;letter-spacing:-.01em;color:var(--ink);text-align:center;}
-/* Bill issue date — LOAD-BEARING under the paper rule: links live forever, so
-   a 2-year-old bill must read as "bill dated X", never as the current balance.
-   A date pill directly under the letterhead, present in BOTH the balance and
-   settled layouts. Hidden (UA [hidden]) until the inline script fills it. */
-.billdate{width:fit-content;margin:12px auto 0;font-size:12px;font-weight:600;color:var(--sub);background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:4px 12px;}
-.statement{margin-top:18px;padding-top:18px;border-top:1px solid var(--line);}
-.stmt{font-size:15px;color:var(--sub);}
-.stmt .who{font-weight:600;color:var(--ink);}
-.balance{margin-top:8px;font-family:var(--mono);font-size:38px;font-weight:600;letter-spacing:-.02em;line-height:1.1;display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 7px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
-.statement.owe .balance{color:var(--owe);}
-.statement.credit .balance{color:var(--credit);}
-.cur{font-family:"Vazirmatn",sans-serif;font-size:16px;font-weight:500;color:var(--mut);letter-spacing:0;}
-.flowtotals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:16px 0 0;}
-.flowtotal{min-width:0;padding:10px;border:1px solid var(--line);border-radius:10px;}
-.flowlabel{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:600;color:var(--sub);}
-.flowicon{width:20px;height:20px;flex:0 0 20px;display:grid;place-items:center;border-radius:6px;}
-.gave .flowicon{background:var(--owebg);color:var(--owe);}
-.recv .flowicon{background:var(--creditbg);color:var(--credit);}
-.flowvalue{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 4px;margin:6px 0 0;}
-.flowamount{min-width:0;font-family:var(--mono);font-size:17px;font-weight:600;line-height:1.25;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
-.flowcurrency,.flowcount,.flowscope{font-size:12px;color:var(--sub);}
-.flowcount{margin:3px 0 0;}
-.flowscope{margin:8px 0 0;}
-.sectionhead{display:flex;align-items:baseline;justify-content:space-between;margin:28px 4px 12px;}
-.sectiontitle{font-size:11px;color:var(--sub);text-transform:uppercase;letter-spacing:.08em;font-weight:600;}
-.sectioncount{font-family:var(--mono);font-size:11px;color:var(--mut);font-weight:500;}
-.rows{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;}
-.row{display:flex;align-items:center;gap:12px;padding:13px 16px;border-bottom:1px solid var(--hair);transition:background .12s ease;}
-.row:last-child{border-bottom:none;}
-.ic{width:32px;height:32px;border-radius:8px;background:var(--hair);color:var(--sub);display:flex;align-items:center;justify-content:center;flex:0 0 auto;}
-/* Tinted arrow chip carries direction (Khatabook flow): "I gave" = value out
-   → owe color; "I received" = value in → credit color. Same axis as balance. */
-.ic.gave{background:var(--owebg);color:var(--owe);}
-.ic.recv{background:var(--creditbg);color:var(--credit);}
-.rmid{min-width:0;flex:1;}
-.rtop{display:flex;align-items:baseline;justify-content:space-between;gap:10px;}
-.ramtrow{display:flex;align-items:baseline;gap:4px;}
-.ramt{font-family:var(--mono);font-size:15px;font-weight:700;color:var(--ink);}
-.rcur{font-size:11px;font-weight:500;color:var(--mut);}
-.rmeta{display:flex;align-items:baseline;white-space:nowrap;flex:0 0 auto;}
-.rwhen{font-size:12px;color:var(--mut);}
-.rdescription{margin-top:5px;font-size:13px;line-height:1.55;overflow-wrap:anywhere;}
-.rnoterow{display:flex;align-items:baseline;gap:6px;min-width:0;margin-top:5px;}
-.rnote{flex:1;min-width:0;font-size:13px;line-height:18px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.rmore{flex:0 0 auto;font-size:12px;font-weight:600;color:var(--ink);cursor:pointer;}
-.row[aria-expanded=true] .rnote{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:break-word;}
-.row[aria-expanded=true] .rmore{display:none;}
-/* Media is outside the expandable note button so a tap on playback or a
-   photo never toggles the note. Photos load only when near the viewport. */
-.filed{break-inside:avoid;border-bottom:1px solid var(--hair);}
-.filed:last-child,.filed .row{border-bottom:none;}
-.billfiles{padding:0 16px 14px;display:flex;gap:8px;flex-wrap:wrap;}
-.billphoto{display:block;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--hair);cursor:zoom-in;}
-.billphoto img{display:block;width:84px;height:84px;object-fit:cover;font-size:12px;}
-.billvoice{width:100%;min-width:0;display:grid;gap:6px;}
-.billvoice a{width:fit-content;color:var(--sub);text-decoration:underline;font-size:13px;}
-.billvoice audio{display:block;max-width:100%;width:100%;height:44px;}
-.photo-view{position:fixed;max-width:96vw;max-height:96vh;border:0;padding:0;background:transparent;color:#fff;}
-.photo-view::backdrop{background:rgba(0,0,0,.94);}
-.photo-view img{display:block;max-width:96vw;max-height:78vh;object-fit:contain;border-radius:8px;margin:auto;}
-.photo-toolbar{display:flex;align-items:center;gap:24px;justify-content:space-between;padding:4px 0;}
-.photo-toolbar a,.photo-toolbar button{color:inherit;background:transparent;border:0;font:inherit;min-height:44px;display:flex;align-items:center;padding:0 10px;cursor:pointer;}
-.photo-toolbar a{text-decoration:underline;}
-/* Every row darkens on press (parity with the app's rows), whether or not it
-   expands; hover + pointer only on a clipped row that can open. The --hair icon
-   chip stays visible on the lighter active tint. */
-.row:active{background:var(--line);}
-.row[role=button]{cursor:pointer;}
-.row[role=button]:hover{background:var(--bg);}
-/* press must win over hover on interactive rows: equal specificity to :hover,
-   placed after it (matches web, where Tailwind emits active after hover). */
-.row[role=button]:active{background:var(--line);}
-.empty,.err{color:var(--mut);font-size:14px;padding:28px 4px;text-align:center;}
-.foot{margin-top:26px;text-align:center;}
-.foottag{font-size:12px;color:var(--mut);}
-.foottag b,.foot a{color:var(--brand);font-weight:700;}
-.foot a{display:inline-block;margin-top:4px;font-size:12px;text-decoration:underline;text-underline-offset:2px;}
-.sk{background:var(--hair);border-radius:5px;animation:pulse 1.5s ease-in-out infinite;}
-.clearwrap{display:flex;flex-direction:column;align-items:center;text-align:center;padding-top:4px;}
-.clearwrap .balance{justify-content:center;color:var(--credit);}
-.clearic{width:48px;height:48px;border-radius:50%;background:var(--creditbg);color:var(--credit);display:flex;align-items:center;justify-content:center;}
-.cleartitle{margin-top:12px;font-size:19px;font-weight:700;letter-spacing:-.01em;color:var(--ink);}
-.clearsub{margin-top:4px;font-size:13px;color:var(--sub);}
-.clearsub b{color:var(--ink);font-weight:600;}
-.histbtn{display:none;width:100%;border:0;border-top:1px solid var(--hair);background:#fff;padding:13px 16px;text-align:center;font-size:12px;font-weight:500;color:var(--sub);font-family:inherit;cursor:pointer}
-.histbtn:active{background:#E2E2E2}
-.chline{display:flex;align-items:center;gap:10px;padding:11px 16px;background:var(--bg);border-bottom:1px solid var(--hair);}
-.chrule{flex:1;height:1px;background:var(--mut);opacity:.4;}
-.chtext{font-size:11px;font-weight:500;color:var(--sub);}
-@keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
-/* Save-as-PDF. Hidden until the rows have actually loaded — offering it over a
-   skeleton would print three grey bars. The browser's own print dialog is the
-   download: no server-side PDF engine, and on both Android Chrome and iOS
-   Safari "Save as PDF" is the default destination. */
-.dl{display:none;width:100%;margin-top:14px;border:1px solid var(--line);background:var(--card);border-radius:12px;padding:13px 16px;font-family:inherit;font-size:13px;font-weight:600;color:var(--sub);cursor:pointer;align-items:center;justify-content:center;gap:8px;}
-.dl.on{display:flex;}
-.dl:active{background:var(--hair);}
+body{margin:0;background:#fff;text-rendering:optimizeLegibility}
+.wrap{max-width:520px;margin:0 auto;padding:28px 20px 48px}
+@media (min-width:600px){.wrap{padding-top:56px}}
 @media print{
-  /* WITHOUT this the tinted arrow chips and the balance colour print as grey:
-     browsers drop backgrounds and force black text unless told otherwise. */
-  html,body{-webkit-print-color-adjust:exact;print-color-adjust:exact;background:#fff;}
+  html,body{background:#fff}
   @page{
     margin:14mm 12mm;
-    @bottom-center{content:counter(page) " / " counter(pages);direction:ltr;font:9pt sans-serif;color:#616161;}
+    @bottom-center{content:counter(page) " / " counter(pages);direction:ltr;font:9pt sans-serif;color:#616161}
   }
-  .wrap{max-width:none;padding:0;}
-  .card,.rows{border-radius:0;}
-  .card,.rows,.billdate,.flowtotal{border:0.75pt solid #595959;}
-  .statement{border-top:0.75pt solid #595959;}
-  .row:not(:last-child),.chline{border-bottom:0.75pt solid #808080;}
-  .chrule{border-top:0.75pt solid #595959;opacity:1;}
-  /* Controls are not part of the document. */
-  .dl,.histbtn,.rmore{display:none !important;}
-  .photo-view,.billvoice audio{display:none !important;}
-  .filed .row{border-bottom:none;}
-  /* Notes are clipped to one line on screen and the "more" cue is gone above,
-     so a printed note must wrap or the reader loses what the entry was FOR. */
-  .rnoterow{display:block;}
-  .rnote{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:break-word;}
-  /* A row split across a page break is unreadable; a bill that starts on the
-     previous page's last line is worse. */
-  .row,.chline{break-inside:avoid;page-break-inside:avoid;}
-  .card{break-inside:avoid;page-break-inside:avoid;}
-  .foot{margin-top:18px;}
+  .wrap{max-width:none;padding:0}
 }
+{{billCSS}}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <div class="card">
-    {{if .Shop}}<div class="shophead">{{.Shop}}</div>{{end}}
-    <div class="billdate" id="billDate" hidden></div>
-    {{if .Currencies}}
-    {{range .Currencies}}
-    <div class="statement {{.Direction}}">
-      <div class="stmt"><span class="who">{{$.Person}}</span> {{.Verb}}</div>
-      <div class="balance">{{.AbsBalance}}<span class="cur">{{.Currency}}</span></div>
-      {{with .Totals}}{{template "statementTotals" .}}{{end}}
+<div class="wrap bill" id="bill" dir="{{if .RTL}}rtl{{else}}ltr{{end}}">
+  <div class="billhead">
+    {{with .ShopMark}}<div class="shopmark" aria-hidden="true">{{.}}</div>{{end}}
+    <div class="shopid">
+      {{if .Shop}}<h1 class="shophead">{{.Shop}}</h1>{{end}}
+      <!-- The bill's date. LOAD-BEARING under the paper rule: a link lives for
+           good, so a two-year-old bill must read as "bill dated X" and never
+           as today's balance. Hidden until the script below has written it. -->
+      <div class="billdate" id="billDate" hidden></div>
     </div>
-    {{end}}
-    {{else}}
-    <div class="statement {{.Direction}}">
+  </div>
+  {{if .Currencies}}
+  {{range .Currencies}}
+  <div class="statement {{.Direction}}">
+    <div class="hero paper" style="--wide:{{.Wide}}">
+      <p class="stmt"><span class="who">{{$.Person}}</span> {{.Verb}}</p>
+      <div class="balance">{{.AbsBalance}}<span class="cur">{{.Currency}}</span></div>
+    </div>
+    {{with .Totals}}{{template "statementTotals" .}}{{end}}
+  </div>
+  {{end}}
+  {{else}}
+  <div class="statement {{.Direction}}">
+    <div class="hero paper" style="--wide:{{.Wide}}">
       {{if eq .Direction "settled"}}
-      <div class="clearwrap">
-        <div class="clearic"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></div>
+      <div class="clearhead">
+        <span class="clearic" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
         <div class="cleartitle">{{if eq .Language "ps"}}حساب تصفیه دی{{else if .RTL}}حساب صاف است{{else}}All settled{{end}}</div>
-        {{if .Totals}}<div class="balance">{{.AbsBalance}}<span class="cur">{{.Currency}}</span></div>{{end}}
-        <div class="clearsub"><b>{{.Person}}</b> — {{if eq .Language "ps"}}څه پاتې نه دي.{{else if .RTL}}چیزی باقی نمانده.{{else}}nothing owed.{{end}}</div>
       </div>
+      <p class="clearsub"><b>{{.Person}}</b> — {{if eq .Language "ps"}}څه پاتې نه دي.{{else if .RTL}}چیزی باقی نمانده.{{else}}nothing owed.{{end}}</p>
+      {{if .Totals}}<div class="balance">{{.AbsBalance}}<span class="cur">{{.Currency}}</span></div>{{end}}
       {{else}}
-      <div class="stmt"><span class="who">{{.Person}}</span> <span id="stmtVerb"></span></div>
+      <p class="stmt"><span class="who">{{.Person}}</span> {{.Verb}}</p>
       <div class="balance">{{.AbsBalance}}<span class="cur">{{.Currency}}</span></div>
       {{end}}
-      {{with .Totals}}{{template "statementTotals" .}}{{end}}
     </div>
-    {{end}}
+    {{with .Totals}}{{template "statementTotals" .}}{{end}}
   </div>
-  <div class="sectionhead">
-    <span class="sectiontitle" id="txTitle"></span>
-    <span class="sectioncount" id="txCount"></span>
+  {{end}}
+  <div class="listhead">
+    <h2 class="listtitle"><span id="txTitle"></span><span class="listcount" id="txCount"></span></h2>
+    <!-- Save as PDF is the browser's own print dialog: no PDF is made on the
+         server, and on Android Chrome and iOS Safari "Save as PDF" is where
+         that dialog starts. -->
+    <button type="button" class="dl" id="dlbtn">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      <span id="dllabel"></span>
+    </button>
   </div>
   <div class="rows" id="entries">
-    <div class="row"><div class="ic"></div><div class="rmid"><div class="rtop"><div class="sk" style="width:60px;height:14px"></div><div class="sk" style="width:128px;height:11px"></div></div></div></div>
-    <div class="row"><div class="ic"></div><div class="rmid"><div class="rtop"><div class="sk" style="width:68px;height:14px"></div><div class="sk" style="width:120px;height:11px"></div></div></div></div>
-    <div class="row"><div class="ic"></div><div class="rmid"><div class="rtop"><div class="sk" style="width:54px;height:14px"></div><div class="sk" style="width:132px;height:11px"></div></div></div></div>
+    <div class="row"><div class="ic"></div><div class="rmid"><div class="rtop"><span class="sk" style="width:64px;height:14px"></span><span class="sk rwhen" style="width:84px;height:11px"></span></div></div></div>
+    <div class="row"><div class="ic"></div><div class="rmid"><div class="rtop"><span class="sk" style="width:76px;height:14px"></span><span class="sk rwhen" style="width:78px;height:11px"></span></div></div></div>
+    <div class="row"><div class="ic"></div><div class="rmid"><div class="rtop"><span class="sk" style="width:56px;height:14px"></span><span class="sk rwhen" style="width:88px;height:11px"></span></div></div></div>
   </div>
-  <button type="button" class="dl" id="dlbtn">
-    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-    <span id="dllabel"></span>
-  </button>
   <div class="foot">
     <!-- dir="ltr": the brand line is all-English in both locales; inside the
          RTL page the trailing "." of "kaata." would snap to the left edge. -->
@@ -296,7 +242,6 @@ a{color:inherit;text-decoration:none;}
 </div>
 <script>
 (function(){
-  var dir = {{.Direction}};
   var rtl = {{.RTL}};
   var lang = {{.Language}};
   var calendar = {{.Calendar}};
@@ -307,26 +252,27 @@ a{color:inherit;text-decoration:none;}
   document.addEventListener('touchstart', function(){}, {passive:true});
   // hshow/hhide are COUNT-FREE on purpose: the settled count lives only on
   // the statement card's trust line (repeating it here read redundant).
-  var L = lang === "ps" ? {"owe": "پوروړی دی", "credit": "طلبکار دی", "settled": "حساب یې تصفیه شوی", "tx": "راکړې ورکړې", "empty": "تر اوسه راکړه ورکړه نشته.", "err": "کاټه پورته نه شوه.", "debt": "ورکړل", "payment": "ترلاسه کړل", "tag": "Powered by", "more": "نور", "hshow": "تصفیه شوې مخینه وګورئ ({n})", "hhide": "تصفیه شوې مخینه پټه کړئ", "seton": "تصفیه شو · {d}", "bill": "د {d} نېټې بل", "dl": "د PDF په بڼه خوندي کړئ"} : rtl ? {
+  var L = lang === "ps" ? {"owe": "پوروړی دی", "credit": "طلبکار دی", "settled": "حساب یې تصفیه شوی", "tx": "راکړې ورکړې", "empty": "تر اوسه راکړه ورکړه نشته.", "err": "کاټه پورته نه شوه.", "retry": "بیا هڅه وکړئ", "debt": "ورکړل", "payment": "ترلاسه کړل", "tag": "Powered by", "more": "نور", "hshow": "تصفیه شوې مخینه وګورئ ({n})", "hhide": "تصفیه شوې مخینه پټه کړئ", "seton": "تصفیه شو · {d}", "bill": "د {d} نېټې بل", "dl": "د PDF په بڼه خوندي کړئ"} : rtl ? {
     owe:"قرضدار است", credit:"طلبکار است", settled:"تصفیه شده",
-    tx:"معاملات", empty:"معامله‌ای نیست", err:"بارگذاری ناموفق بود",
-    debt:"دادم", payment:"گرفتم", tag:"Powered by", more:"بیشتر",
+    tx:"معاملات", empty:"معامله‌ای نیست", err:"بارگذاری ناموفق بود", retry:"دوباره کوشش کنید",
+    debt:"طلب", payment:"گرفتم", tag:"Powered by", more:"بیشتر",
     hshow:"دیدن سابقهٔ تصفیه‌شده ({n})", hhide:"پنهان کردن سابقهٔ تصفیه‌شده",
     seton:"تصفیه شد · {d}", bill:"بل مورخ {d}", dl:"ذخیرهٔ PDF"
   } : {
     owe:"owes", credit:"is owed", settled:"is settled",
-    tx:"Transactions", empty:"No transactions yet.", err:"Couldn't load this ledger.",
+    tx:"Transactions", empty:"No transactions yet.", err:"Couldn't load this ledger.", retry:"Try again",
     debt:"I gave", payment:"I received", tag:"Powered by", more:"more",
     hshow:"View settled history ({n})", hhide:"Hide settled history",
     seton:"Settled · {d}", bill:"Bill dated {d}", dl:"Save as PDF"
   };
-  var UP='<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="7"/><polyline points="6 13 12 7 18 13"/></svg>';
-  var DOWN='<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="17"/><polyline points="18 11 12 17 6 11"/></svg>';
-  // Absent in the settled layout (the success card replaces the verb line).
-  var sv = document.getElementById('stmtVerb');
-  if (sv) sv.textContent = L[dir] || L.settled;
+  var UP='<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="7"/><polyline points="6 13 12 7 18 13"/></svg>';
+  var DOWN='<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="17"/><polyline points="18 11 12 17 6 11"/></svg>';
+  var CHEVRON='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
   document.getElementById('txTitle').textContent = L.tx;
   document.getElementById('foottag').textContent = L.tag;
+  // The button is hidden until the tallies are there, but its words are
+  // written now: its place is kept, so the page doesn't move when it shows.
+  document.getElementById('dllabel').textContent = L.dl;
   function esc(s){var d=document.createElement('div');d.textContent=s==null?'':String(s);return d.innerHTML;}
   // Two INDEPENDENT axes, matching the app (lib/jalali.ts) and billDate:
   //   calendar -> which months exist
@@ -375,7 +321,10 @@ a{color:inherit;text-decoration:none;}
       try{return new Date(ms).toLocaleDateString(lang==='ps'?'ps-AF':rtl?'fa-AF':undefined,{year:'numeric',month:'short',day:'numeric'});}catch(e2){return '';}
     }
   }
-  function fmtAmt(n){try{return Math.abs(n).toLocaleString(lang==='ps'?'ps-AF-u-nu-arabext':rtl?'fa-AF':'en-US',{minimumFractionDigits:Number.isInteger(n)?0:2,maximumFractionDigits:2});}catch(e){return Math.abs(n);}}
+  // The digits are changed here, not by the browser: Chrome carries no Pashto
+  // numbers and writes Latin ones, beside the Persian ones the server wrote
+  // into the statement above. This is localizeNum(absFmt(n)), in one line.
+  function fmtAmt(n){try{var s=Math.abs(n).toLocaleString('en-US',{minimumFractionDigits:Number.isInteger(n)?0:2,maximumFractionDigits:2});return rtl?s.replace(/[0-9,.]/g,function(c){return c===','?'٬':c==='.'?'٫':'۰۱۲۳۴۵۶۷۸۹'[+c];}):s;}catch(e){return Math.abs(n);}}
   function moneyMinor(n){var minor=typeof n==='number'?Math.round(n*100):NaN;return Number.isSafeInteger(minor)?minor:NaN;}
   function currencyLabel(p){
     if (p && p.currency_code === 'AUM') return 'Au mg';
@@ -437,25 +386,28 @@ a{color:inherit;text-decoration:none;}
     dialog.appendChild(bar); dialog.appendChild(img);
     dialog.addEventListener('click',function(e){ if(e.target === dialog) dialog.close(); });
     dialog.addEventListener('close',function(){ dialog.remove(); link.focus(); });
-    document.body.appendChild(dialog);
+    (document.getElementById('bill') || document.body).appendChild(dialog);
     dialog.showModal();
     close.focus();
   }
-  function rowHtml(e, cur, sectioned){
+  // attrs go on the outermost element, the one the list counts and animates.
+  // below is one more line under the note, such as an old account's balance.
+  function rowHtml(e, cur, sectioned, attrs, below){
     var gave = e.type !== 'payment'; // debt → "I gave" (up); payment → "I received" (down)
-    var row = '<div class="row">'
+    var files = filesHtml(e.attachments);
+    var row = '<div class="row"'+(files?'':attrs||'')+'>'
       + '<div class="ic '+(gave?'gave':'recv')+'" role="img" aria-label="'+esc(gave?L.debt:L.payment)+'">'+(gave?UP:DOWN)+'</div>'
       + '<div class="rmid">'
       +   '<div class="rtop">'
-      +     '<div class="ramtrow"><span class="ramt">'+fmtAmt(e.amount)+'</span><span class="rcur">'+esc(cur)+'</span></div>'
-      +     '<div class="rmeta"><span class="rwhen">'+esc(fmtDate(e.date))+'</span></div>'
+      +     '<div class="ramtrow '+(gave?'gave':'recv')+'"><span class="ramt">'+fmtAmt(e.amount)+'</span><span class="rcur">'+esc(cur)+'</span></div>'
+      +     '<span class="rwhen">'+esc(fmtDate(e.date))+'</span>'
       +   '</div>'
       +   (sectioned && typeof e.description === 'string' && e.description ? '<div class="rdescription" dir="auto">'+esc(e.description)+'</div>' : '')
       +   (e.note ? '<div class="rnoterow"><div class="rnote">'+esc(e.note)+'</div></div>' : '')
+      +   (below||'')
       + '</div>'
     + '</div>';
-    var files = filesHtml(e.attachments);
-    return files ? '<div class="filed">' + row + files + '</div>' : row;
+    return files ? '<div class="filed"'+(attrs||'')+'>' + row + files + '</div>' : row;
   }
   var historyCopy = lang === 'ps' ? {
     pre_link:'له شریک حساب مخکې',closed_shared:'پخوانی شریک حساب',balance:'د پخواني حساب بیلانس',note:'دا پخوانۍ راکړې ورکړې په اوسني بیلانس کې بیا نه جمع کېږي.'
@@ -465,15 +417,24 @@ a{color:inherit;text-decoration:none;}
     pre_link:'Before this shared account',closed_shared:'Earlier shared account',balance:'Historical balance',note:'These earlier records do not add to the current balance.'
   };
   // Only clipped notes get a "more" cue. The whole row toggles the note.
+  // Whether a note is clipped depends on the width of the page and on the
+  // font, so this runs again when either changes.
   function wireNotes(el){
     el.querySelectorAll('.rnote').forEach(function(n){
-      if(n.scrollWidth > n.clientWidth + 1 && !n.nextElementSibling){
-        var row = n.closest('.row');
+      var row = n.closest('.row'), cue = n.nextElementSibling;
+      // An open note is whole, so it says nothing about its one closed line.
+      if(row.getAttribute('aria-expanded') === 'true') return;
+      var clipped = n.scrollWidth > n.clientWidth + 1;
+      if(clipped && !cue){
         row.setAttribute('role','button'); row.tabIndex = 0;
         row.setAttribute('aria-expanded', 'false');
         var m = document.createElement('span');
         m.className = 'rmore'; m.textContent = L.more;
         n.insertAdjacentElement('afterend', m);
+      } else if(!clipped && cue){
+        row.removeAttribute('role'); row.removeAttribute('tabindex');
+        row.removeAttribute('aria-expanded');
+        cue.remove();
       }
     });
   }
@@ -484,24 +445,66 @@ a{color:inherit;text-decoration:none;}
     if(ev.type === 'keydown') ev.preventDefault();
     row.setAttribute('aria-expanded', row.getAttribute('aria-expanded') === 'true' ? 'false' : 'true');
   }
+  var container = document.getElementById('entries');
+  // The gray rows the page starts with, to show again on a second try.
+  var waiting = container.innerHTML;
+  var expandAll = [];
+  container.addEventListener('click', openPhoto);
+  container.addEventListener('play', function(ev){
+    if(ev.target.tagName !== 'AUDIO') return;
+    container.querySelectorAll('audio').forEach(function(other){
+      if(other !== ev.target && !other.paused) other.pause();
+    });
+  }, true);
+  container.addEventListener('click', toggleNote);
+  container.addEventListener('keydown', toggleNote);
+  // The font can arrive after the tallies on a slow connection, and a phone
+  // gets turned. Both change which notes fit their line. A phone's address
+  // bar changes only the height, all through a scroll, and that changes none.
+  function rewireNotes(){ wireNotes(container); }
+  var pageWidth = window.innerWidth;
+  if(window.addEventListener) window.addEventListener('resize', function(){
+    if(window.innerWidth === pageWidth) return;
+    pageWidth = window.innerWidth;
+    rewireNotes();
+  });
+  if(document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', rewireNotes);
+  // Save as PDF.
+  //
+  // Settled history is a RE-RENDER, not a CSS toggle, so print CSS alone
+  // cannot reveal it — a collapsed bill would print as a partial account,
+  // which under the paper rule is the one thing this document must never
+  // be. So force it open, re-render, and print on the next frame once the
+  // browser has laid the new rows out.
+  var dlButton = document.getElementById('dlbtn');
+  if(dlButton){
+    dlButton.addEventListener('click', function(){
+      expandAll.forEach(function(expand){ expand(); });
+      requestAnimationFrame(function(){ requestAnimationFrame(function(){ window.print(); }); });
+    });
+  }
+  // The browser's own Print reaches the same paper without that button.
+  if(window.addEventListener) window.addEventListener('beforeprint', function(){
+    expandAll.forEach(function(expand){ expand(); });
+  });
+  // A weak connection is the usual reason a bill doesn't load. The page then
+  // offers another try, so nobody has to find the link in the chat again.
+  function failed(){
+    container.className = 'rows';
+    container.innerHTML = '<div class="err">'+esc(L.err)+'<button type="button" class="retry">'+esc(L.retry)+'</button></div>';
+    var again = container.querySelector('.retry');
+    if(again) again.addEventListener('click', function(){ container.innerHTML = waiting; load(); });
+  }
+  function load(){
   fetch(apiBase + '/v1/shared/' + {{.Token}})
     .then(function(r){ if(!r.ok) throw 0; return r.json(); })
     .then(function(payload){
-      var container = document.getElementById('entries');
-      container.addEventListener('click', openPhoto);
-      container.addEventListener('play', function(ev){
-        if(ev.target.tagName !== 'AUDIO') return;
-        container.querySelectorAll('audio').forEach(function(other){
-          if(other !== ev.target && !other.paused) other.pause();
-        });
-      }, true);
-      container.addEventListener('click', toggleNote);
-      container.addEventListener('keydown', toggleNote);
       var sectioned = payload && (payload.v === 2 || payload.v === 3);
       var groups = sectioned ? payload.currencies : [payload];
       if(!Array.isArray(groups) || !groups.length) throw new Error('invalid bill');
-      var expandAll = [], counts = [];
-      if(sectioned){ container.innerHTML = ''; container.className = ''; }
+      var counts = [];
+      expandAll = [];
+      if(sectioned){ container.innerHTML = ''; container.className = 'groups'; }
       groups.forEach(function(p, index){
         var el = container;
         if(sectioned){
@@ -546,43 +549,55 @@ a{color:inherit;text-decoration:none;}
       var bounds = (p && p.settled_boundaries && p.settled_boundaries.length)
         ? p.settled_boundaries.slice() : (boundary != null ? [boundary] : []);
       bounds.sort(function(a,b){ return b-a; });
-      function markerHtml(ms){
-        return '<div class="chline"><span class="chrule"></span><span class="chtext">'
+      function markerHtml(ms, attrs){
+        return '<div class="chline"'+(attrs||'')+'><span class="chrule"></span><span class="chtext">'
           + esc(L.seton.replace('{d}', fmtDate(ms))) + '</span><span class="chrule"></span></div>';
       }
-      var open = false;
-      function render(){
+      var open = false, drawn = false;
+      // quiet is for printing: nothing may still be moving when the page is taken.
+      function render(quiet){
         var list = open ? all.slice().sort(function(a,b){ return recordedAt(b)-recordedAt(a); }) : current;
         counts[index] = list.length + historyCount;
         var totalCount = counts.reduce(function(sum, count){ return sum + count; }, 0);
         document.getElementById('txCount').textContent = totalCount ? fmtAmt(totalCount) : '';
-        var html = '';
-        // Fresh page right after settling: the statement card already says
+        var html = '', fresh = 0;
+        // What opening the history adds comes in, and what was there stays
+        // still. Only the first few move: the rest are below the screen.
+        function added(isNew){ return drawn && !quiet && isNew && fresh++ < 6 ? ' data-new' : ''; }
+        // Fresh page right after settling: the statement already says
         // "all settled" — no empty-state line here, just the history toggle.
-        if(!list.length){ html = chapters > 0 ? '' : '<div class="empty">'+L.empty+'</div>'; }
+        if(!list.length){ html = settled.length ? '' : '<div class="empty">'+esc(L.empty)+'</div>'; }
         else if(open && bounds.length){
           // Interleave each ruled-off line at its chronological position
           // (adjacent markers from a concurrent double-settle collapse to one).
           var bi = 0, lastWasMarker = false;
           for(var k=0;k<list.length;k++){
             while(bi < bounds.length && bounds[bi] >= recordedAt(list[k])){
-              if(!lastWasMarker){ html += markerHtml(bounds[bi]); lastWasMarker = true; }
+              if(!lastWasMarker){ html += markerHtml(bounds[bi], added(true)); lastWasMarker = true; }
               bi++;
             }
-            html += rowHtml(list[k], cur, sectioned);
+            html += rowHtml(list[k], cur, sectioned, added(boundary != null && recordedAt(list[k]) <= boundary));
             lastWasMarker = false;
           }
         }
         else { for(var k2=0;k2<list.length;k2++){ html += rowHtml(list[k2], cur, sectioned); } }
         if(settled.length){
-          html += '<button type="button" class="histbtn" style="display:block'
-            + (list.length ? '' : ';border-top:0') + '">'
-            + esc(open ? L.hhide : L.hshow.replace('{n}', fmtAmt(chapters))) + '</button>';
+          html += '<button type="button" class="histbtn" aria-expanded="'+(open?'true':'false')+'">'
+            + esc(open ? L.hhide : L.hshow.replace('{n}', fmtAmt(chapters))) + CHEVRON + '</button>';
         }
         el.innerHTML = html;
+        if(drawn) el.setAttribute('data-still', '');
+        drawn = true;
         wireNotes(el);
         var hb = el.querySelector('.histbtn');
-        if(hb){ hb.addEventListener('click', function(){ open = !open; render(); }); }
+        if(hb){
+          hb.addEventListener('click', function(ev){
+            open = !open; render();
+            // The button was drawn again. Someone using the keyboard stays on it.
+            var again = ev && ev.detail === 0 ? el.querySelector('.histbtn') : null;
+            if(again && again.focus) again.focus();
+          });
+        }
       }
       render();
       history.forEach(function(group){
@@ -592,54 +607,40 @@ a{color:inherit;text-decoration:none;}
         var archived = document.createElement('div'); archived.className = 'rows historical-rows';
         var markers = new Map();
         (group.settlements || []).forEach(function(marker){ markers.set(marker.after_entry_id, marker.date); });
-        var historyHtml = '<div class="empty">' + esc(historyCopy.note) + '</div>';
+        var historyHtml = '<div class="histnote">' + esc(historyCopy.note) + '</div>';
         if(markers.has(null)) historyHtml += markerHtml(markers.get(null));
         var running = 0;
         group.entries.forEach(function(entry){
           running += entry.type === 'payment' ? -moneyMinor(entry.amount) : moneyMinor(entry.amount);
-          historyHtml += rowHtml(entry, cur, sectioned);
-          historyHtml += '<div class="rmeta" style="padding:0 16px 10px">' + esc(historyCopy.balance) + ': <bdi dir="ltr">'
-            + (running < 0 ? '−' : '') + fmtAmt(running / 100) + ' ' + esc(cur) + '</bdi></div>';
+          historyHtml += rowHtml(entry, cur, sectioned, '', '<div class="rbal">' + esc(historyCopy.balance) + ': <bdi dir="ltr">'
+            + (running < 0 ? '−' : '') + fmtAmt(running / 100) + ' ' + esc(cur) + '</bdi></div>');
           if(markers.has(entry.id)) historyHtml += markerHtml(markers.get(entry.id));
         });
         archived.innerHTML = historyHtml;
         container.appendChild(archived);
         wireNotes(archived);
       });
-      expandAll.push(function(){ if(!open){ open = true; render(); } });
+      expandAll.push(function(){ if(!open){ open = true; render(true); } });
       });
-      // Save as PDF. Revealed only now, because until render() has run the
-      // page is three skeleton bars and printing them would be worse than
-      // offering nothing.
-      //
-      // Settled history is a RE-RENDER, not a CSS toggle, so print CSS alone
-      // cannot reveal it — a collapsed bill would print as a partial account,
-      // which under the paper rule is the one thing this document must never
-      // be. So force it open, re-render, and print on the next frame once the
-      // browser has laid the new rows out.
-      var db = document.getElementById('dlbtn');
-      if(db){
-        document.getElementById('dllabel').textContent = L.dl;
-        db.classList.add('on');
-        db.addEventListener('click', function(){
-          expandAll.forEach(function(expand){ expand(); });
-          requestAnimationFrame(function(){ requestAnimationFrame(function(){ window.print(); }); });
-        });
-      }
+      // Save as PDF shows only now: until the tallies are drawn the page is
+      // three gray bars, and printing those would be worse than offering nothing.
+      if(dlButton) dlButton.classList.add('on');
     })
-    .catch(function(){ document.getElementById('entries').innerHTML = '<div class="err">'+L.err+'</div>'; });
+    .catch(failed);
+  }
+  load();
 })();
 </script>
 </body>
 </html>{{define "statementTotals"}}
-<dl class="flowtotals">
-  <div class="flowtotal gave">
-    <dt class="flowlabel"><span class="flowicon" aria-hidden="true"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V7m-6 6 6-6 6 6"/></svg></span>{{.Given.Label}}</dt>
+<dl class="flowtotals{{if .Stack}} stack{{end}}" style="--wide:{{.Wide}}">
+  <div class="flowtotal gave paper">
+    <dt class="flowlabel"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V7m-6 6 6-6 6 6"/></svg>{{.Given.Label}}</dt>
     <dd class="flowvalue"><bdi class="flowamount">{{.Given.Amount}}</bdi><bdi class="flowcurrency">{{.Currency}}</bdi></dd>
     <dd class="flowcount">{{.Given.Count}}</dd>
   </div>
-  <div class="flowtotal recv">
-    <dt class="flowlabel"><span class="flowicon" aria-hidden="true"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v12m6-6-6 6-6-6"/></svg></span>{{.Received.Label}}</dt>
+  <div class="flowtotal recv paper">
+    <dt class="flowlabel"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v12m6-6-6 6-6-6"/></svg>{{.Received.Label}}</dt>
     <dd class="flowvalue"><bdi class="flowamount">{{.Received.Amount}}</bdi><bdi class="flowcurrency">{{.Currency}}</bdi></dd>
     <dd class="flowcount">{{.Received.Count}}</dd>
   </div>
@@ -647,16 +648,30 @@ a{color:inherit;text-decoration:none;}
 {{if .Scope}}<p class="flowscope">{{.Scope}}</p>{{end}}
 {{end}}`
 
-// Localized by the viewer's Accept-Language (viewData.Lang) — an unknown link
-// has no snapshot locale to follow. The fa strings mirror the web client's
-// error state (apps/web/src/pages/CustomerView.tsx LABELS.fa). No "expired"
-// wording — bills never expire (paper rule); a dead link is just wrong/mistyped.
+// The page for a link that opens nothing. Its language is the visitor's
+// (viewData.Lang, from Accept-Language): an unknown link has no bill to say
+// which language the shop writes in. The words are the ones the website shows
+// for the same case (apps/web/src/pages/CustomerView.tsx LABELS). It never says
+// "expired": bills never expire (paper rule), so a dead link is a wrong or
+// mistyped one. The font and the button are the bill's own.
 const notFoundHTML = `<!doctype html>
 <html lang="{{.Language}}" dir="{{if .RTL}}rtl{{else}}ltr{{end}}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="only light">
+<link rel="stylesheet" href="/fonts/ledger.css">
 <title>Kaata</title>
-<style>body{margin:0;background:#FFFFFF;color:#171717;font-family:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;text-align:center;padding:24px;-webkit-font-smoothing:antialiased;}a{color:#616161;font-weight:600;text-decoration:none;}</style>
-</head><body><div><div style="font-size:16px;font-weight:700;letter-spacing:-.01em">kaata.</div>
-<p style="color:#616161;max-width:320px;line-height:1.55">{{if eq .Language "ps"}}دا شریکه کاټه نشته.{{else if .RTL}}این کاتای مشترک وجود ندارد.{{else}}This shared ledger doesn’t exist.{{end}}</p>
-<p><a href="{{.Origin}}">{{if eq .Language "ps"}}kaata.af ته لاړ شئ{{else if .RTL}}رفتن به kaata.af{{else}}Go to kaata.af{{end}}</a></p></div></body></html>`
+<style>
+html{-webkit-text-size-adjust:100%}
+body{box-sizing:border-box;display:flex;min-height:100vh;min-height:100dvh;margin:0;padding:24px;align-items:center;justify-content:center;background:#fff;color:#171717;font-family:"Vazirmatn","Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:14px;line-height:1.5;text-align:center;-webkit-font-smoothing:antialiased}
+.mark{font-size:18px;font-weight:600}
+p{max-width:320px;margin:8px auto 20px;color:#666}
+a{display:inline-block;padding:8px 14px;border-radius:8px;background:#171717;color:#fff;font-size:13px;font-weight:500;line-height:20px;text-decoration:none;-webkit-tap-highlight-color:transparent}
+a:active{background:#404040}
+a:focus-visible{outline:2px solid #171717;outline-offset:2px}
+</style>
+</head><body><div>
+<!-- dir="ltr": inside a Dari page the point of "kaata." would jump to the left. -->
+<div class="mark" dir="ltr">kaata.</div>
+<p>{{if eq .Language "ps"}}دا شریکه کاټه نشته.{{else if .RTL}}این کاتای مشترک وجود ندارد.{{else}}This shared ledger doesn’t exist.{{end}}</p>
+<a href="{{.Origin}}">{{if eq .Language "ps"}}kaata.af ته لاړ شئ{{else if .RTL}}رفتن به kaata.af{{else}}Go to kaata.af{{end}}</a>
+</div></body></html>`

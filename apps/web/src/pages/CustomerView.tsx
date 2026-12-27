@@ -1,17 +1,19 @@
 import {
+  Fragment,
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentProps,
+  type CSSProperties,
 } from "react";
 import { flushSync } from "react-dom";
 import { Link, useParams } from "react-router-dom";
 import { BACKEND_URL } from "../env";
 import { useI18n } from "../lib/i18n";
 import { isRtlLanguage, languageForLocale, type Lang } from "../lib/language";
-import { brand, ledger } from "../theme";
 import { BillAttachments, BillToken } from "./BillAttachments";
 import {
   billCurrencyLabel,
@@ -19,12 +21,13 @@ import {
   isSharedDescription,
   parseSharedLedger,
   sharedEntryRecordedAt,
+  type CurrencyStatement,
   type SharedEntry,
   type SharedHistoryGroup,
   type SharedLedger,
-  type SingleCurrencyBill,
 } from "../lib/shared-ledger";
 import {
+  billAmountWide,
   formatBillDate as fmtDate,
   formatBillAmount as fmtAmount,
   formatBillMinorAmount,
@@ -32,37 +35,27 @@ import {
   resolveQamariOffset,
   type BillCalendar,
 } from "../lib/customer-dates";
+import "./CustomerView.css";
 
-// /v/:token — the customer-facing shared ledger ("see the full ledger on
-// kaata.af"). The shopkeeper's app POSTs a small snapshot to the backend and
-// shares the link over WhatsApp; this React page fetches the full snapshot from
-// GET /v1/shared/<token> and renders it as a quiet, statement-style page.
+// /v/:token is the bill a customer opens from a WhatsApp link. The web app also
+// shows this bill before it is sent (pages/workspace/WebBillShare.tsx).
 //
-// Information hierarchy mirrors the backend SSR shell (internal/shared/
-// templates.go): the SHOP is the letterhead, the balance is the hero, and the
-// counterparty is a clearly-labelled "Account" line — so the two names never
-// compete. In production it's the fallback: when the share link resolves to the
-// backend SSR (for per-customer WhatsApp previews) the customer sees that
-// instead; the two are kept visually in sync.
+// In production kaata.af answers these links from the Go backend
+// (apps/backend/internal/shared/templates.go), so that WhatsApp can show the
+// customer's name and balance on the link. This page opens when that server
+// can't be reached. The two are one design: CustomerView.css here and bill.css
+// there hold the same text, and both pages write the same class names. A change
+// to one belongs in the other.
+//
+// From the top: who the bill is from and its date, one statement for each
+// currency, then the tallies. The shop is the letterhead and the balance is the
+// largest thing on the page, so the two names never compete.
 
-type Phase = { kind: "loading" } | { kind: "error" } | { kind: "ready"; data: SharedLedger };
-
-// Brand reading palette with the semantic pair from the shared
-// ledger palette (src/theme.ts). owe = you owe (a liability), credit = you're
-// owed (an asset) — read from the viewer's side; a refined red/green pair, not
-// the generic bright primaries.
-const C = {
-  bg: brand.ivory,
-  ink: brand.ink,
-  sub: brand.sub,
-  mut: brand.muted,
-  line: brand.border,
-  hair: brand.faint,
-  owe: ledger.payStrong,
-  oweBg: ledger.payBg,
-  credit: ledger.collectStrong,
-  creditBg: ledger.collectBg,
-};
+type Phase =
+  | { kind: "loading" }
+  | { kind: "missing" }
+  | { kind: "failed" }
+  | { kind: "ready"; data: SharedLedger };
 
 // Content language follows the SHOPKEEPER's locale (carried in the snapshot),
 // not the viewer's browser — the message they're reading was composed in it.
@@ -76,6 +69,9 @@ const LABELS = {
     tx: "Transactions",
     empty: "No transactions yet.",
     error: "This shared ledger doesn’t exist.",
+    loadError: "Couldn’t load this ledger.",
+    retry: "Try again",
+    save: "Save as PDF",
     debt: "I gave",
     payment: "I received",
     totalGiven: "Total given",
@@ -113,11 +109,15 @@ const LABELS = {
     tx: "معاملات",
     empty: "هنوز معامله‌ای نیست.",
     error: "این کاتای مشترک وجود ندارد.",
-    debt: "دادم",
+    loadError: "بارگذاری ناموفق بود",
+    retry: "دوباره کوشش کنید",
+    save: "ذخیرهٔ PDF",
+    // Matee's wording (2026-12-27): what the shop gave is its "طلب".
+    debt: "طلب",
     payment: "گرفتم",
-    totalGiven: "مجموع دادم",
+    totalGiven: "مجموع طلب",
     totalReceived: "مجموع گرفتم",
-    givenCount: "{n} بار دادم",
+    givenCount: "{n} بار طلب",
     receivedCount: "{n} بار گرفتم",
     totalsPeriod: "مجموع‌ها مربوط به همین دوره است.",
     totalsIncluded: "مجموع‌ها بر اساس معاملات درج‌شده در این بل است.",
@@ -148,6 +148,9 @@ const LABELS = {
     tx: "راکړې ورکړې",
     empty: "تر اوسه راکړه ورکړه نشته.",
     error: "دا شریکه کاټه نشته.",
+    loadError: "کاټه پورته نه شوه.",
+    retry: "بیا هڅه وکړئ",
+    save: "د PDF په بڼه خوندي کړئ",
     debt: "ورکړل",
     payment: "ترلاسه کړل",
     totalGiven: "ټول ورکړل شوي",
@@ -173,205 +176,191 @@ const LABELS = {
   },
 } as const;
 
-// Match the mobile app's typography: Vazirmatn for text (one face for Latin +
-// Persian), JetBrains Mono for numbers. Both are bundled by the web app
-// (Fontsource, see main.tsx); the SSR shell self-hosts them at /fonts/.
-const APP_SANS = '"Vazirmatn","Inter",system-ui,-apple-system,sans-serif';
-const MONO = '"JetBrains Mono","Vazirmatn",ui-monospace,Menlo,monospace';
+function pickLabels(locale: string) {
+  return LABELS[languageForLocale(locale) ?? "en"];
+}
 
-// Direction arrows, mirroring the app's EntryRow: up = "I gave", down =
-// "I received" (no +/− signs). They inherit currentColor, which the tinted
-// row chip sets to red (gave / money out) or green (received / money in).
-function ArrowUp() {
+/** How a bill writes its words, dates and numbers. Frozen with the bill: the
+ *  calendar says which months there are, the language how they are written. */
+type Shown = {
+  lang: Lang;
+  calendar: BillCalendar;
+  qamariOffset: number;
+  L: ReturnType<typeof pickLabels>;
+};
+
+const line = {
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  strokeLinecap: "round",
+  strokeLinejoin: "round",
+  "aria-hidden": true,
+} as const;
+
+// The arrow says which side a tally is on: up for what the shop gave, down for
+// what it received. There are no plus and minus signs on a bill.
+function ArrowUp({ size = 16 }: { size?: number }) {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      width="15"
-      height="15"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <line x1="12" y1="19" x2="12" y2="7" />
-      <polyline points="6 13 12 7 18 13" />
+    <svg {...line} width={size} height={size} strokeWidth="2.2">
+      <path d="M12 19V7m-6 6 6-6 6 6" />
     </svg>
   );
 }
-function ArrowDown() {
+function ArrowDown({ size = 16 }: { size?: number }) {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      width="15"
-      height="15"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <line x1="12" y1="5" x2="12" y2="17" />
-      <polyline points="18 11 12 17 6 11" />
+    <svg {...line} width={size} height={size} strokeWidth="2.2">
+      <path d="M12 5v12m6-6-6 6-6-6" />
     </svg>
   );
 }
 
-// A clipped note shows "more" on its preview line. The whole row toggles
-// the note, matching the app's EntryRow and the server-rendered bill. Every
-// row darkens on press for tactile feedback, just like the app's list rows, even
-// when there's nothing to expand. Direction is carried by the arrow alone (the
-// old "I gave/received" label is gone), exposed to screen readers via aria-label.
-function Row(props: ComponentProps<typeof EntryRow>) {
+/** CustomerView.css picks the size of an amount from how many digits wide it is. */
+const wide = (digits: number) => ({ "--wide": digits }) as CSSProperties;
+
+// A note is cut to one line. Whether it is cut depends on the width of the page
+// and on the font, and both can change after a row is drawn: the font arrives
+// late on a slow connection, and a phone gets turned. A phone's address bar
+// changes only the height, all through a scroll, and that cuts no note.
+const noteChecks = new Set<() => void>();
+let watchingNotes = false;
+function watchNotes(check: () => void) {
+  noteChecks.add(check);
+  if (!watchingNotes) {
+    watchingNotes = true;
+    const all = () => noteChecks.forEach((run) => run());
+    let width = window.innerWidth;
+    window.addEventListener("resize", () => {
+      if (window.innerWidth === width) return;
+      width = window.innerWidth;
+      all();
+    });
+    document.fonts?.addEventListener?.("loadingdone", all);
+  }
+  return () => {
+    noteChecks.delete(check);
+  };
+}
+
+// A photo or a voice note stands below its tally, outside the part that opens
+// a note, so playing one never toggles it.
+function Row({ fresh, ...props }: ComponentProps<typeof EntryRow>) {
   const token = useContext(BillToken);
   const files = props.e.attachments;
-  if (!token || !files?.length) return <EntryRow {...props} />;
-  // Keep native media controls outside the expandable note's button.
+  if (!token || !files?.length) return <EntryRow {...props} fresh={fresh} />;
   return (
-    <div className="border-b last:border-b-0" style={{ borderColor: C.hair }}>
-      <EntryRow {...props} withFiles />
-      <BillAttachments token={token} files={files} lang={props.lang} />
+    <div className="filed" data-new={fresh ? "" : undefined}>
+      <EntryRow {...props} />
+      <BillAttachments token={token} files={files} lang={props.shown.lang} />
     </div>
   );
 }
 
+// A note that doesn't fit its line ends in "more", and the whole row then opens
+// and closes it. Which side the tally is on is said by the arrow alone, and by
+// its label to a screen reader.
 function EntryRow({
   e,
   currency,
-  lang,
-  calendar,
-  qamariOffset,
-  L,
+  shown,
   historicalBalance,
-  withFiles,
+  fresh,
 }: {
   e: SharedEntry;
   currency: string;
-  lang: Lang;
-  /** Calendar frozen into the bill; threaded alongside language because the two
-   *  are independent axes (calendar = which months, language = vocabulary and script). */
-  calendar: BillCalendar;
-  qamariOffset: number;
-  L: ReturnType<typeof pickLabels>;
+  shown: Shown;
+  /** An earlier account's own balance after this tally. */
   historicalBalance?: number;
-  withFiles?: boolean;
+  /** It came in when settled history was opened. */
+  fresh?: boolean;
 }) {
-  const gave = e.type !== "payment"; // debt → "I gave" (up); payment → "I received" (down)
-  const noteRef = useRef<HTMLParagraphElement>(null);
+  const { L, lang } = shown;
+  const side = e.type === "payment" ? "recv" : "gave";
+  const note = useRef<HTMLParagraphElement>(null);
   const [clipped, setClipped] = useState(false);
   const [open, setOpen] = useState(false);
-  // Single-line truncation → overflow is horizontal; measure width, not height.
   useLayoutEffect(() => {
-    const el = noteRef.current;
-    if (el) setClipped(el.scrollWidth > el.clientWidth + 1);
-  }, [e.note]);
-  const interactive = clipped;
-  const toggle = () => setOpen((v) => !v);
+    const el = note.current;
+    // An open note is whole, so it says nothing about its one closed line.
+    if (!el || open) return;
+    const measure = () => setClipped(el.scrollWidth > el.clientWidth + 1);
+    measure();
+    return watchNotes(measure);
+  }, [e.note, open]);
+  const toggle = () => setOpen((value) => !value);
   return (
     <div
-      className={
-        // Every row darkens on press (active) for tactile feedback — parity with
-        // the app's rows — whether or not it expands. hover + pointer only when
-        // there's a clipped note to open. The --hair icon chip stays visible on
-        // the lighter active tint.
-        "flex items-center gap-3 px-4 py-[13px] transition-colors active:bg-brand-faint" +
-        (withFiles ? "" : " border-b last:border-b-0") +
-        (interactive ? " cursor-pointer hover:bg-brand-ivory" : "")
-      }
-      style={{ borderColor: C.hair }}
-      role={interactive ? "button" : undefined}
-      aria-expanded={interactive ? open : undefined}
-      tabIndex={interactive ? 0 : undefined}
-      onClick={interactive ? toggle : undefined}
+      className="row"
+      data-new={fresh ? "" : undefined}
+      role={clipped ? "button" : undefined}
+      aria-expanded={clipped ? open : undefined}
+      tabIndex={clipped ? 0 : undefined}
+      onClick={clipped ? toggle : undefined}
       onKeyDown={
-        interactive
-          ? (ev) => {
-              if (ev.key === "Enter" || ev.key === " ") {
-                ev.preventDefault();
+        clipped
+          ? (event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
                 toggle();
               }
             }
           : undefined
       }
     >
-      <div
-        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-        // Tinted chip carries direction (Khatabook flow): "I gave" = value out
-        // → owe side; "I received" = value in → credit side. Same axis as the
-        // balance, so one color always means "money toward you".
-        style={
-          gave ? { background: C.oweBg, color: C.owe } : { background: C.creditBg, color: C.credit }
-        }
-        role="img"
-        aria-label={gave ? L.debt : L.payment}
-      >
-        {gave ? <ArrowUp /> : <ArrowDown />}
+      <div className={"ic " + side} role="img" aria-label={side === "gave" ? L.debt : L.payment}>
+        {side === "gave" ? <ArrowUp /> : <ArrowDown />}
       </div>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-baseline justify-between gap-3">
-          <p className="flex items-baseline gap-1">
-            {/* Bold (not semibold) — the amount is the row's anchor. */}
-            <span
-              className="text-[15px] font-bold tabular-nums"
-              style={{ color: C.ink, fontFamily: MONO }}
-            >
-              {fmtAmount(e.amount, lang)}
-            </span>
-            <span className="text-[11px] font-medium" style={{ color: C.mut }}>
-              {currency}
-            </span>
-          </p>
-          {/* Date only — the arrow carries direction. */}
-          <p className="shrink-0 whitespace-nowrap text-[12px]" style={{ color: C.mut }}>
-            {fmtDate(e.date, lang, calendar, qamariOffset)}
-          </p>
+      <div className="rmid">
+        <div className="rtop">
+          <div className={"ramtrow " + side}>
+            <span className="ramt">{fmtAmount(e.amount, lang)}</span>
+            <span className="rcur">{currency}</span>
+          </div>
+          <span className="rwhen">{fmtDate(e.date, lang, shown.calendar, shown.qamariOffset)}</span>
         </div>
-        {historicalBalance != null ? (
-          <p className="mt-1 text-[11px]" style={{ color: C.sub }}>
-            {L.historyBalance}:{" "}
-            <span dir="ltr" style={{ unicodeBidi: "isolate", fontFamily: MONO }}>
-              {historicalBalance < 0 ? "-" : ""}
-              {fmtAmount(historicalBalance, lang)} {currency}
-            </span>
-          </p>
-        ) : null}
         {isSharedDescription(e.description) && e.description.trim() ? (
-          <p
-            dir="auto"
-            className="mt-[5px] text-[13px] leading-[18px]"
-            style={{ color: C.ink, overflowWrap: "anywhere" }}
-          >
+          <p className="rdescription" dir="auto">
             {e.description}
           </p>
         ) : null}
         {e.note ? (
-          <div className="mt-[5px] flex items-baseline gap-1.5">
-            <p
-              ref={noteRef}
-              className={
-                "min-w-0 flex-1 text-[13px] leading-[18px]" +
-                (open ? " whitespace-normal break-words" : " truncate")
-              }
-              style={{ color: C.sub }}
-            >
+          <div className="rnoterow">
+            <p ref={note} className="rnote">
               {e.note}
             </p>
-            {/* Collapsed: the note truncates to one line and the "more" cue
-                trails it at the end of that line. */}
-            {clipped && !open ? (
-              <span className="shrink-0 text-[12px] font-semibold" style={{ color: C.ink }}>
-                {L.more}
-              </span>
-            ) : null}
+            {clipped ? <span className="rmore">{L.more}</span> : null}
           </div>
+        ) : null}
+        {historicalBalance != null ? (
+          <p className="rbal">
+            {L.historyBalance}:{" "}
+            <bdi dir="ltr">
+              {(historicalBalance < 0 ? "-" : "") +
+                fmtAmount(historicalBalance, lang) +
+                " " +
+                currency}
+            </bdi>
+          </p>
         ) : null}
       </div>
     </div>
   );
 }
 
-function pickLabels(locale: string) {
-  return LABELS[languageForLocale(locale) ?? "en"];
+/** The line an account was settled at. */
+function SettledLine({ date, shown, fresh }: { date: number; shown: Shown; fresh?: boolean }) {
+  return (
+    <div className="chline" data-new={fresh ? "" : undefined}>
+      <span className="chrule" />
+      <span className="chtext">
+        {shown.L.settledOn.replace(
+          "{date}",
+          fmtDate(date, shown.lang, shown.calendar, shown.qamariOffset),
+        )}
+      </span>
+      <span className="chrule" />
+    </div>
+  );
 }
 
 export function CustomerView() {
@@ -381,6 +370,7 @@ export function CustomerView() {
 
 function CustomerBill({ token }: { token?: string }) {
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
+  const [attempt, setAttempt] = useState(0);
 
   // iOS Safari only fires :active on an element if some ancestor has a touch
   // listener; this empty one lets every row show its tap-darken on iOS (Android
@@ -394,71 +384,51 @@ function CustomerBill({ token }: { token?: string }) {
   useEffect(() => {
     let cancelled = false;
     if (!token) {
-      setPhase({ kind: "error" });
+      setPhase({ kind: "missing" });
       return;
     }
     (async () => {
+      let next: Phase;
       try {
         const res = await fetch(`${BACKEND_URL}/v1/shared/${encodeURIComponent(token)}`);
-        if (!res.ok) throw new Error("not ok");
-        const data = parseSharedLedger(await res.json());
-        if (!data) throw new Error("invalid bill");
-        if (!cancelled) setPhase({ kind: "ready", data });
+        if (res.ok) {
+          const data = parseSharedLedger(await res.json());
+          next = data ? { kind: "ready", data } : { kind: "missing" };
+        } else {
+          // A link that was never made is missing for good. A server that is
+          // down or busy may answer the next time.
+          const busy = res.status >= 500 || res.status === 408 || res.status === 429;
+          next = { kind: busy ? "failed" : "missing" };
+        }
       } catch {
-        if (!cancelled) setPhase({ kind: "error" });
+        // A weak connection is the usual reason a bill doesn't load.
+        next = { kind: "failed" };
       }
+      if (!cancelled) setPhase(next);
     })();
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, attempt]);
 
   return (
-    <main className="min-h-screen" style={{ background: C.bg, color: C.ink }}>
-      <div className="mx-auto w-full max-w-[520px] px-[22px] pb-14 pt-10">
-        {phase.kind === "loading" ? (
+    <main className="min-h-screen">
+      <div className="mx-auto w-full max-w-[520px] px-5 pb-12 pt-7 min-[600px]:pt-14 print:max-w-none print:p-0">
+        {phase.kind === "ready" ? (
+          <Ledger data={phase.data} token={token} standalone />
+        ) : phase.kind === "loading" ? (
           <LedgerSkeleton />
-        ) : phase.kind === "error" ? (
-          <LedgerError />
         ) : (
-          <Ledger data={phase.data} token={token} />
+          <LedgerError
+            missing={phase.kind === "missing"}
+            retry={() => {
+              setPhase({ kind: "loading" });
+              setAttempt((count) => count + 1);
+            }}
+          />
         )}
       </div>
     </main>
-  );
-}
-
-export function Ledger({ data, token }: { data: SharedLedger; token?: string }) {
-  if (!isMultiCurrencyBill(data))
-    return (
-      <SingleLedger
-        data={{ ...data, currency: billCurrencyLabel(data.currency_code, data.currency) }}
-      />
-    );
-  return (
-    <BillToken.Provider value={token}>
-      {data.currencies.map((section, index) => (
-        <SingleLedger
-          key={section.currency_code}
-          data={{
-            ...section,
-            shop: data.shop,
-            person: data.person,
-            locale: data.locale,
-            calendar: data.calendar,
-            qamari_offset: data.qamari_offset,
-            generated_at: data.generated_at,
-            v: 1,
-            currency: billCurrencyLabel(section.currency_code, section.currency),
-          }}
-          header={index === 0}
-          footer={index === data.currencies.length - 1}
-          currencySection
-          showCurrencyHeading={data.currencies.length > 1}
-          history={data.v === 3 ? section.history : undefined}
-        />
-      ))}
-    </BillToken.Provider>
   );
 }
 
@@ -485,31 +455,19 @@ function billTallies(entries: SharedEntry[]) {
   return { given, received, net: given.amount - received.amount };
 }
 
-function SingleLedger({
-  data: d,
-  header = true,
-  footer = true,
-  currencySection = false,
-  showCurrencyHeading = false,
-  history,
-}: {
-  data: SingleCurrencyBill;
-  header?: boolean;
-  footer?: boolean;
-  currencySection?: boolean;
-  showCurrencyHeading?: boolean;
-  history?: readonly SharedHistoryGroup[] | null;
-}) {
-  const lang = languageForLocale(d.locale) ?? "en";
-  const rtl = isRtlLanguage(lang);
-  // Explicit snapshot value wins; absent (a bill cut before the calendar
-  // setting shipped) falls back to the old language-derived rule.
-  const calendar = resolveBillCalendar(d.calendar, rtl);
-  const qamariOffset = resolveQamariOffset(d.qamari_offset);
-  const L = pickLabels(d.locale);
-  const dir = d.balance > 0 ? "owe" : d.balance < 0 ? "credit" : "settled";
-  const accent = dir === "owe" ? C.owe : dir === "credit" ? C.credit : C.ink;
+/** A tally with its place in the bill, which stays its key however the list is ordered. */
+type Recorded = { entry: SharedEntry; key: string; at: number };
 
+type Item =
+  | { kind: "entry"; key: string; entry: SharedEntry; settled: boolean }
+  | { kind: "marker"; key: string; date: number };
+
+/** One currency of a bill, read once: what is left, both totals and the tallies. */
+function readStatement(
+  statement: CurrencyStatement,
+  history: readonly SharedHistoryGroup[] | null | undefined,
+  key: string,
+) {
   // Settled-chapter collapse: the customer sees the CURRENT account; ruled-off
   // history sits behind one quiet row — mirroring the app's person screen.
   // COHERENCE RULE (parity with mobile): the collapse only engages while the
@@ -517,357 +475,438 @@ function SingleLedger({
   // falls open rather than hide entries that account for the number shown.
   // Legacy senders capped their snapshots at 100 entries. Such older partial
   // histories also fall open when they fail coherence. V2 sends complete sections.
-  const boundary = d.settled_boundary_ms || null;
-  const chapters = d.settled_chapters ?? 0;
-  const [showSettled, setShowSettled] = useState(false);
-  useEffect(() => {
-    if (!currencySection) return;
-    const before = () => flushSync(() => setShowSettled(true));
-    window.addEventListener("beforeprint", before);
-    return () => window.removeEventListener("beforeprint", before);
-  }, [currencySection]);
-  const currentEntries =
-    boundary == null ? d.entries : d.entries.filter((e) => sharedEntryRecordedAt(e) > boundary);
-  const settledEntries =
-    boundary == null ? [] : d.entries.filter((e) => sharedEntryRecordedAt(e) <= boundary);
+  const boundary = statement.settled_boundary_ms || null;
+  const all: Recorded[] = statement.entries.map((entry, index) => ({
+    entry,
+    key: "e" + index,
+    at: sharedEntryRecordedAt(entry),
+  }));
+  const current = boundary == null ? all : all.filter(({ at }) => at > boundary);
+  const settled = boundary == null ? [] : all.filter(({ at }) => at <= boundary);
+  const currentEntries = current.map(({ entry }) => entry);
   // Keep the SSR transaction list's safe-prefix check for chapter visibility.
   const chapterSum = currentEntries.reduce((sum, e) => {
     const minor = typeof e.amount === "number" ? Math.round(e.amount * 100) : NaN;
     const next = sum + (e.type === "payment" ? -minor : minor);
     return Number.isSafeInteger(minor) && Number.isSafeInteger(next) ? next : NaN;
   }, 0);
-  const balanceMinor = typeof d.balance === "number" ? Math.round(d.balance * 100) : NaN;
+  const { balance } = statement;
+  const balanceMinor = typeof balance === "number" ? Math.round(balance * 100) : NaN;
   const coherent = Number.isSafeInteger(balanceMinor) && chapterSum === balanceMinor;
   // Gross totals can exceed a safe JS number while the frozen balance is small.
-  const allTallies = d.entries.length ? billTallies(d.entries) : null;
-  const frozenBalance = billMinorAmount(d.balance);
-  const scopeToChapter = coherent && frozenBalance !== null && settledEntries.length > 0;
+  const allTallies = statement.entries.length ? billTallies(statement.entries) : null;
+  const frozenBalance = billMinorAmount(balance);
+  const scopeToChapter = coherent && frozenBalance !== null && settled.length > 0;
   const tallies = allTallies && scopeToChapter ? billTallies(currentEntries) : allTallies;
   const totalsReconcile = tallies?.net === frozenBalance;
-  const hasEarlierTallies = scopeToChapter || !!history?.length;
-  const collapsed = coherent && !showSettled;
-  const shownEntries = collapsed ? currentEntries : d.entries;
+  return {
+    key,
+    currency: billCurrencyLabel(statement.currency_code, statement.currency),
+    balance,
+    direction:
+      balance > 0 ? ("owe" as const) : balance < 0 ? ("credit" as const) : ("settled" as const),
+    all,
+    current,
+    /** The collapse is offered only while it is coherent and hides something. */
+    folds: coherent && settled.length > 0,
+    coherent,
+    boundary,
+    // Every dated boundary, for the ruled-off lines of the opened history.
+    // Older bills carry only the latest one.
+    boundaries: statement.settled_boundaries?.length
+      ? statement.settled_boundaries
+      : boundary != null
+        ? [boundary]
+        : [],
+    chapters: statement.settled_chapters ?? 0,
+    tallies,
+    /** Says which tallies the totals count, when that is not all of the account. */
+    scope: !tallies
+      ? null
+      : !totalsReconcile
+        ? ("totalsIncluded" as const)
+        : scopeToChapter || history?.length
+          ? ("totalsPeriod" as const)
+          : null,
+    history: history ?? [],
+  };
+}
+type StatementView = ReturnType<typeof readStatement>;
 
+/** The tallies on the page for one currency, with its settled history open or closed. */
+function statementItems(view: StatementView, open: boolean): Item[] {
+  const collapsed = view.coherent && !open;
+  const shownRows = collapsed ? view.current : view.all;
+  const entry = ({ entry, key, at }: Recorded): Item => ({
+    kind: "entry",
+    key,
+    entry,
+    settled: view.boundary != null && at <= view.boundary,
+  });
+  if (collapsed || view.boundaries.length === 0) return shownRows.map(entry);
   // Expanded history interleaves each dated ruled-off line at its
   // chronological position (entries arrive newest-first) — the visible
   // lines of a paper khata, not one continuous list. Adjacent markers
   // (concurrent double-settle artifact) collapse to one.
-  type LedgerItem = { kind: "entry"; e: SharedEntry } | { kind: "marker"; ms: number };
-  const allBoundaries =
-    d.settled_boundaries && d.settled_boundaries.length > 0
-      ? d.settled_boundaries
-      : boundary != null
-        ? [boundary]
-        : [];
-  let shownItems: LedgerItem[];
-  if (collapsed || allBoundaries.length === 0) {
-    shownItems = shownEntries.map((e) => ({ kind: "entry" as const, e }));
-  } else {
-    const desc = [...allBoundaries].sort((a, b) => b - a);
-    shownItems = [];
-    let bi = 0;
-    for (const e of [...shownEntries].sort(
-      (a, b) => sharedEntryRecordedAt(b) - sharedEntryRecordedAt(a),
-    )) {
-      while (bi < desc.length && desc[bi] >= sharedEntryRecordedAt(e)) {
-        if (shownItems.length === 0 || shownItems[shownItems.length - 1].kind !== "marker") {
-          shownItems.push({ kind: "marker", ms: desc[bi] });
-        }
-        bi += 1;
+  const lines = [...view.boundaries].sort((a, b) => b - a);
+  const items: Item[] = [];
+  let next = 0;
+  for (const row of [...shownRows].sort((a, b) => b.at - a.at)) {
+    while (next < lines.length && lines[next] >= row.at) {
+      if (items[items.length - 1]?.kind !== "marker") {
+        items.push({ kind: "marker", key: "m" + lines[next], date: lines[next] });
       }
-      shownItems.push({ kind: "entry", e });
+      next += 1;
     }
+    items.push(entry(row));
   }
+  return items;
+}
 
-  const balance = (
-    <p
-      className="mt-2 flex flex-wrap items-baseline gap-x-[7px] text-[38px] font-semibold leading-none tracking-[-0.02em] tabular-nums"
-      style={{ color: accent, fontFamily: MONO }}
-    >
-      <bdi dir="ltr" className="min-w-0 [overflow-wrap:anywhere]">
-        {fmtAmount(d.balance, lang)}
-      </bdi>
-      <span
-        className="text-[16px] font-medium"
-        dir="ltr"
-        style={{ color: C.mut, fontFamily: APP_SANS }}
-      >
-        {d.currency}
-      </span>
-    </p>
-  );
+/** The first letter of the shop's name, for the round mark beside it. */
+function shopMark(shop: string) {
+  for (const letter of shop) if (/[\p{L}\p{Nd}]/u.test(letter)) return letter.toUpperCase();
+  return "";
+}
 
-  return (
-    <section dir={rtl ? "rtl" : "ltr"} lang={lang} style={{ fontFamily: APP_SANS }}>
-      {/* Statement card — the shop name is the centered header; the counterparty
-          + balance read as a plain "<person> owes <amount>" statement below it. */}
-      <div className="rounded-2xl border bg-white px-6 py-[26px]" style={{ borderColor: C.line }}>
-        {header && d.shop ? (
-          <p
-            className="text-center text-[17px] font-bold tracking-[-0.01em]"
-            style={{ color: C.ink }}
-          >
-            {d.shop}
-          </p>
-        ) : null}
-
-        {/* Bill issue date — LOAD-BEARING under the paper rule (2026-08-07):
-            links live forever, so a two-year-old bill must read as "bill
-            dated X", never as the current balance. Outside the settled fork
-            so both layouts carry it. Older snapshots lack generated_at → 0
-            → hidden. Mirrors the SSR shell's .billdate pill. */}
-        {header && d.generated_at > 0 ? (
-          <div className="mt-3 flex justify-center">
-            <span
-              className="rounded-full border px-3 py-1 text-[12px] font-semibold"
-              style={{ borderColor: C.line, background: C.bg, color: C.sub }}
-            >
-              {L.billDated.replace("{date}", fmtDate(d.generated_at, lang, calendar, qamariOffset))}
-            </span>
-          </div>
-        ) : null}
-
-        {showCurrencyHeading ? (
-          <p className="mt-3 text-center text-[13px] font-semibold" dir="ltr">
-            {d.currency}
-          </p>
-        ) : null}
-        {dir === "settled" ? (
-          <div
-            className="mt-[18px] flex flex-col items-center border-t pt-[22px] text-center"
-            style={{ borderColor: C.line }}
-          >
-            <div
-              className="flex h-12 w-12 items-center justify-center rounded-full"
-              style={{ background: C.creditBg, color: C.credit }}
-            >
-              <svg
-                viewBox="0 0 24 24"
-                width="26"
-                height="26"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.6"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <polyline points="20 6 9 17 4 12" />
-              </svg>
-            </div>
-            <p className="mt-3 text-[19px] font-bold tracking-[-0.01em]" style={{ color: C.ink }}>
-              {L.clearTitle}
-            </p>
-            <p className="mt-1 text-[13px]" style={{ color: C.sub }}>
-              <span className="font-semibold" style={{ color: C.ink }}>
-                {d.person}
-              </span>{" "}
-              — {L.clearBody}
-            </p>
-            {tallies ? balance : null}
-          </div>
-        ) : (
-          <div className="mt-[18px] border-t pt-[18px]" style={{ borderColor: C.line }}>
-            <p className="text-[15px]" style={{ color: C.sub }}>
-              <span className="font-semibold" style={{ color: C.ink }}>
-                {d.person}
-              </span>{" "}
-              {L[dir]}
-            </p>
-            {balance}
-          </div>
-        )}
-        {tallies ? (
-          <>
-            <dl className="mt-5 grid grid-cols-2 gap-2.5">
-              {[
-                {
-                  ...tallies.given,
-                  title: L.totalGiven,
-                  countLabel: L.givenCount,
-                  color: C.owe,
-                  background: C.oweBg,
-                  icon: <ArrowUp />,
-                },
-                {
-                  ...tallies.received,
-                  title: L.totalReceived,
-                  countLabel: L.receivedCount,
-                  color: C.credit,
-                  background: C.creditBg,
-                  icon: <ArrowDown />,
-                },
-              ].map(({ title, amount, count, countLabel, color, background, icon }) => (
-                <div
-                  key={title}
-                  className="min-w-0 rounded-xl border px-3 py-2.5"
-                  style={{ borderColor: C.line }}
-                >
-                  <dt
-                    className="flex items-center gap-1.5 text-[12px] font-semibold"
-                    style={{ color: C.sub }}
-                  >
-                    <span
-                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md"
-                      style={{ background, color }}
-                      aria-hidden="true"
-                    >
-                      {icon}
-                    </span>
-                    {title}
-                  </dt>
-                  <dd
-                    className="mt-1 flex flex-wrap items-baseline gap-x-1 text-[16px] font-semibold tabular-nums"
-                    style={{ color: C.ink, fontFamily: MONO }}
-                  >
-                    <bdi dir="ltr" className="min-w-0 [overflow-wrap:anywhere]">
-                      {formatBillMinorAmount(amount, lang)}
-                    </bdi>
-                    <bdi
-                      dir="ltr"
-                      className="text-[11px] font-medium"
-                      style={{ color: C.mut, fontFamily: APP_SANS }}
-                    >
-                      {d.currency}
-                    </bdi>
-                  </dd>
-                  <dd className="mt-0.5 text-[12px]" style={{ color: C.sub }}>
-                    {countLabel.replace("{n}", fmtAmount(count, lang))}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-            {!totalsReconcile || hasEarlierTallies ? (
-              <p className="mt-2 text-[12px]" style={{ color: C.sub }}>
-                {totalsReconcile ? L.totalsPeriod : L.totalsIncluded}
-              </p>
-            ) : null}
-          </>
-        ) : null}
-      </div>
-
-      {/* Transaction history */}
-      <div className="mb-3 mt-7 flex items-baseline justify-between px-1">
-        <p
-          className="text-[11px] font-semibold uppercase tracking-[0.08em]"
-          style={{ color: C.sub }}
-        >
-          {L.tx}
-        </p>
-        {shownEntries.length > 0 ? (
-          <p
-            className="text-[11px] font-medium tabular-nums"
-            style={{ color: C.mut, fontFamily: MONO }}
-          >
-            {fmtAmount(shownEntries.length, lang)}
-          </p>
-        ) : null}
-      </div>
-
-      <div className="overflow-hidden rounded-2xl border bg-white" style={{ borderColor: C.line }}>
-        {shownEntries.length === 0 ? (
-          // Fresh page right after settling: the statement card already says
-          // "all settled" — repeating anything here is clutter. The card
-          // holds just the history toggle; the plain empty line only shows
-          // for a genuinely never-used ledger.
-          chapters > 0 ? null : (
-            <p className="p-7 text-center text-sm" style={{ color: C.mut }}>
-              {L.empty}
-            </p>
-          )
-        ) : (
-          shownItems.map((item, i) =>
-            item.kind === "marker" ? (
-              <div
-                key={`m-${item.ms}-${i}`}
-                className="flex items-center gap-2.5 border-b px-4 py-[11px]"
-                style={{ borderColor: C.hair, background: C.bg }}
-              >
-                <div className="h-px flex-1" style={{ background: C.mut, opacity: 0.4 }} />
-                <span className="text-[11px] font-medium" style={{ color: C.sub }}>
-                  {L.settledOn.replace("{date}", fmtDate(item.ms, lang, calendar, qamariOffset))}
-                </span>
-                <div className="h-px flex-1" style={{ background: C.mut, opacity: 0.4 }} />
-              </div>
-            ) : (
-              <Row
-                key={i}
-                e={item.e}
-                currency={d.currency}
-                lang={lang}
-                calendar={calendar}
-                qamariOffset={qamariOffset}
-                L={L}
-              />
+export function Ledger({
+  data,
+  token,
+  standalone = false,
+}: {
+  data: SharedLedger;
+  token?: string;
+  /** The bill is the whole page: it leads with a heading and can save itself as a PDF. */
+  standalone?: boolean;
+}) {
+  const lang = languageForLocale(data.locale) ?? "en";
+  const rtl = isRtlLanguage(lang);
+  const L = pickLabels(data.locale);
+  const shown: Shown = {
+    lang,
+    // Explicit snapshot value wins; absent (a bill cut before the calendar
+    // setting shipped) falls back to the old language-derived rule.
+    calendar: resolveBillCalendar(data.calendar, rtl),
+    qamariOffset: resolveQamariOffset(data.qamari_offset),
+    L,
+  };
+  const sectioned = isMultiCurrencyBill(data);
+  const statements = useMemo(
+    () =>
+      isMultiCurrencyBill(data)
+        ? data.currencies.map((statement, index) =>
+            readStatement(
+              statement,
+              data.v === 3 ? statement.history : undefined,
+              statement.currency_code ?? String(index),
             ),
           )
-        )}
-        {/* Settled-history collapse row — only when there are ruled-off
-            entries AND the collapse is coherent (else the list is forced
-            open and the toggle hides). One quiet line, exactly like the app. */}
-        {settledEntries.length > 0 && coherent ? (
-          <button
-            type="button"
-            onClick={() => setShowSettled((v) => !v)}
-            className={
-              "w-full px-4 py-[13px] text-center text-[12px] font-medium transition-colors hover:bg-brand-ivory active:bg-brand-faint" +
-              (shownEntries.length > 0 ? " border-t" : "")
-            }
-            style={{ borderColor: C.hair, color: C.sub }}
-          >
-            {showSettled ? L.settledHide : L.settledShow.replace("{n}", fmtAmount(chapters, lang))}
-          </button>
+        : [readStatement(data, undefined, "0")],
+    [data],
+  );
+
+  // Which currencies show their settled history. `fresh` is the one a tap just
+  // opened: its tallies come in, and all the others stay still from then on.
+  const [history, setHistory] = useState<{
+    open: ReadonlySet<number>;
+    fresh: number | null;
+    still: boolean;
+  }>({ open: new Set(), fresh: null, still: false });
+  const toggle = (index: number) =>
+    setHistory(({ open }) => {
+      const next = new Set(open);
+      const opening = !next.delete(index);
+      if (opening) next.add(index);
+      return { open: next, fresh: opening ? index : null, still: true };
+    });
+  // Settled history is drawn on demand, so print styles alone can't show it,
+  // and a bill printed without it would be a partial account. Open all of it
+  // before the page is taken, without anything moving.
+  const count = statements.length;
+  useEffect(() => {
+    const before = () =>
+      flushSync(() =>
+        setHistory({
+          open: new Set(Array.from({ length: count }, (_, index) => index)),
+          fresh: null,
+          still: true,
+        }),
+      );
+    window.addEventListener("beforeprint", before);
+    return () => window.removeEventListener("beforeprint", before);
+  }, [count]);
+
+  // One settled currency is good news and says so. Beside other currencies a
+  // settled one reads like the rest, so opposite balances never look cancelled.
+  const confirmed = statements.length === 1 && statements[0].direction === "settled";
+  const shownCount = statements.reduce(
+    (sum, view, index) =>
+      sum +
+      (view.coherent && !history.open.has(index) ? view.current.length : view.all.length) +
+      view.history.reduce((earlier, group) => earlier + group.entries.length, 0),
+    0,
+  );
+  const mark = data.shop ? shopMark(data.shop) : "";
+  const Shop = standalone ? "h1" : "p";
+
+  return (
+    <BillToken.Provider value={sectioned ? token : undefined}>
+      <div className="bill" dir={rtl ? "rtl" : "ltr"} lang={lang}>
+        {data.shop || data.generated_at > 0 ? (
+          <div className="billhead">
+            {mark ? (
+              <div className="shopmark" aria-hidden="true">
+                {mark}
+              </div>
+            ) : null}
+            <div className="shopid">
+              {data.shop ? <Shop className="shophead">{data.shop}</Shop> : null}
+              {/* The bill's date. LOAD-BEARING under the paper rule (2026-08-07):
+                  a link lives for good, so a two-year-old bill must read as
+                  "bill dated X" and never as today's balance. Older snapshots
+                  have no generated_at and show none. */}
+              {data.generated_at > 0 ? (
+                <div className="billdate">
+                  {L.billDated.replace(
+                    "{date}",
+                    fmtDate(data.generated_at, lang, shown.calendar, shown.qamariOffset),
+                  )}
+                </div>
+              ) : null}
+            </div>
+          </div>
         ) : null}
-      </div>
 
-      {history?.map((group, index) => (
-        <HistoricalLedger
-          key={index}
-          group={group}
-          currency={d.currency}
-          lang={lang}
-          calendar={calendar}
-          qamariOffset={qamariOffset}
-          L={L}
-        />
-      ))}
+        {statements.map((view) => (
+          <Statement
+            key={view.key}
+            view={view}
+            person={data.person}
+            confirmed={confirmed}
+            shown={shown}
+          />
+        ))}
 
-      {/* Keep the English brand line LTR so its trailing period stays intact. */}
-      {footer ? (
-        <div className="mt-[26px] text-center text-[12px]" style={{ color: C.mut }}>
-          <p dir="ltr">
-            {L.tag} <b style={{ color: brand.primary }}>{L.wordmark}</b>
-          </p>
+        <div className="listhead">
+          <h2 className="listtitle">
+            <span>{L.tx}</span>
+            <span className="listcount">{shownCount ? fmtAmount(shownCount, lang) : null}</span>
+          </h2>
+          {/* Save as PDF is the browser's own print dialog. The web app has its
+              own Print button beside the bill, so only the page shows this one. */}
+          {standalone ? (
+            <button type="button" className="dl on" onClick={() => window.print()}>
+              <svg {...line} width="16" height="16" strokeWidth="2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              {L.save}
+            </button>
+          ) : null}
+        </div>
+
+        <div className="groups">
+          {statements.map((view, index) => (
+            <Fragment key={view.key}>
+              {statements.length > 1 ? <h3 className="sectionhead">{view.currency}</h3> : null}
+              <StatementRows
+                view={view}
+                open={history.open.has(index)}
+                fresh={history.fresh === index}
+                still={history.still}
+                onToggle={() => toggle(index)}
+                shown={shown}
+              />
+              {view.history.map((group, at) => (
+                <HistoricalLedger key={at} group={group} currency={view.currency} shown={shown} />
+              ))}
+            </Fragment>
+          ))}
+        </div>
+
+        <div className="foot">
+          {/* Keep the English brand line LTR so its trailing period stays intact. */}
+          <div className="foottag" dir="ltr">
+            {L.tag} <b>{L.wordmark}</b>
+          </div>
           <Link
             to="/download?s=bill_share"
             reloadDocument
             rel="noreferrer"
             referrerPolicy="no-referrer"
-            className="mt-1 inline-block font-bold underline underline-offset-2"
-            style={{ color: brand.primary }}
           >
             {L.getApp}
           </Link>
         </div>
+      </div>
+    </BillToken.Provider>
+  );
+}
+
+// What is left in one currency, then both sides of it. Rose adds to what the
+// customer owes and green takes from it. What is left is the difference, so it
+// wears a lighter shade of its side.
+function Statement({
+  view,
+  person,
+  confirmed,
+  shown,
+}: {
+  view: StatementView;
+  person: string;
+  confirmed: boolean;
+  shown: Shown;
+}) {
+  const { L, lang } = shown;
+  const amount = fmtAmount(view.balance, lang);
+  const balance = (
+    <div className="balance">
+      <bdi dir="ltr">{amount}</bdi>
+      <span className="cur">{view.currency}</span>
+    </div>
+  );
+  const { tallies } = view;
+  const given = tallies ? formatBillMinorAmount(tallies.given.amount, lang) : "";
+  const received = tallies ? formatBillMinorAmount(tallies.received.amount, lang) : "";
+  // Both totals take their size from the longer one, so the pair reads alike.
+  // Two long ones don't fit side by side on a phone: nine digits is what fits
+  // in half of the narrowest screen at a size that still reads.
+  const longer = Math.max(billAmountWide(given), billAmountWide(received));
+  return (
+    <div className={"statement " + view.direction}>
+      <div className="hero paper" style={wide(billAmountWide(amount))}>
+        {confirmed ? (
+          <>
+            <div className="clearhead">
+              <span className="clearic" aria-hidden="true">
+                <svg {...line} width="14" height="14" strokeWidth="3">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              </span>
+              <div className="cleartitle">{L.clearTitle}</div>
+            </div>
+            <p className="clearsub">
+              <b>{person}</b> — {L.clearBody}
+            </p>
+            {tallies ? balance : null}
+          </>
+        ) : (
+          <>
+            <p className="stmt">
+              <span className="who">{person}</span> {L[view.direction]}
+            </p>
+            {balance}
+          </>
+        )}
+      </div>
+      {tallies ? (
+        <dl className={longer > 9 ? "flowtotals stack" : "flowtotals"} style={wide(longer)}>
+          <div className="flowtotal gave paper">
+            <dt className="flowlabel">
+              <ArrowUp size={14} />
+              {L.totalGiven}
+            </dt>
+            <dd className="flowvalue">
+              <bdi dir="ltr" className="flowamount">
+                {given}
+              </bdi>
+              <bdi dir="ltr" className="flowcurrency">
+                {view.currency}
+              </bdi>
+            </dd>
+            <dd className="flowcount">
+              {L.givenCount.replace("{n}", fmtAmount(tallies.given.count, lang))}
+            </dd>
+          </div>
+          <div className="flowtotal recv paper">
+            <dt className="flowlabel">
+              <ArrowDown size={14} />
+              {L.totalReceived}
+            </dt>
+            <dd className="flowvalue">
+              <bdi dir="ltr" className="flowamount">
+                {received}
+              </bdi>
+              <bdi dir="ltr" className="flowcurrency">
+                {view.currency}
+              </bdi>
+            </dd>
+            <dd className="flowcount">
+              {L.receivedCount.replace("{n}", fmtAmount(tallies.received.count, lang))}
+            </dd>
+          </div>
+        </dl>
       ) : null}
-    </section>
+      {view.scope ? <p className="flowscope">{L[view.scope]}</p> : null}
+    </div>
+  );
+}
+
+function StatementRows({
+  view,
+  open,
+  fresh,
+  still,
+  onToggle,
+  shown,
+}: {
+  view: StatementView;
+  open: boolean;
+  fresh: boolean;
+  still: boolean;
+  onToggle: () => void;
+  shown: Shown;
+}) {
+  const { L, lang } = shown;
+  const items = statementItems(view, open);
+  // What opening the history adds comes in, and what was there stays still.
+  // Only the first few move: the rest are below the screen.
+  let moved = 0;
+  const comesIn = (settled: boolean) => fresh && settled && moved++ < 6;
+  return (
+    <div className="rows" data-still={still ? "" : undefined}>
+      {/* Right after settling the statement already says "all settled", so the
+          list holds just the history row. The plain line is for a kaata that
+          has no tallies at all. */}
+      {items.length === 0 && !view.folds ? <p className="empty">{L.empty}</p> : null}
+      {items.map((item) =>
+        item.kind === "marker" ? (
+          <SettledLine key={item.key} date={item.date} shown={shown} fresh={comesIn(true)} />
+        ) : (
+          <Row
+            key={item.key}
+            e={item.entry}
+            currency={view.currency}
+            shown={shown}
+            fresh={comesIn(item.settled)}
+          />
+        ),
+      )}
+      {/* Settled history is one quiet row, exactly like the app. It shows only
+          when there are ruled-off tallies and hiding them is coherent. */}
+      {view.folds ? (
+        <button type="button" className="histbtn" aria-expanded={open} onClick={onToggle}>
+          {open ? L.settledHide : L.settledShow.replace("{n}", fmtAmount(view.chapters, lang))}
+          <svg {...line} width="14" height="14" strokeWidth="2.2">
+            <polyline points="6 9 12 15 18 9" />
+          </svg>
+        </button>
+      ) : null}
+    </div>
   );
 }
 
 function HistoricalLedger({
   group,
   currency,
-  lang,
-  calendar,
-  qamariOffset,
-  L,
+  shown,
 }: {
   group: SharedHistoryGroup;
   currency: string;
-  lang: Lang;
-  calendar: BillCalendar;
-  qamariOffset: number;
-  L: ReturnType<typeof pickLabels>;
+  shown: Shown;
 }) {
+  const { L } = shown;
   const positions = new Map(group.entries.map((entry, index) => [entry.id, index]));
   const markers = new Map<number, number>();
   for (const marker of group.settlements ?? []) {
@@ -889,34 +928,23 @@ function HistoricalLedger({
   }
   const title = group.kind === "pre_link" ? L.preLink : L.closedShared;
   return (
-    <section className="mt-7" aria-label={title}>
-      <h2 className="px-1 text-[13px] font-semibold" style={{ color: C.sub }}>
-        {title}
-      </h2>
-      <p className="mb-3 mt-1 px-1 text-[12px]" style={{ color: C.sub }}>
-        {L.historyNote}
-      </p>
-      <div className="overflow-hidden rounded-2xl border bg-white" style={{ borderColor: C.line }}>
+    <section aria-label={title}>
+      <h3 className="sectionhead">
+        {title} · <bdi>{currency}</bdi>
+      </h3>
+      <div className="rows historical-rows">
+        <p className="histnote">{L.historyNote}</p>
         {items.map((item, index) =>
           item.kind === "entry" ? (
             <Row
-              key={item.entry.id}
+              key={item.entry.id ?? index}
               e={item.entry}
               historicalBalance={item.balance}
               currency={currency}
-              lang={lang}
-              calendar={calendar}
-              qamariOffset={qamariOffset}
-              L={L}
+              shown={shown}
             />
           ) : (
-            <div
-              key={`clearance-${index}`}
-              className="border-b px-4 py-[11px] text-center text-[11px] font-medium"
-              style={{ borderColor: C.hair, background: C.bg, color: C.sub }}
-            >
-              {L.settledOn.replace("{date}", fmtDate(item.date, lang, calendar, qamariOffset))}
-            </div>
+            <SettledLine key={`clearance-${index}`} date={item.date} shown={shown} />
           ),
         )}
       </div>
@@ -924,63 +952,87 @@ function HistoricalLedger({
   );
 }
 
-// Mirrors the ready layout (statement card + three rows) so the page doesn't
-// reflow when data lands. `animate-pulse` gives the placeholders a soft shimmer.
-function Bar({ className }: { className: string }) {
-  return <div className={`rounded ${className}`} style={{ background: C.hair }} />;
-}
-
+// Stands in for the bill until it arrives: the same parts, as tall as they will
+// be, so the page doesn't jump when it does. Nothing here slides in. The bill
+// itself does that once.
 function LedgerSkeleton() {
+  const bar = (width: number, height: number, margin?: string, className = "sk") => (
+    <span className={className} style={{ width, height, margin }} />
+  );
+  const still: CSSProperties = { animation: "none" };
   return (
-    <section aria-hidden="true" className="animate-pulse">
-      <div className="rounded-2xl border bg-white px-6 py-[26px]" style={{ borderColor: C.line }}>
-        <div className="flex justify-center">
-          <Bar className="h-4 w-44" />
-        </div>
-        {/* bill-date pill */}
-        <div className="mt-3 flex justify-center">
-          <Bar className="h-6 w-36 rounded-full" />
-        </div>
-        <div className="mt-[18px] border-t pt-[18px]" style={{ borderColor: C.line }}>
-          <Bar className="h-3 w-32" />
-          <Bar className="mt-2.5 h-10 w-40" />
+    <div className="bill" aria-hidden="true">
+      <div className="billhead" style={still}>
+        <div className="shopmark" />
+        <div className="shopid">
+          {bar(150, 17, "4px 0")}
+          {bar(104, 21)}
         </div>
       </div>
-      <Bar className="mb-3 mt-7 h-2.5 w-24" />
-      <div className="overflow-hidden rounded-2xl border bg-white" style={{ borderColor: C.line }}>
-        {[0, 1, 2].map((i) => (
-          <div
-            key={i}
-            className="flex items-center gap-3 border-b px-4 py-[13px] last:border-b-0"
-            style={{ borderColor: C.hair }}
-          >
-            <div className="h-8 w-8 shrink-0 rounded-lg" style={{ background: C.hair }} />
-            <div className="flex min-w-0 flex-1 items-center justify-between">
-              <Bar className="h-3.5 w-16" />
-              <Bar className="h-2.5 w-28" />
+      <div className="hero paper">
+        {bar(150, 13, "4px 0 0")}
+        {bar(190, 31, "15px 0 7px")}
+      </div>
+      <div className="flowtotals">
+        {[0, 1].map((tile) => (
+          <div key={tile} className="flowtotal paper">
+            {bar(72, 12, "4px 0 0")}
+            {bar(92, 18, "12px 0 0")}
+            {bar(52, 10, "9px 0 4px")}
+          </div>
+        ))}
+      </div>
+      <div className="listhead" style={still}>
+        {bar(96, 16)}
+      </div>
+      <div className="rows" data-still="">
+        {[
+          [64, 84],
+          [76, 78],
+          [56, 88],
+        ].map(([amount, date]) => (
+          <div key={amount} className="row">
+            <div className="ic" />
+            <div className="rmid">
+              <div className="rtop">
+                {bar(amount, 14)}
+                {bar(date, 11, undefined, "sk rwhen")}
+              </div>
             </div>
           </div>
         ))}
       </div>
-    </section>
+    </div>
   );
 }
 
-function LedgerError() {
-  // Unknown link — there's no snapshot to carry the shopkeeper's
-  // locale, so fall back to the site language (browser-derived, toggleable).
+function LedgerError({ missing, retry }: { missing: boolean; retry: () => void }) {
+  // There is no bill to say which language the shop writes in, so this follows
+  // the site's own language.
   const { lang } = useI18n();
   const L = pickLabels(lang);
   return (
-    <section className="px-2 py-20 text-center">
-      <p style={{ color: C.sub }}>{L.error}</p>
-      <Link
-        to="/"
-        className="mt-6 inline-block text-sm font-semibold hover:underline"
-        style={{ color: C.ink }}
-      >
-        {L.home}
-      </Link>
-    </section>
+    <div className="bill" dir={isRtlLanguage(languageForLocale(lang) ?? "en") ? "rtl" : "ltr"}>
+      <div className="rows" data-still="">
+        {missing ? (
+          // Bills never expire, so a link that opens nothing is simply wrong.
+          <div className="err">
+            {L.error}
+            <Link className="retry" to="/">
+              {L.home}
+            </Link>
+          </div>
+        ) : (
+          // The page offers another try, so nobody has to find the link in the
+          // chat again.
+          <div className="err">
+            {L.loadError}
+            <button type="button" className="retry" onClick={retry}>
+              {L.retry}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }

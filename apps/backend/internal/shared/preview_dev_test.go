@@ -1,123 +1,257 @@
 package shared
 
-// Dev-only preview: renders the shared-ledger page to an HTML file so a human
-// can open it, click Save as PDF, and LOOK at what prints.
+// Dev-only preview: renders the shared-ledger page to HTML files so a human
+// can open them, click Save as PDF, and LOOK at what the customer gets.
 //
 //	go test ./internal/shared/ -run TestWriteBillPreview -v -preview-out <dir>
 //
-// Uses html/template, the SAME package the handler uses: text/template would
-// emit {{.Token}} unquoted inside the script and preview a page that never
-// ships.
+// Every file is a real bill sent through the real handler, so the first paint
+// (statement card, totals, preview text) is exactly what production sends.
+// html/template does the rendering: text/template would emit {{.Token}}
+// unquoted inside the script and preview a page that never ships.
 //
 // Skipped unless -preview-out is passed, so it costs a normal `go test ./...`
-// nothing. It exists because the print stylesheet's failure modes are visual
-// and none of them are reachable by assertion: a masthead that prints white, a
-// note that stays clipped to one line, a row split across a page break, or a
-// settled history that silently prints as a partial account.
+// nothing. It exists because the page's failure modes are visual and none of
+// them are reachable by assertion: a masthead that prints white, a note that
+// stays clipped to one line, a row split across a page break, a long amount
+// that pushes its card off a phone, or a settled history that silently prints
+// as a partial account.
+//
+// The files open from disk, with the system's fonts. To see the real fonts,
+// serve the folder so that /fonts/ is apps/web/public/fonts.
 
 import (
+	"encoding/json"
 	"flag"
-	"html/template"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/go-chi/chi/v5"
 )
 
-// The page fetches its rows from the API, which a local preview has no way to
-// reach — it would render the error state and never reveal the download
-// button. Swap the one fetch call for a resolved promise carrying fixture
-// data. PREVIEW-ONLY string surgery; production HTML is untouched.
-const previewFetchStub = `Promise.resolve({ok:true,json:function(){return Promise.resolve({
-  currency: CUR, settled_boundary_ms: 1756300000000, settled_chapters: 1,
-  entries: [
-    {type:'debt',    amount:220,   date:1756000000000, note:NOTE1},
-    {type:'debt',    amount:100,   date:1756050000000, note:'شیر'},
-    {type:'payment', amount:300,   date:1756200000000, note:'تصفیه شد'},
-    {type:'debt',    amount:140,   date:1756400000000, note:'شیر'},
-    {type:'debt',    amount:70.5,  date:1756500000000, note:'کیکو شفا'},
-    {type:'payment', amount:500,   date:1756600000000, note:'رسید'},
-    {type:'debt',    amount:300,   date:1756700000000, note:'تخم'},
-    {type:'debt',    amount:85.5,  date:1756800000000, note:''}
-  ]});}})`
+var previewOut = flag.String("preview-out", "", "directory to write the bill preview HTML into")
 
-func stubFetch(html, currency, longNote string) string {
-	stub := strings.ReplaceAll(previewFetchStub, "CUR", "'"+currency+"'")
-	stub = strings.ReplaceAll(stub, "NOTE1", "'"+longNote+"'")
-	return strings.Replace(html, "fetch(apiBase + '/v1/shared/' + \"preview\")", stub, 1)
+// The bill is dated 27 December 2026; every entry counts back from there.
+const previewIssued = int64(1_798_358_400_000)
+
+func previewDay(daysAgo int) int64 { return previewIssued - int64(daysAgo)*86_400_000 }
+
+type previewEntry struct {
+	kind        string
+	amount      float64
+	daysAgo     int
+	note        string
+	description string
+	files       []publishedFile
 }
 
-var previewOut = flag.String("preview-out", "", "directory to write the bill preview HTML into")
+func previewEntries(code, prefix string, rows []previewEntry) []shareEntry {
+	entries := make([]shareEntry, 0, len(rows))
+	for i, row := range rows {
+		entry := shareEntry{
+			ID:          fmt.Sprintf("%s-%s-%d", prefix, code, i),
+			Type:        row.kind,
+			Amount:      row.amount,
+			Date:        previewDay(row.daysAgo),
+			Currency:    code,
+			Description: row.description,
+			Attachments: row.files,
+		}
+		if row.note != "" {
+			note := row.note
+			entry.Note = &note
+		}
+		entries = append(entries, entry)
+	}
+	return entries
+}
+
+func previewSection(code string, balance float64, rows []previewEntry) shareCurrencyLedger {
+	return shareCurrencyLedger{Currency: code, CurrencyCode: code, Balance: &balance, Entries: previewEntries(code, "now", rows)}
+}
+
+// settledBefore rules off everything recorded up to that day.
+func settledBefore(section shareCurrencyLedger, daysAgo int) shareCurrencyLedger {
+	boundary := previewDay(daysAgo)
+	section.SettledBoundaryMs = &boundary
+	section.SettledBoundaries = []int64{boundary}
+	section.SettledChapters = 1
+	return section
+}
+
+func previewBill(shop, person, lang, calendar string, sections ...shareCurrencyLedger) sharePayload {
+	return sharePayload{V: 3, Shop: shop, Person: person, Locale: lang, Calendar: calendar, GeneratedAt: previewIssued, Currencies: sections}
+}
+
+func previewCases() map[string]sharePayload {
+	const (
+		photoA = "11111111-1111-4111-8111-111111111111"
+		photoB = "22222222-2222-4222-8222-222222222222"
+		voice  = "33333333-3333-4333-8333-333333333333"
+	)
+	shopDari := []previewEntry{
+		{kind: "debt", amount: 2450, daysAgo: 1},
+		{kind: "debt", amount: 85, daysAgo: 3, note: "پاپور، جوس، بیسکویت، کاغذ نشایی و چند قلم دیگر که یادداشت طولانی دارد و در یک سطر جا نمی‌شود"},
+		{kind: "debt", amount: 300, daysAgo: 9, note: "تخم ۳ کارتن"},
+		{kind: "payment", amount: 500, daysAgo: 15, note: "رسید"},
+		{kind: "debt", amount: 70.5, daysAgo: 22, note: "کیکو شفا"},
+		{kind: "debt", amount: 1400, daysAgo: 30, note: "آرد یک بوری"},
+		{kind: "payment", amount: 320, daysAgo: 45, note: "تصفیه شد"},
+		{kind: "debt", amount: 100, daysAgo: 55, note: "شیر"},
+		{kind: "debt", amount: 220, daysAgo: 60, note: "روغن"},
+	}
+	shopEnglish := []previewEntry{
+		{kind: "debt", amount: 2450, daysAgo: 1},
+		{kind: "debt", amount: 85, daysAgo: 3, note: "Juice, biscuits, wrapping paper and several other items with a deliberately long note that cannot fit on one line"},
+		{kind: "debt", amount: 300, daysAgo: 9, note: "Eggs, 3 cartons"},
+		{kind: "payment", amount: 500, daysAgo: 15, note: "Cash"},
+		{kind: "debt", amount: 70.5, daysAgo: 22, note: "Medicine"},
+		{kind: "debt", amount: 1400, daysAgo: 30, note: "Flour, one sack"},
+		{kind: "payment", amount: 320, daysAgo: 45, note: "Settled"},
+		{kind: "debt", amount: 100, daysAgo: 55, note: "Milk"},
+		{kind: "debt", amount: 220, daysAgo: 60, note: "Oil"},
+	}
+	shopPashto := []previewEntry{
+		{kind: "debt", amount: 2450, daysAgo: 1},
+		{kind: "debt", amount: 300, daysAgo: 9, note: "هګۍ ۳ کارتنه"},
+		{kind: "payment", amount: 500, daysAgo: 15, note: "رسید"},
+		{kind: "debt", amount: 1400, daysAgo: 30, note: "اوړه یوه بوجۍ"},
+	}
+
+	history := previewBill("Sarai Shahzada Exchange", "Mahmood Rahimi", "en", "gregorian",
+		previewSection("USD", 1150, []previewEntry{
+			{kind: "debt", amount: 400, daysAgo: 2, note: "Hawala #2107", description: "From Ahmad Wali to Mahmood Rahimi · Herat"},
+			{kind: "debt", amount: 750, daysAgo: 6, note: "Opening balance"},
+		}))
+	first := "old-USD-0"
+	history.Currencies[0].History = []shareHistory{
+		{Kind: "pre_link", Entries: previewEntries("USD", "old", []previewEntry{
+			{kind: "debt", amount: 1000, daysAgo: 90, note: "Cash loan"},
+			{kind: "payment", amount: 250, daysAgo: 70, note: "Part payment"},
+		}), Settlements: []shareHistorySettlement{{AfterEntryID: &first, Date: previewDay(80)}}},
+		{Kind: "closed_shared", Entries: previewEntries("USD", "shared", []previewEntry{
+			{kind: "debt", amount: 120.5, daysAgo: 40, note: "Earlier shared tally"},
+		})},
+	}
+
+	return map[string]sharePayload{
+		// The bill a shop sends most: one currency, a balance and an earlier
+		// period that was settled.
+		"bill-fa": previewBill("دوکان اخلاص", "حاجی محمد اخلاص", "fa", "jalali",
+			settledBefore(previewSection("AFN", 3805.5, shopDari), 40)),
+		"bill-en": previewBill("Ekhlas Store", "Haji Mohammad Ekhlas", "en", "gregorian",
+			settledBefore(previewSection("AFN", 3805.5, shopEnglish), 40)),
+		"bill-ps": previewBill("د اخلاص هټۍ", "حاجي محمد اخلاص", "ps", "jalali",
+			previewSection("AFN", 3650, shopPashto)),
+		// The customer paid ahead, so the shop owes them.
+		"bill-fa-credit": previewBill("دوکان اخلاص", "نوریه احمدی", "fa", "jalali",
+			previewSection("AFN", -3800, []previewEntry{
+				{kind: "debt", amount: 1200, daysAgo: 2, note: "برنج"},
+				{kind: "payment", amount: 5000, daysAgo: 5, note: "پیش‌پرداخت"},
+			})),
+		"bill-fa-settled": previewBill("دوکان اخلاص", "کریم‌الله", "fa", "jalali",
+			previewSection("AFN", 0, []previewEntry{
+				{kind: "payment", amount: 1500, daysAgo: 1, note: "تصفیه"},
+				{kind: "debt", amount: 900, daysAgo: 8, note: "چای و بوره"},
+				{kind: "debt", amount: 600, daysAgo: 12},
+			})),
+		// A sarraf's customer: three currencies that never cancel each other.
+		"bill-fa-multi": previewBill("صرافی سرای شهزاده", "عبدالرحمن نوری", "fa", "jalali",
+			previewSection("AFN", 12450, []previewEntry{
+				{kind: "debt", amount: 15000, daysAgo: 4, note: "حواله #۲۱۰۷", description: "از حساب احمد ولی به حساب عبدالرحمن نوری · هرات"},
+				{kind: "payment", amount: 2550, daysAgo: 6},
+			}),
+			previewSection("USD", -150.25, []previewEntry{
+				{kind: "payment", amount: 400.25, daysAgo: 3, note: "نقد"},
+				{kind: "debt", amount: 250, daysAgo: 7},
+			}),
+			previewSection("PKR", 0, []previewEntry{
+				{kind: "payment", amount: 80000, daysAgo: 10},
+				{kind: "debt", amount: 80000, daysAgo: 14},
+			})),
+		// Billions are ordinary in Iranian rial, and not every kaata has a name.
+		"bill-fa-large": previewBill("", "شرکت تجارتی برادران محمدی و پسران لمیتد", "fa", "jalali",
+			previewSection("IRR", 3125500000.75, []previewEntry{
+				{kind: "debt", amount: 1875500000.75, daysAgo: 2, note: "محمولهٔ دوم"},
+				{kind: "payment", amount: 1200000000, daysAgo: 9},
+				{kind: "debt", amount: 2450000000, daysAgo: 20, note: "محمولهٔ اول"},
+			})),
+		"bill-en-history": history,
+		"bill-fa-media": previewBill("دوکان اخلاص", "حاجی محمد اخلاص", "fa", "jalali",
+			previewSection("AFN", 1850, []previewEntry{
+				{kind: "debt", amount: 1500, daysAgo: 1, note: "فرش", files: []publishedFile{
+					{ID: photoA, Kind: "image", ContentType: "image/jpeg"},
+					{ID: photoB, Kind: "image", ContentType: "image/jpeg"},
+					{ID: voice, Kind: "voice", ContentType: "audio/mp4"},
+				}},
+				{kind: "debt", amount: 350, daysAgo: 4},
+			})),
+		"bill-fa-empty": previewBill("دوکان اخلاص", "حاجی محمد اخلاص", "fa", "jalali",
+			previewSection("AFN", 0, nil)),
+		// An old link: one currency with a symbol, and more tallies than it carries.
+		"bill-fa-legacy": {
+			Shop: "دوکان اخلاص", Person: "حاجی محمد اخلاص", Locale: "fa", Currency: "؋", Balance: 9120,
+			GeneratedAt: previewIssued, Entries: previewEntries("", "legacy", shopDari[:5]),
+		},
+	}
+}
 
 func TestWriteBillPreview(t *testing.T) {
 	if *previewOut == "" {
 		t.Skip("pass -preview-out <dir> to write the preview")
 	}
-	tmpl, err := template.New("view").Parse(viewHTML)
-	if err != nil {
-		t.Fatalf("parse view template: %v", err)
-	}
 	if err := os.MkdirAll(*previewOut, 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
+	store := &memorySnapshotStore{}
+	// No API origin: the page then asks its own address, as it does on kaata.af.
+	h := NewHandler(store, "https://kaata.af", "", "")
+	r := chi.NewRouter()
+	r.Get("/v3/{token}", h.View)
 
-	for _, tc := range []struct {
-		file string
-		data viewData
-	}{
-		{
-			file: "bill-fa.html",
-			data: viewData{
-				Token:         "preview",
-				Shop:          "دوکان اخلاص",
-				Person:        "حاجی محمد اخلاص",
-				Currency:      "؋",
-				AbsBalance:    localizeNum(absFmt(315.5)),
-				Direction:     "owe",
-				RTL:           true,
-				Calendar:      "jalali",
-				Origin:        "https://kaata.af",
-				ShareURL:      "https://kaata.af/s/preview",
-				OGTitle:       "صورت حساب",
-				OGDesc:        "بل",
-				GeneratedAtMs: 1_757_000_000_000,
-			},
-		},
-		{
-			file: "bill-en.html",
-			data: viewData{
-				Token:         "preview",
-				Shop:          "Ekhlas Store",
-				Person:        "Haji Mohammad Ekhlas",
-				Currency:      "AFN",
-				AbsBalance:    absFmt(315.5),
-				Direction:     "owe",
-				RTL:           false,
-				Calendar:      "gregorian",
-				Origin:        "https://kaata.af",
-				ShareURL:      "https://kaata.af/s/preview",
-				OGTitle:       "Statement",
-				OGDesc:        "Bill",
-				GeneratedAtMs: 1_757_000_000_000,
-			},
-		},
-	} {
-		var buf strings.Builder
-		if err := tmpl.Execute(&buf, tc.data); err != nil {
-			t.Fatalf("execute %s: %v", tc.file, err)
+	for name, bill := range previewCases() {
+		if bill.V != 0 {
+			if err := validateSharePayload(bill); err != nil {
+				t.Fatalf("%s is not a bill the server would accept: %v", name, err)
+			}
 		}
-		longNote := "پاپور جوس بیسکویت کاغذ نشایی و چند قلم دیگر که یادداشت طولانی دارد"
-		if !tc.data.RTL {
-			longNote = "Juice, biscuits, wrapping paper and several other items with a deliberately long note"
+		payload, err := json.Marshal(bill)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
 		}
-		html := stubFetch(buf.String(), tc.data.Currency, longNote)
+		store.payload = payload
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v3/preview", nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: status %d", name, w.Code)
+		}
+		// The page fetches its rows from the API, which a file on disk cannot
+		// reach. Hand it the same snapshot instead. PREVIEW-ONLY string
+		// surgery; production HTML is untouched. encoding/json escapes <, >
+		// and &, so a note can never close the script.
+		stub := "Promise.resolve({ok:true,json:function(){return Promise.resolve(" + string(payload) + ");}})"
+		html := strings.Replace(w.Body.String(), `fetch(apiBase + '/v1/shared/' + "preview")`, stub, 1)
 		if !strings.Contains(html, "Promise.resolve") {
-			t.Fatalf("%s: fetch stub did not apply — the call site moved", tc.file)
+			t.Fatalf("%s: fetch stub did not apply — the call site moved", name)
 		}
-		path := filepath.Join(*previewOut, tc.file)
+		path := filepath.Join(*previewOut, name+".html")
 		if err := os.WriteFile(path, []byte(html), 0o644); err != nil {
 			t.Fatalf("write %s: %v", path, err)
 		}
 		t.Log(path)
+	}
+
+	// The page for a link that never existed.
+	w := httptest.NewRecorder()
+	if err := notFoundTmpl.Execute(w, viewData{Origin: "https://kaata.af", Lang: "fa", RTL: true}); err != nil {
+		t.Fatalf("not found page: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(*previewOut, "bill-missing.html"), w.Body.Bytes(), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
 	}
 }

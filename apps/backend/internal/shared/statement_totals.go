@@ -21,6 +21,17 @@ type statementTotals struct {
 	Scope    string
 }
 
+// Wide sizes both totals by the longer one, so the pair reads at one size:
+// see amountWide.
+func (t statementTotals) Wide() float64 {
+	return math.Max(amountWide(t.Given.Amount), amountWide(t.Received.Amount))
+}
+
+// Stack says the two totals are too long to stand side by side on a phone, so
+// each takes a line of its own. Nine digits is what fits in half of the
+// narrowest screen at a size that still reads.
+func (t statementTotals) Stack() bool { return t.Wide() > 9 }
+
 func summarizeStatement(entries []shareEntry, boundary *int64, balance float64, hasHistory bool, currency, lang string) *statementTotals {
 	if len(entries) == 0 {
 		// Old snapshots can carry a balance with no published transactions.
@@ -86,8 +97,9 @@ func summarizeStatement(entries []shareEntry, boundary *int64, balance float64, 
 	period, included := "Totals are for this period.", "Totals cover the tallies included in this bill."
 	switch lang {
 	case "fa":
-		givenLabel, receivedLabel = "مجموع دادم", "مجموع گرفتم"
-		givenCountFmt, receivedCountFmt = "{n} بار دادم", "{n} بار گرفتم"
+		// Matee's wording (2026-12-27): what the shop gave is its "طلب".
+		givenLabel, receivedLabel = "مجموع طلب", "مجموع گرفتم"
+		givenCountFmt, receivedCountFmt = "{n} بار طلب", "{n} بار گرفتم"
 		period, included = "مجموع‌ها مربوط به همین دوره است.", "مجموع‌ها بر اساس معاملات درج‌شده در این بل است."
 	case "ps":
 		givenLabel, receivedLabel = "ټول ورکړل شوي", "ټول ترلاسه شوي"

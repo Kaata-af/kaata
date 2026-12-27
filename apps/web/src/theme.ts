@@ -31,11 +31,11 @@ export const entryAction = {
   received: { bg: "#E4EEE6", text: "#3E6149", coin: "#CDDFD1" },
 } as const;
 
-// Shared ledger semantic palette for the web app — imported by BOTH
-// tailwind.config.ts (the collect/pay utility tokens) and CustomerView.tsx
-// (the runtime statement colors). Mirror of apps/mobile/lib/colors.ts and the
-// backend SSR shell (apps/backend/internal/shared/templates.go — hand-kept in
-// sync). These direction colors carry financial meaning separately from brand.
+// Shared ledger semantic palette for the web app, imported by
+// tailwind.config.ts (the collect/pay utility tokens). Mirror of
+// apps/mobile/lib/colors.ts. These direction colors carry financial meaning
+// separately from brand. The bill a customer opens has its own colors, in
+// pages/CustomerView.css.
 //
 // Khatabook flow-direction convention: collect = money TOWARD you (the
 // to-collect balance + "I received"); pay = money AWAY from you (to-pay + "I

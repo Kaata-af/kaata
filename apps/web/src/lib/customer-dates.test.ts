@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  billAmountWide,
   formatBillDate,
   formatBillAmount,
+  formatBillMinorAmount,
   formatQamariDate,
   resolveBillCalendar,
   resolveQamariOffset,
@@ -87,4 +89,36 @@ test("Pashto bill vocabulary follows the snapshot language independently of its 
       maximumFractionDigits: 2,
     }).format(1234.5),
   );
+});
+
+test("a bill's amounts are in its own script on every browser", () => {
+  // Chrome has no numbers for Pashto. Asked for them, it writes Latin digits,
+  // so the bill changes the digits and marks itself, as the server does.
+  for (const lang of ["fa", "ps"] as const) {
+    assert.equal(formatBillAmount(-1234.5, lang), "۱٬۲۳۴٫۵۰");
+    assert.equal(formatBillAmount(12450, lang), "۱۲٬۴۵۰");
+    assert.equal(formatBillAmount(0, lang), "۰");
+    assert.equal(formatBillMinorAmount(18014398509480001n, lang), "۱۸۰٬۱۴۳٬۹۸۵٬۰۹۴٬۸۰۰٫۰۱");
+    assert.equal(formatBillMinorAmount(250n, lang), "۲٫۵۰");
+  }
+  assert.equal(formatBillAmount(-1234.5, "en"), "1,234.50");
+  assert.equal(formatBillAmount(12450, "en"), "12,450");
+  assert.equal(formatBillMinorAmount(18014398509480001n, "en"), "180,143,985,094,800.01");
+  assert.equal(formatBillMinorAmount(500n, "en"), "5");
+  assert.equal(formatBillMinorAmount(5n, "en"), "0.05");
+  assert.equal(formatBillMinorAmount(0n, "en"), "0");
+});
+
+test("an amount says how wide it is, so a long one gets smaller and never breaks", () => {
+  // The same answers as amountWide in apps/backend/internal/shared.
+  for (const [amount, wide] of [
+    ["", 1],
+    ["0", 1],
+    ["1,234.50", 7],
+    ["۱۲٬۴۵۰", 5.5],
+    ["۱٬۲۳۴٫۵۰", 7],
+    ["12,345,678", 9],
+    ["1,234,567,890", 11.5],
+  ] as const)
+    assert.equal(billAmountWide(amount), wide, amount);
 });

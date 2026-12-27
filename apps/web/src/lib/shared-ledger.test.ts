@@ -135,7 +135,9 @@ new Function("require", "exports", code)(
       ? { BACKEND_URL: "" }
       : name === "../lib/i18n"
         ? { useI18n: () => ({ lang: "en" }) }
-        : requireView(name),
+        : name.endsWith(".css")
+          ? {}
+          : requireView(name),
   output,
 );
 const render = (data: unknown, token?: string) =>
@@ -162,10 +164,16 @@ test("actual SPA renders all three currencies independently, including zero and 
     !html.includes("afn old") && !html.includes("usd old"),
     "history collapses only inside its own currency",
   );
-  assert.equal(
-    (html.match(/All settled/g) ?? []).length,
-    1,
+  assert.deepEqual(
+    html.match(/class="statement \w+"/g),
+    ['class="statement owe"', 'class="statement credit"', 'class="statement settled"'],
     "only zero AUD is settled; opposite AFN/USD never cancel",
+  );
+  assert.equal((html.match(/is settled/g) ?? []).length, 1);
+  assert.doesNotMatch(
+    html,
+    /All settled/,
+    "beside other currencies a settled one reads like the rest, as on the page kaata.af serves",
   );
   assert.equal(
     (html.match(/Synthetic shop/g) ?? []).length,
@@ -200,7 +208,7 @@ test("bill settlement membership uses recording time while keeping backdated and
   assert.match(afn, /Total given.*2,660.*1 given.*Total received.*2,660.*1 received/);
   assert.match(usd, /Total given.*>0<.*0 given.*Total received.*10\.10.*1 received/);
   assert.doesNotMatch(afn, /3,100/, "settled rows do not contribute to this period's totals");
-  assert.match(html, /All settled.*<bdi dir="ltr"[^>]*>0<\/bdi>.*Totals are for this period/);
+  assert.match(html, /is settled.*<bdi dir="ltr"[^>]*>0<\/bdi>.*Totals are for this period/);
   assert.equal(JSON.stringify(bill), frozen, "rendering never rewrites a saved statement");
   for (const invalid of [-1, 8640000000000001, 0.5, NaN]) {
     bill.currencies[0].entries[0].recorded_at_ms = invalid;
@@ -221,7 +229,16 @@ test("bill currency display uses one code while preserving legacy symbol-only sn
   );
   const settledHtml = render(singleSettled);
   assert.match(settledHtml, /All settled/);
-  assert.doesNotMatch(settledHtml, />AUD<\/p>/, "a single currency needs no separate heading");
+  assert.doesNotMatch(
+    settledHtml,
+    /class="sectionhead"/,
+    "a single currency needs no separate heading",
+  );
+  assert.equal(
+    (render(fixture()).match(/<h3 class="sectionhead">(AFN|USD|AUD)<\/h3>/g) ?? []).length,
+    3,
+    "several currencies each head their own tallies",
+  );
   const legacy = {
     v: 1 as const,
     shop: "Old shop",
@@ -359,7 +376,11 @@ test("settled bills show exact large directional totals and localized counts", (
     /Total given.*180,143,985,094,800\.01.*3 given.*Total received.*180,143,985,094,800\.01.*3 received/,
   );
   bill.locale = "fa";
-  assert.match(render(bill), /مجموع دادم.*۳ بار دادم.*مجموع گرفتم.*۳ بار گرفتم/);
+  // Matee's wording for Dari (2026-12-27): what the shop gave is its "طلب".
+  const dari = render(bill);
+  assert.match(dari, /مجموع طلب.*۳ بار طلب.*مجموع گرفتم.*۳ بار گرفتم/);
+  assert.doesNotMatch(dari, /دادم/);
+  assert.match(dari, /۱۸۰٬۱۴۳٬۹۸۵٬۰۹۴٬۸۰۰٫۰۱/, "a total keeps every digit in the bill's script");
   bill.locale = "ps";
   assert.match(render(bill), /ټول ورکړل شوي.*۳ ځله ورکړل شوي.*ټول ترلاسه شوي.*۳ ځله ترلاسه شوي/);
   bill.locale = "en";
@@ -380,9 +401,10 @@ test("current and historical bill descriptions wrap as escaped text above the un
     posting.description = "از حساب <احمد> به حساب محمود · هرات";
     posting.note = "حواله #2107";
     const html = render(parseSharedLedger(bill));
+    // The stylesheet wraps it: see .rdescription in CustomerView.css.
     assert.match(
       html,
-      /<p dir="auto"[^>]*overflow-wrap:anywhere[^>]*>از حساب &lt;احمد&gt; به حساب محمود · هرات<\/p>.*حواله #2107/,
+      /<p class="rdescription" dir="auto">از حساب &lt;احمد&gt; به حساب محمود · هرات<\/p>.*حواله #2107/,
     );
     assert.doesNotMatch(html, /<احمد>/);
     posting.description = "𐐀".repeat(340);
@@ -587,7 +609,7 @@ test("actual v3 SPA keeps current100 separate and honors saved history order and
     historical = html.slice(historicalAt);
   assert.ok(current.includes("Historical customer") && current.includes("current-opening"));
   assert.ok(!current.includes("private original") && !current.includes("Historical balance"));
-  const headline = current.match(/<p class="[^"]*text-\[38px\][^"]*"[^>]*>([\s\S]*?)<\/p>/)?.[1];
+  const headline = current.match(/<div class="balance">([\s\S]*?)<\/div>/)?.[1];
   assert.ok(headline, "the current balance has its own headline");
   assert.equal(
     headline.replace(/<[^>]+>/g, ""),

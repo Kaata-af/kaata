@@ -200,14 +200,27 @@ export function formatBillDate(
   return `${num(dt.getDate())} ${GREGORIAN_MONTHS[lang][dt.getMonth()]} ${num(dt.getFullYear())}`;
 }
 
-const BILL_NUMBER_LOCALE = { en: "en-US", fa: "fa-AF", ps: "ps-AF-u-nu-arabext" };
+/** An amount in the bill's script. The digits and marks are changed here and
+ * not by the browser: Chrome has no numbers for Pashto and writes Latin ones.
+ * The server writes the same amount the same way (localizeNum in
+ * apps/backend/internal/shared/templates.go). */
+function localAmount(latin: string, lang: Lang): string {
+  return lang === "en"
+    ? latin
+    : latin.replace(/[\d,.]/g, (mark) =>
+        mark === "," ? "٬" : mark === "." ? "٫" : "۰۱۲۳۴۵۶۷۸۹"[Number(mark)],
+      );
+}
 
 export function formatBillAmount(value: number, lang: Lang): string {
   try {
-    return Math.abs(value).toLocaleString(BILL_NUMBER_LOCALE[lang], {
-      minimumFractionDigits: Number.isInteger(value) ? 0 : 2,
-      maximumFractionDigits: 2,
-    });
+    return localAmount(
+      Math.abs(value).toLocaleString("en-US", {
+        minimumFractionDigits: Number.isInteger(value) ? 0 : 2,
+        maximumFractionDigits: 2,
+      }),
+      lang,
+    );
   } catch {
     return String(Math.abs(value));
   }
@@ -215,14 +228,18 @@ export function formatBillAmount(value: number, lang: Lang): string {
 
 /** Directional totals can exceed the safe range of a single wire amount. */
 export function formatBillMinorAmount(minor: bigint, lang: Lang): string {
-  const locale = BILL_NUMBER_LOCALE[lang];
-  const whole = (minor / 100n).toLocaleString(locale);
-  const cents = minor % 100n;
-  if (!cents) return whole;
-  const fraction = new Intl.NumberFormat(locale, { minimumFractionDigits: 2 })
-    .formatToParts(Number(cents) / 100)
-    .filter(({ type }) => type === "decimal" || type === "fraction")
-    .map(({ value }) => value)
-    .join("");
-  return whole + fraction;
+  const size = minor < 0n ? -minor : minor;
+  const whole = (minor < 0n ? "-" : "") + (size / 100n).toLocaleString("en-US");
+  const cents = size % 100n;
+  return localAmount(cents ? `${whole}.${String(cents).padStart(2, "0")}` : whole, lang);
+}
+
+/** How many digits wide a written amount is, where a comma or a point takes
+ * half a digit. The bill's stylesheet picks a size from it, so a long amount
+ * gets smaller and never breaks in the middle. Same rule as amountWide in
+ * apps/backend/internal/shared/templates.go. */
+export function billAmountWide(amount: string): number {
+  let wide = 0;
+  for (const mark of amount) wide += ",.٬٫".includes(mark) ? 0.5 : 1;
+  return Math.max(wide, 1);
 }

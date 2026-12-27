@@ -1,0 +1,900 @@
+/* The bill a customer opens from a WhatsApp link.
+
+   This file exists twice with the same text. apps/backend/internal/shared/bill.css
+   is in the page that kaata.af serves. apps/web/src/pages/CustomerView.css is the
+   website's own copy, which also shows a bill before it is sent from the web app.
+   apps/web/scripts/bill-styles.test.mjs compares the two.
+
+   Phones as old as an iPhone 6s open these links. So nothing here may depend on
+   :has(), :dir() or nesting, and a size in container units needs a line before
+   it that works without them. */
+.bill {
+  /* Paper keeps its own colors, whatever the page around it does. These are
+     the values of the light look in apps/web/src/globals.css. */
+  --neutral-0: #fff;
+  --neutral-50: #fafafa;
+  --neutral-100: #f5f5f5;
+  --neutral-200: #e5e5e5;
+  --neutral-300: #d4d4d4;
+  --neutral-500: #737373;
+  --neutral-550: #666;
+  --neutral-600: #525252;
+  --neutral-700: #404040;
+  --neutral-900: #171717;
+  --collect-surface: #f0fdf4;
+  --collect-line: #cdf9dd;
+  --collect-border: #b9f8cf;
+  --collect-text: #016630;
+  --collect-ink: #0d542b;
+  --pay-surface: #fff1f2;
+  --pay-line: #ffdfe1;
+  --pay-border: #ffd0d5;
+  --pay-text: #a0193a;
+  --pay-ink: #821631;
+  box-sizing: border-box;
+  min-width: 0;
+  color: var(--neutral-900);
+  font-family:
+    "Vazirmatn",
+    "Inter",
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: start;
+  -webkit-font-smoothing: antialiased;
+}
+.bill *,
+.bill *::before,
+.bill *::after {
+  box-sizing: border-box;
+}
+.bill h1,
+.bill h2,
+.bill p,
+.bill dl,
+.bill dt,
+.bill dd {
+  margin: 0;
+}
+.bill svg {
+  display: block;
+  flex: none;
+}
+.bill [hidden] {
+  display: none;
+}
+.bill button {
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.bill :focus-visible {
+  outline: 2px solid var(--neutral-900);
+  outline-offset: 2px;
+}
+
+/* Who the bill is from, and its date. A link lives for good, so the date is
+   what keeps an old bill from reading as today's balance. */
+.bill .billhead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.bill .shopmark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--neutral-200);
+  border-radius: 50%;
+  background: var(--neutral-50);
+  color: var(--neutral-600);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1;
+}
+.bill .shopid {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
+}
+.bill .shophead {
+  max-width: 100%;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: break-word;
+}
+.bill .billdate {
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: var(--neutral-100);
+  color: var(--neutral-700);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.6;
+}
+
+/* Graph paper behind the figures, as in the web app. The lines soften where
+   the words begin. */
+.bill .paper {
+  --paper: var(--neutral-50);
+  --paper-line: #ececec;
+  --paper-edge: var(--neutral-200);
+  --paper-ink: var(--neutral-900);
+  --paper-fade: right;
+  border: 1px solid var(--paper-edge);
+  border-radius: 12px;
+  color: var(--paper-ink);
+  background:
+    linear-gradient(to var(--paper-fade), var(--paper), transparent 60%),
+    linear-gradient(to right, var(--paper-line) 1px, transparent 1px) -1px -1px / 12px 12px,
+    linear-gradient(to bottom, var(--paper-line) 1px, transparent 1px) -1px -1px / 12px 12px,
+    var(--paper);
+}
+.bill[dir="rtl"] .paper {
+  --paper-fade: left;
+}
+
+/* One statement for each currency: what is left, then both sides of it. Rose
+   adds to what the customer owes and green takes from it. What is left is the
+   difference, so it wears a lighter shade of its side. */
+.bill .statement + .statement {
+  margin-top: 16px;
+}
+.bill .hero {
+  container-type: inline-size;
+  padding: 14px 16px 16px;
+}
+.bill .statement.owe .hero {
+  --paper: #fffafa;
+  --paper-line: #ffeced;
+  --paper-edge: #ffdcdf;
+  --paper-ink: var(--pay-ink);
+}
+.bill .statement.credit .hero {
+  --paper: #fafffb;
+  --paper-line: #e6faed;
+  --paper-edge: #cdf3da;
+  --paper-ink: var(--collect-ink);
+}
+.bill .stmt {
+  font-size: 14px;
+  font-weight: 500;
+  overflow-wrap: break-word;
+}
+.bill .who {
+  font-weight: 600;
+}
+/* An amount never breaks in the middle: a long one gets smaller instead.
+   --wide is how many digits wide it is, where a comma or point takes half a
+   digit. The second size is for phones that can't measure the tile and go by
+   the screen. The first is for phones older than that. */
+.bill .balance {
+  --largest: 36px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+  margin-top: 4px;
+  font-size: 24px;
+  font-size: clamp(
+    17px,
+    calc((min(100vw, 520px) - 132px) / (var(--wide, 8) * 0.62)),
+    var(--largest)
+  );
+  font-size: clamp(17px, calc((100cqi - 58px) / (var(--wide, 8) * 0.62)), var(--largest));
+  font-weight: 600;
+  line-height: 1.25;
+}
+.bill .cur {
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.bill .clearhead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bill .clearic {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--collect-surface);
+  box-shadow: inset 0 0 0 1px var(--collect-border);
+  color: var(--collect-text);
+}
+.bill .cleartitle {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.bill .clearsub {
+  margin-top: 2px;
+  color: var(--neutral-600);
+  font-size: 13px;
+  overflow-wrap: break-word;
+}
+.bill .clearsub b {
+  color: var(--neutral-900);
+  font-weight: 600;
+}
+.bill .statement.settled .balance {
+  --largest: 28px;
+}
+
+.bill .flowtotals {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+/* Two long totals don't fit side by side, so each takes the whole line. */
+.bill .flowtotals.stack {
+  grid-template-columns: minmax(0, 1fr);
+}
+/* Both totals take their size from the longer one, so the pair reads alike. */
+.bill .flowtotal {
+  container-type: inline-size;
+  min-width: 0;
+  padding: 11px 14px 12px;
+}
+.bill .flowtotal.gave {
+  --paper: var(--pay-surface);
+  --paper-line: var(--pay-line);
+  --paper-edge: var(--pay-border);
+  --paper-ink: var(--pay-ink);
+}
+.bill .flowtotal.recv {
+  --paper: var(--collect-surface);
+  --paper-line: var(--collect-line);
+  --paper-edge: var(--collect-border);
+  --paper-ink: var(--collect-ink);
+}
+.bill .flowlabel {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.bill .flowvalue {
+  --largest: 21px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 4px;
+  margin-top: 2px;
+  font-size: 17px;
+  font-size: clamp(13px, calc((min(50vw, 260px) - 94px) / (var(--wide, 6) * 0.62)), var(--largest));
+  font-size: clamp(13px, calc((100cqi - 40px) / (var(--wide, 6) * 0.62)), var(--largest));
+  font-weight: 600;
+  line-height: 1.35;
+}
+.bill .flowtotals.stack .flowvalue {
+  font-size: 17px;
+  font-size: clamp(
+    13px,
+    calc((min(100vw, 520px) - 110px) / (var(--wide, 6) * 0.62)),
+    var(--largest)
+  );
+  font-size: clamp(13px, calc((100cqi - 40px) / (var(--wide, 6) * 0.62)), var(--largest));
+}
+.bill .flowamount {
+  min-width: 0;
+}
+.bill .flowcurrency {
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.bill .flowcount {
+  margin-top: 1px;
+  font-size: 12px;
+  opacity: 0.8;
+}
+.bill .flowscope {
+  margin-top: 8px;
+  padding: 0 2px;
+  color: var(--neutral-550);
+  font-size: 12px;
+}
+
+/* The tallies. */
+.bill .listhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 36px;
+  margin: 24px 0 8px;
+  padding-inline-start: 2px;
+}
+.bill .listtitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.bill .listcount {
+  min-width: 24px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--neutral-100);
+  color: var(--neutral-600);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.6;
+  text-align: center;
+}
+.bill .listcount:empty {
+  display: none;
+}
+/* Save as PDF. It waits until the tallies are there: over a skeleton it would
+   print three gray bars. Its place is kept, so nothing moves when it shows. */
+.bill .dl {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  margin: 0;
+  margin-inline-start: auto;
+  padding: 6px 12px;
+  border: 1px solid var(--neutral-200);
+  border-radius: 8px;
+  background: var(--neutral-0);
+  color: var(--neutral-900);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  visibility: hidden;
+  opacity: 0;
+}
+.bill .dl.on {
+  visibility: visible;
+  opacity: 1;
+}
+/* A finger gets more room than the button shows. */
+.bill .dl::after {
+  content: "";
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  bottom: -5px;
+  left: -5px;
+}
+.bill .dl:active {
+  background: var(--neutral-100);
+}
+.bill .sectionhead {
+  margin: 20px 0 8px;
+  padding-inline-start: 2px;
+  color: var(--neutral-600);
+  font-size: 13px;
+  font-weight: 600;
+}
+.bill .groups > .sectionhead:first-child {
+  margin-top: 0;
+}
+.bill .rows {
+  overflow: hidden;
+  border: 1px solid var(--neutral-200);
+  border-radius: 12px;
+  background: var(--neutral-0);
+}
+.bill .rows > * + * {
+  border-top: 1px solid var(--neutral-200);
+}
+.bill .row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  -webkit-tap-highlight-color: transparent;
+}
+/* Every row answers a touch, whether or not it opens. */
+.bill .row:active {
+  background: var(--neutral-100);
+}
+.bill .row[role="button"] {
+  cursor: pointer;
+}
+.bill .row[role="button"]:focus-visible {
+  outline-offset: -2px;
+}
+/* The arrow says which side a tally is on: up for what the shop gave, down
+   for what it received. */
+.bill .ic {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--neutral-100);
+  color: var(--neutral-600);
+}
+.bill .ic.gave {
+  background: var(--pay-surface);
+  color: var(--pay-text);
+}
+.bill .ic.recv {
+  background: var(--collect-surface);
+  color: var(--collect-text);
+}
+.bill .rmid {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  min-height: 32px;
+}
+/* The date goes below an amount that leaves it no room. */
+.bill .rtop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+}
+.bill .ramtrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 4px;
+  min-width: 0;
+}
+.bill .ramt {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+  overflow-wrap: break-word;
+}
+.bill .ramtrow.gave .ramt {
+  color: var(--pay-text);
+}
+.bill .ramtrow.recv .ramt {
+  color: var(--collect-text);
+}
+.bill .rcur {
+  color: var(--neutral-500);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.bill .rwhen {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--neutral-550);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.bill .rdescription {
+  margin-top: 3px;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: break-word;
+}
+.bill .rnoterow {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 1px;
+}
+.bill .rnote {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--neutral-600);
+  font-size: 13px;
+  line-height: 1.6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bill .rmore {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+}
+.bill .row[aria-expanded="true"] .rnote {
+  overflow: visible;
+  overflow-wrap: break-word;
+  text-overflow: clip;
+  white-space: normal;
+}
+.bill .row[aria-expanded="true"] .rmore {
+  display: none;
+}
+.bill .rbal {
+  margin-top: 2px;
+  color: var(--neutral-550);
+  font-size: 12px;
+}
+/* Photos and voice notes stand below their tally, outside the part that opens
+   a note, so playing one never toggles it. */
+.bill .billfiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 14px 12px;
+  padding-inline-start: 58px;
+}
+.bill .billphoto {
+  display: block;
+  overflow: hidden;
+  border: 1px solid var(--neutral-200);
+  border-radius: 10px;
+  background: var(--neutral-100);
+  cursor: zoom-in;
+}
+.bill .billphoto img {
+  display: block;
+  width: 72px;
+  height: 72px;
+  font-size: 11px;
+  object-fit: cover;
+}
+.bill .billvoice {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+.bill .billvoice a,
+.bill .billvoice p {
+  color: var(--neutral-600);
+  font-size: 12px;
+  font-weight: 500;
+}
+.bill .billvoice a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.bill .billvoice audio {
+  display: block;
+  justify-self: stretch;
+  width: 100%;
+  max-width: 100%;
+  height: 40px;
+}
+/* The line an account was settled at, between the tallies before and after. */
+.bill .chline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: var(--neutral-50);
+}
+.bill .chrule {
+  flex: 1;
+  height: 1px;
+  background: var(--neutral-300);
+}
+.bill .chtext {
+  color: var(--neutral-600);
+  font-size: 12px;
+  font-weight: 500;
+}
+.bill .histbtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 0;
+  background: var(--neutral-50);
+  color: var(--neutral-700);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.bill .rows > * + .histbtn {
+  border-top: 1px solid var(--neutral-200);
+}
+.bill .histbtn:active {
+  background: var(--neutral-200);
+}
+.bill .histbtn:focus-visible {
+  outline-offset: -2px;
+}
+.bill .histbtn svg {
+  color: var(--neutral-500);
+}
+.bill .histbtn[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.bill .histnote {
+  padding: 10px 14px;
+  background: var(--neutral-50);
+  color: var(--neutral-600);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.bill .empty,
+.bill .err {
+  padding: 28px 16px;
+  color: var(--neutral-550);
+  font-size: 14px;
+  text-align: center;
+}
+/* The one thing to do when a bill didn't open: a button, or a link that looks
+   like one. A table is as wide as its words and sits in the middle. */
+.bill .retry {
+  display: table;
+  min-height: 36px;
+  margin: 12px auto 0;
+  padding: 7px 14px;
+  border: 1px solid var(--neutral-900);
+  border-radius: 8px;
+  background: var(--neutral-900);
+  color: var(--neutral-0);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  text-decoration: none;
+  cursor: pointer;
+}
+.bill .retry:active {
+  background: var(--neutral-700);
+}
+/* Stands in for a tally until the tallies arrive. */
+.bill .sk {
+  display: block;
+  border-radius: 6px;
+  background: var(--neutral-100);
+}
+
+.bill .foot {
+  margin-top: 28px;
+  text-align: center;
+}
+.bill .foottag {
+  color: var(--neutral-500);
+  font-size: 12px;
+}
+.bill .foottag b {
+  color: var(--neutral-900);
+  font-weight: 600;
+}
+.bill .foot a {
+  display: inline-block;
+  padding: 6px 10px;
+  color: var(--neutral-900);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* A photo in full, over the page. */
+.bill .photo-view {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  max-width: 96vw;
+  max-height: 96vh;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--neutral-0);
+}
+.bill .photo-view::backdrop {
+  background: rgba(0, 0, 0, 0.88);
+}
+.bill .photo-view img {
+  display: block;
+  max-width: 96vw;
+  max-height: 80vh;
+  margin: auto;
+  border-radius: 10px;
+  object-fit: contain;
+}
+.bill .photo-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding-bottom: 4px;
+}
+.bill .photo-toolbar a,
+.bill .photo-toolbar button {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.bill .photo-toolbar a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* Drawn inside the button: the edge of the photo's box would cut it. */
+.bill .photo-toolbar :focus-visible {
+  outline-color: var(--neutral-0);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .bill .row[role="button"]:hover,
+  .bill .dl:hover {
+    background: var(--neutral-50);
+  }
+  .bill .histbtn:hover,
+  .bill .row[role="button"]:active,
+  .bill .dl:active {
+    background: var(--neutral-100);
+  }
+  .bill .histbtn:active {
+    background: var(--neutral-200);
+  }
+  .bill .retry:hover {
+    background: var(--neutral-700);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bill .dl {
+    transition:
+      opacity 200ms ease,
+      background-color 150ms ease;
+  }
+  .bill .row,
+  .bill .histbtn,
+  .bill .retry {
+    transition: background-color 150ms ease;
+  }
+  .bill .histbtn svg {
+    transition: transform 200ms ease;
+  }
+  /* The page settles into place once, and so do the first tallies when they
+     arrive. The ones further down are off the screen, and a long kaata has
+     hundreds of them. */
+  .bill .billhead,
+  .bill .statement,
+  .bill .listhead,
+  .bill .foot,
+  .bill .rows > :nth-child(-n + 8) {
+    animation: bill-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .bill .statement,
+  .bill .rows > :nth-child(2) {
+    animation-delay: 40ms;
+  }
+  .bill .statement + .statement,
+  .bill .listhead,
+  .bill .rows > :nth-child(3) {
+    animation-delay: 80ms;
+  }
+  .bill .rows > :nth-child(4) {
+    animation-delay: 120ms;
+  }
+  .bill .rows > :nth-child(5) {
+    animation-delay: 160ms;
+  }
+  .bill .rows > :nth-child(n + 6),
+  .bill .foot {
+    animation-delay: 200ms;
+  }
+  /* Opening or closing settled history draws the list again. What was there
+     stays still, and only what is new comes in. */
+  .bill .rows[data-still] > * {
+    animation: none;
+  }
+  .bill .rows[data-still] > [data-new] {
+    animation: bill-in 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .bill .sk {
+    animation: bill-wait 1.4s ease-in-out infinite;
+  }
+  .bill .photo-view[open] {
+    animation: bill-in 200ms ease both;
+  }
+  @keyframes bill-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+  @keyframes bill-wait {
+    50% {
+      opacity: 0.45;
+    }
+  }
+}
+
+/* On paper. A printer drops backgrounds and turns text black unless it is
+   told otherwise, and pale lines are lost, so the rules are darker there. */
+@media print {
+  .bill {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  /* Printing follows a redraw by two frames, so nothing may still be moving. */
+  .bill .billhead,
+  .bill .statement,
+  .bill .listhead,
+  .bill .foot,
+  .bill .rows > * {
+    animation: none !important;
+  }
+  .bill .paper,
+  .bill .rows,
+  .bill .billdate {
+    border: 0.75pt solid #595959;
+  }
+  .bill .rows {
+    overflow: visible;
+    border-radius: 0;
+  }
+  .bill .rows > * + * {
+    border-top: 0.75pt solid #808080;
+  }
+  .bill .chrule {
+    background: #595959;
+  }
+  /* Buttons are not part of the document. */
+  .bill .dl,
+  .bill .histbtn,
+  .bill .rmore,
+  .bill .retry,
+  .bill .photo-view,
+  .bill .billvoice audio {
+    display: none !important;
+  }
+  /* A note is cut to one line on the screen. On paper it has to be whole, or
+     the reader loses what the tally was for. */
+  .bill .rnoterow {
+    display: block;
+  }
+  .bill .rnote {
+    overflow: visible;
+    overflow-wrap: break-word;
+    text-overflow: clip;
+    white-space: normal;
+  }
+  /* A tally cut in two by the edge of a page can't be read. */
+  .bill .row,
+  .bill .filed,
+  .bill .chline,
+  .bill .statement {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .bill .foot {
+    margin-top: 18px;
+  }
+}

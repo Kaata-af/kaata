@@ -2,19 +2,23 @@
   --dialog-width: 640px;
 }
 
+/* The bill as the customer will see it: on a white page, in its own colors
+   (pages/CustomerView.css), also when the app around it is dark. */
 .workspace-bill-paper {
-  background: var(--neutral-100);
+  background: var(--neutral-0);
   border: 1px solid var(--neutral-200);
   border-radius: 14px;
   margin-bottom: 17px;
   max-height: min(54dvh, 650px);
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 15px;
+  padding: 20px 20px 16px;
 }
 
+/* The preview is for reading: no link in it leads away. The bill's own rules
+   name their links more exactly than this one does, hence !important. */
 .workspace-bill-paper a {
-  display: none;
+  display: none !important;
 }
 
 .workspace-bill-actions {
@@ -59,33 +63,9 @@
     display: none !important;
   }
 
+  /* How the bill itself looks on paper is in pages/CustomerView.css. */
   .workspace-bill-print {
     page: workspace-bill;
     display: block;
-    color: #262626;
-  }
-
-  .workspace-bill-print .overflow-hidden {
-    overflow: visible;
-  }
-
-  /* Ledger sets pale screen colors inline. Use solid rules on paper even
-     when the printer skips background graphics. */
-  .workspace-bill-print .border {
-    border: 0.75pt solid #595959 !important;
-  }
-
-  .workspace-bill-print .border-t {
-    border-top: 0.75pt solid #595959 !important;
-  }
-
-  .workspace-bill-print .border-b:not(:last-child) {
-    border-bottom: 0.75pt solid #808080 !important;
-    transition: none;
-  }
-
-  .workspace-bill-print .border-b > .h-px {
-    border-top: 0.75pt solid #595959;
-    opacity: 1 !important;
   }
 }

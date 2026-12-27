@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/matee/kaata-backend/internal/httpx"
@@ -402,7 +403,9 @@ func ogDescForLanguage(absBal, currency, dir, lang, dateStr string) string {
 // viewTmpl is intentionally tiny + self-contained (inline CSS, one small inline
 // script). It is the "server-rendered small packet"; the script fetches the full
 // snapshot and renders the entry list on the client.
-var viewTmpl = template.Must(template.New("view").Parse(viewHTML))
+var viewTmpl = template.Must(template.New("view").Funcs(template.FuncMap{
+	"billCSS": func() template.CSS { return billCSS },
+}).Parse(viewHTML))
 var notFoundTmpl = template.Must(template.New("nf").Parse(notFoundHTML))
 
 // Language supports legacy callers that only set RTL. New responses always set Lang.
@@ -414,6 +417,22 @@ func (v viewData) Language() string {
 		return "fa"
 	}
 	return "en"
+}
+
+// Verb is what the statement says about the person: owes, is owed, is settled.
+func (v viewData) Verb() string { return statementVerb(v.Direction, v.Language()) }
+
+// Wide sizes the balance: see amountWide.
+func (v viewData) Wide() float64 { return amountWide(v.AbsBalance) }
+
+// ShopMark is the letter in the round mark beside the shop's name.
+func (v viewData) ShopMark() string {
+	for _, r := range v.Shop {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return string(unicode.ToUpper(r))
+		}
+	}
+	return ""
 }
 
 // OGImageURL uses the configured public site, never the requesting bill host.

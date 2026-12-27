@@ -376,7 +376,7 @@ func TestMultiCurrencyBillInlineRendering(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := page.String()
-	if !strings.Contains(html, ".row[aria-expanded=true] .rmore{display:none;}") {
+	if !strings.Contains(html, `.bill .row[aria-expanded="true"] .rmore { display: none; }`) {
 		t.Fatal("expanded notes should hide the more cue")
 	}
 	start := strings.Index(html, "<script>") + len("<script>")

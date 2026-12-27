@@ -13,7 +13,7 @@ func TestStatementTotalsFollowBalanceChapter(t *testing.T) {
 		{Type: "payment", Amount: 0.3, Date: 200},
 	}
 	current := summarizeStatement(entries, &boundary, 0, false, "AFN", "fa")
-	if current == nil || current.Given.Amount != "۰٫۳۰" || current.Received.Amount != "۰٫۳۰" || current.Given.Count != "۳ بار دادم" || current.Received.Count != "۱ بار گرفتم" || current.Scope != "مجموع‌ها مربوط به همین دوره است." {
+	if current == nil || current.Given.Amount != "۰٫۳۰" || current.Received.Amount != "۰٫۳۰" || current.Given.Count != "۳ بار طلب" || current.Received.Count != "۱ بار گرفتم" || current.Scope != "مجموع‌ها مربوط به همین دوره است." {
 		t.Fatalf("expected the current recorded chapter with exact localized totals, got %+v", current)
 	}
 	unreconciled := summarizeStatement(entries, &boundary, 5, false, "AFN", "en")

@@ -1,4 +1,5 @@
 import { createContext, useRef, useState } from "react";
+import { localDigits } from "../lib/customer-dates";
 import type { Lang } from "../lib/language";
 import { sharedMediaPath, type SharedAttachment } from "../lib/shared-ledger";
 
@@ -28,6 +29,8 @@ const copy = {
   },
 };
 
+// The photos and the voice note of one tally. They look as they do through
+// CustomerView.css, like the rest of the bill.
 export function BillAttachments({
   token,
   files,
@@ -39,19 +42,21 @@ export function BillAttachments({
 }) {
   const c = copy[lang];
   const dialog = useRef<HTMLDialogElement>(null);
-  const [photo, setPhoto] = useState<string>();
+  const [photo, setPhoto] = useState<{ path: string; name: string }>();
   const [failed, setFailed] = useState<string>();
+  let photos = 0;
   return (
-    <div className="flex flex-wrap items-center gap-2 px-4 pb-4 print:hidden">
-      {files.map((file, index) => {
+    <div className="billfiles">
+      {files.map((file) => {
+        // Never follow an address from a bill: only this bill's own files.
         const path = sharedMediaPath(token, file.id);
         if (!path) return null;
         if (file.kind === "voice") {
           return (
-            <div key={file.id} className="w-full">
-              <p className="mb-1 text-xs font-medium">{c.voice}</p>
+            <div key={file.id} className="billvoice">
+              <p>{c.voice}</p>
               {failed === path ? (
-                <a href={path} download rel="noreferrer" className="text-xs underline">
+                <a href={path} download rel="noreferrer">
                   {c.download}
                 </a>
               ) : (
@@ -60,71 +65,66 @@ export function BillAttachments({
                   preload="none"
                   src={path}
                   aria-label={c.voice}
-                  className="h-11 w-full"
                   onError={() => setFailed(path)}
                 />
               )}
             </div>
           );
         }
+        const name = c.photo + " " + localDigits(++photos, lang);
         return (
           <a
             key={file.id}
-            className="rounded-lg border border-neutral-200"
+            className="billphoto"
             href={path}
             target="_blank"
             rel="noreferrer"
             onClick={(event) => {
-              if (!dialog.current?.showModal || event.ctrlKey || event.metaKey || event.shiftKey)
+              // A browser without <dialog>, or a tap that asks for a new tab,
+              // follows the link itself.
+              if (
+                !dialog.current?.showModal ||
+                event.ctrlKey ||
+                event.metaKey ||
+                event.shiftKey ||
+                event.altKey
+              )
                 return;
               event.preventDefault();
-              setPhoto(path);
+              setPhoto({ path, name });
               dialog.current.showModal();
             }}
           >
             <img
               src={path}
-              alt={c.photo + " " + (index + 1)}
+              alt={name}
               loading="lazy"
               decoding="async"
               referrerPolicy="no-referrer"
-              className="size-16 rounded-lg object-cover"
             />
           </a>
         );
       })}
       <dialog
         ref={dialog}
-        aria-label={c.photo}
+        className="photo-view"
+        aria-label={photo?.name ?? c.photo}
         onClose={() => setPhoto(undefined)}
-        onClick={(e) => {
-          if (e.target === dialog.current) dialog.current.close();
+        onClick={(event) => {
+          if (event.target === dialog.current) dialog.current.close();
         }}
-        className="fixed inset-0 m-auto max-w-[94vw] rounded-xl bg-neutral-950 p-2 text-white backdrop:bg-black/70"
       >
-        <div className="flex items-center justify-between gap-3 text-sm">
-          {photo && (
-            <a href={photo} target="_blank" rel="noreferrer" className="px-2 underline">
+        <div className="photo-toolbar">
+          {photo ? (
+            <a href={photo.path} target="_blank" rel="noreferrer">
               {c.large}
             </a>
-          )}
-          <button
-            type="button"
-            aria-label={c.close}
-            onClick={() => dialog.current?.close()}
-            className="size-11 text-2xl"
-          >
-            ×
+          ) : null}
+          <button type="button" onClick={() => dialog.current?.close()}>
+            {c.close}
           </button>
         </div>
-        {photo && (
-          <img
-            src={photo}
-            alt={c.photo}
-            referrerPolicy="no-referrer"
-            className="max-h-[75dvh] rounded object-contain"
-          />
-        )}
+        {photo ? <img src={photo.path} alt={photo.name} referrerPolicy="no-referrer" /> : null}
       </dialog>
     </div>
   );
