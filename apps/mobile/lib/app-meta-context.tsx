@@ -17,6 +17,21 @@ type AppMetaState = {
 
 const Ctx = createContext<AppMetaState | null>(null);
 
+// The last offer survives a store upgrade and can be read before the first
+// online check-in. Compare the dotted version numbers, including 3.10 vs 3.9.
+function newerRelease(available: string, installed: string): boolean {
+  const dotted = /^\d+(?:\.\d+)*$/;
+  if (!dotted.test(available) || !dotted.test(installed)) return false;
+  const next = available.split(".").map(Number);
+  const current = installed.split(".").map(Number);
+  if (!next.every(Number.isSafeInteger) || !current.every(Number.isSafeInteger)) return false;
+  for (let i = 0; i < Math.max(next.length, current.length); i++) {
+    const difference = (next[i] ?? 0) - (current[i] ?? 0);
+    if (difference !== 0) return difference > 0;
+  }
+  return false;
+}
+
 export function AppMetaProvider(props: { currentVersion: string; children: ReactNode }) {
   const { currentVersion } = props;
   const [update, setUpdate] = useState<Update>(null);
@@ -25,17 +40,16 @@ export function AppMetaProvider(props: { currentVersion: string; children: React
 
   const refresh = useCallback(async () => {
     const latestVersion = await getAppMeta("latest_known_version");
-    const apkUrl = await getAppMeta("latest_known_apk_url");
-    const playStoreUrl = await getAppMeta("latest_known_play_store_url");
-    const releaseNotes = await getAppMeta("latest_known_release_notes");
-    const dismissedUpdate = await getAppMeta("dismissed_update_version");
-
-    if (latestVersion && latestVersion !== dismissedUpdate && latestVersion !== currentVersion) {
+    if (
+      latestVersion &&
+      newerRelease(latestVersion, currentVersion) &&
+      latestVersion !== (await getAppMeta("dismissed_update_version"))
+    ) {
       setUpdate({
         version: latestVersion,
-        apk_url: apkUrl,
-        play_store_url: playStoreUrl,
-        release_notes: releaseNotes,
+        apk_url: (await getAppMeta("latest_known_apk_url")) || null,
+        play_store_url: (await getAppMeta("latest_known_play_store_url")) || null,
+        release_notes: (await getAppMeta("latest_known_release_notes")) || null,
       });
     } else {
       setUpdate(null);
@@ -63,13 +77,16 @@ export function AppMetaProvider(props: { currentVersion: string; children: React
 
   const applyCheckIn = useCallback(
     async (resp: CheckInResponse) => {
-      if (resp.update) {
+      if (resp.update && newerRelease(resp.update.version, currentVersion)) {
+        // Replace optional fields too. A release with no notes must never show
+        // the previous release's text.
+        await setAppMeta("latest_known_apk_url", resp.update.apk_url ?? "");
+        await setAppMeta("latest_known_play_store_url", resp.update.play_store_url ?? "");
+        await setAppMeta("latest_known_release_notes", resp.update.release_notes ?? "");
         await setAppMeta("latest_known_version", resp.update.version);
-        if (resp.update.apk_url) await setAppMeta("latest_known_apk_url", resp.update.apk_url);
-        if (resp.update.play_store_url)
-          await setAppMeta("latest_known_play_store_url", resp.update.play_store_url);
-        if (resp.update.release_notes)
-          await setAppMeta("latest_known_release_notes", resp.update.release_notes);
+      } else if (await getAppMeta("latest_known_version")) {
+        // A successful check-in can withdraw an offer as well.
+        await setAppMeta("latest_known_version", "");
       }
       if (resp.announcement) {
         await setAppMeta("latest_announcement_id", String(resp.announcement.id));
@@ -230,7 +247,7 @@ export function AppMetaProvider(props: { currentVersion: string; children: React
       setForceUpdate(resp.force_update);
       await refresh();
     },
-    [refresh],
+    [currentVersion, refresh],
   );
 
   useEffect(() => {

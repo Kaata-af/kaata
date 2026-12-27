@@ -115,6 +115,7 @@ let missingOffer: import("../recovery").MissingVaultOffer | null = null;
 let liveOpts: any = null;
 let refuseSession = false;
 let storedJwt: string | null = "jwt";
+let sessionUnreadable = false;
 let deletingAccount = false;
 let signingOut = false;
 const notices: string[][] = [];
@@ -147,11 +148,10 @@ const scheduler = load<typeof import("../sync/scheduler")>("../sync/scheduler", 
     clearLocalSession: async ({ onlyIfJwt }: { onlyIfJwt?: string | null } = {}) => {
       if (!onlyIfJwt || storedJwt === onlyIfJwt) storedJwt = null;
     },
-    captureCurrentSession: async () => ({
-      accountId: "account",
-      jwt: storedJwt,
-      bindingVersion: 1,
-    }),
+    captureCurrentSession: async () => {
+      if (sessionUnreadable) throw new Error("temporarily locked");
+      return { accountId: "account", jwt: storedJwt, bindingVersion: 1 };
+    },
     hasPendingAccountDeletion: async () => deletingAccount,
     isSigningOut: () => signingOut,
     applyForCurrentSession: async (_session: unknown, work: () => Promise<void>) => work(),
@@ -322,6 +322,24 @@ async function main() {
       assert.equal(tabSweeps, t + 1, "shared accounts are swept");
     } finally {
       stop();
+    }
+  });
+
+  await test("refresh with a remembered account and no session asks for sign-in", async () => {
+    const before = pulls;
+    storedJwt = null;
+    try {
+      assert.equal(await scheduler.syncActiveVaultNow(), "signedOut");
+      assert.equal(pulls, before, "no request without a session");
+    } finally {
+      storedJwt = "jwt";
+    }
+    assert.equal(await scheduler.syncActiveVaultNow(), "pending", "AutoSync is starting");
+    sessionUnreadable = true;
+    try {
+      assert.equal(await scheduler.syncActiveVaultNow(), "pending", "wait for a readable session");
+    } finally {
+      sessionUnreadable = false;
     }
   });
 

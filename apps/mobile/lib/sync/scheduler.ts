@@ -265,11 +265,20 @@ type CycleStatus = "updated" | "offline" | "signedOut" | "pending" | "failed";
 export type RefreshResult = CycleStatus | { status: CycleStatus; offer: MissingVaultOffer };
 let currentSyncNow: (() => Promise<RefreshResult>) | null = null;
 
+// Home can still have a saved account after the phone loses its session.
+// AutoSync waits for a token before it starts, so no network request failed.
+async function refreshWithoutScheduler(): Promise<CycleStatus> {
+  // A locked store can temporarily refuse a read. AutoSync retries on its
+  // next poll, and only a successful read can tell us to ask for sign-in.
+  const session = await captureCurrentSession().catch(() => null);
+  if (!session) return "pending";
+  return session.jwt && session.accountId ? "pending" : "signedOut";
+}
+
 /** One sync cycle of the active kaata now (pull-to-refresh), waiting at most
  *  `timeoutMs`. Resolves without throwing; a failure keeps the normal retry. */
 export function syncActiveVaultNow(timeoutMs = 12_000): Promise<RefreshResult> {
-  const run = currentSyncNow;
-  if (!run) return Promise.resolve("failed");
+  const run = currentSyncNow ?? refreshWithoutScheduler;
   return new Promise<RefreshResult>((resolve) => {
     const timer = setTimeout(() => resolve("pending"), timeoutMs);
     const finish = (result: RefreshResult) => {

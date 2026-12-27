@@ -1,5 +1,5 @@
 import { onboardingJSX, onboardingMock } from "./onboarding-fixture";
-import { deferred, flattenStyle, mockLoadingComponent } from "./ui-fixture";
+import { deferred, flattenStyle, mockLoadingComponent, uiHooks } from "./ui-fixture";
 // Run with: npm run selftest:email-auth
 // Synthetic fixtures only: never opens kaata.db, SecureStore, a device or the
 // network.
@@ -6908,21 +6908,18 @@ componentTest("second step: Back waits for the answer, which then signs in", asy
 
 // --- the check-in heartbeat (lib/app-meta-context.tsx) --------------------------------
 
-test("check-in: the binding's heartbeat keys on account_id, and retries a name owed", async () => {
+function checkInFixture(currentVersion: string) {
   const meta = new Map<string, string>();
   let nameSyncs = 0;
+  const hooks = uiHooks();
   const contextModule = load<{
     AppMetaProvider: (props: { currentVersion: string; children: unknown }) => Node;
   }>("../app-meta-context", {
     "react/jsx-runtime": jsxRuntime,
     "react-native": { AppState: {} },
     react: {
+      ...hooks.react,
       createContext: () => ({ Provider: "Provider" }),
-      useCallback: (fn: unknown) => fn,
-      useContext: () => null,
-      useEffect: () => {},
-      useRef: (current: unknown) => ({ current }),
-      useState: (initial: unknown) => [initial, () => {}],
     },
     "./auth": {
       rotateSessionJWT: async () => {},
@@ -6937,22 +6934,62 @@ test("check-in: the binding's heartbeat keys on account_id, and retries a name o
       },
     },
   });
-  const checkIn = () =>
-    contextModule
-      .AppMetaProvider({ currentVersion: "2.1.0", children: null })
-      .props.value.applyCheckIn({
-        server_time: new Date().toISOString(),
-        update: null,
-        announcement: null,
-        force_update: false,
-      });
+  const render = () =>
+    hooks.render(() => contextModule.AppMetaProvider({ currentVersion, children: null })).props
+      .value;
+  const checkIn = (update: import("../types").AppMetaUpdate | null = null, force = false) =>
+    render().applyCheckIn({
+      server_time: new Date().toISOString(),
+      latest_version: update?.version ?? currentVersion,
+      update,
+      announcement: null,
+      force_update: force,
+    });
+  return { meta, render, checkIn, nameSyncs: () => nameSyncs };
+}
+
+test("check-in: an upgrade cannot advertise an older release, even offline", async () => {
+  const { meta, render, checkIn } = checkInFixture("3.1.1");
+  meta.set("latest_known_version", "1.0.2");
+  meta.set("latest_known_release_notes", "Old notes");
+  render();
+  await settle();
+  assert.equal(render().update, null, "first launch after an upgrade, before check-in");
+  for (const version of ["3.1.1", "3.1.1.0", "3.1", "2.99.99", "invalid"]) {
+    meta.set("latest_known_version", version);
+    await render().refresh();
+    assert.equal(render().update, null, version);
+  }
+  const newer = { version: "3.10.0", release_notes: null, apk_url: null, play_store_url: null };
+  const previousMinor = checkInFixture("3.9.9");
+  await previousMinor.checkIn(newer);
+  assert.equal(
+    previousMinor.render().update.version,
+    "3.10.0",
+    "compare minor versions numerically",
+  );
+  await checkIn(newer);
+  assert.deepEqual(render().update, newer, "a newer release never inherits old notes");
+  meta.set("dismissed_update_version", newer.version);
+  await render().refresh();
+  assert.equal(render().update, null, "dismissal survives a refresh");
+  meta.delete("dismissed_update_version");
+  await checkIn(null);
+  assert.equal(render().update, null, "a withdrawn release stays gone");
+  await checkIn({ ...newer, version: "4.0.0", release_notes: "New notes" }, true);
+  assert.equal(render().forceUpdate, true);
+  assert.equal(render().update.release_notes, "New notes");
+});
+
+test("check-in: the binding's heartbeat keys on account_id, and retries a name owed", async () => {
+  const { meta, checkIn, nameSyncs } = checkInFixture("2.1.0");
   // An email-only binding: no provider subject, still a binding to protect.
   meta.set("account_id", "acct-email");
   meta.set("account_google_sub", "");
   const before = Date.now();
   await checkIn();
   assert.ok(Number(meta.get("account_last_seen_at")) >= before, "refreshed for an email account");
-  assert.equal(nameSyncs, 1, "a name still owed is retried at check-in");
+  assert.equal(nameSyncs(), 1, "a name still owed is retried at check-in");
   // No binding at all: nothing to keep alive, whatever a stale sub says.
   meta.clear();
   meta.set("account_google_sub", "stale-sub");
