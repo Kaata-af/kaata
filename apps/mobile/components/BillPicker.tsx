@@ -4,6 +4,7 @@ import { Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import type { BillCustomer } from "../lib/bill-book";
 import { billBookCopy } from "../lib/bill-book-copy";
 import { colors } from "../lib/colors";
+import { getCurrencyLabel } from "../lib/currency";
 import { customerPickerMatches } from "../lib/customer-picker-search";
 import { customerReference } from "../lib/customer-reference";
 import { getActiveVaultIdSyncMaybe, getSessionAccountIdSync, isLimitedVault } from "../lib/db-tx";
@@ -247,7 +248,7 @@ export function BillPicker(props: Picker) {
                           " " +
                           bidiIsolate(item.unit),
                         item.price_minor
-                          ? ltrIsolate(money(item.price_minor) + " " + item.currency)
+                          ? ltrIsolate(money(item.price_minor) + " " + getCurrencyLabel(item.currency))
                           : "",
                       ]
                         .filter(Boolean)

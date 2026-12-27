@@ -1,12 +1,9 @@
-import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
+import { Keyboard, StyleSheet, Text, View } from "react-native";
 import { captureCurrentSession } from "../lib/auth";
 import { billBookCopy } from "../lib/bill-book-copy";
 import { colors } from "../lib/colors";
-import { customerPickerMatches } from "../lib/customer-picker-search";
-import { customerReference } from "../lib/customer-reference";
 import {
   getActiveVaultIdSyncMaybe,
   getSessionAccountIdSync,
@@ -14,15 +11,15 @@ import {
   onAccountIdentityChanged,
   onLimitedAccessChanged,
 } from "../lib/db-tx";
-import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
-import { formatAmount } from "../lib/format";
+import { textDir, useIsRTL } from "../lib/direction";
 import { getLocale, t } from "../lib/i18n";
 import { useLedgerRefresh } from "../lib/ledger-events";
-import { space, TOUCH_MIN, typography } from "../lib/tokens";
+import { toMinorUnits } from "../lib/money";
+import { space, typography } from "../lib/tokens";
 import { transferCopy } from "../lib/transfer-copy";
 import { readTransferAccounts, TransferError, type TransferAccount } from "../lib/transfers";
 import { Button } from "./Button";
-import { FormField } from "./FormField";
+import { CustomerList } from "./CustomerList";
 import { SheetFlatList } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
@@ -52,13 +49,11 @@ export function TallyPartyPicker({
   onExchange,
 }: Props) {
   const rtl = useIsRTL(),
-    dir = textDir(rtl),
-    row = rowDir(rtl);
+    dir = textDir(rtl);
   const reduced = useSheetMotionPreference();
   const locale = getLocale(),
     copy = transferCopy[locale];
   const [account] = useState(getSessionAccountIdSync);
-  const [search, setSearch] = useState("");
   const [result, setResult] = useState<Result | null>(null);
   const focused = useRef(false);
   const version = useRef(0);
@@ -112,9 +107,14 @@ export function TallyPartyPicker({
   );
 
   const list = result && "accounts" in result && current() ? result : null;
-  const matches = useMemo(
-    () => (list ? customerPickerMatches(search, list.accounts) : []),
-    [list, search],
+  const customers = useMemo(
+    () =>
+      (list?.accounts ?? []).map((account) => ({
+        ...account,
+        balance: toMinorUnits(account.balances[currency] ?? 0),
+        currency,
+      })),
+    [list, currency],
   );
 
   const close = () => {
@@ -141,87 +141,44 @@ export function TallyPartyPicker({
             <Button label={t("common.retry")} onPress={load} />
           </View>
         ) : (
-          <>
-            <View style={s.header}>
-              {!!list.accounts.length && (
-                <FormField
-                  accessibilityLabel={copy.search}
-                  placeholder={copy.search}
-                  value={search}
-                  maxLength={150}
-                  autoCorrect={false}
-                  returnKeyType="search"
-                  onChangeText={setSearch}
-                />
-              )}
-              <Text style={[s.hint, dir]}>{copy.privateOnly}</Text>
-              {onExchange && list.accounts.length > 0 && (
-                <Button
-                  label={copy.exchange}
-                  variant="secondary"
-                  icon="swap-horizontal-outline"
-                  onPress={() => {
-                    if (!focused.current || !current() || list.version !== version.current) return;
-                    version.current++;
-                    Keyboard.dismiss();
-                    onExchange();
-                  }}
-                />
-              )}
-            </View>
-            <SheetFlatList<TransferAccount>
-              style={s.list}
-              data={matches}
-              keyExtractor={(item) => item.id}
-              keyboardDismissMode="on-drag"
-              keyboardShouldPersistTaps="handled"
-              automaticallyAdjustKeyboardInsets
-              ListEmptyComponent={
-                <Text style={[s.hint, dir]}>
-                  {list.accounts.length ? copy.noMatches : copy.noAccounts}
-                </Text>
-              }
-              renderItem={({ item }) => {
-                const selected = item.id === selectedId;
-                const value = item.balances[currency] ?? 0;
-                const reference = customerReference(item);
-                const balance = value
-                  ? (value > 0 ? copy.theyOwe : copy.weOwe) +
-                    " " +
-                    ltrIsolate(formatAmount(Math.abs(value)) + " " + currency)
-                  : copy.settled;
-                return (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={[bidiIsolate(item.name), reference, balance].join(" · ")}
-                    accessibilityState={{ selected }}
-                    style={({ pressed }) => [s.item, row, pressed && s.pressed]}
+          <CustomerList
+            customers={customers}
+            selectedId={selectedId}
+            placeholder={copy.search}
+            gutter={space.lg}
+            List={SheetFlatList}
+            empty={() => (
+              <Text style={[s.hint, dir]}>
+                {list.accounts.length ? copy.noMatches : copy.noAccounts}
+              </Text>
+            )}
+            header={
+              <>
+                <Text style={[s.hint, dir]}>{copy.privateOnly}</Text>
+                {onExchange && list.accounts.length > 0 && (
+                  <Button
+                    label={copy.exchange}
+                    variant="secondary"
+                    icon="swap-horizontal-outline"
                     onPress={() => {
-                      if (!current() || version.current !== list.version) return;
+                      if (!focused.current || !current() || list.version !== version.current)
+                        return;
                       version.current++;
                       Keyboard.dismiss();
-                      onPick(item);
+                      onExchange();
                     }}
-                  >
-                    <View style={s.content}>
-                      <Text style={[s.name, dir]}>{bidiIsolate(item.name)}</Text>
-                      <Text style={[s.hint, dir]}>{reference}</Text>
-                      <Text
-                        style={[
-                          s.hint,
-                          dir,
-                          value !== 0 && { color: value > 0 ? colors.collectText : colors.payText },
-                        ]}
-                      >
-                        {balance}
-                      </Text>
-                    </View>
-                    {selected && <Ionicons name="checkmark" size={20} color={colors.textDefault} />}
-                  </Pressable>
-                );
-              }}
-            />
-          </>
+                  />
+                )}
+              </>
+            }
+            onPick={({ id }) => {
+              const account = list.accounts.find((item) => item.id === id);
+              if (!account || !current() || version.current !== list.version) return;
+              version.current++;
+              Keyboard.dismiss();
+              onPick(account);
+            }}
+          />
         )}
       </SheetSurface>
     </ProtectedModal>
@@ -231,17 +188,6 @@ export function TallyPartyPicker({
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.bgDefault },
   header: { padding: space.lg, paddingBottom: space.sm, gap: space.sm },
-  list: { flex: 1, paddingHorizontal: space.lg },
-  item: {
-    alignItems: "center",
-    minHeight: TOUCH_MIN,
-    paddingVertical: space.md,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.borderDefault,
-    gap: space.md,
-  },
-  content: { flex: 1, gap: space.xs },
-  name: { ...typography.labelBold, color: colors.textEmphasis },
+  content: { flex: 1 },
   hint: { ...typography.bodySm, color: colors.textSubtle },
-  pressed: { backgroundColor: colors.bgMuted },
 });

@@ -34,6 +34,9 @@ type Props = {
   availableHeight?: number;
   /** Measured Save bar, including its padding and border. */
   footerHeight?: number;
+  /** The form has worked out its own keys and what stays free above them
+   *  (formLayout in lib/tally-form.ts). `availableHeight` is then all of it. */
+  keyHeight?: number;
 };
 const LABELS = {
   AC: "calculator.clear",
@@ -83,11 +86,13 @@ export function EntryCalculator(props: Props) {
   }, []);
   const canEdit = () =>
     alive.current && !latest.current.disabled && latest.current.visible !== false;
-  const keyHeight = Math.max(
-    TOUCH_MIN,
-    Math.ceil(monoLineHeight(22, 29) * fontScale) + 10,
-    Math.min(52, height * 0.062),
-  );
+  const keyHeight =
+    props.keyHeight ??
+    Math.max(
+      TOUCH_MIN,
+      Math.ceil(monoLineHeight(22, 29) * fontScale) + 10,
+      Math.min(52, height * 0.062),
+    );
   // Use the real space left after the header, safe area and Save bar. Until
   // those measurements arrive, leave a conservative allowance for the chrome.
   // Short screens scroll the keys rather than shrink their touch targets.
@@ -108,7 +113,8 @@ export function EntryCalculator(props: Props) {
       : Math.ceil(sansLineHeight(12, 18) * fontScale) + 6
     : 0;
   const remainingHeight = availableHeight - footerHeight - toolsHeight - feedbackHeight - 1;
-  const formReserve = Math.max(80, Math.min(160, remainingHeight * 0.45));
+  const formReserve =
+    props.keyHeight === undefined ? Math.max(80, Math.min(160, remainingHeight * 0.45)) : 0;
   const naturalKeysHeight = keyHeight * 6 + KEY_GAP * 5 + 8;
   const panelHeight = Math.min(
     naturalKeysHeight,

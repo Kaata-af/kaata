@@ -231,9 +231,6 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
       ]}
       scrollIndicatorInsets={{ bottom: props.bottomClearance }}
     >
-      {user && props.activeAccountId ? (
-        <MyProfileActivity key={props.activeAccountId} accountId={props.activeAccountId} active={active} />
-      ) : null}
       <ProfileIdentity
         name={name}
         gold={gold}
@@ -254,6 +251,16 @@ export function ProfileSettingsSheet(props: ProfileSettingsProps & { header: Rea
           navigate("/guide"),
         )}
       </View>
+
+      {/* The person, what they do every day, then the calendar: the shortcuts
+          stay on the first screen of a small phone. */}
+      {user && props.activeAccountId ? (
+        <MyProfileActivity
+          key={props.activeAccountId}
+          accountId={props.activeAccountId}
+          active={active}
+        />
+      ) : null}
 
       <View style={profileStyles.group}>
         {!user ? (

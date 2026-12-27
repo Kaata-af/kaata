@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { SessionSnapshot } from "../lib/auth";
 import { colors } from "../lib/colors";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
+import { editText } from "../lib/edit-text";
 import { t } from "../lib/i18n";
 import {
   discardPreview,
@@ -69,13 +70,18 @@ export function TallyAttachment({
         </Text>
         {item.can_delete && onRemove && (
           <Pressable
-            style={styles.remove}
+            style={({ pressed }) => [
+              styles.remove,
+              rowDir(rtl),
+              (pressed || disabled) && styles.dim,
+            ]}
             accessibilityRole="button"
-            accessibilityLabel={t("common.remove")}
+            accessibilityState={{ disabled }}
             disabled={disabled}
             onPress={onRemove}
           >
-            <Ionicons name="trash-outline" color={colors.textSubtle} size={20} />
+            <Ionicons name="trash-outline" color={colors.danger} size={16} />
+            <Text style={styles.removeText}>{editText("delete")}</Text>
           </Pressable>
         )}
       </View>
@@ -106,5 +112,7 @@ const styles = StyleSheet.create({
     paddingBottom: 16,
     paddingTop: 4,
   },
-  remove: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  remove: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center", gap: 6 },
+  removeText: { ...typography.labelBold, color: colors.danger },
+  dim: { opacity: 0.5 },
 });

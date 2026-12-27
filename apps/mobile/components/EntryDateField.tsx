@@ -24,6 +24,12 @@ export function EntryDateField(props: {
   disabled?: boolean;
   onToggle: () => void;
   onChange: (timestamp: number) => void;
+  /** The word stands inside the box, above the date, as in the form of a saved tally. */
+  boxed?: boolean;
+  /** Beside that word: what it was before. */
+  was?: string | null;
+  /** The word of the box. The popup keeps "Date and time". */
+  boxLabel?: string;
 }) {
   const primary = usePrimary();
   const calendar = useCalendar();
@@ -150,23 +156,41 @@ export function EntryDateField(props: {
 
   return (
     <View>
-      <Text style={[styles.label, textDir(isRTL)]}>{label}</Text>
+      {props.boxed ? null : <Text style={[styles.label, textDir(isRTL)]}>{label}</Text>}
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={label}
+        accessibilityLabel={props.boxLabel ?? label}
         accessibilityValue={{ text: valueLabel }}
+        accessibilityHint={props.was ?? undefined}
         accessibilityState={{ expanded: props.expanded, disabled: !!props.disabled }}
         disabled={props.disabled}
         onPress={toggle}
         style={({ pressed }) => [
           styles.input,
+          props.boxed && styles.box,
           rowDir(isRTL),
           props.disabled && styles.disabled,
           pressed && { backgroundColor: colors.bgMuted },
         ]}
       >
-        <Ionicons name="calendar-outline" size={20} color={colors.textSubtle} />
-        <Text style={[styles.value, textDir(isRTL)]}>{valueLabel}</Text>
+        {props.boxed ? (
+          <View style={styles.boxWords}>
+            <View style={[styles.boxTop, rowDir(isRTL)]}>
+              <Text style={[styles.boxLabel, textDir(isRTL)]}>{props.boxLabel ?? label}</Text>
+              {props.was ? (
+                <Text style={[styles.was, textDir(isRTL), { textAlign: isRTL ? "left" : "right" }]} numberOfLines={1}>
+                  {props.was}
+                </Text>
+              ) : null}
+            </View>
+            <Text style={[styles.boxValue, textDir(isRTL)]}>{valueLabel}</Text>
+          </View>
+        ) : (
+          <>
+            <Ionicons name="calendar-outline" size={20} color={colors.textSubtle} />
+            <Text style={[styles.value, textDir(isRTL)]}>{valueLabel}</Text>
+          </>
+        )}
         <Ionicons
           name={props.expanded ? "chevron-up" : "chevron-down"}
           size={16}
@@ -315,6 +339,12 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   value: { ...typography.label, flex: 1, color: colors.textEmphasis },
+  box: { minHeight: 56, borderRadius: radius.md, paddingVertical: 8 },
+  boxWords: { flex: 1, minWidth: 0 },
+  boxTop: { alignItems: "center", gap: 8 },
+  boxLabel: { ...typography.hint, color: colors.textSubtle },
+  was: { ...typography.hint, flex: 1, color: colors.textSubtle },
+  boxValue: { ...typography.labelBold, color: colors.textEmphasis },
   backdrop: {
     position: "absolute",
     left: 0,

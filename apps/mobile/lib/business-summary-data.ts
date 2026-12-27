@@ -144,7 +144,10 @@ export function readBusinessSummary(
   return withBookStore(session, active, "read", async (db, activeCaps) => {
     const access = await accessibleBooks(db, session, active, activeCaps, coverage.allowed, scope);
     const month = summaryRange(months ? "months" : "month", now, calendar);
-    const range = { start: Math.min(month.start, shiftLocalDay(now, -6)), end: month.end };
+    // The hook reuses the long snapshot for both monthly charts. In the
+    // first five months six months reaches into the preceding calendar year.
+    const earliest = months ? summaryRange("year", now, calendar).start : shiftLocalDay(now, -6);
+    const range = { start: Math.min(month.start, earliest), end: month.end };
     const from = transactionDay(range.start),
       until = transactionDay(range.end);
     const books: SummaryBook[] = [];
@@ -215,6 +218,7 @@ export function readBusinessSummary(
             range.end,
             undefined,
             range.start,
+            months,
           );
           const cash = deriveCashBook(
             currency,

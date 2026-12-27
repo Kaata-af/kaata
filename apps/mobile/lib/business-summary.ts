@@ -16,16 +16,33 @@ import {
 import type { BookTransaction } from "./transaction-model";
 import { isIncome, transactionDay } from "./transaction-view";
 
-export const periods = ["today", "yesterday", "last7", "month", "months"] as const;
+export const periods = ["today", "yesterday", "last7", "month", "months", "year"] as const;
 export type ReportPeriod = (typeof periods)[number];
 
 export { isMetal };
+
+export type SummaryRange = TallyDateRange & { monthStarts?: readonly number[] };
+
+function monthStart(day: number, calendar: Calendar) {
+  return shiftLocalDay(day, 1 - calendarDay(day, calendar).day);
+}
 
 export function summaryRange(
   period: ReportPeriod,
   now: number,
   calendar: Calendar,
-): TallyDateRange {
+): SummaryRange {
+  if (period === "year") {
+    const current = calendarDay(now, calendar);
+    const monthStarts = new Array<number>(12);
+    monthStarts[current.month - 1] = monthStart(now, calendar);
+    for (let i = current.month - 2; i >= 0; i--)
+      monthStarts[i] = monthStart(shiftLocalDay(monthStarts[i + 1], -1), calendar);
+    // Day 32 is always inside the following month in all three calendars.
+    for (let i = current.month; i < 12; i++)
+      monthStarts[i] = monthStart(shiftLocalDay(monthStarts[i - 1], 31), calendar);
+    return { start: monthStarts[0], end: shiftLocalDay(now, 1), monthStarts };
+  }
   if (period === "yesterday") return { start: shiftLocalDay(now, -1), end: localDayStart(now) };
   if (period === "months") {
     // Six calendar months, including this one. Calendar months have different
@@ -33,7 +50,7 @@ export function summaryRange(
     let start = now;
     for (let i = 0; i < 6; i++) {
       const day = i ? shiftLocalDay(start, -1) : start;
-      start = shiftLocalDay(day, 1 - calendarDay(day, calendar).day);
+      start = monthStart(day, calendar);
     }
     return { start, end: shiftLocalDay(now, 1) };
   }
@@ -88,7 +105,26 @@ export type SummaryBook = {
 
 type Ranked = { book: string; bookName: string; id: string; name: string; value: bigint };
 type BillRow = Ranked & { date: string; due: bigint };
-export type TrendPoint = { start: number; incoming: bigint; outgoing: bigint };
+type Bucket = { start: number; future?: boolean };
+export type TrendPoint = Bucket & { incoming: bigint; outgoing: bigint };
+
+// Only elapsed local days receive a lookup entry. A dated sale and a timed
+// receipt therefore agree even on the first or last day of a partial month.
+function trendDays(range: SummaryRange) {
+  const points: Bucket[] = range.monthStarts?.map((start) => ({ start, future: start >= range.end })) ?? [];
+  const index = new Map<number, number>();
+  let month = 0;
+  for (let day = range.start; day < range.end; day = shiftLocalDay(day, 1)) {
+    if (range.monthStarts) {
+      if (day === range.monthStarts[month + 1]) month++;
+      index.set(day, month);
+    } else {
+      index.set(day, points.length);
+      points.push({ start: day });
+    }
+  }
+  return { points, index };
+}
 
 // Match inventory's half-up rounding per line. A blank unit cost is stored
 // as zero, so unknown inventory must not silently produce a partial value.
@@ -100,6 +136,7 @@ export function addCatalogCost(total: bigint | null, quantityMilli: number, unit
 }
 
 export function monthlyPoints(points: TrendPoint[], calendar: Calendar) {
+  if (points[0]?.future !== undefined) return points;
   const months: TrendPoint[] = [];
   for (const entry of points) {
     if (!months.length || calendarDay(entry.start, calendar).day === 1)
@@ -141,7 +178,7 @@ export function collections(rows: Receipt[], currency: string, range: TallyDateR
 export function businessSummary(
   books: SummaryBook[],
   currency: string,
-  range: TallyDateRange,
+  range: SummaryRange,
   includeStock = false,
 ) {
   const from = transactionDay(range.start),
@@ -155,6 +192,8 @@ export function businessSummary(
   // Sales and costs have a business date, never an inferred time of day.
   const daily = new Map<string, TrendPoint>();
   const cashFlow = new Map<string, TrendPoint>();
+  const businessTrend: TrendPoint[] = [];
+  const cashTrend: TrendPoint[] = [];
   const bills = { total: 0n, paid: 0n, due: 0n, rows: [] as BillRow[] };
   const drawer = {
     received: 0n,
@@ -184,10 +223,16 @@ export function businessSummary(
   let commission = 0n;
   const customers = { collect: [] as Ranked[], pay: [] as Ranked[] };
   const hasTransactionsAccess = books.some((book) => book.canAccessTransactions);
-  if (hasTransactionsAccess) {
-    for (let start = range.start; start < range.end; start = shiftLocalDay(start, 1)) {
-      daily.set(transactionDay(start), { start, incoming: BigInt(0), outgoing: BigInt(0) });
-      cashFlow.set(transactionDay(start), { start, incoming: 0n, outgoing: 0n });
+  if (hasTransactionsAccess || range.monthStarts) {
+    const { points, index } = trendDays(range);
+    for (const point of points) {
+      businessTrend.push({ ...point, incoming: 0n, outgoing: 0n });
+      cashTrend.push({ ...point, incoming: 0n, outgoing: 0n });
+    }
+    for (const [start, i] of index) {
+      const date = transactionDay(start);
+      daily.set(date, businessTrend[i]);
+      cashFlow.set(date, cashTrend[i]);
     }
   }
   let cash = BigInt(0),
@@ -345,8 +390,8 @@ export function businessSummary(
     hasTransactionsAccess,
     partialTransactions: books.some((book) => !book.canAccessTransactions),
     transactions,
-    businessTrend: [...daily.values()],
-    cashTrend: [...cashFlow.values()],
+    businessTrend,
+    cashTrend,
     customers,
     bills,
     drawer,
@@ -363,21 +408,22 @@ export function businessSummary(
 // across DST transitions and month-to-date follows the chosen calendar.
 export function collectionTrend(
   report: ReturnType<typeof businessSummary>,
-  range: TallyDateRange,
+  range: SummaryRange,
   period: ReportPeriod,
 ) {
   const hourly = period === "today" || period === "yesterday";
-  const points: { start: number; total: bigint }[] = [];
+  const points: (Bucket & { total: bigint })[] = [];
+  const byDay = new Map<number, (typeof points)[number]>();
   if (hourly) {
     for (let hour = 0; hour < 24; hour += 4) {
       const time = new Date(range.start);
       points.push({ start: time.setHours(hour, 0, 0, 0), total: BigInt(0) });
     }
   } else {
-    for (let day = range.start; day < range.end; day = shiftLocalDay(day, 1))
-      points.push({ start: day, total: BigInt(0) });
+    const days = trendDays(range);
+    for (const point of days.points) points.push({ ...point, total: 0n });
+    for (const [day, i] of days.index) byDay.set(day, points[i]);
   }
-  const byDay = new Map(points.map((point) => [point.start, point]));
   for (const book of report.breakdown) {
     for (const payment of book.payments) {
       const point = hourly
