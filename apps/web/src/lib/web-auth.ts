@@ -2,9 +2,11 @@ import { BACKEND_URL } from "../env";
 import { dropAccountSteps } from "./web-account-steps";
 import { isDirectoryID } from "./web-routes";
 import { offlineSwitch } from "./web-offline";
+import { dropSavedActivity } from "./web-saved-activity";
 import { clearSharedInvitation } from "./web-shared-invite";
 import {
   readWebBrowserValue,
+  removeWebBrowserValue,
   removeLegacyWebTabValue,
   writeWebBrowserValue,
 } from "./web-browser-storage";
@@ -257,6 +259,12 @@ export function updateWebSessionProfile(
 export function clearWebSession() {
   cancelPendingWebSignIn();
   dropAccountSteps();
+  dropSavedActivity();
+  try {
+    removeWebBrowserValue("kaata_hidden_shared_v1");
+  } catch {
+    /* Storage unavailable. */
+  }
   saveSession(null);
 }
 

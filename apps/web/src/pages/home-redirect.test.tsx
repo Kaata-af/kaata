@@ -72,6 +72,9 @@ function fixture(raw: string | null, base = "") {
     "../env": { BACKEND_URL: "https://api.example.test" },
     "./web-account-steps": evaluateModule("../lib/web-account-steps.ts", browser, {}),
     "./web-offline": offline,
+    "./web-saved-activity": evaluateModule("../lib/web-saved-activity.ts", browser, {
+      "./web-browser-storage": store,
+    }),
     "./web-browser-storage": store,
     "./web-routes": routes,
     "./web-shared-invite": evaluateModule("../lib/web-shared-invite.ts", browser, {}),
