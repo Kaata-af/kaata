@@ -131,6 +131,8 @@ export function enableOutbox(on: boolean) {
 // ---- What the page shows --------------------------------------------------
 
 let owner = "";
+// A read that began before the last start may not bring old rows back.
+let starts = 0;
 let items: readonly OutboxItem[] = [];
 // Another tab can drop an item once its own ledger has it. This tab keeps
 // showing the item until it has downloaded that ledger too.
@@ -180,8 +182,9 @@ const readAll = (session: WebSession) =>
   );
 
 async function reload(session: WebSession, removed: readonly string[] = []) {
+  const start = starts;
   const next = await readAll(session);
-  if (owner !== session.account_id) return;
+  if (start !== starts || owner !== session.account_id) return;
   const kept = new Set(next.map((item) => item.id));
   const gone = items.filter(
     (item) => !kept.has(item.id) && item.state !== "refused" && !removed.includes(item.id),
@@ -1391,6 +1394,7 @@ function followers(
 export function startOutbox(session: WebSession): () => void {
   if (!canStoreOffline()) return () => {};
   owner = session.account_id;
+  starts++;
   items = [];
   leaving = [];
   held = new Map();
