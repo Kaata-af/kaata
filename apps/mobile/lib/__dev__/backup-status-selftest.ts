@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { compileUI } from "./ui-fixture";
+import { compileUI, unansweredCash } from "./ui-fixture";
 
 async function main() {
   const db = new DatabaseSync(":memory:");
@@ -10,7 +10,9 @@ async function main() {
     CREATE TABLE sync_state (vault_id TEXT, last_push_at INTEGER, last_pull_at INTEGER);
     CREATE TABLE book_transactions (vault_id TEXT, account_id TEXT, pending TEXT, problem TEXT);
     CREATE TABLE book_inventory (vault_id TEXT, account_id TEXT, pending TEXT, problem TEXT);
-    CREATE TABLE book_cashbook (vault_id TEXT, account_id TEXT, pending TEXT, problem TEXT);
+    CREATE TABLE book_cashbook (vault_id TEXT, account_id TEXT, pending TEXT, problem TEXT, kind TEXT, id TEXT);
+    CREATE TABLE tally_media_outbox (vault_id TEXT, account_id TEXT, blocked INTEGER);
+    CREATE TABLE tab_entries (id TEXT, tab_id TEXT, status TEXT, local_pending INTEGER, local_action_pending INTEGER);
     CREATE TABLE hawala_outbox (vault_id TEXT, account_id TEXT, status TEXT);
     CREATE TABLE event_log (vault_id TEXT, server_acked_at INTEGER, tombstone_reason TEXT);
     CREATE TABLE tab_links (tab_id TEXT, vault_id TEXT, closed_at INTEGER);
@@ -45,6 +47,7 @@ async function main() {
         return work();
       },
     },
+    "./cash-book-store": { unansweredCash },
     "./db": { getAppMeta: async (key: string) => (key === "account_id" ? bound : null) },
     "./db-backup": { listLocalBackups: () => [{ modifiedAt: 123 }] },
     "./db-tx": {
@@ -156,10 +159,34 @@ async function main() {
   db.exec("INSERT INTO book_inventory VALUES ('owned','me','new product',NULL)");
   assert.equal((await status.readBackupStatus()).cloudUpToDate, false);
   db.exec("DELETE FROM book_inventory");
-  db.exec("INSERT INTO book_cashbook VALUES ('owned','me','count',NULL)");
+  db.exec("INSERT INTO book_cashbook VALUES ('owned','me','count',NULL,'day','today')");
   assert.equal((await status.readBackupStatus()).cloudUpToDate, false);
   await status.syncBackupNow();
   assert.equal((await status.readBackupStatus()).cloudUpToDate, true);
+  // The server takes a cash mark only after the other side has answered.
+  db.exec(`INSERT INTO book_cashbook VALUES ('joined','me','out',NULL,'shared','tally');
+    INSERT INTO tab_entries VALUES ('tally','tab','pending',0,0)`);
+  assert.equal((await status.readBackupStatus()).cloudUpToDate, true);
+  assert.equal((await status.readKaataSafety("joined"))?.kind, "cloud");
+  await status.syncBackupNow();
+  for (const answer of ["status='accepted'", "status='pending', local_pending=1"]) {
+    db.exec("UPDATE tab_entries SET " + answer);
+    assert.deepEqual(await status.readKaataSafety("joined"), { kind: "waiting" }, answer);
+  }
+  db.exec("DELETE FROM book_cashbook");
+  // A photo on its way, or a hawala that only another account may send, is on
+  // this phone alone. No sync from here could finish either of them.
+  for (const [table, row, kind] of [
+    ["tally_media_outbox", "'me',0", "waiting"],
+    ["tally_media_outbox", "'',0", "waiting"],
+    ["tally_media_outbox", "'me',1", "cloud"],
+    ["hawala_outbox", "'other','waiting'", "waiting"],
+  ]) {
+    db.exec(`INSERT INTO ${table} VALUES ('owned',${row})`);
+    assert.equal((await status.readKaataSafety("owned"))?.kind, kind, `${table}: ${row}`);
+    await status.syncBackupNow();
+    db.exec("DELETE FROM " + table);
+  }
   // A hawala that was never sent, or that the server refused, isn't in the cloud.
   db.exec("INSERT INTO hawala_outbox VALUES ('owned','me','waiting'), ('owned','other','waiting')");
   assert.equal((await status.readBackupStatus()).cloudUpToDate, false);
@@ -182,6 +209,13 @@ async function main() {
   assert.deepEqual(await status.readKaataSafety("owned"), { kind: "phone" });
   bound = "me";
   assert.deepEqual(await status.readKaataSafety("owned"), { kind: "signedOut" });
+  personal = { googleDrive: { savedAt: 5 } };
+  assert.deepEqual(
+    await status.readKaataSafety("owned"),
+    { kind: "signedOut" },
+    "A copy from before the account isn't kept up to date",
+  );
+  bound = null;
   personal = { googleDrive: {} };
   assert.deepEqual(await status.readKaataSafety("owned"), { kind: "personalWaiting" });
   personal = { googleDrive: { savedAt: 5 }, icloudDrive: { savedAt: 9, pending: true } };

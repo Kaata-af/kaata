@@ -8,6 +8,7 @@ import * as stockAccess from "../inventory-access";
 import * as grants from "../transaction-access";
 import { transactionDay, transactionTime } from "../transaction-view";
 import { DAY, hawala, last, people, phone, server, toNadia, vault } from "./hawala-offline-fixture";
+import { compileUI, unansweredCash } from "./ui-fixture";
 
 async function saveOnline() {
   const net = server(),
@@ -60,6 +61,50 @@ async function saveOffline() {
   await p.pullLedger();
   assert.deepEqual(p.balances(), [100, -100]);
   assert.ok((await p.sync.readJournal(p.session, vault)).complete);
+}
+
+// Cash on both sides leaves nothing in anyone's account, only in the drawer.
+async function onlyCash() {
+  const net = server(),
+    p = phone(net);
+  assert.equal(await p.client.hasHawalas(vault), false);
+  await p.record(hawala({ sender: { name: "A", phone: "" } }));
+  assert.equal(p.outbox().length, 0);
+  assert.deepEqual(p.balances(), [0, 0]);
+  assert.equal(await p.client.hasHawalas(vault), true);
+  p.sql.exec("DELETE FROM hawala_journal");
+  assert.equal(await p.client.hasHawalas(vault), true, "3.1.1 kept only the cash");
+  p.sql.exec("DELETE FROM book_hawala_cash");
+  assert.equal(await p.client.hasHawalas(vault), false);
+}
+
+// Deleting an account reads the queues as a phone has them. A query with a
+// wrong column would keep everyone from deleting their account.
+async function deletionReadsEveryQueue() {
+  const { sql } = phone(server());
+  sql.exec(`ALTER TABLE event_log ADD COLUMN payload_json TEXT;
+    ALTER TABLE tab_failed_ops ADD COLUMN payload TEXT`);
+  const { assertAccountDeletionCleanupSafe: safe } = compileUI("../account-deletion-backup", {
+    "./cash-book-store": { unansweredCash },
+    "./db-tx": { getDb: async () => ({ getAllAsync: async (q: string) => sql.prepare(q).all() }) },
+    "./events": { isUserLedgerEventType: () => true },
+    "expo-crypto": {
+      CryptoDigestAlgorithm: {},
+      digestStringAsync: async (_: string, text: string) => text,
+    },
+  });
+  await safe(null);
+  for (const [table, columns, values] of [
+    ["book_transactions", "id,pending", "'sale','{}'"],
+    ["book_inventory", "id,kind,pending", "'rice','product','{}'"],
+    ["book_cashbook", "id,kind,pending", "'today','day','{}'"],
+    ["hawala_outbox", "id,created_at,input,entries,status,deferred", "'h',1,'{}','[]','waiting',0"],
+  ]) {
+    sql.exec(`INSERT INTO ${table}(vault_id,account_id,${columns}) VALUES('v','me',${values})`);
+    await assert.rejects(safe(null), /late_edits/, table);
+    sql.exec("DELETE FROM " + table);
+  }
+  await safe(null);
 }
 
 async function lostAnswer() {
@@ -713,6 +758,8 @@ async function main() {
   for (const test of [
     saveOnline,
     saveOffline,
+    onlyCash,
+    deletionReadsEveryQueue,
     lostAnswer,
     answersThatProveNothing,
     refusals,

@@ -13,6 +13,8 @@ import { gutter, space, typography } from "../lib/tokens";
 import { startForegroundRefresh } from "../lib/use-vault-summary";
 
 const REFRESH_MS = 5_000;
+/** A save asks at once. With nothing on its way a look now and then is enough. */
+const QUIET_MS = 30_000;
 /** Sending normally takes a second or two. After this it needs a look. */
 const SLOW_MS = 30_000;
 
@@ -26,6 +28,7 @@ export function HomeSafetyLine({ vault }: { vault: string }) {
   const [now, setNow] = useState(0);
   const waitingSince = useRef<number | null>(null);
   const reads = useRef(0);
+  const lastRead = useRef(0);
   const knownOffline = useRef(offline);
   useEffect(() => {
     knownOffline.current = offline;
@@ -33,6 +36,7 @@ export function HomeSafetyLine({ vault }: { vault: string }) {
 
   const read = useCallback(async () => {
     const run = ++reads.current;
+    lastRead.current = Date.now();
     const next = await readKaataSafety(vault).catch(() => null);
     if (run !== reads.current) return;
     const time = Date.now();
@@ -43,7 +47,11 @@ export function HomeSafetyLine({ vault }: { vault: string }) {
   }, [vault]);
   useFocusEffect(
     useCallback(() => {
-      const stop = startForegroundRefresh(read, REFRESH_MS);
+      lastRead.current = 0;
+      const stop = startForegroundRefresh(async () => {
+        const quiet = waitingSince.current === null;
+        if (!quiet || Math.abs(Date.now() - lastRead.current) >= QUIET_MS) await read();
+      }, REFRESH_MS);
       return () => {
         reads.current++;
         stop();

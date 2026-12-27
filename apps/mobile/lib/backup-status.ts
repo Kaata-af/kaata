@@ -1,5 +1,6 @@
 import * as Network from "expo-network";
 import { applyForCurrentSession, captureCurrentSession, type SessionSnapshot } from "./auth";
+import { unansweredCash } from "./cash-book-store";
 import { getAppMeta } from "./db";
 import { listLocalBackups } from "./db-backup";
 import { getDb, getSessionAccountIdSync } from "./db-tx";
@@ -16,6 +17,9 @@ type CloudVaultRow = Omit<CloudVault, "pending"> & {
   lastPullAt: number | null;
   transactionsPending: number;
   cashPending: number;
+  /** Something a sync from here can't finish: a file on its way, or a hawala
+   *  that only another account may send. */
+  onlyHere: number;
   archived: number;
 };
 type BackupStatus = {
@@ -59,8 +63,12 @@ async function cloudVaults(
                        AND b.account_id IN ('',?) AND b.pending IS NOT NULL)
                OR EXISTS (SELECT 1 FROM hawala_outbox h WHERE h.vault_id=v.id
                        AND h.account_id=?)) AS transactionsPending,
-              EXISTS (SELECT 1 FROM book_cashbook b WHERE b.vault_id=v.id
-                       AND b.account_id IN ('',?) AND b.pending IS NOT NULL) AS cashPending,
+              EXISTS (SELECT 1 FROM book_cashbook m WHERE m.vault_id=v.id
+                       AND m.account_id IN ('',?) AND m.pending IS NOT NULL
+                       AND NOT ${unansweredCash}) AS cashPending,
+              (EXISTS (SELECT 1 FROM tally_media_outbox m WHERE m.vault_id=v.id
+                       AND m.account_id IN ('',?) AND m.blocked=0)
+               OR EXISTS (SELECT 1 FROM hawala_outbox h WHERE h.vault_id=v.id)) AS onlyHere,
               (EXISTS (SELECT 1 FROM event_log e WHERE e.vault_id=v.id AND e.server_acked_at IS NULL
                          AND e.tombstone_reason IS NULL)
                OR EXISTS (SELECT 1 FROM tab_links t JOIN tab_outbox o ON o.tab_id=t.tab_id AND o.vault_id=t.vault_id
@@ -79,6 +87,7 @@ async function cloudVaults(
           AND (? IS NULL OR v.id=?)
         ORDER BY archived, v.name COLLATE NOCASE, v.id`,
       candidates,
+      session.accountId,
       session.accountId,
       session.accountId,
       session.accountId,
@@ -106,8 +115,11 @@ export async function readKaataSafety(vaultId: string): Promise<KaataSafety | nu
     // Members who only read never send anything. With nothing waiting here,
     // the last time this phone heard from the server counts just as well.
     const at = Math.max(vault.lastPushAt ?? 0, vault.lastPullAt ?? 0);
-    return vault.pending || !at ? { kind: "waiting" } : { kind: "cloud", at };
+    return vault.pending || vault.onlyHere || !at ? { kind: "waiting" } : { kind: "cloud", at };
   }
+  // Signing out keeps the accounts here, but nothing new leaves this phone. A
+  // copy from before the account doesn't change that.
+  if (await getAppMeta("account_id")) return { kind: "signedOut" };
   const { readPersonalCloudBackupStatuses } = await import("./personal-cloud-backup");
   const personal = Object.entries(await readPersonalCloudBackupStatuses()) as [
     PersonalCloudProviderId,
@@ -119,9 +131,7 @@ export async function readKaataSafety(vaultId: string): Promise<KaataSafety | nu
   if (personal.length && personal.every(([, status]) => status.error === "reconnect"))
     return { kind: "personalPaused" };
   if (saved) return { kind: "personal", at: saved[1].savedAt!, destination: saved[0] };
-  if (personal.length) return { kind: "personalWaiting" };
-  // Signing out keeps the accounts here, but nothing new leaves this phone.
-  return { kind: (await getAppMeta("account_id")) ? "signedOut" : "phone" };
+  return { kind: personal.length ? "personalWaiting" : "phone" };
 }
 
 export async function readBackupStatus(): Promise<BackupStatus> {

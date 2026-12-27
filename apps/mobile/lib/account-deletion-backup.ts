@@ -24,44 +24,49 @@ async function fingerprint(values: unknown[] | null): Promise<string | null> {
 
 // Sales, stock, the cash book and hawalas never enter the event log. Each has
 // its own queue, and a phone used for cash sales alone has only these.
-const BOOK_QUEUES = {
-  sales:
-    "SELECT vault_id,account_id,id,pending AS work,problem IS NOT NULL AS refused FROM book_transactions WHERE pending IS NOT NULL ORDER BY vault_id,id",
-  stock:
-    "SELECT vault_id,account_id,kind||':'||id AS id,pending AS work,problem IS NOT NULL AS refused FROM book_inventory WHERE pending IS NOT NULL ORDER BY vault_id,kind,id",
-  cash: "SELECT vault_id,account_id,kind||':'||id AS id,pending AS work,problem IS NOT NULL AS refused FROM book_cashbook WHERE pending IS NOT NULL ORDER BY vault_id,kind,id",
-  hawala:
-    "SELECT vault_id,account_id,id,input AS work,status='refused' AS refused FROM hawala_outbox ORDER BY vault_id,id",
-};
 type BookWork = {
-  book: keyof typeof BOOK_QUEUES;
+  book: "sales" | "stock" | "cash" | "hawala";
   vault_id: string;
   account_id: string;
   id: string;
   work: string;
+  /** No server takes this now, however often the phone tries. */
   refused: number;
 };
-async function bookWork(): Promise<BookWork[]> {
+/** Null when an interrupted reset has dropped one of the tables already. */
+async function bookWork(): Promise<BookWork[] | null> {
+  const { unansweredCash } = await import("./cash-book-store");
+  const queues: Record<BookWork["book"], string> = {
+    sales:
+      "SELECT vault_id,account_id,id,pending AS work,problem IS NOT NULL AS refused FROM book_transactions WHERE pending IS NOT NULL ORDER BY vault_id,id",
+    stock:
+      "SELECT vault_id,account_id,kind||':'||id AS id,pending AS work,problem IS NOT NULL AS refused FROM book_inventory WHERE pending IS NOT NULL ORDER BY vault_id,kind,id",
+    cash: `SELECT m.vault_id,m.account_id,m.kind||':'||m.id AS id,m.pending AS work,
+      (m.problem IS NOT NULL OR ${unansweredCash}) AS refused
+      FROM book_cashbook m WHERE m.pending IS NOT NULL ORDER BY m.vault_id,m.kind,m.id`,
+    hawala:
+      "SELECT vault_id,account_id,id,input AS work,status='refused' AS refused FROM hawala_outbox ORDER BY vault_id,id",
+  };
   const work: BookWork[] = [];
-  for (const [book, sql] of Object.entries(BOOK_QUEUES)) {
+  for (const [book, sql] of Object.entries(queues)) {
     const rows = await deletionRows<Omit<BookWork, "book">>(sql);
-    for (const row of rows ?? []) work.push({ ...row, book: book as BookWork["book"] });
+    if (!rows) return null;
+    for (const row of rows) work.push({ ...row, book: book as BookWork["book"] });
   }
   return work;
 }
 const bookFingerprint = async () =>
-  (await fingerprint(
-    (await bookWork()).map((row) => [row.book, row.vault_id, row.id, row.work]),
-  )) as string;
+  fingerprint((await bookWork())?.map((row) => [row.book, row.vault_id, row.id, row.work]) ?? null);
 
 /** Send what these books still hold. What no server would take from this
- * account cannot hold the deletion: refused work, a kaata or a book it lost,
- * stock without Gold, and drafts of an account that signed in here before. */
+ * account cannot hold the deletion: refused work, a cash mark that waits for
+ * the other side's answer, a kaata or a book it lost, stock without Gold, and
+ * drafts of an account that signed in here before. */
 async function backUpBooks(): Promise<string> {
   const { getSessionAccountIdSync } = await import("./db-tx");
   const account = getSessionAccountIdSync();
   const waiting = async () => {
-    const rows = (await bookWork()).filter(
+    const rows = ((await bookWork()) ?? []).filter(
       (row) => !row.refused && (!row.account_id || row.account_id === account),
     );
     const unreachable = await unreachableVaults([...new Set(rows.map((row) => row.vault_id))]);
@@ -104,7 +109,7 @@ async function backUpBooks(): Promise<string> {
       }
     }
   }
-  return bookFingerprint();
+  return (await bookFingerprint()) ?? "none";
 }
 
 async function refusedFingerprints(): Promise<{ events: string | null; tabs: string | null }> {
@@ -201,11 +206,11 @@ export async function assertAccountDeletionCleanupSafe(
     }
     throw new Error("account_delete_late_edits");
   }
-  const current = await refusedFingerprints();
+  const current = { ...(await refusedFingerprints()), books: await bookFingerprint() };
   if (
     (current.events !== null && current.events !== (baseline?.events ?? "none")) ||
     (current.tabs !== null && current.tabs !== (baseline?.tabs ?? "none")) ||
-    (await bookFingerprint()) !== (baseline?.books ?? "none")
+    (current.books !== null && current.books !== (baseline?.books ?? "none"))
   ) {
     throw new Error("account_delete_late_edits");
   }

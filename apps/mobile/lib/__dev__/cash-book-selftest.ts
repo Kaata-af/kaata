@@ -821,6 +821,11 @@ async function run() {
   await outgoing(refused, true, true);
   const skip = new Set(["private:" + given, "private:" + credit]);
   assert.equal(await store.nextCash(session, vault, skip), null);
+  // Only the mark that waits for the other side's answer. The others still
+  // wait for their own tally to leave this phone.
+  const unanswered = () =>
+    sql.prepare(`SELECT m.id FROM book_cashbook m WHERE ${store.unansweredCash}`).all();
+  assert.deepEqual(unanswered().map((row) => row.id), [proposal]);
   assert.equal((await read()).day.expected, posted.day.expected);
   sql.prepare("INSERT INTO event_log VALUES(?,?,'entry_created',1)").run(vault, held);
   sql.prepare("INSERT INTO tab_failed_ops VALUES(?,?,'append')").run(vault, refused);
@@ -830,6 +835,7 @@ async function run() {
     undefined,
   );
   sql.prepare("UPDATE tab_entries SET status='accepted' WHERE id=?").run(proposal);
+  assert.deepEqual(unanswered(), []);
   const ready = await store.nextCash(session, vault, skip);
   assert.ok(ready && ready !== "blocked" && ready.kind === "shared" && ready.id === proposal);
   assert.equal(ready.direction, "out");

@@ -50,13 +50,18 @@ import { transactionUUID } from "./transaction-model";
 import { withBookStore } from "./transaction-store";
 import { readTransferAccounts } from "./transfers";
 
-/** Someone who never wrote a hawala has no use for the journal. */
+/** Someone who never wrote a hawala has no use for the journal. One that was
+ * cash on both sides has no entry in anyone's account. */
 export async function hasHawalas(vault: string): Promise<boolean> {
   const row = await (
     await getDb()
   ).getFirstAsync<{ found: number }>(
     `SELECT EXISTS (SELECT 1 FROM entries WHERE vault_id=? AND hawala_id IS NOT NULL)
-       OR EXISTS (SELECT 1 FROM hawala_outbox WHERE vault_id=?) AS found`,
+       OR EXISTS (SELECT 1 FROM hawala_outbox WHERE vault_id=?)
+       OR EXISTS (SELECT 1 FROM book_hawala_cash WHERE vault_id=?)
+       OR EXISTS (SELECT 1 FROM hawala_journal WHERE vault_id=?) AS found`,
+    vault,
+    vault,
     vault,
     vault,
   );

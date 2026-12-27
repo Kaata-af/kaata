@@ -504,6 +504,13 @@ export function receiveCash(
   });
 }
 
+/** A mark on a shared tally that the other side has not answered yet. The server
+ * takes it only after the answer, so this phone has nothing to send for now.
+ * `m` is its row in book_cashbook. */
+export const unansweredCash = `(m.kind='shared' AND EXISTS (SELECT 1 FROM tab_entries e
+  JOIN tab_links l ON l.tab_id=e.tab_id WHERE l.vault_id=m.vault_id AND e.id=m.id
+  AND e.status='pending' AND e.local_pending=0 AND e.local_action_pending=0))`;
+
 export function nextCash(session: SessionSnapshot, vault: string, skip: Set<string>) {
   return withBookStore(session, vault, "sync", async (db, caps) => {
     if (!caps.canAccessTransactions) throw denied();

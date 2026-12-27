@@ -46,6 +46,12 @@ export const dollarAt = (buy: string, sell: string) =>
     market: { checked_at: Date.now(), prices: { "USD/AFN": { buy, sell, at: Date.now() } } },
   });
 
+// Queries that several files share, without the storage they normally run on.
+export const { unansweredCash } = compileUI(
+  "../cash-book-store",
+  new Proxy({}, { has: () => true, get: () => ({}) }),
+) as typeof import("../cash-book-store");
+
 export function compileUI(
   file: string,
   mocks: Record<string, any>,

@@ -14,6 +14,8 @@ async function main() {
   let rtl = false;
   const opened: string[] = [];
   let tick = async () => {};
+  let saved = () => {};
+  let asked = 0;
   const { HomeSafetyLine } = compileUI("../../components/HomeSafetyLine", {
     react: hooks.react,
     "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
@@ -32,6 +34,7 @@ async function main() {
     },
     "../lib/backup-status": {
       readKaataSafety: async (vault: string) => {
+        asked++;
         assert.equal(vault, "vault");
         if (fails) throw new Error("no answer");
         return safety;
@@ -47,7 +50,11 @@ async function main() {
       formatRelative: (at: number, now: number) => `${Math.round((now - at) / 1000)}s`,
     },
     "../lib/i18n": language,
-    "../lib/ledger-events": { useLedgerRefresh: () => {} },
+    "../lib/ledger-events": {
+      useLedgerRefresh: (_: string, onSave: () => void) => {
+        saved = onSave;
+      },
+    },
     "../lib/tokens": {
       gutter: { ledger: 16 },
       space: { sm: 8 },
@@ -74,6 +81,12 @@ async function main() {
     await settleUI();
     return line()?.props.accessibilityLabel;
   };
+  const afterSave = async (ms: number) => {
+    clock += ms;
+    saved();
+    await settleUI();
+    return line()?.props.accessibilityLabel;
+  };
   try {
     assert.equal(line(), undefined, "Nothing is claimed before the first answer");
     await settleUI();
@@ -92,24 +105,34 @@ async function main() {
     );
     safety = { kind: "cloud", at: clock };
     assert.equal(await later(5_000), "Safe in Kaata Cloud · 5s");
+    const before = asked;
+    for (let i = 0; i < 5; i++) await later(5_000);
+    assert.equal(asked, before, "A quiet kaata isn't read through every five seconds");
+    assert.equal(await later(5_000), "Safe in Kaata Cloud · 35s");
+    assert.equal(asked, before + 1);
+    safety = { kind: "waiting" };
+    assert.equal(await afterSave(1_000), saving, "A save shows at once");
+    await later(5_000);
+    await later(5_000);
+    assert.equal(asked, before + 4, "Work on its way is followed closely");
     safety = { kind: "cloud", at: clock + 90_000 };
     assert.equal(await later(0), "Safe in Kaata Cloud · 0s", "A wrong clock is not the future");
     safety = { kind: "personal", at: clock, destination: "googleDrive" };
-    assert.equal(await later(3_000), "Backed up to Google Drive · 3s");
+    assert.equal(await afterSave(3_000), "Backed up to Google Drive · 3s");
     safety = { kind: "phone" };
-    assert.equal(await later(0), "Only on this phone. Set up a backup");
+    assert.equal(await afterSave(0), "Only on this phone. Set up a backup");
     safety = { kind: "signedOut" };
-    assert.match((await later(0))!, /^You're signed out\./);
+    assert.match((await afterSave(0))!, /^You're signed out\./);
     line()!.props.onPress();
     assert.deepEqual(opened, ["/backups"]);
     rtl = true;
     for (const locale of ["fa", "ps"] as const) {
       language.setLocale(locale);
       safety = { kind: "cloud", at: clock };
-      assert.doesNotMatch(await later(0), /[·A-Za-z]{3}|·/, "No dot beside Persian digits");
+      assert.doesNotMatch(await afterSave(0), /[·A-Za-z]{3}|·/, "No dot beside Persian digits");
     }
     fails = true;
-    assert.equal(await later(0), undefined, "Without an answer Home says nothing");
+    assert.equal(await afterSave(0), undefined, "Without an answer Home says nothing");
   } finally {
     Date.now = realNow;
   }

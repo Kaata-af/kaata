@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { drainDeletionBackup } from "../account-deletion-backup";
-import { compileUI } from "./ui-fixture";
+import { compileUI, unansweredCash } from "./ui-fixture";
 import { createHash } from "node:crypto";
 import Database from "better-sqlite3";
 
@@ -13,6 +13,7 @@ async function finalCleanupTests() {
   let refusedTabs = [{ id: "old-shared", op: "append", payload: '{"note":"other private draft"}' }];
   let sales: object[] = [];
   const helper = compileUI("../account-deletion-backup", {
+    "./cash-book-store": { unansweredCash },
     "./projection": { applyEventMutex: { runExclusive: (run: () => Promise<unknown>) => run() } },
     "./db-tx": {
       getDb: async () => ({
@@ -98,6 +99,7 @@ async function finalCleanupTests() {
   await helper.assertAccountDeletionCleanupSafe(changed);
   missing = true;
   await helper.assertAccountDeletionCleanupSafe(before);
+  await helper.assertAccountDeletionCleanupSafe({ ...before, books: "a refused sale" });
   assert.deepEqual(
     await helper.captureDeletionCleanupBaseline(),
     { events: "none", tabs: "none" },
@@ -227,6 +229,7 @@ function backupFixture() {
     },
   };
   const module = compileUI("../account-deletion-backup", {
+    "./cash-book-store": { unansweredCash },
     "./db-tx": {
       getDb: async () => db,
       getSessionAccountIdSync: () => "me",
