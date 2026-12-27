@@ -91,6 +91,8 @@ func TestPurgeLeavesNoRecordsBehind(t *testing.T) {
 		exec(`INSERT INTO abandoned_shared_invites(account_id,vault_id,relationship_id,request_id)
 		 VALUES($1,$2,gen_random_uuid(),gen_random_uuid())`, f.account, f.vault)
 	}
+	// These tables postdate migration 142. Only the live purge can encounter them.
+	seedReleaseVaultRecords(t, f, f.vault, f.account)
 	seed()
 	for _, table := range purgedTables {
 		// Private entry media, the only kind this fixture could hold, already
@@ -129,5 +131,103 @@ func TestPurgeLeavesNoRecordsBehind(t *testing.T) {
 	var untouched int
 	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM cashbook_records WHERE vault_id=$1`, open).Scan(&untouched); err != nil || untouched != 1 {
 		t.Fatalf("the migration touched an open kaata: rows=%d err=%v", untouched, err)
+	}
+}
+
+func seedReleaseVaultRecords(t *testing.T, f *archiveRecoveryFixture, vault, account string) {
+	t.Helper()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := f.pool.Exec(t.Context(), query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`WITH link AS (
+	 INSERT INTO live_links(vault_id,kind,subject_id,customer_id,nonce,generation)
+	 VALUES($1,'customer',gen_random_uuid(),gen_random_uuid(),gen_random_bytes(24),1)
+	 RETURNING vault_id,kind,subject_id,generation)
+	 INSERT INTO live_link_requests(vault_id,kind,subject_id,generation,request_id,action)
+	 SELECT vault_id,kind,subject_id,generation,gen_random_uuid(),'create' FROM link`, vault)
+	exec(`INSERT INTO shared_customer_list_preferences(account_id,vault_id,relationship_id,hidden,changed_at_ms,mutation_id)
+	 VALUES($1,$2,gen_random_uuid(),TRUE,1,gen_random_uuid())`, account, vault)
+	exec(`INSERT INTO inventory_adjustment_undos(vault_id,original_id,reversal_id)
+	 VALUES($1,gen_random_uuid(),gen_random_uuid())`, vault)
+	exec(`INSERT INTO bill_replacements(vault_id,source_id,source_revision,source_mutation_id,
+	 replacement_id,replacement_mutation_id,account_id)
+	 VALUES($1,gen_random_uuid(),1,gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),$2)`, vault, account)
+	exec(`INSERT INTO bill_replacement_refusals(vault_id,mutation_id,replacement_id,source_id,source_revision,
+	 source_mutation_id,account_id,code,related_id)
+	 VALUES($1,gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),1,gen_random_uuid(),$2,'bill_replacement_conflict',gen_random_uuid())`, vault, account)
+}
+
+func TestReleaseRecordsFollowVaultAndSharedTallyLifecycles(t *testing.T) {
+	f := newArchiveRecoveryFixture(t)
+	ctx := t.Context()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := f.pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(want int, query string, args ...any) {
+		t.Helper()
+		var got int
+		if err := f.pool.QueryRow(ctx, query, args...).Scan(&got); err != nil || got != want {
+			t.Errorf("%s: count=%d, want %d, err=%v", query, got, want, err)
+		}
+	}
+	peer, owned, surviving := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	exec(`INSERT INTO accounts(id,email,email_normalized,name)
+	 VALUES($1,'release-peer@example.test','release-peer@example.test','Other shop')`, peer)
+	for vault, owner := range map[string]string{owned: f.account, surviving: peer} {
+		if _, err := NewService(f.pool).Create(ctx, CreateInput{AccountID: owner, VaultID: vault, Name: "Shop", Currency: "AFN"}); err != nil {
+			t.Fatal(err)
+		}
+		seedReleaseVaultRecords(t, f, vault, owner)
+	}
+	exec(`INSERT INTO shared_customer_list_preferences(account_id,vault_id,relationship_id,hidden,changed_at_ms,mutation_id)
+	 VALUES($1,$2,gen_random_uuid(),TRUE,1,gen_random_uuid())`, f.account, surviving)
+
+	tab, entry := uuid.NewString(), uuid.NewString()
+	exec(`INSERT INTO tabs(id,currency,rev) VALUES($1,'AFN',1)`, tab)
+	exec(`INSERT INTO tab_parties(tab_id,role,token_hash,account_id,vault_id,relationship_id,joined_at)
+	 VALUES($1,'a','release-a',$2,$3,gen_random_uuid(),now()),($1,'b','release-b',$4,$5,gen_random_uuid(),now())`,
+		tab, f.account, f.vault, peer, surviving)
+	exec(`INSERT INTO tab_entries(id,tab_id,seq,rev,created_by,direction,amount_minor,occurred_at_ms)
+	 VALUES($1,$2,1,1,'a','a_to_b',500,1)`, entry, tab)
+	exec(`INSERT INTO tab_entry_proposal_ends(id,tab_id,entry_id,requested_by,requester_account_id,
+	 requester_member_role,expected_rev,requested_at_ms,state,withdrawn_by_account_id)
+	 VALUES(gen_random_uuid(),$1,$2,'a',$3,'owner',1,1,'withdrawn',$3)`, tab, entry, f.account)
+	exec(`INSERT INTO tab_direct_changes(id,tab_id,entry_id,actor_account_id,actor_party,expected_rev)
+	 VALUES(gen_random_uuid(),$1,$2,$3,'a',1)`, tab, entry, f.account)
+	sharedReceipts := []string{"tab_entry_proposal_ends", "tab_direct_changes"}
+	if result, err := purgeOneVault(ctx, f.pool, f.vault); err != nil || result.skipped {
+		t.Fatalf("purge: %+v %v", result, err)
+	}
+	for _, table := range sharedReceipts {
+		count(1, `SELECT count(*) FROM `+table+` WHERE tab_id=$1`, tab)
+	}
+
+	vaultRecords := []string{"live_links", "live_link_requests", "shared_customer_list_preferences",
+		"inventory_adjustment_undos", "bill_replacements", "bill_replacement_refusals"}
+	for _, table := range vaultRecords {
+		count(1, `SELECT count(*) FROM `+table+` WHERE vault_id=$1`, owned)
+	}
+	if err := f.auth.DeleteAccount(ctx, f.account); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range vaultRecords {
+		count(0, `SELECT count(*) FROM `+table+` WHERE vault_id=$1`, owned)
+		count(1, `SELECT count(*) FROM `+table+` WHERE vault_id=$1`, surviving)
+	}
+	count(0, `SELECT count(*) FROM shared_customer_list_preferences WHERE account_id=$1`, f.account)
+	count(1, `SELECT count(*) FROM tab_entries WHERE id=$1 AND amount_minor=500`, entry)
+	for _, table := range sharedReceipts {
+		count(1, `SELECT count(*) FROM `+table+` WHERE tab_id=$1`, tab)
+	}
+	// These receipts follow the shared tally itself when that parent is deleted.
+	exec(`DELETE FROM tabs WHERE id=$1`, tab)
+	for _, table := range sharedReceipts {
+		count(0, `SELECT count(*) FROM `+table+` WHERE tab_id=$1`, tab)
 	}
 }

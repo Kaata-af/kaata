@@ -67,6 +67,12 @@ func Major(minor *big.Int) string {
 // checkpoints earlier saved history. A pending opening proposes a replacement
 // and subtracts the money already carried instead of counting it twice.
 func Summarize(periods []SummaryPeriod, private []SummaryPrivate) (Summary, error) {
+	return SummarizeRows(periods, private, nil, nil)
+}
+
+// SummarizeRows can also report the rows contributing to Recorded. Observers
+// must discard their results on error. Pending proposals never contribute.
+func SummarizeRows(periods []SummaryPeriod, private []SummaryPrivate, localRow func(int), sharedRow func(string, int64)) (Summary, error) {
 	out := Summary{Balances: []CurrencySummary{}, IsSettled: true}
 	byCurrency := map[string][]SummaryPeriod{}
 	for _, p := range periods {
@@ -121,8 +127,11 @@ func Summarize(periods []SummaryPeriod, private []SummaryPrivate) (Summary, erro
 		pendingCount, localCount := 0, 0
 		pendingRemovals := 0
 		localSettled := true
-		for _, e := range private {
+		for index, e := range private {
 			if e.Currency == code && !e.Disputed && (financialPeriod == nil || e.RecordedAt > *financialPeriod.LinkedAt) {
+				if localRow != nil {
+					localRow(index)
+				}
 				local.Add(local, e.Minor)
 				localCount++
 				localSettled = localSettled && e.Settled
@@ -137,6 +146,9 @@ func Summarize(periods []SummaryPeriod, private []SummaryPrivate) (Summary, erro
 				signed := new(big.Int).Set(e.Minor)
 				if e.Status == "accepted" || e.Status == "recorded" {
 					if i >= financialCheckpoint {
+						if sharedRow != nil {
+							sharedRow(p.ID, e.Seq)
+						}
 						financial.Add(financial, signed)
 					}
 					if i == selectedIndex {

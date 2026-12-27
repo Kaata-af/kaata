@@ -115,6 +115,12 @@ func writeServiceError(w http.ResponseWriter, err error) {
 // error_code is the client's branch key — keep it stable even if messages change.
 func mapServiceError(err error) (int, string, string) {
 	switch {
+	case errors.Is(err, ErrInvitationEnded):
+		return http.StatusNotFound, "invite_ended", err.Error()
+	case errors.Is(err, ErrInvitationAccepted):
+		return http.StatusConflict, "invite_already_accepted", err.Error()
+	case errors.Is(err, ErrNotSharedCustomer):
+		return http.StatusNotFound, "not_shared_customer", err.Error()
 	case errors.Is(err, ErrInviteRecipientUnavailable):
 		return http.StatusNotFound, "recipient_unavailable", err.Error()
 	case errors.Is(err, ErrInviteAlreadyMember):

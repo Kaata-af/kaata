@@ -184,15 +184,21 @@ func findPurgeCandidates(ctx context.Context, pool *pgxpool.Pool) ([]string, err
 // named there as kept. Private entry media, hawala history and queued credit
 // alerts go with their parent rows.
 var purgedTables = []string{
+	"live_link_requests",
+	"live_links",
+	"shared_customer_list_preferences",
 	// Shared media is sourced by this book even though its money record
 	// survives in the other party's tab.
 	"tally_attachments",
+	"bill_replacement_refusals",
+	"bill_replacements",
 	"book_transactions",
 	"book_hawalas",
 	"hawala_settings",
 	"hawala_numbering",
 	"exchange_rate_settings",
 	"entry_notes",
+	"inventory_adjustment_undos",
 	"inventory_records",
 	"inventory_clocks",
 	"cashbook_records",

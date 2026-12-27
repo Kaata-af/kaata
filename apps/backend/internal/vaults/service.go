@@ -317,7 +317,8 @@ type VaultListing struct {
 	// check-in self_name as fallback when neither account name is available.
 	// Verified account emails are visible only to active, accepted members of
 	// the same vault. Pending invites and revoked members are not profiles.
-	Members []VaultMember `json:"members"`
+	Members         []VaultMember     `json:"members"`
+	SentInvitations *[]SentInvitation `json:"sent_invitations,omitempty"`
 	// JoinedByInvite lets an already-accepted guest finish witnessed admission
 	// after a lost response or missing local journal. It never grants access or
 	// substitutes for the signed membership chain; elevated/QR seats omit it.
@@ -334,6 +335,8 @@ type VaultMember struct {
 	AccountID             string                      `json:"account_id"`
 	Role                  string                      `json:"role"`
 	Name                  string                      `json:"name,omitempty"`
+	PictureURL            string                      `json:"picture_url,omitempty"`
+	CustomRoleName        string                      `json:"custom_role_name,omitempty"`
 	Email                 string                      `json:"email,omitempty"`
 	IsGold                bool                        `json:"is_gold,omitempty"`
 }
@@ -432,6 +435,9 @@ func (s *Service) list(ctx context.Context, accountID, installID string) ([]Vaul
 	if err := s.attachMembers(ctx, accountID, out); err != nil {
 		return nil, err
 	}
+	if err := s.attachSentInvitations(ctx, accountID, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -460,8 +466,10 @@ func (s *Service) attachMembers(ctx context.Context, accountID string, listings 
 		       -- so names chosen (or changed) in Kaata never showed.
 		       COALESCE(NULLIF(a.display_name, ''), i.self_name, NULLIF(a.name, ''), '') AS name,
 		       CASE WHEN a.email_verified THEN COALESCE(a.email, '') ELSE '' END AS email,
+		       COALESCE(a.picture_url,''), CASE WHEN caller.role='owner' THEN COALESCE(assigned.name,'') ELSE '' END,
 		       a.pending_delete_at IS NULL AND EXISTS(SELECT 1 FROM active_kaata_pro WHERE account_id=a.id)
 		  FROM vault_members vm
+		  LEFT JOIN vault_custom_roles assigned ON assigned.id=vm.custom_role_id
 		  JOIN accounts a ON a.id = vm.account_id
 		  JOIN vault_members caller ON caller.vault_id = vm.vault_id AND caller.account_id = $2::uuid
 		    AND caller.revoked_at IS NULL AND caller.accepted_at IS NOT NULL
@@ -489,7 +497,7 @@ func (s *Service) attachMembers(ctx context.Context, accountID string, listings 
 	for rows.Next() {
 		var vaultID string
 		var m VaultMember
-		if err := rows.Scan(&vaultID, &m.AccountID, &m.Role, &m.CanAccessTransactions, &m.InventoryAccess, &m.Name, &m.Email, &m.IsGold); err != nil {
+		if err := rows.Scan(&vaultID, &m.AccountID, &m.Role, &m.CanAccessTransactions, &m.InventoryAccess, &m.Name, &m.Email, &m.PictureURL, &m.CustomRoleName, &m.IsGold); err != nil {
 			return fmt.Errorf("scan vault member row: %w", err)
 		}
 		if m.InventoryAccess != nil {
@@ -1655,6 +1663,7 @@ func (s *Service) acceptInvite(ctx context.Context, in AcceptInviteInput) (Accep
 		attempts        int
 		acceptedAt      *time.Time
 		revokedAt       *time.Time
+		withdrawn       bool
 		acceptedBy      *string
 		invitedBy       string
 		readmissionFrom *int64
@@ -1664,10 +1673,11 @@ func (s *Service) acceptInvite(ctx context.Context, in AcceptInviteInput) (Accep
 	err = tx.QueryRow(ctx, `
 		SELECT id, vault_id::text, role, COALESCE(invite_email, ''),
 		       invite_expires_at, invite_attempts, accepted_at, revoked_at,
+		       revoked_reason IS NOT DISTINCT FROM 'invite_withdrawn',
 		       account_id::text, COALESCE(invited_by::text,''),readmission_from_id,admin_authorization,admin_invite_event_id::text
 		  FROM vault_members WHERE `+lookup+` FOR UPDATE
 	`, lookupArgs...).Scan(&memberID, &vaultID, &role, &inviteEmail,
-		&expiresAt, &attempts, &acceptedAt, &revokedAt, &acceptedBy, &invitedBy, &readmissionFrom, &adminRaw, &adminEventID)
+		&expiresAt, &attempts, &acceptedAt, &revokedAt, &withdrawn, &acceptedBy, &invitedBy, &readmissionFrom, &adminRaw, &adminEventID)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return AcceptInviteResult{}, ErrInviteNotFound
@@ -1717,6 +1727,9 @@ func (s *Service) acceptInvite(ctx context.Context, in AcceptInviteInput) (Accep
 			out.AdminInviteEventID = *adminEventID
 		}
 		return out, nil
+	}
+	if withdrawn {
+		return AcceptInviteResult{}, ErrInvitationEnded
 	}
 	if acceptedAt != nil || revokedAt != nil || time.Now().After(expiresAt) {
 		return AcceptInviteResult{}, ErrInviteNotFound
