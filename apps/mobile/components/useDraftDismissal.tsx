@@ -20,7 +20,7 @@ export function useDraftDismissal(dirty: boolean, busy: boolean, close: () => vo
     <ConfirmDialog
       visible={asking}
       title={copy.draftTitle}
-      description={copy.draftBody}
+      emphasizeCancel
       confirmLabel={t("credit.discard")}
       destructive
       onCancel={() => setAsking(false)}

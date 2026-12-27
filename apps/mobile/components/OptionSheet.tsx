@@ -29,6 +29,7 @@ import {
 import { rowDir, textDir, trackingSafe } from "../lib/direction";
 import { fonts, monoLineHeight } from "../lib/fonts";
 import { icon, typography } from "../lib/tokens";
+import { MetalMark } from "./MetalMark";
 
 const SHEET_OFFSCREEN = 600;
 // Exit-animation duration. NOTE: unlike BottomSheet, onSelect fires
@@ -38,7 +39,14 @@ const SHEET_OFFSCREEN = 600;
 // sheet's modal host unmounts (see BottomSheet's deferred-callback note).
 export const SHEET_EXIT_MS = 220;
 
-export type OptionSheetItem = { key: string; label: string; leading?: string; hint?: string };
+export type OptionSheetItem = {
+  key: string;
+  label: string;
+  leading?: string;
+  hint?: string;
+  /** A currency code. Gold and silver get their stamp in front, money nothing. */
+  metal?: string;
+};
 
 export function OptionSheet(props: {
   visible: boolean;
@@ -106,6 +114,7 @@ export function OptionSheet(props: {
                   >
                     <View style={[styles.sheetRowLeft, rowDir(isRTL)]}>
                       {o.leading ? <Text style={styles.sheetRowLeading}>{o.leading}</Text> : null}
+                      <MetalMark code={o.metal} size={24} />
                       <View style={{ flex: 1 }}>
                         <Text style={[styles.sheetRowLabel, textDir(isRTL)]}>{o.label}</Text>
                         {o.hint ? (

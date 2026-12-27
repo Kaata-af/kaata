@@ -7,6 +7,7 @@ import Animated, {
   withDelay,
   withTiming,
 } from "react-native-reanimated";
+import { ltrIsolate } from "../lib/direction";
 import { fonts } from "../lib/fonts";
 import { useSheetMotionPreference } from "./SheetBackdrop";
 
@@ -203,19 +204,23 @@ export function MoneyFigure({
   const [unitWidth, setUnitWidth] = useState(0);
   const em = numberWidth(value);
   const unitSize = unitBase * Math.min(scale, 1.2);
-  const guess = (unit?.length ?? 0) * unitSize * 0.68;
-  const room = width - (unit ? 5 + (unitWidth || guess) : 0);
-  const fitted = Math.max(9, Math.min(size * scale, width ? room / em : size));
+  const room = width - (unit ? 5 + unitWidth : 0);
+  const fitted = Math.min(size * scale, room / em);
+  const measured = width > 0 && (!unit || unitWidth > 0) && fitted >= 9;
   // Half pixels would make every small change of width a new set of glyphs.
-  const font = Math.floor(fitted * 2) / 2;
-  const total = em * font;
+  const font = measured ? Math.floor(fitted * 2) / 2 : 9;
+  const total = measured ? em * font : 0;
   const before = useRef(total);
   const slide = useSharedValue(0);
   useLayoutEffect(() => {
     const from = before.current;
     before.current = total;
     // On the right edge the unit never moves, so it has nothing to follow.
-    if (right || still || Math.abs(from - total) < 1) return;
+    if (!from || !total || right || still) {
+      slide.value = 0;
+      return;
+    }
+    if (Math.abs(from - total) < 1) return;
     slide.value = from - total;
     slide.value = withTiming(0, { duration: 620, easing: ROLL });
   }, [total, right, still, slide]);
@@ -232,7 +237,37 @@ export function MoneyFigure({
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     >
-      <RollingNumber value={value} size={font} color={color} right={right} moving={moving} />
+      {measured ? (
+        <RollingNumber
+          key={font}
+          value={value}
+          size={font}
+          color={color}
+          right={right}
+          moving={moving}
+        />
+      ) : (
+        // Never paint wheels at guessed positions while the row or unit is
+        // being measured, including the first frame in a new language.
+        <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          allowFontScaling={false}
+          style={[
+            styles.mark,
+            {
+              flex: 1,
+              height: size * scale * LINE,
+              fontSize: size * scale,
+              color,
+              textAlign: right ? "right" : "left",
+              textAlignVertical: "center",
+            },
+          ]}
+        >
+          {ltrIsolate(value)}
+        </Text>
+      )}
       {!!unit && (
         <Animated.View
           // Both stand on one line of writing, whatever their sizes.
@@ -248,7 +283,7 @@ export function MoneyFigure({
               { color: unitColor, fontSize: unitSize, lineHeight: unitSize * NATURAL },
             ]}
           >
-            {unit}
+            {ltrIsolate(unit)}
           </Text>
         </Animated.View>
       )}

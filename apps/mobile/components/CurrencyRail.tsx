@@ -22,7 +22,9 @@ import { badgeText, netOf, signedAmount, type CurrencyLine } from "../lib/curren
 import { ltrIsolate, useIsRTL } from "../lib/direction";
 import { fonts, sansLineHeight } from "../lib/fonts";
 import { t } from "../lib/i18n";
+import { metalOf } from "../lib/metal-weight";
 import { radius, TOUCH_MIN } from "../lib/tokens";
+import { MetalMark } from "./MetalMark";
 import { numberWidth } from "./RollingNumber";
 import { useSheetMotionPreference } from "./SheetBackdrop";
 
@@ -31,10 +33,12 @@ const GLIDE = { duration: 460, easing: Easing.bezier(0.32, 0.72, 0, 1) };
 const EASE = Easing.bezier(0.22, 1, 0.36, 1);
 const PADDING = 3;
 const GAP = 2;
-const TAB_MIN = 132;
-const TAB_MAX = 210;
+const TAB_MIN = 108;
 
+/** Money has its sign in a round badge. Gold and silver keep their own stamp,
+ * also while they are selected, because its colors belong to the sign. */
 export function CurrencyBadge({ code, selected }: { code: string; selected?: boolean }) {
+  if (metalOf(code)) return <MetalMark code={code} size={32} />;
   const symbol = badgeText(code);
   return (
     <View style={[styles.badge, selected && styles.badgeOn]}>
@@ -91,10 +95,11 @@ export function CurrencyRail({
     ),
   );
   const inner = width - 2 - PADDING * 2;
-  // All tabs share one width, so the tile only slides and never stretches.
-  const tab = Math.floor(
-    Math.max(TAB_MIN, Math.min(TAB_MAX, needed), (inner - GAP * (count - 1)) / count),
-  );
+  // Always show whole amounts. Centering a wide tab left half the next
+  // amount on screen, which could hide its sign and leading digits.
+  const visible = Math.max(1, Math.min(count, Math.floor((inner + GAP) / (TAB_MIN + GAP))));
+  const tab = Math.max(1, (inner + GAP) / visible - GAP);
+  const compact = tab < needed;
   const content = PADDING * 2 + tab * count + GAP * (count - 1);
   const place = (index: number) => PADDING + (rtl ? count - 1 - index : index) * (tab + GAP);
   const left = place(shown);
@@ -109,11 +114,14 @@ export function CurrencyRail({
     thumb.value = still || !settled.current ? left : withTiming(left, GLIDE);
     // Bring it into view inside the strip.
     scroll.current?.scrollTo({
-      x: Math.max(0, Math.min(content - (width - 2), left - (width - 2 - tab) / 2)),
+      x: Math.max(
+        0,
+        Math.min(content - (width - 2), left - PADDING - Math.floor((visible - 1) / 2) * (tab + GAP)),
+      ),
       animated: settled.current && !still,
     });
     settled.current = true;
-  }, [left, content, width, tab, still, thumb]);
+  }, [left, content, width, tab, visible, still, thumb]);
   useEffect(() => {
     rise.value = still ? 1 : withTiming(1, { duration: 460 + 55 * 5, easing: Easing.linear });
   }, [still, rise]);
@@ -142,6 +150,8 @@ export function CurrencyRail({
       <ScrollView
         ref={scroll}
         horizontal
+        snapToInterval={tab + GAP}
+        decelerationRate="fast"
         showsHorizontalScrollIndicator={false}
         nestedScrollEnabled
         directionalLockEnabled
@@ -166,6 +176,7 @@ export function CurrencyRail({
             key={lines[index].key}
             line={lines[index]}
             width={tab}
+            compact={compact}
             selected={index === shown}
             rtl={rtl}
             index={index}
@@ -182,6 +193,7 @@ export function CurrencyRail({
 function Tab({
   line,
   width,
+  compact,
   selected,
   rtl,
   index,
@@ -191,6 +203,7 @@ function Tab({
 }: {
   line: CurrencyLine;
   width: number;
+  compact: boolean;
   selected: boolean;
   rtl: boolean;
   index: number;
@@ -221,24 +234,29 @@ function Tab({
         onPress={onPress}
         style={({ pressed }) => [
           styles.tab,
+          compact && styles.compact,
           { width, flexDirection: rtl ? "row-reverse" : "row" },
           pressed && styles.pressed,
         ]}
       >
-        <CurrencyBadge code={line.key} selected={selected} />
+        {!compact && <CurrencyBadge code={line.key} selected={selected} />}
         <View style={styles.words}>
-          <Text
-            allowFontScaling={false}
-            numberOfLines={1}
-            style={[
-              styles.code,
-              align,
-              { fontSize: 12 * scale, lineHeight: sansLineHeight(12 * scale, 16 * scale) },
-              selected && styles.codeOn,
-            ]}
-          >
-            {line.label}
-          </Text>
+          <View style={{ flexDirection: rtl ? "row-reverse" : "row", alignItems: "center", gap: 4 }}>
+            {compact && metalOf(line.key) && <MetalMark code={line.key} size={16} />}
+            <Text
+              allowFontScaling={false}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={[
+                styles.code,
+                align,
+                { fontSize: 12 * scale, lineHeight: sansLineHeight(12 * scale, 16 * scale) },
+                selected && styles.codeOn,
+              ]}
+            >
+              {line.label}
+            </Text>
+          </View>
           <Text
             allowFontScaling={false}
             numberOfLines={1}
@@ -370,8 +388,9 @@ const styles = StyleSheet.create({
     borderRadius: 9,
   },
   pressed: { opacity: 0.6 },
+  compact: { paddingHorizontal: 5 },
   words: { flex: 1, minWidth: 0 },
-  code: { fontFamily: fonts.sansMedium, color: colors.textSubtle, includeFontPadding: false },
+  code: { flexShrink: 1, fontFamily: fonts.sansMedium, color: colors.textSubtle, includeFontPadding: false },
   codeOn: { color: colors.textEmphasis },
   net: { fontFamily: fonts.sansSemi, includeFontPadding: false },
   thumb: {

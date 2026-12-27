@@ -37,6 +37,8 @@ import { LoadingIndicator } from "./LoadingIndicator";
  *                if both map to the same variant.
  *  - notePaper — warm paper fill for tally-note actions.
  *  - danger    — filled danger. Destructive confirmation only.
+ *  - dangerQuiet — white + hairline with a red word. A word that makes something
+ *                disappear, before the question (components/RecordActions.tsx).
  */
 const buttonColors = {
   secondary: {
@@ -63,6 +65,11 @@ const buttonColors = {
     backgroundColor: colors.danger,
     borderColor: "transparent",
     ink: colors.textInverted,
+  },
+  dangerQuiet: {
+    backgroundColor: colors.bgDefault,
+    borderColor: colors.borderDefault,
+    ink: colors.danger,
   },
 };
 type Variant = "primary" | keyof typeof buttonColors;
@@ -111,6 +118,8 @@ export function Button(props: {
    * (see components/EntryRow.tsx, where the second pill is a final Accept).
    */
   hitSlop?: Insets;
+  /** For a button that opens and closes something below it. */
+  expanded?: boolean;
 }) {
   const primary = usePrimary();
   const { label, onPress, variant = "primary", size = "md", disabled, loading, fullWidth } = props;
@@ -134,7 +143,11 @@ export function Button(props: {
       disabled={disabled || loading}
       hitSlop={props.hitSlop ?? (size === "pill" ? PILL_HIT_SLOP : undefined)}
       accessibilityRole="button"
-      accessibilityState={{ disabled: Boolean(disabled || loading), busy: Boolean(loading) }}
+      accessibilityState={{
+        disabled: Boolean(disabled || loading),
+        busy: Boolean(loading),
+        ...(props.expanded === undefined ? {} : { expanded: props.expanded }),
+      }}
       accessibilityLabel={props.accessibilityLabel ?? label}
       style={({ pressed }) => [
         styles.btn,

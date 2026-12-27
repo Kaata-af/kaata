@@ -15,6 +15,7 @@ import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { Button } from "./Button";
 import { EntrySaveBar } from "./EntrySaveBar";
 import { FormField, LTR_INPUT } from "./FormField";
+import { MetalMark } from "./MetalMark";
 import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
@@ -43,7 +44,7 @@ export function MetalWeight({
   const dir = textDir(rtl);
   const copy = metalCopy[getLocale()];
   const title = code === "AUM" ? copy.gold : copy.silver;
-  const unit = metalUnitLabel(code);
+  const unit = metalUnitLabel(code, getLocale());
   const current = fineGrams(amount);
   const result = fineMetalWeight(grams, purity);
   const close = () => {
@@ -54,10 +55,13 @@ export function MetalWeight({
   };
   return (
     <View style={s.block}>
-      <Text style={[s.hint, dir]}>
-        {title}
-        {current ? ` · ${ltrIsolate(current + " g")}` : ""}
-      </Text>
+      <View style={[s.unit, rowDir(rtl)]}>
+        <MetalMark code={code} size={20} />
+        <Text style={[s.hint, s.words, dir]}>
+          {title}
+          {current ? ` · ${ltrIsolate(current + " g")}` : ""}
+        </Text>
+      </View>
       <Button
         label={copy.open}
         variant="secondary"
@@ -80,7 +84,10 @@ export function MetalWeight({
               behavior={Platform.OS === "ios" ? "padding" : "height"}
             >
               <SheetScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.body}>
-                <Text style={[s.heading, dir]}>{title}</Text>
+                <View style={[s.unit, rowDir(rtl)]}>
+                  <MetalMark code={code} size={28} />
+                  <Text style={[s.heading, s.words, dir]}>{title}</Text>
+                </View>
                 <Text style={[s.hint, dir]}>{copy.hint}</Text>
                 <FormField
                   label={copy.grams}
@@ -152,6 +159,8 @@ export function MetalWeight({
 const s = StyleSheet.create({
   flex: { flex: 1 },
   block: { gap: space.sm, marginBottom: space.lg },
+  unit: { alignItems: "center", gap: space.sm },
+  words: { flex: 1 },
   page: { flex: 1, backgroundColor: colors.bgDefault },
   body: { padding: space.xl, gap: space.md },
   heading: { ...typography.title, color: colors.textEmphasis },

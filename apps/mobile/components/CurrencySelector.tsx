@@ -9,10 +9,12 @@ import {
   hasCurrencyChoice,
 } from "../lib/currency";
 import { colors } from "../lib/colors";
-import { ltrIsolate, textDir, useIsRTL } from "../lib/direction";
+import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts, sansLineHeight } from "../lib/fonts";
-import { t } from "../lib/i18n";
+import { getLocale, t } from "../lib/i18n";
+import { metalHint, metalOf } from "../lib/metal-weight";
 import { radius, TOUCH_MIN, typography } from "../lib/tokens";
+import { MetalMark } from "./MetalMark";
 import { OptionSheet } from "./OptionSheet";
 
 type CurrencySelectorProps = {
@@ -60,15 +62,24 @@ export function CurrencySelector(props: CurrencySelectorProps) {
       return {
         key: code,
         label: name,
-        hint: code === name ? undefined : ltrIsolate(code),
+        hint: metalHint(code, getLocale()) ?? (code === name ? undefined : ltrIsolate(code)),
+        metal: code,
       };
     },
   );
 
-  const value = (
+  const words = (
     <Text style={[styles.value, props.symbolOnly && styles.symbol]}>
       {props.symbolOnly ? getCurrencySymbol(props.value) : getCurrencyLabel(props.value)}
     </Text>
+  );
+  const value = metalOf(props.value) ? (
+    <View style={styles.metal}>
+      <MetalMark code={props.value} size={20} />
+      {words}
+    </View>
+  ) : (
+    words
   );
   if (readOnly && props.compact && props.symbolOnly) {
     return (
@@ -111,12 +122,13 @@ export function CurrencySelector(props: CurrencySelectorProps) {
           }}
           style={({ pressed }) => [
             props.compact ? styles.compact : styles.input,
-            { flexDirection: "row", direction: "ltr" },
+            rowDir(isRTL),
             props.disabled && { opacity: 0.5 },
             pressed && { backgroundColor: colors.bgMuted },
           ]}
         >
-          {props.compact && !props.symbolOnly ? (
+          {/* A stamp says what is chosen, and beside an amount there is no room for both. */}
+          {props.compact && !props.symbolOnly && !metalOf(props.value) ? (
             <Text style={[styles.caption, textDir(isRTL)]}>{label}</Text>
           ) : null}
           {value}
@@ -190,5 +202,6 @@ const styles = StyleSheet.create({
   },
   caption: { ...typography.bodySm, color: colors.textSubtle, flexShrink: 1 },
   value: { ...typography.label, color: colors.textEmphasis, writingDirection: "ltr" },
+  metal: { flexDirection: "row", alignItems: "center", gap: 6 },
   symbol: { fontSize: 18 },
 });

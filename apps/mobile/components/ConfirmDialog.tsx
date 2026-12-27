@@ -2,7 +2,7 @@ import { ProtectedModal as Modal } from "./ProtectedModal";
 import { SheetBackdrop } from "./SheetBackdrop";
 import { useOverlayAnimation } from "../lib/use-overlay-animation";
 import { useEffect, useRef } from "react";
-import { Animated, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Animated, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
 import { rowDir, textDir, trackingSafe, useIsRTL } from "../lib/direction";
@@ -28,8 +28,11 @@ export function ConfirmDialog(props: {
   visible: boolean;
   title: string;
   description?: string;
+  scrollable?: boolean;
+  confirmDisabled?: boolean;
   confirmLabel?: string;
   cancelLabel?: string;
+  emphasizeCancel?: boolean;
   /** Keep longer localized actions readable on narrow screens. */
   stacked?: boolean;
   // Phase 4.1: optional third action. When present, appears between Cancel
@@ -39,6 +42,9 @@ export function ConfirmDialog(props: {
   tertiaryLabel?: string;
   tertiaryDestructive?: boolean;
   destructive?: boolean;
+  /** Give the confirm button the same moment as a destructive one, although it is
+   *  not red: it sends something to somebody else, for example. */
+  guarded?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
   onDismiss?: () => void;
@@ -59,7 +65,7 @@ export function ConfirmDialog(props: {
       openedAt.current = Date.now();
       pressStartedAt.current = null;
     }
-  }, [props.visible]);
+  }, [props.visible, props.scrollable && props.description]);
 
   if (!rendered) return null;
 
@@ -77,12 +83,19 @@ export function ConfirmDialog(props: {
   };
 
   const primaryButton = [styles.confirmPrimary, primary.fill];
-  const confirmStyle = props.destructive ? styles.confirmDestructive : primaryButton;
-  const confirmTextStyle = props.destructive
+  const confirmStyle = props.emphasizeCancel ? styles.btnGhost : props.destructive ? styles.confirmDestructive : primaryButton;
+  const confirmTextStyle = props.emphasizeCancel ? styles.btnGhostText : props.destructive
     ? styles.confirmDestructiveText
     : styles.confirmPrimaryText;
   const hasThirdAction = !!(props.onTertiary && props.tertiaryLabel);
   const stacked = props.stacked || hasThirdAction;
+
+  const body = (
+    <View style={styles.body}>
+      <Text style={[styles.title, textDir(isRTL), trackingSafe(isRTL)]}>{props.title}</Text>
+      {props.description ? <Text style={[styles.description, textDir(isRTL)]}>{props.description}</Text> : null}
+    </View>
+  );
 
   return (
     <Modal
@@ -98,15 +111,14 @@ export function ConfirmDialog(props: {
 
       <View style={styles.center} pointerEvents="box-none">
         <Animated.View
-          style={[styles.card, { opacity, transform: [{ scale }] }]}
+          style={[styles.card, props.scrollable && { maxHeight: "100%" }, { opacity, transform: [{ scale }] }]}
           onStartShouldSetResponder={() => true}
         >
-          <View style={styles.body}>
-            <Text style={[styles.title, textDir(isRTL), trackingSafe(isRTL)]}>{props.title}</Text>
-            {props.description ? (
-              <Text style={[styles.description, textDir(isRTL)]}>{props.description}</Text>
-            ) : null}
-          </View>
+          {props.scrollable ? (
+            <ScrollView key={props.description} style={{ flexShrink: 1 }} bounces={false}>
+              {body}
+            </ScrollView>
+          ) : body}
 
           <View style={[styles.footer, stacked ? styles.stacked : rowDir(isRTL)]}>
             <Pressable
@@ -114,11 +126,11 @@ export function ConfirmDialog(props: {
               accessibilityRole="button"
               accessibilityLabel={props.cancelLabel ?? t("common.cancel")}
               style={({ pressed }) => [
-                styles.btnGhost,
-                pressed && { backgroundColor: colors.bgMuted },
+                props.emphasizeCancel ? primaryButton : styles.btnGhost,
+                pressed && (props.emphasizeCancel ? { opacity: 0.85 } : { backgroundColor: colors.bgMuted }),
               ]}
             >
-              <Text style={styles.btnGhostText}>{props.cancelLabel ?? t("common.cancel")}</Text>
+              <Text style={props.emphasizeCancel ? styles.confirmPrimaryText : styles.btnGhostText}>{props.cancelLabel ?? t("common.cancel")}</Text>
             </Pressable>
             {hasThirdAction ? (
               <Pressable
@@ -146,14 +158,15 @@ export function ConfirmDialog(props: {
               </Pressable>
             ) : null}
             <Pressable
-              onPressIn={props.destructive ? notePressStart : undefined}
+              disabled={props.confirmDisabled}
+              onPressIn={props.destructive || props.guarded ? notePressStart : undefined}
               onPress={() => {
-                if (props.destructive && tooEarly()) return;
+                if ((props.destructive || props.guarded) && tooEarly()) return;
                 props.onConfirm();
               }}
               accessibilityRole="button"
               accessibilityLabel={props.confirmLabel ?? t("common.ok")}
-              style={({ pressed }) => [confirmStyle, pressed && { opacity: 0.85 }]}
+              style={({ pressed }) => [confirmStyle, (pressed || props.confirmDisabled) && { opacity: 0.85 }]}
             >
               <Text style={confirmTextStyle}>{props.confirmLabel ?? t("common.ok")}</Text>
             </Pressable>
@@ -213,9 +226,11 @@ const styles = StyleSheet.create({
     marginTop: 8,
     color: colors.textSubtle,
   },
-  stacked: { flexDirection: "column-reverse" },
+  stacked: { flexDirection: "column-reverse", flexWrap: "nowrap" },
   footer: {
     flexDirection: "row",
+    // Two longer words at a large text size stand under each other.
+    flexWrap: "wrap",
     justifyContent: "flex-end",
     gap: 8,
     paddingHorizontal: 18,

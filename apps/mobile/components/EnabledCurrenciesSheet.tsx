@@ -13,6 +13,7 @@ import {
   type ScrollViewInstance,
 } from "react-native";
 import { Button } from "./Button";
+import { MetalMark } from "./MetalMark";
 import { SheetBackdrop } from "./SheetBackdrop";
 import { SheetHandle } from "./SheetHandle";
 import { SheetSurface } from "./SheetSurface";
@@ -26,6 +27,7 @@ import { ltrIsolate, rowDir, textDir } from "../lib/direction";
 import { getLocale, t } from "../lib/i18n";
 import { searchCurrencies } from "../lib/currency-catalog";
 import { MAX_ENABLED_CURRENCIES } from "../lib/currency-settings";
+import { metalHint } from "../lib/metal-weight";
 import { icon } from "../lib/tokens";
 import {
   SETTINGS_ROW_MIN_HEIGHT,
@@ -49,7 +51,13 @@ const CurrencyChoiceRow = memo(function CurrencyChoiceRow(props: {
   onToggle: (code: string) => void;
   onSetDefault: (code: string) => void;
 }) {
-  const label = props.label === props.code ? props.code : `${props.code} ${props.label}`;
+  const weight = metalHint(props.code, getLocale());
+  const label =
+    props.label === props.code
+      ? props.code
+      : weight
+        ? `${props.label}, ${weight}`
+        : `${props.code} ${props.label}`;
   return (
     <View
       style={[
@@ -77,6 +85,7 @@ const CurrencyChoiceRow = memo(function CurrencyChoiceRow(props: {
                 : colors.textSubtle
           }
         />
+        <MetalMark code={props.code} size={28} />
         <View style={styles.choiceText}>
           <Text
             style={[
@@ -88,7 +97,9 @@ const CurrencyChoiceRow = memo(function CurrencyChoiceRow(props: {
             {props.label}
           </Text>
           {props.code !== props.label ? (
-            <Text style={[styles.code, textDir(props.isRTL)]}>{ltrIsolate(props.code)}</Text>
+            <Text style={[styles.code, textDir(props.isRTL)]}>
+              {weight ?? ltrIsolate(props.code)}
+            </Text>
           ) : null}
         </View>
       </Pressable>

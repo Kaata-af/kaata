@@ -12,7 +12,7 @@ import {
 } from "./currency-scope";
 import { parseEnabledCurrencies, settingCurrency } from "./currency-settings";
 
-import { CURRENCIES, getCurrencyNameForLocale } from "./currency-catalog";
+import { CURRENCIES, getCurrencyNameForLocale, getCurrencyUnitForLocale } from "./currency-catalog";
 export { CURRENCIES, type Currency } from "./currency-catalog";
 
 // Tallies retain their own currency. The selected view and future-entry default
@@ -39,9 +39,10 @@ export function getCurrentCurrencySymbol(): string {
 }
 
 /** One unambiguous label, including in books that mix dollar currencies.
- * Compact amount controls use getCurrencySymbol instead of adding a symbol here. */
+ * Compact amount controls use getCurrencySymbol instead of adding a symbol here.
+ * Gold and silver say their unit and metal in words, in the reader's language. */
 export function getCurrencyLabel(code: string): string {
-  return code === "AUM" || code === "AGM" ? getCurrencySymbol(code) : code;
+  return getCurrencyUnitForLocale(code, getLocale());
 }
 
 export function amountLabelWithCurrency(label: string, currency: string): string {
@@ -145,8 +146,11 @@ export function currencyNeedsPrecisionHint(code = getLedgerCurrencyCode()): bool
 // pattern (AFN kaata + USD kaata) is legible at a glance. Falls back to the
 // raw code for an unknown currency rather than the AFN symbol: mislabeling
 // a foreign-currency book "؋" is worse than showing "XYZ".
+// It stands beside amounts, so a metal gives its unit: "Au" alone wouldn't
+// say whether 5 are ounces or milligrams.
 export function getCurrencySymbol(code: string): string {
-  return currenciesByCode.get(code)?.symbol ?? code;
+  const currency = currenciesByCode.get(code);
+  return currency?.unit ? getCurrencyLabel(code) : (currency?.symbol ?? code);
 }
 
 // Called by _layout.tsx during init alongside i18n. Reads from app_meta and

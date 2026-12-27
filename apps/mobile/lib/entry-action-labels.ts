@@ -59,6 +59,9 @@ export function setEntryActionPreset(preset: EntryActionPreset): Promise<void> {
   });
 }
 
+/** For words that are put together outside a component. */
+export const getEntryActionPreset = snapshot;
+
 export function useEntryActionPreset(): EntryActionPreset {
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }

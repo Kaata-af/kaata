@@ -1,4 +1,5 @@
-import { getCurrencyLabel, getCurrencyName, getCurrencySymbol } from "./currency";
+import { getCurrencyLabel, getCurrencyName } from "./currency";
+import { getCurrencySign } from "./currency-catalog";
 import { toMinorUnits } from "./money";
 import { formatTransactionAmount } from "./transaction-view";
 
@@ -54,5 +55,4 @@ export const signedAmount = (line: CurrencyLine) => {
   return line.pending ? "…" : (net > 0n ? "+" : net < 0n ? "−" : "") + size(net);
 };
 /** What the round badge in front of a currency says. */
-export const badgeText = (key: string) =>
-  key === COMBINED ? key : key === "AUM" ? "Au" : key === "AGM" ? "Ag" : getCurrencySymbol(key);
+export const badgeText = (key: string) => (key === COMBINED ? key : getCurrencySign(key));

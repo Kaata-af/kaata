@@ -50,9 +50,13 @@ export function formatTime(ms: number): string {
 export function formatTimestamp(ms: number, calendar: Calendar = getEffectiveCalendar()): string {
   const clock = formatTime(ms);
   if (!clock) return "";
-  // In Dari a middle dot beside Persian digits reads as a zero: a comma.
-  const sep = getLocale() !== "en" ? "، " : " · ";
-  return `\u2068${formatCalendarDate(ms, getLocale(), calendar)}\u2069${sep}\u2068${clock}\u2069`;
+  const locale = getLocale();
+  const date = formatCalendarDate(ms, locale, calendar);
+  // Android's LTR activity sees no strong character outside two isolates.
+  // Give the whole date + time an explicit reading order, even in a byline.
+  return locale === "en"
+    ? `\u2068${date}\u2069 · \u2068${clock}\u2069`
+    : `\u2067${date}، \u2067${clock}\u2069\u2069`;
 }
 
 // Human-friendly "5 minutes ago" / "3 days ago". Used on list rows where
@@ -66,16 +70,20 @@ export function formatRelative(
 ): string {
   // A user-selected future business day is a date, not a just-recorded tally.
   if (ms > now) return formatDate(ms);
+  // Compare the phone's local dates. A day with a clock change can be 23 or 25 hours.
+  const day = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+  const days = (day(new Date(now)) - day(new Date(ms))) / 86_400_000;
+  if (days === 1) return t("format.yesterday");
+  if (days > 1 && days < 7) return t("format.daysAgo", { n: days });
+  if (days >= 7) {
+    const weeks = Math.floor(days / 7);
+    if (weeks < 5 || options.alwaysRelative) return t("format.weeksAgo", { n: weeks });
+    return formatDate(ms);
+  }
   const diff = Math.max(0, now - ms);
   const minutes = Math.floor(diff / 60_000);
   if (minutes < 1) return t("format.justNow");
   if (minutes < 60) return t("format.minutesAgo", { n: minutes });
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return t("format.hoursAgo", { n: hours });
-  const days = Math.floor(hours / 24);
-  if (days === 1) return t("format.yesterday");
-  if (days < 7) return t("format.daysAgo", { n: days });
-  const weeks = Math.floor(days / 7);
-  if (weeks < 5 || options.alwaysRelative) return t("format.weeksAgo", { n: weeks });
-  return formatDate(ms);
+  return t("format.hoursAgo", { n: hours });
 }

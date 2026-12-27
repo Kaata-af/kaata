@@ -5,20 +5,47 @@ import { useSheetDrag } from "../lib/use-sheet-drag";
 import { SheetHandle } from "./SheetHandle";
 import { SheetSurface } from "./SheetSurface";
 import { Ionicons } from "@expo/vector-icons";
-import { useEffect, useRef } from "react";
-import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import {
+  AccessibilityInfo,
+  Animated,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type ViewInstance,
+} from "react-native";
 import type { ComponentProps, ReactNode } from "react";
 import { colors } from "../lib/colors";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts } from "../lib/fonts";
-import { icon, radius } from "../lib/tokens";
+import { t } from "../lib/i18n";
+import { icon, radius, TOUCH_MIN, typography } from "../lib/tokens";
 
 export type SheetAction = {
   label: string;
   icon?: ComponentProps<typeof Ionicons>["name"];
-  onPress: () => void;
   destructive?: boolean;
   disabled?: boolean;
+  /** A reviewed action may replace its question with newer information. */
+  keepOpen?: boolean;
+} & (
+  | { onPress: () => void; step?: undefined }
+  /** Shows this in the same sheet, instead of closing it and opening another
+   *  window. onPress runs at once, for what the step needs. */
+  | { step: SheetStep; onPress?: () => void }
+);
+
+/** What takes the place of the sheet's content. The first line leads back, and so
+ *  does Android's back button. */
+export type SheetStep = {
+  /** A refreshed question starts a new reading and tap guard in the same sheet. */
+  reviewKey?: string;
+  title: string;
+  description?: string;
+  children?: ReactNode;
+  actions: SheetAction[];
 };
 
 const OFFSCREEN = 600;
@@ -28,6 +55,9 @@ const OFFSCREEN = 600;
 // (e.g. Edit → router.push to a modal screen). Without this delay, the two
 // Modals overlap mid-frame on Android and the second one renders blank.
 const EXIT_DURATION_MS = 220;
+// The rows of a step stand where the menu was a moment ago. The second tap of a
+// double tap must not choose one of them, so the start of the press decides.
+const STEP_ARM_MS = 350;
 
 export function BottomSheet(props: {
   visible: boolean;
@@ -42,6 +72,26 @@ export function BottomSheet(props: {
   const isRTL = useIsRTL();
   const actionPending = useRef(false);
   const actionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The labels that were chosen, so that a step keeps showing its live content.
+  const [path, setPath] = useState<readonly string[]>([]);
+  const [wasVisible, setWasVisible] = useState(props.visible);
+  if (wasVisible !== props.visible) {
+    setWasVisible(props.visible);
+    if (props.visible && path.length) setPath([]);
+  }
+  const stepShownAt = useRef<number | null>(null);
+  const pressedAt = useRef<number | null>(null);
+  const backRow = useRef<ViewInstance | null>(null);
+  let step: SheetStep | null = null;
+  let level = props.actions;
+  let depth = 0;
+  for (const label of path) {
+    const next: SheetStep | undefined = level.find((action) => action.label === label)?.step;
+    if (!next) break;
+    step = next;
+    level = next.actions;
+    depth++;
+  }
   useEffect(
     () => () => {
       if (actionTimer.current) clearTimeout(actionTimer.current);
@@ -57,17 +107,49 @@ export function BottomSheet(props: {
     }
   }, [props.visible]);
 
+  useEffect(() => {
+    if (!step?.reviewKey) return;
+    stepShownAt.current = Date.now();
+    pressedAt.current = null;
+  }, [step?.reviewKey]);
+
+  // A screen reader stands on a row that is gone now: take it to the new title.
+  const shown = useRef(0);
+  useEffect(() => {
+    if (shown.current === depth) return;
+    shown.current = depth;
+    if (depth && backRow.current)
+      AccessibilityInfo.sendAccessibilityEvent(backRow.current, "focus");
+  }, [depth]);
+
   if (!rendered) return null;
-  const hasBody = props.children != null;
+  const go = (next: readonly string[]) => {
+    stepShownAt.current = Date.now();
+    pressedAt.current = null;
+    setPath(next);
+  };
+  const back = () => go(path.slice(0, depth - 1));
+  const tooEarly = () => {
+    const began = pressedAt.current;
+    pressedAt.current = null;
+    if (began === null || stepShownAt.current === null) return false;
+    const age = began - stepShownAt.current;
+    return age >= 0 && age < STEP_ARM_MS;
+  };
+  const notePressStart = () => {
+    pressedAt.current = Date.now();
+  };
+  const { title, description, children, actions } = step ?? props;
+  const hasBody = children != null;
   // Customer menus can exceed a short screen. Keep their handle and title
   // accessible while scrolling the actions, with only one drag-aware scroller.
-  const longMenu = !hasBody && props.actions.length > 5;
-  const wrapActions = (actions: ReactNode) =>
+  const longMenu = !hasBody && actions.length > 5;
+  const wrapActions = (rows: ReactNode) =>
     longMenu ? (
-      <ScrollView {...drag.scrollProps} style={styles.bounded} bounces={false}>
-        {actions}
+      <ScrollView key={depth} {...drag.scrollProps} style={styles.bounded} bounces={false}>
+        {rows}
       </ScrollView>
-    ) : actions;
+    ) : rows;
 
   return (
     <Modal
@@ -75,7 +157,7 @@ export function BottomSheet(props: {
       transparent
       animationType="none"
       statusBarTranslucent
-      onRequestClose={drag.dismiss}
+      onRequestClose={depth && props.visible ? back : drag.dismiss}
     >
       <Animated.View style={[StyleSheet.absoluteFill, { opacity }]}>
         <SheetBackdrop onDismiss={drag.dismiss} />
@@ -92,25 +174,57 @@ export function BottomSheet(props: {
         >
           <View style={[styles.sheet, (hasBody || longMenu) && styles.bounded]}>
             <SheetHandle panHandlers={drag.panHandlers} onDismiss={drag.dismiss} />
-            {props.title ? <Text style={[styles.title, textDir(isRTL)]}>{props.title}</Text> : null}
-            {props.description ? (
-              <Text style={[styles.description, textDir(isRTL)]}>{props.description}</Text>
+            {step ? (
+              <Pressable
+                ref={backRow}
+                testID="sheet-step-back"
+                accessibilityRole="button"
+                accessibilityLabel={`${t("common.back")}, ${title}`}
+                onPressIn={notePressStart}
+                onPress={() => {
+                  if (!tooEarly()) back();
+                }}
+                style={({ pressed }) => [
+                  styles.back,
+                  rowDir(isRTL),
+                  pressed && { backgroundColor: colors.bgMuted },
+                ]}
+              >
+                <Ionicons
+                  name={isRTL ? "chevron-forward" : "chevron-back"}
+                  size={icon.row}
+                  color={colors.textEmphasis}
+                />
+                <Text style={[styles.stepTitle, textDir(isRTL)]}>{title}</Text>
+              </Pressable>
+            ) : title ? (
+              <Text style={[styles.title, textDir(isRTL)]}>{title}</Text>
+            ) : null}
+            {description ? (
+              <Text style={[styles.description, textDir(isRTL)]}>{description}</Text>
             ) : null}
             {hasBody ? (
-              <ScrollView {...drag.scrollProps} style={styles.bounded} bounces={false}>
-                {props.children}
+              <ScrollView key={step?.reviewKey ?? depth} {...drag.scrollProps} style={styles.bounded} bounces={false}>
+                {children}
               </ScrollView>
             ) : null}
-            {wrapActions(props.actions.map((a, i) => {
+            {wrapActions(actions.map((a, i) => {
               const color = a.destructive ? colors.danger : colors.textEmphasis;
               return (
                 <Pressable
-                  key={i}
+                  key={`${depth}-${i}`}
                   accessibilityRole="button"
                   accessibilityState={{ disabled: !!a.disabled }}
                   disabled={a.disabled}
+                  onPressIn={notePressStart}
                   onPress={() => {
-                    if (actionPending.current) return;
+                    if (actionPending.current || tooEarly()) return;
+                    if (a.step) {
+                      a.onPress?.();
+                      go([...path.slice(0, depth), a.label]);
+                      return;
+                    }
+                    if (a.keepOpen) return a.onPress();
                     actionPending.current = true;
                     props.onDismiss();
                     actionTimer.current = setTimeout(a.onPress, EXIT_DURATION_MS);
@@ -119,7 +233,7 @@ export function BottomSheet(props: {
                     styles.row,
                     rowDir(isRTL),
                     a.disabled && { opacity: 0.4 },
-                    i !== props.actions.length - 1 && styles.rowDivider,
+                    i !== actions.length - 1 && styles.rowDivider,
                     pressed && { backgroundColor: colors.bgMuted },
                   ]}
                 >
@@ -186,6 +300,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingBottom: 10,
   },
+  back: {
+    alignItems: "center",
+    gap: 8,
+    minHeight: TOUCH_MIN,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
+  stepTitle: { ...typography.labelBold, flex: 1, minWidth: 0, color: colors.textEmphasis },
   row: {
     flexDirection: "row",
     alignItems: "center",

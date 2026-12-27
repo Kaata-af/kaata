@@ -25,9 +25,11 @@ import { searchCurrencies } from "../lib/currency-catalog";
 import { ltrIsolate, rowDir, textDir, trackingSafe, useIsRTL } from "../lib/direction";
 import { fonts } from "../lib/fonts";
 import { getLocale, t } from "../lib/i18n";
+import { metalHint } from "../lib/metal-weight";
 import { icon, radius, typography } from "../lib/tokens";
 import { useOverlayAnimation } from "../lib/use-overlay-animation";
 import { useSheetDrag } from "../lib/use-sheet-drag";
+import { MetalMark } from "./MetalMark";
 import { SheetBackdrop } from "./SheetBackdrop";
 import { SheetHandle } from "./SheetHandle";
 
@@ -254,10 +256,14 @@ export function CurrencyPickerSheet(props: {
             renderItem={({ item }) => {
               const selected = item.code === props.selectedCode;
               const name = getCurrencyName(item.code);
+              // Nobody knows AUM. What a milligram is worth in grams helps.
+              const weight = metalHint(item.code, locale);
               return (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={name === item.code ? item.code : `${name}, ${item.code}`}
+                  accessibilityLabel={
+                    name === item.code ? item.code : `${name}, ${weight ?? item.code}`
+                  }
                   accessibilityState={{ selected, disabled: !!props.disabled }}
                   disabled={props.disabled}
                   onPress={() => {
@@ -278,6 +284,7 @@ export function CurrencyPickerSheet(props: {
                     pressed && !props.disabled && { backgroundColor: colors.bgMuted },
                   ]}
                 >
+                  <MetalMark code={item.code} size={28} />
                   <View style={styles.rowText}>
                     <Text
                       style={[
@@ -289,7 +296,9 @@ export function CurrencyPickerSheet(props: {
                       {name}
                     </Text>
                     {name !== item.code ? (
-                      <Text style={[styles.code, textDir(isRTL)]}>{ltrIsolate(item.code)}</Text>
+                      <Text style={[styles.code, textDir(isRTL)]}>
+                        {weight ?? ltrIsolate(item.code)}
+                      </Text>
                     ) : null}
                     {currencyNeedsPrecisionHint(item.code) ? (
                       <Text style={[styles.precisionHint, textDir(isRTL)]}>

@@ -37,13 +37,25 @@ import { useSheetMotionPreference } from "./SheetBackdrop";
 type ToastKind = "success" | "error" | "info";
 
 /** One thing that can still be done about it, such as Undo. */
-export type ToastAction = { label: string; run: () => void };
+export type ToastAction = {
+  label: string;
+  /** Lives outside the pages: the message may outlast the one that sent it. */
+  run: () => void;
+  /** When the offer ends, in epoch ms. It belongs to the data, so the message
+   *  stays exactly that long. Without it: ACTION_DURATION_MS. */
+  until?: number;
+  /** The word that closes the message for somebody with a screen reader. For them
+   *  it stays after `until`, without the button. */
+  close?: string;
+};
 
 type Toast = {
   id: string;
   message: string;
   kind: ToastKind;
   action?: ToastAction;
+  /** The offer is over and a screen reader is on: it waits to be closed. */
+  held?: string;
   exiting: boolean;
 };
 
@@ -60,16 +72,25 @@ const presented = new WeakSet<Toast>();
 // In-memory only — survives a synchronous router.replace but not a
 // process restart. That's the right scope: a queued success message
 // from an archive flow doesn't need to survive a force-quit.
-type PendingToast = { message: string; kind: ToastKind; action?: ToastAction };
+type PendingToast = { id: string; message: string; kind: ToastKind; action?: ToastAction };
 const pendingToasts: PendingToast[] = [];
 const pendingListeners = new Set<() => void>();
+const retractListeners = new Set<(id: string) => void>();
+const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 export function queuePendingToast(
   message: string,
   kind: ToastKind = "info",
   action?: ToastAction,
 ): void {
-  pendingToasts.push({ message, kind, action });
+  showToast(message, kind, action);
+}
+
+/** The same, and the answer takes the message back when what it says is no
+ *  longer true. */
+export function showToast(message: string, kind: ToastKind, action?: ToastAction): () => void {
+  const id = newId();
+  pendingToasts.push({ id, message, kind, action });
   for (const fn of pendingListeners) {
     try {
       fn();
@@ -77,6 +98,11 @@ export function queuePendingToast(
       /* */
     }
   }
+  return () => {
+    const waiting = pendingToasts.findIndex((toast) => toast.id === id);
+    if (waiting >= 0) pendingToasts.splice(waiting, 1);
+    else for (const fn of retractListeners) fn(id);
+  };
 }
 
 function drainPendingToasts(): PendingToast[] {
@@ -166,30 +192,54 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     [timers],
   );
 
+  const leave = useCallback(
+    (id: string) => {
+      const timer = timers.get(id);
+      if (timer !== undefined) clearTimeout(timer);
+      timers.delete(id);
+      setToasts((prev) => prev.map((t) => (t.id === id ? { ...t, exiting: true } : t)));
+    },
+    [timers],
+  );
+
   // Start one timer per committed message. Changing screens or adding a
   // second card keeps the first card's original deadline.
   useEffect(() => {
-    for (const { id, exiting, action } of toasts) {
-      if (exiting || timers.has(id)) continue;
-      timers.set(
-        id,
-        setTimeout(
-          () => {
+    for (const { id, exiting, action, held } of toasts) {
+      if (exiting || held || timers.has(id)) continue;
+      const end = () => {
+        const close = action?.until === undefined ? undefined : action.close;
+        if (!close) return leave(id);
+        void AccessibilityInfo.isScreenReaderEnabled()
+          .catch(() => false)
+          .then((reading) => {
+            if (!reading) return leave(id);
             timers.delete(id);
-            setToasts((prev) => prev.map((t) => (t.id === id ? { ...t, exiting: true } : t)));
-          },
-          action ? ACTION_DURATION_MS : DURATION_MS,
-        ),
-      );
+            setToasts((prev) =>
+              prev.map((t) => (t.id === id ? { ...t, action: undefined, held: close } : t)),
+            );
+          });
+      };
+      const stays =
+        action?.until !== undefined
+          ? Math.max(0, action.until - Date.now())
+          : action
+            ? ACTION_DURATION_MS
+            : DURATION_MS;
+      timers.set(id, setTimeout(end, stays));
     }
-  }, [timers, toasts]);
+  }, [leave, timers, toasts]);
 
-  const push = useCallback((message: string, kind: ToastKind = "info", action?: ToastAction) => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const add = useCallback(({ id, message, kind, action }: PendingToast) => {
     setToasts((prev) => [...prev, { id, message, kind, action, exiting: false }]);
     // iOS VoiceOver needs an explicit announcement. Host transfers stay silent.
     AccessibilityInfo.announceForAccessibility(message);
   }, []);
+  const push = useCallback(
+    (message: string, kind: ToastKind = "info", action?: ToastAction) =>
+      add({ id: newId(), message, kind, action }),
+    [add],
+  );
 
   // Cross-screen pending-toast drain. When a caller fires
   // queuePendingToast() right before navigating, the queue holds the
@@ -200,14 +250,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const drain = () => {
       const items = drainPendingToasts();
-      for (const item of items) push(item.message, item.kind, item.action);
+      items.forEach(add);
     };
     drain();
     pendingListeners.add(drain);
+    retractListeners.add(leave);
     return () => {
       pendingListeners.delete(drain);
+      retractListeners.delete(leave);
     };
-  }, [push]);
+  }, [add, leave]);
 
   // The viewport unmounts when empty, so it cannot report zero via onLayout.
   useLayoutEffect(() => {
@@ -486,6 +538,14 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: string)
             style={({ pressed }) => pressed && { opacity: 0.6 }}
           >
             <Text style={[styles.action, trackingSafe(isRTL)]}>{toast.action.label}</Text>
+          </Pressable>
+        ) : toast.held ? (
+          <Pressable
+            onPress={() => dismiss(exitDirection, EXIT_MS)}
+            hitSlop={{ top: 14, bottom: 14, left: 12, right: 16 }}
+            accessibilityRole="button"
+          >
+            <Text style={[styles.action, trackingSafe(isRTL)]}>{toast.held}</Text>
           </Pressable>
         ) : null}
       </Animated.View>

@@ -17,7 +17,7 @@ export function metalOf(code: string | null | undefined): Metal | null {
 }
 
 /** What stands after an amount: "mg gold", and for money its code. */
-export function metalUnitLabel(code: string, lang = "en") {
+export function metalUnitLabel(code: string, lang: string) {
   return getCurrencyUnitForLocale(code, lang);
 }
 

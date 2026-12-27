@@ -89,6 +89,10 @@ export const colors = {
   reviewAccepted: "#0A5A46",
   reviewRejected: "#A34242",
 
+  // The amber disc on Home when the accounts need him (HomeSafetyLine). Darker
+  // than reviewPending, which is too light on white for a sign of its own.
+  needsYou: "#B86E00",
+
   // The brief grey cue on a tally a notification opened (TallyHighlight).
   tallyHighlight: "#D4D4D4",
 
