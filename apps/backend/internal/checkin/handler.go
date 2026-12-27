@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/matee/kaata-backend/internal/auth"
 	"github.com/matee/kaata-backend/internal/httpx"
 )
@@ -17,10 +18,13 @@ import (
 type Handler struct {
 	svc     *Service
 	authSvc *auth.Service
+	// Older releases have a single notice slot. Hold it for recovery first.
+	recoverySince *lru.Cache[string, time.Time]
 }
 
 func NewHandler(svc *Service, authSvc *auth.Service) *Handler {
-	return &Handler{svc: svc, authSvc: authSvc}
+	recoverySince, _ := lru.New[string, time.Time](4096)
+	return &Handler{svc: svc, authSvc: authSvc, recoverySince: recoverySince}
 }
 
 func (h *Handler) CheckIn(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +60,7 @@ func (h *Handler) CheckIn(w http.ResponseWriter, r *http.Request) {
 		ctx = WithActorAccountID(ctx, claims.AccountID)
 	}
 
-	notice := h.svc.signInNotice(ctx, req, r.Header.Get("Authorization") != "")
+	phone := h.svc.noticeState(ctx, req, r.Header.Get("Authorization") != "")
 	resp, err := h.svc.Handle(ctx, req, httpx.ClientIP(r))
 	if err != nil {
 		if errors.Is(err, ErrInstallDeleted) {
@@ -81,10 +85,8 @@ func (h *Handler) CheckIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.applyMobileNotice(ctx, req, &resp, phone)
 	withdrawCachedUpdate(req, &resp)
-	if resp.Announcement == nil && !resp.ForceUpdate {
-		resp.Announcement = notice
-	}
 
 	// JWT refresh path. /v1/check-in is wrapped in OptionalMiddleware, so
 	// claims may or may not be present. When present AND the token is past

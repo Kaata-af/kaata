@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -73,7 +74,7 @@ func TestMobileCheckInMissingSessionHint(t *testing.T) {
 		req.AppLocale = lang.locale
 		a := check(req).Announcement
 		if a == nil || a.ID != -1 || a.Title == "" || !strings.Contains(a.Body, lang.word) ||
-			a.CTAURL != nil || a.CTALabel != nil || strings.Contains(a.Body, account) {
+			a.CTAURL == nil || *a.CTAURL != "kaata://sign-in" || a.CTALabel == nil || strings.Contains(a.Body, account) {
 			t.Errorf("%s: missing or unsafe sign-in hint %+v", lang.locale, a)
 		}
 	}
@@ -132,6 +133,137 @@ func TestMobileCheckInMissingSessionHint(t *testing.T) {
 	if r := check(req); !r.ForceUpdate || r.Update == nil || r.Update.Version != "3.3.0" || r.Announcement != nil {
 		t.Errorf("minimum supported release must take priority, got %+v", r)
 	}
+}
+
+func TestSignedOutHomeAd(t *testing.T) {
+	pool := testutil.ConnectTestDB(t)
+	h := NewHandler(NewService(pool, "", nil), nil)
+	account := seedCheckInAccount(t, pool)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(t.Context(), query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const destination = "https://wa.me/123456789?text=Test"
+	image := "/v1/sponsor-images/" + strings.Repeat("b", 64)
+	locales := map[string]any{}
+	for lang, creative := range studyAds {
+		// Saving the placement assigns IDs in the database. Seed the
+		// published creative identities with a fictional test destination.
+		exec(`INSERT INTO sponsor_banner_ads(tracking_id,locale,image_url,destination_url,active)
+			VALUES($1,$2,$3,$4,false)`, creative.trackingID, lang, image, destination)
+		locales[lang] = map[string]any{"button_label": "", "slides": []any{map[string]any{
+			"image_url": image, "destination_url": destination,
+		}}}
+	}
+	settings, err := json.Marshal(locales)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec("UPDATE sponsor_placement SET banner_enabled=true,banner_requirements_enabled=false,locale_settings=$1", settings)
+	digest, kind, onboarded := strings.Repeat("c", 64), "android_id", true
+	req := Request{InstallID: uuid.NewString(), Platform: "android", AppVersion: "3.1.1", AppLocale: "en",
+		HasOnboarded: &onboarded, DeviceIDHash: &digest, DeviceIDKind: &kind}
+	check := func(why string, id int) *Announcement {
+		t.Helper()
+		r := mobileCheckIn(t, h.CheckIn, req)
+		a := r.Announcement
+		if r.SessionJWTRefresh != nil || a == nil || a.ID != id {
+			t.Fatalf("%s: expected %d, got %+v", why, id, a)
+		}
+		switch id {
+		case 0:
+			if *a != (Announcement{}) {
+				t.Fatalf("%s: failed to clear stale notice: %+v", why, a)
+			}
+		case -1:
+			if a.CTAURL == nil || *a.CTAURL != "kaata://sign-in" {
+				t.Fatal("recovery must replace a cached ad button")
+			}
+		case -2:
+			creative := studyAds[req.AppLocale]
+			if a.Title != creative.title || a.Body != creative.body || a.CTALabel == nil || *a.CTALabel != "WhatsApp" ||
+				a.CTAURL == nil || *a.CTAURL != destination || strings.Contains(a.Body, account) {
+				t.Fatalf("%s: wrong text, language or destination %+v", why, a)
+			}
+		}
+		return a
+	}
+	for _, platform := range []string{"android", "ios"} {
+		req.Platform, req.InstallID = platform, uuid.NewString()
+		if platform == "ios" {
+			kind = "ios_idfv"
+		}
+		check("new Ninja install", 0)
+		check("returning Ninja already has the image", 0)
+		exec("UPDATE installs SET account_id=$2 WHERE install_id=$1", req.InstallID, account)
+		for _, version := range []string{"3.0.0", "3.0.1", "3.1.0", "3.1.1"} {
+			req.AppVersion = version
+			for _, lang := range []string{"en", "fa", "ps"} {
+				req.AppLocale = lang
+				check("linked phone without credentials", -2)
+			}
+		}
+	}
+	for _, version := range []string{"2.3.6", "3.2.0"} {
+		req.AppVersion = version
+		check("native banner, no duplicate", 0)
+	}
+	req.AppVersion, req.AppLocale = "3.1.1", "en"
+	other := strings.Repeat("e", 64)
+	req.DeviceIDHash = &other
+	check("different device", 0)
+	req.DeviceIDHash = &digest
+	exec("UPDATE sponsor_placement SET banner_enabled=false")
+	check("paused campaign", 0)
+	exec("UPDATE sponsor_placement SET banner_enabled=true,banner_requirements_enabled=true,banner_min_days=10")
+	check("eligibility rules", 0)
+	exec("UPDATE sponsor_placement SET banner_requirements_enabled=false")
+	exec("INSERT INTO sponsor_account_ads(account_id,mode) VALUES($1,'off')", account)
+	check("operator opted out", 0)
+	exec("UPDATE sponsor_account_ads SET mode='selected',tracking_ids=ARRAY[$1::text]", studyAds["en"].trackingID)
+	check("account-specific ads need authentication", 0)
+	exec("DELETE FROM sponsor_account_ads")
+	exec("INSERT INTO kaata_store_customers(account_id,store,valid_until) VALUES ($1,'app_store',now()+interval '1 day')", account)
+	check("Gold", 0)
+	exec("DELETE FROM kaata_store_customers")
+	exec(`UPDATE sponsor_placement SET locale_settings=jsonb_set(locale_settings,'{en,slides,0,destination_url}','"https://wa.me/234567890"')`)
+	check("different campaign", 0)
+	exec(`UPDATE sponsor_placement SET locale_settings=jsonb_set($1::jsonb,'{en,slides,0,selected_only}','true')`, settings)
+	check("private creative", 0)
+	exec(`UPDATE sponsor_placement SET locale_settings=jsonb_set($1::jsonb,'{en,slides,0,destination_url}','"https://wa.me.example.org/123"')`, settings)
+	check("unrelated link", 0)
+	exec("UPDATE sponsor_placement SET locale_settings=$1", settings)
+	check("active again", -2)
+	exec(`INSERT INTO auth_credentials(install_id,provider,provider_sub,account_id,last_used_at,expires_at)
+		VALUES ($1,'apple','test',$2,now()-interval '40 days',now()-interval '10 days')`, req.InstallID, account)
+	check("lost session gets recovery first", -1)
+	check("rapid foreground does not hide recovery", -1)
+	h.recoverySince.Add(req.InstallID, time.Now().Add(-2*time.Hour))
+	check("later check-in while signed out", -2)
+	exec("INSERT INTO announcements(title,body) VALUES ('Kaata notice','Details')")
+	a := mobileCheckIn(t, h.CheckIn, req).Announcement
+	if a == nil || a.ID <= 0 || a.Title != "Kaata notice" || a.CTAURL == nil || *a.CTAURL != "https://kaata.af" ||
+		a.CTALabel == nil || *a.CTALabel != "Kaata" {
+		t.Fatalf("an ordinary notice inherited an ad button: %+v", a)
+	}
+	exec("UPDATE announcements SET cta_url='https://kaata.af/app',cta_label='Read'")
+	a = mobileCheckIn(t, h.CheckIn, req).Announcement
+	if a == nil || a.CTAURL == nil || *a.CTAURL != "https://kaata.af/app" || a.CTALabel == nil || *a.CTALabel != "Read" {
+		t.Fatal("ordinary announcement lost its button")
+	}
+	exec("DELETE FROM announcements")
+	resp := Response{}
+	h.applyMobileNotice(t.Context(), req, &resp, clearNotice)
+	if resp.Announcement == nil || *resp.Announcement != (Announcement{}) || h.recoverySince.Contains(req.InstallID) {
+		t.Fatal("sign-in did not withdraw the ad and reset the recovery window")
+	}
+	check("a subsequent loss gets its own warning", -1)
+	exec("DELETE FROM auth_credentials")
+	check("explicit sign-out has no warning", -2)
+	exec("INSERT INTO app_releases(platform,version,min_supported_version) VALUES ('ios','3.2.0','3.0.0')")
+	check("update wins", 0)
 }
 
 func TestMobileCheckInWithdrawsObsoleteUpdate(t *testing.T) {

@@ -1,6 +1,7 @@
 package sponsors
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/matee/kaata-backend/internal/auth"
 	"github.com/matee/kaata-backend/internal/httpx"
@@ -96,20 +98,47 @@ func (h *Handler) servePlacement(w http.ResponseWriter, r *http.Request, install
 		httpx.Error(w, http.StatusBadRequest, "choose a supported placement language")
 		return
 	}
+	result, err := decidePlacement(r.Context(), h.pool, install, account, locale)
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "could not load sponsor placement")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, result)
+}
+
+// GuestBannerDestination lets the old Home notice render a text alternative
+// for one known creative. It cannot select an account, bypass the live
+// audience rules, or redirect the copy to a replacement campaign.
+func GuestBannerDestination(ctx context.Context, pool *pgxpool.Pool, install, locale, trackingID string) (string, error) {
+	if trackingID == "" || !slices.Contains(placementLocales[:], locale) {
+		return "", nil
+	}
+	result, err := decidePlacement(ctx, pool, install, nil, locale)
+	if err != nil {
+		return "", err
+	}
+	for _, slide := range result.Banner.Slides {
+		if slide.TrackingID == trackingID {
+			return slide.DestinationURL, nil
+		}
+	}
+	return "", nil
+}
+
+func decidePlacement(ctx context.Context, pool *pgxpool.Pool, install string, account *string, locale string) (sponsorPlacement, error) {
 	result := noPlacement()
 	var content localizedPlacement
 	var mode string
 	var selected []string
 	var eligible bool
-	err := h.pool.QueryRow(r.Context(), readDecision, install, account, locale).
+	err := pool.QueryRow(ctx, readDecision, install, account, locale).
 		Scan(&result.Button.Enabled, &result.Banner.RotationSeconds, &content, &mode, &selected, &eligible)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		// Pro, opted out, retired or no proven binding. Do not reveal why.
-		result = noPlacement()
+		return noPlacement(), nil
 	case err != nil:
-		httpx.Error(w, http.StatusInternalServerError, "could not load sponsor placement")
-		return
+		return noPlacement(), err
 	default:
 		result.Button.Label = content.ButtonLabel
 		if eligible {
@@ -117,7 +146,7 @@ func (h *Handler) servePlacement(w http.ResponseWriter, r *http.Request, install
 			result.Banner.Enabled = len(result.Banner.Slides) != 0
 		}
 	}
-	httpx.JSON(w, http.StatusOK, result)
+	return result, nil
 }
 
 // Only the server chooses and orders creatives. A removed selection or
