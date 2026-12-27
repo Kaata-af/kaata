@@ -638,15 +638,17 @@ test("unpaid WhatsApp drafts include the plan, amount, deadline and how to pay w
     assert.ok(slip.message.includes(method));
     assert.ok(slip.message.includes(otherMethod));
     assert.ok(slip.message.includes(hawala));
-    // Phone credit costs a tenth more than the bill.
-    assert.ok(slip.message.includes(billingAmount(220000, lang)));
+    // Phone credit has its own price, for a year and for a month.
+    assert.ok(slip.message.includes(billingAmount(240000, lang)));
+    const monthly = goldSlip({ kind: "invoice", invoice: open }, lang, { recipient, now });
+    assert.ok(monthly.message.includes(billingAmount(22000, lang)));
     assert.ok(slip.message.includes(receiptWord));
     const phone = (lang === "en" ? "" : "\u200e") + recipient.phone;
     assert.ok(slip.message.includes(`\n${phone}\n${recipient.name}`));
     // The wallet changes only the WhatsApp draft, never the invoice sent as a file.
     const withoutRecipient = goldSlip(data, lang, { currentAccessUntil, now });
     assert.deepEqual({ ...slip, message: withoutRecipient.message }, withoutRecipient);
-    assert.ok(!withoutRecipient.message.includes(billingAmount(220000, lang)));
+    assert.ok(!withoutRecipient.message.includes(billingAmount(240000, lang)));
     assert.doesNotMatch(slip.message, /https?:/);
     assert.ok(!slip.message.includes(open.bill_to_email));
     assert.ok(!slip.message.includes(invoice.invoice_number));

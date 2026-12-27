@@ -12,9 +12,8 @@ export type GoldDocument =
 
 type Recipient = NonNullable<AdminProStatus["gold_transfer_recipient"]>;
 
-// Paying with phone credit costs a tenth more: 220 AFN for a month, and a year
-// at the same rate.
-const MOBILE_CREDIT_RATE = 1.1;
+// Phone credit has its own price: 220 AFN for a month and 2,400 for a year.
+const MOBILE_CREDIT_MINOR = { monthly: 22000, yearly: 240000 };
 
 const copy = {
   en: {
@@ -68,7 +67,7 @@ const copy = {
     termEnd: "Plan ends",
     instructions: "Please send the payment via HesabPay, Atoma Pay or Etisalat M-Hawala to",
     mobileCredit: (amount: string) =>
-      `Paying with mobile credit instead? Send ${amount} to the same number.`,
+      `Paying with mobile credit instead? That is ${amount}, and you can send it to the same number too.`,
     followUp:
       "Check the recipient’s name before confirming, then send your receipt here. Thank you! 💛",
     contact: "Reply here for payment details or send your receipt if you’ve already paid.",
@@ -127,7 +126,7 @@ const copy = {
     instructions:
       "لطفاً مبلغ بل را از طریق حساب‌پی، اتوما پی یا ام‌حوالهٔ اتصالات به این شماره بفرستید.",
     mobileCredit: (amount: string) =>
-      `اگر با کریدیت موبایل پرداخت می‌کنید، ${amount} به همین شماره بفرستید.`,
+      `اگر با کریدیت موبایل پرداخت می‌کنید، ${amount} میشود. آنرا هم میتوانید به همین شماره بفرستین.`,
     followUp:
       "پیش از تأیید، نام گیرنده را بررسی کنید و پس از پرداخت، رسید را همین‌جا بفرستید. تشکر 💛",
     contact: "برای جزئیات پرداخت همین‌جا پیام بدهید. اگر پرداخت کرده‌اید، لطفاً رسید را بفرستید.",
@@ -186,7 +185,7 @@ const copy = {
     instructions:
       "مهرباني وکړئ د بېل پیسې د حساب‌پي، اټوما پي یا د اتصالات ام‌حوالې له لارې دې شمېرې ته راولېږئ.",
     mobileCredit: (amount: string) =>
-      `که د موبایل کریډیټ له لارې یې ورکوئ، ${amount} همدې شمېرې ته راولېږئ.`,
+      `که د موبایل کریډیټ له لارې یې ورکوئ، ${amount} کېږي. هغه هم همدې شمېرې ته رالېږلی شئ.`,
     followUp:
       "له تایید مخکې د ترلاسه کوونکي نوم وګورئ او له تادیې وروسته رسید همدلته راولېږئ. مننه 💛",
     contact: "د تادیې د معلوماتو لپاره همدلته پیغام راولېږئ. که مو پیسې ورکړې وي، رسید یې راولېږئ.",
@@ -335,8 +334,7 @@ export function goldSlip(
             "\n",
           )
         : t.contact,
-      recipient &&
-        t.mobileCredit(billingAmount(Math.round(line.amount_minor * MOBILE_CREDIT_RATE), lang)),
+      recipient && t.mobileCredit(billingAmount(MOBILE_CREDIT_MINOR[plan], lang)),
       recipient && t.followUp,
     ]
       .filter(Boolean)
