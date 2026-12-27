@@ -363,7 +363,7 @@ function Converter({ rates, currencies }: { rates: ExchangeRates; currencies: re
       <View style={[s.pair, row]}>
         <CurrencySelector
           compact
-          label={r.amount}
+          label={r.outOf}
           value={from}
           allowedCurrencies={codes}
           onChange={(code) => setPair([code, code === to ? from : to])}

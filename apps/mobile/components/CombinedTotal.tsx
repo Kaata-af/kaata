@@ -153,9 +153,7 @@ export function CombinedTotal({
               )}
             </Text>
           )}
-          <Text style={[s.hint, dir]}>
-            {r.totalHint.replace("{currency}", ltrIsolate(total.currency))}
-          </Text>
+          <Text style={[s.hint, dir]}>{r.estimate}</Text>
         </View>
       </BottomSheet>
     </>
