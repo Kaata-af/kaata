@@ -1,5 +1,6 @@
 import * as Network from "expo-network";
 import { applyForCurrentSession, captureCurrentSession, type SessionSnapshot } from "./auth";
+import { getAppMeta } from "./db";
 import { listLocalBackups } from "./db-backup";
 import { getDb, getSessionAccountIdSync } from "./db-tx";
 import { resolveAccountIdCandidates } from "./effective-account";
@@ -38,6 +39,7 @@ export type KaataSafety =
   | { kind: "personal"; at: number; destination: PersonalCloudProviderId }
   | { kind: "personalWaiting" }
   | { kind: "personalPaused" }
+  | { kind: "signedOut" }
   | { kind: "phone" };
 
 async function cloudVaults(
@@ -97,8 +99,8 @@ async function cloudVaults(
 /** Null when it can't be told, so Home says nothing rather than a guess. */
 export async function readKaataSafety(vaultId: string): Promise<KaataSafety | null> {
   const session = await captureCurrentSession();
-  if (session.accountId !== getSessionAccountIdSync()) return null;
   if (session.jwt && session.accountId) {
+    if (session.accountId !== getSessionAccountIdSync()) return null;
     const vault = (await cloudVaults(session, vaultId))[0];
     if (!vault) return null;
     // Members who only read never send anything. With nothing waiting here,
@@ -117,7 +119,9 @@ export async function readKaataSafety(vaultId: string): Promise<KaataSafety | nu
   if (personal.length && personal.every(([, status]) => status.error === "reconnect"))
     return { kind: "personalPaused" };
   if (saved) return { kind: "personal", at: saved[1].savedAt!, destination: saved[0] };
-  return { kind: personal.length ? "personalWaiting" : "phone" };
+  if (personal.length) return { kind: "personalWaiting" };
+  // Signing out keeps the accounts here, but nothing new leaves this phone.
+  return { kind: (await getAppMeta("account_id")) ? "signedOut" : "phone" };
 }
 
 export async function readBackupStatus(): Promise<BackupStatus> {

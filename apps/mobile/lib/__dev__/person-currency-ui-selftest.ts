@@ -358,7 +358,7 @@ async function main() {
   ] as const) {
     const f = fixture({ foreignTally, note });
     await f.ready();
-    const label = f.language.t("common.remove.title", { name: "Ahmad vault" });
+    const label = f.language.t("common.remove.named", { name: "Ahmad vault" });
     const remove = nodes(f.hooks.tree).find(
       (node) => node.type === "Pressable" && words(node).includes(label),
     )!;

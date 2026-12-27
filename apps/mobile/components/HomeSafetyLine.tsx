@@ -80,8 +80,15 @@ export function HomeSafetyLine({ vault }: { vault: string }) {
             ? ["cloud-upload-outline", t("backups.noBackupYet")]
             : safety.kind === "personalPaused"
               ? ["cloud-offline-outline", t("backups.automaticPaused")]
-              : ["phone-portrait-outline", t("home.safety.phone")];
-  const atRisk = safety.kind === "phone" || safety.kind === "personalPaused" || slow;
+              : [
+                  "phone-portrait-outline",
+                  t(safety.kind === "signedOut" ? "home.safety.signedOut" : "home.safety.phone"),
+                ];
+  const atRisk =
+    slow ||
+    safety.kind === "phone" ||
+    safety.kind === "signedOut" ||
+    safety.kind === "personalPaused";
   return (
     <Pressable
       testID="home-safety"

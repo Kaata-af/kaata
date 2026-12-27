@@ -30,6 +30,7 @@ async function main() {
   `);
   let account: string | null = "me";
   let personal: Record<string, object> = {};
+  let bound: string | null = null;
   let online = true;
   let uploads = false;
   let calls = 0,
@@ -44,6 +45,7 @@ async function main() {
         return work();
       },
     },
+    "./db": { getAppMeta: async (key: string) => (key === "account_id" ? bound : null) },
     "./db-backup": { listLocalBackups: () => [{ modifiedAt: 123 }] },
     "./db-tx": {
       getSessionAccountIdSync: () => account,
@@ -178,6 +180,8 @@ async function main() {
     vaults: [],
   });
   assert.deepEqual(await status.readKaataSafety("owned"), { kind: "phone" });
+  bound = "me";
+  assert.deepEqual(await status.readKaataSafety("owned"), { kind: "signedOut" });
   personal = { googleDrive: {} };
   assert.deepEqual(await status.readKaataSafety("owned"), { kind: "personalWaiting" });
   personal = { googleDrive: { savedAt: 5 }, icloudDrive: { savedAt: 9, pending: true } };

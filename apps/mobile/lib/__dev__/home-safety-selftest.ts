@@ -98,6 +98,8 @@ async function main() {
     assert.equal(await later(3_000), "Backed up to Google Drive · 3s");
     safety = { kind: "phone" };
     assert.equal(await later(0), "Only on this phone. Set up a backup");
+    safety = { kind: "signedOut" };
+    assert.match((await later(0))!, /^You're signed out\./);
     line()!.props.onPress();
     assert.deepEqual(opened, ["/backups"]);
     rtl = true;

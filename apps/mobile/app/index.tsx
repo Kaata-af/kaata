@@ -1525,13 +1525,12 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     !customerQuery.trim();
   const sponsorshipInteractive =
     tab === "home" && directionControlsEnabled && !notificationDropdownVisible;
+  const homeReady = loaded && !loadError && !!self && currentVaultScope && caps.resolved;
+  // Signed-out phones need this line most: nothing new leaves them.
+  const showSafety = homeReady && currentPeopleScope && visibleAllPeople.length > 0;
   const canOfferPersonalBackup =
     (Platform.OS === "android" || Platform.OS === "ios") &&
-    loaded &&
-    !loadError &&
-    !!self &&
-    currentVaultScope &&
-    caps.resolved &&
+    homeReady &&
     activeAccountId === sessionAccountId;
   const showPersonalBackupOffer =
     showHomeExtras && directionControlsEnabled && !signOutConfirm && !signingOut;
@@ -3176,9 +3175,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                                   !selecting
                                 }
                               />
-                              {canOfferPersonalBackup &&
-                              activeVaultId &&
-                              visibleAllPeople.length > 0 ? (
+                              {showSafety && activeVaultId ? (
                                 <HomeSafetyLine key={summaryScopeKey} vault={activeVaultId} />
                               ) : null}
                               {canOfferPersonalBackup && activeVaultId ? (

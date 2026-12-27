@@ -644,6 +644,7 @@ const en = {
   "home.safety.slow": "Some entries aren't in Kaata Cloud yet",
   "home.safety.personal": "Backed up to {destination} · {when}",
   "home.safety.phone": "Only on this phone. Set up a backup",
+  "home.safety.signedOut": "You're signed out. New entries stay only on this phone",
   "home.lostHawalas.title": "Hawalas that weren't accepted",
   "home.lostHawalas.body":
     "You no longer have access to this kaata's Daybook. These hawalas don't count in any balance. Give the owner their details before you remove them.",
@@ -1502,6 +1503,7 @@ const en = {
   "common.undo": "Undo",
   "common.remove": "Remove",
   "common.remove.title": "Remove {name}?",
+  "common.remove.named": "Remove {name}",
   "common.remove.description":
     "They'll disappear from your list. Their entries are kept — restore them anytime from your kaata's settings.",
   // Shared by the invite/[token] + pair/[token] deep-link screens (their
@@ -3804,6 +3806,7 @@ const fa: Partial<Record<Key, string>> = {
   "home.safety.slow": "بعضی ثبت‌ها هنوز در فضای ابری کاته نیست",
   "home.safety.personal": "پشتیبان در {destination}، {when}",
   "home.safety.phone": "فقط روی همین گوشی است. پشتیبان‌گیری را تنظیم کنید",
+  "home.safety.signedOut": "از حساب خارج شده‌اید. ثبت‌های نو فقط روی همین گوشی می‌ماند",
   "home.lostHawalas.title": "حواله‌هایی که قبول نشدند",
   "home.lostHawalas.body":
     "شما دیگر به روزنامچهٔ این کاتا دسترسی ندارید. این حواله‌ها در هیچ حسابی شامل نیستند. پیش از حذف، جزئیات آن‌ها را به مالک کاتا بدهید.",
@@ -4606,6 +4609,7 @@ const fa: Partial<Record<Key, string>> = {
   "common.undo": "برگرداندن",
   "common.remove": "حذف",
   "common.remove.title": "{name} حذف شود؟",
+  "common.remove.named": "حذف {name}",
   "common.remove.description":
     "از لیست شما حذف می‌شود. ثبت‌های آن‌ها نگه داشته می‌شود — هر وقت خواستید از تنظیمات کاتا بازگردانید.",
   // Shared by the invite/[token] + pair/[token] deep-link screens.
@@ -7224,6 +7228,7 @@ const ps: Record<Key, string> = {
   "common.undo": "بېرته راګرځول",
   "common.remove": "لرې کړئ",
   "common.remove.title": "{name} لرې کړو؟",
+  "common.remove.named": "{name} لرې کړئ",
   "common.remove.description":
     "ستاسو له لېست څخه به پټ شي. راکړې ورکړې یې ساتل کېږي؛ هر وخت یې د خپلې کاټې له تنظیماتو څخه بېرته راګرځولی شئ.",
   "common.notNow": "اوس نه",
@@ -7261,6 +7266,7 @@ const ps: Record<Key, string> = {
   "home.safety.slow": "ځینې ثبتونه لا د کاته په کلاوډ کې نه دي",
   "home.safety.personal": "په {destination} کې شاتړ، {when}",
   "home.safety.phone": "یوازې په همدې ټیلیفون کې دي. شاتړ جوړ کړئ",
+  "home.safety.signedOut": "له حسابه وتلي یاست. نوي ثبتونه یوازې په همدې ټیلیفون کې پاتې کېږي",
   "home.lostHawalas.title": "هغه حوالې چې ونه منل شوې",
   "home.lostHawalas.body":
     "تاسو نور د دې کاټې ورځني دفتر ته لاسرسی نه لرئ. دا حوالې په هېڅ حساب کې نه شمېرل کېږي. له لرې کولو مخکې یې معلومات د کاټې خاوند ته ورکړئ.",

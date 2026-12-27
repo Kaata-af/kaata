@@ -660,7 +660,7 @@ label so TalkBack still announces "Cancel", not "Back". */}
             ]}
           >
             <Text style={[styles.removeRowText, !editable && { color: colors.textMuted }]}>
-              {t("common.remove.title", {
+              {t("common.remove.named", {
                 name: [firstName, lastName].filter(Boolean).join(" "),
               })}
             </Text>
