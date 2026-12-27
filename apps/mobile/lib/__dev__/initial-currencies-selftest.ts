@@ -1270,6 +1270,8 @@ async function snapshotCurrencyRecovery() {
     };
     const mapping = compileUI("../projection/ingest-row", {
       "../db-tx": dbTx,
+      "../entry-move-pair": require("../entry-move-pair"),
+      "../recurring-tally-conflict": {},
       "../events": require("../events"),
       "../hlc": require("../hlc"),
       "./index": {},
@@ -1312,6 +1314,7 @@ async function snapshotCurrencyRecovery() {
           );
           pending.clear();
           for (const event of ordered) await f.projection.applyEvent(event, { origin: "remote" });
+          return { pendingApply: false };
         },
       },
       "./sync/cursor": {

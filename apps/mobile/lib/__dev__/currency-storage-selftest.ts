@@ -6,6 +6,7 @@ import ts from "typescript";
 import Database from "better-sqlite3";
 import { applyCurrencyMigration } from "./currency-fixture";
 import * as scope from "../currency-scope";
+import { migrateTabProposals } from "../tabs/proposal-migration";
 import { migrateSharedTabBindings } from "../shared-tab-bindings-migration";
 
 (globalThis as any).__DEV__ = false;
@@ -155,6 +156,7 @@ const tabDb = {
   getTabGroupLinkForPerson: async () => null,
 };
 const db = compile("../db", (name) => {
+  if (name === "./projection/waiting") return require("../projection/waiting");
   if (name === "./receipt-method") return require("../receipt-method");
   if (name === "expo-crypto") return { randomUUID };
   if (name === "./db-tx") return dbTx;
@@ -194,8 +196,10 @@ const make = (id: string, currency: string | undefined, type = "debt", amount = 
   },
 });
 async function run() {
+  store.exec("ALTER TABLE event_log ADD COLUMN tombstone_reason TEXT");
   await applyCurrencyMigration(store);
   await migrateSharedTabBindings(tx);
+  await migrateTabProposals(tx);
   const alertDDL =
     /execAsync\(`([^`]*CREATE TABLE IF NOT EXISTS credit_alert_policies[^`]*)`\)/.exec(
       readFileSync(require.resolve("../db"), "utf8"),
@@ -349,6 +353,66 @@ async function run() {
     "EUR",
     "new signed creation captures currency explicitly",
   );
+  // Exercise the real seed, sweep verdict handling, Home SQL and retry.
+  // Only the transport and the per-event verdict are under test control.
+  store.exec(`
+    ALTER TABLE event_log ADD COLUMN hlc_physical_ms INTEGER DEFAULT 1000;
+    ALTER TABLE event_log ADD COLUMN hlc_logical INTEGER DEFAULT 0;
+    ALTER TABLE event_log ADD COLUMN hlc_device_id TEXT DEFAULT 'device';
+    ALTER TABLE event_log ADD COLUMN device_id TEXT DEFAULT 'device';
+    ALTER TABLE event_log ADD COLUMN author_user_id_local_only TEXT DEFAULT 'self';
+    ALTER TABLE event_log ADD COLUMN payload_schema INTEGER DEFAULT 1;
+    ALTER TABLE event_log ADD COLUMN event_sig_b64 TEXT;
+    ALTER TABLE event_log ADD COLUMN signer_device_pubkey TEXT;
+    ALTER TABLE event_log ADD COLUMN ingested_at INTEGER DEFAULT 1;
+  `);
+  let failures = 0;
+  const sweep = compile("../projection/sweep", (name) => {
+    if (name === "../db") return dbTx;
+    if (name === "../recurring-tally-conflict")
+      return { RECURRING_PULL_PREFIX: "recurring_tally_pull:", applyRecurringTallyPulls: async () => 0 };
+    if (name === "../sync/priority") return require(name);
+    if (name === "./index") return { applyEventMutex: new (require("../util/mutex").Mutex)() };
+    if (name === "../util/mutex" || name === "../entry-move-pair") return require(name);
+    if (name === "./waiting") return require("../projection/waiting");
+    if (name === "./replay")
+      return {
+        applyAlreadyIngestedEvent: async (event: any) => {
+          if (event.event_id === "refused") return { kind: "tombstoned", reason: "schema_invalid" };
+          if (event.event_id === "untrusted")
+            return { kind: "quarantined", reason: "unknown_actor" };
+          if (event.event_id === "future" || event.event_id.startsWith("broken-"))
+            return { kind: "quarantined", reason: "applier_throw" };
+          if (event.event_id !== "partial" && failures-- > 0)
+            return { kind: "quarantined", reason: "applier_throw" };
+          await entries.applyEntryCreated(tx, event);
+          await tx.runAsync(
+            "UPDATE event_log SET applied_at=1,quarantine_reason=NULL WHERE event_id=?",
+            event.event_id,
+          );
+          return { kind: "applied" };
+        },
+      };
+    return { emitLedgerApplied: () => {} };
+  });
+  const ingest = {
+    mapPulledWireToEvent: (event: any) => event,
+    ingestPulledEvents: async (events: any[]) => {
+      for (const e of events)
+        await tx.runAsync(
+          `INSERT OR IGNORE INTO event_log
+          (event_id,vault_id,target_id,relationship_id,event_type,payload_json,server_acked_at,origin)
+          VALUES(?,?,?,?,?,?,1,'remote')`,
+          e.event_id,
+          e.vault_id,
+          e.target_id,
+          e.relationship_id,
+          e.event_type,
+          JSON.stringify(e.payload),
+        );
+      return events.length;
+    },
+  };
   const restore = compile("../restore", (name) => {
     if (name === "./credit-alert-observation") return require("../credit-alert-observation");
     if (name === "./projection")
@@ -365,8 +429,8 @@ async function run() {
         restoredRelationshipFieldHLCs: (value: string) => value,
         restoredRelationshipGroupIds: () => "[]",
       };
-    if (name === "./projection/ingest-row") return { ingestPulledEvents: async () => 0 };
-    if (name === "./projection/sweep") return { sweepVaultNow: async () => {} };
+    if (name === "./projection/ingest-row") return ingest;
+    if (name === "./projection/sweep") return sweep;
     if (name === "./sync/cursor") return { setLastPulledServerSeq: async () => {} };
     return {};
   });
@@ -476,6 +540,149 @@ async function run() {
     "listing mismatch fails even before an anchor is available",
   );
   await metadata.assertLegacyCurrencyMatches(tx, "fresh-no-local-row", "EUR");
+  const tally = (id: string, amount: number) => {
+    const e = make(id, "AFN", "debt", amount);
+    return {
+      ...e,
+      vault_id: "tail",
+      relationship_id: "tail-r",
+      payload: { ...e.payload, relationship_id: "tail-r" },
+    };
+  };
+  const snapshot = {
+    vault: {
+      id: "tail",
+      name: "Tail",
+      currency: "AFN",
+      created_at: 1,
+      updated_at: 1,
+      is_default: 0,
+    },
+    users: [],
+    relationships: [
+      {
+        id: "tail-r",
+        vault_id: "tail",
+        user_a_id: "",
+        user_b_id: "p",
+        context: "peer",
+        created_at: 1,
+        updated_at: 1,
+        archived_at: null,
+      },
+    ],
+    entries: [],
+    events: [
+      tally("waiting", 83.25),
+      tally("refused", 100),
+      tally("untrusted", 200),
+      { ...tally("future", 300), event_type: "future_type" },
+    ],
+    snapshot_server_seq: 1,
+    generated_at_ms: 1,
+    hlc_last: { pms: 1000, l: 0, did: "device" },
+  };
+  const row = async () => (await db.listAllPeopleForSearch("tail", "AFN"))[0];
+  failures = 2;
+  const result = await restore.restoreFromSnapshot(snapshot, { localSelfId: "self" });
+  assert.equal(result.ok, false);
+  assert.equal((await row()).balance, 0);
+  assert.equal((await row()).tab_unsynced, 1, "a snapshot without its tail cannot show zero");
+  assert.equal((await db.listCurrencyBalanceSummaries("tail"))[0].pending, true);
+  assert.equal((await sweep.sweepVaultNow("tail")).pendingApply, false);
+  assert.equal((await row()).balance, 83.25);
+  assert.equal(
+    (await row()).tab_unsynced,
+    0,
+    "tombstones and trust quarantine do not mask balances",
+  );
+  assert.equal((await db.listCurrencyBalanceSummaries("tail"))[0].pending, false);
+  failures = 1;
+  await ingest.ingestPulledEvents([tally("ordinary", 10)]);
+  assert.equal((await sweep.sweepVaultNow("tail")).pendingApply, true);
+  assert.equal((await row()).balance, 83.25);
+  assert.equal(
+    (await row()).tab_unsynced,
+    1,
+    "a pending money change is uncertain even when this pass made no progress",
+  );
+  await ingest.ingestPulledEvents([tally("partial", 1)]);
+  failures = 2;
+  assert.equal((await sweep.sweepVaultNow("tail")).pendingApply, true);
+  assert.equal((await row()).tab_unsynced, 1, "mixed progress is not a known sum");
+  await sweep.sweepVaultNow("tail");
+  assert.equal((await row()).tab_unsynced, 0);
+  assert.equal((await row()).balance, 94.25);
+  failures = 1;
+  const once = await restore.restoreFromSnapshot(
+    {
+      ...snapshot,
+      vault: { ...snapshot.vault, id: "once" },
+      relationships: [{ ...snapshot.relationships[0], vault_id: "once", id: "once-r" }],
+      events: [
+        {
+          ...tally("retry", 7),
+          vault_id: "once",
+          relationship_id: "once-r",
+          payload: { ...tally("retry", 7).payload, relationship_id: "once-r" },
+        },
+      ],
+    },
+    { localSelfId: "self", setActiveDefault: false },
+  );
+  assert.equal(once.ok, true);
+  const retried = (await db.listAllPeopleForSearch("once", "AFN"))[0];
+  assert.equal(retried.tab_unsynced, 0);
+  assert.equal(retried.balance, 7, "a one-time failed tail is applied before success");
+
+  // One permanently failing event must not make every other customer
+  // unknowable, even after another pass over the same queue on relaunch.
+  store.exec(`
+    INSERT INTO users(id,display_name,is_local_self) VALUES('b','B',0),('c','C',0);
+    INSERT INTO relationships(id,vault_id,user_a_id,user_b_id,context)
+      VALUES('rb','tail','self','b','peer'),('rc','tail','self','c','peer');
+  `);
+  const leg = (id: string, rel: string) => ({
+    ...tally(id, 12), relationship_id: rel,
+    payload: { ...tally(id, 12).payload, relationship_id: rel },
+  });
+  const unknown = async () => {
+    const people = await db.listAllPeopleForSearch("tail", "AFN");
+    const ids = (rows: any[]) => rows.filter((p) => p.tab_unsynced).map((p) => p.id).sort();
+    assert.deepEqual(ids(await db.listCustomerBalances("tail", "AFN")), ids(people));
+    return ids(people);
+  };
+  await ingest.ingestPulledEvents([
+    leg("good-b", "rb"), leg("good-c", "rc"), tally("broken-create", 99),
+    { ...tally("broken-setting", 0), event_type: "vault_setting_set", relationship_id: null, payload: {} },
+  ]);
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await sweep.sweepVaultNow("tail")).pendingApply, true);
+    assert.deepEqual(await unknown(), ["p"]);
+  }
+  assert.equal((await db.listCurrencyBalanceSummaries("tail"))[0].pending, true);
+  const finishBroken = () =>
+    store.exec("UPDATE event_log SET applied_at=1,quarantine_reason=NULL WHERE event_id LIKE 'broken-%' AND event_type<>'vault_setting_set'");
+  finishBroken();
+  assert.deepEqual(await unknown(), [], "a waiting setting has no customer");
+  assert.equal((await sweep.sweepVaultNow("tail")).pendingApply, false,
+    "old settings, trust quarantine and a newer event type never strand an otherwise complete book");
+  await ingest.ingestPulledEvents([
+    { ...tally("broken-edit", 0), event_type: "entry_amended", target_id: "good-b", relationship_id: null, payload: {} },
+    { ...tally("broken-delete", 0), event_type: "entry_deleted", target_id: "good-c", relationship_id: null, payload: {} },
+  ]);
+  await sweep.sweepVaultNow("tail");
+  assert.deepEqual(await unknown(), ["b", "c"], "edits use their original entry's relationship");
+  finishBroken();
+  await ingest.ingestPulledEvents(["rb", "tail-r"].map((rel, i) => {
+    const event = leg("broken-transfer-" + i, rel);
+    return { ...event, payload: { ...event.payload, transfer_id: "transfer", transfer_side: i ? "to" : "from" } };
+  }));
+  await sweep.sweepVaultNow("tail");
+  assert.deepEqual(await unknown(), ["b", "p"], "both transfer legs wait together");
+  finishBroken();
+  assert.deepEqual(await unknown(), []);
+  assert.equal((await db.listCurrencyBalanceSummaries("tail"))[0].pending, false);
   console.log(
     "PASS currency migration, immutable legacy replay, independent balances/queries/exports/settlements and credit policies",
   );

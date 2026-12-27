@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { SUPPORT_SMS_E164, SUPPORT_WHATSAPP_E164 } from "../../constants/env";
 import type { LocaleCode } from "../i18n";
+import { sponsorPictures } from "./sponsor-pictures-fixture";
 import { compileUI, deferred, flattenStyle, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
 const language = compileUI("../i18n", {
@@ -94,6 +95,7 @@ function sponsorButtonFixture(
     enabled?: boolean;
     label?: string;
     interactive?: boolean;
+    canPress?: () => boolean;
     push?: (route: string, count: number) => void;
   } = {},
 ) {
@@ -142,6 +144,7 @@ function sponsorButtonFixture(
       enabled: options.enabled ?? true,
       label: options.label ?? "",
       interactive: options.interactive,
+      canPress: options.canPress,
     }),
   );
   return {
@@ -194,13 +197,32 @@ async function sponsorPlacementChecks() {
     await settleUI();
   };
 
-  function mountPlacement() {
+  // What the phone keeps between two starts of the app.
+  const disk = new Map<string, string>();
+  const KEY = "sponsor_placement_v1";
+  let clock = Date.now();
+  let goldUntil: Promise<number | null> = Promise.resolve(0);
+  let sessionRead: Promise<void> | undefined;
+
+  function mountPlacement(
+    start: Partial<Context> & { locale?: LocaleCode; backend?: string } = {},
+  ) {
     const hooks = uiHooks();
-    let context: Context = { installId: "phone", accountId: "first", vaultId: "book" };
-    let session: Session = { bindingVersion: 1, accountId: "first", jwt: "first-token" };
-    let signedInAs: string | null = "first";
-    let locale: LocaleCode = "en";
+    let context: Context = {
+      installId: start.installId ?? "phone",
+      accountId: start.accountId === undefined ? "first" : start.accountId,
+      vaultId: start.vaultId ?? "book",
+    };
+    let signedInAs: string | null = context.accountId;
+    let session: Session = {
+      bindingVersion: 1,
+      accountId: signedInAs,
+      jwt: signedInAs && signedInAs + "-token",
+    };
+    let locale: LocaleCode = start.locale ?? "en";
     let membership = false;
+    let focused = true;
+    const identityListeners = new Set<() => void>();
     const intervals = new Set<() => void>();
     const timeouts = new Set<() => void>();
     let onAppState = (_state: string) => {};
@@ -216,13 +238,21 @@ async function sponsorPlacementChecks() {
       {
         react: hooks.react,
         "expo-router": {
-          useFocusEffect: (effect: () => () => void) => hooks.react.useEffect(effect, [effect]),
+          useFocusEffect: (effect: () => () => void) =>
+            hooks.react.useEffect(() => (focused ? effect() : undefined), [effect, focused]),
         },
         "react-native": { AppState: appState },
-        "./api": { getBackendUrl: async () => api + "/" },
+        "./api": { getBackendUrl: async () => (start.backend ?? api) + "/" },
+        "./db": {
+          getAppMeta: async (key: string) => disk.get(key) ?? null,
+          setAppMeta: async (key: string, value: string) => void disk.set(key, value),
+        },
+        "./pro": { savedGoldUntil: () => goldUntil },
         "./sponsor-analytics": { flushSponsorEvents: () => flushes++ },
         "./auth": {
-          captureCurrentSession: async () => session,
+          getSessionBindingVersion: () => session.bindingVersion,
+          onSessionBindingChanged: () => () => {},
+          captureCurrentSession: async () => { await sessionRead; return session; },
           sessionMatchesInstall: (snapshot: Session, installId: string) =>
             snapshot.jwt === snapshot.accountId + "-token" && installId === "phone",
           applyForUnchangedLocalSession: async (
@@ -237,6 +267,7 @@ async function sponsorPlacementChecks() {
           getSessionAccountIdSync: () => signedInAs,
           getInstallIdSync: () => context.installId,
           getActiveVaultIdSyncMaybe: () => context.vaultId,
+          onAccountIdentityChanged: (listener: () => void) => identityListeners.add(listener),
         },
         "./sponsor-artwork-cache": {
           cachedSponsorArtwork: (_backend: string, image: string) =>
@@ -324,16 +355,17 @@ async function sponsorPlacementChecks() {
         },
         clearInterval: (fn: () => void) => intervals.delete(fn),
         setTimeout: (fn: () => void, delay: number) => {
-          assert.ok(delay === 5000 || delay === 25_000);
+          assert.ok(delay === 1000 || delay === 8000 || delay === 25_000 || delay > 25_000);
           timeouts.add(fn);
           return fn;
         },
         clearTimeout: (fn: () => void) => timeouts.delete(fn),
+        Date: { now: () => clock },
       },
-    );
+    ) as typeof import("../sponsor-placement");
     const render = () =>
-      hooks.render(() =>
-        placementModule.useSponsorPlacement(locale, context, membership),
+      hooks.render(
+        () => placementModule.useSponsorPlacement(locale, context, membership) as never,
       ) as unknown as ReturnType<Hook>;
     const poll = async () => {
       intervals.forEach((callback) => callback());
@@ -346,13 +378,22 @@ async function sponsorPlacementChecks() {
       intervals,
       timeouts,
       unmount: hooks.unmount,
+      prime: placementModule.primeSponsorPlacement,
+      migrate: (url: string) => { start.backend = url; placementModule.invalidateSponsorBackend(); },
+      loseToken: () => { session = { ...session, jwt: null }; },
+      focus: (next: boolean) => {
+        focused = next;
+        return render();
+      },
       switchAccount: (
         accountId: string | null,
         jwt = accountId ? accountId + "-token" : null,
         cachedAccount = accountId,
       ) => {
         context = { ...context, accountId };
+        const changed = signedInAs !== accountId;
         signedInAs = accountId;
+        if (changed) identityListeners.forEach((listener) => listener());
         session = {
           bindingVersion: session.bindingVersion + 1,
           accountId: cachedAccount,
@@ -456,7 +497,7 @@ async function sponsorPlacementChecks() {
   assert.equal(home.setMembership(true), null, "An upgrade invalidates an old ad immediately");
   await settle();
   assert.equal(home.render().placement, null);
-  assert.equal(requests.length, 5, "The server decides the placement, including after an upgrade");
+  assert.equal(requests.length, 4, "A Gold phone doesn't even ask for ads");
   assert.equal(downloads.length, 1);
   home.unmount();
   assert.equal(home.intervals.size, 0);
@@ -467,17 +508,17 @@ async function sponsorPlacementChecks() {
   const reopened = mountPlacement();
   assert.equal(reopened.render().placement, null);
   await settle();
-  assert.equal(reopened.render().placement, null, "Offline startup cannot reuse a previous ad");
+  assert.equal(reopened.render().placement, null, "Nothing is remembered in this scope yet");
   unavailable = false;
-  assert.deepEqual(await reopened.poll(), initial);
+  const kept = await reopened.poll();
+  assert.deepEqual(kept, initial);
   unavailable = true;
-  assert.equal(await reopened.poll(), null, "Offline refresh removes stale ads");
+  assert.equal(await reopened.poll(), kept, "An offline refresh keeps the ad");
+  assert.equal(reopened.render().validated, true, "It was confirmed in this visit");
   unavailable = false;
   for (const failure of [403, 304, 500]) {
-    status = 200;
-    assert.deepEqual(await reopened.poll(), initial);
     status = failure;
-    assert.equal(await reopened.poll(), null);
+    assert.equal(await reopened.poll(), kept, "A failed answer is not a no");
   }
   assert.ok(requests.every(({ url }) => url === api + "/v1/account/sponsor-placement?locale=en"));
   status = 200;
@@ -504,42 +545,33 @@ async function sponsorPlacementChecks() {
   expired.unmount();
   waitForResponse = undefined;
   accountExpired = false;
-  assert.deepEqual(await reopened.poll(), initial);
   reopened.appState("background");
   unavailable = true;
   reopened.appState("active");
   await settle();
-  assert.equal(reopened.render().placement, null, "A failed resume discards the prior decision");
+  assert.equal(reopened.render().placement, kept, "A failed resume keeps the ad");
+  assert.equal(reopened.render().validated, false, "But it is not confirmed in this visit");
   unavailable = false;
-  assert.deepEqual(await reopened.poll(), initial);
+  assert.equal(await reopened.poll(), kept);
+  assert.equal(reopened.render().validated, true);
   reopened.appState("background");
   const resumeTimeout = deferred<void>();
   waitForResponse = resumeTimeout.promise;
   reopened.appState("active");
   await settle();
-  assert.deepEqual(reopened.render().placement, initial);
   reopened.timeouts.forEach((fn) => fn());
-  assert.equal(reopened.render().placement, null, "A timed-out resume discards the prior decision");
+  assert.equal(reopened.render().placement, kept, "A timed-out resume keeps the ad");
   waitForResponse = undefined;
   resumeTimeout.resolve();
   await settle();
-  assert.equal(reopened.render().placement, null, "Late resume decisions stay discarded");
-  assert.deepEqual(await reopened.poll(), initial);
+  assert.equal(reopened.render().validated, false, "An answer after the timeout confirms nothing");
+  assert.equal(await reopened.poll(), kept);
   invalid = true;
-  assert.equal(await reopened.poll(), null, "Invalid decisions hide prior placements");
+  assert.equal(await reopened.poll(), kept, "A broken answer is not a decision");
   invalid = false;
   cached.delete(firstPath);
-  assert.deepEqual(await reopened.poll(), initial, "Evicted files can be downloaded again");
+  assert.equal(await reopened.poll(), kept, "Evicted files can be downloaded again");
   assert.deepEqual(downloads, [[firstPath], [firstPath]]);
-  const stale = deferred<void>();
-  waitForResponse = stale.promise;
-  await reopened.poll();
-  reopened.timeouts.forEach((fn) => fn());
-  assert.equal(reopened.render().placement, null, "A timeout removes an old decision");
-  waitForResponse = undefined;
-  stale.resolve();
-  await settle();
-  assert.equal(reopened.render().placement, null, "A late response cannot resurrect expired ads");
 
   assert.deepEqual(await reopened.poll(), initial);
   path = nextPath;
@@ -548,7 +580,12 @@ async function sponsorPlacementChecks() {
   waitForArtwork = stage.promise;
   const staged = await reopened.poll();
   assert.equal(staged?.button.enabled, true, "The button is independent of media downloads");
-  assert.deepEqual(staged?.banner.slides, [], "A cached slide cannot jump ahead in the rotation");
+  assert.equal(
+    staged?.banner.slides,
+    kept?.banner.slides,
+    "The previous ad holds the place until its replacement is on the phone",
+  );
+  assert.equal(reopened.render().validated, false, "A replaced ad is not counted or opened");
   stage.resolve();
   await settle();
   assert.equal(reopened.render().placement?.banner.slides[0].image_url, localArtwork(nextPath));
@@ -593,8 +630,12 @@ async function sponsorPlacementChecks() {
     },
   ]);
   unavailable = true;
-  assert.equal(reopened.selectLocale("ps"), null, "Offline language changes need a new decision");
-  assert.equal(reopened.selectLocale("en"), null);
+  assert.deepEqual(reopened.selectLocale("ps"), pashto, "A language gets its own ad back");
+  assert.equal(reopened.render().validated, false);
+  assert.equal(
+    reopened.selectLocale("en")?.banner.slides[0].image_url,
+    localArtwork(nextPath),
+  );
   await settle();
   assert.ok(cached.has(pashtoPath) && cached.has(dariPath) && cached.has(nextPath));
 
@@ -639,14 +680,14 @@ async function sponsorPlacementChecks() {
     [null, "second"],
     ["second", "second"],
   ] as const) {
-    assert.equal(reopened.switchAccount(id, null, cachedAccount), null);
+    reopened.switchAccount(id, null, cachedAccount);
     await settle();
     assert.equal(requests.length, sent + 1, "A phone without a session asks as a guest");
     assert.deepEqual(requests.pop(), guestRequest);
     assert.equal(reopened.render().placement?.button.enabled, true);
     assert.deepEqual(reopened.render().placement?.banner.slides, []);
   }
-  assert.equal(reopened.switchAccount("second"), null);
+  reopened.switchAccount("second");
   await settle();
   const lateArtwork = deferred<void>();
   waitForArtwork = lateArtwork.promise;
@@ -704,6 +745,242 @@ async function sponsorPlacementChecks() {
   poster = "https://example.invalid/untrusted";
   assert.equal(await fresh.poll(), null, "Posters must be Kaata artwork");
   fresh.unmount();
+
+  // A cold start: another mount reads what the last one left on the phone.
+  poster = undefined;
+  hideAdIndicator = undefined;
+  buttonEnabled = bannerEnabled = true;
+  waitForArtwork = undefined;
+  type Start = Parameters<typeof mountPlacement>[0];
+  const coldStart = async (start?: Start) => {
+    const phone = mountPlacement(start);
+    await phone.prime();
+    return phone;
+  };
+  const visit = async () => {
+    unavailable = false;
+    const phone = await coldStart();
+    phone.render();
+    await settle();
+    assert.deepEqual(phone.render().placement, initial);
+    phone.unmount();
+    await settle();
+    assert.ok(disk.get(KEY));
+  };
+  await visit();
+  assert.ok(!disk.get(KEY)!.includes("file:"), "App folders move, so only server paths are saved");
+
+  unavailable = true;
+  const cold = await coldStart();
+  const firstFrame = cold.render();
+  assert.deepEqual(firstFrame.placement, initial, "The very first frame has the ad");
+  assert.equal(firstFrame.validated, false, "Nothing counts before the server answers");
+  await settle();
+  assert.equal(cold.render().placement, firstFrame.placement, "Offline it stays");
+  assert.equal(await cold.render().confirm(), "failed", "An early tap hears that nobody answered");
+  unavailable = false;
+  const slowAnswer = deferred<void>();
+  waitForResponse = slowAnswer.promise;
+  const asked = requests.length;
+  const taps = [cold.render().confirm(), cold.render().confirm()];
+  await settle();
+  assert.equal(requests.length, asked + 1, "Impatient taps share one request");
+  waitForResponse = undefined;
+  slowAnswer.resolve();
+  assert.deepEqual(await Promise.all(taps), ["confirmed", "confirmed"]);
+  assert.equal(cold.render().placement, firstFrame.placement, "Confirmed without a new object");
+  assert.equal(cold.render().validated, true);
+
+  const away = cold.focus(false);
+  assert.equal(away.placement, firstFrame.placement, "Home keeps its ad behind another screen");
+  assert.equal(cold.render().validated, false);
+  const beforeReturn = requests.length;
+  assert.equal(cold.focus(true).placement, firstFrame.placement);
+  await settle();
+  assert.equal(requests.length, beforeReturn + 1, "Coming back asks once");
+  assert.equal(cold.render().placement, firstFrame.placement);
+  assert.equal(cold.render().validated, true);
+
+  // A changed list keeps the slides it still has.
+  includeSecond = true;
+  const longer = await cold.poll();
+  assert.equal(longer?.banner.slides.length, 2);
+  assert.equal(longer?.banner.slides[0], firstFrame.placement?.banner.slides[0]);
+  includeSecond = false;
+  // The server takes the ad away, and its replacement cannot be downloaded.
+  path = `/v1/sponsor-images/${"e".repeat(64)}`;
+  const lostArtwork = deferred<void>();
+  waitForArtwork = lostArtwork.promise;
+  assert.equal((await cold.poll())?.banner.slides.length, 2);
+  lostArtwork.reject(new Error("offline"));
+  await settle();
+  assert.deepEqual(cold.render().placement?.banner.slides, [], "A withdrawn ad does not stay");
+  assert.equal(cold.render().knownSlides?.length, 1, "A saved size survives missing artwork");
+  waitForArtwork = undefined;
+  path = firstPath;
+  cold.unmount();
+  await settle();
+
+  await visit();
+  const remembered = disk.get(KEY)!;
+  unavailable = true;
+  for (const start of [
+    { installId: "restored-phone" },
+    { accountId: "second" },
+    { accountId: null },
+    { vaultId: "second-book" },
+    { locale: "fa" },
+    { backend: "https://staging.example.invalid" },
+  ] as Start[]) {
+    disk.set(KEY, remembered);
+    const other = await coldStart(start);
+    assert.equal(other.render().placement, null, "Remembered for one scope only");
+    assert.equal(other.render().knownSlides, undefined, "Other scopes cannot reserve this ad");
+    other.unmount();
+    await settle();
+  }
+  for (const damaged of ["{", "null", "[null,1]", '[{"confirmedAt":1}]', '{"a":1}']) {
+    disk.set(KEY, damaged);
+    const broken = await coldStart();
+    assert.equal(broken.render().placement, null, "Damaged storage never blocks Home");
+    broken.unmount();
+  }
+
+  disk.set(KEY, remembered);
+  const lost = mountPlacement();
+  lost.loseToken();
+  await lost.prime();
+  assert.equal(lost.render().placement, null, "A bound guest cannot recall an account campaign");
+  await settle();
+  assert.equal(lost.render().placement, null);
+  assert.equal(requests.at(-1)?.url, api + "/v1/guest/sponsor-placement");
+  lost.unmount();
+  unavailable = false;
+  for (const notify of [true, false]) {
+    const settings = { backend: api };
+    const migrated = await coldStart(settings);
+    migrated.render();
+    await settle();
+    assert.equal(migrated.render().validated, true);
+    unavailable = true;
+    settings.backend = "https://other.example.invalid";
+    if (notify) migrated.migrate(settings.backend);
+    else await migrated.poll();
+    assert.equal(migrated.render().validated, false);
+    assert.equal(migrated.render().placement, null);
+    migrated.unmount();
+    unavailable = false;
+  }
+  unavailable = true;
+
+  // Three days without an answer.
+  disk.set(KEY, remembered);
+  const day = 24 * 60 * 60 * 1000;
+  const confirmed = clock;
+  for (const away of ["background", "blur", "visible"]) {
+    disk.set(KEY, remembered);
+    clock = confirmed;
+    const old = await coldStart();
+    assert.ok(old.render().placement);
+    await settle();
+    if (away === "background") old.appState("background");
+    if (away === "blur") old.focus(false);
+    clock += 3 * day;
+    if (away === "background") old.appState("active");
+    if (away === "blur") old.focus(true);
+    if (away === "visible") [...old.timeouts].forEach(fn => fn());
+    assert.equal(old.render().placement, null, away);
+    old.unmount();
+    await settle();
+    assert.equal(old.timeouts.size, 0);
+  }
+  disk.set(KEY, remembered);
+  clock = confirmed + 2.9 * day;
+  const trip = await coldStart();
+  assert.deepEqual(trip.render().placement, initial, "Almost three days without internet are fine");
+  await settle();
+  assert.ok(trip.render().placement);
+  clock = confirmed + 3.1 * day;
+  assert.equal(await trip.poll(), null, "An open Home drops it as well");
+  trip.unmount();
+  disk.set(KEY, remembered);
+  assert.equal((await coldStart()).render().placement, null, "Older than three days is not shown");
+  disk.set(KEY, remembered);
+  clock = confirmed - 30 * day;
+  assert.equal((await coldStart()).render().placement, null, "A turned-back clock keeps no ad");
+  clock = confirmed;
+
+  // Gold.
+  disk.set(KEY, remembered);
+  goldUntil = Promise.resolve(null);
+  const unreadable = await coldStart();
+  assert.equal(unreadable.render().placement, null);
+  unreadable.unmount();
+  disk.set(KEY, remembered);
+  goldUntil = Promise.resolve(clock + day);
+  const golden = await coldStart();
+  assert.equal(golden.render().placement, null, "Not for one frame on a Gold phone");
+  await settle();
+  assert.equal(disk.get(KEY), "", "Gold forgets the ad");
+  golden.unmount();
+  disk.set(KEY, remembered);
+  goldUntil = new Promise(() => {});
+  const stuck = mountPlacement();
+  const primed = stuck.prime();
+  await settle();
+  stuck.timeouts.forEach((fn) => fn());
+  await primed;
+  assert.equal(stuck.render().placement, null, "Unknown Gold shows nothing and holds no start");
+  stuck.unmount();
+  goldUntil = Promise.resolve(0);
+  const keychain = deferred<void>();
+  sessionRead = keychain.promise;
+  const blocked = mountPlacement();
+  const opening = blocked.prime();
+  await settle();
+  blocked.timeouts.forEach((fn) => fn());
+  await opening;
+  assert.equal(blocked.timeouts.size, 0);
+  keychain.resolve();
+  sessionRead = undefined;
+  await settle();
+  assert.equal(blocked.render().placement, null, "Late session cannot restore an ad");
+  blocked.unmount();
+  const upgrade = await coldStart();
+  assert.deepEqual(upgrade.render().placement, initial);
+  assert.equal(upgrade.setMembership(true), null, "An upgrade hides the ad in the same render");
+  await settle();
+  assert.equal(disk.get(KEY), "");
+  assert.equal(upgrade.setMembership(false), null, "Nothing comes back without the server");
+  upgrade.unmount();
+
+  // The server says there is no banner.
+  await visit();
+  const beforeNone = requests.length;
+  buttonEnabled = bannerEnabled = false;
+  const none = await coldStart();
+  assert.deepEqual(none.render().placement, initial);
+  await settle();
+  assert.equal(requests.length, beforeNone + 1);
+  assert.equal(none.render().placement, null);
+  assert.equal(disk.get(KEY), "", "A no is remembered too");
+  none.unmount();
+  buttonEnabled = bannerEnabled = true;
+
+  // Sign-out wipes it, and the guest still gets a banner of its own.
+  await visit();
+  const leaving = await coldStart();
+  assert.ok(leaving.render().placement);
+  assert.equal(leaving.switchAccount(null), null);
+  await settle();
+  assert.ok(!disk.get(KEY)?.includes('"first"'), "Nothing of the account stays on the phone");
+  assert.equal(requests.at(-1)?.url, api + "/v1/guest/sponsor-placement");
+  assert.deepEqual(leaving.render().placement, initial);
+  leaving.unmount();
+  await settle();
+  unavailable = true;
+  assert.deepEqual((await coldStart({ accountId: null })).render().placement, initial);
+  unavailable = false;
 }
 
 async function sponsorAnimationCacheChecks() {
@@ -777,6 +1054,14 @@ async function sponsorAnimationCacheChecks() {
   assert.equal(started.length, priorDownloads, "A cached poster is never downloaded again");
   assert.equal(cache.cachedSponsorArtwork(backend, poster), posterUri);
   assert.deepEqual([...files.keys()], ["b".repeat(64) + ".img"], "Unused GIFs are evicted");
+  // A saved picture that can't be drawn is replaced, but only by a whole one.
+  bytes = 15_000;
+  await cache.renewSponsorArtwork(backend, posterUri!);
+  assert.equal(started.at(-1), backend + poster);
+  assert.deepEqual([...files], [["b".repeat(64) + ".img", 15_000]]);
+  bytes = 0;
+  await assert.rejects(cache.renewSponsorArtwork(backend, posterUri!));
+  assert.deepEqual([...files], [["b".repeat(64) + ".img", 15_000]]);
 }
 
 async function sponsorCarouselChecks() {
@@ -786,6 +1071,8 @@ async function sponsorCarouselChecks() {
   const routes: string[] = [];
   const intervals = new Set<() => void>();
   const timers = new Set<() => void>();
+  const limits = new Set<() => void>();
+  const pictures = sponsorPictures();
   const events: string[][] = [];
   const motionLoads: string[] = [];
   let slowAnimation: Promise<void> | undefined;
@@ -797,6 +1084,7 @@ async function sponsorCarouselChecks() {
   let top = 49;
   let bottomClearance = 0;
   let openFails = false;
+  let settled = true;
   let onAppState = (_state: string) => {};
   let beforeOpen = () => {};
   const finishSecond = () => {
@@ -805,6 +1093,12 @@ async function sponsorCarouselChecks() {
     pending.forEach((fn) => fn());
   };
   let interactive = true;
+  let confirmed = true;
+  let answer = deferred<"confirmed" | "changed" | "failed">();
+  let questions = 0;
+  const toasts: string[] = [];
+  let crossfade: { value: number }[] = [];
+  let finishCrossfade = () => {};
   let reducedMotion = false;
   let finishTransition = () => {};
   let animations = 0;
@@ -841,6 +1135,22 @@ async function sponsorCarouselChecks() {
           },
           parallel: (moves: Move[]) => ({
             start: (done: (state: { finished: boolean }) => void) => {
+              // Opacity goes from 1 to 0 on one layer and back up on the other.
+              if (moves[0].target === 0) {
+                crossfade = moves.map(({ position }) => position);
+                assert.deepEqual(
+                  moves.map(({ position, target }) => [position.value, target]),
+                  [
+                    [1, 0],
+                    [0, 1],
+                  ],
+                );
+                finishCrossfade = () => {
+                  moves.forEach(({ position, target }) => position.setValue(target));
+                  done({ finished: true });
+                };
+                return;
+              }
               animations++;
               assert.deepEqual(
                 moves.map(({ position, target }) => [position.value, target]),
@@ -869,6 +1179,7 @@ async function sponsorCarouselChecks() {
             return { remove() {} };
           },
         },
+        Easing: { quad: "quad", inOut: () => "ease" },
         Image: "Image",
         Linking: {
           openURL: async (url: string) => {
@@ -904,17 +1215,18 @@ async function sponsorCarouselChecks() {
           return "file:///cache/" + path + ".gif";
         },
       },
+      "../lib/sponsor-pictures": pictures.api,
       "./SponsorVideoPlayer": { SponsorVideoPlayer: "SponsorVideoPlayer" },
       "../lib/tokens": tokens,
-      "./Toast": { useToast: () => ({ push() {} }) },
+      "./Toast": { useToast: () => ({ push: (text: string) => void toasts.push(text) }) },
     },
     {
       setTimeout: (fn: () => void, delay: number) => {
-        assert.equal(delay, 1_000);
-        timers.add(fn);
+        assert.ok(delay === 1_000 || delay === 3_000);
+        (delay === 1_000 ? timers : limits).add(fn);
         return fn;
       },
-      clearTimeout: (fn: () => void) => timers.delete(fn),
+      clearTimeout: (fn: () => void) => timers.delete(fn) || limits.delete(fn),
       setInterval: (fn: () => void, delay: number) => {
         assert.equal(delay, 6_000);
         intervals.add(fn);
@@ -923,7 +1235,7 @@ async function sponsorCarouselChecks() {
       clearInterval: (fn: () => void) => intervals.delete(fn),
     },
   );
-  const slides = ["one", "two"].map((id, index) => ({
+  let slides = ["one", "two"].map((id, index) => ({
     ...(index === 1 ? { animation: { backend: "https://api.example.invalid", path: id } } : {}),
     tracking_id: String(index + 1).repeat(64),
     image_url: `https://api.example.invalid/${id}`,
@@ -934,8 +1246,14 @@ async function sponsorCarouselChecks() {
     component.SponsorBanner({
       slides,
       rotationSeconds: 6,
+      canPress: () => settled,
       separated: true,
       interactive,
+      confirmed,
+      confirm: () => {
+        questions++;
+        return answer.promise;
+      },
       bottomClearance,
       seen,
       viewport,
@@ -1039,6 +1357,11 @@ async function sponsorCarouselChecks() {
   const ready = hooks.render();
   assertDisclosure(ready, "Advertisement");
   assert.deepEqual(offsets(ready), [0, 352]);
+  settled = false;
+  await link(ready).props.onPress();
+  assert.equal(urls.length, 0, "A tap while rows move cannot open a banner");
+  assert.deepEqual(events, []);
+  settled = true;
   openFails = true;
   await link(ready).props.onPress();
   assert.deepEqual(events, [], "A failed launch is not an opening or a fast impression");
@@ -1218,7 +1541,21 @@ async function sponsorCarouselChecks() {
   assert.equal(urls.length, priorLinks);
   assert.deepEqual(events.slice(priorEvents), [[slides[1].tracking_id, "impression"]]);
   assert.equal(intervals.size, 0, "The carousel pauses while the player is open");
-  players[0].props.onClose();
+  confirmed = false;
+  onAppState("background");
+  hooks.render();
+  onAppState("active");
+  const hasPlayer = () => nodes(hooks.render()).some(node => node.type === "SponsorVideoPlayer");
+  assert.equal(hasPlayer(), false);
+  assert.equal(players[0].props.isApproved(), false);
+  confirmed = true;
+  await link(hooks.render()).props.onPress();
+  assert.ok(hasPlayer());
+  const approvedSlides = slides;
+  slides = [slides[0], { ...slides[1], tracking_id: "9".repeat(64) }];
+  assert.equal(hasPlayer(), false, "A replacement creative revokes the player");
+  slides = approvedSlides;
+  hooks.render();
   beforeOpen = () => {};
   const original = slides[1].destination_url;
   const legacy = [
@@ -1264,10 +1601,134 @@ async function sponsorCarouselChecks() {
   Object.assign(slides[1], { video_url: undefined, hide_ad_indicator: false });
   assertDisclosure(hooks.render(), "سوداګریز اعلان");
   assert.equal(intervals.size, 1);
-  images[0].props.onError();
-  assertDisclosure(hooks.render(), "سوداګریز اعلان");
-  images[1].props.onError();
-  assert.equal(hooks.render(), null, "Failed images leave no empty ad row");
+
+  // Before the server confirmed anything in this visit.
+  language.setLocale("en");
+  seen.current = new Set();
+  confirmed = false;
+  const early = hooks.render();
+  assert.equal(timers.size, 0, "An unconfirmed ad counts no impression");
+  assert.equal(intervals.size, 0, "An unconfirmed ad does not rotate");
+  assert.equal(link(early).props.disabled, false, "But a tap is heard");
+  const quiet = { urls: urls.length, events: events.length };
+  toasts.length = 0;
+  const waiting = () => nodes(hooks.render()).some((node) => node.type === "LoadingIndicator");
+  link(early).props.onPress();
+  assert.ok(waiting(), "The tap answers at once");
+  link(hooks.tree).props.onPress();
+  assert.equal(questions, 1, "One tap asks once");
+  assert.deepEqual([urls.length, events.length], [quiet.urls, quiet.events]);
+  answer.resolve("failed");
+  await settleUI();
+  assert.ok(!waiting());
+  assert.deepEqual(toasts, [language.t("sponsorBanner.openFailed")], "Offline it says so");
+  assert.deepEqual([urls.length, events.length], [quiet.urls, quiet.events]);
+  answer = deferred();
+  link(hooks.tree).props.onPress();
+  assert.ok(waiting());
+  answer.resolve("confirmed");
+  confirmed = true;
+  hooks.render();
+  await settleUI();
+  assert.ok(!waiting());
+  assert.equal(urls.length, quiet.urls + 1, "The tap opens as soon as the ad is confirmed");
+  assert.deepEqual(events.slice(quiet.events), [
+    [slides[1].tracking_id, "impression"],
+    [slides[1].tracking_id, "click"],
+  ]);
+  confirmed = false;
+  answer = deferred();
+  hooks.render();
+  link(hooks.tree).props.onPress();
+  assert.ok(waiting());
+  interactive = false;
+  hooks.render();
+  interactive = confirmed = true;
+  answer.resolve("confirmed");
+  await settleUI();
+  hooks.render();
+  assert.equal(urls.length, quiet.urls + 1, "Moving on cancels a waiting tap");
+  assert.equal(toasts.length, 1);
+
+  // A new answer that still has this ad leaves everything where it is.
+  const showing = imageUrls(hooks.render());
+  const before = offsets(hooks.tree);
+  const [one, two] = slides;
+  slides = [two, one];
+  assert.deepEqual(imageUrls(hooks.render()), showing, "A new order never reloads the picture");
+  assert.deepEqual(offsets(hooks.tree), before);
+  slides = [one, { ...two }];
+  assert.deepEqual(imageUrls(hooks.render()), showing);
+  assert.equal(link(hooks.tree).props.disabled, false);
+
+  // Another ad: the old picture stays until the new one is decoded, then fades.
+  reducedMotion = false;
+  const three = {
+    ...one,
+    image_url: "https://api.example.invalid/three",
+    destination_url: "https://example.invalid/three",
+    tracking_id: "3".repeat(64),
+  };
+  const opacities = () =>
+    nodes(hooks.tree)
+      .filter((node) => node.type === "Track")
+      .map((node) => flattenStyle(node.props.style).opacity.value);
+  const visibleLayer = before.indexOf(0);
+  slides = [three];
+  const swapping = hooks.render();
+  assert.equal(imageUrls(swapping)[visibleLayer], showing[visibleLayer], "No empty frame");
+  assert.equal(imageUrls(swapping)[1 - visibleLayer], three.image_url);
+  assert.deepEqual(offsets(swapping), [0, 0], "Both lie in the same place");
+  assert.equal(opacities()[visibleLayer], 1);
+  assert.equal(opacities()[1 - visibleLayer], 0);
+  assert.equal(link(swapping).props.disabled, true, "A tap never opens the ad that is leaving");
+  assert.equal(timers.size, 0);
+  nodes(swapping).filter((node) => node.type === "Image")[1 - visibleLayer].props.onLoad();
+  hooks.render();
+  assert.equal(crossfade.length, 2);
+  finishCrossfade();
+  hooks.render();
+  assert.deepEqual(imageUrls(hooks.tree), [three.image_url], "The old picture is gone");
+  assert.equal(link(hooks.tree).props.disabled, false);
+  assert.equal(timers.size, 1, "The new ad starts its own visible second");
+  reducedMotion = true;
+  crossfade = [];
+  slides = [one, two];
+  hooks.render();
+  const swapImages = nodes(hooks.tree).filter((node) => node.type === "Image");
+  swapImages.find((node) => node.props.source.uri === one.image_url)!.props.onLoad();
+  const last = nodes(hooks.render()).filter((node) => node.type === "Image");
+  assert.equal(crossfade.length, 0, "Reduced motion changes the picture without a fade");
+  assert.ok(!imageUrls(hooks.tree).includes(three.image_url));
+  last.find((node) => node.props.source.uri === two.image_url)!.props.onLoad();
+  hooks.render();
+  assert.equal(intervals.size, 1);
+  const size = () => {
+    const root = hooks.render();
+    return [
+      flattenStyle(frame(root).props.style).aspectRatio,
+      nodes(root).some((node) => /disclosure|header-spacer/.test(node.props.testID ?? "")),
+    ];
+  };
+  const whole = size();
+  last.find((node) => node.props.source.uri === two.image_url)!.props.onError();
+  assert.deepEqual(size(), whole, "One failed picture never changes the height");
+  assert.deepEqual(imageUrls(hooks.tree), [one.image_url]);
+  assert.equal(intervals.size, 0, "And the other one stands still");
+  pictures.api.pictureDrawn(two.image_url);
+  hooks.render();
+  assert.ok(imageUrls(hooks.tree).includes(two.image_url), "It is back when it can be drawn");
+
+  // The replacement never arrives: the old picture doesn't stay for it.
+  slides = [{ ...three, image_url: "https://api.example.invalid/four" }];
+  hooks.render();
+  assert.ok(imageUrls(hooks.tree).includes(one.image_url));
+  assert.equal(limits.size, 1);
+  [...limits][0]();
+  assert.equal(pictures.api.canStand(slides), false, "The slot must hide this picture");
+  assert.equal(size()[0], slides[0].aspect_ratio, "Until then the frame keeps its height");
+  assert.equal(link(hooks.tree).props.disabled, true);
+  assert.equal(limits.size, 0);
   assert.equal(timers.size, 0);
   assert.equal(checkVisibility.current, null);
   assert.equal(intervals.size, 0);
@@ -1444,6 +1905,9 @@ async function main() {
   assert.deepEqual(blurred.routes, [], "A departed Home screen cannot navigate");
 
   assert.equal(sponsorButtonFixture({ enabled: false }).tree, null);
+  const movingButton = sponsorButtonFixture({ canPress: () => false });
+  await movingButton.tree.props.onPress();
+  assert.deepEqual(movingButton.routes, [], "No navigation during a change in layout");
   const coveredButton = sponsorButtonFixture({ interactive: false });
   assert.equal(coveredButton.tree.props.disabled, true);
   await coveredButton.tree.props.onPress();

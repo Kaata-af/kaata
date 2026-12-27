@@ -10,14 +10,21 @@ sql.exec(`
   CREATE TABLE schema_migrations(name TEXT PRIMARY KEY, applied_at INTEGER NOT NULL);
   CREATE TABLE app_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE vaults(id TEXT PRIMARY KEY, currency TEXT NOT NULL);
-  INSERT INTO vaults(id,currency) VALUES('book','AFN'),('other-book','AFN');
+  INSERT INTO vaults(id,currency) VALUES('book','AFN'),('other-book','AFN'),('large','AFN');
+  CREATE TABLE event_log(vault_id TEXT, relationship_id TEXT, target_id TEXT, event_type TEXT,
+    payload_json TEXT, applied_at INTEGER, server_acked_at INTEGER, rejected_at INTEGER,
+    quarantine_reason TEXT, tombstone_reason TEXT, hlc_physical_ms INTEGER, hlc_logical INTEGER,
+    hlc_device_id TEXT);
+  CREATE INDEX idx_event_log_quarantine ON event_log(vault_id,hlc_physical_ms,hlc_logical,hlc_device_id)
+    WHERE applied_at IS NULL AND tombstone_reason IS NULL;
   CREATE TABLE vault_settings(vault_id TEXT, key TEXT, value TEXT);
   CREATE TABLE users(id TEXT PRIMARY KEY, display_name TEXT, phone_e164 TEXT, created_at INTEGER);
   CREATE TABLE relationships(id TEXT PRIMARY KEY, vault_id TEXT, user_b_id TEXT, archived_at INTEGER);
   CREATE INDEX relationships_vault ON relationships(vault_id);
   CREATE TABLE entries(id TEXT PRIMARY KEY, relationship_id TEXT, vault_id TEXT, type TEXT, amount_afn REAL, created_at INTEGER, deleted_at INTEGER,
     field_hlcs TEXT NOT NULL DEFAULT '{}');
-  CREATE INDEX entries_relationship ON entries(relationship_id, created_at);
+  CREATE INDEX idx_entries_relationship ON entries(relationship_id) WHERE deleted_at IS NULL;
+  CREATE INDEX idx_entries_vault_created ON entries(vault_id,created_at DESC) WHERE deleted_at IS NULL;
   CREATE TABLE settlements(vault_id TEXT, relationship_id TEXT, settled_at_ms INTEGER);
   CREATE TABLE customer_credit_limits(vault_id TEXT,relationship_id TEXT,max_collect_minor INTEGER,
     max_pay_minor INTEGER,mode TEXT,sync_pending INTEGER,updated_at_ms INTEGER,restrict_editors INTEGER);
@@ -30,12 +37,13 @@ sql.exec(`
   CREATE INDEX tab_links_scope_order ON tab_links(vault_id,relationship_id,history_order);
   CREATE TABLE tab_entries(id TEXT PRIMARY KEY, tab_id TEXT, direction TEXT, amount_minor INTEGER, kind TEXT, status TEXT, voided_by_entry_id TEXT,
     created_by TEXT DEFAULT 'a', occurred_at INTEGER DEFAULT 100, created_at INTEGER DEFAULT 100,
-    seq INTEGER DEFAULT 1, local_pending INTEGER DEFAULT 0, local_action_pending INTEGER DEFAULT 0, removal_state TEXT);
+    seq INTEGER DEFAULT 1, local_pending INTEGER DEFAULT 0, local_action_pending INTEGER DEFAULT 0, removal_state TEXT, proposal_json TEXT);
   CREATE INDEX tab_entries_tab ON tab_entries(tab_id);
   CREATE TABLE tab_settlements(tab_id TEXT, through_seq INTEGER);
   CREATE TABLE tab_outbox(tab_id TEXT, op TEXT, vault_id TEXT DEFAULT 'book');
 `);
 let dbReads = 0;
+let checkedPlan = false;
 const { summarizeSelectionEntries, summarizeSelectedPeople } = compileUI("../selection-summary", {
   "./money": money,
   "./currency-totals": require("../currency-totals"),
@@ -44,6 +52,7 @@ const { summarizeSelectionEntries, summarizeSelectedPeople } = compileUI("../sel
 // Unrelated native/write dependencies are unavailable, so a selection that
 // regresses to opening storage or starting asynchronous work fails this test.
 const { listAllPeopleForSearch, getPerson } = compileUI("../db", {
+  "./projection/waiting": require("../projection/waiting"),
   "./kaata-use": require("../kaata-use"),
   "./kaata-deletion": {},
   "expo-crypto": {},
@@ -54,6 +63,13 @@ const { listAllPeopleForSearch, getPerson } = compileUI("../db", {
     getDb: async () => ({
       getAllAsync: async (query: string, ...params: unknown[]) => {
         dbReads++;
+        if (!checkedPlan && params[0] === "large") {
+          const plan = sql.prepare("EXPLAIN QUERY PLAN " + query).all(...params) as { detail: string }[];
+          assert.ok(plan.some(({ detail }) => detail.includes("SEARCH p USING INDEX idx_event_log_quarantine")));
+          assert.ok(plan.some(({ detail }) => detail.includes("SEARCH e USING INDEX idx_entries_relationship")));
+          assert.ok(plan.some(({ detail }) => detail.includes("SEARCH le USING INDEX idx_entries_relationship")));
+          checkedPlan = true;
+        }
         return sql.prepare(query).all(...params);
       },
       getFirstAsync: async (query: string, ...params: unknown[]) => {
@@ -473,6 +489,37 @@ async function main() {
     `People SQL with 5000 private contacts + 500 shared books/10000 shared rows: ${(performance.now() - sharedQueryStarted).toFixed(0)} ms on test host`,
   );
 
+  sql.transaction(() => {
+    for (let i = 0; i < 2000; i++) person("large-" + i, "large");
+    sql.exec(`
+      WITH RECURSIVE numbers(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM numbers WHERE i<59999)
+      INSERT INTO entries(id,vault_id,relationship_id,type,amount_afn,created_at)
+        SELECT 'e'||i,'large','large-large-'||(i%2000),'debt',1,i FROM numbers;
+      INSERT INTO event_log(vault_id,relationship_id,target_id,event_type,applied_at,server_acked_at)
+        SELECT vault_id,relationship_id,id,'entry_created',1,1 FROM entries WHERE vault_id='large';
+      INSERT INTO event_log(vault_id,target_id,event_type,server_acked_at,quarantine_reason)
+        VALUES('large','e1','entry_amended',1,'applier_throw');
+    `);
+  })();
+  const times: number[][] = [[], []];
+  for (let sample = 0; sample < 6; sample++) {
+    for (const pending of [0, 1]) {
+      sql.exec(pending
+        ? "INSERT INTO app_meta VALUES('vault_restore:large','applying')"
+        : "DELETE FROM app_meta WHERE key='vault_restore:large'");
+      sql.exec(`UPDATE event_log SET applied_at=${pending ? "NULL" : "1"}
+        WHERE vault_id='large' AND event_type='entry_amended'`);
+      const start = performance.now();
+      const rows = await listAllPeopleForSearch("large", "AFN");
+      if (sample) times[pending].push(performance.now() - start);
+      assert.equal(rows.length, 2000);
+      assert.deepEqual(rows.filter((row) => row.tab_unsynced).map((row) => row.id),
+        pending ? ["large-1"] : []);
+    }
+  }
+  assert.ok(checkedPlan);
+  const [ready, waiting] = times.map((runs) => runs.sort((a, b) => a - b)[2].toFixed(1));
+  console.log(`People SQL median, 2000 customers / 60000 events: ready ${ready} ms, applying ${waiting} ms`);
   sql.close();
   console.log(
     "selection-summary selftest passed (exact money, mixed balances, shared history, vault scope)",

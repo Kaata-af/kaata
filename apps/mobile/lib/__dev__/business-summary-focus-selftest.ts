@@ -15,6 +15,7 @@ async function checkFocus() {
   const hooks = uiHooks();
   const vault = "shop";
   const name = "Fixture Kaata";
+  let jwt = "token";
   const session = { accountId: "owner", jwt: "token", bindingVersion: 1 };
   const listing = [{ vault_id: vault, role: "owner" }];
   const listings: Deferred<typeof listing>[] = [];
@@ -29,6 +30,7 @@ async function checkFocus() {
   let currency = "AFN";
   let months = false;
   let enabled = false;
+  let synced = "updated";
 
   class TransactionAccessError extends Error {}
   class ApiError extends Error {}
@@ -49,7 +51,7 @@ async function checkFocus() {
           },
         },
       },
-      "./auth": { captureCurrentSession: async () => session },
+      "./auth": { captureCurrentSession: async () => ({ ...session, jwt }) },
       "./business-summary-data": {
         readBusinessSummary: (async (
           _session,
@@ -124,7 +126,7 @@ async function checkFocus() {
       "./limited-access": { restrictedVisibility: () => false },
       "./sync/errors": syncErrors,
       "./sync/pull": { pullEvents: async () => ({ pendingApply: false }) },
-      "./sync/scheduler": { syncActiveVaultNow: async () => "updated" },
+      "./sync/scheduler": { syncActiveVaultNow: async () => synced },
       "./tabs/sync": { refreshSharedAccounts: async () => true },
       "./tally-date-filter": { shiftLocalDay },
       "./transaction-access": transactionAccess,
@@ -179,6 +181,11 @@ async function checkFocus() {
     assert.equal(reports.length, 1);
     assert.equal(render().data, reports[0], "Local data appears before the server lists Kaatas");
     assert.equal(render().refreshing, false, "Opening Dashboard does not start pull-to-refresh");
+    assert.equal(
+      render().data?.stale,
+      false,
+      "Nothing is said about old data while the first refresh still runs",
+    );
 
     listings[0].resolve(listing);
     await settleUI();
@@ -240,8 +247,8 @@ async function checkFocus() {
     enabled = true;
     assert.equal(
       render().data,
-      current,
-      "Returning to Dashboard shows the retained report immediately",
+      null,
+      "Returning to Dashboard hides the old money until the recount",
     );
     await settleUI();
     assert.equal(reports.length, 5);
@@ -267,6 +274,32 @@ async function checkFocus() {
       null,
       "Access changes clear retained data before the first frame back",
     );
+
+    // Only a refresh that really failed is mentioned, and the word stays until one works.
+    synced = "offline";
+    await settleUI();
+    listings.at(-1)!.resolve(listing);
+    await settleUI();
+    syncs.at(-1)!.resolve();
+    await settleUI();
+    assert.equal(render().data?.stale, true, "A failed refresh is said");
+    synced = "updated";
+    const before = reports.length;
+    const asked = listings.length;
+    for (const listener of foreground) listener("active");
+    await settleUI();
+    assert.equal(listings.length, asked + 1);
+    assert.equal(render().data?.stale, true, "The line doesn't blink while it is tried again");
+    listings.at(-1)!.resolve(listing);
+    await settleUI();
+    syncs.at(-1)!.resolve();
+    await settleUI();
+    assert.ok(reports.length > before);
+    assert.equal(render().data?.stale, false);
+    jwt = "";
+    for (const listener of foreground) listener("active");
+    await settleUI();
+    assert.equal(render().data?.stale, true, "Without a sign-in nothing new can arrive");
   } finally {
     hooks.unmount();
     for (const request of listings) request.resolve(listing);

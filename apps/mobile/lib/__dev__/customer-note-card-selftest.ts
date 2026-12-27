@@ -98,6 +98,7 @@ function fixture(platform: "ios" | "android", initialLocale: "en" | "fa" | "ps")
       initialOf: (name: string | null) => name?.[0] ?? "?",
       memberTintFor: () => ({ bg: "lightblue", fg: "blue" }),
     },
+    "../lib/bidi": require("../bidi"),
     "../lib/calendar": { useCalendar: () => "gregorian" },
     "../lib/colors": require("../colors"),
     "../lib/direction": {
@@ -257,15 +258,16 @@ async function main() {
       assert.ok(nodes(disclosure).includes(f.byId("customer-note-value")!));
       assert.equal(disclosure.props.accessibilityState.expanded, false);
       assert.ok(words(disclosure).includes(language.tIn(locale, "common.more")));
-      assert.ok(
-        !nodes(disclosure).some((node) => node.type === "Icon"),
-        "Disclosure uses text, not a chevron",
-      );
+      const more = nodes(disclosure).find((node) => node.type === "Text" &&
+        words(node) === language.tIn(locale, "common.more"))!;
+      assert.ok(nodes(disclosure).some(node => node.type === "View" &&
+        nodes(node).includes(more) && words(node).includes(language.tIn(locale, "customerNote.label")) &&
+        !nodes(node).includes(f.byId("customer-note-value")!)), "More shares the heading, not a new line");
       disclosure.props.onPress();
       f.render();
       assert.equal(f.byId("customer-note-value")!.props.numberOfLines, undefined);
       const expanded = f.byId("customer-note-disclosure")!;
-      assert.equal(words(expanded), longNote);
+      assert.equal(words(f.byId("customer-note-value")), longNote);
       assert.equal(expanded.props.accessibilityState.expanded, true);
       assert.equal(expanded.props.accessibilityHint, language.tIn(locale, "customerNote.collapse"));
       expanded.props.onPress();
@@ -331,7 +333,16 @@ async function main() {
           history: [edited, original],
         },
       });
-      const attribution = words(f.byId("customer-note-attribution"));
+      const lines = nodes(f.byId("customer-note-attribution")).filter(
+        (node) => node.type === "Text" && words(node).includes("TIMESTAMP"),
+      );
+      assert.equal(lines.length, 2);
+      for (const line of lines) {
+        assert.equal(line.props.numberOfLines, 1);
+        assert.equal(line.props.adjustsFontSizeToFit, true);
+        assert.doesNotMatch(words(line), /Sara|Ahmad/);
+      }
+      const attribution = words(f.byId("customer-note-attribution")).replace(/[\u2066-\u2069]/g, "");
       for (const expected of ["Sara", "Ahmad", "TIMESTAMP(100)", "TIMESTAMP(300)"])
         assert.ok(attribution.includes(expected), `Inline attribution includes ${expected}`);
       assert.ok(
@@ -364,7 +375,8 @@ async function main() {
       assert.equal(f.nativeScrollRefs.at(-1), null);
       assert.ok(words(f.byId("customer-note-revision-edited")).includes(edited.note!));
       assert.ok(words(f.byId("customer-note-revision-original")).includes(original.note!));
-      assert.ok(words(f.byId("customer-note-revision-edited")).includes("TIMESTAMP(300)"));
+      const revisionText = words(f.byId("customer-note-revision-edited"));
+      assert.ok(revisionText.replace(/[\u2066-\u2069]/g, "").includes("TIMESTAMP(300)"));
       assert.ok(words(f.byId("customer-note-revision-original")).includes("Sara"));
       assert.ok(
         words(f.byId("customer-note-revision-edited")).includes(

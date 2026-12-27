@@ -417,7 +417,10 @@ function fixture() {
     },
     "../../lib/projection": { applyEventMutex: projectionMutex },
     "../../lib/db": { getAppMeta: async () => account, countArchivedPeople: async () => 0 },
-    "../../lib/effective-account": {},
+    "../../lib/members-store": { warmMembers: async () => {} },
+    "../../lib/home-scope": { customerScope: () => null },
+    "../../lib/removed-people": { readRemovedList: async () => null },
+    "../../lib/use-leave-kaata": { useLeaveKaata: () => ({ ask() {}, dialogs: null }) },
     "../../lib/export": {
       exportVaultReport: async () => {
         if (exportFailure) throw exportFailure;

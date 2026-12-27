@@ -5,7 +5,17 @@ import {
   TALLY_NOTE_MAX_LENGTH,
 } from "../tally-note-policy";
 import type { TallyNote } from "../tally-notes";
-import { compileUI, deferred, flattenStyle, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
+import { editWords } from "./edit-words-fixture";
+import {
+  compileUI,
+  deferred,
+  flattenStyle,
+  jsx,
+  nodes,
+  settleUI,
+  uiHooks,
+  type UINode,
+} from "./ui-fixture";
 
 async function main() {
   const hooks = uiHooks();
@@ -24,13 +34,34 @@ async function main() {
   let current = true;
   let canAdd = true;
   let canRemove = false;
-  let canOpen = true;
+  let selecting = false;
   let isRTL = false;
   let scopeKey = "account";
   let refresh = () => {};
+  let editRefusal: string | null = null;
   let writeGate: ReturnType<typeof deferred<void>> | null = null;
   let readGate: ReturnType<typeof deferred<typeof notes>> | null = null;
-  const { useTallyNotes, TallyNoteRow } = compileUI("../../components/TallyNotes", {
+  const inLanguage = (name: "editText" | "actionLabel" | "actionAbout") =>
+    (...args: unknown[]) =>
+      (editWords(isRTL ? "fa" : "en") as any)[name](...args);
+  const words = {
+    editText: inLanguage("editText"),
+    actionLabel: inLanguage("actionLabel"),
+    actionAbout: inLanguage("actionAbout"),
+  };
+  const tokens = { radius: {}, icon: {}, space: {}, typography: {}, TOUCH_MIN: 44 };
+  const bar = compileUI("../../components/RecordActions", {
+    "@expo/vector-icons": { Ionicons: "Icon" },
+    react: {},
+    "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
+    "react-native": { StyleSheet: { create: (styles: unknown) => styles } },
+    "../lib/colors": { colors: {} },
+    "../lib/direction": {},
+    "../lib/edit-text": words,
+    "../lib/record-view": require("../record-view"),
+    "../lib/tokens": tokens,
+  });
+  const mocks: Record<string, unknown> = {
     "@expo/vector-icons": { Ionicons: "Icon" },
     "expo-router": {
       useIsFocused: () => current,
@@ -87,23 +118,52 @@ async function main() {
           ...notes,
         ];
       },
+      editTallyNote: async (...args: [string, string, string, string, string?]) => {
+        writes.push(args);
+        if (editRefusal) return { ok: false, reason: editRefusal };
+        const id = `changed-${writes.length}`;
+        notes = notes.map((note) =>
+          note.id === args[2] ? { ...note, id, note: args[3], number: args[4] || null } : note,
+        );
+        return { ok: true, id };
+      },
       removeTallyNote: async (...args: [string, string, string]) => {
         writes.push(args);
+        if (writeGate) await writeGate.promise;
         notes = notes.filter(({ id }) => id !== args[2]);
       },
     },
-    "../lib/tokens": { radius: {}, TOUCH_MIN: 44 },
-    "./BottomSheet": { BottomSheet: "BottomSheet" },
+    "../lib/edit-text": words,
+    "../lib/tokens": tokens,
+    "./EntrySaveBar": { EntrySaveBar: "EntrySaveBar" },
+    "./RecordActions": { ...bar, RecordActions: "RecordActions" },
     "./Button": { Button: "Button" },
     "./ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
     "./FormField": { FormField: "FormField" },
     "./ProtectedModal": { ProtectedModal: "ProtectedModal" },
     "./SheetBackdrop": { SheetBackdrop: "SheetBackdrop" },
     "./Toast": { useToast: () => ({ push: (notice: string) => notices.push(notice) }) },
-  });
+  };
+  const { useTallyNotes } = compileUI("../../components/TallyNotes", mocks);
+  // Every row keeps its own state for as long as its key stays, as on the page.
+  const mounted = new Map<string, { Row: any; hooks: ReturnType<typeof uiHooks> }>();
+  const drawRow = (key: string, props: Record<string, unknown>): UINode => {
+    let row = mounted.get(key);
+    if (!row) {
+      const own = uiHooks();
+      const { TallyNoteRow } = compileUI("../../components/TallyNotes", {
+        ...mocks,
+        react: own.react,
+      });
+      mounted.set(key, (row = { Row: TallyNoteRow, hooks: own }));
+    }
+    const { Row, hooks: own } = row;
+    return own.render(() => Row(props));
+  };
+  let controller: any;
   const render = () =>
     hooks.render(() => {
-      const controller = useTallyNotes({
+      controller = useTallyNotes({
         vaultId: "kaata",
         personId: "customer",
         scopeKey,
@@ -116,12 +176,17 @@ async function main() {
           canAdd && jsx("Button", { label: "tallyNotes.add", onPress: controller.openComposer }),
           controller.failed && jsx("Button", { label: "common.retry", onPress: controller.reload }),
           ...controller.notes.map((note: TallyNote) =>
-            TallyNoteRow({
+            drawRow(controller.rowKey(note.id), {
               note,
+              canEdit: canAdd && canRemove,
               canRemove,
               busy: controller.busy,
-              onOpen: canOpen ? () => controller.openDetails(note.id) : undefined,
-              onDelete: () => controller.openDelete(note.id),
+              working: controller.working === note.id,
+              deleted: controller.deleted.has(note.id),
+              selecting,
+              onAction: (row: TallyNote, action: string) =>
+                action === "edit" ? controller.openEditor(row.id) : controller.openDelete(row.id),
+              isScrolling: () => false,
             }),
           ),
           controller.dialogs,
@@ -137,36 +202,72 @@ async function main() {
       (node) => node.type === "FormField" && node.props.label === "tallyNotes.numberLabel",
     )!.props;
 
+  /** The bar of an opened note, or undefined. */
+  const barOf = (id: string) => byId(`tally-note-bar-${id}`)?.props;
+  const tap = (id: string) => {
+    byId(`tally-note-open-${id}`)!.props.onPress();
+    render();
+  };
+  const textOf = (id: string, text: string) =>
+    nodes(byId(`tally-note-${id}`)).find((node) => node.props.children === text)!.props;
+
   render();
   await settleUI();
   render();
   assert.ok(byId("tally-note-note-1"));
   assert.match(JSON.stringify(hooks.tree), /Amina.*date:123/);
-  assert.equal(byId("tally-note-delete-note-1"), undefined);
+  // Somebody who may only look reads the whole note in the row, and can copy it.
   isRTL = true;
   render();
-  byId("tally-note-open-note-1")!.props.onPress();
-  render();
-  assert.equal(find("BottomSheet").visible, true);
-  assert.match(JSON.stringify(find("BottomSheet").children), /I took two bags.*Amina.*date:123/);
-  const sheetNote = nodes(find("BottomSheet").children).find(
-    (node) => node.props.children === "I took two bags",
-  )!.props;
-  assert.equal(sheetNote.selectable, true);
-  assert.deepEqual(sheetNote.style[1], { writingDirection: "rtl" });
-  assert.equal(sheetNote.numberOfLines, undefined);
-  assert.notEqual(sheetNote.allowFontScaling, false);
-  assert.ok(!sheetNote.maxFontSizeMultiplier);
-  assert.ok(flattenStyle(sheetNote.style).fontSize >= 16);
-  assert.deepEqual(find("BottomSheet").actions, [], "Viewers can read note details");
-  find("BottomSheet").onDismiss();
-  canOpen = false;
-  render();
-  assert.equal(find("BottomSheet").visible, false);
-  assert.equal(byId("tally-note-open-note-1"), undefined, "Selection mode has no open action");
-  canOpen = true;
+  assert.equal(byId("tally-note-open-note-1"), undefined, "nothing to open for a viewer");
+  assert.equal(barOf("note-1"), undefined);
+  const shownNote = textOf("note-1", "I took two bags");
+  assert.equal(shownNote.selectable, true);
+  assert.deepEqual(shownNote.style.at(-1), { writingDirection: "rtl" });
+  assert.equal(shownNote.numberOfLines, undefined, "the whole note is always there");
+  assert.notEqual(shownNote.allowFontScaling, false);
+  assert.ok(!shownNote.maxFontSizeMultiplier);
+  assert.ok(flattenStyle(shownNote.style).fontSize >= 16);
+
+  // Whoever may change it opens it in its place: Edit at the start, Delete at the end.
+  canRemove = true;
+  for (const [rtl, edit, remove] of [
+    [false, "Edit", "Delete"],
+    [true, "ویرایش", "حذف"],
+  ] as const) {
+    isRTL = rtl;
+    render();
+    const closed = byId("tally-note-open-note-1")!.props;
+    assert.deepEqual(closed.accessibilityState, { expanded: false });
+    assert.equal(barOf("note-1"), undefined, "a closed note shows no buttons");
+    tap("note-1");
+    const open = byId("tally-note-open-note-1")!.props;
+    assert.deepEqual(open.accessibilityState, { expanded: true });
+    assert.equal(open.onLongPress, undefined, "a hold selects the text of an opened note");
+    assert.equal(textOf("note-1", "I took two bags").selectable, true);
+    const { start, end } = barOf("note-1")!;
+    assert.deepEqual([start.label, end.label], [edit, remove]);
+    assert.deepEqual([!!start.red, end.red], [false, true]);
+    assert.ok(start.accessibilityLabel.includes("I took two bags"), "read out with its note");
+    selecting = true;
+    render();
+    assert.equal(barOf("note-1"), undefined, "Selection mode has no open action");
+    assert.equal(byId("tally-note-open-note-1"), undefined);
+    selecting = false;
+    render();
+    tap("note-1");
+    assert.equal(barOf("note-1"), undefined);
+  }
+  // Holding a closed note opens it too, as before.
   isRTL = false;
   render();
+  byId("tally-note-open-note-1")!.props.onLongPress();
+  render();
+  assert.ok(barOf("note-1"));
+  tap("note-1");
+  canRemove = false;
+  render();
+
   const openComposer = button("tallyNotes.add").onPress;
   openComposer();
   render();
@@ -214,9 +315,12 @@ async function main() {
   render();
   assert.equal(find("ProtectedModal").visible, false);
   assert.equal(writes.length, 1, "A retired composer cannot write after a role change");
-  byId("tally-note-delete-note-1")!.props.onPress();
+  tap("note-1");
+  assert.equal(barOf("note-1")!.start, null, "without the right to write there is only Delete");
+  barOf("note-1")!.end.onPress();
   render();
   assert.equal(find("ConfirmDialog").visible, true);
+  assert.equal(find("ConfirmDialog").title, "Delete this note?");
   const staleConfirm = find("ConfirmDialog").onConfirm;
   canRemove = false;
   render();
@@ -225,49 +329,104 @@ async function main() {
   assert.equal(writes.length, 1, "Role downgrade closes and guards a retained delete confirmation");
   canRemove = true;
   render();
-  byId("tally-note-open-new-1")!.props.onLongPress();
-  render();
-  assert.match(JSON.stringify(find("BottomSheet").children), /123456789012345678\.000001/);
-  const oldDelete = find("BottomSheet").actions[0].onPress;
-  find("BottomSheet").onDismiss();
-  render();
-  byId("tally-note-open-note-1")!.props.onPress();
-  render();
-  oldDelete();
-  render();
-  assert.equal(find("ConfirmDialog").visible, false, "A newer sheet supersedes delayed actions");
 
-  find("BottomSheet").onDismiss();
+  // Keep changes nothing. Then it is deleted and stays in its place until the next visit.
+  tap("new-1");
+  barOf("new-1")!.end.onPress();
   render();
-  byId("tally-note-open-new-1")!.props.onPress();
+  const kept = find("ConfirmDialog");
+  kept.onCancel();
   render();
-  const sheet = find("BottomSheet");
-  assert.equal(sheet.actions[0].destructive, true);
-  sheet.onDismiss();
+  assert.equal(find("ConfirmDialog").visible, false);
+  kept.onConfirm();
+  await settleUI();
+  assert.equal(writes.length, 1, "Keep is an answer: the dialog can't delete any more");
+  barOf("new-1")!.end.onPress();
   render();
-  sheet.actions[0].onPress();
+  writeGate = deferred<void>();
+  const confirm = find("ConfirmDialog").onConfirm;
+  confirm();
+  confirm();
   render();
-  assert.equal(find("ConfirmDialog").visible, true);
-  find("ConfirmDialog").onConfirm();
+  assert.equal(barOf("new-1")!.end.busy, true, "the button itself shows the work");
+  assert.equal(barOf("note-1")!.end.busy, false);
+  assert.equal(barOf("note-1")!.end.disabled, true, "one write at a time");
+  assert.equal(barOf("new-1")!.end.word, undefined, "nothing says deleted before it is");
+  writeGate.resolve();
   await settleUI();
   render();
-  assert.deepEqual(writes[1], ["kaata", "customer", "new-1"]);
-  assert.equal(byId("tally-note-new-1"), undefined);
-  assert.deepEqual(notices, ["customerNote.saved", "tallyNotes.deleted"]);
+  assert.deepEqual(writes.slice(1), [["kaata", "customer", "new-1"]]);
+  const order = nodes(hooks.tree)
+    .map((node) => node.props.testID)
+    .filter((id) => /^tally-note-(new|note)-\d$/.test(id ?? ""));
+  assert.deepEqual([...order].sort(), ["tally-note-new-1", "tally-note-note-1"], "it stays there");
+  assert.deepEqual(barOf("new-1"), { ...barOf("new-1"), start: null, end: { word: "Deleted" } });
+  assert.equal(
+    byId("tally-note-open-new-1")!.props.accessibilityValue.text,
+    "Deleted",
+    "a screen reader hears it on the closed row too",
+  );
+  assert.equal(textOf("new-1", "Record a bag for me").style[1].textDecorationLine, "line-through");
+  assert.deepEqual(notices, ["customerNote.saved"], "the row says it, no message on top");
 
+  // Changing a note: the same form with what was written, and the row stays open.
   canAdd = true;
+  render();
+  barOf("note-1")!.start.onPress();
+  render();
+  assert.equal(find("ProtectedModal").visible, true);
+  assert.match(JSON.stringify(find("ProtectedModal").children), /Edit note/);
+  assert.equal(find("FormField").value, "I took two bags");
+  assert.equal(numberInput().value, "");
+  find("FormField").onChangeText("I took three bags");
+  numberInput().onChangeText("3");
+  render();
+  editRefusal = "unavailable";
+  button("tallyNotes.save").onPress();
+  await settleUI();
+  render();
+  assert.equal(find("ProtectedModal").visible, true, "what was typed is not lost");
+  assert.equal(find("FormField").value, "I took three bags");
+  assert.equal(find("FormField").error, "entry.saveFailed");
+  assert.ok(byId("tally-note-note-1"));
+  editRefusal = null;
+  button("tallyNotes.save").onPress();
+  button("tallyNotes.save").onPress();
+  await settleUI();
+  render();
+  assert.deepEqual(writes.slice(2), [
+    ["kaata", "customer", "note-1", "I took three bags", "3"],
+    ["kaata", "customer", "note-1", "I took three bags", "3"],
+  ]);
+  assert.equal(find("ProtectedModal").visible, false);
+  assert.equal(byId("tally-note-note-1"), undefined);
+  assert.ok(barOf("changed-4"), "the changed note is still open, with its buttons");
+  assert.equal(controller.rowKey("changed-4"), "note-1", "it is the same row");
+  barOf("changed-4")!.start.onPress();
+  render();
+  assert.equal(numberInput().value, "3");
+  numberInput().onChangeText("");
+  render();
+  button("tallyNotes.save").onPress();
+  await settleUI();
+  render();
+  assert.deepEqual(writes[4], ["kaata", "customer", "changed-4", "I took three bags", ""]);
+  assert.equal(controller.rowKey("changed-5"), "note-1");
+
   canRemove = false;
   render();
+  assert.equal(barOf("changed-5"), undefined, "without the right to remove it can't be changed");
   button("tallyNotes.add").onPress();
   render();
   staleSave();
-  assert.equal(writes.length, 2, "A reopened composer rejects the previous draft's save action");
+  assert.equal(writes.length, 5, "A reopened composer rejects the previous draft's save action");
+  assert.equal(find("FormField").value, "", "a new note starts empty");
   find("FormField").onChangeText("Record a crate");
   render();
   button("tallyNotes.save").onPress();
   await settleUI();
   render();
-  assert.deepEqual(writes[2], ["kaata", "customer", "Record a crate", undefined]);
+  assert.deepEqual(writes[5], ["kaata", "customer", "Record a crate", undefined]);
 
   const previousNotes = notes;
   readGate = deferred<typeof notes>();
@@ -275,22 +434,29 @@ async function main() {
   readGate.reject(new Error("could not read"));
   await settleUI();
   render();
-  assert.ok(byId("tally-note-new-3"), "A failed refresh retains previously visible notes");
+  assert.ok(byId("tally-note-new-6"), "A failed refresh retains previously visible notes");
   readGate = null;
   await button("common.retry").onPress();
   render();
 
-  byId("tally-note-open-note-1")!.props.onPress();
+  // Another phone deletes the note while the question about it is open.
+  canRemove = true;
   render();
-  assert.equal(find("BottomSheet").visible, true);
-  notes = notes.filter(({ id }) => id !== "note-1");
+  barOf("changed-5")!.end.onPress();
+  render();
+  assert.equal(find("ConfirmDialog").visible, true);
+  const lateConfirm = find("ConfirmDialog").onConfirm;
+  notes = notes.filter(({ id }) => id !== "changed-5");
   refresh();
   await settleUI();
   render();
-  assert.equal(find("BottomSheet").visible, false);
+  assert.equal(find("ConfirmDialog").visible, false);
+  lateConfirm();
+  await settleUI();
+  assert.equal(writes.length, 6, "nothing is written about a note that is gone");
   button("tallyNotes.add").onPress();
   render();
-  assert.equal(find("ProtectedModal").visible, true, "Remote deletion releases the detail sheet");
+  assert.equal(find("ProtectedModal").visible, true, "Remote deletion releases the question");
 
   const staleRead = deferred<typeof notes>();
   readGate = staleRead;
@@ -302,7 +468,8 @@ async function main() {
   staleRead.resolve(previousNotes);
   await settleUI();
   render();
-  assert.equal(byId("tally-note-note-1"), undefined, "An account switch discards old note reads");
+  assert.equal(byId("tally-note-changed-5"), undefined, "An account switch discards old note reads");
+  assert.equal(byId("tally-note-new-1"), undefined, "a deleted note leaves with the next visit");
 
   readGate = deferred<typeof notes>();
   refresh();
@@ -312,7 +479,7 @@ async function main() {
   await settleUI();
   assert.equal(hooks.lateWrites, 0, "A departed person's late note read cannot repaint");
   console.log(
-    "PASS tally notes UI: optional decimal, Unicode, details sheet, confirmed deletion, retry and stale scope/role guards",
+    "PASS tally notes UI: optional decimal, Unicode, edit and delete in the row, a deleted note keeps its place, retry and stale scope/role guards",
   );
 }
 

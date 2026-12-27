@@ -67,6 +67,39 @@ const native = {
   StyleSheet: { create: (value: any) => value, hairlineWidth: 0.5 },
 };
 
+// Xiaomi a-25: a neighbouring chip used to look like a different number.
+for (const rtl of [false, true]) for (const width of [320, 390, 430]) {
+  const { CurrencyRail } = compileUI("../../components/CurrencyRail", {
+    react: still,
+    "react/jsx-runtime": { jsx, jsxs: jsx },
+    "react-native": { ...native, useWindowDimensions: () => ({ width, fontScale: 1.4 }) },
+    "react-native-reanimated": animated,
+    "@expo/vector-icons": {},
+    "../lib/colors": palettes,
+    "../lib/currency-lines": lines,
+    "../lib/direction": { ...direction, useIsRTL: () => rtl },
+    "../lib/fonts": type,
+    "../lib/i18n": language,
+    "../lib/metal-weight": require("../metal-weight"),
+    "../lib/tokens": tokens,
+    "./RollingNumber": { numberWidth: (s: string) => s.length * 0.6 },
+    "./SheetBackdrop": { useSheetMotionPreference: () => true },
+    "./MetalMark": { MetalMark: "MetalMark" },
+  });
+  for (const count of [2, 3, 6]) {
+    const data = ["AFN", "USD", "EUR", "XAU", "AUM", "AGM"].slice(0, count)
+      .map(currency => lines.currencyLine({ currency, collect: 100045105.24, pay: 0 }));
+    const tree = CurrencyRail({ lines: data, shown: 0, onShow: () => {} });
+    const scroll = nodes(tree).find(n => n.type === "ScrollView")!;
+    const interval = scroll.props.snapToInterval;
+    const slots = (width - 86 - 2 - 6 + 2) / interval;
+    assert.equal(slots, Math.round(slots));
+    assert.ok(slots >= 2);
+    if (count === 2)
+      assert.equal(flattenStyle(scroll.props.contentContainerStyle).width, width - 86 - 2);
+  }
+}
+
 const row = (code: string, collect: number, pay: number, more = {}): HomeCurrencyBalance => ({
   currency: code,
   collect,
@@ -353,21 +386,44 @@ for (const locale of ["en", "fa", "ps"] as const) {
 }
 
 // The digits: every wheel knows its place from the decimal point.
-const rolling = compileUI("../../components/RollingNumber", {
-  react: { ...still, memo: (component: any) => component },
+const figureHooks = uiHooks();
+const compileRolling = (react: object) => compileUI("../../components/RollingNumber", {
+  react: { ...react, memo: (component: any) => component },
   "react/jsx-runtime": {
     jsx: (type: any, props: any, key: any) => ({ type, props, key }),
     jsxs: jsx,
   },
-  "react-native": { ...native, useWindowDimensions: () => ({ fontScale: 1 }) },
+  "react-native": { ...native, useWindowDimensions: () => ({ fontScale: 1.4 }) },
   "react-native-reanimated": animated,
+  "../lib/direction": { ltrIsolate: String },
   "../lib/fonts": { fonts: {} },
   "./SheetBackdrop": { useSheetMotionPreference: () => false },
 }) as typeof import("../../components/RollingNumber");
+const rolling = compileRolling(still);
+const figures = compileRolling({ ...figureHooks.react, useLayoutEffect: figureHooks.react.useEffect });
 assert.deepEqual(
   rolling.numberMarks("≈ −1,234.50").map(({ mark, place }) => `${mark}${place}`),
   ["≈100", "−99", "14", ",3", "22", "31", "40", ".-1", "5-2", "0-3"],
 );
+const amount = "100,050,053.74";
+const figure = () => figureHooks.render(() =>
+  figures.MoneyFigure({ value: amount, unit: "AFN", right: true, size: 26, color: "" }) as any);
+const layout = (width: number) => ({ nativeEvent: { layout: { width } } });
+const firstFrame = figure();
+assert.equal(firstFrame.props.children[0].props.children, amount);
+assert.equal(firstFrame.props.children[0].props.adjustsFontSizeToFit, true);
+firstFrame.props.onLayout(layout(138));
+assert.equal(flattenStyle(firstFrame.props.children[0].props.style).height,
+  flattenStyle(firstFrame.props.style).minHeight, "Text and wheels reserve the same line");
+const beforeUnit = figure();
+assert.equal(beforeUnit.props.children[0].props.children, amount);
+beforeUnit.props.children[1].props.onLayout(layout(30));
+const measuredAmount = figure().props.children[0];
+assert.equal(measuredAmount.props.value, amount);
+assert.ok(rolling.numberWidth(amount) * measuredAmount.props.size + 35 <= 138);
+firstFrame.props.onLayout(layout(75));
+assert.equal(figure().props.children[0].props.children, amount);
+
 const wheels = (value: string, right: boolean) =>
   (rolling.RollingNumber({ value, size: 10, color: "", right }) as any).props.children.map(
     (wheel: any) => [wheel.key, Math.round(wheel.props.x * 100) / 100],

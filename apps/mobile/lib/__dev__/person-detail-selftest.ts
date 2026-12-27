@@ -21,10 +21,19 @@ import { sumAmounts } from "../money";
 import * as money from "../money";
 import type { EntryActionPreset } from "../entry-action-labels";
 import { entryRecordedAt } from "../entry-date";
-import { tallyScrollTarget } from "../tally-viewport";
+import { openedScrollTarget, tallyScrollTarget } from "../tally-viewport";
 import { compareTallyReviews } from "../tally-review-feedback";
 import { entryTypeFor } from "../tabs/direction";
 import { standardPrimary } from "../primary-theme";
+import {
+  NO_FACTS,
+  notSentView,
+  recordView,
+  type EntryFacts,
+  type RecordAction,
+  type RecordButton,
+} from "../record-view";
+import { editWords, plain } from "./edit-words-fixture";
 import { compileUI, deferred, mockLoadingComponent, mockRates } from "./ui-fixture";
 import { ExportScopeError } from "../export/options";
 
@@ -141,6 +150,25 @@ const query = (value: string) => find("TextInput")!.props.onChangeText(value);
 const dateControl = () => find("TallyDateFilterSheet")!;
 const searchFooter = () => find("SearchKeyboardFooter")!;
 const pingButton = () => nodes(tree).find((n) => n.props.testID === "whatsapp-reminder")!;
+const takeBill = () => {
+  const sheet = find("LiveLinkSheet")!.props;
+  assert.equal(sheet.open, "choose");
+  assert.equal(sheet.target.relationshipId, "relationship");
+  sheet.onDismiss();
+  return sheet.onSendBill;
+};
+const chooseBill = () => {
+  pingButton().props.onPress();
+  render();
+  return takeBill();
+};
+const sendBill = () => {
+  if (pingButton().props.disabled) {
+    pingButton().props.onPress();
+    return;
+  }
+  chooseBill()();
+};
 const byTestId = (id: string) => nodes(tree).find((node) => node.props.testID === id);
 
 const flattenStyle = (value: any): any =>
@@ -171,6 +199,22 @@ let enabledEntryCurrencies = ["AFN", "USD"];
 const deletedEntries: string[] = [];
 const deletionScopes: unknown[] = [];
 let deleteEntryImpl: (id: string) => Promise<void> = async () => {};
+// Private tallies that are deleted together, with one Undo for all of them.
+const deletedTogether: { ids: string[]; personId: string; scope: unknown }[] = [];
+let deleteTogetherImpl: (ids: string[]) => Promise<any> = async () => null;
+let openDeletions: any[] = [];
+const dismissedNotSent: string[] = [];
+const closedRefusals: string[] = [];
+const saidDeleted: any[] = [];
+const broughtBack: string[] = [];
+// What hangs on the tallies, and which of the Not sent ones can still be deleted.
+const NOTHING_HANGS: EntryFacts = { ...NO_FACTS, photos: 0 };
+let factsById = new Map<string, EntryFacts>();
+let notSentCodes: Map<string, string> | null = null;
+let photoCounts = new Map<string, number>();
+let signedOut = false;
+let hintWanted = true;
+let hintDays = 0;
 const backListeners = new Set<() => boolean>();
 let ledgerRefresh = async () => {};
 let person: any, entries: any[], preLink: any[], failed: any[], link: any;
@@ -217,6 +261,11 @@ const removalCalls: Array<{
   rev?: number;
 }> = [];
 let removalImpl = async () => {};
+let removeDirectImpl: (id: string) => Promise<{ requestId: string; status: "done" | "waiting" }> =
+  async (id) => {
+    entries = entries.filter((entry) => entry.id !== id);
+    return { requestId: "direct", status: "done" };
+  };
 const identityListeners = new Set<() => void>();
 let reminderRows: any[] = [],
   reminderReadGate: Promise<any[]> | null = null;
@@ -291,8 +340,6 @@ function advance(ms: number) {
       timer.fn();
     }
 }
-const toastOffset = { addListener: () => "toast", removeListener() {} };
-const TOAST_LIFT = 78; // iOS worst case: a two-line toast
 let reducedMotion = false;
 const scheduledKeyboardLayouts: unknown[] = [];
 const keyboardListeners = new Set<{ event: string; fn: (payload: any) => void }>();
@@ -306,6 +353,16 @@ const keyboardEvent = (event: string) => {
   for (const listener of [...keyboardListeners]) if (listener.event === event) listener.fn(payload);
 };
 const dummyError = class extends Error {};
+const router = {
+  push: (route: any) => routes.push(route),
+  back: () => routes.push("back"),
+};
+const showNotes = () => {};
+let uuids = 0;
+/** Sees every frame that is drawn, not only the last one. */
+let onFrame: (() => void) | null = null;
+/** For a test that counts milliseconds. Otherwise the real clock. */
+let pageClock: (() => number) | null = null;
 const native: any = {
   View: "View",
   Text: "Text",
@@ -332,7 +389,6 @@ const native: any = {
       return { remove: () => keyboardListeners.delete(listener) };
     },
   },
-  Animated: { View: "AnimatedView" },
   Platform: {
     get OS() {
       return platform;
@@ -354,6 +410,7 @@ const components = Object.fromEntries(
   [
     "BottomSheet",
     "ExportSheet",
+    "LiveLinkSheet",
     "Button",
     "TallyDateFilterSheet",
     "SearchControlSlot",
@@ -377,10 +434,18 @@ const components = Object.fromEntries(
     "OverflowMenu",
     "OptionSheet",
     "WhatsAppMessageEditor",
+    "CombinedTotal",
+    "DockNudge",
+    "EmptyCustomer",
+    "SignedOutLine",
+    "SignInHere",
+    "TallyHint",
   ].map((name) => [`../../components/${name}`, { [name]: name }]),
 );
 const mocks: Record<string, any> = {
-  "../../lib/use-tally-attachments": { useTallyAttachments: () => () => undefined },
+  "../../lib/use-tally-attachments": {
+    useTallyPhotos: () => (entry: any) => photoCounts.get(entry.id) ?? null,
+  },
   "../../lib/bill-media": {
     reviewBillMedia: async (vault: string, statements: unknown[], current: () => boolean) => {
       assert.equal(vault, "vault");
@@ -390,13 +455,21 @@ const mocks: Record<string, any> = {
     },
   },
   ...components,
+  "../../components/ConfirmDialog": { ConfirmDialog: "ConfirmDialog", DESTRUCTIVE_ARM_MS: 0 },
   "../../components/SharedDueNotificationNotice": { SharedDueSetupNudge: "SharedDueSetupNudge" },
   "../../components/TallyNotes": {
     TallyNoteRow: "TallyNoteRow",
     useTallyNotes: ({ vaultId: noteVault, personId }: any) => ({
       notes: noteVault === vaultId && personId === person.id ? timelineNotes : [],
+      deleted: new Map(),
       failed: false,
       busy: false,
+      working: null,
+      rowKey: (id: string) => id,
+      reload: async () => {},
+      show: showNotes,
+      openEditor: (id: string) => (noteToOpen = id),
+      dialogs: null,
       openComposer: () => openedNoteComposer++,
       openDetails: (id: string) => (noteToOpen = id),
       openDelete: (id: string) => (noteToDelete = id),
@@ -415,7 +488,8 @@ const mocks: Record<string, any> = {
   react,
   "react-native": native,
   "@expo/vector-icons": { Ionicons: "Icon" },
-  "expo-crypto": { randomUUID: () => "uuid" },
+  // "uuid", then "uuid-2" and so on: a request that is sent again keeps its own.
+  "expo-crypto": { randomUUID: () => (++uuids === 1 ? "uuid" : `uuid-${uuids}`) },
   "expo-haptics": { impactAsync: async () => {}, ImpactFeedbackStyle: { Soft: "soft" } },
   "react-native-gesture-handler": {
     GestureDetector: "GestureDetector",
@@ -429,11 +503,9 @@ const mocks: Record<string, any> = {
     },
   },
   "expo-router": {
+    useIsFocused: () => true,
     useLocalSearchParams: () => params,
-    useRouter: () => ({
-      push: (route: any) => routes.push(route),
-      back: () => routes.push("back"),
-    }),
+    useRouter: () => router,
     useFocusEffect: (fn: () => void | (() => void)) =>
       react.useEffect(() => {
         const effect = { start: fn, cleanup: fn() || undefined, active: true };
@@ -450,8 +522,7 @@ const mocks: Record<string, any> = {
   },
   "../../components/Toast": {
     useToast: () => ({ push: (...args: any[]) => toasts.push(args) }),
-    useToastOffset: () => toastOffset,
-    TOAST_LIFT,
+    ToastHost: "ToastHost",
   },
   "../../lib/attribution": { loadRelationshipAttribution: async () => new Map() },
   "../../lib/colors": require("../colors"),
@@ -501,6 +572,7 @@ const mocks: Record<string, any> = {
     ],
   },
   "../../lib/db": {
+    getActiveRelationshipIdForPerson: async () => "relationship",
     getAppMeta: async () => null,
     getPerson: async (...args: any[]) => {
       personReads.push(args);
@@ -522,6 +594,7 @@ const mocks: Record<string, any> = {
       deletionScopes.push(scope);
       await deleteEntryImpl(id);
       entries = entries.filter((entry) => entry.id !== id);
+      return { ok: true };
     },
     SettledChapterError: dummyError,
   },
@@ -535,6 +608,9 @@ const mocks: Record<string, any> = {
       identityListeners.add(fn);
       return () => identityListeners.delete(fn);
     },
+    isSessionEnded: () => signedOut,
+    // Only for the balance that stands alone on the first frame.
+    getFirstRowSync: () => ({ note: staffNote }),
   },
   "../../lib/effective-account": { resolveAccountIdCandidates: async () => ["account"] },
   "../../lib/event-log": {
@@ -587,6 +663,7 @@ const mocks: Record<string, any> = {
         ? { incoming: "person.action.iReceived", outgoing: "person.action.iGave" }
         : alternateEntryLabels,
   },
+  "../../lib/live-link-copy": require("../live-link-copy"),
   "../../lib/i18n": {
     getLocale: () => balanceLabelLocale ?? (rtl ? "fa" : "en"),
     resolveShareLang: (value: string) => value,
@@ -645,6 +722,8 @@ const mocks: Record<string, any> = {
     claimSharedDueOffer: async () => true,
   },
   "../../lib/recent-entry": {
+    onCustomerSaved: require("../recent-entry").onCustomerSaved,
+    peekSavedEntry: () => justSaved,
     takeSavedEntry: () => {
       const taken = justSaved;
       justSaved = null;
@@ -738,13 +817,18 @@ const mocks: Record<string, any> = {
         "regenerateInviteLink",
         "cancelContactInvitation",
         "unlinkContact",
-        "voidEntry",
+        "removeTallyDirect",
+        "decideCorrection",
+        "withdrawProposal",
+        "withdrawDirectChange",
         "settleSharedTab",
       ].map((name) => [
         name,
         async (target: any, entryId: string) => {
           sharedActions.push({ name, link: { ...target }, entryId });
           if (name === "settleSharedTab") await sharedSettlementImpl(target);
+          if (name === "removeTallyDirect") return removeDirectImpl(entryId);
+          if (name === "withdrawDirectChange") return { ok: true };
         },
       ]),
     ),
@@ -790,9 +874,11 @@ const mocks: Record<string, any> = {
       resolved: true,
     }),
     useTallyNoteAccess: () => ({ canAddTallyNote: true, canRemoveTallyNote: canAmend }),
+    peekVaultAction: (_vault: string, _account: string, action: string) =>
+      action === "tally_note.add" || (action === "entry.create" ? canCreate : canAmend),
   },
   "../../lib/use-vault-summary": { useMembersCount: () => 1 },
-  "../../lib/tally-viewport": { tallyScrollTarget },
+  "../../lib/tally-viewport": { openedScrollTarget, tallyScrollTarget },
   "../../lib/tally-review-feedback": { compareTallyReviews },
   "../../lib/customer-reminders": { reminderOwnerScope: reminderOwner },
   "../../lib/recurring-copy": require("../recurring-copy"),
@@ -827,6 +913,178 @@ mocks["../../components/EntryActionPair"] = compileUI("../../components/EntryAct
 mocks["../../lib/use-search-focus-effect"] = {
   useSearchFocusEffect: mocks["expo-router"].useFocusEffect,
 };
+// The buttons of a tally are the real ones: what may be done (lib/record-view.ts and the
+// rules of the data layer), the words, the questions and what a press does. Only the
+// writes themselves are played here.
+const recordParts = require("../record-view");
+/** Everything a file imports is empty, except what is named. For its pure functions. */
+const onlyPure = (file: string, real: Record<string, unknown> = {}) =>
+  compileUI(file, new Proxy(real, { has: () => true, get: (own, name: string) => own[name] ?? {} }));
+const editTexts = new Proxy(
+  {},
+  {
+    get:
+      (_, name: string) =>
+      (...args: unknown[]) =>
+        (editWords(balanceLabelLocale ?? (rtl ? "fa" : "en")) as any)[name](...args),
+  },
+);
+const customerAccounts = compileUI("../customer-accounts", {
+  "./entry-date": require("../entry-date"),
+  "./money": money,
+  "./record-view": recordParts,
+  "./tabs/recording-mode": require("../tabs/recording-mode"),
+  "./tally-change": require("../tally-change"),
+});
+const firstFrame = compileUI("../first-frame", { "./db-tx": mocks["../../lib/db-tx"] });
+const customerVisit = compileUI("../customer-visit", { "./db-tx": mocks["../../lib/db-tx"] });
+Object.assign(mocks, {
+  "../../lib/record-view": recordParts,
+  "../../lib/edit-text": editTexts,
+  "../../lib/customer-accounts": customerAccounts,
+  "../../lib/customer-credit": { prepareCustomerCredit: async () => {} },
+  "../../lib/customer-details": {
+    rightsOf: onlyPure("../customer-details", { "./record-view": recordParts }).rightsOf,
+    readCustomerDetails: async ({ scope, entries: read }: any) => ({
+      scope,
+      access: {
+        role: "owner",
+        canCreate,
+        canAmend,
+        canDelete: canAmend,
+        canEditPerson: canAmend,
+        canAddNote: true,
+        canRemoveNote: canAmend,
+      },
+      books: true,
+      owner: null,
+      facts: new Map(read.map(({ id }: any) => [id, factsById.get(id) ?? NOTHING_HANGS])),
+      attribution: new Map(),
+      notSent: notSentCodes,
+    }),
+  },
+  "../../lib/customer-visit": customerVisit,
+  "../../lib/first-frame": firstFrame,
+  "../../lib/tally-hint": { wantsTallyHint: () => hintWanted },
+  "../../lib/tally-notes": { listTallyNotes: async () => timelineNotes },
+  "../../lib/tally-place": require("../tally-place"),
+  "../../lib/use-signed-out": { useSignedOut: () => signedOut },
+  "../../lib/use-tally-places": compileUI("../use-tally-places", {
+    react,
+    "./customer-accounts": customerAccounts,
+    "./edit-text": editTexts,
+    "./entry-facts": { withPhotos: onlyPure("../entry-facts").withPhotos },
+    "./record-view": recordParts,
+  }),
+  "../../components/CustomerLine": compileUI("../../components/CustomerLine", {
+    "react/jsx-runtime": mocks["react/jsx-runtime"],
+    "react-native": native,
+    "@expo/vector-icons": mocks["@expo/vector-icons"],
+    "../lib/bidi": { ltrIsolate: (value: string) => value },
+    "../lib/colors": mocks["../../lib/colors"],
+    "../lib/direction": mocks["../../lib/direction"],
+    "../lib/edit-text": editTexts,
+    "../lib/phone": { formatPhoneForDisplay: (value: string) => value },
+    "../lib/fonts": mocks["../../lib/fonts"],
+    "../lib/tokens": mocks["../../lib/tokens"],
+  }),
+  "../../components/RecordActions": compileUI("../../components/RecordActions", {
+    react,
+    "react/jsx-runtime": mocks["react/jsx-runtime"],
+    "react-native": { ...native, AccessibilityInfo: {} },
+    "@expo/vector-icons": mocks["@expo/vector-icons"],
+    "../lib/colors": mocks["../../lib/colors"],
+    "../lib/direction": mocks["../../lib/direction"],
+    "../lib/edit-text": editTexts,
+    "../lib/record-view": recordParts,
+    "../lib/tokens": { ...mocks["../../lib/tokens"], space: {} },
+  }),
+  "../../components/useTallyActions": compileUI("../../components/useTallyActions", {
+    react,
+    "react/jsx-runtime": mocks["react/jsx-runtime"],
+    "expo-crypto": mocks["expo-crypto"],
+    "expo-router": mocks["expo-router"],
+    "./RecordQuestion": compileUI("../../components/RecordQuestion", {
+      react,
+      "react/jsx-runtime": mocks["react/jsx-runtime"],
+      "../lib/edit-text": editTexts,
+      "./ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
+    }),
+    "./Toast": mocks["../../components/Toast"],
+    "../lib/db-tx": mocks["../../lib/db-tx"],
+    "../lib/db": { ...mocks["../../lib/db"], unarchivePerson: async () => {} },
+    "../lib/deletions": {
+      deleteTallies: async (rows: any[], personId: string) => {
+        const ids = rows.map(({ id }) => id);
+        const scope = { vaultId, accountId };
+        deletedTogether.push({ ids, personId, scope });
+        const refused = await deleteTogetherImpl(ids);
+        if (refused) return refused;
+        entries = entries.filter(({ id }) => !ids.includes(id));
+        const deletion = {
+          token: { groupId: `group-${deletedTogether.length}`, ...scope, installId: "phone" },
+          until: Date.now() + 15_000,
+          personId,
+          entries: rows,
+        };
+        openDeletions.push(deletion);
+        return { ok: true, pending: false, deletion };
+      },
+      openDeletions: () => openDeletions,
+      bringBack: async (deletion: any) => {
+        broughtBack.push(deletion.token.groupId);
+        openDeletions = openDeletions.filter((one) => one !== deletion);
+        entries = [...entries, ...deletion.entries].sort((a, b) => b.created_at - a.created_at);
+        return true;
+      },
+      sayDeleted: (message: unknown) => saidDeleted.push(message),
+      undoable: (deletion: any) => ({ until: deletion.until }),
+    },
+    "../lib/edit-text": editTexts,
+    "../lib/entry-corrections": { undoTransfer: async () => ({ ok: true }) },
+    "../lib/first-frame": firstFrame,
+    "../lib/i18n": mocks["../../lib/i18n"],
+    "../lib/record-view": recordParts,
+    "../lib/shared-deletion": compileUI("../shared-deletion", {
+      "./tabs/link": mocks["../../lib/tabs/link"],
+    }),
+    "../lib/tabs/link": mocks["../../lib/tabs/link"],
+    "../lib/tabs/db": {
+      dismissFailedCorrection: async (target: any, requestId: string) => {
+        closedRefusals.push(`${target.tab_id}:${requestId}`);
+        for (const [id, facts] of factsById)
+          if (facts.refusedId === requestId) factsById.set(id, NOTHING_HANGS);
+      },
+    },
+    "../lib/tabs/not-sent": {
+      dismissNotSentTallies: async (_: unknown, id: string) => {
+        dismissedNotSent.push(id);
+        notSentCodes = new Map([...(notSentCodes ?? [])].filter(([one]) => one !== id));
+        return { ok: true, value: 1 };
+      },
+    },
+    "../lib/tally-refusal": compileUI("../tally-refusal", {
+      "./auth": { SessionChangedError: class extends Error {} },
+      "./db-tx": mocks["../../lib/db-tx"],
+      "./db": mocks["../../lib/db"],
+      "./edit-text": editTexts,
+      "./entry-corrections": { EntryCorrectionError: class extends Error {} },
+      "./event-log": { RoleGateRejectionError: class extends Error {} },
+      "./i18n": mocks["../../lib/i18n"],
+      "./record-view": recordParts,
+      "./tabs/errors": {
+        TabApiError: dummyError,
+        TabAuthUnavailableError: class extends Error {},
+        TabClosedError: class extends Error {},
+        TabLinkedEntryError: class extends Error {},
+        TabPermissionError: class extends Error {},
+        TabReviewFinalError: class extends Error {},
+      },
+    }),
+    "../lib/tally-hint": { noteTallyChanged: async () => void hintDays++ },
+    "../lib/transfer-fill": require("../transfer-fill"),
+  }),
+});
 mocks["../../lib/hawala-queue"] = { UnsentHawalaError: class extends Error {} };
 mocks["../../lib/native-search"] = { afterNativeSearchClosed: () => false };
 mocks["../../lib/use-reminder-ping"] = compileUI("../use-reminder-ping", {
@@ -850,6 +1108,7 @@ new Function(
   "requestAnimationFrame",
   "cancelAnimationFrame",
   "__DEV__",
+  "Date",
   ts.transpileModule(readFileSync(require.resolve("../../app/person/[id]"), "utf8"), {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
@@ -872,16 +1131,23 @@ new Function(
   frame,
   (id: number) => frames.delete(id),
   false,
+  class extends Date {
+    static now() {
+      return pageClock ? pageClock() : super.now();
+    }
+  },
 );
 function render() {
   cursor = 0;
   dirty = false;
   tree = out.default();
+  onFrame?.();
 }
 async function flush() {
   // Loads use real async ordering (mutex/Promise.all/focus continuation).
   // Re-render changed state and apply effects until those microtasks settle.
-  for (let i = 0; i < 25; i++) {
+  // What hangs on the tallies is read after them, so a load takes two rounds.
+  for (let i = 0; i < 60; i++) {
     if (dirty || !tree) render();
     const effects = pendingEffects;
     pendingEffects = [];
@@ -898,6 +1164,34 @@ function unmount() {
   pendingEffects = [];
   frames.clear();
 }
+/** What an opened row of this tally shows: worked out from what the page gave the row,
+ *  with the same function the row uses. */
+const viewOfRow = (row: Node) =>
+  row.props.refusalCode !== undefined
+    ? notSentView(row.props.refusalCode, row.props.rights, row.props.account)
+    : recordView(
+        row.props.entry,
+        row.props.facts ?? NO_FACTS,
+        row.props.rights,
+        row.props.settled ?? null,
+        row.props.account,
+      );
+const buttonsOf = (row: Node): RecordButton[] => {
+  const view = viewOfRow(row);
+  return view.pills
+    ? [{ action: "accept" }, { action: "reject" }]
+    : [view.start, view.end].filter((button): button is RecordButton => !!button);
+};
+const offered = (row: Node) => buttonsOf(row).map(({ action }) => action);
+/** Presses a button that really stands there. */
+const press = (row: Node, action: RecordAction) => {
+  const button = buttonsOf(row).find((one) => one.action === action);
+  assert.ok(button, `${row.props.entry.id} offers ${action}, not only ${offered(row)}`);
+  return row.props.onAction(row.props.entry, button);
+};
+/** The one question before something is deleted or asked for. */
+const question = () =>
+  nodes(tree).find((node) => node.type === "ConfirmDialog" && node.props.visible && node.props.guarded);
 const tally = (
   id: string,
   note: string,
@@ -945,6 +1239,22 @@ function fixture(shared = false) {
   enabledEntryCurrencies = ["AFN", "USD"];
   deletedEntries.length = 0;
   deletionScopes.length = 0;
+  deletedTogether.length = 0;
+  deleteTogetherImpl = async () => null;
+  openDeletions = [];
+  dismissedNotSent.length = 0;
+  closedRefusals.length = 0;
+  saidDeleted.length = 0;
+  broughtBack.length = 0;
+  factsById = new Map();
+  notSentCodes = null;
+  photoCounts = new Map();
+  signedOut = false;
+  hintWanted = true;
+  hintDays = 0;
+  uuids = 0;
+  firstFrame.forgetFirstFrames();
+  customerVisit.forgetVisits();
   deleteEntryImpl = async () => {};
   preferenceReads = 0;
   billMessages = {};
@@ -995,15 +1305,20 @@ function fixture(shared = false) {
   ];
   if (shared) {
     const meta = (seq: number, status = "accepted", voided = false) => ({
+      tab_id: "tab",
       seq,
+      rev: seq,
       status,
-      kind: "tally",
+      kind: "entry",
       by: "them",
+      created_by: "b",
       voided,
     });
     link = {
       currency: "AFN",
       tab_id: "tab",
+      role: "a",
+      recording_mode: "review",
       relationship_id: "relationship",
       vault_id: "vault",
       closed_at: null,
@@ -1197,21 +1512,18 @@ async function tallySelectionTests() {
     toolbar().props.actions[0].onPress();
     await flush();
   };
-  const nativeDialog = () =>
-    nodes(tree).find(
-      (node) =>
-        node.type === "ConfirmDialog" &&
-        node.props.visible &&
-        node.props.title.startsWith("selection.deleteTalliesTitle"),
-    )!;
+  const nativeDialog = () => question()!;
   const dialog = () => {
     const confirmation = nativeDialog().props;
     assert.equal(confirmation.visible, true);
     assert.equal(confirmation.destructive, true);
-    assert.ok(confirmation.title.startsWith("selection.deleteTalliesTitle"));
-    assert.ok(confirmation.description.startsWith("selection.deleteTalliesDescription"));
+    assert.equal(confirmation.confirmLabel, rtl ? "حذف" : "Delete");
     assert.ok(toolbar(), "The inline summary remains mounted behind confirmation");
     return { props: confirmation };
+  };
+  // A tally with a photo can't be brought back, so these are deleted one by one.
+  const withPhotos = () => {
+    factsById = new Map(entries.map(({ id }) => [id, { ...NO_FACTS, photos: 1 }]));
   };
   for (const direction of [false, true]) {
     rtl = direction;
@@ -1421,33 +1733,55 @@ async function tallySelectionTests() {
     assert.equal(nativeDialog(), undefined);
     assert.equal(toolbar().props.count, 1, "Cancel preserves the selected tally");
     assert.deepEqual(toolbar().props.financialSummary, selectedSummary, "Cancel preserves totals");
-    assert.deepEqual(deletedEntries, [], "cancel is non-destructive");
+    assert.deepEqual(deletedTogether, [], "cancel is non-destructive");
     await chooseAll();
     await askDelete();
     const visibleConfirmation = dialog().props;
-    assert.equal(visibleConfirmation.title, "selection.deleteTalliesTitle:2");
+    assert.equal(
+      plain(visibleConfirmation.title),
+      direction ? "2 ثبت حذف شود؟" : "Delete 2 tallies?",
+    );
+    assert.ok(
+      visibleConfirmation.description.endsWith(
+        editWords(direction ? "fa" : "en").editText("canUndo"),
+      ),
+      `the question says that they can come back: ${visibleConfirmation.description}`,
+    );
     const confirm = visibleConfirmation.onConfirm;
+    const pendingBalance = deferred<string | null>();
+    noteReadGate = pendingBalance.promise;
     confirm();
     confirm();
     await flush();
+    assert.equal(saidDeleted.length, 0, "no success over the old balance");
+    assert.ok(toolbar(), "selection remains until the new rows arrive");
+    noteReadGate = null;
+    pendingBalance.resolve(null);
+    await flush();
     assert.deepEqual(
-      deletedEntries,
-      ["new-rice", "new-tea"],
-      "double confirmation writes each selected tally once",
-    );
-    assert.deepEqual(
-      deletionScopes,
+      deletedTogether,
       [
-        { vaultId: "vault", accountId: "account" },
-        { vaultId: "vault", accountId: "account" },
+        {
+          ids: ["new-rice", "new-tea"],
+          personId: "person",
+          scope: { vaultId: "vault", accountId: "account" },
+        },
       ],
-      "each write carries the selection's captured account and vault",
+      "double confirmation deletes the selected tallies once, together",
     );
+    assert.deepEqual(deletedEntries, [], "nothing is deleted a second time one by one");
     assert.equal(toolbar(), undefined);
+    assert.deepEqual(
+      tallies()
+        .filter((row) => row.props.deleted)
+        .map((row) => row.props.entry.id),
+      ["new-rice", "new-tea"],
+      "both keep their place, struck through",
+    );
+    assert.equal(saidDeleted.length, 1, "one message for all of them");
+    assert.ok(saidDeleted[0].undo, "with one Undo");
     const closingConfirmation = nodes(tree).find(
-      (node) =>
-        node.type === "ConfirmDialog" &&
-        node.props.title.startsWith("selection.deleteTalliesTitle"),
+      (node) => node.type === "ConfirmDialog" && node.props.guarded,
     )!;
     assert.equal(closingConfirmation.props.visible, false);
     assert.equal(
@@ -1504,6 +1838,22 @@ async function tallySelectionTests() {
   start();
   await flush();
   await chooseAll();
+  // Together means all or none.
+  deleteTogetherImpl = async () => ({ ok: false, reason: "changed" });
+  await askDelete();
+  dialog().props.onConfirm();
+  await flush();
+  assert.equal(toolbar().props.count, 2, "a refused deletion keeps the whole selection");
+  assert.equal(tallies().some((row) => row.props.deleted), false, "and strikes nothing through");
+  assert.equal(saidDeleted.length, 0, "and never says deleted");
+  assert.equal(toasts.at(-1)?.[0], "selection.partialFailure:2");
+
+  fixture();
+  withPhotos();
+  await flush();
+  start();
+  await flush();
+  await chooseAll();
   deleteEntryImpl = async (id) => {
     if (id === "new-tea") throw new Error("synthetic failure");
   };
@@ -1513,6 +1863,7 @@ async function tallySelectionTests() {
   assert.equal(toolbar().props.count, 1, "successful rows leave selection after a partial failure");
   assert.equal(tallies().find((row) => row.props.entry.id === "new-tea")?.props.selected, true);
   assert.ok(toasts.some((toast) => toast[0].startsWith("selection.partialFailure")));
+  assert.equal(saidDeleted.at(-1)?.undo, null, "no Undo is promised where there is none");
   deleteEntryImpl = async () => {};
   await askDelete();
   dialog().props.onConfirm();
@@ -1524,6 +1875,7 @@ async function tallySelectionTests() {
   );
 
   fixture();
+  withPhotos();
   await flush();
   start();
   await flush();
@@ -1590,9 +1942,9 @@ async function tallySelectionTests() {
   await flush();
   await chooseAll();
   let finishSearchDelete!: () => void;
-  deleteEntryImpl = () =>
+  deleteTogetherImpl = () =>
     new Promise((resolve) => {
-      finishSearchDelete = resolve;
+      finishSearchDelete = () => resolve(null);
     });
   await askDelete();
   dialog().props.onConfirm();
@@ -1616,7 +1968,10 @@ async function tallySelectionTests() {
   finishSearchDelete();
   await flush();
   assert.equal(toolbar(), undefined);
-  assert.deepEqual(deletedEntries, ["new-tea"]);
+  assert.deepEqual(
+    deletedTogether.map(({ ids }) => ids),
+    [["new-tea"]],
+  );
   fixture();
   await flush();
   query("tea");
@@ -1644,7 +1999,7 @@ async function tallySelectionTests() {
   await flush();
   staleConfirmation.onConfirm();
   await flush();
-  assert.deepEqual(deletedEntries, [], "A closed confirmation cannot delete a new selection");
+  assert.deepEqual(deletedTogether, [], "A closed confirmation cannot delete a new selection");
   params = { id: "another-person" };
   dirty = true;
   await flush();
@@ -1664,13 +2019,376 @@ async function tallySelectionTests() {
   );
 }
 
+/** Edit and Delete on the page: right on the first frame, and nothing moves after it. */
+async function tallyButtonsTests() {
+  const row = (id: string) => tallies().find((node) => node.props.entry.id === id)!;
+  const moneyButtons = () => words(tree).includes("person.action.iGave");
+  const shown = () => ({
+    rows: tallies().map((node) => ({
+      id: node.props.entry.id,
+      buttons: offered(node),
+      photos: node.props.facts?.photos,
+      open: node.props.openRequestKey,
+      left: node.props.leftMinor,
+    })),
+    hint: !!find("TallyHint"),
+    header: words(byTestId("customer-header")),
+    money: moneyButtons(),
+    search: !!find("TextInput"),
+  });
+  /** Every frame that has tallies on it says the same as the last one. */
+  const steady = async (because: string) => {
+    const drawn: string[] = [];
+    onFrame = () => {
+      if (tallies().length) drawn.push(JSON.stringify(shown()));
+    };
+    await flush();
+    onFrame = null;
+    assert.ok(drawn.length > 0, because);
+    assert.deepEqual([...new Set(drawn)], [drawn.at(-1)], because);
+  };
+  const shared = (mode: string, by: "a" | "b", more: any = {}) => ({
+    tab_id: "tab",
+    seq: 1,
+    rev: 3,
+    status: "recorded",
+    kind: "entry",
+    by: by === "a" ? "me" : "them",
+    created_by: by,
+    recording_mode: mode,
+    recording_mode_known: 1,
+    ...more,
+  });
+  const plainShared = (mode: string, list: any[]) => {
+    fixture(true);
+    link = { ...link, recording_mode: mode, recording_mode_known: 1 };
+    markers = [];
+    preLink = [];
+    failed = [];
+    entries = list;
+  };
+
+  // The first tally must be visible before the covered page regains focus.
+  fixture();
+  const written = entries.find((item) => item.id === "new-rice")!;
+  entries = [];
+  person = { ...person, balance: 0 };
+  await flush();
+  blur();
+  entries = [written];
+  person = { ...person, balance: written.amount_afn };
+  const recent = require("../recent-entry") as typeof import("../recent-entry");
+  await recent.noteSavedEntry(params.id, written.id, { accountId, vaultId: "another" });
+  await flush();
+  assert.equal(tallies().length, 0, "another kaata cannot refresh the page");
+  justSaved = written.id;
+  const saving = recent.noteSavedEntry(params.id, written.id, { accountId, vaultId });
+  void ledgerRefresh();
+  await flush();
+  await saving;
+  assert.ok(row(written.id)?.props.openRequestKey, "open before refocus");
+  assert.equal(justSaved, written.id, "the covered read leaves the offer for focus");
+  assert.equal(find("CustomerBalanceCarousel")!.props.saved.currency, "AFN");
+  unmount();
+  justSaved = null;
+
+  for (const os of ["android", "ios"] as const)
+    for (const direction of [false, true]) {
+      // The newest tally was just saved. Its row is drawn open, with its number of photos.
+      fixture();
+      platform = os;
+      rtl = direction;
+      factsById.set("new-rice", { ...NO_FACTS, photos: 2 });
+      justSaved = "new-rice";
+      await steady("nothing pops in after the tallies are there");
+      assert.ok(row("new-rice").props.openRequestKey, "the tally that was just saved is open");
+      assert.equal(row("new-tea").props.openRequestKey, undefined, "only that one");
+      assert.deepEqual(offered(row("new-rice")), ["edit", "delete"]);
+      assert.equal(row("new-rice").props.facts.photos, 2);
+      assert.equal(find("TallyHighlight"), undefined, "without a flash");
+      // The hint stands right above the first tally and is decided once.
+      const order = nodes(tree);
+      const hint = order.findIndex((node) => node.type === "TallyHint");
+      const first = order.findIndex((node) => node.type === "EntryRow");
+      assert.ok(hint > 0 && hint < first, "the hint stands above the first tally");
+      hintWanted = false;
+      dirty = true;
+      await flush();
+      assert.ok(find("TallyHint"), "it never leaves while one looks");
+      unmount();
+      dirty = true;
+      await steady("a later visit without the hint");
+      assert.equal(find("TallyHint"), undefined, "and is gone on the next visit");
+      assert.equal(row("new-rice").props.openRequestKey, undefined, "every row is closed again");
+      unmount();
+    }
+
+  // Home hands its row over: name and balance stand on the very first frame.
+  fixture();
+  firstFrame.rememberPerson(person);
+  render();
+  assert.equal(find("LoadingSkeleton")?.props.variant, "list", "only the tallies are still read");
+  assert.ok(words(tree).includes("Synthetic person"));
+  assert.ok(moneyButtons(), "and both money buttons");
+  await flush();
+  unmount();
+  // A second visit has the tallies on its first frame too.
+  firstFrame.rememberPerson(person);
+  dirty = true;
+  render();
+  assert.deepEqual(rowIds(), ["new-rice", "new-tea"], "what the page showed the last time");
+  assert.deepEqual(offered(row("new-tea")), ["edit", "delete"], "with their buttons");
+  await flush();
+  unmount();
+  // Unless the customer changed on Home in the meantime.
+  person = { ...person, balance: 99 };
+  firstFrame.rememberPerson(person);
+  dirty = true;
+  render();
+  assert.deepEqual(rowIds(), [], "an old page never stands under a new amount");
+  await flush();
+  unmount();
+  console.log("PASS: newest tally open, hint, photos and buttons stand from the first frame");
+
+  // A deleted tally keeps its place, says so, and Undo brings it back.
+  for (const direction of [false, true]) {
+    fixture();
+    rtl = direction;
+    deleteTogetherImpl = async () => {
+      person = { ...person, balance: -2 };
+      return null;
+    };
+    await flush();
+    const before = rowIds();
+    press(row("new-tea"), "delete");
+    await flush();
+    assert.ok(question(), "it asks first");
+    question()!.props.onConfirm();
+    await flush();
+    assert.deepEqual(deletedTogether.map(({ ids }) => ids), [["new-tea"]]);
+    assert.deepEqual(rowIds(), before, "the row keeps its place");
+    const gone = row("new-tea");
+    assert.ok(gone.props.deleted?.deletion, "crossed out, with Undo");
+    assert.equal(gone.props.onToggleSelection, undefined, "it can't be selected any more");
+    person = { ...person, balance: 3 };
+    gone.props.onAction(gone.props.entry, { action: "undo" });
+    gone.props.onAction(gone.props.entry, { action: "undo" });
+    await flush();
+    assert.deepEqual(broughtBack, ["group-1"], "one Undo, however often it is tapped");
+    assert.deepEqual(rowIds(), before);
+    assert.equal(row("new-tea").props.deleted, undefined);
+    assert.deepEqual(offered(row("new-tea")), ["edit", "delete"]);
+    // Deleted again, then the page is left and opened: gone, but for as long as Undo works.
+    press(row("new-tea"), "delete");
+    await flush();
+    question()!.props.onConfirm();
+    await flush();
+    openDeletions = [];
+    unmount();
+    dirty = true;
+    await flush();
+    assert.deepEqual(rowIds(), ["new-rice"], "it leaves on the next visit");
+    unmount();
+  }
+  console.log("PASS: a deleted tally keeps its place with Undo and leaves on the next visit");
+
+  // Whoever wrote a tally may change it alone. The other one reads why, in both roles.
+  for (const role of ["a", "b"] as const) {
+    plainShared("notify", [
+      tally("mine", "mine", 5, 400, shared("notify", role, { by: "me", seq: 2 })),
+      tally("theirs", "theirs", 6, 300, shared("notify", role === "a" ? "b" : "a", { by: "them" })),
+    ]);
+    link = { ...link, role };
+    await flush();
+    assert.deepEqual(offered(row("mine")), ["edit", "delete"], `${role}: my own tally`);
+    // Never the other side's. A correction of my own is the way that works.
+    assert.deepEqual(offered(row("theirs")), ["recordCorrection"], `${role}: not theirs`);
+    assert.ok(viewOfRow(row("theirs")).reasons.length > 0, "with the reason");
+    assert.equal(typeof row("mine").props.onToggleSelection, "function");
+    assert.equal(row("theirs").props.onToggleSelection, undefined);
+    row("theirs").props.onAction(row("theirs").props.entry, { action: "delete" });
+    row("theirs").props.onAction(row("theirs").props.entry, { action: "edit" });
+    await flush();
+    assert.equal(question(), undefined, "an old press can't get around it");
+    assert.equal(routes.length, 0);
+    unmount();
+  }
+
+  // Without internet: the tally says that its deletion waits. It never says "deleted".
+  plainShared("notify", [tally("mine", "mine", 5, 400, shared("notify", "a"))]);
+  const direct = removeDirectImpl;
+  removeDirectImpl = async (id) => {
+    entries = entries.map((entry) =>
+      entry.id === id
+        ? {
+            ...entry,
+            tab: {
+              ...entry.tab,
+              direct_change: { action: "remove", request_id: "later", replacement: null },
+            },
+          }
+        : entry,
+    );
+    return { requestId: "later", status: "waiting" };
+  };
+  await flush();
+  press(row("mine"), "delete");
+  await flush();
+  question()!.props.onConfirm();
+  await flush();
+  assert.deepEqual(rowIds(), ["mine"]);
+  assert.equal(row("mine").props.deleted, undefined, "nothing says deleted while it only waits");
+  assert.equal(saidDeleted.length, 0);
+  assert.equal(toasts.length, 0);
+  assert.equal(viewOfRow(row("mine")).pill, "sending", "the row says that it was not sent yet");
+  const [back] = offered(row("mine")).slice(-1);
+  assert.ok(back === "undo" || back === "takeBack", "and it can be taken back");
+  press(row("mine"), back);
+  await flush();
+  assert.deepEqual(
+    sharedActions.map(({ name }) => name),
+    ["removeTallyDirect", "withdrawDirectChange"],
+  );
+  assert.deepEqual(toasts, [], "it went well, so nothing is said on top");
+  removeDirectImpl = direct;
+  unmount();
+  console.log("PASS: own and foreign tallies of a notify account; a deletion that waits says so");
+
+  // A change that was refused stands on the row until it is closed.
+  plainShared("notify", [tally("mine", "mine", 5, 400, shared("notify", "a"))]);
+  factsById.set("mine", {
+    ...NOTHING_HANGS,
+    refused: "entry_settled",
+    refusedDirect: "remove",
+    refusedId: "lost",
+  });
+  await steady("a refusal is there from the first frame");
+  const refused = viewOfRow(row("mine"));
+  assert.ok(refused.reasons.length > 0);
+  assert.equal(refused.close?.action, "close");
+  row("mine").props.onAction(row("mine").props.entry, refused.close);
+  await flush();
+  assert.deepEqual(closedRefusals, ["tab:lost"]);
+  assert.equal(viewOfRow(row("mine")).close ?? null, null, "read once, then gone");
+  assert.deepEqual(offered(row("mine")), ["edit", "delete"]);
+  unmount();
+
+  // Never sent: written once more, or taken off this list.
+  fixture(true);
+  notSentCodes = new Map([["failed-rice", "entry_invalid"]]);
+  await flush();
+  nodes(tree)
+    .find((node) => node.type === "Pressable" && words(node).startsWith("tab.notSent"))!
+    .props.onPress();
+  await flush();
+  const lostRow = () => row("failed-rice");
+  assert.equal(lostRow().props.refusalCode, "entry_invalid");
+  assert.deepEqual(offered(lostRow()), ["recordAgain", "delete"]);
+  press(lostRow(), "recordAgain");
+  assert.equal(routes.at(-1).params.mode, "again");
+  press(lostRow(), "delete");
+  await flush();
+  question()!.props.onConfirm();
+  await flush();
+  assert.deepEqual(dismissedNotSent, ["failed-rice"]);
+  assert.deepEqual(sharedActions, [], "nothing goes to the other side");
+  unmount();
+  console.log("PASS: a refused change and a tally that was never sent");
+
+  // Signed out: one line with Sign in stands where the money buttons were.
+  fixture(true);
+  signedOut = true;
+  await steady("signed out from the first frame");
+  assert.ok(find("SignedOutLine"));
+  assert.equal(moneyButtons(), false, "no button that can't work");
+  for (const node of tallies())
+    assert.deepEqual(
+      offered(node).filter((action) => action !== "signIn"),
+      [],
+      "a shared tally offers signing in and nothing that would fail",
+    );
+  assert.equal(find("SignInHere"), undefined);
+  find("SignedOutLine")!.props.onSignIn();
+  await flush();
+  assert.ok(find("SignInHere"), "without leaving the page");
+  assert.equal(routes.length, 0);
+  unmount();
+
+  // Nobody wrote anything yet: the empty page itself offers Edit and Remove.
+  fixture();
+  entries = [];
+  boundaries = [];
+  settlement = { count: 0, lastSettledAtMs: null };
+  person = { ...person, balance: 0 };
+  await flush();
+  const empty = find("EmptyCustomer")!;
+  assert.equal(empty.props.removable, true);
+  assert.equal(find("TallyHint"), undefined, "nothing to tap yet");
+  empty.props.onEdit();
+  assert.equal(routes.at(-1).pathname, "/person/[id]/edit");
+  canAmend = false;
+  unmount();
+  dirty = true;
+  await flush();
+  assert.equal(find("EmptyCustomer")!.props.onEdit, undefined, "not for a clerk who may only add");
+  unmount();
+  // The hint would be wrong where only the other side writes, or for a clerk.
+  fixture();
+  canAmend = false;
+  await flush();
+  assert.equal(find("TallyHint"), undefined);
+  unmount();
+  plainShared("notify_one_way", [tally("theirs", "t", 5, 400, shared("notify_one_way", "a", { by: "them" }))]);
+  link = { ...link, role: "b" };
+  await flush();
+  assert.deepEqual(rowIds(), ["theirs"]);
+  assert.equal(find("TallyHint"), undefined, "nothing there can be edited or deleted");
+  unmount();
+  console.log("PASS: signed out, an empty customer and where the hint would be wrong");
+
+  // A long account: what happens to one tally draws one row again, not all of them.
+  fixture();
+  entries = Array.from({ length: 400 }, (_, index) => tally(`t${index}`, "tea", 1, 100_000 - index));
+  boundaries = [];
+  settlement = { count: 0, lastSettledAtMs: null };
+  person = { ...person, balance: 400 };
+  await flush();
+  const propsOf = () => new Map(tallies().map((node) => [node.props.entry.id, node.props]));
+  const earlier = propsOf();
+  assert.ok(earlier.size > 0);
+  let release = () => {};
+  deleteTogetherImpl = () => new Promise((resolve) => (release = () => resolve("changed")));
+  press(row("t3"), "delete");
+  await flush();
+  question()!.props.onConfirm();
+  await flush();
+  const drawnAgain = [...propsOf()].filter(([id, props]) => {
+    const before: any = earlier.get(id);
+    return Object.keys({ ...before, ...props }).some((key) => before[key] !== props[key]);
+  });
+  assert.deepEqual(
+    drawnAgain.map(([id]) => id),
+    ["t3"],
+    "only the tally that is being deleted is drawn again",
+  );
+  assert.equal(row("t3").props.busyAction, "delete");
+  release();
+  await flush();
+  assert.equal(row("t3").props.busyAction, undefined);
+  assert.equal(row("t3").props.deleted, undefined);
+  unmount();
+  console.log("PASS: 400 tallies: one row is drawn again, not all of them");
+}
+
 async function sharedRemovalTests() {
   const prepare = () => {
     fixture(true);
+    rtl = false;
     markers = [];
     boundaries = [];
     settlement = { count: 0, lastSettledAtMs: null };
     link = { ...link, role: "a", recording_mode: "review", recording_mode_known: 1 };
+    person.name = "Ahmad";
     entries = [
       tally("agreed", "Agreed rice", 20, 500, {
         tab_id: "tab",
@@ -1679,12 +2397,14 @@ async function sharedRemovalTests() {
         status: "accepted",
         kind: "entry",
         by: "me",
+        created_by: "a",
         local_pending: false,
         voided: false,
         recording_mode: "review",
         recording_mode_known: 1,
       }),
     ];
+    entries[0].currency = "AFN";
     preLink = [];
     failed = [];
   };
@@ -1710,9 +2430,10 @@ async function sharedRemovalTests() {
     const menu = nodes(tree).find((node) => node.type === "BottomSheet" && node.props.visible)!;
     assert.deepEqual(
       menu.props.actions.map((action: any) => action.label),
-      ["selection.start", "tab.removal.request"],
+      ["Ask to correct", "Ask to delete", "selection.start"],
+      "holding a tally shows its own two buttons once more, and Select",
     );
-    menu.props.actions[0].onPress();
+    menu.props.actions[2].onPress();
     await flush();
     const toolbar = find("SelectionToolbar")!;
     assert.equal(toolbar.props.count, 1);
@@ -1752,19 +2473,21 @@ async function sharedRemovalTests() {
     await flush();
     assert.equal(
       row().props.openRequestKey,
-      "removal-notice",
+      "person:agreed:removal-notice",
       "incoming notices open the exact row",
     );
-    assert.equal(row().props.onRequestRemoval, undefined);
-    row().props[action === "approve" ? "onApproveRemoval" : "onDeclineRemoval"](row().props.entry);
+    assert.deepEqual(offered(row()), ["keep", "yesDelete"], "a request is answered, not repeated");
+    press(row(), action === "approve" ? "yesDelete" : "keep");
     await flush();
-    assert.equal(confirmation().props.title, `tab.removal.${action}Title`);
-    assert.equal(removalCalls.length, 0);
-    confirmation().props.onConfirm();
-    await flush();
+    if (action === "approve") {
+      assert.equal(removalCalls.length, 0, "saying yes to a deletion asks once more");
+      assert.equal(question()!.props.destructive, true);
+      question()!.props.onConfirm();
+      await flush();
+    } else assert.equal(question(), undefined, "keeping it changes nothing, so nothing is asked");
+    assert.equal(removalCalls.length, 1);
     assert.equal(removalCalls[0].action, action);
     assert.equal(removalCalls[0].requestId, "pending-request", "decisions name the exact request");
-    assert.equal(removalCalls[0].rev, undefined);
     assert.deepEqual(deletedEntries, []);
   }
   prepare();
@@ -1772,13 +2495,15 @@ async function sharedRemovalTests() {
   removalImpl = async () => {
     throw new Error("response lost");
   };
-  row().props.onRequestRemoval(row().props.entry);
+  press(row(), "askDelete");
   await flush();
-  confirmation().props.onConfirm();
+  assert.equal(plain(question()!.props.title), "Ask Ahmad to delete 20 AFN?");
+  question()!.props.onConfirm();
   await flush();
-  row().props.onRequestRemoval(row().props.entry);
+  assert.equal(toasts.at(-1)?.[1], "error", "a lost answer is never called sent");
+  press(row(), "askDelete");
   await flush();
-  confirmation().props.onConfirm();
+  question()!.props.onConfirm();
   await flush();
   assert.equal(removalCalls.length, 2);
   assert.equal(
@@ -1798,20 +2523,22 @@ async function sharedRemovalTests() {
     throw Object.assign(new dummyError("Credit limit"), { code: "credit_limit_exceeded" });
   };
   await flush();
-  row().props.onApproveRemoval(row().props.entry);
+  press(row(), "yesDelete");
   await flush();
-  confirmation().props.onConfirm();
+  question()!.props.onConfirm();
   await flush();
-  assert.ok(
-    toasts.some((toast) => toast[0] === "credit.refusedChange"),
+  assert.equal(
+    plain(toasts.at(-1)![0]),
+    plain(editWords("en").editText("overLimit", { name: "Ahmad" })),
     "single-approval credit denial explains the existing limit restriction",
   );
+  assert.equal(row().props.deleted, undefined, "and nothing is struck through");
   for (const restriction of ["role", "account", "blur"] as const) {
     prepare();
     await flush();
-    row().props.onRequestRemoval(row().props.entry);
+    press(row(), "askDelete");
     await flush();
-    const confirm = confirmation().props.onConfirm;
+    const confirm = question()!.props.onConfirm;
     if (restriction === "role") canAmend = false;
     if (restriction === "account") {
       accountId = "other-account";
@@ -1833,19 +2560,23 @@ async function sharedRemovalTests() {
     removal_request_id: "my-request",
   };
   await flush();
-  assert.equal(
-    row().props.onApproveRemoval,
-    undefined,
-    "requesters cannot approve their own removal",
+  assert.deepEqual(
+    offered(row()),
+    ["takeBack"],
+    "requesters cannot approve their own removal, only take it back",
   );
-  assert.equal(row().props.onDeclineRemoval, undefined);
-  assert.equal(row().props.onRequestRemoval, undefined);
+  press(row(), "takeBack");
+  await flush();
+  assert.deepEqual(
+    sharedActions.map(({ name, entryId }) => [name, entryId]),
+    [["withdrawProposal", "agreed"]],
+  );
   link = { ...link, closed_at: 900 };
   await ledgerRefresh();
   await flush();
-  assert.equal(
-    row().props.showRemovalStatus,
-    false,
+  assert.deepEqual(
+    offered(row()).filter((action) => action !== "recordCorrection"),
+    [],
     "closed history does not demand an unavailable approval",
   );
 
@@ -1870,22 +2601,22 @@ async function sharedRemovalTests() {
   assert.deepEqual(
     mixed.props.actions.map((action: any) => [action.key, action.label]),
     [
-      ["delete", "selection.delete (1)"],
+      ["delete", "Delete (1)"],
       ["request-removal", "tab.removal.requestCount:1"],
     ],
   );
   mixed.props.actions.find((action: any) => action.key === "delete").onPress();
   await flush();
-  nodes(tree)
-    .find(
-      (node) =>
-        node.type === "ConfirmDialog" &&
-        node.props.visible &&
-        node.props.title.startsWith("selection.deleteTalliesTitle"),
-    )!
-    .props.onConfirm();
+  assert.ok(
+    plain(question()!.props.description).includes("1 of them can’t be deleted here and stay."),
+    question()!.props.description,
+  );
+  question()!.props.onConfirm();
   await flush();
-  assert.deepEqual(deletedEntries, ["private-usd"]);
+  assert.deepEqual(
+    deletedTogether.map(({ ids }) => ids),
+    [["private-usd"]],
+  );
   assert.equal(removalCalls.length, 0);
   mixed = find("SelectionToolbar")!;
   assert.equal(mixed.props.count, 1, "private deletion preserves the shared selection");
@@ -1990,13 +2721,22 @@ async function inlineSearchScopeTests() {
   entries[0].transfer_id = "paired";
   await flush();
   const paired = tallies().find((row) => row.props.entry.id === "new-rice")!;
-  assert.equal(paired.props.onLongPress, undefined, "Transfer halves have no edit/delete sheet");
+  assert.deepEqual(offered(paired), ["undoTransfer"], "Transfer halves are never edited or deleted alone");
   assert.equal(paired.props.onToggleSelection, undefined, "Bulk deletion excludes transfer halves");
   fixture();
   entries[0].hawala_id = "hawala";
+  factsById.set("new-rice", {
+    ...NOTHING_HANGS,
+    source: { kind: "hawala", id: "hawala", number: null },
+  });
   await flush();
   const hawala = tallies().find((row) => row.props.entry.id === "new-rice")!;
-  assert.equal(hawala.props.onLongPress, undefined, "No edits on a single-account hawala");
+  assert.deepEqual(offered(hawala), ["openHawala"], "A hawala is changed where it was written");
+  press(hawala, "openHawala");
+  assert.deepEqual(routes.at(-1), {
+    pathname: "/hawala",
+    params: { id: "hawala", vault: "vault", account: "account" },
+  });
   assert.equal(hawala.props.onToggleSelection, undefined, "Bulk deletion excludes hawalas");
   convertBalance().onPress();
   assert.deepEqual(routes.at(-1), {
@@ -2066,11 +2806,14 @@ async function sharedClosureReviewTests() {
     boundaries = [];
     settlement = { count: 0, lastSettledAtMs: null };
     link = { ...link, closed_at: 10_000, closed_reason: reason };
+    let seq = 0;
     const meta = (by: string, status = "pending") => ({
       tab_id: link.tab_id,
-      seq: 1,
+      seq: ++seq,
+      rev: seq,
       kind: "entry",
       by,
+      created_by: by === "me" ? "a" : "b",
       status,
       voided: false,
     });
@@ -2089,12 +2832,19 @@ async function sharedClosureReviewTests() {
       assert.equal(watched.get("tab"), 1, `${os}: closed history keeps live sync while focused`);
       const incoming = entryRow("incoming");
       const mine = entryRow("mine");
-      assert.equal(typeof incoming.props.onAccept, "function");
-      assert.equal(typeof incoming.props.onReject, "function");
-      assert.equal(typeof mine.props.onCancel, "function");
-      await incoming.props.onAccept(incoming.props.entry);
-      await incoming.props.onReject(incoming.props.entry);
-      await mine.props.onCancel(mine.props.entry);
+      assert.deepEqual(offered(incoming), ["accept", "reject"]);
+      press(incoming, "accept");
+      press(incoming, "reject");
+      await flush();
+      assert.equal(sharedActions.length, 1, "a double tap on both answers sends one of them");
+      press(entryRow("incoming"), "reject");
+      await flush();
+      // My own tally that nobody has answered leaves without asking them.
+      press(mine, "delete");
+      await flush();
+      assert.equal(sharedActions.length, 2, "deleting asks once");
+      question()!.props.onConfirm();
+      await flush();
       assert.deepEqual(
         sharedActions.map(({ name, link: target, entryId }) => [
           name,
@@ -2105,19 +2855,24 @@ async function sharedClosureReviewTests() {
         [
           ["acceptEntry", "tab", 10_000, "incoming"],
           ["disputeEntry", "tab", 10_000, "incoming"],
-          ["voidEntry", "tab", 10_000, "mine"],
+          ["removeTallyDirect", "tab", 10_000, "mine"],
         ],
         "the screen dispatches final decisions without reopening sharing",
       );
       sharedActions.length = 0;
+      assert.equal(entryRow("mine").props.deleted?.again, true, "and it keeps its place");
       for (const id of ["accepted", "rejected", "incoming"]) {
         const row = entryRow(id);
-        await row.props.onCancel(row.props.entry);
+        assert.ok(!offered(row).includes("delete") && !offered(row).includes("edit"), id);
+        // A button of the past, pressed after all.
+        row.props.onAction(row.props.entry, { action: "delete" });
+        await flush();
+        assert.equal(question(), undefined);
       }
       assert.deepEqual(
         sharedActions,
         [],
-        "reviewed tallies and another party's tally cannot be cancelled",
+        "reviewed tallies and another party's tally cannot be deleted without asking",
       );
       blur();
       assert.equal(watched.get("tab"), 0);
@@ -2132,9 +2887,10 @@ async function sharedClosureReviewTests() {
   tabLinksById.set(old.tab_id, old);
   entries[0].tab.tab_id = old.tab_id;
   await flush();
-  const historical = entryRow("incoming");
-  await historical.props.onAccept(historical.props.entry);
-  await historical.props.onReject(historical.props.entry);
+  press(entryRow("incoming"), "accept");
+  await flush();
+  press(entryRow("incoming"), "reject");
+  await flush();
   assert.deepEqual(
     sharedActions.map(({ link: target }) => target.tab_id),
     ["old-period", "old-period"],
@@ -2144,8 +2900,8 @@ async function sharedClosureReviewTests() {
   prepareClosed(null);
   delete entries[0].tab.tab_id;
   await flush();
-  const legacy = entryRow("incoming");
-  await legacy.props.onAccept(legacy.props.entry);
+  press(entryRow("incoming"), "accept");
+  await flush();
   assert.equal(
     sharedActions[0]?.link.tab_id,
     "tab",
@@ -2167,9 +2923,10 @@ async function sharedClosureReviewTests() {
             : { relationship_id: "other-person" }),
         });
       await flush();
-      const incoming = entryRow("incoming");
-      await incoming.props.onAccept(incoming.props.entry);
-      await incoming.props.onReject(incoming.props.entry);
+      press(entryRow("incoming"), "accept");
+      await flush();
+      press(entryRow("incoming"), "reject");
+      await flush();
       assert.deepEqual(
         sharedActions,
         [],
@@ -2186,12 +2943,11 @@ async function sharedClosureReviewTests() {
       tabLinkReadGate = new Promise((resolve) => {
         release = resolve;
       });
-      const reviewing = incoming.props.onAccept(incoming.props.entry);
+      press(incoming, "accept");
       if (depart === "account") accountId = "another-account";
       else if (depart === "vault") vaultId = "another-vault";
       else blur();
       release(target);
-      await reviewing;
       await flush();
       assert.deepEqual(
         sharedActions,
@@ -2294,7 +3050,7 @@ async function whatsappEditorTests() {
     billLinksEnabled = links;
     billMessages = { ps: "سلام {name}", en: "Hello {name}" };
     await flush();
-    pingButton().props.onPress();
+    sendBill();
     await flush();
     const share = shares[0];
     assert.equal(share.args[3], "ps", "a saved customer language takes precedence over ask");
@@ -2317,7 +3073,7 @@ async function whatsappEditorTests() {
     preference = "fa";
     billMessages = { fa: "سلام {name}", en: "Hello {name}" };
     await flush();
-    pingButton().props.onPress();
+    sendBill();
     await flush();
     const share = shares[0];
     assert.equal(share.args[6].messageTemplate, billMessages.fa);
@@ -2359,7 +3115,7 @@ async function whatsappEditorTests() {
   }
   fixture();
   await flush();
-  pingButton().props.onPress();
+  sendBill();
   await flush();
   const share = shares[0];
   const message = share.args[6].editMessage("Hi");
@@ -2371,7 +3127,7 @@ async function whatsappEditorTests() {
   assert.equal(await share.args[6].billMedia(), null, "the sender can exclude files");
   share.resolve(true);
   await flush();
-  pingButton().props.onPress();
+  sendBill();
   await flush();
   shares[1].reject(new mocks["../../lib/share"].BillMediaShareError());
   await flush();
@@ -2393,7 +3149,7 @@ async function billLinkPreferenceTests() {
     [],
     "Loading a customer does not cache the send-time preference",
   );
-  pingButton().props.onPress();
+  sendBill();
   await flush();
   assert.equal(
     shares.length,
@@ -2409,7 +3165,7 @@ async function billLinkPreferenceTests() {
     },
   });
   billLinksEnabled = false;
-  pingButton().props.onPress();
+  sendBill();
   await flush();
   assert.equal(
     shares.length,
@@ -2429,7 +3185,7 @@ async function billLinkPreferenceTests() {
   person = { ...person, tab_unsynced: 1 };
   await ledgerRefresh();
   await flush();
-  pingButton().props.onPress();
+  sendBill();
   await flush();
   assert.equal(
     shares.length,
@@ -2456,7 +3212,7 @@ async function billLinkPreferenceTests() {
   query("no matching tally");
   dateControl().props.onChange(dateRangeBetween(Date.UTC(2026, 9, 26), Date.UTC(2026, 9, 26)));
   await flush();
-  pingButton().props.onPress();
+  sendBill();
   await flush();
   assert.deepEqual(
     shares[0].args[2],
@@ -2476,7 +3232,7 @@ async function billLinkPreferenceTests() {
   await flush();
   const pendingSetting = deferred<boolean>();
   billLinksReadGate = pendingSetting.promise;
-  const firstTap = pingButton().props.onPress;
+  const firstTap = chooseBill();
   firstTap();
   firstTap();
   await flush();
@@ -2494,7 +3250,7 @@ async function billLinkPreferenceTests() {
   assert.equal(shares[0].args[6].includeBillLink, false);
   shares[0].resolve(true);
   await flush();
-  pingButton().props.onPress();
+  sendBill();
   await flush();
   assert.equal(
     billLinksReads.length,
@@ -2510,7 +3266,7 @@ async function billLinkPreferenceTests() {
   await flush();
   const failedSetting = deferred<boolean>();
   billLinksReadGate = failedSetting.promise;
-  pingButton().props.onPress();
+  sendBill();
   failedSetting.reject(Error("Synthetic preference read failure"));
   await flush();
   assert.equal(shares.length, 0, "A failed preference read cannot silently publish a bill link");
@@ -2518,7 +3274,7 @@ async function billLinkPreferenceTests() {
   assert.equal(pingButton().props.accessibilityState.busy, false);
   billLinksReadGate = null;
   billLinksEnabled = false;
-  pingButton().props.onPress();
+  sendBill();
   await flush();
   assert.equal(
     shares[0].args[6].includeBillLink,
@@ -2532,7 +3288,7 @@ async function billLinkPreferenceTests() {
   fixture();
   preference = "ask";
   await flush();
-  pingButton().props.onPress();
+  sendBill();
   await flush();
   const picker = find("OptionSheet")!;
   assert.equal(picker.props.visible, true);
@@ -2556,7 +3312,7 @@ async function billLinkPreferenceTests() {
     await flush();
     const pending = deferred<boolean>();
     billLinksReadGate = pending.promise;
-    const retainedTap = pingButton().props.onPress;
+    const retainedTap = chooseBill();
     retainedTap();
     await flush();
     assert.deepEqual(billLinksReads, [{ vault: "vault", account: "account" }]);
@@ -2641,7 +3397,7 @@ async function singleCurrencyBalanceTests() {
     assert.equal(flattenStyle(amount.props.style).direction, "ltr");
     assert.equal(words(byId("customer-balance-value-USD")), "amount:9999999999.99");
     assert.equal(words(byId("customer-balance-symbol-USD")), "$");
-    assert.equal(amount.props.accessibilityLabel, "USD amount:9999999999.99");
+    assert.equal(amount.props.accessibilityLabel, "amount:9999999999.99 USD");
     assert.equal(amount.props.accessible, true);
     assert.equal(materialTone("USD"), "pay");
     for (const scale of [1.5, 2, 3]) {
@@ -2669,6 +3425,11 @@ async function singleCurrencyBalanceTests() {
   settlement = { count: 0, lastSettledAtMs: null };
   await flush();
   assert.equal(byId("customer-balance-header-ZZZ"), undefined);
+  find("OverflowMenu")!.props.actions.find((a: any) => a.icon === "sync-outline").onPress();
+  await flush();
+  assert.equal(find("LiveLinkSheet")!.props.open, "link");
+  assert.equal(find("LiveLinkSheet")!.props.target.relationshipId, "relationship",
+    "The owner can stop a link even after the last tally is gone");
   assert.equal(materialTone("ZZZ"), "neutral");
   assert.equal(
     byId("customer-balance-status-ZZZ"),
@@ -2752,7 +3513,7 @@ async function singleCurrencyBalanceTests() {
   assert.ok(declinedManagement);
   assert.deepEqual(
     declinedManagement.props.actions.map((action: { label: string }) => action.label),
-    ["tab.invite.private"],
+    ["Take back invitation"],
     "the old invitation can be cleared but cannot be resent or regenerated",
   );
   assert.equal(words(byId("customer-balance-value-AFN")), beforeJoinMoney);
@@ -2985,12 +3746,11 @@ async function aggregateCurrencyBalanceTests() {
       assert.equal(amounts().length, 1);
       assert.ok(words(byId("customer-balance-pending-USD")).includes("USD"));
       const pendingRow = tallies().find((node) => node.props.entry.id === "USD-gave-3")!;
-      assert.equal(
-        typeof pendingRow.props.onAccept,
-        "function",
+      assert.deepEqual(
+        offered(pendingRow),
+        ["accept", "reject"],
         "zero-net USD review remains actionable",
       );
-      assert.equal(typeof pendingRow.props.onReject, "function");
       afn.balance = 5;
       await ledgerRefresh();
       await flush();
@@ -3273,16 +4033,19 @@ async function relinkedSettlementHistoryTests() {
       scopedMarkers = [sourceMarker];
       entries = [
         ...oldRows,
-        { ...zeroOpening, tab: { ...zeroOpening.tab, tab_id: link.tab_id, status: "pending" } },
+        {
+          ...zeroOpening,
+          tab: { ...zeroOpening.tab, tab_id: link.tab_id, status: "pending", by: "them" },
+        },
       ];
       person.tab_pending_count = 1;
       await ledgerRefresh();
       await flush();
       assert.equal(check(), undefined);
       assert.ok(rowIds().includes("zero-handover"), "a pending zero opening stays visible");
-      assert.equal(
-        typeof tallies().find((node) => node.props.entry.id === "zero-handover")!.props.onAccept,
-        "function",
+      assert.deepEqual(
+        offered(tallies().find((node) => node.props.entry.id === "zero-handover")!),
+        ["accept", "reject"],
       );
       person.tab_pending_count = 0;
       entries = oldRows.map((entry) => ({ ...entry, tab: { ...entry.tab, voided: true } }));
@@ -3417,7 +4180,7 @@ async function unjoinedInvitationLedgerTests() {
     }
     keepPrivate()!.props.onPress();
     await flush();
-    assert.equal(confirmation()!.props.confirmLabel, "tab.invite.private");
+    assert.equal(confirmation()!.props.confirmLabel, "Take back invitation");
     confirmation()!.props.onCancel();
     await flush();
     assert.equal(sharedActions.length, 0, "Backing out of confirmation keeps the invitation");
@@ -3485,9 +4248,10 @@ async function unjoinedInvitationLedgerTests() {
     assert.equal(balanceValue(), "amount:3");
     assert.equal(words(tree).includes("tab.beforeLinking"), false);
     assert.equal(words(tree).includes("tab.balance.confirmed"), false);
-    assert.equal(
-      typeof tallies().find((row) => row.props.entry.id === "new-tea")?.props.onLongPress,
-      closedAt == null ? "undefined" : "function",
+    const original = () => tallies().find((row) => row.props.entry.id === "new-tea")!;
+    assert.deepEqual(
+      offered(original()),
+      closedAt == null ? ["recordCorrection"] : ["edit", "delete"],
       "private originals stay immutable during an invitation and become editable after cancellation",
     );
     assert.equal(
@@ -3505,9 +4269,9 @@ async function unjoinedInvitationLedgerTests() {
         "unacknowledged closure keeps its complete source visible",
       );
       assert.equal(balanceValue(), "amount:3");
-      assert.equal(
-        tallies().find((row) => row.props.entry.id === "new-tea")?.props.onLongPress,
-        undefined,
+      assert.deepEqual(
+        offered(original()),
+        ["recordCorrection"],
         "an optimistic close cannot unlock individual edits before its server acknowledgement",
       );
       assert.equal(
@@ -3520,9 +4284,9 @@ async function unjoinedInvitationLedgerTests() {
       person.tab_close_pending = 0;
       await ledgerRefresh();
       await flush();
-      assert.equal(
-        typeof tallies().find((row) => row.props.entry.id === "new-tea")?.props.onLongPress,
-        "function",
+      assert.deepEqual(
+        offered(original()),
+        ["edit", "delete"],
         "confirmed unused cancellation unlocks individual edits",
       );
     }
@@ -3540,9 +4304,10 @@ async function unjoinedInvitationLedgerTests() {
       ["new-rice", "settled-line", "old-rice"],
       "search retains the dated private settlement line while waiting and after cancellation",
     );
-    assert.equal(
-      tallies().find((row) => row.props.entry.id === "old-rice")?.props.onLongPress,
-      undefined,
+    assert.deepEqual(
+      offered(tallies().find((row) => row.props.entry.id === "old-rice")!),
+      ["recordCorrection"],
+      "a settled original can't be edited or deleted",
     );
     assert.equal(
       JSON.stringify(entries),
@@ -3640,6 +4405,8 @@ async function unjoinedInvitationLedgerTests() {
 
   fixture(true);
   const retainedShared = { ...link, tab_id: "retained-shared", closed_at: 1000 };
+  tabLinksById.set(retainedShared.tab_id, retainedShared);
+  for (const entry of entries) entry.tab.tab_id = retainedShared.tab_id;
   link = untouchedInvite();
   person.balance = 0;
   currencyPeriods.set("AFN", { tab: link, financialTab: retainedShared });
@@ -3651,8 +4418,8 @@ async function unjoinedInvitationLedgerTests() {
   );
   assert.equal(watched.get("retained-shared"), 1);
   assert.equal(watched.get("unused-invitation"), 1);
-  const incoming = tallies().find((row) => row.props.entry.id === "new-tea")!;
-  await incoming.props.onAccept(incoming.props.entry);
+  press(tallies().find((row) => row.props.entry.id === "new-tea")!, "accept");
+  await flush();
   assert.equal(
     sharedActions[0]?.link.tab_id,
     "retained-shared",
@@ -3682,9 +4449,11 @@ async function oneWayAccountUITests() {
         tally("gave", "ordinary tally", 10, 400, {
           tab_id: link.tab_id,
           seq: 1,
+          rev: 1,
           status: "recorded",
           kind: "entry",
-          by: "me",
+          by: role === "a" ? "me" : "them",
+          created_by: "a",
           recording_mode: "notify_one_way",
         }),
         tally(
@@ -3695,9 +4464,11 @@ async function oneWayAccountUITests() {
           {
             tab_id: link.tab_id,
             seq: 2,
+            rev: 2,
             status: "recorded",
             kind: "entry",
-            by: "them",
+            by: role === "a" ? "me" : "them",
+            created_by: "a",
             recording_mode: "notify_one_way",
           },
           "payment",
@@ -3735,9 +4506,16 @@ async function oneWayAccountUITests() {
         nodes(tree).some((node) => node.props.accessibilityLabel?.startsWith("person.settle.row")),
         role === "a",
       );
+      assert.equal(tallies().length, 2);
       for (const row of tallies()) {
-        assert.equal(typeof row.props.onCancel, role === "a" ? "function" : "undefined");
-        assert.equal(typeof row.props.onAccept, role === "a" ? "function" : "undefined");
+        assert.deepEqual(
+          offered(row),
+          role === "a" ? ["edit", "delete"] : [],
+          "only the side that writes the account may change it",
+        );
+        assert.equal(typeof row.props.onToggleSelection, role === "a" ? "function" : "undefined");
+        if (role === "b")
+          assert.ok(viewOfRow(row).reasons.length > 0, "the other side reads why it can't");
       }
       assert.ok(find("TextInput"), "view-only recipients keep search");
       const actions = find("OverflowMenu")!.props.actions;
@@ -3845,11 +4623,14 @@ async function settledTallyHistoryTests() {
     assert.equal(historyToggle().props.expanded, false);
     await toggleHistory();
     assert.deepEqual(historyRowIds("current"), originalIds);
-    assert.equal(
-      tallies().find((row) => row.props.entry.id === "old-rice")?.props.onLongPress,
-      undefined,
-      "expanded settled history retains its read-only action guard",
+    const settledRow = tallies().find((row) => row.props.entry.id === "old-rice")!;
+    assert.equal(settledRow.props.settled, 200, "a settled tally knows the day it was settled");
+    assert.deepEqual(
+      offered(settledRow),
+      ["recordCorrection"],
+      "expanded settled history can't be edited or deleted, and says what works instead",
     );
+    assert.equal(settledRow.props.onToggleSelection, undefined, "or selected");
     const heldToggle = historyToggle().props.onToggle;
     find("OverflowMenu")!
       .props.actions.find((action: any) => action.label === "selection.start")
@@ -4274,11 +5055,7 @@ async function customerHeaderIdentityTests() {
       1,
       "The customer name appears once, in the fixed navigation bar",
     );
-    assert.equal(
-      nodes(tree).some((node) => node.type === "Text" && words(node).includes(person.phone)),
-      false,
-      "The customer page does not display the saved phone number",
-    );
+    assert.ok(!words(header).includes(person.phone), "The phone number is not in the title");
     const scrolling = nodes(tree).find((node) => node.type === "ScrollView")!;
     assert.ok(!nodes(scrolling).includes(name), "Scrolling tallies leaves the name in navigation");
     return { back, actions, header };
@@ -4295,9 +5072,18 @@ async function customerHeaderIdentityTests() {
       assertHeader(98);
       assert.ok(nodes(byTestId("customer-header-actions")).includes(pingButton()));
       assert.ok(nodes(byTestId("customer-header-actions")).includes(find("OverflowMenu")!));
-      const metadata = byTestId("customer-metadata")!;
-      assert.ok(words(metadata).includes("Family"), "Groups remain visible below navigation");
-      assert.ok(!words(metadata).includes(person.name), "Groups no longer duplicate the title");
+      // Right under the name: how to reach them, their groups, and Edit or remove.
+      const line = byTestId("customer-line")!;
+      assert.ok(nodes(find("ScrollView")).includes(line));
+      assert.ok(words(line).startsWith(`${person.phone} · Family`), words(line));
+      assert.ok(!words(line).includes(person.name), "Groups no longer duplicate the title");
+      assert.ok(flattenStyle(line.props.style).minHeight >= 44);
+      assert.equal(flattenStyle(line.props.style).flexDirection, direction ? "row-reverse" : "row");
+      const editButton = byTestId("customer-edit")!;
+      assert.equal(words(editButton), direction ? "ویرایش یا حذف" : "Edit or remove");
+      assert.ok(flattenStyle(editButton.props.style({ pressed: false })).minHeight >= 44);
+      editButton.props.onPress();
+      assert.deepEqual(routes.pop(), { pathname: "/person/[id]/edit", params: { id: "person" } });
       find("OverflowMenu")!
         .props.actions.find((action: any) => action.label === "selection.start")
         .onPress();
@@ -4347,6 +5133,12 @@ async function customerHeaderIdentityTests() {
   const hasWhatsAppMenuAction = () =>
     find("OverflowMenu")!.props.actions.some((action: any) => action.icon === "logo-whatsapp");
   assert.equal(hasWhatsAppMenuAction(), false, "Joined accounts also hide the menu fallback");
+  find("OverflowMenu")!.props.actions.find((a: any) => a.icon === "sync-outline").onPress();
+  await flush();
+  const live = find("LiveLinkSheet")!.props;
+  assert.equal(live.open, "link", "A joined account without a phone can manage the link");
+  assert.equal(live.target.relationshipId, "relationship");
+  live.onDismiss();
   link.other_joined_at = null;
   await ledgerRefresh();
   await flush();
@@ -4427,17 +5219,17 @@ async function groupedSharingUITests() {
     assert.deepEqual(find("LinkAccountDialog")!.props.currencies, ["AFN", "USD"]);
     find("LinkAccountDialog")!.props.onDismiss();
     await flush();
-    management.props.actions.find((action: any) => action.label === "tab.unlink").onPress();
-    await flush();
-    const close = nodes(tree).find(
-      (node) =>
-        node.type === "ConfirmDialog" &&
-        node.props.visible &&
-        node.props.title === "tab.unlink.title",
-    )!;
-    assert.ok(close.props.description.includes("AFN · USD"));
-    assert.ok(close.props.description.includes("tab.group.unlinkBody"));
-    await close.props.onConfirm();
+    // The sheet asks in its own place. No second question opens over it.
+    const unlink = management.props.actions.find((action: any) => action.label === "tab.unlink");
+    assert.equal(unlink.onPress, undefined, "Unlinking is never one tap");
+    assert.equal(unlink.destructive, true);
+    assert.equal(unlink.step.title, "tab.unlink.title");
+    assert.ok(unlink.step.description.includes("AFN · USD"));
+    assert.ok(unlink.step.description.includes("tab.group.unlinkBody"));
+    assert.equal(unlink.step.actions.length, 1);
+    assert.equal(sharedActions.length, 0, "Reading the question changes nothing");
+    unlink.step.actions[0].onPress();
+    unlink.step.actions[0].onPress();
     await flush();
     assert.equal(
       sharedActions.filter((action) => action.name === "unlinkContact").length,
@@ -4913,8 +5705,14 @@ async function androidTimelineReuseTests() {
   assert.equal(hiddenTea.props.importantForAccessibility, "no-hide-descendants");
   assert.equal(rowEntry("new-tea")?.props.selecting, true);
   assert.equal(rowEntry("new-tea")?.props.selectionDisabled, true);
-  for (const action of ["onLongPress", "onToggleSelection", "onAccept", "onReject", "onCancel"])
+  for (const action of ["onLongPress", "onToggleSelection"])
     assert.equal(rowEntry("new-tea")?.props[action], undefined);
+  assert.ok(offered(rowEntry("new-tea")!).includes("edit"));
+  press(rowEntry("new-tea")!, "edit");
+  press(tea, "delete");
+  await flush();
+  assert.deepEqual(routes, [], "A hidden tally cannot be edited through its retained row");
+  assert.equal(question(), undefined, "or deleted");
   openTea(originalTea);
   await flush();
   assert.equal(openSheet(), undefined, "A retained callback cannot open a hidden tally");
@@ -4992,10 +5790,14 @@ async function androidTimelineReuseTests() {
   fixture(true);
   await flush();
   const incoming = rowEntry("new-tea")!;
-  const accept = incoming.props.onAccept;
+  assert.deepEqual(offered(incoming), ["accept", "reject"]);
+  const accept = async () => {
+    press(incoming, "accept");
+    await flush();
+  };
   query("rice");
   await flush();
-  await accept(incoming.props.entry);
+  await accept();
   assert.deepEqual(
     sharedActions,
     [],
@@ -5006,7 +5808,7 @@ async function androidTimelineReuseTests() {
   canAmend = false;
   dirty = true;
   await flush();
-  await accept(incoming.props.entry);
+  await accept();
   assert.deepEqual(
     sharedActions,
     [],
@@ -5021,7 +5823,7 @@ async function androidTimelineReuseTests() {
   accountId = "account";
   dirty = true;
   await flush();
-  await accept(incoming.props.entry);
+  await accept();
   assert.deepEqual(sharedActions, [], "Account A→B→A does not reactivate an old row lease");
   unmount();
 
@@ -5114,7 +5916,11 @@ async function privateRecordedSettlementTests() {
         "markers keep recording chapters intact while business dates sort within each chapter",
       );
       for (const row of tallies().filter((node) => node.props.entry.id.startsWith("closed-")))
-        assert.equal(row.props.onLongPress, undefined, "old settled records stay read-only");
+        assert.deepEqual(
+          [offered(row), row.props.onToggleSelection],
+          [["recordCorrection"], undefined],
+          "old settled records can't be edited, deleted or selected",
+        );
       find("OverflowMenu")!
         .props.actions.find((action: any) => action.label === "selection.start")
         .onPress();
@@ -5467,8 +6273,11 @@ async function main() {
         ["new-rice", "tally-note", "new-tea"],
       );
       assert.deepEqual(find("TallyFlowSummary")?.props.summary, flowBefore);
-      noteRow.props.onDelete();
-      assert.equal(noteToDelete, "tally-note", "Managers can delete directly from the history row");
+      assert.deepEqual([noteRow.props.canEdit, noteRow.props.canRemove], [true, true]);
+      noteRow.props.onAction(noteRow.props.note, "edit");
+      assert.equal(noteToOpen, "tally-note", "Managers edit a note from its opened row");
+      noteRow.props.onAction(noteRow.props.note, "delete");
+      assert.equal(noteToDelete, "tally-note", "and delete it there too");
       query("delivery");
       await flush();
       assert.ok(find("TallyNoteRow"), "The same history search finds tally notes");
@@ -5496,14 +6305,13 @@ async function main() {
       assert.equal(addNote.props.variant, "notePaper");
       addNote.props.onPress();
       assert.equal(openedNoteComposer, 1, "Viewers can add tally notes from the bottom dock");
-      find("TallyNoteRow")!.props.onOpen();
-      assert.equal(noteToOpen, "tally-note", "Viewers can open the tally note sheet");
-      assert.equal(
-        find("TallyNoteRow")!.props.canRemove,
-        false,
-        "Viewers cannot delete tally notes",
+      // The row shows the whole note, so somebody who may not change it has nothing to open.
+      assert.deepEqual(
+        [find("TallyNoteRow")!.props.canEdit, find("TallyNoteRow")!.props.canRemove],
+        [false, false],
+        "Viewers cannot edit or delete tally notes, from the moment their role is known",
       );
-      pingButton().props.onPress();
+      sendBill();
       await flush();
       assert.equal(shares.length, 1);
       assert.ok(
@@ -5710,7 +6518,7 @@ async function main() {
       tab: {
         ...entries[2].tab,
         tab_id: "usd-tab",
-        by: "other",
+        by: "them",
         status: "pending",
         local_pending: false,
       },
@@ -5752,9 +6560,8 @@ async function main() {
       (watched.get("usd-tab") ?? 0) > 0,
       "A foreign shared tab stays watched even when the primary account is private",
     );
-    await tallies()
-      .find((node) => node.props.entry.id === "usd-incoming")!
-      .props.onAccept(incoming);
+    press(tallies().find((node) => node.props.entry.id === "usd-incoming")!, "accept");
+    await flush();
     assert.equal(sharedActions.at(-1)?.link.currency, "USD");
     assert.equal(sharedActions.at(-1)?.link.tab_id, "usd-tab");
     query("no matching tally");
@@ -5824,15 +6631,9 @@ async function main() {
       (node) =>
         node.type === "BottomSheet" && node.props.visible && node.props.title.includes("USD"),
     )!;
-    managed.props.actions.find((action: any) => action.label === "tab.unlink").onPress();
-    await flush();
-    const confirm = nodes(tree).find(
-      (node) =>
-        node.type === "ConfirmDialog" &&
-        node.props.visible &&
-        node.props.title === "tab.unlink.title",
-    )!;
-    await confirm.props.onConfirm();
+    managed.props.actions
+      .find((action: any) => action.label === "tab.unlink")
+      .step.actions[0].onPress();
     await flush();
     assert.equal(sharedActions.at(-1)?.name, "unlinkContact");
     assert.equal(
@@ -5856,6 +6657,7 @@ async function main() {
     );
   }
   await tallySelectionTests();
+  await tallyButtonsTests();
   await sharedRemovalTests();
   await inlineSearchScopeTests();
   await notificationReminderFlowTests();
@@ -5878,7 +6680,7 @@ async function main() {
     button.props.onPress();
     assert.deepEqual(routes.at(-1), {
       pathname: "/entry/new",
-      params: { personId: person.id, type },
+      params: { personId: person.id, type, currency: person.currency ?? "AFN" },
     });
   }
   entryActionPreset = "default";
@@ -5886,16 +6688,43 @@ async function main() {
   await flush();
   assert.ok(tallyButton("person.action.iReceived") && tallyButton("person.action.iGave"));
   console.log("PASS tally wording changes the mounted buttons and preserves their directions");
+  fixture();
+  enabledEntryCurrencies = ["AFN", "AGM", "AUM"];
+  const silver = { ...person, currency: "AGM", balance: 12.5 };
+  const gold = { ...person, currency: "AUM", balance: 12.5 };
+  person = { ...silver, currency_balances: [silver, gold] };
+  entries = [
+    { ...tally("gold", "gold", 12.5, 400), currency: "AUM" },
+    { ...tally("silver", "silver", 12.5, 300), currency: "AGM" },
+  ];
+  await flush();
+  for (const currency of ["AUM", "AGM"]) {
+    find("CustomerBalanceCarousel")!.props.onCurrency(currency);
+    for (const label of ["person.action.iGave", "person.action.iReceived"]) {
+      tallyButton(label)!.props.onPress();
+      assert.equal(routes.at(-1).params.currency, currency, "equal balances retain their own units");
+    }
+  }
+  blur();
+  const third = { ...person, currency: "AFN", balance: 25 };
+  person = { ...third, currency_balances: [third, silver, gold] };
+  entries.unshift({ ...tally("rice", "Rice", 25, 500), currency: "AFN" });
+  justSaved = "rice";
+  const pageReady = (require("../recent-entry") as typeof import("../recent-entry"))
+    .noteSavedEntry(params.id, "rice", { accountId, vaultId });
+  await flush();
+  await pageReady;
+  assert.equal(find("CustomerBalanceCarousel")!.props.saved.currency, "AFN");
+  assert.ok(tallies().find((item) => item.props.entry.id === "rice")?.props.openRequestKey);
+  assert.equal(find("CustomerBalanceCarousel")!.props.active, false);
+  justSaved = null;
   for (const p of ["android", "ios"])
     for (const r of [false, true]) {
       platform = p;
       rtl = r;
       fixture();
       await flush();
-      const dock = nodes(tree).find(
-        (node) =>
-          node.type === "AnimatedView" && nodes(node).some((child) => child.type === "TextInput"),
-      )!;
+      const dock = byTestId("customer-actions")!;
       assert.ok(dock, "search lives in the bottom action dock");
       // Read the composed styles from the real controls, including press
       // feedback. A palette can change without losing readable text or arrows.
@@ -5930,9 +6759,11 @@ async function main() {
       }
       assert.ok(words(tree).includes("Family"), "The customer's group name is visible");
       assert.equal(words(tree).includes("groups.view"), false, "Group names have no Group prefix");
-      const metadata = byTestId("customer-metadata")!;
-      assert.ok(words(metadata).includes("Family"), "Group badges remain above the balances");
-      assert.ok(!words(metadata).includes(person.name), "The customer's name lives in navigation");
+      const line = byTestId("customer-line")!;
+      assert.ok(words(line).includes("Family"), "Group names remain above the balances");
+      assert.ok(!words(line).includes(person.name), "The customer's name lives in navigation");
+      const page = nodes(find("ScrollView"));
+      assert.ok(page.indexOf(line) < page.indexOf(byTestId("customer-balances")!));
       assert.equal(dateControl().props.visible, false);
       const calendarButton = nodes(dock).find(
         (node) => node.props.accessibilityLabel === "person.date.title",
@@ -5948,10 +6779,7 @@ async function main() {
       // hidden tally rows underneath, including final Accept/Reject pills.
       assert.notEqual(dock.props.pointerEvents, "box-none", "the opaque dock takes its own taps");
       const dockStyle = Object.assign({}, ...[dock.props.style].flat(2).filter(Boolean));
-      assert.ok(
-        -dockStyle.bottom >= TOAST_LIFT,
-        "the dock's own background reaches past the full toast lift",
-      );
+      assert.equal(dockStyle.bottom, 0, "money buttons stay at the screen edge");
       assert.equal(
         searchFooter().props.closedPadding + dockStyle.bottom,
         20,
@@ -5963,7 +6791,8 @@ async function main() {
         "only the native footer owns keyboard padding",
       );
       assert.equal(searchFooter().props.keyboardShown, false);
-      assert.equal(dockStyle.transform[0].translateY, toastOffset, "toasts still lift the dock");
+      assert.equal(dockStyle.transform, undefined, "saved messages never move money buttons");
+      assert.ok(find("ToastHost"), "messages float in the customer viewport");
       assert.equal(
         nodes(tree).find((node) => node.props.accessibilityLabel === "common.hideKeyboard"),
         undefined,
@@ -5992,10 +6821,7 @@ async function main() {
       );
       find("TextInput")!.props.onPress?.();
       await flush();
-      const pressedDock = nodes(tree).find(
-        (node) =>
-          node.type === "AnimatedView" && nodes(node).some((child) => child.type === "TextInput"),
-      )!;
+      const pressedDock = byTestId("customer-actions")!;
       assert.equal(
         words(pressedDock).includes("person.action.iGave"),
         p === "ios",
@@ -6019,10 +6845,7 @@ async function main() {
         p === "ios",
         "iOS preserves the existing opening motion while Android commits its slot immediately",
       );
-      const focusedDock = nodes(tree).find(
-        (node) =>
-          node.type === "AnimatedView" && nodes(node).some((child) => child.type === "TextInput"),
-      )!;
+      const focusedDock = byTestId("customer-actions")!;
       const focusedDockStyle = flattenStyle(focusedDock.props.style);
       assert.equal(
         words(focusedDock).includes("person.action.iGave"),
@@ -6032,7 +6855,7 @@ async function main() {
       if (p === "android") {
         assert.equal(searchFooter().props.openPadding + focusedDockStyle.bottom, 8);
         assert.equal(searchFooter().props.keyboardShown, true);
-        assert.equal(focusedDockStyle.transform[0].translateY, 0);
+        assert.equal(focusedDockStyle.transform, undefined);
         assert.equal(scheduledKeyboardLayouts.length, 0);
       }
       if (p === "ios") {
@@ -6081,10 +6904,7 @@ async function main() {
       }
       keyboardEvent("keyboardDidShow");
       await flush();
-      const typingDock = nodes(tree).find(
-        (node) =>
-          node.type === "AnimatedView" && nodes(node).some((child) => child.type === "TextInput"),
-      )!;
+      const typingDock = byTestId("customer-actions")!;
       // Audit #31: typing a search leaves room for results above the keyboard.
       const typingStyle = Object.assign({}, ...[typingDock.props.style].flat(2).filter(Boolean));
       if (p === "android") {
@@ -6096,10 +6916,7 @@ async function main() {
         assert.equal(scheduledKeyboardLayouts.length, 0);
         find("TextInput")!.props.onBlur();
         await flush();
-        const blurredDock = nodes(tree).find(
-          (node) =>
-            node.type === "AnimatedView" && nodes(node).some((child) => child.type === "TextInput"),
-        )!;
+        const blurredDock = byTestId("customer-actions")!;
         assert.deepEqual(
           flattenStyle(blurredDock.props.style),
           typingStyle,
@@ -6119,9 +6936,8 @@ async function main() {
         "the entry buttons step aside while typing",
       );
       assert.equal(
-        Object.assign({}, ...[typingDock.props.style].flat(2).filter(Boolean)).transform[0]
-          .translateY,
-        0,
+        typingStyle.transform,
+        undefined,
         "a toast behind the keyboard does not make the dock jump while typing",
       );
       const closeEmptySearch = nodes(tree).find(
@@ -6266,10 +7082,7 @@ async function main() {
           beforeNativeHideDismissals,
           "Back-driven didHide does not need a second dismiss request",
         );
-        const restoredDock = nodes(tree).find(
-          (node) =>
-            node.type === "AnimatedView" && nodes(node).some((child) => child.type === "TextInput"),
-        )!;
+        const restoredDock = byTestId("customer-actions")!;
         assert.ok(words(restoredDock).includes("person.action.iGave"));
         assert.deepEqual(flattenStyle(restoredDock.props.style), dockStyle);
         assert.equal(find("TextInput")!.props.value, "rice", "Back keeps the tally search query");
@@ -6286,11 +7099,12 @@ async function main() {
         ),
         ["new-rice", "settled-line", "old-rice"],
       );
-      assert.equal(
-        tallies().find((n) => n.props.entry.id === "old-rice")?.props.onLongPress,
-        undefined,
+      assert.deepEqual(
+        ["old-rice", "new-rice"].map((id) =>
+          offered(tallies().find((n) => n.props.entry.id === id)!),
+        ),
+        [["recordCorrection"], ["edit", "delete"]],
       );
-      assert.ok(tallies().find((n) => n.props.entry.id === "new-rice")?.props.onLongPress);
       assert.ok(words(tree).includes("amount:3"), "search does not narrow the hero balance");
       assert.deepEqual(
         find("TallyFlowSummary")?.props.summary,
@@ -6322,6 +7136,11 @@ async function main() {
       assert.equal(nodes(tree).filter((n) => n.props.testID === "whatsapp-reminder").length, 1);
       firstPing.props.onPress();
       firstPing.props.onPress();
+      await flush();
+      assert.equal(shares.length, 0, "Opening the chooser sends nothing");
+      const bill = takeBill();
+      bill();
+      bill();
       await flush();
       assert.equal(shares.length, 1, "duplicate reminder taps share one preparation");
       assert.equal(preferenceReads, 1);
@@ -6374,20 +7193,16 @@ async function main() {
   runFrames();
   runFrames();
   await flush();
-  const nativeDock = () =>
-    nodes(tree).find(
-      (node) =>
-        node.type === "AnimatedView" && nodes(node).some((child) => child.type === "TextInput"),
-    )!;
-  const dockSkirt = -flattenStyle(nativeDock().props.style).bottom;
+  const nativeDock = () => byTestId("customer-actions")!;
   const measureDock = (height: number) =>
-    nativeDock().props.onLayout({ nativeEvent: { layout: { height: height + dockSkirt } } });
+    nativeDock().props.onLayout({ nativeEvent: { layout: { height } } });
   const listPadding = () =>
     flattenStyle(byTestId("customer-tally-content")!.props.style).paddingBottom;
   const stableInputRef = find("TextInput")!.props.ref;
   measureDock(200);
   await flush();
   assert.equal(listPadding(), 224, "ordinary resting dock layout reserves visible controls");
+  assert.equal(find("ToastHost")!.props.bottom, 208, "message clears the measured dock by 8pt");
   keyboardEvent("keyboardWillShow");
   await flush();
   for (const height of [180, 156, 128]) {
@@ -6683,7 +7498,7 @@ async function main() {
   // shows, instead of vanishing behind the filter it does not match.
   query("no such words");
   await flush();
-  justSaved = "new-entry";
+  justSaved = "new-tea";
   tabListeners.forEach((fn) => fn({ relationshipId: "relationship", origin: "local" }));
   await flush();
   assert.equal(find("TextInput")!.props.value, "", "the search clears for the new tally");
@@ -6904,9 +7719,15 @@ async function main() {
   review("pending");
   await flush();
   assert.ok(dueOffer(), "the first synced shared tally offers a due date");
-  assert.ok(nodes(tree).some((node) => node.props.children === "sharedDue.offer"));
-  assert.ok(nodes(tree).some((node) => node.props.children === "sharedDue.offerDescription"));
-  dueOffer()!.props.onPress();
+  assert.deepEqual(
+    [dueOffer()!.props.text, dueOffer()!.props.action],
+    ["sharedDue.offer", "sharedDue.chooseDate"],
+  );
+  assert.ok(
+    nodes(searchFooter()).includes(dueOffer()!),
+    "it stands in the dock, where no tally moves because of it",
+  );
+  dueOffer()!.props.onAction();
   await flush();
   assert.deepEqual(routes.at(-1), {
     pathname: "/person/[id]/reminders",
@@ -6941,27 +7762,22 @@ async function main() {
   await ledgerRefresh();
   await flush();
   assert.ok(dueOffer(), "the first tally after clearing gets an offer when the clearing syncs");
-  dueOffer()!.props.onPress();
+  dueOffer()!.props.onAction();
   await flush();
   assert.equal(routes.at(-1).params.dueEntryId, "new-chapter");
 
   // Audit #1: right after a tally is saved, the page offers the WhatsApp ping.
   fixture();
   await flush();
-  const nudgeSend = () =>
-    nodes(tree).find(
-      (n) =>
-        n.type === "Pressable" &&
-        nodes(n).some((c) => c.type === "Text" && c.props.children === "person.ping.nudgeSend"),
-    );
+  const nudgeSend = () => nodes(searchFooter()).find((n) => n.props.testID === "customer-ping-nudge");
   assert.equal(nudgeSend(), undefined, "no nudge on a plain visit");
   blur();
   await flush();
-  justSaved = "fresh-tally";
+  justSaved = "new-rice";
   refocus();
   await flush();
-  assert.ok(nudgeSend(), "a new tally offers the WhatsApp ping");
-  nudgeSend()!.props.onPress();
+  assert.equal(nudgeSend()?.props.action, "person.ping.nudgeSend", "a new tally offers the WhatsApp ping");
+  nudgeSend()!.props.onAction();
   await flush();
   assert.equal(nudgeSend(), undefined, "the nudge goes once used");
   assert.equal(shares.length, 1, "Send starts the WhatsApp ping");
@@ -6970,58 +7786,72 @@ async function main() {
 
   fixture();
   preference = "ask";
+  pageClock = () => 1_000_000 + now;
   await flush();
-  pingButton().props.onPress();
+  sendBill();
   await flush();
   const picker = find("OptionSheet")!;
   assert.equal(picker.props.visible, true);
   picker.props.onSelect("fa");
   picker.props.onSelect("en");
   await flush();
-  assert.equal(timers.size, 1, "one language selection per opening");
-  assert.equal(shares.length, 0, "share waits for the native language sheet to close");
-  pingButton().props.onPress();
+  assert.equal(shares.length, 1, "one language selection per opening, prepared at once");
+  assert.equal(shares[0].args[3], "fa", "the first language choice wins");
+  const reads = preferenceReads;
+  sendBill();
   await flush();
-  assert.equal(preferenceReads, 1, "the deferred selection reserves the ping guard");
+  assert.equal(preferenceReads, reads, "the running reminder reserves the ping guard");
+  assert.equal(shares.length, 1);
+  // The editor is a sheet of its own. It never opens over the one that is leaving.
+  const editor = () => find("WhatsAppMessageEditor");
+  const written = shares[0].args[6].editMessage("Your balance");
+  await flush();
+  assert.equal(timers.size, 1);
+  assert.equal(editor(), undefined, "the editor waits for the native language sheet to close");
   advance(219);
   await flush();
-  assert.equal(shares.length, 0);
+  assert.equal(editor(), undefined);
   advance(1);
   await flush();
-  assert.equal(shares.length, 1);
-  assert.equal(shares[0].args[3], "fa", "the first language choice wins");
-  shares[0].resolve(true);
+  assert.equal(editor()?.props.initialMessage, "Your balance");
+  editor()!.props.onCancel();
+  assert.equal(await written, null);
+  shares[0].resolve(false);
   await flush();
   picker.props.onSelect("en");
   await flush();
-  assert.equal(timers.size, 0, "an old picker callback cannot queue another reminder");
+  assert.equal(shares.length, 1, "an old picker callback cannot queue another reminder");
   fixture();
   preference = "ask";
   await flush();
-  pingButton().props.onPress();
+  sendBill();
   await flush();
   find("OptionSheet")!.props.onSelect("fa");
+  await flush();
+  const left = shares[0].args[6].editMessage("Your balance");
   await flush();
   unmount();
-  assert.equal(timers.size, 0, "leaving the person screen cancels its deferred share");
+  assert.equal(shares[0].args[5].aborted, true, "leaving the person screen stops its reminder");
   advance(220);
-  await Promise.resolve();
-  assert.equal(shares.length, 0);
+  assert.equal(await left, null, "and never opens its editor");
   fixture();
   preference = "ask";
   await flush();
-  pingButton().props.onPress();
+  sendBill();
   await flush();
   find("OptionSheet")!.props.onSelect("fa");
   await flush();
-  assert.equal(timers.size, 1);
+  const switched = shares[0].args[6].editMessage("Your balance");
+  await flush();
   selectedCurrency = "USD";
   dirty = true;
   await flush();
-  assert.equal(timers.size, 0, "switching ledger currency cancels a deferred language choice");
+  assert.equal(shares[0].args[5].aborted, true, "switching ledger currency stops the reminder");
   advance(220);
   await flush();
-  assert.equal(shares.length, 0, "an AFN reminder cannot launch after switching to USD");
+  assert.equal(await switched, null);
+  assert.equal(editor(), undefined, "an AFN reminder cannot launch after switching to USD");
+  pageClock = null;
   console.log(
     "PASS: real-screen language picker choice is single-use, deferred, guarded against duplicate taps and cancelled on unmount/currency change",
   );
@@ -7029,7 +7859,7 @@ async function main() {
   fixture();
   preference = "ask";
   await flush();
-  pingButton().props.onPress();
+  sendBill();
   await flush();
   const departingPicker = find("OptionSheet")!;
   blur();
@@ -7042,7 +7872,7 @@ async function main() {
 
   fixture();
   await flush();
-  pingButton().props.onPress();
+  sendBill();
   await flush();
   const oldPing = shares[0];
   assert.equal(oldPing.args[5].aborted, false);
@@ -7052,7 +7882,7 @@ async function main() {
   assert.equal(pingButton().props.accessibilityLabel, "person.ping.button");
   refocus();
   await flush();
-  pingButton().props.onPress();
+  sendBill();
   await flush();
   assert.equal(shares.length, 2, "returning to the screen permits a new reminder");
   const newPing = shares[1];
@@ -7063,7 +7893,7 @@ async function main() {
   assert.equal(toasts.length, 0, "an aborted reminder cannot show a late error toast");
   assert.equal(pingButton().props.accessibilityLabel, "person.ping.preparing");
   assert.equal(pingButton().props.accessibilityState.busy, true);
-  pingButton().props.onPress();
+  sendBill();
   await flush();
   assert.equal(shares.length, 2, "old completion must not unlock the new reminder's guard");
   newPing.resolve(true);
@@ -7072,7 +7902,7 @@ async function main() {
 
   fixture();
   await flush();
-  pingButton().props.onPress();
+  sendBill();
   await flush();
   const leavingPing = shares[0];
   unmount();
@@ -7156,7 +7986,7 @@ async function main() {
   priorPeriods.push(olderCache);
   tabListeners.forEach((fn) => fn({ relationshipId: "relationship", origin: "pull" }));
   await flush();
-  pingButton().props.onPress();
+  sendBill();
   await flush();
   assert.equal(
     shares.length,
@@ -7171,7 +8001,7 @@ async function main() {
   olderCache.link.last_synced_at = 1;
   tabListeners.forEach((fn) => fn({ relationshipId: "relationship", origin: "pull" }));
   await flush();
-  pingButton().props.onPress();
+  sendBill();
   await flush();
   assert.equal(shares.length, 1);
   assert.equal(

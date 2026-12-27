@@ -88,7 +88,7 @@ async function test() {
         },
       },
       "expo-secure-store": {
-        getItemAsync: async (k: string) => cache.get(k),
+        getItemAsync: async (k: string) => { if (k.endsWith("broken")) throw Error("locked"); return cache.get(k); },
         setItemAsync: async (k: string, v: string) => cache.set(k, v),
       },
       "./auth": auth,
@@ -122,6 +122,9 @@ async function test() {
   ) as typeof import("../pro");
   const tick = () => new Promise((resolve) => setImmediate(resolve));
   try {
+    assert.equal(await pro.savedGoldUntil("broken"), null);
+    cache.set("pro.expiry.corrupt", "NaN");
+    assert.equal(await pro.savedGoldUntil("corrupt"), null);
     assert.equal(pro.usePro().ready, false);
     await tick();
     assert.equal(pro.usePro().active, true);

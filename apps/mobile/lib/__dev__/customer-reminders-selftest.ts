@@ -242,6 +242,33 @@ async function main() {
     /reminder_limit/,
     "re-enabling a disabled task cannot exceed the 40-task limit",
   );
+  // Undo of a deletion: the same reminder with the day it had, also when that
+  // day is over, and never past what is checked for a new one.
+  const listed = await service.listCustomerReminders();
+  const gone = listed[0];
+  const past = Date.now() - 60_000;
+  sqlite
+    .prepare("UPDATE customer_reminders SET next_due_at=?, schedule_json=? WHERE id=?")
+    .run(past, JSON.stringify({ kind: "once", at: past }), gone.id);
+  const overdue = (await service.listCustomerReminders()).find((r: any) => r.id === gone.id);
+  assert.equal(overdue.next_due_at, past);
+  await service.dismissCustomerReminder(gone.id, true);
+  assert.equal((await service.listCustomerReminders()).length, listed.length - 1);
+  account = "account-b";
+  await assert.rejects(service.restoreCustomerReminder(overdue), /reminder_access_denied/);
+  account = "account-a";
+  const taken = await service.saveCustomerReminder("local", "customer", once);
+  await assert.rejects(service.restoreCustomerReminder(overdue), /reminder_limit/);
+  await service.dismissCustomerReminder(taken, true);
+  await assert.rejects(
+    service.restoreCustomerReminder({ ...overdue, schedule_json: "{}" }),
+    /invalid_reminder_schedule/,
+  );
+  await service.restoreCustomerReminder(overdue);
+  const back = (await service.listCustomerReminders()).filter((r: any) => r.id === gone.id);
+  assert.equal(back.length, 1, "the same reminder comes back, not a second one");
+  assert.equal(back[0].next_due_at, past, "a reminder that was due is due again");
+  assert.equal(back[0].schedule_json, overdue.schedule_json);
   // Audit #25: reminders of a removed customer are hidden and never ring, so
   // they no longer hold slots nobody can free.
   sqlite.exec(`INSERT INTO relationships VALUES ('r4','local','self','other',NULL);

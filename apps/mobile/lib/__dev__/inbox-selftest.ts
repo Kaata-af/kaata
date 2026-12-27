@@ -22,10 +22,12 @@ let nextEffect: (() => void | (() => void)) | undefined;
 let cleanup: void | (() => void);
 let output: ReturnType<typeof import("../tabs/use-inbox").useInbox>;
 let hook: typeof import("../tabs/use-inbox").useInbox;
+const frames: InboxPage[] = [];
 const render = () => {
   queued = false;
   slot = 0;
   output = hook();
+  frames.push(output.page);
   if (focused && nextEffect !== activeEffect) {
     cleanup?.();
     activeEffect = nextEffect;
@@ -85,6 +87,7 @@ let account: string | null = "a";
 let locale = "en";
 const cache = new Map<string, string>();
 stub("../db-tx", {
+  getAppMetaSync: (key: string) => cache.get(key) ?? null,
   getAccountIdSync: () => account,
   getSessionAccountIdSync: () => account,
   getDb: async () => ({ isInTransactionSync: () => false }),
@@ -464,6 +467,43 @@ async function main() {
   assert.equal(output.page.items[0].body, "old cache");
   assert(!cache.has("notification_inbox_v2:legacy:fa"));
   console.log("PASS 15: upgrading keeps previous cached inbox history available offline");
+
+  // Back on Home: the same page object stays on every frame until the server has a
+  // different one, so the badge never drops and Home isn't drawn for nothing.
+  account = "c";
+  fetcher = async () => page("20", "stays");
+  render();
+  await settle();
+  const shown = output.page;
+  assert.equal(shown.unread, 1);
+  unmount();
+  frames.length = 0;
+  focused = true;
+  render();
+  await settle();
+  assert.ok(frames.length > 0 && frames.every((frame) => frame === shown));
+  // A page that is opened new starts with what the phone knows.
+  unmount();
+  slots.length = 0;
+  frames.length = 0;
+  focused = true;
+  render();
+  assert.equal(frames[0].items[0].body, "stays");
+  assert.equal(frames[0].unread, 1);
+  await settle();
+  assert.ok(frames.every((frame) => frame.items.length === 1));
+  // Somebody else never sees it.
+  unmount();
+  account = "e";
+  frames.length = 0;
+  focused = true;
+  fetcher = async () => {
+    throw new Error("offline");
+  };
+  render();
+  await settle();
+  assert.ok(frames.every((frame) => frame.items.length === 0));
+  console.log("PASS 16: the bell keeps its page on every return and starts with the stored one");
 }
 main()
   .catch((e) => {

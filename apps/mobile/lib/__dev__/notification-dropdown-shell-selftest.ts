@@ -11,6 +11,8 @@ const timers = new Map<number, () => void>();
 const identities = new Set<() => void>();
 const animations: { duration: number; finish?: (result: { finished: boolean }) => void }[] = [];
 let nextTimer = 0;
+const waits: number[] = [];
+const platform = { OS: "android" };
 let focused = true;
 let locked = false;
 let reducedMotion = false;
@@ -35,6 +37,7 @@ const { useNotificationDropdown } = compileUI(
       View: "View",
       Text: "Text",
       Pressable: "Pressable",
+      Platform: platform,
       StyleSheet: { create: (style: unknown) => style },
       useWindowDimensions: () => ({ height }),
       Animated: {
@@ -79,7 +82,8 @@ const { useNotificationDropdown } = compileUI(
     },
   },
   {
-    setTimeout: (run: () => void) => {
+    setTimeout: (run: () => void, wait: number) => {
+      waits.push(wait);
       timers.set(++nextTimer, run);
       return nextTimer;
     },
@@ -199,6 +203,46 @@ render();
 runTimers();
 const current = destination as (() => boolean) | null;
 assert.ok(current?.(), "a destination survives its popup and anchor disappearing");
+
+// A chosen notification goes to its page at once: no fade first, and no pause after it.
+header = true;
+reducedMotion = false;
+destination = null;
+render();
+openAt(130);
+const fades = animations.length;
+find("Destination").props.onPress();
+render();
+assert.equal(find("Modal").props.visible, false, "the window is gone with the choice");
+assert.equal(animations.length, fades, "nothing fades out in front of the page");
+assert.equal(waits.at(-1), 0);
+runTimers();
+assert.ok((destination as (() => boolean) | null)?.());
+
+// iOS opens the page when the window says that it is gone. The timer is only spare.
+platform.OS = "ios";
+destination = null;
+render();
+openAt(130);
+find("Destination").props.onPress();
+render();
+assert.equal(destination, null);
+assert.ok(waits.at(-1)! > 0);
+find("Modal").props.onDismiss();
+assert.ok((destination as (() => boolean) | null)?.());
+destination = null;
+runTimers();
+find("Modal").props.onDismiss();
+assert.equal(destination, null, "the page opens once");
+openAt(130);
+find("Backdrop").props.onDismiss();
+finishFade();
+render();
+find("Modal").props.onDismiss();
+assert.equal(destination, null, "closing without a choice goes nowhere");
+platform.OS = "android";
+reducedMotion = true;
+render();
 
 account = "second";
 for (const reset of identities) reset();

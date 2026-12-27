@@ -17,6 +17,10 @@ const formatMocks = {
   "./money": require("../money"),
 };
 const { formatRelative } = compileUI("../format", formatMocks);
+const afterMidnight = new Date(2027, 0, 1, 0, 1).getTime();
+assert.equal(formatRelative(afterMidnight - 120_000, afterMidnight), "format.yesterday");
+assert.equal(formatRelative(afterMidnight - 86_520_000, afterMidnight), "format.daysAgo");
+assert.equal(formatRelative(afterMidnight - 30_000, afterMidnight), "format.justNow");
 const future = new Date(2027, 0, 2).getTime();
 assert.equal(
   formatRelative(future, now, { alwaysRelative: true }),

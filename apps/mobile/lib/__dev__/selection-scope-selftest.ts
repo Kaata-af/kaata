@@ -128,6 +128,7 @@ const append = compile("../event-log", {
   },
 });
 const db = compile("../db", {
+  "./projection/waiting": require("../projection/waiting"),
   "./kaata-use": require("../kaata-use"),
   "./kaata-deletion": {},
   "./customer-note": require("../customer-note"),

@@ -291,6 +291,7 @@ function fixture() {
     "./sync/cursor": { getSyncIndicator: async () => ({ lastPulledServerSeq: 4 }) },
     "./sync/last-error": { getLastSyncError: async () => null },
     "./person-save-error": { getLastPersonSaveError: async () => null },
+    "./projection/waiting": require("../projection/waiting"),
     "./tabs/binding-access": bindingAccess,
     "./mesh/device-key": device,
     "./effective-account": identity,
@@ -433,6 +434,19 @@ async function test(name: string, run: (f: ReturnType<typeof fixture>) => Promis
 
 async function main() {
   smsChecks();
+  await test("pending application includes types and counts only, even with no active book", async (f) => {
+    f.setVault(null);
+    f.add("entry_created", { note: secretContent }, { unapplied: true, quarantine: "applier_throw" });
+    f.add("entry_created", {}, { unapplied: true });
+    f.add("vault_setting_set", {}, { unapplied: true, vault: "other-vault" });
+    f.add("entry_deleted", {}, { unapplied: true, rejected: true });
+    f.add("entry_created", {}, { unapplied: true, quarantine: "unknown_actor" });
+    f.add("entry_created", {}, { unapplied: true, tombstone: "bad_signature" });
+    f.store.exec("UPDATE event_log SET event_type='private-future-type' WHERE rejected_at IS NOT NULL");
+    const text = await f.report();
+    assert.ok(text.includes("Waiting to apply: 3 entry_created=2 vault_setting_set=1"));
+    assert.ok(!text.includes(secretContent) && !text.includes("private-future-type"));
+  });
   await test("revoked shared perspectives are retained without inflating current failures or hiding queued intent", async (f) => {
     f.store.exec(`
       INSERT INTO tab_links VALUES

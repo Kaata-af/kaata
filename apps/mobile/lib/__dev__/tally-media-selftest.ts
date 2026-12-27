@@ -12,8 +12,9 @@ async function main() {
   )?.[0];
   assert.ok(schema);
   sql.exec(schema);
-  sql.exec(`CREATE TABLE entries(id TEXT,vault_id TEXT,deleted_at INTEGER);
-    CREATE TABLE event_log(target_id TEXT,vault_id TEXT,event_type TEXT,rejected_at INTEGER);
+  sql.exec(`CREATE TABLE entries(id TEXT,vault_id TEXT,deleted_at INTEGER,current_event_id TEXT);
+    CREATE TABLE event_log(target_id TEXT,vault_id TEXT,event_type TEXT,rejected_at INTEGER,event_id TEXT,server_acked_at INTEGER,payload_json TEXT);
+    CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
     CREATE TABLE tab_failed_ops(id TEXT,vault_id TEXT,op TEXT);
     CREATE TABLE tab_entries(id TEXT,tab_id TEXT,voided_by_entry_id TEXT,local_action_pending INTEGER);
     CREATE TABLE tab_links(tab_id TEXT,vault_id TEXT);`);

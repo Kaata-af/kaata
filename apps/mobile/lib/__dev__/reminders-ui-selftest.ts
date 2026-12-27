@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import * as schedule from "../reminder-schedule";
+import { editWords, plain } from "./edit-words-fixture";
 import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
 const primitives = {
@@ -17,26 +18,44 @@ const jsxRuntime = { jsx, jsxs: jsx, Fragment: "Fragment" };
 const find = (tree: any, type: any) => nodes(tree).find((node) => node.type === type)!;
 const label = (tree: any, key: string) =>
   nodes(tree).find((node) => node.props.label === key || node.props.accessibilityLabel === key)!;
+const words = editWords("en");
+const say = words.editText;
+/** The bar as a name with the real words on its buttons. */
+const recordActions = {
+  RecordActions: "Bar",
+  deletedWord: () => ({ word: say("deletedHere") }),
+  recordBarButton: (
+    { action }: { action: "edit" },
+    onPress: () => void,
+    options: { about?: string; busy?: boolean; disabled?: boolean } = {},
+  ) => ({ label: say(action), onPress, ...options }),
+};
+const bar = (tree: any) => {
+  const { start, end } = find(tree, "Bar")?.props ?? {};
+  return { start, end, words: [start?.label ?? null, end?.label ?? end?.word ?? null] };
+};
 function focusBoundary(hooks: ReturnType<typeof uiHooks>) {
-  let callback: (() => void | (() => void)) | null = null,
-    cleanup: (() => void) | undefined;
+  type Effect = { run: () => void | (() => void); cleanup?: () => void };
+  const effects = new Set<Effect>();
   return {
-    useFocusEffect: (fn: () => void | (() => void)) =>
+    useFocusEffect: (run: Effect["run"]) =>
       hooks.react.useEffect(() => {
-        callback = fn;
-        cleanup = fn() || undefined;
+        const effect: Effect = { run, cleanup: run() || undefined };
+        effects.add(effect);
         return () => {
-          cleanup?.();
-          cleanup = undefined;
+          effect.cleanup?.();
+          effects.delete(effect);
         };
-      }, [fn]),
-    blur: () => {
-      cleanup?.();
-      cleanup = undefined;
-    },
-    focus: () => {
-      cleanup = callback?.() || undefined;
-    },
+      }, [run]),
+    blur: () =>
+      effects.forEach((effect) => {
+        effect.cleanup?.();
+        effect.cleanup = undefined;
+      }),
+    focus: () =>
+      effects.forEach((effect) => {
+        effect.cleanup = effect.run() || undefined;
+      }),
   };
 }
 
@@ -75,9 +94,12 @@ async function editorTests() {
     },
     "./Button": { Button: "Button" },
     "./CalendarDayPicker": { CalendarDayPicker: "CalendarDayPicker" },
+    "./RecordActions": recordActions,
+    "../lib/edit-text": words,
     "../lib/calendar": { useCalendar: () => calendar },
     "../lib/colors": { colors },
     "../lib/direction": direction,
+    "../lib/bidi": require("../bidi"),
     "../lib/format": { formatDate: (at: number) => `preferred-calendar:${at}` },
     "../lib/i18n": { t: (key: string) => key },
     "../lib/reminder-format": {
@@ -91,6 +113,7 @@ async function editorTests() {
   });
   const at = new Date(2026, 10, 1, 10, 15).getTime();
   let oneOffAction: string | undefined;
+  let onDelete: (() => void) | undefined;
   const render = () =>
     hooks.render(() =>
       ReminderEditor({
@@ -99,6 +122,7 @@ async function editorTests() {
         busy,
         onSave: (s: any) => saves.push(s),
         onCancel() {},
+        onDelete,
       }),
     );
   oneOffAction = "sharedDue.save";
@@ -107,6 +131,21 @@ async function editorTests() {
   assert.equal(label(hooks.tree, "reminders.monthly"), undefined);
   assert.ok(label(hooks.tree, "sharedDue.save"));
   oneOffAction = undefined;
+  render();
+  // Leaving a form is Close. Only one that exists already can be deleted, right
+  // above Save, over the full width.
+  assert.ok(label(hooks.tree, say("close")));
+  assert.equal(find(hooks.tree, "Bar"), undefined);
+  let removals = 0;
+  onDelete = () => removals++;
+  render();
+  assert.equal(find(hooks.tree, "Bar").props.place, "form");
+  assert.deepEqual(bar(hooks.tree).words, [null, "Delete"]);
+  bar(hooks.tree).end.onPress();
+  assert.equal(removals, 1);
+  const order = nodes(hooks.tree).map((node) => node.props.label ?? node.type);
+  assert.ok(order.indexOf("Bar") < order.indexOf("entry.save"));
+  onDelete = undefined;
   render();
   label(hooks.tree, "reminders.time").props.onPress();
   assert.equal(requests[0].mode, "time");
@@ -237,7 +276,7 @@ async function editorTests() {
   assert.equal(hooks.lateWrites, 0);
 }
 
-function screenFixture(global = false) {
+function screenFixture(global = false, params: Record<string, string> = {}, rows: any[] = []) {
   const hooks = uiHooks(),
     focus = focusBoundary(hooks),
     writes: any[] = [],
@@ -251,7 +290,9 @@ function screenFixture(global = false) {
     permissions = 0,
     reconciles = 0;
   let saveGate: Promise<void> | null = null,
-    saveError: Error | null = null;
+    saveError: Error | null = null,
+    restoreError: Error | null = null;
+  const restored: any[] = [];
   let hardwareBack: (() => boolean) | null = null;
   const row = {
     id: "reminder",
@@ -266,7 +307,7 @@ function screenFixture(global = false) {
     updated_at: 1,
   };
   const state = {
-    rows: [] as any[],
+    rows,
     due: [] as any[],
     now: Date.now(),
     loaded: true,
@@ -289,8 +330,19 @@ function screenFixture(global = false) {
     },
     dismissCustomerReminder: async (...args: any[]) => {
       completions.push(args);
+      if (saveError) throw saveError;
+    },
+    restoreCustomerReminder: async (row: any) => {
+      if (restoreError) throw restoreError;
+      restored.push(row);
     },
   };
+  const deleted = compileUI("../deleted-reminders", {
+    react: hooks.react,
+    "expo-router": focus,
+    "./customer-reminders": storage,
+    "./reminder-format": { formatReminderSchedule: () => "Every day" },
+  });
   const notification = {
     requestReminderNotifications: async () => {
       permissions++;
@@ -309,7 +361,7 @@ function screenFixture(global = false) {
       ...focus,
       Stack: { Screen: "StackScreen" },
       useRouter: () => ({ back: () => routes.push("back"), push: (r: any) => routes.push(r) }),
-      useLocalSearchParams: () => ({ id: "customer", vaultId: "house" }),
+      useLocalSearchParams: () => ({ id: "customer", vaultId: "house", ...params }),
     },
     "react-native": {
       ...primitives,
@@ -329,7 +381,9 @@ function screenFixture(global = false) {
   for (const prefix of ["../", "../../../"]) {
     Object.assign(mocks, {
       [prefix + "components/Button"]: { Button: "Button" },
-      [prefix + "components/ConfirmDialog"]: { ConfirmDialog: "Confirm" },
+      [prefix + "components/RecordQuestion"]: { RecordQuestion: "Question" },
+      [prefix + "lib/deleted-reminders"]: deleted,
+      [prefix + "lib/edit-text"]: words,
       [prefix + "components/CustomerReminderRow"]: { CustomerReminderRow: "Row" },
       [prefix + "components/ReminderEditor"]: { ReminderEditor: "Editor" },
       [prefix + "components/SharedDueReminder"]: { SharedDueReminder: "SharedDue" },
@@ -370,6 +424,7 @@ function screenFixture(global = false) {
     focus,
     writes,
     completions,
+    restored,
     routes,
     notices,
     events,
@@ -394,6 +449,9 @@ function screenFixture(global = false) {
     },
     fail: (value: Error | null) => {
       saveError = value;
+    },
+    refuse: (value: Error | null) => {
+      restoreError = value;
     },
   };
 }
@@ -500,11 +558,206 @@ async function screenTests() {
     pathname: "/person/[id]/reminders",
     params: { id: "customer", vaultId: "house", reminderId: "reminder" },
   });
-  globalRow.props.onRemove();
+  globalRow.props.onDelete();
   all.render();
-  find(all.hooks.tree, "Confirm").props.onConfirm();
+  assert.equal(all.completions.length, 0, "deleting asks first");
+  find(all.hooks.tree, "Question").props.onConfirm();
   await settleUI();
   assert.deepEqual(all.completions, [["reminder", true]]);
+}
+
+/** Deleting on both pages: one question, the row stays, and Undo brings it back. */
+async function deleteTests() {
+  const base = Date.now();
+  const make = (id: string, minutes: number) => ({
+    id,
+    owner_scope: "account:a",
+    install_id: "private-device",
+    vault_id: "house",
+    vault_name: "House",
+    person_id: "customer",
+    person_name: "Karim",
+    schedule_json: JSON.stringify({ kind: "daily", hour: 9, minute: 0 }),
+    next_due_at: base + minutes * 60_000,
+    updated_at: 1,
+  });
+  for (const global of [true, false]) {
+    const list = [make("a", -30), make("b", -20), make("c", -10)];
+    const f = screenFixture(global, { view: "all" }, list);
+    f.state.due = list;
+    f.render();
+    const drawn = () =>
+      nodes(f.hooks.tree)
+        .filter((node) => node.type === "Row")
+        .map(({ props }) => props.reminder.id + (props.deleted ? " deleted" : ""));
+    const row = (id: string) =>
+      nodes(f.hooks.tree).find((node) => node.type === "Row" && node.props.reminder.id === id)!
+        .props;
+    const question = () => find(f.hooks.tree, "Question").props;
+    row("b").onDelete();
+    f.render();
+    const asked = words.questionText(question().question);
+    assert.equal(asked.title, "Delete this reminder?");
+    assert.match(plain(asked.description), /^Karim, Every day, .+\nYou can undo it for a moment\.$/);
+    question().onKeep();
+    f.render();
+    assert.equal(question().question, null);
+    assert.equal(f.completions.length, 0);
+
+    f.fail(new Error("disk"));
+    row("b").onDelete();
+    f.render();
+    question().onConfirm();
+    await settleUI();
+    f.render();
+    assert.deepEqual(drawn(), ["a", "b", "c"], "a failed deletion shows nothing as deleted");
+    assert.equal(row("b").error, "entry.saveFailed");
+    assert.equal(row("a").error, null, "the message stands at the reminder it is about");
+    f.fail(null);
+
+    row("b").onDelete();
+    f.render();
+    question().onConfirm();
+    f.state.rows = [list[0], list[2]];
+    await settleUI();
+    f.render();
+    assert.deepEqual(drawn(), ["a", "b deleted", "c"], "it stays where it was");
+    assert.equal(row("b").error, null);
+
+    f.refuse(new Error("reminder_limit"));
+    row("b").onUndo();
+    await settleUI();
+    f.render();
+    assert.deepEqual(drawn(), ["a", "b deleted", "c"]);
+    assert.equal(row("b").error, "reminders.limit");
+    f.refuse(null);
+    row("b").onUndo();
+    row("b").onUndo();
+    f.state.rows = list;
+    await settleUI();
+    f.render();
+    assert.deepEqual(f.restored, [list[1]], "two taps bring it back once");
+    assert.deepEqual(drawn(), ["a", "b", "c"]);
+    assert.equal(f.notices.at(-1)[0], say("restored"));
+
+    // The next visit starts clean.
+    row("a").onDelete();
+    f.render();
+    question().onConfirm();
+    f.state.rows = list.slice(1);
+    await settleUI();
+    f.render();
+    assert.deepEqual(drawn(), ["a deleted", "b", "c"]);
+    f.focus.blur();
+    f.focus.focus();
+    f.render();
+    assert.deepEqual(drawn(), ["b", "c"]);
+    f.hooks.unmount();
+    assert.equal(f.hooks.lateWrites, 0);
+  }
+
+  // From the list of all reminders: the form stands where the reminder stands, in
+  // view, and can delete it too.
+  const rows = [make("a", -30), make("b", -20)];
+  const f = screenFixture(false, { reminderId: "b" }, rows);
+  f.render();
+  const shape = () =>
+    nodes(f.hooks.tree)
+      .filter((node) => node.type === "Row" || node.type === "Editor")
+      .map((node) => (node.type === "Row" ? node.props.reminder.id : "form"));
+  assert.deepEqual(shape(), ["a", "form"]);
+  const scrolls: any[] = [];
+  find(f.hooks.tree, "ScrollView").props.ref.current = {
+    scrollTo: (options: any) => scrolls.push(options),
+  };
+  const holder = nodes(f.hooks.tree).find(
+    (node) => node.props.onLayout && nodes(node).some((child) => child.type === "Editor"),
+  )!;
+  holder.props.onLayout({ nativeEvent: { layout: { y: 500 } } });
+  holder.props.onLayout({ nativeEvent: { layout: { y: 480 } } });
+  assert.deepEqual(scrolls, [{ y: 484, animated: false }], "it comes into view once");
+  assert.equal(label(f.hooks.tree, "reminders.add").props.disabled, true);
+  find(f.hooks.tree, "Editor").props.onDelete();
+  f.render();
+  find(f.hooks.tree, "Question").props.onConfirm();
+  f.state.rows = rows.slice(0, 1);
+  await settleUI();
+  f.render();
+  assert.deepEqual(shape(), ["a", "b"]);
+  assert.ok(nodes(f.hooks.tree).filter((node) => node.type === "Row")[1].props.deleted);
+  label(f.hooks.tree, "reminders.add").props.onPress();
+  f.render();
+  assert.deepEqual(shape(), ["form", "a", "b"], "a new one is written at the top");
+  assert.equal(find(f.hooks.tree, "Editor").props.onDelete, undefined);
+  f.hooks.unmount();
+}
+
+/** The row itself: Edit and Delete in its last line, in every state. */
+function rowTests() {
+  const hooks = uiHooks();
+  const { CustomerReminderRow } = compileUI("../../components/CustomerReminderRow", {
+    "react/jsx-runtime": jsxRuntime,
+    react: hooks.react,
+    "react-native": primitives,
+    "./Button": { Button: "Button" },
+    "./RecordActions": recordActions,
+    "../lib/colors": { colors },
+    "../lib/customer-reminders": {
+      readReminderSchedule: (row: any) => JSON.parse(row.schedule_json),
+    },
+    "../lib/direction": direction,
+    "../lib/bidi": require("../bidi"),
+    "../lib/format": { formatTimestamp: String },
+    "../lib/i18n": { t: (key: string) => key },
+    "../lib/reminder-format": { formatReminderSchedule: () => "Every day" },
+    "../lib/tokens": tokens,
+  });
+  const pressed: string[] = [];
+  const props = {
+    reminder: {
+      id: "r",
+      person_name: "Karim",
+      schedule_json: JSON.stringify({ kind: "daily", hour: 9, minute: 0 }),
+      next_due_at: 1000,
+    } as any,
+    now: 500,
+    busy: false,
+    deleted: false,
+    working: false,
+    onDone: () => pressed.push("done"),
+    onEdit: () => pressed.push("edit"),
+    onDelete: () => pressed.push("delete"),
+    onUndo: () => pressed.push("undo"),
+  };
+  const render = () => hooks.render(() => CustomerReminderRow(props));
+  render();
+  assert.deepEqual(bar(hooks.tree).words, ["Edit", "Delete"]);
+  assert.equal(bar(hooks.tree).start.about, "Karim, Every day");
+  bar(hooks.tree).start.onPress();
+  bar(hooks.tree).end.onPress();
+  assert.deepEqual(pressed, ["edit", "delete"]);
+  assert.equal(label(hooks.tree, "reminders.markDone"), undefined);
+  props.now = 2000;
+  render();
+  assert.ok(label(hooks.tree, "reminders.markDone"));
+  assert.deepEqual(bar(hooks.tree).words, ["Edit", "Delete"]);
+  hooks.tree.props.onLayout({ nativeEvent: { layout: { height: 190 } } });
+  props.working = true;
+  render();
+  assert.equal(bar(hooks.tree).end.busy, true);
+  props.working = false;
+  props.deleted = true;
+  render();
+  assert.deepEqual(bar(hooks.tree).words, ["Undo", "Deleted"]);
+  assert.deepEqual(hooks.tree.props.style[1], { minHeight: 190 }, "the row keeps its height");
+  assert.equal(label(hooks.tree, "reminders.markDone"), undefined);
+  bar(hooks.tree).start.onPress();
+  assert.equal(pressed.at(-1), "undo");
+  // One that this version can't read can still be deleted.
+  props.deleted = false;
+  props.reminder = { ...props.reminder, schedule_json: "null" };
+  render();
+  assert.deepEqual(bar(hooks.tree).words, [null, "Delete"]);
 }
 
 async function hookTests() {
@@ -620,6 +873,29 @@ async function hookTests() {
   hooks.unmount();
   assert.equal(identity.size + ledger.size + changed.size + resumes.size, 0);
   assert.equal(hooks.lateWrites, 0);
+
+  // The next visit has them on its first frame, until something changed.
+  const visit = () => {
+    const next = uiHooks();
+    Object.assign(hooks.react, next.react);
+    active = true;
+    next.render(() => {
+      state = useCustomerReminders(vault, person, active);
+      return jsx("Result", {});
+    });
+    return next;
+  };
+  rows = [{ id: "kept", next_due_at: 1 }];
+  const first = visit();
+  await settleUI();
+  first.unmount();
+  const second = visit();
+  assert.deepEqual([state.loaded, state.rows[0]?.id], [true, "kept"]);
+  changed.forEach((fn) => fn());
+  second.unmount();
+  const third = visit();
+  assert.deepEqual([state.loaded, state.rows], [false, []]);
+  third.unmount();
 }
 
 async function openTests() {
@@ -986,7 +1262,9 @@ async function sharedEditorTests() {
     },
     "../lib/tokens": tokens,
     "./Button": { Button: "Button" },
-    "./ConfirmDialog": { ConfirmDialog: "Confirm" },
+    "../lib/edit-text": words,
+    "./RecordActions": recordActions,
+    "./RecordQuestion": { RecordQuestion: "Question" },
     "./CurrencySelector": { CurrencySelector: "CurrencySelector" },
     "./SharedDueNotificationNotice": { SharedDueNotificationNotice: "Notice" },
     "../lib/currency": {
@@ -1036,16 +1314,21 @@ async function sharedEditorTests() {
   await settleUI();
   render();
   assert.deepEqual(calls, [{ entry_id: "entry", due_at_ms: due, expected_due_at_ms: null }]);
-  label(hooks.tree, "reminders.edit").props.onPress();
+  assert.deepEqual(bar(hooks.tree).words, ["Edit", "Delete"]);
+  bar(hooks.tree).start.onPress();
   render();
   find(hooks.tree, "Editor").props.onSave({ kind: "once", at: due + 600_000 });
   await settleUI();
   render();
   assert.equal(calls.at(-1)?.expected_due_at_ms, due);
-  label(hooks.tree, "reminders.remove").props.onPress();
+  bar(hooks.tree).end.onPress();
   render();
   assert.equal(calls.length, 2, "cancellation requires confirmation");
-  find(hooks.tree, "Confirm").props.onConfirm();
+  assert.equal(
+    words.questionText(find(hooks.tree, "Question").props.question).title,
+    "Delete this reminder for both of you?",
+  );
+  find(hooks.tree, "Question").props.onConfirm();
   await settleUI();
   render();
   assert.deepEqual(calls.at(-1), { cancel: true, expected_due_at_ms: due + 600_000 });
@@ -1094,6 +1377,10 @@ async function sharedNotificationSetupTests() {
       "../lib/colors": { colors },
       "../lib/direction": direction,
       "../lib/i18n": { t: (key: string) => key },
+      "../lib/last-answer": compileUI("../last-answer", {
+        react: hooks.react,
+        "./db-tx": { getAccountIdSync: () => "self" },
+      }),
       "../lib/notification-policy": { notificationChannel: () => "tab-updates" },
       "../lib/notification-preferences": {
         notificationOwnerScope: () => "account:self",
@@ -1182,6 +1469,8 @@ async function main() {
   await sharedEditorTests();
   await sharedNotificationSetupTests();
   await screenTests();
+  await deleteTests();
+  rowTests();
   await hookTests();
   await openTests();
   console.log(

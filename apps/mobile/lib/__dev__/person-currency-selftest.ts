@@ -118,6 +118,10 @@ export async function fixture() {
     const SESSION_CLAIMS=['account_id','install_id','provider','provider_sub','ep'];
     ${declaration("../auth", "decodeIdTokenClaims")}
     ${declaration("../auth", "sameSessionToken")}
+    let bindingRead = 0;
+    let knownBinding: unknown = null;
+    ${declaration("../auth", "rememberBinding")}
+    ${declaration("../auth", "observeSession")}
     export ${declaration("../auth", "SessionChangedError")}
     export ${declaration("../auth", "captureCurrentSession")}
     export ${declaration("../auth", "applyForCurrentSession")}
@@ -211,6 +215,10 @@ export async function fixture() {
     "../money": require("../money"),
   });
   const creditAdmission = compileUI("../credit-admission", {
+    "./deletion-undo-state": { suspendRecurringUndo: async () => {} },
+    get "./entry-correction-ids"() {
+      return require("../entry-correction-ids");
+    },
     "./currency-scope": require("../currency-scope"),
     "./projection/entries": entries,
   });
@@ -833,6 +841,9 @@ async function migrationChecks() {
 
 async function snapshotChecks(f: Awaited<ReturnType<typeof fixture>>, preference: any, reset: any) {
   const mapping = compileUI("../projection/ingest-row", {
+    "../entry-move-pair": require("../entry-move-pair"),
+    // This fixture restores customer preferences and has no repeating tallies.
+    "../recurring-tally-conflict": { stageRecurringTallyPull: async () => false },
     "../db-tx": f.dbTx,
     "../events": require("../events"),
     "../hlc": require("../hlc"),
@@ -899,6 +910,7 @@ async function snapshotChecks(f: Awaited<ReturnType<typeof fixture>>, preference
             `original signed snapshot ${event.event_type} must pass replay: ${JSON.stringify(result)}`,
           );
         }
+        return { pendingApply: false };
       },
     },
     "./sync/cursor": {

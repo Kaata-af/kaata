@@ -727,6 +727,8 @@ console.log(
       addEventListener: (event: string, callback: any) => subscribe(appListeners, event, callback),
     };
     let codes = ["AFN", "USD", "EUR"];
+    let saved: { id: string; currency: string } | undefined;
+    let visible = "";
     const opened: string[] = [];
     const cards = (values: readonly string[], usd = "0.30 / 9.12") =>
       values.map((code) =>
@@ -796,6 +798,8 @@ console.log(
       return hooks.render(() =>
         CustomerBalanceCarousel({
           currencies: codes,
+          saved,
+          onCurrency: (code: string) => { visible = code; },
           children: useCardControls
             ? (onInteract: () => void) => {
                 onCardInteraction = onInteract;
@@ -833,6 +837,12 @@ console.log(
       measure,
       calls,
       cards,
+      showSave: (id: string, currency: string, values: string[]) => {
+        saved = { id, currency };
+        active = false;
+        render(values, cards(values));
+        return visible;
+      },
       opened,
       timers,
       accessibility,
@@ -1348,6 +1358,16 @@ console.log(
       }
     };
     for (const rtl of [false, true]) {
+      const metals = carousel(rtl, "android");
+      await metals.ready();
+      assert.equal(metals.showSave("gold", "AUM", ["AGM", "AUM"]), "AUM");
+      assert.equal(metals.find("scroll").props.contentOffset.x, 740);
+      assert.equal(metals.showSave("third", "AFN", ["AFN", "AGM", "AUM"]), "AFN");
+      assert.equal(metals.find("scroll").props.contentOffset.x, 370, "AFN is aligned on the first frame");
+      assert.equal(metals.find("page-AFN").props.accessibilityElementsHidden, false);
+      assert.equal(metals.showSave("single", "AGM", ["AGM"]), "AGM");
+      assert.equal(metals.find("scroll").props.contentOffset.x, 0);
+      metals.hooks.unmount();
       const f = carousel(rtl);
       await f.ready();
       f.measure(358);

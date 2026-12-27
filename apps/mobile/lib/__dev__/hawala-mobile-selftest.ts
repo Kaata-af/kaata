@@ -23,6 +23,7 @@ import {
 import { hawalaNumbering, usualHawalaNumbering } from "../hawala-numbering";
 import type { HawalaRow } from "../hawala-queue";
 import { toJalali } from "../jalali";
+import { editWords } from "./edit-words-fixture";
 import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
 const vault = randomUUID(),
@@ -550,6 +551,26 @@ function compileSheet(
     "../lib/calendar": { useCalendar: () => "jalali" },
     "../lib/colors": require("../colors"),
     "../lib/currency": currency,
+    "../lib/deletions": { sayDeleted: () => {} },
+    "../lib/edit-text": editWords(lang),
+    // hawala-screen-selftest.ts reads the balances and draws the page for real.
+    "../lib/hawala-cancel": compileUI("../hawala-cancel", {
+      "./db": { getDb: async () => ({ getFirstAsync: async () => null, getAllAsync: async () => [] }) },
+      "./hawala-model": require("../hawala-model"),
+      "./hawala-queue": queue,
+      "./money": require("../money"),
+      "./record-view": require("../record-view"),
+    }),
+    "../lib/last-answer": compileUI("../last-answer", {
+      react: hooks.react,
+      "./db-tx": { getAccountIdSync: () => session.accountId },
+    }),
+    "../lib/ledger-events": { useLedgerRefresh: () => {} },
+    "../lib/record-view": require("../record-view"),
+    "../lib/seen-before": {
+      seenCurrencies: () => null,
+      readCurrencies: currency.getEnabledCurrencies,
+    },
     "../lib/customer-reference": { customerReference: () => "" },
     "../lib/digits": require("../digits"),
     "../lib/direction": {
@@ -561,6 +582,7 @@ function compileSheet(
     },
     "../lib/entry-date": require("../entry-date"),
     "../lib/format": { formatDate: String, formatTimestamp: String },
+    "../lib/from-to": require("../from-to"),
     "../lib/hawala-copy": { hawalaCopy },
     "../lib/hawala-model": require("../hawala-model"),
     "../lib/hawala-numbering": require("../hawala-numbering"),
@@ -584,9 +606,20 @@ function compileSheet(
     "./ConfirmDialog": { ConfirmDialog: "Confirm" },
     "./CurrencySelector": { CurrencySelector: "Currency" },
     "./EmptyState": { EmptyState: "Empty" },
+    "./useFieldProblem": compileUI("../../components/useFieldProblem", { react: hooks.react }),
     "./FormField": { FormField: "Field" },
     "./HawalaSlipOptions": { HawalaSlipOptions: "SlipOptions", HawalaPngPreview: "Png" },
     "./HawalaNote": { HawalaNoteField: "NoteField" },
+    "./HawalaCancel": { HawalaCancel: "CancelPage" },
+    "./RecordActions": {
+      RecordActions: "Bar",
+      recordBarButton: (
+        { action }: { action: "edit" },
+        onPress: () => void,
+        options: { disabled?: boolean },
+      ) => ({ label: editWords(lang).editText(action), onPress, ...options }),
+    },
+    "./RecordQuestion": { RecordQuestion: "Question" },
     "./PageSheet": {
       SheetFlatList: "List",
       SheetKeyboardAvoidingView: "Keyboard",
@@ -650,6 +683,18 @@ async function numbers() {
   props.complete = true;
   render();
   assert.equal(number(), year + "/001", "The suggestion comes with the rest of the journal");
+  let scrollY = -1;
+  find("Scroll")!.ref.current = {
+    getInnerViewRef: () => ({}),
+    scrollTo: ({ y }: { y: number }) => { scrollY = y; },
+  };
+  find("Field", c.amount)!.ref({
+    measureLayout: (_: unknown, done: (x: number, y: number) => void) => done(0, 420),
+  });
+  await review();
+  assert.equal(scrollY, 356, "Review brings the first missing field and its label into view");
+  assert.equal(find("Field", c.amount)!.error, c.invalid);
+  assert.equal(find("Field", c.destination)!.error, undefined);
   pick(0);
   assert.equal(number(), `HRT-${year}/008`, "A partner's own letters and count go on");
   find("Button", c.received)!.onPress();
@@ -732,7 +777,14 @@ async function editor(lang: keyof typeof hawalaCopy) {
   const render = () => hooks.render(() => HawalaSheet(props));
   const get = (type: string, label?: string) =>
     nodes(hooks.tree).find((n) => n.type === type && (!label || n.props.label === label))!.props;
-  const button = (label: string) => get("Button", label);
+  const say = editWords(lang).editText;
+  const bar = () =>
+    nodes(hooks.tree)
+      .filter((n) => n.type === "Bar")
+      .flatMap((n) => [n.props.start, n.props.end])
+      .filter(Boolean);
+  const button = (label: string) =>
+    bar().find((item) => item.label === label) ?? get("Button", label);
   const option = (kind: string) =>
     nodes(hooks.tree).find((n) => n.type === "SlipOptions" && n.props.kind === kind)!.props;
   const father = (side: "sender" | "recipient") =>
@@ -904,9 +956,9 @@ async function editor(lang: keyof typeof hawalaCopy) {
   assert.match(hawalaMessage(preview, props.settings), /احمدخان/);
   assert.equal(get("Png").current, undefined, "Review cannot hand off an unsaved image");
   const labels = () =>
-    nodes(hooks.tree)
-      .filter((n) => n.type === "Button")
-      .map((n) => n.props.label);
+    [...nodes(hooks.tree).filter((n) => n.type === "Button").map((n) => n.props), ...bar()].map(
+      (item) => item.label,
+    );
   const notes = () =>
     nodes(hooks.tree)
       .filter((n) => n.props.unsent)
@@ -938,12 +990,12 @@ async function editor(lang: keyof typeof hawalaCopy) {
   assert.deepEqual({ ...recorded[1].input, id: preview.id }, preview);
   assert.equal(ledgerRefreshes, 0, "Nothing new to download yet");
   assert.deepEqual([notes().includes(c.notSent), notes().includes(c.unsentNote)], [true, true]);
-  assert.ok(labels().includes(c.edit) && labels().includes(c.remove));
-  assert.ok(!labels().includes(c.history) && !labels().includes(c.cancelHawala));
+  assert.ok(labels().includes(say("edit")) && labels().includes(say("delete")));
+  assert.ok(!labels().includes(say("hawalaHistory")) && !labels().includes(say("cancelHawala")));
   assert.equal(get("Png").current(), true, "The customer gets the slip without internet");
   show({ ...offline, unsent: { ...waiting, status: "uncertain" } });
   assert.ok(notes().includes(c.uncertainNote));
-  assert.ok(!labels().includes(c.edit) && !labels().includes(c.remove));
+  assert.ok(!labels().includes(say("edit")) && !labels().includes(say("delete")));
   show({ ...offline, unsent: { ...waiting, reason: "future_hlc" } });
   assert.ok(notes().includes(c.wrongClock));
   show({ ...offline, unsent: { ...waiting, deferred: true } });
@@ -956,14 +1008,19 @@ async function editor(lang: keyof typeof hawalaCopy) {
   show(refused);
   assert.ok(notes().includes(c.refused) && notes().includes(c.credit));
   assert.ok(!nodes(hooks.tree).some((n) => n.type === "Png"));
-  assert.ok(!labels().includes(c.copy) && !labels().includes(c.edit));
+  assert.ok(!labels().includes(c.copy) && !labels().includes(say("edit")));
   show({ ...refused, unsent: { ...refused.unsent!, reason: "restored" } });
   assert.ok(notes().includes(c.restored));
   show(refused);
-  button(c.remove).onPress();
+  button(say("delete")).onPress();
   render();
-  const question = nodes(hooks.tree).find((n) => n.props.title === c.removeTitle)!.props;
-  assert.ok(question.visible && question.destructive);
+  const question = get("Question");
+  assert.equal(question.question.title.key, "askDeleteHawala");
+  assert.ok(question.question.red && !question.question.undo);
+  assert.deepEqual(
+    question.question.body.map((line: { key: string }) => line.key),
+    ["hawalaNeverSent", "cantUndo"],
+  );
   assert.deepEqual(removed, []);
   question.onConfirm();
   await settleUI();
@@ -971,7 +1028,7 @@ async function editor(lang: keyof typeof hawalaCopy) {
   assert.deepEqual(removed, [offline.id]);
   assert.equal(closed, 1);
   // Recorded again, it keeps its number and becomes a new hawala.
-  button(c.recordAgain).onPress();
+  button(say("recordAgain")).onPress();
   render();
   await settleUI();
   render();
@@ -1052,12 +1109,12 @@ async function editor(lang: keyof typeof hawalaCopy) {
   props.initial = { ...saved, sender: { ...saved.sender, settlement: undefined } };
   props.canCancel = props.canEdit = false;
   render();
-  assert.ok(labels().includes(c.history));
-  assert.ok(!labels().includes(c.edit) && !labels().includes(c.cancelHawala));
+  assert.ok(labels().includes(say("hawalaHistory")));
+  assert.ok(!labels().includes(say("edit")) && !labels().includes(say("cancelHawala")));
   props.canCancel = props.canEdit = true;
   render();
   const beginEdit = async () => {
-    button(c.edit).onPress();
+    button(say("edit")).onPress();
     render();
     await settleUI();
     render();
@@ -1133,15 +1190,18 @@ async function editor(lang: keyof typeof hawalaCopy) {
   assert.equal(get("Empty").title, c.stale);
   get("Empty").action.props.onPress();
   render();
-  button(c.cancelHawala).onPress();
+  button(say("cancelHawala")).onPress();
   render();
-  assert.ok(!labels().includes(c.confirmCancel));
+  assert.equal(bar().length, 0);
+  assert.equal(get("CancelPage").hawala.revision, 4);
+  assert.equal(button(say("cancelHawala")).variant, "danger");
   const beforeCancel = requests.length;
-  change(c.reason, "Duplicate");
-  await button(c.review).onPress();
+  await button(say("cancelHawala")).onPress();
   render();
-  assert.equal(requests.length, beforeCancel);
-  assert.equal(button(c.confirmCancel).variant, "danger");
+  assert.ok(nodes(hooks.tree).some((n) => n.props.children === c.reasonRequired));
+  assert.equal(requests.length, beforeCancel, "Nothing leaves without a reason");
+  get("CancelPage").onReason("Duplicate");
+  render();
   respond = (value) => {
     const body = JSON.parse(value!);
     assert.equal(body.change.action, "cancel");
@@ -1149,7 +1209,15 @@ async function editor(lang: keyof typeof hawalaCopy) {
     assert.deepEqual(body.hawala, edit.hawala);
     return { hawala: { ...body.hawala, revision: 5, cancelled: true }, accepted: body.events };
   };
-  await button(c.confirmCancel).onPress();
+  // An answer that got lost: the same request goes again, and nothing in it changes.
+  const cancelled = respond;
+  respond = () => null;
+  await button(say("cancelHawala")).onPress();
+  render();
+  assert.ok(get("CancelPage").locked);
+  respond = cancelled;
+  await button(c.retry).onPress();
+  assert.equal(requests.at(-1)?.body, requests.at(-2)?.body);
   render();
   assert.equal(props.initial.cancelled, true);
   assert.ok(!nodes(hooks.tree).some((n) => n.type === "Png" || n.type === "SlipOptions"));
@@ -1159,7 +1227,12 @@ async function editor(lang: keyof typeof hawalaCopy) {
     Array(3).fill([vault, true, false, { retryActiveFailure: true }]),
   );
   assert.equal(whatsapp().length, 0);
-  for (const hidden of [c.cancelHawala, c.edit, "Telegram", c.copy, c.print]) {
+  assert.deepEqual(
+    bar().map((item) => item.label),
+    [say("recordAgain")],
+    "The journal keeps it, so there is no Delete",
+  );
+  for (const hidden of ["Telegram", c.copy, c.print]) {
     assert.ok(!labels().includes(hidden));
   }
   const audit = { actor: "Ahmad", recorded_at_ms: Date.now() };
@@ -1170,7 +1243,7 @@ async function editor(lang: keyof typeof hawalaCopy) {
       { ...(props.initial as HawalaRecord), ...audit, action: "cancel", reason: "Duplicate" },
     ],
   });
-  button(c.history).onPress();
+  button(say("hawalaHistory")).onPress();
   render();
   await settleUI();
   await settleUI();
@@ -1246,6 +1319,7 @@ async function journal(source: "daybook" | "tab" | "link") {
       useIsRTL: () => true,
     },
     "../lib/format": { formatDate: String },
+    "../lib/from-to": require("../from-to"),
     "../lib/hawala-copy": { hawalaCopy },
     "../lib/hawala-model": require("../hawala-model"),
     "../lib/hawala-numbering": require("../hawala-numbering"),
@@ -1253,6 +1327,10 @@ async function journal(source: "daybook" | "tab" | "link") {
     "../lib/hawala-sync": saved.module,
     "../lib/hawalas": client,
     "../lib/i18n": { getLocale: () => "fa", t: String },
+    "../lib/last-answer": compileUI("../last-answer", {
+      react: hooks.react,
+      "./db-tx": { getAccountIdSync: () => session.accountId },
+    }),
     "../lib/transaction-sync": {
       subscribeTransactions: (listener: typeof changed) => {
         changed = listener;
@@ -1473,12 +1551,27 @@ async function journal(source: "daybook" | "tab" | "link") {
   assert.deepEqual(selectMethod("ledger"), ["2108"]);
   assert.deepEqual(selectMethod("mixed"), ["2109"]);
   assert.ok(nodes(visibleList().ListHeaderComponent).some((n) => n.props.children === c.commission));
-  const mixed = visibleList().renderItem({ item: visibleList().data[0] });
-  assert.ok(
-    nodes(mixed).some(
-      (n) => n.type === "Text" && n.props.children?.includes(c.ledger + " ← " + c.cash),
-    ),
+  const item = visibleList().data[0];
+  const mixed = visibleList().renderItem({
+    item: {
+      ...item,
+      sender: { ...item.sender, name: "Aziz" },
+      recipient: { ...item.recipient, name: "Omar" },
+    },
+  });
+  const parties = nodes(mixed).filter(
+    (n) => n.type === "Text" && [c.sender, c.recipient].includes(n.props.children?.[0]),
   );
+  assert.equal(parties.length, 2, "each party has its own labelled line");
+  for (const [index, label, name, method] of [
+    [0, c.sender, "Aziz", c.ledger],
+    [1, c.recipient, "Omar", c.cash],
+  ] as const) {
+    const line = parties[index];
+    assert.equal(line.props.children[0], label);
+    assert.ok(line.props.children.join("").includes(name));
+    assert.ok(nodes(line).some((n) => n.props.children?.includes(method)));
+  }
   assert.equal(selectMethod("all").length, 3);
   // Without internet the saved journal stays, with what still has to be sent.
   const header = () => nodes(visibleList().ListHeaderComponent);

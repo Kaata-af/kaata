@@ -88,6 +88,9 @@ async function main() {
       true,
     );
     await assert.rejects(notes.removeTallyNote("v2", "person", added.id), /role_gate_rejected/);
+    assert.deepEqual(await notes.editTallyNote("v2", "person", added.id, "Edit as viewer"), {
+      ok: false, reason: "forbidden",
+    });
     assert.equal(eventCount(), 1, "a refused removal leaves no queued event");
     assert.equal((await notes.listTallyNotes("v2", "person")).length, 1);
 
@@ -113,9 +116,42 @@ async function main() {
       UPDATE event_log SET payload_json='{"role":"manager","account_id":"member"}'
         WHERE vault_id='v2' AND event_type='vault_member_added'`);
     f.roleGate.invalidateRoleGateCache("v2");
+    const originalTime = added.createdAt - 7 * 86_400_000;
+    f.sql.prepare("UPDATE tally_notes SET created_at=? WHERE id=?").run(originalTime, added.id);
+    f.failSecondSignature();
+    assert.deepEqual(await notes.editTallyNote("v2", "person", added.id, "Rolled back"), {
+      ok: false, reason: "unavailable",
+    });
+    assert.equal((await notes.listTallyNotes("v2", "person"))[0].id, added.id);
+    assert.equal(eventCount(), 1);
+    const edit = await notes.editTallyNote("v2", "person", added.id, "Corrected note", "3.50");
+    assert.ok(edit.ok);
+    const [corrected] = await notes.listTallyNotes("v2", "person");
+    assert.equal(corrected.id, edit.id);
+    assert.equal(corrected.createdAt, originalTime);
+    assert.equal(corrected.note, "Corrected note");
+    assert.equal(corrected.number, "3.50");
+    assert.equal(eventCount(), 3);
+    const replacement = f.rows().find((row) => row.event_id === edit.id);
+    assert.ok(replacement.hlc_physical_ms > originalTime);
+    const replacementWire = f.wire(replacement);
+    assert.equal(
+      f.signature.verifyEventSignature(replacementWire, replacement.event_sig_b64, f.pubkey).valid,
+      true,
+    );
+    f.sql.prepare("DELETE FROM tally_notes WHERE id=?").run(edit.id);
+    await f.tallyProjection.applyTallyNote(f.tx, replacementWire, "member");
+    assert.equal((await notes.listTallyNotes("v2", "person"))[0].createdAt, originalTime);
+    assert.deepEqual(await notes.editTallyNote("v2", "person", added.id, "Repeated edit"), {
+      ok: false, reason: "removed",
+    });
+    const textOnly = await notes.editTallyNote("v2", "person", edit.id, "Corrected text only");
+    assert.ok(textOnly.ok);
+    assert.equal((await notes.listTallyNotes("v2", "person"))[0].number, "3.50");
+    await notes.removeTallyNote("v2", "person", textOnly.id);
     await notes.removeTallyNote("v2", "person", added.id);
     await notes.removeTallyNote("v2", "person", added.id);
-    assert.equal(eventCount(), 2, "duplicate dismissal is a no-op");
+    assert.equal(eventCount(), 6, "duplicate dismissal is a no-op");
     assert.deepEqual(await notes.listTallyNotes("v2", "person"), []);
 
     const noteId = randomUUID();

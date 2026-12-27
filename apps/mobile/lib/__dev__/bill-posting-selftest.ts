@@ -19,7 +19,7 @@ async function main() {
   sql.exec(schema.match(/CREATE TABLE IF NOT EXISTS tally_media_outbox [^`]+/)![0]);
   sql.exec(schema.match(/CREATE TABLE IF NOT EXISTS book_inventory [^`]+/)![0]);
   sql.exec(`CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
- CREATE TABLE users(id TEXT PRIMARY KEY,is_local_self INTEGER);
+ CREATE TABLE users(id TEXT PRIMARY KEY,is_local_self INTEGER,display_name TEXT);
  CREATE TABLE vaults(id TEXT PRIMARY KEY,currency TEXT,legacy_currency TEXT);
  CREATE TABLE relationships(id TEXT PRIMARY KEY,vault_id TEXT,user_b_id TEXT,archived_at INTEGER);
  CREATE TABLE entries(id TEXT PRIMARY KEY,vault_id TEXT,relationship_id TEXT,type TEXT,amount_afn NUMERIC,currency TEXT,original_currency TEXT,created_at INTEGER,updated_at INTEGER,note TEXT,proposed_by_user_id TEXT,current_event_id TEXT,is_deleted INTEGER,is_settled INTEGER,accepted_at INTEGER,disputed_at INTEGER,disputed_reason TEXT,settled_at INTEGER,deleted_at INTEGER,field_hlcs TEXT);
@@ -46,7 +46,7 @@ async function main() {
     relationship = randomUUID(),
     device = randomUUID(),
     product = randomUUID();
-  sql.prepare("INSERT INTO users VALUES(?,0)").run(person);
+  sql.prepare("INSERT INTO users VALUES(?,0,'Sample')").run(person);
   sql.prepare("INSERT INTO relationships VALUES(?,?,?,NULL)").run(relationship, vault, person);
   sql.prepare("INSERT INTO vaults VALUES(?,'AFN','AFN')").run(vault);
   const session = { accountId: randomUUID(), jwt: "test", bindingVersion: 1 };
@@ -73,6 +73,7 @@ async function main() {
   } as Extract<InventoryRow, { kind: "product" }>;
   let deferred = false,
     gold = true,
+    failReplacementNote = false,
     notifications = 0;
   const guard = async (s: unknown, work: () => Promise<unknown>) => {
     assert.equal(s, session);
@@ -93,8 +94,11 @@ async function main() {
       isLimitedVault: () => false,
       getAppMetaInTx: async (_: unknown, key: string) =>
         sql.prepare("SELECT value FROM app_meta WHERE key=?").get(key)?.value ?? null,
-      setAppMetaInTx: async (_: unknown, key: string, value: string) =>
-        sql.prepare("INSERT OR REPLACE INTO app_meta VALUES(?,?)").run(key, value),
+      setAppMetaInTx: async (_: unknown, key: string, value: string) => {
+        if (failReplacementNote && key.startsWith("bill_replacement:"))
+          throw new Error("Could not store replacement note");
+        return sql.prepare("INSERT OR REPLACE INTO app_meta VALUES(?,?)").run(key, value);
+      },
     },
     "./inventory-model": require("../inventory-model"),
     "./transaction-model": tx,
@@ -164,10 +168,12 @@ async function main() {
       )
       .all();
   const store = compileUI("../transaction-store", {
+    "./deletion-undo-state": require("../deletion-undo-state"),
     "./profit-data": { readSaleCosts: async () => new Map(), readCommissions: async () => [] },
     ...common,
     "./tally-media": { ...media, flushTallyMedia: async () => mediaFlushes++ },
     "./bill-posting": posting,
+    "./bill-replacement-state": require("../bill-replacement-state"),
     "./projection": { applyEventMutex: new Mutex() },
     "./limited-access": { restrictedVisibility: () => false },
     "./vault-roles": require("../vault-roles"),
@@ -181,6 +187,10 @@ async function main() {
     revision = 0,
     supportsDetails = true,
     supports = true;
+  let supportsReplacements = true;
+  let competingReplacementId: string | undefined;
+  const claims: unknown[] = [];
+  let transactionPage: ((after: number) => Response) | undefined;
   const { syncTransactions } = compileUI(
     "../transaction-sync",
     {
@@ -199,6 +209,8 @@ async function main() {
             has_more: false,
             permissions: ["entry.create", "inventory.read", "inventory.use", "inventory.manage"],
           });
+        if (transactionPage && url.includes("transactions?"))
+          return transactionPage(Number(new URL(url).searchParams.get("after")));
         if (url.includes("transactions?"))
           return Response.json({
             transactions: [],
@@ -207,15 +219,27 @@ async function main() {
             supports_cashbook: true,
             supports_bill_links: supports,
             supports_bill_details: supportsDetails,
+            supports_bill_replacements: supportsReplacements,
             can_access_transactions: true,
           });
         const body = JSON.parse(String(init.body));
         const id = url.split("/transactions/")[1].split("/")[0];
+        const change = body.transaction ?? body;
+        if (change.replacement) {
+          claims.push(change.replacement);
+          if (competingReplacementId)
+            return Response.json({
+              error_code: "bill_replacement_conflict", replacement_id: competingReplacementId,
+            }, { status: 409 });
+          delete change.replacement;
+        }
         if (body.event) {
           assert.ok(url.endsWith("/bill"));
           assert.equal(body.event.event_id, body.transaction.mutation_id);
           assert.equal(body.event.payload.bill_balance, true);
-          assert.equal(body.event.relationship_id, relationship);
+          const target = sql.prepare("SELECT id FROM relationships WHERE vault_id=? AND user_b_id=?")
+            .get(vault, body.transaction.bill.customer_id);
+          assert.equal(body.event.relationship_id, target?.id);
           assert.equal(body.event.hlc.device_id, device);
           assert.equal(body.event.event_sig_b64, "signed");
           assert.equal(body.transaction.posting, undefined);
@@ -499,9 +523,306 @@ async function main() {
   assert.equal(await onHand(), 10000);
   assert.equal(transactionTotals(await read(), "AFN").income, 59000n);
   assert.ok(notifications > 0);
+
+  await write("discard", (await read()).find((row) => row.id === nextId));
+  deferred = false;
+  outcome = "ok";
+  const newPerson = randomUUID();
+  const newRelationship = randomUUID();
+  sql.prepare("INSERT INTO users VALUES(?,0,'Mina')").run(newPerson);
+  sql.prepare("INSERT INTO relationships VALUES(?,?,?,NULL)").run(newRelationship, vault, newPerson);
+  const replacements = compileUI("../bill-replacement", {
+    ...common,
+    "./auth": { SessionChangedError: class extends Error {} },
+    "./bill-book": require("../bill-book"),
+    "./bill-posting": posting,
+    "./bill-replacement-state": require("../bill-replacement-state"),
+    "./currency": { getEnabledCurrencies: async () => ["AFN"] },
+    "./transaction-store": store,
+    "./transaction-sync": { notifyTransactions: () => {}, syncTransactions: async () => {} },
+  }) as typeof import("../bill-replacement");
+  const toCash = await replacements.copyBillForReplacement(session, vault, nextId, { kind: "cash" });
+  assert.ok(toCash.ok);
+  assert.equal(toCash.value.input.bill?.paid_minor, 59000);
+  assert.equal(toCash.value.input.payment_method, "cash");
+  assert.equal(toCash.value.input.bill?.customer_id, undefined);
+  const target = { kind: "customer", customerId: newPerson } as const;
+  sql.prepare("INSERT INTO settlements VALUES(?,?,?,?)").run(vault, relationship, "AFN", Date.now() + 1000);
+  const locked = await replacements.copyBillForReplacement(session, vault, nextId, target);
+  assert.ok(locked.ok, JSON.stringify(locked));
+  assert.deepEqual(locked.value.removal, { ok: false, reason: "balance_locked" });
+  assert.deepEqual(await replacements.saveBillReplacement(session, locked.value), locked.value.removal);
+  sql.exec("DELETE FROM settlements");
+  const draft = await replacements.copyBillForReplacement(session, vault, nextId, target);
+  assert.ok(draft.ok, JSON.stringify(draft));
+  assert.ok(draft.value.removal.ok);
+  assert.equal(draft.value.input.bill?.number, undefined);
+  assert.deepEqual(draft.value.input.bill, {
+    customer: "Mina", customer_id: newPerson, paid_minor: 0, discount_minor: 1000, items: sale(0).bill!.items,
+  });
+  assert.equal(draft.value.input.date, sale(0).date);
+  assert.equal(draft.value.input.currency, sale(0).currency);
+  assert.equal(draft.value.input.note, sale(0).note);
+  const repeatedNumber = {
+    ...draft.value.input,
+    bill: { ...draft.value.input.bill!, number: tx.billNumber(nextId) },
+  };
+  assert.deepEqual(await replacements.saveBillReplacement(session, draft.value, repeatedNumber), {
+    ok: false, reason: "duplicate_number",
+  });
+  assert.equal((await read()).filter((row) => row.bill).length, 1, "copy is an unsaved draft");
+  // Here each bill sells two units for 590 AFN. Check the four books together
+  // before and after admission, failure, rollback and retries.
+  const checkBooks = async (count: number, cash: number) => {
+    const rows = await read();
+    const day = deriveCashBook("AFN", sale(0).date, ["AFN"], ["AFN"], {
+      canCreate: true, canEdit: true, owner: session.accountId,
+    }, [], [], rows, false).day;
+    assert.deepEqual(
+      [transactionTotals(rows, "AFN").income, balance(), day.income, await onHand()],
+      [BigInt(59000 * count), 590 * count - cash, BigInt(100 * cash), 12000 - 2000 * count],
+    );
+  };
+  await checkBooks(1, 0);
+  failReplacementNote = true;
+  assert.deepEqual(await replacements.saveBillReplacement(session, draft.value), {
+    ok: false, reason: "unavailable",
+  });
+  assert.equal(balance(), 590, "rollback keeps the original debt only");
+  assert.equal(await onHand(), 10000);
+  assert.deepEqual(await replacements.listBillReplacementNotes(session, vault), { ok: true, value: [] });
+  await checkBooks(1, 0);
+  failReplacementNote = false;
+  const savedCopy = await replacements.saveBillReplacement(session, draft.value, {
+    ...draft.value.input, bill: { ...draft.value.input.bill!, number: "REPLACEMENT-25" },
+  });
+  assert.ok(savedCopy.ok, JSON.stringify(savedCopy));
+  const replacementId = savedCopy.value.replacementId;
+  assert.deepEqual(await replacements.saveBillReplacement(session, draft.value), savedCopy);
+  assert.equal(balance(), 1180);
+  assert.equal(await onHand(), 8000);
+  await checkBooks(2, 0);
+  const notesBefore = await replacements.listBillReplacementNotes(session, vault);
+  assert.ok(notesBefore.ok);
+  assert.equal(notesBefore.value[0].replacementStatus, "pending");
+  assert.equal(notesBefore.value[0].replacementNumber, "REPLACEMENT-25");
+  assert.deepEqual(await replacements.removeOriginalBillForReplacement(session, vault, nextId, replacementId), {
+    ok: false, reason: "replacement_not_saved",
+  });
+  const afterRestart = compileUI("../bill-replacement", {
+    ...common,
+    "./auth": { SessionChangedError: class extends Error {} },
+    "./bill-book": require("../bill-book"),
+    "./bill-posting": posting,
+    "./bill-replacement-state": require("../bill-replacement-state"),
+    "./currency": { getEnabledCurrencies: async () => ["AFN"] },
+    "./transaction-store": store,
+    "./transaction-sync": { notifyTransactions: () => {}, syncTransactions: async () => {} },
+  }) as typeof import("../bill-replacement");
+  assert.deepEqual(await afterRestart.listBillReplacementNotes(session, vault), notesBefore);
+  supportsReplacements = false;
+  await syncTransactions(vault);
+  assert.equal(claims.length, 0, "older servers must not receive an ordinary replacement create");
+  assert.deepEqual(await replacements.listBillReplacementNotes(session, vault), notesBefore);
+  supportsReplacements = true;
+  await syncTransactions(vault);
+  assert.deepEqual(claims, [{
+    source_id: nextId, source_revision: draft.value.original.revision,
+    source_mutation_id: draft.value.original.mutationId,
+  }]);
+  await checkBooks(2, 0);
+  const waitForDeletion = await replacements.removeOriginalBillForReplacement(session, vault, nextId, replacementId);
+  assert.deepEqual(waitForDeletion, { ok: true, value: "pending" });
+  await checkBooks(1, 0);
+  const notesAfterDelete = await replacements.listBillReplacementNotes(session, vault);
+  assert.ok(notesAfterDelete.ok && notesAfterDelete.value.length === 1);
+  await syncTransactions(vault);
+  assert.deepEqual(await replacements.listBillReplacementNotes(session, vault), { ok: true, value: [] });
+  assert.equal(balance(), 590);
+  assert.equal(await onHand(), 10000);
+  assert.equal(sql.prepare("SELECT amount_afn FROM entries WHERE relationship_id=? AND is_deleted=0").get(newRelationship)?.amount_afn, 590);
+  assert.equal((await read()).find((row) => row.id === replacementId)?.bill?.customer_id, newPerson);
+
+  await checkBooks(1, 0);
+  const cashDraft = await replacements.copyBillForReplacement(session, vault, replacementId, { kind: "cash" });
+  assert.ok(cashDraft.ok);
+  const cashBill = await replacements.saveBillReplacement(session, cashDraft.value);
+  assert.ok(cashBill.ok);
+  const cashBefore = deriveCashBook("AFN", sale(0).date, ["AFN"], ["AFN"], {
+    canCreate: true, canEdit: true, owner: session.accountId,
+  }, [], [], await read(), false).day.income;
+  assert.equal(cashBefore, 59000n);
+  await checkBooks(2, 590);
+  assert.deepEqual(await replacements.dismissBillReplacement(session, vault, replacementId, cashBill.value.replacementId), {
+    ok: true, value: undefined,
+  });
+  assert.deepEqual(await replacements.saveBillReplacement(session, cashDraft.value), cashBill);
+  assert.deepEqual(await replacements.listBillReplacementNotes(session, vault), { ok: true, value: [] });
+  assert.equal(balance(), 590, "dismissal leaves the original debt alone");
+  await write("delete", (await read()).find((row) => row.id === cashBill.value.replacementId));
+  const fresh = await replacements.copyBillForReplacement(session, vault, replacementId, { kind: "cash" });
+  assert.ok(fresh.ok, JSON.stringify(fresh));
+  assert.notEqual(fresh.value.replacementId, cashBill.value.replacementId);
+  assert.equal((await replacements.saveBillReplacement(session, fresh.value)).ok, true);
+  assert.equal(await onHand(), 8000);
+  competingReplacementId = randomUUID();
+  await syncTransactions(vault);
+  const cashAfter = deriveCashBook("AFN", sale(0).date, ["AFN"], ["AFN"], {
+    canCreate: true, canEdit: true, owner: session.accountId,
+  }, [], [], await read(), false).day.income;
+  assert.equal(cashAfter, 0n);
+  await checkBooks(1, 0);
+  assert.equal(await onHand(), 10000);
+  const duplicate = await replacements.listBillReplacementNotes(session, vault);
+  assert.ok(duplicate.ok);
+  assert.equal(duplicate.value[0].refusal, "replacement_conflict");
+  assert.equal(duplicate.value[0].competingReplacementId, competingReplacementId);
+  assert.deepEqual(duplicate.value[0].removal, {
+    ok: false, reason: "replacement_conflict", replacementId: competingReplacementId,
+  });
+  assert.equal((await read()).some((row) => row.id === fresh.value.replacementId), false);
+  assert.equal(balance(), 590);
+  assert.ok(competingReplacementId);
+  assert.ok((await replacements.dismissBillReplacement(session, vault, replacementId, fresh.value.replacementId)).ok);
+  assert.deepEqual(await replacements.copyBillForReplacement(session, vault, replacementId, { kind: "cash" }), {
+    ok: false, reason: "replacement_conflict", replacementId: competingReplacementId,
+  });
+  await store.receiveTransactions(session, vault, [tx.transactionRecord({
+    ...cashDraft.value.input, id: competingReplacementId, revision: ++revision,
+    mutation_id: randomUUID(), deleted: true,
+  })], null);
+  const afterWinnerDeleted = await replacements.copyBillForReplacement(session, vault, replacementId, { kind: "cash" });
+  assert.ok(afterWinnerDeleted.ok, JSON.stringify(afterWinnerDeleted));
+  assert.notEqual(afterWinnerDeleted.value.replacementId, fresh.value.replacementId);
+
+  competingReplacementId = undefined;
+  const anotherSale = await write(sale(0));
+  await syncTransactions(vault);
+  const linkedCopy = await replacements.copyBillForReplacement(session, vault, anotherSale, target);
+  assert.ok(linkedCopy.ok);
+  assert.equal((await replacements.saveBillReplacement(session, linkedCopy.value)).ok, true);
+  assert.equal(balance(), 1770, "the linked copy is provisionally visible before admission");
+  competingReplacementId = randomUUID();
+  await syncTransactions(vault);
+  assert.equal(balance(), 1180, "the losing linked copy and its provisional debt are gone");
+  assert.equal(await onHand(), 8000);
+
+  // Another phone made these sales. Only the feed can tell this phone they are a pair.
+  const remoteSale = (rev: number, source?: tx.TransactionRecord): tx.TransactionRecord => {
+    const input = sale(59000);
+    return {
+      ...input, stock: [{ ...input.stock![0], unit_cost_minor: 1200 }],
+      id: randomUUID(), revision: rev, mutation_id: randomUUID(), deleted: false,
+      ...(source && { replaces_bill: { id: source.id, revision: source.revision, mutation_id: source.mutation_id } }),
+    };
+  };
+  const source = remoteSale(1);
+  const copy = remoteSale(2, source);
+  const visible = [source];
+  const cursors: number[] = [];
+  let legacy = false, noLinksAt = -1, interruptAt = -1;
+  transactionPage = (after) => {
+    cursors.push(after);
+    assert.ok(cursors.length < 20, "a mixed rollout must not loop");
+    if (after === interruptAt) throw new Error("Interrupted bill replay");
+    const links = !legacy && after !== noLinksAt;
+    const rows = visible.filter((row) => row.revision > after);
+    return Response.json({
+      can_access_transactions: true, permissions: ["entry.create", "entry.amend", "entry.delete"],
+      ...(links && { supports_bill_replacements: true }),
+      ...(!legacy && { supports_stock_costs: true, can_read_inventory: true }),
+      has_more: rows.length > 1,
+      transactions: rows.slice(0, 1).map((row) => ({
+        ...row, replaces_bill: links ? row.replaces_bill : undefined,
+        stock: legacy ? row.stock?.map(({ unit_cost_minor: _, ...line }) => line) : row.stock,
+      })),
+    });
+  };
+  const pairs = async () => {
+    const result = await replacements.listBillReplacementNotes(session, vault);
+    assert.ok(result.ok);
+    return result.value.filter((note) => visible.some((row) => row.id === note.replacementId))
+      .map((note) => [note.originalId, note.replacementId]);
+  };
+  const totals = async () => [
+    await onHand(), balance(), deriveCashBook("AFN", sale(0).date, ["AFN"], ["AFN"], {
+      canCreate: true, canEdit: true, owner: session.accountId,
+    }, [], [], await read(), false).day.income,
+  ];
+  await syncTransactions(vault);
+  visible.push(copy);
+  legacy = true;
+  await syncTransactions(vault);
+  await syncTransactions(vault);
+  assert.deepEqual(cursors.splice(0), [0, 1, 2], "legacy servers keep the ordinary cursor");
+  assert.deepEqual(await pairs(), []);
+  assert.deepEqual(await totals(), [4000, 1180, 118000n]);
+  legacy = false;
+  await syncTransactions(vault);
+  assert.deepEqual(await pairs(), [[source.id, copy.id]]);
+  assert.equal((await read()).find((row) => row.id === copy.id)?.stock?.[0].unit_cost_minor, 1200);
+  assert.deepEqual(cursors.splice(0), [2, 1], "only the missing range needs replay");
+  await syncTransactions(vault);
+  assert.deepEqual(cursors.splice(0), [2], "the next capable sync is incremental again");
+  assert.deepEqual(await totals(), [4000, 1180, 118000n]);
+
+  const second = remoteSale(3);
+  const secondCopy = remoteSale(4, second);
+  const tombstone = { ...source, mutation_id: randomUUID(), revision: 5, deleted: true };
+  visible.splice(0, 1);
+  visible.push(second, secondCopy, tombstone);
+  noLinksAt = 3;
+  await syncTransactions(vault);
+  assert.deepEqual(cursors.splice(0), [2, 3, 4]);
+  assert.deepEqual(await pairs(), [], "the original was removed and the second link is still missing");
+  const beforeReplay = await totals();
+  // Keep answering the repair request with a cost-capable server lacking
+  // links. The phone must not loop or mark that gap as repaired.
+  await syncTransactions(vault);
+  assert.deepEqual(cursors.splice(0), [5, 3, 5]);
+  assert.deepEqual(await pairs(), []);
+  noLinksAt = -1;
+  interruptAt = 4;
+  await assert.rejects(syncTransactions(vault), /Interrupted bill replay/);
+  assert.equal(await store.transactionCursor(session, vault), 5);
+  interruptAt = -1;
+  cursors.length = 0;
+  await syncTransactions(vault);
+  assert.deepEqual(cursors.splice(0), [5, 4], "resume at the last committed capable page");
+  assert.deepEqual(await pairs(), [[second.id, secondCopy.id]]);
+  assert.deepEqual(await totals(), beforeReplay);
+
+  // Alternating empty replies after a completed replay must never download
+  // the same pages again, even when both capabilities disappear together.
+  for (let i = 0; i < 2; i++) {
+    legacy = true;
+    await syncTransactions(vault);
+    assert.deepEqual(await store.transactionPullCursors(session, vault), {
+      transactions: 5, replacements: 5, costs: 5,
+    });
+    legacy = false;
+    await syncTransactions(vault);
+    assert.deepEqual(cursors.splice(0), [5, 5], "empty legacy page preserves coverage");
+    assert.deepEqual(await pairs(), [[second.id, secondCopy.id]]);
+    assert.deepEqual(await totals(), beforeReplay);
+  }
+
+  // A legacy tombstone is already authoritative. Replaying the same removal
+  // must neither restore the reminder nor reverse the stock a second time.
+  visible.splice(visible.indexOf(secondCopy), 1);
+  visible.push({ ...secondCopy, mutation_id: randomUUID(), revision: 6, deleted: true });
+  legacy = true;
+  await syncTransactions(vault);
+  assert.deepEqual(await pairs(), []);
+  assert.deepEqual(await totals(), [4000, 1180, 118000n]);
+  legacy = false;
+  await syncTransactions(vault);
+  assert.deepEqual(cursors.splice(0), [5, 6, 5], "only the legacy deletion needs replay");
+  assert.deepEqual(await pairs(), []);
+  assert.deepEqual(await totals(), [4000, 1180, 118000n]);
   sql.close();
   console.log(
-    "PASS linked bill lifecycle, signed retries, private accounts, credit admission, reversals and stock",
+    "PASS linked bill lifecycle, signed retries, credit admission, stock and durable bill replacement",
   );
 }
 main().catch((error) => {

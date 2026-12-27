@@ -41,6 +41,7 @@ function fixture(state: State = "none", list = false, qrMode?: "scan" | "show") 
   let captureGate: Promise<string> | undefined;
   let discoveryEnabled = false;
   let sharingAvailable = true;
+  let savedGold: number | null = 0;
   let appState = "active";
   const appListeners = new Set<(state: string) => void>();
   const timers = new Set<() => void>();
@@ -208,6 +209,7 @@ function fixture(state: State = "none", list = false, qrMode?: "scan" | "show") 
     },
     "../../lib/auth": {
       SessionChangedError,
+      getSessionUser: async (id: string) => id === me ? { name: "Saved owner" } : null,
       captureCurrentSession: async () => {
         if (!account) throw new SessionChangedError();
         return snapshot();
@@ -256,6 +258,7 @@ function fixture(state: State = "none", list = false, qrMode?: "scan" | "show") 
       ltrIsolate: (value: string) => value,
     },
     "../../lib/i18n": { t: (key: string) => key },
+    "../../lib/pro": { savedGoldUntil: async (id: string) => (id === me ? savedGold : null) },
     "../../lib/tokens": { typography: {}, TOUCH_MIN: 44, radius: {} },
     "../../lib/tabs/errors": { TabApiError },
     "../../lib/people-qr": { encodePeopleQr, decodePeopleQr },
@@ -385,6 +388,9 @@ function fixture(state: State = "none", list = false, qrMode?: "scan" | "show") 
     },
     setFocus(value: boolean) {
       focused = value;
+    },
+    setSavedGold(value: number | null) {
+      savedGold = value;
     },
     setOffline(value: boolean) {
       offline = value;
@@ -550,18 +556,19 @@ async function main() {
     );
     f.render();
     await f.flush();
-    assert.equal(f.find("ProfileGoldRing"), undefined, "profiles ignore old subscription flags");
+    const ringed = () => f.find("ProfileGoldRing")?.props.gold;
+    assert.equal(ringed(), false, "profiles ignore old subscription flags");
     f.setGet(
       Promise.resolve({ person: { ...person, is_gold: true }, friendship: { state: "none" } }),
     );
     f.tick();
     await f.flush();
-    assert.ok(f.find("ProfileGoldRing"), "a public Gold account uses the profile avatar ring");
+    assert.equal(ringed(), true, "a public Gold account uses the profile avatar ring");
     assert.ok(f.text("peopleProfile.gold"));
     f.setGet(undefined);
     f.tick();
     await f.flush();
-    assert.equal(f.find("ProfileGoldRing"), undefined, "a refreshed Free profile loses its ring");
+    assert.equal(ringed(), false, "a refreshed Free profile loses its ring");
     f.unmount();
   }
   {
@@ -974,6 +981,15 @@ async function main() {
     f.render();
     await f.flush();
     assert.deepEqual(f.find("ProfileActivity")?.props.calendar, calendar);
+    assert.deepEqual(
+      nodes(f.hooks.tree)
+        .map((node) => node.type?.name ?? node.type)
+        .filter((type) =>
+          ["ProfileIdentity", "PeopleProfileActions", "ProfileActivity"].includes(type),
+        ),
+      ["ProfileIdentity", "PeopleProfileActions", "ProfileActivity"],
+      "the person, what you can do together, then the calendar",
+    );
     f.setGet(undefined);
     f.setRoute(jane);
     f.render();
@@ -993,6 +1009,74 @@ async function main() {
     assert.equal(f.find("PeopleProfileActions"), undefined);
     assert.equal(f.find("MyProfileActivity")?.props.accountId, restriction === "own" ? me : undefined);
     assert.equal(f.calls.length, restriction === "own" ? 1 : 0);
+    f.hooks.unmount();
+  }
+  {
+    const f = fixture();
+    f.setRoute(me);
+    f.setOffline(true);
+    f.render();
+    await f.flush();
+    assert.ok(f.text("Saved owner"));
+    assert.equal(f.find("MyProfileActivity")?.props.accountId, me);
+    assert.equal(f.find("MyProfileActivity")?.props.active, false);
+    assert.equal(f.calls.length, 0);
+    f.identity(jane);
+    f.render();
+    assert.equal(f.find("MyProfileActivity"), undefined);
+    assert.ok(!f.text("Saved owner"));
+    f.hooks.unmount();
+  }
+  // Your own page has its Gold ring from the first drawing, before the server.
+  for (const [saved, gold] of [
+    [Date.now() + 86_400_000, true],
+    [Date.now() - 1, false],
+    [0, false],
+    [null, false],
+  ] as const) {
+    const f = fixture();
+    f.setRoute(me);
+    f.setSavedGold(saved);
+    const answer = deferred<any>();
+    f.setGet(answer.promise);
+    f.render();
+    await f.flush();
+    assert.ok(f.text("Saved owner"));
+    assert.equal(f.find("ProfileGoldRing")?.props.gold, gold);
+    assert.equal(f.text("peopleProfile.gold"), gold);
+    f.hooks.unmount();
+  }
+  {
+    // Back from the account settings, your own page is still there.
+    const f = fixture();
+    f.setRoute(me);
+    f.render();
+    await f.flush();
+    const own = () => f.find("MyProfileActivity")?.props;
+    assert.equal(own()?.active, true);
+    const slow = deferred<any>();
+    f.setGet(slow.promise);
+    f.setFocus(false);
+    f.render();
+    assert.equal(own()?.active, false, "a covered page keeps its content");
+    f.setFocus(true);
+    f.render();
+    await f.flush();
+    assert.equal(own()?.active, true, "and is read again in place");
+    assert.equal(f.calls.length, 2);
+    slow.resolve({
+      person: { ...person, account_id: me, name: "New Name" },
+      friendship: { state: "none" },
+    });
+    await f.flush();
+    assert.ok(f.text("New Name"));
+    f.setOffline(true);
+    f.render();
+    assert.ok(f.text("New Name"));
+    assert.equal(own()?.active, false);
+    f.identity(jane);
+    f.render();
+    assert.equal(own(), undefined, "another account never sees it");
     f.hooks.unmount();
   }
   console.log(

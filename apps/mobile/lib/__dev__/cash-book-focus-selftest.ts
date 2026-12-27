@@ -19,7 +19,10 @@ async function checkFocus(cash: boolean) {
   let ledgerStatus = "updated";
   let date = "2026-01-01";
   let notify: (id: string, change: string) => void;
-  let invalidate: (id: string, confirmed?: boolean) => void;
+  // The page and the rows kept for the next page both listen.
+  const access = new Set<(id: string, confirmed?: boolean) => void>();
+  const invalidate = (id: string, confirmed?: boolean) =>
+    [...access].forEach((listener) => listener(id, confirmed));
   let foreground: (state: string) => void;
   let ledgerChanged: () => void;
   class TransactionAccessError extends Error {}
@@ -63,6 +66,9 @@ async function checkFocus(cash: boolean) {
         },
       },
       "./inventory-access": { onInventoryAccessChanged: noSubscription },
+      "./bill-replacement": { listBillReplacementNotes: async () => ({ ok: true, value: [] }) },
+      "./deletion-undo": {},
+      "./transaction-model": require("../transaction-model"),
       "./sync/scheduler": { syncActiveVaultNow: async () => ledgerStatus },
       "./use-book-sync-status": compileUI("../use-book-sync-status", {
         react: hooks.react,
@@ -73,8 +79,8 @@ async function checkFocus(cash: boolean) {
       "./transaction-store": { readTransactions: read, TransactionAccessError },
       "./transaction-access": {
         onTransactionAccessChanged: (listener: typeof invalidate) => {
-          invalidate = listener;
-          return () => {};
+          access.add(listener);
+          return () => access.delete(listener);
         },
       },
       "./transaction-sync": {
@@ -218,14 +224,19 @@ async function checkFocus(cash: boolean) {
       date = "2026-01-02";
       holdRead = undefined;
       assert.equal(version(), undefined, "Yesterday's data cannot appear on a new day");
+      const kept = render();
+      assert.equal(kept.data, null, "Nothing is written from the day before");
+      assert.equal(kept.shown?.version, before + 1, "The page keeps what it shows until then");
+      await assert.rejects(kept.recordExchange({}), TransactionAccessError);
       await settleUI();
+      assert.equal(render().shown, render().data);
       trailing.resolve();
       await settleUI();
       assert.equal(version(), before + 3, "An old read cannot overwrite today's data");
     }
 
     const inUse = version();
-    invalidate!(vault, true);
+    invalidate(vault, true);
     assert.equal(version(), inUse, "The first answer after a start keeps an open form");
     await settleUI();
     assert.equal(version(), inUse + 1, "It still brings the current rights");
@@ -237,9 +248,10 @@ async function checkFocus(cash: boolean) {
     focused = false;
     render();
     allowed = false;
-    invalidate!(vault);
+    invalidate(vault);
     focused = true;
     assert.equal(version(), undefined, "Revocation while covered clears the first frame back");
+    if (cash) assert.equal(render().shown, null, "Nor does the kept day show it");
     await settleUI();
     stale.resolve();
     await settleUI();

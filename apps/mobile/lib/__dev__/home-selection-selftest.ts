@@ -22,6 +22,7 @@ import {
   uiHooks,
   type UINode,
 } from "./ui-fixture";
+import { homeListMocks } from "./home-list-mocks";
 
 const hooks = uiHooks();
 let activeReact: any = hooks.react;
@@ -203,6 +204,7 @@ const personDrafts: unknown[] = [];
 let hasGold = true;
 let sponsorMembership: boolean;
 let sponsorValidated = true;
+const confirmSponsor = async () => "confirmed" as const;
 let sponsorContext: Parameters<typeof import("../sponsor-placement").useSponsorPlacement>[1];
 let goldAccountOverride: string | undefined;
 let goldRefreshes = 0;
@@ -393,7 +395,12 @@ const mocks: Record<string, any> = {
     useSponsorPlacement: (_locale: string, context: typeof sponsorContext, membership: boolean) => {
       sponsorContext = context;
       sponsorMembership = membership;
-      return { placement: context ? sponsorPlacement : null, validated: sponsorValidated };
+      return {
+        placement: context ? sponsorPlacement : null,
+        validated: sponsorValidated,
+        cut: membership,
+        confirm: confirmSponsor,
+      };
     },
   },
   "../lib/use-store-review-prompt": {
@@ -580,6 +587,7 @@ const mocks: Record<string, any> = {
       };
     },
   },
+  "../lib/use-kaata-rights": { prepareKaataRights: () => null },
   "../lib/use-vault-role": {
     useActiveVaultWriteCaps: () => ({
       role: writeCaps.canCreate ? "editor" : "viewer",
@@ -627,17 +635,23 @@ for (const [file, exported] of [
   ["DiscoveredPersonDialog", "DiscoveredPersonDialog"],
   ["SponsorBanner", "SponsorBanner"],
   ["SponsorButton", "SponsorButton"],
+  ["SponsorSlot", "SponsorSlot"],
   ["UpdateBanner", "UpdateBanner"],
   ["LostHawalas", "LostHawalas"],
   ["HomeSafetyLine", "HomeSafetyLine"],
   ["VaultPickerSheet", "VaultPickerSheet"],
 ])
   mocks[`../components/${file}`] = { [exported]: exported };
+mocks["../components/SponsorBanner"].bannerShape = (slides: { aspect_ratio: number }[]) => ({
+  ratio: slides[0].aspect_ratio,
+  header: true,
+});
 mocks["../components/CustomerRows"] = compileUI("../../components/CustomerRows", {
   react,
   "react/jsx-runtime": mocks["react/jsx-runtime"],
   "react-native": native,
   "../lib/colors": { colors },
+  "../lib/format": { formatRelative: (at: number, now: number) => `${now - at} ms ago` },
   "./PersonRow": { PersonRow: "PersonRow" },
 });
 const meshMock = mocks["../lib/mesh"];
@@ -649,7 +663,16 @@ Object.defineProperty(mocks, "../lib/mesh", {
   },
 });
 mocks["../lib/hawala-queue"] = { UnsentHawalaError: class extends Error {} };
-mocks["../lib/quick-removal"] = { removeEmptyPerson: async () => false };
+mocks["../lib/list-rest"] = require("../list-rest");
+const list = homeListMocks({
+  db: mocks["../lib/db"],
+  dbTx: mocks["../lib/db-tx"],
+  currency: mocks["../lib/currency"],
+  direction: mocks["../lib/direction"],
+  i18n: mocks["../lib/i18n"],
+});
+const { choices, emptied, unarchived, said } = list;
+Object.assign(mocks, list.modules);
 const Home = compileUI("../../app/index", mocks, {
   __DEV__: false,
   Date: { now: () => backClock },
@@ -661,6 +684,11 @@ const customerRowHooks = new Map<string, ReturnType<typeof uiHooks>>();
 function expand(value: any): any {
   if (Array.isArray(value)) return value.map(expand);
   if (!value?.props) return value;
+  if (value.type === "KeptTab") {
+    // The key that tells one page from another is on the frame around it.
+    const page = value.props.active ? expand(value.props.children) : null;
+    return page?.props ? { ...page, key: page.key ?? value.key } : page;
+  }
   if (value.type === "HomeFilterPopover" && (!value.props.visible || !value.props.anchor))
     return null;
   if (value.type === "SettledAccountsSection") {
@@ -884,10 +912,18 @@ const expectFriendsUnavailable = () => {
   assert.equal(navigations.length, count, "disabled friend and QR callbacks cannot navigate");
 };
 const toolbar = () => homeNodes().find((node) => node.type === "SelectionToolbar")!;
-const removalDialog = () =>
-  homeNodes().find(
-    (node) => node.type === "ConfirmDialog" && node.props.title === "selection.removeContactsTitle",
-  )!;
+// One question for the selection and one for a single customer. Never both at once.
+const removalDialog = () => {
+  const questions = homeNodes().filter(
+    (node) => node.type === "ConfirmDialog" && node.props.confirmLabel === "removeFromList",
+  );
+  assert.ok(questions.filter((node) => node.props.visible).length <= 1);
+  return questions.find((node) => node.props.visible) ?? questions[0]!;
+};
+const hiddenIds = (): string[] =>
+  homeNodes()
+    .find((node) => node.type === "HiddenCustomersSection")
+    ?.props.people.map((person: any) => person.id) ?? [];
 const filterTrigger = () =>
   homeNodes().find((node) => node.props.accessibilityLabel === "customers.listOptions");
 const openSearch = async () => {
@@ -911,12 +947,19 @@ const returnToFilteredHome = async () => {
   await flush();
   assert.equal(filterTrigger(), undefined);
 };
-const askRemove = () => {
+const askRemove = async () => {
   toolbar().props.actions[0].onPress();
-  render();
-  assert.equal(removalDialog().props.visible, true);
-  assert.equal(removalDialog().props.destructive, true);
-  assert.equal(removalDialog().props.description, "selection.removeContactsDescription");
+  await flush();
+  const question = removalDialog().props;
+  assert.equal(question.visible, true);
+  assert.equal(question.guarded, true, "A second tap on the bar can't answer the question");
+  assert.ok(!question.destructive, "It can be brought back, so nothing is red");
+  assert.equal(question.cancelLabel, "keep");
+  const { count, financialSummaries } = toolbar().props;
+  assert.match(question.title, count > 1 ? /^selection.removeContactsTitle$/ : /^removeTitle\(/);
+  assert.match(question.description, /(selection.removeContactsDescription|removeBody\(.*\))$/);
+  if (financialSummaries.some((row: any) => row.summary.net !== 0))
+    assert.match(question.description, /remove(Owed|YouOwe)\(/, "Open money is said first");
   assert.equal(toolbar().type, "SelectionToolbar", "Confirmation keeps the summary card mounted");
   return removalDialog().props;
 };
@@ -1516,7 +1559,7 @@ async function homeBackSearch() {
   render();
   assert.equal(rawInput()?.props.value, "Ahmad", "Search stays open while selecting contacts");
   assert.ok(toolbar());
-  const confirmation = askRemove();
+  const confirmation = await askRemove();
   assert.equal(searchGestureEnabled(), false);
   assert.equal(searchRemovalPrevented, true);
   const beforeConfirmationBack = toasts.length;
@@ -1614,9 +1657,14 @@ async function main() {
       ],
     },
   };
+  backClock += 5000;
   sponsorPlacement = sponsorFixture;
   hasGold = false;
   render();
+  assert.equal(homeNodes().some((node) => node.type === "SponsorSlot"), false,
+    "An answer five seconds after the customers cannot take space");
+  showTab("transactions");
+  showTab("home");
   const customerCard = homeNodes().find(
     (node) => node.props.testID === "home-active-customer-rows",
   )!;
@@ -1662,12 +1710,20 @@ async function main() {
   showTab("home");
   assert.equal(sponsorContext, homeSponsorContext, "Returning Home does not restart ad delivery");
   expectSponsorInteraction(true);
+  assert.equal(sponsorAd()?.props.confirmed, true);
   sponsorValidated = false;
   render();
-  expectSponsorInteraction(false);
+  expectSponsorInteraction(true);
+  assert.equal(sponsorAd()?.props.confirmed, false, "The banner itself waits for the server");
+  assert.equal(sponsorAd()?.props.confirm, confirmSponsor);
+  assert.equal(sponsorAd()?.props.key, undefined, "A changed answer never remounts the banner");
   sponsorValidated = true;
   render();
-  expectSponsorInteraction(true);
+  const sponsorSlots = () => homeNodes().filter((node) => node.type === "SponsorSlot");
+  assert.deepEqual(
+    sponsorSlots().map((slot) => slot.props.cut),
+    [false, false],
+  );
 
   const expectNoSponsors = () => {
     render();
@@ -1679,11 +1735,27 @@ async function main() {
       "Waiting on an ad decision never blocks the customer list",
     );
   };
+  sponsorPlacement = {
+    ...sponsorFixture,
+    banner: {
+      ...sponsorFixture.banner,
+      slides: [{ ...sponsorFixture.banner.slides[0], aspect_ratio: 2 }],
+    },
+  };
+  render();
+  assert.equal(sponsorAd(), undefined, "A taller replacement waits for the next visit");
+  assert.equal(sponsorSlots().length, 2);
   sponsorPlacement = null;
   expectNoSponsors();
+  assert.equal(sponsorSlots().length, 2, "Withdrawal never pulls the rows up");
   hasGold = true;
   expectNoSponsors();
   assert.equal(sponsorMembership, true, "A membership change invalidates the previous decision");
+  assert.deepEqual(
+    sponsorSlots().map((slot) => slot.props.cut),
+    [true, true],
+    "Gold takes both out of sight at once",
+  );
   hasGold = false;
   sponsorPlacement = sponsorFixture;
   render();
@@ -1711,6 +1783,23 @@ async function main() {
   render();
   assert.equal(sponsorAd(), undefined, "Search never displays the Home sponsor");
   showTab("home");
+  expectSponsorInteraction(true);
+
+  const firstBook = vault;
+  vault = "new-empty-book";
+  peopleByCurrency.set(selectedCurrency, []);
+  await reload();
+  await flush();
+  assert.equal(homeRows().length, 0);
+  assert.equal(sponsorSlots().length, 0, "A new empty book keeps its invitation clear");
+  peopleByCurrency.delete(selectedCurrency);
+  await reload();
+  await flush();
+  assert.ok(homeRows().length);
+  assert.equal(sponsorSlots().length, 0, "First customers do not create a new ad slot");
+  vault = firstBook;
+  await reload();
+  await flush();
   expectSponsorInteraction(true);
   sponsorPlacement = null;
   hasGold = true;
@@ -2937,13 +3026,28 @@ async function main() {
     ],
     "selection still reports every currency on the selected whole contact",
   );
-  const currencyRemoval = askRemove();
+  const cyrus = searchRows().find((row) => row.props.person.id === "c")!;
+  cyrus.props.onPress(cyrus.props.person);
+  render();
+  const currencyRemoval = await askRemove();
   assert.equal(
     currencyRemoval.description,
-    "selection.removeContactsDescription",
+    "Ahmad\nremoveOwed(100 AFN)\nremoveYouOwe(100 USD)\nreviewHidden\n" +
+      "Cyrus\nremoveOwed(30 AFN)\nremoveOwed(5 USD)\nselection.removeContactsDescription",
     "removal remains whole-contact, not a currency-specific ledger deletion",
   );
-  currencyRemoval.onCancel();
+  list.changeReview(777);
+  currencyRemoval.onConfirm();
+  await flush();
+  const changedReview = removalDialog().props;
+  assert.ok(changedReview.visible && changedReview.scrollable);
+  assert.match(changedReview.description, /^reviewChanged\nAhmad\nremoveOwed\(777 AFN\)/);
+  assert.match(changedReview.description, /Cyrus/);
+  assert.deepEqual([archived, emptied, [...choices.hidden]], [[], [], []]);
+  currencyRemoval.onConfirm();
+  await flush();
+  assert.ok(removalDialog().props.visible, "An earlier answer cannot approve new money");
+  changedReview.onCancel();
   render();
   toolbar().props.onClose();
   render();
@@ -2952,6 +3056,23 @@ async function main() {
     selectionReadCount,
     "Selection needs no extra people read",
   );
+  // An account with the other side can't be removed: it leaves this list only, without
+  // a question, and Undo brings it back.
+  startFromContactMenu();
+  toolbar().props.actions[0].onPress();
+  await flush();
+  assert.deepEqual([archived, emptied, [...choices.hidden]], [[], [], ["a"]]);
+  assert.deepEqual(
+    said.map((message) => message.text),
+    ["hidden(Ahmad)"],
+  );
+  assert.equal(toolbar(), undefined);
+  assert.ok(!searchIds().includes("a"));
+  assert.deepEqual(hiddenIds(), ["a"], "The fold at the end has it at once");
+  assert.equal(await said.pop()!.undo.run(), true);
+  await flush();
+  assert.ok(searchIds().includes("a"));
+  assert.deepEqual(hiddenIds(), []);
   assert.equal(JSON.parse(metadata.get("customer_home:account-a:vault-a")!).currency, "USD");
   await reload();
   await flush();
@@ -3252,9 +3373,14 @@ async function main() {
     assert.equal(settings(), undefined);
     assert.equal(bar()?.props.active, "home");
   };
+  backClock += 5000;
   sponsorPlacement = sponsorFixture;
   hasGold = false;
   render();
+  assert.equal(homeNodes().some((node) => node.type === "SponsorSlot"), false,
+    "An answer five seconds after the customers cannot take space");
+  showTab("transactions");
+  showTab("home");
   expectSponsorInteraction(true);
   const profileSponsorContext = sponsorContext;
   assert.ok(profileSponsorContext);
@@ -3278,7 +3404,11 @@ async function main() {
   homeFocusEpoch++;
   await flush();
   expectProfile(false);
-  assert.equal(sponsorContext, null, "An unfocused workspace cannot retain ad authorization");
+  assert.equal(
+    sponsorContext,
+    profileSponsorContext,
+    "Behind another screen the ads stay in place; the hook stops asking by itself",
+  );
   assert.equal(meshRemovals, 1);
   assert.equal(meshListeners.size, 0, "Profile suspends its peer listener behind child screens");
   firstPeerCallback({ activePeers: 77 });
@@ -3543,7 +3673,7 @@ async function main() {
   render();
   expectSummary(2, pairSummary);
   const keyboardBeforeRemove = keyboardDismissals;
-  const cancelledConfirmation = askRemove();
+  const cancelledConfirmation = await askRemove();
   assert.equal(keyboardDismissals, keyboardBeforeRemove + 1);
   cancelledConfirmation.onCancel();
   cancelledConfirmation.onConfirm();
@@ -3675,7 +3805,7 @@ async function main() {
     net: 160,
   });
 
-  const staleConfirmation = askRemove();
+  const staleConfirmation = await askRemove();
   const staleSelectionLayout = homeNodes().find(
     (node) => node.props.testID === "home-selection-toolbar",
   )!.props.onLayout;
@@ -3746,11 +3876,8 @@ async function main() {
   vault = "vault-b";
   render();
   assert.equal(toolbar(), undefined, "A vault switch immediately hides old selection data");
-  assert.equal(
-    initialSummary().props.active,
-    false,
-    "The old balance snapshot pauses during a vault switch",
-  );
+  assert.equal(initialSummary(), undefined, "The previous kaata's balances leave with its list");
+  assert.equal(renderedPage, undefined, "A pending kaata has no empty invitation");
   await reload();
   await flush();
   expectPage();
@@ -3773,6 +3900,12 @@ async function main() {
     0,
     "A retained prior-scope scroll callback cannot alter the new vault",
   );
+  sponsorPlacement = sponsorFixture;
+  hasGold = false;
+  render();
+  assert.equal(sponsorSlots().length, 0, "A late decision after a book change waits");
+  sponsorPlacement = null;
+  hasGold = true;
   const secondVaultPageKey = renderedPage!.key;
   startFromContactMenu();
   expectSummary(1, firstSummary);
@@ -3798,6 +3931,12 @@ async function main() {
   render();
   expectPage();
   assert.notEqual(renderedPage!.key, secondVaultPageKey, "A new account remounts the scoped page");
+  sponsorPlacement = sponsorFixture;
+  hasGold = false;
+  render();
+  assert.equal(sponsorSlots().length, 0, "A late answer after login cannot move visible rows");
+  sponsorPlacement = null;
+  hasGold = true;
   assert.equal(
     renderedPage!.props.initialScrollY,
     0,
@@ -3844,12 +3983,13 @@ async function main() {
     .props.onPress(people[1]);
   render();
   archivePending = deferred<void>();
-  const confirmation = askRemove();
+  const confirmation = await askRemove();
   expectFriendsUnavailable();
   confirmation.onConfirm();
   confirmation.onConfirm();
   render();
-  assert.equal(removalDialog().props.visible, false);
+  assert.equal(removalDialog().props.visible, true, "The reviewed question stays while its answer is checked");
+  assert.equal(removalDialog().props.confirmDisabled, true);
   assert.equal(toolbar().props.busy, true);
   expectFriendsUnavailable();
   assert.deepEqual(toasts, [], "Success waits for customer removal to finish");
@@ -3862,14 +4002,25 @@ async function main() {
     [{ id: "a", scope: { vaultId: "vault-b", accountId: "account-b" } }],
     "Repeated confirm starts one removal batch in the current scope",
   );
+  const afterRemoval = blockNextListRead();
   archivePending.resolve();
+  await flush();
+  assert.equal(said.length, 0, "No removal success while the previous rows are still on screen");
+  afterRemoval.resolve(storedPeople.filter((person) => !["a", "b"].includes(person.id)));
   await flush();
   assert.equal(toolbar(), undefined);
   assert.deepEqual(archived, [
     { id: "a", scope: { vaultId: "vault-b", accountId: "account-b" } },
     { id: "b", scope: { vaultId: "vault-b", accountId: "account-b" } },
   ]);
-  assert.deepEqual(toasts, [{ message: "2 contacts removed", kind: "success" }]);
+  assert.deepEqual(toasts, []);
+  assert.deepEqual(
+    said.map((message) => message.text),
+    ["removedMany(2)"],
+  );
+  assert.equal(await said[0].undo.run(), true);
+  assert.deepEqual(unarchived, ["a", "b"], "One Undo brings all of them back");
+  await flush();
   assert.equal(input().type, "TextInput", "Success leaves inline search available");
   render();
   // A late currency read and retained callbacks cannot cross denominations, even for the same ID.
@@ -3877,7 +4028,7 @@ async function main() {
   options().props.onChange({ ...options().props.preference, group: "all" });
   render();
   startFromContactMenu();
-  const oldCurrencyConfirmation = askRemove();
+  const oldCurrencyConfirmation = await askRemove();
   const oldCurrencyRow = homeRows()[0];
   const oldCurrencyInput = input().props.onChangeText;
   const staleCurrencyRead = blockNextListRead();

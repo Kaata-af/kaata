@@ -130,7 +130,24 @@ async function run() {
   successful.headers.resolve();
   await settleUI();
   assert.equal(successful.clearCount, 0);
-  const snapshot = { vault: { id: "joined-kaata" }, events: [] };
+  const snapshot = {
+    vault_id: "joined-kaata", snapshot_server_seq: 4, generated_at_ms: 1,
+    vault: { id: "joined-kaata", name: "Shop", currency: "AFN", is_default: 1, created_at: 1, updated_at: 1 },
+    hlc_last: { pms: 0, l: 0, did: "" }, users: [], relationships: [], entries: [], events: [],
+  };
+  for (const invalid of [
+    { vault_id: "other" }, { vault: { ...snapshot.vault, id: "other" } },
+    { snapshot_server_seq: -1 }, { snapshot_server_seq: 1.5 }, { snapshot_server_seq: 2 ** 53 },
+    { entries: undefined }, { relationships: [null] }, { users: {} }, { hlc_last: null },
+    { entries: [{ id: "debt", vault_id: "joined-kaata", relationship_id: "absent", amount_afn: 1,
+      type: "debt", created_at: 1, updated_at: 1, is_deleted: 0, is_settled: 0 }] },
+    { events: [{ server_seq: 4 }] }, { shop_profile: { vault_id: "other" } },
+  ]) {
+    const wrong = fixture();
+    wrong.headers.resolve();
+    wrong.body.resolve({ ...snapshot, ...invalid });
+    await assert.rejects(wrong.run(true), /invalid_snapshot/);
+  }
   successful.body.resolve(snapshot);
   assert.equal(await completed, snapshot);
   assert.equal(successful.clearCount, 1);

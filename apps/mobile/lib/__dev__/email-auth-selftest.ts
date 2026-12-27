@@ -340,6 +340,8 @@ const authMocks = {
   "./account-rules": rules,
   "./mesh": { registerDeviceKey: async () => {} },
   "./mesh/device-key": { clearDeviceKey: () => {} },
+  "./deletion-undo": { withFinalizedDeletions: (work: () => Promise<void>) => work() },
+  "./tabs/db": { makeWaitingTabOpsDueNow: async () => {} },
   "./tabs/sync": { reconcileTabsFromServer: async () => {} },
   "@react-native-google-signin/google-signin": {
     GoogleSignin: {
@@ -1313,6 +1315,29 @@ const differentAccount = reply(409, {
   error: "different account",
   error_code: "different_account",
   email: "new@example.com",
+});
+
+test("shared entry recovery pins the ledger for Google and Apple after a long absence", async () => {
+  try {
+    for (const provider of ["google", "apple"]) {
+      reactNative.Platform.OS = provider === "apple" ? "ios" : "android";
+      const install = boundPhone("acct-old", 90 * 86400000);
+      const resume = () => provider === "apple"
+        ? auth.signInWithApple(auth.sameAccountOnly)
+        : auth.signInWithGoogle(auth.sameAccountOnly);
+      script = [differentAccount];
+      refusal(await rejection(resume()), "different_account", 409);
+      assert.equal(calls.length, 1);
+      assert.equal(secure.has(SESSION_KEY), false);
+      script = [freshSession("acct-old", "old@example.com", { sub: provider })];
+      assert.equal((await resume()).email, "old@example.com");
+      assert.ok(calls.every((call) => call.body?.current_account_id === "acct-old" && !call.body.allow_switch));
+      assert.equal(metaGet("install_id"), install);
+      assert.equal(trace.includes("resetAllLocalData"), false);
+    }
+  } finally {
+    reactNative.Platform.OS = "android";
+  }
 });
 
 test("different account (email): keep resends with allow_switch; the ledger stays", async () => {

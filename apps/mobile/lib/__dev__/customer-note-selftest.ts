@@ -38,6 +38,8 @@ async function append(f: Fixture, note: string | null) {
 async function snapshotCheck(f: Fixture, set: any, clear: any) {
   const mapping = compileUI("../projection/ingest-row", {
     "../db-tx": f.dbTx,
+    "../entry-move-pair": require("../entry-move-pair"),
+    "../recurring-tally-conflict": { stageRecurringTallyPull: async () => false },
     "../events": require("../events"),
     "../hlc": require("../hlc"),
     "./index": {},
@@ -117,6 +119,7 @@ async function snapshotCheck(f: Fixture, set: any, clear: any) {
           const result = await f.projection.applyEvent(event, { origin: "remote" });
           assert.ok(result.applied || result.reason === "duplicate", JSON.stringify(result));
         }
+        return { pendingApply: false };
       },
     },
     "./sync/cursor": {

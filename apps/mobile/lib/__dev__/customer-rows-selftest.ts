@@ -32,14 +32,16 @@ const assertMemoPropsEqual = (actual: UINode, expected: UINode, message: string)
     assert.ok(Object.is(actual.props[key], expected.props[key]), `${message}: ${key}`);
 };
 
-function fixture(platform: string, people = [a], complete = universe) {
+function fixture(platform: string, people = [a], complete = universe, startAt?: number) {
   const hooks = uiHooks();
+  // What React does when it has time, one step at a time.
+  const steps: (() => void)[] = [];
   const pressed: PersonWithBalance[] = [];
   const held: PersonWithBalance[] = [];
   const onPersonPress = (person: PersonWithBalance) => pressed.push(person);
   const onPersonLongPress = (person: PersonWithBalance) => held.push(person);
   const { CustomerRows } = compileUI("../../components/CustomerRows", {
-    react: hooks.react,
+    react: { ...hooks.react, startTransition: (step: () => void) => void steps.push(step) },
     "react/jsx-runtime": {
       jsx: (type: any, props: any, key: string) => ({ ...jsx(type, props), key }),
       jsxs: (type: any, props: any, key: string) => ({ ...jsx(type, props), key }),
@@ -50,6 +52,9 @@ function fixture(platform: string, people = [a], complete = universe) {
       View: "View",
     },
     "../lib/colors": { colors },
+    "../lib/format": {
+      formatRelative: (at: number, now: number) => `${Math.floor((now - at) / 60_000)} min`,
+    },
     "./PersonRow": { PersonRow: "PersonRow" },
   });
   let props: any = {
@@ -59,6 +64,7 @@ function fixture(platform: string, people = [a], complete = universe) {
     onPersonPress,
     onPersonLongPress,
     retained: { scope: "account-a/book-a/AFN", people: complete },
+    startAt,
   };
   let tree: UINode;
   const render = (patch: Record<string, unknown> = {}) => {
@@ -69,6 +75,7 @@ function fixture(platform: string, people = [a], complete = universe) {
   return {
     render,
     hooks,
+    steps,
     pressed,
     held,
     onPersonPress,
@@ -311,6 +318,61 @@ assert.equal(filtering.pressed.length, beforeBusyPress);
 assert.equal(filtering.held.length, beforeBusyHold);
 filtering.hooks.unmount();
 
+// A book with 2,000 customers: the first frame draws a screenful, the rest comes in steps
+// that React may interrupt. A row that is there is never drawn again for it.
+const crowd = Array.from(
+  { length: 2_000 },
+  (_, i) =>
+    ({ id: `p${i}`, name: `P${i}`, balance: i, last_entry_at: 60_000 }) as PersonWithBalance,
+);
+for (const platform of ["android", "ios"]) {
+  const big = fixture(platform, crowd, crowd);
+  assert.equal(ids(big.tree).length, 30, "The first frame doesn't wait for 2,000 rows");
+  const first = personRow(rowFor(big.tree, "p0"));
+  let turns = 0;
+  while (big.steps.length) {
+    big.steps.shift()!();
+    big.render();
+    turns++;
+  }
+  assert.ok(turns < 60);
+  assert.deepEqual(
+    ids(big.tree),
+    crowd.map((person) => person.id),
+  );
+  assertMemoPropsEqual(personRow(rowFor(big.tree, "p0")), first, "Growing leaves rows alone");
+  big.render({ people: [crowd[1_999]] });
+  assert.deepEqual(visibleIds(big.tree), ["p1999"]);
+  big.render({ people: crowd });
+  assert.equal(visibleIds(big.tree).length, 2_000, "A search and back doesn't start over");
+  assert.equal(big.steps.length, 0);
+  if (platform === "android") {
+    big.render({ retained: { scope: "account-a/book-b/AFN", people: crowd } });
+    assert.equal(ids(big.tree).length, 30, "Another kaata opens as fast");
+  }
+  big.hooks.unmount();
+}
+// A place far down that was remembered is there on the first frame too.
+const deep = fixture("android", crowd, crowd, 6_400);
+assert.ok(ids(deep.tree).length * 48 > 6_400 + 1_000);
+deep.hooks.unmount();
+
+// The time under a name is a word, so a list that is read again a minute later draws
+// only the rows whose word changed.
+const older = { ...a, last_entry_at: 60_000 } as PersonWithBalance;
+const newer = { ...b, last_entry_at: 4 * 60_000 } as PersonWithBalance;
+const timed = fixture("android", [older, newer], [older, newer]);
+timed.render({ rowLabelsAt: 5 * 60_000 });
+assert.deepEqual(
+  wrappers(timed.tree).map((row) => personRow(row).props.when),
+  ["4 min", "1 min"],
+);
+const untimed = fixture("android", [a], [a]);
+untimed.render({ rowLabelsAt: 4 * 60_000 });
+assert.equal(personRow(rowFor(untimed.tree, "a")).props.when, undefined);
+timed.hooks.unmount();
+untimed.hooks.unmount();
+
 console.log(
-  "PASS customer rows: Android filter/empty/return memo-stable leaves without upfront mounting, hidden layout/touch/accessibility, current sort/dividers, authoritative update/delete/settled-universe pruning, currency projections, selection/role/stale/ABA/unmount guards, unchanged iOS and non-retained history",
+  "PASS customer rows: a screenful first and the rest in steps, Android filter/empty/return memo-stable leaves without upfront mounting, hidden layout/touch/accessibility, current sort/dividers, authoritative update/delete/settled-universe pruning, currency projections, selection/role/stale/ABA/unmount guards, unchanged iOS and non-retained history",
 );

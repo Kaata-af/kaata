@@ -136,6 +136,14 @@ async function main() {
   assert.deepEqual(routes, ["/recurring"]);
   assert.equal(active, plan.vaultId);
 
+  plans = [{ ...plan, notificationRevision: 2 }];
+  await service.reconcileRecurringNotifications();
+  const renewed = scheduled.get(`kaata-recurring:${plan.id}:${today}`)!;
+  assert.equal(renewed.content.data?.plan_revision, 2);
+  assert.notEqual(renewed.content.data?.fingerprint, first.content.data?.fingerprint);
+  await service.openRecurringNotification(first.content.data, () => true);
+  assert.deepEqual(routes, ["/recurring"], "an edit invalidates its previous notification");
+
   plans = [{ ...plan, dueDate: "2026-12-21", notification: "day-before" }];
   await service.openRecurringNotification(first.content.data, () => true);
   assert.deepEqual(routes, ["/recurring"], "an old occurrence can't open another entry");

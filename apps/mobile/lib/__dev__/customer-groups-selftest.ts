@@ -98,6 +98,10 @@ const sessionAuth = compile(
   const SESSION_CLAIMS = ["account_id", "install_id", "provider", "provider_sub", "ep"];
   ${declaration("../auth.ts", "decodeIdTokenClaims")}
   ${declaration("../auth.ts", "sameSessionToken")}
+  let bindingRead = 0;
+  let knownBinding: unknown = null;
+  ${declaration("../auth.ts", "rememberBinding")}
+  ${declaration("../auth.ts", "observeSession")}
   export ${declaration("../auth.ts", "SessionChangedError")}
   export ${declaration("../auth.ts", "captureCurrentSession")}
   export ${declaration("../auth.ts", "applyForUnchangedLocalSession")}

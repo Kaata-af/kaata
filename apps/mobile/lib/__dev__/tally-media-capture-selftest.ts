@@ -179,6 +179,7 @@ async function billEditor() {
     "../lib/db-tx": {},
     "../lib/colors": require("../colors"),
     "../lib/direction": { rowDir: () => ({}), textDir: () => ({}), useIsRTL: () => false },
+    "../lib/edit-text": { editText: String },
     "../lib/i18n": { t: (id: string) => id },
     "../lib/tally-media": { mediaTargetKey: (t: any) => t.scope + ":" + t.entry_id },
     "../lib/tally-media-capture": capture,

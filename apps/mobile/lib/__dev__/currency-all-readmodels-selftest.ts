@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import Database from "better-sqlite3";
 import { Mutex } from "../util/mutex";
+import { migrateTabProposals } from "../tabs/proposal-migration";
 import { migrateSharedTabBindings } from "../shared-tab-bindings-migration";
 import * as scope from "../currency-scope";
 import {
@@ -17,14 +18,17 @@ store.exec(`CREATE TABLE vaults(id TEXT PRIMARY KEY,currency TEXT,legacy_currenc
 CREATE TABLE users(id TEXT PRIMARY KEY,display_name TEXT,phone_e164 TEXT,created_at INTEGER);
 CREATE TABLE relationships(id TEXT PRIMARY KEY,vault_id TEXT,user_a_id TEXT,user_b_id TEXT,created_at INTEGER,archived_at INTEGER);
 CREATE TABLE entries(id TEXT PRIMARY KEY,vault_id TEXT,relationship_id TEXT,type TEXT,amount_afn NUMERIC,currency TEXT,note TEXT,created_at INTEGER,updated_at INTEGER,deleted_at INTEGER,field_hlcs TEXT,proposed_by_user_id TEXT,accepted_at INTEGER,disputed_at INTEGER,disputed_reason TEXT,settled_at INTEGER);
+ALTER TABLE entries ADD COLUMN current_event_id TEXT;
 ALTER TABLE entries ADD COLUMN transfer_id TEXT;
 ALTER TABLE entries ADD COLUMN hawala_id TEXT;
 ALTER TABLE entries ADD COLUMN transfer_side TEXT;
 ALTER TABLE entries ADD COLUMN receipt_method TEXT;
 CREATE TABLE settlements(id TEXT,vault_id TEXT,relationship_id TEXT,currency TEXT,settled_at_ms INTEGER);
 CREATE TABLE vault_settings(vault_id TEXT,key TEXT,value TEXT);
+CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
 CREATE TABLE credit_admission_intents(event_id TEXT,vault_id TEXT,relationship_id TEXT,status TEXT,reason TEXT);
-CREATE TABLE event_log(event_id TEXT PRIMARY KEY,vault_id TEXT,target_id TEXT,event_type TEXT,payload_json TEXT,appended_at INTEGER,server_acked_at INTEGER);
+CREATE TABLE event_log(event_id TEXT PRIMARY KEY,vault_id TEXT,target_id TEXT,event_type TEXT,payload_json TEXT,appended_at INTEGER,server_acked_at INTEGER,
+  relationship_id TEXT, applied_at INTEGER, rejected_at INTEGER, tombstone_reason TEXT, quarantine_reason TEXT);
 INSERT INTO vaults VALUES('v','AFN','AFN','AFN');`);
 const source = readFileSync(require.resolve("../db"), "utf8");
 for (const marker of [
@@ -77,12 +81,14 @@ const tabDb = compile("../tabs/db", (name) =>
           "./errors",
           "./wire",
           "./history",
+          "./tally-policy",
         ].includes(name)
       ? require(name.startsWith("../") ? "../" + name.slice(3) : "../tabs/" + name.slice(2))
       : {},
 );
 const mutex = new Mutex();
 const db = compile("../db", (name) => {
+  if (name === "./projection/waiting") return require("../projection/waiting");
   if (name === "./db-tx") return dbTx;
   if (name === "./tabs/db") return tabDb;
   if (name === "./projection") return { applyEventMutex: mutex };
@@ -130,6 +136,7 @@ async function assertDashboardBalances(currency: string) {
 }
 async function main() {
   await migrateSharedTabBindings(tx);
+  await migrateTabProposals(tx);
   for (const id of ["usd-only", "mixed", "decimal", "zero", "neutral", "shared"]) person(id);
   entry("usd-only-40", "usd-only", "USD", "debt", 40, 400);
   entry("mixed-afn", "mixed", "AFN", "debt", 100, 200);
@@ -334,13 +341,14 @@ async function main() {
             "./money",
             "./money-sql",
             "./tabs/history",
+            "./tabs/wire",
             "./credit-policy",
             "./credit-policy-cache",
           ].includes(name)
         ? require("../" + name.slice(2))
         : {},
   ) as typeof import("../credit-limits");
-  store.exec(`INSERT INTO event_log VALUES
+  store.exec(`INSERT INTO event_log(event_id,vault_id,target_id,event_type,payload_json,appended_at,server_acked_at) VALUES
     ('gbp-intent','v','never-created','entry_created','{"currency":"GBP","type":"debt","amount_afn":9,"occurred_at_ms":900}',900,NULL),
     ('legacy-intent','v','never-created-2','entry_created','{"type":"debt","amount_afn":1,"occurred_at_ms":850}',850,NULL);
     INSERT INTO credit_admission_intents VALUES('gbp-intent','v','r-shared','pending',NULL),('legacy-intent','v','r-shared','refused','credit_limit_exceeded');
@@ -349,6 +357,12 @@ async function main() {
     !(await db.listLedgerCurrencies("v")).includes("GBP"),
     "a deferred tally has no GBP financial history yet",
   );
+  store.exec("SAVEPOINT ledger_codes");
+  entry("gbp-live", "mixed", "GBP", "payment", 1, 900);
+  assert.ok((await db.listLedgerCurrencies("v")).includes("GBP"));
+  store.exec("UPDATE entries SET deleted_at=901 WHERE id='gbp-live'");
+  assert.ok(!(await db.listLedgerCurrencies("v")).includes("GBP"), "deleted-only codes stay hidden");
+  store.exec("ROLLBACK TO ledger_codes; RELEASE ledger_codes");
   const intents = await credit.listCreditIntents("shared", "v", "AFN", { allCurrencies: true });
   assert.deepEqual(
     intents.map((row) => [row.id, row.currency]),

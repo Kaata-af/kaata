@@ -38,13 +38,13 @@ async function preferences() {
       react: hooks.react,
       "expo-router": { useIsFocused: focused },
       "../lib/db": {
-        getAppMeta: async (key: string) => stored.get(key) ?? null,
         setAppMeta: async (key: string, value: string) => {
           writes.push(value);
           if (writes.length === 1) await pending.promise;
           stored.set(key, value);
         },
       },
+      "../lib/db-tx": { getAppMetaSync: (key: string) => stored.get(key) ?? null },
     }).InventoryTabs;
   let focused = true;
   const hooks = uiHooks();
@@ -54,6 +54,8 @@ async function preferences() {
   const tab = (name: "pos" | "products") =>
     nodes(hooks.tree).find((node) => node.props.testID === `inventory-tab-${name}`)!.props;
   render();
+  assert.equal(tab("products").accessibilityState.selected, true, "A tab stands on the first frame");
+  assert.ok(nodes(hooks.tree).some((node) => node.type === "Products"));
   await settleUI();
   render();
   assert.equal(tab("products").accessibilityState.selected, true);
@@ -78,6 +80,11 @@ async function preferences() {
   const restarted = uiHooks();
   const RestartedTabs = module(restarted, () => true);
   restarted.render(() => RestartedTabs(props));
+  assert.ok(
+    nodes(restarted.tree).some((node) => node.type === "POS"),
+    "The tab chosen last time is there on the first frame, not a moment later",
+  );
+  assert.ok(!nodes(restarted.tree).some((node) => node.type === "Products"));
   await settleUI();
   restarted.render();
   assert.ok(nodes(restarted.tree).some((node) => node.type === "POS"));

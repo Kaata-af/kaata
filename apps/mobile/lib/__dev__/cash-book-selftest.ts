@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import * as model from "../cash-book-model";
+import { cashMovementSource } from "../ledger-source";
 import * as grants from "../transaction-access";
 import { transactionDay, transactionTime } from "../transaction-view";
 import { shiftLocalDay } from "../tally-date-filter";
@@ -77,6 +78,7 @@ async function run() {
     "./cash-count": require("../cash-count"),
     "./money": require("../money"),
     "./auth": {
+      SessionChangedError: class SessionChangedError extends Error {},
       captureCurrentSession: async () => session,
       applyForCurrentSession: guard,
       applyForUnchangedLocalSession: guard,
@@ -92,6 +94,7 @@ async function run() {
     },
   };
   const tx = compileUI("../transaction-store", {
+    "./deletion-undo-state": require("../deletion-undo-state"),
     ...common,
     "./projection": { applyEventMutex: new Mutex() },
     "./limited-access": { restrictedVisibility: () => false },
@@ -336,13 +339,79 @@ async function run() {
   assert.equal(initial.day.unclassified, 3);
   assert.equal(initial.day.expected, 1344n);
   assert.equal(initial.rows.length, 7);
+  assert.deepEqual(cashMovementSource(initial.rows.find((row) => row.id === loan)!), {
+    kind: "customer-entry", id: loan, entryKind: "shared",
+  });
   assert.equal(initial.missing, true);
   sql.prepare("UPDATE relationships SET archived_at=1 WHERE vault_id=?").run(vault);
   const archived = await read();
   assert.equal(archived.day.expected, initial.day.expected, "Archiving cannot undo past cash");
   assert.equal(archived.rows.length, initial.rows.length);
-  assert.ok(archived.rows.every((row) => !row.name));
-  sql.prepare("UPDATE relationships SET archived_at=NULL WHERE vault_id=?").run(vault);
+  assert.ok(archived.rows.every((row) => row.name === "Farid" && row.customer?.state === "removed"));
+  const privateLine = archived.rows.find((row) => row.source === "private")!;
+  const sharedLine = archived.rows.find((row) => row.id === loan)!;
+  assert.deepEqual(privateLine.customer, {
+    name: "Farid", personId: "customer", relationshipId: vault, state: "removed", removedAt: 1,
+  });
+  class SessionChangedError extends Error {}
+  class SettledChapterError extends Error {}
+  class TabLinkedEntryError extends Error {}
+  let lockedChapter = false;
+  const actions = compileUI("../cash-customer", {
+    ...common,
+    "./auth": { ...common["./auth"], SessionChangedError },
+    "./cash-book-store": store,
+    "./db": {
+      assertNotTabLinked: async () => {},
+      assertNotInSettledChapter: async () => { if (lockedChapter) throw new SettledChapterError(); },
+      SettledChapterError,
+      TabLinkedEntryError,
+    },
+    "./event-log": {
+      RoleGateRejectionError: class extends Error {},
+      appendEntryDeleted: async (args: {
+        entryId: string; guard: () => void; preflight: (db: unknown) => Promise<void>;
+      }) => {
+        await db.withTransactionAsync(async () => {
+          args.guard();
+          await args.preflight(db);
+          sql.prepare("UPDATE entries SET deleted_at=1,is_deleted=1 WHERE id=?").run(args.entryId);
+        });
+        return { event_id: "delete" };
+      },
+      appendPersonUnarchived: async (args: {
+        relationshipId: string; guard: () => void; preflight: (db: unknown) => Promise<void>;
+      }) => {
+        await db.withTransactionAsync(async () => {
+          args.guard();
+          await args.preflight(db);
+          sql.prepare("UPDATE relationships SET archived_at=NULL WHERE id=?").run(args.relationshipId);
+        });
+        return { event_id: "restore" };
+      },
+    },
+    "./tabs/errors": require("../tabs/errors"),
+    "./transaction-store": tx,
+  }) as typeof import("../cash-customer");
+  assert.deepEqual(await actions.deleteCashCustomerEntry(vault, "AFN", sharedLine), {
+    ok: false, reason: "shared",
+  });
+  lockedChapter = true;
+  assert.deepEqual(await actions.deleteCashCustomerEntry(vault, "AFN", privateLine), {
+    ok: false, reason: "settled",
+  });
+  lockedChapter = false;
+  assert.deepEqual(await actions.deleteCashCustomerEntry(vault, "AFN", privateLine), {
+    ok: true, value: { status: "recorded" },
+  });
+  assert.ok(!(await read()).rows.some((row) => row.id === privateLine.id));
+  sql.prepare("UPDATE entries SET deleted_at=NULL,is_deleted=0 WHERE id=?").run(privateLine.id);
+  assert.deepEqual(await actions.restoreCashCustomer(vault, "AFN", sharedLine), {
+    ok: true, value: { personId: "customer" },
+  });
+  assert.deepEqual(await actions.deleteCashCustomerEntry(vault, "AFN", privateLine), {
+    ok: false, reason: "changed",
+  });
   assert.equal((await read(date, "USD")).day.received, 40000n);
   sql
     .prepare("UPDATE book_inventory SET pending=json_set(pending,'$.voided',1) WHERE id=?")
@@ -385,6 +454,9 @@ async function run() {
   assert.equal(marked.day.lent, 3250n);
   assert.equal(marked.day.unclassified, 0);
   await assert.rejects(save(initial.day, 1000, 1000), "stale movements invalidate a count form");
+  assert.deepEqual(await store.correctCashCount(session, vault, "AFN", initial.day, "delete"), {
+    ok: false, reason: "changed",
+  });
   await assert.rejects(classify(get(initial, debt), false));
   sql.prepare("UPDATE entries SET amount_afn=31 WHERE id=?").run(debt);
   assert.equal(
@@ -393,6 +465,9 @@ async function run() {
     "a changed financial fingerprint invalidates the mark",
   );
   await assert.rejects(classify(get(marked, debt), false), "re-read stale form under write lock");
+  assert.deepEqual(await store.classifyCashMovement(session, vault, "AFN", get(marked, debt), false), {
+    ok: false, reason: "changed",
+  });
   await classify(get(await read(), debt), true);
   const sale = {
     kind: "sale" as const,
@@ -495,7 +570,13 @@ async function run() {
   assert.equal(billed.day.unclassified, 1, "unpaid bills need no classification");
   assert.equal(billed.day.expected, -631n);
   assert.equal(billed.day.noBaseline, true);
-  assert.equal(billed.rows.find((row) => row.name === "Mina")?.amount, 2000n);
+  const partialBill = billed.rows.find((row) => row.name === "Mina")!;
+  assert.equal(partialBill.amount, 2000n);
+  assert.deepEqual(cashMovementSource(partialBill), { kind: "bill", id: partialBill.id });
+  const expense = billed.rows.find((row) => row.transaction?.kind === "expense")!;
+  assert.deepEqual(cashMovementSource(expense), {
+    kind: "transaction", id: expense.id, transactionKind: "expense",
+  });
   await save(billed.day, 10000, 9500);
   const counted = (await read()).day;
   assert.equal(counted.expected, 9369n);
@@ -886,9 +967,14 @@ async function run() {
   assert.equal(conflicted.day.exchangeIn, 640000n, "a rejected edit uses the confirmed exchange");
   assert.ok(get(conflicted, savedExchange.id).problem);
   await assert.rejects(store.changeCashExchange(session, vault, "void", originalExchange));
+  assert.deepEqual(await store.correctCashExchange(session, vault, originalExchange, "delete"), {
+    ok: false, reason: "changed",
+  });
   await store.changeCashExchange(session, vault, "discard", get(conflicted, savedExchange.id));
   const confirmedExchange = get(await read(draft.date), savedExchange.id);
-  await store.changeCashExchange(session, vault, "void", confirmedExchange);
+  assert.deepEqual(await store.correctCashExchange(session, vault, confirmedExchange, "delete"), {
+    ok: true, value: undefined,
+  });
   const voidedExchange = await store.nextCash(session, vault, skip);
   assert.ok(voidedExchange && voidedExchange !== "blocked" && voidedExchange.kind === "exchange" && voidedExchange.voided);
   await store.receiveCash(session, vault, [{ ...voidedExchange, revision: 8 }], false);
@@ -905,6 +991,22 @@ async function run() {
   assert.deepEqual(requests, ["transactions?after=0"], "old servers keep new bill fields queued");
   supported = true;
   sql.exec("DELETE FROM book_transactions");
+  const correctionExpense = { ...sale, kind: "expense" as const, amount_minor: 100 };
+  const expenseId = await tx.writeTransaction(session, vault, correctionExpense);
+  const expenseVersion = async () => (
+    await tx.withBookStore(session, vault, "read", (db, caps) => tx.readTransactionRows(db, vault, caps))
+  ).find((row) => row.id === expenseId);
+  const originalExpense = await expenseVersion();
+  assert.ok(originalExpense);
+  assert.deepEqual(await tx.correctTransaction(session, vault, originalExpense, { ...correctionExpense, amount_minor: 200 }), {
+    ok: true, value: expenseId,
+  });
+  assert.deepEqual(await tx.correctTransaction(session, vault, originalExpense, "delete"), {
+    ok: false, reason: "changed",
+  });
+  const editedExpense = await expenseVersion();
+  assert.ok(editedExpense);
+  assert.deepEqual(await tx.correctTransaction(session, vault, editedExpense, "delete"), { ok: true, value: expenseId });
   forbidden = true;
   await assert.rejects(sync.syncTransactions(vault, true));
   await assert.rejects(read(), "cash access revoked while syncing must clear access locally");

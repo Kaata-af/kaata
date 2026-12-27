@@ -8,6 +8,10 @@ import { colors } from "../colors";
 import { transactionCopy } from "../transaction-copy";
 import type { BookTransaction } from "../transaction-model";
 import { transactionTime } from "../transaction-view";
+import { barIn } from "./bill-fixture";
+import { askedIn } from "./book-fixture";
+import { cashFixture as fixture } from "./cash-fixture";
+import { editWords, plain } from "./edit-words-fixture";
 import {
   compileUI,
   deferred,
@@ -15,7 +19,6 @@ import {
   jsx,
   nodes,
   settleUI,
-  uiHooks,
   type UINode,
 } from "./ui-fixture";
 
@@ -75,71 +78,6 @@ assert.equal(parseCount("۰٫۲۹"), 29);
 assert.equal(parseCount("9999999999.99"), 999999999999);
 for (const bad of ["-1", "-0", "1e2", "1.001", "00.000", "0,000", "10000000000", "NaN", "x"])
   assert.equal(parseCount(bad), undefined);
-
-function fixture(locale: keyof typeof cashCopy) {
-  const hooks = uiHooks();
-  const runtime = {
-    react: hooks.react,
-    "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
-    "@expo/vector-icons": { Ionicons: "Icon" },
-    "react-native": {
-      ActivityIndicator: "ActivityIndicator",
-      AppState: { addEventListener: () => ({ remove() {} }) },
-      FlatList: "FlatList",
-      Keyboard: { dismiss() {} },
-      KeyboardAvoidingView: "Avoid",
-      Platform: { OS: "android", select: (styles: { android?: object }) => styles.android },
-      Pressable: "Pressable",
-      ScrollView: "Scroll",
-      Text: "Text",
-      TextInput: "TextInput",
-      View: "View",
-      StyleSheet: { create: (s: unknown) => s },
-    },
-    "../lib/bill-book-copy": { billBookCopy },
-    "../lib/cash-copy": { cashCopy },
-    "../lib/cash-count": require("../cash-count"),
-    "../lib/transaction-view": require("../transaction-view"),
-    "../lib/transaction-copy": { transactionCopy },
-    "../lib/money": require("../money"),
-    "../lib/colors": { colors },
-    "../lib/currency": {
-      getCurrencyLabel: (code: string) => code,
-      amountLabelWithCurrency: (label: string, currency: string) => `${label} (${currency})`,
-      hasCurrencyChoice: (currency: string, codes: string[]) =>
-        codes.some((code) => code !== currency),
-      getCurrentCurrencyCode: () => "USD",
-    },
-    "../lib/direction": {
-      useIsRTL: () => locale !== "en",
-      textDir: () => ({}),
-      rowDir: (rtl: boolean) => ({ flexDirection: rtl ? "row-reverse" : "row" }),
-      trackingSafe: (rtl: boolean) => (rtl ? { letterSpacing: 0 } : null),
-      ltrIsolate: String,
-    },
-    "../lib/format": { formatDate: String, formatTime: String },
-    "../lib/i18n": { getLocale: () => locale, t: String },
-    "../lib/fonts": {
-      fonts: { sansSemi: "Semi" },
-      sansLineHeight: (_: number, height: number) => height,
-    },
-    "../lib/tokens": compileUI("../tokens", {
-      "./fonts": { fonts: {}, monoLineHeight: Number, sansLineHeight: Number },
-    }),
-    "./Button": { Button: "Button" },
-    "./FormField": { FormField: "Input", LTR_INPUT: {} },
-    "./ProtectedModal": { ProtectedModal: "Modal" },
-    "./PageSheet": {
-      SheetKeyboardAvoidingView: "Avoid",
-      SheetScrollView: "ScrollView",
-      SheetFlatList: "FlatList",
-    },
-    "./SettingsScreen": { ScreenHeader: "Header" },
-    "./SheetSurface": { SheetSurface: "Surface" },
-    "./SheetBackdrop": { useSheetMotionPreference: () => true },
-  };
-  return { hooks, runtime };
-}
 
 async function checkPage(locale: keyof typeof cashCopy) {
   const { hooks, runtime } = fixture(locale);
@@ -216,6 +154,14 @@ async function checkPage(locale: keyof typeof cashCopy) {
     loadingError: false,
   };
   const entryActions = compileUI("../../components/EntryActionPair", runtime);
+  const line = compileUI("../../components/CashBookLine", {
+    ...runtime,
+    "../lib/bill-book": { billNumber },
+    "../lib/hawala-copy": require("../hawala-copy"),
+    "../lib/deletions": {},
+    "./BookLine": { BookLine: "BookLine" },
+  });
+  const words = editWords(locale);
   const cashJsx = (type: any, props: any) =>
     type === entryActions.EntryActionPair ? type(props) : jsx(type, props);
   const { CashBookPage } = compileUI(
@@ -232,13 +178,26 @@ async function checkPage(locale: keyof typeof cashCopy) {
           requests.push([currency, date]);
           return {
             data,
+            shown: data,
             vaultId: "shop",
             syncFailed: false,
             classify: async (...args: unknown[]) => marks.push(args),
           };
         },
       },
-      "../lib/db-tx": {},
+      "../lib/db-tx": { getAccountIdSync: () => "owner" },
+      "../lib/cash-customer": {},
+      "../lib/use-deleted-lines": compileUI("../use-deleted-lines", {
+        react: hooks.react,
+        "./deletion-undo": {},
+        "expo-router": { useFocusEffect: (run: () => void) => hooks.react.useEffect(run, [run]) },
+      }),
+      "../lib/use-opened-lines": compileUI("../use-opened-lines", {
+        react: hooks.react,
+        "./reduced-motion": { getReducedMotion: () => false },
+      }),
+      "./CashBookLine": line,
+      "./TallyOpened": { TallyReasons: "Reasons" },
       "../lib/tally-date-filter": require("../tally-date-filter"),
       "./CalendarDayPicker": { CalendarDayPicker: "Calendar" },
       "./CashCount": { CashCount: "CashCount", CashLine: "CashLine", Difference: "Difference" },
@@ -249,7 +208,6 @@ async function checkPage(locale: keyof typeof cashCopy) {
       "./EntryActionPair": entryActions,
       "./FlowComparison": { FlowComparison: "Flow" },
       "./OtherCurrencies": { OtherCurrencies: "OtherCurrencies" },
-      "./OptionSheet": { OptionSheet: "OptionSheet" },
       "./Toast": { useToast: () => ({}) },
       "./TransactionEditor": { TransactionEditor: "TransactionEditor" },
     },
@@ -387,7 +345,12 @@ async function checkPage(locale: keyof typeof cashCopy) {
     transactions.ready = true;
     staleClose?.({ date: "2020-03-01", currency: "USD" });
     const form = renderEditor("TransactionEditor");
-    assert.equal(form.book, transactions);
+    assert.deepEqual(
+      { ...form.book, remove: undefined },
+      { ...transactions, remove: undefined },
+      "The form gets the book itself. Only deleting goes through the page.",
+    );
+    assert.equal(typeof form.book.remove, "function");
     assert.deepEqual(form.cashEntry, { kind, date: book.day.date });
     assert.equal(form.currency, book.currency);
     assert.deepEqual(form.enabled, book.enabled);
@@ -477,7 +440,7 @@ async function checkPage(locale: keyof typeof cashCopy) {
   view(book);
   assert.equal(locked, false);
   assert.deepEqual(requests.at(-1), ["USD", "2026-02-09"]);
-  const ids = () => list().data.map((item: { id: string }) => item.id);
+  const ids = () => list().data.map((item: { row: { id: string } }) => item.row.id);
   const search = (query: string) => {
     const field = header().find((n) => n.type === "TextInput")!.props;
     assert.equal(field.accessibilityLabel, c.search);
@@ -486,9 +449,22 @@ async function checkPage(locale: keyof typeof cashCopy) {
     return ids();
   };
   const row = (id: string) => {
-    const item = list().data.find((entry: { id: string }) => entry.id === id);
-    const entry = list().renderItem({ item });
+    const index = list().data.findIndex((entry: { row: { id: string } }) => entry.row.id === id);
+    const entry = list().renderItem({ item: list().data[index], index });
     return entry.type(entry.props);
+  };
+  // What an opened line shows: the cash question, where it came from, its buttons.
+  const opened = (id: string) => {
+    const { opens, open, details } = row(id).props;
+    const question = nodes(details).find((n) => n.type?.name === "CashQuestion")?.props;
+    const reasons = nodes(details).find((n) => n.type === "Reasons")?.props.reasons ?? [];
+    return {
+      opens,
+      open,
+      question,
+      reasons: reasons.map((reason: any) => plain(words.recordText(reason))),
+      bar: barIn(details),
+    };
   };
   assert.deepEqual(ids(), [expense.id, bill.id]);
   assert.ok(nodes(row(expense.id)).some((n) => n.props.children === "Paper"));
@@ -499,8 +475,24 @@ async function checkPage(locale: keyof typeof cashCopy) {
   assert.ok(
     nodes(row(bill.id)).some((n) => String(n.props.children).includes(billBookCopy[locale].bill)),
   );
+  search("");
+  assert.equal(opened(expense.id).opens, "form", "An own expense opens its form");
+  assert.equal(opened(bill.id).opens, "here", "A line from a bill opens in place");
+  assert.equal(opened(bill.id).open, false);
   row(bill.id).props.onPress();
+  view(book);
+  assert.deepEqual(routes, [], "The first tap only opens the line");
+  const billLine = opened(bill.id);
+  assert.ok(billLine.open);
+  const number = billNumber(bill.id);
+  assert.deepEqual(billLine.reasons, [plain(words.editText("whyBill", { number }))]);
+  assert.equal(billLine.question, undefined, "A bill knows how much was cash");
+  assert.deepEqual(billLine.bar.words, [plain(words.editText("openBill", { number })), null]);
+  billLine.bar.start!.onPress();
   assert.deepEqual(routes, [{ pathname: "/bill-book", params: { id: bill.id } }]);
+  row(bill.id).props.onPress();
+  view(book);
+  assert.equal(opened(bill.id).open, false, "The second tap closes it");
   press(c.review + " (2)");
   view(book);
   const customer = book.rows.find((r) => r.source === "private")!;
@@ -515,16 +507,34 @@ async function checkPage(locale: keyof typeof cashCopy) {
   for (const movement of [customer, book.rows.find((r) => r.id === legacy.id)!]) {
     row(movement.id).props.onPress();
     view(book);
-    const sheet = modal("OptionSheet");
-    assert.ok(sheet.visible && locked);
-    assert.equal(sheet.options[0].label, movement === customer ? c.markOut : c.markIn);
-    sheet.onSelect(movement === customer ? "other" : "cash");
+    const answer = movement !== customer;
+    const line = opened(movement.id);
+    assert.ok(line.open && !locked, "The question stands in the line, not over the page");
+    const direction = movement === customer ? c.givenQuestion : c.receivedQuestion;
+    assert.ok(nodes(row(movement.id)).some((n) => String(n.props.children).includes(direction)));
+    assert.equal(line.question!.answer, null);
+    line.question!.onAnswer(answer);
+    view(book);
+    assert.deepEqual(marks.at(-1), [movement, answer]);
+    assert.equal(opened(movement.id).question!.answer, answer, "The answer shows at once");
+    assert.ok(opened(movement.id).question!.disabled, "Two answers never cross each other");
     await settleUI();
     view(book);
+    assert.ok(!opened(movement.id).question!.disabled);
     assert.equal(locked, false);
-    assert.deepEqual(marks.at(-1), [movement, movement !== customer]);
   }
+  // An answered line keeps its place, also when it belongs to the other list now.
+  const answeredBook = {
+    ...book,
+    rows: book.rows.map((entry) => (entry.id === legacy.id ? { ...entry, cash: true } : entry)),
+  };
+  view(answeredBook);
+  assert.deepEqual(ids(), [customer.id, legacy.id]);
+  assert.ok(opened(legacy.id).open);
   press(c.records);
+  view(answeredBook);
+  assert.ok(ids().includes(legacy.id), "It moves when somebody looks at the other list");
+  view(book);
   transactions.canCreate = false;
   view(book);
   row(expense.id).props.onPress();
@@ -556,11 +566,12 @@ async function checkModal(locale: keyof typeof cashCopy) {
   let closed = 0;
   const saves: unknown[][] = [];
   let day = { ...base };
+  let currency = "AFN";
   const view = () =>
     hooks.render(() =>
       CashCount({
         day,
-        currency: "AFN",
+        currency,
         warning: false,
         firstField: "counted",
         close: () => closed++,
@@ -610,22 +621,133 @@ async function checkModal(locale: keyof typeof cashCopy) {
   await button("entry.save").onPress();
   assert.equal(saves.length, 0);
   day = initial;
+  // Another phone switched the currency off: the page answers with the next one, on a
+  // day that looks the same. Money counted in one is never written into the other.
+  currency = "USD";
+  view();
+  assert.equal(field(c.counted).value, "6510", "The field keeps its currency and its number");
+  assert.equal(button("entry.save").disabled, true);
+  await button("entry.save").onPress();
+  assert.equal(saves.length, 0);
+  assert.ok(nodes(hooks.tree).some((n) => n.props.children === c.changed), "And it says why");
+  currency = "AFN";
   view();
   const save = button("entry.save").onPress;
-  const work = save();
-  void save();
+  save();
+  save();
   assert.deepEqual(saves, [[500000, 651000, initial]]);
   assert.equal(closed, 0);
   pending.resolve();
-  await work;
+  await settleUI();
   await settleUI();
   assert.equal(closed, 1);
   hooks.unmount();
+}
+
+/** A count that was saved can be deleted. Only the counted money goes. */
+async function checkDeleteCount(locale: keyof typeof cashCopy) {
+  const { hooks, runtime } = fixture(locale);
+  const { CashCount } = compileUI("../../components/CashCount", {
+    ...runtime,
+    "./useDraftDismissal": compileUI("../../components/useDraftDismissal", {
+      ...runtime,
+      "./ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
+    }),
+  });
+  const saves: unknown[][] = [];
+  let closed = 0;
+  let refuse: Error | null = null;
+  let currency = "AFN";
+  const open = (day: CashDay) => {
+    const render = () =>
+      hooks.render(() =>
+        CashCount({
+          day,
+          currency,
+          warning: false,
+          firstField: "counted",
+          close: () => closed++,
+          save: async (...args: unknown[]) => {
+            saves.push(args);
+            if (refuse) throw refuse;
+          },
+        }),
+      );
+    render();
+    return render;
+  };
+  const day: CashDay = { ...base, explicitOpening: 500000, counted: 651000 };
+  const render = open(day);
+  const words = editWords(locale);
+  assert.deepEqual(barIn(hooks.tree).words, [null, words.editText("delete")]);
+  barIn(hooks.tree).end!.onPress();
+  assert.equal(render().props.sheet, "locked");
+  const asked = askedIn(hooks.tree, locale)!;
+  assert.equal(asked.title, words.editText("deleteCount"));
+  assert.ok(asked.text.includes("6,510 AFN"), "It says which count");
+  assert.ok(asked.text.endsWith(words.editText("countBody") + " " + words.editText("cantUndo")));
+  asked.keep();
+  render();
+  assert.equal(askedIn(hooks.tree, locale), null);
+  assert.deepEqual(saves, []);
+  refuse = Object.assign(new Error(), { code: "changed" });
+  barIn(hooks.tree).end!.onPress();
+  render();
+  askedIn(hooks.tree, locale)!.confirm();
+  await settleUI();
+  render();
+  assert.equal(closed, 0);
+  assert.ok(nodes(hooks.tree).some((n) => n.props.children === cashCopy[locale].changed));
+  refuse = null;
+  // The currency goes while the question stands there: nothing is deleted in another one.
+  barIn(hooks.tree).end!.onPress();
+  render();
+  currency = "USD";
+  render();
+  saves.length = 0;
+  askedIn(hooks.tree, locale)!.confirm();
+  await settleUI();
+  currency = "AFN";
+  render();
+  assert.deepEqual([saves, closed], [[], 0]);
+  barIn(hooks.tree).end!.onPress();
+  render();
+  askedIn(hooks.tree, locale)!.confirm();
+  await settleUI();
+  assert.deepEqual(saves.at(-1), [500000, null, day], "The opening that was written down stays");
+  assert.equal(closed, 1);
+
+  // Corrected in the same form a moment ago: that goes with it, and is not thrown away.
+  const opening = () => nodes(hooks.tree).find((n) => n.type === "Input")!.props;
+  opening().onChangeText("۷۰۰");
+  render();
+  barIn(hooks.tree).end!.onPress();
+  render();
+  askedIn(hooks.tree, locale)!.confirm();
+  await settleUI();
+  assert.deepEqual(saves.at(-1), [70000, null, day], "The opening that was just typed is kept");
+  opening().onChangeText("7x");
+  render();
+  assert.equal(opening().error, cashCopy[locale].invalid);
+  assert.equal(barIn(hooks.tree).end!.disabled, true, "First the opening has to be readable");
+  hooks.unmount();
+
+  const other = fixture(locale);
+  const { CashCount: Fresh } = compileUI("../../components/CashCount", {
+    ...other.runtime,
+    "./useDraftDismissal": { useDraftDismissal: () => ({ sheet: "dismissible" }) },
+  });
+  other.hooks.render(() =>
+    Fresh({ day: base, currency: "AFN", warning: false, firstField: "counted", close() {} }),
+  );
+  assert.ok(!barIn(other.hooks.tree).there, "Nothing counted yet, nothing to delete");
+  other.hooks.unmount();
 }
 async function main() {
   for (const locale of ["en", "fa", "ps"] as const) {
     await checkPage(locale);
     await checkModal(locale);
+    await checkDeleteCount(locale);
   }
   console.log(
     "Cash book passed for pinned cash actions, history, review, opening, actual, inferred opening and safe edits.",

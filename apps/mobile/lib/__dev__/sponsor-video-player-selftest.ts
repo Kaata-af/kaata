@@ -20,7 +20,7 @@ function fixture(destination: string, hideAdIndicator = false) {
     listeners.set(key, handler);
     return { remove: () => listeners.delete(key) };
   };
-  const state = { blocked: false, closed: false, failLink: false, plays: 0, pauses: 0 };
+  const state = { approved: true, blocked: false, closed: false, failLink: false, plays: 0, pauses: 0 };
   const app = { currentState: "active", addEventListener: addListener };
   const reload = deferred<void>();
   const player = {
@@ -93,6 +93,7 @@ function fixture(destination: string, hideAdIndicator = false) {
         tracking_id: tracking,
         hide_ad_indicator: hideAdIndicator,
       },
+      isApproved: () => state.approved,
       onClose: () => (state.closed = true),
     }),
   );
@@ -166,6 +167,18 @@ async function main() {
   g.node("close").onPress();
   assert.equal(g.state.closed, true);
   g.hooks.unmount();
+
+  const stale = fixture(chat);
+  stale.emit("statusChange", { status: "error" });
+  const retry = stale.node("retry").onPress();
+  stale.state.approved = false;
+  stale.emit("playingChange", { isPlaying: true });
+  stale.emit("playToEnd");
+  await stale.node("link").onPress();
+  stale.reload.resolve();
+  await retry;
+  assert.deepEqual([stale.state.plays, stale.events, stale.links], [1, [], []]);
+  stale.hooks.unmount();
 
   const promo = fixture("https://kaata.af/gold", true);
   const promoNodes = nodes(promo.hooks.render());

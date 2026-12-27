@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { ltrIsolate } from "../bidi";
 import { billBookCopy } from "../bill-book-copy";
-import { formatMoneyAmount } from "../money";
 import { transferCopy } from "../transfer-copy";
 import type { TransferAccount, TransferDraft } from "../transfer-model";
+import { editWords, plain } from "./edit-words-fixture";
 import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
 class TransferError extends Error {
@@ -32,33 +32,22 @@ function fixture(locale: TransferDraft["locale"] = "en") {
     ] as TransferAccount[],
   };
   let refresh = () => {};
-  const { TallyPartyPicker } = compileUI("../../components/TallyPartyPicker", {
-    react: hooks.react,
+  const shared = {
+    react: { ...hooks.react, memo: (part: unknown) => part },
     "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
-    "expo-router": { useFocusEffect: (fn: () => () => void) => hooks.react.useEffect(fn, [fn]) },
     "@expo/vector-icons": { Ionicons: "Icon" },
     "react-native": {
+      FlatList: "FlatList",
       Keyboard: { dismiss: () => state.dismissals++ },
+      Platform: { OS: "android" },
       StyleSheet: { create: (s: unknown) => s },
       Text: "Text",
+      TextInput: "Input",
       Pressable: "Pressable",
       View: "View",
       ActivityIndicator: "Loading",
     },
-    "../lib/auth": { captureCurrentSession: async () => ({ accountId: state.account }) },
-    "../lib/bill-book-copy": { billBookCopy },
     "../lib/colors": require("../colors"),
-    "../lib/customer-reference": compileUI("../customer-reference", {
-      "./direction": { ltrIsolate },
-    }),
-    "../lib/db-tx": {
-      getActiveVaultIdSyncMaybe: () => state.vault,
-      getSessionAccountIdSync: () => state.account,
-      isLimitedVault: () => state.limited,
-      onAccountIdentityChanged: () => () => {},
-      onLimitedAccessChanged: () => () => {},
-    },
-    "../lib/customer-picker-search": require("../customer-picker-search"),
     "../lib/direction": {
       bidiIsolate: String,
       ltrIsolate,
@@ -66,15 +55,37 @@ function fixture(locale: TransferDraft["locale"] = "en") {
       textDir: () => ({}),
       useIsRTL: () => locale !== "en",
     },
-    "../lib/format": { formatAmount: formatMoneyAmount },
     "../lib/i18n": { getLocale: () => locale, t: String },
+    "../lib/tokens": { icon: {}, radius: {}, space: {}, typography: {}, TOUCH_MIN: 44 },
+    "../lib/transfer-copy": { transferCopy },
+  };
+  // The list that the form of a tally shows too, with its real rows.
+  const { CustomerList } = compileUI("../../components/CustomerList", {
+    ...shared,
+    "../lib/customer-picker-search": require("../customer-picker-search"),
+    "../lib/customer-reference": compileUI("../customer-reference", {
+      "./direction": { ltrIsolate },
+    }),
+    "../lib/edit-text": editWords(locale),
+  });
+  const { TallyPartyPicker } = compileUI("../../components/TallyPartyPicker", {
+    ...shared,
+    "expo-router": { useFocusEffect: (fn: () => () => void) => hooks.react.useEffect(fn, [fn]) },
+    "../lib/auth": { captureCurrentSession: async () => ({ accountId: state.account }) },
+    "../lib/bill-book-copy": { billBookCopy },
+    "../lib/db-tx": {
+      getActiveVaultIdSyncMaybe: () => state.vault,
+      getSessionAccountIdSync: () => state.account,
+      isLimitedVault: () => state.limited,
+      onAccountIdentityChanged: () => () => {},
+      onLimitedAccessChanged: () => () => {},
+    },
     "../lib/ledger-events": {
       useLedgerRefresh: (_: string, fn: () => void) => {
         refresh = fn;
       },
     },
-    "../lib/tokens": { space: {}, typography: {}, TOUCH_MIN: 44 },
-    "../lib/transfer-copy": { transferCopy },
+    "../lib/money": require("../money"),
     "../lib/transfers": {
       TransferError,
       readTransferAccounts: async (_: unknown, vault: string) => {
@@ -86,23 +97,33 @@ function fixture(locale: TransferDraft["locale"] = "en") {
       },
     },
     "./Button": { Button: "Button" },
-    "./FormField": { FormField: "Input" },
+    "./CustomerList": { CustomerList },
     "./PageSheet": { SheetFlatList: "List" },
     "./ProtectedModal": { ProtectedModal: "Modal" },
     "./SettingsScreen": { ScreenHeader: "Header" },
     "./SheetBackdrop": { useSheetMotionPreference: () => false },
     "./SheetSurface": { SheetSurface: "Surface" },
   });
+  const inside = (node: any): any =>
+    !node || typeof node !== "object"
+      ? node
+      : Array.isArray(node)
+        ? node.map(inside)
+        : typeof node.type === "function"
+          ? inside(node.type(node.props))
+          : { ...node, props: { ...node.props, children: inside(node.props?.children) } };
   const render = () =>
     hooks.render(() =>
-      TallyPartyPicker({
-        vault: "book",
-        personId: "first",
-        currency: "AFN",
-        selectedId: "third-abc12346",
-        onPick: (account: TransferAccount) => state.picked.push(account),
-        onClose: () => state.closed++,
-      }),
+      inside(
+        TallyPartyPicker({
+          vault: "book",
+          personId: "first",
+          currency: "AFN",
+          selectedId: "third-abc12346",
+          onPick: (account: TransferAccount) => state.picked.push(account),
+          onClose: () => state.closed++,
+        }),
+      ),
     );
   const get = (type: string) => nodes(hooks.tree).find((n) => n.type === type)?.props;
   const flush = async () => {
@@ -115,13 +136,157 @@ function fixture(locale: TransferDraft["locale"] = "en") {
   };
   const row = (index: number) => {
     const list = get("List")!;
-    return list.renderItem({ item: list.data[index] }).props;
+    return inside(list.renderItem({ item: list.data[index] })).props;
   };
   render();
   return { state, hooks, get, flush, search, row, refresh: () => refresh() };
 }
 
+/** The same list inside the form of a tally: whose is it? */
+async function whose(locale: TransferDraft["locale"]) {
+  const words = editWords(locale);
+  const hooks = uiHooks();
+  const picked: unknown[] = [];
+  const adding: (string | null)[] = [];
+  const people = [
+    { id: "karim", name: "Karim", currency: "AFN", balance: 7900 },
+    { id: "farid", name: "Farid", currency: "AFN", balance: 0 },
+    { id: "ali", name: "Ali", currency: "AFN", balance: -50, tab_id: "tab" },
+  ];
+  const timers = new Set<() => void>();
+  const shared = {
+    react: { ...hooks.react, memo: (part: unknown) => part },
+    "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
+    "@expo/vector-icons": { Ionicons: "Icon" },
+    "react-native": {
+      FlatList: "List",
+      Platform: { OS: "android" },
+      Pressable: "Pressable",
+      StyleSheet: { create: (s: unknown) => s },
+      Text: "Text",
+      TextInput: "Input",
+      View: "View",
+    },
+    "../lib/colors": require("../colors"),
+    "../lib/direction": {
+      bidiIsolate: String,
+      rowDir: () => ({}),
+      textDir: () => ({}),
+      useIsRTL: () => locale !== "en",
+    },
+    "../lib/edit-text": words,
+    "../lib/i18n": { getLocale: () => locale, t: String },
+    "../lib/tokens": { icon: {}, radius: {}, space: {}, typography: {}, TOUCH_MIN: 44 },
+    "../lib/transfer-copy": { transferCopy },
+  };
+  const { TallyCustomerPanel } = compileUI(
+    "../../components/TallyCustomerPanel",
+    {
+      ...shared,
+      "../lib/bill-book": { billCustomers: (all: unknown[]) => all },
+      "../lib/bill-book-copy": { billBookCopy },
+      "../lib/ledger-events": { useLedgerRefresh: () => {} },
+      "../lib/tally-account": {
+        balanceIn: (person: { balance: number }) => person.balance * 100,
+        isShared: (person: { tab_id?: string }) => !!person.tab_id,
+        readCustomers: async () => people,
+      },
+      "./BillAddCustomer": {
+        BillAddCustomer: "BillAddCustomer",
+        useBillCustomerAccess: () => true,
+      },
+      "./Button": { Button: "Button" },
+      "./CustomerList": compileUI("../../components/CustomerList", {
+        ...shared,
+        "../lib/customer-picker-search": require("../customer-picker-search"),
+        "../lib/customer-reference": compileUI("../customer-reference", {
+          "./direction": { ltrIsolate },
+        }),
+      }),
+      "./SearchKeyboardMotion": { AndroidKeyboardFrame: "Frame" },
+    },
+    {
+      setTimeout: (run: () => void) => (timers.add(run), run),
+      clearTimeout: (run: () => void) => timers.delete(run),
+    },
+  );
+  const props = {
+    vaultId: "book",
+    currency: "AFN",
+    customers: { list: null as unknown, failed: false, load: () => {} },
+    originalId: "karim",
+    selectedId: "karim",
+    allowShared: false,
+    adding: null as string | null,
+    onAdding: (query: string | null) => adding.push(query),
+    onSaving: () => {},
+    onPick: (person: unknown) => picked.push(person),
+  };
+  const inside = (node: any): any =>
+    !node || typeof node !== "object"
+      ? node
+      : Array.isArray(node)
+        ? node.map(inside)
+        : typeof node.type === "function"
+          ? inside(node.type(node.props))
+          : { ...node, props: { ...node.props, children: inside(node.props?.children) } };
+  const render = () => hooks.render(() => inside(TallyCustomerPanel(props)));
+  const get = (type: string) => nodes(hooks.tree).find((node) => node.type === type)?.props;
+  const rows = () =>
+    get("List")!.data.map((item: unknown) => inside(get("List")!.renderItem({ item })).props);
+  render();
+  assert.equal(get("LoadingIndicator"), undefined, "no sign for a moment of waiting");
+  timers.forEach((run) => run());
+  render();
+  assert.ok(get("LoadingIndicator"));
+  props.customers = { ...props.customers, failed: true };
+  render();
+  assert.equal(get("Button")!.label, "common.retry", "it failed: there is a way on");
+
+  props.customers = { ...props.customers, failed: false, list: people };
+  render();
+  assert.deepEqual(
+    rows().map(({ disabled }: { disabled?: boolean }) => !!disabled),
+    [false, true],
+    "the one it stands with isn't offered, a shared account can't take it",
+  );
+  assert.ok(rows()[1].accessibilityLabel.includes(words.editText("pickShared")));
+  assert.equal(rows()[1].accessibilityState.disabled, true);
+  rows()[0].onPress();
+  assert.deepEqual(picked, [{ id: "farid", name: "Farid" }]);
+  // Moved, and back again. A new tally can also go to a shared account.
+  props.selectedId = "farid";
+  props.allowShared = true;
+  render();
+  assert.deepEqual(
+    rows().map(({ disabled, accessibilityState }: any) => [
+      !!disabled,
+      accessibilityState.selected,
+    ]),
+    [
+      [false, false],
+      [false, true],
+      [false, false],
+    ],
+  );
+  get("Input")!.onChangeText("Zahra ");
+  render();
+  assert.equal(get("List")!.data.length, 0);
+  const nobody = nodes(inside(get("List")!.ListEmptyComponent));
+  assert.equal(
+    nobody.find(({ type }) => type === "Text")!.props.children,
+    words.editText("pickNone"),
+  );
+  nobody.find(({ type }) => type === "Button")!.props.onPress();
+  assert.deepEqual(adding, ["Zahra"], "what was searched for isn't typed again");
+  props.adding = "Zahra";
+  render();
+  assert.equal(get("BillAddCustomer")!.query, "Zahra");
+  hooks.unmount();
+}
+
 async function main() {
+  for (const locale of ["en", "fa", "ps"] as const) await whose(locale);
   for (const locale of ["en", "fa", "ps"] as const) {
     const f = fixture(locale);
     await f.flush();
@@ -131,10 +296,12 @@ async function main() {
     f.search("ali");
     assert.equal(f.get("List")!.data.length, 2);
     assert.match(f.row(0).accessibilityLabel, /#ABC12345/);
-    assert.match(f.row(0).accessibilityLabel, /123 AFN/);
+    assert.match(plain(f.row(0).accessibilityLabel), /123 AFN/);
     assert.match(f.row(1).accessibilityLabel, /#ABC12346/);
     assert.ok(f.row(1).accessibilityLabel.includes(transferCopy[locale].weOwe));
     assert.equal(f.row(1).accessibilityState.selected, true);
+    assert.equal(f.row(0).accessibilityState.selected, false);
+    assert.equal(f.get("Input")!.accessibilityLabel, transferCopy[locale].search);
     f.search("۰۷۰۰۱۲۳۴۵۶");
     assert.equal(f.get("List")!.data.length, 1);
     assert.equal(f.state.reads, 1);
@@ -207,7 +374,7 @@ async function main() {
   await settleUI();
   assert.equal(late.hooks.lateWrites, 0);
   console.log(
-    "PASS tally party search, namesakes, balances, eligibility, session and late results",
+    "PASS tally party search, namesakes, balances, eligibility, session and late results, and whose tally it is",
   );
 }
 

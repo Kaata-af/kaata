@@ -170,6 +170,7 @@ function fixture() {
           return [account];
         },
       };
+    if (name === "./keep-same") return require("../keep-same");
     if (name === "./ledger-events") return { useLedgerRefresh: () => {} };
     if (name === "./projection/role-gate") return gate;
     if (name === "./tally-note-policy")
@@ -191,6 +192,8 @@ function fixture() {
     if (name === "../events") return require("../events");
     if (name === "../event-sig") return signature;
     if (name === "../mesh/device-key") return deviceKey;
+    if (name === "../entry-correction-ids") return require("../entry-correction-ids");
+    if (name === "../entry-move-pair") return require("../entry-move-pair");
     if (name === "../hlc") return require("../hlc");
     if (name === "./role-gate") return gate;
     if (name === "./vault_members") return members;

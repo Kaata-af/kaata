@@ -104,6 +104,8 @@ async function editor(
     "../lib/colors": { colors: {} },
     "../lib/tokens": { space: {} },
     "../lib/currency": {
+      getCurrencyLabel: (code: string) =>
+        require("../currency-catalog").getCurrencyUnitForLocale(code, locale),
       getEnabledCurrencies(vault: string) {
         assert.equal(vault, "shop");
         state.checks++;

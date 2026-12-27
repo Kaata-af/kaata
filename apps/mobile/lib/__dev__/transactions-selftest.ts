@@ -9,8 +9,13 @@ import * as model from "../transaction-model";
 import * as inventory from "../inventory-model";
 import * as grants from "../transaction-access";
 import * as inventoryState from "../inventory-state";
+import { profitOf } from "../profit";
 import { profitCopy } from "../profit-copy";
 import { transactionCopy } from "../transaction-copy";
+import { inventoryCopy } from "../inventory-copy";
+import { barIn, linesIn, recordBar } from "./bill-fixture";
+import { askedIn, bookParts, canUndoTransaction } from "./book-fixture";
+import { editWords } from "./edit-words-fixture";
 import {
   formatTransactionAmount,
   transactionDay,
@@ -51,7 +56,11 @@ const receipt: model.BookTransaction = {
 const hasCurrencyChoice = (currency: string, codes: string[]) =>
   codes.some((code) => code !== currency);
 
-async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "ps") {
+async function checkTransactionsPage(
+  embedded: boolean,
+  locale: "en" | "fa" | "ps",
+  seen: string[] | null = null,
+) {
   const hooks = uiHooks();
   const copy = transactionCopy[locale];
   const trade: model.BookTransaction = {
@@ -85,7 +94,18 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     commissions: [] as unknown[],
     canReadInventory: true,
     refresh: async () => {},
+    removeWithUndo: async (_row: model.BookTransaction): Promise<unknown> => null,
   };
+  let step = "open";
+  let answer: { status: string; reason?: string } = { status: "open" };
+  const { refusedDeletionText } = compileUI("../refused-deletion", {
+    "./i18n": { getLocale: () => locale },
+  }) as typeof import("../refused-deletion");
+  let comesBack = true;
+  let visit = 0;
+  let focused = true;
+  const spoken: string[] = [];
+  const undone: unknown[] = [];
   const rtl = locale !== "en";
   const android = locale === "ps";
   let dismissed = 0;
@@ -98,6 +118,7 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     react: hooks.react,
     "react/jsx-runtime": { jsx, jsxs: jsx },
     "react-native": {
+      AccessibilityInfo: { announceForAccessibility: (text: string) => spoken.push(text) },
       Platform: { OS: android ? "android" : "ios" },
       useWindowDimensions: () => ({ width: android ? 320 : 390, fontScale: 1 }),
       AppState: { addEventListener: () => ({ remove() {} }) },
@@ -114,6 +135,8 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
     "@expo/vector-icons": { Ionicons: "Icon" },
     "expo-router": {
+      useFocusEffect: (run: () => void) =>
+        hooks.react.useEffect(() => focused ? run() : undefined, [run, visit, focused]),
       useRouter: () => ({
         canGoBack: () => true,
         back: () => (back = "back"),
@@ -130,6 +153,18 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     "../components/NewBillButton": { FloatingAddButton: "FloatingAdd", FLOATING_ADD_CLEARANCE: 64 },
     "../components/OptionSheet": { OptionSheet: "Sheet" },
     "../components/ProfitDetails": { ProfitDetails: "Profit" },
+    "../components/RecordActions": recordBar(locale),
+    "../lib/deletions": {
+      useDeletion: (undo: unknown) => (undo ? step : null),
+      bringBack: async (undo: unknown) => {
+        undone.push(undo);
+        return comesBack;
+      },
+    },
+    "../lib/deletion-undo": { read: async () => answer },
+    "../lib/refused-deletion": { refusedDeletionText },
+    "../lib/edit-text": editWords(locale),
+    "../lib/seen-before": { seenCurrencies: () => seen, readCurrencies: async () => ["AFN"] },
     "../lib/profit": require("../profit"),
     "../lib/profit-copy": require("../profit-copy"),
     "../components/TransactionDates": { TransactionDates: "Dates" },
@@ -140,7 +175,6 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
       getCurrencyLabel: (code: string) => code,
       amountLabelWithCurrency: (label: string, currency: string) => `${label} (${currency})`,
       getCurrentCurrencyCode: () => "AFN",
-      getEnabledCurrencies: async () => ["AFN"],
       hasCurrencyChoice,
     },
     "../lib/db-tx": { getAccountIdSync: () => "account" },
@@ -162,6 +196,7 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
         assert.ok(!embedded, "The shared tab reuses its parent's subscription");
         return book;
       },
+      canUndoTransaction,
     },
     "../lib/transaction-view": require("../transaction-view"),
   });
@@ -193,7 +228,8 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
   const controls = () => nodes(expand(list().ListHeaderComponent));
   try {
     render();
-    assert.equal(create().length, 0, "Wait for enabled currencies before allowing entry");
+    if (seen) assert.equal(create().length, 1, "Seen before: the page stands there at once");
+    else assert.equal(create().length, 0, "Wait for enabled currencies before allowing entry");
     await settleUI();
     render();
     assert.equal(!!get("SafeAreaView"), !embedded);
@@ -304,6 +340,153 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     assert.equal(list().data.length, 0);
     if (embedded) assert.deepEqual(sheets, [true, false, true, false]);
     get("Sheet")!.onSelect("");
+    render();
+
+    // Deleted here: the line keeps its place, struck through, with Undo.
+    const words = editWords(locale);
+    const saleTotal = () => controls().find((n) => n.type === "Flow")?.props.incoming;
+    const row = (item: model.BookTransaction) => {
+      const tree = expand(list().renderItem({ item }));
+      // Its own hooks end here, the page draws again from the start.
+      render();
+      return tree;
+    };
+    const ids = () => list().data.map((item: model.BookTransaction) => item.id);
+    const before = ids();
+    const income = saleTotal();
+    const erase = async (outcome: unknown) => {
+      list().renderItem({ item: example }).props.onOpen();
+      render();
+      const answer = deferred<unknown>();
+      book.removeWithUndo = () => answer.promise;
+      const removing = get("Editor")!.book.remove(example);
+      render();
+      assert.deepEqual(ids(), before, "It never disappears for a moment");
+      assert.equal(list().data[before.indexOf(example.id)].deleted, true);
+      get("Editor")!.close();
+      if (outcome instanceof Error) answer.reject(outcome);
+      else answer.resolve(outcome);
+      const result = await removing.then(
+        () => "deleted",
+        () => "failed",
+      );
+      render();
+      return result;
+    };
+    assert.equal(await erase(new Error("changed")), "failed");
+    assert.deepEqual(list().data, [trade, example], "Refused: the line stands there as before");
+    assert.deepEqual(spoken, []);
+
+    const undo = { token: { groupId: "group" }, until: Date.now() + 15_000 };
+    assert.equal(await erase(undo), "deleted");
+    assert.deepEqual(spoken, [words.editText("deletedHere")]);
+    book.rows = [trade]; // The book was read again.
+    render();
+    assert.deepEqual(ids(), before, "And it keeps its place");
+    assert.notEqual(saleTotal(), income, "Its money is gone from the total at once");
+    const deleted = () => row(list().data[before.indexOf(example.id)]);
+    const drawn = deleted();
+    assert.deepEqual(barIn(drawn).words, [words.editText("undo"), null]);
+    assert.equal(barIn(drawn).word, words.editText("deletedHere"));
+    const title = nodes(drawn).find((n) => n.props.numberOfLines === 2)!;
+    assert.equal(flattenStyle(title.props.style).textDecorationLine, "line-through");
+    assert.ok(!nodes(drawn).some((n) => n.type === "Pressable" && !n.props.disabled));
+    step = "final";
+    assert.deepEqual(barIn(deleted()).words, [null, null], "Too late: the word stays, Undo goes");
+    assert.equal(barIn(deleted()).word, words.editText("deletedHere"));
+    step = "open";
+    comesBack = false;
+    barIn(deleted()).start!.onPress();
+    await settleUI();
+    render();
+    assert.deepEqual(undone.splice(0), [undo]);
+    assert.equal(list().data[before.indexOf(example.id)].deleted, true, "It did not come back");
+    comesBack = true;
+    barIn(deleted()).start!.onPress();
+    await settleUI();
+    render();
+    assert.deepEqual(ids(), before);
+    assert.equal(list().data[before.indexOf(example.id)].deleted, false, "Back in its place");
+    assert.equal(saleTotal(), income);
+    book.rows = [trade, example];
+    render();
+    assert.deepEqual(list().data, [trade, example]);
+
+    // On the next visit it is gone when Undo is over, and not before.
+    assert.equal(await erase(undo), "deleted");
+    book.rows = [trade];
+    render();
+    visit++;
+    render();
+    assert.deepEqual(ids(), before, "Undo still works after a look at another page");
+    undo.until = Date.now() - 1;
+    render();
+    assert.deepEqual(ids(), before, "It never leaves while somebody looks at it");
+    visit++;
+    render();
+    assert.deepEqual(ids(), [trade.id]);
+    // Without a way back it says so, and leaves the same way.
+    book.rows = [trade, example];
+    render();
+    assert.equal(await erase(null), "deleted");
+    assert.deepEqual(barIn(deleted()).words, [null, null]);
+    assert.ok(linesIn(deleted()).includes(copy.lateUndo), "The question had promised Undo");
+    visit++;
+    book.rows = [trade];
+    render();
+    assert.deepEqual(ids(), [trade.id]);
+
+    // The server did not accept the deletion, after Undo was over: the line and its
+    // money are back at once, with the reason, and not struck through any more.
+    book.rows = [trade, example];
+    undo.until = Date.now() + 15_000;
+    answer = { status: "open" };
+    render();
+    assert.equal(await erase(undo), "deleted");
+    book.rows = [trade, { ...example, deleted: true, status: "pending" }];
+    render();
+    undo.until = Date.now() - 1;
+    step = "final";
+    answer = { status: "refused", reason: "role" };
+    spoken.length = 0;
+    book.rows = [trade, example];
+    render();
+    assert.equal(list().data[before.indexOf(example.id)].deleted, true, "Asked first");
+    await settleUI();
+    render();
+    assert.deepEqual(list().data, [trade, example]);
+    assert.equal(saleTotal(), income);
+    const itsLine = () => row(list().data[before.indexOf(example.id)]);
+    for (const mayDelete of [true, false]) {
+      (book as { canDelete?: boolean }).canDelete = mayDelete;
+      render();
+      assert.equal(barIn(itsLine()).there, false);
+      assert.ok(linesIn(itsLine()).includes(refusedDeletionText("role", mayDelete)));
+    }
+    assert.deepEqual(spoken, [refusedDeletionText("role", false)], "Said once");
+    visit++;
+    render();
+    assert.ok(!linesIn(itsLine()).some((line) => line === refusedDeletionText("role", false)));
+    // Refused while another page was open: it is said on the next visit.
+    assert.equal(await erase(undo), "deleted");
+    book.rows = [trade, { ...example, deleted: true, status: "pending" }];
+    render();
+    focused = false;
+    spoken.length = 0;
+    book.rows = [trade, example];
+    render();
+    await settleUI();
+    assert.equal(spoken.length, 0);
+    focused = true;
+    render();
+    await settleUI();
+    render();
+    assert.deepEqual(list().data, [trade, example]);
+    assert.ok(linesIn(itsLine()).includes(refusedDeletionText("role", false)));
+    visit++;
+    step = "open";
+    render();
+    book.rows = [example, trade];
     book.canCreate = false;
     render();
     assert.equal(create().length, 0);
@@ -322,8 +505,185 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
   if (embedded) assert.equal(sheets.at(-1), false);
 }
 
+/** What the page before had read stands on the first frame of the next page. */
+async function checkFirstFrame() {
+  let hooks = uiHooks();
+  let account = "owner";
+  let allowed = true;
+  let answer: object = { ok: true, token: { groupId: "g" }, undoUntil: 5 };
+  let hold: Promise<void> | undefined;
+  const rows = [example];
+  let sync = async () => {};
+  const begun: unknown[] = [];
+  const written: unknown[][] = [];
+  const listeners = { identity: new Set<() => void>(), limited: new Set<() => void>() };
+  const access = new Set<(id: string, confirmed?: boolean) => void>();
+  const on = <T,>(set: Set<T>) => (listener: T) => {
+    set.add(listener);
+    return () => set.delete(listener);
+  };
+  const react = Object.fromEntries(
+    (["useState", "useRef", "useMemo", "useCallback", "useEffect"] as const).map((name) => [
+      name,
+      (...args: unknown[]) => (hooks.react[name] as (...args: unknown[]) => unknown)(...args),
+    ]),
+  );
+  class TransactionAccessError extends Error {}
+  const { useTransactions, canUndoTransaction } = compileUI("../transactions", {
+    react,
+    "expo-router": { useFocusEffect: (run: () => () => void) => react.useEffect(run, [run]) },
+    "react-native": {
+      AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
+    },
+    "./auth": { captureCurrentSession: async () => ({ accountId: account, jwt: null }) },
+    "./bill-replacement": {
+      listBillReplacementNotes: async () => ({ ok: true, value: [{ originalId: "old" }] }),
+    },
+    "./db-tx": {
+      getAccountIdSync: () => account,
+      getActiveVaultIdSyncMaybe: () => "shop",
+      isLimitedVault: () => false,
+      onAccountIdentityChanged: on(listeners.identity),
+      onLimitedAccessChanged: on(listeners.limited),
+    },
+    "./deletion-undo": {
+      begin: async (reference: unknown) => {
+        begun.push(reference);
+        return answer;
+      },
+    },
+    "./ledger-events": { useLedgerRefresh: () => {} },
+    "./inventory-access": { onInventoryAccessChanged: () => () => {} },
+    "./pro": { usePro: () => ({ active: false, account }) },
+    "./transaction-access": { onTransactionAccessChanged: on(access) },
+    "./transaction-model": model,
+    "./transaction-store": {
+      readTransactions: async () => {
+        await hold;
+        if (!allowed) throw new TransactionAccessError();
+        return { rows, canAccessTransactions: true, canDelete: true };
+      },
+      writeTransaction: async (...args: unknown[]) => {
+        written.push(args);
+        return "id";
+      },
+      TransactionAccessError,
+    },
+    "./transaction-sync": {
+      subscribeTransactions: () => () => {},
+      syncTransactions: () => sync(),
+      notifyTransactions: () => {},
+    },
+    "./use-book-sync-status": {
+      useBookSyncStatus: () => ({ setSyncFailed: () => {} }),
+      useBookSyncReconnect: () => {},
+    },
+  }, { setInterval() {}, clearInterval() {} }) as typeof import("../transactions");
+  const render = () => hooks.render(() => jsx("book", useTransactions())).props;
+  const open = () => {
+    hooks = uiHooks();
+    return render();
+  };
+  assert.equal(open().ready, false);
+  await settleUI();
+  assert.deepEqual([render().ready, render().fresh, render().rows], [true, true, [example]]);
+  const under = hooks;
+  // A page opened from there has the rows, and knows that they may be a little old.
+  hold = new Promise(() => {});
+  const next = open();
+  assert.deepEqual([next.ready, next.fresh, next.rows], [true, false, [example]]);
+  assert.deepEqual(next.billNotes, [{ originalId: "old" }]);
+  hold = undefined;
+  hooks.unmount();
+
+  // Deleting a line: with Undo where the data has one, ordinary where not.
+  open();
+  await settleUI();
+  const book = () => render() as unknown as ReturnType<typeof useTransactions>;
+  assert.deepEqual(await book().removeWithUndo(example), { token: { groupId: "g" }, until: 5 });
+  assert.deepEqual(begun, [{ kind: "transaction", id: example.id, expected: example }]);
+  assert.equal(written.length, 0, "It is held back until Undo is over");
+  // Just on its way to the server: a moment later it has a way back after all.
+  begun.length = 0;
+  const later = answer;
+  const sending = book();
+  answer = { ok: false, reason: "pending" };
+  sync = async () => void (answer = later);
+  assert.deepEqual(await sending.removeWithUndo(example), { token: { groupId: "g" }, until: 5 });
+  assert.deepEqual([begun.length, written.length], [2, 0]);
+  // Without an answer it is deleted for good.
+  sync = async () => {
+    throw new Error("offline");
+  };
+  answer = { ok: false, reason: "pending" };
+  assert.equal(await book().removeWithUndo(example), null);
+  assert.deepEqual(written.splice(0).map((call) => call.slice(2, 4)), [["delete", example]]);
+  for (const [reason, error] of [
+    ["changed", model.TransactionChangedError],
+    ["missing", model.TransactionChangedError],
+    ["role", TransactionAccessError],
+    ["storage", Error],
+  ] as const) {
+    answer = { ok: false, reason };
+    await assert.rejects(book().removeWithUndo(example), error);
+  }
+  assert.equal(written.length, 0, "What was refused is not deleted another way");
+  const goods = { ...example, stock: [stockLine] };
+  assert.ok(canUndoTransaction(example));
+  for (const item of [goods, receipt, { ...example, deleted: true }, { ...example, status: "conflict" as const }])
+    assert.ok(!canUndoTransaction(item));
+  begun.length = 0;
+  assert.equal(await book().removeWithUndo(goods), null);
+  assert.deepEqual([begun.length, written.splice(0).length], [0, 1]);
+
+  // A deleted bill that still counts is one the server knows and has not let go.
+  const { server: _server, ...plainBill } = receipt as model.BookTransaction;
+  for (const [row, counts] of [
+    [{ ...plainBill, deleted: true, status: "pending", server: plainBill }, true],
+    [{ ...plainBill, deleted: true, status: "blocked", server: plainBill }, true],
+    [{ ...plainBill, deleted: true, status: "pending" }, true],
+    [{ ...plainBill, deleted: true, status: "pending", revision: 0 }, false],
+    [{ ...plainBill, id: "another", server: plainBill }, false],
+  ] as [model.BookTransaction, boolean][]) {
+    rows.splice(1, 1, row);
+    assert.equal(await book().stillCounts(receipt.id), counts, row.status);
+  }
+  rows.length = 1;
+
+  // Nothing is carried over a change of account, role or grant, also while no
+  // page is open.
+  hooks.unmount();
+  under.unmount();
+  for (const lose of [
+    // The same account, signed in again.
+    () => listeners.identity.forEach((listener) => listener()),
+    () => (account = "somebody else"),
+    () => listeners.limited.forEach((listener) => listener()),
+    () => access.forEach((listener) => listener("shop", false)),
+  ]) {
+    open();
+    await settleUI();
+    hooks.unmount();
+    assert.equal(open().ready, true);
+    hooks.unmount();
+    lose();
+    assert.equal(open().ready, false);
+    await settleUI();
+    hooks.unmount();
+  }
+  // Refused by the store: the next page starts empty as well.
+  allowed = false;
+  open();
+  await settleUI();
+  assert.equal(render().unavailable, true);
+  hooks.unmount();
+  assert.equal(open().ready, false);
+  hooks.unmount();
+}
+
 async function checkTransactionEditors() {
   let hooks = uiHooks();
+  let gold = true;
   const recurringHooks = uiHooks();
   const { RecurringEditor, scheduleFromRecurringDraft } = compileUI("../../components/RecurringEditor", {
     react: recurringHooks.react,
@@ -350,6 +710,7 @@ async function checkTransactionEditors() {
     "./OptionSheet": { OptionSheet: "OptionSheet" },
   });
   const { TransactionEditor } = compileUI("../../components/TransactionEditor", {
+    "./useFieldProblem": compileUI("../../components/useFieldProblem", { react: hooks.react }),
     react: {
       useMemo: (...args: Parameters<typeof hooks.react.useMemo>) => hooks.react.useMemo(...args),
       useRef: (value: unknown) => hooks.react.useRef(value),
@@ -365,15 +726,17 @@ async function checkTransactionEditors() {
       View: "View",
     },
     "@expo/vector-icons": { Ionicons: "Icon" },
+    ...bookParts("en"),
+    "../lib/inventory-copy": { inventoryCopy },
+    "../lib/transactions": { canUndoTransaction },
     "../lib/calendar": { useCalendar: () => "gregorian" },
     "../lib/colors": require("../colors"),
-    "../lib/currency": { hasCurrencyChoice },
+    "../lib/currency": { getCurrencyLabel: (code: string) => code, hasCurrencyChoice },
     "../lib/direction": {
       useIsRTL: () => false,
       rowDir: () => ({}),
       textDir: () => ({}),
       ltrIsolate: String,
-      bidiIsolate: String,
     },
     "../lib/format": { formatDate: transactionDay },
     "../lib/i18n": {
@@ -409,7 +772,7 @@ async function checkTransactionEditors() {
       StockPicker: "Stock",
       StockSummary: "StockSummary",
       useStockSelection: () => ({
-        gold: true,
+        gold,
         dirty: false,
         invalid: false,
         lines: [],
@@ -462,7 +825,13 @@ async function checkTransactionEditors() {
       const recurring = one("Recurring");
       assert.equal(recurring.value, null, "Repeat is disabled by default even for recurring-eligible expenses");
       recurringHooks.render(() => RecurringEditor(recurring));
-      const repeat = nodes(recurringHooks.tree).find((node) => node.type === "Switch");
+      const findSwitch = () => nodes(recurringHooks.tree).find((node) => node.type === "Switch");
+      assert.equal(findSwitch(), undefined, "Repeat stands behind Show more");
+      nodes(recurringHooks.tree)
+        .find((node) => node.props.testID === "recurring-more")!
+        .props.onPress();
+      recurringHooks.render(() => RecurringEditor(recurring));
+      const repeat = findSwitch();
       assert.equal(repeat?.props.value, false);
       assert.ok(!nodes(recurringHooks.tree).some((node) => node.type === "Field"));
       recurringHooks.unmount();
@@ -588,6 +957,139 @@ async function checkTransactionEditors() {
     const edit = await save({ original: { ...example, payment_method } });
     assert.equal(edit.payment_method, payment_method, "Editing never reclassifies old entries");
   }
+
+  // Deleting: one bordered button as the last thing of the form, one question that
+  // says what it does, and a refusal that says what to do next.
+  type Rights = { canEdit?: boolean; canCreate?: boolean; canDelete?: boolean };
+  const open = (
+    original: model.BookTransaction,
+    rights: Rights = {},
+    remove: () => Promise<unknown> = async () => {},
+  ) => {
+    hooks = uiHooks();
+    const calls = { removed: 0, closed: 0 };
+    const book = {
+      vaultId: "shop",
+      rows: [],
+      canCreate: true,
+      canEdit: true,
+      canDelete: true,
+      ...rights,
+      remove: async (row: model.BookTransaction) => {
+        assert.equal(row, original);
+        calls.removed++;
+        await remove();
+      },
+    };
+    const render = () =>
+      hooks.render(() =>
+        TransactionEditor({
+          book,
+          original,
+          currency: original.currency,
+          enabled: [original.currency],
+          close: () => calls.closed++,
+        }),
+      );
+    render();
+    return { calls, render, asked: () => askedIn(hooks.tree, "en"), bar: () => barIn(hooks.tree) };
+  };
+  const rent: model.BookTransaction = {
+    ...example,
+    kind: "expense",
+    currency: "AFN",
+    amount_minor: 800000,
+    category: "Rent",
+    note: "December\nShop",
+    payment_method: "cash",
+    stock: undefined,
+    status: "saved",
+  };
+  const plainRow = open(rent);
+  assert.deepEqual(plainRow.bar().words, [null, "Delete"]);
+  assert.equal(
+    nodes(hooks.tree).find((node) => node.type === "RecordActions")!.props.place,
+    "form",
+    "The button takes the full width of the form",
+  );
+  const scroll = nodes(hooks.tree).find((node) => node.type === "Scroll")!;
+  assert.ok(nodes(scroll).some((node) => node.type === "RecordActions"));
+  assert.ok(
+    !nodes(nodes(hooks.tree).find((node) => node.type === "EntrySaveBar")).some(
+      (node) => node.type === "RecordActions",
+    ),
+    "Delete never stands beside Save",
+  );
+  assert.equal(plainRow.asked(), null);
+  plainRow.bar().end!.onPress();
+  plainRow.render();
+  const asked = plainRow.asked()!;
+  assert.equal(asked.title, "Delete “Expense 8,000 AFN”?");
+  assert.match(asked.text, /Rent\.\nThen there are 8,000 AFN more in the cash book\. You can undo it for a moment\.$/);
+  assert.equal(asked.yes, "Delete");
+  assert.ok(asked.red);
+  assert.equal(nodes(hooks.tree).find((node) => node.type === "Modal")!.props.sheet, "locked");
+  assert.ok(
+    !nodes(hooks.tree).some((node) => node.type === "Confirm" && node.props.visible),
+    "One question, not two",
+  );
+  asked.keep();
+  plainRow.render();
+  assert.equal(plainRow.asked(), null);
+  assert.deepEqual(plainRow.calls, { removed: 0, closed: 0 });
+  plainRow.bar().end!.onPress();
+  plainRow.render();
+  plainRow.asked()!.confirm();
+  await settleUI();
+  assert.deepEqual(plainRow.calls, { removed: 1, closed: 1 });
+  hooks.unmount();
+
+  // Goods and unsent changes have no Undo, and the question says so before.
+  const goods = open({
+    ...rent,
+    kind: "purchase",
+    payment_method: "bank",
+    stock: [{ product_id: "rice", qty_milli: 1000, unit_minor: 800000, currency: "AFN" }] as never,
+  });
+  goods.bar().end!.onPress();
+  goods.render();
+  assert.match(
+    goods.asked()!.text,
+    /The products leave the stock again\. You can’t get it back afterwards\.$/,
+  );
+  assert.doesNotMatch(goods.asked()!.text, /cash book/, "Money at the bank is not in the drawer");
+  hooks.unmount();
+
+  // Refused because another phone was faster: nothing closes, and it says so.
+  const late = open(rent, {}, async () => {
+    throw new model.TransactionChangedError();
+  });
+  late.bar().end!.onPress();
+  late.render();
+  late.asked()!.confirm();
+  await settleUI();
+  late.render();
+  assert.equal(late.calls.closed, 0);
+  assert.ok(linesIn(hooks.tree).includes("This has changed since you opened it. Look at it again."));
+  hooks.unmount();
+
+  // Without the right there is no button, and one line says who can.
+  const clerk = open(rent, { canEdit: false, canDelete: false });
+  assert.ok(!clerk.bar().there);
+  assert.ok(linesIn(hooks.tree).some((line) => line.startsWith("You can add, but not change.")));
+  hooks.unmount();
+  open(rent, { canEdit: false, canDelete: false, canCreate: false });
+  assert.ok(linesIn(hooks.tree).some((line) => line.startsWith("You can only look here.")));
+  hooks.unmount();
+  gold = false;
+  const locked = open({
+    ...rent,
+    kind: "sale",
+    stock: [{ product_id: "rice", qty_milli: 1000, unit_minor: 800000, currency: "AFN" }] as never,
+  });
+  assert.ok(!locked.bar().there, "Stock needs Gold, also for deleting");
+  assert.ok(linesIn(hooks.tree).includes(inventoryCopy.en.goldInventoryHint));
+  hooks.unmount();
 }
 
 async function checkAccessAcrossFocus() {
@@ -632,6 +1134,8 @@ async function checkAccessAcrossFocus() {
       onLimitedAccessChanged: noSubscription,
     },
     "./ledger-events": { useLedgerRefresh: () => {} },
+    "./bill-replacement": { listBillReplacementNotes: async () => ({ ok: true, value: [] }) },
+    "./deletion-undo": {},
     "./inventory-access": { onInventoryAccessChanged: noSubscription },
     "./pro": { usePro: () => ({ active: false, account: session.accountId }) },
     "./use-book-sync-status": compileUI("../use-book-sync-status", {
@@ -640,6 +1144,7 @@ async function checkAccessAcrossFocus() {
       "react-native": { AppState: { currentState: "active" } },
     }),
     "./transaction-access": grants,
+    "./transaction-model": model,
     "./transaction-store": {
       transactionAccess: access,
       readTransactions: async (_session: unknown, _vault: string, includeInventory: boolean) => {
@@ -720,10 +1225,14 @@ async function checkAccessAcrossFocus() {
 }
 
 async function main() {
-  await checkAccessAcrossFocus();
-  await checkTransactionEditors();
-  await checkTransactionsPage(false, "en");
-  for (const locale of ["en", "fa", "ps"] as const) await checkTransactionsPage(true, locale);
+  if (!process.argv.includes("--store-only")) {
+    await checkAccessAcrossFocus();
+    await checkFirstFrame();
+    await checkTransactionEditors();
+    await checkTransactionsPage(false, "en");
+    await checkTransactionsPage(false, "fa", ["AFN"]);
+    for (const locale of ["en", "fa", "ps"] as const) await checkTransactionsPage(true, locale);
+  }
   const mixed: model.BookTransaction[] = [
     example,
     { ...example, kind: "income", amount_minor: 51 },
@@ -779,8 +1288,8 @@ async function main() {
   )?.[0];
   assert.ok(stockSchema);
   sql.exec(stockSchema);
-  sql.exec(`CREATE TABLE entries(id,vault_id,type,is_deleted);
-    CREATE TABLE event_log(event_id,vault_id,target_id,event_type,rejected_at,server_acked_at);
+  sql.exec(`CREATE TABLE entries(id,vault_id,type,is_deleted,current_event_id);
+    CREATE TABLE event_log(event_id,vault_id,target_id,event_type,rejected_at,server_acked_at,origin DEFAULT 'local',payload_json DEFAULT '{}');
     CREATE TABLE credit_admission_intents(event_id,vault_id,status);
     CREATE TABLE tab_entries(id,tab_id,voided_by_entry_id,local_pending,local_action_pending);
     CREATE TABLE tab_links(tab_id,vault_id);
@@ -848,6 +1357,8 @@ async function main() {
   const inventoryStore = {};
   const forgotten: unknown[][] = [];
   const store = compileUI("../transaction-store", {
+    "./bill-replacement-state": require("../bill-replacement-state"),
+    "./deletion-undo-state": require("../deletion-undo-state"),
     "./profit-data": { readSaleCosts: async () => new Map(), readCommissions: async () => [] },
     ...common,
     "./hawala-queue": {
@@ -871,6 +1382,7 @@ async function main() {
     inventoryStore,
     compileUI("../inventory-store", {
       ...common,
+      "./entry-move-pair": require("../entry-move-pair"),
       "expo-crypto": { randomUUID },
       "./transaction-store": store,
       "./inventory-state": inventoryState,
@@ -890,6 +1402,17 @@ async function main() {
     (await store.readTransactions(session, vault)).rows;
   let remote: model.TransactionRecord | undefined;
   let puts = 0;
+  let adjustmentUndoSupported = false;
+  let adjustmentUndoRemote: inventory.InventoryRecord | undefined;
+  let upgradeInventory: { original: inventory.InventoryRecord; reversal: inventory.InventoryRecord;
+    interrupt: boolean; cursors: number[] } | undefined;
+  let rollingInventory: {
+    records: inventory.InventoryRecord[];
+    supported: boolean;
+    oldAt: number | null;
+    cursors: number[];
+  } | undefined;
+  const undoBodies: string[] = [];
   const sync = compileUI(
     "../transaction-sync",
     {
@@ -902,6 +1425,15 @@ async function main() {
     {
       fetch: async (url: string, init: RequestInit) => {
         const stockEndpoint = "https://fixture.invalid/v1/vaults/" + vault + "/inventory";
+        if (url.startsWith(stockEndpoint + "/adjustment/") && url.endsWith("/undo")) {
+          if (!adjustmentUndoSupported) return new Response("not found", { status: 404 });
+          undoBodies.push(String(init.body));
+          if (undoBodies.length === 1) throw new Error("lost undo reply");
+          assert.equal(undoBodies[1], undoBodies[0]);
+          return Response.json({
+            ...adjustmentUndoRemote, mutation_id: JSON.parse(undoBodies[0]).mutation_id,
+          });
+        }
         if (url.startsWith(stockEndpoint + "/") && init.method === "PUT") {
           const [kind, id] = url.slice(stockEndpoint.length + 1).split("/");
           const { base_revision, ...fields } = JSON.parse(String(init.body));
@@ -910,11 +1442,41 @@ async function main() {
         if (url.startsWith(stockEndpoint + "?")) {
           if (edgeBlocked === "inventory") return new Response("Forbidden", { status: 403 });
           if (stockDenied) return Response.json({ error_code: "pro_required" }, { status: 403 });
+          if (rollingInventory) {
+            const after = Number(new URL(url).searchParams.get("after"));
+            rollingInventory.cursors.push(after);
+            const supported = rollingInventory.supported && rollingInventory.oldAt !== after;
+            const records = rollingInventory.records.filter((row) => row.revision > after);
+            return Response.json({
+              records: records.slice(0, 1).map((row) => {
+                if (supported || row.kind !== "adjustment") return row;
+                const { undoes_adjustment_id: _legacyDropsLink, ...legacy } = row;
+                return legacy;
+              }),
+              has_more: records.length > 1,
+              permissions: inventoryPermissions,
+              ...(supported && { supports_adjustment_undo: true }),
+            });
+          }
+          if (upgradeInventory) {
+            const after = Number(new URL(url).searchParams.get("after"));
+            upgradeInventory.cursors.push(after);
+            if (after === upgradeInventory.original.revision && upgradeInventory.interrupt)
+              throw new Error("Upgrade inventory pull interrupted");
+            return Response.json({
+              records: after === 0 ? [upgradeInventory.original]
+                : after === upgradeInventory.original.revision ? [upgradeInventory.reversal] : [],
+              has_more: after === 0,
+              permissions: inventoryPermissions,
+              supports_adjustment_undo: true,
+            });
+          }
           return Response.json({
             records: [],
             ...(forbidden && { transaction_stock_milli: hiddenStock }),
             has_more: false,
             permissions: inventoryPermissions,
+            ...(adjustmentUndoSupported && { supports_adjustment_undo: true }),
           });
         }
         const endpoint = "https://fixture.invalid/v1/vaults/" + vault + "/transactions";
@@ -1076,9 +1638,9 @@ async function main() {
     assert.equal(await onHand(), 9500);
     const entry = randomUUID(),
       event = randomUUID();
-    sql.prepare("INSERT INTO entries VALUES (?,?,'debt',0)").run(entry, vault);
+    sql.prepare("INSERT INTO entries(id,vault_id,type,is_deleted) VALUES (?,?,'debt',0)").run(entry, vault);
     sql
-      .prepare("INSERT INTO event_log VALUES (?,?,?,'entry_created',NULL,NULL)")
+      .prepare("INSERT INTO event_log(event_id,vault_id,target_id,event_type) VALUES (?,?,?,'entry_created')")
       .run(event, vault, entry);
     const attach = () =>
       stock.saveTallyInventory(
@@ -1107,12 +1669,12 @@ async function main() {
     sql.exec("DELETE FROM credit_admission_intents");
     const amendment = randomUUID();
     sql
-      .prepare("INSERT INTO event_log VALUES (?,?,?,'entry_amended',NULL,NULL)")
+      .prepare("INSERT INTO event_log(event_id,vault_id,target_id,event_type) VALUES (?,?,?,'entry_amended')")
       .run(amendment, vault, entry);
     const original = (await store.readTransactions(session, vault, true)).inventory.find(
       (item: inventory.InventoryRow) => item.kind === "private",
     );
-    await stock.saveTallyInventory(
+    const saveAmendment = () => stock.saveTallyInventory(
       db,
       vault,
       session,
@@ -1124,6 +1686,14 @@ async function main() {
       true,
       amendment,
     );
+    const pendingMove = randomUUID();
+    sql.prepare(`INSERT INTO event_log(event_id,vault_id,target_id,event_type,payload_json)
+      VALUES (?,?,?,'entry_created',?)`).run(pendingMove, vault, entry, JSON.stringify({ entry_move_id: randomUUID() }));
+    assert.equal(await require("../entry-move-pair").hasPendingEntryMove(db, vault, entry), true);
+    await assert.rejects(saveAmendment(), { reason: "pending" });
+    assert.equal(await onHand(), 8000, "a pending customer move cannot gain stock lines");
+    sql.prepare("DELETE FROM event_log WHERE event_id=?").run(pendingMove);
+    await saveAmendment();
     assert.equal(await onHand(), 6500);
     sql.prepare("UPDATE event_log SET rejected_at=1 WHERE event_id=?").run(amendment);
     assert.equal(
@@ -1398,10 +1968,173 @@ async function main() {
     assert.equal(acknowledgements, 3);
     assert.ok(!(await rows()).some((row) => row.id === occurrence.entryId), "a replay must not resurrect deleted rent");
 
+    const undo = compileUI("../inventory-undo", {
+      ...common,
+      "./auth": { SessionChangedError: class extends Error {} },
+      "expo-crypto": { randomUUID },
+      "./inventory-store": stock,
+      "./inventory-state": inventoryState,
+      "./transaction-store": store,
+      "./transaction-sync": sync,
+    }) as typeof import("../inventory-undo");
+    const adjustment = {
+      kind: "adjustment", id: randomUUID(), revision: 501, mutation_id: randomUUID(),
+      product_id: last.id, delta_milli: 500, date: sale.date, note: "Physical count",
+    } as const;
+    const reverseId = randomUUID();
+    adjustmentUndoRemote = {
+      ...adjustment, id: reverseId, revision: 502, delta_milli: -adjustment.delta_milli,
+      undoes_adjustment_id: adjustment.id,
+    };
+    const stockOfLast = async () => (await view()).products.find((p) => p.id === last.id)!;
+    const unadjusted = await stockOfLast();
+    const calculateProfit = async () => profitOf(await rows(), new Map([[last.id, unadjusted]]));
+    const originalProfit = await calculateProfit();
+    await stock.receiveInventory(session, vault, [adjustment], true, false);
+    assert.deepEqual(await undo.readAdjustmentUndoState(session, vault, adjustment.id), {
+      state: "unavailable", reason: "not_available_yet",
+    });
+    assert.deepEqual(await undo.undoInventoryAdjustment(session, vault, adjustment.id, 501), {
+      ok: false, reason: "not_available_yet",
+    });
+    adjustmentUndoSupported = true;
+    await stock.receiveInventory(session, vault, [], true, true);
+    assert.deepEqual(await undo.readAdjustmentUndoState(session, vault, adjustment.id), {
+      state: "available", revision: 501,
+    });
+    assert.deepEqual(await undo.undoInventoryAdjustment(session, vault, adjustment.id, 501), {
+      ok: false, reason: "pending",
+    });
+    assert.deepEqual(await undo.readAdjustmentUndoState(session, vault, adjustment.id), {
+      state: "pending", revision: 501,
+    });
+    assert.equal((await stockOfLast()).on_hand_milli, unadjusted.on_hand_milli + 500);
+    assert.deepEqual(await undo.undoInventoryAdjustment(session, vault, adjustment.id, 501), {
+      ok: true, reversalId: reverseId,
+    });
+    assert.deepEqual(await undo.readAdjustmentUndoState(session, vault, adjustment.id), {
+      state: "undone", reversalId: reverseId,
+    });
+    assert.deepEqual(await undo.readAdjustmentUndoState(session, vault, reverseId), {
+      state: "is_undo", originalId: adjustment.id,
+    });
+    const movement = (await view()).movements;
+    assert.equal(movement.find((m) => m.id === adjustment.id)?.undoneByAdjustmentId, reverseId);
+    assert.equal(movement.find((m) => m.id === reverseId)?.undoesAdjustmentId, adjustment.id);
+    assert.deepEqual(await stockOfLast(), unadjusted);
+    assert.deepEqual(await calculateProfit(), originalProfit);
+
+    // 3.0.1 and 3.1.1 store the adjustment but drop the unknown link.
+    const legacyOriginal = { ...adjustment, id: randomUUID(), revision: 503, mutation_id: randomUUID() };
+    const linkedReversal = {
+      ...legacyOriginal, id: randomUUID(), revision: 504, mutation_id: randomUUID(),
+      delta_milli: -legacyOriginal.delta_milli, undoes_adjustment_id: legacyOriginal.id,
+    };
+    const { undoes_adjustment_id: _oldPhoneDropsLink, ...legacyReversal } = linkedReversal;
+    const oldState = inventoryState.inventoryBase(legacyReversal);
+    assert.equal(inventoryState.mergeInventory(oldState, { ...linkedReversal, mutation_id: randomUUID() }), oldState);
+    assert.equal(inventoryState.mergeInventory(oldState, { ...linkedReversal, delta_milli: -1 }), oldState);
+    await stock.receiveInventory(session, vault, [legacyOriginal, legacyReversal], true, false);
+    assert.equal(await stock.inventoryCursor(session, vault), 504);
+    upgradeInventory = { original: legacyOriginal, reversal: linkedReversal, cursors: [], interrupt: true };
+    await assert.rejects(sync.syncTransactions(vault, false, true), /Upgrade inventory pull interrupted/);
+    assert.deepEqual(upgradeInventory.cursors, [504, 0, 503]);
+    assert.equal(await stock.inventoryUndoRefreshCursor(session, vault), 503);
+    assert.equal(await stock.inventoryCursor(session, vault), 504);
+    assert.deepEqual(await undo.readAdjustmentUndoState(session, vault, legacyOriginal.id), {
+      state: "unavailable", reason: "not_available_yet",
+    });
+    upgradeInventory.interrupt = false;
+    upgradeInventory.cursors = [];
+    await sync.syncTransactions(vault, false, true);
+    assert.deepEqual(upgradeInventory.cursors, [504, 503]);
+    assert.equal(await stock.inventoryUndoRefreshCursor(session, vault), null);
+    assert.deepEqual(await undo.readAdjustmentUndoState(session, vault, legacyOriginal.id), {
+      state: "undone", reversalId: linkedReversal.id,
+    });
+    assert.deepEqual(await undo.readAdjustmentUndoState(session, vault, linkedReversal.id), {
+      state: "is_undo", originalId: legacyOriginal.id,
+    });
+    assert.deepEqual(await stockOfLast(), unadjusted, "enriching a revision must not replay its quantity");
+
+    const nextOriginal = { ...legacyOriginal, id: randomUUID(), revision: 505, mutation_id: randomUUID() };
+    const nextReversal = {
+      ...linkedReversal, id: randomUUID(), revision: 506, mutation_id: randomUUID(),
+      undoes_adjustment_id: nextOriginal.id,
+    };
+    rollingInventory = {
+      records: [legacyOriginal, linkedReversal],
+      supported: false, oldAt: null, cursors: [],
+    };
+    await sync.syncTransactions(vault, false, true);
+    assert.equal(await stock.inventoryUndoRefreshCursor(session, vault), null);
+    rollingInventory.supported = true;
+    await sync.syncTransactions(vault, false, true);
+    assert.deepEqual(rollingInventory.cursors, [504, 504], "empty legacy feed keeps undo coverage");
+
+    rollingInventory.supported = false;
+    rollingInventory.cursors = [];
+    rollingInventory.records.push(nextOriginal, nextReversal);
+    await sync.syncTransactions(vault, false, true);
+    assert.deepEqual(rollingInventory.cursors, [504, 505]);
+    assert.equal(await stock.inventoryCursor(session, vault), 506);
+    assert.equal(await stock.inventoryUndoRefreshCursor(session, vault), 504);
+    assert.deepEqual(await undo.readAdjustmentUndoState(session, vault, legacyOriginal.id), {
+      state: "undone", reversalId: linkedReversal.id,
+    }, "a legacy answer cannot erase a known undo");
+    assert.deepEqual(await undo.readAdjustmentUndoState(session, vault, nextOriginal.id), {
+      state: "unavailable", reason: "not_available_yet",
+    });
+
+    rollingInventory.supported = true;
+    rollingInventory.oldAt = 505;
+    rollingInventory.cursors = [];
+    await sync.syncTransactions(vault, false, true);
+    assert.deepEqual(rollingInventory.cursors, [506, 504, 505]);
+    assert.equal(await stock.inventoryUndoRefreshCursor(session, vault), 505);
+    assert.deepEqual(await undo.readAdjustmentUndoState(session, vault, nextReversal.id), {
+      state: "unavailable", reason: "not_available_yet",
+    });
+    rollingInventory.oldAt = null;
+    rollingInventory.cursors = [];
+    await sync.syncTransactions(vault, false, true);
+    assert.deepEqual(rollingInventory.cursors, [506, 505]);
+    assert.deepEqual(await undo.readAdjustmentUndoState(session, vault, nextOriginal.id), {
+      state: "undone", reversalId: nextReversal.id,
+    });
+    assert.deepEqual(await undo.readAdjustmentUndoState(session, vault, nextReversal.id), {
+      state: "is_undo", originalId: nextOriginal.id,
+    });
+    assert.deepEqual(await stockOfLast(), unadjusted, "repairing both legacy pages preserves stock");
+
+    const mixedOriginal = { ...nextOriginal, id: randomUUID(), revision: 507, mutation_id: randomUUID() };
+    const mixedReversal = {
+      ...nextReversal, id: randomUUID(), revision: 508, mutation_id: randomUUID(),
+      undoes_adjustment_id: mixedOriginal.id,
+    };
+    const finalAdjustment = { ...mixedOriginal, id: randomUUID(), revision: 509, mutation_id: randomUUID() };
+    rollingInventory.records.push(mixedOriginal, mixedReversal, finalAdjustment);
+    rollingInventory.oldAt = 507;
+    await sync.syncTransactions(vault, false, true);
+    assert.equal(await stock.inventoryUndoRefreshCursor(session, vault), 507);
+    for (const row of [mixedOriginal, mixedReversal]) {
+      assert.deepEqual(await undo.readAdjustmentUndoState(session, vault, row.id), {
+        state: "unavailable", reason: "not_available_yet",
+      }, "a later capable page cannot turn undo back on before repair");
+    }
+    rollingInventory.oldAt = null;
+    await sync.syncTransactions(vault, false, true);
+    assert.deepEqual(await undo.readAdjustmentUndoState(session, vault, mixedOriginal.id), {
+      state: "undone", reversalId: mixedReversal.id,
+    });
+    assert.deepEqual(await undo.readAdjustmentUndoState(session, vault, mixedReversal.id), {
+      state: "is_undo", originalId: mixedOriginal.id,
+    });
+
     active = randomUUID();
     await assert.rejects(rows());
     await assert.rejects(write(sale));
-    console.log("PASS transactions, inventory, access and product photo sync");
+    console.log("PASS transactions, inventory access, stock undo and product photo sync");
   } finally {
     sql.close();
   }

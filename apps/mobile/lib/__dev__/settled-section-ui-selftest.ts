@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { colors } from "../colors";
-import { hiddenSettledCustomersKey, homeCustomerSections, parseCustomerIds } from "../customer-list";
+import { hiddenSettledCustomersKey, homeCustomerSections, keepSettledCustomersKey, parseCustomerIds } from "../customer-list";
 import type { PersonWithBalance } from "../types";
+import { Mutex } from "../util/mutex";
 import { compileUI, flattenStyle, jsx, nodes } from "./ui-fixture";
 
 const language = compileUI("../i18n", {
@@ -214,8 +216,88 @@ for (const locale of ["en", "fa", "ps"] as const) {
   assert.deepEqual(homeCustomerSections([hidden], new Set(), settled).settledHomePeople, [hidden]);
   assert.deepEqual(homeCustomerSections([hidden], new Set(), new Set(), preference).activeHomePeople, [hidden]);
   assert.deepEqual(homeCustomerSections([hidden], new Set([hidden.id]), settled, preference).activeHomePeople, [hidden]);
+  assert.deepEqual(homeCustomerSections([hidden], new Set(), settled, preference, new Set([hidden.id])), {
+    activeHomePeople: [hidden],
+    settledHomePeople: [],
+  });
+  assert.notEqual(keepSettledCustomersKey("account-a", "vault-a"), keepSettledCustomersKey("account-b", "vault-a"));
+  assert.notEqual(keepSettledCustomersKey("account-a", "vault-a"), keepSettledCustomersKey("account-a", "vault-b"));
 }
 
-console.log(
-  "PASS settled history controls: account/tally EN/FA/PS labels, RTL/wrapping/accessibility, disabled guards, one gutter and collapsed account child unmount",
-);
+async function checkPreferenceStorage() {
+  const sqlite = new DatabaseSync(":memory:");
+  try {
+    sqlite.exec(`CREATE TABLE app_meta(key TEXT PRIMARY KEY, value TEXT);
+      CREATE TABLE relationships(vault_id TEXT, user_b_id TEXT, archived_at INTEGER);
+      INSERT INTO relationships VALUES('first','kept',NULL), ('first','removed',100), ('second','kept',NULL);`);
+    let account = "account-a";
+    let active = "first";
+    let role: string | null = "owner";
+    let onIdentityChanged = () => {};
+    const read = (key: string) =>
+      sqlite.prepare("SELECT value FROM app_meta WHERE key=?").get(key)?.value as string ?? null;
+    class SessionChangedError extends Error {}
+    const prefs = compileUI("../keep-settled-customers", {
+      "./customer-list-preferences": require("../customer-list-preferences"),
+      "./projection": { applyEventMutex: new Mutex() },
+      "./auth": {
+        captureCurrentSession: async () => ({ accountId: account }),
+        SessionChangedError,
+        applyForUnchangedLocalSession: async (session: { accountId: string }, work: () => unknown) => {
+          if (session.accountId !== account) throw new SessionChangedError();
+          return work();
+        },
+      },
+      "./db-tx": {
+        getActiveVaultIdSyncMaybe: () => active,
+        getSessionAccountIdSync: () => account,
+        getAppMetaSync: read,
+        getAppMetaInTx: (_: unknown, key: string) => read(key),
+        setAppMetaInTx: (_: unknown, key: string, value: string) =>
+          sqlite.prepare("INSERT OR REPLACE INTO app_meta VALUES(?,?)").run(key, value),
+        getDb: async () => ({
+          getFirstAsync: async (query: string, vault: string, id: string) =>
+            sqlite.prepare(query).get(vault, id),
+        }),
+        isLimitedVault: () => false,
+        isSessionEnded: () => false,
+        onAccountIdentityChanged: (listener: () => void) => {
+          onIdentityChanged = listener;
+          return () => { onIdentityChanged = () => {}; };
+        },
+      },
+      "./tally-note-policy": { readCurrentTallyNoteRole: async () => role },
+    }) as typeof import("../keep-settled-customers");
+    let signals = 0;
+    const stop = prefs.subscribeKeepSettledCustomers(() => signals++);
+    assert.deepEqual(await prefs.setKeepSettledCustomer("first", "kept", true), { ok: true });
+    assert.deepEqual([...prefs.readKeepSettledCustomers("first")], ["kept"]);
+    assert.deepEqual([...prefs.readKeepSettledCustomers("second")], []);
+    assert.deepEqual(await prefs.setKeepSettledCustomer("first", "kept", true), { ok: true });
+    assert.equal(signals, 1);
+    assert.deepEqual(await prefs.setKeepSettledCustomer("first", "removed", true), { ok: false, reason: "missing" });
+    account = "account-b";
+    onIdentityChanged();
+    assert.equal(signals, 2);
+    assert.deepEqual([...prefs.readKeepSettledCustomers("first")], []);
+    role = null;
+    assert.deepEqual(await prefs.setKeepSettledCustomer("first", "kept", true), { ok: false, reason: "forbidden" });
+    account = "account-a";
+    role = "owner";
+    active = "second";
+    assert.deepEqual(await prefs.setKeepSettledCustomer("first", "kept", false), { ok: false, reason: "changed" });
+    active = "first";
+    assert.deepEqual(await prefs.setKeepSettledCustomer("first", "kept", false), { ok: true });
+    assert.deepEqual([...prefs.readKeepSettledCustomers("first")], []);
+    stop();
+  } finally {
+    sqlite.close();
+  }
+}
+
+void checkPreferenceStorage().then(() => {
+  console.log("PASS settled history controls and scoped keep-settled storage");
+}).catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

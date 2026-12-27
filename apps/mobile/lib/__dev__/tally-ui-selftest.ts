@@ -10,10 +10,17 @@
 // Accept the neutral primary at the trailing end. The pills' touch targets are
 // checked through the real Button: 44pt each, and neither reaching past the
 // middle of the gap between Reject and Accept, because both are final.
+//
+// An opened tally ends with its bar, Edit at the start and Delete at the end. What
+// stands there is decided by the real lib/record-view.ts and said in the real words;
+// every state on its own is checked in record-view-selftest.ts, the look of the bar in
+// record-actions-selftest.ts.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { standardPrimary } from "../primary-theme";
+import { NO_FACTS, recordRights, type RecordAccount, type TallyChange } from "../record-view";
+import { editWords, plain } from "./edit-words-fixture";
 import { mockLoadingComponent } from "./ui-fixture";
 
 type Node = { type: string; props: Record<string, any> };
@@ -22,6 +29,7 @@ let slots: any[] = [],
   cursor = 0,
   rtl = false;
 let capturedStyles: any;
+let undoStep: "open" | "final" | "undone" | "refused" = "open";
 let tallyViewport = { width: 390, height: 844, fontScale: 1, scale: 3 };
 const exactTimestamp = "10 Nov 2026 · 12:15 PM";
 const colors = require("../colors").colors;
@@ -76,17 +84,26 @@ const mocks: Record<string, any> = {
   "./Button": { Button: "Button" },
   "./EntryStock": { EntryStock: "EntryStock" },
   "./TransferPeerDetails": { TransferPeerDetails: "TransferPeerDetails" },
-  "./BookSourceLink": { BookSourceLink: "BookSourceLink" },
   "./HawalaNote": { EditHawalaNote: "EditHawalaNote" },
   "./InitialAvatar": { InitialAvatar: "Avatar" },
   "./SelectionMark": { SelectionMark: "SelectionMark" },
-  "./CreditStatusBadge": { CreditStatusBadge: "CreditStatusBadge" },
+  "../lib/record-view": require("../record-view"),
+  // The words a person reads, in the language of the direction under test.
+  "../lib/edit-text": new Proxy(
+    {},
+    {
+      get: (_, name: string) => (...args: unknown[]) =>
+        (editWords(rtl ? "fa" : "en") as any)[name](...args),
+    },
+  ),
+  // How long Undo works belongs to the data layer.
+  "../lib/deletions": { useDeletion: (deletion: unknown) => (deletion ? undoStep : null) },
   "../lib/attribution": { chipActorFor: () => null },
   "../lib/calendar": { useCalendar() {} },
   "../lib/colors": { colors },
   "../lib/currency": {
     getCurrentCurrencyCode: () => "AFN",
-    getCurrencyLabel: (code: string) => code,
+    getCurrencyLabel: (code: string) => code === "AUM" ? "mg gold" : code,
   },
   "../lib/direction": {
     useIsRTL: () => rtl,
@@ -107,7 +124,7 @@ const mocks: Record<string, any> = {
   },
   "../lib/bidi": require("../bidi"),
   "../lib/money": require("../money"),
-  "../lib/tokens": { radius: { sm: 8, md: 12, pill: 999 } },
+  "../lib/tokens": { radius: { sm: 8, md: 12, pill: 999 }, icon: { trailing: 16 }, TOUCH_MIN: 44 },
   "../lib/i18n": {
     t: (key: string, vars?: Record<string, string>) => {
       let value = key;
@@ -117,8 +134,6 @@ const mocks: Record<string, any> = {
       if (key === "entry.by.self") value = rtl ? "{name} (شما)" : "{name} (you)";
       if (key === "tab.reviewedBy") value = rtl ? "بررسی‌کننده: {name}" : "Reviewed by {name}";
       if (key === "tab.disputedReason") value = rtl ? "رد شده: {reason}" : "Rejected: {reason}";
-      if (key === "tab.rejectedHint")
-        value = rtl ? "در ماندهٔ حساب حساب نمی‌شود." : "Not included in the balance.";
       for (const [k, v] of Object.entries(vars ?? {})) value = value.replaceAll("{" + k + "}", v);
       return value;
     },
@@ -143,7 +158,33 @@ function compile(source: string, overrides: Record<string, any> = {}) {
   }, out);
   return out as any;
 }
-const { EntryRow } = compile(readFileSync(require.resolve("../../components/EntryRow"), "utf8"));
+// The parts of an opened row are the real ones. Only the bar itself stays a name: its
+// buttons are read from its props.
+const part = (file: string, overrides?: Record<string, any>) =>
+  compile(readFileSync(require.resolve(file), "utf8"), overrides);
+mocks["./RecordActions"] = {
+  ...part("../../components/RecordActions", {
+    react: { ...mocks.react, useLayoutEffect: () => {} },
+    "react-native": { ...mocks["react-native"], AccessibilityInfo: {} },
+    "../lib/tokens": {
+      ...mocks["../lib/tokens"],
+      space: {},
+      typography: {},
+    },
+  }),
+  RecordActions: "RecordActions",
+};
+mocks["./TallyBar"] = part("../../components/TallyBar");
+mocks["./TallyOpened"] = part("../../components/TallyOpened");
+const { EntryRow } = part("../../components/EntryRow");
+/** The tree with every part of our own drawn, as a person sees it. */
+function drawn(node: any): any {
+  if (Array.isArray(node)) return node.map(drawn);
+  if (!node || typeof node !== "object") return node;
+  if (typeof node.type === "function") return drawn(node.type(node.props));
+  if (!node.props || !("children" in node.props)) return node;
+  return { ...node, props: { ...node.props, children: drawn(node.props.children) } };
+}
 function nodes(n: any): Node[] {
   if (Array.isArray(n)) return n.flatMap(nodes);
   if (!n || typeof n !== "object") return [];
@@ -158,6 +199,13 @@ const style = (s: any): any =>
 const kids = (n: any): any[] =>
   [n?.props?.children].flat(Infinity).filter((k) => k && typeof k === "object");
 const pick = (o: any, keys: string[]) => Object.fromEntries(keys.map((k) => [k, o?.[k]]));
+/** The date and time, with the arrow that says the row opens. */
+const timeIn = (tree: any) =>
+  nodes(tree).find(
+    (node) => node.type === "Text" && node.props.accessibilityLabel === exactTimestamp,
+  );
+const labelledTest = (tree: any, id: string) =>
+  nodes(tree).find((node) => node.props.testID === id);
 // Lookups go by what a node announces or where it sits, never by its type and
 // never with a crashing `!`, so a wrong design fails an assertion by name.
 const labelled = (tree: any, label: string) =>
@@ -229,16 +277,53 @@ function touchTarget(button: any, actions: any) {
       Math.min(slop.bottom, actions?.paddingBottom),
   };
 }
-const REVIEW = ["tab.reject", "tab.accept"];
+const inWords = () => editWords(rtl ? "fa" : "en");
+/** Without the invisible marks around names and numbers. */
+const say = (key: Parameters<ReturnType<typeof editWords>["editText"]>[0], values = {}) =>
+  plain(inWords().editText(key, values));
+const text = (tree: any) => plain(words(tree));
+const REVIEW = () => [say("reject"), say("accept")];
 assert.equal(colors.reviewPending, "#D29A00", "the only review dot is amber pending");
-const base = {
-  entry: { id: "1", type: "debt", amount_afn: 10, created_at: 1000, note: "Goods" },
-  onAccept() {},
-  onReject() {},
+const OWNER = recordRights({ write: true, amend: true, delete: true, books: true });
+/** What the data layer would answer (lib/tabs/tally-policy.ts). */
+const mayChange = ({ tab }: any): TallyChange =>
+  tab.status === "accepted"
+    ? { edit: "ask", remove: "ask" }
+    : tab.by === "me" && tab.status !== "disputed"
+      ? { edit: "direct", remove: "direct" }
+      : { edit: null, remove: null, reason: "written_by_other_side" };
+const book: RecordAccount = {
+  name: "Karim",
+  owner: null,
+  removed: false,
+  writable: true,
+  signedOut: false,
+  shared: null,
 };
+const sharedBook: RecordAccount = { ...book, shared: { ended: null, change: mayChange } };
+const base = {
+  entry: {
+    id: "1",
+    type: "debt",
+    amount_afn: 10,
+    currency: "AFN",
+    created_at: 1000,
+    note: "Goods",
+  },
+  rights: OWNER,
+  onAction() {},
+};
+/** The page gives each row its account, and a shared one its meta on the tally. */
+function row({ tab, ...props }: any) {
+  return {
+    account: tab ? sharedBook : book,
+    ...props,
+    entry: tab ? { ...props.entry, tab: { tab_id: "t1", kind: "entry", ...tab } } : props.entry,
+  };
+}
 function render(props: any) {
   cursor = 0;
-  return EntryRow(props);
+  return drawn(EntryRow(row(props)));
 }
 function opened(props: any) {
   slots = [];
@@ -246,6 +331,23 @@ function opened(props: any) {
   body(closed)?.props.onPress();
   return render(props);
 }
+/** The bar of an opened row: what stands at its start and at its end. */
+function barOf(tree: any) {
+  const bar = nodes(tree).find((node) => node.type === "RecordActions")?.props;
+  // Without a button it draws nothing at all (record-actions-selftest.ts).
+  return bar && (bar.start || bar.end)
+    ? { start: bar.start ?? null, end: bar.end ?? null }
+    : undefined;
+}
+const barWords = (tree: any) => {
+  const bar = barOf(tree);
+  return (
+    bar &&
+    [bar.start?.label, bar.end && "word" in bar.end ? bar.end.word : bar.end?.label].map((label) =>
+      label == null ? null : plain(label),
+    )
+  );
+};
 // The figure under a tally says who owes what. Unknown is not zero.
 for (const [leftMinor, words] of [
   [1_114_000, "entry.left.theyOwe"],
@@ -263,114 +365,186 @@ for (const direction of [false, true]) {
   rtl = direction;
   const accepted = {
     by: "me",
+    created_by: "a",
     kind: "entry",
     status: "accepted",
     local_pending: false,
     voided: false,
     recording_mode: "review",
     removal_state: null,
+    rev: 2,
+    seq: 4,
   };
-  const bookRow = { ...base, stockVaultId: "book", selfAccountId: "self" };
-  const linked = (row: any) => nodes(row).find((node) => node.type === "EntryStock")?.props;
+  // What hangs on a tally was read with the list. A closed row shows none of it, an
+  // opened one all of it on the same frame, without asking for anything.
+  const stock = [{ name: "Rice", qty_milli: 2000, unit: "bag" }];
+  const linked = (tree: any) => nodes(tree).find((node) => node.type === "EntryStock")?.props;
+  const withStock = { ...base, facts: { ...NO_FACTS, stock } };
   slots = [];
-  assert.equal(linked(render(bookRow)), undefined, "collapsed rows never look up stock");
-  assert.equal(linked(opened(bookRow))?.kind, "private");
-  assert.equal(linked(opened({ ...bookRow, tab: accepted }))?.kind, "shared");
-  assert.equal(linked(opened({ ...bookRow, tab: { ...accepted, by: "them" } })), undefined);
-  assert.equal(linked(opened({ ...bookRow, tab: { ...accepted, kind: "opening" } })), undefined);
-  assert.equal(linked(opened({ ...bookRow, stockVaultId: null })), undefined);
-  const unpaid = { ...bookRow, entry: { ...bookRow.entry, bill_balance: 1 } };
-  const receipt = (row: any) => nodes(row).find((node) => node.type === "BookSourceLink")?.props;
-  slots = [];
-  assert.equal(receipt(render(unpaid)), undefined);
-  assert.equal(receipt(opened(unpaid))?.entry, "1");
-  assert.equal(linked(opened(unpaid)), undefined, "The sale already deducted stock");
-  assert.equal(receipt(opened({ ...unpaid, stockVaultId: null })), undefined);
-  const transfer = { ...bookRow, entry: { ...bookRow.entry, transfer_id: "pair" } };
-  const peer = (row: any) => nodes(row).find((node) => node.type === "TransferPeerDetails")?.props;
-  slots = [];
-  assert.equal(peer(render(transfer)), undefined, "Collapsed rows never read the peer");
-  assert.equal(peer(opened(transfer))?.id, "1");
-  assert.equal(linked(opened(transfer)), undefined, "Transfer rows skip stock queries");
-  assert.equal(peer(opened({ ...transfer, tab: accepted })), undefined);
-  assert.equal(peer(opened({ ...transfer, stockVaultId: null })), undefined);
-  for (const row of [bookRow, transfer]) {
-    const hawala = opened({ ...row, entry: { ...row.entry, hawala_id: "hawala" } });
-    assert.equal(linked(hawala), undefined, "Hawala postings cannot move stock");
-    assert.equal(peer(hawala), undefined, "Hawalas do not show transfer reversal advice");
-    assert.ok(words(hawala).includes("entry.hawalaLocked"));
-    assert.equal(receipt(hawala)?.hawala, "hawala", "Open the source for linked postings");
-  }
-  let requests = 0,
-    approvals = 0;
-  const request = {
-    ...base,
-    tab: accepted,
-    onRequestRemoval: () => {
-      requests++;
-    },
-  };
-  const row = opened(request);
-  const requestButton = nodes(row).find(
-    (node) => node.type === "Button" && node.props.label === "tab.removal.request",
-  )!;
-  assert.ok(requestButton, "expanded agreed row offers a removal request");
-  assert.equal(requestButton.props.wrapLabel, true);
-  requestButton.props.onPress();
-  assert.equal(requests, 1);
-  slots = [];
-  const incoming = {
-    ...base,
-    tab: { ...accepted, removal_state: "pending", removal_request_by: "them" },
-    openRequestKey: "incoming-removal-notice",
-    onApproveRemoval: () => {
-      approvals++;
-    },
-    onDeclineRemoval: () => {},
-  };
-  render(incoming);
-  const reviewRow = render(incoming);
-  assert.ok(words(reviewRow).includes("tab.removal.awaitingApproval"));
-  assert.deepEqual(
-    nodes(reviewRow)
-      .filter((node) => node.type === "Button")
-      .map((node) => node.props.label),
-    ["tab.removal.decline", "tab.removal.approve"],
-  );
-  nodes(reviewRow)
-    .find((node) => node.props.label === "tab.removal.approve")!
-    .props.onPress();
-  assert.equal(approvals, 1, "incoming notice exposes the explicit approval command");
-  const selecting = render({ ...incoming, selecting: true, onToggleSelection() {} });
-  assert.equal(nodes(selecting).filter((node) => node.type === "Button").length, 0);
-  const outgoing = opened({
-    ...incoming,
-    tab: { ...incoming.tab, removal_request_by: "me" },
-    openRequestKey: undefined,
-  });
-  assert.ok(words(outgoing).includes("tab.removal.requested"));
+  assert.equal(linked(render(withStock)), undefined, "a closed row shows no products");
+  assert.deepEqual(linked(opened(withStock)), { lines: stock, outgoing: true });
+  assert.equal(linked(opened(base)), undefined);
   assert.equal(
-    nodes(outgoing).filter((node) => node.type === "Button").length,
-    0,
-    "the requester cannot approve or decline their own pending removal",
+    linked(opened({ ...withStock, tab: { ...accepted, status: "disputed" } })),
+    undefined,
+    "a rejected tally moved no products",
   );
-  const closed = opened({
-    ...incoming,
-    showRemovalStatus: false,
-    onApproveRemoval: undefined,
-    onDeclineRemoval: undefined,
-    openRequestKey: undefined,
+  const peer = {
+    personId: "p2",
+    name: "Farid",
+    same: false,
+    minor: 1000,
+    currency: "AFN",
+  };
+  const other = (tree: any) => nodes(tree).find((node) => node.type === "TransferPeerDetails");
+  const transfer = (step: string) => ({
+    ...base,
+    entry: { ...base.entry, transfer_id: "pair", transfer_side: "from" },
+    facts: { ...NO_FACTS, peer, undo: { step, at: 1000 } },
   });
-  assert.ok(!words(closed).includes("tab.removal.awaitingApproval"));
-  assert.ok(!words(closed).includes("tab.removal.requested"));
-  const readOnly = opened({
-    ...incoming,
-    onApproveRemoval: undefined,
-    onDeclineRemoval: undefined,
-    openRequestKey: undefined,
-  });
-  assert.ok(words(readOnly).includes("tab.removal.requested"));
-  assert.ok(!words(readOnly).includes("tab.removal.awaitingApproval"));
+  slots = [];
+  assert.equal(other(render(transfer("undone"))), undefined, "a closed row stays quiet");
+  assert.equal(other(opened(transfer("undone")))?.props.side, "to");
+  const open = opened(transfer("open"));
+  assert.equal(other(open), undefined, "the sentence already names the other customer");
+  assert.ok(text(open).includes(say("transferTo", { name: "Farid" })));
+  const hawala = {
+    ...base,
+    vaultId: "book",
+    entry: { ...base.entry, hawala_id: "h1" },
+    facts: { ...NO_FACTS, source: { kind: "hawala", id: "h1", number: "18" } },
+  };
+  const noteEditor = (tree: any) => nodes(tree).find((node) => node.type === "EditHawalaNote");
+  assert.equal(noteEditor(opened(hawala))?.props.entry, "1", "its note can be changed here");
+  assert.equal(noteEditor(opened({ ...hawala, rights: "write" })), undefined);
+  assert.deepEqual(barWords(opened(hawala)), [say("openHawala", { number: "18" }), null]);
+
+  // Photos: the line is there from the first frame, and only its number comes later.
+  const photos = (props: any) =>
+    labelledTest(opened({ ...base, onPhotos() {}, ...props }), "tally-photos");
+  assert.equal(text(photos({})), say("photos"), "the number is not known yet");
+  assert.equal(
+    text(photos({ facts: { ...NO_FACTS, photos: 3 } })),
+    `${say("photos")} (3)`,
+  );
+  assert.ok(photos({ tab: accepted }));
+  assert.equal(photos({ tab: { ...accepted, kind: "opening" } }), undefined);
+  assert.equal(photos({ refusalCode: null, tab: accepted }), undefined, "it was never sent");
+  slots = [];
+  assert.equal(labelledTest(render({ ...base, onPhotos() {} }), "tally-photos"), undefined);
+
+  // A request of theirs is told on the closed row, and answered only in the opened one.
+  const done: string[] = [];
+  const asked = {
+    ...base,
+    balanceMinor: 740_000,
+    onAction: (_: unknown, button: any) => done.push(button.action),
+    tab: { ...accepted, removal_state: "pending", removal_request_by: "them" },
+  };
+  slots = [];
+  const waiting = render(asked);
+  assert.ok(text(waiting).includes(say("dropIn", { name: "Karim" })));
+  assert.ok(labelledTest(waiting, "status-dot"), "it waits for me");
+  assert.equal(barOf(waiting), undefined, "read first, then answer");
+  assert.deepEqual(
+    REVIEW().map((label) => labelled(waiting, label).length),
+    [0, 0],
+    "Accept would mean the opposite of what a hurried reader thinks",
+  );
+  const request = opened(asked);
+  assert.deepEqual(barWords(request), [say("keep"), say("yesDelete")]);
+  assert.deepEqual(REVIEW().map((label) => labelled(request, label).length), [0, 0]);
+  assert.ok(
+    text(request).includes(
+      plain(
+        inWords().recordText({
+          key: "thenTheyOwe",
+          values: {
+            name: { text: "Karim" },
+            amount: { money: { minor: 739_000, currency: "AFN" } },
+          },
+        }),
+      ),
+    ),
+    "the balance after a yes stands beside the question",
+  );
+  barOf(request)!.end.onPress();
+  assert.deepEqual(done, ["yesDelete"]);
+  const selecting = render({ ...asked, selecting: true, onToggleSelection() {} });
+  assert.equal(barOf(selecting), undefined);
+  assert.equal(nodes(selecting).filter((node) => node.type === "Button").length, 0);
+  assert.deepEqual(
+    barWords(opened({ ...asked, tab: { ...asked.tab, removal_request_by: "me" } })),
+    [null, say("takeBack")],
+    "whoever asked can only take it back",
+  );
+
+  // A link from a notification draws the tally open.
+  slots = [];
+  assert.ok(barOf(render({ ...asked, openRequestKey: "notice" })), "open on the first frame");
+  slots = [];
+  assert.ok(barOf(render({ ...base, startOpen: true })), "so is the tally that was just saved");
+
+  // My deletion was refused while nobody looked: told on the closed row and on the
+  // opened one, until it is closed.
+  const refused = {
+    ...asked,
+    tab: { ...accepted, status: "recorded", recording_mode: "notify" },
+    facts: {
+      ...NO_FACTS,
+      refused: "credit_limit_exceeded",
+      refusedDirect: "remove",
+      refusedId: "q1",
+    },
+    notice: "said by the button",
+  };
+  slots = [];
+  const told = render(refused);
+  assert.equal(text(labelledTest(told, "tally-refused")), say("deleteNotSent"));
+  const toldOpen = opened(refused);
+  assert.equal(labelledTest(toldOpen, "tally-refused"), undefined, "said once");
+  assert.equal(words(toldOpen).includes("said by the button"), false, "said once");
+  assert.ok(text(toldOpen).includes(say("overLimit", { name: "Karim" })));
+  assert.deepEqual(barWords(toldOpen), [say("edit"), say("delete")], "and tried again");
+  const cross = labelledTest(toldOpen, "tally-close-reason")!;
+  assert.equal(cross.props.accessibilityLabel, say("close"));
+  const box = ownStyle(cross);
+  assert.deepEqual([box.width, box.height], [44, 44]);
+  assert.equal(box.paddingTop, 2, "the cross aligns with the first line");
+  assert.notEqual(box.justifyContent, "center");
+  assert.equal(rtl ? box.marginLeft : box.marginRight, -14, "at the card's edge");
+  cross.props.onPress();
+  assert.deepEqual(done, ["yesDelete", "close"]);
+  assert.equal(
+    labelledTest(opened({ ...refused, busyAction: "close" }), "tally-close-reason")!.props.disabled,
+    true,
+  );
+  assert.equal(labelledTest(opened(asked), "tally-close-reason"), undefined, "only a refusal");
+  assert.ok(words(opened({ ...base, notice: "the limit" })).includes("the limit"));
+
+  // Just deleted: struck through, in its place, with Undo as long as the data allows it.
+  undoStep = "open";
+  slots = [];
+  const left = { ...base, leftMinor: 1000 };
+  body(render(left))?.props.onPress();
+  const height = kids(lines(render(left)).at(-1)).length;
+  const gone = render({ ...left, deleted: { deletion: { token: {} } } });
+  assert.deepEqual(barWords(gone), [say("undo"), say("deletedHere")]);
+  assert.equal(kids(lines(gone).at(-1)).length, height, "no line leaves, so nothing moves");
+  const struck = nodes(gone).find((node) => node.type === "Text" && node.props.children === "10");
+  assert.equal(ownStyle(struck).textDecorationLine, "line-through");
+  assert.equal(words(gone).includes("entry.left"), false, "its figure says nothing any more");
+  assert.equal(body(gone)?.props.accessibilityValue.text, say("deletedHere"));
+  undoStep = "final";
+  assert.deepEqual(barWords(render({ ...left, deleted: { deletion: { token: {} } } })), [
+    null,
+    say("deletedHere"),
+  ]);
+  assert.deepEqual(
+    barWords(render({ ...left, deleted: { deletion: null, again: true } })),
+    [say("recordAgain"), say("deletedHere")],
+    "a shared one is gone for the other side too",
+  );
 }
 // Editing a tally keeps its row mounted. Its old one-line measurement must
 // neither hide newly added lines nor leave a short replacement expandable.
@@ -396,17 +570,38 @@ for (const [isRTL, short, multiline, shortAgain] of [
   const layout = (callback: (event: any) => void, count: number) =>
     callback({ nativeEvent: { lines: Array.from({ length: count }, () => ({})) } });
 
+  // An unseen copy counts the lines. It takes no room, no touch and no word, and leaves
+  // when it has counted, so a row has one line of note from its first frame on.
+  const counter = (tree: any) => labelledTest(tree, "note-count");
+  const countOf = (tree: any, note: string) => {
+    const copy = counter(tree);
+    assert.ok(copy, "the lines of a new note are counted");
+    assert.equal(words(copy), note);
+    assert.equal(copy.props.numberOfLines, undefined);
+    const box = nodes(tree).find((node) => kids(node).includes(copy))!;
+    assert.equal(box.props.pointerEvents, "none");
+    assert.equal(box.props.importantForAccessibility, "no-hide-descendants");
+    assert.equal(style(box.props.style).position, "absolute");
+    assert.equal(style(box.props.style).opacity, 0);
+    return copy.props.onTextLayout;
+  };
+
   let tree = render(props(short));
-  const oldShortLayout = noteText(tree, short).props.onTextLayout;
+  assert.equal(noteText(tree, short).props.numberOfLines, 1);
+  const oldShortLayout = countOf(tree, short);
   layout(oldShortLayout, 1);
   tree = render(props(short));
   assert.equal(noteText(tree, short).props.numberOfLines, 1);
+  assert.equal(counter(tree), undefined);
   assert.equal(words(tree).includes("common.more"), false);
 
   tree = render(props(multiline));
-  const newNote = noteText(tree, multiline);
-  assert.equal(newNote.props.numberOfLines, undefined, "changed text is measured before clamping");
-  const oldMultilineLayout = newNote.props.onTextLayout;
+  assert.equal(
+    noteText(tree, multiline).props.numberOfLines,
+    1,
+    "a changed note has one line from the first frame too",
+  );
+  const oldMultilineLayout = countOf(tree, multiline);
   layout(oldMultilineLayout, 3);
   // The previous native view can finish layout after the edited text did.
   layout(oldShortLayout, 1);
@@ -439,9 +634,18 @@ for (const [isRTL, short, multiline, shortAgain] of [
 
   body(tree)?.props.onPress();
   tree = render(props(shortAgain));
-  assert.equal(noteText(tree, shortAgain).props.numberOfLines, undefined);
-  layout(noteText(tree, shortAgain).props.onTextLayout, 1);
+  assert.equal(
+    noteText(tree, shortAgain).props.numberOfLines,
+    undefined,
+    "an opened row shows the whole note and is not measured",
+  );
+  assert.equal(counter(tree), undefined);
+  body(tree)?.props.onPress();
+  tree = render(props(shortAgain));
+  layout(countOf(tree, shortAgain), 1);
   layout(oldMultilineLayout, 3);
+  tree = render(props(shortAgain));
+  body(tree)?.props.onPress();
   tree = render(props(shortAgain));
   assert.equal(
     body(tree)?.props.accessibilityState.expanded,
@@ -456,16 +660,16 @@ for (const [isRTL, short, multiline, shortAgain] of [
   );
   assert.equal(words(noteText(tree, shortAgain)), shortAgain);
 
+  // The page is opened again: it knows both at once.
   slots = [];
   tree = render(props(multiline));
-  layout(noteText(tree, multiline).props.onTextLayout, 3);
-  tree = render(props(multiline));
+  assert.equal(counter(tree), undefined);
+  assert.ok(words(tree).includes("common.more"), "the cue is there from the first frame");
   assert.equal(noteText(tree, multiline).props.numberOfLines, 1);
   for (const fontScale of [1.5, 2, 3]) {
     tallyViewport = { ...tallyViewport, width: 320, fontScale };
     tree = render(props(multiline));
-    layout(noteText(tree, multiline).props.onTextLayout, 6);
-    tree = render(props(multiline));
+    assert.equal(counter(tree), undefined);
     assert.equal(
       noteText(tree, multiline).props.numberOfLines,
       undefined,
@@ -473,10 +677,13 @@ for (const [isRTL, short, multiline, shortAgain] of [
     );
     assert.equal(words(tree).includes("common.more"), false);
     assert.ok(style(noteText(tree, multiline).props.style).fontSize >= 16);
-    const date = nodes(tree).find((node) => node.type === "Text" && words(node) === exactTimestamp);
-    assert.ok(date, "the full date and time remain visible at large font sizes");
+    const date = timeIn(tree);
+    assert.ok(date && words(date).startsWith(exactTimestamp), "the full date and time remain visible at large font sizes");
     assert.equal(date?.props.numberOfLines, undefined, "large dates can wrap below the amount");
     const longAmountProps = props(multiline);
+    const metal = render({ ...longAmountProps, entry: { ...longAmountProps.entry, currency: "AUM" } });
+    assert.ok(text(metal).includes("mg gold"));
+    assert.ok(!text(metal).includes("AUM"));
     tree = render({
       ...longAmountProps,
       entry: { ...longAmountProps.entry, amount_afn: 12345678.9 },
@@ -497,12 +704,24 @@ for (const [isRTL, short, multiline, shortAgain] of [
   tree = render(props(multiline));
   assert.equal(
     noteText(tree, multiline).props.numberOfLines,
-    undefined,
-    "returning to normal size remeasures the note",
+    1,
+    "returning to normal size shortens the note again",
   );
-  layout(noteText(tree, multiline).props.onTextLayout, 3);
+  tallyViewport = { ...tallyViewport, width: 320 };
   tree = render(props(multiline));
-  assert.equal(noteText(tree, multiline).props.numberOfLines, 1);
+  layout(countOf(tree, multiline), 1);
+  tree = render(props(multiline));
+  assert.equal(words(tree).includes("common.more"), false, "another width counts for itself");
+  tallyViewport = { ...tallyViewport, width: 390 };
+  tree = render(props(multiline));
+  assert.ok(words(tree).includes("common.more"));
+  // A tally that was just saved is drawn open. Its note is whole on the first frame.
+  slots = [];
+  const long = `${multiline}\n${short}`;
+  tree = render({ ...props(long), openRequestKey: "saved" });
+  assert.equal(words(noteText(tree, long)), long);
+  assert.equal(noteText(tree, long).props.numberOfLines, undefined);
+  assert.equal(counter(tree), undefined);
 }
 // The Android release crashed in ReactStrikethroughSpan.onDraw for this
 // synthetic shape: a rejected 71-character Dari note with an explicit newline.
@@ -542,7 +761,7 @@ for (const platform of ["android", "ios"] as const) {
     };
     const renderPlatform = (showFullNote = false) => {
       cursor = 0;
-      return PlatformEntryRow({ ...props, showFullNote });
+      return drawn(PlatformEntryRow(row({ ...props, showFullNote })));
     };
     const noteOf = (tree: any) => {
       const note = nodes(tree).find(
@@ -578,8 +797,12 @@ for (const platform of ["android", "ios"] as const) {
       assert.ok(words(note).startsWith(rejectedMultilineNote), "authored newlines remain intact");
     };
     let tree = renderPlatform();
-    check(tree, "first paint", undefined);
-    noteOf(tree).props.onTextLayout({ nativeEvent: { lines: [{}, {}, {}] } });
+    check(tree, "first paint", 1);
+    const copy = labelledTest(tree, "note-count");
+    if (copy) {
+      assert.equal(ownStyle(copy).textDecorationLine, undefined, "the unseen copy is never struck");
+      copy.props.onTextLayout({ nativeEvent: { lines: [{}, {}, {}] } });
+    } else assert.equal(status, "accepted", "only the second row knows it already");
     tree = renderPlatform();
     check(tree, "collapsed", 1);
     assert.ok(words(tree).includes("common.more"));
@@ -588,7 +811,8 @@ for (const platform of ["android", "ios"] as const) {
     check(tree, "expanded", undefined);
     assert.equal(words(noteOf(tree)), rejectedMultilineNote);
     assert.equal(words(tree).includes("common.more"), false);
-    if (status === "disputed") assert.ok(words(tree).includes("در ماندهٔ حساب حساب نمی‌شود."));
+    if (status === "disputed")
+      assert.ok(plain(words(tree)).includes(say("rejectedThem", { name: "Karim" })));
     body(tree)?.props.onPress();
     tree = renderPlatform(true);
     check(tree, "search full note", undefined);
@@ -604,97 +828,71 @@ for (const isRTL of [false, true]) {
     ...base,
     selfAccountId: "self",
     tab: { by: "me", status: "pending", author_name: "Matee", author_account_id: "self" },
-    onCancel() {},
   };
   slots = [];
+  const shut = render(selfProps);
+  assert.equal(barOf(shut), undefined, "the buttons are in the opened row");
   assert.equal(
-    labelled(render(selfProps), "tab.cancel").length,
-    0,
-    "cancel is hidden until expanded",
+    body(shut)?.props.accessibilityHint,
+    say("a11yOpen"),
+    "and a screen reader says that they are there",
   );
   const own = opened(selfProps);
   assert.ok(words(own).includes(rtl ? "Matee (شما)" : "Matee (you)"));
-  assert.equal(labelled(own, "tab.cancel").length, 1);
+  assert.deepEqual(barWords(own), [say("edit"), say("delete")], "nobody has answered yet");
+  const { start: edit, end: remove } = barOf(own)!;
+  assert.deepEqual([edit.icon, edit.red], ["create-outline", false]);
+  assert.deepEqual([remove.icon, remove.red], ["trash-outline", true]);
+  assert.match(plain(remove.accessibilityLabel), /10 AFN/, "a screen reader hears which tally");
   assert.deepEqual(
-    REVIEW.map((label) => labelled(own, label).length),
+    body(own)
+      ?.props.accessibilityActions.map(({ name }: any) => name)
+      .slice(1),
+    ["edit", "delete"],
+    "and can do the same from the row itself",
+  );
+  assert.deepEqual(
+    REVIEW().map((label) => labelled(own, label).length),
     [0, 0],
     "your own tally is never yours to review",
   );
-  const cancel = labelled(own, "tab.cancel")[0];
-  assert.deepEqual(
-    buttonShape(cancel),
-    {
-      type: "Button",
-      size: "pill",
-      variant: "secondary",
-      icon: "close",
-      label: "tab.cancel",
-      accessibilityLabel: "tab.cancel",
-      disabled: false,
-    },
-    "Cancel tally is a white secondary pill",
+  for (const [meta, bar] of [
+    [{ status: "accepted" }, ["askCorrect", "askDelete"]],
+    [{ status: "disputed" }, ["recordAgain", null]],
+    [{ status: "recorded", recording_mode: "notify" }, ["edit", "delete"]],
+    [{ status: "recorded", recording_mode: "notify", by: "them" }, ["recordCorrection", null]],
+    [{ status: "pending", local_pending: true, seq: -1 }, ["edit", "delete"]],
+  ] as const)
+    assert.deepEqual(
+      barWords(opened({ ...selfProps, tab: { ...selfProps.tab, ...meta } })),
+      bar.map((key) => key && say(key)),
+      JSON.stringify(meta),
+    );
+  assert.equal(
+    barOf(opened({ ...selfProps, rights: "" })),
+    undefined,
+    "somebody who only looks has no button, and reads why",
   );
-  const cancelRow = style(nodes(own).find((n) => kids(n).includes(cancel))?.props.style);
-  assert.equal(cancelRow?.justifyContent, "flex-end", "Cancel sits on the trailing edge");
-  const cancelTarget = touchTarget(cancel, cancelRow);
   assert.ok(
-    cancelTarget.width >= tokens.TOUCH_MIN && cancelTarget.height >= tokens.TOUCH_MIN,
-    `Cancel tally keeps a 44pt target (${cancelTarget.width}x${cancelTarget.height})`,
+    plain(words(opened({ ...selfProps, rights: "" }))).includes(
+      plain(
+        inWords().recordText({ key: "whyView", values: { owner: { word: "ownerWord" } } }),
+      ),
+    ),
   );
-  for (const meta of [{ status: "accepted" }, { status: "disputed" }, { by: "them" }]) {
-    assert.equal(
-      labelled(opened({ ...selfProps, tab: { ...selfProps.tab, ...meta } }), "tab.cancel").length,
-      0,
+  for (const meta of [
+    { recording_mode_known: 0 },
+    { recording_mode: "notify" },
+    { recording_mode: "notify_one_way" },
+    { recording_mode: "future_unknown_mode" },
+  ]) {
+    const notified = opened({ ...base, tab: { by: "them", status: "pending", ...meta } });
+    assert.deepEqual(
+      REVIEW().map((label) => labelled(notified, label).length),
+      [0, 0],
+      `${JSON.stringify(meta)} never asks for an answer`,
     );
-  }
-  assert.equal(
-    labelled(opened({ ...selfProps, onCancel: undefined }), "tab.cancel").length,
-    0,
-    "viewer/closed tab has no cancellation",
-  );
-  assert.equal(
-    labelled(
-      opened({ ...selfProps, tab: { ...selfProps.tab, status: "recorded", kind: "entry" } }),
-      "tab.cancel",
-    ).length,
-    1,
-    "the author may cancel an ordinary recorded tally",
-  );
-  assert.equal(
-    labelled(
-      opened({ ...selfProps, tab: { ...selfProps.tab, status: "recorded", kind: "opening" } }),
-      "tab.cancel",
-    ).length,
-    0,
-    "joined recorded openings cannot erase the private baseline",
-  );
-  assert.equal(
-    labelled(
-      opened({ ...selfProps, tab: { ...selfProps.tab, recording_mode_known: 0 } }),
-      "tab.cancel",
-    ).length,
-    0,
-    "uncertain recovered modes cannot cancel through a review control",
-  );
-  assert.equal(
-    labelled(
-      opened({ ...base, tab: { by: "them", status: "pending", recording_mode_known: 0 } }),
-      "tab.accept",
-    ).length,
-    0,
-    "uncertain recovered modes never imply a pending approval workflow",
-  );
-  for (const mode of ["notify", "notify_one_way", "future_unknown_mode"]) {
-    const notified = opened({
-      ...base,
-      tab: { by: "them", status: "pending", recording_mode: mode },
-    });
-    assert.equal(
-      labelled(notified, "tab.accept").length,
-      0,
-      `${mode} never asks for peer approval`,
-    );
-    assert.equal(labelled(notified, "tab.reject").length, 0);
+    assert.deepEqual(barWords(notified), [say("recordCorrection"), null], "and has a way out");
   }
   for (const authorId of ["colleague", undefined, null]) {
     const colleague = opened({
@@ -719,7 +917,7 @@ for (const isRTL of [false, true]) {
     { key: "recorded", tab: { by: "them", status: "recorded" }, review: false },
     { key: "recorded", tab: { by: "me", status: "recorded" }, review: false },
     {
-      key: "disputed",
+      key: "rejected",
       tab: { by: "them", status: "disputed", dispute_reason: "Wrong amount" },
       review: false,
     },
@@ -736,7 +934,7 @@ for (const isRTL of [false, true]) {
     };
     const props = { ...base, tab };
     const what = `${c.tab.by}/${c.key}${rtl ? " (RTL)" : ""}`;
-    const statusKey = "tab.status." + c.key;
+    const statusKey = inWords().pillText(c.key as any);
     const pending = tab.status === "pending";
     const statusColor =
       c.key === "sending"
@@ -745,25 +943,28 @@ for (const isRTL of [false, true]) {
           ? colors.textMuted
           : c.key === "accepted"
             ? colors.reviewAccepted
-            : c.key === "disputed"
+            : c.key === "rejected"
               ? colors.reviewRejected
               : colors.reviewPending;
 
     // "I gave" keeps its pay tile; a rejected tally's tile goes grey.
-    const tile = c.key === "disputed" ? colors.bgSubtle : colors.payBg;
+    const tile = c.key === "rejected" ? colors.bgSubtle : colors.payBg;
     slots = [];
     const collapsed = render(props);
-    const collapsedTime = nodes(collapsed).find(
-      (node) => node.type === "Text" && node.props.children === exactTimestamp,
-    );
-    assert.ok(collapsedTime, `${what}: exact date and time are visible before any tap`);
+    const collapsedTime = timeIn(collapsed);
+    assert.ok(collapsedTime && words(collapsedTime).startsWith(exactTimestamp), `${what}: exact date and time are visible before any tap`);
     assert.equal(
       collapsedTime.props.numberOfLines,
       undefined,
       "long localized dates can wrap without losing time",
     );
     assert.equal(words(collapsed).includes("yesterday"), false);
-    assert.equal(body(collapsed)?.props.accessibilityHint, "entry.showDetails");
+    assert.equal(
+      nodes(collapsedTime).find((node) => node.type === "Icon")?.props.name,
+      "chevron-down",
+      "the row shows that it opens",
+    );
+    assert.equal(body(collapsed)?.props.accessibilityHint, say("a11yOpen"));
     assert.deepEqual(
       paint(collapsed),
       [
@@ -784,15 +985,15 @@ for (const isRTL of [false, true]) {
       assert.deepEqual(
         {
           shape: pick(style(closedDot?.props.style), ["width", "height", "borderRadius"]),
-          next: words(afterDot),
+          next: afterDot === timeIn(collapsed),
           silent: closedDot?.props.accessibilityElementsHidden === true,
         },
-        { shape: { width: 6, height: 6, borderRadius: 3 }, next: exactTimestamp, silent: true },
+        { shape: { width: 6, height: 6, borderRadius: 3 }, next: true, silent: true },
         `${what}: a silent 6px pending dot right before the time`,
       );
     }
     assert.equal(
-      words(collapsed).includes("tab.status."),
+      nodes(collapsed).some((n) => n.type === "Text" && n.props.children === statusKey),
       false,
       "state WORDS appear only after a tap",
     );
@@ -803,10 +1004,17 @@ for (const isRTL of [false, true]) {
       `${what}: collapsed, the amount row is the first line, at full padding`,
     );
 
+    if (tab.status === "accepted" || tab.status === "disputed") {
+      for (const reviewer_name of [null, "   "]) {
+        const unnamed = opened({ ...props, tab: { ...tab, reviewer_name } });
+        assert.doesNotMatch(words(unnamed), /Reviewed by|بررسی‌کننده:|export.record.unknown/);
+      }
+    }
     const tree = opened(props);
-    assert.ok(
-      nodes(tree).some((node) => node.type === "Text" && node.props.children === exactTimestamp),
-      `${what}: tapping for details keeps the exact timestamp`,
+    assert.ok(timeIn(tree), `${what}: tapping for details keeps the exact timestamp`);
+    assert.equal(
+      nodes(timeIn(tree)).find((node) => node.type === "Icon")?.props.name,
+      "chevron-up",
     );
     assert.equal(body(tree)?.props.accessibilityHint, "entry.hideDetails");
     const pill = pillOf(tree);
@@ -928,8 +1136,8 @@ for (const isRTL of [false, true]) {
     // Meta lines keep their content, start at the start edge, and name people
     // in semibold body ink.
     const metaPattern = rtl
-      ? /^(ثبت‌شده توسط|رد شده:|بررسی‌کننده:|در ماندهٔ)/
-      : /^(Added by|Rejected:|Reviewed by|Not included)/;
+      ? /^(ثبت‌شده توسط|رد شده:|بررسی‌کننده:)/
+      : /^(Added by|Rejected:|Reviewed by)/;
     const metas = nodes(tree).filter((n) => n.type === "Text" && metaPattern.test(words(n)));
     const reviewed = !tab.local_pending && (tab.status === "accepted" || tab.status === "disputed");
     assert.deepEqual(
@@ -946,12 +1154,12 @@ for (const isRTL of [false, true]) {
                 : `Reviewed by Ahmad · ${exactTimestamp}`,
             ]
           : []),
-        ...(tab.status === "disputed"
-          ? [rtl ? "در ماندهٔ حساب حساب نمی‌شود." : "Not included in the balance."]
-          : []),
       ],
-      `${what}: author, reason, reviewer and hint lines keep their content`,
+      `${what}: author, reason and reviewer lines keep their content`,
     );
+    // The sentence under them says that a rejected tally does not count.
+    if (tab.status === "disputed")
+      assert.ok(plain(words(tree)).includes(say("rejectedMe")), `${what}: it does not count`);
     assert.deepEqual(
       metas.map((n) => pick(style(n.props.style), ["textAlign", "fontSize", "color"])),
       metas.map(() => ({ textAlign: start, fontSize: 12, color: colors.textSubtle })),
@@ -969,48 +1177,59 @@ for (const isRTL of [false, true]) {
       ["collapsed", collapsed],
       ["opened", tree],
     ] as const) {
-      // `parts` = the row's top-level children: an actions row is a second
+      // `parts` = the closed row's top-level children: an actions row is a second
       // part, so a row without actions must not leave an empty padded one.
       assert.deepEqual(
-        { actions: REVIEW.map((l) => labelled(row, l).length), parts: kids(row).length },
-        { actions: c.review ? [1, 1] : [0, 0], parts: c.review ? 2 : 1 },
+        {
+          actions: REVIEW().map((l) => labelled(row, l).length),
+          parts: state === "opened" || kids(row).length,
+        },
+        {
+          actions: c.review ? [1, 1] : [0, 0],
+          parts: state === "opened" || (c.review ? 2 : 1),
+        },
         `${what} ${state}: ${c.review ? "Accept and Reject show" : "no review actions, no actions row"}`,
       );
-      if (!c.review) continue;
+      if (!c.review) {
+        if (state === "opened")
+          assert.ok(barWords(row)?.some(Boolean) || c.key === "rejected", `${what}: a way out`);
+        continue;
+      }
+      assert.equal(barOf(row), undefined, `${what} ${state}: the two pills are its bar`);
       assert.deepEqual(
-        buttonShape(labelled(row, "tab.reject")[0]),
+        buttonShape(labelled(row, say("reject"))[0]),
         {
           type: "Button",
           size: "pill",
           variant: "secondary",
           icon: "close",
-          label: "tab.reject",
-          accessibilityLabel: "tab.reject",
+          label: say("reject"),
+          accessibilityLabel: say("reject"),
           disabled: false,
         },
         `${what} ${state}: Reject is a white secondary pill`,
       );
       assert.deepEqual(
-        buttonShape(labelled(row, "tab.accept")[0]),
+        buttonShape(labelled(row, say("accept"))[0]),
         {
           type: "Button",
           size: "pill",
           variant: "primary",
           icon: "checkmark",
-          label: "tab.accept",
-          accessibilityLabel: "tab.accept",
+          label: say("accept"),
+          accessibilityLabel: say("accept"),
           disabled: false,
         },
         `${what} ${state}: Accept is the black primary pill, never the collect green`,
       );
       assert.deepEqual(
         nodes(row)
-          .filter((n) => REVIEW.includes(n.props.accessibilityLabel))
+          .filter((n) => REVIEW().includes(n.props.accessibilityLabel))
           .map((n) => n.props.accessibilityLabel),
-        REVIEW,
+        REVIEW(),
         `${what} ${state}: Accept follows Reject, so it is the outermost pill`,
       );
-      const [reject, accept] = REVIEW.map((l) => labelled(row, l)[0]);
+      const [reject, accept] = REVIEW().map((l) => labelled(row, l)[0]);
       const actionsStyle = style(nodes(row).find((n) => kids(n).includes(reject))?.props.style);
       // Yoga's own rule: columnGap / rowGap override the `gap` shorthand.
       const actions = {
@@ -1077,12 +1296,11 @@ for (const isRTL of [false, true]) {
   slots = [];
   const viewer = render({
     ...base,
-    onAccept: undefined,
-    onReject: undefined,
+    rights: "write",
     tab: { by: "them", status: "pending" },
   });
   assert.deepEqual(
-    { actions: REVIEW.map((l) => labelled(viewer, l).length), parts: kids(viewer).length },
+    { actions: REVIEW().map((l) => labelled(viewer, l).length), parts: kids(viewer).length },
     { actions: [0, 0], parts: 1 },
     "no review actions, and no empty actions row, without review rights",
   );
@@ -1092,6 +1310,20 @@ for (const isRTL of [false, true]) {
     null,
     "cancelled rows are absent from the everyday list",
   );
+  slots = [];
+  const corrected = {
+    ...base,
+    tab: { by: "me", status: "accepted", voided: true, replaced_by_entry_id: "2" },
+    facts: { ...NO_FACTS, newer: { id: "2", minor: 90000, currency: "AFN", date: 1000 } },
+  };
+  const old = render(corrected);
+  assert.equal(
+    ownStyle(nodes(old).find((n) => n.type === "Text" && n.props.children === "10"))
+      .textDecorationLine,
+    "line-through",
+    "the old one of a correction stays beside the new one",
+  );
+  assert.deepEqual(barWords(opened(corrected)), [say("showNew"), null]);
   // A solo tally has no review state: no dot while closed, and it opens onto
   // the same quiet ground with no pill above it.
   slots = [];
@@ -1105,7 +1337,7 @@ for (const isRTL of [false, true]) {
   assert.deepEqual(
     {
       paint: paint(solo),
-      status: words(solo).includes("tab.status."),
+      status: solo.props.children[0].props.children[0] !== null,
       firstPadding: soloFirst?.paddingTop ?? soloFirst?.paddingVertical,
     },
     {
@@ -1144,9 +1376,9 @@ compile(
 );
 assert.equal(capturedStyles.actions.position, "absolute");
 assert.equal(capturedStyles.actions.bottom, 0);
-// Toasts lift the dock outside its compact keyboard layout. Android prepares
-// that layout on search focus, before the native keyboard-shown event arrives.
-assert.match(person, /translateY: compactDock \? 0 : toastOffset/);
+// A second tap stays on the same money button as the saved message fades.
+assert.doesNotMatch(person, /useToastOffset|toastOffset/);
+assert.match(person, /<ToastHost bottom=\{actionsHeight \+ TOAST_GAP\}/);
 // WhatsApp sits beside the ⋯ menu, never inside it (#11). The old check here
 // compared against a menu label that no longer exists (indexOf -1), so it
 // passed without testing anything.
@@ -1306,8 +1538,6 @@ console.log(
   "PASS: centered badge without account suffix, self attribution, inline pending-only cancellation",
 );
 
-// The review guard, end to end. Last, because it is the only check that has
-// to await: the row re-enables its actions in a `finally` after the review.
 for (const direction of [false, true]) {
   rtl = direction;
   slots = [];
@@ -1330,7 +1560,7 @@ for (const direction of [false, true]) {
     "function",
     "selection retains native release suppression",
   );
-  assert.equal(labelled(row, "tab.accept").length, 0, "selection suppresses final review actions");
+  assert.equal(labelled(row, say("accept")).length, 0, "selection suppresses final review actions");
   assert.equal(nodes(row).find((node) => node.type === "SelectionMark")?.props.selected, true);
   body(row)?.props.onPress();
   body(row)?.props.onLongPress();
@@ -1355,35 +1585,60 @@ console.log(
   "PASS: selected tally checkboxes replace expansion/review gestures and respect busy state in EN/FA",
 );
 
-void (async () => {
+// Both answers are final. The page sends one write at a time and says which button is at
+// work; the row drops what the second tap of a double tap or a stopped scroll would do.
+{
   rtl = false;
   slots = [];
-  const calls: string[] = [];
-  let settle = () => {};
-  const props = {
-    ...base,
-    tab: { by: "them", status: "pending", author_name: "احمد" },
-    onAccept: () => {
-      calls.push("accept");
-      return new Promise<void>((resolve) => (settle = resolve));
-    },
-    onReject: () => void calls.push("reject"),
-  };
-  labelled(render(props), "tab.accept")[0]?.props.onPress();
-  const busy = render(props);
-  assert.deepEqual(
-    REVIEW.map((l) => labelled(busy, l)[0]?.props.disabled),
-    [true, true],
-    "both review actions are disabled while one is in flight",
-  );
-  labelled(busy, "tab.reject")[0]?.props.onPress();
-  assert.deepEqual(calls, ["accept"], "a second tap mid-review never sends a second decision");
-  settle();
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.deepEqual(
-    REVIEW.map((l) => labelled(render(props), l)[0]?.props.disabled),
-    [false, false],
-    "the actions come back once the review settles",
-  );
-  console.log("PASS: review actions disabled in flight, double tap ignored, re-enabled after");
-})();
+  const realNow = Date.now;
+  let now = 1_000_000;
+  Date.now = () => now;
+  try {
+    const calls: string[] = [];
+    let moving = false;
+    const props = {
+      ...base,
+      tab: { by: "them", status: "pending", author_name: "احمد" },
+      onAction: (_: unknown, button: any) => calls.push(button.action),
+      isScrolling: () => moving,
+    };
+    const press = (label: string) => {
+      const tree = render(props);
+      const button = labelled(tree, label)[0]!;
+      nodes(tree)
+        .find((node) => kids(node).includes(button))!
+        .props.onTouchStart();
+      button.props.onPress();
+    };
+    press(say("accept"));
+    assert.deepEqual(calls, ["accept"], "it answers from the closed row");
+    body(render(props))?.props.onPress();
+    now += 200;
+    press(say("accept"));
+    assert.deepEqual(calls, ["accept"], "the second tap of a double tap is not an answer");
+    now += 200;
+    press(say("reject"));
+    assert.deepEqual(calls, ["accept", "reject"]);
+    moving = true;
+    press(say("accept"));
+    assert.deepEqual(calls, ["accept", "reject"], "a tap that stops the list is not an answer");
+    const busy = render({ ...props, busyAction: "accept" });
+    assert.deepEqual(
+      REVIEW().map((l) => {
+        const button = labelled(busy, l)[0]?.props;
+        return [button.disabled, button.loading];
+      }),
+      [
+        [true, false],
+        [true, true],
+      ],
+      "both are off while one is at work, and that one shows it",
+    );
+    labelled(busy, say("reject"))[0]?.props.onPress();
+    body(busy)?.props.onAccessibilityAction({ nativeEvent: { actionName: "reject" } });
+    assert.deepEqual(calls, ["accept", "reject"], "never a second decision");
+  } finally {
+    Date.now = realNow;
+  }
+}
+console.log("PASS: review actions off while one is at work, double tap and moving list ignored");

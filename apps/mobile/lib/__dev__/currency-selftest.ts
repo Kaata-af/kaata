@@ -1,6 +1,11 @@
 // Synthetic preferences/vaults only. No native database or network is opened.
 import assert from "node:assert/strict";
-import { CURRENCIES, getCurrencyNameForLocale, searchCurrencies } from "../currency-catalog";
+import {
+  CURRENCIES,
+  getCurrencyNameForLocale,
+  getCurrencySign,
+  searchCurrencies,
+} from "../currency-catalog";
 import { compileUI, jsx, uiHooks } from "./ui-fixture";
 import { formatMoneyAmount, parseAmountInput, sumAmounts } from "../money";
 import * as currencyScope from "../currency-scope";
@@ -153,7 +158,7 @@ async function main() {
       assert.equal(currency.getCurrencyName(item.code), name);
       assert.equal(
         currency.getCurrencyLabel(item.code),
-        ["AUM", "AGM"].includes(item.code) ? item.symbol : item.code,
+        item.unit?.[lang] ?? item.code,
         `${lang} labels identify ${item.code} once without a redundant symbol`,
       );
     }
@@ -166,8 +171,11 @@ async function main() {
     activeVault = null;
     currency.setCurrentCurrency(item.code);
     assert.equal(currency.getCurrentCurrencyCode(), item.code);
-    assert.equal(currency.getCurrentCurrencySymbol(), item.symbol);
-    assert.equal(currency.getCurrencySymbol(item.code), item.symbol);
+    // After an amount a metal has its unit; the letters are for its stamp.
+    const sign = item.unit?.ps ?? item.symbol;
+    assert.equal(currency.getCurrentCurrencySymbol(), sign);
+    assert.equal(currency.getCurrencySymbol(item.code), sign);
+    assert.equal(getCurrencySign(item.code), item.symbol);
     assert.equal(currency.currencyNeedsPrecisionHint(), item.minorUnits > 2);
     currency.setCurrentCurrency("AFN");
     preferences.set("default_currency", item.code);
@@ -220,26 +228,52 @@ async function main() {
   assert.deepEqual(await currency.getEnabledCurrencies("iran"), ["IRR", "IRT"]);
   assert.equal(await currency.getDefaultEntryCurrency("iran"), "IRT");
   assert.equal(vaults.get("iran")!.legacy_currency, "IRR");
-  for (const [code, names] of [
-    ["XAU", ["gold", "طلا", "سره زر"]],
-    ["XAG", ["silver", "نقره", "سپین زر"]],
+  // Four separate units with two metals. Milligrams come first, because a
+  // bazaar weighs jewellery in grams.
+  assert.deepEqual(
+    CURRENCIES.filter((item) => item.unit).map(({ code, symbol }) => [code, symbol]),
+    [["AUM", "Au"], ["XAU", "Au"], ["AGM", "Ag"], ["XAG", "Ag"]],
+  );
+  for (const [milligrams, ounces, sign, names, words] of [
+    [
+      "AUM", "XAU", "Au",
+      ["Gold in milligrams", "طلا به میلی‌گرام", "سره زر په ملي ګرام"],
+      ["gold", "طلا", "سره زر"],
+    ],
+    [
+      "AGM", "XAG", "Ag",
+      ["Silver in milligrams", "نقره به میلی‌گرام", "سپین زر په ملي ګرام"],
+      ["silver", "نقره", "سپین زر"],
+    ],
   ] as const) {
-    for (const name of names) assert.equal(searchCurrencies(name, "en")[0]?.code, code);
-    assert.match(getCurrencyNameForLocale(code, "en"), /troy ounce/);
-    assert.match(getCurrencyNameForLocale(code, "fa"), /اونس تروا/);
-    assert.match(getCurrencyNameForLocale(code, "ps"), /ټرای اونس/);
-    assert.equal(currency.getCurrencySymbol(code), code);
-    assert.ok(searchCurrencies("ozt").some((item) => item.code === code));
+    (["en", "fa", "ps"] as const).forEach((lang, index) => {
+      locale = lang;
+      const word = words[index];
+      assert.deepEqual(
+        searchCurrencies(word, lang).slice(0, 2).map((item) => item.code),
+        [milligrams, ounces],
+      );
+      assert.equal(getCurrencyNameForLocale(milligrams, lang), names[index]);
+      const mark = lang === "en" ? "" : "\u200f";
+      assert.equal(currency.getCurrencyLabel(milligrams), mark + "mg " + word);
+      for (const code of [milligrams, ounces]) {
+        const unit = currency.getCurrencyLabel(code);
+        assert.ok(getCurrencyNameForLocale(code, lang).toLowerCase().includes(word));
+        assert.ok(unit.includes(word) && unit.length <= 12, unit);
+        assert.equal(currency.getCurrencySymbol(code), unit);
+        assert.equal(getCurrencySign(code), sign);
+      }
+      assert.notEqual(currency.getCurrencyLabel(ounces), currency.getCurrencyLabel(milligrams));
+    });
+    for (const query of ["grams", "گرام", "ګرام", "mg"]) {
+      assert.ok(searchCurrencies(query).some((item) => item.code === milligrams));
+    }
+    for (const query of ["ozt", "troy ounce", "اونس"]) {
+      assert.ok(searchCurrencies(query).some((item) => item.code === ounces));
+    }
+    assert.throws(() => assertSingleCurrency([{ currency: milligrams }, { currency: ounces }]));
   }
   assert.throws(() => assertSingleCurrency([{ currency: "XAU" }, { currency: "XAG" }]));
-  for (const [code, label, ounce] of [["AUM", "Au mg", "XAU"], ["AGM", "Ag mg", "XAG"]]) {
-    assert.equal(currency.getCurrencyLabel(code), label);
-    assert.match(getCurrencyNameForLocale(code, "en"), /milligrams/);
-    for (const query of ["grams", "گرام", "ګرام", "mg"]) {
-      assert.ok(searchCurrencies(query).some((item) => item.code === code));
-    }
-    assert.throws(() => assertSingleCurrency([{ currency: code }, { currency: ounce }]));
-  }
   assert.ok(searchCurrencies(" rupee ", "en").some((c) => c.code === "INR"));
   assert.equal(currency.getCurrencyName("XYZ"), "XYZ", "unknown names are never mislabeled as AFN");
   assert.equal(currency.getCurrencySymbol("XYZ"), "XYZ");

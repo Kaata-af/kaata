@@ -437,7 +437,7 @@ async function ninjaMode() {
         assert.notEqual(catalog.tIn(locale, key), key, `${locale}: ${key} is present`);
         assert.doesNotMatch(
           catalog.tIn(locale, key),
-          /continue offline|continue without internet|بدون اینترنت|پرته له انټرنېټه/i,
+          /continue offline|continue without internet|بدون ای?نترنت|پرته له انټرنېټه/i,
         );
       }
       const redirected = nodes(render(true));

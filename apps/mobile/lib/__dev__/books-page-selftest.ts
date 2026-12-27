@@ -5,7 +5,14 @@ import { hawalaCopy } from "../hawala-copy";
 import { transactionCopy } from "../transaction-copy";
 import { compileUI, flattenStyle, jsx, nodes, uiHooks, type UINode } from "./ui-fixture";
 
-for (const locale of ["en", "fa", "ps"] as const) {
+const visits = (["en", "fa", "ps"] as const).flatMap(
+  (locale) =>
+    [
+      [locale, false],
+      [locale, true],
+    ] as const,
+);
+for (const [locale, seen] of visits) {
   const rtl = locale !== "en";
   const labels = {
     cash: cashCopy[locale].title,
@@ -26,7 +33,7 @@ for (const locale of ["en", "fa", "ps"] as const) {
   };
   const header = jsx("HomeHeader", {});
   const asked: string[] = [];
-  let hawalas = false;
+  let hawalas: boolean = seen;
   let bottomClearance = 92,
     reduced = false,
     width = 390,
@@ -57,8 +64,9 @@ for (const locale of ["en", "fa", "ps"] as const) {
     "../lib/bill-book-copy": { billBookCopy },
     "../lib/cash-copy": { cashCopy },
     "../lib/hawala-copy": { hawalaCopy },
-    "../lib/hawalas": {
-      hasHawalas: (vault: string) => {
+    "../lib/seen-before": {
+      seenHawalas: () => seen,
+      readHawalas: (vault: string) => {
         asked.push(vault);
         return {
           then(answer: (found: boolean) => void) {
@@ -127,6 +135,19 @@ for (const locale of ["en", "fa", "ps"] as const) {
     render();
   }
 
+  if (seen) {
+    // A kaata that had a hawala on the last visit: no tab moves in late.
+    let first: UINode | undefined;
+    hooks.render(() => (first ??= BooksPage({ header, bottomClearance })));
+    assert.deepEqual(
+      nodes(first)
+        .filter((node) => node.props.accessibilityRole === "tab")
+        .map((node) => node.props.testID),
+      order.map((key) => "books-tab-" + key),
+    );
+    hooks.unmount();
+    continue;
+  }
   render();
   assert.deepEqual(
     tabs().map((item) => item.props.testID),

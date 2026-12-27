@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import * as hlc from "../hlc";
 import * as money from "../money";
+import { Mutex } from "../util/mutex";
 import { compileUI } from "./ui-fixture";
 
 // Exercise the real access cache, local-pointer guard, ledger filter and write
@@ -9,6 +10,7 @@ async function check() {
   const meta = new Map<string, string>();
   const sqlite = {
     execAsync: async () => {},
+    getAllAsync: async () => [],
     getFirstAsync: async (_sql: string, key: string) =>
       meta.has(key) ? { value: meta.get(key) } : null,
     runAsync: async (sql: string, key: string, value: string) => {
@@ -21,6 +23,8 @@ async function check() {
   const db = compileUI("../db-tx", {
     "expo-sqlite": { openDatabaseAsync: async () => sqlite },
     "./db-backup": { finishInterruptedRestore: () => {} },
+    "./deletion-undo-state": require("../deletion-undo-state"),
+    "./projection": { applyEventMutex: new Mutex() },
   });
   const session = { accountId: "account", jwt: "jwt", bindingVersion: 1 };
   const auth = {

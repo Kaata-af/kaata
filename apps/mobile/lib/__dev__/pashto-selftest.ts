@@ -94,7 +94,7 @@ const format = compileUI("../format", {
   "./jalali": require("../jalali"),
   "./money": require("../money"),
 });
-assert.equal(format.formatTimestamp(instant), "⁨۱ وری ۱۴۰۵⁩، ⁨۳:۰۵ غ.و⁩");
+assert.equal(format.formatTimestamp(instant), "\u2067۱ وری ۱۴۰۵، \u2067۳:۰۵ غ.و\u2069\u2069");
 const reminder = compileUI("../reminder-format", {
   "./i18n": i18n,
   "./format": format,

@@ -168,6 +168,7 @@ function sheetFixture(name: "BottomSheet" | "OptionSheet", actionCount = 1) {
       useIsRTL: () => false,
     },
     "../lib/fonts": fonts,
+    "../lib/i18n": { t: (key: string) => key },
     "../lib/tokens": tokens,
   });
   const component = module[name];

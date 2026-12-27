@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { compileUI, deferred, flattenStyle, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
-import { searchContacts } from "../search";
+import { editWords, plain } from "./edit-words-fixture";
+import { searchCustomerMatches } from "../search";
 import { colors } from "../colors";
 import {
   compareCustomerNames,
@@ -16,6 +17,32 @@ import {
   toggleCustomerGroupFilter,
   type CustomerListPreference,
 } from "../customer-list";
+
+const words = editWords("en");
+const say = words.editText;
+
+/** The bar and the question as names with the real words, for the group's pages. */
+const recordParts = (react: ReturnType<typeof uiHooks>["react"]) => ({
+  "../components/FormField": { FormField: "Field" },
+  "../components/RecordActions": {
+    RecordActions: "Bar",
+    recordBarButton: (
+      { action }: { action: "edit" },
+      onPress: () => void,
+      options: { about: string },
+    ) => ({ label: say(action), onPress, ...options }),
+  },
+  "../components/RecordQuestion": { RecordQuestion: "Question" },
+  "../lib/customer-group-words": compileUI("../customer-group-words", {
+    "./event-log": { RoleGateRejectionError: class extends Error {} },
+    "./i18n": { t: (key: string) => key },
+  }),
+  "../lib/edit-text": words,
+  "../lib/last-answer": compileUI("../last-answer", {
+    react,
+    "./db-tx": { getAccountIdSync: () => "a" },
+  }),
+});
 
 export async function customerGroupUIChecks() {
   const language = compileUI("../i18n", {
@@ -755,6 +782,21 @@ export async function customerGroupUIChecks() {
   await settleUI();
   assert.equal(dataHooks.lateWrites, 0);
   assert.equal(ledgerListeners.size, 0);
+  // The next page has the groups on its first frame, but only for this account.
+  const again = uiHooks();
+  Object.assign(dataHooks.react, again.react);
+  const firstFrame = () => again.render(() => jsx("State", useCustomerGroups(vault)));
+  firstFrame();
+  assert.equal(again.tree.props.groups[0].id, "v2-group");
+  assert.equal(again.tree.props.loaded, true);
+  again.unmount();
+  const stranger = uiHooks();
+  Object.assign(dataHooks.react, stranger.react);
+  account = "c";
+  stranger.render(() => jsx("State", useCustomerGroups(vault)));
+  assert.deepEqual(stranger.tree.props.groups, []);
+  assert.equal(stranger.tree.props.loaded, false);
+  stranger.unmount();
   console.log(
     "PASS real group hook scope-bound reads, live ledger refresh, late results and unmount cleanup",
   );
@@ -992,8 +1034,8 @@ export async function customerGroupUIChecks() {
   failSave = false;
   mounted.unmount();
 
-  // Manage groups: Android keyboard avoidance (CLAUDE.md) and ref focus, not
-  // autoFocus under the closing BottomSheet modal.
+  // Manage groups: Android keyboard avoidance (CLAUDE.md) and ref focus. A group
+  // is changed on its own page, so there is no menu and nothing to delete here.
   const manageSource = readFileSync(require.resolve("../../app/groups.tsx"), "utf8");
   assert.ok(
     /behavior="height"\s+enabled=\{Platform\.OS === "android"\}/.test(manageSource),
@@ -1002,21 +1044,20 @@ export async function customerGroupUIChecks() {
   assert.ok(manageSource.includes("automaticallyAdjustKeyboardInsets"), "iOS keyboard insets");
   assert.ok(
     !/^\s*autoFocus(=|\s*$)/m.test(manageSource),
-    "group name focuses by ref after the sheet closes",
+    "group name focuses by ref when it has its place",
   );
 
-  // Execute Manage groups too: the delayed editor reveal keeps its native
-  // focus timing, and reads motion at dispatch rather than capturing a mode.
+  // Execute Manage groups too: the editor comes into view and takes the keyboard
+  // as soon as it is laid out, and motion is read at that moment.
   for (const [initialReduced, currentReduced] of [
     [false, false],
     [false, true],
     [true, false],
   ]) {
     const managerHooks = uiHooks();
-    const managerTimers = new Map<number, { delay: number; run: () => void }>();
     const scrolls: unknown[] = [];
-    let timerId = 0,
-      focused = 0,
+    const opened: unknown[] = [];
+    let focused = 0,
       reducedMotion = initialReduced;
     const { default: ManageGroups } = compileUI(
       "../../app/groups.tsx",
@@ -1037,15 +1078,15 @@ export async function customerGroupUIChecks() {
         "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
         "@expo/vector-icons": { Ionicons: "Ionicons" },
         "expo-router": {
-          useRouter: () => ({ back() {}, push() {} }),
+          useRouter: () => ({ back() {}, push: (route: unknown) => opened.push(route) }),
           useLocalSearchParams: () => ({ vaultId: "v" }),
         },
-        "../components/BottomSheet": { BottomSheet: "BottomSheet" },
+        ...recordParts(managerHooks.react),
         "../components/Button": { Button: "Button" },
-        "../components/ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
+        "../components/Toast": { ToastHost: "ToastHost" },
         "../components/SettingsScreen": { ScreenHeader: "ScreenHeader" },
         "../lib/colors": { colors },
-        "../lib/customer-groups": { archiveCustomerGroup() {}, saveCustomerGroup() {} },
+        "../lib/customer-groups": { saveCustomerGroup() {} },
         "../lib/db-tx": {
           getAccountIdSync: () => "a",
           getActiveVaultIdSyncMaybe: () => "v",
@@ -1055,33 +1096,36 @@ export async function customerGroupUIChecks() {
           rowDir: () => ({}),
           textDir: () => ({}),
         },
-        "../lib/event-log": { RoleGateRejectionError: class extends Error {} },
         "../lib/fonts": { fonts: {} },
         "../lib/i18n": { t: (key: string) => key },
         "../lib/reduced-motion": {
           getReducedMotion: () => reducedMotion,
         },
         "../lib/use-customer-groups": {
-          useCustomerGroups: () => ({ groups: [], loaded: true, failed: false, refresh() {} }),
+          useCustomerGroups: () => ({
+            groups: [{ id: "g", name: "Family", member_count: 1 }],
+            loaded: true,
+            failed: false,
+            refresh() {},
+          }),
         },
         "../lib/use-vault-role": {
           useActiveVaultWriteCaps: () => ({ resolved: true, canManageGroups: true }),
         },
         "../lib/tokens": { icon: { row: 22 }, radius: { sm: 8 } },
       },
-      {
-        setTimeout: (run: () => void, delay: number) => {
-          const id = ++timerId;
-          managerTimers.set(id, { run, delay });
-          return id;
-        },
-        clearTimeout: (id: number) => managerTimers.delete(id),
-      },
+      { setTimeout: () => assert.fail("Nothing here waits for a clock") },
     );
     const managerRender = () => managerHooks.render(() => ManageGroups());
     managerRender();
     const scroll = nodes(managerHooks.tree).find((node) => node.type === "ScrollView")!;
     scroll.props.ref.current = { scrollToEnd: (options: unknown) => scrolls.push(options) };
+    const pressables = nodes(managerHooks.tree).filter((node) => node.type === "Pressable");
+    assert.equal(pressables.length, 2, "one button for the group and one for a new one");
+    pressables[0].props.onPress();
+    assert.deepEqual(opened, [
+      { pathname: "/group-members", params: { vaultId: "v", groupId: "g" } },
+    ]);
     const add = nodes(managerHooks.tree).find(
       (node) =>
         node.type === "Pressable" &&
@@ -1091,16 +1135,22 @@ export async function customerGroupUIChecks() {
     managerRender();
     const input = nodes(managerHooks.tree).find((node) => node.type === "TextInput")!;
     input.props.ref.current = { focus: () => focused++ };
-    assert.equal(focused, 0, "group editor does not focus under the closing sheet");
-    assert.equal(managerTimers.size, 1);
-    const timer = [...managerTimers.values()][0];
-    assert.equal(timer.delay, 280, "motion changes retain the existing modal/focus delay");
+    assert.equal(focused, 0);
     reducedMotion = currentReduced;
-    timer.run();
+    const editor = nodes(managerHooks.tree).find((node) => node.props.onLayout)!;
+    editor.props.onLayout();
+    editor.props.onLayout();
     assert.deepEqual(scrolls, [{ animated: !currentReduced }]);
     assert.equal(focused, 1, "group editor focuses once after its reveal");
+    const close = nodes(managerHooks.tree).find(
+      (node) =>
+        node.type === "Pressable" &&
+        nodes(node).some((child) => child.props.children === say("close")),
+    )!;
+    close.props.onPress();
+    managerRender();
+    assert.ok(!nodes(managerHooks.tree).some((node) => node.type === "TextInput"));
     managerHooks.unmount();
-    assert.equal(managerTimers.size, 0, "closing the screen clears the delayed editor work");
   }
 
   // Group members: who is in a group, and many customers in or out at once.
@@ -1126,7 +1176,12 @@ export async function customerGroupUIChecks() {
       groupsByPerson: { p1: ["g"], p2: ["h"], p3: [] as string[] },
       loaded: true,
       failed: false,
+      refresh: async () => {},
     };
+    const saved: [string, string][] = [];
+    const said: string[] = [];
+    let archived = 0,
+      refuse: string | null = null;
     const { default: GroupMembers } = compileUI("../../app/group-members.tsx", {
       react: hooks.react,
       "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
@@ -1165,16 +1220,29 @@ export async function customerGroupUIChecks() {
         assignCustomerGroups: async (_vault: string, personId: string, ids: string[]) => {
           assignments.push([personId, [...ids].sort()]);
         },
+        saveCustomerGroup: async (_vault: string, id: string, name: string) => {
+          if (refuse) throw new Error(refuse);
+          saved.push([id, name]);
+          groupState.groups = groupState.groups.map((group) =>
+            group.id === id ? { ...group, name } : group,
+          );
+        },
+        archiveCustomerGroup: async (_vault: string, id: string) => {
+          if (refuse) throw new Error(refuse);
+          archived++;
+          groupState.groups = groupState.groups.filter((group) => group.id !== id);
+        },
       },
+      "../lib/deletions": { sayDeleted: ({ text }: { text: string }) => said.push(text) },
+      ...recordParts(hooks.react),
       "../lib/customer-list": { compareCustomerNames },
       "../lib/db": { listAllPeopleForSearch: async () => roster },
       "../lib/db-tx": { getAccountIdSync: () => "a", getActiveVaultIdSyncMaybe: () => "v" },
       "../lib/bidi": { ltrIsolate: (value: string) => value },
       "../lib/direction": { rowDir: () => ({}), textDir: () => ({}), useIsRTL: () => false },
-      "../lib/event-log": { RoleGateRejectionError: class extends Error {} },
       "../lib/fonts": { fonts: {} },
       "../lib/i18n": { t: (key: string) => key, getLocale: () => "en" },
-      "../lib/search": { searchContacts },
+      "../lib/search": { searchCustomerMatches },
       "../lib/tokens": { icon: { row: 22 }, radius: { sm: 8 } },
       "../lib/use-customer-groups": { useCustomerGroups: () => groupState },
       "../lib/use-vault-role": {
@@ -1188,9 +1256,14 @@ export async function customerGroupUIChecks() {
         .map((n) => n.props.accessibilityLabel);
     const memberRow = (name: string) =>
       nodes(hooks.tree).find((n) => n.type === "Pressable" && n.props.accessibilityLabel === name)!;
+    const bar = () => nodes(hooks.tree).find((n) => n.type === "Bar")?.props;
+    const barLabels = () => [bar()?.start?.label, bar()?.end?.label];
     renderMembers();
+    assert.deepEqual(barLabels(), ["Edit", "Delete"], "the bar is there on the first frame");
+    assert.equal(bar()!.end.about, "Family");
     await settleUI();
     renderMembers();
+    assert.deepEqual(barLabels(), ["Edit", "Delete"]);
     assert.deepEqual(
       listed(),
       ["Zarif", "Ahmad 2", "Ahmad 10"],
@@ -1223,10 +1296,87 @@ export async function customerGroupUIChecks() {
       .props.onChangeText("Ahmad");
     renderMembers();
     assert.deepEqual(listed(), ["Ahmad 2", "Ahmad 10"], "search narrows the roster");
+
+    nodes(hooks.tree).find((n) => n.type === "TextInput")!.props.onChangeText("۱۰");
+    renderMembers();
+    assert.deepEqual(listed(), ["Ahmad 10"], "digits also match the customer's name");
+
+    // Edit renames in place. What is wrong is said at the field.
+    const button = (label: string) =>
+      nodes(hooks.tree).find((n) => n.type === "Button" && n.props.label === label)!.props;
+    const field = () => nodes(hooks.tree).find((n) => n.type === "Field")?.props;
+    bar()!.start.onPress();
+    renderMembers();
+    assert.equal(field()!.value, "Family");
+    assert.equal(bar(), undefined, "one Save on the page");
+    field()!.onChangeText("Shop");
+    renderMembers();
+    refuse = "duplicate_group_name";
+    button(say("save")).onPress();
+    await settleUI();
+    renderMembers();
+    assert.equal(field()!.error, "groups.nameDuplicate");
+    assert.equal(field()!.value, "Shop", "what was typed stays");
+    button(say("close")).onPress();
+    renderMembers();
+    assert.equal(field(), undefined);
+    assert.equal(membersPrevent, false, "a closed name has nothing to save");
+    refuse = null;
+    bar()!.start.onPress();
+    renderMembers();
+    field()!.onChangeText("Relatives");
+    renderMembers();
+    assert.equal(membersPrevent, true, "a typed name is saved on the way out too");
+    button(say("save")).onPress();
+    await settleUI();
+    renderMembers();
+    assert.deepEqual(saved, [["g", "Relatives"]]);
+    assert.equal(field(), undefined);
+    assert.equal(
+      nodes(hooks.tree).find((n) => n.type === "Header")!.props.title,
+      "Relatives",
+    );
+
+    // Delete asks once, and says that the customers stay.
+    const question = () => nodes(hooks.tree).find((n) => n.type === "Question")!.props;
+    assert.equal(question().question, null);
+    bar()!.end.onPress();
+    renderMembers();
+    const asked = words.questionText(question().question);
+    assert.equal(plain(asked.title), "Delete the group “Relatives”?");
+    assert.equal(
+      plain(asked.description),
+      "Its customer stays in your list. " + say("cantUndo"),
+    );
+    question().onKeep();
+    renderMembers();
+    assert.equal(question().question, null);
+    assert.equal(archived, 0);
+    refuse = "group event was not applied";
+    question().onConfirm();
+    await settleUI();
+    renderMembers();
+    assert.deepEqual(said, [], "nothing says deleted while it is still there");
+    assert.ok(nodes(hooks.tree).some((n) => n.props.children === "entry.saveFailed"));
+    refuse = null;
+    const backs = membersBack;
+    question().onConfirm();
+    await settleUI();
+    renderMembers();
+    assert.equal(archived, 1);
+    assert.deepEqual(said, [say("groupDeleted")]);
+    assert.equal(membersBack, backs + 1);
+    assert.equal(
+      nodes(hooks.tree).find((n) => n.type === "Header")!.props.title,
+      "Relatives",
+      "the page stays as it was while it closes",
+    );
+    groupState.groups = [{ id: "g", name: "Family", member_count: 1 }];
     hooks.unmount();
 
     const viewerHooks = uiHooks();
     canAmend = false;
+    let roleRead = false;
     const { default: ViewerMembers } = compileUI("../../app/group-members.tsx", {
       react: viewerHooks.react,
       "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
@@ -1256,23 +1406,35 @@ export async function customerGroupUIChecks() {
         splitSearchQuery: (q: string) => ({ first: q.trim(), last: "", phoneDigits: "" }),
       },
       "../lib/customer-groups": { assignCustomerGroups: async () => assert.fail("viewer write") },
+      "../lib/deletions": {},
+      ...recordParts(viewerHooks.react),
       "../lib/customer-list": { compareCustomerNames },
       "../lib/db": { listAllPeopleForSearch: async () => roster },
       "../lib/db-tx": { getAccountIdSync: () => "a", getActiveVaultIdSyncMaybe: () => "v" },
       "../lib/bidi": { ltrIsolate: (value: string) => value },
       "../lib/direction": { rowDir: () => ({}), textDir: () => ({}), useIsRTL: () => false },
-      "../lib/event-log": { RoleGateRejectionError: class extends Error {} },
       "../lib/fonts": { fonts: {} },
       "../lib/i18n": { t: (key: string) => key, getLocale: () => "en" },
-      "../lib/search": { searchContacts },
+      "../lib/search": { searchCustomerMatches },
       "../lib/tokens": { icon: { row: 22 }, radius: { sm: 8 } },
       "../lib/use-customer-groups": { useCustomerGroups: () => groupState },
       "../lib/use-vault-role": {
-        useActiveVaultWriteCaps: () => ({ resolved: true, canManageGroups: canAmend }),
+        useActiveVaultWriteCaps: () => ({ resolved: roleRead, canManageGroups: canAmend }),
       },
     });
+    const viewerLine = () =>
+      nodes(viewerHooks.tree).some(
+        (n) => n.props.children === say("whyView", { owner: say("ownerWord") }),
+      );
     viewerHooks.render(() => ViewerMembers());
     await settleUI();
+    viewerHooks.render(() => ViewerMembers());
+    assert.ok(
+      nodes(viewerHooks.tree).some((n) => n.props.testID === "group-footer"),
+      "the bar has its place while the role is still being read",
+    );
+    assert.equal(viewerLine(), false, "and nobody is told they can only look before that is known");
+    roleRead = true;
     viewerHooks.render(() => ViewerMembers());
     const viewerRows = nodes(viewerHooks.tree).filter(
       (n) => n.type === "Pressable" && typeof n.props.accessibilityLabel === "string",
@@ -1291,6 +1453,8 @@ export async function customerGroupUIChecks() {
       false,
       "no Done for a viewer",
     );
+    assert.ok(!nodes(viewerHooks.tree).some((n) => n.type === "Bar"));
+    assert.ok(viewerLine(), "a viewer reads who can change it");
     viewerHooks.unmount();
   }
   console.log(

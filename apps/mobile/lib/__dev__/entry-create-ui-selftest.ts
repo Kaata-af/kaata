@@ -1,6 +1,7 @@
 // Execute the real entry modal with controlled native/session/storage edges.
 // Delayed admissions remain durable; feedback belongs only to its tap's screen.
 import assert from "node:assert/strict";
+import { moneyBackFixture } from "./money-back-fixture";
 import { compileUI, deferred, flattenStyle, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 import { normalizeAmountInput, parseAmountInput, toMinorUnits } from "../money";
 import { recurringCopy } from "../recurring-copy";
@@ -8,7 +9,6 @@ import { ENTRY_NOTE_MAX_LENGTH } from "../types";
 import { calculatorDraft, calculatorKey } from "../calculator-input";
 import { ltrIsolate } from "../bidi";
 import { EntryCurrencyBaselineRequiredError } from "../projection/errors";
-import type { Entry } from "../types";
 
 type PlatformOS = "android" | "ios";
 const safeAreaInsets = { top: 0, left: 0, right: 0, bottom: 34 };
@@ -101,7 +101,6 @@ function fixture({
   gold = true,
   cashAccess = true,
   privateOnly = false,
-  editingEntry,
 }: {
   os?: PlatformOS;
   rtl?: boolean;
@@ -118,7 +117,6 @@ function fixture({
   gold?: boolean;
   cashAccess?: boolean;
   privateOnly?: boolean;
-  editingEntry?: Entry;
 } = {}) {
   const screenId = `entry-fixture-${++fixtureSequence}`;
   let clockNow = new Date(2026, 9, 30, 16, 42, 10, 123).getTime();
@@ -144,12 +142,13 @@ function fixture({
     tallyNotes: any[] = [],
     creditChecks: any[] = [],
     reviewTallies: any[] = [];
-  let params = { personId: "customer", type: "debt" },
+  let params = { personId: "customer", type: "debt", currency: undefined as string | undefined },
     account: string | null = "account",
     vault: string | null = "vault",
     install = "install",
     sessionVersion = 1;
   let sessionJWT: string | null = "session";
+  let missingPerson = false;
   let active = true,
     focusStart: (() => void | (() => void)) | undefined,
     focusCleanup: (() => void) | undefined;
@@ -247,9 +246,84 @@ function fixture({
       return { pending: false };
     },
   };
+  // The same modules under both the page and what it reads its first frame from.
+  const dbTx = {
+    getAccountIdSync: () => account,
+    getActiveVaultIdSyncMaybe: () => vault,
+    getInstallIdSync: () => install,
+  };
+  const db = {
+    getActiveVaultArchivedState: async () => {
+      const gate = guardGate;
+      guardGate = null;
+      return gate ? gate.promise : { state: "active" };
+    },
+    getPerson: async (id: string) =>
+      missingPerson ? null : { id, name: `Customer:${id}`, balance: 0 },
+    createEntryDetailed: async (...args: any[]) => {
+      writes.push(args);
+      if (saveGate) return saveGate.promise;
+      if (saveError) throw saveError;
+      return result;
+    },
+  };
+  const tabsDb = {
+    listOpenTabLinksForPerson: async () => {
+      linkedCurrencyReads++;
+      return [...linkedCurrencies].map(([currency, link]) => ({ ...link, currency }));
+    },
+    getTabLinkForPerson: async (_id: string, code: string) =>
+      duplicateGate
+        ? duplicateGate.promise
+        : (linkedCurrencies.get(code) ??
+          (privateOnly || [...linkedCurrencies.values()].some((link) => link.group_id)
+            ? null
+            : { other_label: "Peer" })),
+  };
+  const start = compileUI("../new-tally-start", {
+    "./db": db,
+    "./db-tx": dbTx,
+    "./person-currency": personCurrencyEdges,
+    "./tabs/db": tabsDb,
+    "./tabs/recording-mode": require("../tabs/recording-mode"),
+  }) as typeof import("../new-tally-start");
+  const clock = {
+    setTimeout: (fn: () => void, delay: number) => {
+      const id = ++timerID;
+      timers.set(id, fn);
+      timerDelays.set(id, delay);
+      return id;
+    },
+    clearTimeout: (id: number) => {
+      timers.delete(id);
+      timerDelays.delete(id);
+    },
+  };
+  const money = moneyBackFixture(hooks);
   const Screen = compileUI(
     "../../app/entry/new",
     {
+      "../../components/useMoneyBack": money.module,
+      "../../lib/new-tally-start": start,
+      "../../lib/use-slow": compileUI("../use-slow", { react: hooks.react }, clock),
+      "../../lib/use-signed-out": {
+        useSignedOut: (shared: boolean) => shared && !sessionJWT,
+      },
+      "../../lib/edit-text": { editText: (key: string) => key },
+      "../../lib/entry-save-errors": compileUI("../entry-save-errors", {
+        "./db": { EntryEditChangedError, EntryEditCurrencyDisabledError, SettledChapterError },
+        "./event-log": { EventSigningUnavailableError, RoleGateRejectionError },
+        "./projection/errors": { EntryCurrencyBaselineRequiredError },
+        "./tabs/errors": {
+          TabApiError,
+          TabAuthUnavailableError,
+          TabClosedError,
+          TabLinkedEntryError,
+          TabPermissionError,
+        },
+      }),
+      "../../components/SignInHere": { SignInHere: "SignInHere" },
+      "../../components/TallyFormParts": { LineAboveSave: "LineAboveSave" },
       "../../components/MetalWeight": { MetalWeight: "MetalWeight" },
       "../../components/TallyCashParty": { TallyCashParty: "TallyCashParty" },
       "../../components/TallyPartyPicker": { TallyPartyPicker: "TallyPartyPicker" },
@@ -388,17 +462,8 @@ function fixture({
           if (captureGate) await captureGate.promise;
           return snapshot;
         },
-        applyForUnchangedLocalSession: async (snapshot: any, work: () => Promise<any>) => {
-          if (snapshot.bindingVersion !== sessionVersion || snapshot.accountId !== account)
-            throw new SessionChangedError();
-          return work();
-        },
       },
-      "../../lib/db-tx": {
-        getAccountIdSync: () => account,
-        getActiveVaultIdSyncMaybe: () => vault,
-        getInstallIdSync: () => install,
-      },
+      "../../lib/db-tx": dbTx,
       "../../lib/currency": currencyEdges,
       "../../lib/person-currency": personCurrencyEdges,
       "../../lib/ledger-events": {
@@ -407,32 +472,8 @@ function fixture({
           return () => ledgerListeners.delete(listener);
         },
       },
-      "../../lib/db": {
-        SettledChapterError,
-        TabLinkedEntryError,
-        EntryEditChangedError,
-        EntryEditCurrencyDisabledError,
-        updateEntry: async (...args: any[]) => {
-          writes.push(args);
-          if (saveGate) await saveGate.promise;
-          if (saveError) throw saveError;
-        },
-        getActiveVaultArchivedState: async () => {
-          const gate = guardGate;
-          guardGate = null;
-          return gate ? gate.promise : { state: "active" };
-        },
-        getPerson: async (id: string) => ({ id, name: `Customer:${id}`, balance: 0 }),
-        createEntryDetailed: async (...args: any[]) => {
-          writes.push(args);
-          if (saveGate) return saveGate.promise;
-          if (saveError) throw saveError;
-          return result;
-        },
-      },
+      "../../lib/db": db,
       "../../lib/direction": directionEdges(rtl),
-      "../../lib/event-log": { EventSigningUnavailableError, RoleGateRejectionError },
-      "../../lib/projection/errors": { EntryCurrencyBaselineRequiredError },
       "../../lib/fonts": fontEdges[os],
       "../../lib/i18n": {
         t: (key: string, params?: { code?: string }) =>
@@ -443,11 +484,13 @@ function fixture({
       "../../lib/calculator": require("../calculator"),
       "../../lib/calculator-input": require("../calculator-input"),
       "../../lib/credit-limits": {
-        creditWarningForEdit: checkCredit,
         creditWarning: checkCredit,
       },
       "../../lib/recent-entry": {
-        noteSavedEntry: (personId: string, entryId: string) => savedNotes.push([personId, entryId]),
+        noteSavedEntry: (personId: string, entryId: string) => {
+          savedNotes.push([personId, entryId]);
+          return customerRead?.promise;
+        },
       },
       "../../lib/tally-notes": {
         TALLY_NOTE_MAX_LENGTH: 500,
@@ -473,27 +516,9 @@ function fixture({
           return new Promise<void>(() => {});
         },
       },
-      "../../lib/tabs/db": {
-        listOpenTabLinksForPerson: async () => {
-          linkedCurrencyReads++;
-          return [...linkedCurrencies].map(([currency, link]) => ({ ...link, currency }));
-        },
-        getTabLinkForPerson: async (_id: string, code: string) =>
-          duplicateGate
-            ? duplicateGate.promise
-            : (linkedCurrencies.get(code) ??
-              (privateOnly || [...linkedCurrencies.values()].some((link) => link.group_id)
-                ? null
-                : { other_label: "Peer" })),
-      },
+      "../../lib/tabs/db": tabsDb,
       "../../lib/tabs/recording-mode": require("../tabs/recording-mode"),
-      "../../lib/tabs/errors": {
-        TabAuthUnavailableError,
-        TabApiError,
-        TabClosedError,
-        TabInputError,
-        TabPermissionError,
-      },
+      "../../lib/tabs/errors": { TabAuthUnavailableError },
       "../../lib/tokens": { radius: {}, TOUCH_MIN: 44, typography: {} },
       "../../lib/types": { ENTRY_NOTE_MAX_LENGTH },
     },
@@ -503,16 +528,7 @@ function fixture({
           return clockNow;
         }
       },
-      setTimeout: (fn: () => void, delay: number) => {
-        const id = ++timerID;
-        timers.set(id, fn);
-        timerDelays.set(id, delay);
-        return id;
-      },
-      clearTimeout: (id: number) => {
-        timers.delete(id);
-        timerDelays.delete(id);
-      },
+      ...clock,
       requestAnimationFrame: (fn: () => void) => {
         const id = ++timerID;
         frames.set(id, fn);
@@ -523,9 +539,7 @@ function fixture({
   ).default;
   let nativeViewportHeight = 500;
   const render = () => {
-    const result = hooks.render(() =>
-      Screen({ editingEntry, editPersonId: editingEntry ? params.personId : undefined }),
-    );
+    const result = hooks.render(() => Screen());
     // The shared component is isolated below this fixture boundary. Older
     // screen-flow cases model a native-resized host; geometry/race cases opt
     // out and deliver the actual frame receipt and child layout themselves.
@@ -546,7 +560,7 @@ function fixture({
   const accessory = () => nodes(hooks.tree).find((n) => n.type === "InputAccessoryView");
   const isSaveButton = (n: { type: string; props: any }) =>
     n.type === "Button" &&
-    ["entry.saveChanges", "entry.save", "tallyNotes.save", "Kaata Gold", "Review transfer", recurringCopy.en.saveSchedule].includes(n.props.label);
+    ["entry.save", "signIn", "tallyNotes.save", "Kaata Gold", "Review transfer", recurringCopy.en.saveSchedule].includes(n.props.label);
   const accessoryButton = () => nodes(accessory()).find(isSaveButton);
   const bodyButton = () =>
     nodes(nodes(hooks.tree).find((n) => n.props.testID === "entry-keyboard-viewport")).find(
@@ -572,10 +586,20 @@ function fixture({
     await settleUI();
     render();
   };
-  async function ready() {
+  const pressOutside = () =>
+    nodes(hooks.tree)
+      .find((n) => n.type === "Pressable" && nodes(n).some((m) => m.type === "ScrollView"))!
+      .props.onPress();
+  // The keys stand there with the form. Most flows begin like somebody who puts
+  // them away first; `keys` leaves them open.
+  async function ready({ keys = false }: { keys?: boolean } = {}) {
     render();
     await flush();
-    if (!editingEntry) input().props.onChangeText("125.50");
+    if (!keys && calculator()?.props.visible) {
+      pressOutside();
+      render();
+    }
+    input().props.onChangeText("125.50");
     render();
     input().props.ref.current = {
       focus: () => {
@@ -623,6 +647,14 @@ function fixture({
       nativeEvent: { layout: { x: 0, y: 264, width: 358, height: 146 } },
     });
   }
+  const fireAfter = (delay: number) => {
+    for (const [id, fn] of [...timers.entries()]) {
+      if (timerDelays.get(id) !== delay) continue;
+      timers.delete(id);
+      timerDelays.delete(id);
+      fn();
+    }
+  };
   const blur = () => {
     active = false;
     focusCleanup?.();
@@ -682,6 +714,8 @@ function fixture({
     reviewTallies,
     defaultCurrencyReads,
     personCurrencyReads,
+    pop: () => money.pop(() => routes.push("back")),
+    selectCard: (code: string) => { params.currency = code; },
     setPersonCurrency: (code: string | null) => {
       personCurrency = code;
     },
@@ -729,21 +763,21 @@ function fixture({
       saveGate = null;
       result = next;
     },
-    setError: (next: Error) => {
+    setError: (next: Error | null) => {
       saveError = next;
     },
     setSignedIn: (signedIn: boolean) => {
       sessionJWT = signedIn ? "session" : null;
     },
-    fireKeyboardTimers: () => [...timers.values()].forEach((fn) => fn()),
-    fireCreditTimers: () => {
-      for (const [id, fn] of [...timers.entries()]) {
-        if (timerDelays.get(id) !== 250) continue;
-        timers.delete(id);
-        timerDelays.delete(id);
-        fn();
-      }
+    loseCustomer: () => {
+      missingPerson = true;
     },
+    /** What the page before does when the customer is on the screen. */
+    readAhead: () => start.readNewTallyStart("vault", params.personId),
+    fireKeyboardTimers: () => [...timers.values()].forEach((fn) => fn()),
+    loading: () => !nodes(hooks.tree).some((node) => node.type === "ScrollView"),
+    fireSlowTimers: () => fireAfter(300),
+    fireCreditTimers: () => fireAfter(250),
     noteFrames: () => [...frames.values()],
     fireNoteFrames: () => {
       for (const [id, fn] of [...frames.entries()]) {
@@ -804,33 +838,6 @@ function fixture({
       return noteFocuses;
     },
   };
-}
-
-// Exercise the shared form through its edit mode with the same native edges.
-function editFixture(
-  os: PlatformOS,
-  rtl: boolean,
-  initialNote: string,
-  entryCurrency = "AFN",
-  enabledCurrencies?: string[],
-  receipt?: Entry["receipt_method"],
-) {
-  return fixture({
-    os,
-    rtl,
-    ...(enabledCurrencies ? { enabledCurrencies } : {}),
-    editingEntry: {
-      id: "entry",
-      relationship_id: "relationship",
-      type: receipt === undefined ? "debt" : "payment",
-      receipt_method: receipt,
-      amount_afn: 125.5,
-      currency: entryCurrency,
-      note: initialNote,
-      created_at: new Date(2025, 5, 20, 15, 7, 12, 345).getTime(),
-      updated_at: 10,
-    } as Entry,
-  });
 }
 
 function assertMultilineForm(
@@ -930,6 +937,7 @@ const layoutEvent = (height: number, width = 390) => ({
 });
 
 const savedNotes: [string, string][] = [];
+let customerRead: ReturnType<typeof deferred<void>> | undefined;
 function testWeightPicker(locale: "en" | "fa" | "ps", code: "AUM" | "AGM") {
   const hooks = uiHooks();
   const metal = require("../metal-weight") as typeof import("../metal-weight");
@@ -1079,10 +1087,12 @@ async function main() {
   }
   for (const code of ["XAU", "XAG", "AUM", "AGM"]) {
     const f = fixture({ enabledCurrencies: ["AFN", code], gold: false });
+    f.selectCard(code);
+    await f.readAhead();
     f.transitions.type();
-    await f.ready();
-    currencyField(f).props.onChange(code);
-    f.render();
+    assert.equal(currencyField(f).props.value, code, "use the visible metal on the first frame");
+    await f.flush();
+    assert.equal(currencyField(f).props.value, code, "the usual currency cannot replace the visible card");
     f.input().props.onChangeText("3");
     f.render();
     assert.equal(f.button().props.label, "entry.save");
@@ -1137,21 +1147,6 @@ async function main() {
     f.hooks.unmount();
     cases++;
   }
-  for (const original of [null, "cash", "bank", "other"] as const) {
-    const f = editFixture("android", false, "Original note", "AFN", undefined, original);
-    await f.ready();
-    f.note().props.onChangeText("Updated note");
-    f.render();
-    await f.button().props.onPress();
-    assert.equal(f.writes[0][5].original.receipt_method, original);
-    assert.equal(
-      f.writes[0][5].receiptMethod,
-      undefined,
-      "an edit must preserve the classification",
-    );
-    f.hooks.unmount();
-    cases++;
-  }
   {
     const f = fixture();
     f.transitions.type();
@@ -1190,17 +1185,6 @@ async function main() {
     assert.equal(f.writes[0][2], 1.88);
     assert.equal(f.writes[0][4].receiptMethod, undefined, "stock sold on credit is not cash");
     assert.deepEqual(f.writes[0][4].inventory, {stock:f.stockDraft.lines});
-    f.hooks.unmount();
-    cases++;
-  }
-  {
-    const f = editFixture("android", false, "Keep my existing tally");
-    await f.ready();
-    f.stockDraft.dirty = true;
-    f.stockDraft.original = {id:"original"};
-    f.render();
-    await f.button().props.onPress();
-    assert.deepEqual(f.writes[0][5].inventory, {stock:[], original:f.stockDraft.original});
     f.hooks.unmount();
     cases++;
   }
@@ -1259,20 +1243,6 @@ async function main() {
     cases++;
   }
   {
-    const edit = editFixture("android", false, "Keep my existing tally");
-    await edit.ready();
-    assert.ok(!words(edit.hooks.tree).includes("tallyNotes.blankAmountHint"));
-    edit.input().props.onChangeText("");
-    edit.render();
-    assert.equal(edit.button().props.label, "entry.saveChanges");
-    assert.equal(edit.button().props.disabled, true);
-    await edit.button().props.onPress();
-    assert.deepEqual(edit.tallyNotes, []);
-    assert.deepEqual(edit.writes, []);
-    edit.hooks.unmount();
-    cases++;
-  }
-  {
     const form = fixture();
     await form.ready();
     form.input().props.onChangeText("");
@@ -1287,6 +1257,14 @@ async function main() {
     assert.deepEqual(form.tallyNotes, []);
     assert.deepEqual(form.writes, []);
     assert.deepEqual(form.routes, []);
+    form.render();
+    assert.ok(
+      words(form.hooks.tree).includes("entry.saveFailed"),
+      "signing in again while it was being saved: nothing was written, and it says so",
+    );
+    assert.equal(form.note().props.value, "Check the delivery");
+    await form.button().props.onPress();
+    assert.equal(form.tallyNotes.length, 1, "the same note can be saved again");
     form.hooks.unmount();
     cases++;
   }
@@ -1350,13 +1328,6 @@ async function main() {
     assert.deepEqual(f.reviewTallies, [], "A tally waiting for sign-in is not a review moment");
     assert.deepEqual(f.routes, ["back"]);
     f.hooks.unmount();
-    const edit = editFixture("ios", false, "Existing note");
-    await edit.ready();
-    await edit.button().props.onPress();
-    await edit.flush();
-    assert.deepEqual(edit.reviewTallies, [], "Editing an old tally does not count as a new one");
-    assert.deepEqual(edit.routes, ["back"]);
-    edit.hooks.unmount();
     cases++;
   }
   for (const transition of ["account", "vault", "install", "blur", "unmount"] as const) {
@@ -1504,36 +1475,6 @@ async function main() {
     f.hooks.unmount();
     cases++;
   }
-  for (const os of ["android", "ios"] as const) {
-    const f = editFixture(os, true, "Existing note", "AFN");
-    f.setEnabledCurrencies(["AFN", "USD"]);
-    f.setCurrencyLink("AFN", {
-      role: "b",
-      recording_mode: "notify_one_way",
-      recording_mode_known: 1,
-    });
-    await f.ready();
-    assert.equal(f.button().props.disabled, true);
-    await f.button().props.onPress();
-    assert.equal(
-      f.writes.length,
-      0,
-      "an old Edit route cannot bypass the recipient's view-only mode",
-    );
-    nodes(f.hooks.tree)
-      .find((node) => node.type === "CurrencySelector")!
-      .props.onChange("USD");
-    f.render();
-    assert.equal(
-      f.button().props.disabled,
-      true,
-      "changing denomination cannot unlock a read-only source tally",
-    );
-    await f.button().props.onPress();
-    assert.equal(f.writes.length, 0);
-    f.hooks.unmount();
-    cases++;
-  }
   {
     const f = fixture();
     f.setEnabledCurrencies(currencyMetadata.CURRENCIES.map((item) => item.code));
@@ -1550,39 +1491,6 @@ async function main() {
     cases++;
   }
   for (const os of ["android", "ios"] as const) {
-    const f = editFixture(os, true, "Existing note", "USD");
-    await f.ready();
-    assert.equal(f.input().props.value, "125.5", "Edit starts with the stored amount");
-    assert.equal(f.input().props.showSoftInputOnFocus, false);
-    assert.equal(f.input().props.inputMode, "none", "Edit never opens the decimal keypad");
-    f.openCalculator();
-    const keypad = f.calculator()!;
-    assert.equal(keypad.props.visible, true);
-    keypad.props.onChange(calculatorDraft("125.5+24.5"));
-    f.render();
-    keypad.props.onNext();
-    f.render();
-    assert.equal(f.calculator()!.props.visible, false, "Next hands off to Note");
-    assert.equal(f.noteFocuses, 1);
-    assert.equal(f.writes.length, 0);
-    f.emitKeyboard("keyboardDidShow");
-    f.render();
-    f.fireNoteFrames();
-    f.fireNoteFrames();
-    assert.equal(f.endScrolls.length, 1, "Edit reveals Note once after its keyboard arrives");
-    assert.equal(f.calculator()!.props.visible, false);
-    await f.button().props.onPress();
-    assert.deepEqual(f.writes[0].slice(0, 3), ["entry", 150, "Existing note"]);
-    assert.equal(
-      f.writes[0][3],
-      new Date(2025, 5, 20, 15, 7, 12, 345).getTime(),
-      "Ordinary edits preserve the exact timestamp",
-    );
-    assert.equal(f.selectedCurrency, "AFN", "An edit does not change the currently viewed ledger");
-    assert.deepEqual(f.routes, ["back"]);
-    f.hooks.unmount();
-    cases++;
-
     for (const error of [
       new SettledChapterError(),
       new TabLinkedEntryError(),
@@ -1594,8 +1502,10 @@ async function main() {
       Object.assign(new Error(), { name: "CreditMutationAdmissionError", status: "pending" }),
       Object.assign(new Error(), { name: "CreditMutationAdmissionError", status: "refused" }),
     ]) {
-      const failed = editFixture(os, false, "unchanged");
+      const failed = fixture({ os });
       await failed.ready();
+      failed.note().props.onChangeText("unchanged");
+      failed.render();
       failed.setError(error);
       await failed.button().props.onPress();
       failed.render();
@@ -1618,24 +1528,20 @@ async function main() {
                         ? "credit.pendingChange"
                         : "credit.refusedChange";
       assert.ok(words(failed.hooks.tree).includes(expected));
-      assert.deepEqual(failed.routes, [], "A failed edit stays open with its draft");
+      assert.deepEqual(failed.routes, [], "A failed save stays open with its draft");
       assert.equal(failed.note().props.value, "unchanged");
       failed.hooks.unmount();
       cases++;
     }
   }
   for (const os of ["android", "ios"] as const)
-    for (const currencyCode of ["AFN", "KWD"])
-      for (const mode of ["create", "edit"] as const) {
-        const f =
-          mode === "create"
-            ? fixture({
-                os,
-                bookCurrency: currencyCode,
-                enabledCurrencies: [currencyCode],
-                initialLedgerCurrency: currencyCode === "KWD" ? "AFN" : "KWD",
-              })
-            : editFixture(os, false, "", currencyCode);
+    for (const currencyCode of ["AFN", "KWD"]) {
+        const f = fixture({
+          os,
+          bookCurrency: currencyCode,
+          enabledCurrencies: [currencyCode],
+          initialLedgerCurrency: currencyCode === "KWD" ? "AFN" : "KWD",
+        });
         await f.ready();
         const precisionNotes = () =>
           nodes(f.hooks.tree).filter(
@@ -1644,7 +1550,7 @@ async function main() {
         assert.equal(
           precisionNotes().length,
           currencyCode === "KWD" ? 1 : 0,
-          `${mode}/${os}: precision guidance follows the form's denomination independently of the selected ledger`,
+          `${os}: precision guidance follows the form's denomination independently of the selected ledger`,
         );
         f.input().props.onChangeText("1.234");
         f.render();
@@ -1652,15 +1558,9 @@ async function main() {
         await f.button().props.onPress();
         await settleUI();
         f.render();
-        if (mode === "create") {
-          assert.ok(words(f.hooks.tree).includes("calculator.rounded"));
-          assert.equal(f.writes[0][2], 1.23, "calculator applies its displayed two-decimal result");
-          assert.equal(f.writes[0][4].currency, currencyCode);
-        } else {
-          assert.ok(words(f.hooks.tree).includes("calculator.rounded"));
-          assert.equal(f.writes[0][1], 1.23, "Edit saves the same displayed result as Add");
-          assert.equal(precisionNotes().length, currencyCode === "KWD" ? 1 : 0);
-        }
+        assert.ok(words(f.hooks.tree).includes("calculator.rounded"));
+        assert.equal(f.writes[0][2], 1.23, "calculator applies its displayed two-decimal result");
+        assert.equal(f.writes[0][4].currency, currencyCode);
         f.hooks.unmount();
         cases++;
       }
@@ -1700,7 +1600,7 @@ async function main() {
         fonts: { sansRegular: "Regular", sansMedium: "Medium" },
         sansLineHeight: (_size: number, tight: number) => tight,
       },
-      "../lib/i18n": { t: (key: string) => key },
+      "../lib/i18n": { t: (key: string) => key, getLocale: () => "en" },
       "../lib/tokens": { radius: { sm: 8, pill: 20 }, TOUCH_MIN: 44, typography: {} },
       "./OptionSheet": { OptionSheet: "OptionSheet" },
     });
@@ -1724,7 +1624,7 @@ async function main() {
       "Result control shows the selected sign without a separate field label",
     );
     assert.deepEqual(trigger.props.accessibilityValue, { text: "USD" });
-    assert.equal(flattenStyle(trigger.props.style({ pressed: false })).direction, "ltr");
+    assert.equal(flattenStyle(trigger.props.style({ pressed: false })).flexDirection, "row-reverse");
     assert.equal(flattenStyle(trigger.props.style({ pressed: false })).minHeight, 44);
     trigger.props.onPress();
     render();
@@ -1858,71 +1758,6 @@ async function main() {
     );
     assert.equal(form.selectedCurrency, "USD", "successful save opens the saved currency's ledger");
     form.hooks.unmount();
-    const edit = editFixture(os, false, "Dollar tally", "USD");
-    await edit.ready();
-    assert.equal(
-      currencyField(edit).props.value,
-      "USD",
-      "edit displays the tally currency even when the view is AFN",
-    );
-    assert.equal(
-      typeof currencyField(edit).props.onChange,
-      "function",
-      "Edit has a currency changer",
-    );
-    assert.equal(currencyField(edit).props.disabled, false);
-    assert.equal(currencyField(edit).props.compact, true);
-    assert.equal(currencyField(edit).props.symbolOnly, true);
-    edit.openCalculator();
-    currencyField(edit).props.onOpen();
-    edit.render();
-    assert.equal(
-      edit.calculator()!.props.visible,
-      false,
-      "The currency picker closes the calculator",
-    );
-    currencyField(edit).props.onChange("EUR");
-    edit.render();
-    assert.equal(currencyField(edit).props.value, "EUR");
-    assert.equal(
-      edit.input().props.value,
-      "125.5",
-      "Changing the unit never silently converts money",
-    );
-    assert.ok(words(edit.hooks.tree).includes("entry.currency.editHint"));
-    await edit.button().props.onPress();
-    assert.equal(edit.writes[0][4], "EUR");
-    assert.equal(
-      edit.writes[0][5].original.currency,
-      "USD",
-      "Save pins the original tally for stale guards",
-    );
-    edit.hooks.unmount();
-    cases += 2;
-    const historical = editFixture(os, false, "Original disabled currency", "USD", ["AFN"]);
-    await historical.ready();
-    assert.deepEqual(
-      currencyField(historical).props.allowedCurrencies,
-      ["AFN", "USD"],
-      "Edit offers the enabled destination while retaining its historical current unit",
-    );
-    currencyField(historical).props.onChange("AFN");
-    historical.render();
-    assert.equal(currencyField(historical).props.value, "AFN");
-    currencyField(historical).props.onChange("USD");
-    historical.render();
-    assert.equal(
-      currencyField(historical).props.value,
-      "USD",
-      "A draft currency correction can be undone",
-    );
-    await historical.button().props.onPress();
-    assert.equal(
-      historical.writes[0][4],
-      "USD",
-      "Keeping a disabled recorded currency remains legal",
-    );
-    historical.hooks.unmount();
     cases++;
   }
   {
@@ -2086,24 +1921,6 @@ async function main() {
     f.hooks.unmount();
     cases++;
   }
-  {
-    const f = editFixture("ios", true, "Tea\nبل № ۰۲۴");
-    await f.ready();
-    assert.equal(f.note().props.value, "Tea");
-    toggle(f);
-    assert.equal(bill(f).props.value, "۰۲۴");
-    assert.equal(flow(f), undefined, "edits preserve the existing cash classification");
-    f.note().props.onChangeText("x".repeat(500));
-    f.render();
-    assert.ok(f.button().props.disabled, "never silently truncate the note to add a reference");
-    f.note().props.onChangeText("Sugar");
-    bill(f).props.onChangeText("۰۲۵");
-    f.render();
-    await f.button().props.onPress();
-    assert.equal(f.writes[0][2], "Sugar\nبل № ۰۲۵");
-    f.hooks.unmount();
-    cases++;
-  }
   for (const kind of ["stock", "file"] as const) {
     const f = fixture({ privateOnly: true });
     await f.ready();
@@ -2234,47 +2051,11 @@ async function main() {
       f.hooks.unmount();
       cases++;
 
-      const edit = editFixture(os, rtl, "Original note");
-      await edit.ready();
-      assert.equal(dateField(edit), undefined, "Edit initially hides the date");
-      assert.ok(
-        nodes(edit.hooks.tree).indexOf(moreOptions(edit)) >
-          nodes(edit.hooks.tree).indexOf(edit.note()),
-        "Show more follows Note in Edit",
-      );
-      assert.equal(
-        flattenStyle(moreOptions(edit).props.style({ pressed: false })).justifyContent,
-        "center",
-      );
-      moreOptions(edit).props.onPress();
-      edit.render();
-      const editFields = nodes(edit.hooks.tree);
-      assert.ok(
-        editFields.indexOf(dateField(edit)) > editFields.indexOf(edit.note()),
-        "Edit date is below Note and Show more",
-      );
-      const original = dateField(edit).props.value;
-      assert.equal(original, new Date(2025, 5, 20, 15, 7, 12, 345).getTime());
-      dateField(edit).props.onToggle();
-      edit.render();
-      const changedDay = new Date(2024, 1, 29, 15, 7, 12, 345).getTime();
-      dateField(edit).props.onChange(changedDay);
-      dateField(edit).props.onToggle();
-      edit.render();
-      await edit.button().props.onPress();
-      assert.equal(
-        edit.writes[0][3],
-        changedDay,
-        "editing forwards the date field's full timestamp without replacing its clock time",
-      );
-      assert.deepEqual(edit.writes[0].slice(0, 3), ["entry", 125.5, "Original note"]);
-      edit.hooks.unmount();
-      cases++;
     }
   for (const os of ["android", "ios"] as const)
-    for (const mode of ["create", "edit"] as const) {
+    {
       for (const hour of [0, 12]) {
-        const f = mode === "create" ? fixture({ os }) : editFixture(os, false, "Original note");
+        const f = fixture({ os });
         await f.ready();
         showDate(f).props.onToggle();
         f.render();
@@ -2287,23 +2068,20 @@ async function main() {
         f.render();
         await f.button().props.onPress();
         assert.equal(
-          mode === "create" ? f.writes[0][4].occurredAtMs : f.writes[0][3],
+          f.writes[0][4].occurredAtMs,
           chosen,
-          `${os}/${mode}: ${hour === 0 ? "midnight" : "noon"} survives saving later without an AM/PM shift`,
+          `${os}: ${hour === 0 ? "midnight" : "noon"} survives saving later without an AM/PM shift`,
         );
         f.hooks.unmount();
         cases++;
       }
-      const f = mode === "create" ? fixture({ os }) : editFixture(os, false, "Original note");
+      const f = fixture({ os });
       await f.ready();
-      const original =
-        mode === "create"
-          ? new Date(2026, 9, 30, 16, 42, 10, 123).getTime()
-          : new Date(2025, 5, 20, 15, 7, 12, 345).getTime();
+      const original = new Date(2026, 9, 30, 16, 42, 10, 123).getTime();
       assert.equal(
         showDate(f).props.value,
         original,
-        `${mode}: the optional field receives the actual clock instead of midnight`,
+        `${os}: the optional field receives the actual clock instead of midnight`,
       );
       dateField(f).props.onToggle();
       f.render();
@@ -2312,14 +2090,14 @@ async function main() {
       f.render();
       assert.equal(
         dateField(f).props.value,
-        mode === "create" ? new Date(2026, 10, 1, 18, 25).getTime() : original,
-        `${mode}: opening and closing the picker does not select a timestamp`,
+        new Date(2026, 10, 1, 18, 25).getTime(),
+        `${os}: opening and closing the picker does not select a timestamp`,
       );
       await f.button().props.onPress();
       assert.equal(
-        mode === "create" ? f.writes[0][4].occurredAtMs : f.writes[0][3],
-        mode === "create" ? undefined : original,
-        `${mode}: an untouched clock keeps ${mode === "create" ? "the save-time default" : "the original exact timestamp"}`,
+        f.writes[0][4].occurredAtMs,
+        undefined,
+        `${os}: an untouched clock keeps the save-time default`,
       );
       f.hooks.unmount();
       cases++;
@@ -2863,7 +2641,7 @@ async function main() {
     const f = fixture({ os });
     await f.ready();
     const saveBar = nodes(f.hooks.tree).find(
-      (node) => node.type === "EntrySaveBar" && node.props.children === f.bodyButton(),
+      (node) => node.type === "EntrySaveBar" && nodes(node).includes(f.bodyButton()!),
     )!;
     saveBar.props.onLayout(layoutEvent(86));
     f.keyboardFrame().props.onLayout(layoutEvent(500));
@@ -3018,7 +2796,7 @@ async function main() {
     const f = fixture({ os: "ios", rtl, nativeEdgeToEdge: false, statusBarHeight: 32 });
     f.render();
     assert.equal(f.accessory(), undefined, "the loading screen has no unbound native toolbar");
-    await f.ready();
+    await f.ready({ keys: true });
     const accessoryID = f.accessory()!.props.nativeID;
     assert.ok(typeof accessoryID === "string" && accessoryID.length > 0);
     assert.equal(f.note().props.inputAccessoryViewID, accessoryID);
@@ -3566,8 +3344,8 @@ async function main() {
   // fixed footer, using the current expression even before React rerenders.
   for (const os of ["android", "ios"] as const)
     for (const rtl of [false, true])
-      for (const mode of ["create", "edit"] as const) {
-        const f = mode === "create" ? fixture({ os, rtl }) : editFixture(os, rtl, "Keep this note");
+      {
+        const f = fixture({ os, rtl });
         await f.ready();
         const preview = () =>
           nodes(f.hooks.tree).find((node) => node.props.testID === "entry-calculation-result")!;
@@ -3585,7 +3363,7 @@ async function main() {
           assert.equal(
             words(preview()),
             "",
-            `${mode}/${os}: no fake answer or minus for ${expression}`,
+            `${os}: no fake answer or minus for ${expression}`,
           );
           assert.equal(preview().props.accessible, false);
           assert.equal(preview().props.accessibilityLabel, undefined);
@@ -3835,10 +3613,13 @@ async function main() {
     if (transition !== "unmount") {
       await f.flush();
       assert.equal(f.input().props.value, "125.50", `stale calculator edit after ${transition}`);
+      // Another customer or kaata is a new form, and its keys stand there with it.
+      // Coming back to the same one leaves them closed.
+      const stays = transition === "blur" || transition === "refocus";
       assert.equal(
         f.calculator()!.props.visible,
-        false,
-        `scope change hides the keypad: ${transition}`,
+        !stays,
+        `the old keypad is gone: ${transition}`,
       );
       if (transition !== "blur") {
         f.openCalculator();
@@ -3985,7 +3766,9 @@ async function main() {
   }
   {
     const f = fixture();
-    await f.ready();
+    await f.ready({ keys: true });
+    assert.equal(f.calculator()!.props.visible, true, "the keys stand there with the form");
+    assert.equal(f.keyboardFocuses, 0);
     f.fireKeyboardTimers();
     f.render();
     assert.equal(
@@ -3993,7 +3776,7 @@ async function main() {
       1,
       "the initial native amount focus happens after the entry transition",
     );
-    assert.equal(f.calculator()!.props.visible, true, "that focus activates the custom keypad");
+    assert.equal(f.calculator()!.props.visible, true, "that focus leaves the custom keypad open");
     assert.equal(f.input().props.showSoftInputOnFocus, false);
     f.hooks.unmount();
     cases++;
@@ -4385,17 +4168,27 @@ async function main() {
         });
       await saving;
       await settleUI();
-      assert.equal(
-        f.routes.length + f.notices.length + f.queued.length,
-        0,
-        `${outcome} after ${transition}`,
-      );
+      // The same account signed in again is still the same person on the same form:
+      // silence would have them write it a second time.
+      const same = transition === "session";
+      if (same && outcome !== "error") {
+        assert.deepEqual(f.routes, ["back"], `${outcome} after ${transition} closes the form`);
+        assert.deepEqual(f.notices, [
+          outcome === "refused" ? ["credit.blocked", "error"] : ["entry.saved", "success"],
+        ]);
+      } else
+        assert.equal(
+          f.routes.length + f.notices.length + f.queued.length,
+          0,
+          `${outcome} after ${transition}`,
+        );
       assert.equal(f.hooks.lateWrites, 0, `no state writes after unmount: ${transition}`);
       if (transition !== "unmount") {
         f.render();
-        assert.ok(
-          !words(f.hooks.tree).includes("entry.roleDenied"),
-          `no old error after ${transition}`,
+        assert.equal(
+          words(f.hooks.tree).includes("entry.roleDenied"),
+          same && outcome === "error",
+          `${outcome} after ${transition}: only an error of this form is shown`,
         );
         f.hooks.unmount();
       }
@@ -4412,10 +4205,11 @@ async function main() {
       gate.resolve({ state });
       await saving;
       await settleUI();
+      assert.equal(f.writes.length, 0, `${state} after ${transition}`);
       assert.equal(
-        f.writes.length + f.routes.length + f.notices.length,
-        0,
-        `${state} after ${transition}`,
+        f.routes.length + f.notices.length,
+        transition === "session" ? 2 : 0,
+        `${state} after ${transition}: said only to whoever is still on the form`,
       );
       assert.equal(f.hooks.lateWrites, 0);
       if (transition !== "unmount") f.hooks.unmount();
@@ -4605,8 +4399,20 @@ async function main() {
     const f = fixture();
     await f.ready();
     f.setResult(normal);
-    await f.button().props.onPress();
+    f.stockDraft.lines = [{ product_id: "rice", qty_milli: 1000, unit_minor: 12550 }];
+    f.render();
+    customerRead = deferred<void>();
+    const saving = f.button().props.onPress();
     await f.flush();
+    assert.deepEqual(f.routes, [], "keep the form up until the customer's ledger is ready");
+    assert.deepEqual(f.writes[0][4].inventory, { stock: f.stockDraft.lines });
+    assert.equal(f.notices.length, 0, "no product toast on an unfinished page");
+    assert.deepEqual(savedNotes, [["customer", "entry"]]);
+    customerRead.resolve();
+    customerRead = undefined;
+    await saving;
+    await f.flush();
+    assert.deepEqual(f.routes, ["back"]);
     assert.deepEqual(savedNotes, [["customer", "entry"]]);
     f.hooks.unmount();
     const g = fixture();
@@ -4620,30 +4426,26 @@ async function main() {
   }
   for (const os of ["android", "ios"] as const)
     for (const rtl of [false, true])
-      for (const mode of ["create", "edit"] as const) {
-        const loadedNote = "Rice 10 kg\n\nچای دو پاکت\n  keep this indentation";
-        const changedNote = `${loadedNote}\n\nوروستۍ کرښه`;
-        const f = mode === "create" ? fixture({ os, rtl }) : editFixture(os, rtl, loadedNote);
+      {
+        const changedNote =
+          "Rice 10 kg\n\nچای دو پاکت\n  keep this indentation\n\nوروستۍ کرښه";
+        const f = fixture({ os, rtl });
         await f.ready();
-        assert.equal(
-          f.note().props.value,
-          mode === "edit" ? loadedNote : "",
-          `${mode}: loaded notes retain their blank lines`,
-        );
+        assert.equal(f.note().props.value, "");
         assertMultilineForm(f, os, rtl, true);
         f.note().props.onChangeText(changedNote);
         f.render();
         assert.equal(
           f.note().props.value,
           changedNote,
-          `${mode}: controlled value retains pasted paragraphs`,
+          `${os}: controlled value retains pasted paragraphs`,
         );
         // Native Return inserts a newline through onChangeText. There is no
         // submit handler to confuse that keystroke with pressing Save.
         f.note().props.onChangeText(`${changedNote}\n`);
         f.render();
         assert.equal(f.note().props.value, `${changedNote}\n`);
-        assert.equal(f.writes.length, 0, `${mode}: Return cannot save`);
+        assert.equal(f.writes.length, 0, "Return cannot save");
         f.note().props.onChangeText(changedNote);
         f.render();
         await f.button().props.onPress();
@@ -4651,18 +4453,17 @@ async function main() {
         f.render();
         assert.equal(f.writes.length, 1);
         assert.equal(
-          f.writes[0][mode === "create" ? 3 : 2],
+          f.writes[0][3],
           changedNote,
-          `${mode}/${os}/${rtl ? "RTL" : "LTR"}: Save preserves internal line breaks and whitespace`,
+          `${os}/${rtl ? "RTL" : "LTR"}: Save preserves internal line breaks and whitespace`,
         );
         assert.deepEqual(f.routes, ["back"]);
         f.hooks.unmount();
         cases++;
       }
   for (const os of ["android", "ios"] as const)
-    for (const mode of ["create", "edit"] as const)
       for (const value of ["x".repeat(245) + "\n\n" + "ی".repeat(260), "\n \n"]) {
-        const f = mode === "create" ? fixture({ os }) : editFixture(os, true, "Loaded\n\noriginal");
+        const f = fixture({ os });
         await f.ready();
         assert.equal(f.note().props.maxLength, 500);
         // Bypass the native maxLength to exercise the independent save clamp:
@@ -4670,15 +4471,175 @@ async function main() {
         f.note().props.onChangeText(value);
         f.render();
         await f.button().props.onPress();
-        assert.equal(f.writes[0][mode === "create" ? 3 : 2], value.trim().slice(0, 500) || null);
+        assert.equal(f.writes[0][3], value.trim().slice(0, 500) || null);
         if (value.length > 500)
           assert.ok(
-            f.writes[0][mode === "create" ? 3 : 2].includes("\n\n"),
+            f.writes[0][3]!.includes("\n\n"),
             "clamping length keeps internal blank lines",
           );
         f.hooks.unmount();
         cases++;
       }
+  {
+    const empty = fixture();
+    empty.render();
+    await empty.flush();
+    empty.pop();
+    assert.deepEqual(empty.routes, ["back"]);
+    empty.hooks.unmount();
+    const draft = fixture();
+    await draft.ready();
+    draft.input().props.onChangeText("5");
+    draft.render();
+    const prompt = () => nodes(draft.hooks.tree).find((n) => n.props.emphasizeCancel)!.props;
+    nodes(draft.hooks.tree).find((n) => n.type === "ScreenHeader")!.props.onBack();
+    draft.render();
+    assert.equal(prompt().title, "Leave without saving?");
+    prompt().onCancel();
+    draft.render();
+    assert.equal(draft.input().props.value, "5");
+    draft.pop();
+    draft.render();
+    assert.deepEqual(draft.routes, [], "native pop waits for the answer");
+    prompt().onConfirm();
+    assert.deepEqual(draft.routes, ["back"]);
+    draft.hooks.unmount();
+    cases++;
+  }
+  // ─── The first frame ──────────────────────────────────────────────────────
+  for (const os of ["android", "ios"] as const) {
+    const f = fixture({ os, personCurrency: "USD" });
+    await f.readAhead();
+    f.render();
+    assert.ok(!f.loading(), "read ahead by the customer's page: the form stands at once");
+    assert.ok(words(f.hooks.tree).includes("Customer:customer"));
+    assert.equal(currencyField(f).props.value, "USD", "in the currency of this customer");
+    assert.equal(f.calculator()!.props.visible, true, "with its keys");
+    const look = () => [
+      currencyField(f).props.value,
+      currencyField(f).props.allowedCurrencies.join(),
+      f.calculator()!.props.visible,
+      f.button().props.label,
+      f.button().props.disabled,
+      f.input().props.editable,
+    ];
+    const first = look();
+    await f.flush();
+    assert.deepEqual(look(), first, "reading it again changes nothing that is on the screen");
+    f.hooks.unmount();
+    cases++;
+  }
+  {
+    const f = fixture();
+    const gate = f.delayedGuard();
+    f.render();
+    assert.ok(f.loading(), "a customer nobody read ahead");
+    assert.equal(f.hooks.tree.type, "SafeAreaView", "only the header, no grey flash");
+    f.fireSlowTimers();
+    f.render();
+    assert.equal(f.hooks.tree.type, "ScreenLoading", "after a moment it says that it is coming");
+    gate.resolve({ state: "active" });
+    await f.flush();
+    assert.ok(!f.loading());
+    assert.equal(f.calculator()!.props.visible, true, "the keys come with the form, not after it");
+    f.hooks.unmount();
+    cases++;
+  }
+  {
+    // The customer's page read AFN ahead. What was typed keeps its currency, also
+    // when the usual one turns out to be another by now.
+    const f = fixture();
+    await f.readAhead();
+    f.setPersonCurrency("USD");
+    f.render();
+    f.input().props.onChangeText("700");
+    await f.flush();
+    assert.equal(currencyField(f).props.value, "AFN", "700 AFN never turns into 700 USD");
+    assert.equal(f.input().props.value, "700");
+    f.hooks.unmount();
+    const empty = fixture();
+    await empty.readAhead();
+    empty.setPersonCurrency("USD");
+    empty.render();
+    await empty.flush();
+    assert.equal(currencyField(empty).props.value, "USD", "nothing typed yet: the usual one");
+    empty.hooks.unmount();
+    cases++;
+  }
+  {
+    const f = fixture();
+    f.loseCustomer();
+    f.render();
+    await f.flush();
+    assert.equal(f.hooks.tree.props.message, "personAdd.personNotFound");
+    f.hooks.tree.props.onBack();
+    assert.deepEqual(f.routes, ["back"]);
+    f.hooks.unmount();
+    cases++;
+  }
+  // ─── A phone that lost its sign-in ────────────────────────────────────────
+  for (const lost of ["before", "typing", "saving"] as const) {
+    const f = fixture();
+    f.setCurrencyLink("AFN", { role: "a", recording_mode: "review", recording_mode_known: 1 });
+    if (lost === "before") f.setSignedIn(false);
+    await f.ready();
+    f.note().props.onChangeText("Two sacks\nof rice");
+    f.render();
+    if (lost === "typing") f.setSignedIn(false);
+    if (lost === "saving") {
+      f.setError(new SessionChangedError());
+      const gate = f.delayedCapture();
+      const saving = f.button().props.onPress();
+      f.setSignedIn(false);
+      gate.resolve();
+      await saving;
+    }
+    await f.flush();
+    assert.equal(f.writes.length, lost === "saving" ? 1 : 0);
+    assert.equal(f.button().props.label, "signIn", `${lost}: the button is Sign in`);
+    assert.equal(f.button().props.disabled, false);
+    const line = () => nodes(f.hooks.tree).find((node) => node.type === "LineAboveSave");
+    assert.deepEqual(line()!.props.lines, [{ text: "signedOut" }]);
+    assert.equal(f.routes.length + f.notices.length, 0);
+    await f.button().props.onPress();
+    f.render();
+    const signIn = nodes(f.hooks.tree).find((node) => node.type === "SignInHere")!;
+    assert.ok(signIn, "over the form, which stays");
+    f.setSignedIn(true);
+    signIn.props.onSignedIn();
+    f.render();
+    assert.ok(!nodes(f.hooks.tree).some((node) => node.type === "SignInHere"));
+    assert.equal(line(), undefined);
+    assert.equal(f.input().props.value, "125.50", "nothing that was typed is lost");
+    assert.equal(f.note().props.value, "Two sacks\nof rice");
+    assert.equal(f.button().props.label, "entry.save");
+    f.setError(null);
+    f.writes.length = 0;
+    await f.button().props.onPress();
+    assert.equal(f.writes.length, 1);
+    assert.deepEqual(f.writes[0].slice(0, 4), ["customer", "debt", 125.5, "Two sacks\nof rice"]);
+    assert.equal(f.writes[0][4].session.jwt, "session", "with the fresh sign-in");
+    f.hooks.unmount();
+    cases++;
+  }
+  {
+    // In the own book nobody needs a sign-in. When something else about it changes
+    // while it is being saved, it is said, and Save works again.
+    const f = fixture({ privateOnly: true });
+    f.setSignedIn(false);
+    await f.ready();
+    assert.equal(f.button().props.label, "entry.save");
+    f.setError(new SessionChangedError());
+    await f.button().props.onPress();
+    await f.flush();
+    assert.equal(f.button().props.label, "entry.save");
+    assert.ok(words(f.hooks.tree).includes("entry.saveFailed"), "never swallowed");
+    f.setError(null);
+    await f.button().props.onPress();
+    assert.deepEqual(f.routes, ["back"]);
+    f.hooks.unmount();
+    cases++;
+  }
   console.log(`entry-create-ui selftest: ${cases} checks passed`);
 }
 void main().catch((error) => {

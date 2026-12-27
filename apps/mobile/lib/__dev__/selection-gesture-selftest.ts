@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { colors } from "../colors";
+import { editWords } from "./edit-words-fixture";
 import { compileUI, jsx, nodes, uiHooks } from "./ui-fixture";
 
 const { transformSync } = require("@babel/core");
@@ -83,6 +84,17 @@ function rowFixture(kind: "contact" | "tally") {
     "./HawalaNote": { EditHawalaNote: "EditHawalaNote" },
     "./InitialAvatar": { InitialAvatar: "InitialAvatar" },
     "./SelectionMark": { SelectionMark: "SelectionMark" },
+    // What stands in an opened tally has its own test. Here only the row's press counts.
+    "./RecordActions": { RECORD_ARM_MS: 350 },
+    "./TallyBar": { TallyBar: "TallyBar" },
+    "./TallyOpened": {
+      PhotosLine: "PhotosLine",
+      TallyComparison: "TallyComparison",
+      TallyNotice: "TallyNotice",
+      TallyReasons: "TallyReasons",
+    },
+    "../lib/record-view": require("../record-view"),
+    "../lib/edit-text": editWords("en"),
     "./PublicPersonAvatar": { PublicPersonAvatar: "PublicPersonAvatar" },
     "./SharedAccountBadge": { SharedAccountBadge: "SharedAccountBadge" },
     "../lib/customer-reference": compileUI("../customer-reference", {
@@ -100,6 +112,7 @@ function rowFixture(kind: "contact" | "tally") {
     "../lib/bidi": require("../bidi"),
     "../lib/money": require("../money"),
     "../lib/direction": {
+      ltrIsolate: String,
       useIsRTL: () => false,
       rowDir: () => ({ flexDirection: "row" }),
       textDir: () => ({ textAlign: "left" }),

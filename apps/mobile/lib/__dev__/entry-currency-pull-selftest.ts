@@ -168,6 +168,7 @@ function fixture() {
         },
       },
       "../projection": { applyEventMutex: applyMutex },
+      "../recurring-tally-conflict": { RECURRING_PULL_PREFIX: "recurring_tally_pull:" },
       "../ledger-events": {
         emitLedgerApplied: (vaultId: string, origin: string) => {
           requireSession();
@@ -203,6 +204,13 @@ function fixture() {
           assert.equal(transaction, false);
           trace.push("sweep");
           await sweepWork?.();
+          return {
+            pendingApply: !!sql
+              .prepare(
+                "SELECT 1 FROM event_log WHERE applied_at IS NULL AND server_acked_at IS NOT NULL AND rejected_at IS NULL AND tombstone_reason IS NULL",
+              )
+              .get(),
+          };
         },
       },
       "../use-vault-role": { invalidateVaultRoleCache: () => {} },
@@ -216,6 +224,7 @@ function fixture() {
         },
       },
       "./errors": require("../sync/errors"),
+      "./priority": require("../sync/priority"),
     },
     {
       __DEV__: false,
@@ -388,7 +397,7 @@ async function main() {
     const empty = page({ next_after_server_seq: 4 });
     f.respond(empty, empty, empty, empty);
     f.setSweep(async () => {});
-    await f.scheduledPull();
+    assert.deepEqual(await f.scheduledPull(), { pulled: 0, pendingApply: true });
     const sweeps = () => f.trace.filter((step) => step === "sweep").length;
     assert.equal(sweeps(), 2, "the next empty poll retries a failed local sweep");
     await f.scheduledPull();

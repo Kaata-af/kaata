@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 import { getCurrencyNameForLocale } from "../currency-catalog";
 import { ltrIsolate } from "../bidi";
-import { CustomerNoteChangedError } from "../customer-note";
 
 class SessionChangedError extends Error {}
 class RoleGateRejectionError extends Error {}
@@ -26,6 +25,9 @@ function fixture({
   enabled = ["AFN", "USD", "EUR"],
   note = null,
   foreignTally = false,
+  known = false,
+  shared = false,
+  twin = null,
 }: {
   locale?: "en" | "fa" | "ps";
   os?: "ios" | "android";
@@ -33,6 +35,10 @@ function fixture({
   enabled?: string[];
   note?: string | null;
   foreignTally?: boolean;
+  /** The database can answer before the first frame, as it does on a phone. */
+  known?: boolean;
+  shared?: boolean;
+  twin?: { id: string; name: string } | null;
 } = {}) {
   const hooks = uiHooks();
   let params = { id: "customer" },
@@ -51,7 +57,9 @@ function fixture({
   let saveError: Error | undefined;
   const reads: any[] = [],
     calls: any[] = [],
-    emptied: { id: string; restored: () => void }[] = [],
+    removals: { ids: string[]; scope: unknown; asked: boolean }[] = [],
+    shows: string[] = [],
+    remembered: string[] = [],
     commits: any[] = [],
     routes: any[] = [],
     notices: any[] = [];
@@ -62,10 +70,19 @@ function fixture({
     "expo-localization": { getLocales: () => [{ languageCode: locale }] },
     "./db": { getAppMeta: async () => null },
   }) as typeof import("../i18n");
+  const keep = new Set<string>();
+  const hidden = new Set<string>();
+  let keepResult: { ok: boolean; reason?: string } = { ok: true };
+  let removal: "gone" | "ask" | "problem" = "gone";
+  const tallies = foreignTally
+    ? [{ currency: "USD", balance: 0, last_entry_at: 123 }]
+    : ([] as object[]);
+  let dataRead = false;
+  const customerScope = () => ({ vaultId: vault, accountId: account, installId: install, epoch: 1 });
   const Screen = compileUI(
     "../../app/person/[id]/edit",
     {
-      react: hooks.react,
+      react: { ...hooks.react, useSyncExternalStore: (_: unknown, read: () => unknown) => read() },
       "react/jsx-runtime": { jsx, jsxs: jsx },
       "expo-router": {
         useRouter: () => ({
@@ -94,6 +111,7 @@ function fixture({
         Platform: { OS: os },
         Pressable: "Pressable",
         ScrollView: "ScrollView",
+        Switch: "Switch",
         Text: "Text",
         TextInput: "TextInput",
         View: "View",
@@ -101,8 +119,7 @@ function fixture({
       },
       "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
       "@expo/vector-icons": { Ionicons: "Icon" },
-      "../../../components/BottomSheet": { BottomSheet: "BottomSheet" },
-      "../../../components/Button": { Button: "Button" },
+      "../../../components/RecordActions": { RecordActions: "RecordActions" },
       "../../../components/ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
       "../../../components/CountryPickerSheet": { CountryPickerSheet: "CountryPickerSheet" },
       "../../../components/OptionSheet": { OptionSheet: "OptionSheet" },
@@ -110,10 +127,65 @@ function fixture({
       "../../../components/SettingsScreen": { NavRow: "NavRow", ScreenHeader: "ScreenHeader" },
       "../../../components/Toast": {
         useToast: () => ({ push: (...args: any[]) => notices.push(args) }),
-        queuePendingToast: () => {},
       },
       "../../../lib/colors": require("../colors"),
-      "../../../lib/settled-customers": require("../settled-customers"),
+      "../../../lib/home-scope": {
+        useCustomerScope: customerScope,
+        belongsToOpenKaata: (owner: unknown) =>
+          JSON.stringify(owner) === JSON.stringify(customerScope()),
+      },
+      "../../../lib/edit-customer-first": {
+        readCustomerForEdit: (requestedVault: string, id: string) =>
+          known || dataRead
+            ? {
+                relationshipId: `r-${id}`,
+                name: `Ahmad ${requestedVault}`,
+                phone: "+93700123456",
+                note: storedNote,
+                defaultCurrency: override,
+                currencies: enabled,
+                kaataDefault: "AFN",
+                groups: "Family",
+                shared,
+                person: null,
+              }
+            : null,
+        findTwin: () => twin,
+      },
+      "../../../lib/edit-text": {
+        editText: (key: string, values?: { name?: string }) =>
+          values ? `${key}(${Object.values(values).join(", ")})` : key,
+      },
+      "../../../lib/first-frame": {
+        rememberPerson: (person: { id: string }) => remembered.push(person.id),
+      },
+      "../../../lib/hidden-shared-customers": {
+        readHiddenSharedCustomers: () => hidden,
+        subscribeHiddenSharedCustomers: () => () => {},
+      },
+      "../../../lib/home-memory": {
+        homePicture: {
+          read: () => ({ people: twin ? [twin] : [] }),
+          forget: () => routes.push("list is read again"),
+        },
+      },
+      "../../../lib/keep-same": require("../keep-same"),
+      "../../../lib/keep-settled-customers": {
+        readKeepSettledCustomers: () => keep,
+        setKeepSettledCustomer: async (
+          requestedVault: string,
+          id: string,
+          on: boolean,
+          session: { accountId: string },
+        ) => {
+          assert.deepEqual([requestedVault, session.accountId], [vault, account]);
+          if (keepResult.ok) {
+            if (on) keep.add(id);
+            else keep.delete(id);
+          }
+          return keepResult;
+        },
+      },
       "../../../lib/design-tokens": require("../design-tokens"),
       "../../../lib/contacts-sync": {
         splitName: (name: string) => {
@@ -139,21 +211,27 @@ function fixture({
           id: string,
           _currency: unknown,
           options?: { allCurrencies: boolean },
-        ) => ({
+        ) => {
+          dataRead = true;
+          return {
           id,
           name: `Ahmad ${vault}`,
           phone: "+93700123456",
           balance: 0,
-          currency_balances:
-            foreignTally && options?.allCurrencies
-              ? [{ currency: "USD", balance: 0, last_entry_at: 123 }]
-              : [],
-        }),
-        archivePerson: async (...args: any[]) => calls.push(args),
+          currency_balances: options?.allCurrencies ? tallies : [],
+          };
+        },
         updatePerson: async (...args: any[]) => {
           calls.push(args);
           if (saveGate) await saveGate.promise;
-          const expected = args[5];
+          const patch = args[1];
+          const expected = {
+            ...patch, vaultId: patch.scope.vaultId,
+            expectedDefaultCurrency: patch.defaultCurrency?.seen,
+            defaultCurrency: patch.defaultCurrency?.value,
+            note: patch.note?.value,
+            expectedNote: patch.note?.seen,
+          };
           if (
             !expected.shouldContinue() ||
             expected.vaultId !== vault ||
@@ -169,7 +247,11 @@ function fixture({
             override = expected.defaultCurrency;
           }
           if (expected.note !== undefined) {
-            if (expected.expectedNote !== storedNote) throw new CustomerNoteChangedError();
+            if (expected.expectedNote !== storedNote) return {
+              ok: false, reason: "conflict", conflicts: [{
+                field: "note", seen: expected.expectedNote, current: storedNote, proposed: expected.note,
+              }],
+            };
             storedNote = expected.note;
           }
           commits.push(args);
@@ -207,13 +289,31 @@ function fixture({
         rowDir: () => ({ flexDirection: locale === "en" ? "row" : "row-reverse" }),
       },
       "../../../lib/event-log": { RoleGateRejectionError, EventSigningUnavailableError },
-      "../../../lib/hawala-queue": { UnsentHawalaError: class extends Error {} },
       "../../../lib/quick-removal": {
-        removeEmptyPerson: async (id: string, scope: unknown, restored: () => void) => {
-          assert.deepEqual(scope, { vaultId: vault, accountId: account });
-          if (storedNote) return false;
-          emptied.push({ id, restored });
+        isSharedCustomer: () => shared,
+        needsQuestion: (people: any[]) =>
+          !shared && people.some((person) => person.currency_balances.length > 0),
+        reviewQuestion: (prompt: any) => ({
+          title: `ask ${prompt?.review.people[0].name}`,
+          description: "stays",
+          confirmLabel: "removeFromList",
+          cancelLabel: "keep",
+        }),
+        showInList: async (_vault: string, id: string) => {
+          shows.push(id);
+          hidden.delete(`r-${id}`);
           return true;
+        },
+        removeReviewed: async (people: any[], scope: unknown, options: { prompt?: any }) => {
+          assert.deepEqual(scope, customerScope());
+          if (removal === "problem") return { gone: [], left: ["customer"], problem: "why not" };
+          // A note is something written too. The function finds it, not the page.
+          if (!options.prompt && !shared && (tallies.length || storedNote || removal === "ask"))
+            return { gone: [], left: ["customer"], prompt: {
+              review: {people, scope, missing: []}, changed: false,
+            } };
+          removals.push({ ids: people.map((person) => person.id), scope, asked: !!options.prompt });
+          return { gone: people.map((person) => person.id), left: [] };
         },
       },
       "../../../lib/fonts": { fonts: {} },
@@ -223,7 +323,7 @@ function fixture({
         getCurrentDefaultCountryCode: () => "AF",
         inferCountryFromE164: () => "AF",
       },
-      "../../../lib/tokens": { icon: {}, radius: {}, TOUCH_MIN: 44 },
+      "../../../lib/tokens": { icon: {}, radius: {}, space: {}, typography: {}, TOUCH_MIN: 44 },
       "../../../lib/use-customer-groups": {
         useCustomerGroups: () => ({ groups: [], groupsByPerson: {} }),
       },
@@ -256,7 +356,12 @@ function fixture({
         node.type === "NavRow" && node.props.label === language.t("personEdit.currency.label"),
     )!;
   const picker = () => find("OptionSheet");
-  const save = () => find("Button");
+  const save = () => {
+    const { action } = find("EntrySaveBar").props;
+    return { props: action };
+  };
+  const bar = () => find("RecordActions").props;
+  const question = () => find("ConfirmDialog").props;
   const input = () =>
     nodes(hooks.tree).find(
       (node) =>
@@ -298,7 +403,19 @@ function fixture({
     hooks,
     reads,
     calls,
-    emptied,
+    removals,
+    shows,
+    remembered,
+    keep,
+    hidden,
+    bar,
+    question,
+    refuseKeep: (reason: string) => {
+      keepResult = { ok: false, reason };
+    },
+    removal: (next: typeof removal) => {
+      removal = next;
+    },
     commits,
     routes,
     notices,
@@ -351,6 +468,150 @@ function fixture({
   };
 }
 
+// The page is whole on its first frame, and nothing moves when the reads come in.
+async function checkFirstFrame() {
+  const layout = (tree: any) =>
+    nodes(tree)
+      .filter((node) => typeof node.type === "string")
+      .map((node) => `${node.type}:${node.props.testID ?? ""}:${node.props.value ?? ""}`);
+  {
+    const f = fixture({ known: true, note: "Collect after Friday", override: "USD" });
+    f.render();
+    const first = layout(f.hooks.tree);
+    assert.ok(!f.find("ScreenLoading"), "No grey page first");
+    assert.equal(f.input().props.value, "Ahmad");
+    assert.equal(f.noteInput().props.value, "Collect after Friday");
+    assert.equal(f.field().props.trailing, "USD");
+    assert.equal(f.find("ScreenHeader").props.title, "editCustomer");
+    assert.equal(f.bar().end.label, "removeFromList");
+    assert.equal(f.bar().end.disabled, false);
+    assert.equal(f.bar().place, "form");
+    assert.equal(f.save().props.disabled, true, "There is nothing to save yet");
+    assert.equal(
+      nodes(f.find("ScrollView")).includes(f.find("EntrySaveBar")),
+      false,
+      "Save stays at the bottom while the form scrolls",
+    );
+    await f.flush();
+    assert.deepEqual(layout(f.hooks.tree), first);
+    await f.flush();
+    assert.deepEqual(layout(f.hooks.tree), first);
+
+    // Typing and taking it back leaves nothing to save.
+    f.input().props.onChangeText("Ahmadi");
+    f.render();
+    assert.equal(f.save().props.disabled, false);
+    f.input().props.onChangeText("Ahmad");
+    f.render();
+    assert.equal(f.save().props.disabled, true);
+
+    // The switch is part of the form: it is kept with Save, not before.
+    const flip = () => f.find("Switch");
+    assert.equal(flip().props.value, false);
+    flip().props.onValueChange(true);
+    f.render();
+    assert.equal(flip().props.value, true);
+    assert.equal(f.keep.size, 0);
+    assert.equal(f.save().props.disabled, false);
+    await f.save().props.onPress();
+    assert.deepEqual([...f.keep], ["customer"]);
+    assert.equal(f.calls.length, 0, "Nothing else about the customer is written");
+    assert.deepEqual(f.routes, ["back"]);
+    f.hooks.unmount();
+  }
+  {
+    const f = fixture({ known: true });
+    f.render();
+    await f.flush();
+    f.refuseKeep("forbidden");
+    f.find("Switch").props.onValueChange(true);
+    f.input().props.onChangeText("Ahmadi");
+    f.render();
+    await f.save().props.onPress();
+    f.render();
+    assert.equal(f.calls.length, 0, "Nothing is saved by halves");
+    assert.deepEqual(f.routes, []);
+    assert.ok(words(f.hooks.tree).includes(f.language.t("entry.roleDenied")));
+    assert.ok(f.find("Switch").props.value, "What was chosen stays");
+    f.hooks.unmount();
+  }
+  {
+    // Shared: the page says why there is no Remove, and hides instead. No question.
+    const f = fixture({ known: true, shared: true, foreignTally: true });
+    f.render();
+    const first = layout(f.hooks.tree);
+    assert.ok(words(f.hooks.tree).includes("whyShared(Ahmad vault)"));
+    assert.equal(f.bar().end.label, "hide");
+    assert.equal(f.bar().end.icon, "eye-off-outline");
+    await f.flush();
+    assert.deepEqual(layout(f.hooks.tree), first);
+    f.bar().end.onPress();
+    await f.flush();
+    assert.equal(f.question().visible, false);
+    assert.equal(f.removals.length, 1);
+    f.hooks.unmount();
+  }
+  {
+    const f = fixture({ known: true, shared: true });
+    f.hidden.add("r-customer");
+    f.render();
+    assert.equal(f.bar().end.label, "showAgain");
+    assert.ok(!f.find("Switch"), "Hidden and kept in the list can't be said together");
+    f.bar().end.onPress();
+    await f.flush();
+    assert.deepEqual(f.shows, ["customer"]);
+    assert.equal(f.bar().end.label, "hide");
+    assert.deepEqual(f.routes, [], "The page stays open");
+    f.hooks.unmount();
+  }
+  {
+    // Entered twice: one line that opens the other one.
+    const f = fixture({ known: true, twin: { id: "other", name: "Ahmad vault" } });
+    f.render();
+    assert.ok(words(f.hooks.tree).includes("twice(Ahmad vault)"));
+    const other = nodes(f.hooks.tree).find((node) => node.props.testID === "edit-customer-twin")!;
+    assert.equal(words(other), "openPerson(Ahmad vault)");
+    other.props.onPress();
+    assert.deepEqual(f.remembered, ["other"]);
+    assert.deepEqual(f.routes, [{ pathname: "/person/[id]", params: { id: "other" } }]);
+    f.hooks.unmount();
+    const alone = fixture({ known: true });
+    alone.render();
+    assert.ok(!words(alone.hooks.tree).includes("twice"));
+    alone.hooks.unmount();
+  }
+  for (const problem of ["problem", "role"] as const) {
+    const f = fixture({ known: true });
+    f.render();
+    await f.flush();
+    if (problem === "role") f.change("role");
+    else f.removal("problem");
+    f.bar().end.onPress();
+    await f.flush();
+    assert.deepEqual([f.removals, f.routes], [[], []]);
+    if (problem === "role") assert.equal(f.bar().end.disabled, true);
+    else assert.ok(words(f.find("EntrySaveBar").props.children).includes("why not"));
+    f.hooks.unmount();
+  }
+  {
+    // A tally came in between: the function says no, and the page asks.
+    const f = fixture({ known: true });
+    f.render();
+    await f.flush();
+    f.removal("ask");
+    f.bar().end.onPress();
+    await f.flush();
+    assert.equal(f.question().visible, true);
+    f.question().onConfirm();
+    await f.flush();
+    assert.equal(f.removals[0].asked, true);
+    f.hooks.unmount();
+  }
+  console.log(
+    "PASS edit customer: complete first frame, Save only for a change, the switch, remove, hide and show again, asked late, added twice, refusals",
+  );
+}
+
 async function main() {
   for (const [foreignTally, note] of [
     [false, ""],
@@ -359,30 +620,40 @@ async function main() {
   ] as const) {
     const f = fixture({ foreignTally, note });
     await f.ready();
-    const label = f.language.t("common.remove.named", { name: "Ahmad vault" });
-    const remove = nodes(f.hooks.tree).find(
-      (node) => node.type === "Pressable" && words(node).includes(label),
-    )!;
+    assert.equal(f.bar().end.label, "removeFromList");
+    assert.equal(f.bar().end.icon, "archive-outline");
+    assert.ok(!f.bar().end.red, "It can be brought back, so it isn't red");
     assert.equal(f.find("ConfirmDialog").props.visible, false);
-    remove.props.onPress();
+    f.bar().end.onPress();
+    f.bar().end.onPress();
     await f.flush();
     // Only a contact without any history goes without a question.
     const asked = foreignTally || !!note;
     assert.equal(f.find("ConfirmDialog").props.visible, asked);
     assert.equal(f.calls.length, 0);
-    assert.equal(f.emptied.length, asked ? 0 : 1);
-    assert.deepEqual(f.routes, asked ? [] : ["/"]);
+    assert.equal(f.removals.length, asked ? 0 : 1, "Two taps remove once");
     if (asked) {
-      f.find("ConfirmDialog").props.onConfirm();
+      assert.deepEqual(f.routes, []);
+      assert.equal(f.question().title, "ask Ahmad vault");
+      assert.equal(f.question().guarded, true);
+      assert.ok(!f.question().destructive);
+      f.question().onCancel();
+      f.render();
+      assert.equal(f.question().visible, false);
+      assert.equal(f.question().title, "ask Ahmad vault", "The words stay while it closes");
+      f.bar().end.onPress();
       await f.flush();
-      assert.equal(f.calls.length, 1);
-      assert.deepEqual(f.routes, ["/"]);
-    } else {
-      f.emptied[0].restored();
-      assert.deepEqual(f.routes.at(-1), { pathname: "/person/[id]", params: { id: "customer" } });
+      f.question().onConfirm();
+      await f.flush();
     }
+    assert.deepEqual(
+      f.removals.map(({ ids, asked: answered }) => [ids, answered]),
+      [[["customer"], asked]],
+    );
+    assert.deepEqual(f.routes, ["list is read again", "/"]);
     f.hooks.unmount();
   }
+  await checkFirstFrame();
   for (const locale of ["en", "fa", "ps"] as const)
     for (const os of ["ios", "android"] as const) {
       const f = fixture({ locale, os, note: "Collect after Friday" });
@@ -392,7 +663,7 @@ async function main() {
       f.render();
       await f.save().props.onPress();
       assert.equal(f.storedNote, "Call their son first\nAfter 4 PM");
-      assert.equal(f.commits[0][5].expectedNote, "Collect after Friday");
+      assert.equal(f.commits[0][1].note?.seen, "Collect after Friday");
       f.hooks.unmount();
     }
   {
@@ -404,8 +675,8 @@ async function main() {
     f.render();
     await f.save().props.onPress();
     assert.equal(f.storedNote, "Fresh instructions");
-    assert.equal(f.commits[0][5].note, undefined);
-    assert.equal(f.commits[0][5].expectedNote, undefined);
+    assert.equal(f.commits[0][1].note, undefined);
+    assert.equal(f.commits[0][1].note?.seen, undefined);
     f.hooks.unmount();
   }
   {
@@ -415,12 +686,13 @@ async function main() {
     f.render();
     await f.save().props.onPress();
     assert.equal(f.storedNote, null, "An explicit empty edit clears a saved note");
-    assert.equal(f.commits[0][5].expectedNote, "Existing staff note");
+    assert.equal(f.commits[0][1].note?.seen, "Existing staff note");
     f.hooks.unmount();
   }
   {
     const f = fixture({ note: "Original" });
     await f.ready();
+    f.input().props.onChangeText("Typed");
     f.noteInput().props.onChangeText("My draft");
     f.render();
     f.change("blur");
@@ -432,7 +704,26 @@ async function main() {
     assert.equal(f.commits.length, 0, "Conflicting instructions are not silently overwritten");
     assert.equal(f.storedNote, "Fresh remote instructions");
     f.render();
-    assert.ok(words(f.hooks.tree).includes(f.language.t("customerNote.changed")));
+    const conflict = nodes(f.hooks.tree).find(n => n.type === "ConfirmDialog" && n.props.visible)!;
+    assert.match(conflict.props.description, /Fresh remote instructions/);
+    assert.match(conflict.props.description, /My draft/);
+    conflict.props.onDismiss();
+    f.render();
+    assert.equal(f.noteInput().props.value, "Fresh remote instructions");
+    assert.equal(f.input().props.value, "Typed");
+    f.noteInput().props.onChangeText("My second draft");
+    f.remoteNote("Changed again");
+    f.render();
+    await f.save().props.onPress();
+    f.render();
+    const again = nodes(f.hooks.tree).find(n => n.type === "ConfirmDialog" && n.props.visible)!;
+    assert.equal(again.props.cancelLabel, "useMine");
+    again.props.onCancel();
+    f.render();
+    assert.equal(f.noteInput().props.value, "My second draft");
+    await f.save().props.onPress();
+    assert.equal(f.storedNote, "My second draft");
+    assert.equal(f.commits[0][1].note.seen, "Changed again");
     f.hooks.unmount();
   }
   {
@@ -518,10 +809,10 @@ async function main() {
       f.render();
       await f.save().props.onPress();
       assert.equal(f.commits.length, 1);
-      assert.equal(f.commits[0][1], "Nadia");
-      assert.equal(f.commits[0][5].defaultCurrency, "USD");
-      assert.equal(f.commits[0][5].expectedDefaultCurrency, null);
-      assert.equal(f.commits[0][5].vaultId, "vault");
+      assert.equal(f.commits[0][1].name.value, "Nadia vault");
+      assert.equal(f.commits[0][1].defaultCurrency.value, "USD");
+      assert.equal(f.commits[0][1].defaultCurrency.seen, null);
+      assert.equal(f.commits[0][1].scope.vaultId, "vault");
       assert.equal(f.stored, "USD");
       assert.deepEqual(f.routes, ["back"]);
       f.hooks.unmount();
@@ -537,8 +828,8 @@ async function main() {
     assert.equal(f.stored, "USD");
     f.choose("kaata-default");
     await f.save().props.onPress();
-    assert.equal(f.commits[0][5].defaultCurrency, null);
-    assert.equal(f.commits[0][5].expectedDefaultCurrency, "USD");
+    assert.equal(f.commits[0][1].defaultCurrency.value, null);
+    assert.equal(f.commits[0][1].defaultCurrency.seen, "USD");
     assert.equal(f.stored, null);
     f.hooks.unmount();
     cases++;
@@ -579,11 +870,11 @@ async function main() {
     f.render();
     await f.save().props.onPress();
     assert.equal(
-      "defaultCurrency" in f.commits[0][5],
+      "defaultCurrency" in f.commits[0][1],
       false,
       "unrelated Save leaves a dormant preference and its timestamp untouched",
     );
-    assert.equal("expectedDefaultCurrency" in f.commits[0][5], false);
+    assert.equal("expectedDefaultCurrency" in f.commits[0][1], false);
     assert.equal(f.stored, override);
     f.hooks.unmount();
     cases++;
@@ -620,7 +911,7 @@ async function main() {
     assert.equal(f.save().props.disabled, true);
     gate.resolve();
     await pending;
-    assert.equal(f.commits[0][5].defaultCurrency, "USD");
+    assert.equal(f.commits[0][1].defaultCurrency.value, "USD");
     f.hooks.unmount();
     cases++;
   }
@@ -717,12 +1008,12 @@ async function main() {
       },
     };
     f.runFocusTimers();
-    assert.equal(firstNameFocuses, 1);
+    assert.equal(firstNameFocuses, 0, "The keyboard doesn't cover what can be done here");
     f.change("blur");
     f.refocus();
     await f.flush();
     f.runFocusTimers();
-    assert.equal(firstNameFocuses, 1, "returning from Groups does not reopen the name keyboard");
+    assert.equal(firstNameFocuses, 0, "returning from Groups does not open the keyboard either");
     assert.equal(
       f.field().props.trailing,
       "EUR",

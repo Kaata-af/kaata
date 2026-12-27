@@ -42,7 +42,12 @@ const { PersonRow } = compileUI(
     "../lib/multi-currency-view": require("../multi-currency-view"),
     "../lib/settled-customers": require("../settled-customers"),
     "../lib/tabs/link-status": require("../tabs/link-status"),
-    "../lib/direction": { useIsRTL: () => rowRTL, rowDir: () => ({}), textDir: () => ({}) },
+    "../lib/direction": {
+      ltrIsolate: String,
+      useIsRTL: () => rowRTL,
+      rowDir: () => ({}),
+      textDir: () => ({}),
+    },
     "../lib/fonts": { fonts: {} },
     "../lib/format": { formatAmount: String, formatRelative: () => "recent" },
     "../lib/i18n": { t: (key: string) => key },

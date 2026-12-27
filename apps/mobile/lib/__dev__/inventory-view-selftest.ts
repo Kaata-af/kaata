@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { inventoryView, stockSource, type Product } from "../inventory-model";
+import { stockMovementSource } from "../ledger-source";
 import type { BookTransaction } from "../transaction-model";
 import {
   parsePrice,
@@ -85,6 +86,7 @@ const sale: BookTransaction = {
   deleted: false,
   stock: [line],
   bill: {
+    number: "24",
     customer: "Buyer",
     items: [{ name: tea.name, ...line }],
     discount_minor: 0,
@@ -93,6 +95,20 @@ const sale: BookTransaction = {
 };
 const view = (transaction: BookTransaction) => inventoryView([tea], [transaction]);
 assert.equal(view(sale).movements.find((m) => m.kind === "sale")?.bill, true);
+assert.deepEqual(stockMovementSource(view(sale).movements[0]), {
+  kind: "bill", id: sale.id, number: "24",
+});
+assert.deepEqual(stockMovementSource(view({ ...sale, kind: "purchase", bill: undefined }).movements[0]), {
+  kind: "transaction", id: sale.id, transactionKind: "purchase",
+});
+const tally = inventoryView([tea, {
+  kind: "shared", id: "shared-tally", mutation_id: "saved", revision: 1, status: "saved",
+  stock: [line], direction: "out", voided: false, date: sale.date,
+}], []);
+assert.deepEqual(stockMovementSource(tally.movements[0]), {
+  kind: "customer-entry", id: "shared-tally", entryKind: "shared",
+});
+assert.equal(stockMovementSource(tally.movements[1]), null);
 const historical = inventoryView(
   [{ ...tea, price_minor: 800 }],
   [{ ...sale, currency: "USD" }],
@@ -178,6 +194,9 @@ for (const pending of [
     8500,
     "A deferred cancellation cannot return stock early",
   );
+  assert.deepEqual(stockMovementSource(view({ ...correction, deleted: true }).movements[0]), {
+    kind: "bill", id: sale.id, number: "24",
+  });
   assert.equal(
     view({ ...correction, server: { ...sale, deleted: true } }).products[0].on_hand_milli,
     10000,

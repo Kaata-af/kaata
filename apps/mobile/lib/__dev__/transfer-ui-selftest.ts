@@ -1,8 +1,19 @@
 import assert from "node:assert/strict";
 import { ltrIsolate } from "../bidi";
-import { formatMoneyAmount } from "../money";
+import { editCopy } from "../edit-copy";
+import { formatMinorAmount, formatMoneyAmount } from "../money";
+import type { PeerFact } from "../record-view";
 import { transferCopy } from "../transfer-copy";
-import type { TransferAccount, TransferDraft } from "../transfer-model";
+import {
+  plainTransferNote,
+  readTransferFill,
+  transferAgain,
+  transferParams,
+  type TransferParams,
+} from "../transfer-fill";
+import { transferNote, type TransferAccount, type TransferDraft } from "../transfer-model";
+import type { Entry } from "../types";
+import { moneyBackFixture } from "./money-back-fixture";
 import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
 class TransferError extends Error {
@@ -15,6 +26,9 @@ function fixture(
   locale: TransferDraft["locale"] = "en",
   currencies = ["AFN", "USD", "XAU"],
   conversion = false,
+  params: TransferParams = conversion
+    ? { convert: "a", currency: "USD" }
+    : { from: "a", currency: "USD" },
 ) {
   const hooks = uiHooks();
   const copy = transferCopy[locale];
@@ -23,6 +37,7 @@ function fixture(
     canCreate: true,
     canAddPerson: true,
     routes: [] as unknown[],
+    dismissed: [] as unknown[],
     pending: false,
     warning: false,
     accounts: [
@@ -43,9 +58,12 @@ function fixture(
     "expo-router": {
       Redirect: "Redirect",
       Stack: { Screen: "StackScreen" },
-      useRouter: () => ({ back: () => back++, push: (route: unknown) => state.routes.push(route) }),
-      useLocalSearchParams: () =>
-        conversion ? { convert: "a", currency: "USD" } : { from: "a", currency: "USD" },
+      useRouter: () => ({
+        back: () => back++,
+        push: (route: unknown) => state.routes.push(route),
+        dismissTo: (route: unknown) => state.dismissed.push(route),
+      }),
+      useLocalSearchParams: () => params,
       useFocusEffect: (fn: () => void | (() => void)) => hooks.react.useEffect(fn, [fn]),
     },
     "@expo/vector-icons": { Ionicons: "Ionicons" },
@@ -71,12 +89,16 @@ function fixture(
     "../components/CurrencySelector": { CurrencySelector: "Currency" },
     "../components/EmptyState": { EmptyState: "Empty" },
     "../components/FormField": { FormField: "Input" },
+    "../components/useFieldProblem": compileUI("../../components/useFieldProblem", { react: hooks.react }),
+    "../components/useMoneyBack": moneyBackFixture(hooks).module,
     "../components/SettingsScreen": { ScreenHeader: "Header" },
     "../components/Toast": { useToast: () => ({ push: (m: string) => messages.push(m) }) },
     "../lib/auth": { captureCurrentSession: async () => ({ accountId: state.account }) },
     "../lib/calendar": { useCalendar: () => "gregory" },
     "../lib/colors": require("../colors"),
     "../lib/currency": {
+      getCurrencyLabel: (code: string) =>
+        require("../currency-catalog").getCurrencyUnitForLocale(code, locale),
       hasCurrencyChoice: (value: string, options: string[]) =>
         options.some((code) => code !== value),
       getEnabledCurrencies: async () => currencies,
@@ -116,7 +138,9 @@ function fixture(
     "../lib/receipt-method": require("../receipt-method"),
     "../lib/search": require("../search"),
     "../lib/tokens": { space: {}, radius: {}, typography: {}, TOUCH_MIN: 44 },
+    "../lib/from-to": require("../from-to"),
     "../lib/transfer-copy": { transferCopy },
+    "../lib/transfer-fill": require("../transfer-fill"),
     "../lib/use-vault-role": { useActiveVaultWriteCaps: () => ({ ...state, resolved: true }) },
     "../lib/transfer-model": require("../transfer-model"),
     "../lib/transfers": {
@@ -214,82 +238,341 @@ function fixture(
   };
 }
 
-async function peerDetails() {
-  const hooks = uiHooks();
-  let account = "owner",
-    limited = false;
-  let refresh = () => {};
-  let access = () => {};
-  let identity = () => {};
-  let gate: ReturnType<typeof deferred<void>> | undefined;
-  const Peer = compileUI("../../components/TransferPeerDetails", {
-    react: hooks.react,
-    "react/jsx-runtime": { jsx, jsxs: jsx },
-    "expo-router": {
-      useFocusEffect: (fn: () => void | (() => void)) => hooks.react.useEffect(fn, [fn]),
-    },
-    "react-native": { Text: "Text", View: "View", StyleSheet: { create: (s: unknown) => s } },
-    "../lib/auth": { captureCurrentSession: async () => ({ accountId: account }) },
-    "../lib/colors": require("../colors"),
-    "../lib/db-tx": {
-      getAccountIdSync: () => account,
-      getActiveVaultIdSyncMaybe: () => "book",
-      isLimitedVault: () => limited,
-      onAccountIdentityChanged: (f: () => void) => {
-        identity = f;
-        return () => {};
+/** The other customer of an opened transfer. Who may see it, and when it is read,
+ * is decided in lib/entry-facts.ts, before the row is drawn. */
+function peerDetails() {
+  for (const locale of ["en", "fa", "ps"] as const) {
+    const { TransferPeerDetails } = compileUI("../../components/TransferPeerDetails", {
+      "react/jsx-runtime": { jsx, jsxs: jsx },
+      "react-native": { Text: "Text", StyleSheet: { create: (s: unknown) => s } },
+      "../lib/colors": require("../colors"),
+      "../lib/currency": { getCurrencyLabel: (code: string) => code },
+      "../lib/direction": {
+        bidiIsolate: String,
+        ltrIsolate: String,
+        textDir: () => ({}),
+        useIsRTL: () => locale !== "en",
       },
-      onLimitedAccessChanged: (f: () => void) => {
-        access = f;
-        return () => {};
-      },
-    },
-    "../lib/direction": {
-      bidiIsolate: String,
-      ltrIsolate: String,
-      textDir: () => ({}),
-      useIsRTL: () => true,
-    },
-    "../lib/format": { formatAmount: formatMoneyAmount },
-    "../lib/i18n": { getLocale: () => "fa" },
-    "../lib/ledger-events": {
-      useLedgerRefresh: (_: string, f: () => void) => {
-        refresh = f;
-      },
-    },
-    "../lib/tokens": { space: {}, typography: {} },
-    "../lib/transfer-copy": { transferCopy },
-    "../lib/transfers": {
-      readTransferPeer: async (_: unknown, vault: string, id: string) => {
-        assert.equal(vault, "book");
-        assert.equal(id, "leg");
-        await gate?.promise;
-        return { name: "Maryam", side: "to", amount: 1234.5, currency: "AFN" };
-      },
-    },
-  }).TransferPeerDetails;
-  const render = () => hooks.render(() => Peer({ vault: "book", account: "owner", id: "leg" }));
-  render();
-  await settleUI();
-  const loaded = JSON.stringify(render());
-  assert.ok(loaded.includes("Maryam") && loaded.includes("1,234.50 AFN"));
-  assert.ok(loaded.includes(transferCopy.fa.to) && loaded.includes(transferCopy.fa.reverseHint));
-  gate = deferred<void>();
-  refresh();
-  await settleUI();
-  limited = true;
-  access();
-  gate.resolve();
-  await settleUI();
-  assert.equal(render(), null, "A late result cannot outlive full access");
-  limited = false;
-  access();
-  await settleUI();
-  assert.ok(JSON.stringify(render()).includes("Maryam"));
-  account = "replacement";
-  identity();
-  assert.equal(render(), null);
-  hooks.unmount();
+      "../lib/i18n": { getLocale: () => locale },
+      "../lib/money": { formatMinorAmount },
+      "../lib/tokens": { space: {}, typography: {} },
+      "../lib/transfer-copy": { transferCopy },
+    });
+    for (const side of ["from", "to"] as const) {
+      const line = TransferPeerDetails({
+        peer: { personId: "b", name: "Maryam", minor: 123_450, currency: "AFN", same: false },
+        side,
+      });
+      assert.equal(
+        [line.props.children].flat(Infinity).join(""),
+        `${transferCopy[locale][side]} · Maryam · 1,234.50 AFN`,
+      );
+    }
+  }
+}
+
+function checkTexts() {
+  // These stand in saved notes, on phones and in backups. They never change.
+  assert.deepEqual(
+    (["en", "fa", "ps"] as const).map((locale) => {
+      const copy = transferCopy[locale];
+      return [copy.transferOut, copy.transferIn, copy.convertFrom, copy.convertTo];
+    }),
+    [
+      ["Transfer out", "Transfer in", "Original currency", "Replacement currency"],
+      ["انتقال از حساب", "انتقال به حساب", "واحد پول اصلی", "واحد پول جدید"],
+      ["له حسابه لېږد", "حساب ته لېږد", "اصلي اسعار", "نوي اسعار"],
+    ],
+  );
+  for (const locale of ["en", "fa", "ps"] as const) {
+    const copy: Record<string, string> = transferCopy[locale];
+    assert.deepEqual(Object.keys(copy).sort(), Object.keys(transferCopy.en).sort(), locale);
+    // The way to undo is named with the word on its button.
+    assert.ok(copy.reverseHint.includes(editCopy[locale].undoTransfer), locale);
+    for (const [key, text] of Object.entries(copy)) {
+      assert.equal(text, text.trim(), `${locale}, ${key}`);
+      assert.doesNotMatch(text, /[—–]| {2}|\.\.\./, `${locale}, ${key}`);
+      if (locale !== "en") assert.doesNotMatch(text, /[,;?]/, `${locale}, ${key}`);
+    }
+  }
+}
+
+const day = new Date(2026, 10, 3, 9, 30).getTime();
+const tally = (more: Partial<Entry>) =>
+  ({
+    id: "leg",
+    type: "debt",
+    amount_afn: 1_250.5,
+    currency: "AFN",
+    note: null,
+    created_at: day,
+    transfer_id: "paired",
+    transfer_side: "from",
+    ...more,
+  }) as Entry;
+const maryam: PeerFact = {
+  personId: "b",
+  name: "Maryam",
+  minor: 125_050,
+  currency: "AFN",
+  same: false,
+};
+
+/** What the two buttons of an opened transfer put into the page. */
+function checkAgain() {
+  const again = (entry: Entry, peer: PeerFact) => transferAgain(entry, peer, "a", "recordAgain");
+  const turned = (entry: Entry, peer: PeerFact) => transferAgain(entry, peer, "a", "newTransfer");
+  const one = { amount: "1250.5", currency: "AFN", returnTo: "a" };
+
+  assert.deepEqual(again(tally({}), maryam), { from: "a", to: "b", ...one, date: String(day) });
+  assert.deepEqual(
+    again(tally({ transfer_side: "to", type: "payment" }), maryam),
+    { from: "b", to: "a", ...one, date: String(day) },
+    "From the other customer's page it is the same transfer",
+  );
+  // The way back, today.
+  assert.deepEqual(turned(tally({}), maryam), { from: "b", to: "a", ...one });
+  assert.deepEqual(turned(tally({ transfer_side: "to" }), maryam), { from: "a", to: "b", ...one });
+
+  // Two currencies: every amount keeps its own.
+  const dollars: PeerFact = { ...maryam, minor: 1_825, currency: "USD" };
+  assert.deepEqual(again(tally({}), dollars), {
+    from: "a",
+    to: "b",
+    amount: "1250.5",
+    currency: "AFN",
+    toAmount: "18.25",
+    toCurrency: "USD",
+    date: String(day),
+    returnTo: "a",
+  });
+  assert.deepEqual(turned(tally({}), dollars), {
+    from: "b",
+    to: "a",
+    amount: "18.25",
+    currency: "USD",
+    toAmount: "1250.5",
+    toCurrency: "AFN",
+    returnTo: "a",
+  });
+
+  // One customer whose balance changed its currency starts at what it was before.
+  const own: PeerFact = { ...dollars, personId: "a", name: "Ahmad", same: true };
+  const converted = { convert: "a", date: String(day), returnTo: "a" };
+  const outOf = { amount: "1250.5", currency: "AFN", toAmount: "18.25", toCurrency: "USD" };
+  const into = { amount: "18.25", currency: "USD", toAmount: "1250.5", toCurrency: "AFN" };
+  assert.deepEqual(again(tally({}), { ...own, first: false }), { ...converted, ...outOf });
+  assert.deepEqual(again(tally({}), { ...own, first: true }), { ...converted, ...into });
+  assert.deepEqual(again(tally({}), own), { ...converted, ...outOf });
+  assert.deepEqual(again(tally({ transfer_side: "to" }), own), { ...converted, ...into });
+
+  // Only what the person wrote comes along, never the label and number in front.
+  for (const locale of ["en", "fa", "ps"] as const) {
+    for (const exchangeSource of [undefined, "from", "to"] as const) {
+      for (const side of ["from", "to"] as const) {
+        for (const text of ["", "remittance · part 2\nsecond line"]) {
+          const stored = transferNote(
+            "0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9",
+            side,
+            text,
+            locale,
+            exchangeSource,
+          );
+          assert.notEqual(stored, text);
+          assert.equal(plainTransferNote(stored), text, stored);
+        }
+      }
+    }
+  }
+  assert.equal(plainTransferNote("  Transfer out of the shop "), "Transfer out of the shop");
+  assert.equal(plainTransferNote("Transfer out #12"), "Transfer out #12");
+  assert.equal(plainTransferNote(null), "");
+
+  // A link that carries less, or nonsense, never invents an amount or a currency.
+  const empty = { currency: "", text: "" };
+  assert.deepEqual(readTransferFill({ from: "a", currency: "USD" }), {
+    conversion: false,
+    from: { id: "a", ...empty },
+    to: { id: "", ...empty },
+    note: "",
+    day: null,
+  });
+  assert.deepEqual(readTransferFill({ from: "a", to: "b", amount: "5" }).from, {
+    id: "a",
+    ...empty,
+  });
+  assert.deepEqual(
+    readTransferFill({ from: "a", to: "a", amount: "5", currency: "AFN" }).to,
+    { id: "", currency: "AFN", text: "", currencyChosen: true },
+    "Never the same customer on both sides",
+  );
+  for (const amount of ["-5", "0", "1.234", "abc", "", "1e5"])
+    assert.equal(readTransferFill({ from: "a", amount, currency: "AFN" }).from.text, "", amount);
+  for (const date of ["", "abc", "-1", "1.5", "99999999999999999"])
+    assert.equal(readTransferFill({ from: "a", date }).day, null, date);
+  // A round trip through the route keeps the exact amount, up to the largest there is.
+  const large = transferParams(
+    { personId: "a", minor: 999_999_999_999, currency: "AFN" },
+    { personId: "b", minor: 1, currency: "USD" },
+  );
+  assert.deepEqual([large.amount, large.toAmount], ["9999999999.99", "0.01"]);
+  assert.equal(readTransferFill(large).from.text, "9999999999.99");
+  assert.equal(readTransferFill(large).to.text, "0.01");
+}
+
+async function checkFilled() {
+  const amounts = (f: ReturnType<typeof fixture>) =>
+    ["transfer-from-amount", "transfer-to-amount"].map((testID) => f.id(testID)?.value);
+  const people = (f: ReturnType<typeof fixture>) =>
+    ["transfer-from", "transfer-to"].map(
+      (testID) => f.id(testID)!.accessibilityValue?.text.split(" · ")[0],
+    );
+  const note = "Transfer out #0A1B2C3D4E5F · remittance";
+
+  for (const locale of ["en", "fa", "ps"] as const) {
+    // Record again: everything stands there, and nothing is written before Review.
+    const f = fixture(
+      locale,
+      undefined,
+      false,
+      transferAgain(tally({ note }), maryam, "a", "recordAgain"),
+    );
+    await f.ready();
+    assert.deepEqual(people(f), ["Ahmad", "Maryam"]);
+    assert.deepEqual(amounts(f), ["1250.5", undefined]);
+    assert.deepEqual([f.get("Currency").value, f.get("Currency", 1).value], ["AFN", "AFN"]);
+    assert.equal(f.get("Input", 1).value, "remittance");
+    assert.ok(f.text().includes(new Date(day).toDateString()));
+    await f.reload();
+    assert.deepEqual(amounts(f), ["1250.5", undefined], "Reading again changes nothing");
+    await f.review();
+    assert.deepEqual(f.state.dismissed, []);
+    f.gate.resolve();
+    await f.get("Button").onPress();
+    const { occurredAtMs, ...draft } = f.commits[0].draft;
+    assert.equal(new Date(occurredAtMs).toDateString(), new Date(day).toDateString());
+    assert.deepEqual(draft, {
+      locale,
+      fromId: "a",
+      toId: "b",
+      fromAmount: 1_250.5,
+      toAmount: 1_250.5,
+      fromCurrency: "AFN",
+      toCurrency: "AFN",
+      note: "remittance",
+    });
+    assert.deepEqual(f.state.dismissed, [{ pathname: "/person/[id]", params: { id: "a" } }]);
+    f.hooks.unmount();
+  }
+
+  // New transfer: from the other customer back, in two currencies, today.
+  const dollars: PeerFact = { ...maryam, minor: 1_825, currency: "USD" };
+  const back = fixture(
+    "en",
+    undefined,
+    false,
+    transferAgain(tally({}), dollars, "a", "newTransfer"),
+  );
+  await back.ready();
+  assert.deepEqual(people(back), ["Maryam", "Ahmad"]);
+  assert.deepEqual(amounts(back), ["18.25", "1250.5"]);
+  assert.ok(back.text().includes(new Date().toDateString()));
+  // It is a draft like any other: every value can be changed.
+  back.id("transfer-to")!.onPress();
+  back.render();
+  const list = back.get("List");
+  assert.deepEqual(
+    list.data.map((item: TransferAccount) => item.id),
+    ["a", "c"],
+  );
+  list.renderItem({ item: list.data[1] }).props.onPress();
+  back.render();
+  assert.deepEqual(people(back), ["Maryam", "Sara"]);
+  assert.deepEqual(amounts(back), ["18.25", "1250.5"], "Another customer keeps the amounts");
+  back.get("Currency", 1).onChange("XAU");
+  back.render();
+  assert.deepEqual(amounts(back), ["18.25", ""], "Another currency never keeps an amount");
+  await back.get("Button").onPress();
+  back.render();
+  assert.equal(back.id("transfer-to-amount")!.error, "entry.invalidAmount");
+  back.id("transfer-to-amount")!.onChangeText("2");
+  back.render();
+  await back.review();
+  back.get("Header").onBack();
+  back.render();
+  assert.deepEqual(amounts(back), ["18.25", "2"]);
+  back.get("Header").onBack();
+  back.render();
+  assert.equal(back.get("ConfirmDialog").emphasizeCancel, true);
+  back.get("ConfirmDialog").onCancel();
+  back.render();
+  assert.deepEqual(amounts(back), ["18.25", "2"]);
+  back.hooks.unmount();
+
+  // One balance changed to another currency.
+  const convert = fixture(
+    "en",
+    ["AFN", "USD"],
+    true,
+    transferAgain(
+      tally({}),
+      { ...dollars, personId: "a", name: "Ahmad", same: true, first: true },
+      "a",
+      "recordAgain",
+    ),
+  );
+  convert.state.accounts = [{ id: "a", name: "Ahmad", balances: { USD: 40 } }];
+  await convert.ready();
+  assert.equal(convert.get("Header").title, convert.copy.convert);
+  assert.deepEqual(
+    [convert.get("Currency").value, convert.get("Currency", 1).value],
+    ["USD", "AFN"],
+  );
+  assert.deepEqual(amounts(convert), ["18.25", "1250.5"]);
+  await convert.review();
+  convert.hooks.unmount();
+
+  // Without an amount in the link, a conversion still starts in two currencies.
+  const plain = fixture("en", ["AFN", "USD"], true);
+  await plain.ready();
+  assert.deepEqual([plain.get("Currency").value, plain.get("Currency", 1).value], ["USD", "AFN"]);
+  plain.hooks.unmount();
+
+  // The currency was switched off since: the amount keeps it, and can't be saved so.
+  const off = fixture(
+    "en",
+    ["USD", "XAU"],
+    false,
+    transferAgain(tally({}), maryam, "a", "recordAgain"),
+  );
+  await off.ready();
+  assert.deepEqual(amounts(off), ["1250.5", undefined]);
+  assert.equal(off.get("Currency").value, "AFN");
+  assert.ok(off.id("transfer-from-amount")!.label.includes("AFN"));
+  assert.ok(off.text().includes("entry.currency.disabled"));
+  assert.equal(off.get("Button").disabled, true);
+  off.get("Currency").onChange("USD");
+  off.render();
+  off.get("Currency", 1).onChange("USD");
+  off.render();
+  assert.deepEqual(amounts(off), ["", undefined]);
+  off.enter("7");
+  assert.equal(off.get("Button").disabled, false);
+  off.hooks.unmount();
+
+  // The other customer is shared by now, or gone: it says so and picks nobody else.
+  const gone = fixture(
+    "en",
+    undefined,
+    false,
+    transferAgain(tally({}), maryam, "a", "recordAgain"),
+  );
+  gone.state.accounts.splice(1, 1);
+  await gone.ready();
+  assert.deepEqual(people(gone), ["Ahmad", undefined]);
+  assert.ok(gone.text().includes(gone.copy.shared));
+  assert.equal(gone.get("Button").disabled, true);
+  gone.hooks.unmount();
 }
 
 async function main() {
@@ -331,7 +614,10 @@ async function main() {
   await metals.ready();
   assert.deepEqual(metals.get("Currency").allowedCurrencies, ["AFN", "USD", "XAU"]);
   metals.hooks.unmount();
-  await peerDetails();
+  peerDetails();
+  checkTexts();
+  checkAgain();
+  await checkFilled();
   for (const locale of ["en", "fa", "ps"] as const) {
     const f = fixture(locale);
     await f.ready();
@@ -339,7 +625,9 @@ async function main() {
     assert.equal(f.id("transfer-from")!.accessibilityValue.text, "Ahmad · " + ltrIsolate("#A"));
     f.select();
     f.enter("10.001");
-    assert.equal(f.get("Button").disabled, true);
+    await f.get("Button").onPress();
+    f.render();
+    assert.equal(f.id("transfer-from-amount")!.error, "entry.invalidAmount");
     f.enter("۱۰٫۲۵");
     assert.equal(f.id("transfer-to-amount"), undefined, "One amount in the same currency");
     f.id("transfer-swap")!.onPress();
@@ -363,7 +651,9 @@ async function main() {
     f.render();
     f.get("Currency", 1).onChange("AFN");
     f.render();
-    assert.equal(f.get("Button").disabled, true, "No guessed conversion");
+    await f.get("Button").onPress();
+    f.render();
+    assert.equal(f.id("transfer-to-amount")!.error, "entry.invalidAmount", "No guessed conversion");
     f.id("transfer-to-amount")!.onChangeText("717.50");
     f.render();
     assert.ok(f.text().includes("1 USD ≈ 70 AFN"));
@@ -478,7 +768,7 @@ async function main() {
   assert.equal(f.get("Empty").title, f.copy.access);
   f.hooks.unmount();
   console.log(
-    "PASS mobile transfer UI in EN/FA/PS, local phone search, swap, signed previews, explicit FX, confirmation, stale data, access and duplicate taps",
+    "PASS mobile transfer UI in EN/FA/PS, local phone search, swap, signed previews, explicit FX, confirmation, stale data, access and duplicate taps; filled in for Record again and New transfer",
   );
 }
 

@@ -365,6 +365,16 @@ async function main() {
     "an already completed exit is not restarted by offscreen geometry or preferences",
   );
 
+  // An exit that something else cut short, such as App Lock taking the sheet off
+  // the screen, still ends. Its window would stay and swallow every tap.
+  visible = true;
+  render();
+  runFrames();
+  visible = false;
+  assert.equal(render().rendered, true);
+  animations.at(-1)!.callback?.({ finished: false });
+  assert.equal(render().rendered, false, "an interrupted exit leaves no invisible window");
+
   // Even an entrance canceled before its first frame counts as presented.
   visible = true;
   assert.equal(render().rendered, true);

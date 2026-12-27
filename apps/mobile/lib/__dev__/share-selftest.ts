@@ -480,7 +480,7 @@ async function main() {
   );
   assert.deepEqual(
     snapshot!.currencies.map((section: any) => section.currency),
-    CURRENCIES.map(({ code }) => code),
+    CURRENCIES.map(({ code, unit }) => unit?.en ?? code),
     "Every catalog currency uses a single unambiguous bill label",
   );
   const allCodes = Array.from({ length: 257 }, (_, i) =>

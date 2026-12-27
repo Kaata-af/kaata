@@ -26,7 +26,7 @@ async function dataTest() {
                            applied_at, server_acked_at, rejected_at, tombstone_reason);
     CREATE TABLE tab_links(vault_id, relationship_id, tab_id, currency, last_synced_at, last_error,
                            unjoined_invitation, closed_at);
-    CREATE TABLE tab_entries(tab_id, local_pending, local_action_pending, removal_state, kind, status, voided_by_entry_id);
+    CREATE TABLE tab_entries(tab_id, local_pending, local_action_pending, removal_state, kind, status, voided_by_entry_id, proposal_json);
     CREATE TABLE tab_outbox(tab_id, vault_id);
     CREATE TABLE hawala_outbox(vault_id, input, status);
     INSERT INTO relationships VALUES ('r','p','v',NULL);
@@ -96,10 +96,12 @@ async function dataTest() {
   sql.exec("UPDATE event_log SET applied_at=1; INSERT INTO tab_outbox VALUES ('tab','v')");
   assert.deepEqual(await read(), [0n, null, 14001n]);
   sql.exec(
-    "DELETE FROM tab_outbox; INSERT INTO tab_entries VALUES ('tab',0,0,'pending','entry','accepted',NULL)",
+    "DELETE FROM tab_outbox; INSERT INTO tab_entries VALUES ('tab',0,0,'pending','entry','accepted',NULL,NULL)",
   );
   assert.deepEqual(await read(), [0n, null, 14001n]);
-  sql.exec("UPDATE tab_entries SET removal_state=NULL; UPDATE tab_links SET unjoined_invitation=1");
+  sql.exec("UPDATE tab_entries SET removal_state=NULL,proposal_json='{}'");
+  assert.deepEqual(await read(), [0n, null, 14001n]);
+  sql.exec("UPDATE tab_entries SET proposal_json=NULL; UPDATE tab_links SET unjoined_invitation=1");
   assert.deepEqual(await read(), [0n, null, 14001n]);
   sql.exec("UPDATE tab_links SET closed_at=2");
   assert.deepEqual(await read(), [0n, -29n, 14001n]);
@@ -148,7 +150,7 @@ async function screenTest(locale: string) {
       readBalanceCheck: async () => ({ name: "Sample", rows: [{ currency: "AUM", minor: 1250n }] }),
     },
     "../lib/colors": { colors: {} },
-    "../lib/currency": { getCurrencyLabel: () => "Au mg" },
+    "../lib/currency": { getCurrencyLabel: () => "mg gold" },
     "../lib/db-tx": {
       onAccountIdentityChanged: () => () => {},
       onLimitedAccessChanged: (fn: () => void) => {
@@ -183,11 +185,11 @@ async function screenTest(locale: string) {
   find("AUM-theyOwe")!.props.onPress();
   assert.equal(find("result-AUM")?.props.children, "✓ " + c.matches);
   find("AUM-weOwe")!.props.onPress();
-  assert.equal(find("result-AUM")?.props.children, c.difference + " · 25 Au mg");
+  assert.equal(find("result-AUM")?.props.children, c.difference + " · 25 mg gold");
   find("input-AUM")!.props.onChangeText("12.");
   assert.equal(find("result-AUM"), undefined);
   find("input-AUM")!.props.onChangeText("0");
-  assert.equal(find("result-AUM")?.props.children, c.difference + " · 12.50 Au mg");
+  assert.equal(find("result-AUM")?.props.children, c.difference + " · 12.50 mg gold");
   hooks = modal;
   invalidate();
   assert.ok(!nodes(modal.render()).some((n) => typeof n.type === "function"));

@@ -1,7 +1,7 @@
 // Execute the real provider/host lifecycle with native drawing mocked. The
 // search route test separately checks that its host is inside the native sheet.
 import assert from "node:assert/strict";
-import { compileUI, flattenStyle, jsx, nodes, uiHooks, type UINode } from "./ui-fixture";
+import { compileUI, flattenStyle, jsx, nodes, settleUI, uiHooks, type UINode } from "./ui-fixture";
 
 const providerHooks = uiHooks();
 let currentHooks = providerHooks;
@@ -11,6 +11,8 @@ const timers = new Map<number, () => void>();
 let nextTimer = 0;
 let expectedDelay = 2500;
 let reducedMotion = false;
+let screenReader = false;
+let now = 1_000_000;
 class AnimatedValue {
   constructor(public value: number) {}
   setValue(value: number) {
@@ -32,64 +34,75 @@ const react = {
   },
   useContext: (context: { Provider: object }) => contextValues.get(context.Provider),
 };
-const { ToastProvider, ToastHost, useToast, useToastOffset, TOAST_LIFT, queuePendingToast } =
-  compileUI(
-    "../../components/Toast",
-    {
-      react,
-      "react/jsx-runtime": { jsx, jsxs: jsx },
-      "@expo/vector-icons": { Ionicons: "Icon" },
-      "react-native": {
-        AccessibilityInfo: {
-          announceForAccessibility: (message: string) => announcements.push(message),
+const {
+  ToastProvider,
+  ToastHost,
+  useToast,
+  useToastOffset,
+  TOAST_LIFT,
+  queuePendingToast,
+  showToast,
+} = compileUI(
+  "../../components/Toast",
+  {
+    react,
+    "react/jsx-runtime": { jsx, jsxs: jsx },
+    "@expo/vector-icons": { Ionicons: "Icon" },
+    "react-native": {
+      AccessibilityInfo: {
+        announceForAccessibility: (message: string) => announcements.push(message),
+        isScreenReaderEnabled: async () => screenReader,
+      },
+      Animated: {
+        Value: AnimatedValue,
+        spring: (value: AnimatedValue, options: { toValue: number; useNativeDriver: boolean }) => {
+          assert.equal(options.useNativeDriver, true);
+          const spring = { value, target: options.toValue, stopped: false };
+          springs.push(spring);
+          return {
+            start: () => {
+              value.value = options.toValue;
+            },
+            stop: () => {
+              spring.stopped = true;
+            },
+          };
         },
-        Animated: {
-          Value: AnimatedValue,
-          spring: (
-            value: AnimatedValue,
-            options: { toValue: number; useNativeDriver: boolean },
-          ) => {
-            assert.equal(options.useNativeDriver, true);
-            const spring = { value, target: options.toValue, stopped: false };
-            springs.push(spring);
-            return {
-              start: () => {
-                value.value = options.toValue;
-              },
-              stop: () => {
-                spring.stopped = true;
-              },
-            };
-          },
-        },
-        Platform: { OS: "ios", select: (options: any) => options.ios },
-        StyleSheet: { create: (styles: unknown) => styles },
-        Text: "Text",
-        View: "View",
       },
-      "react-native-gesture-handler": {},
-      "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 20 }) },
-      "../lib/colors": { colors: {} },
-      "../lib/direction": {},
-      "../lib/fonts": { fonts: {}, sansLineHeight: () => 22 },
-      "./SheetBackdrop": { useSheetMotionPreference: () => reducedMotion },
+      Platform: { OS: "ios", select: (options: any) => options.ios },
+      StyleSheet: { create: (styles: unknown) => styles },
+      Text: "Text",
+      View: "View",
     },
-    {
-      setTimeout: (callback: () => void, delay: number) => {
-        assert.equal(delay, expectedDelay, "The feedback stays for its own time");
-        const id = ++nextTimer;
-        timers.set(id, callback);
-        return id;
-      },
-      clearTimeout: (id: number) => {
-        timers.delete(id);
-      },
+    "react-native-gesture-handler": {},
+    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 20 }) },
+    "../lib/colors": { colors: {} },
+    "../lib/direction": {},
+    "../lib/fonts": { fonts: {}, sansLineHeight: () => 22 },
+    "./SheetBackdrop": { useSheetMotionPreference: () => reducedMotion },
+  },
+  {
+    setTimeout: (callback: () => void, delay: number) => {
+      assert.equal(delay, expectedDelay, "The feedback stays for its own time");
+      const id = ++nextTimer;
+      timers.set(id, callback);
+      return id;
     },
-  );
+    clearTimeout: (id: number) => {
+      timers.delete(id);
+    },
+    Date: { now: () => now },
+  },
+);
 
 let rootViewport: UINode | null = null;
 let queue: {
-  toasts: { id: string; exiting: boolean; action?: { label: string; run: () => void } }[];
+  toasts: {
+    id: string;
+    exiting: boolean;
+    held?: string;
+    action?: { label: string; run: () => void };
+  }[];
   onDismiss: (id: string) => void;
 };
 const viewportBottom = (viewport: UINode) =>
@@ -418,11 +431,73 @@ assert.equal(
   completedSpringCount,
   "Unmounted docks do not keep offset subscriptions",
 );
-toast.push("Another pending message");
-renderProvider();
-assert.equal(timers.size, 2);
-providerHooks.unmount();
-assert.equal(timers.size, 0, "Provider unmount cancels every pending timer");
-console.log(
-  "Toast host selftest passed: single queue, exact host placement, sheet transfer, dock lift, interrupted spring cleanup, animated exit and timer cleanup.",
-);
+expire(nextTimer);
+
+async function offers() {
+  // An offer that ends with the data stays exactly as long as the data allows it,
+  // and not from the moment it is drawn.
+  const offer = { label: "Undo", until: now + 15_000, close: "Close", run: () => undone++ };
+  const end = async () => {
+    const callback = timers.get(nextTimer)!;
+    timers.delete(nextTimer);
+    callback();
+    await settleUI();
+    renderProvider();
+  };
+  now += 400;
+  expectedDelay = 14_600;
+  queuePendingToast("Bill 24 deleted", "success", offer);
+  renderProvider();
+  await end();
+  assert.equal(queue.toasts[0].exiting, true, "The offer and its message end together");
+  queue.onDismiss(queue.toasts[0].id);
+  renderProvider();
+
+  // Somebody who listens needs longer: the offer ends, the message waits.
+  screenReader = true;
+  now = offer.until;
+  expectedDelay = 0;
+  queuePendingToast("Bill 25 deleted", "success", offer);
+  renderProvider();
+  await end();
+  const [held] = queue.toasts;
+  assert.deepEqual(
+    [held.exiting, held.action, held.held],
+    [false, undefined, "Close"],
+    "Without the button that no longer works, and it can be closed",
+  );
+  assert.equal(announcements.filter((text) => text === "Bill 25 deleted").length, 1);
+  renderProvider();
+  assert.equal(timers.size, 0, "A message that waits starts no second timer");
+  queue.onDismiss(held.id);
+  renderProvider();
+  screenReader = false;
+
+  // What it says is no longer true: it goes, and nothing runs.
+  expectedDelay = 15_000;
+  const takeBack = showToast("Karim removed", "success", { ...offer, until: now + 15_000 });
+  renderProvider();
+  takeBack();
+  renderProvider();
+  assert.equal(queue.toasts[0].exiting, true);
+  assert.equal(timers.size, 0, "Its timer is gone with it");
+  queue.onDismiss(queue.toasts[0].id);
+  renderProvider();
+  takeBack();
+  renderProvider();
+  assert.deepEqual(queue.toasts, [], "Taking it back twice is harmless");
+  assert.equal(undone, 1);
+  expectedDelay = 2500;
+}
+
+void offers().then(() => {
+  toast.push("Feedback before leaving");
+  toast.push("Another pending message");
+  renderProvider();
+  assert.equal(timers.size, 2);
+  providerHooks.unmount();
+  assert.equal(timers.size, 0, "Provider unmount cancels every pending timer");
+  console.log(
+    "Toast host selftest passed: single queue, exact host placement, sheet transfer, dock lift, interrupted spring cleanup, animated exit, offers with an end and timer cleanup.",
+  );
+});

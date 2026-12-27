@@ -150,6 +150,7 @@ async function run() {
   const roles = require("../vault-roles");
   const limitedAccess = compileUI("../limited-access", { "./db-tx": dbTx, "./auth": auth });
   const store = compileUI("../transaction-store", {
+    "./deletion-undo-state": require("../deletion-undo-state"),
     "./auth": auth,
     "./pro": pro,
     "./db-tx": dbTx,

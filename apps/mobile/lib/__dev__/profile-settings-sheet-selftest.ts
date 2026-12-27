@@ -207,7 +207,6 @@ for (const rtl of [false, true]) {
   assert.equal(header, form.props.header);
   const scroll = nodes(tree).find((node) => node.type === "ScrollView")!;
   const activity = nodes(scroll).find((node) => node.type === "MyProfileActivity")!;
-  assert.equal(scroll.props.children[0], activity, "Activity is the first profile item");
   assert.equal(activity.props.accountId, "account-a");
   assert.equal(activity.props.active, true);
   assert.equal(flattenStyle(scroll.props.style).flex, 1);
@@ -229,6 +228,12 @@ for (const rtl of [false, true]) {
       node.props.children.includes(form.shortcut("peopleQr.myCode")),
   )!;
   assert.equal(flattenStyle(shortcuts.props.style).flexDirection, rtl ? "row-reverse" : "row");
+  assert.equal(scroll.props.children[0].type, identity.ProfileIdentity);
+  assert.deepEqual(
+    scroll.props.children.slice(1, 3),
+    [shortcuts, activity],
+    "the person first, then the daily shortcuts, then the calendar",
+  );
   assert.equal(form.keyboardDismissed, 1);
   tree.props.onAccessibilityEscape();
   tree.props.onAccessibilityEscape();
@@ -511,6 +516,11 @@ for (const signedIn of [true, false]) {
   const photo = "https://example.invalid/" + signedIn;
   const rendered = renderIdentity(photo);
   const image = nodes(rendered).find((node) => node.type === "Image")!;
+  assert.equal(image.props.fadeDuration, 0, "a remembered picture does not fade in again");
+  const letter = () => nodes(renderIdentity(photo)).find((node) => node.type === "Avatar");
+  assert.equal(letter()?.props.label, signedIn ? "M" : "L", "the initial stands under it");
+  image.props.onLoad();
+  assert.equal(letter(), undefined, "until the picture is here");
   assert.equal(hero.props.gravatar, form.props.gravatar);
   assert.equal(image.props.source.uri, photo);
   assert.ok(flattenStyle(image.props.style).width >= 96);
@@ -521,6 +531,25 @@ for (const signedIn of [true, false]) {
     const backup = nodes(renderIdentity(photo)).find((node) => node.type === "Image")!;
     assert.equal(backup.props.source.uri, form.props.gravatar, "Gravatar remains a fallback");
     backup.props.onError();
+  }
+  if (signedIn) {
+    // The own picture is tried again while Gravatar stays: no letter between.
+    const pictures = () =>
+      nodes(renderIdentity(photo)).filter((node) => node.type === "Image");
+    const shown = () => pictures().map((node) => node.props.source.uri);
+    profilePhoto.retryFailedProfilePhotos();
+    pictures().at(-1)!.props.onError();
+    assert.deepEqual(shown(), [form.props.gravatar]);
+    pictures()[0].props.onLoad();
+    assert.equal(letter(), undefined);
+    profilePhoto.retryFailedProfilePhotos();
+    assert.deepEqual(shown(), [form.props.gravatar, photo]);
+    assert.equal(letter(), undefined, "a retry never flashes the letter");
+    pictures()[1].props.onLoad();
+    assert.deepEqual(shown(), [photo]);
+    pictures()[0].props.onError();
+    assert.deepEqual(shown(), [form.props.gravatar]);
+    pictures()[0].props.onError();
   }
   const fallback = nodes(renderIdentity(photo)).find((node) => node.type === "Avatar")!;
   assert.equal(fallback.props.label, signedIn ? "M" : "L");
@@ -535,17 +564,22 @@ for (const rtl of [false, true]) {
     const portrait = identityHooks.render(() =>
       identity.ProfileIdentity({ ...hero.props, picture: "https://example.invalid/gold-" + rtl }),
     );
-    return nodes(portrait).find((node) => node.type === goldRing.ProfileGoldRing);
+    return nodes(portrait).find((node) => node.type === goldRing.ProfileGoldRing)!;
   };
-  assert.equal(ring(), undefined);
+  const rim = (node = ring()) =>
+    nodes(node.type(node.props)).find((child) => child.type === "Svg");
+  assert.equal(rim(), undefined);
+  const plain = ring();
+  const plainFrame = flattenStyle(plain.type(plain.props).props.style);
   const goldRow = () => nodes(settingsAtoms.NavRow(form.row("Kaata Gold").props));
   const bars = () => goldRow().find((node) => node.type === "GoldIcon")!.props;
   assert.equal(bars().filled, false);
   assert.equal(bars().size, settingsTokens.SETTINGS_ROW_ICON_SIZE);
   assert.ok(!goldRow().some((node) => node.type === "Icon" && /diamond/.test(node.props.name)));
   form.membership.active = true;
-  const photo = ring()!;
+  const photo = ring();
   const frame = photo.type(photo.props);
+  assert.deepEqual(flattenStyle(frame.props.style), plainFrame, "Gold never moves the picture");
   assert.equal(frame.props.pointerEvents, "none");
   assert.equal(flattenStyle(frame.props.style).width, 112);
   assert.equal(nodes(frame).find((node) => node.type === "Svg")!.props.width, 112);
@@ -557,12 +591,13 @@ for (const rtl of [false, true]) {
   const preferred = nodes(frame).find((node) => node.type === "Image")!;
   assert.equal(preferred.props.source.uri, "https://example.invalid/gold-" + rtl);
   preferred.props.onError();
-  const backup = ring()!.props.children;
+  const backup = nodes(ring()).find((node) => node.type === "Image")!;
   assert.equal(backup.props.source.uri, form.props.gravatar);
   backup.props.onError();
-  assert.equal(ring()!.props.children.type, "Avatar");
+  assert.ok(nodes(ring()).some((node) => node.type === "Avatar"));
+  assert.ok(!nodes(ring()).some((node) => node.type === "Image"));
   form.changeLiveScope();
-  assert.equal(ring(), undefined, "Gold belongs to the account shown");
+  assert.equal(rim(), undefined, "Gold belongs to the account shown");
   assert.equal(form.row("Kaata Gold").props.iconColor, undefined);
   assert.equal(form.row("Kaata Gold").props.hint, "Photos and voice");
   form.hooks.unmount();
@@ -596,6 +631,11 @@ for (const rtl of [false, true]) {
   assert.ok(
     nodes(covered).some((node) => node.type === "ScrollView"),
     "A child keeps the scroll view mounted",
+  );
+  assert.equal(
+    nodes(covered).find((node) => node.type === "MyProfileActivity")?.props.active,
+    false,
+    "and the calendar in its place",
   );
   assert.equal(covered.props.pointerEvents, "none");
   assert.equal(covered.props.importantForAccessibility, "no-hide-descendants");

@@ -15,6 +15,7 @@ let connection: unknown;
 const { initDb } = compile(source, (name) => {
   if (name === "./db-tx") return { getDb: async () => connection };
   if (name === "./db-health") return { assertLedgerReadable };
+  if (name === "./deletion-undo-state") return require("../deletion-undo-state");
   if (name === "./tabs/history") return require("../tabs/history");
   if (name === "./tabs/direction") return require("../tabs/direction");
   if (name === "./money-sql") return require("../money-sql");

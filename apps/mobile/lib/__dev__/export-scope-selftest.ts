@@ -129,7 +129,28 @@ assert.equal(JSON.stringify(source), original, "projection never edits receipts 
 const all = scopePersonStatement(source);
 assert.equal(all.openingBalance, 0);
 assert.equal(all.balance, 675);
-assert.equal(all.rows[2].kind, "settled");
+assert.deepEqual(
+  all.rows.slice(0, 7).map((row) => row.kind === "entry" ? [row.entry.id, row.balanceAfter] : "settled"),
+  [["old", 100], ["backdated", 90], ["selected", 130], ["pending", 130],
+    ["accepted", 125], ["rejected", 125], "settled"],
+);
+assert.equal(all.rows[6].balanceAfter, 140, "the settlement retains its recorded balance");
+assert.equal(scopePersonStatement(source, { detail: "detailed" }).rows[2].kind, "settled");
+
+const sameTime = scopePersonStatement({
+  ...source,
+  rows: [
+    entry("a-recorded-last", 100, 0.2),
+    entry("z-recorded-first", 100, 0.1, "debt", { status: "accepted", tab_id: "tab" }),
+  ].map((row, i) => ({
+    ...row,
+    entry: { ...row.entry, recorded_at_ms: i === 0 ? 200 : 150 },
+  })) as StatementRow[],
+});
+assert.deepEqual(
+  sameTime.rows.map((row) => row.kind === "entry" && [row.entry.id, row.balanceAfter]),
+  [["z-recorded-first", 0.1], ["a-recorded-last", 0.3]],
+);
 const empty = scopePersonStatement(source, { period: { startMs: 600, endMs: 800 } });
 assert.equal(empty.rows.length, 0);
 assert.equal(empty.balance, 175, "no activity retains the carried balance");

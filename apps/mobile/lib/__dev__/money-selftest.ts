@@ -126,7 +126,8 @@ const signatures = withModuleStubs(
   () => require("../event-sig") as typeof import("../event-sig"),
 );
 const { mapPulledWireToEvent } = withModuleStubs(
-  { "../db-tx": {}, "../projection/index": {} },
+  // The wire mapper never stages a pull. Loading that writer requires native Bluetooth.
+  { "../db-tx": {}, "../projection/index": {}, "../recurring-tally-conflict": {} },
   () => require("../projection/ingest-row") as typeof import("../projection/ingest-row"),
 );
 

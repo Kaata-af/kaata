@@ -9,6 +9,7 @@ import { colors } from "../colors";
 import { standardPrimary } from "../primary-theme";
 import { sumAmounts } from "../money";
 import { canPerformAction } from "../vault-roles";
+import { homeListMocks } from "./home-list-mocks";
 import { mockLoadingComponent, mockNotificationDropdown, mockRates, uiHooks } from "./ui-fixture";
 
 type Node = { type: any; props: Record<string, any>; key?: string | number };
@@ -116,7 +117,6 @@ const routes: any[] = [],
   writes: any[] = [];
 const homePreferenceMeta = new Map<string, string>();
 const emptyPeople = new Set<string>();
-const removedEmpty: { id: string; restored: () => void }[] = [];
 const archivedPeople: { id: string; vaultId: string | null; accountId: string | null }[] = [];
 const archiveFailures = new Set<string>();
 let delayedArchive: Promise<void> | null = null;
@@ -237,8 +237,9 @@ const nodes = (node: any): Node[] =>
                 : null
               : node.type === "HomeFilterPopover" && (!node.props.visible || !node.props.anchor)
                 ? null
-                : node.type === "SettledAccountsSection" &&
-                    (node.props.count <= 0 || !node.props.expanded)
+                : (node.type === "KeptTab" && !node.props.active) ||
+                    (node.type === "SettledAccountsSection" &&
+                      (node.props.count <= 0 || !node.props.expanded))
                   ? null
                   : node.type === "SearchControlSlot" && !node.props.visible
                     ? null
@@ -467,6 +468,7 @@ const roleHooks = compile("../use-vault-role", {
     }),
   },
   "./effective-account": { resolveAccountIdCandidates: async () => ["account"] },
+  "./keep-same": require("../keep-same"),
   "./projection/role-gate": { invalidateRoleGateCache() {} },
   "./vault-custom-role-policy": {
     customRoleAllowsAction: () => true,
@@ -601,6 +603,7 @@ const libMocks: Record<string, any> = {
   sync: { syncActiveVaultNow: async () => "updated" },
   "tabs/sync": { syncAllTabs: async () => {} },
   tokens,
+  "use-kaata-rights": { prepareKaataRights: () => null },
   "use-vault-role": roleHooks,
   "use-search-focus-effect": {
     useSearchFocusEffect: sharedMocks["expo-router"].useFocusEffect,
@@ -627,6 +630,7 @@ const libMocks: Record<string, any> = {
     setActiveVaultId: async (id: string | null) => {
       if (vaultSwitchFails) throw new Error("fixture switch failed");
       vaultId = id;
+      dirty = true; // The live customer scope publishes the new kaata before its rows arrive.
     },
   },
   db: {
@@ -735,6 +739,7 @@ const libMocks: Record<string, any> = {
   "app-meta-context": { useAppMeta: () => ({ forceUpdate: false }) },
   "kaata-use": require("../kaata-use"),
   "background-cycle": compile("../background-cycle", { "react-native": native }),
+  "list-rest": require("../list-rest"),
   "sponsor-placement": {
     useSponsorPlacement: (_locale: string, context: typeof sponsorContext) => {
       sponsorContext = context;
@@ -797,6 +802,7 @@ const { FloatingAddButton } = compile("../../components/NewBillButton", {
   },
 });
 const componentMocks: Record<string, any> = {
+  LoadingSkeleton: { LoadingSkeleton: "LoadingSkeleton" },
   ProfileSettingsSheet: { ProfileSettingsSheet: "ProfileSettingsSheet" },
   DeviceContactResults: { DeviceContactResults: "DeviceContactResults" },
   InventoryPage: { InventoryPage: "InventoryPage" },
@@ -805,6 +811,7 @@ const componentMocks: Record<string, any> = {
   CustomerRows: compile("../../components/CustomerRows", {
     ...sharedMocks,
     "../lib/colors": { colors },
+    "../lib/format": { formatRelative: (at: number, now: number) => `${now - at} ms ago` },
     "./PersonRow": { PersonRow: "PersonRow" },
   }),
   CustomerListSheet: {
@@ -845,7 +852,8 @@ const componentMocks: Record<string, any> = {
   SettledAccountsSection: { SettledAccountsSection: "SettledAccountsSection" },
   SelectionToolbar: { SelectionToolbar: "SelectionToolbar", SelectionMark: "SelectionMark" },
   SelectionMark: { SelectionMark: "SelectionMark" },
-  SponsorBanner: { SponsorBanner: "SponsorBanner" },
+  SponsorBanner: { SponsorBanner: "SponsorBanner", bannerShape: () => "" },
+  SponsorSlot: { SponsorSlot: "SponsorSlot" },
   SponsorButton: { SponsorButton: "SponsorButton" },
   Toast: {
     useToast: () => toast,
@@ -869,23 +877,24 @@ function screenMocks(prefix: string) {
     ),
   };
 }
+const list = homeListMocks({
+  db: libMocks.db,
+  dbTx: libMocks["db-tx"],
+  currency: libMocks.currency,
+  direction: libMocks.direction,
+  i18n: libMocks.i18n,
+  // The database knows about a note before the list does.
+  notEmpty: (ids) => ids.some((id) => !emptyPeople.has(id)),
+  canArchive: (ids) => !ids.some((id) => archiveFailures.has(id)),
+});
+libMocks["home-memory"] = list.modules["../lib/home-memory"];
+libMocks["home-scope"] = list.modules["../lib/home-scope"];
 const homeModule = compile("../../app/index", {
   ...screenMocks("../"),
+  ...list.modules,
   "../components/NotificationDropdown": mockNotificationDropdown(react.useState),
   "../lib/profile-photo": require("../profile-photo"),
   "../lib/hawala-queue": { UnsentHawalaError: class extends Error {} },
-  "../lib/quick-removal": {
-    removeEmptyPerson: async (
-      id: string,
-      scope: { vaultId: string; accountId: string | null },
-      restored: () => void,
-    ) => {
-      assert.deepEqual(scope, { vaultId, accountId: cachedAccountId });
-      if (!emptyPeople.has(id)) return false;
-      removedEmpty.push({ id, restored });
-      return true;
-    },
-  },
   "../lib/use-session-profile": {
     useSessionProfile: (id: string | null, cached: unknown) => (id ? cached : null),
   },
@@ -995,6 +1004,9 @@ function fixture(
   nextPlatform = "android",
 ) {
   unmount();
+  // Every case is a phone that was just started.
+  roleHooks.invalidateVaultRoleCache();
+  list.forget();
   screen = component;
   transactionAccess = goldActive = true;
   limitedBook = false;
@@ -1752,9 +1764,12 @@ async function main() {
     await flush();
     const dialog = nodes(tree).find(
       (node) =>
-        node.type === "ConfirmDialog" && node.props.title === "selection.removeContactsTitle",
+        node.type === "ConfirmDialog" &&
+        node.props.confirmLabel === "removeFromList" &&
+        node.props.visible,
     )!;
-    assert.ok(dialog.props.visible, "bulk removal waits for confirmation");
+    assert.ok(dialog, "bulk removal waits for confirmation");
+    assert.equal(dialog.props.guarded, true);
     return dialog;
   };
 
@@ -2988,9 +3003,9 @@ async function main() {
   assert.deepEqual(archivedPeople.map((person) => person.id).sort(), ["ahmad", "fatima"]);
   assert.ok(archivedPeople.every((person) => person.vaultId === "kaata"));
   assert.deepEqual(homeIds(), [], "completed removals refresh the visible contact list");
-  assert.equal(
-    tParams.get("selection.contactsRemoved")?.count,
-    2,
+  assert.deepEqual(
+    list.said.map((message) => message.text),
+    ["removedMany(2)"],
     "success counts completed writes",
   );
 
@@ -3027,32 +3042,27 @@ async function main() {
   await openSelection();
   selection()!.props.onToggleAll();
   await flush();
-  const partialRemoval = await removeSelected();
-  await partialRemoval.props.onConfirm();
+  const refusedRemoval = await removeSelected();
+  await refusedRemoval.props.onConfirm();
   await flush();
-  assert.deepEqual(archivedPeople.map((person) => person.id).sort(), ["ahmad", "fatima"]);
-  assert.deepEqual(homeIds(), ["fatima"], "a failed archive does not conceal the failed contact");
-  assert.equal(selection()!.props.count, 1, "failed contacts remain selected for retry");
+  assert.equal(archivedPeople.length, 0, "a refused batch must not archive anybody");
+  assert.deepEqual(homeIds().sort(), ["ahmad", "fatima"]);
+  assert.equal(selection()!.props.count, 2, "the entire selection stays available for retry");
   assert.equal(selection()!.props.busy, false, "a failed batch releases its busy guard");
-  assert.deepEqual(selectedHomeIds(), ["fatima"]);
+  assert.deepEqual(selectedHomeIds().sort(), ["ahmad", "fatima"]);
   assert.ok(
     toasts.some((message) => message[1] === "error"),
-    "partial failure is reported",
+    "a refused batch is reported",
   );
-  assert.equal(
-    tParams.get("selection.contactsRemoved")?.count,
-    1,
-    "partial success counts completed writes",
-  );
-  assert.equal(tParams.get("selection.partialFailure")?.count, 1);
+  assert.equal(list.said.length, 0, "a failed operation offers no Undo");
   archiveFailures.clear();
   const retryRemoval = await removeSelected();
   retryRemoval.props.onConfirm();
   await flush();
   assert.deepEqual(
     archivedPeople.map((person) => person.id),
-    ["ahmad", "fatima", "fatima"],
-    "retry only writes the previously failed contact",
+    ["ahmad", "fatima"],
+    "retry writes both contacts together",
   );
   assert.deepEqual(homeIds(), []);
 
@@ -3084,6 +3094,181 @@ async function main() {
   await flush();
   assert.equal(selection(), undefined);
 
+  // What this account keeps out of its own list, and in it.
+  const settledPerson = {
+    ...people[1],
+    id: "settled",
+    name: "Nabi Settled",
+    phone: "+93700111222",
+    last_entry_at: 40,
+    is_settled: 1,
+    customer_is_settled: true,
+  };
+  const blank = (id: string, name: string) => ({
+    ...people[1],
+    id,
+    name,
+    phone: null as unknown as string,
+    last_entry_at: null,
+  });
+  // The fold draws nothing for nobody.
+  const fold = () => {
+    const section = find("HiddenCustomersSection");
+    return section?.props.people.length ? section : undefined;
+  };
+  const menuLabels = () => find("BottomSheet")!.props.actions.map((action: any) => action.label);
+  {
+    fixture(home, "owner");
+    const linked = { ...people[0], tab_id: "tab", tab_closed_at: null };
+    peopleByVault.set("kaata", [linked, people[1], settledPerson]);
+    await flush();
+    assert.equal(fold(), undefined, "No fold while nobody is hidden");
+    homeRow("ahmad").props.onLongPress(homeRow("ahmad").props.person);
+    await flush();
+    assert.ok(!menuLabels().includes("removeFromList"), "A shared account is not removed");
+    const hide = find("BottomSheet")!.props.actions.find((action: any) => action.label === "hide");
+    assert.equal(hide.step, undefined);
+    find("BottomSheet")!.props.onDismiss();
+    hide.onPress();
+    await flush();
+    assert.deepEqual(homeIds(), ["fatima"]);
+    assert.equal(list.said.at(-1)!.text, "hidden(Ahmad Karimi)");
+    assert.equal(archivedPeople.length, 0);
+    const shownFold = fold()!;
+    assert.deepEqual(
+      shownFold.props.people.map((person: any) => person.id),
+      ["ahmad"],
+    );
+    assert.equal(find("HomeBalanceSummary")!.props.people.length, 3, "The totals still count them");
+    // The search finds everybody, and offers the way back there too.
+    await changeHomeQuery("Ahmad");
+    assert.deepEqual(homeIds(), ["ahmad"]);
+    homeRow("ahmad").props.onLongPress(homeRow("ahmad").props.person);
+    await flush();
+    assert.ok(menuLabels().includes("showAgain") && !menuLabels().includes("hide"));
+    find("BottomSheet")!.props.onDismiss();
+    await flush();
+    await goTo("home");
+    await flush();
+    fold()!.props.onShow(fold()!.props.people[0]);
+    await flush();
+    assert.deepEqual(homeIds(), ["ahmad", "fatima"]);
+    assert.equal(fold(), undefined);
+    assert.equal(toasts.at(-1)![1], "success");
+
+    // Settled customers go below. One who is kept stays where the others are.
+    assert.ok(!homeIds().includes("settled"));
+    list.changeChoice("keep", "settled", true);
+    await flush();
+    assert.deepEqual(homeIds(), ["ahmad", "fatima", "settled"]);
+    list.changeChoice("keep", "settled", false);
+    await flush();
+    assert.deepEqual(homeIds(), ["ahmad", "fatima"]);
+
+    // The edit page gets everything about them, also while one currency is filtered.
+    homeRow("ahmad").props.onLongPress(homeRow("ahmad").props.person);
+    await flush();
+    find("BottomSheet")!
+      .props.actions.find((action: any) => action.label === "person.sheet.edit")
+      .onPress();
+    assert.deepEqual(routes.at(-1), { pathname: "/person/[id]/edit", params: { id: "ahmad" } });
+    assert.equal(list.remembered.at(-1)!.id, "ahmad");
+  }
+  {
+    // Several who were added by mistake: found by name, taken off together without a
+    // question, and one Undo brings all of them back.
+    fixture(home, "owner");
+    const mistakes = ["Test One", "Test Two", "Test Three"].map((name, i) => blank(`m${i}`, name));
+    peopleByVault.set("kaata", [...people, ...mistakes]);
+    mistakes.forEach(({ id }) => emptyPeople.add(id));
+    await flush();
+    await changeHomeQuery("Test");
+    assert.deepEqual([...homeIds()].sort(), ["m0", "m1", "m2"]);
+    await openSelection();
+    if (!selection()!.props.allSelected) selection()!.props.onToggleAll();
+    await flush();
+    assert.equal(selection()!.props.count, 3);
+    selection()!.props.actions[0].onPress();
+    peopleByVault.set("kaata", people);
+    await flush();
+    assert.ok(!nodes(tree).some((node) => node.type === "ConfirmDialog" && node.props.visible));
+    assert.deepEqual(
+      list.emptied.map((ids) => [...ids].sort()),
+      [["m0", "m1", "m2"]],
+    );
+    assert.deepEqual(
+      list.said.map((message) => message.text),
+      ["removedMany(3)"],
+    );
+    assert.equal(selection(), undefined);
+    peopleByVault.set("kaata", [...people, ...mistakes]);
+    assert.equal(await list.said[0].undo.run(), true);
+    await flush();
+    assert.equal(list.restored[0].length, 3);
+    assert.deepEqual([...homeIds()].sort(), ["m0", "m1", "m2"]);
+
+    // With one who has tallies among them there is one question for all, and it names
+    // who still has money open.
+    peopleByVault.set("kaata", [...people, ...mistakes]);
+    await changeHomeQuery("");
+    await openSelection();
+    if (!selection()!.props.allSelected) selection()!.props.onToggleAll();
+    await flush();
+    const mixed = await removeSelected();
+    assert.equal(mixed.props.title, "selection.removeContactsTitle");
+    assert.equal(
+      mixed.props.description,
+      "Ahmad Karimi\nremoveOwed(500 AFN)\nفاطمه احمدی\nTest One\nTest Two\nTest Three\nselection.removeContactsDescription\nremovePhone",
+    );
+    mixed.props.onCancel();
+    emptyPeople.clear();
+  }
+  {
+    // The search page is there with the customers on it, before anything is read. What is
+    // typed meanwhile counts.
+    fixture(home, "owner");
+    await flush();
+    assert.deepEqual(homeIds(), ["ahmad", "fatima"]);
+    let peopleArrive!: () => void;
+    delayedPeople = new Promise((resolve) => (peopleArrive = resolve));
+    find("FloatingAddButton")!.props.onPress();
+    settleScreenCommit();
+    assert.ok(homeInput(), "The search page is open");
+    assert.ok(!nodes(tree).some((node) => node.type === "LoadingSkeleton"));
+    assert.deepEqual(homeIds(), ["ahmad", "fatima"], "Nothing grey comes first");
+    assert.equal(homeInput().props.editable, true);
+    homeInput().props.onChangeText("Ahmad");
+    settleScreenCommit();
+    assert.deepEqual(homeIds(), ["ahmad"]);
+    peopleArrive();
+    await flush();
+    assert.equal(homeInput().props.value, "Ahmad");
+    assert.deepEqual(homeIds(), ["ahmad"]);
+    delayedPeople = null;
+  }
+  {
+    // Even without that, the field takes letters while the list is still being read.
+    fixture(home, "owner");
+    list.memory.homePicture.forget();
+    let peopleArrive!: () => void;
+    await flush();
+    delayedPeople = new Promise((resolve) => (peopleArrive = resolve));
+    list.memory.homePicture.forget();
+    find("FloatingAddButton")!.props.onPress();
+    settleScreenCommit();
+    const field = homeInput();
+    assert.ok(field, "The field is there before the list");
+    assert.equal(field.props.editable, true, "The keyboard is never locked by a search");
+    field.props.onChangeText("ahmad");
+    settleScreenCommit();
+    assert.equal(homeInput().props.value, "ahmad");
+    peopleArrive();
+    await flush();
+    assert.equal(homeInput().props.value, "ahmad", "What was typed searches as soon as it can");
+    assert.deepEqual(homeIds(), ["ahmad"]);
+    delayedPeople = null;
+  }
+
   for (const changedScope of ["vault", "account"]) {
     fixture(home, "owner");
     await flush();
@@ -3093,18 +3278,22 @@ async function main() {
     const staleEdit = menu.props.actions.find(
       (action: any) => action.label === "person.sheet.edit",
     ).onPress;
-    const staleRemove = menu.props.actions.find(
-      (action: any) => action.label === "common.remove",
-    ).onPress;
+    // The question stands in the same sheet, and its answer is the only way to write.
+    const takeOff = () => find("BottomSheet")!.props.actions.find(
+      (action: any) => action.label === "removeFromList",
+    );
+    takeOff().onPress();
+    await flush();
+    const remove = takeOff();
+    assert.match(remove.step.title, /^removeTitle\(/);
+    assert.deepEqual(
+      remove.step.actions.map((action: any) => action.label),
+      ["removeFromList", "keep"],
+    );
+    const staleRemove = remove.step.actions[0].onPress;
     const stalePin = menu.props.actions.find(
       (action: any) => action.label === "home.pinCustomer",
     ).onPress;
-    staleRemove();
-    await flush();
-    const confirmation = nodes(tree).find(
-      (node) => node.type === "ConfirmDialog" && node.props.title === "common.remove.title",
-    )!;
-    assert.equal(confirmation.props.visible, true);
     if (changedScope === "vault") {
       vaultId = "replacement-kaata";
       peopleByVault.set(vaultId, [{ ...people[0], name: "Replacement with same ID" }]);
@@ -3119,7 +3308,6 @@ async function main() {
     staleRemove();
     await stalePin();
     assert.ok(![...homePreferenceMeta.keys()].some((key) => key.startsWith("customer_pins:")));
-    await confirmation.props.onConfirm();
     await flush();
     assert.equal(
       routes.length,
@@ -3489,6 +3677,9 @@ async function main() {
   const editing = switcher().onEdit("second-kaata");
   await flush();
   assert.deepEqual([...routes], [], "the settings wait until Home shows the kaata");
+  assert.ok(nodes(tree).some((node) => node.type === "LoadingSkeleton"), "Show the loading list");
+  assert.ok(nodes(tree).some((node) => node.props.children === "Second"), "Name the new kaata");
+  assert.equal(homePages().length, 0, "The previous read cannot prove the new kaata empty");
   homeOwnerFocused = false;
   dirty = true;
   await flush();
@@ -4415,30 +4606,29 @@ async function main() {
   const contactMenu = find("BottomSheet")!;
   assert.ok(contactMenu.props.actions.some((a: any) => a.label === "person.sheet.edit"));
   // With a note or a shared account the usual question comes first.
-  const removeContact = contactMenu.props.actions.find((a: any) => a.label === "common.remove");
+  const removeContact = contactMenu.props.actions.find((a: any) => a.label === "removeFromList");
+  assert.equal(removeContact.step, undefined, "Nothing was written, so nothing is asked");
   const removeQuestion = () =>
-    nodes(tree).find(
-      (node) => node.type === "ConfirmDialog" && node.props.title === "common.remove.title",
-    )!;
+    nodes(tree).find((node) => node.type === "ConfirmDialog" && node.props.visible);
   removeContact.onPress();
   await flush();
-  assert.equal(removeQuestion().props.visible, true);
-  assert.equal(removedEmpty.length, 0);
-  removeQuestion().props.onCancel();
+  assert.equal(removeQuestion()!.props.title, "removeTitle(Zarif New)");
+  assert.equal(removeQuestion()!.props.guarded, true);
+  assert.equal(list.emptied.length, 0);
+  removeQuestion()!.props.onCancel();
   await flush();
   // Without any history the contact goes at once, and Undo reads the list again.
   emptyPeople.add(fresh.id);
   removeContact.onPress();
   peopleByVault.set("kaata", people);
   await flush();
-  assert.equal(removeQuestion().props.visible, false);
-  assert.deepEqual(
-    removedEmpty.map(({ id }) => id),
-    [fresh.id],
-  );
+  assert.equal(removeQuestion(), undefined);
+  assert.deepEqual(list.emptied, [[fresh.id]]);
+  assert.equal(list.said.at(-1)!.text, "removed(Zarif New)");
   assert.ok(!homeIds().includes(fresh.id));
   peopleByVault.set("kaata", [...people, fresh]);
-  removedEmpty[0].restored();
+  assert.equal(await list.said.at(-1)!.undo.run(), true);
+  assert.deepEqual(list.restored, [[fresh.id]]);
   await flush();
   assert.deepEqual(homeIds(), ["new-person"]);
   emptyPeople.clear();
@@ -5274,7 +5464,7 @@ async function main() {
   deviceContacts.pop();
   unmount();
   console.log(
-    "PASS: contact action-sheet entry into inline multi-select, exact selected debt/credit totals and pending shared balances, visible-result select-all, search/group retention and remote pruning, role/account/vault clearing, Done/cancel, guarded bulk removal and partial-failure retry; one mixed Home list with simultaneous independent totals, unique financial/neutral rows, direction labels, one scroll owner, filtered/scope/blur/unmount row guards; keyboard-aware Search footer and bottom tab navigation, compact inline groups/sort, query-only counts, unfiltered balance card inputs, direct keyboard-open navigation, native pull-to-refresh, combined collect/pay results, no balance tabs/swipe rail, EN/FA and 320px access, zero-tally/phone searches, multi-group/sort composition, scoped live/resume reloads, in-place role downgrades, late-read and unmount guards, no viewer phone-book reads/prompts or writes, stable writable tally refresh and authorized creation",
+    "PASS: contact action-sheet entry into inline multi-select, exact selected debt/credit totals and pending shared balances, visible-result select-all, search/group retention and remote pruning, role/account/vault clearing, Done/cancel, guarded bulk removal and whole-batch retry; one mixed Home list with simultaneous independent totals, unique financial/neutral rows, direction labels, one scroll owner, filtered/scope/blur/unmount row guards; keyboard-aware Search footer and bottom tab navigation, compact inline groups/sort, query-only counts, unfiltered balance card inputs, direct keyboard-open navigation, native pull-to-refresh, combined collect/pay results, no balance tabs/swipe rail, EN/FA and 320px access, zero-tally/phone searches, multi-group/sort composition, scoped live/resume reloads, in-place role downgrades, late-read and unmount guards, no viewer phone-book reads/prompts or writes, stable writable tally refresh and authorized creation",
   );
 }
 void main().catch((error) => {
