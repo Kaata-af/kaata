@@ -21,21 +21,33 @@ export function ProfileIdentity({
   gravatar?: string | null;
   gold?: boolean;
 }) {
-  const { photo, source, onError } = useProfilePhoto(gravatar, picture);
-  const avatar = photo ? (
-    <Image
-      key={photo}
-      source={source}
-      style={styles.avatar}
-      onError={onError}
-      accessibilityIgnoresInvertColors
-    />
-  ) : (
-    <InitialAvatar
-      size={AVATAR_SIZE}
-      label={Array.from(name.trim())[0]?.toUpperCase() ?? "?"}
-      backgroundColor={colors.bgSubtle}
-    />
+  const { photo, loaded, behind, sourceOf, onLoad, onError } = useProfilePhoto(gravatar, picture);
+  // The initial stays under a photo that is still on its way. Somebody without
+  // one used to see an empty circle on every visit, and then the letter. A photo
+  // that Home has already drawn is there from the first frame, without it.
+  const avatar = (
+    <View style={styles.avatar}>
+      {loaded || behind ? null : (
+        <InitialAvatar
+          size={AVATAR_SIZE}
+          label={Array.from(name.trim())[0]?.toUpperCase() ?? "?"}
+          backgroundColor={colors.bgSubtle}
+        />
+      )}
+      {[behind, photo].map((url) =>
+        url ? (
+          <Image
+            key={url}
+            source={sourceOf(url)}
+            style={styles.photo}
+            fadeDuration={0}
+            onLoad={url === photo ? onLoad : undefined}
+            onError={url === photo ? onError : undefined}
+            accessibilityIgnoresInvertColors
+          />
+        ) : null,
+      )}
+    </View>
   );
   return (
     <View style={styles.identity}>
@@ -44,11 +56,9 @@ export function ProfileIdentity({
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
       >
-        {gold ? (
-          <ProfileGoldRing size={AVATAR_SIZE}>{avatar}</ProfileGoldRing>
-        ) : (
-          <View style={styles.ring}>{avatar}</View>
-        )}
+        <ProfileGoldRing size={AVATAR_SIZE} gold={gold}>
+          {avatar}
+        </ProfileGoldRing>
       </View>
       <Text style={styles.name} accessibilityRole="header">
         {name}
@@ -73,16 +83,17 @@ export const profileStyles = StyleSheet.create({
 const styles = StyleSheet.create({
   identity: { alignItems: "center", paddingHorizontal: 8, paddingTop: 4 },
   portrait: { marginBottom: 10 },
-  ring: {
-    backgroundColor: colors.bgDefault,
-    borderRadius: AVATAR_SIZE,
-    padding: 4,
-  },
   avatar: {
     width: AVATAR_SIZE,
     height: AVATAR_SIZE,
     borderRadius: AVATAR_SIZE / 2,
     backgroundColor: colors.bgSubtle,
+  },
+  photo: {
+    position: "absolute",
+    width: AVATAR_SIZE,
+    height: AVATAR_SIZE,
+    borderRadius: AVATAR_SIZE / 2,
   },
   name: {
     color: colors.textEmphasis,

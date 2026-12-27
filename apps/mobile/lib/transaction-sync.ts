@@ -7,6 +7,7 @@ import { transactionRecord, transactionUUID, type TransactionRecord } from "./tr
 import { inventoryRecord, type InventoryRecord } from "./inventory-model";
 import {
   inventoryCursor,
+  inventoryUndoRefreshCursor,
   nextInventory,
   receiveInventory,
   rejectInventory,
@@ -19,7 +20,7 @@ import {
   saveTransactionStock,
   setInventoryDenied,
   TransactionAccessError,
-  transactionCursor,
+  transactionPullCursors,
   updateTransactionCostVisibility,
 } from "./transaction-store";
 
@@ -35,10 +36,13 @@ export function notifyTransactions(vault: string, change: Change = "data") {
   for (const listener of listeners) listener(vault, change);
 }
 
-class ResponseError extends Error {
+export class ResponseError extends Error {
   constructor(
     readonly status: number,
     readonly code?: string,
+    readonly reversalId?: string,
+    readonly replacementId?: string,
+    readonly sourceId?: string,
   ) {
     super("Transaction request failed");
   }
@@ -87,7 +91,7 @@ async function request(
     });
     if (!response.ok) {
       const reason = await response.json().catch(() => null);
-      throw new ResponseError(response.status, reason?.error_code);
+      throw new ResponseError(response.status, reason?.error_code, reason?.reversal_id, reason?.replacement_id, reason?.source_id);
     }
     return await response.json();
   } finally {
@@ -95,8 +99,20 @@ async function request(
   }
 }
 
+export function requestAdjustmentUndo(
+  session: SessionSnapshot,
+  vault: string,
+  id: string,
+  input: { expected_revision: number; mutation_id: string },
+): Promise<unknown> {
+  if (!transactionUUID.test(id)) throw new ResponseError(400);
+  return request(session, vault, "/adjustment/" + id + "/undo", input, "inventory");
+}
+
 async function pull(session: SessionSnapshot, vault: string) {
-  let after = await transactionCursor(session, vault);
+  const cursors = await transactionPullCursors(session, vault);
+  let after = cursors.transactions;
+  let first = true;
   for (;;) {
     const check = beginTransactionCheck();
     let page;
@@ -126,12 +142,24 @@ async function pull(session: SessionSnapshot, vault: string) {
       (page.has_more && !page.transactions.length)
     )
       throw new Error("Invalid transaction page");
-    if (page.can_access_transactions === true && page.supports_stock_costs === true &&
-      typeof page.can_read_inventory === "boolean" &&
-      await updateTransactionCostVisibility(session, vault, page.can_read_inventory) && after > 0) {
-      after = 0;
-      continue;
+    const replacements = page.supports_bill_replacements === true;
+    const costs = page.can_access_transactions === true && page.supports_stock_costs === true &&
+      typeof page.can_read_inventory === "boolean";
+    if (costs && await updateTransactionCostVisibility(session, vault, page.can_read_inventory))
+      cursors.costs = 0;
+    // Probe at the ordinary cursor. Rewind at most once per pull, and only
+    // for fields this server can supply. Later gaps wait for the next pull.
+    if (first) {
+      first = false;
+      const resume = Math.min(
+        after, replacements ? cursors.replacements : after, costs ? cursors.costs : after,
+      );
+      if (resume < after) {
+        after = resume;
+        continue;
+      }
     }
+    const start = after;
     const records: TransactionRecord[] = [];
     const ids = new Set<string>();
     for (const value of page.transactions) {
@@ -141,6 +169,16 @@ async function pull(session: SessionSnapshot, vault: string) {
       after = row.revision;
       records.push(row);
     }
+    // Only a contiguous run of capable pages proves coverage. A capable
+    // final page cannot fill a hole left by a legacy server in the middle.
+    const covered = (through: number, supported: boolean) => {
+      if (through < start || after === start) return through;
+      if (!supported) return start;
+      return Math.max(through, after);
+    };
+    cursors.replacements = covered(cursors.replacements, replacements);
+    cursors.costs = covered(cursors.costs, costs);
+    cursors.transactions = Math.max(cursors.transactions, after);
     try {
       const owner = await receiveTransactions(
         session,
@@ -148,6 +186,7 @@ async function pull(session: SessionSnapshot, vault: string) {
         records,
         page.permissions,
         page.can_access_transactions,
+        cursors,
       );
       await applyForCurrentSession(session, async () =>
         setTransactionAccess(session, vault, check, true, owner),
@@ -164,14 +203,24 @@ async function pull(session: SessionSnapshot, vault: string) {
         supportsCash: page.supports_cashbook === true,
         supportsHawalas: page.supports_hawalas === true,
         supportsLinks: page.supports_bill_links === true,
+        supportsReplacements: replacements,
         supportsDetails: page.supports_bill_details === true,
         supportsCosts: page.supports_stock_costs === true,
       };
+    // Skip any already downloaded range that can no longer extend either
+    // checkpoint on this pass. Ordinary changes still follow the main cursor.
+    if (after < cursors.transactions)
+      after = Math.min(
+        cursors.transactions,
+        cursors.replacements >= after ? cursors.replacements : cursors.transactions,
+        cursors.costs >= after ? cursors.costs : cursors.transactions,
+      );
   }
 }
 
 async function pullInventory(session: SessionSnapshot, vault: string) {
   let after = await inventoryCursor(session, vault);
+  let refreshing: boolean | undefined;
   for (;;) {
     const page = await request(session, vault, "?after=" + after, undefined, "inventory");
     if (
@@ -181,6 +230,22 @@ async function pullInventory(session: SessionSnapshot, vault: string) {
       (page.has_more && !page.records.length)
     )
       throw new Error("Invalid inventory page");
+    const supportsUndo = page.supports_adjustment_undo === true;
+    if (!supportsUndo && refreshing) {
+      // A different server may answer the next page. Keep the last supported
+      // checkpoint rather than advancing past records that lack their links.
+      await receiveInventory(session, vault, [], false, false);
+      return;
+    }
+    if (!supportsUndo) refreshing = undefined;
+    if (supportsUndo && refreshing === undefined) {
+      const refreshAfter = await inventoryUndoRefreshCursor(session, vault);
+      refreshing = refreshAfter !== null;
+      if (refreshAfter !== null && after !== refreshAfter) {
+        after = refreshAfter;
+        continue;
+      }
+    }
     const records: InventoryRecord[] = [];
     for (const value of page.records) {
       const row = inventoryRecord(value);
@@ -188,7 +253,11 @@ async function pullInventory(session: SessionSnapshot, vault: string) {
       after = row.revision;
       records.push(row);
     }
-    await receiveInventory(session, vault, records, true);
+    const undoRefresh = refreshing && supportsUndo ? { after, complete: !page.has_more } : undefined;
+    await receiveInventory(
+      session, vault, records, !refreshing || undoRefresh?.complete === true,
+      supportsUndo && (!refreshing || undoRefresh?.complete === true), undoRefresh,
+    );
     if (!page.has_more) {
       await saveTransactionStock(session, vault, page.transaction_stock_milli, page.permissions);
     }
@@ -291,12 +360,21 @@ async function exchange(vault: string, includeCash: boolean, includeInventory: b
       delayed,
       access.supportsDetails,
       access.supportsCosts,
+      access.supportsReplacements,
     );
     if (!next) break;
     if (next === "blocked") continue;
-    const { id, revision, posting, ...fields } = next;
+    const { id, revision, posting, replacement, replaces_bill: _readOnlyLink, ...fields } = next;
+    if (replacement === "wait") {
+      delayed.push(id);
+      continue;
+    }
+    if (replacement === "changed") {
+      await rejectTransaction(session, vault, next, true, "bill_replacement_source_changed");
+      continue;
+    }
     try {
-      const transaction = { ...fields, base_revision: revision };
+      const transaction = { ...fields, base_revision: revision, ...(replacement && { replacement }) };
       const event = posting
         ? await (require("./bill-posting") as typeof import("./bill-posting")).signedBillEvent(
             session,
@@ -331,7 +409,7 @@ async function exchange(vault: string, includeCash: boolean, includeInventory: b
       }
       if (!(err instanceof ResponseError) || ![400, 403, 409, 413, 422].includes(err.status))
         throw err;
-      await rejectTransaction(session, vault, next, err.status === 409, err.code);
+      await rejectTransaction(session, vault, next, err.status === 409, err.code, err.replacementId, err.sourceId);
       if (err.status === 409 || err.status === 403) await pull(session, vault);
     }
   }

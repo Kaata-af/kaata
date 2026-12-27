@@ -1,25 +1,43 @@
 import { Ionicons } from "@expo/vector-icons";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { Button } from "./Button";
 import { EntryStock } from "./EntryStock";
 import { TransferPeerDetails } from "./TransferPeerDetails";
-import { BookSourceLink } from "./BookSourceLink";
 import { EditHawalaNote } from "./HawalaNote";
 import { InitialAvatar } from "./InitialAvatar";
+import { RECORD_ARM_MS } from "./RecordActions";
 import { SelectionMark } from "./SelectionMark";
+import { TallyBar, type RowDeletion } from "./TallyBar";
+import { PhotosLine, TallyComparison, TallyNotice, TallyReasons } from "./TallyOpened";
 import { chipActorFor, initialOf, memberTintFor, type EntryAttribution } from "../lib/attribution";
 import { colors } from "../lib/colors";
 import { useCalendar } from "../lib/calendar";
-import { getCurrentCurrencyCode } from "../lib/currency";
+import { getCurrencyLabel, getCurrentCurrencyCode } from "../lib/currency";
 import { rowDir, textDir, trackingSafe, useIsRTL } from "../lib/direction";
+import { actionLabel, editText, pillText, recordText } from "../lib/edit-text";
 import { fonts, sansLineHeight } from "../lib/fonts";
 import { formatAmount, formatTimestamp } from "../lib/format";
 import { ltrIsolate } from "../lib/bidi";
 import { fromMinorUnits } from "../lib/money";
 import { t } from "../lib/i18n";
+import {
+  asksForAnswer,
+  balanceText,
+  NO_FACTS,
+  notSentView,
+  recordView,
+  refusalOn,
+  requestOn,
+  type EntryFacts,
+  type RecordAccount,
+  type RecordAction,
+  type RecordButton,
+  type RecordPill,
+  type RecordRights,
+  type RecordView,
+} from "../lib/record-view";
 import { radius } from "../lib/tokens";
-import type { TabEntryMeta } from "../lib/tabs/types";
 import type { Entry } from "../lib/types";
 
 // The author chip's diameter. 20 is not a round number pulled from the air:
@@ -38,6 +56,42 @@ const STATUS_DOT_SIZE = 6;
 // confirmation. With no sideways reach the gap belongs to neither pill, as it
 // did before the pills, and the pill's 84px minWidth already clears 44pt.
 const ACTION_HIT_SLOP = { top: 6, bottom: 6, left: 0, right: 0 } as const;
+
+// One quiet dot beside the word. Amber waits for an answer, gray says that it is
+// on its way or no longer counts. Never a colour that means money.
+const pillColors: Record<RecordPill, string> = {
+  sending: colors.textMuted,
+  pending: colors.reviewPending,
+  accepted: colors.reviewAccepted,
+  rejected: colors.reviewRejected,
+  recorded: colors.textMuted,
+  corrected: colors.textMuted,
+  undone: colors.textMuted,
+  fix: colors.reviewPending,
+  drop: colors.reviewPending,
+  notSent: colors.reviewRejected,
+};
+
+/** The state of a closed row, for a screen reader. An opened one shows its pill. */
+function closedPill(entry: Entry, undone: boolean): RecordPill | null {
+  const { tab } = entry;
+  if (!tab) return undone ? "undone" : null;
+  if (tab.voided) return "corrected";
+  const request = requestOn(entry);
+  if (request) return request.kind === "correction" ? "fix" : "drop";
+  if (tab.local_pending || tab.direct_change) return "sending";
+  return tab.status === "disputed" ? "rejected" : tab.status;
+}
+
+// Which notes need more than one line, by text, width and text size. It is kept for the
+// next time the row is drawn, so the cue is there on the first frame then.
+const noteOverflows = new Map<string, boolean>();
+function keepNoteCount(key: string, overflows: boolean) {
+  if (noteOverflows.size >= 2_000) noteOverflows.clear();
+  noteOverflows.set(key, overflows);
+}
+
+const amends = (rights: RecordRights | undefined) => !!rights?.split(" ").includes("amend");
 
 // Keep each language's word order while giving only the name semibold weight
 // and body ink, one quiet step above the textSubtle line it sits in.
@@ -67,10 +121,42 @@ function namedByLine(
 //
 // Memoized with a person-style callback API (callback takes the entry) so
 // parents can pass a stable handler — see PersonRow for rationale.
+//
+// What an opened tally shows and offers comes only from recordView
+// (lib/record-view.ts). It runs for opened rows alone, from the facts that were
+// read together with the list, so its bar is right on the first frame.
 export const EntryRow = memo(function EntryRow(props: {
   entry: Entry;
-  stockVaultId?: string | null;
-  attachment?: import("../lib/use-tally-attachments").AttachmentButton;
+  /** What hangs on this tally (lib/entry-facts.ts). */
+  facts?: EntryFacts;
+  /** One short string, so that the row can stay memo. */
+  rights?: RecordRights;
+  /** The day its account was settled, or null while it is open. */
+  settled?: number | null;
+  /** Whose account it is. The same object between renders. */
+  account?: RecordAccount | null;
+  /** The balance on the screen in signed cents. Only for a tally with a request
+   *  that waits for my answer: the sum afterwards stands beside it. */
+  balanceMinor?: number | null;
+  /** It never reached the other side: why, as the server said it. null: not known. */
+  refusalCode?: string | null;
+  /** What a credit limit says about the last try to delete it. */
+  notice?: string | null;
+  /** Just deleted: struck through, in its place and at its height. */
+  deleted?: RowDeletion | null;
+  /** Drawn open on the first frame: the tally that was just saved or asked for. */
+  startOpen?: boolean;
+  /** A new value opens it later, for a link that arrives while the page is open. */
+  openRequestKey?: string;
+  onAction?: (entry: Entry, button: RecordButton) => void;
+  /** Which of its buttons is at work. */
+  busyAction?: RecordAction | null;
+  onPhotos?: (entry: Entry) => void;
+  /** After a tap opened it, so the page can bring the bar above the dock. */
+  onOpened?: (entry: Entry) => void;
+  /** True while the list moves. A press that begins then does nothing. */
+  isScrolling?: () => boolean;
+  vaultId?: string | null;
   // What was left on the account after this tally, in cents. Omitted when it is
   // not known, or the tally does not count.
   leftMinor?: number;
@@ -80,22 +166,7 @@ export const EntryRow = memo(function EntryRow(props: {
   // answer is always "you" and a chip would be pure noise — the caller decides
   // that (app/person/[id].tsx), so this component stays dumb about membership.
   attribution?: EntryAttribution;
-  // Mutual-tab meta (docs/mutual-tab-design.md §4.4), present only on a
-  // linked contact's rows. A sibling of `attribution`, not an overload of it:
-  // tab rows carry their server-recorded writer independently of local-vault
-  // membership and its member tints.
-  // The caller passes `entry.tab` straight through.
-  tab?: TabEntryMeta;
   selfAccountId?: string | null;
-  onAccept?: (entry: Entry) => void | Promise<void>;
-  onReject?: (entry: Entry) => void | Promise<void>;
-  onCancel?: (entry: Entry) => void | Promise<void>;
-  onRequestRemoval?: (entry: Entry) => void | Promise<void>;
-  onApproveRemoval?: (entry: Entry) => void | Promise<void>;
-  onDeclineRemoval?: (entry: Entry) => void | Promise<void>;
-  openRequestKey?: string;
-  showRemovalStatus?: boolean;
-  removalBusy?: boolean;
   // While a note search is on, the whole note shows: a match past the first
   // line was clipped away from the result that found it (audit #3).
   showFullNote?: boolean;
@@ -109,13 +180,15 @@ export const EntryRow = memo(function EntryRow(props: {
   const isRTL = useIsRTL();
   const { width, fontScale } = useWindowDimensions();
   useCalendar(); // This memoized row must also refresh when its calendar changes.
-  const { entry } = props;
-  const tab = props.tab ?? entry.tab;
+  const { entry, facts = NO_FACTS, account } = props;
+  const { tab } = entry;
   // An opening entry has no authored note; label it in the reader's language.
   const note = entry.note ?? (tab?.kind === "opening" ? t("tab.opening.note") : null);
   const showFullNote = props.showFullNote || fontScale > 1.2;
   const voided = tab?.voided === true;
-  const excluded = voided || tab?.status === "disputed";
+  // An undone transfer stands in the history beside the one that undid it.
+  const undone = !tab && facts.undo?.step === "undone";
+  const excluded = voided || tab?.status === "disputed" || undone || !!props.deleted;
   // Android's native text decoration can read past a clamped multiline note's
   // layout and crash the process. Keep the note muted; the amount carries the
   // rejection strike. iOS can retain its existing note decoration.
@@ -137,40 +210,57 @@ export const EntryRow = memo(function EntryRow(props: {
   // Closed rows keep a one-line note at standard text sizes.
   // Larger system text keeps the complete note visible. Only measured
   // overflow gets a "more" cue, and only while the note is collapsed.
-  const [noteMeasurement, setNoteMeasurement] = useState<{
-    key: string;
-    clipped: boolean;
-  } | null>(null);
+  const [, noteCounted] = useState<object>();
+  // Text edits and accessibility/layout changes ask for a new line count.
   const measureKey = JSON.stringify([note, width, fontScale, isRTL, props.selecting]);
-  const currentMeasureKey = useRef(measureKey);
-  currentMeasureKey.current = measureKey;
-  // Text edits and accessibility/layout changes invalidate the old line count.
-  const measured = noteMeasurement?.key === measureKey;
-  const clipped = measured && noteMeasurement?.clipped === true;
-  const reviewBusy = useRef(false);
-  const [reviewing, setReviewing] = useState(false);
-  const review = async (action: (entry: Entry) => void | Promise<void>) => {
-    if (reviewBusy.current) return;
-    reviewBusy.current = true;
-    setReviewing(true);
-    try {
-      await action(entry);
-    } finally {
-      reviewBusy.current = false;
-      setReviewing(false);
-    }
-  };
-  const [open, setOpen] = useState(false);
+  const clipped = noteOverflows.get(measureKey);
+  const [open, setOpen] = useState(!!props.startOpen || !!props.openRequestKey);
+  const lastRequest = useRef(props.openRequestKey);
   useEffect(() => {
+    if (lastRequest.current === props.openRequestKey) return;
+    lastRequest.current = props.openRequestKey;
     if (props.openRequestKey) setOpen(true);
   }, [props.openRequestKey]);
-  // Keep cancellations in storage and exports, but never in the visible list.
-  // This follows every hook so a live cancellation does not change hook order.
-  if (voided) return null;
+  // The second tap of a double tap must never land on Accept, which is final.
+  // The start of the press decides, as in the bar and in ConfirmDialog.
+  const toggledAt = useRef(0);
+  const pressedAt = useRef<number | null>(null);
+  const pressDropped = useRef(false);
+  const toggle = () => {
+    toggledAt.current = Date.now();
+    if (!open) props.onOpened?.(entry);
+    setOpen((value) => !value);
+  };
+  const answer = (button: RecordButton | null) => {
+    const began = pressedAt.current;
+    const dropped = pressDropped.current;
+    pressedAt.current = null;
+    pressDropped.current = false;
+    const age = (began ?? Date.now()) - toggledAt.current;
+    if (!button || props.busyAction || dropped) return;
+    if (began !== null && age >= 0 && age < RECORD_ARM_MS) return;
+    props.onAction?.(entry, button);
+  };
+  // A cancelled tally leaves the list. The old one of a correction stays beside the
+  // new one, crossed out. This follows every hook, so a live change keeps their order.
+  if (voided && !tab?.replaced_by_entry_id && !props.deleted) return null;
   const rowOpen = open && !props.selecting;
-  const expanded = rowOpen && clipped && !showFullNote;
+  const notSent = props.refusalCode !== undefined;
+  const view: RecordView | null =
+    rowOpen && account && !props.deleted
+      ? notSent
+        ? notSentView(props.refusalCode ?? null, props.rights ?? "", account)
+        : recordView(entry, facts, props.rights ?? "", props.settled ?? null, account)
+      : null;
+  // Not counted yet, an opened row shows the whole note: it is what opening is for, and
+  // a row that is drawn open must not grow a moment later.
+  const expanded = rowOpen && clipped !== false && !showFullNote;
   const when = formatTimestamp(entry.created_at);
-  const toggleLabel = t(rowOpen ? "entry.hideDetails" : "entry.showDetails");
+  const toggleLabel = rowOpen
+    ? t("entry.hideDetails")
+    : account
+      ? editText("a11yOpen")
+      : t("entry.showDetails");
 
   // ATTRIBUTION (shared kaatas only; see the prop's comment).
   //
@@ -205,49 +295,28 @@ export const EntryRow = memo(function EntryRow(props: {
 
   // Review state is separate from money direction. Every synced tally has a
   // status, and it is QUIET (design "A · Quiet", 2026-10-03): no row tint and
-  // no coloured button. Pending tallies have ONE amber 6px dot before the time;
+  // no coloured button. A tally that waits has ONE amber 6px dot before the time;
   // accepted tallies need none, and rejected amounts already carry a strike.
-  // An opened row spells every state out in a neutral pill beside its colored
-  // dot. An unsent tally uses a quiet gray dot and the label Sending.
-  const pending = tab?.status === "pending";
-  const status = !tab
+  // An opened row spells its state out in a neutral pill beside its colored dot.
+  const request = tab && !props.deleted ? requestOn(entry) : null;
+  const asksMe = request?.by === "them" && !request.sending ? request : null;
+  const waits = !props.deleted && (tab?.status === "pending" || !!asksMe);
+  // A change of mine that was refused later. Somebody went on with the new amount, so
+  // the closed row says it too, until it is closed.
+  const lost =
+    facts.refused && account && !props.deleted ? refusalOn(entry, facts, account.name) : [];
+  const pill = props.deleted
     ? null
-    : tab.local_pending
-      ? { label: t("tab.status.sending"), color: colors.textMuted }
-      : tab.status === "disputed"
-        ? { label: t("tab.status.disputed"), color: colors.reviewRejected }
-        : tab.status === "accepted"
-          ? { label: t("tab.status.accepted"), color: colors.reviewAccepted }
-          : tab.status === "recorded"
-            ? { label: t("tab.status.recorded"), color: colors.textMuted }
-            : { label: t("tab.status.pending"), color: colors.reviewPending };
-  const statusLabel = status?.label ?? null;
-  // Visibility rules for the inline actions (docs/mutual-tab-design.md):
-  // the other party's pending tally offers Accept/Reject even while collapsed;
-  // your own pending tally offers Cancel only once opened. The two never meet.
+    : (view?.pill ?? (notSent ? "notSent" : closedPill(entry, undone)));
+  const statusLabel = props.deleted ? editText("deletedHere") : pill ? pillText(pill) : null;
+  // The other party's new tally offers Accept and Reject even while collapsed.
+  // Everything else is answered in the opened row, where it can be read first.
   const showReview =
     !props.selecting &&
-    !!tab &&
-    tab.by === "them" &&
-    !voided &&
-    !tab.local_pending &&
-    tab.status === "pending" &&
-    tab.recording_mode_known !== 0 &&
-    (tab.recording_mode ?? "review") === "review" &&
-    !!(props.onAccept || props.onReject);
-  const showCancel =
-    rowOpen &&
-    tab?.by === "me" &&
-    tab.recording_mode_known !== 0 &&
-    (pending || (tab.status === "recorded" && tab.kind === "entry")) &&
-    !!props.onCancel;
-  const removalPending = props.showRemovalStatus !== false && tab?.removal_state === "pending";
-  const showRemoval =
-    rowOpen &&
-    !tab?.local_pending &&
-    (removalPending
-      ? tab?.removal_request_by === "them" && !!(props.onApproveRemoval || props.onDeclineRemoval)
-      : !!props.onRequestRemoval);
+    !props.deleted &&
+    asksForAnswer(entry) &&
+    !!props.onAction &&
+    (view ? view.pills : amends(props.rights) && !account?.signedOut);
   // Side A/B is not authorship: a store can have several writers.
   const byLine = tab
     ? namedByLine(
@@ -263,6 +332,33 @@ export const EntryRow = memo(function EntryRow(props: {
     tab && tab.status === "disputed" && !voided && tab.dispute_reason
       ? t("tab.disputedReason", { reason: tab.dispute_reason })
       : null;
+  // Where the sentence below already names the other customer, one line is enough.
+  const peer =
+    view && facts.peer && !facts.peer.same && !["transfer", "undoRefused", "removed"].includes(view.state)
+      ? facts.peer
+      : null;
+  // A request that waits for me: its sentence, and what is left if I say yes.
+  const reasons = view
+    ? view.change !== null && asksMe && props.balanceMinor != null && account
+      ? [
+          ...view.reasons,
+          balanceText(account.name, props.balanceMinor + view.change, entry.currency ?? ""),
+        ]
+      : view.reasons
+    : [];
+  const barActions = [view?.start, view?.end].filter(
+    (button): button is RecordButton => !!button && !view?.pills,
+  );
+  // The remaining line keeps its height after a deletion, but says nothing.
+  let left: ReactNode = null;
+  if (props.leftMinor !== undefined && props.deleted) left = " ";
+  else if (props.leftMinor !== undefined && !excluded)
+    left =
+      props.leftMinor === 0
+        ? t("entry.left.settled")
+        : t(props.leftMinor > 0 ? "entry.left.theyOwe" : "entry.left.youOwe", {
+            amount: ltrIsolate(formatAmount(fromMinorUnits(Math.abs(props.leftMinor)))),
+          });
 
   return (
     // White whatever the review state; an OPEN row turns bgMuted, actions
@@ -281,7 +377,7 @@ export const EntryRow = memo(function EntryRow(props: {
         // Pressable cancels if the finger moves enough to start a scroll, so it
         // doesn't fight the list's vertical scroll.
         onPress={() =>
-          props.selecting ? props.onToggleSelection?.(entry) : setOpen((value) => !value)
+          props.selecting ? props.onToggleSelection?.(entry) : toggle()
         }
         onLongPress={
           // Keep this installed when a hold enters selection: native Pressability
@@ -306,6 +402,7 @@ export const EntryRow = memo(function EntryRow(props: {
         accessibilityHint={props.selecting ? t("selection.hint") : toggleLabel}
         accessibilityActions={[
           { name: "activate", label: props.selecting ? t("selection.start") : toggleLabel },
+          ...barActions.map((button) => ({ name: button.action, label: actionLabel(button) })),
           ...(!props.selecting && props.onLongPress
             ? [{ name: "longpress", label: t("entry.options") }]
             : []),
@@ -314,29 +411,33 @@ export const EntryRow = memo(function EntryRow(props: {
           if (event.nativeEvent.actionName === "activate") {
             if (props.selecting) {
               if (!props.selectionDisabled) props.onToggleSelection?.(entry);
-            } else setOpen((value) => !value);
-          } else if (!props.selecting && event.nativeEvent.actionName === "longpress")
-            props.onLongPress?.(entry);
+            } else toggle();
+            return;
+          }
+          if (props.selecting) return;
+          if (event.nativeEvent.actionName === "longpress") props.onLongPress?.(entry);
+          const button = barActions.find((item) => item.action === event.nativeEvent.actionName);
+          if (button && !props.busyAction) props.onAction?.(entry, button);
         }}
         style={({ pressed }) => [pressed && { backgroundColor: colors.pressedOverlay }]}
       >
         {/* The status pill is the opened row's FIRST line, centred above the
           amount. It lives inside the Pressable, so tapping it closes the row
           like any other part of the tally. */}
-        {rowOpen && status ? (
+        {rowOpen && pill && statusLabel ? (
           <View style={styles.statusRow}>
             <View style={[styles.statusPill, rowDir(isRTL), isRTL && styles.statusPillRTL]}>
               <View
-                style={[styles.statusDot, { backgroundColor: status.color }]}
+                style={[styles.statusDot, { backgroundColor: pillColors[pill] }]}
                 accessibilityElementsHidden
                 importantForAccessibility="no"
               />
               {/* Tracking severs Persian joining: trackingSafe drops it in Dari. */}
-              <Text style={[styles.statusText, trackingSafe(isRTL)]}>{status.label}</Text>
+              <Text style={[styles.statusText, trackingSafe(isRTL)]}>{statusLabel}</Text>
             </View>
           </View>
         ) : null}
-        <View style={[styles.row, rowDir(isRTL), rowOpen && status && styles.rowUnderStatus]}>
+        <View style={[styles.row, rowDir(isRTL), rowOpen && pill && styles.rowUnderStatus]}>
           {props.selecting && props.onToggleSelection ? (
             <View style={isRTL ? styles.selectionMarkRTL : styles.selectionMarkLTR}>
               <SelectionMark selected={!!props.selected} />
@@ -370,7 +471,7 @@ export const EntryRow = memo(function EntryRow(props: {
                 <Text style={[styles.amount, excluded && styles.voidedAmount]}>
                   {formatAmount(entry.amount_afn)}
                 </Text>
-                <Text style={styles.afn}>{entry.currency ?? getCurrentCurrencyCode()}</Text>
+                <Text style={styles.afn}>{getCurrencyLabel(entry.currency ?? getCurrentCurrencyCode())}</Text>
               </View>
               {/* The timestamp wraps below the amount when the row needs room.
                 The author chip keeps its own fixed graphic size. */}
@@ -396,7 +497,7 @@ export const EntryRow = memo(function EntryRow(props: {
                   opened, the pill above says it in words, so the dot steps
                   aside. Screen readers get the state from the row's
                   accessibilityValue, so the dot itself stays silent. */}
-                {!rowOpen && pending ? (
+                {!rowOpen && waits ? (
                   <View
                     testID="status-dot"
                     style={styles.statusDot}
@@ -404,8 +505,24 @@ export const EntryRow = memo(function EntryRow(props: {
                     importantForAccessibility="no"
                   />
                 ) : null}
-                {/* Keep the full date and time visible, wrapping when needed. */}
-                <Text style={[styles.when, { textAlign: isRTL ? "left" : "right" }]}>{when}</Text>
+                {/* Keep the full date and time visible, wrapping when needed. The
+                  arrow is a glyph inside the same Text: no extra view for 400 rows. */}
+                <Text
+                  style={[styles.when, { textAlign: isRTL ? "left" : "right" }]}
+                  accessibilityLabel={when}
+                >
+                  {when}
+                  {props.selecting ? null : (
+                    <>
+                      {"\u00a0\u00a0"}
+                      <Ionicons
+                        name={rowOpen ? "chevron-up" : "chevron-down"}
+                        size={18}
+                        color={colors.textSubtle}
+                      />
+                    </>
+                  )}
+                </Text>
               </View>
             </View>
             {note ? (
@@ -418,10 +535,10 @@ export const EntryRow = memo(function EntryRow(props: {
                   {note}
                 </Text>
               ) : (
-                // Collapsed: the note clamps to ONE line and the "more" cue trails
-                // it on the SAME line — shown only once we've measured the note
-                // overflows. The first paint renders unclamped so onTextLayout can
-                // count the true line span, then it clamps to 1.
+                // Collapsed: the note has ONE line from the first frame, and the "more"
+                // cue trails it on the SAME line once we know that the note overflows. An
+                // unseen copy beside it counts the lines, so the row never changes its
+                // height. The count is kept, so it is right at once the next time.
                 //
                 // The flex:1 lives on a wrapping <View>, NOT on the <Text> itself:
                 // on iOS a flex:1 <Text numberOfLines={1}> computes its full
@@ -433,36 +550,68 @@ export const EntryRow = memo(function EntryRow(props: {
                   <View style={styles.noteFlex}>
                     <Text
                       style={[styles.note, textDir(isRTL), excluded && excludedNoteStyle]}
-                      numberOfLines={measured && !showFullNote ? 1 : undefined}
+                      numberOfLines={showFullNote ? undefined : 1}
                       // Full note for screen readers, regardless of the visual clamp.
                       accessibilityLabel={note}
-                      onTextLayout={(e) => {
-                        // Ignore layout from text or dimensions that have changed.
-                        if (!measured && currentMeasureKey.current === measureKey) {
-                          setNoteMeasurement({
-                            key: measureKey,
-                            clipped: e.nativeEvent.lines.length > 1,
-                          });
-                        }
-                      }}
                     >
                       {note}
                     </Text>
+                    {clipped === undefined && !showFullNote ? (
+                      <View
+                        key={measureKey}
+                        style={styles.noteCount}
+                        pointerEvents="none"
+                        accessibilityElementsHidden
+                        importantForAccessibility="no-hide-descendants"
+                      >
+                        <Text
+                          testID="note-count"
+                          style={[styles.note, textDir(isRTL)]}
+                          onTextLayout={(event) => {
+                            keepNoteCount(measureKey, event.nativeEvent.lines.length > 1);
+                            noteCounted({});
+                          }}
+                        >
+                          {note}
+                        </Text>
+                      </View>
+                    ) : null}
                   </View>
-                  {measured && clipped && !showFullNote ? (
+                  {clipped && !showFullNote ? (
                     <Text style={styles.more}>{t("common.more")}</Text>
                   ) : null}
                 </View>
               )
             ) : null}
-            {props.leftMinor !== undefined && !excluded ? (
-              <Text style={[styles.left, textDir(isRTL)]}>
-                {props.leftMinor === 0
-                  ? t("entry.left.settled")
-                  : t(props.leftMinor > 0 ? "entry.left.theyOwe" : "entry.left.youOwe", {
-                      amount: ltrIsolate(formatAmount(fromMinorUnits(Math.abs(props.leftMinor)))),
-                    })}
+            {left !== null ? (
+              <Text style={[styles.left, textDir(isRTL)]}>{left}</Text>
+            ) : null}
+            {/* Somebody asks for something: said on the closed row too, because the
+              answer is one tap away. Opened, the sentence below says it. */}
+            {asksMe && !rowOpen && !props.selecting && account ? (
+              <Text style={[styles.asks, textDir(isRTL)]}>
+                {editText(asksMe.kind === "correction" ? "fixIn" : "dropIn", {
+                  name: account.name,
+                })}
               </Text>
+            ) : null}
+            {lost.length > 0 && !rowOpen && !props.selecting ? (
+              <Text testID="tally-refused" style={[styles.asks, textDir(isRTL)]}>
+                {recordText(lost[0])}
+              </Text>
+            ) : null}
+            {peer && entry.transfer_side ? (
+              <TransferPeerDetails peer={peer} side={entry.transfer_side === "from" ? "to" : "from"} />
+            ) : null}
+            {rowOpen && !excluded && facts.stock.length ? (
+              <EntryStock lines={facts.stock} outgoing={isGave} />
+            ) : null}
+            {view?.state === "hawala" && view.start && amends(props.rights) && props.vaultId ? (
+              <EditHawalaNote
+                key={props.vaultId + entry.id}
+                vault={props.vaultId}
+                entry={entry.id}
+              />
             ) : null}
             {/* The full story, only once the row is open. Rendered even when the
               chip is absent — a tally you wrote that nobody else has touched
@@ -470,42 +619,6 @@ export const EntryRow = memo(function EntryRow(props: {
               shared ledger that reassurance is the other half of the feature.
               Start-aligned like every meta line under the note: the trailing
               edge belongs to the date. */}
-            {rowOpen && !props.selecting && !tab && entry.hawala_id ? (
-              <Text style={[styles.byLine, textDir(isRTL)]}>{t("entry.hawalaLocked")}</Text>
-            ) : null}
-            {rowOpen && !props.selecting && !tab && entry.transfer_id && !entry.hawala_id &&
-            props.stockVaultId && props.selfAccountId !== undefined ? (
-              <TransferPeerDetails
-                key={JSON.stringify([props.stockVaultId, props.selfAccountId, entry.id, entry.transfer_id])}
-                vault={props.stockVaultId}
-                account={props.selfAccountId}
-                id={entry.id}
-              />
-            ) : null}
-            {rowOpen && !props.selecting && !tab && entry.hawala_id && props.stockVaultId ? (
-              <EditHawalaNote key={props.stockVaultId + entry.id} vault={props.stockVaultId} entry={entry.id} />
-            ) : null}
-            {rowOpen && !props.selecting && (!!entry.bill_balance || (!tab && !!entry.hawala_id)) && props.stockVaultId &&
-              props.selfAccountId !== undefined ? (
-              <BookSourceLink
-                key={JSON.stringify([props.stockVaultId, props.selfAccountId, entry.id, entry.hawala_id])}
-                vault={props.stockVaultId}
-                account={props.selfAccountId}
-                entry={entry.id}
-                hawala={entry.hawala_id}
-              />
-            ) : null}
-            {rowOpen && !entry.transfer_id && !entry.hawala_id && !entry.bill_balance && props.stockVaultId && props.selfAccountId !== undefined &&
-            (!tab || (tab.kind === "entry" && tab.by === "me")) ? (
-              <EntryStock
-                key={JSON.stringify([props.stockVaultId, props.selfAccountId, entry.id, tab?.tab_id])}
-                vault={props.stockVaultId}
-                account={props.selfAccountId}
-                kind={tab ? "shared" : "private"}
-                id={entry.id}
-                outgoing={isGave}
-              />
-            ) : null}
             {rowOpen && byLine ? (
               <Text style={[styles.byLine, textDir(isRTL)]}>{byLine}</Text>
             ) : null}
@@ -517,131 +630,91 @@ export const EntryRow = memo(function EntryRow(props: {
             ) : null}
             {rowOpen &&
             tab &&
+            tab.reviewer_name?.trim() &&
             !tab.local_pending &&
             (tab.status === "accepted" || tab.status === "disputed") ? (
               <Text style={[styles.byLine, textDir(isRTL)]}>
-                {namedByLine("tab.reviewedBy", tab.reviewer_name || t("export.record.unknown"))}
+                {namedByLine("tab.reviewedBy", tab.reviewer_name.trim())}
                 {tab.status_at != null ? ` · ${formatTimestamp(tab.status_at)}` : ""}
-              </Text>
-            ) : null}
-            {rowOpen && tab?.status === "disputed" && !voided ? (
-              <Text style={[styles.byLine, textDir(isRTL)]}>{t("tab.rejectedHint")}</Text>
-            ) : null}
-            {removalPending && !props.selecting ? (
-              <Text style={[styles.byLine, textDir(isRTL)]}>
-                {t(
-                  tab?.removal_request_by === "them" && props.onApproveRemoval
-                    ? "tab.removal.awaitingApproval"
-                    : "tab.removal.requested",
-                )}
               </Text>
             ) : null}
           </View>
         </View>
       </Pressable>
-      {!props.selecting && props.attachment && (rowOpen || props.attachment.count > 0) ? (
-        <Pressable
-          onPress={props.attachment.press}
-          accessibilityRole="button"
-          accessibilityLabel={props.attachment.label}
-          style={({pressed})=>[styles.attachments,rowDir(isRTL),pressed && {opacity:0.6}]}
-        >
-          <Ionicons size={16} color={colors.textSubtle} name={props.attachment.voice ? "mic-outline" : "attach-outline"} />
-          <Text style={[styles.byLine,textDir(isRTL)]}>{props.attachment.label}</Text>
-          <Ionicons size={14} color={colors.textMuted} name={isRTL?"chevron-back":"chevron-forward"}/>
-        </Pressable>
+      {/* Outside the Pressable that opens and closes the row. The photos line is
+        there from the first frame; only its number can come later. A line that was
+        written by the account itself has no photos. */}
+      {rowOpen && props.onPhotos && !voided && !notSent && (!tab || tab.kind === "entry") ? (
+        <PhotosLine count={facts.photos} onPress={() => props.onPhotos!(entry)} />
       ) : null}
+      {view?.compare ? <TallyComparison compare={view.compare} /> : null}
+      {/* The answer of the last try. Where the row itself tells a refusal, once is
+        enough. */}
+      <TallyNotice text={rowOpen && !props.deleted && !lost.length ? props.notice : null} />
+      <TallyReasons
+        reasons={reasons}
+        link={view?.link}
+        onLink={() => view?.link && props.onAction?.(entry, view.link)}
+        onClose={view?.close ? () => props.onAction?.(entry, view.close!) : undefined}
+        closing={props.busyAction === "close"}
+      />
       {/* Compact pill CTAs on the row's trailing edge (the shared in-list
         Button: a 34px box whose vertical hitSlop restores the 44pt target;
         see ACTION_HIT_SLOP for why it never reaches sideways). Source order
         is [Reject, Accept] under rowDir + flex-end, so Accept is the
         outermost pill in both scripts. Accept is the black primary, NEVER the
         collect green: green and red mean money direction in this app. */}
-      {showReview || showCancel || showRemoval ? (
-        <View style={[styles.actions, rowDir(isRTL)]}>
-          {showRemoval && !removalPending && props.onRequestRemoval ? (
-            <Button
-              size="pill"
-              variant="secondary"
-              icon="trash-outline"
-              label={t("tab.removal.request")}
-              wrapLabel
-              hitSlop={ACTION_HIT_SLOP}
-              disabled={reviewing || props.removalBusy}
-              onPress={() => void review(props.onRequestRemoval!)}
-            />
-          ) : null}
-          {showRemoval && removalPending && props.onDeclineRemoval ? (
-            <Button
-              size="pill"
-              variant="secondary"
-              icon="close-outline"
-              label={t("tab.removal.decline")}
-              wrapLabel
-              hitSlop={ACTION_HIT_SLOP}
-              disabled={reviewing || props.removalBusy}
-              onPress={() => void review(props.onDeclineRemoval!)}
-            />
-          ) : null}
-          {showRemoval && removalPending && props.onApproveRemoval ? (
-            <Button
-              size="pill"
-              variant="primary"
-              icon="checkmark-outline"
-              label={t("tab.removal.approve")}
-              wrapLabel
-              hitSlop={ACTION_HIT_SLOP}
-              disabled={reviewing || props.removalBusy}
-              onPress={() => void review(props.onApproveRemoval!)}
-            />
-          ) : null}
-          {showCancel ? (
-            <Button
-              size="pill"
-              variant="secondary"
-              icon="close-outline"
-              label={t("tab.cancel")}
-              wrapLabel
-              accessibilityLabel={t("tab.cancel")}
-              hitSlop={ACTION_HIT_SLOP}
-              disabled={reviewing}
-              onPress={() => void review(props.onCancel!)}
-            />
-          ) : null}
-          {showReview && props.onReject ? (
-            <Button
-              size="pill"
-              variant="secondary"
-              icon="close-outline"
-              label={t("tab.reject")}
-              wrapLabel
-              accessibilityLabel={t("tab.reject")}
-              hitSlop={ACTION_HIT_SLOP}
-              disabled={reviewing}
-              onPress={() => void review(props.onReject!)}
-            />
-          ) : null}
-          {showReview && props.onAccept ? (
-            <Button
-              size="pill"
-              variant="primary"
-              icon="checkmark-outline"
-              label={t("tab.accept")}
-              wrapLabel
-              accessibilityLabel={t("tab.accept")}
-              hitSlop={ACTION_HIT_SLOP}
-              disabled={reviewing}
-              onPress={() => void review(props.onAccept!)}
-            />
-          ) : null}
+      {showReview ? (
+        <View
+          style={[styles.actions, rowDir(isRTL)]}
+          onTouchStart={() => {
+            pressedAt.current = Date.now();
+            pressDropped.current = props.isScrolling?.() ?? false;
+          }}
+        >
+          <Button
+            size="pill"
+            variant="secondary"
+            icon="close-outline"
+            label={editText("reject")}
+            wrapLabel
+            accessibilityLabel={editText("reject")}
+            hitSlop={ACTION_HIT_SLOP}
+            loading={props.busyAction === "reject"}
+            showLabelWhileLoading
+            disabled={!!props.busyAction}
+            onPress={() => answer({ action: "reject" })}
+          />
+          <Button
+            size="pill"
+            variant="primary"
+            icon="checkmark-outline"
+            label={editText("accept")}
+            wrapLabel
+            accessibilityLabel={editText("accept")}
+            hitSlop={ACTION_HIT_SLOP}
+            loading={props.busyAction === "accept"}
+            showLabelWhileLoading
+            disabled={!!props.busyAction}
+            onPress={() => answer({ action: "accept" })}
+          />
         </View>
+      ) : null}
+      {rowOpen ? (
+        <TallyBar
+          entry={entry}
+          view={view}
+          deleted={props.deleted}
+          busyAction={props.busyAction}
+          onAction={props.onAction}
+          isScrolling={props.isScrolling}
+        />
       ) : null}
     </View>
   );
 });
 
 const styles = StyleSheet.create({
-  attachments: {alignItems:"center",minHeight:44,gap:6,paddingHorizontal:14},
   container: { backgroundColor: colors.bgDefault },
   containerOpen: { backgroundColor: colors.bgMuted },
   containerSelected: { backgroundColor: colors.bgSubtle },
@@ -765,11 +838,12 @@ const styles = StyleSheet.create({
     fontFamily: fonts.sansMedium,
     color: colors.textMuted,
   },
+  // 20 holds the arrow, and is the line box the amount beside it already has.
   when: {
     fontSize: 12,
     fontFamily: fonts.sansRegular,
     color: colors.textSubtle,
-    lineHeight: sansLineHeight(12, 17),
+    lineHeight: sansLineHeight(12, 20),
     flexShrink: 1,
   },
   // Note + cue share one line; the cue trails the single-line (truncating) note.
@@ -793,6 +867,7 @@ const styles = StyleSheet.create({
   // truncating <Text>, so the cue stays inline at the end of the clamped line.
   // minWidth:0 lets it shrink below the note's intrinsic width on every engine.
   noteFlex: { flex: 1, minWidth: 0 },
+  noteCount: { position: "absolute", top: 0, left: 0, right: 0, opacity: 0 },
   noteBlock: {
     marginTop: 5,
     fontSize: 16,
@@ -815,6 +890,14 @@ const styles = StyleSheet.create({
     fontFamily: fonts.sansRegular,
     color: colors.textSubtle,
     lineHeight: sansLineHeight(12, 17),
+  },
+  // Body ink and semibold: the one line on a closed row that asks for something.
+  asks: {
+    marginTop: 6,
+    fontSize: 12,
+    fontFamily: fonts.sansSemi,
+    color: colors.textEmphasis,
+    lineHeight: sansLineHeight(12, 19),
   },
   byLine: {
     marginTop: 6,

@@ -26,6 +26,7 @@ import {
 } from "../entry-currency-baselines";
 import { emitLedgerApplied } from "../ledger-events";
 import { applyEventMutex } from "../projection";
+import { RECURRING_PULL_PREFIX } from "../recurring-tally-conflict";
 import { resolveAccountIdCandidates } from "../effective-account";
 import {
   ingestPulledEvents,
@@ -35,6 +36,7 @@ import {
 import { invalidateVaultRoleCache } from "../use-vault-role";
 import { sweepVaultNow } from "../projection/sweep";
 import { getLastPulledServerSeq, setLastPulledServerSeq } from "./cursor";
+import { withSyncPriority } from "./priority";
 import {
   SessionExpiredError,
   SyncTimeoutError,
@@ -95,8 +97,11 @@ async function hasPendingProjection(vaultId: string): Promise<boolean> {
   const row = await db.getFirstAsync(
     `SELECT 1 FROM event_log WHERE vault_id = ?
        AND applied_at IS NULL AND tombstone_reason IS NULL
-       AND server_acked_at IS NOT NULL AND rejected_at IS NULL LIMIT 1`,
+       AND server_acked_at IS NOT NULL AND rejected_at IS NULL
+     UNION ALL SELECT 1 FROM app_meta WHERE (key=? AND value='applying') OR key GLOB ? LIMIT 1`,
     vaultId,
+    `vault_restore:${vaultId}`,
+    `${RECURRING_PULL_PREFIX}${vaultId}:*`,
   );
   return row != null;
 }
@@ -115,9 +120,9 @@ async function projectPending(
       lastSweepAt.set(vaultId, Date.now());
       return false;
     }
-    await sweepVaultNow(vaultId);
+    const { pendingApply } = await sweepVaultNow(vaultId);
     lastSweepAt.set(vaultId, Date.now());
-    return manual && (await hasPendingProjection(vaultId));
+    return pendingApply;
   } catch (err) {
     // The event log is the durable retry queue. Even an empty next poll
     // must retry if the local transaction or sweep failed.
@@ -127,10 +132,20 @@ async function projectPending(
   }
 }
 
-export async function pullEvents(
+type PullOptions = { deferProjection?: boolean; retryPending?: boolean; onPage?: () => void };
+
+export function pullEvents(
   vaultId: string,
   expected?: SessionSnapshot,
-  options?: { deferProjection?: boolean; retryPending?: boolean },
+  options?: PullOptions,
+): Promise<PullResult> {
+  return withSyncPriority(() => pullWithPriority(vaultId, expected, options));
+}
+
+async function pullWithPriority(
+  vaultId: string,
+  expected?: SessionSnapshot,
+  options?: PullOptions,
 ): Promise<PullResult> {
   const session = expected ?? (await captureCurrentSession());
   const jwt = session.jwt;
@@ -142,6 +157,16 @@ export async function pullEvents(
   }
 
   const baseUrl = await getBackendUrl();
+  // Remember this before reading the cursor. A concurrent successful drain
+  // may release the durable marker while our older page is still in flight.
+  const key = "history_check_320:" + vaultId;
+  const guard = "portable_pull:" + vaultId;
+  const portable = await apply(() => applyEventMutex.runExclusive(async () =>
+    !!await (await getDb()).getFirstAsync(
+      "SELECT 1 FROM app_meta WHERE key=? OR (key=? AND json_extract(value,'$.through')=0)",
+      guard, key,
+    ),
+  ));
   let cursor = await getLastPulledServerSeq(vaultId);
   let totalPulled = 0;
   // Older cloud restores gave money a synthetic clock based on the row's last
@@ -167,7 +192,7 @@ export async function pullEvents(
   let repairedAny = false;
   async function acceptPage(batch: PullResponse): Promise<void> {
     if (batch.events.length > 0) {
-      await ingestBatch(vaultId, batch.events);
+      await ingestBatch(vaultId, batch.events, portable);
       ingestedAny = true;
       totalPulled += batch.events.length;
     }
@@ -228,6 +253,7 @@ export async function pullEvents(
         !!options?.retryPending,
         requestHawalaBaselines,
       );
+      if (batch.events.length || batch.has_more) options?.onPage?.();
       await apply(() => acceptPage(batch));
       if (!batch.has_more) break;
     } catch (err) {
@@ -247,6 +273,25 @@ export async function pullEvents(
   // A returning member verifies its exact owner-approved pair against the
   // downloaded signed chain before any visibility mirror is restored.
   if (options?.deferProjection) return { pulled: totalPulled };
+
+  // Only an ordinary, fully drained pull can establish a portable backup's
+  // boundary. A disconnect after any page must leave both markers intact.
+  if (portable && cursor > 0) {
+    await apply(() => applyEventMutex.runExclusive(async () => {
+      const db = await getDb();
+      await db.withTransactionAsync(async () => {
+        await db.runAsync(
+          `UPDATE app_meta SET value=json_object('through',?,'due',0,
+             'entries',(SELECT coalesce(max(rowid),0) FROM entries),
+             'people',(SELECT coalesce(max(rowid),0) FROM relationships),
+             'events',(SELECT coalesce(max(rowid),0) FROM event_log))
+           WHERE key=? AND json_extract(value,'$.through')=0`,
+          cursor, key,
+        );
+        await db.runAsync("DELETE FROM app_meta WHERE key=?", guard);
+      });
+    }));
+  }
 
   // The drain completed without a vault_archived 403 — if this vault carried
   // a server-driven archive mirror, the owner has unarchived; lift it.
@@ -464,12 +509,12 @@ async function fetchOnePage(
 // applyEventMutex, marks each row server_acked (it IS on the server — we just
 // pulled it) so it never re-pushes, and back-fills author_seq onto any
 // pre-existing duplicate row.
-async function ingestBatch(vaultId: string, wireEvents: WirePulledEvent[]): Promise<void> {
+async function ingestBatch(vaultId: string, wireEvents: WirePulledEvent[], portable: boolean): Promise<void> {
   const now = Date.now();
   const events = wireEvents.map((w) =>
     mapPulledWireToEvent(w as unknown as PulledWireEvent, vaultId),
   );
-  await ingestPulledEvents(events, now);
+  await ingestPulledEvents(events, now, portable);
 }
 
 // Server said "not_member": revoke OUR OWN vault_members_mirror row so the

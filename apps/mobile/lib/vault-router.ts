@@ -345,7 +345,8 @@ export async function unarchiveVault(vaultId: string): Promise<VaultOpResult> {
 export type LeaveVaultError =
   | { kind: "last_owner" }
   | { kind: "no_account" }
-  | { kind: "not_member" };
+  | { kind: "not_member" }
+  | { kind: "pending_entries"; count: number };
 
 /**
  * Routes leave-vault. For local-CA we emit vault_member_removed targeting
@@ -360,12 +361,18 @@ export type LeaveVaultError =
 export async function leaveVaultRouted(
   vaultId: string,
   accountId: string | null,
+  options?: { confirmedPendingCount?: number },
 ): Promise<{ ok: true; result: VaultOpResult } | { ok: false; error: LeaveVaultError }> {
   // Resolve EVERY account id that represents me — the passed Google account id
   // AND the deterministic local device-key id. A local-CA vault created before
   // sign-in keys its owner row by the device-key id, while the passed id is the
   // Google one; matching only one of them was why a solo owner got
   // "not_member" → "Failed to leave". Match membership against all of them.
+  const leaveSession = await captureCurrentSession();
+  // A sign-in may have completed while capture waited for the session lock.
+  // Never apply another account's answer (or confirmed loss count) to it.
+  if (leaveSession.accountId && leaveSession.accountId !== accountId)
+    return { ok: false, error: { kind: "no_account" } };
   const candidates = await resolveAccountIdCandidates(accountId);
 
   if (await isLocalCAVault(vaultId)) {
@@ -406,10 +413,13 @@ export async function leaveVaultRouted(
         return { ok: false, error: { kind: "last_owner" } };
       }
     }
-    const { event_id } = await appendVaultMemberRemoved({
+    const { drainBeforeLeavingVault } = await import("./vault-leave-drain");
+    const waiting = await drainBeforeLeavingVault(vaultId, candidates, options?.confirmedPendingCount);
+    if (waiting) return { ok: false, error: { kind: "pending_entries", count: waiting } };
+    const { event_id } = await applyForUnchangedLocalSession(leaveSession, () => appendVaultMemberRemoved({
       targetVaultId: vaultId,
       accountId: me.account_id,
-    });
+    }));
     return { ok: true, result: { kind: "local", eventId: event_id } };
   }
 
@@ -418,18 +428,21 @@ export async function leaveVaultRouted(
   // "Failed to leave"). Fall back to the local-first removal event so the user
   // leaves on-device immediately; it reconciles to the server on the next sync.
   // (Matee: "Leave kaata should work + do eventual consistency if offline.")
+  const { drainBeforeLeavingVault } = await import("./vault-leave-drain");
+  const waiting = await drainBeforeLeavingVault(vaultId, candidates, options?.confirmedPendingCount);
+  if (waiting) return { ok: false, error: { kind: "pending_entries", count: waiting } };
   try {
-    await apiLeaveVault(vaultId);
+    await apiLeaveVault(vaultId, leaveSession);
     return { ok: true, result: { kind: "server" } };
   } catch (serverErr) {
     if (__DEV__) console.warn("[vault-router] server leave failed; leaving locally", serverErr);
     const fallbackAccountId = candidates[0];
     if (!fallbackAccountId) return { ok: false, error: { kind: "no_account" } };
     try {
-      const { event_id } = await appendVaultMemberRemoved({
+      const { event_id } = await applyForUnchangedLocalSession(leaveSession, () => appendVaultMemberRemoved({
         targetVaultId: vaultId,
         accountId: fallbackAccountId,
-      });
+      }));
       return { ok: true, result: { kind: "local", eventId: event_id } };
     } catch (localErr) {
       if (__DEV__) console.warn("[vault-router] local leave fallback failed", localErr);

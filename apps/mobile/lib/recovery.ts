@@ -29,6 +29,7 @@ import { assertLegacyCurrencyMatches } from "./currency-metadata";
 import {
   applyForCurrentSession,
   captureCurrentSession,
+  confirmSessionRefusal,
   SessionChangedError,
   type SessionSnapshot,
 } from "./auth";
@@ -65,7 +66,7 @@ import { persistPinnedServerPubkeys } from "./trust/proof";
 import { listVaults, type VaultListing } from "./vault-api";
 
 export type RecoveryResult = {
-  /** vault_ids fully restored (or seeded for server-sync). */
+  /** Restored ledgers plus online seats and retained archive metadata. */
   recovered: string[];
   /** vaults that errored — recovery continues past them. */
   failed: Array<{ vaultId: string; error: string }>;
@@ -132,23 +133,28 @@ export type MissingVaultOffer = {
   queue: () => Promise<void>;
 };
 
-// Older installations have no journal for skipped books. On an explicit
-// refresh, offer to add only absent ones. Leave archived books, revocations
-// and the user's Start fresh choice alone. Never replace a local snapshot.
-export async function findMissingVaults(session: SessionSnapshot): Promise<MissingVaultOffer | null> {
+// Background maintenance already fetched the roster. Only scan it for new
+// owner books once an hour, including across restarts. An explicit refresh
+// bypasses the clock and can also offer unrecognised shared books.
+export async function findMissingVaults(
+  session: SessionSnapshot,
+  backgroundListing?: VaultListing[],
+): Promise<MissingVaultOffer | null> {
   const { accountId } = session;
   if (!accountId || !session.jwt) return null;
   const eligible = async () =>
     (await getAppMeta("onboarding_step")) === "done" &&
     (await getAppMeta(`restore_skipped_for_account_${accountId}`)) !== "1" &&
     (await getAppMeta("account_deletion_cancelled")) !== accountId;
-  if (!(await applyForCurrentSession(session, eligible))) return null;
-  const listings = await listVaults(session);
+  if (!backgroundListing && !(await applyForCurrentSession(session, eligible))) return null;
+  const listings = backgroundListing ?? (await listVaults(session));
   const key = recoveryPendingKey(accountId);
   const absent = async (ids: string[]) => {
     const db = await getDb();
     const rows = await db.getAllAsync<{ id: string }>(
-      `SELECT id FROM vaults UNION SELECT vault_id AS id FROM vault_members_mirror
+      `SELECT id FROM vaults WHERE archived_at IS NOT NULL OR NOT EXISTS (
+          SELECT 1 FROM app_meta WHERE key='vault_restore:' || vaults.id AND value='downloading'
+        ) UNION SELECT vault_id AS id FROM vault_members_mirror
         WHERE account_id = ? AND revoked_at IS NOT NULL`,
       accountId,
     );
@@ -156,10 +162,31 @@ export async function findMissingVaults(session: SessionSnapshot): Promise<Missi
     for (const id of (await getAppMeta(key))?.split(",") ?? []) existing.add(id);
     return ids.filter((id) => !existing.has(id));
   };
-  const ids = await applyForCurrentSession(session, () =>
-    absent(listings.filter((v) => v.archived_at_ms == null && !v.visibility?.own_entries_only &&
-        !v.visibility?.hide_members && !v.visibility?.hide_totals).map((v) => v.vault_id)),
-  );
+  const ids = await applyForCurrentSession(session, async () => {
+    if (!(await eligible())) return [];
+    const checkedKey = `owner_books_checked:${accountId}`;
+    const now = Date.now();
+    const last = Number(await getAppMeta(checkedKey));
+    if (backgroundListing && last > 0 && now >= last && now - last < 3_600_000) return [];
+    const candidates = listings.filter(
+      (v) =>
+        v.archived_at_ms == null &&
+        !v.visibility?.own_entries_only &&
+        !v.visibility?.hide_members &&
+        !v.visibility?.hide_totals &&
+        (!backgroundListing || v.role === "owner"),
+    );
+    const missing = await absent(candidates.map((v) => v.vault_id));
+    const owned = new Set(candidates.filter((v) => v.role === "owner").map((v) => v.vault_id));
+    const queue = missing.filter((id) => owned.has(id));
+    if (queue.length) {
+      const pending = new Set((await getAppMeta(key))?.split(",").filter(Boolean));
+      for (const id of queue) pending.add(id);
+      await setAppMeta(key, [...pending].join(","));
+    }
+    await setAppMeta(checkedKey, String(now));
+    return missing.filter((id) => !owned.has(id));
+  });
   if (!ids.length) return null;
   return {
     accountId,
@@ -188,7 +215,8 @@ export async function retryPendingVaultRecovery(session: SessionSnapshot): Promi
   const retry = (async () => {
     const pending = await applyForCurrentSession(session, async () => {
       const ids = await getAppMeta(recoveryPendingKey(accountId));
-      return ids && (await getAppMeta("onboarding_step")) === "done" ? ids : null;
+      if (!ids || (await getAppMeta("onboarding_step")) !== "done") return null;
+      return (await getAppMeta("account_deletion_cancelled")) !== accountId ? ids : null;
     });
     if (!pending) return true;
     const ids = new Set(pending.split(",").filter(Boolean));
@@ -215,6 +243,49 @@ export async function recoverPersonalBackupMemberships(session: SessionSnapshot)
   });
 }
 
+// A downloaded book needs a successful discovery for its own perspective.
+// Until then no tab_link could mean either "private" or "not discovered yet".
+// Once bound, the normal per-link readiness rules cover unfinished tab pulls.
+export async function finishVaultDownload(
+  session: SessionSnapshot,
+  vault: string,
+  pendingApply: boolean,
+  strict = false,
+): Promise<void> {
+  const key = `vault_restore:${vault}`;
+  const downloading = await applyForCurrentSession(session, async () =>
+    (await getAppMeta(key)) === "downloading",
+  );
+  if (!downloading && !strict) return;
+  const mine = await fetchMine(vault);
+  await applyForCurrentSession(session, async () => {
+    const db = await getDb();
+    for (const t of mine.tabs) {
+      if (t.vault_id !== vault || !t.relationship_id) continue;
+      const link = await getTabLink(t.tab.id, vault);
+      const relationship = await db.getFirstAsync(
+        "SELECT 1 FROM relationships WHERE id = ? AND vault_id = ? LIMIT 1",
+        t.relationship_id, vault,
+      );
+      if (!relationship || !link || link.vault_id !== vault ||
+          link.relationship_id !== t.relationship_id || link.role !== t.role ||
+          (strict && link.last_synced_at == null) ||
+          (link.last_synced_at != null && (link.rev < t.tab.rev ||
+            link.closed_at !== t.tab.closed_at_ms ||
+            (link.closed_reason ?? null) !== (t.tab.closed_reason ?? null))))
+        throw new Error("shared_account_incomplete");
+    }
+    if (!downloading) return;
+    if (pendingApply) {
+      await db.runAsync("UPDATE app_meta SET value='applying' WHERE key=? AND value='downloading'", key);
+      scheduleSweep(vault);
+    } else {
+      await db.runAsync("DELETE FROM app_meta WHERE key=? AND value='downloading'", key);
+    }
+    emitLedgerApplied(vault, "remote");
+  });
+}
+
 async function recoverVaults(
   session: SessionSnapshot,
   opts: RecoverOptions,
@@ -225,6 +296,7 @@ async function recoverVaults(
   }
   await apply(async () => {});
   const recovered: string[] = [];
+  const drained = new Map<string, boolean>();
   const failed: RecoveryResult["failed"] = [];
 
   // Progress emitter. `vaultTotal` is captured by reference and filled in once
@@ -271,9 +343,14 @@ async function recoverVaults(
     listings = await listVaults(session);
   } catch (err) {
     if (err instanceof SessionChangedError) throw err;
+    // The legacy Restore screen calls signOut() when a message contains
+    // "401" or "unauthor". Never pass server prose (or a stale refusal)
+    // through to that destructive path. Verify and clear only this token.
+    const refused = err instanceof Error && "status" in err && err.status === 401;
+    const ended = refused && await confirmSessionRefusal(session.jwt).catch(() => false);
     return {
       recovered,
-      failed: [{ vaultId: "*", error: err instanceof Error ? err.message : String(err) }],
+      failed: [{ vaultId: "*", error: ended ? "session_expired" : "vault_list_failed" }],
       activeVaultId: null,
     };
   }
@@ -309,8 +386,23 @@ async function recoverVaults(
   const localSelf = live.length + online.length > 0 ? await apply(() => ensureLocalSelfForRestore()) : null;
   const localSelfId = localSelf?.id ?? null;
 
+  // An archive or leave supersedes a queued retry, even when it happened
+  // while the pull was in flight. Only explicit recovery may repair an old
+  // local revocation. Call inside the session lock.
+  const blocked = async (id: string) => {
+    if (typeof scope === "string") return false;
+    const db = await getDb();
+    return !!(await db.getFirstAsync(
+      `SELECT 1 FROM vaults WHERE id = ? AND archived_at IS NOT NULL
+       UNION ALL SELECT 1 FROM vault_members_mirror
+        WHERE vault_id = ? AND account_id = ? AND revoked_at IS NOT NULL LIMIT 1`,
+      id,
+      id,
+      session.accountId,
+    ));
+  };
   let vaultIdx = 0;
-  for (const v of live) {
+  const restoreOne = async (v: VaultListing) => {
     // Base fraction for this vault's slice; sub-steps below advance within it.
     const base = PROGRESS_LOOP_START + vaultIdx * slice;
     emit("restoring", base, vaultIdx + 1);
@@ -330,7 +422,7 @@ async function recoverVaults(
           PROGRESS_LOOP_START + vaultIdx * slice,
           Math.min(vaultIdx + 1, vaultTotal),
         );
-        continue;
+        return;
       }
       // Background retries must not replace newer local data with a snapshot.
       // The event stream also recovers a fresh install on a connection where
@@ -340,35 +432,30 @@ async function recoverVaults(
           ? await fetchSnapshot({
               defaultVaultId: v.vault_id,
               session,
-              fallbackToEvents: !opts.requireComplete,
+              fallbackToEvents: true,
             })
           : null;
+      let pendingApply = false;
+      const restoreKey = `vault_restore:${v.vault_id}`;
       if (snapshot) {
-        await restoreFromSnapshot(snapshot, { setActiveDefault: false, localSelfId, session });
+        const seeded = await restoreFromSnapshot(snapshot, {
+          setActiveDefault: false,
+          waitForPull: true,
+          localSelfId,
+          session,
+        });
+        pendingApply = !seeded.ok;
       } else {
         // No server snapshot yet (cron lag / brand-new / low-activity vault —
         // the snapshot endpoint 404s until the cron or push-threshold builds
         // one). Seed a minimal vault row from the listing, pinning the original
         // anchor, so it's recognized + mesh-eligible.
         const seeded = await apply(async () => {
-          if (typeof scope !== "string") {
-            // A later local archive/removal supersedes a queued retry. Only
-            // explicit restore may repair an old local revocation.
-            const db = await getDb();
-            const blocked = await db.getFirstAsync(
-              `SELECT 1 FROM vaults WHERE id = ? AND archived_at IS NOT NULL
-               UNION ALL SELECT 1 FROM vault_members_mirror
-                WHERE vault_id = ? AND account_id = ? AND revoked_at IS NOT NULL LIMIT 1`,
-              v.vault_id,
-              v.vault_id,
-              session.accountId,
-            );
-            if (blocked) return false;
-          }
+          if (await blocked(v.vault_id)) return false;
           await seedVaultFromListing(v);
           return true;
         });
-        if (!seeded) continue;
+        if (!seeded) return;
       }
       // Snapshot base is in; the pull below brings the tail. ~half the slice.
       emit("restoring", base + slice * 0.45, vaultIdx + 1);
@@ -380,15 +467,24 @@ async function recoverVaults(
       // to cover it. pullEvents drains to has_more=false; a freshly-seeded vault
       // has cursor 0 so it fetches everything. Idempotent after a snapshot
       // restore (events dedupe by event_id; the cursor skips what's already in).
-      // A complete snapshot is already usable offline. A bare seed with a
-      // failed pull, however, must not be reported as a restored ledger.
+      // Keep established books usable offline. A newly seeded book must
+      // reach the final page before it can be published.
+      let startedPage = false;
       try {
-        await pullEvents(v.vault_id, session, { retryPending: true });
+        const result = await pullEvents(v.vault_id, session, {
+          retryPending: true,
+          onPage: () => {
+            startedPage = true;
+          },
+        });
+        pendingApply = !!result.pendingApply;
       } catch (err) {
         if (err instanceof SessionChangedError) throw err;
         if (
           opts.requireComplete ||
           !snapshot ||
+          (await apply(() => getAppMeta(restoreKey))) === "downloading" ||
+          startedPage ||
           err instanceof SessionExpiredError ||
           err instanceof VaultNotRegisteredError
         )
@@ -406,9 +502,14 @@ async function recoverVaults(
       // long ago and dedupe. A genuinely-removed member never reaches here —
       // the server excludes revoked memberships from GET /v1/vaults.
       try {
-        await apply(() => healSelfMembershipFromListing(v));
+        const allowed = await apply(async () => {
+          if (await blocked(v.vault_id)) return false;
+          await healSelfMembershipFromListing(v);
+          return true;
+        });
+        if (!allowed) return;
       } catch (err) {
-        if (err instanceof SessionChangedError) throw err;
+        if (err instanceof SessionChangedError || typeof scope !== "string") throw err;
         console.warn(`[recovery] membership heal failed for ${v.vault_id.slice(0, 8)}`, err);
       }
       // Ledger pulled; only the (best-effort) membership binds remain.
@@ -445,8 +546,29 @@ async function recoverVaults(
             err,
           );
       }
-      await apply(async () => {});
-      recovered.push(v.vault_id);
+      await apply(async () => {
+        // A missing dependency may just have arrived via admission. Retry
+        // locally even if the follow-up request failed on a weak connection.
+        if (pendingApply) {
+          try {
+            pendingApply = (await sweepVaultNow(v.vault_id)).pendingApply;
+          } catch {
+            // Keep the durable queue and the unknown state on a failed sweep.
+          }
+        }
+      });
+      if (typeof scope !== "string" && !pendingApply) {
+        // An unrelated slow book must not delay a verified background addition.
+        try {
+          await finishVaultDownload(session, v.vault_id, false);
+          recovered.push(v.vault_id);
+          return;
+        } catch (err) {
+          if (err instanceof SessionChangedError) throw err;
+          // The bounded sweep below can still supply absent bindings.
+        }
+      }
+      drained.set(v.vault_id, pendingApply);
     } catch (err) {
       if (err instanceof SessionChangedError) throw err;
       failed.push({
@@ -459,9 +581,79 @@ async function recoverVaults(
     // doesn't strand the bar; the next vault picks up from here.
     vaultIdx++;
     emit("restoring", PROGRESS_LOOP_START + vaultIdx * slice, Math.min(vaultIdx + 1, vaultTotal));
+  };
+
+  // Retry two independent downloads at a time, publishing each as soon as
+  // it finishes. Keep explicit snapshot restores ordered for progress and
+  // default selection. SQLite writes are still serialized by session.
+  if (typeof scope === "string") {
+    for (const v of live) await restoreOne(v);
+  } else {
+    const remaining = live.values();
+    const worker = async () => {
+      for (const v of remaining) await restoreOne(v);
+    };
+    await Promise.all([worker(), worker()]);
   }
 
   emit("finalizing", PROGRESS_LOOP_END);
+
+  // Mutual tabs (docs/mutual-tab-design.md D10/§4.6): tab_links is a
+  // device-only table the snapshot never carried, so a reinstalled phone
+  // has none. The server knows which tabs this account's parties are bound
+  // to; re-fetch them now that the relationships they hang off exist again,
+  // and PULL them too. Reconcile alone inserts each link empty (rev 0), so a
+  // shared contact restored with no tallies until the tab loop's next sweep,
+  // up to a minute later: the review instructions' first step would have
+  // found nothing to accept. syncAllTabs reconciles first, never rejects,
+  // and skips when offline.
+  //
+  // BOUNDED. The sweep has bounded concurrent pulls (15 s timeout each), and
+  // it is the tab loop's shared promise, which can run again if a foreground
+  // tick lands mid-sweep: awaited bare, a slow link or a kaata with many
+  // shared accounts kept the restore at "Finishing up" indefinitely. Past the
+  // budget the sweep carries on in the background and its rows appear as they
+  // land.
+  let budget: ReturnType<typeof setTimeout> | undefined;
+  let tabSweepTimedOut = false;
+  try {
+    await Promise.race([
+      syncAllTabs(),
+      new Promise<void>((resolve) => {
+        budget = setTimeout(() => {
+          tabSweepTimedOut = true;
+          resolve();
+        }, TAB_PULL_BUDGET_MS);
+      }),
+    ]);
+  } catch (err) {
+    if (err instanceof SessionChangedError) throw err;
+    if (opts.requireComplete)
+      failed.push({ vaultId: "*tabs*", error: err instanceof Error ? err.message : String(err) });
+    console.warn("[recovery] tab sync failed (tab loop retries)", err);
+  } finally {
+    clearTimeout(budget);
+  }
+  await apply(async () => {});
+
+  // Publish each newly seeded book only after discovery. Keep a failed
+  // book in the account's retry journal, without blocking successful books.
+  for (const v of live) {
+    const id = v.vault_id;
+    if (!drained.has(id)) continue;
+    const pending = drained.get(id)!;
+    try {
+      if (tabSweepTimedOut && opts.requireComplete) throw new Error("shared_account_timeout");
+      await finishVaultDownload(session, id, pending, !!opts.requireComplete);
+    } catch (err) {
+      if (err instanceof SessionChangedError) throw err;
+      failed.push({ vaultId: opts.requireComplete ? "*tabs*" : id, error: "shared_account_incomplete" });
+      continue;
+    }
+    if (pending) failed.push({ vaultId: id, error: "pending_apply" });
+    else recovered.push(id);
+    if (typeof scope !== "string" || pending) await apply(async () => emitLedgerApplied(id, "remote"));
+  }
 
   // Pick ONE active/default after the loop: the original default if it was
   // recovered, else the account's canonical kaata from sign-in (its oldest
@@ -519,93 +711,9 @@ async function recoverVaults(
         }
       } else {
         if (previous === [...scope].join(",") && previous !== next) await setAppMeta(key, next);
-        for (const id of recovered) emitLedgerApplied(id, "remote");
       }
     }
   });
-
-  // Mutual tabs (docs/mutual-tab-design.md D10/§4.6): tab_links is a
-  // device-only table the snapshot never carried, so a reinstalled phone
-  // has none. The server knows which tabs this account's parties are bound
-  // to; re-fetch them now that the relationships they hang off exist again,
-  // and PULL them too. Reconcile alone inserts each link empty (rev 0), so a
-  // shared contact restored with no tallies until the tab loop's next sweep,
-  // up to a minute later: the review instructions' first step would have
-  // found nothing to accept. syncAllTabs reconciles first, never rejects,
-  // and skips when offline.
-  //
-  // BOUNDED. The sweep has bounded concurrent pulls (15 s timeout each), and
-  // it is the tab loop's shared promise, which can run again if a foreground
-  // tick lands mid-sweep: awaited bare, a slow link or a kaata with many
-  // shared accounts kept the restore at "Finishing up" indefinitely. Past the
-  // budget the sweep carries on in the background and its rows appear as they
-  // land.
-  let budget: ReturnType<typeof setTimeout> | undefined;
-  let tabSweepTimedOut = false;
-  try {
-    await Promise.race([
-      syncAllTabs(),
-      new Promise<void>((resolve) => {
-        budget = setTimeout(() => {
-          tabSweepTimedOut = true;
-          resolve();
-        }, TAB_PULL_BUDGET_MS);
-      }),
-    ]);
-  } catch (err) {
-    if (err instanceof SessionChangedError) throw err;
-    if (opts.requireComplete)
-      failed.push({ vaultId: "*tabs*", error: err instanceof Error ? err.message : String(err) });
-    console.warn("[recovery] tab sync failed (tab loop retries)", err);
-  } finally {
-    clearTimeout(budget);
-  }
-  await apply(async () => {});
-
-  // The ordinary tab sweep is deliberately best-effort. A deletion return is
-  // stronger: a successful empty/shared cache must not clear its restore marker.
-  // Read fresh server revisions after the sweep, then compare local bindings
-  // under the same session as the vault recovery. Unbound tabs have no local
-  // relationship to restore and tabs in archived/other vaults are out of scope.
-  if (opts.requireComplete) {
-    try {
-      if (tabSweepTimedOut) throw new Error("shared-account recovery timed out");
-      const scopedBooks = live.filter((v) => v.archived_at_ms == null || v.role === "owner");
-      const pages = await Promise.all(scopedBooks.map((v) => fetchMine(v.vault_id)));
-      const mine = { tabs: pages.flatMap((page) => page.tabs) };
-      await apply(async () => {
-        const liveVaultIds = new Set(
-          live.filter((v) => v.archived_at_ms == null || v.role === "owner").map((v) => v.vault_id),
-        );
-        const db = await getDb();
-        for (const t of mine.tabs) {
-          if (!t.vault_id || !t.relationship_id || !liveVaultIds.has(t.vault_id)) continue;
-          const link = await getTabLink(t.tab.id, t.vault_id);
-          const relationship = await db.getFirstAsync<{ one: number }>(
-            "SELECT 1 AS one FROM relationships WHERE id = ? AND vault_id = ? LIMIT 1",
-            t.relationship_id,
-            t.vault_id,
-          );
-          if (
-            !relationship ||
-            !link ||
-            link.vault_id !== t.vault_id ||
-            link.relationship_id !== t.relationship_id ||
-            link.role !== t.role ||
-            link.last_synced_at == null ||
-            link.rev < t.tab.rev ||
-            link.closed_at !== t.tab.closed_at_ms ||
-            (link.closed_reason ?? null) !== (t.tab.closed_reason ?? null)
-          ) {
-            throw new Error(`shared-account recovery incomplete: ${t.tab.id}`);
-          }
-        }
-      });
-    } catch (err) {
-      if (err instanceof SessionChangedError) throw err;
-      failed.push({ vaultId: "*tabs*", error: err instanceof Error ? err.message : String(err) });
-    }
-  }
 
   emit("done", 1);
   return { recovered: [...recovered, ...online.map((row) => row.vault_id)], failed, activeVaultId };
@@ -636,14 +744,9 @@ async function recoverVaults(
  * can fail). This is what kills the "joined kaata flashes then vanishes"
  * bug: recoverJoinedVault's full materialization (listing + snapshot + pull)
  * can fail on a network blip right after the accept, and the vault row it
- * would have created is what the switcher/heal logic needs — without it the
- * kaata showed for a second (the active pointer was set), then
- * healActiveVaultId saw a MISSING row and moved the pointer away, and no
- * in-session path recreated it. Seeding the bare row + our own membership
- * mirror synchronously means the kaata is visible and switchable from the
- * first frame; recoverJoinedVault then enriches it (anchor, history, other
- * members) — and if THAT fails, the retry flag heals the enrichment later
- * while the kaata stays visible throughout.
+ * would have created is what the switcher/heal logic needs. The new row
+ * and download marker commit together. The retry journal owns the remaining
+ * work until the book has drained the pull and verified shared bindings.
  *
  * Details:
  *   - registered_with_server_at is stamped so reconcileVaultRegistrations
@@ -665,43 +768,47 @@ export async function seedJoinedVaultMinimal(
   if (!accountId) return; // accept requires sign-in; purely defensive
   const now = Date.now();
   const db = await getDb();
-  await assertLegacyCurrencyMatches(db, vaultId, currencies.legacy_currency);
-  await db.runAsync(
-    `INSERT OR IGNORE INTO vaults
-       (id, name, currency, legacy_currency,default_entry_currency,created_at, updated_at, archived_at,
-        is_default, account_id, registered_with_server_at,
-        vault_epoch, hlc_logical, hlc_wall_ms, vault_trust_anchor_pubkey)
-     VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, 0, 0, 0, NULL)`,
-    vaultId,
-    vaultName,
-    currencies.currency ?? currencies.legacy_currency ?? "AFN",
-    currencies.legacy_currency ?? currencies.currency ?? "AFN",
-    currencies.default_entry_currency ?? currencies.currency ?? "AFN",
-    now,
-    now,
-    accountId,
-    now,
-  );
-  // Roles v2: accept any of the five known roles; an UNKNOWN literal clamps
-  // DOWN to viewer (never up to editor — a restricted role must degrade to
-  // read-only). Server-validated accept responses only send invite-grantable
-  // roles today (editor/viewer/clerk).
-  const safeRole = parseVaultRole(role) ?? "viewer";
-  // Self display name, so the joiner's own Members row shows their name from
-  // the first frame. Guarded: a restore-minted placeholder ("You") must not
-  // masquerade as a real name. NULL is fine — the server listing heal
-  // (healMemberNamesFromListing) fills it as soon as a reconcile runs.
-  const selfName = (await getLocalSelf().catch(() => null))?.name?.trim() || null;
-  await db.runAsync(
-    `INSERT OR IGNORE INTO vault_members_mirror
-       (vault_id, account_id, role, accepted_at, revoked_at, display_name)
-     VALUES (?, ?, ?, ?, NULL, ?)`,
-    vaultId,
-    accountId,
-    safeRole,
-    now,
-    selfName && !isPlaceholderSelfName(selfName) ? selfName : null,
-  );
+  const { applyEventMutex } = await import("./projection");
+  await applyEventMutex.runExclusive(() => db.withTransactionAsync(async () => {
+    await markNewDownload(db, vaultId);
+    await assertLegacyCurrencyMatches(db, vaultId, currencies.legacy_currency);
+    await db.runAsync(
+      `INSERT OR IGNORE INTO vaults
+         (id, name, currency, legacy_currency,default_entry_currency,created_at, updated_at, archived_at,
+          is_default, account_id, registered_with_server_at,
+          vault_epoch, hlc_logical, hlc_wall_ms, vault_trust_anchor_pubkey)
+       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, 0, 0, 0, NULL)`,
+      vaultId,
+      vaultName,
+      currencies.currency ?? currencies.legacy_currency ?? "AFN",
+      currencies.legacy_currency ?? currencies.currency ?? "AFN",
+      currencies.default_entry_currency ?? currencies.currency ?? "AFN",
+      now,
+      now,
+      accountId,
+      now,
+    );
+    // Roles v2: accept any of the five known roles; an UNKNOWN literal clamps
+    // DOWN to viewer (never up to editor — a restricted role must degrade to
+    // read-only). Server-validated accept responses only send invite-grantable
+    // roles today (editor/viewer/clerk).
+    const safeRole = parseVaultRole(role) ?? "viewer";
+    // Self display name, so the joiner's own Members row shows their name from
+    // the first frame. Guarded: a restore-minted placeholder ("You") must not
+    // masquerade as a real name. NULL is fine — the server listing heal
+    // (healMemberNamesFromListing) fills it as soon as a reconcile runs.
+    const selfName = (await getLocalSelf().catch(() => null))?.name?.trim() || null;
+    await db.runAsync(
+      `INSERT OR IGNORE INTO vault_members_mirror
+         (vault_id, account_id, role, accepted_at, revoked_at, display_name)
+       VALUES (?, ?, ?, ?, NULL, ?)`,
+      vaultId,
+      accountId,
+      safeRole,
+      now,
+      selfName && !isPlaceholderSelfName(selfName) ? selfName : null,
+    );
+  }));
 }
 
 /** Metadata only for an explicitly accepted, owner-approved return. Never
@@ -799,35 +906,29 @@ export async function recoverJoinedVault(
   }
 
   try {
-    const snapshot = await fetchSnapshot({ defaultVaultId: v.vault_id });
+    const snapshot = await fetchSnapshot({ defaultVaultId: v.vault_id, session, fallbackToEvents: true });
     if (snapshot) {
-      await restoreFromSnapshot(snapshot, { setActiveDefault: false, localSelfId, session });
+      await restoreFromSnapshot(snapshot, { setActiveDefault: false, waitForPull: true, localSelfId, session });
     } else {
       pinnedMissingAnchor = await apply(() => seedVaultFromListing(v));
     }
   } catch (err) {
     if (err instanceof SessionChangedError) throw err;
-    // Even if the snapshot restore failed, fall back to a bare seed so the row
-    // exists and the vault is at least visible + sync-targeted.
-    console.warn("[recovery] joined vault seed failed; falling back to bare seed", err);
-    try {
-      pinnedMissingAnchor = await apply(() => seedVaultFromListing(v));
-    } catch (seedErr) {
-      if (seedErr instanceof SessionChangedError) throw seedErr;
-      console.warn("[recovery] joined vault bare seed failed", seedErr);
-      return false;
-    }
+    // Transient snapshot transport errors already select paginated pull.
+    // Never turn a refusal or a failed local transaction into a fresh seed.
+    console.warn("[recovery] joined vault seed deferred", err);
+    return false;
   }
 
-  // Pull the full history now: a freshly-seeded vault has cursor 0, so this
-  // fetches the membership chain + ledger and projects them (pullEvents sweeps
-  // internally). Best-effort — the row + cursor exist either way, so a transient
-  // pull failure just defers the tail to the scheduler/sweep.
+  // Retain the invite journal until all pages and bindings are present.
   try {
-    await pullEvents(v.vault_id, session);
+    const result = await pullEvents(v.vault_id, session, { retryPending: true });
+    await finishVaultDownload(session, v.vault_id, !!result.pendingApply);
+    if (result.pendingApply) return false;
   } catch (err) {
     if (err instanceof SessionChangedError) throw err;
     console.warn("[recovery] joined vault initial pull failed", err);
+    return false;
   }
 
   // Same self-row + member-name reconcile the full-recovery loop does — the
@@ -950,6 +1051,15 @@ export async function pinServerWitnessKeys(session?: SessionSnapshot): Promise<v
  * set, so the next pull fetches every event (incl. the membership chain) from
  * server_seq 0.
  */
+async function markNewDownload(db: Awaited<ReturnType<typeof getDb>>, id: string) {
+  if (await db.getFirstAsync("SELECT 1 FROM vaults WHERE id=?", id)) return;
+  await setAppMetaInTx(db, `vault_restore:${id}`, "downloading");
+  await db.runAsync(
+    "UPDATE sync_state SET last_pulled_server_seq=0, last_pull_at=NULL WHERE vault_id=?",
+    id,
+  );
+}
+
 async function seedVaultFromListing(v: VaultListing): Promise<boolean> {
   // NEVER seed with a null account_id — a vault row with account_id NULL is
   // invisible to account-scoped local queries (a real data-loss path). The
@@ -966,7 +1076,11 @@ async function seedVaultFromListing(v: VaultListing): Promise<boolean> {
   // registered_with_server_at is set (the server already knows this vault — it
   // came back from GET /v1/vaults), so the reconcile loop won't re-POST it.
   const db = await getDb();
-  await insertVaultFromListing(db, v, accountId);
+  const { applyEventMutex } = await import("./projection");
+  await applyEventMutex.runExclusive(() => db.withTransactionAsync(async () => {
+    if (v.archived_at_ms == null) await markNewDownload(db, v.vault_id);
+    await insertVaultFromListing(db, v, accountId);
+  }));
   // Invite acceptance already seeded this id with a NULL anchor. INSERT OR
   // IGNORE leaves that minimal row intact, so enrich it explicitly; otherwise
   // the downloaded genesis remains quarantined even after the pull cursor
@@ -1010,6 +1124,7 @@ export async function seedMissingInviteVault(v: VaultListing, accountId: string)
     v.joined_by_invite !== true ||
     v.archived_at_ms != null ||
     !v.vault_trust_anchor_pubkey ||
+    (await getAppMeta(`restore_skipped_for_account_${accountId}`)) === "1" ||
     (v.role !== "editor" && v.role !== "clerk" && v.role !== "viewer" &&
       !(v.role === "manager" && typeof v.admin_invite_event_id === "string" &&
         /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(v.admin_invite_event_id)))
@@ -1039,6 +1154,12 @@ export async function seedMissingInviteVault(v: VaultListing, accountId: string)
         v.role,
         Date.now(),
       );
+      await setAppMetaInTx(db, `vault_restore:${v.vault_id}`, "downloading");
+      // Include interrupted listing-based joins in the ordinary durable retry.
+      const key = recoveryPendingKey(accountId);
+      const pending = new Set((await getAppMeta(key))?.split(",").filter(Boolean));
+      pending.add(v.vault_id);
+      await setAppMetaInTx(db, key, [...pending].join(","));
       // A dangling cursor from the interrupted join must not skip genesis.
       await db.runAsync(
         "UPDATE sync_state SET last_pulled_server_seq = 0, last_pull_at = NULL WHERE vault_id = ?",

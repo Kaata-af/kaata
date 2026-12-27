@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Keyboard, Platform, Pressable, Text, View } from "react-native";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
-import { getEnabledCurrencies } from "../lib/currency";
+import { getCurrencyLabel, getEnabledCurrencies } from "../lib/currency";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
@@ -193,7 +193,9 @@ export function InventoryTrade({ product, inventory, kind, close }: Props) {
   };
 
   const total = ltrIsolate(
-    (result.total === null ? "—" : formatTransactionAmount(result.total)) + " " + product.currency,
+    (result.total === null ? "—" : formatTransactionAmount(result.total)) +
+      " " +
+      getCurrencyLabel(product.currency),
   );
   const day = formatDate(transactionTime(draft.date));
   const after = result.after === null ? "—" : units(product, result.after);
@@ -258,7 +260,7 @@ export function InventoryTrade({ product, inventory, kind, close }: Props) {
                   <View style={s.grow}>
                     <FormField
                       required
-                      label={stock.price + " · " + ltrIsolate(product.currency)}
+                      label={stock.price + " · " + ltrIsolate(getCurrencyLabel(product.currency))}
                       value={draft.price}
                       keyboardType="decimal-pad"
                       style={LTR_INPUT}
@@ -346,7 +348,8 @@ export function InventoryTrade({ product, inventory, kind, close }: Props) {
       <ConfirmDialog
         visible={!!question && !unavailable}
         title={question?.leave ? tx.draftTitle : c[kind]}
-        description={question?.leave ? tx.draftBody : confirmation}
+        emphasizeCancel={!!question?.leave}
+        description={question?.leave ? undefined : confirmation}
         destructive={!!question?.leave}
         confirmLabel={question?.leave ? t("credit.discard") : t("entry.save")}
         onCancel={() => void answer(false)}

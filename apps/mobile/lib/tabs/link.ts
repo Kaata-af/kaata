@@ -53,10 +53,12 @@ import { isValidEntryDate } from "../entry-date";
 import { parseAmountInput, toMinorUnits } from "../money";
 import { pushEvents } from "../sync/push";
 import { ENTRY_NOTE_MAX_LENGTH, type EntryType } from "../types";
+import { customRoleAllowsAction, readCachedCustomRole } from "../vault-custom-role-policy";
 import { readVaultRole } from "../use-vault-role";
 import { canPerformAction, type VaultAction } from "../vault-roles";
 import {
   changeTabEntryRemoval,
+  changeTabProposal,
   createTab,
   fetchTab,
   fetchTabByToken,
@@ -67,6 +69,9 @@ import {
 } from "./api";
 import {
   queueTabMutation,
+  cancelUnsentCorrection,
+  changeUnsentTally,
+  wakeCorrection,
   getTabLink,
   getAnyTabLinkForRelationship,
   getSharedHistoryReceiptForRelationship,
@@ -95,7 +100,7 @@ import {
 } from "./errors";
 import { markInboxHandled } from "./inbox-reads";
 import type { VaultFacts } from "./join-plan";
-import { reconcileTabsFromServer, syncTab, takeAppendOutcome } from "./sync";
+import { proposalAck, reconcileTabsFromServer, syncTab, takeAppendOutcome } from "./sync";
 import type {
   DuplicateHint,
   TabLink,
@@ -103,11 +108,13 @@ import type {
   TabResponse,
   TabRecordingMode,
   TabRemovalAction,
+  TabReplacement,
+  TabProposal,
   TabRemovalState,
   WireEntry,
   WireTab,
 } from "./types";
-import { minorToWire } from "./wire";
+import { minorToWire, wireToMinor } from "./wire";
 import { isUnjoinedInvitation } from "./history";
 import {
   canWriteSharedTallies,
@@ -167,7 +174,9 @@ export function askNotifyPermission(): void {
  *  token-only (never signed in) install resolves to owner, as everywhere. */
 export async function assertVaultAction(vaultId: string, action: VaultAction): Promise<void> {
   const role = await readVaultRole(vaultId, getAccountIdSync());
-  if (!canPerformAction(role, action)) throw new TabPermissionError();
+  if (!canPerformAction(role, action) || (role !== "owner" &&
+      !customRoleAllowsAction(await readCachedCustomRole(await getDb(), vaultId, getAccountIdSync()), action)))
+    throw new TabPermissionError();
 }
 
 export function cleanLabel(label: string): string {
@@ -206,12 +215,12 @@ function requireSharedWrite(link: TabLink): void {
 
 /** Restored books with omitted mode metadata are readable, but their write
  * contract must be resolved before changing any financial or local intent. */
-async function knownRecordingLink(link: TabLink, session: SessionSnapshot): Promise<TabLink> {
+async function knownRecordingLink(link: TabLink, session: SessionSnapshot, until?: number): Promise<TabLink> {
   if (link.recording_mode != null && !isTabRecordingMode(link.recording_mode))
     throw new TabApiError(426, "recording_upgrade_required", "Unknown shared tally recording mode");
   if (link.recording_mode_known !== 0) return link;
   await applyForCurrentSession(session, async () => {});
-  await syncTab(link.tab_id, link.vault_id);
+  await flushTallyChange(link, until);
   return applyForCurrentSession(session, async () => {
     const fresh = await getTabLink(link.tab_id, link.vault_id);
     if (
@@ -328,15 +337,16 @@ async function newOp(
   const session = opts.session ?? (await captureCurrentSession());
   if (!session.jwt) throw new TabAuthUnavailableError();
   link = await knownRecordingLink(link, session);
-  if (op === "append" || op === "label") requireOpen(link);
-  await assertVaultAction(link.vault_id, op === "append" ? "entry.create" : "entry.amend");
+  if (op === "append" || op === "label" || (op === "proposal" && payload.direct !== "remove")) requireOpen(link);
+  const deleting = op === "void" || (op === "proposal" && payload.direct !== "replace");
+  await assertVaultAction(link.vault_id, op === "append" ? "entry.create" : deleting ? "entry.delete" : "entry.amend");
   if ((op === "accept" || op === "dispute") && isNotificationOnlyMode(link.recording_mode))
     throw new TabApiError(
       409,
       "review_not_required",
       "Notification-only tallies do not have peer reviews",
     );
-  if (op === "append" || op === "void") requireSharedWrite(link);
+  if (op === "append" || op === "void" || op === "proposal") requireSharedWrite(link);
   if (op === "void" && isNotificationOnlyMode(link.recording_mode))
     opts = { ...opts, deferFinancial: true };
   await applyForCurrentSession(session, async () => {
@@ -1115,7 +1125,7 @@ export async function voidEntry(link: TabLink, entryId: string): Promise<void> {
   const session = await captureCurrentSession();
   link = await knownRecordingLink(link, session);
   requireSharedWrite(link);
-  await assertVaultAction(link.vault_id, "entry.amend");
+  await assertVaultAction(link.vault_id, "entry.delete");
   const db = await getDb();
   const recorded = await db.getFirstAsync<{
     status: string;
@@ -1151,6 +1161,200 @@ export async function voidEntry(link: TabLink, entryId: string): Promise<void> {
   // counterparty's entry_voided notice is theirs to handle.
   if (deferred) return finishSharedCreditMutation(link, opId);
   void syncTab(link.tab_id, link.vault_id);
+}
+
+export type { TabProposal, TabReplacement, TabDirectChange } from "./types";
+export { getTallyChangeCapabilities } from "./change-capabilities";
+export type { TallyChangeAccess, TallyChangeCapabilities, TallyChangeReason } from "./change-capabilities";
+
+function validateProposal(requestId: string, rev: number) {
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(requestId) ||
+      requestId === "00000000-0000-0000-0000-000000000000" || !Number.isSafeInteger(rev) || rev <= 0)
+    throw new TabApiError(400, "invalid_correction", "Invalid proposal identity or revision");
+}
+
+/** Durably queue terms, never an optimistic ledger row. Pass the displayed
+ * revision and reuse the returned UUID only when retrying the same terms. */
+export async function requestCorrection(
+  link: TabLink, entryId: string, expectedRev: number, replacement: TabReplacement,
+  requestId: string = Crypto.randomUUID(),
+): Promise<string> {
+  return (await queueTallyChange(link, entryId, expectedRev, replacement, requestId)).requestId;
+}
+
+export type DirectTallyResult = { requestId: string; status: "done" | "waiting" };
+
+async function flushTallyChange(link: TabLink, until?: number): Promise<void> {
+  const flush = syncTab(link.tab_id, link.vault_id);
+  if (until == null) { await flush; return; }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([flush, new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, Math.max(0, until - Date.now()));
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function replaceTallyDirect(
+  link: TabLink, entryId: string, expectedRev: number, replacement: TabReplacement,
+  requestId: string = Crypto.randomUUID(),
+): Promise<DirectTallyResult> {
+  return queueTallyChange(link, entryId, expectedRev, replacement, requestId, "replace");
+}
+
+export function removeTallyDirect(
+  link: TabLink, entryId: string, expectedRev: number, requestId: string = Crypto.randomUUID(),
+): Promise<DirectTallyResult> {
+  return queueTallyChange(link, entryId, expectedRev, null, requestId, "remove");
+}
+
+function normalizedReplacement(replacement: TabReplacement): TabReplacement {
+  let minor: number;
+  try {
+    minor = wireToMinor(replacement.amount);
+    if (minor <= 0) throw new RangeError();
+  } catch {
+    throw new TabApiError(400, "invalid_amount", "Invalid correction amount");
+  }
+  if (!["a_to_b", "b_to_a"].includes(replacement.direction))
+    throw new TabApiError(400, "invalid_direction", "Invalid correction direction");
+  if (!isValidEntryDate(replacement.occurred_at_ms))
+    throw new TabApiError(400, "invalid_occurred_at", "Invalid correction date");
+  const note = replacement.note?.trim() || null;
+  if (note && (Array.from(note).length > 500 || note.includes("\0")))
+    throw new TabApiError(400, "invalid_note", "Invalid correction note");
+  return { amount: minorToWire(minor), direction: replacement.direction, occurred_at_ms: replacement.occurred_at_ms, note };
+}
+
+async function queueTallyChange(
+  link: TabLink, entryId: string, expectedRev: number, replacement: TabReplacement | null,
+  requestId: string, direct?: "replace" | "remove",
+): Promise<DirectTallyResult> {
+  const until = Date.now() + FIRST_FLUSH_WAIT_MS;
+  validateProposal(requestId, direct && expectedRev === 0 ? 1 : expectedRev);
+  const account = getAccountIdSync();
+  const session = await captureCurrentSession();
+  if (!account || !session.jwt || session.accountId !== account) throw new TabAuthUnavailableError();
+  link = await knownRecordingLink(link, session, until);
+  if (direct !== "remove" || expectedRev === 0) requireOpen(link);
+  if (direct && expectedRev === 0) {
+    requireSharedWrite(link);
+    await assertVaultAction(link.vault_id, direct === "replace" ? "entry.amend" : "entry.delete");
+    const terms = replacement && normalizedReplacement(replacement);
+    if (!await applyForCurrentSession(session, () =>
+      changeUnsentTally(link, entryId, requestId, account, direct, terms)))
+      throw new TabApiError(409, "too_late", "This tally may have been sent");
+    if (direct === "remove") return { requestId, status: "done" };
+  } else {
+    if (!direct && isNotificationOnlyMode(link.recording_mode))
+      throw new TabApiError(409, "correction_ineligible", "This account does not use reviews");
+    await newOp(link, "proposal", {
+      entry_id: entryId, request_id: requestId, expected_rev: expectedRev,
+      account_id: account, role: link.role, direct,
+      replacement: replacement && normalizedReplacement(replacement),
+    }, Crypto.randomUUID(), { session });
+  }
+  await flushTallyChange(link, until);
+  // An offline sync can finish immediately. A slow pull can outlive a successful
+  // acknowledgement. Read both verdicts in one snapshot using the stable key.
+  const match = expectedRev === 0 ? "op='append' AND id=? AND json_extract(payload,'$._local.account_id')=?" :
+    "op='proposal' AND json_extract(payload,'$.request_id')=? AND json_extract(payload,'$.entry_id')=? AND json_extract(payload,'$.account_id')=?";
+  const args = [link.tab_id, link.vault_id, ...(expectedRev === 0 ? [entryId] : [requestId, entryId]), account];
+  // A local withdrawal also removes a queued operation. Don't call it a
+  // successful correction if the original is still untouched.
+  const verifyDirect = !!direct && expectedRev > 0;
+  const verdict = await applyForCurrentSession(session, async () =>
+    (await getDb()).getFirstAsync<{ reason: string | null }>(
+      `SELECT NULL AS reason FROM tab_outbox WHERE tab_id=? AND vault_id=? AND ${match}
+       UNION ALL SELECT reason FROM tab_failed_ops WHERE tab_id=? AND vault_id=? AND ${match}
+         AND json_extract(payload,'$._kaata_dismissed') IS NULL
+       UNION ALL SELECT 'too_late' FROM tab_entries WHERE ?=1 AND tab_id=? AND id=? AND voided_by_entry_id IS NULL
+       LIMIT 1`,
+      ...args, ...args, Number(verifyDirect), link.tab_id, entryId,
+    ),
+  );
+  if (verdict?.reason) throw new TabApiError(409, verdict.reason, "Correction refused");
+  return { requestId, status: verdict ? "waiting" : "done" };
+}
+
+export async function decideCorrection(
+  link: TabLink, entryId: string, expectedRev: number, requestId: string, action: "approve" | "decline",
+): Promise<void> {
+  return resolveProposal(link, entryId, expectedRev, requestId, "correction", action);
+}
+
+export async function withdrawDirectChange(
+  link: TabLink, entryId: string, requestId: string,
+): Promise<{ ok: true } | { ok: false; reason: "too_late" }> {
+  const session = await captureCurrentSession();
+  const account = getAccountIdSync();
+  if (!account || !session.jwt || session.accountId !== account) throw new TabAuthUnavailableError();
+  const ok = await applyForCurrentSession(session, () =>
+    changeUnsentTally(link, entryId, requestId, account, "withdraw", null));
+  return ok ? { ok } : { ok, reason: "too_late" };
+}
+
+export async function withdrawProposal(
+  link: TabLink, entryId: string, expectedRev: number, requestId: string, kind: TabProposal["kind"],
+): Promise<void> {
+  return resolveProposal(link, entryId, expectedRev, requestId, kind, "withdraw");
+}
+
+async function resolveProposal(
+  link: TabLink, entryId: string, expectedRev: number, requestId: string,
+  kind: TabProposal["kind"], action: "approve" | "decline" | "withdraw",
+): Promise<void> {
+  validateProposal(requestId, expectedRev);
+  const account = getAccountIdSync();
+  const session = await captureCurrentSession();
+  if (!account || !session.jwt || session.accountId !== account) throw new TabAuthUnavailableError();
+  link = await knownRecordingLink(link, session);
+  const current = async () => {
+    const fresh = await getTabLink(link.tab_id, link.vault_id);
+    if (!fresh || getActiveVaultIdSyncMaybe() !== link.vault_id ||
+        fresh.role !== link.role || fresh.relationship_id !== link.relationship_id ||
+        fresh.currency !== link.currency || (fresh.group_id ?? null) !== (link.group_id ?? null))
+      throw new TabAuthUnavailableError();
+    requireOpen(fresh);
+    return fresh;
+  };
+  if (kind === "correction" && action === "withdraw" && await applyForCurrentSession(session,
+    async () => cancelUnsentCorrection(await current(), entryId, requestId, account))) return;
+  await assertVaultAction(link.vault_id, action === "decline" ? "entry.amend" : "entry.delete");
+  if (kind === "correction" && action === "withdraw") {
+    const queued = await applyForCurrentSession(session, async () =>
+      wakeCorrection(await current(), entryId, requestId, account),
+    );
+    // syncTab joins a running send and schedules its trailing pull. The
+    // local overlay still had the *pre-request* revision when tapped.
+    if (queued) await syncTab(link.tab_id, link.vault_id);
+    const state = await applyForCurrentSession(session, async () => {
+      await current();
+      return (await getDb()).getFirstAsync<{ rev: number; server_id: string | null; queued: number }>(
+        `SELECT e.rev, json_extract(e.proposal_json,'$.request_id') AS server_id,
+           EXISTS(SELECT 1 FROM tab_outbox o WHERE o.tab_id=e.tab_id AND o.vault_id=? AND o.op='proposal'
+             AND json_extract(o.payload,'$.request_id')=? AND json_extract(o.payload,'$.entry_id')=e.id) AS queued
+           FROM tab_entries e WHERE e.tab_id=? AND e.id=?`,
+        link.vault_id, requestId, link.tab_id, entryId,
+      );
+    });
+    if (state?.queued)
+      throw new TabApiError(0, "network", "Reconnect to withdraw the pending request");
+    if (state?.server_id === requestId) expectedRev = state.rev;
+  }
+  const auth = await applyForCurrentSession(session, async () => resolveTabAuth(await current()));
+  try {
+    const result = await changeTabProposal(auth, link.tab_id, entryId, kind, {
+      action, request_id: requestId, expected_rev: expectedRev,
+    });
+    await applyForCurrentSession(session, async () =>
+      upsertTabFromWire(await current(), proposalAck(link, entryId, result), { advanceCursor: false, origin: "local" }),
+    );
+  } finally {
+    void syncTab(link.tab_id, link.vault_id);
+  }
 }
 
 /** A removal request leaves the accepted tally intact until the other party
@@ -1191,7 +1395,7 @@ export async function changeTallyRemoval(
   const currentLink = () => applyForCurrentSession(session, readCurrentLink);
   await currentLink();
   link = await knownRecordingLink(link, session);
-  await assertVaultAction(link.vault_id, "entry.amend");
+  await assertVaultAction(link.vault_id, action === "decline" ? "entry.amend" : "entry.delete");
   link = await currentLink();
   requireOpen(link);
   requireSharedWrite(link);

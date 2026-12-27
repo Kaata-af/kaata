@@ -220,6 +220,62 @@ export class RestoreTimeoutError extends Error {
 
 // ---------- network: snapshot fetch ----------
 
+// A malformed success must never become a cache miss. Validate before the
+// writer lock and before any membership, cursor or recovery state changes.
+function checkedSnapshot(value: unknown, vault: string): Snapshot {
+  const s = value as Snapshot;
+  const natural = (n: number) => Number.isSafeInteger(n) && n >= 0;
+  const id = (n: string) => typeof n === "string" && n.length > 0;
+  const flag = (n: number) => n === 0 || n === 1;
+  const rowIds = (list: { id: string }[]) => new Set(list.map((row) => row.id));
+  const clock = (h: Snapshot["hlc_last"]) =>
+    !!h && natural(h.pms) && natural(h.l) && typeof h.did === "string";
+  const rows = <T,>(list: T[], valid: (row: T) => boolean) =>
+    Array.isArray(list) && list.every((row) => !!row && valid(row));
+  if (
+    !s || s.vault_id !== vault || s.vault?.id !== vault ||
+    !natural(s.snapshot_server_seq) || !natural(s.generated_at_ms) || !clock(s.hlc_last) ||
+    typeof s.vault.name !== "string" || !id(s.vault.currency) || !flag(s.vault.is_default) ||
+    !natural(s.vault.created_at) || !natural(s.vault.updated_at) ||
+    (s.shop_profile != null && (s.shop_profile.vault_id !== vault ||
+      typeof s.shop_profile.shop_name !== "string" || !natural(s.shop_profile.created_at) ||
+      !natural(s.shop_profile.updated_at))) ||
+    !rows(s.users, (u) => id(u.id) && typeof u.display_name === "string" && flag(u.is_local_self) &&
+      natural(u.created_at) && natural(u.updated_at)) ||
+    !rows(s.relationships, (r) => id(r.id) && r.vault_id === vault && id(r.user_b_id) && r.context === "peer" &&
+      natural(r.created_at) && natural(r.updated_at)) ||
+    !rows(s.entries, (e) => id(e.id) && e.vault_id === vault && id(e.relationship_id) &&
+      (e.type === "debt" || e.type === "payment") && Number.isFinite(e.amount_afn) &&
+      natural(e.created_at) && natural(e.updated_at) && flag(e.is_deleted) && flag(e.is_settled)) ||
+    (s.customer_groups != null && !rows(s.customer_groups, (g) => id(g.id) && g.vault_id === vault))
+  ) throw new Error("invalid_snapshot");
+  const users = rowIds(s.users);
+  const relationships = rowIds(s.relationships);
+  if (users.size !== s.users.length || relationships.size !== s.relationships.length ||
+      rowIds(s.entries).size !== s.entries.length ||
+      s.relationships.some((r) => !users.has(r.user_b_id)) ||
+      s.entries.some((e) => !relationships.has(e.relationship_id)))
+    throw new Error("invalid_snapshot_projection");
+  for (const policies of [s.credit_limits, s.credit_alerts, s.credit_limit_notifications]) {
+    if (policies != null && !Array.isArray(policies)) throw new Error("invalid_snapshot_policies");
+  }
+  const envelope = (event: LedgerEvent) => id(event.event_id) && id(event.event_type) &&
+    id(event.device_id) && clock(event.hlc) && event.payload !== undefined &&
+    (event.vault_id == null || event.vault_id === vault);
+  for (const list of [s.membership_events, s.settlement_events, s.enabled_currency_events,
+    s.bill_link_events, s.person_currency_events, s.person_note_events, s.tally_note_events]) {
+    if (list != null && !rows(list, envelope)) throw new Error("invalid_snapshot_history");
+  }
+  let previous = s.snapshot_server_seq;
+  if (!rows(s.events, (event) => {
+    const seq = (event as unknown as PulledWireEvent).server_seq;
+    if (!envelope(event) || seq == null || !natural(seq) || seq <= previous) return false;
+    previous = seq;
+    return true;
+  })) throw new Error("invalid_snapshot_tail");
+  return s;
+}
+
 // A caller that will pull the full event stream can also treat a transient
 // snapshot download failure as a cache miss. Never mask access refusals.
 export async function fetchSnapshot(args: {
@@ -263,7 +319,7 @@ export async function fetchSnapshot(args: {
         if (res.status === 401) throw new RestoreSessionExpiredError();
         if (args.fallbackToEvents && res.status >= 500 && res.status < 600) return null;
         if (!res.ok) throw new Error(`restore_fetch_failed:${res.status}`);
-        return (await res.json()) as Snapshot;
+        return checkedSnapshot(await res.json(), args.defaultVaultId);
       })(),
       timeout,
     ]);
@@ -286,8 +342,7 @@ export async function fetchSnapshot(args: {
 
 // ---------- restore: snapshot + tail-of-events ----------
 
-// Applies a snapshot + the post-snapshot event tail to local SQLite, all
-// inside one transaction.
+// Seed the base in one transaction, then durably ingest and apply the tail.
 //
 // Why the snapshot rows go in as direct INSERTs (not as synthetic events):
 //
@@ -306,19 +361,15 @@ export async function fetchSnapshot(args: {
 //   - app_meta.hlc_last seeded to snapshot.hlc_last so the first received
 //     event's tickReceive() doesn't try to merge against a null frontier
 //     and produce a clock anomaly.
-//   - app_meta.active_vault_id set so getActiveVaultIdSync() works inside
-//     applier code paths that read it (none in Phase 3, but defensive).
-//
-// Failure handling: any thrown applier rolls the WHOLE transaction back —
-// snapshot rows, hlc_last seed, app_meta writes, all gone. Caller can retry
-// from scratch. This is intentional: a partial restore is worse than no
-// restore (the user would see a half-empty ledger and assume data loss).
+// The seed, durable tail and projection commit separately. Never publish the
+// seed as a usable ledger while the latter two are still outstanding.
 type RestoreOptions = {
   setActiveDefault?: boolean;
+  waitForPull?: boolean;
   localSelfId?: string | null;
   session?: SessionSnapshot;
 };
-type RestoreResult = { ok: true; applied_events: number; snapshot_server_seq: number };
+type RestoreResult = { ok: boolean; ingested_events: number; snapshot_server_seq: number };
 
 async function clearCreditAlertRestoreLatches(db: SQLiteTx): Promise<void> {
   await db.runAsync("DELETE FROM app_meta WHERE key LIKE 'credit_alert_latch:v1:%'");
@@ -345,10 +396,10 @@ export async function restoreFromSnapshot(
   const { applyEventMutex } = await import("./projection");
   const endObservationPause = beginCreditAlertRestore();
   try {
-    // Drain an observation that started before the pause. Never hold this
-    // mutex across the restore's own ingestion/sweep locks.
-    await applyEventMutex.runExclusive(async () => {});
-    return await restoreFromSnapshotInner(snapshot, opts);
+    // Serialize the complete seed, including the populated-book check. A sweep
+    // starting a nested transaction on the shared handle can roll back ours.
+    const alreadyPopulated = await applyEventMutex.runExclusive(() => seedSnapshot(snapshot, opts));
+    return await restoreFromSnapshotInner(snapshot, opts, alreadyPopulated);
   } finally {
     try {
       await applyEventMutex.runExclusive(async () => clearCreditAlertRestoreLatches(await getDb()));
@@ -358,14 +409,10 @@ export async function restoreFromSnapshot(
   }
 }
 
-async function restoreFromSnapshotInner(
-  snapshot: Snapshot,
-  opts: RestoreOptions,
-): Promise<RestoreResult> {
-  const setActiveDefault = opts.setActiveDefault ?? true;
+async function seedSnapshot(snapshot: Snapshot, opts: RestoreOptions): Promise<boolean> {
   const db = await getDb();
   await assertLegacyCurrencyMatches(db, snapshot.vault.id, snapshot.vault.legacy_currency);
-  let appliedEvents = 0;
+  const restoreKey = `vault_restore:${snapshot.vault.id}`;
 
   // Snapshot rows carry NO per-field HLCs (the backend projection tracks
   // hlcAmount/hlcNote/… but marks them json:"-", so they never reach the wire).
@@ -473,6 +520,7 @@ async function restoreFromSnapshotInner(
         v.id,
       );
     } else {
+      await setAppMetaInTx(db, restoreKey, "downloading");
       // 1. Seed the vault row. INSERT OR REPLACE so a previous half-restore
       //    or an offline-minted local vault on the same id gets overwritten.
       await db.runAsync(
@@ -694,7 +742,7 @@ async function restoreFromSnapshotInner(
     //    HLCs, so LWW re-accepts them. Server-acked rows are already
     //    represented in the snapshot; rejected rows are server-refused and
     //    must NOT resurrect over server truth — both stay untouched.
-    await db.runAsync(
+    if (!alreadyPopulated) await db.runAsync(
       `UPDATE event_log
           SET applied_at = NULL, quarantine_reason = NULL
         WHERE vault_id = ?
@@ -704,9 +752,7 @@ async function restoreFromSnapshotInner(
       v.id,
     );
 
-    // 7. Seed app_meta — hlc_last always; active/default only when this
-    //    restore owns the active-vault selection (single-vault callers; the
-    //    multi-vault driver picks once after the loop). hlc_last is per-device
+    // 7. Seed app_meta. hlc_last is per-device
     //    global, so the MAX across restored vaults is what we want — merge
     //    rather than clobber so a later (smaller-frontier) vault doesn't
     //    regress it.
@@ -715,15 +761,20 @@ async function restoreFromSnapshotInner(
     const mergedHlc =
       prevHlc && compareHLC(prevHlc, snapshot.hlc_last) >= 0 ? prevHlc : snapshot.hlc_last;
     await setAppMetaInTx(db, "hlc_last", serializeHLC(mergedHlc));
-    if (setActiveDefault) {
-      await setAppMetaInTx(db, ACTIVE_VAULT_META_KEY, v.id);
-      await setAppMetaInTx(db, "default_vault_id", v.id);
-    }
   });
 
-  // Prime the in-memory cache (single-vault path only; the driver primes once).
-  if (setActiveDefault) setActiveVaultIdCache(snapshot.vault.id);
+  return alreadyPopulated;
+}
 
+// Ingestion and replay acquire their own locks. Do not nest them in the seed.
+async function restoreFromSnapshotInner(
+  snapshot: Snapshot,
+  opts: RestoreOptions,
+  alreadyPopulated: boolean,
+): Promise<RestoreResult> {
+  const db = await getDb();
+  const setActiveDefault = opts.setActiveDefault ?? true;
+  const restoreKey = `vault_restore:${snapshot.vault.id}`;
   // 8. DURABLY INGEST the membership chain + the post-snapshot event tail, then
   //    apply them via one sweep pass. This is the restore-side half of the
   //    fundamental data-loss fix: events go in as durable event_log rows
@@ -796,7 +847,7 @@ async function restoreFromSnapshotInner(
   await ingestPulledEvents(personNoteEvents, now);
   await ingestPulledEvents(tallyNoteEvents, now);
   await ingestPulledEvents(settlementEvents, now);
-  appliedEvents += await ingestPulledEvents(tailEvents, now);
+  const ingestedEvents = await ingestPulledEvents(tailEvents, now);
 
   // 9. Seed the pull cursor to snapshot_server_seq. Without this, the
   //    very next sync tick starts pulling from after_server_seq=0 and
@@ -804,7 +855,7 @@ async function restoreFromSnapshotInner(
   //    bandwidth + projection applier work on every fresh restore.
   //    Note: the tail events the server already shipped have server_seq
   //    > snapshot_server_seq, so they're NOT covered by this cursor;
-  //    they're also already applied via the for-loop above. The next
+  //    they're already durable in the event log above. The next
   //    pull starts strictly after the highest tail event by reading
   //    the cursor we set here OR by walking forward to the last tail
   //    event's server_seq, whichever is higher.
@@ -825,22 +876,36 @@ async function restoreFromSnapshotInner(
     await setLastPulledServerSeq(snapshot.vault.id, cursor);
   }
 
-  // Apply the durably-ingested membership + tail — plus the re-armed local
-  // unpushed events from step 6 — now (one fixpoint sweep pass:
-  // create-before-amend, membership-before-entry resolve in a single pass), so
-  // the restored ledger is populated when this returns — not just the snapshot
-  // base. Best-effort: the rows are durable, so a sweep failure here only defers
-  // application to recoverAllVaults' end-of-loop scheduleSweep / the cold-launch
-  // sweepAllQuarantinedVaults. Nothing can be lost.
-  try {
-    await sweepVaultNow(snapshot.vault.id);
-  } catch (err) {
-    console.warn("[restore] post-restore sweep failed", snapshot.vault.id.slice(0, 8), err);
+  // Multi-book recovery retries in the following pull. A standalone restore
+  // has no such second chance, so make one more local attempt here.
+  let pending = true;
+  for (let attempt = 0; pending && attempt < (opts.waitForPull ? 1 : 2); attempt++) {
+    try {
+      pending = (await sweepVaultNow(snapshot.vault.id)).pendingApply;
+    } catch (err) {
+      console.warn("[restore] post-restore sweep failed", snapshot.vault.id.slice(0, 8), err);
+    }
+  }
+  if (!opts.waitForPull) {
+    if (!alreadyPopulated) {
+      if (pending) await setAppMetaInTx(db, restoreKey, "applying");
+      else await db.runAsync("DELETE FROM app_meta WHERE key=?", restoreKey);
+    }
+    if (setActiveDefault && !pending) {
+      const { applyEventMutex } = await import("./projection");
+      await applyEventMutex.runExclusive(() =>
+        db.withTransactionAsync(async () => {
+          await setAppMetaInTx(db, ACTIVE_VAULT_META_KEY, snapshot.vault.id);
+          await setAppMetaInTx(db, "default_vault_id", snapshot.vault.id);
+        }),
+      );
+      setActiveVaultIdCache(snapshot.vault.id);
+    }
   }
 
   return {
-    ok: true,
-    applied_events: appliedEvents,
+    ok: !pending,
+    ingested_events: ingestedEvents,
     snapshot_server_seq: snapshot.snapshot_server_seq,
   };
 }

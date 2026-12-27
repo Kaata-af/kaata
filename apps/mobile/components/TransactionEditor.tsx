@@ -3,18 +3,27 @@ import { useMemo, useRef, useState } from "react";
 import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
-import { hasCurrencyChoice } from "../lib/currency";
-import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
+import { getCurrencyLabel, hasCurrencyChoice } from "../lib/currency";
+import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
+import { amountText, editText } from "../lib/edit-text";
 import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { fromMinorUnits, parseAmountInput, toMinorUnits } from "../lib/money";
 import { recurringCopy } from "../lib/recurring-copy";
 import { isMetal } from "../lib/receipt-method";
+import { deleteTransactionQuestion } from "../lib/book-questions";
 import { cashCopy } from "../lib/cash-copy";
 import { entryEditorStyles } from "../lib/entry-editor-styles";
+import { inventoryCopy } from "../lib/inventory-copy";
+import type { RecordQuestion as Question } from "../lib/record-view";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
-import type { BookTransaction, TransactionInput, useTransactions } from "../lib/transactions";
+import {
+  canUndoTransaction,
+  type BookTransaction,
+  type TransactionInput,
+  type useTransactions,
+} from "../lib/transactions";
 import {
   formatTransactionAmount,
   isIncome,
@@ -26,10 +35,13 @@ import { Button } from "./Button";
 import { CalendarDayPicker } from "./CalendarDayPicker";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CurrencySelector } from "./CurrencySelector";
+import { useFieldProblem } from "./useFieldProblem";
 import { FormField, LTR_INPUT } from "./FormField";
 import { EntrySaveBar } from "./EntrySaveBar";
 import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
+import { RecordActions, recordBarButton } from "./RecordActions";
+import { RecordQuestion } from "./RecordQuestion";
 import { RecurringEditor, scheduleFromRecurringDraft, type RecurringDraft } from "./RecurringEditor";
 import { ScreenHeader } from "./SettingsScreen";
 import { StockPicker, StockSummary, useStockSelection } from "./StockPicker";
@@ -47,7 +59,7 @@ function TransactionDetails({ row, products }: { row: TransactionInput; products
   return (
     <View style={s.summary}>
       <Text style={[s.title, dir]}>
-        {copy[row.kind]} {ltrIsolate(amount + " " + row.currency)}
+        {copy[row.kind]} {ltrIsolate(amount + " " + getCurrencyLabel(row.currency))}
       </Text>
       <Text style={[s.body, dir]}>{formatDate(transactionTime(row.date))}</Text>
       {!!row.stock?.length && (
@@ -108,9 +120,11 @@ export function TransactionEditor(props: {
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [confirm, setAction] = useState<Action>("leave");
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [question, setQuestion] = useState<Question | null>(null);
   const [busy, setBusy] = useState(false),
     writing = useRef(false);
   const [error, setError] = useState("");
+  const fields = useFieldProblem(error, setError);
   // Dates that are typed but not chosen yet.
   const typing = useRef({ day: false, repeat: false });
   const onTyping = (field: "day" | "repeat") => (value: boolean) => {
@@ -124,6 +138,15 @@ export function TransactionEditor(props: {
   const lockedStock = !stock.gold && !!deleteTarget?.stock?.length;
   const locked = lockedStock && (kind !== start.kind || currency !== start.currency);
   const deletable = original && book.canDelete && !removed && !lockedStock;
+  // A form without its Delete button says why, so nobody looks for it.
+  const why =
+    !original || removed || deletable
+      ? ""
+      : book.canDelete
+        ? inventoryCopy[getLocale()].goldInventoryHint
+        : book.canEdit
+          ? ""
+          : editText(book.canCreate ? "whyAdd" : "whyView", { owner: editText("ownerWord") });
   const title = cashEntry
     ? isIncome(kind)
       ? cash.cashIn
@@ -173,6 +196,7 @@ export function TransactionEditor(props: {
   async function apply(action: Action) {
     if (writing.current) return;
     setConfirmOpen(false);
+    setQuestion(null);
     if (action === "leave") {
       close();
       return;
@@ -185,11 +209,12 @@ export function TransactionEditor(props: {
         if (locked || stock.invalid) return;
         const major = parseAmountInput(amount);
         if (major == null) {
-          setError(t("entry.invalidAmount"));
+          fields.mark("amount", t("entry.invalidAmount"));
           return;
         }
         if (Array.from(category.trim()).length > 60 || Array.from(note.trim()).length > 500) {
-          setError(cashEntry ? copy.cashTextLimit : copy.textLimit);
+          fields.mark(Array.from(category.trim()).length > 60 ? "category" : "note",
+            cashEntry ? copy.cashTextLimit : copy.textLimit);
           return;
         }
         if (!choices.includes(currency)) {
@@ -198,12 +223,12 @@ export function TransactionEditor(props: {
         }
         if (recurring) {
           if (!canRepeat || !book.vaultId) {
-            setError(repeat.invalidSchedule);
+            fields.mark("schedule", repeat.invalidSchedule);
             return;
           }
           const schedule = scheduleFromRecurringDraft(recurring, toMinorUnits(major));
           if (!schedule) {
-            setError(repeat.invalidSchedule);
+            fields.mark("schedule", repeat.invalidSchedule);
             return;
           }
           const { saveRecurringPlan } = await import("../lib/recurring-store");
@@ -240,8 +265,14 @@ export function TransactionEditor(props: {
         await book.remove(original);
         close();
       } else setError(copy.unavailable);
-    } catch {
-      setError(recurring ? repeat.scheduleFailed : copy.saveFailed);
+    } catch (failure) {
+      setError(
+        (failure as { code?: string } | null)?.code === "changed"
+          ? editText("changedSince")
+          : recurring
+            ? repeat.scheduleFailed
+            : copy.saveFailed,
+      );
     } finally {
       writing.current = false;
       setBusy(false);
@@ -262,7 +293,7 @@ export function TransactionEditor(props: {
 
   return (
     <ProtectedModal
-      sheet={busy || confirmOpen ? "locked" : dirty ? "guarded" : "dismissible"}
+      sheet={busy || confirmOpen || question ? "locked" : dirty ? "guarded" : "dismissible"}
       presentationStyle={cashEntry ? "fullScreen" : undefined}
       visible
       animationType={reduced ? "none" : "slide"}
@@ -282,6 +313,7 @@ export function TransactionEditor(props: {
           saveAction={review ? undefined : saveAction}
         >
           <SheetScrollView
+            ref={fields.scroll}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={cashEntry ? s.cashForm : s.form}
           >
@@ -387,8 +419,11 @@ export function TransactionEditor(props: {
                   <Text style={[s.hint, dir]}>{formatDate(transactionTime(day))}</Text>
                 )}
                 <FormField
-                  label={t("entry.amount.labelTemplate", { code: ltrIsolate(currency) })}
+                  label={t("entry.amount.labelTemplate", {
+                    code: ltrIsolate(getCurrencyLabel(currency)),
+                  })}
                   keyboardType="decimal-pad"
+                  {...fields.field("amount")}
                   value={amount}
                   editable={!busy}
                   placeholder="0"
@@ -471,10 +506,11 @@ export function TransactionEditor(props: {
                 )}
                 <FormField
                   label={cashEntry ? copy.cashItem : copy.category}
+                  {...fields.field("category")}
                   value={category}
                   editable={!busy}
                   maxLength={120}
-                  onChangeText={setCategory}
+                  onChangeText={(value) => { setCategory(value); setError(""); }}
                   placeholder={cashEntry ? undefined : copy.categoryHint}
                 />
                 {suggestions.length > 0 && (
@@ -496,35 +532,51 @@ export function TransactionEditor(props: {
                 )}
                 <FormField
                   label={t("entry.note.label")}
+                  {...fields.field("note")}
                   value={note}
                   editable={!busy}
                   maxLength={1000}
                   multiline
-                  onChangeText={setNote}
+                  onChangeText={(value) => { setNote(value); setError(""); }}
                   style={cashEntry ? s.cashNote : s.note}
                 />
                 {(canRepeat || recurring) && (
-                  <RecurringEditor
-                    value={recurring}
-                    onChange={setRecurring}
-                    disabled={busy}
-                    defaultStartDate={day >= transactionDay(Date.now()) ? day : transactionDay(Date.now())}
-                    onTyping={onTyping("repeat")}
-                  />
+                  <View ref={fields.anchor("schedule")}>
+                    {!!fields.field("schedule").error && <Text style={[s.red, dir]}>{error}</Text>}
+                    <RecurringEditor
+                      value={recurring}
+                      onChange={(value) => { setRecurring(value); setError(""); }}
+                      disabled={busy}
+                      defaultStartDate={day >= transactionDay(Date.now()) ? day : transactionDay(Date.now())}
+                      onTyping={onTyping("repeat")}
+                      behindMore
+                    />
+                  </View>
                 )}
               </>
             )}
-            {deletable && (
-              <Pressable
-                disabled={busy}
-                accessibilityRole="button"
-                style={[s.delete, rowDir(rtl)]}
-                onPress={() => ask("remove")}
-              >
-                <Ionicons name="trash-outline" size={18} color={colors.danger} />
-                <Text style={s.red}>{t("selection.delete")}</Text>
-              </Pressable>
+            {deletable && deleteTarget && (
+              <View style={s.delete}>
+                <RecordActions
+                  testID="transaction-actions"
+                  place="form"
+                  end={recordBarButton(
+                    { action: "delete" },
+                    () => {
+                      Keyboard.dismiss();
+                      setQuestion(
+                        deleteTransactionQuestion(deleteTarget, canUndoTransaction(original)),
+                      );
+                    },
+                    {
+                      about: `${copy[deleteTarget.kind]} ${amountText(deleteTarget.amount_minor, deleteTarget.currency)}`,
+                      disabled: busy,
+                    },
+                  )}
+                />
+              </View>
             )}
+            {!!why && <Text style={[s.hint, s.why, dir]}>{why}</Text>}
           </SheetScrollView>
           {(saveAction || !!error) && (
             <EntrySaveBar>
@@ -540,42 +592,32 @@ export function TransactionEditor(props: {
       </SheetSurface>
       <ConfirmDialog
         visible={confirmOpen}
+        emphasizeCancel={confirm === "leave"}
         destructive={confirm !== "save"}
         title={
-          confirm === "remove"
-            ? copy.deleteTitle
-            : confirm === "leave"
-              ? copy.draftTitle
-              : confirm === "save"
-                ? copy.replaceTitle
-                : copy.discardTitle
+          confirm === "leave"
+            ? copy.draftTitle
+            : confirm === "save"
+              ? copy.replaceTitle
+              : copy.discardTitle
         }
         description={
-          confirm === "remove" && deleteTarget
-            ? [
-                copy[deleteTarget.kind],
-                ltrIsolate(
-                  formatTransactionAmount(deleteTarget.amount_minor) + " " + deleteTarget.currency,
-                ),
-                bidiIsolate(formatDate(transactionTime(deleteTarget.date))),
-              ].join("  ")
-            : confirm === "leave"
-              ? copy.draftBody
-              : confirm === "save"
-                ? copy.replaceBody
-                : copy.discardBody
-        }
-        confirmLabel={
-          confirm === "remove"
-            ? t("selection.delete")
+          confirm === "leave"
+            ? undefined
             : confirm === "save"
-              ? t("entry.save")
-              : t("credit.discard")
+              ? copy.replaceBody
+              : copy.discardBody
         }
+        confirmLabel={confirm === "save" ? t("entry.save") : t("credit.discard")}
         onCancel={() => setConfirmOpen(false)}
         onConfirm={() => {
           if (confirmOpen) void apply(confirm);
         }}
+      />
+      <RecordQuestion
+        question={question}
+        onKeep={() => setQuestion(null)}
+        onConfirm={() => void apply("remove")}
       />
     </ProtectedModal>
   );
@@ -643,6 +685,7 @@ const s = StyleSheet.create({
     paddingHorizontal: space.md,
     justifyContent: "center",
   },
-  delete: { alignItems: "center", justifyContent: "center", minHeight: TOUCH_MIN, gap: space.sm },
+  delete: { marginTop: space.lg },
+  why: { marginTop: space.lg },
   red: { ...typography.body, color: colors.danger },
 });

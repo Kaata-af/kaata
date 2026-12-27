@@ -35,6 +35,11 @@ import {
   visibleTransaction,
 } from "../transaction-model";
 import { transactionDay, transactionTime } from "../transaction-view";
+import type { BillAgain } from "../bill-again";
+import type { BillReplacementNote } from "../bill-replacement";
+import { barIn, billAgainFixture, linesIn, recordBar } from "./bill-fixture";
+import { editWords, plain } from "./edit-words-fixture";
+import { stockLineIn, stockParts, stockWorld } from "./stock-fixture";
 import {
   compileUI,
   deferred,
@@ -282,7 +287,7 @@ assert.equal(startBill("USD", row).paid, "0.1");
 assert.equal(billNumber(row.id).length, 10);
 for (const search of ["#" + billNumber(row.id), "ALI", "honey", "Bread AFN"]) {
   assert.deepEqual(
-    listBills([row, { ...row, bill: undefined }, { ...row, deleted: true }], search),
+    listBills([row, { ...row, bill: undefined }, { ...row, status: "saved", deleted: true }], search),
     [row],
   );
 }
@@ -475,6 +480,8 @@ const dbTx = {
   onLimitedAccessChanged: () => () => {},
 };
 const native = {
+  AccessibilityInfo: { announceForAccessibility() {} },
+  AppState: { addEventListener: () => ({ remove() {} }) },
   Platform: { OS: "android" },
   StyleSheet: { create: (s: unknown) => s, hairlineWidth: 1 },
   Keyboard: { dismiss() {} },
@@ -534,6 +541,14 @@ const shared = {
   "../lib/transaction-view": require("../transaction-view"),
   "../lib/receipt-method": require("../receipt-method"),
 };
+const actions = (meta?: Map<string, string>) =>
+  billAgainFixture({
+    vault,
+    meta,
+    locale: () => locale,
+    account: () => account,
+    gold: () => gold,
+  });
 /** None in a kaata without exchange rates. */
 let market: ReturnType<typeof dollarAt> | null = null;
 const commonComponents = {
@@ -547,31 +562,23 @@ function components(prefix: string, types: Record<string, string>) {
   );
 }
 
-async function editorTest(
-  original?: BillRow,
-  amountOnly = false,
-  singleCurrency = false,
-  pos = false,
-) {
-  const hooks = uiHooks();
-  const pushed: string[] = [];
-  let focused = true;
-  const media = { busy: false, drafts: [] as unknown[] };
-  let enabled = singleCurrency ? ["AFN"] : ["AFN", "USD", "XAU"];
-  const initialProducts = pos
-    ? [
-        { product: afnProduct, quantity: "1.5" },
-        { product, quantity: "1" },
-      ]
-    : undefined;
-  const fixed = (label: string, currency: string) =>
-    `${label} (${locale === "en" ? currency : ltrIsolate(currency)})`;
-  const { BillEditor } = compileUI("../../components/BillEditor", {
+function editorMocks(options: {
+  react: ReturnType<typeof uiHooks>["react"];
+  router?: { focused: () => boolean; push: (path: any) => void };
+  media: { busy: boolean; drafts: unknown[]; savedCount: number };
+  currencies: () => string[];
+  seen?: string[];
+  products: () => Product[];
+  readPeople?: () => Promise<typeof people>;
+  parts?: ReturnType<typeof actions>;
+}) {
+  return {
     ...shared,
-    react: hooks.react,
+    react: options.react,
+    "./useFieldProblem": compileUI("../../components/useFieldProblem", { react: options.react }),
     "expo-router": {
-      useIsFocused: () => focused,
-      useRouter: () => ({ push: (path: string) => pushed.push(path) }),
+      useIsFocused: () => options.router?.focused() ?? true,
+      useRouter: () => ({ push: options.router?.push }),
     },
     ...components("./", {
       ...commonComponents,
@@ -582,29 +589,70 @@ async function editorTest(
     }),
     "./FormField": { FormField: "Field", LTR_INPUT: {} },
     "./BillPicker": { BillPicker: "BillPicker" },
-    "./BillAttachments": { BillAttachments: "BillAttachments", useBillAttachments: () => media },
+    "./BillAttachments": {
+      BillAttachments: "BillAttachments",
+      useBillAttachments: () => options.media,
+    },
+    "./RecordActions": recordBar(locale),
     "./SheetBackdrop": { useSheetMotionPreference: () => true },
+    "../lib/bill-again": (options.parts ?? actions()).again,
     "../lib/calendar": { useCalendar: () => "gregorian" },
+    "../lib/edit-text": editWords(locale),
+    "../lib/seen-before": {
+      seenCurrencies: () => options.seen ?? null,
+      readCurrencies: async () => options.currencies(),
+    },
     "../lib/currency": {
-      amountLabelWithCurrency: fixed,
+      amountLabelWithCurrency: (label: string, currency: string) =>
+        `${label} (${locale === "en" ? currency : ltrIsolate(currency)})`,
       getCurrentCurrencyCode: () => "AFN",
-      getEnabledCurrencies: async () => enabled,
       hasCurrencyChoice: (currency: string, codes: string[]) =>
         codes.some((code) => code !== currency),
     },
-    "../lib/db": db,
+    "../lib/db": { ...db, listAllPeopleForSearch: options.readPeople ?? db.listAllPeopleForSearch },
     "../lib/inventory": {
       useInventory: () => ({
         vaultId: vault,
         ready: gold,
         canUse: gold,
-        products: gold ? (pos ? [afnProduct, product] : [product]) : [],
+        products: gold ? options.products() : [],
       }),
     },
     "../lib/ledger-events": { useLedgerRefresh: () => {} },
     "../lib/money": require("../money"),
     "../lib/search": require("../search"),
-  });
+  };
+}
+
+async function editorTest(
+  original?: BillRow,
+  amountOnly = false,
+  singleCurrency = false,
+  pos = false,
+) {
+  const hooks = uiHooks();
+  const pushed: string[] = [];
+  let focused = true;
+  const media = { busy: false, drafts: [] as unknown[], savedCount: 0 };
+  let enabled = singleCurrency ? ["AFN"] : ["AFN", "USD", "XAU"];
+  const initialProducts = pos
+    ? [
+        { product: afnProduct, quantity: "1.5" },
+        { product, quantity: "1" },
+      ]
+    : undefined;
+  const fixed = (label: string, currency: string) =>
+    `${label} (${locale === "en" ? currency : ltrIsolate(currency)})`;
+  const { BillEditor } = compileUI(
+    "../../components/BillEditor",
+    editorMocks({
+      react: hooks.react,
+      router: { focused: () => focused, push: (path) => pushed.push(path) },
+      media,
+      currencies: () => enabled,
+      products: () => (pos ? [afnProduct, product] : [product]),
+    }),
+  );
   const saved: any[] = [];
   const closes: string[] = [];
   let savedDay: unknown;
@@ -618,6 +666,8 @@ async function editorTest(
     syncFailed: false,
     canCreate: true,
     canEdit: true,
+    canDelete: true,
+    billNotes: [],
     save: (...args: any[]) => {
       saved.push(args);
       return wait.promise;
@@ -726,8 +776,12 @@ async function editorTest(
     assert.equal(hasCurrencySelector(), false, "A saved bill keeps its original currency");
     if (original === row) {
       assert.ok(!has(c.chooseAccount) && !has(c.unlink) && has(c.cash));
-      assert.ok(has(c.lockedCustomer));
+      const say = editWords(locale).editText;
+      assert.ok(linesIn(hooks.tree).includes(say("billCustomer")), "It says why it is locked");
+      assert.deepEqual(barIn(hooks.tree, "bill-again").words, [say("recordAgain"), null]);
       assert.equal(get(c.number).editable, false);
+      assert.ok(get("entry.saveChanges").disabled, "Nothing changed yet");
+      assert.ok(has(say("unchanged")));
       get(c.full).onPress();
       render();
       assert.ok(has(c.willClear));
@@ -750,7 +804,12 @@ async function editorTest(
       assert.ok(!has(c.remove + " 1"), "Existing stock stays locked");
       assert.equal(get(c.quantity).editable, false);
       assert.equal(get(fixed(c.price, original.currency)).editable, false);
+      assert.ok(get("entry.saveChanges").disabled, "Nothing changed yet");
+      get(c.note).onChangeText("paid at the door");
+      render();
+      assert.ok(!get("entry.saveChanges").disabled);
       const promise = get("entry.saveChanges").onPress();
+      assert.equal(saved[0][0].note, "paid at the door");
       assert.deepEqual(
         saved[0][0].stock,
         stockRow.stock,
@@ -849,6 +908,7 @@ async function editorTest(
     await get(c.save).onPress();
     render();
     assert.ok(has(c.invalidTotal));
+    assert.equal(get(c.amount).error, c.invalidTotal);
     get(c.amount).onChangeText("۱۲۰");
     get(c.discount).onPress();
     render();
@@ -863,6 +923,7 @@ async function editorTest(
     await get(c.save).onPress();
     render();
     assert.ok(has(c.duplicateNumber) && !saved.length);
+    assert.equal(get(c.number).error, c.duplicateNumber);
     get(c.number).onChangeText("INV-۲");
     get(c.fixed).onPress();
     render();
@@ -922,6 +983,7 @@ async function editorTest(
   get("ProtectedModal").onRequestClose();
   render();
   assert.ok(get("ConfirmDialog").visible);
+  assert.equal(get("ConfirmDialog").emphasizeCancel, true);
   assert.equal(get("ProtectedModal").sheet, "locked");
   assert.equal(closes.length, 0);
   get("ConfirmDialog").onCancel();
@@ -1161,9 +1223,12 @@ function screenTest(
   params: Record<string, string> = {},
   bottomClearance?: number,
   preferences = new Map<string, string>(),
+  options: { book?: object; parts?: ReturnType<typeof actions> } = {},
 ) {
   const hooks = uiHooks(),
     routes: any[] = [];
+  const parts = options.parts ?? actions(preferences);
+  const said: { text: string; undo?: unknown; again?: (() => void) | null }[] = [];
   const outputs: [string, BillPaperSize][] = [];
   const editorChanges: boolean[] = [];
   const onEditorChange = (open: boolean) => editorChanges.push(open);
@@ -1175,16 +1240,32 @@ function screenTest(
     canCreate: true,
     canEdit: true,
     canDelete: true,
+    billNotes: [],
+    fresh: true,
+    reload: async () => {},
+    stillCounts: async (_id: string) => false,
     unavailable: false,
     loadingError: false,
     refreshing: false,
     refresh: () => {},
+    remove: async (_row: BillRow): Promise<unknown> => row.id,
+    discard: async (_row: BillRow): Promise<unknown> => row.id,
+    canUseInventory: true,
+    ...options.book,
   };
   const mocks = {
     ...shared,
     react: hooks.react,
     "../components/TransactionDates": { TransactionDates: "TransactionDates" },
-    "../components/BillAttachments": { BillAttachmentList: "BillAttachmentList" },
+    "../components/BillAttachments": {
+      BillAttachmentList: "BillAttachmentList",
+      useBillFiles: () => ({ count: 0 }),
+    },
+    "../components/RecordActions": recordBar(locale),
+    "../components/RecordQuestion": { RecordQuestion: "RecordQuestion" },
+    "../lib/bill-again": parts.again,
+    "../lib/deletions": { sayDeleted: (message: (typeof said)[0]) => said.push(message) },
+    "../lib/edit-text": editWords(locale),
     "../components/BillListHeader": { BillListHeader: "BillListHeader" },
     "../lib/calendar": { useCalendar: () => "gregorian" },
     "../lib/tally-date-filter": require("../tally-date-filter"),
@@ -1198,19 +1279,20 @@ function screenTest(
     }),
     "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
     "expo-router": {
+      router: { push: (path: any) => routes.push(path) },
       useLocalSearchParams: () => params,
       useIsFocused: () => focused,
       useRouter: () => ({
         canGoBack: () => true,
+        back: () => routes.push("back"),
         replace: (path: any) => routes.push(path),
         push: (path: any) => routes.push(path),
       }),
     },
     "../lib/db": {
-      getAppMeta: async (key: string) => preferences.get(key) ?? null,
       setAppMeta: async (key: string, value: string) => preferences.set(key, value),
     },
-    "../lib/db-tx": dbTx,
+    "../lib/db-tx": { ...dbTx, getAppMetaSync: (key: string) => preferences.get(key) ?? null },
     "../lib/transactions": {
       useTransactions: () => {
         assert.equal(bottomClearance, undefined, "An embedded section must reuse the parent book");
@@ -1239,18 +1321,1007 @@ function screenTest(
     if (typeof node.type === "function") return expand(node.type(node.props));
     return jsx(node.type, { ...node.props, children: expand(node.props.children) });
   }
+  // The very first picture, before any effect or answer.
+  let first: any;
   const render = () =>
-    hooks.render(() =>
-      expand(
+    hooks.render(() => {
+      const tree = expand(
         bottomClearance === undefined
           ? screen.default()
           : screen.BillBookSection({ book, bottomClearance, onEditorChange }),
-      ),
-    );
+      );
+      first ??= tree;
+      return tree;
+    });
   const get = (label: string) =>
     nodes(hooks.tree).find((n) => n.type === label || n.props.label === label)?.props;
+  const bar = () => barIn(hooks.tree, "bill-bar");
+  const asked = () => {
+    const question = get("RecordQuestion")?.question;
+    return question ? plain(editWords(locale).questionText(question).description) : null;
+  };
   render();
-  return { book, render, get, routes, hooks, editorChanges, outputs };
+  return {
+    book,
+    render,
+    get,
+    routes,
+    hooks,
+    editorChanges,
+    outputs,
+    bar,
+    asked,
+    said,
+    parts,
+    first,
+    lines: () => linesIn(hooks.tree),
+  };
+}
+
+const saleNumber = (item: BillRow, number: string, id = randomUUID()): BillRow => ({
+  ...item,
+  id,
+  mutation_id: randomUUID(),
+  status: "saved",
+  bill: { ...item.bill, number },
+});
+const noteOf = (
+  old: BillRow,
+  id: string,
+  more: Partial<BillReplacementNote> = {},
+): BillReplacementNote => ({
+  originalId: old.id,
+  replacementId: id,
+  originalNumber: billNumber(old.id, old.bill),
+  replacementNumber: "25",
+  createdAt: 1,
+  replacementStatus: "saved",
+  removal: { ok: true, value: old },
+  ...more,
+});
+const typedDraft = (item: BillRow, note: string): BillAgain => ({
+  draft: { ...startBill("AFN", item), number: "25", note },
+  photos: false,
+});
+
+/** Deleted by a member who needs a yes from the server first. */
+const leavingBill = (item: BillRow): BillRow => ({
+  ...item,
+  deleted: true,
+  status: "pending",
+  mutation_id: randomUUID(),
+  server: item,
+  posting: {
+    type: "entry_deleted",
+    entry: randomUUID(),
+    relationship: randomUUID(),
+    hlc: { pms: 1, l: 0, did: randomUUID() },
+    recorded: 1,
+    deferred: true,
+  },
+});
+
+/** Every state of a bill, as it stands there on the very first frame. */
+async function barStatesTest() {
+  const c = billBookCopy[locale];
+  const say = editWords(locale).editText;
+  const [edit, remove, again] = [say("edit"), say("delete"), say("recordAgain")];
+  const bill = saleNumber(row, "24");
+  const other = saleNumber({ ...row, bill: { ...row.bill, customer_id: duplicate.id } }, "25");
+  const goods = saleNumber(stockRow, "26");
+  const waiting = {
+    ok: false as const,
+    reason: "replacement_not_saved" as const,
+  };
+  const owner = say("ownerWord");
+  type State = {
+    rows?: BillRow[];
+    book?: object;
+    gold?: boolean;
+    typed?: boolean;
+    words: (string | null)[];
+    why?: string;
+    print?: boolean;
+  };
+  const open25 = plain(editWords(locale).editText("openBill", { number: "25" }));
+  const states: Record<string, State> = {
+    ordinary: { words: [edit, remove] },
+    "waiting to be sent": { rows: [{ ...bill, status: "pending" }], words: [edit, remove] },
+    "products with Gold": { rows: [goods], gold: true, words: [edit, remove] },
+    "products without Gold": { rows: [goods], words: [edit, remove] },
+    "no right to move products": {
+      rows: [goods],
+      gold: true,
+      book: { canUseInventory: false },
+      words: [edit, null],
+      why: inventoryCopy[locale].readOnly,
+    },
+    "products written separately": {
+      rows: [{ ...bill, stock: stockRow.stock }],
+      gold: true,
+      words: [null, remove],
+      why: c.unmatchedStock,
+    },
+    "only looking": {
+      book: { canEdit: false, canDelete: false, canCreate: false },
+      words: [null, null],
+      why: say("whyView", { owner }),
+    },
+    "may only correct": { book: { canDelete: false }, words: [edit, null] },
+    "may only delete": { book: { canEdit: false }, words: [null, remove] },
+    "never accepted": {
+      rows: [{ ...bill, revision: 0, status: "blocked" }],
+      words: [again, remove],
+      why: transactionCopy[locale].blockedHint,
+      print: false,
+    },
+    "a change that was not accepted": {
+      rows: [{ ...bill, status: "conflict", server: bill }],
+      words: [null, c.discard],
+      why: transactionCopy[locale].conflictHint,
+      print: false,
+    },
+    "recorded again, both count": {
+      rows: [bill, other],
+      book: { billNotes: [noteOf(bill, other.id)] },
+      words: [open25, remove],
+      why: say("againLeft"),
+    },
+    "recorded again, not sent yet": {
+      rows: [bill, { ...other, status: "pending", revision: 0 }],
+      book: {
+        billNotes: [noteOf(bill, other.id, { replacementStatus: "pending", removal: waiting })],
+      },
+      words: [open25, remove],
+      why: c.newWaiting,
+    },
+    "somebody else was faster": {
+      rows: [bill, other],
+      book: {
+        billNotes: [
+          noteOf(bill, randomUUID(), {
+            replacementNumber: "27",
+            replacementStatus: "conflict",
+            refusal: "replacement_conflict",
+            competingReplacementId: other.id,
+            removal: { ok: false, reason: "replacement_conflict", replacementId: other.id },
+          }),
+        ],
+      },
+      words: [open25, remove],
+      why: c.newTaken.replace("{number}", "24"),
+    },
+    "the bill of the other phone is gone": {
+      book: {
+        billNotes: [
+          noteOf(bill, randomUUID(), {
+            replacementStatus: "conflict",
+            refusal: "replacement_conflict",
+            competingReplacementId: randomUUID(),
+            removal: { ok: false, reason: "replacement_conflict" },
+          }),
+        ],
+      },
+      words: [edit, remove],
+      why: c.newTakenGone.replace("{number}", "24"),
+    },
+    // Its customer is over the limit, for example. That comes first, and the old
+    // bill can't go while nothing stands in its place.
+    "the new bill was not accepted": {
+      rows: [bill, { ...other, status: "blocked", revision: 0 }],
+      book: {
+        billNotes: [noteOf(bill, other.id, { replacementStatus: "blocked", removal: waiting })],
+      },
+      words: [open25, null],
+      why: c.newFirst.replace("{number}", "25"),
+    },
+    "its deletion waits for the server": {
+      rows: [leavingBill(bill)],
+      words: [null, null],
+      why: c.deleteWaits,
+      print: false,
+    },
+    "ordinary deletion waits for sync": {
+      rows: [{ ...bill, deleted: true, status: "pending" }],
+      words: [null, null],
+      why: c.deletePending,
+      print: false,
+    },
+    "the new bill was not taken": {
+      typed: true,
+      book: {
+        billNotes: [
+          noteOf(bill, randomUUID(), {
+            replacementStatus: "conflict",
+            refusal: "changed",
+            removal: { ok: false, reason: "changed" },
+          }),
+        ],
+      },
+      words: [say("goOn"), remove],
+      why: c.newRefused.replace("{number}", "25"),
+    },
+    "a form was begun": { typed: true, words: [say("goOn"), remove], why: say("againOpen") },
+    "the new bill was deleted": {
+      book: {
+        billNotes: [
+          noteOf(bill, randomUUID(), {
+            replacementStatus: "missing",
+            removal: { ok: false, reason: "replacement_missing" },
+          }),
+        ],
+      },
+      words: [edit, remove],
+    },
+  };
+  for (const [name, state] of Object.entries(states)) {
+    gold = !!state.gold;
+    const rows = state.rows ?? [bill];
+    const parts = actions();
+    if (state.typed) parts.again.keepBillDraft(vault, bill.id, typedDraft(bill, "typed"));
+    const page = screenTest({ id: rows[0].id }, undefined, new Map(), {
+      parts,
+      book: { rows, ...state.book },
+    });
+    const label = `${locale}: ${name}`;
+    for (const [moment, tree] of [
+      ["first frame", page.first],
+      ["after everything was read", page.hooks.tree],
+    ] as const) {
+      assert.deepEqual(barIn(tree, "bill-bar").words, state.words, `${label}, ${moment}`);
+      const footer = nodes(tree).find((node) => node.props.testID === "bill-footer");
+      assert.ok(footer, "The buttons stand outside the part that scrolls");
+      const scroll = nodes(tree).find((node) => node.type === "ScrollView");
+      assert.equal(barIn(scroll).there, false);
+      // One line at most says why something is missing or waiting.
+      assert.deepEqual(linesIn(footer), state.why ? [plain(state.why)] : [], `${label}, ${moment}`);
+      const outputs = nodes(footer).filter((node) => [c.print, c.share].includes(node.props.label));
+      assert.equal(outputs.length, state.print === false ? 0 : 2, label);
+      for (const { props } of outputs) assert.equal(props.variant, "secondary");
+      assert.ok(!nodes(tree).some((node) => node.type === "LoadingSkeleton"), label);
+      assert.equal(
+        plain(nodes(tree).find((node) => node.type === "ScreenHeader")!.props.title),
+        plain(c.numbered.replace("{number}", billNumber(rows[0].id, rows[0].bill))),
+      );
+    }
+    for (const button of [page.bar().start, page.bar().end])
+      assert.ok(!button || !button.disabled, "What is shown can be pressed");
+    page.hooks.unmount();
+  }
+  gold = false;
+
+  // The new bill, and the list, lead to the old one while both count.
+  const book = { rows: [bill, other], billNotes: [noteOf(bill, other.id)] };
+  const line = plain(c.oldCounts.replace("{number}", "24"));
+  const fresh = screenTest({ id: other.id }, undefined, new Map(), { book });
+  assert.ok(linesIn(fresh.first).includes(line));
+  assert.deepEqual(fresh.bar().words, [edit, remove]);
+  const press = (tree: any, text: string) =>
+    nodes(tree)
+      .filter((node) => node.type === "Pressable" && linesIn(node).includes(text))
+      .at(-1)!
+      .props.onPress();
+  press(fresh.hooks.tree, line);
+  assert.deepEqual(fresh.routes, [
+    { pathname: "/bill-book", params: { id: bill.id, from: other.id } },
+  ]);
+  fresh.hooks.unmount();
+  const list = screenTest({}, undefined, new Map(), { book });
+  const header = () => list.get("FlatList")!.ListHeaderComponent;
+  const drawn = (node: any): any =>
+    Array.isArray(node)
+      ? node.map(drawn)
+      : typeof node?.type === "function"
+        ? drawn(node.type(node.props))
+        : node?.props
+          ? jsx(node.type, { ...node.props, children: drawn(node.props.children) })
+          : node;
+  press(drawn(header()), line);
+  assert.deepEqual(list.routes, [{ pathname: "/bill-book", params: { id: bill.id } }]);
+  list.hooks.unmount();
+
+  // A new bill that was not taken is told about in the list, and what was typed
+  // is still there when the old bill is gone too.
+  const lost = noteOf(bill, randomUUID(), {
+    replacementStatus: "conflict",
+    refusal: "changed",
+    removal: { ok: false, reason: "changed" },
+  });
+  const parts = actions();
+  parts.again.keepBillDraft(vault, bill.id, typedDraft(bill, "typed"));
+  const after = screenTest({}, undefined, new Map(), {
+    parts,
+    book: { rows: [], billNotes: [lost] },
+  });
+  const refusedLine = plain(c.newRefused.replace("{number}", "25"));
+  press(drawn(after.get("FlatList")!.ListHeaderComponent), refusedLine);
+  after.render();
+  assert.equal(after.get("BillEditor")!.again.draft.note, "typed");
+  after.get("BillEditor")!.close();
+  after.render();
+  await settleUI();
+  assert.deepEqual(parts.store.calls, [], "Closing the form keeps the only way back");
+  press(drawn(after.get("FlatList")!.ListHeaderComponent), refusedLine);
+  after.render();
+  assert.equal(after.get("BillEditor")!.again.draft.note, "typed");
+  parts.again.dropBillDraft(vault, bill.id);
+  after.get("BillEditor")!.close();
+  await settleUI();
+  assert.deepEqual(parts.store.calls, [["dismiss", bill.id, lost.replacementId]]);
+  after.hooks.unmount();
+
+  // Another phone has finished it already: the old bill is gone, also from its page.
+  const beaten = noteOf(bill, randomUUID(), {
+    replacementStatus: "conflict",
+    refusal: "replacement_conflict",
+    competingReplacementId: other.id,
+    removal: { ok: false, reason: "replacement_conflict", replacementId: other.id },
+  });
+  const beatenLine = plain(c.newTaken.replace("{number}", "24"));
+  const route = { pathname: "/bill-book", params: { id: other.id } };
+  const told = screenTest({}, undefined, new Map(), {
+    book: { rows: [other], billNotes: [beaten] },
+  });
+  press(drawn(told.get("FlatList")!.ListHeaderComponent), beatenLine);
+  assert.deepEqual(told.routes, [route], "The list leads to the bill that counts");
+  told.hooks.unmount();
+  for (const [note, text, word] of [
+    [beaten, beatenLine, open25],
+    [lost, refusedLine, plain(say("goOn"))],
+  ] as const) {
+    const gone = actions();
+    gone.again.keepBillDraft(vault, bill.id, typedDraft(bill, "typed"));
+    const page = screenTest({ id: bill.id }, undefined, new Map(), {
+      parts: gone,
+      book: { rows: [other], billNotes: [note] },
+    });
+    const empty = nodes(page.first).find((node) => node.type === "EmptyState")!.props;
+    assert.equal(plain(empty.title), text, "It says why, not only that the bill is gone");
+    assert.equal(plain(empty.action.props.label), word);
+    empty.action.props.onPress();
+    page.render();
+    if (note === beaten) assert.deepEqual(page.routes, [route]);
+    else {
+      assert.equal(page.get("BillEditor")!.again.draft.note, "typed");
+      page.get("BillEditor")!.close(other.id);
+      assert.deepEqual(page.routes, [route], "Saved: its page takes the place of this one");
+    }
+    page.hooks.unmount();
+  }
+  const none = screenTest({ id: bill.id }, undefined, new Map(), { book: { rows: [other] } });
+  assert.equal(none.get("EmptyState")!.title, c.missing);
+  none.hooks.unmount();
+}
+
+/** Deleting, from the question to the filled-in form of the message. */
+async function deletingTest() {
+  const words = editWords(locale);
+  const bill = saleNumber(stockRow.bill.customer_id ? stockRow : row, "24");
+  const preferences = new Map<string, string>();
+  const parts = actions(preferences);
+  const page = screenTest({ id: bill.id }, undefined, preferences, {
+    parts,
+    book: { rows: [bill] },
+  });
+  const settled = async () => {
+    await settleUI();
+    page.render();
+  };
+  // Printed first: the customer has a copy that does not change.
+  await page.get(billBookCopy[locale].print)!.onPress();
+  page.render();
+  const press = () => {
+    page.bar().end!.onPress();
+    page.render();
+  };
+  press();
+  const question = page.get("RecordQuestion")!.question;
+  const text = words.questionText(question);
+  assert.equal(
+    plain(text.title),
+    plain(words.editText("askDeleteBill", { number: "24" })),
+    "The question names the bill",
+  );
+  assert.ok(plain(text.description).startsWith(plain(row.bill.customer)));
+  for (const key of ["billSale", "billSent", "cantUndo"] as const)
+    assert.ok(page.asked()!.includes(plain(words.editText(key))), key);
+  assert.ok(!page.asked()!.includes(plain(words.editText("stockBack"))));
+
+  const removed: BillRow[] = [];
+  let answer = deferred<unknown>();
+  page.book.remove = (item) => {
+    removed.push(item);
+    return answer.promise;
+  };
+  // It fails: the bill stands there as before, and says so.
+  page.get("RecordQuestion")!.onConfirm(question);
+  page.render();
+  assert.ok(page.bar().end!.busy && page.bar().start!.disabled, "Nothing else goes meanwhile");
+  answer.reject(new Error("offline store"));
+  await settled();
+  assert.deepEqual(page.bar().words, [words.editText("edit"), words.editText("delete")]);
+  assert.ok(page.lines().includes(plain(transactionCopy[locale].saveFailed)));
+  assert.deepEqual([page.said, page.routes], [[], []]);
+
+  // It works: the page never says "missing" before it is left.
+  answer = deferred();
+  press();
+  page.get("RecordQuestion")!.onConfirm(page.get("RecordQuestion")!.question);
+  page.render();
+  page.book.rows = [];
+  page.render();
+  assert.equal(page.get("EmptyState"), undefined, "The bill stays until the page is gone");
+  assert.ok(page.lines().some((line) => line.includes("<Honey>")));
+  answer.resolve(bill.id);
+  await settled();
+  assert.deepEqual(removed, [bill, bill]);
+  assert.equal(page.routes.join(), "back");
+  assert.equal(page.said.length, 1);
+  assert.equal(plain(page.said[0].text), plain(words.editText("billDeleted", { number: "24" })));
+  assert.equal(page.said[0].undo, undefined, "A bill has no Undo, it says so before");
+  page.hooks.unmount();
+
+  // A member whose deletion needs a yes: nothing says "deleted" before it is there.
+  const asks = actions();
+  const slow = screenTest({ id: bill.id }, undefined, new Map(), {
+    parts: asks,
+    book: { rows: [bill] },
+  });
+  let counts = true;
+  slow.book.stillCounts = async () => counts;
+  slow.book.remove = async () => void (slow.book.rows = [leavingBill(bill)]);
+  const confirm = async () => {
+    slow.bar().end!.onPress();
+    slow.render();
+    slow.get("RecordQuestion")!.onConfirm(slow.get("RecordQuestion")!.question);
+    await settleUI();
+    slow.render();
+  };
+  await confirm();
+  assert.equal(asks.store.syncs, 1, "It is sent at once");
+  assert.deepEqual([slow.said, slow.routes], [[], []]);
+  assert.deepEqual(slow.bar().words, [null, null]);
+  assert.ok(slow.lines().includes(plain(billBookCopy[locale].deleteWaits)));
+  assert.ok(!slow.lines().includes(plain(billBookCopy[locale].deferred)));
+  slow.book.rows = [bill];
+  slow.render();
+  asks.store.sync = async () => void (counts = false);
+  await confirm();
+  assert.equal(slow.routes.join(), "back");
+  assert.equal(slow.said.length, 1);
+  slow.hooks.unmount();
+
+  // Record again: the same bill in a new form, with the next number. It works
+  // after the page is gone, and only in the same kaata and account.
+  const [stay, routes] = [account, page.routes.splice(0)];
+  assert.equal(routes.length, 1);
+  account = "somebody else";
+  page.said[0].again!();
+  assert.equal(page.routes.length, 0);
+  account = stay;
+  page.said[0].again!();
+  const [{ params }] = page.routes;
+  assert.equal(params.new, "1");
+  const form = screenTest(params, undefined, preferences, { parts, book: { rows: [] } });
+  const { draft } = form.get("BillEditor")!.again as BillAgain;
+  const was = startBill("AFN", bill);
+  assert.deepEqual(
+    [draft.customerId, draft.date, draft.discount, draft.paid, draft.payment, draft.note],
+    [was.customerId, was.date, was.discount, was.paid, "cash", was.note],
+  );
+  assert.deepEqual(draft.items, was.items);
+  assert.equal(draft.number, "25", "A number is never used twice");
+  form.hooks.unmount();
+}
+
+/** Two bills: the new one is saved, and the old one has its own question. */
+async function twoBillsTest() {
+  const words = editWords(locale);
+  const c = billBookCopy[locale];
+  const bill = saleNumber(row, "24");
+  const other = saleNumber({ ...row, bill: { ...row.bill, customer_id: duplicate.id } }, "25");
+  const parts = actions();
+  const page = screenTest({ id: bill.id }, undefined, new Map(), { parts, book: { rows: [bill] } });
+  const removed: BillRow[] = [];
+  page.book.remove = async (item) => removed.push(item);
+  page.bar().start!.onPress();
+  page.render();
+  // Offline: the new bill is on this phone only.
+  const waiting = noteOf(bill, other.id, {
+    replacementStatus: "pending",
+    removal: { ok: false, reason: "replacement_not_saved" },
+  });
+  const book = page.book as unknown as { rows: BillRow[]; billNotes: BillReplacementNote[] };
+  book.rows = [bill, { ...other, status: "pending", revision: 0 }];
+  book.billNotes = [waiting];
+  page.get("BillEditor")!.close(other.id, { date: "", currency: "", replaced: true });
+  page.render();
+  assert.equal(page.get("BillEditor"), undefined);
+  assert.equal(page.asked(), null, "The old bill never goes before the new one is safe");
+  assert.ok(page.lines().includes(plain(c.newWaiting)));
+  assert.ok(!page.lines().includes(plain(words.editText("againLeft"))));
+  const press = async () => {
+    page.bar().end!.onPress();
+    page.render();
+    await settleUI();
+    page.render();
+  };
+  await press();
+  assert.equal(parts.store.syncs, 1, "It tries to send the new one first");
+  assert.equal(page.asked(), null);
+  assert.equal(page.lines().filter((line) => line === plain(c.newWaiting)).length, 1);
+  // With internet the same press leads to the question.
+  parts.store.sync = async () => {
+    book.rows = [bill, other];
+    book.billNotes = [noteOf(bill, other.id)];
+  };
+  await press();
+  assert.ok(page.asked()!.includes(plain(words.editText("againLeft"))));
+  assert.ok(page.asked()!.includes(plain(words.editText("cantUndo"))));
+  page.get("RecordQuestion")!.onKeep();
+  page.render();
+  assert.equal(page.asked(), null);
+  assert.deepEqual([removed, parts.store.calls], [[], []], "Nothing goes without a yes");
+  assert.ok(page.lines().includes(plain(words.editText("againLeft"))), "The reminder stays");
+
+  // Refused in the last moment: both stay, and it says why.
+  parts.store.removed = { ok: false, reason: "balance_locked" };
+  await press();
+  page.get("RecordQuestion")!.onConfirm(page.get("RecordQuestion")!.question);
+  await settleUI();
+  page.render();
+  assert.ok(page.lines().includes(plain(c.balanceLocked)));
+  assert.deepEqual([page.said, page.routes, removed], [[], [], []]);
+
+  parts.store.calls.length = 0;
+  parts.store.removed = { ok: true, value: "pending" };
+  await press();
+  const stands = page.bar().words;
+  page.book.reload = async () => {
+    book.rows = [other];
+    book.billNotes = [];
+    page.render();
+    assert.deepEqual(page.bar().words, stands, "Nothing changes on the page that is left");
+    assert.ok(page.bar().end!.busy);
+  };
+  parts.store.syncs = 0;
+  parts.store.sync = async () => {};
+  page.get("RecordQuestion")!.onConfirm(page.get("RecordQuestion")!.question);
+  await settleUI();
+  await settleUI();
+  assert.equal(parts.store.syncs, 1, "The server's answer is waited for: two bills would count");
+  assert.deepEqual(book.rows, [other]);
+  page.render();
+  assert.deepEqual(parts.store.calls, [["remove", bill.id, other.id]]);
+  assert.deepEqual(removed, [], "It goes the way that checks the new bill once more");
+  assert.deepEqual(page.routes, [{ pathname: "/bill-book", params: { id: other.id } }]);
+  assert.equal(page.said.length, 1);
+  assert.ok(!page.said[0].again, "It is recorded already");
+  page.hooks.unmount();
+
+  // Online the question is there right after saving.
+  const quick = screenTest({ id: bill.id }, undefined, new Map(), { book: { rows: [bill] } });
+  quick.bar().start!.onPress();
+  quick.render();
+  Object.assign(quick.book, { rows: [bill, other], billNotes: [noteOf(bill, other.id)] });
+  quick.get("BillEditor")!.close(other.id, { date: "", currency: "", replaced: true });
+  quick.render();
+  assert.ok(quick.asked()!.includes(plain(words.editText("againLeft"))));
+  quick.hooks.unmount();
+
+  // The new bill was not accepted. Recording it once more keeps the two together.
+  const blocked: BillRow = { ...other, status: "blocked", revision: 0 };
+  const tied = noteOf(bill, other.id, { replacementStatus: "blocked", removal: waiting.removal });
+  const stuck = screenTest({ id: other.id }, undefined, new Map(), {
+    book: { rows: [bill, blocked], billNotes: [tied] },
+  });
+  assert.deepEqual(stuck.bar().words, [words.editText("recordAgain"), words.editText("delete")]);
+  stuck.bar().start!.onPress();
+  stuck.render();
+  const again = stuck.get("BillEditor")!;
+  assert.equal(again.original.id, bill.id, "It is still the new bill of the old one");
+  assert.equal(again.again.draft.customerId, duplicate.id);
+  again.close("third", { date: "", currency: "", replaced: true });
+  assert.deepEqual(stuck.routes, [{ pathname: "/bill-book", params: { id: "third" } }]);
+  stuck.hooks.unmount();
+
+  // A refused sale without a replacement note is discarded before navigating.
+  // Even when discarding fails the next action opens the saved sale, never another copy.
+  for (const fail of [false, true]) {
+    const page = screenTest({ id: blocked.id }, undefined, new Map(), {
+      book: { rows: [blocked, bill] },
+    });
+    const pending = deferred<string>();
+    page.book.discard = (item) => {
+      assert.equal(item.id, blocked.id);
+      return pending.promise;
+    };
+    page.bar().start!.onPress();
+    page.render();
+    page.get("BillEditor")!.close(bill.id);
+    page.render();
+    assert.equal(page.routes.length, 0);
+    if (fail) pending.reject(new Error("discard failed"));
+    else pending.resolve(blocked.id);
+    await settleUI();
+    page.render();
+    if (fail) {
+      assert.equal(page.routes.length, 0);
+      assert.equal(page.bar().words[0], plain(words.editText("openBill", { number: "24" })));
+      assert.ok(page.lines().includes(plain(billBookCopy[locale].newSaved.replace("{number}", "24"))));
+    } else assert.deepEqual(page.routes, [{ pathname: "/bill-book", params: { id: bill.id } }]);
+    page.hooks.unmount();
+  }
+
+  // A bill that never counted can be deleted as well. It is recorded again from the
+  // message, or from the old bill it belongs to.
+  for (const notes of [[], [tied]]) {
+    const never = screenTest({ id: other.id }, undefined, new Map(), {
+      book: { rows: [bill, blocked], billNotes: notes },
+    });
+    const dropped: BillRow[] = [];
+    never.book.discard = async (item) => dropped.push(item);
+    never.bar().end!.onPress();
+    never.render();
+    assert.ok(!never.asked()!.includes(plain(words.editText("billSale"))));
+    never.get("RecordQuestion")!.onConfirm(never.get("RecordQuestion")!.question);
+    await settleUI();
+    assert.deepEqual(dropped, [blocked]);
+    assert.equal(never.routes.join(), "back");
+    const [message] = never.said;
+    assert.equal(plain(message.text), plain(words.editText("billDeleted", { number: "25" })));
+    assert.equal(!!message.again, !notes.length);
+    never.hooks.unmount();
+  }
+
+  // A new bill the server did not take is told about until the page was seen.
+  const refusal = noteOf(bill, other.id, {
+    replacementStatus: "conflict",
+    refusal: "changed",
+    removal: { ok: false, reason: "changed" },
+  });
+  const told = screenTest({ id: bill.id }, undefined, new Map(), {
+    book: { rows: [bill], billNotes: [refusal] },
+  });
+  assert.deepEqual(told.parts.store.calls, []);
+  told.hooks.unmount();
+  await settleUI();
+  assert.deepEqual(told.parts.store.calls, [["dismiss", bill.id, other.id]]);
+}
+
+/** The form: there on the first frame, and unlocked for another customer. */
+async function recordAgainTest() {
+  const c = billBookCopy[locale];
+  const words = editWords(locale);
+  const bill = saleNumber(row, "24");
+  const parts = actions();
+  const open = (more: {
+    original?: BillRow;
+    again?: BillAgain;
+    initialProduct?: Product;
+    products?: () => Product[];
+    seen?: string[];
+    notes?: BillReplacementNote[];
+    rows?: BillRow[];
+    canDelete?: boolean;
+    readPeople?: () => Promise<typeof people>;
+    currencies?: () => string[];
+  }) => {
+    const hooks = uiHooks();
+    const media = { busy: false, drafts: [], savedCount: 0 };
+    const { BillEditor } = compileUI(
+      "../../components/BillEditor",
+      editorMocks({
+        react: hooks.react,
+        media,
+        parts,
+        currencies: more.currencies ?? (() => ["AFN", "USD"]),
+        products: more.products ?? (() => [product]),
+        seen: more.seen,
+        readPeople: more.readPeople,
+      }),
+    );
+    const saved: any[] = [];
+    const closes: unknown[][] = [];
+    const book = {
+      rows: more.rows ?? [bill],
+      canAccessTransactions: true,
+      ready: true,
+      vaultId: vault,
+      canCreate: true,
+      canEdit: true,
+      canDelete: more.canDelete ?? true,
+      billNotes: more.notes ?? [],
+      reload: async () => {},
+      save: async (...args: any[]) => {
+        saved.push(args);
+        return bill.id;
+      },
+      discard: async (item: BillRow) => parts.store.calls.push(["discard", item.id]),
+    };
+    const frames: any[] = [];
+    const render = () =>
+      hooks.render(() => {
+        const tree = BillEditor({
+          book,
+          vault,
+          original: more.original,
+          again: more.again,
+          initialProduct: more.initialProduct,
+          close: (...args: unknown[]) => closes.push(args),
+        });
+        frames.push(tree);
+        return tree;
+      });
+    const find = (label: string, tree = hooks.tree) =>
+      nodes(tree).find((n) => [n.type, n.props.label, n.props.accessibilityLabel].includes(label))
+        ?.props;
+    const settled = async () => {
+      await settleUI();
+      render();
+      await settleUI();
+      render();
+    };
+    render();
+    const lines = () => linesIn(hooks.tree);
+    return { hooks, book, saved, closes, frames, render, find, settled, lines };
+  };
+
+  // Known currencies: no skeleton, and nothing that was typed is reset.
+  for (const original of [undefined, bill]) {
+    const form = open({ original, seen: ["AFN", "USD", "XAU"] });
+    const [first] = form.frames;
+    assert.ok(!nodes(first).some((node) => node.type === "LoadingSkeleton"));
+    assert.ok(nodes(first).some((node) => node.type === "Field"));
+    form.find(c.note)!.onChangeText("typed at once");
+    form.render();
+    await form.settled();
+    assert.equal(form.find(c.note)!.value, "typed at once");
+    form.hooks.unmount();
+  }
+  const cold = open({});
+  assert.ok(nodes(cold.frames[0]).some((node) => node.type === "LoadingSkeleton"));
+  await cold.settled();
+  assert.ok(!cold.find("LoadingSkeleton"));
+  cold.hooks.unmount();
+  // Switched off since the last visit, before anybody typed.
+  const off = open({ seen: ["AFN", "USD"], currencies: () => ["USD"] });
+  await off.settled();
+  assert.equal(off.find(c.save)!.disabled, false);
+  assert.ok(!off.find("CurrencySelector"), "Only one currency is left to choose");
+  off.hooks.unmount();
+
+  // The customer of a saved bill is there before the list of customers is read.
+  const list = deferred<typeof people>();
+  const slow = open({ original: bill, seen: ["AFN"], readPeople: () => list.promise });
+  const height = () => nodes(slow.hooks.tree).filter((node) => node.type === "Text").length;
+  const before = height();
+  assert.ok(slow.lines().includes(plain(bill.bill.customer)));
+  assert.ok(!slow.find("LoadingIndicator"));
+  slow.find(c.note)!.onChangeText("Door 3");
+  slow.render();
+  const waiting = slow.find("entry.saveChanges")!.onPress();
+  slow.render();
+  assert.equal(slow.saved.length, 0, "Saving waits for the list of customers");
+  assert.ok(slow.find("entry.saveChanges")!.loading);
+  list.resolve(people);
+  await waiting;
+  slow.render();
+  assert.equal(slow.saved.length, 1);
+  assert.equal(slow.saved[0][0].note, "Door 3");
+  assert.equal(height(), before, "Nothing moves when they arrive");
+  slow.hooks.unmount();
+
+  // Money is open, so the customer is locked and Record again unlocks the form.
+  const form = open({ original: bill, seen: ["AFN", "USD"] });
+  await form.settled();
+  const unlock = () => barIn(form.hooks.tree, "bill-again").start!;
+  const again = words.editText("recordAgain");
+  assert.deepEqual(barIn(form.frames[0], "bill-again").words, [again, null]);
+  assert.ok(form.lines().includes(plain(words.editText("billCustomer"))));
+  parts.store.removal = { ok: false, reason: "pending" };
+  unlock().onPress();
+  form.render();
+  assert.ok(unlock().busy);
+  await form.settled();
+  assert.ok(form.lines().includes(plain(c.pending)), "It says why before anybody types");
+  assert.equal(form.find("ScreenHeader")!.title, c.edit);
+  parts.store.removal = { ok: true };
+  // Recorded again before, by a bill that is gone since: said before anybody types.
+  parts.store.copy = { ok: false, reason: "replacement_conflict" };
+  unlock().onPress();
+  await form.settled();
+  assert.ok(form.lines().includes(plain(c.againOnce)));
+  assert.equal(form.find("ScreenHeader")!.title, c.edit);
+  parts.store.copy = { ok: true, value: {} };
+  unlock().onPress();
+  await form.settled();
+  assert.equal(form.find("ScreenHeader")!.title, words.editText("recordAgain"));
+  assert.equal(barIn(form.hooks.tree, "bill-again").there, false);
+  assert.equal(form.find(c.number)!.value, "25");
+  assert.equal(form.find(c.number)!.editable, true);
+  assert.ok(form.lines().includes(plain(c.againHow.replace("{number}", "24"))));
+  assert.ok(form.lines().includes(plain(c.otherCustomer)), "The same one would change nothing");
+  assert.ok(!form.find("BillAttachments"));
+  form.find(c.note)!.onChangeText("for the right one");
+  form.render();
+  // A phone that runs empty here: the old bill opens the same form again.
+  form.hooks.unmount();
+  assert.equal(parts.again.readBillDraft(vault, bill.id)!.draft.note, "for the right one");
+  const goOn = parts.again.readBillDraft(vault, bill.id)!;
+  const next = open({ original: bill, again: goOn, seen: ["AFN", "USD"] });
+  assert.equal(next.find(c.note, next.frames[0])!.value, "for the right one");
+  assert.equal(next.find("ScreenHeader")!.title, words.editText("recordAgain"));
+  await next.settled();
+  next.find(c.chooseAccount)!.onPress();
+  next.render();
+  await next.settled();
+  next.find("BillPicker")!.select(customers[1]);
+  next.render();
+  assert.ok(!next.lines().includes(plain(c.otherCustomer)));
+  parts.store.calls.length = 0;
+  // Refused: it says why, and everything typed stays.
+  parts.store.copy = { ok: false, reason: "customer_missing" };
+  await next.find(c.save)!.onPress();
+  next.render();
+  assert.ok(next.lines().includes(plain(c.customerUnavailable)));
+  assert.equal(next.find(c.note)!.value, "for the right one");
+  assert.deepEqual([next.closes, next.saved], [[], []]);
+  const copy = { original: { id: bill.id, revision: 1, mutationId: bill.mutation_id } };
+  parts.store.copy = { ok: true, value: copy };
+  parts.store.saved = { ok: true, value: { replacementId: "new" } };
+  parts.store.calls.length = 0;
+  await next.find(c.save)!.onPress();
+  const target = { kind: "customer", customerId: duplicate.id };
+  assert.deepEqual(parts.store.calls[0], ["copy", bill.id, target]);
+  const [step, from, input] = parts.store.calls[1] as [string, object, any];
+  assert.deepEqual([step, from], ["save", copy]);
+  assert.equal(parts.store.calls.length, 2, "The old bill is not touched");
+  assert.deepEqual(next.saved, [], "And it is never saved over");
+  assert.equal(input.bill.customer_id, duplicate.id);
+  assert.equal(input.bill.number, "25");
+  assert.equal(input.bill.entry_id, undefined);
+  assert.equal(input.note, "for the right one");
+  assert.deepEqual(
+    [input.amount_minor, input.bill.paid_minor, input.date, input.currency],
+    [bill.amount_minor, bill.bill.paid_minor, bill.date, bill.currency],
+  );
+  assert.deepEqual(input.bill.items, bill.bill.items);
+  assert.deepEqual(next.closes, [["new", { date: bill.date, currency: "AFN", replaced: true }]]);
+  next.hooks.unmount();
+  assert.ok(parts.again.readBillDraft(vault, bill.id), "Typed work is kept until it is accepted");
+
+  // The first new bill was not accepted. It makes room before the next one is saved.
+  const refused: BillRow = {
+    ...bill,
+    id: randomUUID(),
+    status: "blocked",
+    revision: 0,
+    bill: { ...bill.bill, number: "25", customer_id: duplicate.id },
+  };
+  const third = { ...goOn, draft: { ...goOn.draft, number: "26", customerId: duplicate.id } };
+  const retry = open({
+    original: bill,
+    again: third,
+    seen: ["AFN"],
+    rows: [bill, refused],
+    notes: [noteOf(bill, refused.id, { replacementStatus: "blocked" })],
+  });
+  await retry.settled();
+  parts.store.calls.length = 0;
+  await retry.find(c.save)!.onPress();
+  assert.deepEqual(
+    parts.store.calls.map(([call, id]) => [call, call === "save" ? null : id]),
+    [
+      ["discard", refused.id],
+      ["copy", bill.id],
+      ["save", null],
+    ],
+  );
+  retry.hooks.unmount();
+
+  // A correction arrives while typing. The choice is in the same form, in all
+  // three languages, and saving is possible only after the current revision is seen.
+  const corrected = { ...bill, mutation_id: randomUUID(), note: "corrected" };
+  const live = open({ original: bill, again: third, seen: ["AFN"] });
+  await live.settled();
+  live.find(c.note)!.onChangeText("keep my changes");
+  live.book.rows = [corrected];
+  live.render();
+  await live.find(c.save)!.onPress();
+  live.render();
+  assert.equal(live.find(c.save), undefined);
+  assert.ok(live.find(c.fromCurrent)!.fullWidth);
+  assert.equal(live.find(c.fromTyped)!.variant, "secondary");
+  live.find(c.fromTyped)!.onPress();
+  live.render();
+  assert.equal(live.find(c.note)!.value, "keep my changes");
+  parts.store.copy = {
+    ok: true,
+    value: { original: { ...copy.original, mutationId: corrected.mutation_id } },
+  };
+  await live.find(c.save)!.onPress();
+  assert.equal(live.closes.length, 1);
+  live.hooks.unmount();
+
+  // Given up: nothing waits any more.
+  const given = open({ original: bill, again: goOn, seen: ["AFN"] });
+  given.find("ProtectedModal")!.onRequestClose();
+  given.render();
+  assert.ok(given.find("ConfirmDialog")!.visible, "What is filled in is not lost by a slip");
+  given.find("ConfirmDialog")!.onConfirm();
+  given.hooks.unmount();
+  assert.equal(parts.again.readBillDraft(vault, bill.id), null);
+  assert.deepEqual(given.closes, [[]]);
+
+  // Without the right to delete, or recorded again already, there is no button.
+  const locked = open({ original: bill, seen: ["AFN"], canDelete: false });
+  assert.equal(barIn(locked.hooks.tree, "bill-again").there, false);
+  locked.hooks.unmount();
+  const once = open({
+    original: bill,
+    seen: ["AFN"],
+    notes: [noteOf(bill, "x", { refusal: "replacement_conflict", replacementStatus: "conflict" })],
+  });
+  assert.equal(barIn(once.hooks.tree, "bill-again").there, false);
+  assert.ok(once.lines().some((line) => line.includes(plain(c.againOnce))));
+  once.hooks.unmount();
+
+  // A stock refresh can arrive before the save finishes and the sheet closes.
+  const previousGold = gold;
+  gold = true;
+  for (const mode of ["new", "edit", "again", "failed"]) {
+    const original = mode === "new" || mode === "failed" ? undefined : saleNumber(stockRow, "24");
+    const again = original && mode === "again" ? parts.again.billAgain(original, [original]) : undefined;
+    let onHand = 7000;
+    const form = open({
+      original,
+      again,
+      rows: original ? [original] : [],
+      initialProduct: original ? undefined : product,
+      products: () => [{ ...product, on_hand_milli: onHand }],
+    });
+    await form.settled();
+    if (again) {
+      form.find(c.chooseAccount)!.onPress();
+      await form.settled();
+      form.find("BillPicker")!.select(customers[1]);
+      form.render();
+    }
+    // Editing replaces a previous 1.5 kg sale. Recording again keeps it.
+    form.find(c.quantity)!.onChangeText(mode === "edit" ? "3.5" : "2");
+    form.render();
+    const left = () => form.lines().find((line) => line.includes(inventoryCopy[locale].after));
+    const before = left();
+    assert.ok(before?.includes("5 kg"), mode + ": " + before);
+    const gate = deferred<void>();
+    form.book.save = async () => {
+      await gate.promise;
+      return "new";
+    };
+    parts.store.sync = () => gate.promise;
+    if (original) parts.store.copy = {
+      ok: true,
+      value: { original: { ...copy.original, id: original.id, mutationId: original.mutation_id } },
+    };
+    const action = mode === "edit" ? "entry.saveChanges" : c.save;
+    const saving = form.find(action)!.onPress();
+    await settleUI();
+    onHand = 5000;
+    form.render();
+    assert.ok(form.find(action)?.loading, mode + ": " + form.lines().join(" / "));
+    assert.equal(left(), before, mode + " during save");
+    assert.equal(form.closes.length, 0);
+    if (mode === "failed") gate.reject({ code: "bill_pending" });
+    else gate.resolve();
+    await saving;
+    form.render();
+    assert.equal(form.closes.length, mode === "failed" ? 0 : 1, mode);
+    if (mode === "failed") assert.ok(left()?.includes("3 kg"), "Live stock after a refusal");
+    else assert.equal(left(), before, mode + " until unmount");
+    form.hooks.unmount();
+  }
+  gold = previousGold;
 }
 
 const papers: Record<BillPaperSize, [number, number?]> = {
@@ -1304,9 +2375,8 @@ async function paperSelectionTest() {
   stale("80mm");
   detail.hooks.unmount();
 
+  // Read before the first frame, so the size never changes under somebody's eyes.
   const reopened = open();
-  await settleUI();
-  reopened.render();
   assert.equal(
     reopened.get("OptionSheet")!.selected,
     "58mm",
@@ -1409,7 +2479,7 @@ function embeddedBillsTest() {
   assert.equal(get("NewBillButton"), undefined);
   assert.equal(list().scrollIndicatorInsets.bottom, dock);
   assert.equal(flattenStyle(list().contentContainerStyle).paddingBottom, dock + 20);
-  assert.deepEqual(editorChanges, [], "A stale create tap cannot lock the wallet");
+  assert.equal(editorChanges.length, 0, "A stale create tap cannot lock the wallet");
   book.canCreate = true;
   render();
   get("NewBillButton")!.onPress();
@@ -1421,20 +2491,29 @@ function embeddedBillsTest() {
   render();
   get("BillEditor")!.close(row.id);
   render();
-  assert.equal(routes.length, 0, "A stale close cannot open a receipt behind another page");
+  assert.equal(routes.length, 0, "A late close cannot open a receipt behind another page");
+  assert.equal(get("BillEditor"), undefined, "But the form is over, whatever is in front");
   focused = true;
   render();
-  assert.deepEqual(editorChanges, [true], "The pager stays locked across focus changes");
+  assert.deepEqual(editorChanges, [true, false], "And the pager is free again");
+  assert.deepEqual(routes, [], "Coming back stays on the list, where the bill stands");
+  get("NewBillButton")!.onPress();
+  render();
+  focused = false;
+  render();
+  focused = true;
+  render();
+  assert.deepEqual(editorChanges.splice(0), [true, false, true], "Locked across focus changes");
   get("BillEditor")!.close();
   render();
-  assert.deepEqual(editorChanges, [true, false]);
+  assert.deepEqual(editorChanges.splice(0), [false]);
   assert.deepEqual(routes, [], "Cancel stays on the embedded list");
   get("NewBillButton")!.onPress();
   render();
   get("BillEditor")!.close(march.id);
   render();
   assert.deepEqual(routes, [{ pathname: "/bill-book", params: { id: march.id } }]);
-  assert.deepEqual(editorChanges, [true, false, true, false]);
+  assert.deepEqual(editorChanges, [true, false]);
   get("NewBillButton")!.onPress();
   render();
   hooks.unmount();
@@ -1496,6 +2575,16 @@ function navigationTest() {
   assert.deepEqual(fresh.routes, [{ pathname: "/bill-book", params: { id: row.id } }]);
   const detail = screenTest({ id: row.id });
   const note = (text: string) => nodes(detail.hooks.tree).some((n) => n.props.children === text);
+  const words = editWords(locale);
+  const debt = plain(
+    words.recordText({
+      key: "billDebt",
+      values: {
+        amount: { money: { minor: row.amount_minor - row.bill.paid_minor, currency: "AFN" } },
+        name: { text: row.bill.customer },
+      },
+    }),
+  );
   assert.ok(note(c.posted));
   detail.get(c.account)!.onPress();
   assert.deepEqual(detail.routes, [
@@ -1523,17 +2612,14 @@ function navigationTest() {
   assert.ok(note(c.deferred) && !note(c.posted));
   assert.ok(!canShareBill(detail.book.rows[0]));
   assert.ok(detail.get(c.share)?.disabled && detail.get(c.print)?.disabled);
-  assert.ok(
-    detail.get(c.edit) && detail.get(c.removeBill),
-    "Deferred drafts can be corrected or canceled",
-  );
-  detail.get(c.removeBill)!.onPress();
+  const edit = words.editText("edit"),
+    remove = words.editText("delete");
+  assert.deepEqual(detail.bar().words, [edit, remove], "Deferred drafts can be corrected");
+  detail.bar().end!.onPress();
   detail.render();
-  assert.ok(
-    !detail.get("ConfirmDialog")!.description.includes(c.removeDebt),
-    "An unposted balance cannot be reversed",
-  );
-  detail.get("ConfirmDialog")!.onCancel();
+  assert.ok(detail.asked());
+  assert.ok(!detail.asked()!.includes(debt), "An unposted balance cannot be reversed");
+  detail.get("RecordQuestion")!.onKeep();
   for (const [refusal, label] of [
     ["credit_limit_exceeded", c.creditLimit],
     ["bill_requires_private_customer", c.sharedHint],
@@ -1544,40 +2630,45 @@ function navigationTest() {
   }
   detail.book.rows = [{ ...row, stock: stockRow.stock }];
   detail.render();
-  assert.ok(!detail.get(c.edit) && !detail.get(c.removeBill));
+  assert.deepEqual(detail.bar().words, [null, remove], "What can't be edited can still be deleted");
   assert.ok(note(c.unmatchedStock));
   detail.book.rows = [stockRow];
   detail.render();
-  assert.ok(!detail.get(c.removeBill) && detail.get(c.edit));
+  assert.deepEqual(detail.bar().words, [edit, remove]);
+  const goldPrompt = () =>
+    nodes(detail.hooks.tree).find((n) => n.props.description === c.deleteGold)!.props;
+  detail.bar().end!.onPress();
+  detail.render();
+  assert.equal(detail.asked(), null, "Without Gold nothing goes back into the stock");
+  assert.ok(goldPrompt().visible);
+  goldPrompt().onCancel();
   gold = true;
   detail.render();
-  detail.get(c.removeBill)!.onPress();
+  detail.bar().end!.onPress();
   detail.render();
-  assert.ok(detail.get("ConfirmDialog")!.description.includes(c.restoreStock));
+  assert.ok(!goldPrompt().visible);
+  assert.ok(detail.asked()!.includes(words.editText("stockBack")));
   gold = false;
   detail.render();
-  assert.ok(!detail.get("ConfirmDialog")!.visible);
+  assert.equal(detail.asked(), null);
   detail.book.rows = [row];
   detail.render();
   assert.ok(!detail.get(c.share)?.disabled && !detail.get(c.print)?.disabled);
-  assert.ok(
-    detail.get(c.share) && detail.get(c.print) && detail.get(c.edit) && detail.get(c.removeBill),
-  );
-  detail.get(c.removeBill)!.onPress();
+  assert.ok(detail.get(c.share) && detail.get(c.print));
+  assert.deepEqual(detail.bar().words, [edit, remove]);
+  detail.bar().end!.onPress();
   detail.render();
-  assert.ok(detail.get("ConfirmDialog")!.description.includes(c.removeDebt));
-  assert.ok(detail.get("ConfirmDialog")!.visible);
+  assert.ok(detail.asked()!.includes(debt));
   detail.book.rows = [{ ...row, mutation_id: randomUUID() }];
   detail.render();
-  assert.equal(detail.get("ConfirmDialog")!.visible, false, "A changed bill needs fresh consent");
+  assert.equal(detail.asked(), null, "A changed bill needs fresh consent");
   detail.book.canEdit = detail.book.canDelete = false;
   detail.render();
-  assert.equal(detail.get(c.edit), undefined);
-  assert.equal(detail.get(c.removeBill), undefined);
-  detail.book.rows = [{ ...row, status: "conflict" }];
+  assert.deepEqual(detail.bar().words, [null, null]);
+  detail.book.rows = [{ ...row, status: "conflict", server: row }];
   detail.render();
   assert.equal(detail.get(c.share), undefined);
-  assert.ok(detail.get(c.discard));
+  assert.deepEqual(detail.bar().words, [null, c.discard]);
   detail.book.canAccessTransactions = false;
   detail.render();
   assert.equal(detail.get(c.print), undefined);
@@ -1600,6 +2691,7 @@ async function inventoryNavigationTest() {
       getAppMeta: async (key: string) => pinPreferences.get(key) ?? null,
       setAppMeta: async (key: string, value: string) => pinPreferences.set(key, value),
     },
+    "./db-tx": { getAppMetaSync: (key: string) => pinPreferences.get(key) ?? null },
     "./util/mutex": require("../util/mutex"),
   }) as typeof import("../inventory-pins");
   const copyModule = require("../inventory-copy") as typeof import("../inventory-copy");
@@ -1704,6 +2796,7 @@ async function inventoryNavigationTest() {
     const hooks = uiHooks();
     const { InventoryPage } = compileUI("../../components/InventoryPage", {
       ...runtime,
+      ...stockParts(runtime, hooks.react, locale, stockWorld(vault)),
       "./useDraftDismissal": compileUI("../../components/useDraftDismissal", {
         ...runtime,
         react: hooks.react,
@@ -1832,25 +2925,39 @@ async function inventoryNavigationTest() {
     sample.on_hand_milli,
   );
   for (const item of history) {
-    assert.equal(expand(free.list(1).renderItem({ item })).type, "View", "No real bill links");
+    const line = stockLineIn(free.list(1), item.kind, locale, item.id)!;
+    assert.equal(line.opens, null, "No real bill links");
+    assert.equal(line.line.props.details, null);
   }
-  const detailAction = (label: string) =>
-    nodes(free.list(1).ListHeaderComponent).find(
-      (n) => n.type === "Button" && n.props.label === label,
-    )!.props.onPress;
+  const words = editWords(locale);
+  // The bar and the two buttons above it stand under the list, always in reach.
+  type Page = Pick<typeof free, "hooks">;
+  const footer = (page: Page) =>
+    nodes(page.hooks.tree).find((n) => n.props.testID === "product-footer");
+  const footerButton = (page: Page, label: string) =>
+    nodes(footer(page)).find((n) => n.type === "Button" && n.props.label === label)?.props;
+  const bar = (page: Page) => barIn(footer(page), "product-actions");
+  const barWords = [words.editText("edit"), words.editText("removeFromList")];
+  assert.deepEqual(bar(free).words, barWords);
   for (const label of [copy.buy, copy.sell]) {
     requestChange(
-      nodes(free.hooks.tree).find((n) => n.type === "Button" && n.props.label === label)!.props
-        .onPress,
+      nodes(free.list(1).ListHeaderComponent).find(
+        (n) => n.type === "Button" && n.props.label === label,
+      )!.props.onPress,
     );
     assert.equal(free.find("InventoryTrade"), undefined);
   }
-  for (const label of [copy.edit, copy.adjust, copy.archive, billBookCopy[locale].create]) {
-    requestChange(detailAction(label));
+  for (const press of [
+    bar(free).start!.onPress,
+    bar(free).end!.onPress,
+    footerButton(free, copy.adjust)!.onPress,
+    footerButton(free, billBookCopy[locale].create)!.onPress,
+  ]) {
+    requestChange(press);
     assert.deepEqual(free.list(1).data, history, "Cancelling leaves stock history open");
     assert.deepEqual(free.list(0).data, [sample], "Cancelling preserves the filtered catalog");
   }
-  detailAction(copy.edit)();
+  bar(free).start!.onPress();
   free.render();
   prompt()!.onConfirm();
   assert.deepEqual(routes.splice(0), [{ pathname: "/pro", params: { checkout: "inventory-intent" } }]);
@@ -1893,10 +3000,18 @@ async function inventoryNavigationTest() {
   render();
   assert.equal(find("ScreenHeader")!.title, product.name);
   assert.ok(list(1).data.length > 0, "Gold expiry preserves stock history");
-  for (const label of [copy.edit, copy.adjust, billBookCopy[locale].create, copy.archive]) {
-    const action = nodes(list(1).ListHeaderComponent).find((n) => n.props.label === label)!;
-    assert.equal(action.props.icon, "lock-closed-outline");
-    action.props.onPress();
+  // Gold is over: every button keeps its words and its place, with a lock.
+  const live = { hooks };
+  assert.deepEqual(bar(live).words, barWords);
+  for (const action of [
+    () => bar(live).start!,
+    () => footerButton(live, copy.adjust)!,
+    () => footerButton(live, billBookCopy[locale].create)!,
+    () => bar(live).end!,
+  ]) {
+    assert.equal(action().icon, "lock-closed-outline");
+    assert.ok(action().accessibilityLabel!.endsWith(example.upgrade));
+    action().onPress();
     render();
     assert.equal(livePrompt()!.description, copy.goldInventoryHint);
     assert.ok(!find("ProductEditor") && !find("BillEditor") && !find("FormField"));
@@ -1907,7 +3022,8 @@ async function inventoryNavigationTest() {
   inventory.roleCanManage = false;
   render();
   assert.ok(!add(), "Record-stock seats cannot add products after upgrading");
-  const lockedTrade = () => nodes(hooks.tree).find((n) => n.props.label === copy.buy)?.props;
+  const lockedTrade = () =>
+    nodes(list(1).ListHeaderComponent).find((n) => n.props.label === copy.buy)?.props;
   assert.equal(lockedTrade()!.icon, "lock-closed-outline");
   inventory.roleCanUse = false;
   render();
@@ -2062,6 +3178,7 @@ async function inventoryNavigationTest() {
   assert.equal(list(0).renderItem({ item: product }).props.accessibilityHint, copy.pinned);
   const reopened = page();
   reopened.render();
+  assert.equal(reopened.list(0).data[0].id, product.id, "A pinned product is on top at once");
   await settleUI();
   reopened.render();
   assert.equal(reopened.list(0).data[0].id, product.id, "A remounted list reads the saved pin");
@@ -2090,7 +3207,9 @@ async function inventoryNavigationTest() {
   inventory.canManage = true;
   render();
   const buy = () =>
-    nodes(hooks.tree).find((n) => n.type === "Button" && n.props.label === copy.buy);
+    nodes(list(1).ListHeaderComponent).find(
+      (n) => n.type === "Button" && n.props.label === copy.buy,
+    );
   buy()!.props.onPress();
   render();
   assert.equal(find("InventoryTrade")!.kind, "purchase");
@@ -2100,17 +3219,14 @@ async function inventoryNavigationTest() {
   inventory.canCreate = true;
   render();
   assert.ok(!find("InventoryTrade"));
-  const newBill = () =>
-    nodes(list(1).ListHeaderComponent).find((n) => n.props.label === billBookCopy[locale].create);
-  newBill()!.props.onPress();
+  const newBill = () => footerButton(live, billBookCopy[locale].create);
+  newBill()!.onPress();
   render();
   assert.equal(find("BillEditor")!.initialProduct.id, product.id);
   find("BillEditor")!.close();
   render();
   assert.ok(!find("BillEditor") && list(1).data.length > 0);
-  nodes(list(1).ListHeaderComponent)
-    .find((n) => n.props.label === copy.adjust)!
-    .props.onPress();
+  footerButton(live, copy.adjust)!.onPress();
   render();
   const fields = nodes(hooks.tree).filter((n) => n.type === "FormField");
   fields[0].props.onChangeText("1.5");
@@ -2144,19 +3260,22 @@ async function inventoryNavigationTest() {
   assert.equal(find("InventoryReport")!.products[0].id, product.id);
   find("InventoryReport")!.close();
   render();
-  const movement = (kind: string) =>
-    expand(list(1).renderItem({ item: inventory.movements.find((m) => m.kind === kind) }));
-  assert.equal(movement("opening").type, "View");
-  const tap = movement("sale").props.onPress;
+  const line = (kind: "opening" | "sale") => stockLineIn(list(1), kind, locale);
+  assert.deepEqual([line("opening")!.opens, line("opening")!.open], ["here", false]);
+  line("sale")!.tap();
+  render();
+  assert.equal(line("sale")!.open, true);
+  assert.equal(routes.length, 0, "A tap opens the line in place, the bill waits for its button");
+  const tap = line("sale")!.bar.start!.onPress;
   inventory.canAccessTransactions = false;
   render();
   assert.ok(!list(1).data.some((m: { kind: string }) => m.kind === "sale") && !buy() && !newBill());
-  assert.equal(movement("sale").type, "View");
+  assert.equal(line("sale"), null);
   tap();
   assert.equal(routes.length, 0, "Revocation prevents a stale drilldown");
   inventory.canAccessTransactions = true;
   render();
-  movement("sale").props.onPress();
+  line("sale")!.bar.start!.onPress();
   assert.deepEqual(routes, [{ pathname: "/bill-book", params: { id: stockRow.id } }]);
   hooks.unmount();
 }
@@ -2333,11 +3452,15 @@ async function main() {
     embeddedBillsTest();
     navigationTest();
     await paperSelectionTest();
+    await barStatesTest();
+    await deletingTest();
+    await twoBillsTest();
+    await recordAgainTest();
     await inventoryNavigationTest();
     await receiptTest();
   }
   console.log(
-    "Bill Book passed: customer identity and credit, legacy receipts, stock and Gold, navigation, exact totals, permissions, scoped PDF sharing and printing in English, Dari and Pashto.",
+    "Bill Book passed: customer identity and credit, legacy receipts, stock and Gold, navigation, editing, deleting, Record again and two bills, exact totals, permissions, scoped PDF sharing and printing in English, Dari and Pashto.",
   );
 }
 main().catch((error) => {

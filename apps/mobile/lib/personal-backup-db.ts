@@ -71,6 +71,9 @@ const CASH_EXCHANGE_SCHEMA = "067_cashbook_exchanges";
 const HAWALA_CASH_AMOUNTS_SCHEMA = "068_hawala_cash_amounts";
 const HAWALA_OFFLINE_SCHEMA = "069_hawala_offline";
 const HAWALA_NOTES_SCHEMA = "070_hawala_notes";
+const TAB_PROPOSAL_SCHEMA = "071_tab_proposals";
+const PULLED_HISTORY_SCHEMA = "072_check_pulled_history";
+const tabProposalColumns = ["proposal_json", "replaces_entry_id", "replaced_by_entry_id"];
 const HAWALA_NOTE_TRIGGERS = ["immutable_hawala_note", "hawala_note_shown"];
 const TRANSFER_TRIGGER = "immutable_transfer_entry";
 const TRANSFER_INDEX = "idx_customer_transfer_side";
@@ -181,6 +184,8 @@ export type PersonalBackupCoverage = {
   included: number;
   skipped: number;
   skippedPending: number;
+  /** The kaatas in the copy. Missing for copies made before 3.2.0. */
+  vaults?: string[];
 };
 type BackupInfo = {
   version: 1;
@@ -406,6 +411,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
   const hasHawalaCashAmounts = migrations.some((row) => row.name === HAWALA_CASH_AMOUNTS_SCHEMA);
   const hasHawalaOffline = migrations.some((row) => row.name === HAWALA_OFFLINE_SCHEMA);
   const hasHawalaNotes = migrations.some((row) => row.name === HAWALA_NOTES_SCHEMA);
+  const hasTabProposals = migrations.some((row) => row.name === TAB_PROPOSAL_SCHEMA);
+  const hasPulledHistoryCheck = migrations.some((row) => row.name === PULLED_HISTORY_SCHEMA);
   const hawalaCashAmountColumns = ["cash_in_minor", "cash_out_minor"];
   const expectedMigrations =
     51 +
@@ -429,6 +436,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       hasHawalaCashAmounts,
       hasHawalaOffline,
       hasHawalaNotes,
+      hasTabProposals,
+      hasPulledHistoryCheck,
     ].filter(Boolean).length;
   if (
     migrations.length !== expectedMigrations ||
@@ -451,6 +460,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     (hasHawalaCashAmounts && !hasCashExchanges) ||
     (hasHawalaOffline && !hasHawalaCashAmounts) ||
     (hasHawalaNotes && !hasHawalaOffline) ||
+    (hasTabProposals && !hasHawalaNotes) ||
+    (hasPulledHistoryCheck && !hasTabProposals) ||
     names.has("hawala_notes") !== hasHawalaNotes ||
     names.has("hawala_journal") !== hasHawalaOffline ||
     names.has("hawala_outbox") !== hasHawalaOffline ||
@@ -500,6 +511,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     const columns = await db.getAllAsync<{ name: string }>(`PRAGMA table_xinfo(${table})`);
     const hasColumn = (name: string) => columns.some((column) => column.name === name);
     if (hasColumn("receipt_method") !== hasReceipts) fail("unsupported");
+    if (table === "tab_entries" && tabProposalColumns.some((name) => hasColumn(name) !== hasTabProposals))
+      fail("unsupported");
     if (table === "entries" && hasColumn("hawala_id") !== hasHawalas) fail("unsupported");
     if (
       table === "entries" &&
@@ -570,7 +583,9 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
           .filter((name) => hasCashExchanges || name !== CASH_EXCHANGE_SCHEMA)
           .filter((name) => hasHawalaCashAmounts || name !== HAWALA_CASH_AMOUNTS_SCHEMA)
           .filter((name) => hasHawalaOffline || name !== HAWALA_OFFLINE_SCHEMA)
-          .filter((name) => hasHawalaNotes || name !== HAWALA_NOTES_SCHEMA),
+          .filter((name) => hasHawalaNotes || name !== HAWALA_NOTES_SCHEMA)
+          .filter((name) => hasTabProposals || name !== TAB_PROPOSAL_SCHEMA)
+          .filter((name) => hasPulledHistoryCheck || name !== PULLED_HISTORY_SCHEMA),
       )
     )
       fail("unsupported");
@@ -588,6 +603,12 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       const prior = known.find((r) => r.name === item.name && r.type === item.type);
       if (!prior) fail("unsupported");
       let expectedSQL = normalizedSQL(prior.sql);
+      if (item.name === "tab_outbox" && !hasTabProposals) {
+        expectedSQL = expectedSQL.replace(
+          normalizedSQL("CHECK(op IN ('append','accept','dispute','void','label','close','proposal'))"),
+          normalizedSQL("CHECK(op IN ('append','accept','dispute','void','label','close'))"),
+        );
+      }
       if (item.name === HAWALA_TRIGGER && !hasHawalaNotes) {
         expectedSQL = expectedSQL.replace(
           normalizedSQL("amount_afn,type,currency,"),
@@ -649,6 +670,9 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       // Includes CHECK, FK, UNIQUE, STRICT and table options, not just columns.
       if (item.type === "table") {
         const omittedColumns: Array<{ name: string; definition: string }> = [];
+        if (item.name === "tab_entries" && !hasTabProposals)
+          for (const name of tabProposalColumns)
+            omittedColumns.push({ name, definition: name + " text" });
         if (item.name === "book_hawala_cash" && !hasHawalaCashAmounts)
           for (const name of hawalaCashAmountColumns)
             omittedColumns.push({ name, definition: name + " integer" });
@@ -953,7 +977,12 @@ async function pruneJoinedVaults(
   db: DB,
   { owned, skipped }: { owned: Vault[]; skipped: Vault[] },
 ): Promise<PersonalBackupCoverage> {
-  const coverage = { included: owned.length, skipped: skipped.length, skippedPending: 0 };
+  const coverage = {
+    included: owned.length,
+    skipped: skipped.length,
+    skippedPending: 0,
+    vaults: owned.map(({ id }) => id),
+  };
   if (!skipped.length) return coverage;
 
   const names = await tables(db);
@@ -1342,6 +1371,16 @@ async function sanitize(db: DB, target?: Meta): Promise<void> {
     }
     await setMeta(db, "device_key_reregister_pending", "1");
     await setMeta(db, "device_key_rebind_pending", "1");
+    // Never import a source phone's cursor or checkpoint. Recheck each book
+    // against the first cursor established on this installation, including
+    // older ZIPs whose sync_state was already stripped at export.
+    await db.runAsync(
+      `INSERT INTO app_meta(key,value)
+       SELECT 'history_check_320:' || id, json_object('through',0,'due',0) FROM vaults`,
+    );
+    // This marker belongs exclusively to the ordinary pull. Optional audit
+    // progress, including a reset or a disabled server, cannot release it.
+    await db.runAsync("INSERT INTO app_meta(key,value) SELECT 'portable_pull:' || id,'1' FROM vaults");
   }
   await db.execAsync("VACUUM;");
   await integrity(db);
@@ -1428,15 +1467,18 @@ export async function createPersonalBackupSnapshot(
           accountId = matchSession(values, session);
         const currentScope = await selectBackupVaults(source, accountId, selection);
         if (JSON.stringify(currentScope) !== JSON.stringify(initialScope)) fail("sessionChanged");
-        const before =
-          (await count(source, "event_log")) +
-          (await count(source, "book_transactions")) +
-          (await count(source, "book_inventory")) +
-          (await count(source, "book_cashbook")) +
-          (await count(source, "hawala_outbox")) +
-          (await count(source, "entries")) +
-          (await count(source, "relationships"));
-        await SQLite.backupDatabaseAsync({ sourceDatabase: source, destDatabase: copy! });
+        const { withFinalizedDeletions } = await import("./deletion-undo");
+        const before = await withFinalizedDeletions(async () => {
+          const rows = (await count(source, "event_log")) +
+            (await count(source, "book_transactions")) +
+            (await count(source, "book_inventory")) +
+            (await count(source, "book_cashbook")) +
+            (await count(source, "hawala_outbox")) +
+            (await count(source, "entries")) +
+            (await count(source, "relationships"));
+          await SQLite.backupDatabaseAsync({ sourceDatabase: source, destDatabase: copy! });
+          return rows;
+        });
         await validateSchema(copy!);
         await integrity(copy!);
         if (

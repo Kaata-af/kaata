@@ -36,7 +36,6 @@ const en = {
   intro: "Record income and expenses here. Itemized bills stay in the bill book.",
   noMatches: "No transactions match these filters.",
   reset: "Clear filters",
-  deleteTitle: "Delete this transaction?",
   discardTitle: "Discard your changes?",
   discardBody: "This removes the changes on this phone and keeps any synced version.",
   draftTitle: "Leave without saving?",
@@ -53,6 +52,7 @@ const en = {
   onPhone: "On this phone",
   blocked: "Couldn’t sync this change",
   deletion: "Deletion not synced",
+  lateUndo: "It was just being sent, so it can’t be undone.",
   review: "Review unsynced changes",
   reviewHint: "Totals reflect the changes on this phone. Other devices may show different amounts.",
   conflictHint:
@@ -101,7 +101,6 @@ export const transactionCopy: Record<LocaleCode, typeof en> = {
     intro: "دخل و خرچ را اینجا ثبت کنید. بل‌ها در دفتر بل‌ها می‌مانند.",
     noMatches: "با این فیلترها معامله‌ای پیدا نشد.",
     reset: "پاک‌کردن فیلترها",
-    deleteTitle: "این معامله حذف شود؟",
     discardTitle: "تغییرات شما نادیده گرفته شود؟",
     discardBody: "تغییرات این گوشی حذف می‌شود و نسخهٔ همگام‌شده، اگر موجود باشد، باقی می‌ماند.",
     draftTitle: "بدون ذخیره خارج می‌شوید؟",
@@ -118,6 +117,7 @@ export const transactionCopy: Record<LocaleCode, typeof en> = {
     onPhone: "روی این گوشی",
     blocked: "این تغییر همگام نشد",
     deletion: "حذف همگام نشد",
+    lateUndo: "همین لحظه فرستاده می‌شد، پس برگردانده نمی‌شود.",
     review: "بررسی تغییرات همگام‌نشده",
     reviewHint: "مجموع بر اساس تغییرات این گوشی است. مبالغ در دستگاه‌های دیگر ممکن است فرق کند.",
     conflictHint:
@@ -163,7 +163,6 @@ export const transactionCopy: Record<LocaleCode, typeof en> = {
     intro: "عاید او لګښتونه دلته ثبت کړئ. بېلونه د بېلونو په کتاب کې پاتې کېږي.",
     noMatches: "له دې فلټرونو سره کومه راکړه ورکړه ونه موندل شوه.",
     reset: "فلټرونه پاک کړئ",
-    deleteTitle: "دا راکړه ورکړه ړنګه شي؟",
     discardTitle: "خپل بدلونونه پرېږدئ؟",
     discardBody: "د دې ټیلیفون بدلونونه ړنګېږي او که همغږې شوې نسخه وي، هغه پاتې کېږي.",
     draftTitle: "له خوندي کولو پرته وځئ؟",
@@ -180,6 +179,7 @@ export const transactionCopy: Record<LocaleCode, typeof en> = {
     onPhone: "په دې ټیلیفون کې",
     blocked: "دا بدلون همغږی نه شو",
     deletion: "ړنګول همغږي نه شول",
+    lateUndo: "همدا شېبه لېږل کېده، نو بېرته نه ګرځي.",
     review: "ناهمغږي بدلونونه وګورئ",
     reviewHint: "ټولیزه اندازه د دې ټیلیفون بدلونونه ښيي. په نورو وسیلو کې ښایي اندازې توپیر ولري.",
     conflictHint:

@@ -4,10 +4,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { Button } from "./Button";
 import { CalendarDayPicker } from "./CalendarDayPicker";
+import { RecordActions, recordBarButton } from "./RecordActions";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
+import { dateInSentence } from "../lib/bidi";
+import { editText } from "../lib/edit-text";
 import { formatDate } from "../lib/format";
 import { t } from "../lib/i18n";
 import {
@@ -30,6 +33,7 @@ export function ReminderEditor({
   oneOffAction,
   onSave,
   onCancel,
+  onDelete,
 }: {
   value: ReminderSchedule;
   busy: boolean;
@@ -37,6 +41,8 @@ export function ReminderEditor({
   oneOffAction?: string;
   onSave: (schedule: ReminderSchedule) => void;
   onCancel: () => void;
+  /** For one that exists already. */
+  onDelete?: () => void;
 }) {
   const primary = usePrimary();
   const rtl = useIsRTL();
@@ -331,8 +337,17 @@ export function ReminderEditor({
         </Text>
       ) : kind === "monthly" && next != null ? (
         <Text style={[styles.next, textDir(rtl)]}>
-          {t("reminders.next", { date: formatDate(next) })}
+          {t("reminders.next", { date: dateInSentence(formatDate(next), rtl) })}
         </Text>
+      ) : null}
+      {onDelete ? (
+        <View style={styles.remove}>
+          <RecordActions
+            place="form"
+            testID="reminder-form-actions"
+            end={recordBarButton({ action: "delete" }, onDelete, { disabled: busy })}
+          />
+        </View>
       ) : null}
       <View style={styles.footer}>
         <Button
@@ -347,7 +362,7 @@ export function ReminderEditor({
         />
         <Button
           variant="secondary"
-          label={t("common.cancel")}
+          label={editText("close")}
           onPress={onCancel}
           disabled={busy}
           fullWidth
@@ -380,5 +395,6 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.borderSubtle,
   },
+  remove: { marginTop: 24 },
   footer: { gap: 12, marginTop: 24 },
 });

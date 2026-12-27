@@ -1,7 +1,7 @@
 import type { TextInputInstance } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   Keyboard,
   KeyboardAvoidingView,
@@ -9,25 +9,47 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { BottomSheet } from "../../../components/BottomSheet";
-import { Button } from "../../../components/Button";
+import { EntrySaveBar } from "../../../components/EntrySaveBar";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { CountryPickerSheet } from "../../../components/CountryPickerSheet";
 import { OptionSheet } from "../../../components/OptionSheet";
+import { RecordActions } from "../../../components/RecordActions";
 import { ScreenLoading } from "../../../components/ScreenLoading";
 import { NavRow, ScreenHeader } from "../../../components/SettingsScreen";
-import { queuePendingToast, useToast } from "../../../components/Toast";
+import { useToast } from "../../../components/Toast";
 import { colors } from "../../../lib/colors";
 import { SETTINGS_DISABLED_OPACITY } from "../../../lib/design-tokens";
 import { splitName } from "../../../lib/contacts-sync";
-import { archivePerson, getPerson, updatePerson } from "../../../lib/db";
-import { removeEmptyPerson } from "../../../lib/quick-removal";
-import { hasCustomerLedgerActivity } from "../../../lib/settled-customers";
+import { belongsToOpenKaata, useCustomerScope } from "../../../lib/home-scope";
+import type { CustomerConflict } from "../../../lib/customer-edit";
+import { getPerson, updatePerson } from "../../../lib/db";
+import { findTwin, readCustomerForEdit, type Twin } from "../../../lib/edit-customer-first";
+import { editText } from "../../../lib/edit-text";
+import { rememberPerson } from "../../../lib/first-frame";
+import {
+  readHiddenSharedCustomers,
+  subscribeHiddenSharedCustomers,
+} from "../../../lib/hidden-shared-customers";
+import { homePicture } from "../../../lib/home-memory";
+import { keepSame } from "../../../lib/keep-same";
+import {
+  readKeepSettledCustomers,
+  setKeepSettledCustomer,
+} from "../../../lib/keep-settled-customers";
+import {
+  isSharedCustomer,
+  reviewQuestion,
+  type RemovalPrompt,
+  showInList,
+  removeReviewed,
+} from "../../../lib/quick-removal";
+import type { PersonWithBalance } from "../../../lib/types";
 import {
   CUSTOMER_NOTE_MAX_LENGTH,
   CustomerNoteChangedError,
@@ -45,11 +67,12 @@ import { getPersonDefaultCurrency } from "../../../lib/person-currency";
 import { toAsciiDigits } from "../../../lib/digits";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../../../lib/direction";
 import { EventSigningUnavailableError, RoleGateRejectionError } from "../../../lib/event-log";
-import { UnsentHawalaError } from "../../../lib/hawala-queue";
 import { fonts } from "../../../lib/fonts";
-import { t } from "../../../lib/i18n";
+import { getLocale, t } from "../../../lib/i18n";
+import { metalHint } from "../../../lib/metal-weight";
 import { getCountry, getCurrentDefaultCountryCode, inferCountryFromE164 } from "../../../lib/phone";
-import { icon, radius, TOUCH_MIN } from "../../../lib/tokens";
+import { usePrimary } from "../../../lib/primary-theme";
+import { icon, radius, space, TOUCH_MIN, typography } from "../../../lib/tokens";
 import { getAccountIdSync, getActiveVaultIdSyncMaybe, getInstallIdSync } from "../../../lib/db-tx";
 import { useCustomerGroups } from "../../../lib/use-customer-groups";
 import { useActiveVaultWriteCaps } from "../../../lib/use-vault-role";
@@ -60,6 +83,19 @@ import { useActiveVaultWriteCaps } from "../../../lib/use-vault-role";
 // header shifts the moment the read resolves.
 const MODAL_EDGES = ["top", "bottom", "left", "right"] as const;
 const INHERIT_CURRENCY = "kaata-default";
+
+/** What the form shows for a stored name and number. */
+function fieldsOf(name: string, phone: string | null) {
+  const parts = splitName(name);
+  const countryCode = phone ? inferCountryFromE164(phone) : getCurrentDefaultCountryCode();
+  const dial = getCountry(countryCode).dialCode;
+  return {
+    firstName: parts.firstName,
+    lastName: parts.lastName ?? "",
+    phone: phone?.startsWith(dial) ? phone.slice(dial.length) : (phone ?? ""),
+    countryCode,
+  };
+}
 type EditScope = {
   id: string;
   vaultId: string | null;
@@ -73,44 +109,80 @@ export default function EditPersonScreen() {
   const isRTL = useIsRTL();
   const toast = useToast();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const vaultId = getActiveVaultIdSyncMaybe();
+  const live = useCustomerScope();
+  const vaultId = live?.vaultId ?? null;
   const accountId = getAccountIdSync();
   const installId = getInstallIdSync();
   const groupState = useCustomerGroups(vaultId);
   const caps = useActiveVaultWriteCaps(vaultId);
+  const scopeKey = JSON.stringify([id, vaultId, accountId, installId, live?.epoch]);
+  // Everything this page shows is read before it is drawn. What follows only checks it.
+  const [first] = useState(() => {
+    const customer = id && vaultId ? readCustomerForEdit(vaultId, id) : null;
+    return {
+      scopeKey,
+      customer,
+      fields: customer ? fieldsOf(customer.name, customer.phone) : null,
+    };
+  });
+  const known = first.scopeKey === scopeKey ? first.customer : null;
   const personGroupIds = groupState.groupsByPerson[id] ?? [];
-  const groupName = groupState.groups
-    .filter((g) => personGroupIds.includes(g.id))
-    .map((g) => g.name)
-    .join(" · ");
-  const [loaded, setLoaded] = useState(false);
+  const groupName = groupState.loaded
+    ? groupState.groups
+        .filter((g) => personGroupIds.includes(g.id))
+        .map((g) => g.name)
+        .join(" · ")
+    : (known?.groups ?? "");
+  const [loaded, setLoaded] = useState(first.customer !== null);
   // A null getPerson (stale id, archived remotely via mesh) used to fall
   // through to a blank editable form that saved into nothing. Mirrors
   // entry/[id]/edit.tsx's `found`.
-  const [found, setFound] = useState(false);
+  const [found, setFound] = useState(first.customer !== null);
   // Distinguishes "this person isn't there" from "the read failed". Telling a
   // shopkeeper their contact was not found because a storage read blipped is a
   // false data-loss signal — the worst lie a ledger can tell. app/person/[id].tsx
   // already splits these two; this screen now matches it.
   const [loadFailed, setLoadFailed] = useState(false);
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [note, setNote] = useState("");
-  const originalNote = useRef<string | null>(null);
-  // Defaults to the user's preferred country. Overwritten on load via
-  // inferCountryFromE164(person.phone) when the existing contact has a
-  // phone — only matters as the visible default while the data loads,
-  // and as the fallback for contacts saved without a phone number.
-  const [countryCode, setCountryCode] = useState(getCurrentDefaultCountryCode);
+  const [firstName, setFirstName] = useState(first.fields?.firstName ?? "");
+  const [lastName, setLastName] = useState(first.fields?.lastName ?? "");
+  const [phone, setPhone] = useState(first.fields?.phone ?? "");
+  const [note, setNote] = useState(first.customer?.note ?? "");
+  const originalNote = useRef<string | null>(first.customer?.note ?? null);
+  // Defaults to the user's preferred country for somebody without a number.
+  const [countryCode, setCountryCode] = useState(
+    () => first.fields?.countryCode ?? getCurrentDefaultCountryCode(),
+  );
+  // What is stored, to know whether anything was changed here.
+  const [stored, setStored] = useState(first.fields);
+  const seenName = useRef(first.customer?.name ?? "");
+  const seenPhone = useRef(first.customer?.phone ?? null);
+  const [conflicts, setConflicts] = useState<CustomerConflict[]>([]);
+  const [storedNote, setStoredNote] = useState(first.customer?.note ?? "");
+  // The whole customer, for the question and for what taking them off the list means.
+  const [customer, setCustomer] = useState<PersonWithBalance | null>(
+    first.customer?.person ?? null,
+  );
+  const [twin, setTwin] = useState<Twin | null>(() =>
+    first.customer && vaultId
+      ? findTwin(vaultId, id, first.customer.name, first.customer.phone)
+      : null,
+  );
+  const [relationshipId, setRelationshipId] = useState(first.customer?.relationshipId ?? null);
+  const [storedKeep, setStoredKeep] = useState(
+    () => !!vaultId && readKeepSettledCustomers(vaultId).has(id),
+  );
+  const [keepSettled, setKeepSettled] = useState(storedKeep);
   const [pickerVisible, setPickerVisible] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [defaultCurrency, setDefaultCurrency] = useState<string | null>(null);
-  const defaultCurrencyRef = useRef<string | null>(null);
-  const originalDefaultCurrency = useRef<string | null>(null);
-  const [enabledCurrencies, setEnabledCurrencies] = useState<readonly string[]>([]);
-  const enabledCurrenciesRef = useRef<readonly string[]>([]);
-  const [kaataDefault, setKaataDefault] = useState("");
+  const firstCurrency = first.customer?.defaultCurrency ?? null;
+  const [defaultCurrency, setDefaultCurrency] = useState<string | null>(firstCurrency);
+  const defaultCurrencyRef = useRef<string | null>(firstCurrency);
+  const originalDefaultCurrency = useRef<string | null>(firstCurrency);
+  const [enabledCurrencies, setEnabledCurrencies] = useState<readonly string[]>(
+    first.customer?.currencies ?? [],
+  );
+  const enabledCurrenciesRef = useRef<readonly string[]>(enabledCurrencies);
+  const [kaataDefault, setKaataDefault] = useState(first.customer?.kaataDefault ?? "");
   const [currencyPickerVisible, setCurrencyPickerVisible] = useState(false);
   const currencyPickerAttempt = useRef<EditAttempt | null>(null);
   // Inline errors — modal screen, toasts can't render above it (Toast.tsx).
@@ -124,22 +196,27 @@ export default function EditPersonScreen() {
   // double-tap (setState is async); see entry/new.tsx.
   const savingRef = useRef(false);
   const country = getCountry(countryCode);
-  const [hasLedger, setHasLedger] = useState(false);
-  const [confirmRemove, setConfirmRemove] = useState(false);
+  // The question keeps its words while it closes.
+  const [prompt, setPrompt] = useState<RemovalPrompt | null>(null);
+  const question = reviewQuestion(prompt);
+  const [asking, setAsking] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const removingRef = useRef(false);
+  const primary = usePrimary();
   const mounted = useRef(true);
   const focused = useRef(false);
   const focusGeneration = useRef(0);
   const [, setFocusVersion] = useState(0);
-  const loadedScope = useRef<string | null>(null);
+  const loadedScope = useRef<string | null>(first.customer ? first.scopeKey : null);
+  const checkedScope = useRef<string | null>(null);
   const scope = { id, vaultId, accountId, installId };
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
   const capsRef = useRef(caps);
   capsRef.current = caps;
-  const scopeKey = JSON.stringify([id, vaultId, accountId, installId]);
   const hasScope = (attempt: EditAttempt) =>
     mounted.current &&
+    belongsToOpenKaata(live) &&
     scopeRef.current.id === attempt.id &&
     getActiveVaultIdSyncMaybe() === attempt.vaultId &&
     getAccountIdSync() === attempt.accountId &&
@@ -180,6 +257,9 @@ export default function EditPersonScreen() {
       setCurrencyPickerVisible(false);
       setPickerVisible(false);
       if (!alreadyLoaded) {
+        setConflicts([]);
+        setAsking(false);
+        setPrompt(null);
         setLoaded(false);
         setFound(false);
         setLoadFailed(false);
@@ -195,7 +275,7 @@ export default function EditPersonScreen() {
             return;
           }
           const [p, rawDefault, enabled, bookDefault, customerNote] = await Promise.all([
-            alreadyLoaded ? null : getPerson(attempt.id, undefined, { allCurrencies: true }),
+            getPerson(attempt.id, undefined, { allCurrencies: true }),
             alreadyLoaded ? null : getPersonDefaultCurrency(attempt.vaultId, attempt.id),
             getEnabledCurrencies(attempt.vaultId),
             getDefaultEntryCurrency(attempt.vaultId),
@@ -203,24 +283,32 @@ export default function EditPersonScreen() {
           ]);
           if (!isCurrent(attempt)) return;
           enabledCurrenciesRef.current = enabled;
-          setEnabledCurrencies(enabled);
+          setEnabledCurrencies((old) => keepSame(old, enabled));
           setKaataDefault(bookDefault);
+          // Taken off the list on another phone while this page was opening.
+          if (alreadyLoaded && !p && checkedScope.current !== scopeKey) setFound(false);
+          checkedScope.current = scopeKey;
+          setCustomer((old) => keepSame(old, p));
           if (alreadyLoaded) return;
           if (p) {
-            setHasLedger(hasCustomerLedgerActivity(p));
-            const name = splitName(p.name);
-            setFirstName(name.firstName);
-            setLastName(name.lastName ?? "");
+            const fields = fieldsOf(p.name, p.phone);
+            setFirstName(fields.firstName);
+            setLastName(fields.lastName);
+            setPhone(fields.phone);
+            setCountryCode(fields.countryCode);
+            seenName.current = p.name;
+            seenPhone.current = p.phone;
+            setStored(fields);
             originalNote.current = customerNote;
             setNote(customerNote ?? "");
-            const inferred = p.phone
-              ? inferCountryFromE164(p.phone)
-              : getCurrentDefaultCountryCode();
-            const dial = getCountry(inferred).dialCode;
-            setCountryCode(inferred);
-            setPhone(
-              p.phone ? (p.phone.startsWith(dial) ? p.phone.slice(dial.length) : p.phone) : "",
+            setStoredNote(customerNote ?? "");
+            setTwin(findTwin(attempt.vaultId, attempt.id, p.name, p.phone));
+            setRelationshipId(
+              readCustomerForEdit(attempt.vaultId, attempt.id)?.relationshipId ?? null,
             );
+            const keep = readKeepSettledCustomers(attempt.vaultId).has(attempt.id);
+            setStoredKeep(keep);
+            setKeepSettled(keep);
             originalDefaultCurrency.current = rawDefault;
             defaultCurrencyRef.current = rawDefault;
             setDefaultCurrency(rawDefault);
@@ -245,7 +333,7 @@ export default function EditPersonScreen() {
         if (mounted.current) {
           setCurrencyPickerVisible(false);
           setPickerVisible(false);
-          setConfirmRemove(false);
+          setAsking(false);
         }
       };
       // Live refs validate retained handlers; a new scope must load its own draft.
@@ -254,7 +342,7 @@ export default function EditPersonScreen() {
   );
 
   const renderAttempt: EditAttempt = { ...scope, focus: focusGeneration.current };
-  const currentDraft = loadedScope.current === scopeKey;
+  const currentDraft = !!live && loadedScope.current === scopeKey;
   const editable = currentDraft && canEdit(renderAttempt) && !busy;
   const currencySelectable =
     enabledCurrencies.length > 1 ||
@@ -271,72 +359,80 @@ export default function EditPersonScreen() {
     ...enabledCurrencies.map((code) => ({
       key: code,
       label: getCurrencyName(code),
-      hint: ltrIsolate(getCurrencyLabel(code)),
+      hint: metalHint(code, getLocale()) ?? ltrIsolate(getCurrencyLabel(code)),
+      metal: code,
     })),
   ];
 
-  // Reliable keyboard pop-up on Android — see entry/[id]/edit for context.
-  useEffect(() => {
-    if (!loaded || !editable) return;
-    const attempt = renderAttempt;
-    const focusTimer = setTimeout(() => {
-      if (canEdit(attempt) && !savingRef.current && !currencyPickerAttempt.current)
-        firstNameRef.current?.focus();
-    }, 280);
-    return () => clearTimeout(focusTimer);
-    // Focus only when entering the loaded form, not after each draft edit/save.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded, scopeKey]);
+  const fullName = [firstName, lastName].filter(Boolean).join(" ");
+  const shared = customer ? isSharedCustomer(customer) : !!known?.shared;
+  const hidden = useSyncExternalStore(
+    subscribeHiddenSharedCustomers,
+    () => !!vaultId && !!relationshipId && readHiddenSharedCustomers(vaultId).has(relationshipId),
+  );
+  const fieldsChanged =
+    !!stored &&
+    (firstName !== stored.firstName ||
+      lastName !== stored.lastName ||
+      phone !== stored.phone ||
+      (countryCode !== stored.countryCode && !!phone.trim()) ||
+      note !== storedNote ||
+      defaultCurrency !== originalDefaultCurrency.current);
+  const changed = fieldsChanged || keepSettled !== storedKeep;
 
-  async function onRemove(confirmed: boolean) {
+  // Off the list, or out of it for a shared customer. Undo is in the message.
+  async function takeOff(asked: boolean) {
     const attempt = renderAttempt;
     if (!canEdit(attempt) || savingRef.current || removingRef.current) return;
-    if (!confirmed && hasLedger) {
-      setConfirmRemove(true);
-      return;
-    }
-    setConfirmRemove(false);
     removingRef.current = true;
+    setSaveError(null);
     try {
-      if (!confirmed) {
-        // Without any history there is nothing to ask about.
-        const removed = await removeEmptyPerson(
-          attempt.id,
-          { vaultId: attempt.vaultId!, accountId: attempt.accountId },
-          () => router.push({ pathname: "/person/[id]", params: { id: attempt.id } }),
-        );
-        if (!isCurrent(attempt)) return;
-        if (removed) router.replace("/");
-        else setConfirmRemove(true);
-        return;
-      }
-      await archivePerson(attempt.id, { vaultId: attempt.vaultId!, accountId: attempt.accountId });
+      if (!live || (asked && !prompt)) return;
+      setRemoving(true);
+      const result = await removeReviewed([{ id: attempt.id, name: seenName.current }], live, {
+        prompt: asked ? prompt : null,
+        expectPrivate: !shared,
+        current: () => canEdit(attempt),
+      });
       if (!isCurrent(attempt)) return;
-      // The toast must outlive this modal AND the person screen beneath it —
-      // queue it for the home screen's drain (see Toast.tsx contract).
-      queuePendingToast(
-        t("common.removed", { name: [firstName, lastName].filter(Boolean).join(" ") }),
-        "success",
-      );
-      router.replace("/");
-    } catch (err) {
-      if (!isCurrent(attempt)) return;
-      if (err instanceof RoleGateRejectionError) {
-        setSaveError(t("entry.roleDenied"));
-      } else if (err instanceof UnsentHawalaError) {
-        setSaveError(t("person.hawalaUnsent"));
+      if (result.prompt) {
+        Keyboard.dismiss();
+        setPrompt(result.prompt);
+        setAsking(true);
+      } else if (result.gone.length) {
+        setAsking(false);
+        // Home shows the list without them, and the message over it.
+        homePicture.forget();
+        router.replace("/");
       } else {
-        console.warn("[person/edit] archivePerson failed", err);
-        setSaveError(t("entry.deleteFailed"));
+        setAsking(false);
+        setSaveError(result.problem ?? editText("failed"));
       }
+    } catch (err) {
+      console.warn("[person/edit] removing failed", err);
+      if (isCurrent(attempt)) setSaveError(editText("failed"));
     } finally {
       removingRef.current = false;
+      if (mounted.current) setRemoving(false);
     }
+  }
+
+  async function showAgain() {
+    const attempt = renderAttempt;
+    if (!canEdit(attempt) || savingRef.current || removingRef.current) return;
+    removingRef.current = true;
+    setRemoving(true);
+    setSaveError(null);
+    const shown = await showInList(attempt.vaultId!, attempt.id);
+    removingRef.current = false;
+    if (mounted.current) setRemoving(false);
+    if (!shown && isCurrent(attempt)) setSaveError(editText("failed"));
   }
 
   async function onSave() {
     const attempt = renderAttempt;
     if (savingRef.current || removingRef.current || !currentDraft || !canEdit(attempt)) return;
+    if (!changed) return;
     const fn = firstName.trim();
     if (!fn) {
       setNameError(t("onboarding.nameRequired"));
@@ -354,34 +450,58 @@ export default function EditPersonScreen() {
       const chosenDefault = defaultCurrencyRef.current;
       const originalDefault = originalDefaultCurrency.current;
       const chosenNote = normalizeCustomerNote(note);
-      const result = await updatePerson(
-        attempt.id,
-        fn,
-        lastName.trim() || null,
-        phone.trim() || null,
-        countryCode,
-        {
+      if (!live || !stored || !relationshipId) return setSaveError(t("entry.saveFailed"));
+      if (keepSettled !== storedKeep) {
+        const kept = await setKeepSettledCustomer(
+          attempt.vaultId!,
+          attempt.id,
+          keepSettled,
           session,
-          vaultId: attempt.vaultId!,
+        );
+        if (!isCurrent(attempt)) return;
+        if (!kept.ok) {
+          setSaveError(kept.reason === "forbidden" ? t("entry.roleDenied") : t("entry.saveFailed"));
+          return;
+        }
+        setStoredKeep(keepSettled);
+      }
+      if (fieldsChanged) {
+        const result = await updatePerson(attempt.id, {
+          scope: live,
+          relationshipId,
+          session,
           shouldContinue: () => canEdit(attempt),
+          ...(firstName !== stored.firstName || lastName !== stored.lastName
+            ? {
+                name: {
+                  seen: seenName.current,
+                  value: [fn, lastName.trim()].filter(Boolean).join(" "),
+                },
+              }
+            : {}),
+          ...(phone !== stored.phone || (countryCode !== stored.countryCode && !!phone.trim())
+            ? { phone: { seen: seenPhone.current, value: phone.trim() || null, countryCode } }
+            : {}),
           ...(chosenDefault !== originalDefault
-            ? { defaultCurrency: chosenDefault, expectedDefaultCurrency: originalDefault }
+            ? { defaultCurrency: { seen: originalDefault, value: chosenDefault } }
             : {}),
           ...(chosenNote !== originalNote.current
-            ? { note: chosenNote, expectedNote: originalNote.current }
+            ? { note: { seen: originalNote.current, value: chosenNote } }
             : {}),
-        },
-      );
-      if (!isCurrent(attempt)) return;
-      if (!result.ok) {
-        if (result.error === "phone_invalid") {
-          setPhoneError(t("personAdd.phone.invalid"));
-        } else if (result.error === "phone_is_self") {
-          setPhoneError(t("personAdd.phone.isSelf"));
-        } else {
-          setPhoneError(t("personAdd.phone.conflict", { name: result.existing.name }));
+        });
+        if (!isCurrent(attempt)) return;
+        if (!result.ok) {
+          if (result.reason === "conflict") setConflicts(result.conflicts);
+          else if (result.reason === "phone_invalid") setPhoneError(t("personAdd.phone.invalid"));
+          else if (result.reason === "phone_is_self") setPhoneError(t("personAdd.phone.isSelf"));
+          else if (result.reason === "phone_conflict")
+            setPhoneError(t("personAdd.phone.conflict", { name: result.existing.name }));
+          else if (result.reason !== "scope_changed")
+            setSaveError(
+              t(result.reason === "not_allowed" ? "entry.roleDenied" : "entry.saveFailed"),
+            );
+          return;
         }
-        return;
       }
       toast.push(t("settings.saved"), "success");
       router.back();
@@ -405,10 +525,43 @@ export default function EditPersonScreen() {
     }
   }
 
-  if (!loaded || (found && !currentDraft)) {
+  const conflict = conflicts[0];
+  function resolveConflict(mine: boolean) {
+    if (!stored || !conflict || !canEdit(renderAttempt)) return;
+    const value = conflict.current;
+    if (conflict.field === "name") {
+      const { firstName, lastName } = fieldsOf(value ?? "", null);
+      seenName.current = value ?? "";
+      setStored({ ...stored, firstName, lastName });
+      if (!mine) {
+        setFirstName(firstName);
+        setLastName(lastName);
+      }
+    } else if (conflict.field === "phone") {
+      const { phone, countryCode } = fieldsOf("", value);
+      seenPhone.current = value;
+      setStored({ ...stored, phone, countryCode });
+      if (!mine) {
+        setPhone(phone);
+        setCountryCode(countryCode);
+      }
+    } else if (conflict.field === "note") {
+      originalNote.current = value;
+      setStoredNote(value ?? "");
+      if (!mine) setNote(value ?? "");
+    } else {
+      originalDefaultCurrency.current = value;
+      if (!mine) {
+        defaultCurrencyRef.current = value;
+        setDefaultCurrency(value);
+      }
+    }
+    setConflicts(conflicts.slice(1));
+  }
+  if (!live || !loaded || (found && !currentDraft)) {
     return (
       <ScreenLoading
-        title={t("personEdit.title")}
+        title={editText("editCustomer")}
         onBack={() => router.back()}
         isRTL={isRTL}
         edges={MODAL_EDGES}
@@ -421,7 +574,7 @@ export default function EditPersonScreen() {
     // says "couldn't load", only a genuinely absent row says "not found".
     return (
       <ScreenLoading
-        title={t("personEdit.title")}
+        title={editText("editCustomer")}
         onBack={() => router.back()}
         isRTL={isRTL}
         message={loadFailed ? t("home.loadFailed") : t("personAdd.personNotFound")}
@@ -432,15 +585,13 @@ export default function EditPersonScreen() {
 
   return (
     <SafeAreaView style={styles.container}>
-      {/* The "Cancel" word becomes the shared chevron; it survives as the a11y
-label so TalkBack still announces "Cancel", not "Back". */}
       <ScreenHeader
-        title={t("personEdit.title")}
+        title={editText("editCustomer")}
         onBack={() => {
           if (isCurrent(renderAttempt) && !savingRef.current && !removingRef.current) router.back();
         }}
         isRTL={isRTL}
-        backLabel={t("common.cancel")}
+        backLabel={editText("close")}
       />
       <KeyboardAvoidingView
         style={styles.keyboardBody}
@@ -636,50 +787,147 @@ label so TalkBack still announces "Cancel", not "Back". */}
               }}
             />
           ) : null}
+          {twin ? (
+            <View style={[styles.box, rowDir(isRTL)]}>
+              <View style={styles.boxIcon}>
+                <Ionicons
+                  name="people-outline"
+                  size={icon.trailing}
+                  color={colors.textSubtle}
+                  accessible={false}
+                />
+              </View>
+              <Text style={[styles.boxText, textDir(isRTL)]}>
+                {editText("twice", { name: fullName })}
+              </Text>
+              <Pressable
+                testID="edit-customer-twin"
+                accessibilityRole="button"
+                accessibilityLabel={editText("openPerson", { name: twin.name })}
+                disabled={busy || removing}
+                onPress={() => {
+                  if (!isCurrent(renderAttempt) || savingRef.current || removingRef.current) return;
+                  Keyboard.dismiss();
+                  const other = homePicture.read()?.people.find((one) => one.id === twin.id);
+                  if (other) rememberPerson(other);
+                  router.push({ pathname: "/person/[id]", params: { id: twin.id } });
+                }}
+                style={({ pressed }) => [styles.boxButton, pressed && styles.boxButtonPressed]}
+              >
+                <Text style={styles.boxButtonText}>
+                  {editText("openPerson", { name: twin.name })}
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+          {hidden ? null : (
+            <View style={[styles.keepRow, rowDir(isRTL)]}>
+              <Text style={[styles.keepText, textDir(isRTL)]}>{editText("keepSettled")}</Text>
+              <Switch
+                testID="edit-customer-keep"
+                accessibilityLabel={editText("keepSettled")}
+                value={keepSettled}
+                disabled={!editable || removing}
+                onValueChange={(value) => {
+                  if (!canEdit(renderAttempt) || savingRef.current || removingRef.current) return;
+                  setKeepSettled(value);
+                  setSaveError(null);
+                }}
+                trackColor={{ false: colors.borderDefault, true: primary.color }}
+              />
+            </View>
+          )}
+          {shared ? (
+            <View style={[styles.box, styles.sharedBox, rowDir(isRTL)]}>
+              <View style={styles.boxIcon}>
+                <Ionicons
+                  name="people-outline"
+                  size={icon.trailing}
+                  color={colors.textSubtle}
+                  accessible={false}
+                />
+              </View>
+              <Text style={[styles.boxText, textDir(isRTL)]}>
+                {editText("whyShared", { name: fullName })}
+              </Text>
+            </View>
+          ) : null}
+          <RecordActions
+            testID="edit-customer-actions"
+            place="form"
+            end={
+              hidden
+                ? {
+                    label: editText("showAgain"),
+                    icon: "eye-outline",
+                    onPress: () => void showAgain(),
+                    busy: removing,
+                    disabled: !editable,
+                  }
+                : {
+                    label: editText(shared ? "hide" : "removeFromList"),
+                    icon: shared ? "eye-off-outline" : "archive-outline",
+                    onPress: () => void takeOff(false),
+                    busy: removing,
+                    disabled: !editable,
+                  }
+            }
+          />
+        </ScrollView>
+        <EntrySaveBar
+          action={{
+            label: editText("save"),
+            onPress: onSave,
+            loading: busy,
+            disabled: !editable || !changed || removing,
+          }}
+        >
           {saveError ? (
-            <Text style={[styles.fieldError, textDir(isRTL)]} accessibilityLiveRegion="polite">
+            <Text style={[styles.saveError, textDir(isRTL)]} accessibilityLiveRegion="polite">
               {saveError}
             </Text>
           ) : null}
-          <View style={{ height: 24 }} />
-          <Button
-            label={t("personEdit.save")}
-            onPress={onSave}
-            loading={busy}
-            disabled={!editable}
-          />
-
-          <Pressable
-            onPress={() => void onRemove(false)}
-            disabled={!editable}
-            accessibilityRole="button"
-            accessibilityState={{ disabled: !editable }}
-            style={({ pressed }) => [
-              styles.removeRow,
-              pressed && editable && { opacity: 0.7 },
-              !editable && { opacity: SETTINGS_DISABLED_OPACITY },
-            ]}
-          >
-            <Text style={[styles.removeRowText, !editable && { color: colors.textMuted }]}>
-              {t("common.remove.named", {
-                name: [firstName, lastName].filter(Boolean).join(" "),
-              })}
-            </Text>
-          </Pressable>
-        </ScrollView>
+        </EntrySaveBar>
       </KeyboardAvoidingView>
 
       <ConfirmDialog
-        visible={confirmRemove}
-        title={t("common.remove.title", {
-          name: [firstName, lastName].filter(Boolean).join(" "),
-        })}
-        description={t("common.remove.description")}
-        confirmLabel={t("common.remove")}
-        destructive
-        onConfirm={() => void onRemove(true)}
-        onCancel={() => setConfirmRemove(false)}
+        guarded
+        visible={asking && belongsToOpenKaata(prompt?.review.scope)}
+        scrollable
+        confirmDisabled={removing || !!prompt?.review.missing.length}
+        {...question}
+        onConfirm={() => void takeOff(true)}
+        onCancel={() => {
+          if (!removingRef.current) setAsking(false);
+        }}
       />
+      {conflict && editable ? (
+        <ConfirmDialog
+          visible
+          guarded
+          scrollable
+          stacked
+          title={editText("editConflict", {
+            field:
+              conflict.field === "phone"
+                ? t("personAdd.phone.placeholderGeneric")
+                : conflict.field === "name"
+                  ? t("personEdit.name.label")
+                  : conflict.field === "note"
+                    ? editText("note")
+                    : t("personEdit.currency.label"),
+          })}
+          description={[
+            editText("latestValue", { value: conflict.current ?? "—" }),
+            editText("myValue", { value: conflict.proposed ?? "—" }),
+          ].join("\n")}
+          confirmLabel={editText("useLatest")}
+          cancelLabel={editText("useMine")}
+          onDismiss={() => resolveConflict(false)}
+          onConfirm={() => resolveConflict(false)}
+          onCancel={() => resolveConflict(true)}
+        />
+      ) : null}
 
       <CountryPickerSheet
         visible={pickerVisible && editable}
@@ -820,15 +1068,40 @@ const styles = StyleSheet.create({
     color: colors.danger,
     marginTop: 6,
   },
-  removeRow: {
-    minHeight: TOUCH_MIN,
-    marginTop: 12,
+  box: {
+    flexWrap: "wrap",
     alignItems: "center",
+    gap: space.sm,
+    marginTop: space.md,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    minHeight: TOUCH_MIN + 8,
+    borderRadius: radius.md,
+    backgroundColor: colors.bgMuted,
+  },
+  sharedBox: {
+    flexWrap: "nowrap",
+    alignItems: "flex-start",
+    marginBottom: 12,
+    paddingVertical: 12,
+  },
+  boxIcon: { minHeight: 20, justifyContent: "center" },
+  boxText: { ...typography.bodySm, flex: 1, minWidth: 140, color: colors.textDefault },
+  boxButton: {
+    minHeight: TOUCH_MIN,
     justifyContent: "center",
+    paddingHorizontal: space.xs,
+    borderRadius: radius.sm,
   },
-  removeRowText: {
-    fontSize: 14,
-    fontFamily: fonts.sansMedium,
-    color: colors.danger,
+  boxButtonPressed: { opacity: 0.6 },
+  boxButtonText: { ...typography.labelBold, color: colors.textEmphasis },
+  keepRow: {
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    minHeight: 52,
+    marginVertical: space.sm,
   },
+  keepText: { ...typography.label, flex: 1, color: colors.textEmphasis },
+  saveError: { ...typography.hint, color: colors.danger },
 });

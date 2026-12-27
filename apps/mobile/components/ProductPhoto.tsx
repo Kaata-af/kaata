@@ -6,6 +6,7 @@ import { captureCurrentSession } from "../lib/auth";
 import { colors } from "../lib/colors";
 import { getSessionAccountIdSync } from "../lib/db-tx";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
+import { editText } from "../lib/edit-text";
 import { getLocale, t } from "../lib/i18n";
 import { inventoryCopy } from "../lib/inventory-copy";
 import { productPhoto, productPhotoDenied, productPreview } from "../lib/product-photos";
@@ -296,7 +297,7 @@ export function useProductPhotoEditor(
         {(draft || item?.can_delete) && (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={draft || item?.local ? copy.cancelPhoto : copy.removePhoto}
+            accessibilityLabel={draft || item?.local ? copy.cancelPhoto : editText("delete")}
             style={s.remove}
             disabled={locked}
             onPress={() => {
@@ -333,10 +334,11 @@ export function useProductPhotoEditor(
       ) : null}
       <ConfirmDialog
         visible={!!confirm}
-        title={confirm?.local ? copy.cancelPhoto : copy.removePhoto}
+        title={confirm?.local ? copy.cancelPhoto : editText("askDeletePhoto")}
         description={confirm?.local ? undefined : copy.photoConfirm}
         destructive
-        confirmLabel={confirm?.local ? copy.cancelPhoto : copy.removePhoto}
+        confirmLabel={confirm?.local ? copy.cancelPhoto : editText("delete")}
+        cancelLabel={editText("keep")}
         onCancel={() => setConfirm(undefined)}
         onConfirm={() => {
           setConfirm(undefined);

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { FlatList, Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import { BILL_ITEM_LIMIT } from "../lib/bill-book";
 import { colors } from "../lib/colors";
+import { getCurrencyLabel } from "../lib/currency";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { getLocale } from "../lib/i18n";
 import { inventoryCopy, inventoryPreviewCopy } from "../lib/inventory-copy";
@@ -213,7 +214,9 @@ export function InventoryPOS({
           }
           const disabled = line ? !more(line.quantity) : cart.length >= BILL_ITEM_LIMIT;
           const price = item.price_minor
-            ? ltrIsolate(`${formatTransactionAmount(item.price_minor)} ${item.currency}`)
+            ? ltrIsolate(
+                `${formatTransactionAmount(item.price_minor)} ${getCurrencyLabel(item.currency)}`,
+              )
             : copy.missingPrice;
           return (
             <Pressable

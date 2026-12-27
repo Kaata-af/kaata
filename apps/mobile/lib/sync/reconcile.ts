@@ -43,6 +43,8 @@ import {
   getDb,
   isLimitedVault,
   refreshAccountIdCache,
+  withIsolatedLedgerWrite,
+  type SQLiteTx,
 } from "../db-tx";
 import { restorableSince } from "../kaata-deletion";
 import { createVaultOnServer, listVaults } from "../vault-api";
@@ -57,6 +59,7 @@ type OwnedVault = {
   created_at: number;
   vault_trust_anchor_pubkey: string | null;
   account_id: string | null;
+  local_bill_replacements: number;
 };
 
 // Register every local vault THIS DEVICE OWNS that has no server registration
@@ -112,7 +115,9 @@ export async function reconcileVaultRegistrations(): Promise<void> {
   // data must survive a reinstall). Binds: ...ourPubkeys, accountId, accountId.
   const anchorPlaceholders = ourPubkeys.map(() => "?").join(", ");
   const rows = await db.getAllAsync<OwnedVault>(
-    `SELECT id, name, currency, created_at, vault_trust_anchor_pubkey, account_id
+    `SELECT id, name, currency, created_at, vault_trust_anchor_pubkey, account_id,
+            EXISTS(SELECT 1 FROM app_meta WHERE key GLOB 'bill_replacement:'||vaults.id||':local:*')
+              AS local_bill_replacements
        FROM vaults
       WHERE registered_with_server_at IS NULL
         AND (
@@ -142,17 +147,21 @@ export async function reconcileVaultRegistrations(): Promise<void> {
       // (we own it) so the server publishes a real anchor and future
       // sweeps/mesh see a consistent row.
       const anchor = v.vault_trust_anchor_pubkey ?? ourPubkey;
+      const owner = accountId;
+      const session = v.account_id === null && v.local_bill_replacements
+        ? await captureCurrentSession() : undefined;
+      if (session && session.accountId !== owner) throw new SessionChangedError();
       await createVaultOnServer({
         vault_id: v.id,
         name: v.name,
         currency: v.currency || "AFN",
         created_at_ms: v.created_at,
         vault_trust_anchor_pubkey: anchor,
-      });
+      }, session);
       const now = Date.now();
       // Stamp registered + back-fill account_id AND the anchor (COALESCE leaves
       // an already-set value untouched — never nulls a column that was set).
-      await db.runAsync(
+      const stamp = (tx: SQLiteTx) => tx.runAsync(
         `UPDATE vaults
             SET registered_with_server_at = COALESCE(registered_with_server_at, ?),
                 account_id                = COALESCE(account_id, ?),
@@ -160,11 +169,32 @@ export async function reconcileVaultRegistrations(): Promise<void> {
                 updated_at                = ?
           WHERE id = ?`,
         now,
-        accountId,
+        owner,
         ourPubkey,
         now,
         v.id,
       );
+      if (!session) {
+        await stamp(db);
+        continue;
+      }
+      // A prior registration can answer 409. Use the current account's
+      // owner listing before adopting any anonymous reminders in this book.
+      const books = await listVaults(session);
+      if (!books.some((vault) => vault.vault_id === v.id && vault.role === "owner")) continue;
+      const { applyEventMutex } = await import("../projection");
+      const { adoptLocalBillReplacementNotes } = await import("../bill-replacement-state");
+      await applyForCurrentSession(session, () => applyEventMutex.runExclusive(() =>
+        withIsolatedLedgerWrite(async (tx) => {
+          const unbound = await tx.getFirstAsync(
+            "SELECT 1 FROM vaults WHERE id=? AND account_id IS NULL AND registered_with_server_at IS NULL",
+            v.id,
+          );
+          if (!unbound) return;
+          await adoptLocalBillReplacementNotes(tx, v.id, owner);
+          await stamp(tx);
+        }),
+      ));
     } catch (err) {
       // Offline / 5xx / transient — leave registered_with_server_at NULL so the
       // next sweep retries. Never fatal.
@@ -215,6 +245,13 @@ export async function healMissingServerAnchors(): Promise<void> {
   } catch {
     return; // offline / transient — the next sweep retries
   }
+  try {
+    const { findMissingVaults } = await import("../recovery");
+    await findMissingVaults(session, listings);
+  } catch (err) {
+    if (err instanceof SessionChangedError) return;
+    console.warn("[reconcile] owner book discovery deferred", err);
+  }
   const db = await getDb();
   for (const listing of listings) {
     if (listing.visibility?.own_entries_only || listing.visibility?.hide_members || listing.visibility?.hide_totals) continue;
@@ -230,17 +267,15 @@ export async function healMissingServerAnchors(): Promise<void> {
           retryPinnedVaultAdmission,
           queueIncompleteJoinedVault,
           seedMissingInviteVault,
+          finishVaultDownload,
         } = await import("../recovery");
         if (listing.joined_by_invite === true) {
           const seeded = await applyForCurrentSession(session, () =>
             seedMissingInviteVault(listing, session.accountId!),
           );
           if (seeded) {
-            const { emitLedgerApplied } = await import("../ledger-events");
-            await applyForCurrentSession(session, async () => {
-              emitLedgerApplied(listing.vault_id, "remote");
-            });
-            await pullEvents(listing.vault_id, session);
+            const result = await pullEvents(listing.vault_id, session, { retryPending: true });
+            await finishVaultDownload(session, listing.vault_id, !!result.pendingApply);
             await retryPinnedVaultAdmission(listing.vault_id, session);
             continue;
           }
@@ -381,6 +416,9 @@ export async function fullBackupSweep(): Promise<void> {
     `SELECT v.id
        FROM vaults v
       WHERE (
+          NOT EXISTS (
+            SELECT 1 FROM app_meta WHERE key='vault_restore:' || v.id AND value='downloading'
+          ) AND
           (
             v.registered_with_server_at IS NOT NULL
             OR EXISTS (
@@ -409,6 +447,13 @@ export async function fullBackupSweep(): Promise<void> {
     restorableSince(),
   );
 
+  // Run the journal alongside the ordinary sweep. Neither a slow new book
+  // nor a stalled inactive ledger should make the other wait for its turn.
+  const recovery = import("../recovery")
+    .then(({ retryPendingVaultRecovery }) => retryPendingVaultRecovery(session))
+    .catch((err) => {
+      if (!(err instanceof SessionChangedError)) console.warn("[sweep] vault recovery deferred", err);
+    });
   const activeId = getActiveVaultIdSyncMaybe();
   for (const v of vaults) {
     if (isLimitedVault(v.id)) continue;
@@ -436,12 +481,16 @@ export async function fullBackupSweep(): Promise<void> {
     }
   }
 
-  // A failed sign-in restore may never have made it into the local list.
-  // Retry those books last so a slow restore doesn't delay other uploads.
+  await recovery;
+  // Optional one-time verification runs only after ordinary backups. Older
+  // servers and failed probes must never delay the next active-book sync.
+  const deferred = (err: unknown) => {
+    if (__DEV__ && !(err instanceof SessionChangedError)) console.warn("[sync] history check deferred", err);
+  };
   try {
-    const { retryPendingVaultRecovery } = await import("../recovery");
-    await retryPendingVaultRecovery(session);
+    const { checkPulledHistory } = await import("./history-check");
+    void checkPulledHistory(session, vaults.map((v) => v.id)).catch(deferred);
   } catch (err) {
-    if (!(err instanceof SessionChangedError)) console.warn("[sweep] vault recovery deferred", err);
+    deferred(err);
   }
 }

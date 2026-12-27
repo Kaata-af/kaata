@@ -4,7 +4,8 @@ import { creditWarning, finishCreditAdmission } from "./credit-limits";
 import { getEnabledCurrencies } from "./currency";
 import { entryCurrencyMatchesSql } from "./currency-scope";
 import { getPerson, listAllPeopleForSearch, listLedgerCurrencies } from "./db";
-import { getActiveVaultIdSyncMaybe, type SQLiteTx } from "./db-tx";
+import { getActiveVaultIdSyncMaybe, getInstallIdSync, type SQLiteTx } from "./db-tx";
+import { transferUndoEntryId, transferUndoEventId } from "./entry-correction-ids";
 import { preparePrivateEntry } from "./event-log";
 import { applyLocalEventsAtomically, AtomicEventRejectionError } from "./projection";
 import { unjoinedInvitationSql } from "./tabs/history";
@@ -21,7 +22,7 @@ import {
 export type { TransferAccount, TransferDraft } from "./transfer-model";
 
 export class TransferError extends Error {
-  constructor(readonly code: "invalid" | "access" | "changed" | "credit" | "shared" | "storage") {
+  constructor(readonly code: "invalid" | "access" | "changed" | "credit" | "shared" | "settled" | "storage") {
     super(code);
     this.name = "TransferError";
   }
@@ -183,12 +184,31 @@ export async function createTransfer(
   draft: TransferDraft,
   reviewed?: { from: number; to: number },
 ): Promise<{ transferId: string; pending: boolean }> {
+  return postTransfer(session, vaultId, draft, randomUUID(), reviewed);
+}
+
+export function postTransferUndo(
+  session: SessionSnapshot,
+  vaultId: string,
+  draft: TransferDraft,
+  undo: { id: string; originalId: string; attempt: number; localOnly: boolean; preflight: (tx: SQLiteTx) => Promise<void> },
+): Promise<{ transferId: string; pending: boolean }> {
+  return postTransfer(session, vaultId, draft, undo.id, undefined, undo);
+}
+
+async function postTransfer(
+  session: SessionSnapshot,
+  vaultId: string,
+  draft: TransferDraft,
+  transferId: string,
+  reviewed?: { from: number; to: number },
+  undo?: { originalId: string; attempt: number; localOnly: boolean; preflight: (tx: SQLiteTx) => Promise<void> },
+): Promise<{ transferId: string; pending: boolean }> {
   try {
     const accounts = await withBookStore(session, vaultId, "read", async (tx, access) => {
       if (!access.canCreate) throw new TransferError("access");
       return checkDraft(tx, session, vaultId, draft);
     });
-    const transferId = randomUUID();
     let pending = false;
     const firstId = await applyForUnchangedLocalSession(session, async () => {
       const guard = () => checkBook(vaultId);
@@ -201,19 +221,25 @@ export async function createTransfer(
           amountAfn: side === "from" ? draft.fromAmount : draft.toAmount,
           occurredAtMs: draft.occurredAtMs,
           note: transferNote(transferId, side, draft.note, draft.locale, draft.exchangeSource),
-        });
+        }, undo ? {
+          entryId: transferUndoEntryId(transferId, side),
+          eventId: transferUndoEventId(transferId, side, getInstallIdSync(), undo.attempt),
+        } : undefined);
         entry.payload.transfer_id = transferId;
         entry.payload.transfer_side = side;
+        if (undo) entry.payload.transfer_undo_of = undo.originalId;
         if (draft.exchangeSource)
           entry.payload.balance_exchange = draft.exchangeSource === side ? "source" : "destination";
         return entry;
       });
       await applyLocalEventsAtomically(events, {
         guard,
+        localOnlyTransferUndo: undo?.localOnly,
         onTransferPending: () => {
           pending = true;
         },
         preflight: async (tx) => {
+          await undo?.preflight(tx);
           if (!(await bookAccess(tx, vaultId, session)).canCreate)
             throw new TransferError("access");
           const current = await checkDraft(tx, session, vaultId, draft);
@@ -262,7 +288,10 @@ export async function createTransfer(
             vaultId,
           ),
         );
-        throw new TransferError(result?.reason === "credit_limit_exceeded" ? "credit" : "changed");
+        throw new TransferError(result?.reason === "credit_limit_exceeded" ? "credit"
+          : result?.reason === "insufficient_role" ? "access"
+          : result?.reason === "transfer_original_settled" ? "settled"
+          : result?.reason === "transfer_requires_private_accounts" ? "shared" : "changed");
       }
       pending = status !== "recorded";
     }

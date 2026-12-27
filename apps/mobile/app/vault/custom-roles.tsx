@@ -20,10 +20,9 @@ import {
   EmptyHint,
   NavRow,
   ScreenHeader,
-  SectionGap,
   SectionHeader,
 } from "../../components/SettingsScreen";
-import { useToast } from "../../components/Toast";
+import { queuePendingToast, useToast } from "../../components/Toast";
 import {
   applyForCurrentSession,
   captureCurrentSession,
@@ -38,11 +37,11 @@ import {
   onAccountIdentityChanged,
 } from "../../lib/db-tx";
 import { rowDir, textDir, useIsRTL } from "../../lib/direction";
-import { isPlaceholderSelfName, t } from "../../lib/i18n";
+import { t } from "../../lib/i18n";
+import { membersChanged } from "../../lib/members-store";
 import { radius, TOUCH_MIN, typography } from "../../lib/tokens";
 import { listVaults } from "../../lib/vault-api";
 import {
-  assignCustomRole,
   customRolePermissionsForPreset,
   deleteCustomRole,
   readCustomRoles,
@@ -66,17 +65,14 @@ const permissionGroups = [
 
 const nameLimit = 40;
 const roleLimit = 32;
-const presetOnly = "preset";
 const fullVisibility = { own_entries_only: false, hide_totals: false, hide_members: false };
 const visibilityFields = ["own_entries_only", "hide_totals", "hide_members"] as const;
 
-type Member = { id: string; name: string; preset: CustomRolePreset };
 type Draft = Omit<CustomVaultRole, "id"> & { id?: string };
 type RoleView = {
   scope: string;
   session: SessionSnapshot;
   snapshot: CustomRoleSnapshot;
-  members: Member[];
   kaataName: string;
 };
 
@@ -102,8 +98,12 @@ export default function VaultCustomRolesScreen() {
   const router = useRouter();
   const rtl = useIsRTL();
   const toast = useToast();
-  const params = useLocalSearchParams<{ vaultId?: string; memberId?: string }>();
+  const params = useLocalSearchParams<{ vaultId?: string; roleId?: string; baseRole?: string }>();
   const vaultId = typeof params.vaultId === "string" ? params.vaultId : "";
+  // From somebody's page: one role, or a new one made from theirs. Then this
+  // page is only that form, and it leads back to the person.
+  const asked = useRef({ roleId: params.roleId, baseRole: params.baseRole });
+  const [oneRole, setOneRole] = useState(false);
   const identityRevision = useRef(0);
   const subscribeIdentity = useCallback(
     (notify: () => void) =>
@@ -128,9 +128,6 @@ export default function VaultCustomRolesScreen() {
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [presetPicker, setPresetPicker] = useState(false);
-  const [memberId, setMemberId] = useState<string | null>(
-    typeof params.memberId === "string" ? params.memberId : null,
-  );
   const [deleteTarget, setDeleteTarget] = useState<CustomVaultRole | null>(null);
   const requestId = useRef(0);
   const focused = useRef(false);
@@ -173,31 +170,22 @@ export default function VaultCustomRolesScreen() {
           setLoadError("ownerOnly");
           return;
         }
-        if (!Array.isArray(listing.members)) throw new Error("Missing member listing");
         const snapshot = await readCustomRoles(vaultId, session);
         await applyForCurrentSession(session, async () => {
           if (!current(id)) return;
-          const members: Member[] = [];
-          const seen = new Set<string>();
-          for (const row of listing.members ?? []) {
-            if (
-              !row ||
-              typeof row.account_id !== "string" ||
-              !row.account_id ||
-              row.account_id === session.accountId ||
-              seen.has(row.account_id) ||
-              !isPreset(row.role)
-            )
-              continue;
-            seen.add(row.account_id);
-            const name = typeof row.name === "string" ? row.name.trim() : "";
-            members.push({
-              id: row.account_id,
-              preset: row.role,
-              name: name && !isPlaceholderSelfName(name) ? name : t("members.nameUnavailable"),
-            });
+          setView({ scope, session, snapshot, kaataName: listing.name });
+          const { roleId, baseRole } = asked.current;
+          asked.current = { roleId: undefined, baseRole: undefined };
+          const role = snapshot.roles.find((row) => row.id === roleId);
+          const wanted = role
+            ? { ...role, permissions: [...role.permissions] }
+            : baseRole && isPreset(baseRole) && snapshot.roles.length < roleLimit
+              ? newDraft(baseRole)
+              : null;
+          if (wanted) {
+            setDraft(wanted);
+            setOneRole(true);
           }
-          setView({ scope, session, snapshot, members, kaataName: listing.name });
         });
       } catch {
         if (stillFocused()) {
@@ -216,6 +204,7 @@ export default function VaultCustomRolesScreen() {
       focused.current = true;
       setView(null);
       setDraft(null);
+      setOneRole(false);
       setPresetPicker(false);
       setDeleteTarget(null);
       setBusy(mutationPending.current);
@@ -223,19 +212,18 @@ export default function VaultCustomRolesScreen() {
       return () => {
         focused.current = false;
         requestId.current++;
-        setMemberId(null);
       };
     }, [load]),
   );
 
   const onBack = () => {
-    if (draft && view) setDraft(null);
+    if (draft && view && !oneRole) setDraft(null);
     else router.back();
   };
 
   async function mutate(
     work: (session: SessionSnapshot) => Promise<unknown>,
-    success: "saved" | "assignedSaved" | "deleted",
+    success: "saved" | "deleted",
     afterSave?: () => void,
   ) {
     if (!view || loading || mutationPending.current) return;
@@ -245,7 +233,14 @@ export default function VaultCustomRolesScreen() {
     setBusy(true);
     try {
       await work(view.session);
+      // Members shows these names and what they hide.
+      membersChanged();
       if (!current(id)) return;
+      if (oneRole) {
+        queuePendingToast(copy(success), "success");
+        router.back();
+        return;
+      }
       toast.push(copy(success), "success");
       afterSave?.();
       await load(view.session);
@@ -262,21 +257,17 @@ export default function VaultCustomRolesScreen() {
   }
 
   if (!view && loading) {
+    // Opened for one role: the title is right before the role is here.
+    const { roleId, baseRole } = asked.current;
+    const title = copy(roleId ? "edit" : baseRole ? "add" : "title");
     return (
-      <ScreenLoading title={copy("title")} onBack={onBack} isRTL={rtl} edges={["top", "bottom"]} />
+      <ScreenLoading title={title} onBack={onBack} isRTL={rtl} edges={["top", "bottom"]} />
     );
   }
 
   const locked = busy || loading;
   const roles = view?.snapshot.roles ?? [];
   const assignments = view?.snapshot.assignments ?? [];
-  const activeMember = view?.members.find((member) => member.id === memberId);
-  const matchingRoles = activeMember
-    ? roles.filter((role) => role.base_role === activeMember.preset)
-    : [];
-  const activeAssignment = assignments.find(
-    (assignment) => assignment.account_id === activeMember?.id,
-  )?.role_id;
   const allowed = new Set(draft ? customRolePermissionsForPreset(draft.base_role) : []);
   const visibility = draft?.visibility ?? fullVisibility;
   const limited = visibilityFields.some((key) => visibility[key]);
@@ -298,21 +289,6 @@ export default function VaultCustomRolesScreen() {
         saveCustomRole(vaultId, { name: name.trim(), base_role, permissions, visibility: draft.visibility }, id, session),
       "saved",
       () => setDraft(null),
-    );
-  }
-
-  function chooseAssignment(id: string) {
-    setMemberId(null);
-    if (!activeMember || locked) return;
-    const roleId = id === presetOnly ? null : id;
-    if (
-      (activeAssignment ?? null) === roleId ||
-      (roleId && !matchingRoles.some((role) => role.id === roleId))
-    )
-      return;
-    void mutate(
-      (session) => assignCustomRole(vaultId, activeMember.id, roleId, session),
-      "assignedSaved",
     );
   }
 
@@ -498,33 +474,6 @@ export default function VaultCustomRolesScreen() {
               ) : (
                 <EmptyHint label={copy("empty")} isRTL={rtl} />
               )}
-              <SectionGap />
-              <SectionHeader label={copy("members")} isRTL={rtl} />
-              {view.members.length ? (
-                view.members.map((member, index) => {
-                  const assignment = assignments.find((row) => row.account_id === member.id);
-                  const role = roles.find((candidate) => candidate.id === assignment?.role_id);
-                  const memberPreset = customRolePresetName(member.preset);
-                  return (
-                    <NavRow
-                      key={member.id}
-                      icon="person-outline"
-                      label={member.name}
-                      hint={role ? copy("current") + " · " + memberPreset : memberPreset}
-                      trailing={role?.name}
-                      onPress={() => setMemberId(member.id)}
-                      isRTL={rtl}
-                      disabled={locked}
-                      isLast={index === view.members.length - 1}
-                    />
-                  );
-                })
-              ) : (
-                <EmptyHint label={copy("membersEmpty")} isRTL={rtl} />
-              )}
-              {memberId && !activeMember ? (
-                <EmptyHint label={copy("memberUnavailable")} isRTL={rtl} />
-              ) : null}
             </>
           )}
         </ScrollView>
@@ -542,29 +491,6 @@ export default function VaultCustomRolesScreen() {
           setPresetPicker(false);
         }}
         onDismiss={() => setPresetPicker(false)}
-        isRTL={rtl}
-      />
-      <OptionSheet
-        visible={!!activeMember && !draft && !locked}
-        title={activeMember?.name ?? copy("members")}
-        options={[
-          {
-            key: presetOnly,
-            label: copy("presetOnly"),
-            hint:
-              !matchingRoles.length && activeMember
-                ? copy("noMatching", { role: customRolePresetName(activeMember.preset) })
-                : copy("presetOnlyHint"),
-          },
-          ...matchingRoles.map((role) => ({
-            key: role.id,
-            label: role.name,
-            hint: visibilitySummary(role.visibility) || undefined,
-          })),
-        ]}
-        selected={activeAssignment ?? presetOnly}
-        onSelect={chooseAssignment}
-        onDismiss={() => setMemberId(null)}
         isRTL={rtl}
       />
       <ConfirmDialog

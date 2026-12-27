@@ -1,11 +1,37 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useIsFocused, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  AccessibilityInfo,
+  AppState,
+  Keyboard,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import {
+  againDraft,
+  billAgainFrom,
+  billReasonText,
+  billStands,
+  cannotReplace,
+  dropBillDraft,
+  earlierBill,
+  keepBillDraft,
+  neverAccepted,
+  recordedAgain,
+  replaceBill,
+  sendNewBill,
+  type BillAgain,
+  type NoReplacement,
+} from "../lib/bill-again";
 import {
   addBillProduct,
   availableBillProducts,
   BILL_ITEM_LIMIT,
+  billNumber,
   billCustomers,
   billFailure,
   blankLine,
@@ -29,12 +55,12 @@ import { colors } from "../lib/colors";
 import {
   amountLabelWithCurrency,
   getCurrentCurrencyCode,
-  getEnabledCurrencies,
   hasCurrencyChoice,
 } from "../lib/currency";
 import { customerReference } from "../lib/customer-reference";
 import { listAllPeopleForSearch } from "../lib/db";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
+import { editText } from "../lib/edit-text";
 import { badRate } from "../lib/exchange-quote";
 import { parseExchangeRate } from "../lib/exchange-rate";
 import type { ExchangeRates } from "../lib/exchange-rates";
@@ -53,11 +79,13 @@ import { proCopy } from "../lib/pro-copy";
 import { ratesCopy } from "../lib/rates-copy";
 import { saleBoard } from "../lib/rates-model";
 import { isMetal } from "../lib/receipt-method";
+import { readCurrencies, seenCurrencies } from "../lib/seen-before";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
 import { billSubtotal } from "../lib/transaction-model";
 import {
   formatTransactionAmount as money,
+  needsReview,
   transactionDay,
   transactionTime,
 } from "../lib/transaction-view";
@@ -69,12 +97,14 @@ import { CalendarDayPicker } from "./CalendarDayPicker";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CurrencySelector } from "./CurrencySelector";
 import { EntrySaveBar } from "./EntrySaveBar";
+import { useFieldProblem } from "./useFieldProblem";
 import { FormField, LTR_INPUT } from "./FormField";
 import { LoadingIndicator } from "./LoadingIndicator";
 import { LoadingSkeleton } from "./LoadingSkeleton";
 import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
 import { RateField } from "./RateField";
+import { RecordActions, recordBarButton } from "./RecordActions";
 import { ScreenHeader } from "./SettingsScreen";
 import { useSheetMotionPreference } from "./SheetBackdrop";
 import { SheetSurface } from "./SheetSurface";
@@ -83,18 +113,30 @@ type Props = {
   vault: string;
   book: ReturnType<typeof useTransactions>;
   original?: BillRow;
+  /** Record again: the form opens filled in. With `original`, its customer was the
+   *  wrong one and the form goes on where it was left. */
+  again?: BillAgain;
+  /** The old bill of `again` is gone. What is typed stays kept under its name. */
+  draftOf?: string;
   initialDate?: string;
   initialCurrency?: string;
   initialProduct?: Product;
   initialProducts?: readonly { product: Product; quantity: string }[];
   mode?: "pos";
-  close: (id?: string, saved?: { date: string; currency: string }) => void;
+  /** `replaced`: the old bill still counts and is waiting for its question. */
+  close: (id?: string, saved?: { date: string; currency: string; replaced?: boolean }) => void;
 };
+type Opened = { choices: string[]; start: BillDraft };
+const named = (draft: BillDraft) => !!draft.customer && !draft.customerId;
+const nextLine = (items: readonly DraftLine[]) =>
+  items.reduce((next, line) => Math.max(next, line.key + 1), 0);
 
 export function BillEditor({
   vault,
   book,
   original,
+  again,
+  draftOf,
   initialDate,
   initialCurrency,
   initialProduct,
@@ -113,9 +155,26 @@ export function BillEditor({
     trans = transactionCopy[locale];
   const calendar = useCalendar();
   const reduced = useSheetMotionPreference();
-  const [choices, setChoices] = useState<string[]>();
+  // The saved bill stays as it is, and this form writes a new one beside it.
+  const [replacing, setReplacing] = useState(!!original && !!again);
+  const [unlocking, setUnlocking] = useState(false);
+  // The saved bill behind this form, and the version of it that the form was written
+  // from. When somebody else changes that bill meanwhile, the form says so before
+  // anything is saved, and goes on from the bill as it is now.
+  const [source, setSource] = useState(original);
+  const [base, setBase] = useState(again?.of ?? original?.mutation_id);
+  const [comparing, setComparing] = useState(base !== original?.mutation_id);
+  const now =
+    source &&
+    book.rows.find(
+      (row): row is BillRow =>
+        row.id === source.id && !!row.bill && !row.deleted && !needsReview(row),
+    );
+  const changed = comparing && now && now.mutation_id !== base ? now : undefined;
+  const editing = replacing ? undefined : source;
   const [directory, setDirectory] = useState<{ revision: number; customers: BillCustomer[] }>();
   const customers = directory?.customers;
+  const arriving = useRef<Promise<BillCustomer[] | undefined>>(Promise.resolve(undefined));
   const [failedCustomers, setFailedCustomers] = useState(false);
   const [revision, setRevision] = useState(0);
   const [picker, setPicker] = useState<"customer" | "product" | null>(null);
@@ -129,93 +188,152 @@ export function BillEditor({
     inventory.ready &&
     !inventory.unavailable &&
     inventory.vaultId === vault;
-  const locked = hasBillDebt(original);
-  const stockBaseline = original ? stockSource(original)?.stock : undefined;
+  const locked = hasBillDebt(editing);
+  const stockBaseline = editing ? stockSource(editing)?.stock : undefined;
   const legacy =
-    original && !original.bill.customer_id && original.bill.paid_minor < original.amount_minor;
+    editing && !editing.bill.customer_id && editing.bill.paid_minor < editing.amount_minor;
   const media = useBillAttachments(vault, original?.id);
   // Snapshot the suggestion when the sheet opens. A sync while typing must
   // never reset this draft. Check the latest list again before saving.
   const [suggested] = useState(() => nextBillNumber(book.rows));
-  const [showName, setShowName] = useState(false);
+  const begin = (codes: string[]): Opened | null => {
+    const choices = codes.filter((code) => !isMetal(code));
+    if (again) return { choices, start: again.draft };
+    const seed =
+      initialProducts ?? (initialProduct ? [{ product: initialProduct, quantity: "1" }] : []);
+    const current = [initialCurrency, seed[0]?.product.currency, getCurrentCurrencyCode()].find(
+      (code) => code !== undefined && choices.includes(code),
+    );
+    const start = startBill(
+      current ?? choices[0] ?? "",
+      original,
+      billBookCopy[getLocale()].amount,
+      suggested,
+    );
+    if (!original && seed.length) {
+      for (const [key, { product, quantity }] of seed.entries())
+        start.items = addBillProduct(start, product, key, quantity);
+      if (start.items.filter((line) => line.productId).length !== seed.length) return null;
+    }
+    if (
+      !original &&
+      typeof initialDate === "string" &&
+      /^(19|[2-9]\d)\d{2}-\d\d-\d\d$/.test(initialDate) &&
+      transactionDay(transactionTime(initialDate)) === initialDate
+    )
+      start.date = initialDate;
+    return { choices, start };
+  };
+  // The kaata's currencies of the last visit, so the form stands there at once.
+  const [first] = useState(() => {
+    const codes = seenCurrencies(vault);
+    return codes && begin(codes);
+  });
+  const [choices, setChoices] = useState(first?.choices);
+  const [showName, setShowName] = useState(!!first && named(first.start));
   const [showDiscount, setShowDiscount] = useState(false);
   const [reviewCurrency, setReviewCurrency] = useState(false);
   const walkIn = useRef("");
   const lastPayment = useRef<string | null>(null);
-  const [initial, setInitial] = useState<BillDraft>();
-  const [draft, setDraft] = useState<BillDraft>();
-  const latest = useRef<BillDraft | undefined>(undefined);
+  // What is filled in for somebody is not saved anywhere, so leaving asks first.
+  const [initial, setInitial] = useState(again ? undefined : first?.start);
+  const [draft, setDraft] = useState(first?.start);
+  const latest = useRef(first?.start);
   // A sale of today starts with today's middle rate, for a kaata that switched
   // exchange rates on. The draft keeps only what somebody entered.
   const { rates } = useRates();
   const board = useRef<ExchangeRates | null>(null);
   const pricing = (from: BillDraft) => {
-    const today = !original && from.date === transactionDay(Date.now());
+    const today = !editing && from.date === transactionDay(Date.now());
     board.current = saleBoard(board.current, today ? rates : null, billRateCurrencies(from));
     return pricedBillDraft(from, board.current);
   };
   const [showCalendar, setShowCalendar] = useState(false);
   const typingDate = useRef(false);
-  const [saving, setSaving] = useState(false);
+  // Inventory can already include this sale while the sheet is still closing.
+  // Keep projecting from the products shown at Save until close or failure.
+  const [savingProducts, setSavingProducts] = useState<readonly Product[] | null>(null);
+  const saving = savingProducts !== null;
+  const setSaving = (active: boolean) => setSavingProducts(active ? inventory.products : null);
   const busy = saving || media.busy;
   const [error, setError] = useState("");
+  const fields = useFieldProblem(error, setError);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const writing = useRef(false);
   const mounted = useRef(true);
-  const nextKey = useRef(original?.bill.items.length ?? 1);
+  const nextKey = useRef(first ? nextLine(first.start.items) : 0);
+  const opened = useRef(!!first);
 
   useEffect(() => {
     mounted.current = true;
-    walkIn.current = "";
-    lastPayment.current = null;
-    setShowName(!!original?.bill.customer && !original.bill.customer_id);
-    setShowDiscount(false);
-    setReviewCurrency(false);
     let active = true;
-    void getEnabledCurrencies(vault)
+    // Already open from the first frame: only the choice of currencies is checked.
+    const keep = opened.current;
+    opened.current = false;
+    void readCurrencies(vault)
       .then((codes) => {
         if (!active) return;
-        const choices = codes.filter((code) => !isMetal(code));
-        const seed =
-          initialProducts ?? (initialProduct ? [{ product: initialProduct, quantity: "1" }] : []);
-        const current = [initialCurrency, seed[0]?.product.currency, getCurrentCurrencyCode()].find(
-          (code) => code !== undefined && choices.includes(code),
-        );
-        const start = startBill(
-          current ?? choices[0] ?? "",
-          original,
-          billBookCopy[getLocale()].amount,
-          suggested,
-        );
-        if (!original && seed.length) {
-          for (const [key, { product, quantity }] of seed.entries())
-            start.items = addBillProduct(start, product, key, quantity);
-          if (start.items.filter((line) => line.productId).length !== seed.length) {
-            setError(inventoryCopy[getLocale()].missing);
-            return;
-          }
+        const next = begin(codes);
+        if (!next) {
+          setError(inventoryCopy[getLocale()].missing);
+          return;
         }
-        if (
+        setChoices(next.choices);
+        // Its currency was switched off since then, and nobody has typed yet.
+        const off =
           !original &&
-          typeof initialDate === "string" &&
-          /^(19|[2-9]\d)\d{2}-\d\d-\d\d$/.test(initialDate) &&
-          transactionDay(transactionTime(initialDate)) === initialDate
-        )
-          start.date = initialDate;
-        nextKey.current = start.items.length;
-        setInitial(start);
-        latest.current = start;
-        setDraft(start);
-        setChoices(choices);
+          !again &&
+          latest.current === first?.start &&
+          !next.choices.includes(first?.start.currency ?? "");
+        if (keep && !off) return;
+        walkIn.current = "";
+        lastPayment.current = null;
+        setShowName(named(next.start));
+        setShowDiscount(false);
+        setReviewCurrency(false);
+        nextKey.current = nextLine(next.start.items);
+        setInitial(again ? undefined : next.start);
+        latest.current = next.start;
+        setDraft(next.start);
       })
       .catch(() => {
-        if (active) setError(trans.failed);
+        if (active && !keep) setError(trans.failed);
       });
     return () => {
       active = false;
       mounted.current = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vault, original, initialDate, initialCurrency, initialProduct, initialProducts, suggested]);
+
+  // Record again is kept while it is filled in. A phone that ran empty opens it
+  // again from the old bill, which still counts until the new one is saved.
+  const photos = !!again?.photos || !!media.savedCount || (replacing && !!media.drafts.length);
+  const keptAs = replacing ? source?.id : draftOf;
+  const keeping = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!keptAs || !draft) return;
+    const write = () => {
+      keeping.current = null;
+      keepBillDraft(vault, keptAs, { draft, photos, ...(base && { of: base }) });
+    };
+    keeping.current = write;
+    const timer = setTimeout(() => keeping.current === write && write(), 400);
+    return () => clearTimeout(timer);
+  }, [keptAs, base, draft, photos, vault]);
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active") keeping.current?.();
+    });
+    return () => {
+      subscription.remove();
+      keeping.current?.();
+    };
+  }, []);
+  const forget = () => {
+    keeping.current = null;
+    if (keptAs) dropBillDraft(vault, keptAs);
+  };
 
   // Check every currency for an open shared account. A typed walk-in name
   // never triggers a directory lookup or silently becomes a customer ID.
@@ -230,15 +348,18 @@ export function BillEditor({
     }
     let active = true;
     setFailedCustomers(false);
-    void listAllPeopleForSearch(vault, undefined, { allCurrencies: true })
+    arriving.current = listAllPeopleForSearch(vault, undefined, { allCurrencies: true })
       .then((people) => {
-        if (active) setDirectory({ revision, customers: billCustomers(people) });
+        const customers = billCustomers(people);
+        if (active) setDirectory({ revision, customers });
+        return customers;
       })
       .catch(() => {
         if (active) {
           setDirectory(undefined);
           setFailedCustomers(true);
         }
+        return undefined;
       });
     return () => {
       active = false;
@@ -256,6 +377,8 @@ export function BillEditor({
       latest.current = { ...latest.current, ...patch };
       setDraft(latest.current);
       setError("");
+      // Nothing moves while somebody types. The next Save looks again.
+      if (!changed) setComparing(false);
     }
   };
   const lineChange = (key: number, patch: Partial<DraftLine>) => {
@@ -287,44 +410,146 @@ export function BillEditor({
   const dirty =
     useMemo(() => JSON.stringify(initial) !== JSON.stringify(draft), [initial, draft]) ||
     !!media.drafts.length;
+  const unchanged = !!editing && !dirty;
   const leave = () => {
     if (writing.current || media.busy) return;
     Keyboard.dismiss();
+    // It can't be saved as it stands. What was typed waits on the old bill.
+    if (replacing && ((now && now.mutation_id !== base) || blocking)) {
+      keeping.current?.();
+      return close();
+    }
     if (!media.drafts.length && JSON.stringify(initial) === JSON.stringify(latest.current)) close();
     else setConfirmLeave(true);
   };
+  // The bill that this one was recorded for still counts, so it has to go first.
+  const [before, setBefore] = useState<string>();
+  const blocking =
+    source &&
+    (earlierBill(book.billNotes ?? [], book.rows, source.id) ??
+      book.rows.find(
+        (row): row is BillRow => row.id === before && !!row.bill && billStands(row),
+      ));
+  const blockingNumber = blocking && billNumber(blocking.id, blocking.bill);
+  const openEarlier = () => {
+    if (!blocking || !source || writing.current || !focused) return;
+    Keyboard.dismiss();
+    keeping.current?.();
+    router.push({ pathname: "/bill-book", params: { id: blocking.id, from: source.id } });
+  };
+  const explain = ({ reason, sourceId }: NoReplacement) => {
+    if (sourceId && book.rows.some((row) => row.id === sourceId && row.bill && billStands(row)))
+      setBefore(sourceId);
+    else setError(billReasonText(reason));
+  };
+  /** The bill was changed on another phone: from here with one of the two. */
+  function goOn(from: "current" | "typed") {
+    if (!now || !latest.current || writing.current) return;
+    Keyboard.dismiss();
+    const fresh = startBill(now.currency, now, c.amount);
+    if (from === "current") {
+      latest.current = replacing
+        ? billAgainFrom(now, { draft: latest.current, photos }).draft
+        : fresh;
+      nextKey.current = nextLine(latest.current.items);
+      walkIn.current = "";
+      lastPayment.current = null;
+      setShowName(named(latest.current));
+      if (!replacing) setInitial(latest.current);
+    } else if (!replacing && hasBillDebt(now)) {
+      // With open money these two are fixed.
+      const { number, customer, customerId } = fresh;
+      latest.current = { ...latest.current, number, customer, customerId };
+    }
+    setDraft(latest.current);
+    setSource(now);
+    setBase(now.mutation_id);
+    setError("");
+  }
+  // The same form, unlocked: everything stays as it stands there.
+  async function recordAgain() {
+    if (!source || !latest.current || writing.current || media.busy || !focused) return;
+    Keyboard.dismiss();
+    writing.current = true;
+    setUnlocking(true);
+    setError("");
+    const refused = await cannotReplace(vault, source.id).catch(() => ({
+      reason: "unavailable" as const,
+    }));
+    writing.current = false;
+    if (!mounted.current) return;
+    setUnlocking(false);
+    if (refused) return explain(refused);
+    latest.current = againDraft(latest.current, source, suggested);
+    setDraft(latest.current);
+    setInitial(undefined);
+    setReplacing(true);
+    setComparing(true);
+    AccessibilityInfo.announceForAccessibility(editText("recordAgain"));
+  }
   async function save() {
     if (!latest.current || writing.current || media.busy || !mounted.current || !focused) return;
     Keyboard.dismiss();
     if (typingDate.current) return setError(t("person.date.typeFinish"));
+    if (now && now.mutation_id !== base) return setComparing(true);
 
     const priced = pricing(latest.current);
     if (billRateCurrencies(priced).some((code) => badRate(priced.rates?.[code]))) {
-      setError(ratesCopy[getLocale()].badRate);
+      fields.mark("rate", ratesCopy[getLocale()].badRate);
       return;
     }
-    const prepared = prepareBill(priced, original, customers);
+    let people = customers;
+    if (latest.current.customerId && !people) {
+      // The list of customers is still being read.
+      writing.current = true;
+      setSaving(true);
+      people = await arriving.current;
+      writing.current = false;
+      if (!mounted.current || !latest.current) return;
+      setSaving(false);
+    }
+    const prepared = prepareBill(priced, editing, people);
     if ("error" in prepared) {
-      setError((prepared.line ? c.item + " " + prepared.line + " · " : "") + c[prepared.error]);
+      const message = (prepared.line ? c.item + " " + prepared.line + " · " : "") + c[prepared.error];
+      if (prepared.line) {
+        const item = calculateBill(priced).items[prepared.line - 1];
+        const part = !item.name || Array.from(item.name).length > 100 ? "name"
+          : !item.qty_milli ? "quantity" : "price";
+        fields.mark(part + (prepared.line - 1), message);
+      } else {
+        const targets: Record<string, string> = {
+          invalidNumber: "number", invalidCustomer: "name", invalidTotal: "price0",
+          invalidDiscount: "discount", invalidPaid: "paid", choosePrivate: "customer",
+          customerUnavailable: "customer", sharedHint: "customer",
+        };
+        const key = targets[prepared.error];
+        if (key) fields.mark(key, message);
+        else setError(message);
+      }
       return;
     }
     if (
-      (!original || initial?.number !== latest.current.number) &&
-      duplicateBillNumber(book.rows, latest.current.number, original?.id)
+      (!editing || initial?.number !== latest.current.number) &&
+      duplicateBillNumber(book.rows, latest.current.number, editing?.id)
     ) {
-      setError(c.duplicateNumber);
+      fields.mark("number", c.duplicateNumber);
       return;
     }
-    if (!book.canAccessTransactions || !(original ? book.canEdit : book.canCreate)) return;
+    if (!book.canAccessTransactions || !(editing ? book.canEdit : book.canCreate)) return;
+    const { bill } = prepared.input;
+    if (replacing && bill?.customer_id === source?.bill.customer_id)
+      return setError(c.otherCustomer);
+    if (replacing && !bill?.customer_id && prepared.input.payment_method !== "cash")
+      return setError(c.againCash);
     const lines = prepared.input.stock ?? [];
-    if (!sameStock(original?.stock ?? [], lines)) {
+    if (!sameStock(editing?.stock ?? [], lines)) {
       if (!stockReady) {
         setError(!gold ? proCopy().stockRequired : inventory.ready ? stock.readOnly : stock.failed);
         return;
       }
       for (const line of lines) {
         const product = inventory.products.find((p) => p.id === line.product_id);
-        const previous = original?.stock?.find((p) => p.product_id === line.product_id);
+        const previous = editing?.stock?.find((p) => p.product_id === line.product_id);
         if (
           !product ||
           ((product.archived || stockProblem(product)) && previous?.qty_milli !== line.qty_milli)
@@ -338,8 +563,38 @@ export function BillEditor({
     setSaving(true);
     setError("");
     try {
+      if (replacing && source) {
+        // Written for this old bill before and not accepted. It never counted, and
+        // what it says stands in this form, which is kept.
+        const refused = neverAccepted(book.billNotes ?? [], book.rows, source.id);
+        if (refused) {
+          keeping.current?.();
+          await book.discard(refused);
+        }
+        const result = await replaceBill(vault, source, {
+          ...prepared.input,
+          category: source.category,
+        });
+        if (!result.ok) {
+          if (result.reason === "changed") await book.reload().catch(() => {});
+          writing.current = false;
+          if (mounted.current) {
+            setSaving(false);
+            setComparing(true);
+            explain(result);
+          }
+          return;
+        }
+        // What was typed stays until the server has the new bill, too.
+        keeping.current?.();
+        await sendNewBill(vault);
+        await book.reload().catch(() => {});
+        const { date, currency } = prepared.input;
+        if (mounted.current) close(result.id, { date, currency, replaced: true });
+        return;
+      }
       if (!original) {
-        const enabled = (await getEnabledCurrencies(vault)).filter((code) => !isMetal(code));
+        const enabled = (await readCurrencies(vault)).filter((code) => !isMetal(code));
         if (!mounted.current) return;
         if (!enabled.includes(prepared.input.currency)) {
           setChoices(enabled);
@@ -349,14 +604,18 @@ export function BillEditor({
           return;
         }
       }
-      const id = await book.save(prepared.input, original, media.drafts);
+      const id = await book.save(prepared.input, source, media.drafts);
+      if (draftOf) forget();
       if (mounted.current)
         close(id, { date: prepared.input.date, currency: prepared.input.currency });
     } catch (reason) {
+      const failure = billFailure(reason);
+      // Perhaps the bill was changed on another phone in this moment.
+      if (source && !failure) await book.reload().catch(() => {});
       writing.current = false;
       if (mounted.current) {
         setSaving(false);
-        const failure = billFailure(reason);
+        setComparing(true);
         setError(failure ? c[failure] : trans.saveFailed);
       }
     }
@@ -378,11 +637,18 @@ export function BillEditor({
   const moneyLabel = (label: string) =>
     draft && (!quick || !showCurrency) ? amountLabelWithCurrency(label, draft.currency) : label;
   const owing = (values?.due ?? 0) > 0;
+  // The customer of a saved bill is there before the list of customers is read.
+  const arrivingSoon = !!draft?.customerId && !customers && !failedCustomers;
+  const sameCustomer = replacing && draft?.customerId === source?.bill.customer_id;
   const needsAccount =
-    (!!draft?.customerId && !selected) || (owing && (!selected || selected.shared));
+    sameCustomer ||
+    (!arrivingSoon &&
+      ((!!draft?.customerId && !selected) || (owing && (!selected || selected.shared))));
+  const mayReplace = locked && !!editing && book.canCreate && book.canDelete;
+  const canUnlock = mayReplace && !recordedAgain(book.billNotes ?? [], editing.id);
   const payment =
     draft?.payment ??
-    (!original ? "cash" : !original.bill.paid_minor ? "unpaid" : original.payment_method);
+    (!editing ? "cash" : !editing.bill.paid_minor ? "unpaid" : editing.payment_method);
   const foreignCurrencies = draft ? billRateCurrencies(draft) : [];
   const currencySelector =
     showCurrency && draft ? (
@@ -400,13 +666,13 @@ export function BillEditor({
   const saveAction = {
     label: chooseAccountToSave
       ? c.chooseAccount
-      : original
+      : editing
         ? t("entry.saveChanges")
         : mode === "pos"
           ? c.completeSale
           : c.save,
     loading: saving,
-    disabled: media.busy,
+    disabled: media.busy || unlocking || (unchanged && !chooseAccountToSave),
     onPress: chooseAccountToSave ? chooseAccount : save,
   };
   return (
@@ -418,7 +684,15 @@ export function BillEditor({
     >
       <SheetSurface fullScreen style={s.page}>
         <ScreenHeader
-          title={original ? c.edit : mode === "pos" ? c.checkout : c.create}
+          title={
+            replacing || again
+              ? editText("recordAgain")
+              : editing
+                ? c.edit
+                : mode === "pos"
+                  ? c.checkout
+                  : c.create
+          }
           isRTL={rtl}
           onBack={leave}
           backDisabled={busy}
@@ -435,9 +709,12 @@ export function BillEditor({
           <SheetKeyboardAvoidingView
             style={s.flex}
             behavior={Platform.OS === "ios" ? "padding" : "height"}
-            saveAction={chooseAccountToSave ? undefined : saveAction}
+            saveAction={
+              chooseAccountToSave || changed || (replacing && blocking) ? undefined : saveAction
+            }
           >
             <SheetScrollView
+              ref={fields.scroll}
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="on-drag"
               contentContainerStyle={s.body}
@@ -446,6 +723,7 @@ export function BillEditor({
                 <View style={s.flex}>
                   <FormField
                     label={c.number}
+                    {...fields.field("number")}
                     value={draft.number}
                     maxLength={32}
                     selectTextOnFocus
@@ -492,7 +770,8 @@ export function BillEditor({
                   }}
                 />
               )}
-              <View style={[s.customer, s.row, row]}>
+              <View ref={fields.anchor("customer")} style={[s.customer, s.row, row,
+                !!fields.field("customer").error && { borderWidth: 1, borderColor: colors.danger }]}>
                 <Pressable
                   style={[s.flex, s.person, row]}
                   accessibilityRole={locked ? undefined : "button"}
@@ -501,57 +780,96 @@ export function BillEditor({
                   disabled={busy || locked}
                   onPress={chooseAccount}
                 >
-                  <Ionicons
-                    name={draft.customerId ? "person-outline" : "person-add-outline"}
-                    size={19}
-                    color={colors.textDefault}
-                  />
+                  {picker === "customer" && !customers && !failedCustomers ? (
+                    <LoadingIndicator size={19} decorative />
+                  ) : (
+                    <Ionicons
+                      name={draft.customerId ? "person-outline" : "person-add-outline"}
+                      size={19}
+                      color={colors.textDefault}
+                    />
+                  )}
                   <View style={s.flex}>
                     <Text style={[s.title, dir]}>
                       {draft.customerId ? bidiIsolate(draft.customer) : c.addCustomer}
                     </Text>
-                    {selected && (
+                    {(selected || arrivingSoon) && (
                       <Text style={[s.hint, dir]}>
-                        {reference}
-                        {selected.shared ? " · " + c.shared : ""}
+                        {selected ? reference : " "}
+                        {selected?.shared ? " · " + c.shared : ""}
                       </Text>
                     )}
                     {draft.customerId && !selected && (customers || failedCustomers) && (
                       <Text style={[s.hint, dir]}>{c.customerUnavailable}</Text>
                     )}
-                    {locked && <Text style={[s.hint, dir]}>{c.lockedCustomer}</Text>}
                   </View>
                 </Pressable>
-                {!locked &&
-                  (draft.customerId ? (
-                    <Pressable
-                      style={s.remove}
-                      accessibilityRole="button"
-                      accessibilityLabel={c.unlink}
-                      disabled={busy}
-                      onPress={() => update({ customer: walkIn.current, customerId: undefined })}
-                    >
-                      <Ionicons name="close-outline" size={24} color={colors.textDefault} />
-                    </Pressable>
-                  ) : (
-                    <Pressable
-                      style={[s.walkIn, row]}
-                      accessibilityRole="button"
-                      accessibilityLabel={c.walkIn}
-                      disabled={busy}
-                      accessibilityState={{ expanded: showName }}
-                      onPress={() => setShowName(!showName)}
-                    >
-                      <Text style={[s.hint, dir]}>{c.walkIn}</Text>
-                      <Ionicons name="pencil-outline" size={15} color={colors.textSubtle} />
-                    </Pressable>
-                  ))}
+                {locked ? (
+                  <View style={s.remove}>
+                    <Ionicons name="lock-closed-outline" size={18} color={colors.textSubtle} />
+                  </View>
+                ) : draft.customerId ? (
+                  <Pressable
+                    style={s.remove}
+                    accessibilityRole="button"
+                    accessibilityLabel={c.unlink}
+                    disabled={busy}
+                    onPress={() => update({ customer: walkIn.current, customerId: undefined })}
+                  >
+                    <Ionicons name="close-outline" size={24} color={colors.textDefault} />
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    style={[s.walkIn, row]}
+                    accessibilityRole="button"
+                    accessibilityLabel={c.walkIn}
+                    disabled={busy}
+                    accessibilityState={{ expanded: showName }}
+                    onPress={() => setShowName(!showName)}
+                  >
+                    <Text style={[s.hint, dir]}>{c.walkIn}</Text>
+                    <Ionicons name="pencil-outline" size={15} color={colors.textSubtle} />
+                  </Pressable>
+                )}
               </View>
+              {locked && (
+                <View style={s.lock}>
+                  <Text accessibilityLiveRegion="polite" style={[s.hint, dir]}>
+                    {editText("billCustomer")}
+                    {mayReplace && blocking
+                      ? " " + billReasonText("replacement_source_alive", blockingNumber)
+                      : editing && recordedAgain(book.billNotes ?? [], editing.id)
+                        ? " " + c.againOnce
+                        : ""}
+                  </Text>
+                  {mayReplace && blockingNumber ? (
+                    <RecordActions
+                      place="inside"
+                      testID="bill-again"
+                      start={recordBarButton(
+                        { action: "openBill", values: { number: { text: blockingNumber } } },
+                        openEarlier,
+                        { disabled: busy || unlocking },
+                      )}
+                    />
+                  ) : canUnlock ? (
+                    <RecordActions
+                      place="inside"
+                      testID="bill-again"
+                      start={recordBarButton({ action: "recordAgain" }, () => void recordAgain(), {
+                        busy: unlocking,
+                        disabled: busy,
+                      })}
+                    />
+                  ) : null}
+                </View>
+              )}
               {!draft.customerId && showName && (
                 <View style={s.tight}>
                   <FormField
                     accessibilityLabel={c.customerHint}
                     placeholder={c.customerHint}
+                    {...fields.field("name")}
                     value={draft.customer}
                     editable={!busy}
                     maxLength={200}
@@ -559,19 +877,15 @@ export function BillEditor({
                   />
                 </View>
               )}
-              {needCustomers &&
-                !customers &&
-                (failedCustomers ? (
-                  <Button
-                    variant="secondary"
-                    label={t("common.retry")}
-                    onPress={() => setRevision((n) => n + 1)}
-                  />
-                ) : (
-                  <LoadingIndicator size="small" />
-                ))}
+              {needCustomers && !customers && failedCustomers && (
+                <Button
+                  variant="secondary"
+                  label={t("common.retry")}
+                  onPress={() => setRevision((n) => n + 1)}
+                />
+              )}
               {legacy && <Text style={[s.hint, dir]}>{c.legacy}</Text>}
-              {original?.posting?.deferred && <Text style={[s.hint, dir]}>{c.deferred}</Text>}
+              {editing?.posting?.deferred && <Text style={[s.hint, dir]}>{c.deferred}</Text>}
               {gold && !stockReady && inventory.failed && (
                 <Button
                   variant="secondary"
@@ -603,7 +917,7 @@ export function BillEditor({
                 </Text>
               )}
               {foreignCurrencies.length > 0 && (
-                <View style={s.card}>
+                <View ref={fields.anchor("rate")} style={s.card}>
                   <Text style={[s.hint, dir]}>{stock.exchangeRateHint}</Text>
                   {foreignCurrencies.map((source) => (
                     <RateField
@@ -625,7 +939,7 @@ export function BillEditor({
                 const amount = billSubtotal([values.items[index]]);
                 const product =
                   stockReady && item.productId
-                    ? inventory.products.find((p) => p.id === item.productId)
+                    ? (savingProducts ?? inventory.products).find((p) => p.id === item.productId)
                     : undefined;
                 const frozen =
                   !!item.productId && (!product || product.archived || stockProblem(product));
@@ -647,7 +961,7 @@ export function BillEditor({
                 const removable =
                   !item.productId ||
                   stockReady ||
-                  !original?.stock?.some((p) => p.product_id === item.productId);
+                  !editing?.stock?.some((p) => p.product_id === item.productId);
                 return (
                   <View key={item.key} style={s.card}>
                     <View style={[s.itemHeader, s.row, row]}>
@@ -714,6 +1028,7 @@ export function BillEditor({
                         placeholder={c.item}
                         editable={!busy}
                         maxLength={200}
+                        {...fields.field("name" + index)}
                         value={item.name}
                         onChangeText={(name) => lineChange(item.key, { name })}
                       />
@@ -726,6 +1041,7 @@ export function BillEditor({
                           keyboardType="decimal-pad"
                           calculatorPrecision={3}
                           editable={!busy && !frozen}
+                          {...fields.field("quantity" + index)}
                           value={item.quantity}
                           maxLength={16}
                           selectTextOnFocus
@@ -738,13 +1054,15 @@ export function BillEditor({
                           style={LTR_INPUT}
                           keyboardType="decimal-pad"
                           editable={!busy && !frozen}
+                          ref={fields.anchor("price" + index)}
                           value={item.price}
                           maxLength={24}
                           placeholder="0"
                           error={
-                            quote && parseExchangeRate(quote) && !item.price && !item.priceOverride
+                            fields.field("price" + index).error ??
+                            (quote && parseExchangeRate(quote) && !item.price && !item.priceOverride
                               ? stock.rateOutOfRange
-                              : null
+                              : null)
                           }
                           onChangeText={(price) =>
                             lineChange(item.key, {
@@ -812,6 +1130,7 @@ export function BillEditor({
                     style={[LTR_INPUT, s.invoice]}
                     maxLength={24}
                     editable={!busy}
+                    {...fields.field("price0")}
                     value={draft.items[0].price}
                     onChangeText={(price) => lineChange(draft.items[0].key, { price })}
                     trailing={currencySelector}
@@ -862,6 +1181,7 @@ export function BillEditor({
                         selectTextOnFocus
                         maxLength={24}
                         editable={!busy}
+                        {...fields.field("discount")}
                         value={draft.discount}
                         onChangeText={(discount) => update({ discount })}
                       />
@@ -916,7 +1236,7 @@ export function BillEditor({
                   onChangeText={(note) => update({ note })}
                 />
               </View>
-              <BillAttachments media={media} disabled={saving} />
+              {!replacing && <BillAttachments media={media} disabled={saving} />}
               {values.total !== null && (
                 <>
                   <View
@@ -965,6 +1285,7 @@ export function BillEditor({
                         selectTextOnFocus
                         maxLength={24}
                         editable={!busy}
+                        {...fields.field("paid")}
                         value={draft.paid ?? String(fromMinorUnits(values.total))}
                         onChangeText={(paid) => update({ paid })}
                         trailing={
@@ -989,8 +1310,8 @@ export function BillEditor({
               )}
               {values.total != null &&
                 values.paid !== 0 &&
-                (original || draft.date !== transactionDay(Date.now())) && (
-                  <Text style={[s.hint, dir]}>{original ? c.originalDate : c.paidDate}</Text>
+                (editing || draft.date !== transactionDay(Date.now())) && (
+                  <Text style={[s.hint, dir]}>{editing ? c.originalDate : c.paidDate}</Text>
                 )}
               {values.due != null && values.due > 0 && (
                 <View style={s.notice}>
@@ -1005,9 +1326,11 @@ export function BillEditor({
                   </View>
                   <Text style={[s.hint, dir]}>
                     {needsAccount
-                      ? selected?.shared
-                        ? c.sharedHint
-                        : c.choosePrivate
+                      ? sameCustomer
+                        ? c.otherCustomer
+                        : selected?.shared
+                          ? c.sharedHint
+                          : c.choosePrivate
                       : locked
                         ? c.willCorrect
                         : c.willPost}
@@ -1017,11 +1340,6 @@ export function BillEditor({
               {locked && values.due === 0 && <Text style={[s.hint, dir]}>{c.willClear}</Text>}
             </SheetScrollView>
             <EntrySaveBar>
-              {!!error && (
-                <Text accessibilityLiveRegion="polite" style={[s.hint, dir]}>
-                  {error}
-                </Text>
-              )}
               <View style={[s.row, row]}>
                 <View style={s.flex}>
                   <Text style={[s.hint, dir]}>{c.total}</Text>
@@ -1037,7 +1355,67 @@ export function BillEditor({
                   )}
                 </View>
               </View>
-              <Button {...saveAction} fullWidth />
+              {changed ? (
+                <>
+                  <Text accessibilityLiveRegion="polite" style={[s.hint, s.failed, dir]}>
+                    {c.changedMeanwhile
+                      .replace("{number}", ltrIsolate(billNumber(changed.id, changed.bill)))
+                      .replace(
+                        "{amount}",
+                        ltrIsolate(money(changed.amount_minor) + " " + changed.currency),
+                      )}
+                  </Text>
+                  <Button
+                    fullWidth
+                    label={c.fromCurrent}
+                    disabled={busy}
+                    onPress={() => goOn("current")}
+                  />
+                  <Button
+                    fullWidth
+                    variant="secondary"
+                    label={c.fromTyped}
+                    disabled={busy}
+                    onPress={() => goOn("typed")}
+                  />
+                </>
+              ) : replacing && blockingNumber ? (
+                <>
+                  <Text accessibilityLiveRegion="polite" style={[s.hint, s.failed, dir]}>
+                    {billReasonText("replacement_source_alive", blockingNumber)}
+                  </Text>
+                  <Button
+                    fullWidth
+                    label={editText("openBill", { number: blockingNumber })}
+                    disabled={busy}
+                    onPress={openEarlier}
+                  />
+                </>
+              ) : (
+                <>
+                  {(!!error || !!editing) && (
+                    // An edit keeps this line, so nothing moves with the first letter.
+                    <Text
+                      accessibilityLiveRegion="polite"
+                      style={[s.hint, !!error && s.failed, dir]}
+                    >
+                      {error || (unchanged ? editText("unchanged") : " ")}
+                    </Text>
+                  )}
+                  {replacing && source && (
+                    <Text style={[s.hint, dir]}>
+                      {c.againHow.replace(
+                        "{number}",
+                        ltrIsolate(billNumber(source.id, source.bill)),
+                      )}
+                    </Text>
+                  )}
+                  {(replacing || !!again) && photos && (
+                    <Text style={[s.hint, dir]}>{editText("againPhotos")}</Text>
+                  )}
+                  <Button {...saveAction} fullWidth />
+                </>
+              )}
             </EntrySaveBar>
           </SheetKeyboardAvoidingView>
         )}
@@ -1086,11 +1464,14 @@ export function BillEditor({
         <ConfirmDialog
           visible={confirmLeave}
           title={trans.draftTitle}
-          description={trans.draftBody}
+          emphasizeCancel
           destructive
           confirmLabel={c.discard}
           onCancel={() => setConfirmLeave(false)}
-          onConfirm={() => close()}
+          onConfirm={() => {
+            forget();
+            close();
+          }}
         />
         {upgrade && (
           <ConfirmDialog
@@ -1160,6 +1541,8 @@ const s = StyleSheet.create({
     borderRadius: radius.md,
   },
   problem: { ...typography.bodySm, color: colors.danger },
+  failed: { color: colors.payText },
+  lock: { gap: space.sm },
   switcher: {
     backgroundColor: colors.bgMuted,
     borderRadius: radius.lg,

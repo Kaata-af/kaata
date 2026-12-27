@@ -195,12 +195,6 @@ export type CreatePersonResult =
   | { ok: false; error: "phone_is_self" }
   | { ok: false; error: "phone_conflict"; existing: { id: string; name: string } };
 
-export type UpdatePersonResult =
-  | { ok: true }
-  | { ok: false; error: "phone_invalid" }
-  | { ok: false; error: "phone_is_self" }
-  | { ok: false; error: "phone_conflict"; existing: { id: string; name: string } };
-
 // The announced-release block, named so the channel-aware update routing
 // (lib/update-url.ts) can type against it. NOTE on play_store_url: it is
 // semantically "the platform's STORE LISTING" — the Play page on android

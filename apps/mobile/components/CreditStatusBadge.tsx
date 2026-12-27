@@ -1,5 +1,5 @@
 import { useFocusEffect } from "expo-router";
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import { AppState, Text } from "react-native";
 import { colors } from "../lib/colors";
 import { getCurrencyLabel, useCurrency } from "../lib/currency";
@@ -9,20 +9,25 @@ import { faDigits } from "../lib/jalali";
 import { fromMinorUnits } from "../lib/money";
 import { applyForUnchangedLocalSession, captureCurrentSession } from "../lib/auth";
 import {
-  creditBalanceInTx,
   type CreditRefusal,
   fetchCreditRefusals,
-  readEffectiveCreditPolicy,
   refreshCreditPolicies,
   relationshipForCredit,
 } from "../lib/credit-limits";
-import { getActiveVaultIdSyncMaybe, getDb } from "../lib/db-tx";
+import {
+  creditScope,
+  NO_DETAIL,
+  readCreditDetail,
+  type CreditDetail,
+} from "../lib/customer-credit";
+import { getActiveVaultIdSyncMaybe } from "../lib/db-tx";
 import { fonts } from "../lib/fonts";
 import { t } from "../lib/i18n";
+import { useLastAnswer } from "../lib/last-answer";
 import { onLedgerApplied } from "../lib/ledger-events";
 import { onTabApplied } from "../lib/tabs/events";
 import { onCreditPoliciesChanged } from "../lib/credit-policy-events";
-import { creditStatusForExposure, type CreditStatus } from "../lib/credit-policy";
+import type { CreditStatus } from "../lib/credit-policy";
 
 export type { CreditStatus } from "../lib/credit-policy";
 const STATUS_LABEL = {
@@ -30,8 +35,7 @@ const STATUS_LABEL = {
   reached: "credit.statusReached",
   over: "credit.statusOver",
 } as const;
-type CreditDetail = { status: CreditStatus; cap: number | null; exposure: number };
-const NO_DETAIL: CreditDetail = { status: "none", cap: null, exposure: 0 };
+const NO_REFUSALS: CreditRefusal[] = [];
 
 export function useCreditStatus(
   personId: string,
@@ -45,37 +49,27 @@ export function useCreditStatus(
 /** The status plus the cap in force and the exposure against it (minor
  *  units), so every role, clerks included, can see how much credit is left. */
 function useCreditDetail(personId: string, vaultId: string | null, currency: string): CreditDetail {
-  const scope = JSON.stringify([personId, vaultId, currency]);
-  const [detail, setDetail] = useState<{ scope: string; value: CreditDetail }>({
-    scope: "",
-    value: NO_DETAIL,
-  });
+  // The last answer stays while it is read again, so the line never leaves the card
+  // and comes back.
+  const [detail, setDetail] = useLastAnswer(
+    "credit",
+    creditScope(personId, vaultId, currency),
+    NO_DETAIL,
+  );
   useFocusEffect(
     useCallback(() => {
       let alive = true;
       let generation = 0;
-      setDetail({ scope, value: NO_DETAIL });
       async function load(refresh = false) {
         const request = ++generation;
         if (!vaultId || getActiveVaultIdSyncMaybe() !== vaultId) return;
         const session = await captureCurrentSession();
         if (refresh) await refreshCreditPolicies(vaultId, session).catch(() => undefined);
-        const rel = await relationshipForCredit(personId, vaultId);
-        const p = await readEffectiveCreditPolicy(rel, vaultId, currency);
-        const balance = await creditBalanceInTx(await getDb(), vaultId, rel, currency);
-        // A zero balance shows the "they owe us" cap: that is the credit a
-        // shopkeeper or clerk is about to give.
-        const cap =
-          balance > 0
-            ? p?.max_collect_minor
-            : balance < 0
-              ? p?.max_pay_minor
-              : (p?.max_collect_minor ?? p?.max_pay_minor);
-        const exposure = Math.abs(balance);
-        const next = creditStatusForExposure(cap, exposure);
+        // An amount that can't be worked out now is left out, never shown as it was.
+        const next = await readCreditDetail(personId, vaultId, currency).catch(() => NO_DETAIL);
         await applyForUnchangedLocalSession(session, async () => {
           if (alive && request === generation && getActiveVaultIdSyncMaybe() === vaultId)
-            setDetail({ scope, value: { status: next, cap: cap ?? null, exposure } });
+            setDetail(next);
         }).catch(() => undefined);
       }
       // Paint from this phone's cached policy first, then refresh it: the
@@ -104,9 +98,9 @@ function useCreditDetail(personId: string, vaultId: string | null, currency: str
         policies();
         app.remove();
       };
-    }, [personId, vaultId, currency]),
+    }, [personId, vaultId, currency, setDetail]),
   );
-  return detail.scope === scope ? detail.value : NO_DETAIL;
+  return detail;
 }
 function CreditStatusText({ status }: { status: CreditStatus }) {
   return status === "none" ? null : (
@@ -128,37 +122,38 @@ function useCustomerRefusals(
   vaultId: string | null,
   currency: string,
 ): CreditRefusal[] {
-  const scope = JSON.stringify([personId, vaultId, currency]);
-  const [rows, setRows] = useState<{ scope: string; value: CreditRefusal[] }>({
-    scope: "",
-    value: [],
-  });
+  const [rows, setRows] = useLastAnswer(
+    "refusals",
+    creditScope(personId, vaultId, currency),
+    NO_REFUSALS,
+  );
   useFocusEffect(
     useCallback(() => {
       let alive = true;
-      setRows({ scope, value: [] });
       void (async () => {
         if (!vaultId || getActiveVaultIdSyncMaybe() !== vaultId) return;
         const session = await captureCurrentSession();
         const all = await fetchCreditRefusals(vaultId, session, currency);
-        if (all.length === 0) return;
+        if (all.length === 0) {
+          if (alive) setRows(NO_REFUSALS);
+          return;
+        }
         const rel = await relationshipForCredit(personId, vaultId);
         await applyForUnchangedLocalSession(session, async () => {
           if (alive && getActiveVaultIdSyncMaybe() === vaultId)
-            setRows({
-              scope,
-              value: all.filter(
+            setRows(
+              all.filter(
                 (r) => r.relationship_id === rel && (!r.currency || r.currency === currency),
               ),
-            });
+            );
         });
       })().catch(() => undefined);
       return () => {
         alive = false;
       };
-    }, [personId, vaultId, currency]),
+    }, [personId, vaultId, currency, setRows]),
   );
-  return rows.scope === scope ? rows.value : [];
+  return rows;
 }
 function CreditRefusalsText({
   personId,

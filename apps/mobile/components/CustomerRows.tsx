@@ -1,12 +1,44 @@
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { colors } from "../lib/colors";
+import type { HomeRowLayout } from "../lib/home-memory";
+import { formatRelative } from "../lib/format";
 import type { PersonWithBalance } from "../lib/types";
 import type { personSharedAccountStatus } from "../lib/tabs/link-status";
 import type { CreditStatus } from "./CreditStatusBadge";
-import { PersonRow } from "./PersonRow";
+import { PersonRow, PendingPersonRow } from "./PersonRow";
+
+export function PendingCustomerRows({
+  people,
+  layout,
+  searching,
+}: {
+  people: readonly { id: string; name: string }[];
+  layout?: HomeRowLayout;
+  searching: boolean;
+}) {
+  return (
+    <View pointerEvents="none" style={{ paddingTop: (searching ? 0 : layout?.header ?? 0) + 12 }}>
+      {people.slice(0, FIRST_ROWS).map((person) => (
+        <View key={person.id} style={{ height: layout?.heights.get(person.id) }}>
+          <PendingPersonRow name={person.name} />
+        </View>
+      ))}
+    </View>
+  );
+}
 
 export type CustomerRowsProps = {
+  rowLayout?: HomeRowLayout;
+  amountsKnown?: boolean;
   people: PersonWithBalance[];
   creditByPerson: Record<string, CreditStatus>;
   sharedStatusByPerson: Record<string, ReturnType<typeof personSharedAccountStatus>>;
@@ -22,7 +54,25 @@ export type CustomerRowsProps = {
   selectedIds?: ReadonlySet<string>;
   selectionBusy?: boolean;
   showDirection?: boolean;
+  /** When the list was read, to the minute. The time under a name counts from here, so
+   *  only a row whose words changed is drawn again. */
+  rowLabelsAt?: number;
 };
+
+/** A tally written since the list was read is "just now", not a date. */
+function whenLabel(at: number | null, readAt: number | undefined) {
+  if (!at || readAt === undefined) return undefined;
+  return formatRelative(at, at > readAt && at <= Date.now() ? at : readAt);
+}
+
+/** More rows than the tallest phone shows. The others follow by themselves in small
+ *  steps that give way to every touch, so a book with 2,000 customers opens as fast as
+ *  one with 30. Nothing about it happens while the list is scrolled. */
+const FIRST_ROWS = 30;
+const MORE_ROWS = 40;
+/** No row is lower than this, so a place in the list is always covered. */
+const LOWEST_ROW = 48;
+const firstRows = (startAt = 0) => FIRST_ROWS + Math.ceil(Math.max(0, startAt) / LOWEST_ROW);
 
 type RowLease = { scope: string; ids: string[]; alive: boolean };
 
@@ -33,8 +83,11 @@ export function CustomerRows({
   leadingRow,
   retained,
   separated,
+  startAt,
   ...props
 }: CustomerRowsProps & {
+  /** Where the list opens, in points from its top: a place that was remembered. */
+  startAt?: number;
   leadingRow?: ReactNode;
   separated?: boolean;
   /** Home passes the complete, current active-account set, before filtering. */
@@ -52,14 +105,25 @@ export function CustomerRows({
     };
   }, [lease]);
 
+  const [drawn, setDrawn] = useState(() => ({ lease, rows: firstRows(startAt) }));
+  const limit = drawn.lease === lease ? drawn.rows : firstRows(startAt);
+  const more = props.people.length > limit;
+  useEffect(() => {
+    if (more) startTransition(() => setDrawn({ lease, rows: limit + MORE_ROWS }));
+  }, [more, limit, lease]);
+  const people = useMemo(
+    () => (more ? props.people.slice(0, limit) : props.people),
+    [props.people, more, limit],
+  );
+
   const rows = useMemo(() => {
-    if (!reuse) return props.people.map((person) => ({ person, hidden: false }));
+    if (!reuse) return people.map((person) => ({ person, hidden: false }));
     // The universe is authoritative for deletion and active/settled movement.
     // Visible rows retain their currency-filter projection; hidden rows always
     // read the latest complete record, never a previous ledger snapshot.
     const universe = new Map(retained.people.map((person) => [person.id, person]));
     const visible = new Map(
-      props.people.filter((person) => universe.has(person.id)).map((person) => [person.id, person]),
+      people.filter((person) => universe.has(person.id)).map((person) => [person.id, person]),
     );
     const ids = [
       ...visible.keys(),
@@ -70,7 +134,7 @@ export function CustomerRows({
       person: visible.get(id) ?? universe.get(id)!,
       hidden: !visible.has(id),
     }));
-  }, [props.people, retained?.people, reuse, lease]);
+  }, [people, retained?.people, reuse, lease]);
   const visiblePeople = useMemo(
     () => new Map(rows.filter((row) => !row.hidden).map((row) => [row.person.id, row.person])),
     [rows],
@@ -95,24 +159,65 @@ export function CustomerRows({
     },
     [lease],
   );
+  // The element of a row is kept until something about that row changes. React skips the
+  // same element, so each step above, a filter and one new tally cost only their own rows.
+  const made = useMemo(
+    () => new Map<string, { person: PersonWithBalance; look: string; element: ReactNode }>(),
+    // Everything below that belongs to all rows at once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      props.amountsKnown,
+      props.rowLayout,
+      props.creditByPerson,
+      props.sharedStatusByPerson,
+      props.inviteHints,
+      props.friendPersonIds,
+      props.goldPersonIds,
+      props.onKaataPersonIds,
+      props.namesakeIds,
+      props.pinnedPersonIds,
+      props.onPersonPress,
+      props.onPersonLongPress,
+      props.selecting,
+      props.selectedIds,
+      props.selectionBusy,
+      props.showDirection,
+      props.rowLabelsAt,
+      reuse,
+      press,
+      longPress,
+    ],
+  );
   const content = useMemo(() => {
     let visibleIndex = 0;
     return rows.map(({ person, hidden }) => {
       const divider = !hidden && visibleIndex++ > 0;
+      const look = `${hidden}${divider}`;
+      const before = made.get(person.id);
+      if (before?.person === person && before.look === look) return before.element;
       // Visibility belongs to this wrapper and the live callback lease. Keep
       // it out of PersonRow's props so a filter can hide/reveal an unchanged
       // memoized row without rebuilding its text and currency descendants.
-      return (
+      const element = (
         <View
           key={person.id}
           testID={`home-customer-row-${person.id}`}
-          style={hidden ? styles.hidden : undefined}
+          onLayout={
+            !hidden && visibleIndex <= FIRST_ROWS && props.rowLayout && props.amountsKnown
+              ? ({ nativeEvent }) => {
+                  props.rowLayout?.heights.set(person.id, nativeEvent.layout.height);
+                }
+              : undefined
+          }
+          style={hidden ? styles.hidden : props.amountsKnown === false
+            ? { height: props.rowLayout?.heights.get(person.id) } : undefined}
           pointerEvents={hidden ? "none" : "auto"}
           accessibilityElementsHidden={hidden}
           importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
         >
           {divider ? <View style={styles.divider} /> : null}
           <PersonRow
+            amountsKnown={props.amountsKnown}
             person={person}
             creditStatus={props.creditByPerson[person.id] ?? "none"}
             sharedStatus={props.sharedStatusByPerson[person.id]}
@@ -137,30 +242,15 @@ export function CustomerRows({
             selected={props.selecting && props.selectedIds?.has(person.id)}
             disabled={props.selectionBusy}
             showDirection={props.showDirection}
+            when={whenLabel(person.last_entry_at, props.rowLabelsAt)}
           />
         </View>
       );
+      made.set(person.id, { person, look, element });
+      return element;
     });
-  }, [
-    rows,
-    props.creditByPerson,
-    props.sharedStatusByPerson,
-    props.inviteHints,
-    props.friendPersonIds,
-    props.goldPersonIds,
-    props.onKaataPersonIds,
-    props.namesakeIds,
-    props.pinnedPersonIds,
-    props.onPersonPress,
-    props.onPersonLongPress,
-    props.selecting,
-    props.selectedIds,
-    props.selectionBusy,
-    props.showDirection,
-    reuse,
-    press,
-    longPress,
-  ]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, made]);
   const hidden = reuse && visiblePeople.size === 0 && !leadingRow;
   const leadingRowOnly = visiblePeople.size === 0 && Boolean(leadingRow);
   return (

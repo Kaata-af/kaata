@@ -1,16 +1,24 @@
-import type { ScrollViewInstance, TextInputInstance } from "react-native";
+import type { LayoutChangeEvent, ScrollViewInstance, TextInputInstance } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { Ionicons } from "@expo/vector-icons";
 import * as Crypto from "expo-crypto";
 import {
   useFocusEffect,
   useFocusEffect as useRouteFocusEffect,
+  useIsFocused,
   useLocalSearchParams,
   useRouter,
 } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import {
-  Animated,
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
+import {
   AppState,
   BackHandler,
   Keyboard,
@@ -27,12 +35,14 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { LoadingIndicator } from "../../components/LoadingIndicator";
 import { LoadingSkeleton } from "../../components/LoadingSkeleton";
 import { TallyDateFilterSheet } from "../../components/TallyDateFilterSheet";
-import { BottomSheet } from "../../components/BottomSheet";
+import { BottomSheet, type SheetAction } from "../../components/BottomSheet";
 import { ExportSheet } from "../../components/ExportSheet";
+import { LiveLinkSheet } from "../../components/LiveLinkSheet";
+import { liveLinkCopy } from "../../lib/live-link-copy";
 import { Button } from "../../components/Button";
 import { Chip } from "../../components/Chip";
 import { CombinedTotal } from "../../components/CombinedTotal";
-import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { ConfirmDialog, DESTRUCTIVE_ARM_MS } from "../../components/ConfirmDialog";
 import { EmptyState } from "../../components/EmptyState";
 import { TallyHighlight } from "../../components/TallyHighlight";
 import { TallyFlowSummary } from "../../components/TallyFlowSummary";
@@ -45,9 +55,17 @@ import { CreditIntentList } from "../../components/CreditIntentList";
 import { CreditStatusBadge } from "../../components/CreditStatusBadge";
 import { EntryActionPair } from "../../components/EntryActionPair";
 import { EntryRow } from "../../components/EntryRow";
-import { useTallyAttachments } from "../../lib/use-tally-attachments";
+import { useTallyPhotos } from "../../lib/use-tally-attachments";
+import { CustomerLine } from "../../components/CustomerLine";
 import { CustomerNoteCard } from "../../components/CustomerNoteCard";
-import { TallyNoteRow, useTallyNotes } from "../../components/TallyNotes";
+import { DockNudge } from "../../components/DockNudge";
+import { EmptyCustomer } from "../../components/EmptyCustomer";
+import { TallyHint } from "../../components/TallyHint";
+import { TallyNoteRow, useTallyNotes, type NoteAction } from "../../components/TallyNotes";
+import { useTallyActions } from "../../components/useTallyActions";
+import { recordBarButton } from "../../components/RecordActions";
+import { SignedOutLine } from "../../components/SignedOutLine";
+import { SignInHere } from "../../components/SignInHere";
 import { SharedAccountBadge } from "../../components/SharedAccountBadge";
 import { SharedDueSetupNudge } from "../../components/SharedDueNotificationNotice";
 import { SearchControlSlot } from "../../components/SearchControlSlot";
@@ -60,6 +78,7 @@ import {
   canCancelInvitation,
   combinedSharedAccountStatus,
   invitationFailureKey,
+  personSharedAccountStatus,
   sharedAccountLinkStatus,
 } from "../../lib/tabs/link-status";
 import { useInvitationTime } from "../../lib/tabs/use-invitation-time";
@@ -69,8 +88,7 @@ import { LinkAccountDialog } from "../../components/LinkAccountDialog";
 import { OverflowMenu } from "../../components/OverflowMenu";
 import { OptionSheet } from "../../components/OptionSheet";
 import { WhatsAppMessageEditor } from "../../components/WhatsAppMessageEditor";
-import { TOAST_LIFT, useToast, useToastOffset } from "../../components/Toast";
-import { loadRelationshipAttribution, type EntryAttribution } from "../../lib/attribution";
+import { ToastHost, useToast } from "../../components/Toast";
 import { colors, moneyPaper } from "../../lib/colors";
 import { customerPinsKey, hiddenSettledCustomersKey, parseCustomerIds } from "../../lib/customer-list";
 import { isSettledCustomer } from "../../lib/settled-customers";
@@ -84,6 +102,7 @@ import {
 } from "../../lib/currency";
 import { currencyLine } from "../../lib/currency-lines";
 import {
+  getActiveRelationshipIdForPerson,
   getAppMeta,
   getLocalSelf,
   setAppMeta,
@@ -92,8 +111,6 @@ import {
   listEntries,
   listArchivedSharedPeriodsForExport,
   listSettlementBoundaries,
-  SettledChapterError,
-  softDeleteEntry,
 } from "../../lib/db";
 import {
   getAccountIdSync,
@@ -145,7 +162,7 @@ import {
 } from "../../lib/share";
 import { reviewBillMedia, type ApprovedBillMedia } from "../../lib/bill-media";
 import { getBillLinksEnabled, getBillPreferences } from "../../lib/bill-link-settings";
-import type { TallyNote } from "../../lib/tally-notes";
+import { listTallyNotes, type TallyNote } from "../../lib/tally-notes";
 import { filterTallies, filterTalliesByNote, noteSearchTerms } from "../../lib/tally-search";
 import {
   filterTalliesByDate,
@@ -179,18 +196,15 @@ import {
 } from "../../lib/tabs/db";
 import { markTabNoticesSeen } from "../../lib/tabs/inbox-reads";
 import {
-  acceptEntry,
   cancelContactInvitation,
   cancelPendingContactInvitation,
   changeTallyRemoval,
-  disputeEntry,
   getPendingContactGroupSettings,
   regenerateInviteLink,
   TabAuthUnavailableError,
   TabClosedError,
   TabPermissionError,
   unlinkContact,
-  voidEntry,
   settleSharedTab,
 } from "../../lib/tabs/link";
 import { onTabApplied, requestTabSync, watchTab } from "../../lib/tabs/sync";
@@ -200,11 +214,27 @@ import type { TabLink, TabSettlement } from "../../lib/tabs/types";
 import { afterSharedSettlement, sharedHistory, visibleTally } from "../../lib/tabs/chapters";
 import { leftAfterEach } from "../../lib/running-balance";
 import { icon, radius, TOUCH_MIN, typography } from "../../lib/tokens";
-import { useActiveVaultWriteCaps, useTallyNoteAccess } from "../../lib/use-vault-role";
+import { peekVaultAction, useActiveVaultWriteCaps } from "../../lib/use-vault-role";
 import { useMembersCount } from "../../lib/use-vault-summary";
-import { tallyScrollTarget } from "../../lib/tally-viewport";
+import { openedScrollTarget, tallyScrollTarget } from "../../lib/tally-viewport";
 import { compareTallyReviews, type ReviewSnapshot } from "../../lib/tally-review-feedback";
-import { takeSavedEntry } from "../../lib/recent-entry";
+import { onCustomerSaved, peekSavedEntry, takeSavedEntry } from "../../lib/recent-entry";
+import { periodLinks } from "../../lib/customer-accounts";
+import { prepareCustomerCredit } from "../../lib/customer-credit";
+import {
+  readCustomerDetails,
+  rightsOf,
+  type CustomerAccess,
+  type CustomerDetails,
+} from "../../lib/customer-details";
+import { balanceStandsAlone, lastVisit, rememberVisit } from "../../lib/customer-visit";
+import { editText, recordText } from "../../lib/edit-text";
+import { firstPerson, rememberPerson } from "../../lib/first-frame";
+import { requestOn, type RecordButton } from "../../lib/record-view";
+import { wantsTallyHint } from "../../lib/tally-hint";
+import { keepPlaces, keysAbove } from "../../lib/tally-place";
+import { useSignedOut } from "../../lib/use-signed-out";
+import { offers, useTallyPlaces, viewOf } from "../../lib/use-tally-places";
 import {
   claimSharedDueOffer,
   firstSharedTally,
@@ -249,15 +279,19 @@ function tabErrorMessage(err: unknown): string {
   return t("entry.saveFailed");
 }
 
-// Shared empty map so a solo kaata (and the pre-load frame of a shared one)
-// never allocates, and the identity stays stable across renders.
-const EMPTY_ATTRIBUTION: Map<string, EntryAttribution> = new Map();
+// A long account is drawn in steps: what fits on the tallest phone first, so the page
+// opens at once, then the rest while nobody waits for it.
+const FIRST_ROWS = 16;
+const MORE_ROWS = 40;
+// One stops scrolling with a tap. That tap must not press a button that came to a
+// stop under the finger.
+const SCROLL_STOP_MS = 80;
+const NO_PERIODS: CurrencyPeriod[] = [];
 
-// The bottom dock is opaque, so it carries its own background this far below
-// the screen edge. When a toast lifts it, that background (not see-through,
-// tappable tally rows) fills the space underneath. The margin covers the
-// spring's settle.
-const DOCK_SKIRT = TOAST_LIFT + 12;
+/** The key of a note's row, and of its place in the list. */
+const noteKey = (id: string) => `note-${id}`;
+
+const TOAST_GAP = 8;
 
 type CurrencyPeriod = {
   currency: string;
@@ -272,6 +306,29 @@ type CurrencyPeriod = {
   sourceLinks: TabLink[];
   before: Entry[];
   priorPeriods: Array<{ link: TabLink; entries: Entry[]; settlements: TabSettlement[] }>;
+};
+
+/** Everything a load puts on the screen, in one go. */
+type CustomerPage = {
+  person: PersonWithBalance;
+  entries: Entry[];
+  self: Self | null;
+  settlement: CurrencyPeriod["settlement"];
+  boundaries: number[];
+  sharedSettlements: TabSettlement[];
+  periods: CurrencyPeriod[];
+  /** Currencies a tally can be written in, and the ones that are switched on. */
+  writable: string[];
+  enabled: string[];
+  flows: ReadonlyMap<string, TallyFlowAmounts>;
+  tab: TabLink | null;
+  before: Entry[];
+  refused: Entry[];
+  note: PersonNoteDetails | null;
+  notes: TallyNote[] | null;
+  hiddenSettled: boolean;
+  pendingSetup: string | null;
+  details: CustomerDetails;
 };
 
 function afterCurrencySettlement(entry: Entry, period: CurrencyPeriod): boolean {
@@ -483,31 +540,14 @@ function canSettlePeriod(period: CurrencyPeriod): boolean {
   );
 }
 
-type RemovalAction = "request" | "approve" | "decline";
+/** Several accepted tallies the other side is asked to delete. */
 type RemovalTarget = { entry: Entry; requestId: string; rev?: number };
 type RemovalConfirmation = {
   scope: string;
   epoch: number;
   identity: number;
-  action: RemovalAction;
   targets: RemovalTarget[];
 };
-
-function selectableSharedTally(entry: Entry, period: CurrencyPeriod | undefined): boolean {
-  const tab = entry.tab;
-  const link = period?.financialTab ?? period?.tab;
-  return !!(
-    tab &&
-    link &&
-    link.closed_at == null &&
-    tab.tab_id === link.tab_id &&
-    !tab.voided &&
-    !tab.local_pending &&
-    tab.kind !== "void" &&
-    (tab.status === "accepted" || tab.status === "recorded") &&
-    !period?.sharedSettlements.some((settlement) => settlement.through_seq >= (tab.seq ?? 0))
-  );
-}
 
 function signedSharedAmount(amount: number): string {
   return ltrIsolate(`${amount > 0 ? "+" : amount < 0 ? "−" : ""}${formatAmount(amount)}`);
@@ -519,15 +559,12 @@ export default function PersonDetailScreen() {
   const largeText = fontScale > 1.3;
   const router = useRouter();
   const toast = useToast();
-  const toastOffset = useToastOffset();
+  const pageFocused = useIsFocused();
   const [actionsHeight, setActionsHeight] = useState(100);
   const measuredActionsHeight = useRef(100);
   const keyboardMoving = useRef(false);
   const actionsHeightFrame = useRef<number | null>(null);
-  // A toast sits behind the keyboard, so lifting the dock above an open
-  // keyboard only made it jump while typing.
   const [keyboardShown, setKeyboardShown] = useState(false);
-  const keyboardShownRef = useRef(false);
   const [searchFocused, setSearchFocused] = useState(false);
   // Android reports keyboard visibility after adjustResize has already moved
   // the dock. Prepare its compact layout on focus instead of jumping again
@@ -536,7 +573,6 @@ export default function PersonDetailScreen() {
   // On iOS an explicit blur precedes willHide. Keep this control in place
   // until that event can collapse it with the native keyboard movement.
   const dismissControlVisible = searchFocused || (Platform.OS === "ios" && keyboardShown);
-  keyboardShownRef.current = compactDock;
   const searchInputRef = useRef<TextInputInstance>(null);
   const keyboardRouteFocused = useRef(false);
   function cancelActionsHeightFrame() {
@@ -588,17 +624,12 @@ export default function PersonDetailScreen() {
     Keyboard.dismiss();
   }, []);
   useEffect(() => {
-    const syncLayout = (shown: boolean) => {
-      keyboardShownRef.current = shown;
-      setKeyboardShown(shown);
-    };
     const finishHide = () => {
       // A previous hide can finish after native focus has already reopened
       // this input, before its new JS onFocus event has arrived.
       if (Platform.OS === "ios" && searchInputRef.current?.isFocused()) return;
       searchInputRef.current?.blur();
       setSearchFocused(false);
-      keyboardShownRef.current = false;
       setKeyboardShown(false);
       settleActionsHeight();
     };
@@ -609,7 +640,7 @@ export default function PersonDetailScreen() {
           keyboardMoving.current = true;
           cancelActionsHeightFrame();
         }
-        syncLayout(true);
+        setKeyboardShown(true);
         if (Platform.OS !== "ios") settleActionsHeight();
       },
     );
@@ -620,14 +651,14 @@ export default function PersonDetailScreen() {
           keyboardMoving.current = true;
           cancelActionsHeightFrame();
         }
-        syncLayout(false);
+        setKeyboardShown(false);
         if (Platform.OS !== "ios") finishHide();
       },
     );
     const didShow =
       Platform.OS === "ios"
         ? Keyboard.addListener("keyboardDidShow", () => {
-            syncLayout(true);
+            setKeyboardShown(true);
             settleActionsHeight();
           })
         : null;
@@ -643,22 +674,11 @@ export default function PersonDetailScreen() {
     };
   }, []);
   const insets = useSafeAreaInsets();
-  // Clerks can add; only editors and above can amend/review/cancel.
-  const {
-    canCreate: canCreatePrivate,
-    canAmend,
-    canDelete,
-    canAmendShared,
-    canCreateShared,
-    canEditPerson,
-    canManageGroups,
-    canConfigureCredit,
-    resolved: roleResolved,
-  } = useActiveVaultWriteCaps(getActiveVaultIdSyncMaybe());
-  const canManageCredit = roleResolved && canConfigureCredit;
+  const activeVaultId = getActiveVaultIdSyncMaybe();
   const {
     id,
-    entryId,
+    entryId: routeEntryId,
+    entry: routeEntry,
     notificationKey,
     reminderId,
     reminderActionKey,
@@ -666,16 +686,68 @@ export default function PersonDetailScreen() {
   } = useLocalSearchParams<{
     id: string;
     entryId?: string;
+    /** The same as entryId, for a page that names a tally of this customer. */
+    entry?: string;
     notificationKey?: string;
     reminderId?: string;
     reminderActionKey?: string;
     currency?: string;
   }>();
-  const selectedCurrency = useCurrency();
+  const entryId = routeEntryId ?? routeEntry;
+  const chosenCurrency = useCurrency();
+  // The currency the page was opened with counts from its first frame.
+  const appliedCurrency = useRef<string | undefined>(undefined);
+  const selectedCurrency =
+    typeof routeCurrency === "string" && appliedCurrency.current !== routeCurrency
+      ? routeCurrency
+      : chosenCurrency;
   useEffect(() => {
+    appliedCurrency.current = routeCurrency;
     if (typeof routeCurrency === "string") setCurrentCurrency(routeCurrency);
   }, [routeCurrency]);
-  const flowScope = `${getAccountIdSync() ?? "local"}:${getActiveVaultIdSyncMaybe() ?? "none"}:${id}:${selectedCurrency}`;
+  // The kaata, account and customer. What belongs to all their currencies hangs on it.
+  const customerAccount = getAccountIdSync();
+  const customerScope = `${customerAccount ?? "local"}:${activeVaultId ?? "none"}:${id}`;
+  const flowScope = `${customerScope}:${selectedCurrency}`;
+  // The row that was tapped, and what this page showed the last time while that row
+  // still says the same. Both are only for the first frame; load() reads everything.
+  const [first] = useState(() => {
+    const row = firstPerson(id);
+    return { row, visit: lastVisit<CustomerPage>(flowScope, row) };
+  });
+  const [details, setDetails] = useState<CustomerDetails | null>(first.visit?.details ?? null);
+  const known = details?.scope === customerScope ? details : null;
+  // The role is read again whenever the page is seen. Until that answer is there the
+  // one that came with the tallies stands, so no button leaves and comes back.
+  const caps = useActiveVaultWriteCaps(activeVaultId);
+  const { canManageGroups, canConfigureCredit, resolved: roleResolved } = caps;
+  const allowed = (action: Parameters<typeof peekVaultAction>[2], hook: boolean, read?: boolean) =>
+    roleResolved || !activeVaultId
+      ? hook
+      : (read ?? peekVaultAction(activeVaultId, getAccountIdSync(), action) ?? hook);
+  // Clerks can add; only editors and above can amend/review/cancel.
+  const canCreate = allowed("entry.create", caps.canCreate, known?.access.canCreate);
+  const canAmend = allowed("entry.amend", caps.canAmend, known?.access.canAmend);
+  const canDelete = allowed("entry.delete", caps.canDelete, known?.access.canDelete);
+  const canEditPerson = allowed("person.rename", caps.canEditPerson, known?.access.canEditPerson);
+  const allowedNote = (action: "tally_note.add" | "tally_note.remove", read?: boolean) =>
+    (roleResolved && activeVaultId
+      ? peekVaultAction(activeVaultId, getAccountIdSync(), action)
+      : null) ?? !!read;
+  const canAddTallyNote = allowedNote("tally_note.add", known?.access.canAddNote);
+  const canRemoveTallyNote = allowedNote("tally_note.remove", known?.access.canRemoveNote);
+  const role = roleResolved ? caps.role : (known?.access.role ?? caps.role);
+  const access: Pick<CustomerAccess, "role" | "canCreate" | "canAmend" | "canDelete"> = {
+    role,
+    canCreate,
+    canAmend,
+    canDelete,
+  };
+  const rights = rightsOf({
+    access: { ...access, canEditPerson, canAddNote: canAddTallyNote, canRemoveNote: canRemoveTallyNote },
+    books: known?.books ?? false,
+  });
+  const canManageCredit = roleResolved && canConfigureCredit;
   const nativeTallyScroll = useMemo(
     () => Gesture.Native().shouldActivateOnStart(false).disallowInterruption(false),
     [],
@@ -703,13 +775,9 @@ export default function PersonDetailScreen() {
     entriesCardY.current.clear();
     entryPositions.current.clear();
   }
-  const viewport = useRef({ offset: 0, height: 0, lift: 0 });
-  useEffect(() => {
-    const listener = toastOffset.addListener(({ value }) => {
-      viewport.current.lift = Math.max(0, -value);
-    });
-    return () => toastOffset.removeListener(listener);
-  }, [toastOffset]);
+  const viewport = useRef({ offset: 0, height: 0 });
+  const lastScroll = useRef(0);
+  const isScrolling = useCallback(() => Date.now() - lastScroll.current < SCROLL_STOP_MS, []);
   const highlightedRequest = useRef("");
   const [highlight, setHighlight] = useState<{ id: string; key: string } | null>(null);
   const [reviewHighlights, setReviewHighlights] = useState<
@@ -736,13 +804,15 @@ export default function PersonDetailScreen() {
   // picks the script ("5 Aug 2026" vs "۵ اگست ۲۰۲۶").
   const calendar = useCalendar();
 
-  const [person, setPerson] = useState<PersonWithBalance | null>(null);
+  const [person, setPerson] = useState<PersonWithBalance | null>(
+    first.visit?.person ?? first.row,
+  );
   const [customerNote, setCustomerNote] = useState<{
     scope: string;
     value: PersonNoteDetails | null;
   }>({
-    scope: "",
-    value: null,
+    scope: first.visit ? flowScope : "",
+    value: first.visit?.note ?? null,
   });
   const visibleCustomerNote = customerNote.scope === flowScope ? customerNote.value : null;
   const customerNoteKey = JSON.stringify([
@@ -750,39 +820,54 @@ export default function PersonDetailScreen() {
     visibleCustomerNote?.note,
     visibleCustomerNote?.updated?.eventId,
   ]);
-  const [entries, setEntries] = useState<Entry[]>([]);
-  const [self, setSelf] = useState<Self | null>(null);
+  const [entries, setEntries] = useState<Entry[]>(first.visit?.entries ?? []);
+  const [self, setSelf] = useState<Self | null>(first.visit?.self ?? null);
   const [loaded, setLoaded] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [sheetFor, setSheetFor] = useState<Entry | null>(null);
   const [checkScope, setCheckScope] = useState<string | null>(null);
-  const [confirmDeleteFor, setConfirmDeleteFor] = useState<Entry | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+  // A tally that stands open: the one that was just saved, or one that a button leads
+  // to. `show` scrolls to it and lights it up for a moment.
+  const cardCurrency = useRef<string | null>(null);
+  const [savedCard, setSavedCard] = useState<{ scope: string; id: string; currency: string } | null>(null);
+  const [opened, setOpened] = useState<{
+    scope: string;
+    id: string;
+    key: string;
+    show: boolean;
+  } | null>(null);
+  // Decided once, so the line is there from the first frame or not at all.
+  const [hinted] = useState(wantsTallyHint);
   // Settle-up ("rule off the account", 2026-07-27). No persistent buttons:
   // the affordance is a ruled-line row that only exists at balance zero with
   // an open chapter. Earlier tallies stay behind the full-history toggle.
-  const [settlement, setSettlement] = useState<{ count: number; lastSettledAtMs: number | null }>({
-    count: 0,
-    lastSettledAtMs: null,
-  });
+  const [settlement, setSettlement] = useState<{ count: number; lastSettledAtMs: number | null }>(
+    first.visit?.settlement ?? { count: 0, lastSettledAtMs: null },
+  );
   // Every boundary (oldest→newest) — the full-history view draws each
   // ruled-off line with its settlement date, like a paper khata.
-  const [boundaries, setBoundaries] = useState<number[]>([]);
-  const [sharedSettlements, setSharedSettlements] = useState<TabSettlement[]>([]);
-  const [currencyPeriods, setCurrencyPeriods] = useState<CurrencyPeriod[]>([]);
-  const [entryCurrencies, setEntryCurrencies] = useState<{ scope: string; codes: string[] }>({
-    scope: "",
-    codes: [],
+  const [boundaries, setBoundaries] = useState<number[]>(first.visit?.boundaries ?? []);
+  const [sharedSettlements, setSharedSettlements] = useState<TabSettlement[]>(
+    first.visit?.sharedSettlements ?? [],
+  );
+  const [currencyPeriods, setCurrencyPeriods] = useState<CurrencyPeriod[]>(
+    first.visit?.periods ?? [],
+  );
+  const [entryCurrencies, setEntryCurrencies] = useState<{
+    scope: string;
+    codes: string[];
+    enabled: string[];
+  }>({
+    scope: first.visit ? flowScope : "",
+    codes: first.visit?.writable ?? [],
+    enabled: first.visit?.enabled ?? [],
   });
   const writableEntryCurrency =
     entryCurrencies.scope === flowScope
       ? (entryCurrencies.codes.find((code) => code === (person?.currency ?? selectedCurrency)) ??
         entryCurrencies.codes[0])
       : undefined;
-  const canCreate =
-    currencyPeriods.find((period) => period.currency === writableEntryCurrency)?.financialTab
-      ?.closed_at === null
-      ? canCreateShared
-      : canCreatePrivate;
   const [settleCurrency, setSettleCurrency] = useState<string | null>(null);
   const settlementRequest = useRef<{ id: string; throughSeq: number; tabId: string } | null>(null);
   const [historyDisclosure, setHistoryDisclosure] = useState({ key: "", expanded: false });
@@ -799,9 +884,7 @@ export default function PersonDetailScreen() {
   }>({ scope: null, height: 0 });
   const selectionMeasurementRef = useRef(selectionMeasurement);
   const [selectedEntryIds, setSelectedEntryIds] = useState<Set<string>>(new Set());
-  const [confirmSelectionDelete, setConfirmSelectionDelete] = useState(false);
   const selectionConfirmationVersion = useRef(0);
-  const selectionDeleteCount = useRef(0);
   const [selectionBusy, setSelectionBusy] = useState(false);
   const selectionBusyRef = useRef(false);
   const [removalConfirmation, setRemovalConfirmation] = useState<RemovalConfirmation | null>(null);
@@ -810,11 +893,9 @@ export default function PersonDetailScreen() {
   const removalIdentity = useRef(0);
   const sharedAuthority = useRef({ amend: false, remove: false });
   sharedAuthority.current = {
-    amend: roleResolved && canAmendShared,
+    amend: roleResolved && canAmend,
     remove: roleResolved && canDelete,
   };
-  const canResolveRemoval = (action: RemovalAction) =>
-    action === "decline" ? sharedAuthority.current.amend : sharedAuthority.current.remove;
   useEffect(
     () =>
       onAccountIdentityChanged(() => {
@@ -829,7 +910,8 @@ export default function PersonDetailScreen() {
     setDateSheetVisible(false);
     setSheetFor(null);
     setCheckScope(null);
-    setLinkCurrencyVisible(false);
+    setSigningIn(false);
+    setOpened(null);
     setManagementCurrency(null);
     setUnlinkRequest(null);
     setLinkedSheetVisible(false);
@@ -841,53 +923,68 @@ export default function PersonDetailScreen() {
     // ordinary filters and re-renders must not reopen a manually closed history.
     setHistoryDisclosure({ key: layoutKey, expanded: !!entryId });
   }, [layoutKey]);
-  const revealNotificationTally = useCallback(() => {
-    const key = [id, entryId, notificationKey].join(":");
-    if (
-      !entryId ||
-      !showFullHistory ||
-      !entries.some((e) => e.id === entryId) ||
-      highlightedRequest.current === key
-    )
-      return;
-    const row = entryPositions.current.get(entryId);
-    if (!row || row.card !== `${flowScope}:current` || !viewport.current.height) return;
-    const cardY = entriesCardY.current.get(row.card);
-    if (cardY == null) return;
-    highlightedRequest.current = key;
-    const target = tallyScrollTarget({
+  // One tally to scroll to: the one a button of this page leads to, or the one of a
+  // notification. A tally that was just saved is only brought into view.
+  const target = opened?.scope === flowScope ? opened : null;
+  const targetId = target?.id ?? entryId;
+  const targetKey = target?.key ?? [id, entryId, notificationKey].join(":");
+  /** Where a row stands on the page, or null while it was not laid out. */
+  const placeOf = (key: string) => {
+    const row = entryPositions.current.get(key);
+    const cardY = row && entriesCardY.current.get(row.card);
+    if (!row || cardY == null || !viewport.current.height) return null;
+    return {
       top: tallyContentY.current + cardY + row.y,
       height: row.height,
       offset: viewport.current.offset,
       viewport: viewport.current.height,
-      bottomInset: actionsHeight + (keyboardShownRef.current ? 0 : viewport.current.lift),
-    });
-    if (target != null)
-      scrollRef.current?.scrollTo({
-        y: target,
-        animated: !getReducedMotion(),
-      });
-    setHighlight({ id: entryId, key });
-  }, [
-    id,
-    entryId,
-    notificationKey,
-    flowScope,
-    showFullHistory,
-    entries,
-    canCreate,
-    actionsHeight,
-    insets.bottom,
-  ]);
+      bottomInset: actionsHeight,
+    };
+  };
+  const revealTally = useCallback(() => {
+    if (
+      !targetId ||
+      highlightedRequest.current === targetKey ||
+      (!target && !showFullHistory) ||
+      !entries.some((e) => e.id === targetId)
+    )
+      return;
+    const place = placeOf(targetId);
+    if (!place || entryPositions.current.get(targetId)?.card !== `${flowScope}:current`) return;
+    highlightedRequest.current = targetKey;
+    const y = tallyScrollTarget(place);
+    if (y != null)
+      scrollRef.current?.scrollTo({ y, animated: (!target || target.show) && !getReducedMotion() });
+    if (!target || target.show) setHighlight({ id: targetId, key: targetKey });
+  }, [target, targetId, targetKey, flowScope, showFullHistory, entries, actionsHeight]);
   useEffect(() => {
     // Wait for history layout; onLayout/content-size handle cold loads.
-    const frame = requestAnimationFrame(revealNotificationTally);
+    const frame = requestAnimationFrame(revealTally);
     return () => cancelAnimationFrame(frame);
-  }, [revealNotificationTally, entries]);
+  }, [revealTally, entries]);
+  // A tap opened this row. When it has its new height, its last line, the one with
+  // Edit and Delete, is brought above the money buttons.
+  const openedByTap = useRef<string | null>(null);
+  const rowOpened = useCallback((key: string) => {
+    openedByTap.current = key;
+  }, []);
+  const tallyOpened = useCallback((entry: Entry) => rowOpened(entry.id), [rowOpened]);
+  const noteOpened = useCallback((note: TallyNote) => rowOpened(noteKey(note.id)), [rowOpened]);
+  const showOpened = (key: string) => {
+    if (openedByTap.current !== key) return;
+    openedByTap.current = null;
+    const place = placeOf(key);
+    const y = place && openedScrollTarget(place);
+    if (y != null) scrollRef.current?.scrollTo({ y, animated: !getReducedMotion() });
+  };
   const [confirmSettle, setConfirmSettle] = useState(false);
   const settlingRef = useRef(false);
+  const [settling, setSettling] = useState(false);
+  const settledPromptAt = useRef(0);
   const [settledListPrompt, setSettledListPrompt] = useState<string | null>(null);
-  const [settledListPreference, setSettledListPreference] = useState<{ scope: string; hidden: boolean } | null>(null);
+  const [settledListPreference, setSettledListPreference] = useState<{ scope: string; hidden: boolean } | null>(
+    first.visit ? { scope: flowScope, hidden: first.visit.hiddenSettled } : null,
+  );
   const settledListSaving = useRef(false);
   const showSettledListPrompt = settledListPrompt === flowScope;
   useFocusEffect(useCallback(() => () => setSettledListPrompt(null), []));
@@ -918,7 +1015,9 @@ export default function PersonDetailScreen() {
   // Message-language picker for the ping, shown when bill language is 'ask'.
   const [askLangVisible, setAskLangVisible] = useState(false);
   const pingLanguageChosen = useRef(false);
-  const pingLanguageTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The language sheet needs a moment to leave. The message is prepared meanwhile and
+  // only its editor waits for that.
+  const pingSheetGoneAt = useRef(0);
   const cancelPing = useCallback(() => {
     pingLanguageChosen.current = true;
     setAskLangVisible(false);
@@ -926,8 +1025,6 @@ export default function PersonDetailScreen() {
     setPingEditor(null);
     pingAbortRef.current = null;
     pingBusyRef.current = false;
-    if (pingLanguageTimer.current) clearTimeout(pingLanguageTimer.current);
-    pingLanguageTimer.current = null;
     setPingStage(null);
   }, []);
   useEffect(() => () => cancelPing(), [cancelPing, flowScope]);
@@ -938,6 +1035,8 @@ export default function PersonDetailScreen() {
   // were perfectly entitled to read. Exporting is a READ; it belongs here,
   // next to the ledger it describes, ungated by write permission.
   const [exportSheetVisible, setExportSheetVisible] = useState(false);
+  const [sendSheet, setSendSheet] = useState<"choose" | "link" | null>(null);
+  const [linkRelation, setLinkRelation] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const exportingRef = useRef(false);
 
@@ -950,7 +1049,7 @@ export default function PersonDetailScreen() {
   // shown behind a fold and excluded from the balance because the opening
   // entry already carries their sum. Closing does not undo any of that: the
   // rows and the fold stay, so the history and the number both survive.
-  const [tabHistory, setTabHistory] = useState<TabLink | null>(null);
+  const [tabHistory, setTabHistory] = useState<TabLink | null>(first.visit?.tab ?? null);
   const link = tabHistory != null && tabHistory.closed_at == null ? tabHistory : null;
   // An untouched invitation has no ledger chapter of its own. Keep its
   // management link above, but retain the private or earlier shared book.
@@ -968,17 +1067,36 @@ export default function PersonDetailScreen() {
       )
       .map(({ tab }) => tab?.invitation_expires_at),
   );
-  const sharedAccountStatus = combinedSharedAccountStatus(
-    currencyPeriods.map((period) => sharedAccountLinkStatus(period.tab, invitationNow)),
-  );
-  const [preLink, setPreLink] = useState<Entry[]>([]);
+  const [preLink, setPreLink] = useState<Entry[]>(first.visit?.before ?? []);
   const [preLinkOpen, setPreLinkOpen] = useState(false);
-  const [failedTallies, setFailedTallies] = useState<Entry[]>([]);
+  const [refusedTallies, setRefusedTallies] = useState<Entry[]>(first.visit?.refused ?? []);
   const [failedTalliesOpen, setFailedTalliesOpen] = useState(false);
   const [flowHistory, setFlowHistory] = useState<{
     scope: string;
     summaries: ReadonlyMap<string, TallyFlowAmounts>;
-  } | null>(null);
+  } | null>(first.visit ? { scope: flowScope, summaries: first.visit.flows } : null);
+  // Everything below belongs to this customer in this currency. Before that only the
+  // row of Home is known: the name, the phone number and the balance.
+  const ready = flowHistory?.scope === flowScope;
+  const sharedAccountStatus = ready
+    ? combinedSharedAccountStatus(
+        currencyPeriods.map((period) => sharedAccountLinkStatus(period.tab, invitationNow)),
+      )
+    : person
+      ? personSharedAccountStatus(person, invitationNow)
+      : "none";
+  // Reading the ledger only schedules React updates. The form must still
+  // cover this page until the new balances and rows have committed together.
+  const [commit, setCommit] = useState(0);
+  const waitingForPage = useRef(new Map<number, () => void>());
+  const nextCommit = useRef(0);
+  useEffect(() => {
+    for (const [ticket, done] of waitingForPage.current) {
+      if (ticket > commit) continue;
+      waitingForPage.current.delete(ticket);
+      done();
+    }
+  }, [commit]);
   const loadGeneration = useRef(0),
     loadMounted = useRef(true);
   useEffect(() => {
@@ -986,6 +1104,8 @@ export default function PersonDetailScreen() {
     return () => {
       loadMounted.current = false;
       loadGeneration.current++;
+      for (const done of waitingForPage.current.values()) done();
+      waitingForPage.current.clear();
     };
   }, []);
   // The menu opens ONE invitation dialog: explanation, creation, and (only
@@ -993,8 +1113,6 @@ export default function PersonDetailScreen() {
   const [inviteVisible, setInviteVisible] = useState(false);
   const [linkedSheetVisible, setLinkedSheetVisible] = useState(false);
   const [managementCurrency, setManagementCurrency] = useState<string | null>(null);
-  const [linkCurrencyVisible, setLinkCurrencyVisible] = useState(false);
-  const linkCurrencyBusy = useRef(false);
   const openGroupLink = currencyPeriods
     .map((period) => period.tab)
     .find((candidate) => candidate?.group_id && candidate.closed_at == null);
@@ -1005,8 +1123,9 @@ export default function PersonDetailScreen() {
     managementCurrency == null
       ? (openGroupLink ?? link)
       : (currencyPeriods.find((period) => period.currency === managementCurrency)?.tab ?? null);
-  const managementStatus = sharedAccountLinkStatus(managementLink, invitationNow);
-  const managementDeclined = managementStatus === "declined";
+  // Several accounts from the time before they were joined into one: which of them?
+  const choosingLink =
+    managementCurrency == null && !openGroupLink && legacyLinkedPeriods.length > 1;
   function linkedCurrencies(target: TabLink) {
     return target.group_id
       ? currencyPeriods.filter((p) => p.tab?.group_id === target.group_id).map((p) => p.currency)
@@ -1022,7 +1141,9 @@ export default function PersonDetailScreen() {
   const [unfinishedSetup, setUnfinishedSetup] = useState<{
     scope: string;
     requestId: string;
-  } | null>(null);
+  } | null>(
+    first.visit?.pendingSetup ? { scope: flowScope, requestId: first.visit.pendingSetup } : null,
+  );
   const unfinishedInvite =
     !pendingInvite && unfinishedSetup?.scope === flowScope ? unfinishedSetup : null;
   const inviteStatus = unfinishedInvite
@@ -1035,7 +1156,6 @@ export default function PersonDetailScreen() {
     inviteStatus === "declined" ||
     inviteStatus === "expired" ||
     inviteStatus === "unfinished";
-  const [confirmRegenerate, setConfirmRegenerate] = useState(false);
   // A join or a replacement invitation can arrive while confirmation is open.
   // Bind both the action and the exact target to what the user tapped.
   const [unlinkRequest, setUnlinkRequest] = useState<{
@@ -1073,23 +1193,8 @@ export default function PersonDetailScreen() {
       setExporting(false);
     }
   }
-  // Viewer read-only gate: false only when I'm a viewer on the active (shared)
-  // kaata. Hides give/receive, edit-person, and entry edit/delete.
-
-  // ATTRIBUTION — "who wrote this tally", for SHARED kaatas only.
-  //
-  // The gate is the whole design. In a solo kaata every answer is "you", so a
-  // chip on every row would be decoration that costs the ledger its calm; the
-  // screen therefore doesn't even run the query. useMembersCount floors at 1
-  // and only exceeds it once the members mirror really holds someone else, so
-  // the feature switches itself on the moment a kaata becomes shared and off
-  // again if it stops being.
-  const activeVaultId = getActiveVaultIdSyncMaybe();
-  const mediaEntries = useMemo(() => [...entries, ...preLink,
-    ...currencyPeriods.flatMap(period=>period.priorPeriods.flatMap(prior=>prior.entries)),
-  ],[entries,preLink,currencyPeriods]);
-  const attachmentFor = useTallyAttachments(person?.id === id ? activeVaultId : null, mediaEntries);
-  const { canAddTallyNote, canRemoveTallyNote } = useTallyNoteAccess(activeVaultId);
+  const mediaEntries = useMemo(() => [...entries, ...preLink], [entries, preLink]);
+  const photoCount = useTallyPhotos(ready ? activeVaultId : null, mediaEntries);
   const screenIsCurrent = useCallback(
     () =>
       loadMounted.current &&
@@ -1101,13 +1206,14 @@ export default function PersonDetailScreen() {
   );
   const tallyNotes = useTallyNotes({
     vaultId: activeVaultId,
-    personId: person?.id === id ? id : null,
+    personId: id,
     canAdd: canAddTallyNote,
     canRemove: canRemoveTallyNote,
-    scopeKey: flowScope,
+    scopeKey: customerScope,
+    initial: first.visit?.notes,
     isCurrent: screenIsCurrent,
   });
-  const showNoteAction = roleResolved && canAddTallyNote && !(canCreate && writableEntryCurrency);
+  const showNoteAction = canAddTallyNote && !(canCreate && writableEntryCurrency);
   // Every role sees which groups a customer is in; only managers edit them.
   const customerGroups = useCustomerGroups(activeVaultId);
   const personGroupNames = (customerGroups.groupsByPerson[id] ?? [])
@@ -1115,43 +1221,6 @@ export default function PersonDetailScreen() {
     .filter((name): name is string => !!name);
   const membersCount = useMembersCount(activeVaultId);
   const isShared = membersCount > 1;
-  const [attribution, setAttribution] = useState<Map<string, EntryAttribution>>(EMPTY_ATTRIBUTION);
-
-  useEffect(() => {
-    if (!isShared || !activeVaultId || entries.length === 0) {
-      // Drop any map from a kaata we've navigated away from, but don't churn
-      // a fresh empty Map (and a re-render) when there was nothing anyway.
-      setAttribution((prev) => (prev.size === 0 ? prev : EMPTY_ATTRIBUTION));
-      return;
-    }
-    let cancelled = false;
-    void (async () => {
-      try {
-        // One query per distinct relationship. v1 collapses a person to a
-        // single 'peer' relationship — the settle path assumes it too — but
-        // deriving the set costs nothing and can't be wrong.
-        const relationshipIds = Array.from(
-          new Set(entries.map((e) => e.relationship_id).filter(Boolean)),
-        );
-        const selfIds = await resolveAccountIdCandidates(getAccountIdSync());
-        const maps = await Promise.all(
-          relationshipIds.map((rid) => loadRelationshipAttribution(activeVaultId, rid, selfIds)),
-        );
-        if (cancelled) return;
-        const merged = new Map<string, EntryAttribution>();
-        for (const m of maps) for (const [entryId, value] of m) merged.set(entryId, value);
-        setAttribution(merged);
-      } catch (err) {
-        // Never fails the screen: the rows just render the way they did
-        // before attribution existed.
-        console.warn("[person] attribution load failed", err);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [isShared, activeVaultId, entries]);
-
   // Private chapter membership follows immutable recording time. An editable
   // business date changes the row's date, never which settlement closed it.
   // The settled section changes visibility, never stored money.
@@ -1159,7 +1228,67 @@ export default function PersonDetailScreen() {
   // Shared chapters use server sequence, so backdating a new tally can never
   // tuck it behind an old settlement. Local boundaries only apply locally.
   const displayedEntries = useMemo(() => entries.filter(visibleTally), [entries]);
-  const flowSummaries = flowHistory?.scope === flowScope ? flowHistory.summaries : undefined;
+  const flowSummaries = ready ? flowHistory.summaries : undefined;
+  const notSent = known?.notSent ?? null;
+  // Without the ones that were deleted from this list.
+  const failedTallies = useMemo(
+    () => (notSent ? refusedTallies.filter(({ id }) => notSent.has(id)) : refusedTallies),
+    [refusedTallies, notSent],
+  );
+  const writableLink =
+    currencyPeriods.find((period) => period.currency === writableEntryCurrency)?.tab ?? null;
+  const openLink = writableLink?.closed_at == null ? (writableLink ?? openGroupLink ?? null) : null;
+  // A phone that lost its sign-in can't write in a shared account.
+  const signedOut = useSignedOut(true, openLink, "entry.create") && !!openLink;
+  const { places, stand, deletable } = useTallyPlaces({
+    name: person?.name ?? "",
+    entries: displayedEntries,
+    before: preLink,
+    failed: failedTallies,
+    periods: ready ? currencyPeriods : NO_PERIODS,
+    details: known,
+    access,
+    rights,
+    enabled: entryCurrencies.scope === flowScope ? entryCurrencies.enabled : null,
+    signedOut,
+    currency: person?.currency ?? selectedCurrency,
+    photoCount,
+  });
+  // What the actions below read at the moment of a press.
+  const onScreen = useRef({
+    keys: [] as string[],
+    failedKeys: [] as string[],
+    left: new Map<string, number>() as ReadonlyMap<string, number>,
+  });
+  const tallyActions = useTallyActions({
+    scope: customerScope,
+    vaultId: activeVaultId,
+    personId: id,
+    person,
+    owner: known?.owner ?? null,
+    rights,
+    isCurrent: screenIsCurrent,
+    find: (entry) => places.get(entry) ?? null,
+    offers: (entry, button) => stands(entry, button),
+    linkFor,
+    above: (entry) => {
+      const { keys, failedKeys } = onScreen.current;
+      return keysAbove(failedKeys.includes(entry) ? failedKeys : keys, entry);
+    },
+    left: (entry) => onScreen.current.left.get(entry),
+    load: () => loadLatest(),
+    reveal: showTally,
+    onSignIn: () => setSigningIn(true),
+  });
+  // A tally that is in the list again is not gone, whatever happened before.
+  const goneTallies = useMemo(
+    () => [...tallyActions.gone.values()].filter(({ entry }) => !places.has(entry.id)),
+    [tallyActions.gone, places],
+  );
+  const goneById = useMemo(
+    () => new Map(goneTallies.map((gone) => [gone.entry.id, gone])),
+    [goneTallies],
+  );
   const tallyCurrencyCodes = useMemo(
     () =>
       normalizeTallyCurrencies([
@@ -1205,16 +1334,41 @@ export default function PersonDetailScreen() {
       ? matched
       : sortTallyEntries(matched, tallyFilter.sort, selectedCurrency);
   }, [preLink, searchTerms, dateRange, tallyFilterKey, selectedCurrency]);
+  // Just deleted ones stay in their place, but only where the search would show them.
+  const matchedGone = useMemo(() => {
+    const matched = new Set(
+      filterTallyEntries(
+        filterTalliesByDate(
+          filterTallies(
+            goneTallies.map(({ entry }) => entry),
+            searchTerms,
+          ),
+          dateRange,
+        ),
+        tallyFilter,
+        selectedCurrency,
+      ).map(({ id }) => id),
+    );
+    return goneTallies.filter(({ entry }) => matched.has(entry.id));
+  }, [goneTallies, searchTerms, dateRange, tallyFilterKey, selectedCurrency]);
   const matchedFailedTallies = useMemo(() => {
     const matched = filterTallyEntries(
       filterTalliesByDate(filterTallies(failedTallies, searchTerms), dateRange),
       tallyFilter,
       selectedCurrency,
     );
-    return tallyFilter.sort === "recent"
-      ? matched
-      : sortTallyEntries(matched, tallyFilter.sort, selectedCurrency);
-  }, [failedTallies, searchTerms, dateRange, tallyFilterKey, selectedCurrency]);
+    const sorted =
+      tallyFilter.sort === "recent"
+        ? matched
+        : sortTallyEntries(matched, tallyFilter.sort, selectedCurrency);
+    return keepPlaces(
+      sorted,
+      matchedGone.flatMap(({ entry, above, notSent }) =>
+        notSent ? [{ item: entry, above }] : [],
+      ),
+      { keyOf: (entry) => entry.id, timeOf: (entry) => entry.created_at },
+    );
+  }, [failedTallies, matchedGone, searchTerms, dateRange, tallyFilterKey, selectedCurrency]);
   const matchedNotes = useMemo(() => {
     if (directionalFiltering) return [];
     const notes = tallyNotes.notes.map((note) => ({
@@ -1230,6 +1384,7 @@ export default function PersonDetailScreen() {
     entries.length > 0 ||
     preLink.length > 0 ||
     failedTallies.length > 0 ||
+    goneTallies.length > 0 ||
     tallyNotes.notes.length > 0;
   const dateRangeLabel = formatDateRangeLabel(dateRange, locale, calendar);
   const searchResultCount =
@@ -1283,6 +1438,12 @@ export default function PersonDetailScreen() {
   type HistoryItem = FinancialHistoryItem | { kind: "note"; note: TallyNote };
   const historyStamp = (item: FinancialHistoryItem) =>
     item.kind === "marker" ? item.ms : item.entry.created_at;
+  const historyKey = (item: HistoryItem) =>
+    item.kind === "entry"
+      ? item.entry.id
+      : item.kind === "note"
+        ? noteKey(tallyNotes.rowKey(item.note.id))
+        : `m-${item.ms}-${item.currency ?? ""}`;
   const withLocalMarkers = useCallback(
     (list: Entry[], localBoundaries = boundaries): FinancialHistoryItem[] => {
       const items: FinancialHistoryItem[] = [];
@@ -1449,12 +1610,28 @@ export default function PersonDetailScreen() {
             sort,
             selectedCurrency,
           ).map((entry) => ({ kind: "entry" as const, entry }));
-    if (matchedNotes.length === 0) return tallies;
+    const withGone = (items: HistoryItem[]) =>
+      keepPlaces(
+        items,
+        matchedGone.flatMap(({ entry, above, notSent }) =>
+          notSent ? [] : [{ item: { kind: "entry" as const, entry }, above }],
+        ),
+        {
+          keyOf: historyKey,
+          timeOf: (item) =>
+            item.kind === "entry"
+              ? item.entry.created_at
+              : item.kind === "note"
+                ? item.note.createdAt
+                : null,
+        },
+      );
+    if (matchedNotes.length === 0) return withGone(tallies);
     const ascending = sort === "date_asc";
     const notes = matchedNotes
       .map((note) => ({ kind: "note" as const, note }))
       .sort((a, b) => (a.note.createdAt - b.note.createdAt) * (ascending ? 1 : -1));
-    if (sort === "amount_asc" || sort === "amount_desc") return [...tallies, ...notes];
+    if (sort === "amount_asc" || sort === "amount_desc") return withGone([...tallies, ...notes]);
     // Keep the existing settlement chapter order while weaving in the notes.
     const merged: HistoryItem[] = [];
     let index = 0;
@@ -1467,8 +1644,13 @@ export default function PersonDetailScreen() {
         merged.push(notes[index++]);
       merged.push(tally);
     }
-    return merged.concat(notes.slice(index));
-  }, [allHistoryItems, matchedNotes, tallyFilter.sort, selectedCurrency]);
+    return withGone(merged.concat(notes.slice(index)));
+  }, [allHistoryItems, matchedNotes, matchedGone, tallyFilter.sort, selectedCurrency]);
+  onScreen.current = {
+    keys: historyItems.map(historyKey),
+    failedKeys: matchedFailedTallies.map(({ id }) => id),
+    left: leftAfter,
+  };
   // Retain only Android rows already shown in this screen's active chapter.
   // Repeated filtering can reuse native text views; settled/deleted/moved rows
   // leave the authoritative chapter immediately and are never cached snapshots.
@@ -1503,15 +1685,21 @@ export default function PersonDetailScreen() {
       })),
     ];
   }, [historyItems, chapterEntries, reuseTallyRows, tallyRowsLease]);
-  type TallyRowAction =
-    | "open"
-    | "select"
-    | "accept"
-    | "reject"
-    | "cancel"
-    | "requestRemoval"
-    | "approveRemoval"
-    | "declineRemoval";
+  const [drawn, setDrawn] = useState({ scope: layoutKey, rows: FIRST_ROWS });
+  const targetIndex = targetId
+    ? historyItems.findIndex((item) => item.kind === "entry" && item.entry.id === targetId)
+    : -1;
+  const rowLimit = Math.max(drawn.scope === layoutKey ? drawn.rows : FIRST_ROWS, targetIndex + 1);
+  const rowsLeft = ready && renderedHistory.length > rowLimit;
+  useEffect(() => {
+    if (!rowsLeft) return;
+    const step = setTimeout(
+      () => startTransition(() => setDrawn({ scope: layoutKey, rows: rowLimit + MORE_ROWS })),
+      0,
+    );
+    return () => clearTimeout(step);
+  }, [rowsLeft, rowLimit, layoutKey]);
+  type TallyRowAction = "open" | "select";
   const tallyRowActions = useRef({
     lease: tallyRowsLease,
     visible: new Map<string, Entry>(),
@@ -1546,66 +1734,59 @@ export default function PersonDetailScreen() {
     (entry: Entry) => runTallyRowAction("select", entry),
     [runTallyRowAction],
   );
-  const acceptTallyRow = useCallback(
-    (entry: Entry) => runTallyRowAction("accept", entry),
-    [runTallyRowAction],
+  const { run: runTallyAction, stopAsking } = tallyActions;
+  const pressable = useRef({ places, rights });
+  pressable.current = { places, rights };
+  /** Not hidden by a search, and not changed since it was drawn. */
+  const stands = useCallback((entry: Entry, button: RecordButton) => {
+    const { places, rights } = pressable.current;
+    const at = places.get(entry.id);
+    const listed = removalEntries.current.has(entry.id);
+    return (
+      !!at &&
+      (!listed || tallyRowActions.current.visible.has(entry.id)) &&
+      offers(viewOf(at, rights), button)
+    );
+  }, []);
+  /** Every button of every opened tally. */
+  const actOnTally = useCallback(
+    (entry: Entry, button: RecordButton) => {
+      // A tally that is gone has only Undo or Record again, and they know it themselves.
+      const gone = !pressable.current.places.has(entry.id);
+      if (
+        (gone || stands(entry, button)) &&
+        tallyRowsLease.alive &&
+        tallyRowActions.current.lease === tallyRowsLease &&
+        !selectionBusyRef.current &&
+        !selectionContext.current.selecting &&
+        screenIsCurrent()
+      )
+        runTallyAction(entry, button);
+    },
+    [tallyRowsLease, stands, screenIsCurrent, runTallyAction],
   );
-  const rejectTallyRow = useCallback(
-    (entry: Entry) => runTallyRowAction("reject", entry),
-    [runTallyRowAction],
-  );
-  const cancelTallyRow = useCallback(
-    (entry: Entry) => runTallyRowAction("cancel", entry),
-    [runTallyRowAction],
-  );
-  const requestRemovalRow = useCallback(
-    (entry: Entry) => runTallyRowAction("requestRemoval", entry),
-    [runTallyRowAction],
-  );
-  const approveRemovalRow = useCallback(
-    (entry: Entry) => runTallyRowAction("approveRemoval", entry),
-    [runTallyRowAction],
-  );
-  const declineRemovalRow = useCallback(
-    (entry: Entry) => runTallyRowAction("declineRemoval", entry),
-    [runTallyRowAction],
+  const openPhotos = useCallback(
+    (entry: Entry) => {
+      if (!screenIsCurrent()) return;
+      router.push({
+        pathname: "/entry/[id]/attachments",
+        params: {
+          id: entry.id,
+          vaultId: activeVaultId ?? "",
+          scope: entry.tab ? "shared" : "private",
+        },
+      });
+    },
+    [router, activeVaultId, screenIsCurrent],
   );
   // Selection is shared UI; private deletion and mutual removal stay separate commands.
   // Eligibility spans this contact's full history. Search filters only decide
   // which eligible rows Select all toggles; already selected rows stay selected.
   const selecting =
-    selectionScope === flowScope && flowHistory?.scope === flowScope && roleResolved && canDelete;
+    selectionScope === flowScope && ready && roleResolved && canDelete;
   const selectableEntries = useMemo(
-    () =>
-      flowHistory?.scope === flowScope && roleResolved
-        ? displayedEntries.filter((entry) => {
-            if (entry.transfer_id || entry.hawala_id || entry.bill_balance) return false;
-            const period = currencyPeriods.find(
-              (period) =>
-                period.currency === (entry.currency ?? person?.currency ?? selectedCurrency),
-            );
-            return (
-              (canDelete && selectableSharedTally(entry, period)) ||
-              (canDelete &&
-                !entry.tab &&
-                !period?.financialTab &&
-                (!period?.tab || period.tab.closed_at != null) &&
-                period?.person.tab_close_pending !== 1 &&
-                (period?.settlement.lastSettledAtMs == null ||
-                  entryRecordedAt(entry) > period.settlement.lastSettledAtMs))
-            );
-          })
-        : [],
-    [
-      flowHistory?.scope,
-      flowScope,
-      displayedEntries,
-      roleResolved,
-      canDelete,
-      financialTabHistory,
-      settlement.lastSettledAtMs,
-      currencyPeriods,
-    ],
+    () => (ready && roleResolved ? displayedEntries.filter(({ id }) => deletable.has(id)) : []),
+    [ready, roleResolved, displayedEntries, deletable],
   );
   const selectableIds = useMemo(
     () => new Set(selectableEntries.map((entry) => entry.id)),
@@ -1614,41 +1795,21 @@ export default function PersonDetailScreen() {
   const selectedEntries = selecting
     ? selectableEntries.filter((entry) => selectedEntryIds.has(entry.id))
     : [];
-  const selectedPrivateEntries = selectedEntries.filter((entry) => !entry.tab);
+  // Some can be deleted here, for the others the other side is asked.
+  const selectedDeletable = selectedEntries.filter(({ id }) => deletable.get(id) === "delete");
   const removalEntrySnapshot = useMemo(
     () => new Map(displayedEntries.map((entry) => [entry.id, entry])),
     [displayedEntries],
   );
   const removalEntries = useRef(removalEntrySnapshot);
   removalEntries.current = removalEntrySnapshot;
-  function removalAllowed(entry: Entry, action: RemovalAction): boolean {
-    const period = currencyPeriods.find(
-      (value) => value.currency === (entry.currency ?? person?.currency ?? selectedCurrency),
-    );
-    const tab = entry.tab;
-    if (
-      !canResolveRemoval(action) ||
-      !tab ||
-      !selectableSharedTally(entry, period) ||
-      tab.kind !== "entry" ||
-      tab.status !== "accepted" ||
-      tab.recording_mode_known === 0 ||
-      isNotificationOnlyMode(
-        tab.recording_mode ?? period?.financialTab?.recording_mode ?? period?.tab?.recording_mode,
-      )
-    )
-      return false;
-    return action === "request"
-      ? tab.removal_state !== "pending" && Number.isSafeInteger(tab.rev)
-      : tab.removal_state === "pending" &&
-          tab.removal_request_by === "them" &&
-          !!tab.removal_request_id;
-  }
+  const removalAllowed = (entry: Entry) =>
+    sharedAuthority.current.remove &&
+    deletable.get(entry.id) === "askDelete" &&
+    Number.isSafeInteger(entry.tab?.rev);
   const removalAllowedRef = useRef(removalAllowed);
   removalAllowedRef.current = removalAllowed;
-  const selectedRemovalEntries = selectedEntries.filter((entry) =>
-    removalAllowed(entry, "request"),
-  );
+  const selectedRemovalEntries = selectedEntries.filter(removalAllowed);
   const visibleSelectableEntries = historyItems.flatMap((item) =>
     item.kind === "entry" && selectableIds.has(item.entry.id) ? [item.entry] : [],
   );
@@ -1667,15 +1828,14 @@ export default function PersonDetailScreen() {
     selectionContext.current.selecting = false;
     setSelectionScope(null);
     setSelectedEntryIds(new Set());
-    setConfirmSelectionDelete(false);
     removalConfirmationRef.current = null;
     setRemovalConfirmation(null);
-  }, []);
+    stopAsking();
+  }, [stopAsking]);
   useEffect(() => {
     if (!selecting) {
       setSelectionScope(null);
       setSelectedEntryIds((before) => (before.size ? new Set() : before));
-      setConfirmSelectionDelete(false);
       return;
     }
     setSelectedEntryIds((before) => {
@@ -1693,15 +1853,15 @@ export default function PersonDetailScreen() {
         selectionContext.current.selecting = false;
         setSelectionScope(null);
         setSelectedEntryIds(new Set());
-        setConfirmSelectionDelete(false);
         selectionConfirmationVersion.current++;
         setDateSheetVisible(false);
+        setSendSheet(null);
         setSheetFor(null);
         removalConfirmationRef.current = null;
         setRemovalConfirmation(null);
         dismissSearchKeyboard();
       };
-    }, [dismissSearchKeyboard]),
+    }, [dismissSearchKeyboard, flowScope]),
   );
   const visibleRemovalConfirmation =
     removalConfirmation && removalIsCurrent(removalConfirmation) ? removalConfirmation : null;
@@ -1714,7 +1874,6 @@ export default function PersonDetailScreen() {
     removalConfirmation,
     flowScope,
     filterEpoch,
-    canAmendShared,
     canDelete,
     roleResolved,
     removalIdentity.current,
@@ -1739,21 +1898,20 @@ export default function PersonDetailScreen() {
   const tallyInteractionEnabled =
     loaded &&
     person?.id === id &&
-    flowHistory?.scope === flowScope &&
+    ready &&
     !selectionBusy &&
     !sheetFor &&
-    !confirmDeleteFor &&
+    !tallyActions.asking &&
+    !signingIn &&
     !dateSheetVisible &&
     !askLangVisible &&
     !exportSheetVisible &&
+    !sendSheet &&
     !inviteVisible &&
     !linkedSheetVisible &&
-    !linkCurrencyVisible &&
-    !confirmRegenerate &&
     !confirmUnlink &&
     !confirmSettle &&
     !showSettledListPrompt &&
-    !confirmSelectionDelete &&
     !visibleRemovalConfirmation;
   const tallyDirectionEnabled = tallyInteractionEnabled && !selecting;
   const tallyInteraction = useRef({
@@ -1867,25 +2025,29 @@ export default function PersonDetailScreen() {
     historyItems.flatMap((item) => (item.kind === "entry" ? [item.entry.id] : [])),
   );
   const canSettleWithRole = (period: CurrencyPeriod) =>
-    (period.financialTab ? canAmendShared : canAmend) && canSettlePeriod(period);
+    canAmend && canSettlePeriod(period);
   const settleablePeriods = currencyPeriods.filter(canSettleWithRole);
-  const canSettle = settleablePeriods.length > 0;
+  // While a deletion can still be undone, this is not the moment to close the account.
+  const canSettle = settleablePeriods.length > 0 && goneTallies.length === 0;
   const settlementTarget = currencyPeriods.find(
     (period) => period.currency === (settleCurrency ?? person?.currency ?? selectedCurrency),
   );
 
+  // The question stays while it is written, and then asks the second one in its place.
   async function onSettle() {
-    setConfirmSettle(false);
+    if (settlingRef.current) return;
     if (
       !person ||
-      settlingRef.current ||
       !screenIsCurrent() ||
       !settlementTarget ||
       !canSettleWithRole(settlementTarget)
-    )
+    ) {
+      setConfirmSettle(false);
       return;
+    }
     const target = settlementTarget;
     settlingRef.current = true;
+    setSettling(true);
     try {
       // Both paths recheck the balance under their authoritative transaction.
       // Shared boundaries use sequence; private boundaries use recording time.
@@ -1938,8 +2100,13 @@ export default function PersonDetailScreen() {
           ]);
           return !!updated && isSettledCustomer(updated) && !parseCustomerIds(pins).has(id);
         }).catch(() => false);
-        if (showChoice && screenIsCurrent()) setSettledListPrompt(flowScope);
+        if (showChoice && screenIsCurrent()) {
+          settledPromptAt.current = Date.now();
+          setSettledListPrompt(flowScope);
+          setConfirmSettle(false);
+        }
       }
+      setConfirmSettle(false);
       await load();
     } catch (err) {
       if (err instanceof TabApiError || err instanceof TabInputError) {
@@ -1973,6 +2140,10 @@ export default function PersonDetailScreen() {
       }
     } finally {
       settlingRef.current = false;
+      if (loadMounted.current) {
+        setSettling(false);
+        setConfirmSettle(false);
+      }
     }
   }
 
@@ -1980,6 +2151,8 @@ export default function PersonDetailScreen() {
     const vault = getActiveVaultIdSyncMaybe();
     const account = getAccountIdSync();
     if (!vault || !screenIsCurrent() || settledListSaving.current) return;
+    // The second tap of a double tap on the first question is not an answer to this one.
+    if (showSettledListPrompt && Date.now() - settledPromptAt.current < DESTRUCTIVE_ARM_MS) return;
     settledListSaving.current = true;
     setSettledListPrompt(null);
     try {
@@ -2014,7 +2187,7 @@ export default function PersonDetailScreen() {
   const sendPing = async (lang?: LocaleCode) => {
     if (!person || !screenIsCurrent() || pingBusyRef.current || (lang == null && askLangVisible))
       return;
-    if (currencyPeriods.length === 0 || person.id !== id || flowHistory?.scope !== flowScope) return;
+    if (currencyPeriods.length === 0 || person.id !== id || !ready) return;
     const vault = getActiveVaultIdSyncMaybe();
     if (!vault) return;
     const account = getAccountIdSync();
@@ -2099,6 +2272,8 @@ export default function PersonDetailScreen() {
       const messageTemplate = preferences.messages[messageLanguage];
       let approvedMedia: ApprovedBillMedia | undefined;
       const editMessage = async (initialMessage: string) => {
+        const leaving = pingSheetGoneAt.current - Date.now();
+        if (leaving > 0) await new Promise((resolve) => setTimeout(resolve, leaving));
         if (!current()) return null;
         const message = await new Promise<string | null>((resolve) => {
           const abort = () => resolve(null);
@@ -2208,8 +2383,8 @@ export default function PersonDetailScreen() {
       !loadFailed &&
       person?.id === id &&
       entries.length > 0 &&
-      flowHistory?.scope === flowScope,
-    busy: pinging || askLangVisible,
+      ready,
+    busy: pinging || askLangVisible || !!sendSheet,
     onStart: () => {
       if (pingBusyRef.current || askLangVisible) return;
       setPingNudge(false);
@@ -2222,11 +2397,14 @@ export default function PersonDetailScreen() {
   // must not wait on state.
   const latestLink = useRef<TabLink | null>(null);
   const latestLinks = useRef<{ scope: string; links: TabLink[] }>({ scope: "", links: [] });
+  const detailsRef = useRef(details);
+  detailsRef.current = details;
+  const { show: showNotes } = tallyNotes;
 
   // Returns the contact's latest tab link — open OR closed — so the focus
   // effect and the pull listener can ask for a sync and mark the tab's
   // notices seen without waiting on state; every other caller ignores it.
-  const load = useCallback(async (): Promise<TabLink | null> => {
+  const readPage = useCallback(async (): Promise<TabLink | null> => {
     const generation = ++loadGeneration.current;
     const account = getAccountIdSync(),
       vault = getActiveVaultIdSyncMaybe();
@@ -2262,10 +2440,12 @@ export default function PersonDetailScreen() {
         before,
         refused,
         sharedMarkers,
+        relationshipId,
         periods,
         writableCurrencies,
         note,
         hiddenSettled,
+        enabled,
       } = await applyEventMutex.runExclusive(async () => {
         const [allPerson, list, s, enabledCurrencies, openLinks, note, hiddenRaw] = await Promise.all([
           getPerson(id, currency, { allCurrencies: true }),
@@ -2367,6 +2547,9 @@ export default function PersonDetailScreen() {
           before: details.flatMap((detail) => detail.before),
           refused: details.flatMap((detail) => detail.refused),
           sharedMarkers: primary?.sharedSettlements ?? [],
+          // A link can outlive the customer's last tally.
+          relationshipId: list[0]?.relationship_id ?? primary?.tab?.relationship_id ??
+            (allPerson && vault ? await getActiveRelationshipIdForPerson(id) : null),
           periods: details,
           writableCurrencies: enabledCurrencies.filter((code) => {
             const tab =
@@ -2376,35 +2559,70 @@ export default function PersonDetailScreen() {
           }),
           note,
           hiddenSettled: parseCustomerIds(hiddenRaw).has(id),
+          enabled: enabledCurrencies,
         };
       });
       if (!current()) return null;
-      const pendingSetup =
+      // What hangs on the tallies, who wrote them, the notes and what I may do: all of
+      // it is on the screen in the same moment as the tallies, never one after another.
+      const visitScope = `${account ?? "local"}:${vault ?? "none"}:${id}`;
+      const [pendingSetup, readDetails, notes] = await Promise.all([
         account && p && !periods.some(({ tab }) => tab && tab.closed_at == null)
-          ? await getPendingContactGroupSettings(id).catch(() => null)
-          : null;
+          ? getPendingContactGroupSettings(id).catch(() => null)
+          : null,
+        vault && p
+          ? readCustomerDetails({
+              scope: visitScope,
+              vaultId: vault,
+              personId: id,
+              accountId: account,
+              entries: [...list, ...before],
+              links: periods.flatMap(periodLinks),
+              previous: detailsRef.current,
+            })
+          : null,
+        vault && p ? listTallyNotes(vault, id).catch(() => null) : null,
+        vault && p
+          ? prepareCustomerCredit(
+              id,
+              vault,
+              periods.map((period) => period.currency),
+            )
+          : null,
+      ]);
       if (!current()) return null;
+      const flows = new Map(
+        periods.map((period) => [period.currency, summarizeCurrencyTallyFlows(period)]),
+      );
       setUnfinishedSetup(pendingSetup ? { scope, requestId: pendingSetup.requestId } : null);
-      setFlowHistory({
-        scope,
-        summaries: new Map(
-          periods.map((period) => [period.currency, summarizeCurrencyTallyFlows(period)]),
-        ),
-      });
+      setFlowHistory({ scope, summaries: flows });
       setPerson(p);
+      setDetails(readDetails);
+      if (notes) showNotes(visitScope, notes);
       setSettledListPreference({ scope, hidden: hiddenSettled });
       setCustomerNote({ scope, value: note });
       setCurrencyPeriods(periods);
-      setEntryCurrencies({ scope, codes: writableCurrencies });
+      setEntryCurrencies({ scope, codes: writableCurrencies, enabled });
       setEntries(list);
-      // Reveal a newly saved tally even if the previous filter would hide it.
-      const savedId = focused.current ? takeSavedEntry(id) : null;
-      if (savedId) {
+      setLinkRelation(relationshipId);
+      // Reveal a newly saved tally even if the previous filter would hide it. It is
+      // drawn open, with Edit and Delete under it: this is when a mistake is noticed.
+      // The page can load while the form still covers it, and is ready when it leaves.
+      const savedScope = vault ? { accountId: account, vaultId: vault } : undefined;
+      const saved = peekSavedEntry(id, savedScope);
+      const written = saved && list.find((entry) => entry.id === saved);
+      if (saved && written) {
+        setSavedCard({ scope, id: saved, currency: written.currency ?? currency });
         if (searchingRef.current) {
           setSearchQuery("");
           setDateRange(null);
           setTallyView({ scope, filter: DEFAULT_TALLY_LIST_FILTER });
         }
+        setOpened({ scope, id: saved, key: saved, show: false });
+        setPingNudge(!written.tab);
+      }
+      const savedId = focused.current ? takeSavedEntry(id, savedScope) : null;
+      if (savedId) {
         // Only an actual save can seed the offer. A slow first sync can
         // finish on this screen, but a later visit must not bring it back.
         const shared = savedSharedTally(savedId, list, periods);
@@ -2413,7 +2631,6 @@ export default function PersonDetailScreen() {
             ? { scope, entryId: savedId, link: shared, expires: Date.now() + 120_000 }
             : null,
         );
-        setPingNudge(!list.find((entry) => entry.id === savedId)?.tab);
       }
       if (epoch === reviewEpoch.current && focused.current && AppState.currentState === "active") {
         const { snapshot, changes } = compareTallyReviews(reviewSnapshot.current, list);
@@ -2476,18 +2693,68 @@ export default function PersonDetailScreen() {
         ],
       };
       setPreLink(before);
-      setFailedTallies(refused);
+      setRefusedTallies(refused);
       setLoadFailed(false);
+      if (p && readDetails)
+        rememberVisit(scope, p, {
+          person: p,
+          entries: list,
+          self: s,
+          settlement: settle,
+          boundaries: bounds,
+          sharedSettlements: sharedMarkers,
+          periods,
+          writable: writableCurrencies,
+          enabled,
+          flows,
+          tab: tl,
+          before,
+          refused,
+          note,
+          notes,
+          hiddenSettled,
+          pendingSetup: pendingSetup?.requestId ?? null,
+          details: readDetails,
+        } satisfies CustomerPage);
       return tl;
     } catch (err) {
       if (!current()) return null;
       console.warn("[person] load failed", err);
+      // The committed tally cannot be written again. Never offer the stale
+      // balance and Add buttons if even the local read failed.
+      if (vault && peekSavedEntry(id, { accountId: account, vaultId: vault })) setPerson(null);
       setLoadFailed(true);
       return null;
     } finally {
       if (current()) setLoaded(true);
     }
-  }, [id, selectedCurrency]);
+  }, [id, selectedCurrency, showNotes]);
+
+  const latestRead = useRef<Promise<TabLink | null> | null>(null);
+  const load = useCallback(() => {
+    latestRead.current = readPage();
+    return latestRead.current;
+  }, [readPage]);
+  const loadLatest = useCallback(async () => {
+    // A coalesced ledger event or tab pull may supersede a save or deletion.
+    let reading = load();
+    await reading;
+    while (loadMounted.current && latestRead.current && latestRead.current !== reading) {
+      reading = latestRead.current;
+      await reading;
+    }
+    if (!loadMounted.current) return;
+    await new Promise<void>((done) => {
+      const ticket = ++nextCommit.current;
+      waitingForPage.current.set(ticket, done);
+      setCommit(ticket);
+    });
+  }, [load]);
+  useEffect(() => {
+    if (!id || !activeVaultId) return;
+    const scope = { accountId: customerAccount, vaultId: activeVaultId };
+    return onCustomerSaved(id, scope, loadLatest);
+  }, [id, activeVaultId, customerAccount, loadLatest]);
 
   const focused = useRef(false);
   const dueReady =
@@ -2546,9 +2813,14 @@ export default function PersonDetailScreen() {
   // foreground and the fallback loop). Only HERE — not on every load(): a pull
   // fires onTabApplied, which calls load(), and a sync request in load()
   // would make that a loop.
+  const seenBefore = useRef(false);
+  const { leave: leaveGone } = tallyActions;
   useFocusEffect(
     useCallback(() => {
       focused.current = true;
+      // Seen again: what was deleted then has left, unless it can still be undone.
+      if (seenBefore.current) leaveGone();
+      seenBefore.current = true;
       reviewEpoch.current++;
       reviewSnapshot.current = null;
       setReviewHighlights(new Map());
@@ -2602,74 +2874,33 @@ export default function PersonDetailScreen() {
         cancelPing();
         app.remove();
       };
-    }, [load, seen, cancelPing]),
+    }, [load, seen, cancelPing, leaveGone]),
   );
 
   // Live refresh: re-load when a sync applies events for the active vault, so a
   // remote entry/payment for this person appears without navigating away/back.
   useLedgerRefresh(getActiveVaultIdSyncMaybe(), load);
 
-  async function deleteSelectedTallies() {
-    setConfirmSelectionDelete(false);
-    if (selectionBusyRef.current || !selecting || !selectedPrivateEntries.length) return;
-    const targets = selectedPrivateEntries.map((entry) => entry.id);
-    const capturedAccountId = getAccountIdSync();
-    const capturedVaultId = getActiveVaultIdSyncMaybe();
-    if (!capturedVaultId) return;
-    const capturedScope = flowScope;
-    const stillCurrent = () =>
-      selectionContext.current.selecting &&
-      selectionContext.current.scope === capturedScope &&
-      getAccountIdSync() === capturedAccountId &&
-      getActiveVaultIdSyncMaybe() === capturedVaultId;
-    selectionBusyRef.current = true;
-    setSelectionBusy(true);
-    const deleted = new Set<string>();
-    let pendingCreditChanges = 0;
-    try {
-      for (const entryId of targets) {
-        if (!stillCurrent()) break;
-        if (
-          !selectionContext.current.eligible.has(entryId) ||
-          removalEntries.current.get(entryId)?.tab
-        )
-          continue;
-        try {
-          await softDeleteEntry(entryId, {
-            vaultId: capturedVaultId,
-            accountId: capturedAccountId,
-          });
-          deleted.add(entryId);
-        } catch (err) {
-          if (err instanceof Error && err.name === "CreditMutationAdmissionError") {
-            if ((err as Error & { status: string }).status === "pending") pendingCreditChanges++;
-            continue;
-          }
-          console.warn("[person] bulk softDeleteEntry failed", err);
-          // Stop on a policy change; an authoritative write guard remains the
-          // final check if permissions or settlement changed during the batch.
-          if (err instanceof SettledChapterError || err instanceof RoleGateRejectionError) break;
-        }
-      }
-      if (!stillCurrent()) return;
-      setSelectedEntryIds(
-        (before) => new Set([...before].filter((entryId) => !deleted.has(entryId))),
-      );
-      if (deleted.size === targets.length) {
-        if (selectedEntries.length === deleted.size) setSelectionScope(null);
-        toast.push(t("selection.talliesDeleted", { count: deleted.size }), "success");
-      } else if (pendingCreditChanges === targets.length - deleted.size)
-        toast.push(t("credit.pendingChange"), "info");
-      else
-        toast.push(
-          t("selection.partialFailure", { count: targets.length - deleted.size }),
-          "error",
-        );
-      await load();
-    } finally {
-      selectionBusyRef.current = false;
-      setSelectionBusy(false);
-    }
+  function deleteSelectedTallies() {
+    if (selectionBusyRef.current || !searchIsCurrent() || !selecting) return;
+    const chosen = selectedDeletable.flatMap((entry) => places.get(entry.id) ?? []);
+    if (!chosen.length) return;
+    dismissSearchKeyboard();
+    const version = selectionConfirmationVersion.current;
+    tallyActions.deleteMany(chosen, selectedEntries.length - chosen.length, {
+      valid: () =>
+        selectionContext.current.selecting && version === selectionConfirmationVersion.current,
+      start: () => {
+        selectionBusyRef.current = true;
+        setSelectionBusy(true);
+      },
+      end: (deleted) => {
+        selectionBusyRef.current = false;
+        setSelectionBusy(false);
+        setSelectedEntryIds((before) => new Set([...before].filter((id) => !deleted.has(id))));
+        if (deleted.size === selectedEntries.length) setSelectionScope(null);
+      },
+    });
   }
 
   // The tab's own refresh channel: upsertTabFromWire fires this after a pull
@@ -2710,16 +2941,13 @@ export default function PersonDetailScreen() {
 
   // D11: rotating B's link is the only remedy for a forwarded invite. The
   // new URL is what gets shared next, using the same invitation dialog.
-  async function onRegenerate() {
-    setConfirmRegenerate(false);
-    if (!managementLink || managementDeclined || !screenIsCurrent()) return;
+  async function onRegenerate(link: TabLink) {
+    if (!screenIsCurrent()) return;
     try {
-      await regenerateInviteLink(managementLink);
+      await regenerateInviteLink(link);
       if (!screenIsCurrent()) return;
       await load();
-      setTimeout(() => {
-        if (screenIsCurrent()) setInviteVisible(true);
-      }, 220);
+      if (screenIsCurrent()) shareInvitation(link);
     } catch (err) {
       console.warn("[person] regenerateInviteLink failed", err);
       toast.push(
@@ -2734,36 +2962,120 @@ export default function PersonDetailScreen() {
     }
   }
 
-  function askToUnlink(target: TabLink | null, invitation: boolean, pendingId?: string) {
+  function shareInvitation(link: TabLink) {
+    setManagementCurrency(link.currency);
+    setInviteVisible(true);
+  }
+
+  function linkDescription(link: TabLink | null): string {
+    if (sharedAccountLinkStatus(link, invitationNow) === "declined") return t("tab.chip.declined");
+    if (link?.recording_mode_known === 0) return t("tab.recordingMode.unknown");
+    return t("tab.recordingMode.fixed", {
+      mode: t(
+        link?.recording_mode === "notify_one_way"
+          ? "tab.recordingMode.oneWayFixed"
+          : link?.recording_mode === "notify"
+            ? "tab.recordingMode.notify"
+            : "tab.recordingMode.review",
+      ),
+    });
+  }
+
+  /** What can be done with one shared account. */
+  function linkActions(link: TabLink | null): SheetAction[] {
+    if (!link || !person) return [];
+    const status = sharedAccountLinkStatus(link, invitationNow);
+    const currencies = linkedCurrencies(link).map(getCurrencyLabel).join(" · ");
+    const mine = link.role === "a" && status !== "declined";
+    const invitation = canCancelInvitation(link);
+    const unlink = invitation ? editText("takeBackInvite") : t("tab.unlink");
+    return [
+      ...(mine && status !== "expired" && link.invite_url
+        ? [
+            {
+              label: t("tab.share.again"),
+              icon: "share-outline" as const,
+              onPress: () => shareInvitation(link),
+            },
+          ]
+        : []),
+      ...(mine
+        ? [
+            {
+              label: t("tab.regenerate"),
+              icon: "refresh-outline" as const,
+              step: {
+                title: t("tab.regenerate.title"),
+                description: `${currencies} · ${t("tab.regenerate.body", { name: person.name })}`,
+                actions: [
+                  {
+                    label: t("tab.regenerate.ok"),
+                    icon: "refresh-outline" as const,
+                    onPress: () => void onRegenerate(link),
+                  },
+                ],
+              },
+            },
+          ]
+        : []),
+      {
+        label: unlink,
+        icon: invitation ? "lock-closed-outline" : "unlink-outline",
+        destructive: !invitation,
+        step: {
+          title: t(invitation ? "tab.invite.cancel" : "tab.unlink.title", { name: person.name }),
+          description: `${currencies} · ${t(unlinkBody(link, invitation))}`,
+          actions: [
+            {
+              label: unlink,
+              icon: invitation ? "lock-closed-outline" : "unlink-outline",
+              destructive: !invitation,
+              onPress: () => askToUnlink(link, invitation, undefined, false),
+            },
+          ],
+        },
+      },
+    ];
+  }
+
+  const unlinkBody = (link: TabLink | null | undefined, invitation: boolean) =>
+    invitation
+      ? ("tab.invite.cancelBody" as const)
+      : link?.group_id
+        ? ("tab.group.unlinkBody" as const)
+        : ("tab.unlink.body" as const);
+
+  /** `question`: not for the sheet that has asked already, in its own step. */
+  function askToUnlink(
+    target: TabLink | null,
+    invitation: boolean,
+    pendingId?: string,
+    question = true,
+  ) {
     if (
       (!target && (!invitation || !pendingId || unfinishedInvite?.requestId !== pendingId)) ||
       !screenIsCurrent() ||
-      !canAmendShared ||
+      !canAmend ||
       selectionBusyRef.current ||
       selectionContext.current.selecting ||
       unlinking.current
     )
       return;
-    setUnlinkRequest({
-      open: true,
+    const request = {
+      open: question,
       target,
       pendingId,
       invitation,
       currencies: target ? linkedCurrencies(target).map(getCurrencyLabel).join(" · ") : "",
       scope: flowScope,
-    });
+    };
+    if (question) setUnlinkRequest(request);
+    else void onUnlink(request);
   }
 
-  async function onUnlink() {
-    if (
-      !unlinkRequest ||
-      !confirmUnlink ||
-      unlinking.current ||
-      !screenIsCurrent() ||
-      !canAmendShared
-    )
-      return;
-    const { target, invitation, pendingId } = unlinkRequest;
+  async function onUnlink(request = confirmUnlink ? unlinkRequest : null) {
+    if (!request || unlinking.current || !screenIsCurrent() || !canAmend) return;
+    const { target, invitation, pendingId } = request;
     if (!target && !pendingId) return;
     // Keep the confirmation over the entry buttons until the private ledger
     // has reloaded. A tally sent during cancellation could reach a closed tab.
@@ -2779,7 +3091,7 @@ export default function PersonDetailScreen() {
       setManagementCurrency(null);
       await load();
       if (changed && screenIsCurrent()) {
-        toast.push(t(invitation ? "tab.invite.cancelled" : "tab.unlinked"), "success");
+        toast.push(invitation ? editText("inviteTaken") : t("tab.unlinked"), "success");
       }
     } catch (err) {
       if (!screenIsCurrent()) return;
@@ -2804,8 +3116,8 @@ export default function PersonDetailScreen() {
     }
   }
 
-  // Only pending tallies can be reviewed; the first decision is final.
-  async function reviewLinkFor(entry: Entry): Promise<TabLink | null> {
+  /** The shared account a tally stands in, read again right before it is changed. */
+  async function linkFor(entry: Entry): Promise<TabLink | null> {
     if (!entry.tab || !screenIsCurrent()) return null;
     const period = currencyPeriods.find(
       (period) => period.currency === (entry.currency ?? person?.currency ?? selectedCurrency),
@@ -2824,37 +3136,22 @@ export default function PersonDetailScreen() {
     return target;
   }
 
-  async function onAccept(entry: Entry) {
-    try {
-      const target = await reviewLinkFor(entry);
-      if (!target || !sharedAuthority.current.amend) return;
-      await acceptEntry(target, entry.id);
-      if (!screenIsCurrent()) return;
-      // This queues an optimistic review. The live comparison announces it
-      // only once the server confirms the decision.
-      await load();
-    } catch (err) {
-      console.warn("[person] acceptEntry failed", err);
-      toast.push(tabErrorMessage(err), "error");
+  /** Scrolls to a tally of this page and opens it, wherever it is folded away. */
+  function showTally(tallyId: string) {
+    if (!screenIsCurrent() || !entries.some((entry) => entry.id === tallyId)) return;
+    if (!historyItems.some((item) => item.kind === "entry" && item.entry.id === tallyId)) {
+      setSearchQuery("");
+      setDateRange(null);
+      setTallyView({ scope: flowScope, filter: DEFAULT_TALLY_LIST_FILTER });
+      setHistoryDisclosure({ key: layoutKey, expanded: true });
     }
-  }
-
-  async function onReject(entry: Entry) {
-    try {
-      const target = await reviewLinkFor(entry);
-      if (!target || !sharedAuthority.current.amend) return;
-      await disputeEntry(target, entry.id, "");
-      if (!screenIsCurrent()) return;
-      await load();
-    } catch (err) {
-      toast.push(tabErrorMessage(err), "error");
-    }
+    setOpened({ scope: flowScope, id: tallyId, key: `${tallyId}:${Date.now()}`, show: true });
   }
 
   function removalIsCurrent(confirmation: RemovalConfirmation): boolean {
     return (
       screenIsCurrent() &&
-      canResolveRemoval(confirmation.action) &&
+      sharedAuthority.current.remove &&
       AppState.currentState === "active" &&
       confirmation.scope === flowScope &&
       confirmation.epoch === filterOwnership.current.epoch &&
@@ -2862,26 +3159,23 @@ export default function PersonDetailScreen() {
     );
   }
 
-  function askRemoval(action: RemovalAction, rows: Entry[]) {
-    if (selectionBusyRef.current || !screenIsCurrent() || !canResolveRemoval(action)) return;
+  /** Several at once. One alone is asked from its own row. */
+  function askRemoval(rows: Entry[]) {
+    if (selectionBusyRef.current || !screenIsCurrent()) return;
     const targets: RemovalTarget[] = [];
     for (const row of rows) {
       const entry = removalEntries.current.get(row.id);
-      if (!entry || !removalAllowedRef.current(entry, action)) continue;
+      if (!entry || !removalAllowedRef.current(entry)) continue;
       const key = `${flowScope}:${entry.tab!.tab_id}:${entry.id}:${entry.tab!.rev}`;
-      let requestId = entry.tab!.removal_request_id;
-      if (action === "request") {
-        requestId = removalRequests.current.get(key) ?? Crypto.randomUUID();
-        removalRequests.current.set(key, requestId);
-      }
-      if (requestId) targets.push({ entry, requestId, rev: entry.tab!.rev });
+      const requestId = removalRequests.current.get(key) ?? Crypto.randomUUID();
+      removalRequests.current.set(key, requestId);
+      targets.push({ entry, requestId, rev: entry.tab!.rev });
     }
     if (!targets.length) return;
     const confirmation = {
       scope: flowScope,
       epoch: filterOwnership.current.epoch,
       identity: removalIdentity.current,
-      action,
       targets,
     };
     dismissSearchKeyboard();
@@ -2902,46 +3196,31 @@ export default function PersonDetailScreen() {
     selectionBusyRef.current = true;
     setSelectionBusy(true);
     const completed = new Set<string>();
-    let failure: unknown;
     try {
       for (const target of confirmation.targets) {
         if (!removalIsCurrent(confirmation)) break;
         const fresh = removalEntries.current.get(target.entry.id);
         if (
           !fresh ||
-          !removalAllowedRef.current(fresh, confirmation.action) ||
+          !removalAllowedRef.current(fresh) ||
           fresh.tab?.tab_id !== target.entry.tab?.tab_id ||
-          (confirmation.action === "request"
-            ? fresh.tab?.rev !== target.rev
-            : fresh.tab?.removal_request_id !== target.requestId)
+          fresh.tab?.rev !== target.rev
         )
           continue;
         try {
-          const link = await reviewLinkFor(fresh);
+          const link = await linkFor(fresh);
           if (!link || !removalIsCurrent(confirmation)) break;
           const latest = removalEntries.current.get(fresh.id);
-          if (
-            !latest ||
-            !removalAllowedRef.current(latest, confirmation.action) ||
-            (confirmation.action === "request"
-              ? latest.tab?.rev !== target.rev
-              : latest.tab?.removal_request_id !== target.requestId)
-          )
+          if (!latest || !removalAllowedRef.current(latest) || latest.tab?.rev !== target.rev)
             continue;
-          await changeTallyRemoval(
-            link,
-            fresh.id,
-            confirmation.action,
-            target.requestId,
-            confirmation.action === "request" ? target.rev : undefined,
-          );
+          await changeTallyRemoval(link, fresh.id, "request", target.requestId, target.rev);
           removalRequests.current.delete(
             `${confirmation.scope}:${fresh.tab?.tab_id}:${fresh.id}:${target.rev}`,
           );
           completed.add(fresh.id);
         } catch (error) {
-          failure = error;
-          // Preserve the request UUID and revision for a deliberate retry.
+          // The request UUID and revision stay, for asking once more.
+          console.warn("[person] asking to delete failed", error);
         }
       }
       if (!removalIsCurrent(confirmation)) return;
@@ -2949,16 +3228,7 @@ export default function PersonDetailScreen() {
       if (completed.size === confirmation.targets.length) {
         if (selectionContext.current.selecting && completed.size === selectedEntries.length)
           setSelectionScope(null);
-        toast.push(
-          t(
-            confirmation.action === "request"
-              ? "tab.removal.sent"
-              : confirmation.action === "approve"
-                ? "tab.removal.approved"
-                : "tab.removal.declined",
-          ),
-          "success",
-        );
+        toast.push(t("tab.removal.sent"), "success");
       } else {
         toast.push(
           completed.size
@@ -2966,12 +3236,7 @@ export default function PersonDetailScreen() {
                 count: completed.size,
                 total: confirmation.targets.length,
               })
-            : confirmation.targets.length === 1 &&
-                confirmation.action === "approve" &&
-                failure instanceof TabApiError &&
-                failure.code === "credit_limit_exceeded"
-              ? tabErrorMessage(failure)
-              : t("tab.removal.failed"),
+            : t("tab.removal.failed"),
           "error",
         );
       }
@@ -2982,117 +3247,41 @@ export default function PersonDetailScreen() {
     }
   }
 
-  // Inline withdrawal of a pending tally; reviewed rows are immutable.
-  async function onVoid(target: Entry) {
-    if (
-      target.tab?.by !== "me" ||
-      (target.tab.status !== "pending" &&
-        !(target.tab.status === "recorded" && target.tab.kind === "entry")) ||
-      target.tab.voided
-    )
-      return;
-    try {
-      const reviewLink = await reviewLinkFor(target);
-      if (!reviewLink) return;
-      if (
-        target.tab.status === "recorded" &&
-        (await listTabSettlements(reviewLink.tab_id)).some(
-          (s) => s.through_seq >= (target.tab?.seq ?? 0),
-        )
-      )
-        return;
-      if (!screenIsCurrent() || !sharedAuthority.current.remove) return;
-      await voidEntry(reviewLink, target.id);
-      if (!screenIsCurrent()) return;
-      toast.push(t("tab.voided"), "success");
-      await load();
-    } catch (err) {
-      console.warn("[person] voidEntry failed", err);
-      toast.push(tabErrorMessage(err), "error");
-    }
-  }
-
-  // One existing menu serves local edits and explicitly requested shared removals.
-  const sheetActions = (() => {
-    const target = sheetFor;
-    if (!target || target.transfer_id || target.hawala_id || target.bill_balance) return [];
-    const meta = target.tab;
-    if (!meta) {
+  // Holding a tally shows the same buttons once more, and Select. Nothing is only here.
+  const sheetPlace = sheetFor ? places.get(sheetFor.id) : undefined;
+  const sheetView = sheetPlace ? viewOf(sheetPlace, rights) : null;
+  const sheetActions = [
+    ...(sheetPlace && sheetView
+      ? sheetView.pills
+        ? [{ action: "accept" } as const, { action: "reject" } as const]
+        : [sheetView.start, sheetView.end]
+      : []
+    ).flatMap((button) => {
+      if (!button || !sheetPlace) return [];
+      const { label, icon, red } = recordBarButton(button, () => {});
       return [
-        ...(selectableIds.has(target.id)
-          ? [
-              {
-                label: t("selection.start"),
-                icon: "checkmark-circle-outline" as const,
-                onPress: () => startSelection(target),
-              },
-            ]
-          : []),
-        ...(canAmend
-          ? [
-              {
-                label: t("person.sheet.edit"),
-                icon: "create-outline" as const,
-                onPress: () => {
-                  router.push({ pathname: "/entry/[id]/edit", params: { id: target.id } });
-                },
-              },
-            ]
-          : []),
-        ...(canDelete
-          ? [
-              {
-                label: t("person.sheet.delete"),
-                icon: "trash-outline" as const,
-                destructive: true,
-                onPress: () => setConfirmDeleteFor(target),
-              },
-            ]
-          : []),
+        {
+          label,
+          icon,
+          destructive: red,
+          onPress: () => actOnTally(sheetPlace.entry, button),
+        },
       ];
-    }
-    return [
-      ...(selectableIds.has(target.id)
-        ? [
-            {
-              label: t("selection.start"),
-              icon: "checkmark-circle-outline" as const,
-              onPress: () => startSelection(target),
-            },
-          ]
-        : []),
-      ...(removalAllowed(target, "request")
-        ? [
-            {
-              label: t("tab.removal.request"),
-              icon: "trash-outline" as const,
-              onPress: () => askRemoval("request", [target]),
-            },
-          ]
-        : []),
-      ...(removalAllowed(target, "approve")
-        ? [
-            {
-              label: t("tab.removal.approve"),
-              icon: "checkmark-outline" as const,
-              onPress: () => askRemoval("approve", [target]),
-            },
-          ]
-        : []),
-      ...(removalAllowed(target, "decline")
-        ? [
-            {
-              label: t("tab.removal.decline"),
-              icon: "close-outline" as const,
-              onPress: () => askRemoval("decline", [target]),
-            },
-          ]
-        : []),
-    ];
-  })();
+    }),
+    ...(sheetPlace && selectableIds.has(sheetPlace.entry.id)
+      ? [
+          {
+            label: t("selection.start"),
+            icon: "checkmark-circle-outline" as const,
+            onPress: () => startSelection(sheetPlace.entry),
+          },
+        ]
+      : []),
+  ];
 
+  const [firstBalance] = useState(() => !!first.row && balanceStandsAlone(first.row));
   const changingCurrency = flowHistory != null && flowHistory.scope !== flowScope;
-  if (!person || changingCurrency) {
+  if (!person || person.id !== id) {
     // Pre-load: ledger placeholders. Post-load null (stale id, person archived remotely
     // via mesh): say so — and in both cases keep a working back button.
     // The old empty <View /> here was a dead end with no escape on iOS.
@@ -3128,34 +3317,53 @@ export default function PersonDetailScreen() {
   }
 
   const searchIsCurrent = () => !selectionBusyRef.current && screenIsCurrent();
-  const guardedSearchAction = (action: (entry: Entry) => Promise<void>) => async (entry: Entry) => {
-    if (!searchIsCurrent()) return;
-    await action(entry);
-  };
+  const mayChange = canAmend || canDelete;
   tallyRowActions.current.actions = {
     open: (entry) => {
-      if (
-        !entry.transfer_id &&
-        !entry.hawala_id &&
-        !entry.bill_balance &&
-        searchIsCurrent() &&
-        (entry.tab ? canAmendShared || canDelete : canAmend || canDelete)
-      )
-        setSheetFor(entry);
+      const at = places.get(entry.id);
+      if (!at || !searchIsCurrent()) return;
+      const view = viewOf(at, rights);
+      if (view.pills || view.start || view.end || selectableIds.has(entry.id)) setSheetFor(entry);
     },
     select: toggleSelection,
-    accept: guardedSearchAction(onAccept),
-    reject: guardedSearchAction(onReject),
-    cancel: guardedSearchAction(onVoid),
-    requestRemoval: (entry) => {
-      if (searchIsCurrent()) askRemoval("request", [entry]);
+  };
+  const actOnNote = (note: TallyNote, action: NoteAction) => {
+    if (!tallyInteractionEnabled || selecting) return;
+    if (action === "edit") tallyNotes.openEditor(note.id);
+    else tallyNotes.openDelete(note.id);
+  };
+  /** A row of one of the folds, where it stands and how high it is. */
+  const inFold = (key: string, card: string) => ({
+    onLayout: (event: LayoutChangeEvent) => {
+      if (!filterIsCurrent()) return;
+      const { y, height } = event.nativeEvent.layout;
+      entryPositions.current.set(key, { y, height, card });
+      showOpened(key);
     },
-    approveRemoval: (entry) => {
-      if (searchIsCurrent()) askRemoval("approve", [entry]);
-    },
-    declineRemoval: (entry) => {
-      if (searchIsCurrent()) askRemoval("decline", [entry]);
-    },
+  });
+  /** What every row gets, wherever it stands. A row that is gone keeps what it had. */
+  const tallyRow = (entry: Entry) => {
+    const at = places.get(entry.id);
+    const gone = at ? undefined : goneById.get(entry.id);
+    const asks = at && requestOn(entry)?.by === "them";
+    return {
+      entry,
+      facts: at?.facts ?? gone?.facts,
+      rights,
+      settled: at?.settled,
+      account: at?.account ?? stand(entry).account,
+      balanceMinor: asks ? (at.balance?.minor ?? null) : undefined,
+      deleted: gone?.row,
+      notice: at ? tallyActions.noticeFor(entry) : undefined,
+      busyAction: tallyActions.busy.get(entry.id),
+      onAction: actOnTally,
+      onOpened: tallyOpened,
+      isScrolling,
+      vaultId: activeVaultId,
+      selfAccountId: getAccountIdSync(),
+      attribution: known?.attribution.get(entry.id),
+      showFullNote: searchTerms.length > 0,
+    };
   };
   const renderTallyHistory = () => (
     <View
@@ -3173,10 +3381,10 @@ export default function PersonDetailScreen() {
         )
           return;
         entriesCardY.current.set(`${flowScope}:current`, event.nativeEvent.layout.y);
-        revealNotificationTally();
+        revealTally();
       }}
     >
-      {renderedHistory.map(({ item, index, hidden }) => {
+      {renderedHistory.slice(0, rowLimit).map(({ item, index, hidden }) => {
         if (item.kind === "marker") {
           // The ruled-off line, dated — a khata page's visible mark.
           return (
@@ -3194,85 +3402,41 @@ export default function PersonDetailScreen() {
           );
         }
         if (item.kind === "note") {
+          const { note } = item;
+          const key = noteKey(tallyNotes.rowKey(note.id));
           return (
-            <View key={`note-${item.note.id}`}>
+            <View
+              key={key}
+              onLayout={(event) => {
+                const { y, height } = event.nativeEvent.layout;
+                entryPositions.current.set(key, { y, height, card: `${flowScope}:current` });
+                showOpened(key);
+              }}
+            >
               {index > 0 && historyItems[index - 1].kind !== "marker" ? (
                 <View style={styles.divider} />
               ) : null}
               <TallyNoteRow
-                note={item.note}
-                canRemove={canRemoveTallyNote && !selecting}
+                note={note}
+                canEdit={canAddTallyNote && canRemoveTallyNote}
+                canRemove={canRemoveTallyNote}
                 busy={tallyNotes.busy}
-                onOpen={
-                  selecting
-                    ? undefined
-                    : () => {
-                        if (tallyInteractionEnabled) tallyNotes.openDetails(item.note.id);
-                      }
-                }
-                onDelete={() => {
-                  if (tallyInteractionEnabled) tallyNotes.openDelete(item.note.id);
-                }}
+                working={tallyNotes.working === note.id}
+                deleted={tallyNotes.deleted.has(note.id)}
+                selecting={selecting}
+                onAction={actOnNote}
+                onOpened={noteOpened}
+                isScrolling={isScrolling}
               />
             </View>
           );
         }
         const entry = item.entry;
-        // Settled history is READ-ONLY (review fix): editing or
-        // deleting a ruled-off entry would un-zero a closed chapter.
-        // Remote edits can still arrive, but this device won't offer
-        // changes that would un-zero a completed chapter.
-        const period = currencyPeriods.find(
-          (period) => period.currency === (entry.currency ?? person.currency ?? selectedCurrency),
-        );
-        const boundary = period?.settlement.lastSettledAtMs;
-        const inSettledChapter =
-          !entry.tab && boundary != null && entryRecordedAt(entry) <= boundary;
-        const tabSettlements =
-          entry.tab?.tab_id === period?.financialTab?.tab_id
-            ? (period?.sharedSettlements ?? [])
-            : (period?.sharedSettlementsByTab.get(entry.tab?.tab_id ?? "") ?? []);
-        const recordedInSettledChapter =
-          entry.tab?.status === "recorded" &&
-          tabSettlements.some((s) => s.through_seq >= (entry.tab?.seq ?? 0));
-        const entryLink = entry.tab
-          ? [
-              period?.tab,
-              period?.financialTab,
-              ...(period?.sourceLinks ?? []),
-              ...(period?.priorPeriods.map((p) => p.link) ?? []),
-            ].find((link) => link?.tab_id === entry.tab?.tab_id)
-          : null;
-        const canWriteEntry = entryLink
-          ? canWriteSharedTallies(entryLink)
-          : entry.tab?.recording_mode !== "notify_one_way";
         const canSelectEntry = selectableIds.has(entry.id);
-        const canOpenSheet =
-          canSelectEntry ||
-          removalAllowed(entry, "decline") ||
-          (canAmend &&
-            !entry.transfer_id &&
-            !entry.hawala_id &&
-            !entry.bill_balance &&
-            !inSettledChapter &&
-            !entry.tab &&
-            (!period?.tab || period.tab.closed_at != null) &&
-            period?.person.tab_close_pending !== 1);
         if (!hidden) {
           const allowed = new Set<TallyRowAction>();
-          if (canOpenSheet) {
-            if (!selecting) allowed.add("open");
-            if (canSelectEntry) allowed.add("select");
-          }
-          if (removalAllowed(entry, "request")) allowed.add("requestRemoval");
-          if (removalAllowed(entry, "approve")) allowed.add("approveRemoval");
-          if (removalAllowed(entry, "decline")) allowed.add("declineRemoval");
-          if (canAmendShared && entry.tab && canWriteEntry) {
-            allowed.add("accept");
-            allowed.add("reject");
-          }
-          if (canDelete && entry.tab && canWriteEntry && !recordedInSettledChapter)
-            allowed.add("cancel");
+          if (mayChange && !selecting) allowed.add("open");
+          if (canSelectEntry) allowed.add("select");
           tallyRowActions.current.allowed.set(entry.id, allowed);
         }
         return (
@@ -3294,86 +3458,25 @@ export default function PersonDetailScreen() {
                 return;
               const { y, height } = event.nativeEvent.layout;
               entryPositions.current.set(entry.id, { y, height, card: `${flowScope}:current` });
-              revealNotificationTally();
+              showOpened(entry.id);
+              revealTally();
             }}
           >
             {index > 0 && historyItems[index - 1].kind !== "marker" ? (
               <View style={styles.divider} />
             ) : null}
-            {/* Tap-and-hold opens the existing tally actions. A tap toggles
-                the checkbox once selection is active. */}
+            {/* A tap opens the tally in its place, with its buttons. While selecting it
+                toggles the checkbox. */}
             <EntryRow
-              entry={entry}
-              stockVaultId={hidden || selecting || person?.id !== id ? null : activeVaultId}
-              attachment={hidden || selecting ? undefined : attachmentFor(entry)}
-              onLongPress={
-                !hidden && canOpenSheet
-                  ? reuseTallyRows
-                    ? openTallyRow
-                    : (selectedEntry) => {
-                        if (searchIsCurrent()) setSheetFor(selectedEntry);
-                      }
-                  : undefined
-              }
-              selecting={hidden || (selecting && canSelectEntry)}
+              {...tallyRow(entry)}
+              onPhotos={openPhotos}
+              onLongPress={!hidden && mayChange ? openTallyRow : undefined}
+              selecting={hidden || selecting}
               selected={!hidden && selecting && selectedEntryIds.has(entry.id)}
               selectionDisabled={selectionBusy || hidden}
-              onToggleSelection={
-                !hidden && canSelectEntry
-                  ? reuseTallyRows
-                    ? selectTallyRow
-                    : toggleSelection
-                  : undefined
-              }
-              leftMinor={leftAfter.get(entry.id)}
-              attribution={attribution.get(entry.id)}
-              tab={entry.tab}
-              selfAccountId={getAccountIdSync()}
-              showRemovalStatus={
-                !!entryLink &&
-                entryLink.closed_at == null &&
-                entryLink.tab_id === (period?.financialTab ?? period?.tab)?.tab_id
-              }
-              removalBusy={selectionBusy}
-              openRequestKey={
-                !hidden &&
-                entryId === entry.id &&
-                entry.tab?.removal_state === "pending" &&
-                entry.tab.removal_request_by === "them"
-                  ? (notificationKey ?? entryId)
-                  : undefined
-              }
-              onRequestRemoval={
-                !hidden && removalAllowed(entry, "request") ? requestRemovalRow : undefined
-              }
-              onApproveRemoval={
-                !hidden && removalAllowed(entry, "approve") ? approveRemovalRow : undefined
-              }
-              onDeclineRemoval={
-                !hidden && removalAllowed(entry, "decline") ? declineRemovalRow : undefined
-              }
-              onAccept={
-                !hidden && canAmendShared && entry.tab && canWriteEntry
-                  ? reuseTallyRows
-                    ? acceptTallyRow
-                    : guardedSearchAction(onAccept)
-                  : undefined
-              }
-              onReject={
-                !hidden && canAmendShared && entry.tab && canWriteEntry
-                  ? reuseTallyRows
-                    ? rejectTallyRow
-                    : guardedSearchAction(onReject)
-                  : undefined
-              }
-              onCancel={
-                !hidden && canDelete && entry.tab && canWriteEntry && !recordedInSettledChapter
-                  ? reuseTallyRows
-                    ? cancelTallyRow
-                    : guardedSearchAction(onVoid)
-                  : undefined
-              }
-              showFullNote={searchTerms.length > 0}
+              onToggleSelection={!hidden && canSelectEntry ? selectTallyRow : undefined}
+              leftMinor={leftAfter.get(entry.id) ?? goneById.get(entry.id)?.left}
+              openRequestKey={!hidden && targetId === entry.id ? targetKey : undefined}
             />
             {!hidden && highlight?.id === entry.id ? (
               <TallyHighlight requestKey={highlight.key} />
@@ -3391,10 +3494,6 @@ export default function PersonDetailScreen() {
     </View>
   );
   const confirmationVersion = selectionConfirmationVersion.current;
-  // The modal keeps rendering during its exit animation. Preserve the last
-  // visible count when deletion or closing selection clears the picked rows.
-  if (selecting && confirmSelectionDelete && selectedPrivateEntries.length > 0)
-    selectionDeleteCount.current = selectedPrivateEntries.length;
   const selectionToolbar = (
     <SelectionToolbar
       count={selectedEntries.length}
@@ -3416,40 +3515,31 @@ export default function PersonDetailScreen() {
         });
       }}
       actions={[
-        ...(selectedPrivateEntries.length > 0 ||
-        (selectedEntries.length === 0 && selectableEntries.some((entry) => !entry.tab))
+        ...(selectedDeletable.length > 0 ||
+        (selectedEntries.length === 0 &&
+          selectableEntries.some(({ id }) => deletable.get(id) === "delete"))
           ? [
               {
                 key: "delete",
-                label: selectedEntries.some((entry) => entry.tab)
-                  ? `${t("selection.delete")} (${selectedPrivateEntries.length})`
-                  : t("selection.delete"),
+                label:
+                  selectedDeletable.length < selectedEntries.length
+                    ? `${editText("delete")} (${selectedDeletable.length})`
+                    : editText("delete"),
                 icon: "trash-outline" as const,
                 destructive: true,
-                disabled: selectedPrivateEntries.length === 0,
-                onPress: () => {
-                  if (
-                    selectionBusyRef.current ||
-                    !searchIsCurrent() ||
-                    !selectedPrivateEntries.length
-                  )
-                    return;
-                  dismissSearchKeyboard();
-                  selectionConfirmationVersion.current++;
-                  setConfirmSelectionDelete(true);
-                },
+                disabled: selectedDeletable.length === 0,
+                onPress: deleteSelectedTallies,
               },
             ]
           : []),
-        ...(selectedRemovalEntries.length > 0 ||
-        selectableEntries.some((entry) => removalAllowed(entry, "request"))
+        ...(selectedRemovalEntries.length > 0 || selectableEntries.some(removalAllowed)
           ? [
               {
                 key: "request-removal",
                 label: t("tab.removal.requestCount", { count: selectedRemovalEntries.length }),
                 icon: "trash-outline" as const,
                 disabled: selectedRemovalEntries.length === 0,
-                onPress: () => askRemoval("request", selectedRemovalEntries),
+                onPress: () => askRemoval(selectedRemovalEntries),
               },
             ]
           : []),
@@ -3457,13 +3547,15 @@ export default function PersonDetailScreen() {
     />
   );
   const allBalanceRows = personCurrencyRows(person);
-  const balanceStates = allBalanceRows.map((row) => ({
-    row,
-    ...currencyBalanceState(
-      row,
-      currencyPeriods.find((period) => period.currency === (row.currency ?? selectedCurrency)),
-    ),
-  }));
+  /** Until the tallies are read, Home's row says whether an account is settled. */
+  const balanceStateOf = (row: PersonWithBalance) => {
+    const period = ready
+      ? currencyPeriods.find((period) => period.currency === (row.currency ?? selectedCurrency))
+      : undefined;
+    const state = currencyBalanceState(row, period);
+    return ready ? state : { ...state, settled: row.is_settled === 1 && row.balance === 0 };
+  };
+  const balanceStates = allBalanceRows.map((row) => ({ row, ...balanceStateOf(row) }));
   const meaningfulBalances = balanceStates.filter((state) => state.active);
   const canCheckBalances =
     roleResolved &&
@@ -3471,11 +3563,12 @@ export default function PersonDetailScreen() {
     !isLimitedVault(activeVaultId) &&
     loaded &&
     !loadFailed &&
-    person.id === id &&
-    flowHistory?.scope === flowScope &&
+    ready &&
     meaningfulBalances.length > 0;
+  const savedBalance = savedCard?.scope === flowScope ? savedCard : null;
   const outstandingBalances = balanceStates.filter(
-    (state) => state.unknown || state.row.balance !== 0,
+    (state) => state.unknown || state.row.balance !== 0 ||
+      (state.active && !!savedBalance && state.row.currency === savedBalance.currency),
   );
   const combinedZeroBalance = outstandingBalances.length === 0;
   const overallSettled =
@@ -3491,7 +3584,8 @@ export default function PersonDetailScreen() {
   }));
   const singleBalanceCurrency = meaningfulBalances.length <= 1;
   const hasCustomerPhone = !!person.phone?.trim();
-  const canSendHeaderWhatsApp = entries.length > 0 && sharedAccountStatus !== "joined";
+  const hasTallies = ready ? entries.length > 0 : person.last_entry_at != null;
+  const canSendHeaderWhatsApp = hasTallies && sharedAccountStatus !== "joined";
   const showHeaderWhatsApp = canSendHeaderWhatsApp && hasCustomerPhone;
   const whatsAppLabel = t(
     pingStage === "preparing"
@@ -3500,12 +3594,51 @@ export default function PersonDetailScreen() {
         ? "person.ping.opening"
         : "person.ping.button",
   );
-  const openWhatsAppReminder = () => {
-    if (selectionBusyRef.current || selectionContext.current.selecting) return;
-    void sendPing();
+  const canLink = ready && person.id === id && activeVaultId && !isLimitedVault(activeVaultId) && linkRelation;
+  const openSendSheet = (step: "choose" | "link") => {
+    if (!screenIsCurrent() || selectionBusyRef.current || selectionContext.current.selecting ||
+        pingBusyRef.current || askLangVisible) return;
+    dismissSearchKeyboard();
+    if (canLink) setSendSheet(step);
+    else if (step === "choose") void sendPing();
   };
+  const openWhatsAppReminder = () => openSendSheet("choose");
   // Equal side slots keep the name centered even when WhatsApp adds a second
   // action. Selection keeps only Back, with an equally sized empty end slot.
+  const editCustomer = () => {
+    if (!screenIsCurrent() || selectionBusyRef.current) return;
+    rememberPerson(person);
+    router.push({ pathname: "/person/[id]/edit", params: { id: person.id } });
+  };
+  const recordTally = (type: "payment" | "debt") => {
+    // An invitation that is being taken back must not get a tally any more.
+    if (unlinking.current) return;
+    const currency = balanceRows.find((row) => row.currency === cardCurrency.current)?.currency ??
+      balanceRows[0]?.currency ?? selectedCurrency;
+    router.push({ pathname: "/entry/new", params: { personId: person.id, type, currency } });
+  };
+  // Before the tallies are read: the balance where nothing will come above it, and the
+  // two money buttons where nothing but this person's role decides about them.
+  const balanceFirst = !ready && !changingCurrency && firstBalance;
+  const showBalances = ready || balanceFirst;
+  const showMoneyButtons = canCreate && (ready ? !!writableEntryCurrency : firstBalance);
+  const hasShared = personCurrencyRows(person).some((row) => row.tab_id);
+  const showDock = ready
+    ? canCreate || showNoteAction || hasHistory
+    : showMoneyButtons || (firstBalance && hasTallies);
+  const hintShown =
+    hinted &&
+    mayChange &&
+    !searching &&
+    !selecting &&
+    // Not where only the other side writes: nothing there can be changed.
+    historyItems.some(
+      (item) => item.kind === "entry" && places.get(item.entry.id)?.account.writable,
+    );
+  const offerDueDate =
+    dueReady && !!dueCandidate && offeredEntry === dueCandidate.entryId && !selecting;
+  const offerMessage =
+    pingNudge && !!person.phone && !link && entries.length > 0 && !pinging && !selecting;
   const headerSideWidth = selecting ? 40 : showHeaderWhatsApp ? TOUCH_MIN * 2 + 10 : TOUCH_MIN;
   return (
     <SafeAreaView style={styles.container} edges={["top"]}>
@@ -3613,15 +3746,11 @@ export default function PersonDetailScreen() {
                         {
                           label: t("person.sheet.edit"),
                           icon: "create-outline" as const,
-                          onPress: () =>
-                            router.push({
-                              pathname: "/person/[id]/edit",
-                              params: { id: person.id },
-                            }),
+                          onPress: editCustomer,
                         },
                       ]
                     : []),
-                  ...(canAmendShared
+                  ...(canAmend
                     ? [
                         {
                           label:
@@ -3630,14 +3759,14 @@ export default function PersonDetailScreen() {
                               : t("tab.link.title"),
                           icon: "link-outline" as const,
                           onPress: () => {
-                            if (!screenIsCurrent() || !canAmendShared || selectionBusyRef.current)
-                              return;
+                            if (!screenIsCurrent() || !canAmend || selectionBusyRef.current) return;
                             if (openGroupLink) {
                               setManagementCurrency(openGroupLink.currency);
                               setLinkedSheetVisible(true);
                             } else if (legacyLinkedPeriods.length > 1) {
-                              linkCurrencyBusy.current = false;
-                              setLinkCurrencyVisible(true);
+                              // The sheet asks for the currency first.
+                              setManagementCurrency(null);
+                              setLinkedSheetVisible(true);
                             } else if (legacyLinkedPeriods.length === 1) {
                               setManagementCurrency(legacyLinkedPeriods[0].currency);
                               setLinkedSheetVisible(true);
@@ -3675,7 +3804,7 @@ export default function PersonDetailScreen() {
                         },
                       ]
                     : []),
-                  ...(canCreatePrivate && !isShared && !openGroupLink
+                  ...(canCreate && !isShared && !openGroupLink
                     ? [{
                         label: transferCopy[locale].convert,
                         icon: "swap-horizontal-outline" as const,
@@ -3737,6 +3866,12 @@ export default function PersonDetailScreen() {
                         },
                       ]
                     : []),
+                  ...(canLink ? [{
+                    label: liveLinkCopy[getLocale()].name,
+                    icon: "sync-outline" as const,
+                    disabled: pinging || askLangVisible,
+                    onPress: () => openSendSheet("link"),
+                  }] : []),
                   {
                     label: t("personEdit.export"),
                     icon: "document-text-outline",
@@ -3791,13 +3926,14 @@ export default function PersonDetailScreen() {
                 ref={scrollRef}
                 onLayout={(event) => {
                   viewport.current.height = event.nativeEvent.layout.height;
-                  revealNotificationTally();
+                  revealTally();
                 }}
                 onScroll={(event) => {
+                  lastScroll.current = Date.now();
                   viewport.current.offset = event.nativeEvent.contentOffset.y;
                 }}
                 scrollEventThrottle={16}
-                onContentSizeChange={revealNotificationTally}
+                onContentSizeChange={revealTally}
                 showsVerticalScrollIndicator={false}
                 keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
                 keyboardShouldPersistTaps="handled"
@@ -3812,6 +3948,14 @@ export default function PersonDetailScreen() {
               >
                 <View>
                   <View style={styles.info}>
+                    {!selecting ? (
+                      <CustomerLine
+                        phone={person.phone}
+                        groups={personGroupNames}
+                        shared={hasShared}
+                        onEdit={canEditPerson ? editCustomer : undefined}
+                      />
+                    ) : null}
                     {visibleCustomerNote?.note?.trim() && !selecting ? (
                       <CustomerNoteCard
                         key={customerNoteKey}
@@ -3819,19 +3963,11 @@ export default function PersonDetailScreen() {
                         details={visibleCustomerNote}
                         isCurrent={screenIsCurrent}
                         loadMoreHistory={loadMoreCustomerNoteHistory}
-                        onEdit={
-                          canEditPerson
-                            ? () => {
-                                if (screenIsCurrent())
-                                  router.push({ pathname: "/person/[id]/edit", params: { id } });
-                              }
-                            : undefined
-                        }
+                        onEdit={canEditPerson ? editCustomer : undefined}
                       />
                     ) : null}
-                    {showInvitationStatus || personGroupNames.length > 0 ? (
+                    {ready && showInvitationStatus ? (
                       <View testID="customer-metadata" style={styles.metadata}>
-                        {showInvitationStatus ? (
                           <View style={styles.inviteCard}>
                             <View style={[styles.inviteStatus, rowDir(isRTL)]}>
                               <Ionicons
@@ -3855,7 +3991,7 @@ export default function PersonDetailScreen() {
                                 )}
                               </Text>
                             </View>
-                            {(pendingInvite || unfinishedInvite) && canAmendShared && !selecting ? (
+                            {(pendingInvite || unfinishedInvite) && canAmend && !selecting ? (
                               <View style={[styles.inviteActions, rowDir(isRTL)]}>
                                 {pendingInvite && inviteStatus !== "declined" ? (
                                   <Pressable
@@ -3906,7 +4042,7 @@ export default function PersonDetailScreen() {
                                     accessible={false}
                                   />
                                   <Text style={[styles.inviteActionLabel, textDir(isRTL)]}>
-                                    {t("tab.invite.private")}
+                                    {editText("takeBackInvite")}
                                     {pendingInvite &&
                                     !pendingInvite.group_id &&
                                     legacyLinkedPeriods.length > 1
@@ -3917,22 +4053,12 @@ export default function PersonDetailScreen() {
                               </View>
                             ) : null}
                           </View>
-                        ) : null}
-                        {personGroupNames.length > 0 ? (
-                          <View style={[styles.groupBadges, rowDir(isRTL)]}>
-                            {personGroupNames.map((name) => (
-                              <View key={name} style={styles.groupBadge}>
-                                <Text style={[styles.groupBadgeText, textDir(isRTL)]}>{name}</Text>
-                              </View>
-                            ))}
-                          </View>
-                        ) : null}
                       </View>
                     ) : null}
                     {/* Unlinking preserves shared history and pending reviews; tallies written
                     after it are private and carry no review state, which made
                     them look like accepted shared ones (audit #6). */}
-                    {(tabHistory?.closed_at != null &&
+                    {ready && ((tabHistory?.closed_at != null &&
                       !(
                         tabHistory.role === "a" &&
                         tabHistory.unjoined_invitation === 1 &&
@@ -3942,13 +4068,14 @@ export default function PersonDetailScreen() {
                             entry.tab?.tab_id === tabHistory.tab_id && entry.tab.kind !== "opening",
                         )
                       )) ||
-                    person.tab_close_pending === 1 ? (
+                    person.tab_close_pending === 1) ? (
                       <Text style={[styles.groups, textDir(isRTL)]}>
                         {person.tab_close_pending === 1
                           ? t("tab.unlink.pending")
                           : t("tab.closedNote", { date: formatDate(tabHistory!.closed_at!) })}
                       </Text>
                     ) : null}
+                    {showBalances ? (
                     <View
                       testID="customer-balances"
                       accessible={false}
@@ -3960,23 +4087,26 @@ export default function PersonDetailScreen() {
                       <View style={{ height: 16 }} />
                       <CustomerBalanceCarousel
                         key={JSON.stringify([getAccountIdSync(), activeVaultId, person.id])}
+                        saved={savedBalance ?? undefined}
+                        onCurrency={(code) => { cardCurrency.current = code; }}
                         currencies={balanceRows.map((row) => row.currency ?? selectedCurrency)}
                         lines={combinedBalances.map(currencyLine)}
                         active={
+                          !savedBalance &&
                           !compactDock &&
                           !selecting &&
                           !dateSheetVisible &&
                           !sheetFor &&
                           !askLangVisible &&
                           !exportSheetVisible &&
+                          !sendSheet &&
                           !inviteVisible &&
                           !linkedSheetVisible &&
-                          !linkCurrencyVisible &&
-                          !confirmRegenerate &&
                           !confirmUnlink &&
                           !confirmSettle &&
                           !showSettledListPrompt &&
-                          !confirmDeleteFor
+                          !tallyActions.asking &&
+                          !signingIn
                         }
                       >
                         {(onInteract) =>
@@ -4015,7 +4145,7 @@ export default function PersonDetailScreen() {
                                     ? "pay"
                                     : "neutral"
                               ].ink;
-                            const balanceState = currencyBalanceState(person, period);
+                            const balanceState = balanceStateOf(person);
                             const balanceSettled = combinedZeroBalance
                               ? overallSettled
                               : balanceState.settled;
@@ -4062,7 +4192,9 @@ export default function PersonDetailScreen() {
                                         ? t("person.balance.settled")
                                         : combinedZeroBalance
                                           ? formatAmount(0)
-                                          : `${getCurrencyLabel(code)} ${balanceState.unknown ? t("tab.notDownloaded") : formatAmount(abs)}`
+                                          : balanceState.unknown
+                                            ? `${getCurrencyLabel(code)} ${t("tab.notDownloaded")}`
+                                            : `${formatAmount(abs)} ${getCurrencyLabel(code)}`
                                     }
                                     value={
                                       balanceSettled ? (
@@ -4116,15 +4248,15 @@ export default function PersonDetailScreen() {
                                           // Once linked, the name badge is enough; no duplicate chip.
                                           <Pressable
                                             onPress={
-                                              canAmendShared
+                                              canAmend
                                                 ? () => {
                                                     setManagementCurrency(code);
                                                     setLinkedSheetVisible(true);
                                                   }
                                                 : undefined
                                             }
-                                            disabled={!canAmendShared}
-                                            accessibilityRole={canAmendShared ? "button" : "text"}
+                                            disabled={!canAmend}
+                                            accessibilityRole={canAmend ? "button" : "text"}
                                             style={({ pressed }) => [
                                               styles.readOnlyChip,
                                               pressed && { opacity: 0.5 },
@@ -4221,7 +4353,8 @@ export default function PersonDetailScreen() {
                                 {flowRows.map((flowPerson) => {
                                   const flowCode = flowPerson.currency ?? selectedCurrency;
                                   return (
-                                    <View key={flowCode}>
+                                    // Its height from the first frame, its amounts with the tallies.
+                                    <View key={flowCode} style={!ready && styles.unread}>
                                       {flowRows.length > 1 ? (
                                         <Text style={styles.balanceFlowCurrency}>
                                           {getCurrencyLabel(flowCode)}
@@ -4255,69 +4388,10 @@ export default function PersonDetailScreen() {
                       </CustomerBalanceCarousel>
                       <CombinedTotal balances={combinedBalances} inset={false} />
                     </View>
-                    {dueReady &&
-                    dueCandidate &&
-                    offeredEntry === dueCandidate.entryId &&
-                    !selecting ? (
-                      <View style={styles.dueOffer}>
-                        <View style={[styles.dueHeader, rowDir(isRTL)]}>
-                          <View style={styles.dueIcon} accessible={false}>
-                            <Ionicons name="alarm-outline" size={22} color={colors.textEmphasis} />
-                          </View>
-                          <View style={styles.dueCopy}>
-                            <Text
-                              accessibilityRole="header"
-                              style={[styles.dueTitle, textDir(isRTL)]}
-                            >
-                              {t("sharedDue.offer")}
-                            </Text>
-                            <Text style={[styles.dueDescription, textDir(isRTL)]}>
-                              {t("sharedDue.offerDescription")}
-                            </Text>
-                          </View>
-                        </View>
-                        <View style={[styles.dueActions, rowDir(isRTL)]}>
-                          <Pressable
-                            testID="shared-due-offer"
-                            accessibilityRole="button"
-                            style={({ pressed }) => [
-                              styles.dueAction,
-                              primary.fill,
-                              pressed && { opacity: 0.8 },
-                            ]}
-                            onPress={() => {
-                              if (!screenIsCurrent() || selectionBusyRef.current) return;
-                              setDueCandidate(null);
-                              dismissSearchKeyboard();
-                              router.push({
-                                pathname: "/person/[id]/reminders",
-                                params: {
-                                  id: person.id,
-                                  vaultId: dueCandidate.link.vault_id,
-                                  dueTabId: dueCandidate.link.tab_id,
-                                  dueEntryId: dueCandidate.entryId,
-                                },
-                              });
-                            }}
-                          >
-                            <Text style={[styles.dueActionText, textDir(isRTL)]}>
-                              {t("sharedDue.chooseDate")}
-                            </Text>
-                          </Pressable>
-                          <Pressable
-                            accessibilityRole="button"
-                            onPress={() => setDueCandidate(null)}
-                            style={styles.dueAction}
-                          >
-                            <Text style={[styles.dueDismissText, textDir(isRTL)]}>
-                              {t("common.notNow")}
-                            </Text>
-                          </Pressable>
-                        </View>
-                      </View>
                     ) : null}
                     {link &&
                     joinedForReminders(link) &&
+                    ready &&
                     !selecting &&
                     !(dueReady && offeredEntry === dueCandidate?.entryId) ? (
                       <SharedDueSetupNudge
@@ -4326,42 +4400,18 @@ export default function PersonDetailScreen() {
                         personId={person.id}
                       />
                     ) : null}
-                    {pingNudge && person.phone && !link && entries.length > 0 && !pinging ? (
-                      <View style={[styles.pingNudge, rowDir(isRTL)]}>
-                        <Ionicons name="logo-whatsapp" size={18} color={colors.textEmphasis} />
-                        <Text style={[styles.pingNudgeText, textDir(isRTL)]} numberOfLines={2}>
-                          {t("person.ping.nudge", { name: person.name })}
-                        </Text>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={t("person.ping.button")}
-                          onPress={() => {
-                            setPingNudge(false);
-                            void sendPing();
-                          }}
-                          hitSlop={{ top: 8, bottom: 8 }}
-                          style={({ pressed }) => [
-                            styles.pingNudgeSend,
-                            primary.fill,
-                            pressed && { opacity: 0.7 },
-                          ]}
-                        >
-                          <Text style={styles.pingNudgeSendText}>{t("person.ping.nudgeSend")}</Text>
-                        </Pressable>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={t("common.notNow")}
-                          onPress={() => setPingNudge(false)}
-                          hitSlop={12}
-                          style={styles.pingNudgeClose}
-                        >
-                          <Ionicons name="close" size={16} color={colors.textSubtle} />
-                        </Pressable>
-                      </View>
-                    ) : null}
                   </View>
                 </View>
 
+                {!ready ? (
+                  loadFailed ? (
+                    <Text style={[styles.notFoundText, styles.unreadText, textDir(isRTL)]}>
+                      {t("home.loadFailed")}
+                    </Text>
+                  ) : (
+                    <LoadingSkeleton variant={showBalances ? "list" : "ledger"} />
+                  )
+                ) : (
                 <HomeBalanceFilterSwipe
                   key={layoutKey}
                   testID="customer-tally-content"
@@ -4389,7 +4439,7 @@ export default function PersonDetailScreen() {
                     const y = event.nativeEvent.layout.y;
                     if (!Number.isFinite(y) || y < 0) return;
                     tallyContentY.current = y;
-                    revealNotificationTally();
+                    revealTally();
                   }}
                 >
                   {searching || tallyFiltersActive ? (
@@ -4600,8 +4650,9 @@ export default function PersonDetailScreen() {
                       ) : null
                     ) : (settledTallyCount > 0 || hasSettledReceipts) &&
                       !effectiveShowFull ? null : (
-                      <EmptyState
-                        title={t("person.empty.title")}
+                      <EmptyCustomer
+                        person={person}
+                        vaultId={activeVaultId}
                         subtitle={
                           canCreate
                             ? t("person.empty.subtitle")
@@ -4609,10 +4660,13 @@ export default function PersonDetailScreen() {
                               ? t("tallyNotes.emptyLedger")
                               : undefined
                         }
-                        isRTL={isRTL}
+                        onEdit={canEditPerson ? editCustomer : undefined}
+                        onRemoved={() => router.back()}
+                        removable={!hasShared && !hasHistory && !visibleCustomerNote?.note?.trim()}
                       />
                     )
                   ) : null}
+                  {hintShown ? <TallyHint /> : null}
                   {reuseTallyRows || historyItems.length > 0 ? renderTallyHistory() : null}
 
                   {matchedFailedTallies.length > 0 ? (
@@ -4639,16 +4693,26 @@ export default function PersonDetailScreen() {
                         ) : null}
                       </Pressable>
                       {searching || failedTalliesOpen ? (
-                        <View style={[styles.entriesCard, styles.preLinkCard]}>
+                        <View
+                          style={[styles.entriesCard, styles.preLinkCard]}
+                          onLayout={(event) =>
+                            entriesCardY.current.set(
+                              `${flowScope}:failed`,
+                              event.nativeEvent.layout.y,
+                            )
+                          }
+                        >
                           <Text style={[styles.historyRowText, { padding: 14 }, textDir(isRTL)]}>
                             {t("tab.notSent.body")}
                           </Text>
                           {matchedFailedTallies.map((entry) => (
-                            <EntryRow
-                              key={entry.id}
-                              entry={entry}
-                              showFullNote={searchTerms.length > 0}
-                            />
+                            <View key={entry.id} {...inFold(entry.id, `${flowScope}:failed`)}>
+                              <View style={styles.divider} />
+                              <EntryRow
+                                {...tallyRow(entry)}
+                                refusalCode={notSent?.get(entry.id) ?? null}
+                              />
+                            </View>
                           ))}
                         </View>
                       ) : null}
@@ -4671,7 +4735,7 @@ export default function PersonDetailScreen() {
             row's visual language: these rows are the book as it was before
             the account became shared, their sum is already the opening tally
             on the tab, and nothing here can be edited (TabLinkedEntryError).
-            No long-press, no attribution: frozen pages. */}
+            An opened one says so, with the way that works. */}
                   {currencyPeriods.some((period) => period.financialTab) &&
                   matchedPreLink.length > 0 ? (
                     <>
@@ -4701,17 +4765,19 @@ export default function PersonDetailScreen() {
                         ) : null}
                       </Pressable>
                       {searching || preLinkOpen ? (
-                        <View style={[styles.entriesCard, styles.preLinkCard]}>
+                        <View
+                          style={[styles.entriesCard, styles.preLinkCard]}
+                          onLayout={(event) =>
+                            entriesCardY.current.set(
+                              `${flowScope}:before`,
+                              event.nativeEvent.layout.y,
+                            )
+                          }
+                        >
                           {matchedPreLink.map((entry, index) => (
-                            <View key={entry.id}>
+                            <View key={entry.id} {...inFold(entry.id, `${flowScope}:before`)}>
                               {index > 0 ? <View style={styles.divider} /> : null}
-                              <EntryRow
-                                entry={entry}
-                                stockVaultId={person?.id === id ? activeVaultId : null}
-                                selfAccountId={getAccountIdSync()}
-                                attachment={attachmentFor(entry)}
-                                showFullNote={searchTerms.length > 0}
-                              />
+                              <EntryRow {...tallyRow(entry)} onPhotos={openPhotos} />
                             </View>
                           ))}
                         </View>
@@ -4742,62 +4808,82 @@ export default function PersonDetailScreen() {
                     />
                   ) : null}
                 </HomeBalanceFilterSwipe>
+                )}
               </ScrollView>
             </GestureDetector>
 
-            {/* Opaque dock: it takes every tap on its own background. The old
-          ping bar was a floating button and passed taps through ("box-none"),
-          which here reached tally rows hidden behind the dock, Accept/Reject
-          included. It still lifts above toasts, over its own DOCK_SKIRT, but not
-          above an open keyboard. Received LEFT, gave RIGHT regardless of
-          language. */}
-            {canCreate || showNoteAction || hasHistory ? (
-              <Animated.View
+            {/* Keep the opaque dock fixed over the rows, including while a
+                toast comes and goes. Received left, gave right in every locale. */}
+            {showDock ? (
+              <View
+                testID="customer-actions"
                 onLayout={(event) => {
-                  measuredActionsHeight.current = Math.max(
-                    0,
-                    event.nativeEvent.layout.height - DOCK_SKIRT,
-                  );
+                  measuredActionsHeight.current = event.nativeEvent.layout.height;
                   if (Platform.OS !== "ios" || !keyboardMoving.current) publishActionsHeight();
                 }}
-                style={[
-                  styles.actions,
-                  {
-                    bottom: -DOCK_SKIRT,
-                    transform: [{ translateY: compactDock ? 0 : toastOffset }],
-                  },
-                ]}
+                style={styles.actions}
               >
                 <SearchKeyboardFooter
-                  closedPadding={20 + insets.bottom + DOCK_SKIRT}
-                  openPadding={8 + DOCK_SKIRT}
+                  closedPadding={20 + insets.bottom}
+                  openPadding={8}
                   keyboardShown={compactDock}
                   style={styles.actionsContent}
                 >
                   {/* While typing a search the entry buttons step aside so the
                   results above the keyboard get their room (0-1 rows before,
                   audit #31); they return with the keyboard's close. */}
-                  {!selecting && canCreate && writableEntryCurrency && !compactDock ? (
+                  {/* An offer after saving stands here, where no tally moves because of it. */}
+                  {compactDock ? null : offerDueDate ? (
+                    <DockNudge
+                      testID="shared-due-offer"
+                      icon="alarm-outline"
+                      text={t("sharedDue.offer")}
+                      action={t("sharedDue.chooseDate")}
+                      onAction={() => {
+                        if (!dueCandidate || !screenIsCurrent() || selectionBusyRef.current) return;
+                        setDueCandidate(null);
+                        dismissSearchKeyboard();
+                        router.push({
+                          pathname: "/person/[id]/reminders",
+                          params: {
+                            id: person.id,
+                            vaultId: dueCandidate.link.vault_id,
+                            dueTabId: dueCandidate.link.tab_id,
+                            dueEntryId: dueCandidate.entryId,
+                          },
+                        });
+                      }}
+                      onClose={() => setDueCandidate(null)}
+                    />
+                  ) : offerMessage ? (
+                    <DockNudge
+                      testID="customer-ping-nudge"
+                      icon="logo-whatsapp"
+                      text={t("person.ping.nudge", { name: person.name })}
+                      action={t("person.ping.nudgeSend")}
+                      onAction={() => {
+                        setPingNudge(false);
+                        void sendPing();
+                      }}
+                      onClose={() => setPingNudge(false)}
+                    />
+                  ) : null}
+                  {selecting || !showMoneyButtons || compactDock ? null : signedOut ? (
+                    <SignedOutLine onSignIn={() => setSigningIn(true)} />
+                  ) : (
                     <EntryActionPair
                       rtl={isRTL}
+                      style={cancellingInvite && { opacity: 0.5 }}
                       incoming={{
                         label: entryActionLabels.incoming,
-                        onPress: () =>
-                          router.push({
-                            pathname: "/entry/new",
-                            params: { personId: person.id, type: "payment" },
-                          }),
+                        onPress: () => recordTally("payment"),
                       }}
                       outgoing={{
                         label: entryActionLabels.outgoing,
-                        onPress: () =>
-                          router.push({
-                            pathname: "/entry/new",
-                            params: { personId: person.id, type: "debt" },
-                          }),
+                        onPress: () => recordTally("debt"),
                       }}
                     />
-                  ) : null}
+                  )}
                   {!selecting && showNoteAction && !compactDock ? (
                     <Button
                       label={t("tallyNotes.add")}
@@ -4809,7 +4895,7 @@ export default function PersonDetailScreen() {
                       }}
                     />
                   ) : null}
-                  {hasHistory ? (
+                  {(ready ? hasHistory : hasTallies) ? (
                     <View style={styles.searchArea}>
                       <View style={styles.searchControls}>
                         <View style={styles.searchBox}>
@@ -4918,8 +5004,9 @@ export default function PersonDetailScreen() {
                     </View>
                   ) : null}
                 </SearchKeyboardFooter>
-              </Animated.View>
+              </View>
             ) : null}
+            {showDock && pageFocused ? <ToastHost bottom={actionsHeight + TOAST_GAP} /> : null}
           </View>
         </SearchKeyboardFrame>
       </View>
@@ -4938,63 +5025,26 @@ export default function PersonDetailScreen() {
         }}
       />
 
-      <ConfirmDialog
-        visible={selecting && confirmSelectionDelete && selectedPrivateEntries.length > 0}
-        title={t("selection.deleteTalliesTitle", { count: selectionDeleteCount.current })}
-        description={t("selection.deleteTalliesDescription", {
-          count: selectionDeleteCount.current,
-        })}
-        confirmLabel={t("selection.delete")}
-        destructive
-        onCancel={() => {
-          if (!searchIsCurrent() || confirmationVersion !== selectionConfirmationVersion.current)
-            return;
-          selectionConfirmationVersion.current++;
-          setConfirmSelectionDelete(false);
-        }}
-        onConfirm={() => {
-          if (
-            !searchIsCurrent() ||
-            !selectionContext.current.selecting ||
-            !confirmSelectionDelete ||
-            confirmationVersion !== selectionConfirmationVersion.current
-          )
-            return;
-          selectionConfirmationVersion.current++;
-          void deleteSelectedTallies();
-        }}
-      />
+      {tallyActions.dialogs}
+      {signingIn ? (
+        <SignInHere
+          onClose={() => setSigningIn(false)}
+          onSignedIn={() => {
+            setSigningIn(false);
+            void load();
+          }}
+        />
+      ) : null}
 
       <ConfirmDialog
         visible={!!visibleRemovalConfirmation}
-        title={t(
-          removalConfirmation?.action === "approve"
-            ? "tab.removal.approveTitle"
-            : removalConfirmation?.action === "decline"
-              ? "tab.removal.declineTitle"
-              : "tab.removal.requestTitle",
-        )}
-        description={
-          t(
-            removalConfirmation?.action === "approve"
-              ? "tab.removal.approveBody"
-              : removalConfirmation?.action === "decline"
-                ? "tab.removal.declineBody"
-                : "tab.removal.requestBody",
-            { count: removalConfirmation?.targets.length ?? 0 },
-          ) +
-          (removalConfirmation?.targets.length === 1
-            ? `\n\n${formatAmount(removalConfirmation.targets[0].entry.amount_afn)} ${getCurrencyLabel(removalConfirmation.targets[0].entry.currency ?? person.currency ?? selectedCurrency)}`
-            : "")
-        }
-        confirmLabel={t(
-          removalConfirmation?.action === "approve"
-            ? "tab.removal.approve"
-            : removalConfirmation?.action === "decline"
-              ? "tab.removal.decline"
-              : "tab.removal.request",
-        )}
-        destructive={removalConfirmation?.action === "approve"}
+        title={t("tab.removal.requestTitle")}
+        description={t("tab.removal.requestBody", {
+          count: removalConfirmation?.targets.length ?? 0,
+        })}
+        confirmLabel={t("tab.removal.request")}
+        cancelLabel={editText("keep")}
+        guarded
         onConfirm={() => {
           if (removalConfirmation) void performRemoval(removalConfirmation);
         }}
@@ -5021,6 +5071,20 @@ export default function PersonDetailScreen() {
         onDismiss={() => setExportSheetVisible(false)}
         onExport={(format, destination, options) => void onExport(format, destination, options)}
       />
+      <LiveLinkSheet
+        key={flowScope}
+        open={canLink ? sendSheet : null}
+        target={{
+          vaultId: activeVaultId ?? "",
+          relationshipId: linkRelation ?? "",
+          personId: person.id,
+          name: person.name,
+          phone: person.phone,
+        }}
+        onSendBill={() => void sendPing()}
+        onSignIn={() => { if (screenIsCurrent()) router.push("/sign-in"); }}
+        onDismiss={() => setSendSheet(null)}
+      />
 
       <BottomSheet
         visible={sheetFor !== null}
@@ -5029,8 +5093,8 @@ export default function PersonDetailScreen() {
             ? `${formatAmount(sheetFor.amount_afn)} ${getCurrencyLabel(sheetFor.currency ?? person.currency ?? selectedCurrency)}`
             : undefined
         }
+        description={sheetView?.reasons.map(recordText).join(" ") || undefined}
         onDismiss={() => setSheetFor(null)}
-        // Edit/Delete for private tallies only.
         actions={sheetActions}
       />
 
@@ -5064,63 +5128,27 @@ export default function PersonDetailScreen() {
 
       {/* Manage sheet behind the linked chip. Re-share and regenerate exist
           only for party a (the link is B's credential, D11); unlink is
-          either side's right and closes the tab for both. */}
+          either side's right and closes the tab for both. Every question is
+          asked in the sheet itself. */}
       <BottomSheet
         visible={linkedSheetVisible}
-        title={`${person.name} · ${managementCurrencyLabel}`}
-        description={
-          managementDeclined
-            ? t("tab.chip.declined")
-            : managementLink?.recording_mode_known === 0
-              ? t("tab.recordingMode.unknown")
-              : t("tab.recordingMode.fixed", {
-                  mode: t(
-                    managementLink?.recording_mode === "notify_one_way"
-                      ? "tab.recordingMode.oneWayFixed"
-                      : managementLink?.recording_mode === "notify"
-                        ? "tab.recordingMode.notify"
-                        : "tab.recordingMode.review",
-                  ),
-                })
+        title={
+          choosingLink ? t("entry.currency.label") : `${person.name} · ${managementCurrencyLabel}`
         }
+        description={choosingLink ? undefined : linkDescription(managementLink)}
         onDismiss={() => setLinkedSheetVisible(false)}
-        actions={[
-          ...(managementLink?.role === "a" &&
-          !managementDeclined &&
-          managementStatus !== "expired" &&
-          managementLink.invite_url
-            ? [
-                {
-                  label: t("tab.share.again"),
-                  icon: "share-outline" as const,
-                  onPress: () => setInviteVisible(true),
+        actions={
+          choosingLink
+            ? legacyLinkedPeriods.map(({ currency, tab }) => ({
+                label: getCurrencyLabel(currency),
+                step: {
+                  title: `${person.name} · ${getCurrencyLabel(currency)}`,
+                  description: linkDescription(tab),
+                  actions: linkActions(tab),
                 },
-              ]
-            : []),
-          ...(managementLink?.role === "a" && !managementDeclined
-            ? [
-                {
-                  label: t("tab.regenerate"),
-                  icon: "refresh-outline" as const,
-                  onPress: () => setConfirmRegenerate(true),
-                },
-              ]
-            : []),
-          {
-            label: t(canCancelInvitation(managementLink) ? "tab.invite.private" : "tab.unlink"),
-            icon: canCancelInvitation(managementLink) ? "lock-closed-outline" : "unlink-outline",
-            destructive: !canCancelInvitation(managementLink),
-            onPress: () => askToUnlink(managementLink, canCancelInvitation(managementLink)),
-          },
-        ]}
-      />
-      <ConfirmDialog
-        visible={confirmRegenerate}
-        title={t("tab.regenerate.title")}
-        description={`${managementCurrencyLabel} · ${t("tab.regenerate.body", { name: person.name })}`}
-        confirmLabel={t("tab.regenerate.ok")}
-        onConfirm={() => void onRegenerate()}
-        onCancel={() => setConfirmRegenerate(false)}
+              }))
+            : linkActions(managementLink)
+        }
       />
       <ConfirmDialog
         visible={confirmUnlink}
@@ -5129,23 +5157,17 @@ export default function PersonDetailScreen() {
         })}
         description={[
           unlinkRequest?.currencies,
-          t(
-            unlinkRequest?.invitation
-              ? "tab.invite.cancelBody"
-              : unlinkRequest?.target?.group_id
-                ? "tab.group.unlinkBody"
-                : "tab.unlink.body",
-          ),
+          t(unlinkBody(unlinkRequest?.target, !!unlinkRequest?.invitation)),
         ]
           .filter(Boolean)
           .join(" · ")}
-        confirmLabel={t(
+        confirmLabel={
           cancellingInvite
-            ? "common.loading"
+            ? t("common.loading")
             : unlinkRequest?.invitation
-              ? "tab.invite.private"
-              : "tab.unlink",
-        )}
+              ? editText("takeBackInvite")
+              : t("tab.unlink")
+        }
         cancelLabel={unlinkRequest?.invitation ? t("common.back") : undefined}
         destructive={!unlinkRequest?.invitation}
         onConfirm={() => void onUnlink()}
@@ -5155,33 +5177,6 @@ export default function PersonDetailScreen() {
       />
 
       {pingEditor ? <WhatsAppMessageEditor {...pingEditor} /> : null}
-      {linkCurrencyVisible ? (
-        <OptionSheet
-          visible={linkCurrencyVisible}
-          title={t("entry.currency.label")}
-          options={legacyLinkedPeriods.map((period) => ({
-            key: period.currency,
-            label: getCurrencyLabel(period.currency),
-          }))}
-          selected={managementCurrency ?? person.currency ?? selectedCurrency}
-          onSelect={(code) => {
-            if (!screenIsCurrent() || !canAmendShared || linkCurrencyBusy.current) return;
-            const target = legacyLinkedPeriods.find((period) => period.currency === code);
-            if (!target) return;
-            linkCurrencyBusy.current = true;
-            setLinkCurrencyVisible(false);
-            setManagementCurrency(code);
-            setTimeout(() => {
-              if (!screenIsCurrent()) return;
-              target.tab?.closed_at == null && target.tab
-                ? setLinkedSheetVisible(true)
-                : setInviteVisible(true);
-            }, 220);
-          }}
-          onDismiss={() => setLinkCurrencyVisible(false)}
-          isRTL={isRTL}
-        />
-      ) : null}
       {/* Per-send message-language picker (bill language is 'ask'). */}
       <OptionSheet
         visible={askLangVisible}
@@ -5199,13 +5194,8 @@ export default function PersonDetailScreen() {
           if (pingLanguageChosen.current || pingBusyRef.current) return;
           pingLanguageChosen.current = true;
           setAskLangVisible(false);
-          pingBusyRef.current = true;
-          setPingStage("preparing");
-          pingLanguageTimer.current = setTimeout(() => {
-            pingLanguageTimer.current = null;
-            pingBusyRef.current = false;
-            void sendPing(k as LocaleCode);
-          }, 220);
+          pingSheetGoneAt.current = Date.now() + 220;
+          void sendPing(k as LocaleCode);
         }}
         onDismiss={() => {
           pingLanguageChosen.current = true;
@@ -5223,50 +5213,18 @@ export default function PersonDetailScreen() {
               settlementTarget?.financialTab ? "tab.settle.confirm" : "person.settle.confirm.body",
               { name: person.name },
             )}`}
-        confirmLabel={t(showSettledListPrompt ? "person.settle.visibility.keep" : "person.settle.confirm.cta")}
+        confirmLabel={t(
+          showSettledListPrompt
+            ? "person.settle.visibility.keep"
+            : settling
+              ? "common.loading"
+              : "person.settle.confirm.cta",
+        )}
         cancelLabel={showSettledListPrompt ? t("person.settle.visibility.hide") : undefined}
         stacked={showSettledListPrompt}
         onConfirm={showSettledListPrompt ? () => void saveSettledListChoice(false) : onSettle}
-        onCancel={showSettledListPrompt ? () => void saveSettledListChoice(true) : () => setConfirmSettle(false)}
+        onCancel={showSettledListPrompt ? () => void saveSettledListChoice(true) : () => { if (!settlingRef.current) setConfirmSettle(false); }}
         onDismiss={showSettledListPrompt ? () => setSettledListPrompt(null) : undefined}
-      />
-      <ConfirmDialog
-        visible={confirmDeleteFor !== null && canDelete}
-        title={t("person.delete.title")}
-        description={t("person.delete.description")}
-        confirmLabel={t("person.delete.confirm")}
-        destructive
-        onConfirm={async () => {
-          // Close the dialog FIRST — ConfirmDialog doesn't self-dismiss, and
-          // the success toast renders beneath the dialog's Modal, so leaving
-          // it open reads as "the tap did nothing" and invites a second
-          // Confirm tap (re-running the delete).
-          const target = confirmDeleteFor;
-          setConfirmDeleteFor(null);
-          if (!target || !canDelete || !screenIsCurrent()) return;
-          try {
-            await softDeleteEntry(target.id);
-            await load();
-            toast.push(t("entry.deleted"), "success");
-          } catch (err) {
-            if (err instanceof Error && err.name === "CreditMutationAdmissionError") {
-              const pending = (err as Error & { status: string }).status === "pending";
-              toast.push(
-                t(pending ? "credit.pendingChange" : "credit.refusedChange"),
-                pending ? "info" : "error",
-              );
-              await load();
-              return;
-            }
-            if (err instanceof SettledChapterError) {
-              toast.push(t("entry.settledLocked"), "error");
-              return;
-            }
-            console.warn("[person] softDeleteEntry failed", err);
-            toast.push(t("entry.deleteFailed"), "error");
-          }
-        }}
-        onCancel={() => setConfirmDeleteFor(null)}
       />
     </SafeAreaView>
   );
@@ -5401,87 +5359,14 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   inviteActionLabel: { ...typography.bodySm, color: colors.textEmphasis, flexShrink: 1 },
-  groupBadges: {
-    maxWidth: "100%",
-    flexShrink: 1,
-    flexWrap: "wrap",
-    justifyContent: "flex-end",
-    gap: 6,
-  },
-  groupBadge: {
-    maxWidth: "100%",
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: radius.sm,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.borderSubtle,
-    backgroundColor: colors.bgMuted,
-  },
-  groupBadgeText: { ...typography.bodySm, fontFamily: fonts.sansMedium, color: colors.textMuted },
   groups: {
     fontSize: 13,
     fontFamily: fonts.sansRegular,
     color: colors.textSubtle,
     marginTop: 4,
   },
-  pingNudge: {
-    alignItems: "center",
-    gap: 10,
-    marginTop: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.borderDefault,
-    backgroundColor: colors.bgDefault,
-  },
-  pingNudgeText: {
-    flex: 1,
-    fontFamily: fonts.sansRegular,
-    fontSize: 13,
-    color: colors.textDefault,
-  },
-  pingNudgeSend: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: radius.sm,
-  },
-  pingNudgeSendText: { fontFamily: fonts.sansSemi, fontSize: 13, color: colors.textInverted },
-  pingNudgeClose: { padding: 4 },
-  dueOffer: {
-    gap: 12,
-    marginTop: 12,
-    padding: 14,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.borderDefault,
-    backgroundColor: colors.bgMuted,
-  },
-  dueHeader: { gap: 12, alignItems: "center" },
-  dueIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    backgroundColor: colors.bgDefault,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  dueCopy: { flex: 1, gap: 3 },
-  dueTitle: { ...typography.title, color: colors.textEmphasis },
-  dueDescription: { ...typography.bodySm, color: colors.textSubtle },
-  dueActions: { gap: 8, flexWrap: "wrap" },
-  dueAction: {
-    minHeight: 44,
-    justifyContent: "center",
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: radius.sm,
-    flexShrink: 1,
-  },
-  dueActionText: { ...typography.labelBold, color: colors.textInverted },
-  dueDismissText: { ...typography.labelBold, color: colors.textSubtle },
+  unread: { opacity: 0 },
+  unreadText: { paddingHorizontal: 20, paddingVertical: 24 },
   unsyncedNote: {
     fontSize: 12,
     fontFamily: fonts.sansRegular,

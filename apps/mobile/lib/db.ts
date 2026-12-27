@@ -50,13 +50,13 @@ import type {
   EntryType,
   PersonWithBalance,
   Self,
-  UpdatePersonResult,
 } from "./types";
 import { restorableSince } from "./kaata-deletion";
 import { KAATA_UUID_NAMESPACE, uuidv5 } from "./uuid-v5";
 import { serializeHLC } from "./hlc";
 import { groupIdsFromPayload, storedGroupIds } from "./group-memberships";
 import { signedEntryMinorSumSql } from "./money-sql";
+import { WAITING_RELATIONSHIPS_SQL } from "./projection/waiting";
 import { entryRecordedAtSql, isValidEntryDate } from "./entry-date";
 import { isMetal, receiptForTally, type ReceiptMethod } from "./receipt-method";
 import { normalizeCustomerNote } from "./customer-note";
@@ -178,6 +178,8 @@ const MIGRATION_067 = "067_cashbook_exchanges";
 const MIGRATION_068 = "068_hawala_cash_amounts";
 const MIGRATION_069 = "069_hawala_offline";
 const MIGRATION_070 = "070_hawala_notes";
+const MIGRATION_071 = "071_tab_proposals";
+const MIGRATION_072 = "072_check_pulled_history";
 
 // Phase 5 mesh: app_meta keys used by the lib/mesh package. They are NOT
 // referenced from db.ts directly — the table itself is the generic key/value
@@ -647,6 +649,32 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
   if (!applied.has(MIGRATION_068)) await runMigration068(db);
   if (!applied.has(MIGRATION_069)) await runMigration069(db);
   if (!applied.has(MIGRATION_070)) await runMigration070(db);
+  if (!applied.has(MIGRATION_071)) {
+    await db.withTransactionAsync(async () => {
+      const { migrateTabProposals } = await import("./tabs/proposal-migration");
+      await migrateTabProposals(db);
+      await db.runAsync("INSERT INTO schema_migrations(name, applied_at) VALUES (?, ?)", MIGRATION_071, Date.now());
+    });
+  }
+  if (!applied.has(MIGRATION_072)) {
+    await db.withTransactionAsync(async () => {
+      // Freeze only pre-upgrade cursors. A fresh snapshot has no historical
+      // holes to search. Spread the first online checks over fifteen minutes.
+      await db.runAsync(
+        `INSERT OR IGNORE INTO app_meta(key,value)
+         SELECT 'history_check_320:' || s.vault_id,
+                json_object('through',s.last_pulled_server_seq,'due',? + abs(random() % 900000),
+                  'entries',(SELECT coalesce(max(rowid),0) FROM entries),
+                  'people',(SELECT coalesce(max(rowid),0) FROM relationships),
+                  'events',(SELECT coalesce(max(rowid),0) FROM event_log))
+           FROM sync_state s JOIN vaults v ON v.id=s.vault_id
+          WHERE s.last_pulled_server_seq>0`, Date.now(),
+      );
+      await db.runAsync("INSERT INTO schema_migrations(name, applied_at) VALUES (?, ?)", MIGRATION_072, Date.now());
+    });
+  }
+  const { finalizeDeletionGroups } = await import("./deletion-undo-state");
+  await db.withTransactionAsync(async () => { await finalizeDeletionGroups(db, Date.now(), undefined, true); });
 }
 
 async function tableExists(db: SQLite.SQLiteDatabase, name: string): Promise<boolean> {
@@ -4430,6 +4458,8 @@ export async function getActiveRelationshipIdForPerson(personId: string): Promis
 // Lists both v0 (customers/shopkeeper) and v1 (users/relationships/etc)
 // table names so the reset works against any historical schema state.
 export async function resetAllLocalData(opts: { keepLocalBackups?: boolean } = {}): Promise<void> {
+  const { clearDeletionUndoTimers } = await import("./deletion-undo");
+  clearDeletionUndoTimers();
   const db = await getDb();
   await db.execAsync(`
     DROP TABLE IF EXISTS vault_device_registry;
@@ -4515,6 +4545,9 @@ export async function resetAllLocalData(opts: { keepLocalBackups?: boolean } = {
   const { clearProductPhotoCache } =
     require("./product-photo-cache") as typeof import("./product-photo-cache");
   clearProductPhotoCache();
+  const { clearSavedActivity } =
+    require("./profile-activity-cache") as typeof import("./profile-activity-cache");
+  clearSavedActivity();
 }
 
 // --- public API ---
@@ -5124,7 +5157,12 @@ type RawPersonRow = PersonWithBalance & {
 const hiddenSharedOpeningSql = (entry: "tn" | "te") =>
   `(${retainedPrivateHistorySql()} OR (${entry}.voided_by_entry_id IS NOT NULL AND ${releasedPrivateHistorySql()}))`;
 
-const TAB_UNSYNCED_SQL = `CASE WHEN tl.tab_id IS NOT NULL AND ((${unknownHistorySql()}) OR EXISTS (
+// During replay only the relationships with unfinished work are uncertain.
+const TAB_UNSYNCED_SQL = `CASE WHEN (CASE (
+              SELECT value FROM app_meta WHERE key='vault_restore:' || r.vault_id)
+              WHEN 'downloading' THEN 1
+              ELSE r.id IN (${WAITING_RELATIONSHIPS_SQL}) END)
+            OR tl.tab_id IS NOT NULL AND ((${unknownHistorySql()}) OR EXISTS (
               SELECT 1 FROM tab_links history WHERE history.vault_id=tl.vault_id
                 AND history.relationship_id=tl.relationship_id AND history.currency=tl.currency
                 AND history.last_synced_at IS NULL)) THEN 1 ELSE 0 END AS tab_unsynced`;
@@ -5237,7 +5275,7 @@ const personSettledSql = (currencyCode: string) => `CASE
     WHERE pl.vault_id=r.vault_id AND pl.relationship_id=r.id AND pl.currency=${currencySqlLiteral(currencyCode)}
       AND tp.kind<>'void' AND tp.voided_by_entry_id IS NULL
       AND (tp.status='pending' OR tp.local_pending<>0 OR COALESCE(tp.local_action_pending,0)<>0
-           OR tp.removal_state='pending')
+           OR tp.removal_state='pending' OR tp.proposal_json IS NOT NULL)
       AND NOT (tp.kind='opening' AND ${retainedPrivateHistorySql("pl")})) THEN 0
   WHEN ftl.tab_id IS NOT NULL
    AND ((${effectiveFinancialBalanceSql()})
@@ -5314,6 +5352,8 @@ async function selectAllPeopleRaw(
   // Vault filter on BOTH relationships and the LEFT-JOINed entries. The
   // entries filter goes in the ON clause (not WHERE) because this is a
   // LEFT JOIN; a person with zero entries must still appear.
+  // As in listCustomerBalances, keep the vault comparison but use the
+  // live relationship index instead of walking the whole book per person.
   // Pre-onboarding (no vault yet) returns [] cleanly.
   if (!vaultId || isLimitedVault(vaultId)) return [];
   const rows = await db.getAllAsync<RawPersonRow>(
@@ -5366,7 +5406,7 @@ async function selectAllPeopleRaw(
             (SELECT le.type
                FROM entries le
               WHERE le.relationship_id = r.id
-                AND le.vault_id        = ?
+                AND +le.vault_id       = ?
                 AND le.deleted_at IS NULL
                 AND ${entryCurrencyMatchesSql("le", currencyCode)}
               ORDER BY le.created_at DESC, le.id DESC
@@ -5380,13 +5420,14 @@ async function selectAllPeopleRaw(
      LEFT JOIN selection_tab_totals st ON st.tab_id = tl.tab_id
      LEFT JOIN entries e
        ON e.relationship_id = r.id
-      AND e.vault_id = ?
+      AND +e.vault_id = ? AND e.deleted_at IS NULL
       AND ${entryCurrencyMatchesSql("e", currencyCode)}
      WHERE r.vault_id   = ?
        AND r.archived_at IS NULL
      GROUP BY u.id`,
     vaultId, // shared financial totals, aggregated once per book
     vaultId, // last_entry_type correlated subquery
+    vaultId, // waiting relationships
     vaultId, // LEFT JOIN entries e ON ... e.vault_id = ?
     vaultId, // WHERE r.vault_id = ?
   );
@@ -5446,6 +5487,21 @@ export async function listAllPeopleForSearch(
   return rows;
 }
 
+/** The same money projection as Home, by exact relationship, inside a removal review. */
+export function removalBalances(
+  tx: import("./db-tx").SQLiteTx, vaultId:string, ids:readonly string[], currency:string,
+) {
+  return tx.getAllAsync<{id:string; balance:number; tab_unsynced:number}>(
+    `SELECT r.id, ${PERSON_BALANCE_SQL}, ${TAB_UNSYNCED_SQL}
+       FROM relationships r ${tabLinkJoin(currency)}
+       LEFT JOIN entries e ON e.relationship_id=r.id AND +e.vault_id=r.vault_id
+         AND e.deleted_at IS NULL AND ${entryCurrencyMatchesSql("e",currency)}
+       WHERE r.vault_id=? AND r.id IN (SELECT value FROM json_each(?))
+       GROUP BY r.id ORDER BY r.id`,
+    vaultId,vaultId,JSON.stringify(ids),
+  );
+}
+
 /** The dashboard ranks balances using the same shared-history rules as Home. */
 export async function listCustomerBalances(vaultId: string, currency: string) {
   if (isLimitedVault(vaultId)) return [];
@@ -5462,6 +5518,7 @@ export async function listCustomerBalances(vaultId: string, currency: string) {
         AND ${entryCurrencyMatchesSql("e", currency)}
       WHERE r.vault_id = ? AND r.archived_at IS NULL
       GROUP BY u.id`,
+    vaultId, // waiting relationships
     vaultId,
   );
 }
@@ -5518,6 +5575,7 @@ export async function getPerson(
        AND r.archived_at IS NULL
      GROUP BY u.id
      LIMIT 1`,
+    vaultId, // waiting relationships
     vaultId,
     id,
     vaultId,
@@ -5537,7 +5595,7 @@ export type ArchivedPersonRow = {
 
 // Nothing was ever written about this contact, so removing them loses a name
 // and a number. That needs no question, only a way to undo it.
-const emptyRelationshipSql = (r: string) => `(
+export const emptyRelationshipSql = (r: string) => `(
   COALESCE(TRIM(${r}.note), '') = ''
   AND NOT EXISTS (SELECT 1 FROM entries ee WHERE ee.relationship_id = ${r}.id AND ee.deleted_at IS NULL)
   AND NOT EXISTS (SELECT 1 FROM tally_notes en WHERE en.relationship_id = ${r}.id AND en.removed_at IS NULL)
@@ -5590,13 +5648,14 @@ export async function listArchivedPeople(
     `SELECT u.id           AS id,
             u.display_name AS name,
             ${PERSON_BALANCE_SQL},
-            COUNT(CASE WHEN e.deleted_at IS NULL THEN 1 END) AS entry_count,
+            COUNT(e.id) AS entry_count,
             MAX(r.archived_at) AS archived_at
      FROM relationships r
      INNER JOIN users u ON u.id = r.user_b_id
      LEFT JOIN entries e
        ON e.relationship_id = r.id
-      AND e.vault_id = ?
+      AND +e.vault_id = ?
+      AND e.deleted_at IS NULL
       AND ${entryCurrencyMatchesSql("e", currencyCode)}
      ${tabLinkJoin(currencyCode)}
      WHERE r.vault_id = ?
@@ -5666,7 +5725,7 @@ export async function unarchivePerson(
       vaultId,
     });
   }
-  if (phoneE164 && !(await findPhoneConflictInVault(phoneE164, vaultId, id)))
+  if (rels.length && phoneE164 && !(await findPhoneConflictInVault(phoneE164, vaultId, id)))
     await appendPersonPhoneChanged({ userId: id, vaultId, phoneE164 });
 }
 
@@ -5866,7 +5925,7 @@ export async function listEntries(
       listEffectiveSharedEntries(link),
       db.getAllAsync<Entry>(
         `SELECT e.id, e.relationship_id, e.type, e.amount_afn, e.note, ${effectiveEntryCurrencySql("e")} AS currency,
-                e.created_at, ${entryRecordedAtSql("e")} AS recorded_at_ms, e.updated_at, e.deleted_at, e.proposed_by_user_id,
+                e.created_at, ${entryRecordedAtSql("e")} AS recorded_at_ms, e.updated_at, e.current_event_id, e.field_hlcs, e.deleted_at, e.proposed_by_user_id,
                 e.accepted_at, e.disputed_at, e.disputed_reason, e.settled_at, e.transfer_id, e.transfer_side, e.hawala_id, e.receipt_method,
                 json_extract(e.field_hlcs, '$.bill_balance') IS NOT NULL AS bill_balance
          FROM entries e
@@ -5886,7 +5945,7 @@ export async function listEntries(
   }
   return db.getAllAsync<Entry>(
     `SELECT e.id, e.relationship_id, e.type, e.amount_afn, e.note, ${effectiveEntryCurrencySql("e")} AS currency,
-            e.created_at, ${entryRecordedAtSql("e")} AS recorded_at_ms, e.updated_at, e.deleted_at, e.proposed_by_user_id,
+            e.created_at, ${entryRecordedAtSql("e")} AS recorded_at_ms, e.updated_at, e.current_event_id, e.field_hlcs, e.deleted_at, e.proposed_by_user_id,
             e.accepted_at, e.disputed_at, e.disputed_reason, e.settled_at, e.transfer_id, e.transfer_side, e.hawala_id, e.receipt_method,
             json_extract(e.field_hlcs, '$.bill_balance') IS NOT NULL AS bill_balance
      FROM entries e
@@ -6374,7 +6433,7 @@ export class SettledChapterError extends Error {
 // property of the DATA LAYER, not one screen — any other path (future bulk
 // edit, deep link, code drift) hits this and refuses. Local-only: remote
 // events keep their lawful-at-HLC semantics and the UI coherence rule.
-async function assertNotInSettledChapter(
+export async function assertNotInSettledChapter(
   db: Pick<SQLite.SQLiteDatabase, "getFirstAsync">,
   entryId: string,
 ): Promise<void> {
@@ -6406,7 +6465,7 @@ async function assertNotInSettledChapter(
 // still inside the opening entry), so they must stay uneditable too — while
 // a tally written AFTER the tab closed is an ordinary local row again and
 // edits normally.
-async function assertNotTabLinked(
+export async function assertNotTabLinked(
   db: Pick<SQLite.SQLiteDatabase, "getFirstAsync">,
   entryId: string,
 ): Promise<void> {
@@ -6436,11 +6495,13 @@ export async function updateEntry(
     session: import("./auth").SessionSnapshot;
     vaultId: string;
     original: Entry;
+    type?: EntryType;
     receiptMethod?: ReceiptMethod | null;
     inventory?: import("./inventory-store").TallyInventory;
     shouldContinue: () => boolean;
+    reportPending?: boolean;
   },
-): Promise<void> {
+): Promise<import("./entry-correction-model").EntryMutationState> {
   const scope = captureMutationScope(
     expected ? { vaultId: expected.vaultId, accountId: expected.session.accountId } : undefined,
   );
@@ -6465,6 +6526,8 @@ export async function updateEntry(
     note: string | null;
     created_at: number;
     updated_at: number;
+    current_event_id: string | null;
+    field_hlcs: string | null;
     relationship_id: string;
     type: EntryType;
     currency: string;
@@ -6483,14 +6546,20 @@ export async function updateEntry(
     // Mirror the old behavior: silently no-op on missing id. The previous
     // UPDATE would simply affect 0 rows.
     if (expected) throw new EntryEditChangedError();
-    return;
+    return { pending: false, credit_pending: false };
   }
   if (current.is_deleted === 1 || current.hawala_id) throw new EntryEditChangedError();
+  const type = expected?.type ?? current.type;
+  if (type !== "debt" && type !== "payment") throw new EntryEditChangedError();
+  const directionChanged = type !== current.type;
   const currency = requireCurrencyCode(currencyCode ?? current.currency);
   const currencyChanged = currency !== current.currency;
   if (
     expected &&
     (expected.original.updated_at !== current.updated_at ||
+      (expected.original.current_event_id !== undefined && expected.original.current_event_id !== current.current_event_id) ||
+      (expected.original.field_hlcs !== undefined && expected.original.field_hlcs !== current.field_hlcs) ||
+      expected.original.type !== current.type ||
       expected.original.currency !== current.currency ||
       expected.original.amount_afn !== current.amount_afn ||
       (expected.original.receipt_method ?? null) !== (current.receipt_method ?? null) ||
@@ -6505,12 +6574,14 @@ export async function updateEntry(
     guard();
   }
   const changes: {
+    type?: EntryType;
     amount_afn?: number;
     receipt_method?: ReceiptMethod | null;
     note?: string | null;
     occurred_at_ms?: number;
     currency?: string;
   } = {};
+  if (directionChanged) changes.type = type;
   if (current.amount_afn !== amountAfn) changes.amount_afn = amountAfn;
   if (currencyChanged || (changes.amount_afn !== undefined && current.original_currency)) {
     changes.amount_afn = amountAfn;
@@ -6521,17 +6592,18 @@ export async function updateEntry(
   if (occurredAtMs !== undefined && current.created_at !== occurredAtMs)
     changes.occurred_at_ms = occurredAtMs;
   const selection = expected?.inventory;
-  if (expected?.receiptMethod !== undefined || selection?.stock.length || currencyChanged) {
+  if (directionChanged || expected?.receiptMethod !== undefined || selection?.stock.length || currencyChanged) {
     const receiptMethod = receiptForTally(
-      current.type,
+      type,
       currency,
       !!selection?.stock.length,
       expected?.receiptMethod === undefined ? current.receipt_method : expected.receiptMethod,
     );
-    if (receiptMethod !== (current.receipt_method ?? null)) changes.receipt_method = receiptMethod;
+    if ((directionChanged && type === "debt") || receiptMethod !== (current.receipt_method ?? null))
+      changes.receipt_method = receiptMethod;
   }
   const saveStock =
-    selection && expected
+    selection && expected && !directionChanged
       ? async (tx: SQLite.SQLiteDatabase, eventId?: string) => {
           const { saveTallyInventory } = await import("./inventory-store");
           const { transactionDay } = await import("./transaction-view");
@@ -6561,6 +6633,8 @@ export async function updateEntry(
       !latest ||
       latest.is_deleted === 1 ||
       latest.updated_at !== current.updated_at ||
+      latest.current_event_id !== current.current_event_id ||
+      latest.field_hlcs !== current.field_hlcs ||
       latest.amount_afn !== current.amount_afn ||
       latest.currency !== current.currency ||
       latest.type !== current.type ||
@@ -6571,6 +6645,11 @@ export async function updateEntry(
       throw new EntryEditChangedError();
     await assertNotTabLinked(tx, id);
     await assertNotInSettledChapter(tx, id);
+    if (directionChanged) {
+      const { assertEntryDirectionChange } = await import("./entry-corrections");
+      const oldStock = selection?.original && "stock" in selection.original && selection.original.stock.length;
+      await assertEntryDirectionChange(tx, vaultId, scope.accountId, id, !!(oldStock || selection?.stock.length));
+    }
     if (currencyChanged) {
       const settled = await tx.getFirstAsync<{ one: number }>(
         `SELECT 1 AS one FROM settlements s WHERE s.vault_id=? AND s.relationship_id=? AND ${effectiveEntryCurrencySql("s")}=? AND s.settled_at_ms>=? LIMIT 1`,
@@ -6623,7 +6702,7 @@ export async function updateEntry(
       notifyTransactions(vaultId);
       void syncTransactions(vaultId).catch(() => {});
     }
-    return;
+    return { pending: false, credit_pending: false };
   }
   const save = () =>
     appendEntryAmended({
@@ -6637,7 +6716,7 @@ export async function updateEntry(
     ? await (await import("./auth")).applyForUnchangedLocalSession(expected.session, save)
     : await save();
   if (saved === null) throw new EntryEditChangedError();
-  await finishEntryMutationAdmission(saved, vaultId);
+  return finishEntryMutationAdmission(saved, vaultId, expected?.reportPending);
 }
 
 export class EntryEditChangedError extends Error {
@@ -6656,14 +6735,17 @@ export class EntryEditCurrencyDisabledError extends Error {
 async function finishEntryMutationAdmission(
   saved: { event_id: string; pending_admission?: boolean } | null,
   vaultId: string,
-): Promise<void> {
-  if (!saved?.pending_admission) return;
+  reportPending?: boolean,
+): Promise<import("./entry-correction-model").EntryMutationState> {
+  if (!saved?.pending_admission) return { pending: false, credit_pending: false };
+  if (reportPending) return { pending: true, credit_pending: true };
   const { finishCreditAdmission } = await import("./credit-limits");
   const status = await finishCreditAdmission(saved.event_id, vaultId);
   if (status !== "recorded") {
     const { CreditMutationAdmissionError } = await import("./credit-admission");
     throw new CreditMutationAdmissionError(status);
   }
+  return { pending: false, credit_pending: false };
 }
 
 export async function getEntry(id: string): Promise<Entry | null> {
@@ -6672,7 +6754,7 @@ export async function getEntry(id: string): Promise<Entry | null> {
   if (!vaultId) return null;
   const row = await db.getFirstAsync<Entry>(
     `SELECT id, relationship_id, type, amount_afn, note, ${effectiveEntryCurrencySql("entries")} AS currency,
-            created_at, ${entryRecordedAtSql("entries")} AS recorded_at_ms, updated_at, deleted_at, proposed_by_user_id,
+            created_at, ${entryRecordedAtSql("entries")} AS recorded_at_ms, updated_at, current_event_id, field_hlcs, deleted_at, proposed_by_user_id,
             accepted_at, disputed_at, disputed_reason, settled_at, transfer_id, transfer_side, hawala_id, receipt_method,
             json_extract(field_hlcs, '$.bill_balance') IS NOT NULL AS bill_balance
      FROM entries
@@ -6685,13 +6767,17 @@ export async function getEntry(id: string): Promise<Entry | null> {
   return row ?? null;
 }
 
-// Same public API. Sticky tombstone — already-deleted rows short-circuit at
-// the event-log layer; missing rows mirror the old "0 rows affected" no-op.
+type EntryDeleteVersion = import("./entry-correction-model").EntryExpectedVersion;
+export type EntryDeleteResult = { ok: true } & import("./entry-correction-model").EntryMutationState |
+  { ok: false; reason: "changed" };
+
 export async function softDeleteEntry(
   id: string,
-  expectedScope?: LedgerMutationScope,
-): Promise<void> {
-  const scope = captureMutationScope(expectedScope);
+  expected?: LedgerMutationScope | EntryDeleteVersion,
+  seenVersion?: EntryDeleteVersion,
+): Promise<EntryDeleteResult> {
+  const scope = captureMutationScope(expected && "vaultId" in expected ? expected : undefined);
+  const version = seenVersion ?? (expected && "updated_at" in expected ? expected : undefined);
   const { vaultId } = scope;
   const db = await getDb();
   assertMutationScope(scope);
@@ -6705,184 +6791,41 @@ export async function softDeleteEntry(
     vaultId,
   );
   assertMutationScope(scope);
-  if (!current) return;
-  if (current.is_deleted === 1) return;
+  if (!current || current.is_deleted === 1) return version ? { ok: false, reason: "changed" }
+    : { ok: true, pending: false, credit_pending: false };
   if (current.hawala_id) throw new EntryEditChangedError();
   assertMutationScope(scope);
-  const saved = await appendEntryDeleted({ entryId: id });
-  await finishEntryMutationAdmission(saved, vaultId);
+  try {
+    const saved = await appendEntryDeleted({
+      entryId: id,
+      guard: () => assertMutationScope(scope),
+      preflight: async (tx) => {
+        if (version) {
+          const latest = await tx.getFirstAsync<EntryDeleteVersion & { is_deleted: number; hawala_id: string | null }>(
+            "SELECT updated_at,current_event_id,field_hlcs,is_deleted,hawala_id FROM entries WHERE vault_id=? AND id=?",
+            vaultId, id,
+          );
+          const { matchesEntryVersion } = await import("./entry-correction-model");
+          if (!latest || latest.is_deleted || latest.hawala_id || !matchesEntryVersion(latest, version))
+            throw new EntryEditChangedError();
+        }
+        await assertNotTabLinked(tx, id);
+        await assertNotInSettledChapter(tx, id);
+      },
+    });
+    if (!saved && version) return { ok: false, reason: "changed" };
+    return { ok: true, ...(await finishEntryMutationAdmission(saved, vaultId, !!version)) };
+  } catch (error) {
+    if (version && error instanceof EntryEditChangedError) return { ok: false, reason: "changed" };
+    throw error;
+  }
 }
 
 export async function updatePerson(
   id: string,
-  firstName: string,
-  lastName: string | null,
-  phone: string | null,
-  countryCode?: string,
-  expected?: import("./person-currency").PersonCurrencyMutationOptions & {
-    defaultCurrency?: string | null;
-    vaultId?: string;
-    note?: string | null;
-    expectedNote?: string | null;
-  },
-): Promise<UpdatePersonResult> {
-  const accountId = getAccountIdSync();
-  const editIdentity = expected
-    ? { installId: getInstallIdSync(), self: getLocalSelfUserIdSync() }
-    : null;
-  const vaultId = expected?.vaultId ?? getActiveVaultIdSync();
-  const assertScope = () => {
-    if (
-      expected &&
-      (getActiveVaultIdSync() !== vaultId ||
-        getAccountIdSync() !== accountId ||
-        getInstallIdSync() !== editIdentity!.installId ||
-        getLocalSelfUserIdSync() !== editIdentity!.self ||
-        expected.shouldContinue?.() === false)
-    )
-      throw new Error("Contact edit changed scope");
-  };
-  assertScope();
-  const session = expected
-    ? (expected.session ?? (await (await import("./auth")).captureCurrentSession()))
-    : undefined;
-  assertScope();
-  const db = await getDb();
-  const name = joinName(firstName, lastName);
-
-  // Cross-vault safety: a stale UI passing a user_id from a different vault
-  // must not silently mutate that user globally. Verify the user has at
-  // least one active relationship IN THE ACTIVE VAULT before reading their
-  // current row.
-  const current = await db.getFirstAsync<{
-    relationship_id: string;
-    display_name: string;
-    phone_e164: string | null;
-  }>(
-    `SELECT r.id AS relationship_id,u.display_name, u.phone_e164
-       FROM users u
-      INNER JOIN relationships r
-         ON r.user_b_id = u.id
-        AND r.vault_id  = ?
-        AND r.archived_at IS NULL
-      WHERE u.id = ?
-      ORDER BY r.created_at DESC
-      LIMIT 1`,
-    vaultId,
-    id,
-  );
-  assertScope();
-  if (!current) {
-    if (expected) throw new Error("The contact no longer exists in this Kaata");
-    // Mirror the pre-rewrite silent no-op on missing id (or id from
-    // another vault, which is now indistinguishable from missing).
-    return { ok: true };
-  }
-
-  let nextPhone: string | null = current.phone_e164;
-  let phoneChanged = false;
-
-  if (phone && phone.length > 0) {
-    const np = normalizePhone(phone, countryCode);
-    if (!np) return { ok: false, error: "phone_invalid" };
-    if (np !== (current.phone_e164 ?? null)) {
-      // A contact can never take over the shopkeeper's own number (one phone =
-      // one actor). Mirrors createPerson. Note: a contact that already holds the
-      // self's number from before this check existed keeps it until edited away —
-      // we only block a *change* into the self's number, not unrelated edits.
-      const self = await db.getFirstAsync<{ phone_e164: string | null }>(
-        "SELECT phone_e164 FROM users WHERE is_local_self = 1 LIMIT 1",
-      );
-      if (self?.phone_e164 && self.phone_e164 === np) {
-        return { ok: false, error: "phone_is_self" };
-      }
-      const conflict = await findPhoneConflictInVault(np, vaultId, id);
-      if (conflict) {
-        return {
-          ok: false,
-          error: "phone_conflict",
-          existing: conflict,
-        };
-      }
-      nextPhone = np;
-      phoneChanged = true;
-    }
-  } else if (current.phone_e164 != null) {
-    nextPhone = null;
-    phoneChanged = true;
-  }
-
-  const nameChanged = name !== current.display_name;
-
-  // Emit as separate events when both changed — each event has a single
-  // semantic, which is what the backend projection + Phase 4 ACL want.
-  if (expected) {
-    assertScope();
-    const { applyForUnchangedLocalSession } = await import("./auth");
-    await applyForUnchangedLocalSession(session!, () =>
-      appendPersonEdit({
-        userId: id,
-        relationshipId: current.relationship_id,
-        vaultId,
-        name: nameChanged ? name : undefined,
-        phoneE164: phoneChanged ? nextPhone : undefined,
-        defaultCurrency: expected.defaultCurrency,
-        expectedDefaultCurrency: expected.expectedDefaultCurrency,
-        note: expected.note,
-        expectedNote: expected.expectedNote,
-        expectedAccountId: accountId,
-        shouldContinue: expected.shouldContinue,
-        preflight: async (tx) => {
-          assertScope();
-          if (phoneChanged && nextPhone) {
-            const self = await tx.getFirstAsync<{ phone_e164: string | null }>(
-              "SELECT phone_e164 FROM users WHERE is_local_self=1 LIMIT 1",
-            );
-            if (self?.phone_e164 === nextPhone) throw new Error("phone_is_self");
-            if (await findPhoneConflictInVault(nextPhone, vaultId, id, tx))
-              throw new Error("phone_conflict");
-          }
-          assertScope();
-        },
-      }),
-    );
-  } else {
-    if (nameChanged) {
-      await appendPersonRenamed({ userId: id, vaultId, name });
-    }
-    if (phoneChanged) {
-      await appendPersonPhoneChanged({
-        userId: id,
-        vaultId,
-        phoneE164: nextPhone,
-      });
-    }
-  }
-
-  // Mirror the edit into the phone book so the app's contacts stay "one with"
-  // the device. Same best-effort, fire-and-forget contract as createPerson.
-  //
-  // Fires on a NAME change too, not just a phone change. The old condition was
-  // `phoneChanged && nextPhone`, so renaming a customer never reached the phone
-  // book at all — and even when it did fire, the writer was add-only and bailed
-  // out the moment it saw the number already saved. Editing "Ahmad" to "Ahmad
-  // Khan" left the phone contact reading "Ahmad" forever.
-  //
-  // previousPhoneE164 lets the upsert find the card by its OLD number when the
-  // number is what changed; without it a number edit created a duplicate
-  // contact and stranded the original.
-  //
-  // expectedExistingName is the safety catch: kaata only renames a phone
-  // contact that still carries the name kaata last knew. If the user has
-  // renamed it themselves in Contacts, that wins.
-  if (nextPhone && (nameChanged || phoneChanged)) {
-    void upsertPersonInPhoneBook(firstName, lastName, nextPhone, {
-      previousPhoneE164: current.phone_e164,
-      expectedExistingName: current.display_name,
-    }).catch(() => {});
-  }
-
-  return { ok: true };
+  edit: import("./customer-edit").CustomerEdit,
+): Promise<import("./customer-edit").CustomerEditResult> {
+  return (await import("./customer-edit")).updateCustomerFields(id, edit);
 }
 
 // --- usage counters ---
@@ -7017,6 +6960,7 @@ export async function listActiveVaults(order: "name" | "recent" = "name"): Promi
       `SELECT v.id, v.name, v.currency, v.archived_at
          FROM vaults v
         WHERE v.archived_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM app_meta WHERE key='vault_restore:' || v.id AND value='downloading')
           AND NOT (
             EXISTS (SELECT 1 FROM vault_members_mirror m
                      WHERE m.vault_id = v.id AND m.account_id IN (${ph})
@@ -7032,7 +6976,9 @@ export async function listActiveVaults(order: "name" | "recent" = "name"): Promi
   } else {
     rows = await db.getAllAsync(
       `SELECT id, name, currency, archived_at FROM vaults
-        WHERE archived_at IS NULL ORDER BY ${sort}`,
+        WHERE archived_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM app_meta WHERE key='vault_restore:' || vaults.id AND value='downloading')
+        ORDER BY ${sort}`,
     );
   }
   return rows.filter((r) => !isLimitedVault(r.id)).map((r) => ({
@@ -7047,7 +6993,7 @@ export async function listActiveVaults(order: "name" | "recent" = "name"): Promi
 // The server erases its copy after 30 days, so a Kaata that reached it leaves
 // this list then. One that never did is only on this phone, and stays. Someone
 // else's deleted Kaata is not mine to restore.
-export async function listRestorableVaults(): Promise<(VaultListRow & { archived_at: number })[]> {
+export async function listRestorableVaults(): Promise<(VaultListRow & { archived_at: number; localOnly: boolean })[]> {
   const db = await getDb();
   const candidates = await resolveAccountIdCandidates(getAccountIdSync());
   const mine = candidates.map(() => "?").join(",") || "NULL";
@@ -7056,8 +7002,9 @@ export async function listRestorableVaults(): Promise<(VaultListRow & { archived
     name: string;
     currency: string;
     archived_at: number;
+    localOnly: number;
   }>(
-    `SELECT v.id, v.name, v.currency, v.archived_at
+    `SELECT v.id, v.name, v.currency, v.archived_at, v.registered_with_server_at IS NULL AS localOnly
        FROM vaults v
       WHERE v.archived_at IS NOT NULL
         AND (v.archived_at > ? OR v.registered_with_server_at IS NULL)
@@ -7074,12 +7021,13 @@ export async function listRestorableVaults(): Promise<(VaultListRow & { archived
     currency: r.currency || "AFN",
     archived: true,
     archived_at: r.archived_at,
+    localOnly: !!r.localOnly,
   }));
 }
 
 /** Every denomination with ledger history, plus the book's current default. */
-export async function listLedgerCurrencies(vaultId: string): Promise<string[]> {
-  const db = await getDb();
+export async function listLedgerCurrencies(vaultId: string, tx?: import("./db-tx").SQLiteTx): Promise<string[]> {
+  const db = tx ?? await getDb();
   const vault = await db.getFirstAsync<{
     currency: string;
     legacy_currency: string | null;
@@ -7100,9 +7048,17 @@ export async function listLedgerCurrencies(vaultId: string): Promise<string[]> {
   const preferred = [settingCurrency, vault.default_entry_currency, vault.currency, "AFN"].find(
     isValidCurrencyCode,
   )!;
+  // Enumerate codes from the covering currency index, then check for one
+  // live entry per code. Untagged entries use the legacy code added below.
   const rows = await db.getAllAsync<{ currency: string }>(
-    `SELECT DISTINCT ${effectiveEntryCurrencySql("e")} AS currency FROM entries e WHERE e.vault_id=? AND e.deleted_at IS NULL
-    UNION SELECT currency FROM tab_links WHERE vault_id=?`,
+    `WITH codes AS (
+       SELECT DISTINCT currency FROM entries WHERE vault_id=? AND currency IS NOT NULL
+     )
+     SELECT c.currency FROM codes c WHERE EXISTS (
+       SELECT 1 FROM entries e WHERE e.vault_id=? AND e.currency=c.currency AND e.deleted_at IS NULL
+     )
+     UNION SELECT currency FROM tab_links WHERE vault_id=?`,
+    vaultId,
     vaultId,
     vaultId,
   );

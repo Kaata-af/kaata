@@ -27,6 +27,8 @@ import { fromMinorUnits, toMinorUnits } from "../money";
 import { entryRecordedAtSql } from "../entry-date";
 import type { Entry, EntryType } from "../types";
 import { directionFor, entryTypeFor, otherRole } from "./direction";
+import { changeWaitingTally } from "./waiting-tally";
+import { tallyCapabilities } from "./tally-policy";
 import { emitTabApplied } from "./events";
 import { TabApiError, TabReviewFinalError } from "./errors";
 import type {
@@ -35,11 +37,15 @@ import type {
   TabEntryStatus,
   TabLink,
   TabOutboxRow,
+  TabProposalOp,
+  TabProposal,
+  LocalAppend,
+  TabReplacement,
   TabResponse,
   WireEntry,
   TabSettlement,
 } from "./types";
-import { wireToMinor } from "./wire";
+import { minorToWire, wireToMinor } from "./wire";
 import { historyReady, privateEntryCurrentSql, unjoinedInvitationSql } from "./history";
 import { isNotificationOnlyMode, isTabRecordingMode } from "./recording-mode";
 
@@ -510,9 +516,10 @@ const ENTRY_COLUMNS = `id, tab_id, seq, rev, created_by, direction, amount_minor
    voided_by_entry_id, local_pending, author_account_id, author_name,
    author_member_role, reviewer_account_id, reviewer_name, reviewer_party,
    reviewer_member_role, review_semantics_version, local_action_pending,
-   removal_request_id, removal_requested_by, removal_state, receipt_method`;
+   removal_request_id, removal_requested_by, removal_state, receipt_method,
+   proposal_json, replaces_entry_id, replaced_by_entry_id`;
 
-type PrevRow = Pick<TabEntryRow, "id" | "created_by" | "status" | "voided_by_entry_id">;
+type PrevRow = Pick<TabEntryRow, "id" | "rev" | "created_by" | "status" | "voided_by_entry_id" | "proposal_json">;
 // Stay below SQLite's historical bind limit, including the tab-id parameter.
 const PREVIOUS_ENTRY_BATCH_SIZE = 500;
 
@@ -687,7 +694,7 @@ export async function upsertTabFromWire(
     for (let start = 0; start < incomingIds.length; start += PREVIOUS_ENTRY_BATCH_SIZE) {
       const ids = incomingIds.slice(start, start + PREVIOUS_ENTRY_BATCH_SIZE);
       const rows = await db.getAllAsync<PrevRow>(
-        `SELECT id, created_by, status, voided_by_entry_id FROM tab_entries
+        `SELECT id, rev, created_by, status, voided_by_entry_id, proposal_json FROM tab_entries
           WHERE tab_id = ? AND id IN (${ids.map(() => "?").join(",")})`,
         link.tab_id,
         ...ids,
@@ -696,6 +703,11 @@ export async function upsertTabFromWire(
     }
 
     if (resp.full) {
+      // An ack deliberately leaves the cursor behind. An older in-flight
+      // full pull must not erase its newer replacement (or the link to it).
+      if (await db.getFirstAsync(
+        "SELECT 1 FROM tab_entries WHERE tab_id=? AND rev>? LIMIT 1", link.tab_id, resp.tab.rev,
+      )) return;
       const del = await db.runAsync(
         `DELETE FROM tab_entries WHERE tab_id = ? AND local_pending = 0`,
         link.tab_id,
@@ -733,9 +745,41 @@ export async function upsertTabFromWire(
 
     for (const e of resp.entries) {
       const before = prev.get(e.id);
+      // A stale incremental response must not revive an original next to
+      // its already-cached successor. The cursor still tracks pulls only.
+      if (!resp.full && before && before.rev > e.rev) continue;
+      // The wire clears a declined correction's pointer. Preserve the result
+      // in the same transaction, before the previous request disappears. A
+      // withdrawal on this phone is a local ack, an approval voids the row.
+      if (before?.proposal_json && before.rev < e.rev && !e.proposal &&
+          !e.voided_by_entry_id && !e.replaced_by_entry_id && opts.origin !== "local") {
+        const prior: TabProposal = JSON.parse(before.proposal_json);
+        if (prior.requested_by === stored.role && prior.requester_account_id && prior.request_id) {
+          const payload = {
+            entry_id: e.id, account_id: prior.requester_account_id, role: stored.role,
+            request_id: prior.request_id, expected_rev: e.rev, replacement: prior.replacement,
+          };
+          await db.runAsync(
+            `INSERT OR IGNORE INTO tab_failed_ops (id, tab_id, vault_id, op, payload, created_at, reason)
+             VALUES (?, ?, ?, 'proposal', ?, ?, ?)`,
+            `ended:${stored.tab_id}:${prior.request_id}`, stored.tab_id, stored.vault_id,
+            JSON.stringify(payload), Date.now(), resp.tab.closed_at_ms != null ? "request_ended" : "request_unaccepted",
+          );
+        }
+      }
+      if (e.replaced_by_entry_id) {
+        // Move any still-local receipts before media cleanup can mistake
+        // this void for a removal. Preserve the owning account and bytes.
+        await db.runAsync(
+          `UPDATE tally_media_outbox SET entry_id=?
+            WHERE scope='shared' AND entry_id=?
+              AND vault_id IN (SELECT vault_id FROM tab_links WHERE tab_id=?)`,
+          e.replaced_by_entry_id, e.id, link.tab_id,
+        );
+      }
       await db.runAsync(
         `INSERT OR REPLACE INTO tab_entries (${ENTRY_COLUMNS})
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
         e.id,
         link.tab_id,
         e.seq,
@@ -764,6 +808,9 @@ export async function upsertTabFromWire(
         e.removal_requested_by ?? null,
         e.removal_state ?? null,
         e.receipt_method ?? null,
+        e.proposal ? JSON.stringify(e.proposal) : null,
+        e.replaces_entry_id ?? null,
+        e.replaced_by_entry_id ?? null,
       );
       changed = true;
       if (!before) {
@@ -780,7 +827,8 @@ export async function upsertTabFromWire(
         e.created_by === them &&
         stored.last_synced_at != null &&
         before.voided_by_entry_id == null &&
-        e.voided_by_entry_id != null
+        e.voided_by_entry_id != null &&
+        !e.replaced_by_entry_id
       ) {
         changes.push({ entryId: e.id, rev: e.rev, kind: "entry_voided" });
       } else if (e.created_by === me) {
@@ -788,7 +836,7 @@ export async function upsertTabFromWire(
         const isVoided = e.voided_by_entry_id != null;
         if (before.status !== e.status || wasVoided !== isVoided) {
           statusChangedOnMine++;
-          if (isVoided || e.status === "accepted" || e.status === "disputed")
+          if (!e.replaced_by_entry_id && (isVoided || e.status === "accepted" || e.status === "disputed"))
             changes.push({
               entryId: e.id,
               rev: e.rev,
@@ -1084,6 +1132,11 @@ function rowToEntry(link: TabLink, r: TabEntryRow, cancellation?: TabEntryRow): 
       reviewer_party: r.reviewer_party ?? null,
       reviewer_member_role: r.reviewer_member_role ?? null,
       review_semantics_version: r.review_semantics_version ?? null,
+      ...(r.dispatch_pending && { dispatch_pending: true }),
+      ...(r.direct_change && { direct_change: r.direct_change }),
+      proposal: r.proposal_json ? JSON.parse(r.proposal_json) : r.proposal ?? null,
+      replaces_entry_id: r.replaces_entry_id ?? null,
+      replaced_by_entry_id: r.replaced_by_entry_id ?? null,
       removal_request_id: r.removal_request_id ?? null,
       removal_requested_by: r.removal_requested_by ?? null,
       removal_state: r.removal_state ?? null,
@@ -1097,7 +1150,7 @@ function rowToEntry(link: TabLink, r: TabEntryRow, cancellation?: TabEntryRow): 
       created_by: r.created_by,
       recorded_at: r.created_at,
       status_at: r.local_action_pending ? null : r.status_at,
-      seq: r.seq,
+      ...(r.seq > 0 && { seq: r.seq }),
       rev: r.rev,
       cancelled_by_name: cancellation?.author_name ?? "",
       cancelled_by_account_id: cancellation?.author_account_id ?? null,
@@ -1116,6 +1169,12 @@ function rowToEntry(link: TabLink, r: TabEntryRow, cancellation?: TabEntryRow): 
   };
 }
 
+// Require a confirmed cancellation. An optimistic close still races Join.
+const cancelledEmptyInvitation = `(h.closed_at IS NOT NULL AND ${unjoinedInvitationSql("h")}
+  AND NOT EXISTS (SELECT 1 FROM tab_outbox pending WHERE pending.tab_id=h.tab_id AND pending.op='close')
+  AND NOT EXISTS (SELECT 1 FROM tab_entries live WHERE live.tab_id=h.tab_id AND live.kind<>'void'
+    AND live.voided_by_entry_id IS NULL AND live.status<>'disputed'))`;
+
 /**
  * The tab's rows in the shape every screen, bill and export already reads,
  * newest first. Voided ORIGINALS are included with `tab.voided = true` — the
@@ -1125,16 +1184,61 @@ function rowToEntry(link: TabLink, r: TabEntryRow, cancellation?: TabEntryRow): 
  */
 export async function listTabEntriesAsEntries(link: TabLink): Promise<Entry[]> {
   const db = await getDb();
-  const rows = await db.getAllAsync<TabEntryRow>(
-    `SELECT ${ENTRY_COLUMNS} FROM tab_entries
-      WHERE tab_id = ?
+  const rows = await db.getAllAsync<TabEntryRow & {
+    change_blocked: "settled_record" | "recorded_history_final" | null;
+  }>(
+    `SELECT ${ENTRY_COLUMNS}, CASE
+        WHEN seq <= (SELECT MAX(through_seq) FROM tab_settlements WHERE tab_id=?) THEN 'settled_record'
+        WHEN kind='opening' AND EXISTS (SELECT 1 FROM tab_links h WHERE h.vault_id=? AND h.relationship_id=?
+          AND h.currency=? AND h.tab_id<>? AND NOT ${cancelledEmptyInvitation}) THEN 'recorded_history_final'
+      END AS change_blocked
+      FROM tab_entries WHERE tab_id = ?
       ORDER BY occurred_at DESC, created_at DESC, id DESC`,
-    link.tab_id,
+    link.tab_id, link.vault_id, link.relationship_id, link.currency, link.tab_id, link.tab_id,
   );
   const byId = new Map(rows.map((r) => [r.id, r]));
+  // Overlay only metadata. Full pulls may replace every shared row while
+  // offline intent waits. Never mark an accepted amount as local_pending.
+  {
+    const queued = await db.getAllAsync<{ op: string; payload: string }>(
+      "SELECT op,payload FROM tab_outbox WHERE tab_id=? AND vault_id=? AND op IN ('proposal','append')",
+      link.tab_id,
+      link.vault_id,
+    );
+    for (const { op, payload } of queued) {
+      if (op === "append") {
+        const { id, _local, amount, direction, occurred_at_ms, note }: LocalAppend = JSON.parse(payload);
+        const row = byId.get(id);
+        if (!row || row.rev !== 0) continue;
+        row.dispatch_pending = !_local || !!_local.immutable || !!_local.dispatched || _local.account_id !== getAccountIdSync() || _local.role !== link.role;
+        if (!row.dispatch_pending && _local?.edit)
+          row.direct_change = { action: "replace", request_id: _local.edit.request_id,
+            replacement: { amount, direction, occurred_at_ms, note } };
+        continue;
+      }
+      const p: TabProposalOp = JSON.parse(payload);
+      if (link.closed_at != null && p.direct !== "remove") continue;
+      const row = byId.get(p.entry_id);
+      if (!row || row.rev !== p.expected_rev || row.proposal_json || row.voided_by_entry_id ||
+          p.role !== link.role || p.account_id !== getAccountIdSync()) continue;
+      if (p.direct) {
+        row.direct_change = { action: p.direct, request_id: p.request_id, replacement: p.replacement };
+        continue;
+      }
+      row.proposal = {
+        kind: "correction", request_id: p.request_id, requested_by: p.role,
+        requester_account_id: p.account_id, waiting_for: otherRole(p.role),
+        replacement: p.replacement, local_pending: true,
+      };
+    }
+  }
   return rows
     .filter((r) => r.kind !== "void")
-    .map((r) => rowToEntry(link, r, byId.get(r.voided_by_entry_id ?? "")));
+    .map((r) => {
+      const entry = rowToEntry(link, r, byId.get(r.voided_by_entry_id ?? ""));
+      if (entry.tab && r.change_blocked) entry.tab.change_blocked = r.change_blocked;
+      return entry;
+    });
 }
 
 /** Rows by the other party still awaiting my accept/dispute (the badge count). */
@@ -1172,7 +1276,7 @@ export async function insertOptimisticEntry(
   const now = Date.now();
   await db.runAsync(
     `INSERT INTO tab_entries (${ENTRY_COLUMNS})
-     VALUES (?, ?, -1, 0, ?, ?, ?, 'entry', ?, ?, ?, 'pending', NULL, NULL, NULL, NULL, 1, ?, ?, NULL, NULL, '', NULL, NULL, NULL, 0, NULL, NULL, NULL, ?)`,
+     VALUES (?, ?, -1, 0, ?, ?, ?, 'entry', ?, ?, ?, 'pending', NULL, NULL, NULL, NULL, 1, ?, ?, NULL, NULL, '', NULL, NULL, NULL, 0, NULL, NULL, NULL, ?, NULL, NULL, NULL)`,
     e.id,
     link.tab_id,
     link.role,
@@ -1414,7 +1518,7 @@ export async function queueTabMutation(
     }
     if (opts.deferFinancial && (op.op === "accept" || op.op === "dispute" || op.op === "void")) {
       const waiting = await db.getFirstAsync<{ id: string }>(
-        "SELECT id FROM tab_outbox WHERE tab_id=? AND op IN ('accept','dispute','void') AND json_extract(payload,'$.entry_id')=? LIMIT 1",
+        "SELECT id FROM tab_outbox WHERE tab_id=? AND op IN ('accept','dispute','void','proposal') AND json_extract(payload,'$.entry_id')=? LIMIT 1",
         link.tab_id,
         p.entry_id,
       );
@@ -1426,6 +1530,54 @@ export async function queueTabMutation(
         );
     }
     switch (op.op) {
+      case "proposal": {
+        const row = await db.getFirstAsync<TabEntryRow & { settled: number; relinked: number; closed_at: number | null; unjoined_invitation: number | null }>(
+          `SELECT e.*, l.closed_at, l.unjoined_invitation, EXISTS(SELECT 1 FROM tab_settlements s WHERE s.tab_id=e.tab_id AND s.through_seq>=e.seq) AS settled,
+             e.kind='opening' AND EXISTS(SELECT 1 FROM tab_links h WHERE h.vault_id=l.vault_id
+               AND h.relationship_id=l.relationship_id AND h.currency=l.currency AND h.tab_id<>l.tab_id
+               AND NOT ${cancelledEmptyInvitation}) AS relinked
+             FROM tab_entries e JOIN tab_links l ON l.tab_id=e.tab_id
+            WHERE e.tab_id=? AND e.id=? AND l.vault_id=? AND l.role=? AND l.relationship_id=?
+              AND l.recording_mode=? AND l.currency=?`,
+          link.tab_id, p.entry_id, link.vault_id, link.role, link.relationship_id,
+          link.recording_mode ?? "review", link.currency,
+        );
+        if (!row || row.rev !== p.expected_rev)
+          throw new TabApiError(409, "stale_review", "Refresh this tally");
+        const caps = tallyCapabilities(link.recording_mode ?? "review", link.role, row.closed_at != null, row, {
+          canAmend: true, canDelete: true, settledThroughSeq: row.settled ? row.seq : 0,
+          historyFinal: !!row.relinked, unjoinedInvitation: row.unjoined_invitation === 1,
+        });
+        const remove = p.direct === "remove";
+        if ((remove ? caps.remove : caps.edit) !== (p.direct ? "direct" : "ask"))
+          throw new TabApiError(409, (remove ? caps.removeReason : caps.editReason) ?? "correction_ineligible",
+            "This tally cannot be changed");
+        const queued = await db.getFirstAsync<{ payload: string }>(
+          "SELECT payload FROM tab_outbox WHERE tab_id=? AND op IN ('proposal','void','accept','dispute') AND json_extract(payload,'$.entry_id')=?",
+          link.tab_id, p.entry_id,
+        );
+        if (queued) {
+          const { dispatched: _sent, old_amount: _old, ...intent } = JSON.parse(queued.payload);
+          if (JSON.stringify(intent) === op.payload) {
+            skipped = true;
+            return;
+          }
+        }
+        if (row.proposal_json || row.removal_state === "pending" || queued)
+          throw new TabApiError(409, "correction_conflict", "A proposal is already waiting");
+        if (!remove && row.amount_minor === wireToMinor(p.replacement.amount) &&
+            row.direction === p.replacement.direction && row.occurred_at === p.replacement.occurred_at_ms &&
+            row.note === p.replacement.note)
+          throw new TabApiError(400, "invalid_correction", "No tally fields changed");
+        // Preserve the amount seen here even if the next pull changes the row.
+        p.old_amount = minorToWire(row.amount_minor);
+        await db.runAsync(
+          `UPDATE tab_failed_ops SET payload=json_set(payload,'$._kaata_dismissed',1)
+            WHERE ${failedCorrectionWhere} AND json_extract(payload,'$.entry_id')=?`,
+          link.tab_id, link.vault_id, p.account_id, link.role, p.entry_id,
+        );
+        break;
+      }
       case "append":
         if (opts.deferAppend) break;
         await insertOptimisticEntry(
@@ -1453,6 +1605,11 @@ export async function queueTabMutation(
         );
         break;
       case "void":
+        if (await db.getFirstAsync(
+          `SELECT 1 FROM tab_entries e JOIN tab_links l ON l.tab_id=e.tab_id
+            WHERE l.vault_id=? AND e.tab_id=? AND e.id=? AND e.kind='opening' AND l.unjoined_invitation=1`,
+          link.vault_id, link.tab_id, p.entry_id,
+        )) throw new TabApiError(409, "join_required", "The invitation is still waiting");
         if (opts.deferFinancial) break;
         await applyOptimisticVoid(link, p.entry_id, op.id, false);
         break;
@@ -1472,7 +1629,13 @@ export async function queueTabMutation(
         );
         break;
     }
-    await enqueueTabOp({ ...op, vault_id: link.vault_id });
+    const account = getAccountIdSync();
+    if (op.op === "append" && account) {
+      p._local = { account_id: account, role: link.role,
+        ...((opts.deferAppend || opts.skipAppend) && { immutable: 1 }) };
+    }
+    const payload = op.op === "proposal" || p._local ? JSON.stringify(p) : op.payload;
+    await enqueueTabOp({ ...op, payload, vault_id: link.vault_id });
     if (op.op === "append") await opts.media?.(db, link.vault_id, op.id, link);
     if (op.op === "append") await opts.saveBookDetails?.(db, op.id, "shared", p.occurred_at_ms);
   });
@@ -1485,6 +1648,94 @@ export async function queueTabMutation(
     statusChangedOnMine: 0,
     origin: "local",
   });
+}
+
+export async function changeUnsentTally(
+  link: TabLink, entryId: string, requestId: string, account: string,
+  action: "remove" | "replace" | "withdraw", replacement: TabReplacement | null,
+): Promise<boolean> {
+  const db = await getDb();
+  let changed = false;
+  await transaction(async () => {
+    changed = await changeWaitingTally(db, link, entryId, requestId, account, action, replacement);
+  });
+  if (changed) await notifyBookChanged({
+    tabId: link.tab_id, relationshipId: link.relationship_id, vaultId: link.vault_id,
+    newFromThem: 0, statusChangedOnMine: 0, origin: "local",
+  });
+  return changed;
+}
+
+export async function claimAppend(op: TabOutboxRow): Promise<boolean> {
+  const db = await getDb();
+  let claimed = false;
+  await transaction(async () => {
+    claimed = (await db.runAsync(
+      `UPDATE tab_outbox SET payload=json_set(json_remove(payload,'$._local.edit'),'$._local.dispatched',1)
+       WHERE id=? AND op='append' AND tab_id=? AND vault_id=? AND payload=?`,
+      op.id, op.tab_id, op.vault_id ?? "", op.payload,
+    )).changes === 1;
+  });
+  return claimed;
+}
+
+/** A queued request can be erased only before its first network attempt.
+ * Compete with the sender via one conditional SQL write, even on cold start. */
+export async function cancelUnsentCorrection(
+  link: TabLink, entryId: string, requestId: string, accountId: string,
+): Promise<boolean> {
+  const db = await getDb();
+  let removed = false;
+  await transaction(async () => {
+    const result = await db.runAsync(
+      `DELETE FROM tab_outbox WHERE op='proposal' AND tab_id=? AND vault_id=?
+        AND json_extract(payload,'$.direct') IS NULL
+        AND json_extract(payload,'$.request_id')=? AND json_extract(payload,'$.entry_id')=?
+        AND json_extract(payload,'$.account_id')=? AND json_extract(payload,'$.role')=?
+        AND json_extract(payload,'$.dispatched') IS NULL`,
+      link.tab_id, link.vault_id, requestId, entryId, accountId, link.role,
+    );
+    removed = result.changes === 1;
+  });
+  if (removed) await notifyBookChanged({
+    tabId: link.tab_id, relationshipId: link.relationship_id, vaultId: link.vault_id,
+    newFromThem: 0, statusChangedOnMine: 0, origin: "local",
+  });
+  return removed;
+}
+
+/** If the first request may already have reached the server, resolve
+ * its stable ID through the normal sender before deciding how to withdraw. */
+export async function wakeCorrection(
+  link: TabLink, entryId: string, requestId: string, account: string,
+): Promise<boolean> {
+  const db = await getDb();
+  let waiting = false;
+  await transaction(async () => {
+    const result = await db.runAsync(
+      `UPDATE tab_outbox SET next_at=NULL WHERE op='proposal' AND tab_id=? AND vault_id=?
+        AND json_extract(payload,'$.direct') IS NULL
+        AND json_extract(payload,'$.request_id')=? AND json_extract(payload,'$.entry_id')=?
+        AND json_extract(payload,'$.account_id')=? AND json_extract(payload,'$.role')=?`,
+      link.tab_id, link.vault_id, requestId, entryId, account, link.role,
+    );
+    waiting = result.changes === 1;
+  });
+  return waiting;
+}
+
+export async function claimCorrection(op: TabOutboxRow): Promise<boolean> {
+  const db = await getDb();
+  let claimed = false;
+  await transaction(async () => {
+    const result = await db.runAsync(
+      `UPDATE tab_outbox SET payload=json_set(payload,'$.dispatched',1)
+        WHERE id=? AND op='proposal' AND tab_id=? AND vault_id=? AND payload=?`,
+      op.id, op.tab_id, op.vault_id ?? "", op.payload,
+    );
+    claimed = result.changes === 1;
+  });
+  return claimed;
 }
 
 /** Persist invalidation BEFORE dropping a refused optimistic operation. */
@@ -1508,6 +1759,67 @@ export async function rejectTabOp(op: TabOutboxRow, reason = "refused"): Promise
   });
 }
 
+// A kept book can change signed-in accounts even during backoff. A
+// proposal cannot cross that boundary, and must not block the new session.
+export async function rejectForeignCorrections(link: TabLink, account: string): Promise<void> {
+  const rows = await (await getDb()).getAllAsync<TabOutboxRow>(
+    `SELECT * FROM tab_outbox WHERE tab_id=? AND vault_id=? AND op='proposal'
+       AND (json_extract(payload,'$.account_id') IS NOT ? OR json_extract(payload,'$.role') IS NOT ?)`,
+    link.tab_id, link.vault_id, account, link.role,
+  );
+  for (const op of rows) await rejectTabOp(op, "account_changed");
+}
+
+const failedCorrectionWhere = `tab_id=? AND vault_id=? AND op='proposal'
+  AND json_extract(payload,'$.account_id')=? AND json_extract(payload,'$.role')=?
+  AND json_extract(payload,'$._kaata_dismissed') IS NULL`;
+
+/** Refusals may arrive long after the offline editor has closed. Keep the
+ * entered terms available without turning them into a second tally. */
+export type FailedCorrection = {
+  entryId: string; requestId: string; direct?: TabProposalOp["direct"]; replacement: TabProposalOp["replacement"]; code: string;
+  kind: "request" | "replace" | "remove"; oldAmount: string | null; newAmount: string | null;
+};
+
+export async function listFailedCorrections(link: TabLink): Promise<FailedCorrection[]> {
+  const account = getAccountIdSync();
+  if (!account || getActiveVaultIdSyncMaybe() !== link.vault_id) return [];
+  const rows = await (await getDb()).getAllAsync<{ payload: string; reason: string; original: number | null }>(
+    `SELECT payload,reason,(SELECT amount_minor FROM tab_entries e WHERE e.tab_id=f.tab_id
+       AND e.id=json_extract(f.payload,'$.entry_id') AND e.rev=json_extract(f.payload,'$.expected_rev')) AS original
+       FROM tab_failed_ops f WHERE ${failedCorrectionWhere}
+       ORDER BY created_at DESC`, link.tab_id, link.vault_id, account, link.role,
+  );
+  if (getAccountIdSync() !== account || getActiveVaultIdSyncMaybe() !== link.vault_id) return [];
+  return rows.map(({ payload, reason, original }) => {
+    const p: TabProposalOp = JSON.parse(payload);
+    return { entryId: p.entry_id, requestId: p.request_id, ...(p.direct && { direct: p.direct }),
+      kind: p.direct ?? "request", oldAmount: p.old_amount ?? (original == null ? null : minorToWire(original)),
+      newAmount: p.replacement?.amount ?? null, replacement: p.replacement, code: reason };
+  });
+}
+
+/** Hide a refusal while retaining the original terms as local evidence. */
+export async function dismissFailedCorrection(link: TabLink, requestId: string): Promise<void> {
+  const db = await getDb();
+  const account = getAccountIdSync();
+  let changed = false;
+  await transaction(async () => {
+    if (!account || getAccountIdSync() !== account || getActiveVaultIdSyncMaybe() !== link.vault_id)
+      throw new TabApiError(401, "account_changed", "The active account changed");
+    const result = await db.runAsync(
+      `UPDATE tab_failed_ops SET payload=json_set(payload,'$._kaata_dismissed',1)
+        WHERE ${failedCorrectionWhere} AND json_extract(payload,'$.request_id')=?`,
+      link.tab_id, link.vault_id, account, link.role, requestId,
+    );
+    changed = result.changes > 0;
+  });
+  if (changed) await notifyBookChanged({
+    tabId: link.tab_id, relationshipId: link.relationship_id, vaultId: link.vault_id,
+    newFromThem: 0, statusChangedOnMine: 0, origin: "local",
+  });
+}
+
 /** Refused tallies stay readable, but never contribute to balances/exports. */
 export async function listFailedTabEntries(
   relationshipId: string,
@@ -1523,9 +1835,14 @@ export async function listFailedTabEntries(
   }>(
     `SELECT f.id, f.payload, f.created_at, l.role,l.currency FROM tab_failed_ops f
      JOIN tab_links l ON l.tab_id=f.tab_id AND l.vault_id=f.vault_id
-     WHERE l.relationship_id=? AND l.currency=? AND f.op='append' AND (?=0 OR f.reason<>'credit_limit_exceeded') ORDER BY f.created_at DESC`,
+     WHERE l.relationship_id=? AND l.currency=? AND l.vault_id=? AND f.op='append'
+       AND COALESCE(json_extract(f.payload,'$._local.account_id'),json_extract(f.payload,'$.account_id'))=?
+       AND json_extract(f.payload,'$._kaata_dismissed') IS NULL
+       AND (?=0 OR f.reason<>'credit_limit_exceeded') ORDER BY f.created_at DESC`,
     relationshipId,
     opts?.currency ?? getLedgerCurrencyCode(),
+    getActiveVaultIdSyncMaybe(),
+    getAccountIdSync(),
     opts?.excludeCreditRefused ? 1 : 0,
   );
   return rows.map((r) => {

@@ -1,46 +1,59 @@
 import { ProtectedModal as Modal } from "./ProtectedModal";
-import { BottomSheet, type SheetAction } from "./BottomSheet";
-import { ConfirmDialog } from "./ConfirmDialog";
-import { SheetBackdrop } from "./SheetBackdrop";
+import { DESTRUCTIVE_ARM_MS } from "./ConfirmDialog";
+import { LoadingIndicator } from "./LoadingIndicator";
+import { SheetBackdrop, useSheetMotionPreference } from "./SheetBackdrop";
 import { SheetHandle } from "./SheetHandle";
 import { SheetSurface } from "./SheetSurface";
 import { useToast } from "./Toast";
 import { useOverlayAnimation } from "../lib/use-overlay-animation";
 import { useSheetDrag } from "../lib/use-sheet-drag";
 import { Ionicons } from "@expo/vector-icons";
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { ComponentProps } from "react";
-import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ComponentProps, ReactNode } from "react";
+import {
+  AccessibilityInfo,
+  Animated,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+  type LayoutRectangle,
+  type ScrollViewInstance,
+} from "react-native";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
 import { getCurrencyLabel } from "../lib/currency";
-import { getAppMeta, healActiveVaultId } from "../lib/db";
-import { getActiveVaultIdSyncMaybe, getDb, isLimitedVault, setActiveVaultId } from "../lib/db-tx";
+import { healActiveVaultId } from "../lib/db";
+import { getSessionBindingVersion } from "../lib/auth";
+import { getAccountIdSync, getActiveVaultIdSyncMaybe, getDb, setActiveVaultId } from "../lib/db-tx";
 import { bidiIsolate, rowDir, textDir, trackingSafe, useIsRTL } from "../lib/direction";
-import { fonts } from "../lib/fonts";
 import { t } from "../lib/i18n";
-import { restoreDaysLeft } from "../lib/kaata-deletion";
+import { restoreDaysLeft, restoreDeadline } from "../lib/kaata-deletion";
 import { syncOnce } from "../lib/sync";
-import { icon, radius, ROW_MIN } from "../lib/tokens";
-import { readVaultRole } from "../lib/use-vault-role";
-import { customRoleAllowsAction, readCachedCustomRole } from "../lib/vault-custom-role-policy";
-import { canPerformAction, type VaultAction } from "../lib/vault-roles";
+import { gutter, icon, radius, space, TOUCH_MIN, typography } from "../lib/tokens";
+import { readKaataRights, useKaataRights, type PreparedRights } from "../lib/use-kaata-rights";
 import { archiveVaultRouted, unarchiveVault } from "../lib/vault-router";
 
 // The kaata switcher, opened from the kaata's name in every tab's header.
 //
 // Contents (top to bottom): the kaatas with the open one ticked, "Add a Kaata",
-// and the ones I deleted with the days left to restore them. Three dots beside
-// a kaata open its menu: Edit and Delete, or Restore. Whoever may do none of
-// these gets the row alone, as on the web.
+// and the ones I deleted, each with the days left and Restore. Three dots beside
+// a kaata open its row in place: Edit and Delete stand where the dots were, and
+// Delete asks its one question in the same row. Whoever may do none of these
+// gets the row alone, as on the web.
 //
-// The wrapper chain mirrors components/BottomSheet.tsx so the dismiss animation,
-// scrim blur and Modal lifecycle behave identically. The 220ms chained() defer
-// is critical: without it two Modals stack on Android and the second renders
-// blank but tappable. See BottomSheet.tsx for the full write-up.
+// All of it is ONE native window. The dots used to close this sheet and open a
+// second and a third window, on a timer that guessed when the first was gone.
+// iOS refuses a window while another still stands, and until the busy JS thread
+// took the empty one away it covered the app and swallowed every tap.
 
 const OFFSCREEN = 600;
-const EXIT_DURATION_MS = 220;
+// What leads out of the sheet starts once its window is really gone, plus a
+// moment for the phone to take it away. Two windows in one frame leave the
+// second one blank on Android. See BottomSheet.tsx for the full write-up.
+const WINDOW_GONE_MS = 40;
 
 export type VaultPickerItem = {
   id: string;
@@ -52,27 +65,14 @@ export type VaultPickerItem = {
   archived: boolean;
 };
 
-type Rights = { edit: boolean; remove: boolean };
-
-// The rules of the settings page, for a kaata that is not open.
-async function readRights(vaultId: string, accountId: string | null): Promise<Rights> {
-  // Only the server knows what a limited seat may do, and it is never these.
-  if (isLimitedVault(vaultId)) return { edit: false, remove: false };
-  const me = accountId ?? (await getAppMeta("account_id"));
-  const role = await readVaultRole(vaultId, me);
-  const custom = await readCachedCustomRole(await getDb(), vaultId, me);
-  const allowed = (action: VaultAction) =>
-    canPerformAction(role, action) && (role === "owner" || customRoleAllowsAction(custom, action));
-  return { edit: allowed("vault.rename"), remove: allowed("vault.archive") };
-}
-
 export function VaultPickerSheet(props: {
   visible: boolean;
   activeVaultId: string | null;
   accountId: string | null;
   vaults: VaultPickerItem[];
   /** The kaatas I can still restore. */
-  deleted: { id: string; name: string; archived_at: number }[];
+  deleted: { id: string; name: string; archived_at: number; localOnly: boolean }[];
+  prepared?: PreparedRights | null;
   onSelectVault: (vaultId: string) => void;
   onAddVault: () => void;
   /** Opens this kaata's settings. */
@@ -83,151 +83,352 @@ export function VaultPickerSheet(props: {
 }) {
   const primary = usePrimary();
   const toast = useToast();
-  const { rendered, opacity, position: translateY } = useOverlayAnimation(props.visible, OFFSCREEN);
-  const drag = useSheetDrag(props.visible, translateY, props.onDismiss);
   const isRTL = useIsRTL();
-  const actionQueued = useRef(false);
-  const actionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (actionTimer.current) clearTimeout(actionTimer.current);
-    },
-    [],
-  );
-  useEffect(() => {
-    if (props.visible) {
-      actionQueued.current = false;
-      if (actionTimer.current) clearTimeout(actionTimer.current);
-      actionTimer.current = null;
-    }
-  }, [props.visible]);
-
-  // Defer navigation/action by EXIT_DURATION_MS so the Modal unmounts before
-  // a router.push opens a second Modal — same Android stacking mitigation as
-  // BottomSheet.tsx + HamburgerMenuSheet.tsx.
-  function chained(action: () => void) {
-    return () => {
-      if (actionQueued.current) return;
-      actionQueued.current = true;
-      props.onDismiss();
-      actionTimer.current = setTimeout(action, EXIT_DURATION_MS);
-    };
-  }
+  const reducedMotion = useSheetMotionPreference();
+  const { width, fontScale } = useWindowDimensions();
+  const host = useRef(props);
+  host.current = props;
 
   // The host hands us the open and the deleted kaatas apart. Still filter
   // defensively in case a stale caller wires an unfiltered list.
   const activeVaults = useMemo(() => props.vaults.filter((v) => !v.archived), [props.vaults]);
+  // Read while the sheet is still closed, so the dots are part of its first frame.
+  const { rights, refresh, ready } = useKaataRights(
+    [...activeVaults, ...props.deleted].map((v) => v.id),
+    props.accountId,
+    props.prepared,
+  );
+  const visible = props.visible && ready;
+  const { rendered, opacity, position: translateY } = useOverlayAnimation(visible, OFFSCREEN);
+  const mounted = useRef(false);
+  const binding = getSessionBindingVersion();
+  const presentation = useMemo(() => ({ cancelled: false }), [props.visible, props.accountId, binding]);
+  const current = useRef<object | null>(presentation);
+  current.current = presentation.cancelled ? null : presentation;
+  function dismiss() {
+    presentation.cancelled = true;
+    current.current = null;
+    host.current.onDismiss();
+  }
+  const drag = useSheetDrag(visible, translateY, dismiss);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
-  // Read each time the sheet opens. Until then, or when it fails: no dots.
-  const [rights, setRights] = useState<Record<string, Rights | null>>({});
-  const ids = [...activeVaults, ...props.deleted].map((v) => v.id).join();
+  // The list may have been read before midnight or the 30-day cutoff.
+  const [, tick] = useState(0);
+  const deleted = props.deleted.filter(v => v.localOnly || restoreDaysLeft(v.archived_at, Date.now()) > 0);
+  const day = 86_400_000;
+  const nextDay = Math.min(...deleted.map(v => {
+    const end = restoreDeadline(v.archived_at);
+    return end - (restoreDaysLeft(v.archived_at, Date.now()) - 1) * day;
+  }).filter(at => at > Date.now()));
+  useEffect(() => {
+    if (!visible || !Number.isFinite(nextDay)) return;
+    const timer = setTimeout(() => tick(n => n + 1), Math.max(1, nextDay - Date.now()));
+    return () => clearTimeout(timer);
+  }, [visible, nextDay]);
+
+
+  // At most one row is open, showing its buttons or its question.
+  const [open, setOpen] = useState<{ id: string; step: "menu" | "delete" } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  /** Why the last tap on this kaata changed nothing, said in its own row. */
+  const [problem, setProblem] = useState<{ id: string; text: string } | null>(null);
+  const question = useRef<typeof open>(null);
+  const working = useRef(false);
+  const opening = useRef(0);
+
+  // `must` is for work that already happened and that Home has to hear about.
+  const next = useRef<{ run: () => void; must?: boolean } | null>(null);
+  function closeThen(run: () => void, must?: boolean): boolean {
+    if (!mounted.current || current.current !== presentation || next.current ||
+        !host.current.visible || (working.current && !must)) return false;
+    const account = host.current.accountId;
+    next.current = { run: () => {
+      if (mounted.current && getSessionBindingVersion() === binding && account === getAccountIdSync()) run();
+    }, must };
+    dismiss();
+    return true;
+  }
+  useEffect(() => {
+    if (rendered) return;
+    const timer = setTimeout(() => {
+      const then = next.current;
+      next.current = null;
+      then?.run();
+    }, WINDOW_GONE_MS);
+    return () => clearTimeout(timer);
+  }, [rendered]);
+
+  // Start closed each time, without touching the rows while the sheet slides away.
   useEffect(() => {
     if (!props.visible) return;
-    let current = true;
-    setRights({});
-    void Promise.all(
-      ids
-        .split(",")
-        .map(async (id) => [id, await readRights(id, props.accountId).catch(() => null)] as const),
-    ).then((rows) => {
-      if (current) setRights(Object.fromEntries(rows));
-    });
-    return () => {
-      current = false;
+    opening.current++;
+    question.current = null;
+    const left = next.current;
+    next.current = null;
+    if (left?.must) left.run();
+    setOpen(null);
+    setProblem(null);
+    if (!working.current) setBusy(null);
+    refresh();
+  }, [props.visible, refresh, binding]);
+  useEffect(() => {
+    setOpen(null);
+    setProblem(null);
+    question.current = null;
+  }, [props.accountId]);
+
+  // The second tap of a double tap lands where the first one opened something.
+  // It must not close the row again, and never confirm a question nobody read.
+  // The START of the press decides, as in ConfirmDialog.
+  const steppedAt = useRef(0);
+  const pressedAt = useRef<number | null>(null);
+  function step(to: { id: string; step: "menu" | "delete" } | null) {
+    steppedAt.current = Date.now();
+    pressedAt.current = null;
+    openSpot.current = null;
+    setProblem(null);
+    question.current = to;
+    setOpen(to);
+  }
+  function tooEarly() {
+    const passed = (pressedAt.current ?? Date.now()) - steppedAt.current;
+    pressedAt.current = null;
+    return passed >= 0 && passed < DESTRUCTIVE_ARM_MS;
+  }
+
+  async function change(
+    id: string,
+    work: (valid: () => boolean) => Promise<{ message: string; undo?: () => void } | undefined>,
+    texts: { failed: string; denied: string },
+    expectedArchive: number | null,
+    undoing = false,
+  ) {
+    const account = host.current.accountId;
+    const mine = opening.current;
+    const asked = question.current;
+    const sameSession = () => mounted.current && getSessionBindingVersion() === binding &&
+      account === host.current.accountId && account === getAccountIdSync();
+    const here = () => sameSession() && host.current.visible && current.current === presentation &&
+      opening.current === mine;
+    const valid = () => {
+      if (undoing) return sameSession() && !host.current.visible && opening.current === mine;
+      if (!here() || asked !== question.current) return false;
+      if (expectedArchive === null)
+        return asked?.step === "delete" && asked.id === id &&
+          host.current.vaults.some(v => v.id === id && !v.archived);
+      return host.current.deleted.some(v => v.id === id && v.archived_at === expectedArchive &&
+        (v.localOnly || restoreDaysLeft(expectedArchive, Date.now()) > 0));
     };
-  }, [props.visible, ids, props.accountId]);
-
-  // `chosen` stays while the menu and the question slide away with its name.
-  const [chosen, setChosen] = useState<{ id: string; name: string; deleted: boolean } | null>(null);
-  const [step, setStep] = useState<"menu" | "delete" | null>(null);
-  useEffect(() => setStep(null), [props.accountId]);
-
-  const working = useRef(false);
-  const [busy, setBusy] = useState(false);
-  async function change(work: () => Promise<string>, failed: string) {
-    if (working.current) return;
+    if (working.current || !valid()) return;
     working.current = true;
-    setBusy(true);
+    // A toast would be behind this window, so the row says it while it is open.
+    const refuse = (text: string) => {
+      if (!sameSession()) return;
+      if (!here()) return toast.push(text, "error");
+      setProblem({ id, text });
+      AccessibilityInfo.announceForAccessibility(text);
+    };
+    setBusy(id);
+    setProblem(null);
+    let closing = false;
     try {
-      toast.push(await work(), "success");
+      // What was remembered draws the buttons. Only a fresh read allows the act.
+      const now = await readKaataRights([id], account);
+      if (!valid()) return;
+      if (!now[id]?.remove) {
+        refresh();
+        if (here()) step(null);
+        refuse(texts.denied);
+        return;
+      }
+      const row = await (await getDb()).getFirstAsync<{ archived_at: number | null }>(
+        "SELECT archived_at FROM vaults WHERE id=?", id,
+      );
+      if (!valid() || row?.archived_at !== expectedArchive) return;
+      const result = await work(sameSession);
+      if (!result || !sameSession()) return;
+      const { message, undo } = result;
+      // Send it now, so that it holds even if the app is closed right after.
+      void syncOnce({ vaultId: id }).catch(() => undefined);
+      const tell = () => {
+        if (!sameSession()) return;
+        host.current.onChanged();
+        toast.push(message, "success", undo && { label: t("common.undo"), run: undo });
+      };
+      // Home reads everything again, so only once this window is out of the way.
+      closing = here() && closeThen(tell, true);
+      if (!closing) tell();
     } catch (err) {
       if (__DEV__) console.warn("[vault-picker] change failed", err);
-      toast.push(failed, "error");
+      refuse(texts.failed);
     } finally {
       working.current = false;
-      setBusy(false);
+      // A finished one keeps its look while the sheet slides away.
+      if (mounted.current && !closing) setBusy(null);
     }
   }
-  function changed(id: string) {
-    // Send it now, so that it holds even if the app is closed right after.
-    void syncOnce({ vaultId: id }).catch(() => undefined);
-    props.onChanged();
-  }
   const remove = (id: string, name: string) =>
-    change(async () => {
-      const wasOpen = getActiveVaultIdSyncMaybe() === id;
-      await archiveVaultRouted(id);
-      // Leave it before Home reads again. It is deleted either way, and Home
-      // also moves on by itself.
-      if (wasOpen) await healActiveVaultId().catch(() => undefined);
-      changed(id);
-      const next = wasOpen && activeVaults.find((v) => v.id === getActiveVaultIdSyncMaybe());
-      return next && next.id !== id
-        ? t("vaultSettings.archive.successSwitched", {
-            old: bidiIsolate(name),
-            name: bidiIsolate(next.name),
-          })
-        : t("vaultSettings.archive.success");
-    }, t("vaultSettings.toast.archiveFailed"));
-  const restore = (id: string, name: string) =>
-    change(async () => {
-      await unarchiveVault(id);
-      if (!getActiveVaultIdSyncMaybe()) await setActiveVaultId(id);
-      changed(id);
-      return t("vaultArchived.restoredToast", { name: bidiIsolate(name) });
-    }, t("vaultArchived.restoreFailed"));
-
-  // What the three dots do, or nothing when there is nothing to offer.
-  function optionsFor(kaata: { id: string; name: string }, deleted: boolean) {
-    const may = rights[kaata.id];
-    if (!may?.remove && (deleted || !may?.edit)) return undefined;
-    return chained(() => {
-      setChosen({ id: kaata.id, name: kaata.name, deleted });
-      setStep("menu");
-    });
-  }
-  const actions: SheetAction[] = [];
-  if (chosen && !chosen.deleted && rights[chosen.id]?.edit)
-    actions.push({
-      label: t("person.sheet.edit"),
-      icon: "create-outline",
-      onPress: () => props.onEdit(chosen.id),
-    });
-  if (chosen && rights[chosen.id]?.remove)
-    actions.push(
-      chosen.deleted
-        ? {
-            label: t("vaultArchived.restoreButton"),
-            icon: "arrow-undo-outline",
-            disabled: busy,
-            onPress: () => void restore(chosen.id, chosen.name),
-          }
-        : {
-            label: t("vaultSettings.confirm.archive.cta"),
-            icon: "trash-outline",
-            destructive: true,
-            disabled: busy,
-            onPress: () => setStep("delete"),
+    change(
+      id,
+      async (valid) => {
+        const turn = opening.current;
+        const wasOpen = getActiveVaultIdSyncMaybe() === id;
+        await archiveVaultRouted(id);
+        if (!valid()) return;
+        const archived = await (await getDb()).getFirstAsync<{ archived_at: number | null }>(
+          "SELECT archived_at FROM vaults WHERE id=?", id,
+        ).catch(() => null);
+        if (!valid()) return;
+        let used = false;
+        // Leave it before Home reads again. It is deleted either way, and Home
+        // also moves on by itself.
+        if (wasOpen) await healActiveVaultId().catch(() => undefined);
+        if (!valid()) return;
+        const now = getActiveVaultIdSyncMaybe();
+        const other = wasOpen && activeVaults.find((v) => v.id === now);
+        return {
+          message:
+            other && other.id !== id
+              ? t("vaultSettings.archive.successSwitched", {
+                  old: bidiIsolate(name),
+                  name: bidiIsolate(other.name),
+                })
+              : t("vaultSettings.archive.success"),
+          undo: archived?.archived_at == null ? undefined : () => {
+            if (used || !valid() || turn !== opening.current || host.current.visible) return;
+            used = true;
+            void restore(id, name, archived.archived_at!, true, wasOpen ? now : undefined);
           },
+        };
+      },
+      {
+        failed: t("vaultSettings.toast.archiveFailed"),
+        denied: t("menu.allKaatas.deleteOwnerOnly"),
+      },
+      null,
+    );
+  /** `instead` is the kaata that took its place, for an undo to go back from. */
+  const restore = (id: string, name: string, archivedAt: number, undoing = false, instead?: string | null) =>
+    change(
+      id,
+      async (valid) => {
+        await unarchiveVault(id);
+        if (!valid()) return;
+        const now = getActiveVaultIdSyncMaybe();
+        if (!now || now === instead) await setActiveVaultId(id);
+        return { message: t("vaultArchived.restoredToast", { name: bidiIsolate(name) }) };
+      },
+      { failed: t("vaultArchived.restoreFailed"), denied: t("menu.allKaatas.restoreOwnerOnly") },
+      archivedAt, undoing,
     );
 
-  const switcher = rendered ? (
+  // The rows keep the same callbacks, so opening one draws one row, not all.
+  const stacked = width < 360 * Math.max(1, fontScale);
+  const latest = useRef<RowActions>(null as unknown as RowActions);
+  latest.current = {
+    pressIn: () => {
+      pressedAt.current = Date.now();
+    },
+    // With a row open, a tap elsewhere only closes it, never switches too.
+    pick: (id) => {
+      if (open && busy !== open.id) return step(null);
+      // Tapping the open kaata is an "I'm done".
+      if (id === props.activeVaultId) return props.onDismiss();
+      closeThen(() => props.onSelectVault(id));
+    },
+    toggle: (id) => {
+      if (open?.id !== id) return step({ id, step: "menu" });
+      if (busy !== id && !tooEarly()) step(null);
+    },
+    edit: (id) => void closeThen(() => props.onEdit(id)),
+    ask: (id, name) => {
+      // On a narrow phone the buttons open below, right under the finger.
+      if (stacked && tooEarly()) return;
+      step({ id, step: "delete" });
+      AccessibilityInfo.announceForAccessibility(
+        `${t("vaultSettings.confirm.archive.titleNamed", { name })} ${t("menu.allKaatas.deleteHint")}`,
+      );
+    },
+    cancel: () => step(null),
+    remove: (id, name, token) => {
+      if (token && token === question.current && !tooEarly()) void remove(id, name);
+    },
+    restore: (id, name, at) => {
+      if (open) step(null);
+      void restore(id, name, at);
+    },
+    layout: (spot) => {
+      openSpot.current = spot;
+      reveal();
+    },
+  };
+  const on = useMemo<RowActions>(() => {
+    // The sheet still gets a tap or two while it slides away.
+    const live =
+      <A extends unknown[]>(run: (actions: RowActions) => (...args: A) => void) =>
+      (...args: A) => {
+        if (mounted.current && !working.current && host.current.visible && current.current === presentation && binding === getSessionBindingVersion()) run(latest.current)(...args);
+      };
+    return {
+      pressIn: live((a) => a.pressIn),
+      pick: live((a) => a.pick),
+      toggle: live((a) => a.toggle),
+      edit: live((a) => a.edit),
+      ask: live((a) => a.ask),
+      cancel: live((a) => a.cancel),
+      remove: live((a) => a.remove),
+      restore: live((a) => a.restore),
+      layout: live((a) => a.layout),
+    };
+  }, [presentation, binding]);
+
+  // A row that grows at the end of a long list scrolls into view.
+  const openSpot = useRef<LayoutRectangle | null>(null);
+  const shown = useRef({ y: 0, height: 0 });
+  const scroller = useRef<ScrollViewInstance | null>(null);
+  const { scrollProps } = drag;
+  const setScroller = useCallback(
+    (view: ScrollViewInstance | null) => {
+      scroller.current = view;
+      if (view) shown.current.y = 0;
+      scrollProps.ref(view);
+    },
+    [scrollProps],
+  );
+  function reveal() {
+    const spot = openSpot.current;
+    const { y, height } = shown.current;
+    if (!spot || !height) return;
+    const end = spot.y + spot.height;
+    if (end > y + height) scroller.current?.scrollTo({ y: end - height, animated: !reducedMotion });
+    else if (spot.y < y) scroller.current?.scrollTo({ y: spot.y, animated: !reducedMotion });
+  }
+
+  if (!rendered) return null;
+  const rowProps = (id: string) => ({
+    problem: problem?.id === id ? problem.text : undefined,
+    busy: busy === id,
+    locked: busy !== null,
+    primaryColor: primary.color,
+    isRTL,
+    stacked,
+    on,
+  });
+  return (
     <Modal
       visible
       transparent
       animationType="none"
       statusBarTranslucent
-      onRequestClose={drag.dismiss}
+      // Back closes what is on top: the open row first, then the sheet.
+      onRequestClose={() => {
+        if (open && busy !== open.id) step(null);
+        else drag.dismiss();
+      }}
     >
       <Animated.View style={[StyleSheet.absoluteFill, { opacity }]}>
         <SheetBackdrop onDismiss={drag.dismiss} />
@@ -235,7 +436,7 @@ export function VaultPickerSheet(props: {
 
       <Animated.View
         style={[styles.sheetContainer, { transform: [{ translateY: drag.translateY }] }]}
-        pointerEvents={props.visible ? "box-none" : "none"}
+        pointerEvents={visible ? "box-none" : "none"}
       >
         {/* The surface supplies a concrete height cap so the inner
             ScrollView stays bounded even with many vaults. */}
@@ -244,96 +445,88 @@ export function VaultPickerSheet(props: {
               from gap areas. Modal backdrop already handles outside-taps. */}
           <View style={styles.sheet}>
             <SheetHandle panHandlers={drag.panHandlers} onDismiss={drag.dismiss} />
-            <Text style={[styles.title, textDir(isRTL), trackingSafe(isRTL)]}>
+            <Text accessibilityRole="header" style={[styles.title, textDir(isRTL)]}>
               {t("menu.allKaatas")}
             </Text>
 
             <ScrollView
-              {...drag.scrollProps}
+              {...scrollProps}
+              ref={setScroller}
+              onScroll={(event) => {
+                shown.current.y = event.nativeEvent.contentOffset.y;
+                scrollProps.onScroll(event);
+              }}
+              onLayout={(event) => {
+                shown.current.height = event.nativeEvent.layout.height;
+                reveal();
+              }}
               showsVerticalScrollIndicator={false}
               bounces={false}
-              contentContainerStyle={{
-                paddingBottom: 12,
-              }}
+              contentContainerStyle={styles.list}
             >
               {activeVaults.length === 0 ? (
                 <Text style={[styles.emptyHint, textDir(isRTL)]}>{t("menu.allKaatas.empty")}</Text>
               ) : (
                 activeVaults.map((v) => {
-                  const isActive = v.id === props.activeVaultId;
                   const currencies = v.currencies?.length
                     ? v.currencies
                     : v.currency
                       ? [v.currency]
                       : [];
                   return (
-                    <PickerItem
+                    <KaataRow
                       key={v.id}
-                      icon={isActive ? "checkmark-circle" : "ellipse-outline"}
-                      iconColor={isActive ? primary.color : colors.textMuted}
-                      label={v.name}
-                      trailing={[...new Set(currencies)].map(getCurrencyLabel).join(" · ")}
-                      bold={isActive}
-                      // Engineering critique #6: announce active-vault
-                      // selection via a11y so TalkBack / VoiceOver users
-                      // hear "selected" before the row's label rather
-                      // than relying on font-weight alone.
-                      selected={isActive}
-                      onPress={
-                        isActive
-                          ? // Tapping the active vault is a no-op + close —
-                            // matches HamburgerMenuSheet's behavior so the
-                            // user can use it as an "I'm done" affordance.
-                            () => props.onDismiss()
-                          : chained(() => props.onSelectVault(v.id))
-                      }
-                      onOptions={optionsFor(v, false)}
-                      isRTL={isRTL}
+                      id={v.id}
+                      name={v.name}
+                      detail={[...new Set(currencies)].map(getCurrencyLabel).join(" · ")}
+                      selected={v.id === props.activeVaultId}
+                      canEdit={!!rights[v.id]?.edit}
+                      canRemove={!!rights[v.id]?.remove}
+                      step={open?.id === v.id ? open.step : undefined}
+                        confirmation={open?.id === v.id ? open : undefined}
+                      {...rowProps(v.id)}
                     />
                   );
                 })
               )}
 
-              {/* "+ Add a Kaata" — emphasis styling lifts it above the
-                  vault rows so it reads as an action, not another vault. */}
-              <PickerItem
-                icon="add-circle-outline"
-                label={t("menu.allKaatas.add")}
-                onPress={chained(props.onAddVault)}
-                isRTL={isRTL}
-                emphasis
-                isLast={!props.deleted.length}
-              />
+              <Pressable
+                onPress={() => void closeThen(props.onAddVault)}
+                accessibilityRole="button"
+                accessibilityLabel={t("menu.allKaatas.add")}
+                style={({ pressed }) => [styles.row, rowDir(isRTL), pressed && styles.pressed]}
+              >
+                <Ionicons name="add-circle-outline" size={icon.row} color={colors.textEmphasis} />
+                <Text style={[styles.name, styles.strong, styles.words, textDir(isRTL)]}>
+                  {t("menu.allKaatas.add")}
+                </Text>
+              </Pressable>
 
-              {props.deleted.length ? (
+              {deleted.length ? (
                 <>
-                  <View style={styles.sectionGap} />
                   <Text
                     accessibilityRole="header"
-                    style={[styles.title, styles.deletedTitle, textDir(isRTL), trackingSafe(isRTL)]}
+                    style={[styles.deletedTitle, textDir(isRTL), trackingSafe(isRTL)]}
                   >
                     {t("vaultArchived.title")}
                   </Text>
-                  {props.deleted.map((v, i) => {
-                    const days = restoreDaysLeft(v.archived_at);
-                    // It can't be opened, so the row leads to its menu as well.
-                    const options = optionsFor(v, true);
+                  {deleted.map((v) => {
+                    const days = restoreDaysLeft(v.archived_at, Date.now());
                     return (
-                      <PickerItem
+                      <KaataRow
                         key={v.id}
-                        icon="trash-outline"
-                        iconColor={colors.textMuted}
-                        label={v.name}
+                        deleted
+                        archivedAt={v.archived_at}
+                        id={v.id}
+                        name={v.name}
                         detail={
                           days > 1
                             ? t("vaultArchived.daysLeft", { n: days })
                             : // Past the 30 days, only a Kaata the server never had is still listed.
                               t(days === 1 ? "vaultArchived.lastDay" : "vaultArchived.onlyHere")
                         }
-                        onPress={options}
-                        onOptions={options}
-                        isRTL={isRTL}
-                        isLast={i === props.deleted.length - 1}
+                        canRemove={!!rights[v.id]?.remove}
+                        {...rowProps(v.id)}
                       />
                     );
                   })}
@@ -344,32 +537,6 @@ export function VaultPickerSheet(props: {
         </SheetSurface>
       </Animated.View>
     </Modal>
-  ) : null;
-
-  return (
-    <>
-      {switcher}
-      <BottomSheet
-        visible={step === "menu"}
-        title={chosen?.name}
-        actions={actions}
-        onDismiss={() => setStep(null)}
-      />
-      <ConfirmDialog
-        visible={step === "delete"}
-        title={t("vaultSettings.confirm.archive.titleNamed", { name: bidiIsolate(chosen?.name ?? "") })}
-        description={t("vaultSettings.confirm.archive.body")}
-        confirmLabel={t("vaultSettings.confirm.archive.cta")}
-        destructive
-        onConfirm={() => {
-          // It still takes taps while it fades out.
-          if (step !== "delete" || !chosen) return;
-          setStep(null);
-          void remove(chosen.id, chosen.name);
-        }}
-        onCancel={() => setStep(null)}
-      />
-    </>
   );
 }
 
@@ -377,97 +544,271 @@ export function VaultPickerSheet(props: {
 // Sub-components
 // --------------------------------------------------------------------------
 
-function PickerItem(props: {
-  icon: ComponentProps<typeof Ionicons>["name"];
-  iconColor?: string;
-  label: string;
-  // The currency list uses the space left by the name, with native ellipsis.
-  trailing?: string;
-  /** A second line under the name. */
-  detail?: string;
-  onPress?: () => void;
-  /** Shows the three dots. Their own button beside the row, so that a tap on
-   * them never switches the kaata and TalkBack reads both. */
-  onOptions?: () => void;
-  isRTL: boolean;
-  bold?: boolean;
-  emphasis?: boolean;
-  isLast?: boolean;
-  // Engineering critique #6: forwarded to accessibilityState.selected
-  // so screen readers announce "selected" on the active vault row.
-  // Defaults to undefined (no a11y state) on rows where selection
-  // doesn't apply — add/manage/archived/etc.
+type RowActions = {
+  pressIn: () => void;
+  pick: (id: string) => void;
+  toggle: (id: string) => void;
+  edit: (id: string) => void;
+  ask: (id: string, name: string) => void;
+  cancel: () => void;
+  remove: (id: string, name: string, token?: object) => void;
+  restore: (id: string, name: string, at: number) => void;
+  layout: (spot: LayoutRectangle) => void;
+};
+
+const KaataRow = memo(function KaataRow(props: {
+  id: string;
+  name: string;
+  /** The second line: its currencies, or the days left. */
+  detail: string;
+  /** Instead of the second line, in red. */
+  problem?: string;
+  deleted?: boolean;
+  archivedAt?: number;
+  confirmation?: object;
   selected?: boolean;
+  canEdit?: boolean;
+  canRemove: boolean;
+  step?: "menu" | "delete";
+  busy: boolean;
+  /** One change at a time. */
+  locked: boolean;
+  primaryColor: string;
+  isRTL: boolean;
+  /** The buttons go below the name when there is no room beside it. */
+  stacked: boolean;
+  on: RowActions;
 }) {
-  const color = props.emphasis ? colors.textEmphasis : colors.textDefault;
-  const more = props.trailing || props.detail;
-  return (
-    <View style={[rowDir(props.isRTL), !props.isLast && styles.menuItemDivider]}>
-      <Pressable
-        onPress={props.onPress}
-        disabled={!props.onPress}
-        accessibilityRole="button"
-        accessibilityLabel={more ? `${props.label}, ${more}` : props.label}
-        accessibilityState={props.selected != null ? { selected: props.selected } : undefined}
-        style={({ pressed }) => [
-          styles.menuItem,
-          rowDir(props.isRTL),
-          props.onOptions && (props.isRTL ? { paddingLeft: 0 } : { paddingRight: 0 }),
-          pressed && { backgroundColor: colors.bgMuted },
-        ]}
+  const { id, name, selected, isRTL, on, step } = props;
+  const mayDo = !props.deleted && (props.canEdit || props.canRemove);
+  // The rights can go away under an open row, on another phone.
+  if (step === "delete" && props.canRemove)
+    return (
+      <View
+        style={[styles.question, styles.divider, styles.opened]}
+        onLayout={(event) => on.layout(event.nativeEvent.layout)}
       >
-        <Ionicons
-          name={props.icon}
-          size={icon.row}
-          color={props.iconColor ?? color}
-          style={props.isRTL ? { marginLeft: 14 } : { marginRight: 14 }}
-        />
-        <View style={[styles.menuItemTextCol, props.trailing && styles.menuItemNameWithCurrencies]}>
-          <Text
-            style={[
-              styles.menuItemLabel,
-              textDir(props.isRTL),
-              { color },
-              (props.bold || props.emphasis) && { fontFamily: fonts.sansSemi },
-            ]}
-            numberOfLines={1}
-          >
-            {props.label}
+        <Appear>
+          <Text style={[styles.name, styles.strong, textDir(isRTL)]} numberOfLines={3}>
+            {t("vaultSettings.confirm.archive.titleNamed", { name: bidiIsolate(name) })}
           </Text>
-          {props.detail ? (
-            <Text style={[styles.menuItemDetail, textDir(props.isRTL)]} numberOfLines={1}>
-              {props.detail}
-            </Text>
-          ) : null}
-        </View>
-        {props.trailing ? (
+          <Text style={[styles.detail, textDir(isRTL), props.problem ? styles.problem : null]}>
+            {props.problem ?? t("menu.allKaatas.deleteHint")}
+          </Text>
+          <View style={[styles.answers, rowDir(isRTL)]}>
+            <RowButton
+              label={t("common.cancel")}
+              onPress={on.cancel}
+              disabled={props.busy}
+              isRTL={isRTL}
+              wide
+            />
+            <RowButton
+              label={t("vaultSettings.confirm.archive.cta")}
+              icon="trash-outline"
+              tone="danger"
+              onPressIn={on.pressIn}
+              onPress={() => on.remove(id, name, props.confirmation)}
+              busy={props.busy}
+              disabled={props.locked}
+              isRTL={isRTL}
+              wide
+            />
+          </View>
+        </Appear>
+      </View>
+    );
+
+  const opened = step != null && mayDo;
+  const below = opened && props.stacked;
+  const detail =
+    props.problem ??
+    (opened && !props.canRemove ? t("menu.allKaatas.deleteOwnerOnly") : props.detail);
+  const words = (
+    <>
+      <Ionicons
+        name={props.deleted ? "trash-outline" : selected ? "checkmark-circle" : "ellipse-outline"}
+        size={icon.row}
+        color={selected ? props.primaryColor : colors.textMuted}
+      />
+      <View style={styles.words}>
+        <Text style={[styles.name, selected && styles.strong, textDir(isRTL)]} numberOfLines={1}>
+          {name}
+        </Text>
+        {detail ? (
           <Text
-            style={[styles.menuItemTrailing, { textAlign: props.isRTL ? "left" : "right" }]}
-            numberOfLines={1}
-            ellipsizeMode="tail"
+            style={[styles.detail, textDir(isRTL), props.problem ? styles.problem : null]}
+            numberOfLines={props.problem || opened ? 2 : 1}
           >
-            {props.trailing}
+            {detail}
           </Text>
         ) : null}
-      </Pressable>
-      {props.onOptions ? (
-        <Pressable
-          onPress={props.onOptions}
-          accessibilityRole="button"
-          accessibilityLabel={t("menu.allKaatas.options", { name: props.label })}
-          style={({ pressed }) => [styles.options, pressed && { backgroundColor: colors.bgMuted }]}
-        >
-          <Ionicons name="ellipsis-horizontal" size={icon.row} color={colors.textSubtle} />
-        </Pressable>
+      </View>
+    </>
+  );
+  // The dots and the buttons bring their own space.
+  const beside = props.canRemove || mayDo ? (isRTL ? styles.besideRTL : styles.besideLTR) : null;
+  const buttons = opened ? (
+    <Appear style={[styles.buttons, rowDir(isRTL), below && styles.buttonsBelow]}>
+      {props.canEdit ? (
+        <RowButton
+          label={t("person.sheet.edit")}
+          name={name}
+          icon="create-outline"
+          onPress={() => on.edit(id)}
+          isRTL={isRTL}
+          wide={below}
+        />
       ) : null}
+      {props.canRemove ? (
+        <RowButton
+          label={t("vaultSettings.confirm.archive.cta")}
+          name={name}
+          icon="trash-outline"
+          tone="red"
+          onPressIn={on.pressIn}
+          onPress={() => on.ask(id, name)}
+          isRTL={isRTL}
+          wide={below}
+        />
+      ) : null}
+    </Appear>
+  ) : null;
+
+  return (
+    <View
+      style={[styles.divider, opened && styles.opened]}
+      onLayout={opened ? (event) => on.layout(event.nativeEvent.layout) : undefined}
+    >
+      <View style={rowDir(isRTL)}>
+        {props.deleted ? (
+          // It can't be opened. All there is to do stands beside it.
+          <View style={[styles.row, styles.main, rowDir(isRTL), beside]}>{words}</View>
+        ) : (
+          <Pressable
+            onPress={() => on.pick(id)}
+            accessibilityRole="button"
+            accessibilityLabel={detail ? `${name}, ${detail}` : name}
+            accessibilityState={{ selected: !!selected }}
+            style={({ pressed }) => [
+              styles.row,
+              styles.main,
+              rowDir(isRTL),
+              beside,
+              pressed && styles.pressed,
+            ]}
+          >
+            {words}
+          </Pressable>
+        )}
+        {props.deleted && props.canRemove ? (
+          <View style={[styles.buttons, styles.restore, isRTL ? styles.edgeRTL : styles.edgeLTR]}>
+            <RowButton
+              label={t("vaultArchived.restoreButton")}
+              name={name}
+              icon="arrow-undo-outline"
+              onPress={() => on.restore(id, name, props.archivedAt!)}
+              busy={props.busy}
+              disabled={props.locked}
+              isRTL={isRTL}
+            />
+          </View>
+        ) : null}
+        {below ? null : buttons}
+        {mayDo ? (
+          // Its own button beside the row, so that a tap on it never switches
+          // the kaata and TalkBack reads both. It closes from the same place.
+          <Pressable
+            onPressIn={on.pressIn}
+            onPress={() => on.toggle(id)}
+            accessibilityRole="button"
+            accessibilityLabel={t("menu.allKaatas.options", { name })}
+            accessibilityState={{ expanded: opened }}
+            style={({ pressed }) => [styles.dots, pressed && styles.pressed]}
+          >
+            <Ionicons
+              name={opened ? "close" : "ellipsis-horizontal"}
+              size={icon.row}
+              color={colors.textSubtle}
+            />
+          </Pressable>
+        ) : null}
+      </View>
+      {below ? buttons : null}
     </View>
   );
+});
+
+/** Shown at once and brought to full strength on the native thread. */
+function Appear(props: {
+  style?: ComponentProps<typeof Animated.View>["style"];
+  children: ReactNode;
+}) {
+  const reducedMotion = useSheetMotionPreference();
+  const [opacity] = useState(() => new Animated.Value(reducedMotion ? 1 : 0.35));
+  useEffect(() => {
+    if (reducedMotion) {
+      opacity.setValue(1);
+      return;
+    }
+    const motion = Animated.timing(opacity, { toValue: 1, duration: 140, useNativeDriver: true });
+    motion.start();
+    return () => motion.stop();
+  }, [reducedMotion, opacity]);
+  return <Animated.View style={[props.style, { opacity }]}>{props.children}</Animated.View>;
 }
 
-// --------------------------------------------------------------------------
-// Styles — mirror components/BottomSheet.tsx for the outer wrapper chain so the
-// two sheets feel like one consistent surface.
-// --------------------------------------------------------------------------
+function RowButton(props: {
+  label: string;
+  /** The kaata it is about, for a screen reader. */
+  name?: string;
+  icon?: ComponentProps<typeof Ionicons>["name"];
+  tone?: "red" | "danger";
+  onPress: () => void;
+  onPressIn?: () => void;
+  disabled?: boolean;
+  busy?: boolean;
+  /** Shares the width with the button beside it. */
+  wide?: boolean;
+  isRTL: boolean;
+}) {
+  const ink =
+    props.tone === "danger"
+      ? colors.textInverted
+      : props.tone === "red"
+        ? colors.danger
+        : colors.textEmphasis;
+  const off = !!(props.disabled || props.busy);
+  return (
+    <Pressable
+      onPressIn={props.onPressIn}
+      onPress={props.onPress}
+      disabled={off}
+      accessibilityRole="button"
+      accessibilityLabel={props.name ? `${props.label}, ${props.name}` : props.label}
+      accessibilityState={{ disabled: off, busy: !!props.busy }}
+      style={({ pressed }) => [
+        styles.button,
+        rowDir(props.isRTL),
+        props.wide && styles.wide,
+        props.tone === "danger" && styles.danger,
+        pressed && (props.tone === "danger" ? styles.dangerPressed : styles.buttonPressed),
+        off && !props.busy && styles.off,
+      ]}
+    >
+      {props.icon ? (
+        <View style={styles.buttonIcon}>
+          {props.busy ? (
+            <LoadingIndicator size={icon.trailing} color={ink} decorative />
+          ) : (
+            <Ionicons name={props.icon} size={icon.trailing} color={ink} />
+          )}
+        </View>
+      ) : null}
+      <Text style={[styles.buttonLabel, { color: ink }]}>{props.label}</Text>
+    </Pressable>
+  );
+}
 
 const styles = StyleSheet.create({
   sheetContainer: {
@@ -485,72 +826,84 @@ const styles = StyleSheet.create({
     borderTopColor: colors.borderDefault,
   },
   // flexShrink so SheetSurface's height cap propagates to the ScrollView.
-  sheet: { paddingTop: 8, paddingBottom: 0, flexShrink: 1 },
+  sheet: { paddingBottom: 0, flexShrink: 1 },
   title: {
-    fontSize: 11,
-    fontFamily: fonts.sansSemi,
+    ...typography.title,
+    color: colors.textEmphasis,
+    paddingHorizontal: gutter.settings,
+    paddingBottom: space.sm,
+  },
+  list: { paddingBottom: space.md },
+  deletedTitle: {
+    ...typography.caption,
     color: colors.textSubtle,
-    paddingHorizontal: 20,
-    paddingTop: 6,
-    paddingBottom: 4,
+    paddingHorizontal: gutter.settings,
+    paddingTop: space.xl,
+    paddingBottom: space.xs,
     textTransform: "uppercase",
     letterSpacing: 0.6,
   },
-  deletedTitle: { paddingTop: 14 },
-  sectionGap: {
-    height: 4,
-    backgroundColor: colors.bgMuted,
-    marginTop: 12,
-    marginBottom: 0,
-  },
-  menuItem: {
-    flex: 1,
+  // Every row is as tall as two lines of text and as a 44 px button with air
+  // around it, so opening one moves nothing.
+  row: {
+    minHeight: 60,
     alignItems: "center",
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    // ROW_MIN (52) — same literal as before, now named. Clears TOUCH_MIN (44)
-    // with margin, so no extra minHeight/hitSlop is needed on the Pressable.
-    minHeight: ROW_MIN,
+    gap: space.md,
+    paddingHorizontal: gutter.settings,
+    paddingVertical: space.sm,
   },
-  menuItemDivider: {
+  main: { flexGrow: 1, flexShrink: 1, minWidth: 0 },
+  besideLTR: { paddingRight: space.sm },
+  besideRTL: { paddingLeft: space.sm },
+  words: { flex: 1, minWidth: 0 },
+  divider: {
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.borderSubtle,
   },
-  menuItemTextCol: {
-    flex: 1,
-  },
-  menuItemNameWithCurrencies: {
-    flex: 0,
-    flexShrink: 1,
-    minWidth: 0,
-    maxWidth: "50%",
-  },
-  menuItemLabel: {
-    fontSize: 15,
-    fontFamily: fonts.sansMedium,
-  },
-  menuItemDetail: {
-    fontSize: 12,
-    fontFamily: fonts.sansRegular,
-    color: colors.textSubtle,
-    marginTop: 2,
-  },
+  pressed: { backgroundColor: colors.bgSubtle },
+  opened: { backgroundColor: colors.bgMuted },
+  name: { ...typography.label, color: colors.textDefault },
+  strong: { fontFamily: typography.labelBold.fontFamily, color: colors.textEmphasis },
+  detail: { ...typography.hint, color: colors.textSubtle },
+  problem: { color: colors.danger },
   // Wide and as tall as the row, without a hitSlop that would reach into it.
-  options: { width: 56, minHeight: ROW_MIN, alignItems: "center", justifyContent: "center" },
-  menuItemTrailing: {
-    flex: 1,
-    minWidth: 0,
-    fontSize: 14,
-    fontFamily: fonts.sansMedium,
-    color: colors.textMuted,
-    marginHorizontal: 4,
-    writingDirection: "ltr",
+  dots: { width: 52, alignItems: "center", justifyContent: "center" },
+  buttons: { flexShrink: 0, alignItems: "center", gap: space.sm },
+  buttonsBelow: { paddingHorizontal: gutter.settings, paddingBottom: space.md },
+  restore: { maxWidth: "50%", justifyContent: "center" },
+  edgeLTR: { paddingRight: gutter.settings },
+  edgeRTL: { paddingLeft: gutter.settings },
+  question: { paddingHorizontal: gutter.settings, paddingVertical: space.md },
+  answers: { gap: space.sm, marginTop: space.md },
+  button: {
+    minHeight: TOUCH_MIN,
+    minWidth: TOUCH_MIN,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: space.md,
+    paddingVertical: space.xs,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.borderDefault,
+    backgroundColor: colors.bgDefault,
+  },
+  wide: { flex: 1 },
+  danger: { backgroundColor: colors.danger, borderColor: colors.danger },
+  buttonPressed: { backgroundColor: colors.bgSubtle },
+  dangerPressed: { opacity: 0.85 },
+  off: { opacity: 0.5 },
+  buttonIcon: { width: 18, alignItems: "center" },
+  buttonLabel: {
+    ...typography.bodySm,
+    fontFamily: typography.labelBold.fontFamily,
+    flexShrink: 1,
+    textAlign: "center",
   },
   emptyHint: {
-    fontSize: 13,
-    fontFamily: fonts.sansRegular,
+    ...typography.bodySm,
     color: colors.textSubtle,
-    paddingHorizontal: 20,
-    paddingVertical: 12,
+    paddingHorizontal: gutter.settings,
+    paddingVertical: space.md,
   },
 });

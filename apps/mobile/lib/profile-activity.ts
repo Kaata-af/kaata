@@ -1,5 +1,6 @@
 const DAY_MS = 86_400_000;
 const DAYS = 365;
+const KABUL_MS = 4.5 * 3_600_000;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 type ActivityLevel = 1 | 2 | 3 | 4;
@@ -38,6 +39,35 @@ export function readActivityCalendar(value: unknown): ActivityCalendar | undefin
     previous = ms;
   }
   return { end_date, days: parsed };
+}
+
+export function sameActivity(a: ActivityCalendar, b: ActivityCalendar): boolean {
+  return (
+    a === b ||
+    (a.end_date === b.end_date &&
+      a.days.length === b.days.length &&
+      a.days.every(({ date, level }, index) => {
+        const other = b.days[index];
+        return date === other.date && level === other.level;
+      }))
+  );
+}
+
+/** The empty squares shown before the first answer. The server ends the year
+ *  on today in Kabul, so the answer fills them without moving any. */
+export function blankActivity(now = Date.now()): ActivityCalendar {
+  return { end_date: new Date(now + KABUL_MS).toISOString().slice(0, 10), days: [] };
+}
+
+/** Keep observations on their original dates when opening an older copy. */
+export function activityThrough(calendar: ActivityCalendar, today: string): ActivityCalendar {
+  if (calendar.end_date === today) return calendar;
+  const start = new Date(activityDate(today)! - (DAYS - 1) * DAY_MS).toISOString().slice(0, 10);
+  return { end_date: today, days: calendar.days.filter(({date}) => date >= start && date <= today) };
+}
+
+export function untilKabulMidnight(now = Date.now()): number {
+  return DAY_MS - (now + KABUL_MS) % DAY_MS;
 }
 
 /** Sunday-first columns. Empty cells at the edges fall outside the displayed year. */

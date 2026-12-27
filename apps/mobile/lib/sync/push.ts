@@ -29,12 +29,15 @@ import {
 } from "../currency-sync";
 import { getSessionJWT } from "../auth";
 import { getAppMeta, setAppMeta } from "../db";
-import { getDb, getInstallIdSync, getSessionAccountIdSync, isLimitedVault } from "../db-tx";
+import { getDb, getInstallIdSync, getSessionAccountIdSync, isLimitedVault, withIsolatedLedgerWrite, type SQLiteTx } from "../db-tx";
 import { isTallyNoteEventType, isUserLedgerEventType } from "../events";
+import { keepRecordAgainMedia, recordAgainStockKey, revertEntryMove } from "../entry-move-pair";
+import { refuseDependentTransferUndo, transferOriginalConfirmed } from "../transfer-undo-outbox";
 import { applyEventMutex } from "../projection";
 import { notifyProjectionConflictsChanged } from "../projection-conflicts";
 import { emitLedgerApplied } from "../ledger-events";
 import { markPushDone } from "./cursor";
+import { withSyncPriority } from "./priority";
 import { pushFailureMessage } from "./push-error";
 import { markSelfMembershipRevoked, markVaultArchivedFromServer } from "./pull";
 import {
@@ -116,6 +119,24 @@ type WireEvent = {
   signer_device_pubkey?: string | null;
 };
 
+function sameSubmittedEnvelope(current: EventRow, sent: EventRow): boolean {
+  if (current.event_sig_b64 !== sent.event_sig_b64 || current.signer_device_pubkey !== sent.signer_device_pubkey) return false;
+  if (sent.event_sig_b64 != null) return true;
+  // Legacy unsigned rows still need identity matching. Sequence and retry
+  // metadata can change while the request is on the wire.
+  return current.event_type === sent.event_type && current.device_id === sent.device_id &&
+    current.target_id === sent.target_id && current.relationship_id === sent.relationship_id &&
+    current.payload_schema === sent.payload_schema && current.payload_json === sent.payload_json &&
+    current.actor_account_id === sent.actor_account_id && current.hlc_physical_ms === sent.hlc_physical_ms &&
+    current.hlc_logical === sent.hlc_logical && current.hlc_device_id === sent.hlc_device_id;
+}
+
+async function readReturnedRows(db: SQLiteTx, vaultId: string, ids: readonly string[]) {
+  return db.getAllAsync<EventRow & { server_acked_at: number | null }>(
+    "SELECT * FROM event_log WHERE vault_id=? AND event_id IN (SELECT value FROM json_each(?))", vaultId, JSON.stringify(ids),
+  );
+}
+
 type PushResponse = {
   accepted: Array<{ event_id: string; server_seq: number }>;
   duplicates: string[];
@@ -124,6 +145,7 @@ type PushResponse = {
     reason: string;
     current_role?: string;
     required_role?: string;
+    conflict_code?: string;
   }>;
   vault_server_seq_high: number;
 };
@@ -132,6 +154,12 @@ function transferId(row: EventRow): string | undefined {
   if (row.event_type !== "entry_created" || !row.payload_json.includes('"transfer_id"')) return;
   const payload = safeParseJSON(row.payload_json) as { transfer_id?: string } | null;
   return payload?.transfer_id;
+}
+
+function outboxMoveId(row: EventRow): string | undefined {
+  if (row.event_type !== "entry_created" && row.event_type !== "entry_deleted") return;
+  if (!row.payload_json.includes('"entry_move_id"')) return;
+  return (safeParseJSON(row.payload_json) as { entry_move_id?: string } | null)?.entry_move_id;
 }
 
 // Never acknowledge or reject one leg on a partial, unrelated or mixed response.
@@ -159,7 +187,11 @@ export type PushResult = {
   rejected: number;
 };
 
-export async function pushEvents(vaultId: string): Promise<PushResult> {
+export function pushEvents(vaultId: string): Promise<PushResult> {
+  return withSyncPriority(() => pushWithPriority(vaultId));
+}
+
+async function pushWithPriority(vaultId: string): Promise<PushResult> {
   const jwt = await getSessionJWT();
   const totals = { pushed: 0, duplicates: 0, rejected: 0 };
   if (!jwt || isLimitedVault(vaultId)) return totals;
@@ -187,6 +219,8 @@ async function pushBatch(
   // Release the barrier before any HTTP request or acknowledgement write.
   const readRows = (exclusions: readonly string[] = []) =>
     applyEventMutex.runExclusive(async () => {
+      const { finalizeDeletionGroups } = await import("../deletion-undo-state");
+      await db.withTransactionAsync(async () => { await finalizeDeletionGroups(db, Date.now(), vaultId); });
       // One-shot seq re-announce (Sync v2 M1). Migration 018 numbered our own
       // pre-M1 history, but those rows are already server-acked and would
       // never be re-pushed — leaving the server permanently seq-less for this
@@ -347,15 +381,17 @@ async function pushBatch(
   const ownDeviceId = getInstallIdSync();
   // A normal batch may end halfway through a transfer. Drain the ordinary
   // prefix, then give exactly one pair its own all-or-nothing request.
-  const firstTransfer = rows.findIndex((row) => !!transferId(row));
-  const pairId = firstTransfer === 0 ? transferId(rows[0]) : undefined;
+  const firstTransfer = rows.findIndex((row) => !!(outboxMoveId(row) || transferId(row)));
+  const moveId = firstTransfer === 0 ? outboxMoveId(rows[0]) : undefined;
+  const pairId = firstTransfer === 0 ? moveId ?? transferId(rows[0]) : undefined;
+  const pairKey = moveId ? "entry_move_id" : "transfer_id";
   const postponePair = async () => {
     // An older server or an incomplete local copy must not block unrelated
     // writes. Keep the signed records untouched for the next attempt.
     await applyEventMutex.runExclusive(() =>
       db.runAsync(
-        `UPDATE event_log SET next_push_at=? WHERE vault_id=? AND event_type='entry_created'
-         AND json_valid(payload_json) AND json_extract(payload_json,'$.transfer_id')=?
+        `UPDATE event_log SET next_push_at=? WHERE vault_id=? AND event_type IN ('entry_created','entry_deleted')
+         AND json_valid(payload_json) AND json_extract(payload_json,'$.${pairKey}')=?
          AND rejected_at IS NULL AND server_acked_at IS NULL`,
         Date.now() + REJECT_BACKOFF_BASE_MS,
         vaultId,
@@ -365,19 +401,21 @@ async function pushBatch(
     return { pushed: 0, duplicates: 0, rejected: 0, continueDrain: true };
   };
   if (firstTransfer > 0) rows = rows.slice(0, firstTransfer);
+  let originalTransfer: string | undefined;
   if (pairId) {
-    rows = rows.filter((row) => transferId(row) === pairId);
+    rows = rows.filter((row) => (moveId ? outboxMoveId(row) : transferId(row)) === pairId);
     if (rows.length === 1) {
       // Pull may have acknowledged a peer independently on a restored phone.
       const peer = await applyEventMutex.runExclusive(() =>
         db.getFirstAsync<EventRow>(
-          `SELECT * FROM event_log WHERE vault_id=? AND device_id=? AND event_type='entry_created'
-           AND actor_account_id IS ? AND server_acked_at IS NOT NULL AND event_id<>?
+          `SELECT * FROM event_log WHERE vault_id=? AND device_id=? AND event_type IN ('entry_created','entry_deleted')
+           AND actor_account_id IS ? AND (?=1 OR server_acked_at IS NOT NULL) AND event_id<>?
            AND rejected_at IS NULL AND tombstone_reason IS NULL AND json_valid(payload_json)
-           AND json_extract(payload_json,'$.transfer_id')=? LIMIT 1`,
+           AND json_extract(payload_json,'$.${pairKey}')=? LIMIT 1`,
           vaultId,
           rows[0].device_id,
           rows[0].actor_account_id,
+          moveId ? 1 : 0,
           rows[0].event_id,
           pairId,
         ),
@@ -385,6 +423,13 @@ async function pushBatch(
       if (peer) rows.push(peer);
     }
     if (rows.length !== 2) return postponePair();
+    if (moveId) rows.sort((a, b) => Number(b.event_type === "entry_deleted") - Number(a.event_type === "entry_deleted"));
+    else {
+      const source = (safeParseJSON(rows[0].payload_json) as { transfer_undo_of?: string } | null)?.transfer_undo_of;
+      originalTransfer = source;
+      if (source && !await applyEventMutex.runExclusive(() => transferOriginalConfirmed(db, vaultId, source)))
+        return postponePair();
+    }
   }
   const events: WireEvent[] = rows.map((r) => ({
     event_id: r.event_id,
@@ -406,7 +451,7 @@ async function pushBatch(
 
   baseUrl ??= await getBackendUrl();
   if (
-    events.some(
+    !moveId && events.some(
       (event) =>
         typeof (event.payload as { currency?: unknown })?.currency === "string" ||
         (event.event_type === "vault_setting_set" &&
@@ -421,7 +466,24 @@ async function pushBatch(
     events.some(
       (event) => !!(event.payload as { balance_exchange?: string } | null)?.balance_exchange,
     );
-  const route = exchange ? "balance-exchange" : pairId ? "transfer" : "push";
+  const route = moveId ? "entry-move" : exchange ? "balance-exchange" : pairId ? "transfer" : "push";
+  const again = moveId ? events.find((event) => event.event_type === "entry_deleted")?.payload as
+    { record_again?: boolean; record_again_stock_sha256?: string } | undefined : undefined;
+  let stock = moveId && again?.record_again_stock_sha256
+    ? await getAppMeta(recordAgainStockKey(moveId)) : undefined;
+  if (moveId && again?.record_again_stock_sha256 && !stock) {
+    // A portable backup may keep the queued inventory record while pruning
+    // its app_meta copy. Rebuild the same signed request from that record.
+    const replacement = events.find((event) => event.event_type === "entry_created");
+    const row = replacement && await db.getFirstAsync<{ body: string | null }>(
+      `SELECT COALESCE(pending,sending,confirmed) AS body FROM book_inventory WHERE vault_id=? AND kind='private' AND id=?`,
+      vaultId, replacement.target_id,
+    );
+    const link = row?.body && JSON.parse(row.body);
+    if (link && link.mutation_id === replacement?.event_id)
+      stock = JSON.stringify({ mutation_id: link.mutation_id, base_revision: 0,
+        direction: link.direction, date: link.date, stock: link.stock, voided: link.voided });
+  }
   // A batch may have waited on a writer or on server capability checks.
   if (
     (await getSessionJWT()) !== jwt ||
@@ -448,6 +510,7 @@ async function pushBatch(
         vault_id: vaultId,
         device_id: getInstallIdSync(),
         events,
+        record_again_stock: stock ? JSON.parse(stock) : undefined,
       }),
       signal: controller.signal,
     });
@@ -479,7 +542,14 @@ async function pushBatch(
   // not registered yet, so the scheduler kicks a registration sweep.
   // Push can hit not_member before pull does (a removed editor's first
   // action is usually a write), so both paths must converge the mirror.
-  if (res.status === 403) {
+  const denied = (responseBody as { error_code?: string } | null)?.error_code;
+  const moveRefusal = !moveId ? undefined
+    : res.status === 404 || res.status === 405 ? "entry_move_unsupported"
+    : res.status === 403 && denied === "not_member" ? "insufficient_role"
+    : res.status === 403 && denied === "vault_archived" ? "entry_move_archived"
+    : res.status === 403 && denied === "visibility_restricted" ? "entry_move_limited"
+    : res.status === 400 ? "invalid_entry_move" : undefined;
+  if (res.status === 403 && !moveRefusal) {
     const code = (responseBody as { error_code?: string } | null)?.error_code;
     if (getSessionAccountIdSync() !== accountId) throw new VaultNotRegisteredError();
     if (code === "visibility_restricted") {
@@ -507,20 +577,47 @@ async function pushBatch(
     }
     throw new VaultNotRegisteredError();
   }
-  if (pairId && (res.status === 404 || res.status === 405)) return postponePair();
-  if (!res.ok) {
+  if (pairId && !moveId && (res.status === 404 || res.status === 405)) return postponePair();
+  if (!res.ok && !moveRefusal) {
     throw new Error(pushFailureMessage(res.status, responseBody));
   }
 
-  const body = responseBody as PushResponse;
+  const body: PushResponse = moveRefusal ? {
+    accepted: [], duplicates: [], rejected: rows.map(({ event_id }) => ({ event_id, reason: moveRefusal })),
+    vault_server_seq_high: 0,
+  } : responseBody as PushResponse;
   if (pairId) checkTransferResponse(rows, body);
+  const retryReason = body.rejected?.[0]?.reason ?? "";
+  if ((moveId && ["future_hlc", "seq_conflict", "unauthored_pre_binding", "entry_move_pending"].includes(retryReason)) ||
+    (originalTransfer && retryReason === "transfer_original_pending")) {
+    const sent = new Map(rows.map((row) => [row.event_id, row]));
+    await applyEventMutex.runExclusive(async () => {
+      const current = await readReturnedRows(db, vaultId, [...sent.keys()]);
+      for (const row of current) {
+        const submitted = sent.get(row.event_id);
+        if (row.server_acked_at != null || !submitted || !sameSubmittedEnvelope(row, submitted)) continue;
+        await db.runAsync("UPDATE event_log SET next_push_at=? WHERE event_id=? AND rejected_at IS NULL",
+          Date.now() + REJECT_BACKOFF_BASE_MS, row.event_id);
+      }
+    });
+    return { pushed: 0, duplicates: 0, rejected: 0, continueDrain: true };
+  }
   const acceptedSet = new Set((body.accepted ?? []).map((a) => a.event_id));
   const duplicatesSet = new Set(body.duplicates ?? []);
-  const rejectedList = body.rejected ?? [];
+  let rejectedList = body.rejected ?? [];
 
   const now = Date.now();
   let hadPermissionRejection = false;
+  let deletionRefused = false;
+  let correctionSourceRefused = false;
+  let dependentUndoRefused = false;
   const rowById = new Map(rows.map((row) => [row.event_id, row]));
+  const sourceRefusal = (r: PushResponse["rejected"][number]) => {
+    const row = rowById.get(r.event_id);
+    return row?.event_type === "entry_created" && !outboxMoveId(row) && r.conflict_code !== "recurring_tally_collision" &&
+      (["credit_limit_exceeded", "shared_tally_required", "person_archived", "customer_archived", "entry_move_archived"].includes(r.reason) ||
+        (r.reason === "insufficient_role" && row.actor_account_id != null));
+  };
 
   // Serialize the ack/reject/conflict WRITE TRANSACTION under the same mutex as
   // applyEvent + pull's patch tx. expo-sqlite's withTransactionAsync is
@@ -531,8 +628,7 @@ async function pushBatch(
   // pushVaultNow (and drainAllOutboxes runs pushes in parallel), the tx MUST hold
   // the mutex. Only the DB tx is wrapped — the network round-trip above stays
   // outside, so the parallel-drain latency goal is preserved.
-  await applyEventMutex.runExclusive(() =>
-    db.withTransactionAsync(async () => {
+  const write = async (db: SQLiteTx) => {
       for (const eventId of acceptedSet) {
         await db.runAsync(
           "UPDATE event_log SET server_acked_at = ? WHERE event_id = ?",
@@ -547,16 +643,72 @@ async function pushBatch(
           eventId,
         );
       }
+      if (moveId && rejectedList.length) {
+        await revertEntryMove(db, vaultId, moveId, rejectedList[0].reason, now);
+        return;
+      }
+      if (moveId && again?.record_again) await keepRecordAgainMedia(db, vaultId, moveId);
+      const pairReason = rejectedList[0]?.reason;
+      if (pairId && !moveId && !originalTransfer && pairReason &&
+        (["transfer_requires_private_accounts", "transfer_conflict", "invalid_transfer", "shared_tally_required",
+          "pro_required", "credit_limit_exceeded"].includes(pairReason) ||
+          (pairReason === "insufficient_role" && (rows.every((row) => row.actor_account_id != null) ||
+            rejectedList.every((row) => !!row.current_role))))) {
+        dependentUndoRefused = await refuseDependentTransferUndo(db, vaultId, pairId, pairReason, now);
+      }
       for (const r of rejectedList) {
+        const refusedRow = rowById.get(r.event_id);
+        if (sourceRefusal(r)) {
+          const { revertCreationWithPendingMove } = await import("../credit-admission");
+          if (await revertCreationWithPendingMove(db, r.event_id, r.reason, now)) {
+            correctionSourceRefused = true;
+            if (r.reason === "insufficient_role") hadPermissionRejection = true;
+            continue;
+          }
+        }
+        if (correctionSourceRefused && await db.getFirstAsync(
+          "SELECT 1 FROM event_log WHERE event_id=? AND rejected_at IS NOT NULL", r.event_id,
+        )) continue;
+        if (refusedRow?.event_type === "entry_deleted" && [
+          "credit_limit_exceeded", "insufficient_role", "shared_tally_required", "transfer_immutable", "bill_required",
+        ].includes(r.reason)) {
+          const { findDeletionForEvent } = await import("../deletion-undo-state");
+          const baseline = await db.getFirstAsync(
+            "SELECT 1 FROM credit_mutation_baselines WHERE event_id=? AND vault_id=?", r.event_id, vaultId,
+          );
+          if (baseline || (await findDeletionForEvent(db, r.event_id))?.kind === "tally") {
+            const current = await db.getFirstAsync<{ server_acked_at: number | null; rejected_at: number | null; applied_at: number | null }>(
+              "SELECT server_acked_at,rejected_at,applied_at FROM event_log WHERE event_id=?", r.event_id,
+            );
+            if (current && current.server_acked_at == null && current.rejected_at == null) {
+              if (current.applied_at == null) {
+                await db.runAsync("UPDATE event_log SET rejected_at=?,last_reject_reason=? WHERE event_id=?", now, r.reason, r.event_id);
+                await db.runAsync("UPDATE credit_admission_intents SET status='refused',reason=? WHERE event_id=?", r.reason, r.event_id);
+              } else {
+                const { revertRefusedClerkTally } = await import("../credit-admission");
+                if (!(await revertRefusedClerkTally(db, r.event_id, r.reason, now, true)))
+                  throw new Error("Missing held deletion evidence");
+              }
+              deletionRefused = true;
+            }
+            if (r.reason === "insufficient_role") hadPermissionRejection = true;
+            continue;
+          }
+        }
         const refusedPair =
           pairId &&
-          [
+          ([
             "transfer_requires_private_accounts",
             "transfer_conflict",
             "invalid_transfer",
+            "transfer_original_settled",
             "shared_tally_required",
             "pro_required",
-          ].includes(r.reason);
+          ].includes(r.reason) || dependentUndoRefused || (r.reason === "insufficient_role" && refusedRow?.event_type === "entry_created" &&
+            (await import("../entry-correction-ids")).isTransferUndoEntry(
+              pairId, (safeParseJSON(refusedRow.payload_json) as { transfer_side?: "from" | "to" } | null)?.transfer_side,
+              refusedRow.target_id,
+            )));
         if (refusedPair) {
           // The customer could have been shared or Gold may have expired
           // offline. Reverse both projections in this same transaction.
@@ -591,6 +743,13 @@ async function pushBatch(
           continue;
         }
         if (r.reason === "credit_limit_exceeded") {
+          if (r.conflict_code === "recurring_tally_collision" && refusedRow?.event_type === "entry_created") {
+            // The existing server envelope will arrive through pull. Preserve
+            // the visible posting and undo links until it can replace them atomically.
+            await db.runAsync("UPDATE event_log SET next_push_at=?,last_reject_reason=? WHERE event_id=?",
+              now + REJECT_BACKOFF_BASE_MS, r.conflict_code, r.event_id);
+            continue;
+          }
           // Only a deferred, unapplied intent may become permanently refused.
           // Already-visible historical evidence retains the existing retry rule.
           const intent = await db.getFirstAsync<{ event_id: string }>(
@@ -752,8 +911,45 @@ async function pushBatch(
           now,
         );
       }
-    }),
-  );
+  };
+  await applyEventMutex.runExclusive(async () => {
+    const ids = new Set([...acceptedSet, ...duplicatesSet, ...rejectedList.map((r) => r.event_id)]);
+    const currentRows = await readReturnedRows(db, vaultId, [...ids]);
+    const current = new Map(currentRows.map((row) => [row.event_id, row]));
+    const matches = (id: string) => {
+      const row = current.get(id);
+      const sent = rowById.get(id);
+      return !!row && !!sent && sameSubmittedEnvelope(row, sent);
+    };
+    for (const id of ids) {
+      if (matches(id)) continue;
+      acceptedSet.delete(id);
+      duplicatesSet.delete(id);
+    }
+    rejectedList = rejectedList.filter((verdict) => matches(verdict.event_id) && current.get(verdict.event_id)?.server_acked_at == null);
+    const deletionIds = rejectedList.filter((r) => rowById.get(r.event_id)?.event_type === "entry_deleted").map((r) => r.event_id);
+    const deletionUndo = deletionIds.length > 0 && await db.getFirstAsync(
+      `SELECT 1 FROM json_each(?) AS ids WHERE
+       EXISTS(SELECT 1 FROM credit_mutation_baselines b WHERE b.event_id=ids.value AND b.vault_id=?)
+       OR EXISTS(SELECT 1 FROM app_meta WHERE key='deletion_undo_ref:'||ids.value) LIMIT 1`,
+      JSON.stringify(deletionIds), vaultId,
+    );
+    const sourceIds = rejectedList.filter(sourceRefusal).map((r) => r.event_id);
+    const dependentCorrections = sourceIds.length > 0 && await db.getFirstAsync(
+      `SELECT 1 FROM event_log source JOIN event_log d ON d.vault_id=source.vault_id AND d.target_id=source.target_id
+       WHERE source.event_id IN (SELECT value FROM json_each(?)) AND d.event_type='entry_deleted'
+         AND d.origin='local' AND d.server_acked_at IS NULL AND d.rejected_at IS NULL
+         AND json_extract(d.payload_json,'$.entry_move_id')=d.event_id LIMIT 1`, JSON.stringify(sourceIds),
+    );
+    const dependentUndo = pairId && !moveId && rejectedList.length > 0 && await db.getFirstAsync(
+      `SELECT 1 FROM event_log WHERE vault_id=? AND event_type='entry_created'
+        AND rejected_at IS NULL AND server_acked_at IS NULL
+        AND json_extract(payload_json,'$.transfer_undo_of')=? LIMIT 1`, vaultId, pairId,
+    );
+    if (moveId || deletionUndo || dependentCorrections || dependentUndo || (originalTransfer && rejectedList.length))
+      await withIsolatedLedgerWrite(write);
+    else await db.withTransactionAsync(() => write(db));
+  });
 
   // Stamp last_push_at only when the WHOLE batch is on the server (accepted or
   // already-there duplicate). A batch with rejected / deliberately-unacked rows
@@ -808,6 +1004,16 @@ async function pushBatch(
   if (rejectedList.length > 0) {
     notifyProjectionConflictsChanged();
   }
+  if (res.status === 403 && moveRefusal && getSessionAccountIdSync() === accountId) {
+    if (denied === "not_member") await markSelfMembershipRevoked(vaultId);
+    if (denied === "vault_archived") await markVaultArchivedFromServer(vaultId);
+    if (denied === "visibility_restricted") {
+      const { captureCurrentSession } = await import("../auth");
+      const session = await captureCurrentSession();
+      if (session.jwt === jwt && session.accountId === accountId)
+        await (await import("../limited-access")).markLimitedVault(vaultId, session);
+    }
+  }
 
   if (acceptedSet.size > 0 || duplicatesSet.size > 0) {
     const { scheduleSweep } = await import("../projection/sweep");
@@ -818,6 +1024,8 @@ async function pushBatch(
   if (
     acceptedSet.size > 0 ||
     duplicatesSet.size > 0 ||
+    deletionRefused ||
+    correctionSourceRefused ||
     (pairId && rejectedList.length > 0) ||
     rejectedList.some((r) => r.reason === "credit_limit_exceeded")
   )

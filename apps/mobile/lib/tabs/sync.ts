@@ -48,6 +48,7 @@ import {
   appendTabEntry,
   bindTab,
   closeTab,
+  changeTabProposal,
   disputeTabEntry,
   fetchMine,
   fetchTab,
@@ -58,6 +59,9 @@ import {
 } from "./api";
 import {
   completeTabOp,
+  claimCorrection,
+  claimAppend,
+  rejectForeignCorrections,
   rejectTabOp,
   entriesResponse,
   failTabOp,
@@ -75,7 +79,7 @@ import { otherRole } from "./direction";
 import { isRetryableTabError, TabApiError, TabAuthUnavailableError } from "./errors";
 import { flushInboxReads } from "./inbox-reads";
 import { isTabVaultRevoked } from "./binding-access";
-import type { AppendRequest, DuplicateHint, TabLink, TabOutboxRow, TabResponse } from "./types";
+import type { AppendRequest, DuplicateHint, TabLink, TabOutboxRow, TabProposalOp, TabResponse } from "./types";
 
 export { onTabApplied } from "./events";
 
@@ -207,13 +211,46 @@ async function withAuthFallback<T>(
 
 type OpResult = { apply: TabResponse | null; hint: DuplicateHint | null };
 
+/** A replay can already include a correction and its successor. Never cache
+ * the voided original alone, even if a malformed ack arrives. */
+export function proposalAck(
+  link: TabLink, entryId: string, result: import("./types").EntryResponse,
+): TabResponse {
+  const rows = result.entries;
+  const byId = new Map(rows?.map((row) => [row.id, row]));
+  if (result.tab.id !== link.tab_id || result.tab.you !== link.role ||
+      result.tab.currency !== link.currency || result.entry.id !== entryId ||
+      !Array.isArray(rows) || byId.get(entryId)?.rev !== result.entry.rev ||
+      rows.some((r) =>
+        (r.voided_by_entry_id && byId.get(r.voided_by_entry_id)?.voids_entry_id !== r.id) ||
+        (r.replaced_by_entry_id && (!r.voided_by_entry_id ||
+          byId.get(r.replaced_by_entry_id)?.kind !== r.kind ||
+          byId.get(r.replaced_by_entry_id)?.replaces_entry_id !== r.id))))
+    throw new TabApiError(503, "invalid_correction", "Incomplete proposal response");
+  return entriesResponse(result.tab, rows);
+}
+
 /** One outbox op → one route. Payload shapes are what lib/tabs/link.ts enqueues. */
 async function performOp(auth: TabAuth, link: TabLink, op: TabOutboxRow): Promise<OpResult> {
   const payload = JSON.parse(op.payload) as Record<string, unknown>;
   switch (op.op) {
+    case "proposal": {
+      const p = payload as TabProposalOp;
+      const r = await changeTabProposal(auth, link.tab_id, p.entry_id, "correction", {
+        action: p.direct ?? "request", request_id: p.request_id, expected_rev: p.expected_rev,
+        replacement: p.replacement ?? undefined,
+      });
+      return { apply: proposalAck(link, p.entry_id, r), hint: null };
+    }
     case "append": {
+      delete payload._local;
       const r = await appendTabEntry(auth, link.tab_id, payload as AppendRequest);
-      return { apply: entriesResponse(r.tab, [r.entry]), hint: r.duplicate_hint };
+      // A very late retry can return an original already corrected by
+      // another device. Only the pull carries both money rows in that case.
+      return {
+        apply: r.entry.replaced_by_entry_id ? null : entriesResponse(r.tab, [r.entry]),
+        hint: r.duplicate_hint,
+      };
     }
     case "accept": {
       const r = await acceptTabEntry(
@@ -222,7 +259,7 @@ async function performOp(auth: TabAuth, link: TabLink, op: TabOutboxRow): Promis
         String(payload.entry_id),
         typeof payload.expected_rev === "number" ? payload.expected_rev : undefined,
       );
-      return { apply: entriesResponse(r.tab, [r.entry]), hint: null };
+      return { apply: r.entry.replaced_by_entry_id ? null : entriesResponse(r.tab, [r.entry]), hint: null };
     }
     case "dispute": {
       const r = await disputeTabEntry(
@@ -232,7 +269,7 @@ async function performOp(auth: TabAuth, link: TabLink, op: TabOutboxRow): Promis
         String(payload.reason ?? ""),
         typeof payload.expected_rev === "number" ? payload.expected_rev : undefined,
       );
-      return { apply: entriesResponse(r.tab, [r.entry]), hint: null };
+      return { apply: r.entry.replaced_by_entry_id ? null : entriesResponse(r.tab, [r.entry]), hint: null };
     }
     case "void":
       // VoidResponse carries no tab meta, so nothing is applied here: the
@@ -275,6 +312,9 @@ async function runSyncTab(
     const cachedLink = await getTabLink(tabId, vaultId);
     if (!cachedLink) return { ...result, ok: false, error: "no_link" };
     let link: TabLink = cachedLink;
+    const account = session.accountId;
+    if (session.jwt && account)
+      await applyForCurrentSession(session, () => rejectForeignCorrections(cachedLink, account));
     if (await rememberRevokedVault(link.vault_id)) {
       const pending = await (
         await getDb()
@@ -343,12 +383,42 @@ async function runSyncTab(
     for (const op of ops) {
       try {
         await applyForCurrentSession(session, async () => {});
+        if (op.op === "proposal") {
+          const intent: TabProposalOp = JSON.parse(op.payload);
+          if (!account || intent.account_id !== account || intent.role !== link.role) {
+            if (account) await applyForCurrentSession(session, () => rejectTabOp(op, "account_changed"));
+            continue;
+          }
+          // A read is not an acknowledgement. Never use it to move the pull
+          // cursor. The server repeats this check under lock if a reply races us.
+          let refusal: string | undefined;
+          if (!intent.dispatched && intent.direct === "replace" && (link.recording_mode ?? "review") === "review") {
+            const probe = await withAuthFallback(link, auth, (a) => fetchTab(a, tabId, intent.expected_rev - 1));
+            auth = probe.auth;
+            const { tab, entries } = probe.value;
+            const row = entries.find((e) => e.id === intent.entry_id);
+            if (tab.id !== tabId || tab.you !== link.role || tab.currency !== link.currency ||
+                !row || row.rev < intent.expected_rev)
+              throw new TabApiError(503, "invalid_correction", "Incomplete review history");
+            if (row.voided_by_entry_id) refusal = "already_voided";
+            else if (row.status !== "pending" || row.rev !== intent.expected_rev) refusal = "stale_review";
+          }
+          if (!(await applyForCurrentSession(session, () => claimCorrection(op)))) continue;
+          if (refusal) throw new TabApiError(409, refusal, "This tally has changed");
+        } else if (op.op === "append") {
+          const { _local }: import("./types").LocalAppend = JSON.parse(op.payload);
+          if (_local) {
+            if (!(await applyForCurrentSession(session, () => claimAppend(op)))) break;
+            if (_local.account_id !== account || _local.role !== link.role)
+              throw new TabApiError(409, "account_changed", "The account changed");
+          }
+        }
         const r = await withAuthFallback(link, auth, (a) => performOp(a, link, op));
         auth = r.auth;
         await applyForCurrentSession(session, async () => {
           if (r.value.apply) {
-            // The ack is one row, not the range up to its rev — never let it
-            // move the cursor, or the pull below skips whatever the other party
+            // An ack can omit intervening rows. Never let it move the
+            // cursor, or the pull below skips whatever the other party
             // wrote in between (see upsertTabFromWire).
             const c = await upsertTabFromWire(link, r.value.apply, { advanceCursor: false });
             result.newFromThem += c.newFromThem;
@@ -391,8 +461,7 @@ async function runSyncTab(
     }
 
     // ---- pull ---------------------------------------------------------------
-    // Re-read the link: the flush's applies advanced the cursor and may have
-    // switched the credential; both must feed the pull.
+    // Re-read the link in case a concurrent pull or credential change landed.
     const fresh = (await getTabLink(tabId, vaultId)) ?? link;
     const afterRev = needFullPull.has(bindingKey(tabId, vaultId)) ? 0 : fresh.rev;
     await applyForCurrentSession(session, async () => {});

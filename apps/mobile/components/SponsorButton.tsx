@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useCallback, useRef } from "react";
 import { useFocusEffect, useRouter } from "expo-router";
-import { Pressable, StyleSheet, Text } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
@@ -9,14 +9,24 @@ import { t } from "../lib/i18n";
 import { gutter, radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { useToast } from "./Toast";
 
+export function SponsorButtonSpace() {
+  return (
+    <View style={[styles.button, { flexDirection: "row" }]}>
+      <Text style={styles.label}> </Text>
+    </View>
+  );
+}
+
 export function SponsorButton({
   enabled,
   label,
   interactive = true,
+  canPress,
 }: {
   enabled: boolean;
   label: string;
   interactive?: boolean;
+  canPress?: () => boolean;
 }) {
   const primary = usePrimary();
   const isRTL = useIsRTL();
@@ -45,7 +55,7 @@ export function SponsorButton({
       accessibilityHint={t("sponsorBanner.formHint")}
       disabled={!interactive}
       onPress={() => {
-        if (opening.current || !focused.current || !canOpen.current) return;
+        if (opening.current || !focused.current || !canOpen.current || (canPress && !canPress())) return;
         opening.current = true;
         try {
           router.push("/promote");

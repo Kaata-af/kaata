@@ -20,6 +20,7 @@ import {
   type InventorySource as Source,
   assertInventoryOriginal,
   decodeInventory,
+  InventoryChangedError,
   inventoryBase,
   mergeInventory,
   visibleInventory,
@@ -29,10 +30,12 @@ import {
 import { bookAccess, markBackupChange, withBookStore, type Access } from "./transaction-store";
 import { hasGold } from "./pro";
 import type { prepareProductPhoto } from "./tally-media";
+import { hasPendingEntryMove, PendingEntryMoveError } from "./entry-move-pair";
 
 export type TallyInventory = { stock: StockLine[]; original?: InventoryRow };
 type Kind = InventoryRecord["kind"];
 const key = (vault: string) => "inventory_cursor:" + vault;
+export const adjustmentUndoSupportKey = (vault: string) => "inventory_adjustment_undo:" + vault;
 const uuid = () => randomUUID().toLowerCase();
 
 async function find(db: SQLiteTx, vault: string, kind: Kind, id: string) {
@@ -149,12 +152,13 @@ async function saveInTx(
   original?: InventoryRow,
   eventId?: string,
   photo?: Awaited<ReturnType<typeof prepareProductPhoto>>,
+  replacement?: { mutationId: string; previous: readonly StockLine[] },
 ) {
   if (!hasGold()) throw new Error("pro_required");
   const state = await find(db, vault, input.kind, id);
   assertInventoryOriginal(state, caps.owner, original);
   const next = inventoryRecord(
-    { ...input, id, revision: state.confirmed?.revision ?? 0, mutation_id: uuid() },
+    { ...input, id, revision: state.confirmed?.revision ?? 0, mutation_id: replacement?.mutationId ?? uuid() },
     true,
   );
   if (next.kind === "product") {
@@ -193,7 +197,7 @@ async function saveInTx(
       vault,
       caps.owner,
       next.stock,
-      original && "stock" in original ? original.stock : [],
+      replacement?.previous ?? (original && "stock" in original ? original.stock : []),
     );
     if (eventId && state.pending && !state.problem) {
       await db.runAsync(
@@ -247,6 +251,52 @@ export function saveInventory(
   });
 }
 
+/** Takes back that a product left the list, and nothing else. What another phone
+ *  changed on it meanwhile stays. False where there is no such product any more. */
+export async function relistProduct(session: SessionSnapshot, vault: string, id: string) {
+  let photos = false;
+  const back = await withBookStore(session, vault, "write", async (db, caps) => {
+    const state = await find(db, vault, "product", id);
+    const product = caps.canReadInventory ? visibleInventory(state, caps.owner) : null;
+    if (product?.kind !== "product") return false;
+    if (!product.archived) return true;
+    const { confirmed, pending, sending } = state;
+    // The local copy is from before the other phone's change, or was not accepted.
+    const server = product.server?.kind === "product" ? product.server : null;
+    const listed = (record: InventoryRecord) =>
+      JSON.stringify({ ...record, archived: false, mutation_id: "", revision: 0 });
+    const onlyRemoved =
+      !!pending && !sending && !!confirmed && listed(pending) === listed(confirmed);
+    if (pending && confirmed?.kind === "product" && !confirmed.archived && (server || onlyRemoved)) {
+      // The server still has it in the list, so nothing has to be sent.
+      await put(db, vault, "product", id, inventoryBase(confirmed));
+      photos = await releaseProductPhotos(db, vault, id, pending.mutation_id);
+      await markBackupChange(db);
+    } else await saveInTx(db, vault, caps, { ...(server ?? product), archived: false }, id, product);
+    return true;
+  });
+  if (photos) sendProductPhotos(vault);
+  return back;
+}
+
+/** A photo waits for the revision it was chosen with. That one is on the server now, or
+ *  is not needed any more. */
+async function releaseProductPhotos(db: SQLiteTx, vault: string, id: string, mutation: string) {
+  const released = await db.runAsync(
+    "UPDATE tally_media_outbox SET bill_mutation=NULL WHERE vault_id=? AND scope='product' AND entry_id=? AND bill_mutation=?",
+    vault,
+    id,
+    mutation,
+  );
+  return released.changes > 0;
+}
+
+function sendProductPhotos(vault: string) {
+  const media = require("./tally-media") as typeof import("./tally-media");
+  media.notifyTallyMedia(vault);
+  void media.flushTallyMedia().catch(() => {});
+}
+
 // Must be invoked inside the same SQLite transaction as admission of the
 // private event / shared outbox operation. Never queue an independent sale.
 export async function saveTallyInventory(
@@ -261,6 +311,7 @@ export async function saveTallyInventory(
   amend: boolean,
   eventId?: string,
 ) {
+  if (amend && kind === "private" && await hasPendingEntryMove(db, vault, id)) throw new PendingEntryMoveError();
   const caps = await bookAccess(db, vault, session);
   if (
     getActiveVaultIdSyncMaybe() !== vault ||
@@ -287,6 +338,26 @@ export async function saveTallyInventory(
   );
 }
 
+export async function readRecordAgainStock(db: SQLiteTx, vault: string, session: SessionSnapshot, id: string) {
+  const caps = await bookAccess(db, vault, session);
+  const state = await find(db, vault, "private", id);
+  const row = visibleInventory(state, caps.owner);
+  if (row?.kind !== "private" || row.voided) return { stock: [], ids: [] };
+  if (!caps.canUseInventory || row.status === "blocked" || row.status === "conflict") throw new Error("Cannot copy stock");
+  const ids = [...new Set([row.mutation_id, state.confirmed?.mutation_id].filter((value): value is string => !!value))];
+  return { stock: row.stock, ids };
+}
+
+export async function saveRecordAgainStock(
+  db: SQLiteTx, vault: string, session: SessionSnapshot, id: string, eventId: string,
+  link: { direction: "in" | "out"; date: string; stock: StockLine[]; voided: false }, previous: StockLine[],
+) {
+  const caps = await bookAccess(db, vault, session);
+  if (!caps.canCreate || !caps.canUseInventory) throw new Error("Cannot copy stock");
+  await saveInTx(db, vault, caps, { ...link, kind: "private" }, id, undefined, eventId, undefined,
+    { mutationId: eventId, previous });
+}
+
 export function resolveInventory(
   session: SessionSnapshot,
   vault: string,
@@ -297,7 +368,7 @@ export function resolveInventory(
     if (!caps.canReadInventory) throw new Error("Cannot access inventory");
     const state = await find(db, vault, row.kind, row.id);
     assertInventoryOriginal(state, caps.owner, row);
-    if (!state.pending || !state.problem) throw new Error("Inventory changed");
+    if (!state.pending || !state.problem) throw new InventoryChangedError();
     if (discard) {
       if (!state.confirmed && row.kind === "product") {
         // Do not strand a sale/adjustment referencing a product whose upload failed.
@@ -338,13 +409,25 @@ export function inventoryCursor(session: SessionSnapshot, vault: string) {
   );
 }
 
+const adjustmentUndoRefreshKey = (vault: string) => "inventory_undo_refresh:" + vault;
+
+/** null means a complete supported read, zero means start from the beginning. */
+export function inventoryUndoRefreshCursor(session: SessionSnapshot, vault: string): Promise<number | null> {
+  return withBookStore(session, vault, "sync", async (db) => {
+    const saved = await getAppMetaInTx(db, adjustmentUndoRefreshKey(vault));
+    return saved === "complete" ? null : Number(saved) || 0;
+  });
+}
+
 export async function receiveInventory(
   session: SessionSnapshot,
   vault: string,
   records: InventoryRecord[],
   fromPull: boolean,
+  supportsAdjustmentUndo?: boolean,
+  undoRefresh?: { after: number; complete: boolean },
 ) {
-  if (!records.length) return;
+  if (!records.length && supportsAdjustmentUndo === undefined) return;
   let releasePhotos = false;
   await withBookStore(session, vault, "sync", async (db) => {
     for (const r of records) {
@@ -352,24 +435,27 @@ export async function receiveInventory(
       const merged = mergeInventory(local, r);
       if (merged !== local) await put(db, vault, r.kind, r.id, merged);
       if (r.kind === "product" && local.pending && !merged.pending && merged.confirmed === r) {
-        const released = await db.runAsync(
-          "UPDATE tally_media_outbox SET bill_mutation=NULL WHERE vault_id=? AND scope='product' AND entry_id=? AND bill_mutation=?",
-          vault,
-          r.id,
-          r.mutation_id,
-        );
-        if (released.changes) releasePhotos = true;
+        if (await releaseProductPhotos(db, vault, r.id, r.mutation_id)) releasePhotos = true;
       }
     }
-    if (fromPull)
-      await setAppMetaInTx(db, key(vault), String(records[records.length - 1].revision));
-    await markBackupChange(db);
+    if (fromPull && (records.length || undoRefresh?.complete)) {
+      const latest = undoRefresh?.after ?? records[records.length - 1].revision;
+      const cursor = Number(await getAppMetaInTx(db, key(vault))) || 0;
+      // A legacy page only opens a gap when it advances the ordinary cursor.
+      // Preserve any earlier gap and keep Undo disabled until repair finishes.
+      if (!undoRefresh && supportsAdjustmentUndo === false && latest > cursor &&
+        (await getAppMetaInTx(db, adjustmentUndoRefreshKey(vault))) === "complete")
+        await setAppMetaInTx(db, adjustmentUndoRefreshKey(vault), String(cursor));
+      await setAppMetaInTx(db, key(vault), String(Math.max(cursor, latest)));
+    }
+    if (supportsAdjustmentUndo !== undefined)
+      await setAppMetaInTx(db, adjustmentUndoSupportKey(vault), supportsAdjustmentUndo ? "1" : "0");
+    if (undoRefresh)
+      await setAppMetaInTx(db, adjustmentUndoRefreshKey(vault),
+        undoRefresh.complete ? "complete" : String(undoRefresh.after));
+    if (records.length) await markBackupChange(db);
   });
-  if (releasePhotos) {
-    const media = require("./tally-media") as typeof import("./tally-media");
-    media.notifyTallyMedia(vault);
-    void media.flushTallyMedia().catch(() => {});
-  }
+  if (releasePhotos) sendProductPhotos(vault);
 }
 
 export function nextInventory(session: SessionSnapshot, vault: string, skip: Set<string>) {

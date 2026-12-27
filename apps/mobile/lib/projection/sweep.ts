@@ -39,11 +39,16 @@
 // (applier_throw) with a loud log.
 
 import { Mutex } from "../util/mutex";
+import { ordinarySyncActive } from "../sync/priority";
+import { applyEventMutex } from "./index";
 
 import { getDb } from "../db";
+import { entryMoveId } from "../entry-move-pair";
 import type { EntryCreatedEvent, LedgerEvent } from "../events";
+import { WAITING_EVENT_SQL } from "./waiting";
 import { applyAlreadyIngestedEvent } from "./replay";
 import type { ApplyAlreadyIngestedVerdict } from "./replay";
+import { applyRecurringTallyPulls, RECURRING_PULL_PREFIX } from "../recurring-tally-conflict";
 
 // ---------------------------------------------------------------------------
 // Per-vault debounced scheduling
@@ -105,10 +110,15 @@ export function scheduleSweep(vaultId: string): void {
 export async function sweepAllQuarantinedVaults(): Promise<void> {
   const db = await getDb();
   const rows = await db.getAllAsync<{ vault_id: string }>(
-    `SELECT DISTINCT vault_id FROM event_log
+    `SELECT vault_id FROM event_log
        WHERE applied_at IS NULL
          AND tombstone_reason IS NULL
-         AND vault_id IS NOT NULL`,
+         AND vault_id IS NOT NULL
+     UNION SELECT id FROM vaults v WHERE EXISTS (
+       SELECT 1 FROM app_meta WHERE key='vault_restore:' || v.id AND value='applying'
+     )
+     UNION SELECT substr(key,?,36) FROM app_meta WHERE key GLOB ?`,
+    RECURRING_PULL_PREFIX.length + 1, `${RECURRING_PULL_PREFIX}*`,
   );
   for (const r of rows) scheduleSweep(r.vault_id);
 }
@@ -123,8 +133,41 @@ export async function sweepAllQuarantinedVaults(): Promise<void> {
  * durably quarantined and is retried by the cold-launch / foreground
  * sweepAllQuarantinedVaults — never lost.
  */
-export async function sweepVaultNow(vaultId: string): Promise<void> {
-  await sweepMutex.runExclusive(() => sweepQuarantine(vaultId));
+export async function sweepVaultNow(vaultId: string, preserveRestore = false): Promise<{ pendingApply: boolean }> {
+  return sweepMutex.runExclusive(() => sweepQuarantine(vaultId, preserveRestore));
+}
+
+// Read one signed posting without the session, projection or writer lock.
+// If a writer or ordinary sweep even queued in the meantime, discard the
+// optimistic read. The rows are durable and the normal sweep can take over.
+export async function tryHistoryPosting(
+  vaultId: string,
+  ids: string[],
+  guard: (work: () => Promise<boolean>) => Promise<boolean>,
+): Promise<boolean> {
+  const sweep = sweepMutex.idleToken, writer = applyEventMutex.idleToken;
+  if (!ids.length || ids.length > 4 || ordinarySyncActive() || !sweep || !writer) return false;
+  const db = await getDb();
+  const recurring = ids.length === 1 && await db.getFirstAsync<{ key: string }>("SELECT key FROM app_meta WHERE key=?",
+    `${RECURRING_PULL_PREFIX}${vaultId}:${ids[0]}`);
+  const posting = recurring ? [] : await readWaitingRows(vaultId, ids);
+  if ((!recurring && posting.length !== ids.length) || ordinarySyncActive()) return false;
+  return guard(async () => {
+    const held = await db.getFirstAsync(
+      "SELECT 1 FROM app_meta WHERE key=? OR (key=? AND value='downloading')",
+      "portable_pull:" + vaultId, "vault_restore:" + vaultId,
+    );
+    if (held || ordinarySyncActive() || sweep !== sweepMutex.idleToken || writer !== applyEventMutex.idleToken)
+      return false;
+    return sweepMutex.runExclusive(async () => {
+      if (recurring) {
+        if (await applyRecurringTallyPulls(db, vaultId, ids[0])) notifyProjection(vaultId);
+        return !await db.getFirstAsync("SELECT 1 FROM app_meta WHERE key=?", recurring.key);
+      }
+      const { pendingApply } = await sweepQuarantine(vaultId, true, posting);
+      return !pendingApply;
+    });
+  });
 }
 
 async function runScheduledSweeps(vaultIds: string[]): Promise<void> {
@@ -171,6 +214,7 @@ type EventLogRow = {
   event_sig_b64: string | null;
   signer_device_pubkey: string | null;
   ingested_at: number;
+  historical: number;
 };
 
 /**
@@ -180,7 +224,11 @@ type EventLogRow = {
  * from device X at HLC 100, so the credential applies first and the
  * dependent event no longer fails role-gate on the second try.
  */
-async function sweepQuarantine(vaultId: string): Promise<void> {
+async function sweepQuarantine(
+  vaultId: string,
+  preserveRestore = false,
+  posting?: EventLogRow[],
+): Promise<{ pendingApply: boolean }> {
   const db = await getDb();
   let totalApplied = 0;
 
@@ -192,36 +240,23 @@ async function sweepQuarantine(vaultId: string): Promise<void> {
   // "synced but invisible for ~10 min" delay the user hit. Looping until no
   // progress cures ANY ordering in one invocation. Bounded by MAX_SWEEP_PASSES;
   // each progressing pass strictly shrinks the quarantine set, so it converges.
-  for (let pass = 0; pass < MAX_SWEEP_PASSES; pass++) {
-    // Uses idx_event_log_quarantine partial index (predicate matches exactly).
-    const rows = await db.getAllAsync<EventLogRow>(
-      `SELECT
-         event_id, event_type, vault_id, target_id, relationship_id,
-         hlc_physical_ms, hlc_logical, hlc_device_id,
-         device_id, author_user_id_local_only, actor_account_id,
-         payload_json, payload_schema,
-         appended_at, server_acked_at, rejected_at, origin,
-         event_sig_b64, signer_device_pubkey, ingested_at
-       FROM event_log
-       WHERE vault_id = ?
-         AND applied_at IS NULL
-         AND rejected_at IS NULL
-         AND tombstone_reason IS NULL
-       ORDER BY hlc_physical_ms ASC, hlc_logical ASC, hlc_device_id ASC`,
-      vaultId,
-    );
-
+  for (let pass = 0; pass < (posting ? 1 : MAX_SWEEP_PASSES); pass++) {
+    const rows = posting ?? await readWaitingRows(vaultId);
+    if (posting && (ordinarySyncActive() || applyEventMutex.busy))
+      return { pendingApply: true };
     if (rows.length === 0) break;
-    if (pass === 0) console.log(`[sweep] vault=${vaultId.slice(0, 8)} rows=${rows.length}`);
+    if (!posting && pass === 0) console.log(`[sweep] vault=${vaultId.slice(0, 8)} rows=${rows.length}`);
 
     let applied = 0;
     let stillQuarantined = 0;
     let tombstoned = 0;
 
+    const historical = new Set(rows.filter((r) => r.historical).map((r) => r.event_id));
     const transfers = new Map<string, EntryCreatedEvent>();
+    const moves = new Map<string, LedgerEvent>();
     const corrections = new Map<string, EntryCreatedEvent[]>();
     for (const row of rows) {
-      const event = rowToLedgerEvent(row);
+      let event = rowToLedgerEvent(row);
       if (event == null) {
         // payload_json parse failed at sweep time. Tombstone as schema_
         // invalid — the row will never apply with a corrupt payload.
@@ -236,7 +271,24 @@ async function sweepQuarantine(vaultId: string): Promise<void> {
       // A transfer can arrive across different mesh batches. Never apply
       // the first entry alone or until the server confirms remote authorship.
       let peer: EntryCreatedEvent | undefined;
+      let moveSource: LedgerEvent | undefined;
       let siblings: EntryCreatedEvent[] = [];
+      const moveId = entryMoveId(event);
+      if (moveId) {
+        if (event.server_acked_at == null) continue;
+        const key = JSON.stringify([event.device_id, moveId]);
+        const first = moves.get(key);
+        if (!first) {
+          moves.set(key, event);
+          continue;
+        }
+        if (first.event_type === event.event_type) continue;
+        moves.delete(key);
+        // Replay always takes the creation first in its argument list, even
+        // when the deletion is the second row read from the durable queue.
+        moveSource = event.event_type === "entry_deleted" ? event : first;
+        if (event.event_type === "entry_deleted") event = first;
+      }
       if (event.event_type === "entry_created" && event.payload?.hawala_id) {
         // An unconfirmed mesh copy is not proof that the journal was saved.
         if (event.server_acked_at == null) continue;
@@ -270,25 +322,29 @@ async function sweepQuarantine(vaultId: string): Promise<void> {
       }
       let verdict: ApplyAlreadyIngestedVerdict;
       try {
-        verdict = await applyAlreadyIngestedEvent(event, peer, siblings);
+        const audit = [event, peer, moveSource, ...siblings].some((e) => e && historical.has(e.event_id));
+        verdict = await applyAlreadyIngestedEvent(event, peer, siblings, moveSource, audit);
       } catch (err) {
         // applyAlreadyIngestedEvent is supposed to catch and classify
         // internally; an escape here is itself a bug. Log loud and
         // bias to applier_throw quarantine so the next sweep retries.
-        console.error(`[sweep] applyAlreadyIngestedEvent threw for ${row.event_id}`, err);
+        console.error(`[sweep] applyAlreadyIngestedEvent threw for ${event.event_id}`, err);
         verdict = { kind: "quarantined", reason: "applier_throw" };
       }
-      if (verdict.kind === "applied") applied += peer ? 2 : siblings.length + 1;
-      else {
+      if (verdict.kind === "applied") {
+        applied += peer || moveSource ? 2 : siblings.length + 1;
+      } else {
         for (const sibling of siblings) await applyFailureVerdict(sibling.event_id, verdict);
+        if (moveSource) await applyFailureVerdict(moveSource.event_id, verdict);
         if (peer) await applyFailureVerdict(peer.event_id, verdict);
-        await applyFailureVerdict(row.event_id, verdict);
+        await applyFailureVerdict(event.event_id, verdict);
         if (verdict.kind === "tombstoned") tombstoned++;
         else stillQuarantined++;
       }
     }
 
     totalApplied += applied;
+    if (posting) break;
     console.log(
       `[sweep] vault=${vaultId.slice(0, 8)} pass=${pass} applied=${applied} stillQuarantined=${stillQuarantined} tombstoned=${tombstoned}`,
     );
@@ -298,22 +354,85 @@ async function sweepQuarantine(vaultId: string): Promise<void> {
     if (applied === 0) break;
   }
 
-  const applied = totalApplied;
+  if (posting) {
+    if (totalApplied) notifyProjection(vaultId);
+    return { pendingApply: false };
+  }
+  totalApplied += await applyRecurringTallyPulls(db, vaultId);
+  const recurringWaiting = await db.getFirstAsync("SELECT 1 FROM app_meta WHERE key GLOB ? LIMIT 1",
+    `${RECURRING_PULL_PREFIX}${vaultId}:*`);
+  // An unprocessed row or a transient applier error needs another attempt.
+  // Deliberate quarantine (trust or absent prerequisites) keeps its normal
+  // retries. Unknown types also use applier_throw until an app upgrade.
+  // None of those verdicts should indefinitely suppress the whole book.
+  const waiting = await db.getFirstAsync(
+    `SELECT 1 FROM event_log p WHERE p.vault_id=? AND ${WAITING_EVENT_SQL} LIMIT 1`,
+    vaultId,
+  );
+  const pendingApply = waiting != null;
+  // Earlier passes may have committed before a restart. Reconstruct the
+  // resume marker from durable rows, independent of progress in this pass.
+  // Only the download owner can release 'downloading' (there may be more
+  // pages). Any successful sweep, including an offline one, can finish apply.
+  const key = `vault_restore:${vaultId}`;
+  let visibilityChanged = false;
+  if (pendingApply) {
+    const inserted = await db.runAsync("INSERT OR IGNORE INTO app_meta(key,value) VALUES(?,'applying')", key);
+    visibilityChanged = inserted.changes > 0;
+  } else if (!preserveRestore) {
+    const marker = await db.getFirstAsync(
+      "SELECT 1 FROM app_meta WHERE key=? AND value='applying'",
+      key,
+    );
+    if (marker) {
+      await db.runAsync("DELETE FROM app_meta WHERE key=? AND value='applying'", key);
+      visibilityChanged = true;
+    }
+  }
   // Mesh-ingested events become visible projections HERE (applyIncomingBatch
   // ingests, then this sweep applies). Notify the UI so a synced tally appears
   // without pull-to-refresh. origin="remote": these are peer events, never the
   // local user's writes, so this must NOT trigger the mesh push loop.
-  if (applied > 0) {
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { emitLedgerApplied } = require("../ledger-events") as {
-        emitLedgerApplied: (vaultId: string, origin: "local" | "remote" | "backfill") => void;
-      };
-      emitLedgerApplied(vaultId, "remote");
-    } catch {
-      /* best-effort */
-    }
+  if (totalApplied > 0 || visibilityChanged) notifyProjection(vaultId);
+  return { pendingApply: pendingApply || recurringWaiting != null };
+}
+
+function notifyProjection(vaultId: string): void {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { emitLedgerApplied } = require("../ledger-events") as {
+      emitLedgerApplied: (vaultId: string, origin: "local" | "remote" | "backfill") => void;
+    };
+    emitLedgerApplied(vaultId, "remote");
+  } catch {
+    /* best-effort */
   }
+}
+
+async function readWaitingRows(vaultId: string, ids?: string[]) {
+  const db = await getDb();
+  // Ordinary sweeps use idx_event_log_quarantine. For a single posting,
+  // disqualify the vault index with unary + so SQLite seeks by event ID
+  // instead of walking the entire pending set to satisfy ORDER BY.
+  return db.getAllAsync<EventLogRow>(
+    `SELECT
+       event_id, event_type, vault_id, target_id, relationship_id,
+       hlc_physical_ms, hlc_logical, hlc_device_id,
+       device_id, author_user_id_local_only, actor_account_id,
+       payload_json, payload_schema,
+       appended_at, server_acked_at, rejected_at, origin,
+       event_sig_b64, signer_device_pubkey, ingested_at,
+       EXISTS(SELECT 1 FROM app_meta WHERE key='history_add:'||event_log.event_id) AS historical
+     FROM event_log
+     WHERE ${ids ? "+" : ""}vault_id = ?
+       ${ids ? `AND event_id IN (${ids.map(() => "?").join(",")})` : ""}
+       AND applied_at IS NULL
+       AND rejected_at IS NULL
+       AND tombstone_reason IS NULL
+     ORDER BY hlc_physical_ms ASC, hlc_logical ASC, hlc_device_id ASC`,
+    vaultId,
+    ...(ids ?? []),
+  );
 }
 
 /**
@@ -351,6 +470,7 @@ async function applyFailureVerdict(
         verdict.reason,
         eventId,
       );
+      await db.runAsync("DELETE FROM app_meta WHERE key=?", "history_add:" + eventId);
       return;
     }
   }

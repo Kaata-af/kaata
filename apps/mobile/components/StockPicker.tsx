@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useMemo, useRef, useState } from "react";
 import { FlatList, Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
+import { getCurrencyLabel } from "../lib/currency";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { catalogPriceMinor, catalogPriceText, type CatalogPrice } from "../lib/exchange-rate";
 import type { ExchangeRates } from "../lib/exchange-rates";
@@ -150,7 +151,9 @@ export function StockSummary({
             <Text style={[s.hint, textDir(!rtl), local.lineAmount]}>
               {item ? units(item, line.qty_milli) : formatQuantity(line.qty_milli)}
               {!!line.unit_minor &&
-                " × " + ltrIsolate(formatTransactionAmount(line.unit_minor) + " " + currency)}
+                " × " + ltrIsolate(
+                  formatTransactionAmount(line.unit_minor) + " " + getCurrencyLabel(currency),
+                )}
             </Text>
           </View>
         );
@@ -322,7 +325,9 @@ export function StockPicker({
                 changeAmount(priceInput(total));
               }}
               label={
-                copy.useTotal + "  " + ltrIsolate(formatTransactionAmount(total) + " " + currency)
+                copy.useTotal +
+                "  " +
+                ltrIsolate(formatTransactionAmount(total) + " " + getCurrencyLabel(currency))
               }
             />
           ) : null}
@@ -615,7 +620,7 @@ function ChooseProducts({
                             </View>
                             <View style={s.grow}>
                               <FormField
-                                label={copy.price + " · " + currency}
+                                label={copy.price + " · " + getCurrencyLabel(currency)}
                                 keyboardType="decimal-pad"
                                 placeholder="0"
                                 selectTextOnFocus
@@ -680,7 +685,7 @@ function ChooseProducts({
                   {total
                     ? copy.total +
                       "  " +
-                      ltrIsolate(formatTransactionAmount(total) + " " + currency)
+                      ltrIsolate(formatTransactionAmount(total) + " " + getCurrencyLabel(currency))
                     : stockTotal(validLines) > 999999999999
                       ? copy.tooLarge
                       : copy.missingPrice}

@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import {
   Animated,
   Keyboard,
@@ -31,8 +31,6 @@ import { readNoteEntry, saveHawalaNote, type HawalaNoteEntry } from "../lib/hawa
 import { HawalaError } from "../lib/hawalas";
 import { getLocale, t } from "../lib/i18n";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
-import { onTransactionAccessChanged } from "../lib/transaction-access";
-import { subscribeTransactions } from "../lib/transaction-sync";
 import { useOverlayAnimation } from "../lib/use-overlay-animation";
 import { Button } from "./Button";
 import { FormField } from "./FormField";
@@ -159,35 +157,16 @@ export function HawalaNoteField({
   );
 }
 
-/** The link under an opened hawala entry. Nothing shows for somebody who may
- * not correct entries, or while the hawala itself still waits here. A sync
- * never closes the editor while somebody writes. */
+/** The link under an opened hawala entry, for somebody who may correct entries
+ * (EntryRow decides that). It is there from the first frame, and the press asks
+ * whether this note can be changed now: not while the hawala still waits here. A
+ * sync never closes the editor while somebody writes. */
 export function EditHawalaNote({ vault, entry }: { vault: string; entry: string }) {
   const rtl = useIsRTL();
   const toast = useToast();
-  const [allowed, setAllowed] = useState(false);
   const [open, setOpen] = useState<HawalaNoteEntry | null>(null);
   const loading = useRef(false);
   const c = copy[getLocale()];
-  useEffect(() => {
-    let run = 0;
-    const look = async () => {
-      const mine = ++run;
-      const found = await captureCurrentSession()
-        .then((session) => readNoteEntry(session, vault, entry))
-        .catch(() => null);
-      if (mine === run) setAllowed(found !== null);
-    };
-    const changed = (id: string) => {
-      if (id === vault) void look();
-    };
-    const stop = [subscribeTransactions(changed), onTransactionAccessChanged(changed)];
-    void look();
-    return () => {
-      run = -1;
-      for (const end of stop) end();
-    };
-  }, [vault, entry]);
   const start = async () => {
     if (loading.current) return;
     loading.current = true;
@@ -203,12 +182,10 @@ export function EditHawalaNote({ vault, entry }: { vault: string; entry: string 
   };
   return (
     <>
-      {allowed && (
-        <Pressable accessibilityRole="button" style={[s.link, rowDir(rtl)]} onPress={start}>
-          <Ionicons name="create-outline" color={colors.textDefault} size={17} />
-          <Text style={s.linkText}>{c.edit}</Text>
-        </Pressable>
-      )}
+      <Pressable accessibilityRole="button" style={[s.link, rowDir(rtl)]} onPress={start}>
+        <Ionicons name="create-outline" color={colors.textDefault} size={17} />
+        <Text style={s.linkText}>{c.edit}</Text>
+      </Pressable>
       {open && <NoteEditor vault={vault} entry={open} onClose={() => setOpen(null)} />}
     </>
   );

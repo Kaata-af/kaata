@@ -75,6 +75,23 @@ const DELETION_CONFIRMATION_KEY = "kaata.account.deletion-confirmation";
 const DELETION_ATTEMPT_KEY = "kaata.account.deletion-attempt";
 const DELETION_BASELINE_KEY = "kaata.account.deletion-baseline";
 let sessionBindingVersion = 0;
+const bindingListeners = new Set<() => void>();
+export function onSessionBindingChanged(listener: () => void): () => void {
+  bindingListeners.add(listener);
+  return () => { bindingListeners.delete(listener); };
+}
+function advanceSessionBinding() {
+  sessionBindingVersion++;
+  knownBinding = null;
+  bindingRead++;
+  for (const notify of bindingListeners) {
+    try { notify(); } catch { /* Local observers cannot interrupt sign-out. */ }
+  }
+}
+/** Local generation only. Never use this as authorization. */
+export function getSessionBindingVersion(): number {
+  return sessionBindingVersion;
+}
 let sessionMutationTail: Promise<void> = Promise.resolve();
 
 // Installing a new account and clearing a deleted account must not interleave
@@ -107,10 +124,42 @@ export class SessionChangedError extends Error {
   }
 }
 
+// First-frame hints only. Never retain the bearer token, or treat a locked
+// keychain as a sign-out. A late optional read cannot undo a newer binding.
+type KnownBinding = "signed_out" | "session_unreadable" |
+  Readonly<{ accountId: string | null; installId: string | null }>;
+let knownBinding: KnownBinding | null = null;
+let bindingRead = 0;
+
+export function peekSessionBinding(): KnownBinding | null {
+  return isSigningOut() ? null : knownBinding;
+}
+
+function rememberBinding(jwt: string | null): void {
+  bindingRead++;
+  const claims = jwt ? decodeIdTokenClaims(jwt) : null;
+  knownBinding = jwt ? {
+    accountId: typeof claims?.account_id === "string" ? claims.account_id : null,
+    installId: typeof claims?.install_id === "string" ? claims.install_id : null,
+  } : "signed_out";
+}
+
+async function observeSession(read: () => Promise<string | null>): Promise<string | null> {
+  const sequence = ++bindingRead;
+  try {
+    const jwt = await read();
+    if (sequence === bindingRead) rememberBinding(jwt);
+    return jwt;
+  } catch (error) {
+    if (sequence === bindingRead) knownBinding = "session_unreadable";
+    throw error;
+  }
+}
+
 export function captureCurrentSession(): Promise<SessionSnapshot> {
   return mutateLocalSession(async () => ({
     bindingVersion: sessionBindingVersion,
-    jwt: await SecureStore.getItemAsync(SESSION_KEY),
+    jwt: await observeSession(() => SecureStore.getItemAsync(SESSION_KEY)),
     accountId: getAccountIdSync(),
   }));
 }
@@ -278,6 +327,10 @@ export type DifferentAccountPrompt = (
   args: DifferentAccountPromptArgs,
 ) => Promise<DifferentAccountChoice>;
 
+/** Pass directly as onDifferentAccount when resuming a shared entry.
+ * The saved ledger binding is required, even after the usual prompt window. */
+export const sameAccountOnly: DifferentAccountPrompt = async () => "cancel";
+
 // 30 days in ms. Outside this window we silently swap the binding without
 // prompting — the previous binding is plausibly abandoned.
 const DIFFERENT_ACCOUNT_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
@@ -345,6 +398,8 @@ async function bindingDisplayEmail(): Promise<string | null> {
 // follow-up request of the SAME sign-in (the email flows' password fallback) so
 // the user is never asked twice.
 type SwitchState = {
+  bindingVersion: number;
+  requiredAccount: string | null;
   // current_account_id to send, or null (nothing to protect, or a fresh install).
   protect: string | null;
   // The user chose "keep": the server may rebind.
@@ -356,11 +411,19 @@ type SwitchState = {
 type FreshInstall = { id: string; oldId: string; session: SessionSnapshot };
 
 async function initialSwitchState(prompt?: DifferentAccountPrompt): Promise<SwitchState> {
+  const bindingVersion = sessionBindingVersion;
+  const requiredAccount =
+    prompt === sameAccountOnly ? await getAppMetaInTx(await getDb(), "account_id") : null;
+  if (prompt === sameAccountOnly && !requiredAccount) throw new SessionChangedError();
   // Without a prompt there is nobody to ask, so nothing is protected: the same
   // outcome as before the server decided (no callback, no question).
-  const session = prompt ? await captureCurrentSession() : null;
+  // Only an account switch needs the old token for a possible wipe. Strict
+  // recovery can replace a permanently unreadable token without a wipe.
+  const session = prompt && !requiredAccount ? await captureCurrentSession() : null;
   return {
-    protect: prompt ? await bindingToProtect() : null,
+    bindingVersion,
+    requiredAccount,
+    protect: requiredAccount ?? (prompt ? await bindingToProtect() : null),
     allowSwitch: false,
     session,
     fresh: null,
@@ -402,6 +465,8 @@ type SignInRequest = {
 async function signInExchange(args: SignInRequest, mfaCode?: string): Promise<Exchange> {
   const state = args.state ?? (await initialSwitchState(args.onDifferentAccount));
   for (;;) {
+    if (state.bindingVersion !== sessionBindingVersion || isSigningOut())
+      throw new SessionChangedError();
     const installId = state.fresh?.id ?? (await ensureInstallId());
     const { res, body, retried } = await postAuthTracked(args.url, {
       install_id: installId,
@@ -450,6 +515,8 @@ async function signInExchange(args: SignInRequest, mfaCode?: string): Promise<Ex
 // `complete` sees only the final answer. The server asks for the code before
 // it asks about another account, and that question uses no code up, so its
 // answer goes out with the code the user has just typed.
+let signingIn = false;
+
 async function signInWith(
   request: SignInRequest & {
     /** Throws when what the request carries went stale while the user looked for a code. */
@@ -458,6 +525,22 @@ async function signInWith(
     onNoAnswer?: () => void;
   },
   complete: (exchange: Exchange, mfaCode?: string) => Promise<SessionUser>,
+  mfaCode?: string,
+): Promise<SessionUser> {
+  // Each exchange replaces the server epoch. Do not let two attempts race
+  // and install their replies in the opposite order.
+  if (signingIn) throw new SessionChangedError();
+  signingIn = true;
+  try {
+    return await runSignIn(request, complete, mfaCode);
+  } finally {
+    signingIn = false;
+  }
+}
+
+async function runSignIn(
+  request: Parameters<typeof signInWith>[0],
+  complete: Parameters<typeof signInWith>[1],
   mfaCode?: string,
 ): Promise<SessionUser> {
   // One state for every attempt: "different account?" is asked once.
@@ -1117,11 +1200,13 @@ async function authResponseFrom(exchange: Exchange): Promise<AuthorizedSignIn> {
       "200-badbody",
     );
   }
-  if (state.fresh) {
+  if (state.requiredAccount && body.account_id !== state.requiredAccount)
+    throw new EmailAuthError("different_account", 409);
+  if (state.fresh || state.requiredAccount) {
     const claims =
       typeof body.session_jwt === "string" ? decodeIdTokenClaims(body.session_jwt) : null;
     if (
-      claims?.install_id !== state.fresh.id ||
+      claims?.install_id !== installId ||
       typeof body.account_id !== "string" ||
       !body.account_id ||
       claims.account_id !== body.account_id
@@ -1143,7 +1228,12 @@ async function authResponseFrom(exchange: Exchange): Promise<AuthorizedSignIn> {
       console.warn("[auth] could not clear the retired-install flag", err);
     }
   }
-  return { ...(body as AuthResponse), fresh: state.fresh };
+  return {
+    ...(body as AuthResponse),
+    fresh: state.fresh,
+    bindingVersion: state.bindingVersion,
+    requiredAccount: state.requiredAccount,
+  };
 }
 
 // Backend response shape shared by every sign-in endpoint: /v1/auth/google,
@@ -1157,7 +1247,7 @@ type AuthResponse = {
   user: SessionUser & { sub?: string };
 };
 
-type AuthorizedSignIn = AuthResponse & { fresh: FreshInstall | null };
+type AuthorizedSignIn = AuthResponse & Pick<SwitchState, "fresh" | "bindingVersion" | "requiredAccount">;
 
 // Shared post-/v1/auth-response handling for every sign-in (Google, Apple and
 // email): persist the session + user, run the once-per-install housekeeping
@@ -1167,6 +1257,13 @@ type AuthorizedSignIn = AuthResponse & { fresh: FreshInstall | null };
 // the new session. Profile and mesh housekeeping afterwards is best-effort.
 function applyAuthResponse(body: AuthorizedSignIn): Promise<SessionUser> {
   return mutateLocalSession(async () => {
+    if (body.bindingVersion !== sessionBindingVersion || isSigningOut())
+      throw new SessionChangedError();
+    if (
+      body.requiredAccount &&
+      (await getAppMetaInTx(await getDb(), "account_id")) !== body.requiredAccount
+    )
+      throw new SessionChangedError();
     if (body.fresh) {
       const { id, oldId, session } = body.fresh;
       const jwt = await SecureStore.getItemAsync(SESSION_KEY);
@@ -1200,13 +1297,14 @@ async function installAuthResponse(body: AuthResponse): Promise<SessionUser> {
         await setAppMetaInTx(db, "account_deletion_cancelled", body.account_id);
     }
   }
-  sessionBindingVersion++;
+  advanceSessionBinding();
   // A receipt from an earlier identity must never erase this new account's
   // records later, even after this session signs out.
   await SecureStore.deleteItemAsync(DELETION_CONFIRMATION_KEY);
   await SecureStore.deleteItemAsync(DELETION_ATTEMPT_KEY);
   await SecureStore.deleteItemAsync(DELETION_BASELINE_KEY);
   await SecureStore.setItemAsync(SESSION_KEY, body.session_jwt);
+  rememberBinding(body.session_jwt);
   await SecureStore.setItemAsync(USER_KEY, JSON.stringify(body.user ?? {}));
   await markSessionEnded(false);
   await setAppMetaInTx(await getDb(), "account_deletion_cleanup_blocked", "").catch(() => {});
@@ -1795,7 +1893,10 @@ async function emailSignInWith(
   mfaCode?: string,
 ): Promise<SessionUser> {
   const baseUrl = await getBackendUrl();
-  return signInWith(
+  // A lost verification reply can fall back to the password exchange
+  // inside the same running attempt. MFA continuations acquire their own turn.
+  const start = state ? runSignIn : signInWith;
+  return start(
     {
       url: `${baseUrl}/v1/auth/email/signin`,
       // The server trims the password, so a pasted one with a stray space works.
@@ -2670,7 +2771,7 @@ async function postSignInHousekeeping(args: {
   // still carry actor_account_id=null because event-log's getAccountIdSync
   // reads from this cache, which was only set when the next app launch
   // primed it from app_meta.
-  setAccountIdCache(accountId);
+  setAccountIdCache(accountId, true);
   const providerSub = args.providerSub;
   const db = await getDb();
   const now = Date.now();
@@ -2680,6 +2781,10 @@ async function postSignInHousekeeping(args: {
   // revoke inside the vault transaction. Reading it after the overwrite
   // would always yield the NEW account and the revoke would never fire.
   const priorAccountId = await getAppMetaInTx(db, "account_id");
+  if (priorAccountId === accountId) {
+    // AutoSync waits for this mutation to finish before its discovery sweep.
+    await import("./tabs/db").then((m) => m.makeWaitingTabOpsDueNow()).catch(() => {});
+  }
 
   // Persist the account binding to app_meta UNCONDITIONALLY — BEFORE the
   // no-vault early-return below. This is load-bearing, not just display:
@@ -2760,6 +2865,12 @@ async function postSignInHousekeeping(args: {
   const regStamp = args.defaultVaultId != null ? now : null;
 
   await db.withTransactionAsync(async () => {
+    const firstLocalBind =
+      (!priorAccountId || (priorAccountId === accountId && !(await getAppMetaInTx(db, "account_bound_at")))) &&
+      !!(await db.getFirstAsync(
+        "SELECT 1 FROM vaults WHERE id=? AND account_id IS NULL AND registered_with_server_at IS NULL AND archived_at IS NULL",
+        vaultId,
+      ));
     // Bind the vault to this account; stamp registered ONLY when confirmed
     // (regStamp != null). COALESCE(..., null) leaves an existing value as-is and
     // sets nothing when not confirmed — never clobbers, never lies.
@@ -2827,6 +2938,10 @@ async function postSignInHousekeeping(args: {
       }
     }
     if (owned) {
+      if (firstLocalBind) {
+        const { adoptLocalBillReplacementNotes } = await import("./bill-replacement-state");
+        await adoptLocalBillReplacementNotes(db, vaultId, accountId);
+      }
       // Collapse this install's own SUPERSEDED identities (the device-key
       // sentinel a pre-sign-in vault keyed its owner row by) before seeding
       // the signed-in owner row. Without this the vault permanently holds
@@ -3084,10 +3199,14 @@ async function endSession(): Promise<void> {
     // A newer sign-in may have finished while sign-out was on the network.
     if (
       bindingVersion !== sessionBindingVersion ||
-      (await SecureStore.getItemAsync(SESSION_KEY)) !== jwt
+      !sameSessionToken(jwt, await SecureStore.getItemAsync(SESSION_KEY))
     )
       return;
-    sessionBindingVersion++;
+    const { withFinalizedDeletions } = await import("./deletion-undo");
+    await withFinalizedDeletions(async () => {}).catch((error) => {
+      if (__DEV__) console.warn("[auth] could not finalize deletion undo before sign-out", error);
+    });
+    advanceSessionBinding();
     // Revoke locally too so the next signInWithGoogle prompts the picker.
     // Skipped in Expo Go (native module not available — signed-in state is
     // impossible to enter there anyway).
@@ -3100,6 +3219,7 @@ async function endSession(): Promise<void> {
       }
     }
     await SecureStore.deleteItemAsync(SESSION_KEY);
+    rememberBinding(null);
     await SecureStore.deleteItemAsync(USER_KEY);
     await markSessionEnded(true);
     // A pending code step (a set-password code above all) belonged to the
@@ -3350,7 +3470,7 @@ async function wipeLocalPhone(opts: {
     ]);
     await applyEventMutex.runExclusive(async () => {
       await assertAccountDeletionCleanupSafe(opts.deletionBaseline ?? null);
-      sessionBindingVersion++;
+      advanceSessionBinding();
       setAccountIdCache(null);
       await resetAllLocalData();
       setLocalSelfUserIdCache(null);
@@ -3358,7 +3478,7 @@ async function wipeLocalPhone(opts: {
     });
     // Migrations can acquire applyEventMutex themselves: rebuild only AFTER
     // dropping/closing the handle and releasing the financial writer lock.
-  } else sessionBindingVersion++;
+  } else advanceSessionBinding();
   let appleNameStash: string | null = null;
   if (opts.keepAppleName) {
     try {
@@ -3428,6 +3548,7 @@ async function wipeLocalPhone(opts: {
   }
   await SecureStore.deleteItemAsync(USER_KEY);
   await SecureStore.deleteItemAsync(SESSION_KEY);
+  rememberBinding(null);
 }
 
 // Device settings a "start fresh" keeps (language, date format).
@@ -3440,30 +3561,64 @@ const DEVICE_PREF_KEYS = ["locale_pref", "calendar_pref"] as const;
 // failed write costs only that consistency, never the sign-in or sign-out.
 async function markSessionEnded(ended: boolean): Promise<void> {
   setSessionEndedSync(ended);
+  if (ended) {
+    try {
+      const activity = await import("./profile-activity-cache");
+      activity.clearSavedActivity();
+    } catch {
+      /* A saved calendar never holds up a sign-out. */
+    }
+  }
   try {
     const db = await getDb();
     await setAppMetaInTx(db, SESSION_ENDED_KEY, ended ? "1" : "");
     // What the server allowed belongs to that sign-in (lib/transaction-access.ts).
     if (ended) await db.runAsync("DELETE FROM app_meta WHERE key LIKE 'book_transactions_grant:%'");
+    if (ended) await db.runAsync("DELETE FROM app_meta WHERE key GLOB 'hidden_shared:*'");
+    if (ended) await db.runAsync("DELETE FROM app_meta WHERE key GLOB 'members_seen:*'");
   } catch (err) {
     console.warn("[auth] could not record the session state", err);
   }
 }
 
+/** A single refused request is inconclusive. Probe an independent protected
+ * endpoint with the exact stored token, outside the session mutation lock. */
+export async function confirmSessionRefusal(refusedJwt: string | null): Promise<boolean> {
+  if (!refusedJwt || isSigningOut() || signingIn) return false;
+  const before = await captureCurrentSession();
+  if (before.jwt !== refusedJwt) return false;
+  try {
+    await accountRequest("GET", "/v1/account/me", undefined, before.jwt);
+    return false;
+  } catch (error) {
+    if (!(error instanceof EmailAuthError && error.status === 401)) return false;
+  }
+  return clearLocalSession({ onlyIfJwt: refusedJwt, bindingVersion: before.bindingVersion });
+}
+
 // Wipes the SecureStore session entries WITHOUT calling the backend signout
-// endpoint: the sync scheduler's answer to a 401 (the session ended), and the
+// endpoint: the sync scheduler's answer to a confirmed refusal, and the
 // local-reset flow in Settings. With `onlyIfJwt`, only while that token is
 // still the stored one. Every sign-in (a password reset included) gives the
 // install a fresh epoch, so a request that was already on its way with the
 // previous token comes back 401; that must not sign out the session which
 // replaced it.
-export async function clearLocalSession(opts: { onlyIfJwt?: string | null } = {}): Promise<void> {
-  await mutateLocalSession(async () => {
-    if (opts.onlyIfJwt && (await SecureStore.getItemAsync(SESSION_KEY)) !== opts.onlyIfJwt) {
-      return;
-    }
-    sessionBindingVersion++;
+export async function clearLocalSession(
+  opts: { onlyIfJwt?: string | null; bindingVersion?: number } = {},
+): Promise<boolean> {
+  return mutateLocalSession(async () => {
+    if (
+      opts.bindingVersion !== undefined &&
+      (isSigningOut() || signingIn || sessionBindingVersion !== opts.bindingVersion)
+    ) return false;
+    if (
+      "onlyIfJwt" in opts &&
+      (!opts.onlyIfJwt || (await SecureStore.getItemAsync(SESSION_KEY)) !== opts.onlyIfJwt)
+    )
+      return false;
+    advanceSessionBinding();
     await SecureStore.deleteItemAsync(SESSION_KEY);
+    rememberBinding(null);
     await SecureStore.deleteItemAsync(USER_KEY);
     await markSessionEnded(true);
     setAccountIdCache(null);
@@ -3473,18 +3628,33 @@ export async function clearLocalSession(opts: { onlyIfJwt?: string | null } = {}
     } catch {
       /* */
     }
+    return true;
   });
 }
 
 // Returns the cached session JWT, or null if signed out. Cheap; reads
 // SecureStore which is a synchronous-feeling async call.
 export async function getSessionJWT(): Promise<string | null> {
-  return SecureStore.getItemAsync(SESSION_KEY);
+  return observeSession(readOptionalSession);
+}
+
+async function readOptionalSession(): Promise<string | null> {
+  // Optional callers (notably check-in) omit credentials on a failed read.
+  // Retry a transient native error once, without caching a JWT past a lock.
+  const version = sessionBindingVersion;
+  try {
+    return await SecureStore.getItemAsync(SESSION_KEY);
+  } catch (error) {
+    if (version !== sessionBindingVersion) throw error;
+    const jwt = await SecureStore.getItemAsync(SESSION_KEY);
+    if (version !== sessionBindingVersion || !jwt) throw error;
+    return jwt;
+  }
 }
 
 // Silently overwrites the stored session JWT. Called from app-meta-context's
 // applyCheckIn() when the backend opts to refresh — keeps actively-used
-// installs on a rolling 30-day window forever without re-sign-in.
+// installs signed in for the rolling lifetime chosen by the server.
 //
 // Only for the session the check-in carried. A refresh keeps its session's
 // claims, epoch included, so a stored token whose claims differ was stored
@@ -3496,19 +3666,20 @@ export async function rotateSessionJWT(newJwt: string): Promise<void> {
   if (!newJwt) return;
   await mutateLocalSession(async () => {
     const current = await SecureStore.getItemAsync(SESSION_KEY);
-    if (!current || !sameSessionClaims(current, newJwt)) return;
+    if (!current || isSigningOut() || !sameSessionClaims(current, newJwt)) return;
     await SecureStore.setItemAsync(SESSION_KEY, newJwt);
   });
 }
 
-// The claims a check-in refresh copies from the token it renews. Tokens whose
-// payload cannot be read are compared as before: not at all.
+// A late reply from an earlier check-in must never shorten the session.
 const SESSION_CLAIMS = ["account_id", "install_id", "provider", "provider_sub", "ep"] as const;
 
 function sameSessionClaims(a: string, b: string): boolean {
   const x = decodeIdTokenClaims(a);
   const y = decodeIdTokenClaims(b);
-  if (!x || !y) return true;
+  if (!x || !y || !x.account_id || !x.install_id) return false;
+  if (typeof x.iat === "number" && !(typeof y.iat === "number" && y.iat >= x.iat)) return false;
+  if (typeof x.exp === "number" && !(typeof y.exp === "number" && y.exp >= x.exp)) return false;
   return SESSION_CLAIMS.every((claim) => x[claim] === y[claim]);
 }
 

@@ -1,3 +1,6 @@
+// Notes between the tallies of a customer. A note opens in its place like a tally,
+// with Edit and Delete as its last line, and a deleted one keeps its place until the
+// page is opened the next time.
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useIsFocused } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -15,12 +18,14 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { colors } from "../lib/colors";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
+import { editText } from "../lib/edit-text";
 import { fonts, sansLineHeight } from "../lib/fonts";
 import { formatTimestamp } from "../lib/format";
 import { t } from "../lib/i18n";
 import { useLedgerRefresh } from "../lib/ledger-events";
 import {
   addTallyNote,
+  editTallyNote,
   listTallyNotes,
   normalizeTallyNote,
   normalizeTallyNoteNumber,
@@ -28,24 +33,28 @@ import {
   TALLY_NOTE_MAX_LENGTH,
   type TallyNote,
 } from "../lib/tally-notes";
-import { radius, TOUCH_MIN } from "../lib/tokens";
-import { BottomSheet } from "./BottomSheet";
+import { radius } from "../lib/tokens";
 import { Button } from "./Button";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { FormField } from "./FormField";
 import { EntrySaveBar } from "./EntrySaveBar";
 import { ProtectedModal } from "./ProtectedModal";
+import { RecordActions, recordBarButton } from "./RecordActions";
 import { SheetBackdrop } from "./SheetBackdrop";
 import { useToast } from "./Toast";
 
 const EMPTY_NOTES: TallyNote[] = [];
-type DetailSheet = { target: { id: string }; visible: boolean };
+const NOTHING: ReadonlyMap<string, TallyNote> = new Map();
+/** A new note, or the one that is being changed. */
+type Composer = { note: TallyNote | null };
+export type NoteAction = "edit" | "delete";
 
 /** Keep the contact's timeline and note dialogs in the same focus scope. */
 export function useTallyNotes({
   vaultId,
   personId,
   scopeKey,
+  initial,
   canAdd,
   canRemove,
   isCurrent,
@@ -53,6 +62,8 @@ export function useTallyNotes({
   vaultId: string | null;
   personId: string | null;
   scopeKey?: string;
+  /** What the page showed the last time, for its first frame. */
+  initial?: TallyNote[] | null;
   canAdd: boolean;
   canRemove: boolean;
   isCurrent: () => boolean;
@@ -70,28 +81,28 @@ export function useTallyNotes({
     scope: typeof scope;
     notes: TallyNote[];
     failed: boolean;
-  } | null>(null);
-  const [composer, setComposer] = useState<symbol | null>(null);
+  } | null>(() => (initial ? { scope, notes: initial, failed: false } : null));
+  const [composer, setComposer] = useState<Composer | null>(null);
   const [draft, setDraft] = useState("");
   const [draftNumber, setDraftNumber] = useState("");
   const [saveFailed, setSaveFailed] = useState(false);
   const [deleting, setDeleting] = useState<{ id: string } | null>(null);
-  const [detailSheet, setDetailSheet] = useState<DetailSheet | null>(null);
-  const notes = snapshot?.scope === scope ? snapshot.notes : EMPTY_NOTES;
-  const failed = snapshot?.scope === scope && snapshot.failed;
-  const detailTarget = detailSheet?.target;
-  const detailNote = detailTarget ? notes.find((note) => note.id === detailTarget.id) : undefined;
-  const context = useRef({
+  const [working, setWorking] = useState<string | null>(null);
+  const [kept, setKept] = useState<{ scope: typeof scope; notes: ReadonlyMap<string, TallyNote> }>({
     scope,
-    canAdd,
-    canRemove,
-    isCurrent,
-    notes,
-    composer,
-    deleting,
-    detailSheet,
+    notes: NOTHING,
   });
-  context.current = { scope, canAdd, canRemove, isCurrent, notes, composer, deleting, detailSheet };
+  // A changed note is a new record. Its row stays the same one, and open.
+  const rows = useRef(new Map<string, string>());
+  const live = snapshot?.scope === scope ? snapshot.notes : EMPTY_NOTES;
+  const failed = snapshot?.scope === scope && snapshot.failed;
+  const { notes, deleted } = useMemo(() => {
+    const gone = new Map(kept.scope === scope ? kept.notes : NOTHING);
+    for (const { id } of live) gone.delete(id);
+    return { notes: gone.size ? [...live, ...gone.values()] : live, deleted: gone };
+  }, [kept, live, scope]);
+  const context = useRef({ scope, canAdd, canRemove, isCurrent, notes: live, composer, deleting });
+  context.current = { scope, canAdd, canRemove, isCurrent, notes: live, composer, deleting };
 
   const reload = useCallback(async () => {
     const owner = focus.current;
@@ -126,7 +137,7 @@ export function useTallyNotes({
       setDraftNumber("");
       setSaveFailed(false);
       setDeleting(null);
-      setDetailSheet(null);
+      setKept({ scope, notes: NOTHING });
       // Let the surrounding route's focus effect mark its scope current.
       void Promise.resolve().then(reload);
       return () => {
@@ -144,13 +155,10 @@ export function useTallyNotes({
     setSaveFailed(false);
   }, [canAdd, composer]);
   useEffect(() => {
-    if (deleting && (!canRemove || !notes.some((note) => note.id === deleting.id))) {
+    if (deleting && (!canRemove || !live.some((note) => note.id === deleting.id))) {
       setDeleting((current) => (current === deleting ? null : current));
     }
-    if (detailTarget && !detailNote) {
-      setDetailSheet((current) => (current?.target === detailTarget ? null : current));
-    }
-  }, [canRemove, deleting, detailNote, detailTarget, notes]);
+  }, [canRemove, deleting, live]);
 
   function scopeIsCurrent() {
     return (
@@ -162,43 +170,46 @@ export function useTallyNotes({
     );
   }
 
-  function actionIsCurrent(operation: "add" | "remove") {
+  function actionIsCurrent(operation: "add" | "edit" | "remove") {
+    const { canAdd, canRemove } = context.current;
     return (
       scopeIsCurrent() &&
       !writing.current &&
-      (operation === "add" ? context.current.canAdd : context.current.canRemove)
+      (operation === "add" ? canAdd : operation === "remove" ? canRemove : canAdd && canRemove)
     );
   }
 
   function openComposer() {
-    const { composer, deleting, detailSheet } = context.current;
-    if (!actionIsCurrent("add") || composer || deleting || detailSheet?.visible) return;
+    const { composer, deleting } = context.current;
+    if (!actionIsCurrent("add") || composer || deleting) return;
     Keyboard.dismiss();
-    setDetailSheet(null);
-    setComposer(Symbol());
+    setComposer({ note: null });
   }
 
-  function openDetails(id: string) {
+  function openEditor(id: string) {
     const { composer, deleting, notes } = context.current;
-    if (!scopeIsCurrent() || writing.current || composer || deleting) return;
-    if (notes.some((note) => note.id === id)) {
-      Keyboard.dismiss();
-      setDetailSheet({ target: { id }, visible: true });
-    }
+    const note = notes.find((note) => note.id === id);
+    if (!note || !actionIsCurrent("edit") || composer || deleting) return;
+    Keyboard.dismiss();
+    setDraft(note.note);
+    setDraftNumber(note.number ?? "");
+    setSaveFailed(false);
+    setComposer({ note });
   }
 
   function openDelete(id: string) {
-    const { composer, detailSheet, notes } = context.current;
-    if (
-      actionIsCurrent("remove") &&
-      !composer &&
-      !detailSheet?.visible &&
-      notes.some((note) => note.id === id)
-    ) {
-      setDetailSheet(null);
+    const { composer, notes } = context.current;
+    if (actionIsCurrent("remove") && !composer && notes.some((note) => note.id === id))
       setDeleting({ id });
-    }
   }
+
+  /** Read together with the tallies, so that both are on the screen at once. */
+  const show = useCallback((key: string, next: TallyNote[]) => {
+    const { scope } = context.current;
+    if (scope.scopeKey !== key) return;
+    reads.current++;
+    setSnapshot({ scope, notes: next, failed: false });
+  }, []);
 
   function closeComposer() {
     if (focus.current?.scope !== scope || context.current.composer !== composer || writing.current)
@@ -211,8 +222,9 @@ export function useTallyNotes({
   }
 
   async function changeNote(
-    operation: "add" | "remove",
+    operation: "add" | "edit" | "remove",
     write: () => Promise<unknown>,
+    note?: TallyNote,
   ): Promise<void> {
     const owner = focus.current;
     if (!actionIsCurrent(operation)) return;
@@ -222,25 +234,34 @@ export function useTallyNotes({
     setBusy(true);
     setSaveFailed(false);
     setDeleting(null);
+    if (operation === "remove") setWorking(note?.id ?? null);
     try {
       await write();
       if (stillCurrent()) {
-        if (operation === "add") {
+        if (operation === "remove") {
+          // The row says "Deleted" in its place, so no message is needed.
+          if (note)
+            setKept((before) => ({
+              scope,
+              notes: new Map(before.scope === scope ? before.notes : NOTHING).set(note.id, note),
+            }));
+        } else {
           Keyboard.dismiss();
           setComposer(null);
           setDraft("");
           setDraftNumber("");
+          toast.push(t("customerNote.saved"), "success");
         }
-        toast.push(t(operation === "add" ? "customerNote.saved" : "tallyNotes.deleted"), "success");
       }
       await reload();
     } catch {
       if (stillCurrent()) {
-        if (operation === "add") setSaveFailed(true);
-        else toast.push(t("entry.deleteFailed"), "error");
+        if (operation === "remove") toast.push(t("entry.deleteFailed"), "error");
+        else setSaveFailed(true);
       }
     } finally {
       writing.current = false;
+      setWorking(null);
       if (focus.current) setBusy(false);
     }
   }
@@ -250,11 +271,12 @@ export function useTallyNotes({
   const owner = focus.current;
   const active = focused && owner?.scope === scope;
   const pendingDeletion =
-    active && canRemove && deleting && notes.some((note) => note.id === deleting.id);
+    active && canRemove && deleting && live.some((note) => note.id === deleting.id);
+  const editing = composer?.note ?? null;
   const dialogs = (
     <>
       <ProtectedModal
-        visible={active && canAdd && composer !== null}
+        visible={active && canAdd && composer !== null && (!editing || canRemove)}
         transparent
         animationType="fade"
         statusBarTranslucent
@@ -272,7 +294,7 @@ export function useTallyNotes({
               <View style={styles.composer} accessibilityViewIsModal>
                 <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.form}>
                   <Text accessibilityRole="header" style={[styles.formTitle, textDir(isRTL)]}>
-                    {t("tallyNotes.add")}
+                    {editing ? editText("editNote") : t("tallyNotes.add")}
                   </Text>
                   <Text style={[styles.formHint, textDir(isRTL)]}>{t("tallyNotes.hint")}</Text>
                   <FormField
@@ -327,9 +349,23 @@ export function useTallyNotes({
                         context.current.composer !== composer
                       )
                         return;
-                      void changeNote("add", () =>
-                        addTallyNote(vaultId, personId, normalized, number),
-                      );
+                      if (!editing) {
+                        void changeNote("add", () =>
+                          addTallyNote(vaultId, personId, normalized, number),
+                        );
+                        return;
+                      }
+                      void changeNote("edit", async () => {
+                        const result = await editTallyNote(
+                          vaultId,
+                          personId,
+                          editing.id,
+                          normalized,
+                          number ?? "",
+                        );
+                        if (!result.ok) throw new Error(result.reason);
+                        rows.current.set(result.id, rows.current.get(editing.id) ?? editing.id);
+                      });
                     }}
                   />
                   <Button
@@ -345,83 +381,109 @@ export function useTallyNotes({
           </KeyboardAvoidingView>
         </View>
       </ProtectedModal>
-      <BottomSheet
-        visible={Boolean(active && detailNote && detailSheet?.visible)}
-        onDismiss={() => {
-          setDetailSheet((current) =>
-            current?.target === detailTarget && current?.visible
-              ? { ...current, visible: false }
-              : current,
-          );
-        }}
-        actions={
-          canRemove && detailNote && detailTarget
-            ? [
-                {
-                  label: t("tallyNotes.delete"),
-                  icon: "trash-outline",
-                  destructive: true,
-                  disabled: busy,
-                  onPress: () => {
-                    // BottomSheet runs actions after its exit. A newer sheet
-                    // or focus scope must take precedence over this action.
-                    if (
-                      focus.current === owner &&
-                      context.current.detailSheet?.target === detailTarget
-                    )
-                      openDelete(detailNote.id);
-                  },
-                },
-              ]
-            : []
-        }
-      >
-        {detailNote ? (
-          <View style={[styles.note, styles.detailNote]}>
-            {noteContent(detailNote, isRTL, true)}
-          </View>
-        ) : null}
-      </BottomSheet>
       <ConfirmDialog
         visible={Boolean(pendingDeletion)}
-        title={t("tallyNotes.deleteTitle")}
-        description={t("tallyNotes.deleteBody")}
-        confirmLabel={t("person.delete.confirm")}
+        title={editText("askDeleteNote")}
+        confirmLabel={editText("delete")}
+        cancelLabel={editText("keep")}
         destructive
         onCancel={() => {
           if (context.current.deleting === deleting) setDeleting(null);
         }}
         onConfirm={() => {
+          const note = context.current.notes.find((note) => note.id === deleting?.id);
           if (
             vaultId &&
             personId &&
-            deleting &&
+            note &&
             pendingDeletion &&
             focus.current === owner &&
-            context.current.deleting === deleting &&
-            context.current.notes.some((note) => note.id === deleting.id)
+            context.current.deleting === deleting
           )
-            void changeNote("remove", () => removeTallyNote(vaultId, personId, deleting.id));
+            void changeNote("remove", () => removeTallyNote(vaultId, personId, note.id), note);
         }}
       />
     </>
   );
-  return { notes, failed, reload, busy, openComposer, openDetails, openDelete, dialogs };
+  /** The key of a note's row. It outlives a change of the note. */
+  const rowKey = useCallback((id: string) => rows.current.get(id) ?? id, []);
+  return {
+    /** With the ones that were just deleted. */
+    notes,
+    deleted,
+    failed,
+    reload,
+    show,
+    busy,
+    /** The note that is being deleted at this moment. */
+    working,
+    rowKey,
+    openComposer,
+    openEditor,
+    openDelete,
+    dialogs,
+  };
 }
 
-function noteContent(note: TallyNote, isRTL: boolean, selectable: boolean) {
-  return (
+export function TallyNoteRow({
+  note,
+  canEdit,
+  canRemove,
+  busy,
+  working,
+  deleted,
+  selecting,
+  onAction,
+  onOpened,
+  isScrolling,
+}: {
+  note: TallyNote;
+  canEdit: boolean;
+  canRemove: boolean;
+  /** Something is being written, here or on another note. */
+  busy: boolean;
+  /** This one is being deleted. */
+  working?: boolean;
+  deleted?: boolean;
+  selecting?: boolean;
+  onAction: (note: TallyNote, action: NoteAction) => void;
+  onOpened?: (note: TallyNote) => void;
+  isScrolling?: () => boolean;
+}) {
+  const isRTL = useIsRTL();
+  const [open, setOpen] = useState(false);
+  const mayOpen = !selecting && (canEdit || canRemove || !!deleted);
+  const opened = open && mayOpen;
+  // Without a button to show there is nothing to open, and the text can be copied as it is.
+  const selectable = opened || (!mayOpen && !selecting);
+  const toggle = () => {
+    if (!opened) onOpened?.(note);
+    setOpen(!opened);
+  };
+  const about = note.note.trim().split(/\r?\n/, 1)[0].slice(0, 80);
+  const draw = (action: NoteAction, allowed: boolean) =>
+    allowed
+      ? recordBarButton({ action }, () => onAction(note, action), {
+          about,
+          busy: action === "delete" && working,
+          disabled: busy,
+        })
+      : null;
+  const content = (
     <>
       <View style={[styles.noteHeading, rowDir(isRTL)]}>
         <Ionicons name="document-text-outline" size={17} color={colors.notePaperInk} />
         <Text style={[styles.title, textDir(isRTL)]}>{t("tallyNotes.title")}</Text>
         {note.number !== null ? (
-          <Text selectable={selectable} style={[styles.number, textDir(isRTL)]}>
+          <Text
+            selectable={selectable}
+            style={[styles.number, deleted && styles.gone, textDir(isRTL)]}
+          >
             {ltrIsolate(note.number)}
           </Text>
         ) : null}
       </View>
-      <Text selectable={selectable} style={[styles.noteText, textDir(isRTL)]}>
+      <Text selectable={selectable} style={[styles.noteText, deleted && styles.gone, textDir(isRTL)]}>
         {note.note}
       </Text>
       <Text style={[styles.meta, textDir(isRTL)]}>
@@ -430,52 +492,45 @@ function noteContent(note: TallyNote, isRTL: boolean, selectable: boolean) {
           : t("customerNote.authorUnavailable")}
         {"\n"}
         {formatTimestamp(note.createdAt)}
+        {mayOpen ? (
+          <>
+            {"\u00a0\u00a0"}
+            <Ionicons
+              name={opened ? "chevron-up" : "chevron-down"}
+              size={18}
+              color={colors.notePaperInk}
+            />
+          </>
+        ) : null}
       </Text>
     </>
   );
-}
-
-export function TallyNoteRow({
-  note,
-  canRemove,
-  busy,
-  onOpen,
-  onDelete,
-}: {
-  note: TallyNote;
-  canRemove: boolean;
-  busy: boolean;
-  onOpen?: () => void;
-  onDelete: () => void;
-}) {
-  const isRTL = useIsRTL();
   return (
-    <View style={[styles.note, rowDir(isRTL)]} testID={`tally-note-${note.id}`}>
-      {onOpen ? (
+    <View style={styles.note} testID={`tally-note-${note.id}`}>
+      {mayOpen ? (
         <Pressable
           accessibilityRole="button"
+          accessibilityState={{ expanded: opened }}
+          accessibilityHint={t(opened ? "entry.hideDetails" : "entry.showDetails")}
+          accessibilityValue={deleted ? { text: editText("deletedHere") } : undefined}
           testID={`tally-note-open-${note.id}`}
-          onPress={onOpen}
-          onLongPress={onOpen}
+          onPress={toggle}
+          // Opened, a hold selects the text so that it can be copied.
+          onLongPress={opened ? undefined : toggle}
           style={({ pressed }) => [styles.noteBody, pressed && styles.dim]}
         >
-          {noteContent(note, isRTL, false)}
+          {content}
         </Pressable>
       ) : (
-        <View style={styles.noteBody}>{noteContent(note, isRTL, false)}</View>
+        <View style={styles.noteBody}>{content}</View>
       )}
-      {canRemove ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t("tallyNotes.delete")}
-          testID={`tally-note-delete-${note.id}`}
-          disabled={busy}
-          accessibilityState={{ disabled: busy }}
-          onPress={onDelete}
-          style={({ pressed }) => [styles.delete, (pressed || busy) && styles.dim]}
-        >
-          <Ionicons name="trash-outline" size={20} color={colors.notePaperInk} />
-        </Pressable>
+      {opened ? (
+        <RecordActions
+          testID={`tally-note-bar-${note.id}`}
+          start={deleted ? null : draw("edit", canEdit)}
+          end={deleted ? { word: editText("deletedHere") } : draw("delete", canRemove)}
+          isScrolling={isScrolling}
+        />
       ) : null}
     </View>
   );
@@ -486,15 +541,17 @@ const styles = StyleSheet.create({
   title: { color: colors.notePaperInk, fontFamily: fonts.sansSemi, fontSize: 14, flexShrink: 1 },
   number: { color: colors.notePaperInk, fontFamily: fonts.sansSemi, fontSize: 16, flexShrink: 1 },
   note: {
-    alignItems: "flex-start",
-    padding: 12,
     borderRadius: radius.sm,
     borderWidth: 1,
     borderColor: colors.notePaperBorder,
     backgroundColor: colors.notePaper,
   },
-  noteBody: { flex: 1, minWidth: 0, gap: 6 },
-  detailNote: { alignItems: "stretch", gap: 8, marginHorizontal: 20, marginBottom: 8 },
+  noteBody: { gap: 6, padding: 12 },
+  // Android can crash on a struck-through text of several lines, so it is only quiet.
+  gone: {
+    opacity: 0.55,
+    textDecorationLine: Platform.OS === "android" ? "none" : "line-through",
+  },
   noteText: {
     color: colors.notePaperInk,
     fontFamily: fonts.sansRegular,
@@ -505,9 +562,8 @@ const styles = StyleSheet.create({
     color: colors.notePaperInk,
     fontFamily: fonts.sansRegular,
     fontSize: 12,
-    lineHeight: sansLineHeight(12, 17),
+    lineHeight: sansLineHeight(12, 20),
   },
-  delete: { width: TOUCH_MIN, height: TOUCH_MIN, alignItems: "center", justifyContent: "center" },
   dim: { opacity: 0.5 },
   overlay: { flex: 1 },
   center: { flex: 1, justifyContent: "center", alignItems: "center", padding: 20 },

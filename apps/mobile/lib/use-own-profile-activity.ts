@@ -5,71 +5,69 @@ import {
   applyForCurrentSession,
   captureCurrentSession,
   SessionChangedError,
-  SignInFailedError,
 } from "./auth";
 import { getSessionAccountIdSync } from "./db-tx";
 import { readActivityCalendar, type ActivityCalendar } from "./profile-activity";
+import { beginActivityRead, savedActivity, saveActivity } from "./profile-activity-cache";
 
-type Issue = "load" | "unsupported";
-
-async function request(
-  accountId: string,
-  current: () => boolean,
-): Promise<ActivityCalendar> {
+async function request(accountId: string, current: () => boolean): Promise<ActivityCalendar> {
   const session = await captureCurrentSession();
   if (!current() || session.accountId !== accountId || !session.jwt)
     throw new SessionChangedError();
   await applyForCurrentSession(session, async () => {});
   if (!current()) throw new SessionChangedError();
+  let reply: Awaited<ReturnType<typeof accountRequest>>;
   try {
-    const reply = await accountRequest(
-      "GET",
-      "/v1/account/activity-calendar",
-      undefined,
-      session.jwt,
-    );
-    const calendar = readActivityCalendar(reply.activity_calendar);
-    if (!calendar) throw new Error("Invalid profile activity response");
-    return calendar;
-  } finally {
+    reply = await accountRequest("GET", "/v1/account/activity-calendar", undefined, session.jwt);
+  } catch (err) {
     await applyForCurrentSession(session, async () => {});
+    throw err;
   }
+  const calendar = readActivityCalendar(reply.activity_calendar);
+  // Sign-out clears the saved copy under the same lock, so a late answer can't
+  // put it back.
+  return applyForCurrentSession(session, async () => {
+    if (!current()) throw new SessionChangedError();
+    if (!calendar) throw new Error("Invalid profile activity response");
+    return saveActivity(accountId, calendar);
+  });
 }
 
-/** The account owner can see the calendar even when profile discovery is off. */
+/** The account owner can see the calendar even when profile discovery is off.
+ *  The saved copy is there on the first render, and a visit refreshes it
+ *  quietly: `failed` only matters while there is nothing to show. */
 export function useOwnProfileActivity(accountId: string, active: boolean) {
-  const [calendar, setCalendar] = useState<ActivityCalendar | null>(null);
-  const [issue, setIssue] = useState<Issue | null>(null);
+  const [shown, setShown] = useState(() => ({ accountId, calendar: savedActivity(accountId) }));
+  const [failed, setFailed] = useState(false);
   const revision = useRef(0);
   const focused = useRef(active);
   focused.current = active;
+  const calendar = shown.accountId === accountId ? shown.calendar : savedActivity(accountId);
 
-  const load = useCallback(
-    async () => {
-      if (!focused.current) return;
-      const started = ++revision.current;
-      const current = () =>
-        focused.current && started === revision.current && getSessionAccountIdSync() === accountId;
-      try {
-        const next = await request(accountId, current);
-        if (!current()) return;
-        setCalendar(next);
-        setIssue(null);
-      } catch (err) {
-        if (!current() || err instanceof SessionChangedError) return;
-        if (err instanceof SignInFailedError && err.stage === "server" && err.detail === "404") {
-          setIssue("unsupported");
-          setCalendar(null);
-        } else setIssue("load");
-      }
-    },
-    [accountId],
-  );
+  const load = useCallback(async () => {
+    if (!focused.current) return;
+    if (getSessionAccountIdSync() !== accountId) return;
+    const latest = beginActivityRead();
+    const started = ++revision.current;
+    const current = () =>
+      latest() && focused.current && started === revision.current && getSessionAccountIdSync() === accountId;
+    setFailed(false);
+    try {
+      const next = await request(accountId, current);
+      if (!current()) return;
+      setShown((previous) =>
+        previous.accountId === accountId && previous.calendar === next
+          ? previous
+          : { accountId, calendar: next },
+      );
+    } catch (err) {
+      if (!current() || err instanceof SessionChangedError) return;
+      setFailed(true);
+    }
+  }, [accountId]);
 
   useEffect(() => {
     focused.current = active;
-    setCalendar(null);
-    setIssue(null);
     if (!active) return;
     void load();
     const foreground = AppState.addEventListener("change", (state) => {
@@ -82,5 +80,5 @@ export function useOwnProfileActivity(accountId: string, active: boolean) {
     };
   }, [active, load]);
 
-  return { calendar, issue, load };
+  return { calendar, failed: failed && !calendar, load };
 }

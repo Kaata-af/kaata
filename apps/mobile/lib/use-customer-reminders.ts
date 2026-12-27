@@ -11,27 +11,37 @@ import {
 } from "./customer-reminders";
 import { onLedgerApplied } from "./ledger-events";
 
+type State = {
+  rows: CustomerReminder[];
+  loaded: boolean;
+  failed: boolean;
+  customer: { name: string } | null;
+  owner: string;
+  install: string;
+  vaultId?: string;
+  personId?: string;
+};
+// What each page showed the last time, for its next first frame. Any change to a
+// reminder or a customer empties it, so nothing that is gone is shown again.
+const last = new Map<string, State>();
+const pageOf = (vaultId?: string, personId?: string) =>
+  JSON.stringify([reminderOwnerScope(), getInstallIdSync(), vaultId, personId]);
+
 /** Scoped local reads; never request OS permission during focus or polling. */
 export function useCustomerReminders(vaultId?: string, personId?: string, active = true) {
-  const [state, setState] = useState<{
-    rows: CustomerReminder[];
-    loaded: boolean;
-    failed: boolean;
-    customer: { name: string } | null;
-    owner: string;
-    install: string;
-    vaultId?: string;
-    personId?: string;
-  }>({
-    rows: [],
-    loaded: false,
-    failed: false,
-    customer: null,
-    owner: reminderOwnerScope(),
-    install: getInstallIdSync(),
-    vaultId,
-    personId,
-  });
+  const [state, setState] = useState<State>(
+    () =>
+      last.get(pageOf(vaultId, personId)) ?? {
+        rows: [],
+        loaded: false,
+        failed: false,
+        customer: null,
+        owner: reminderOwnerScope(),
+        install: getInstallIdSync(),
+        vaultId,
+        personId,
+      },
+  );
   const [now, setNow] = useState(Date.now);
   const generation = useRef(0),
     focused = useRef(false);
@@ -51,7 +61,7 @@ export function useCustomerReminders(vaultId?: string, personId?: string, active
         vaultId && personId ? readReminderCustomer(vaultId, personId) : Promise.resolve(null),
       ]);
       if (current()) {
-        setState({
+        const next: State = {
           rows,
           loaded: true,
           failed: false,
@@ -60,7 +70,10 @@ export function useCustomerReminders(vaultId?: string, personId?: string, active
           install,
           vaultId,
           personId,
-        });
+        };
+        if (last.size > 20) last.clear();
+        last.set(pageOf(vaultId, personId), next);
+        setState(next);
         setNow(Date.now());
       }
     } catch {
@@ -92,7 +105,12 @@ export function useCustomerReminders(vaultId?: string, personId?: string, active
       generation.current++;
       void refresh();
     };
+    const changed = () => {
+      last.clear();
+      update();
+    };
     const reset = () => {
+      last.clear();
       generation.current++;
       setState({
         rows: [],
@@ -108,8 +126,8 @@ export function useCustomerReminders(vaultId?: string, personId?: string, active
     };
     const identity = onAccountIdentityChanged(reset);
     const access = onLimitedAccessChanged(reset);
-    const reminders = onCustomerRemindersChanged(update),
-      ledger = onLedgerApplied(update);
+    const reminders = onCustomerRemindersChanged(changed),
+      ledger = onLedgerApplied(changed);
     const app = AppState.addEventListener("change", (value) => {
       if (value === "active") update();
     });

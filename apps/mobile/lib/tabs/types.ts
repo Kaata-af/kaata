@@ -90,7 +90,7 @@ type TabEntryEvidence = TabReviewEvidence & TabRemovalState & {
   replaced_by_entry_id?: string | null;
 };
 /** Outbox operations, in the order the server exposes them as routes. */
-export type TabOutboxOp = "append" | "accept" | "dispute" | "void" | "label" | "close";
+export type TabOutboxOp = "append" | "accept" | "dispute" | "void" | "label" | "close" | "proposal";
 
 // ---------------------------------------------------------------------------
 // Wire (§3.4). All timestamps are epoch ms; all amounts are decimal strings.

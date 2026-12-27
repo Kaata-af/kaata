@@ -4,15 +4,28 @@ import { getAccountIdSync } from "./db-tx";
 import { readCustomerGroups, type CustomerGroupsState } from "./customer-groups";
 import { useLedgerRefresh } from "./ledger-events";
 
+type Scoped = CustomerGroupsState & { vault: string | null; account: string | null };
+
+// The last answer, for the first frame of the next page: a group that is opened
+// from the list is there at once. Only for the same kaata and the same account.
+let last: Scoped | null = null;
+const seen = (vault: string | null, account: string | null) =>
+  last && vault && last.vault === vault && last.account === account ? last : null;
+const nothing = (vault: string | null, account: string | null): Scoped => ({
+  groups: [],
+  groupByPerson: {},
+  groupsByPerson: {},
+  vault,
+  account,
+});
+
 export function useCustomerGroups(vaultId: string | null) {
-  const [state, setState] = useState<
-    CustomerGroupsState & { vault: string | null; account: string | null }
-  >({ groups: [], groupByPerson: {}, groupsByPerson: {}, vault: null, account: null });
-  const [loaded, setLoaded] = useState(false);
+  const account = getAccountIdSync();
+  const [state, setState] = useState<Scoped>(() => seen(vaultId, account) ?? nothing(null, null));
+  const [loaded, setLoaded] = useState(() => !!seen(vaultId, account));
   const [failed, setFailed] = useState(false);
   const generation = useRef(0),
     mounted = useRef(true);
-  const account = getAccountIdSync();
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -23,7 +36,7 @@ export function useCustomerGroups(vaultId: string | null) {
   const refresh = useCallback(async () => {
     const request = ++generation.current;
     if (!vaultId) {
-      setState({ groups: [], groupByPerson: {}, groupsByPerson: {}, vault: null, account });
+      setState(nothing(null, account));
       setLoaded(true);
       return;
     }
@@ -31,7 +44,8 @@ export function useCustomerGroups(vaultId: string | null) {
       const next = await readCustomerGroups(vaultId);
       if (!mounted.current || request !== generation.current || getAccountIdSync() !== account)
         return;
-      setState({ ...next, vault: vaultId, account });
+      last = { ...next, vault: vaultId, account };
+      setState(last);
       setFailed(false);
       setLoaded(true);
     } catch {
@@ -42,9 +56,10 @@ export function useCustomerGroups(vaultId: string | null) {
     }
   }, [vaultId, account]);
   useEffect(() => {
-    setLoaded(false);
+    const before = seen(vaultId, account);
+    setLoaded(!!before);
     setFailed(false);
-    setState({ groups: [], groupByPerson: {}, groupsByPerson: {}, vault: vaultId, account });
+    setState(before ?? nothing(vaultId, account));
     void refresh();
   }, [refresh]);
   useFocusEffect(

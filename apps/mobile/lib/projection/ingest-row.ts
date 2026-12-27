@@ -32,21 +32,15 @@ import { isKnownEventType } from "../events";
 import { getAppMetaInTx, getDb, getInstallIdSync, setAppMetaInTx, type SQLiteTx } from "../db-tx";
 import { deserializeHLC, serializeHLC, tickReceive, type HLC } from "../hlc";
 import { applyEventMutex } from "./index";
+import { entryMoveId, keepRecordAgainMedia } from "../entry-move-pair";
+import { stageRecurringTallyPull } from "../recurring-tally-conflict";
 
 // app_meta key for the persisted HLC frontier (kept in sync with
 // projection/index.ts + anti-entropy.ts — JSON-encoded {pms,l,did}).
 const HLC_LAST_KEY = "hlc_last";
 
-// Future-HLC ingest cap. hlc.ts documents a 24h transport hard cap behind its
-// 60s receive clamp, but nothing enforced it: a remote event with a physical-ms
-// far in the future (a peer whose clock is set months ahead — common on
-// hand-me-down Androids) was persisted verbatim, seeding per-field LWW HLCs in
-// the future so every correctly-clocked later edit is silently skipped by
-// compareFieldHLC. Refuse such events at the shared pull+mesh ingest primitive.
-// We refuse rather than clamp because the HLC is inside the Ed25519-signed
-// envelope (re-stamping would break the signature); an honest peer re-gossips
-// the event once its clock corrects. Only remote events flow through here —
-// a device's own local events never do — so this never rejects self-authored data.
+// Peers are untrusted. The authenticated server already bounds HLCs at
+// admission. Its signed history must survive a receiving phone set days behind.
 const FUTURE_HLC_CAP_MS = 24 * 60 * 60 * 1000;
 
 // Author seqs are positive integers by contract. The server enforces this on
@@ -108,7 +102,7 @@ export async function ingestRowInTx(
   // Refuse a grossly future-dated event before it can seed a future LWW floor
   // (see FUTURE_HLC_CAP_MS). Drop, not throw: a single bad-clock peer must not
   // stall the whole batch, and the row is safe to lose here (re-gossiped later).
-  if (Number.isInteger(event.hlc?.pms) && event.hlc.pms > Date.now() + FUTURE_HLC_CAP_MS) {
+  if (serverAckedAt == null && Number.isInteger(event.hlc?.pms) && event.hlc.pms > Date.now() + FUTURE_HLC_CAP_MS) {
     console.warn(
       `[ingest] refusing future-dated event ${safeId(event)} (${String(event.event_type)}) pms=${event.hlc.pms} — bad peer clock`,
     );
@@ -154,7 +148,10 @@ export async function ingestRowInTx(
   // and keeps the frontier >= every event we've durably received.
   const prevRaw = await getAppMetaInTx(tx, HLC_LAST_KEY);
   const prev: HLC | null = prevRaw ? deserializeHLC(prevRaw) : null;
-  const merged = tickReceive(prev, event.hlc, Date.now(), getInstallIdSync());
+  // Local edits must sort after an accepted server event even on a slow
+  // clock. Keep the signed timestamp intact and retain the peer drift clamp.
+  const now = serverAckedAt == null ? Date.now() : Math.max(Date.now(), event.hlc.pms);
+  const merged = tickReceive(prev, event.hlc, now, getInstallIdSync());
   await setAppMetaInTx(tx, HLC_LAST_KEY, serializeHLC(merged));
 
   return (res?.changes ?? 0) > 0;
@@ -234,6 +231,7 @@ export function mapPulledWireToEvent(w: PulledWireEvent, vaultId: string): Ledge
 export async function ingestPulledEvents(
   events: LedgerEvent[],
   ingestedAtMs: number,
+  historical = false,
 ): Promise<number> {
   if (events.length === 0) return 0;
   const db = await getDb();
@@ -242,21 +240,14 @@ export async function ingestPulledEvents(
   // single failing row can never roll back its siblings (their txns already
   // committed). Mirrors the mesh path, which ingests one event per txn.
   //
-  // Two failure classes, handled differently to be BOTH loss-free AND
-  // non-stalling:
-  //   - STRUCTURALLY UNSTORABLE (non-numeric HLC, missing id/vault/device): it
-  //     would violate a NOT NULL column and could never ingest. Pre-skip-and-log
-  //     ONE row (the cursor advancing past it loses nothing — it was unstorable)
-  //     rather than throwing the whole page into an infinite zero-progress retry.
-  //     This is the reviewer's "poison event stalls the vault" case.
-  //   - ANY OTHER throw (a genuine transient — SQLite busy from a concurrent
-  //     sweep, etc.): let it PROPAGATE. The caller then does NOT advance the
-  //     cursor, so the page re-pulls and re-ingests idempotently once the
-  //     transient clears — never silently dropped. (A structurally-valid event
-  //     cannot deterministically fail the INSERT: event_log has no FK, event_id
-  //     is INSERT OR IGNORE, the author_seq slot is sacrificed not collided, and
-  //     the migration-014 state-machine trigger accepts ingested_at-set/rest-NULL.)
+  // A page is a cursor boundary. Any unstored envelope must fail the page.
+  // Earlier successful transactions can safely be retried by event ID.
   await applyEventMutex.runExclusive(async () => {
+    // Portable restores clear sync_state, intentionally replaying from zero.
+    // Their snapshot may include entries without the matching create log.
+    const check = await getAppMetaInTx(db, `history_check_320:${events[0].vault_id}`);
+    const portable = (check != null && JSON.parse(check).through === 0) ||
+      (await getAppMetaInTx(db, `portable_pull:${events[0].vault_id}`)) != null;
     for (const ev of events) {
       if (!isKnownEventType(ev.event_type)) {
         // Unknown type from a newer release: this BUILD can't apply it yet,
@@ -271,15 +262,55 @@ export async function ingestPulledEvents(
           `[ingest] unknown event_type ${String(ev.event_type)} event=${safeId(ev)} — ingesting for post-upgrade apply`,
         );
       }
-      if (!isIngestableEvent(ev)) {
-        console.warn(
-          `[ingest] skipping structurally-invalid event ${safeId(ev)} (${String(ev.event_type)})`,
-        );
-        continue;
-      }
+      if (!isIngestableEvent(ev)) throw new Error("invalid_pulled_event");
       let didInsert = false;
       await db.withTransactionAsync(async () => {
+        if (await stageRecurringTallyPull(db, ev, ingestedAtMs)) return;
+        // A snapshot or a normal pull may have filled this hole while the
+        // check was online. Never replay a create over an existing projection.
+        const protect = (historical || portable) &&
+          (ev.event_type === "entry_created" || ev.event_type === "person_added") &&
+          !(await db.getFirstAsync("SELECT 1 FROM event_log WHERE event_id=?", ev.event_id));
+        // Replay needs both envelopes to recognize a correction already in a
+        // snapshot, even when that snapshot contains the replacement row.
+        if (protect && ev.event_type === "entry_created" && !entryMoveId(ev) &&
+          !ev.payload.transfer_id && !ev.payload.hawala_change_id && await db.getFirstAsync(
+          "SELECT 1 FROM entries WHERE vault_id=? AND id=?", ev.vault_id, ev.payload.entry_id,
+        )) return;
+        if (protect && ev.event_type === "person_added" && await db.getFirstAsync(
+          "SELECT 1 FROM relationships WHERE vault_id=? AND id=?", ev.vault_id, ev.relationship_id,
+        )) return;
         didInsert = await ingestRowInTx(db, ev, ingestedAtMs, ingestedAtMs);
+        // OR IGNORE also covers other constraints. Never acknowledge an event
+        // in a different book, or advance a cursor over a missing row.
+        if (!didInsert && !(await db.getFirstAsync(
+          "SELECT 1 FROM event_log WHERE event_id=? AND vault_id=? AND event_type=? AND device_id=?",
+          ev.event_id, ev.vault_id, ev.event_type, ev.device_id,
+        ))) throw new Error("pulled_event_not_stored");
+        const heldDeletion = !didInsert && ev.event_type === "entry_deleted" && !entryMoveId(ev) &&
+          (!!await db.getFirstAsync(
+            "SELECT 1 FROM credit_mutation_baselines WHERE event_id=? AND vault_id=?", ev.event_id, ev.vault_id,
+          ) || (await (await import("../deletion-undo-state")).findDeletionForEvent(db, ev.event_id))?.state === "final");
+        const correctionSource = !didInsert && ev.event_type === "entry_created" && !entryMoveId(ev) &&
+          await db.getFirstAsync(
+            `SELECT 1 FROM event_log source JOIN event_log d ON d.vault_id=source.vault_id AND d.target_id=source.target_id
+              AND d.rejected_at=source.rejected_at WHERE source.event_id=? AND source.rejected_at IS NOT NULL
+              AND d.event_type='entry_deleted' AND json_extract(d.payload_json,'$.entry_move_id')=d.event_id LIMIT 1`, ev.event_id,
+          );
+        if (!didInsert && (correctionSource || entryMoveId(ev) || heldDeletion) &&
+          ev.event_sig_b64 && ev.signer_device_pubkey) {
+          // A lost admission reply followed by an access or deployment change
+          // can make this phone roll back a move the server already committed.
+          // Revive only the identical signed envelope. Moves still need both legs.
+          const restored = await db.runAsync(
+            `UPDATE event_log SET rejected_at=NULL,last_reject_reason=NULL,next_push_at=NULL
+              WHERE event_id=? AND vault_id=? AND event_sig_b64=? AND signer_device_pubkey=?
+              AND applied_at IS NULL AND rejected_at IS NOT NULL AND tombstone_reason IS NULL`,
+            ev.event_id, ev.vault_id, ev.event_sig_b64, ev.signer_device_pubkey,
+          );
+          if (restored.changes)
+            await db.runAsync("DELETE FROM credit_admission_intents WHERE event_id=?", ev.event_id);
+        }
         // Pre-existing-row patch (INSERT OR IGNORE no-op'd on a duplicate
         // event_id): a SERVER-pulled event IS on the server, so mark it acked
         // (never re-push); back-fill author_seq if the dup row lacked one.
@@ -289,6 +320,8 @@ export async function ingestPulledEvents(
           ingestedAtMs,
           ev.event_id,
         );
+        const move = entryMoveId(ev);
+        if (move && ev.vault_id) await keepRecordAgainMedia(db, ev.vault_id, move);
         const seq = ev.author_seq ?? null;
         if (seq != null) {
           await db.runAsync(
@@ -310,7 +343,7 @@ export async function ingestPulledEvents(
 // hlc_physical_ms NOT NULL violation → whole-txn abort) and a missing
 // id/vault/device, which the trusted server should never send but a wire/schema
 // drift could.
-function isIngestableEvent(ev: LedgerEvent): boolean {
+export function isIngestableEvent(ev: LedgerEvent): boolean {
   if (typeof ev.event_id !== "string" || ev.event_id.length === 0) return false;
   // event_type is NOT NULL in the schema. Unknown-but-present types now
   // ingest (see the loop above), so a missing/non-string type — which the
@@ -321,7 +354,7 @@ function isIngestableEvent(ev: LedgerEvent): boolean {
   if (typeof ev.device_id !== "string" || ev.device_id.length === 0) return false;
   const h = ev.hlc as { pms?: unknown; l?: unknown; did?: unknown } | null | undefined;
   if (h == null) return false;
-  if (!Number.isInteger(h.pms) || !Number.isInteger(h.l)) return false;
+  if (!Number.isSafeInteger(h.pms) || !Number.isSafeInteger(h.l)) return false;
   if (typeof h.did !== "string") return false;
   // payload_json is NOT NULL: JSON.stringify(undefined) === undefined → expo-
   // sqlite binds SQL NULL → constraint abort. A present `null` payload is fine

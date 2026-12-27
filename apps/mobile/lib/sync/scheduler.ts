@@ -10,7 +10,7 @@
 //   5. Wait the configured interval (foreground or background), then repeat.
 //
 // On error:
-//   - SessionExpiredError → clear JWT, say so once, keep ticking (syncOnce
+//   - SessionExpiredError → confirm before clearing, say so once, keep ticking (syncOnce
 //     no-ops while signed out and resumes on the next sign-in — see the
 //     tick's catch).
 //   - SyncTransientError / SyncTimeoutError / network error → exponential
@@ -24,7 +24,7 @@ import * as Network from "expo-network";
 import {
   applyForCurrentSession,
   captureCurrentSession,
-  clearLocalSession,
+  confirmSessionRefusal,
   getSessionJWT,
   hasPendingAccountDeletion,
   isSigningOut,
@@ -616,6 +616,9 @@ export function startSyncScheduler({ accountId }: StartSyncSchedulerOpts): () =>
       const checkBook = book !== checkedTransactionBook || verifyConvergence || waiters.length > 0;
       checkedTransactionBook = book;
       const asked = waiters.length > 0;
+      void import("../hidden-shared-customers")
+        .then(({ flushHiddenSharedCustomers }) => flushHiddenSharedCustomers(checkBook ? book : null))
+        .catch(() => {});
       void import("../transaction-sync")
         .then(({ flushTransactions }) => flushTransactions(checkBook ? book : null, asked))
         .catch(() => {});
@@ -646,24 +649,10 @@ export function startSyncScheduler({ accountId }: StartSyncSchedulerOpts): () =>
         return;
       }
       if (err instanceof SessionExpiredError) {
-        refreshResult = "signedOut";
-        // AutoSync owns the worker lifecycle across session changes.
-        // Only the token that was refused: a newer session stored meanwhile
-        // (another sign-in) is not the one that ended.
-        // Both wait in the same queue, so nothing comes between them. When the
-        // token is no longer stored, this phone ended the session itself and
-        // there is nothing to say.
         const byThemselves = isSigningOut();
-        const [before, cleared] = await Promise.all([
-          captureCurrentSession().catch(() => null),
-          clearLocalSession({ onlyIfJwt: err.refusedJwt }).then(
-            () => true,
-            () => false,
-          ),
-        ]);
-        if (!byThemselves && cleared && err.refusedJwt && before?.jwt === err.refusedJwt) {
-          void saySignedOut();
-        }
+        const cleared = await confirmSessionRefusal(err.refusedJwt).catch(() => false);
+        refreshResult = cleared ? "signedOut" : "pending";
+        if (!byThemselves && cleared) void saySignedOut();
         backoffAttempt = 0;
         scheduleNext(currentInterval());
         return;
@@ -734,6 +723,18 @@ export function startSyncScheduler({ accountId }: StartSyncSchedulerOpts): () =>
       accountId === getSessionAccountIdSync() &&
       vaultId === getActiveVaultIdSyncMaybe();
     if (!current()) return "failed";
+    // Start account discovery immediately. The active pull can take longer
+    // than the refresh spinner's budget, or stall on an unrelated book.
+    const books = (async () => {
+      const net = await Network.getNetworkStateAsync();
+      if (net.isConnected === false || net.isInternetReachable === false) return null;
+      const session = await captureCurrentSession();
+      if (!session.jwt || session.accountId !== accountId || !current()) return null;
+      const m = await import("../recovery");
+      const offer = await m.findMissingVaults(session);
+      const recovered = await m.retryPendingVaultRecovery(session);
+      return { offer, recovered };
+    })().catch(() => null);
     const result = await new Promise<CycleStatus>((resolve) => {
       tickWaiters.push(resolve);
       requestTick();
@@ -746,21 +747,12 @@ export function startSyncScheduler({ accountId }: StartSyncSchedulerOpts): () =>
       const net = await Network.getNetworkStateAsync();
       if (net.isConnected === false || net.isInternetReachable === false) return "offline";
     }
-    // A tab may only become discoverable once the contact it belongs to
-    // arrived in the pull above. Also retry incomplete sign-in restores.
+    // A tab may only become discoverable once its contact has arrived.
     const session = await captureCurrentSession();
     if (!session.jwt || session.accountId !== accountId || !current()) return "signedOut";
-    const [shared, { recovered, offer }] = await Promise.all([
-      refreshSharedAccounts(vaultId),
-      import("../recovery").then(async (m) => {
-        const recovered = await m.retryPendingVaultRecovery(session);
-        // A stalled upload or a failed tab sync in the current book
-        // must not hide an unrelated book from a previous sign-in.
-        const offer = await m.findMissingVaults(session);
-        return { recovered, offer };
-      }),
-    ]);
-    if (!current()) return "failed";
+    const [shared, discovery] = await Promise.all([refreshSharedAccounts(vaultId), books]);
+    if (!current() || !discovery) return "failed";
+    const { recovered, offer } = discovery;
     const status = shared && recovered ? result : "failed";
     return offer ? { status, offer } : status;
   };
@@ -837,7 +829,10 @@ async function saySignedOut(): Promise<void> {
       import("../i18n"),
     ]);
     const say = () => queuePendingToast(t("security.signedOutElsewhere"), "info");
-    if (AppState.currentState === "active") return say();
+    if (AppState.currentState === "active") {
+      say();
+      return;
+    }
     // Nobody would see it now. Say it when the app is opened.
     const sub = AppState.addEventListener("change", (state) => {
       if (state !== "active") return;

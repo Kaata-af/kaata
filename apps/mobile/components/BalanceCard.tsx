@@ -70,7 +70,8 @@ export function BalanceHeadline({
             value={value}
             unit={unit}
             size={32}
-            unitSize={symbol ? 20 : 14}
+            // The words "mg silver" would leave the number no room at the size of "؋".
+            unitSize={symbol && (unit?.length ?? 0) < 6 ? 20 : 14}
             color={color}
             moving={moving}
           />

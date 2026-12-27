@@ -68,6 +68,8 @@ export type EntryCreatedEvent = EventEnvelope & {
     entry_id: string;
     relationship_id: string;
     transfer_id?: string;
+    transfer_undo_of?: string;
+    entry_move_id?: string;
     hawala_id?: string;
     hawala_change_id?: string;
     hawala_change_count?: number;
@@ -121,7 +123,23 @@ export type EntryAmendedEvent = EventEnvelope & {
 
 export type EntryDeletedEvent = EventEnvelope & {
   event_type: "entry_deleted";
-  payload: { bill_balance?: true };
+  payload: {
+    bill_balance?: true;
+    entry_move_id?: string;
+    record_again?: true;
+    record_again_stock_sha256?: string;
+    record_again_drop_stock?: true;
+    record_again_stock_ids?: string[];
+    move_before?: {
+      type: EntryType;
+      amount_afn: number;
+      currency: string;
+      note: string | null;
+      receipt_method: ReceiptMethod | null;
+      occurred_at_ms: number;
+      recorded_at_ms: number;
+    };
+  };
 };
 
 // Reserved for Phase 4 (customer-side ack).

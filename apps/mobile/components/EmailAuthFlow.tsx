@@ -87,6 +87,8 @@ const FOCUS_DELAY_MS = 280;
 export type EmailAuthFlowProps = {
   /** The step a fresh flow opens on: sign-up in onboarding, sign-in on /sign-in. */
   entry: "signin" | "signup";
+  /** Only back into an account that exists (SignInHere): no way to a new one. */
+  signInOnly?: boolean;
   /** A code step to reopen (lib/auth readEmailFlowPending), or null. */
   resume?: EmailFlowPending | null;
   returnTo?: SignInReturnTarget;
@@ -709,7 +711,7 @@ export function EmailAuthFlow(props: EmailAuthFlowProps) {
         {messages()}
         {submitButton("auth.email.signIn.submit", submitSignIn)}
         {link(t("auth.email.forgot"), openForgot)}
-        {link(t("auth.email.toSignUp"), () => switchTo("signup"))}
+        {props.signInOnly ? null : link(t("auth.email.toSignUp"), () => switchTo("signup"))}
       </>
     );
   }

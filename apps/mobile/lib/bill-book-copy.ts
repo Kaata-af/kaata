@@ -1,7 +1,4 @@
 const en = {
-  restoreStock: "The items will go back into stock.",
-  removeBill: "Delete bill",
-  removeHint: "This also removes the sale from Income & expenses.",
   title: "Bill book",
   create: "New bill",
   edit: "Edit bill",
@@ -134,9 +131,6 @@ const en = {
 export const billBookCopy: Record<"en" | "fa" | "ps", typeof en> = {
   en,
   fa: {
-    restoreStock: "اجناس به موجودی برمی‌گردند.",
-    removeBill: "حذف بل",
-    removeHint: "این فروش از دخل و خرچ هم حذف می‌شود.",
     title: "دفتر بل‌ها",
     create: "بل جدید",
     edit: "ویرایش بل",
@@ -258,9 +252,6 @@ export const billBookCopy: Record<"en" | "fa" | "ps", typeof en> = {
     discard: "لغو تغییرات",
   },
   ps: {
-    restoreStock: "توکي به بېرته زېرمې ته لاړ شي.",
-    removeBill: "بېل ړنګول",
-    removeHint: "دا پلور له عاید او لګښتونو هم لرې کېږي.",
     title: "د بېلونو کتاب",
     create: "نوی بېل",
     edit: "بېل سمول",

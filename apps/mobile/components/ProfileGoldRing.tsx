@@ -17,19 +17,21 @@ function GoldGradient({ id }: { id: string }) {
   );
 }
 
-/** Keep the avatar at its usual size with a narrow gap inside the rim. */
+/** Keep the avatar at its usual size with a narrow gap inside the rim. Without
+ * Gold the frame stays, so the avatar isn't drawn again when the rim changes. */
 export function ProfileGoldRing({
   size,
+  gold = true,
   children,
   backgroundColor = colors.bgDefault,
-}: PropsWithChildren<{ size: number; backgroundColor?: string }>) {
+}: PropsWithChildren<{ size: number; gold?: boolean; backgroundColor?: string }>) {
   const diameter = size + 8;
   const center = diameter / 2;
   const stroke = size < 44 ? 2 : 2.5;
   const id = "profileGold" + size;
   return (
     <View
-      testID="profile-gold-ring"
+      testID={gold ? "profile-gold-ring" : undefined}
       pointerEvents="none"
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
@@ -38,17 +40,19 @@ export function ProfileGoldRing({
         { width: diameter, height: diameter, borderRadius: center, backgroundColor },
       ]}
     >
-      <Svg width={diameter} height={diameter} style={StyleSheet.absoluteFill}>
-        <GoldGradient id={id} />
-        <Circle
-          cx={center}
-          cy={center}
-          r={center - stroke / 2}
-          fill="none"
-          stroke={`url(#${id})`}
-          strokeWidth={stroke}
-        />
-      </Svg>
+      {gold ? (
+        <Svg width={diameter} height={diameter} style={StyleSheet.absoluteFill}>
+          <GoldGradient id={id} />
+          <Circle
+            cx={center}
+            cy={center}
+            r={center - stroke / 2}
+            fill="none"
+            stroke={`url(#${id})`}
+            strokeWidth={stroke}
+          />
+        </Svg>
+      ) : null}
       {children}
     </View>
   );

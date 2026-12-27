@@ -1,11 +1,18 @@
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BackHandler, ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  BackHandler,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type ScrollViewInstance,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { LoadingIndicator } from "../../../components/LoadingIndicator";
 import { Button } from "../../../components/Button";
-import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { CustomerReminderRow } from "../../../components/CustomerReminderRow";
+import { RecordQuestion } from "../../../components/RecordQuestion";
 import { ReminderEditor } from "../../../components/ReminderEditor";
 import { ReminderPermissionNotice } from "../../../components/ReminderPermissionNotice";
 import { ScreenHeader } from "../../../components/SettingsScreen";
@@ -18,13 +25,21 @@ import {
   dismissCustomerReminder,
   readReminderSchedule,
   reminderOwnerScope,
+  restoreCustomerReminder,
   saveCustomerReminder,
   type CustomerReminder,
 } from "../../../lib/customer-reminders";
+import {
+  deleteReminderQuestion,
+  useDeletedReminders,
+  withDeletedReminders,
+} from "../../../lib/deleted-reminders";
 import { getActiveVaultIdSyncMaybe, getInstallIdSync } from "../../../lib/db-tx";
 import { getReminderDeviceIdSync } from "../../../lib/reminder-device";
 import { textDir, useIsRTL } from "../../../lib/direction";
+import { editText } from "../../../lib/edit-text";
 import { t } from "../../../lib/i18n";
+import type { RecordQuestion as Question } from "../../../lib/record-view";
 import {
   requestReminderNotifications,
   reconcileReminderNotifications,
@@ -49,6 +64,7 @@ export default function PersonRemindersScreen() {
     toast = useToast();
   const [vaultId] = useState(() => params.vaultId ?? getActiveVaultIdSyncMaybe());
   const state = useCustomerReminders(vaultId ?? undefined, params.id);
+  const gone = useDeletedReminders();
   useCalendar();
   const binding = `${reminderOwnerScope()}:${getInstallIdSync()}`;
   const [selectedTab, setSelectedTab] = useState<string | null>(params.dueTabId ?? null);
@@ -60,11 +76,18 @@ export default function PersonRemindersScreen() {
     id?: string;
     value: ReminderSchedule;
   } | null>(null);
-  const [removingState, setRemoving] = useState<{ binding: string; row: CustomerReminder } | null>(
-    null,
-  );
+  const [askedState, setAsked] = useState<{
+    binding: string;
+    row: CustomerReminder;
+    question: Question;
+  } | null>(null);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState<string | null>(null);
+  // Which reminder is being changed, and which one the message is about.
+  const [changing, setChanging] = useState<string | null>(null);
+  const list = useRef<ScrollViewInstance>(null),
+    moving = useRef(false),
+    revealing = useRef<string | null>(null);
   const mounted = useRef(true),
     working = useRef(false),
     initialized = useRef<string | null>(null);
@@ -102,14 +125,22 @@ export default function PersonRemindersScreen() {
     };
   }, []);
   const editor = editorState?.binding === binding ? editorState : null;
-  const removing = removingState?.binding === binding ? removingState.row : null;
+  const asked = askedState?.binding === binding ? askedState : null;
+  const own = (row: CustomerReminder) =>
+    row.owner_scope === reminderOwnerScope() && row.install_id === getReminderDeviceIdSync();
+  const deleted = gone.deleted.filter(own);
+  const rows = withDeletedReminders(state.rows, deleted);
+  // The form stands where its reminder stands. A new one is at the top.
+  const editedRow = editor?.id ? rows.find((row) => row.id === editor.id) : undefined;
   useEffect(() => {
     if (!state.loaded || !state.customer || initialized.current === binding) return;
     initialized.current = binding;
     const selected = state.rows.find((row) => row.id === params.reminderId);
     const value = selected ? readReminderSchedule(selected) : null;
-    if (selected && value) setEditor({ binding, id: selected.id, value });
-    else if (!state.rows.length)
+    if (selected && value) {
+      revealing.current = selected.id;
+      setEditor({ binding, id: selected.id, value });
+    } else if (!state.rows.length)
       setEditor({ binding, value: { kind: "once", at: Date.now() + 3_600_000 } });
   }, [binding, state.loaded, state.customer, state.rows, params.reminderId]);
   const current = (captured: string, focus: number) =>
@@ -120,6 +151,7 @@ export default function PersonRemindersScreen() {
 
   async function save(schedule: ReminderSchedule) {
     if (!focused.current || !vaultId || !state.customer || working.current || !editor) return;
+    setChanging(null);
     if (nextReminderOccurrence(schedule, Date.now()) == null) {
       setError(t("reminders.future"));
       return;
@@ -175,27 +207,39 @@ export default function PersonRemindersScreen() {
       if (mounted.current) setBusy(false);
     }
   }
-  async function complete(row: CustomerReminder, remove = false) {
-    if (
-      !focused.current ||
-      working.current ||
-      row.owner_scope !== reminderOwnerScope() ||
-      row.install_id !== getReminderDeviceIdSync()
-    )
-      return;
-    if (!remove && row.next_due_at > Date.now()) return;
+  async function change(row: CustomerReminder, action: "done" | "delete" | "undo") {
+    if (!focused.current || working.current || !own(row)) return;
+    if (action === "done" && row.next_due_at > Date.now()) return;
     const captured = binding,
       focus = focusGeneration.current;
     working.current = true;
     setBusy(true);
     setError(null);
-    setRemoving(null);
+    setChanging(row.id);
+    setAsked(null);
     try {
-      await dismissCustomerReminder(row.id, remove);
-      await reconcileReminderNotifications();
+      if (action === "undo") await restoreCustomerReminder(row);
+      else await dismissCustomerReminder(row.id, action === "delete");
+      if (action === "delete" && current(captured, focus)) {
+        gone.add(row);
+        setEditor((open) => (open?.id === row.id ? null : open));
+      }
+      // The books are right already. The notices follow, here or at the next start.
+      await reconcileReminderNotifications().catch(() => undefined);
       await state.refresh();
-    } catch {
-      if (current(captured, focus)) setError(t("entry.saveFailed"));
+      if (action === "undo" && current(captured, focus)) {
+        gone.drop(row.id);
+        toast.push(editText("restored"), "success");
+      }
+    } catch (failure) {
+      if (current(captured, focus))
+        setError(
+          action !== "undo"
+            ? t("entry.saveFailed")
+            : failure instanceof Error && failure.message === "reminder_limit"
+              ? t("reminders.limit")
+              : editText("restoreFailed"),
+        );
     } finally {
       working.current = false;
       if (mounted.current) setBusy(false);
@@ -203,16 +247,42 @@ export default function PersonRemindersScreen() {
   }
   function edit(row: CustomerReminder) {
     const value = readReminderSchedule(row);
-    if (
-      value &&
-      !busy &&
-      row.owner_scope === reminderOwnerScope() &&
-      row.install_id === getReminderDeviceIdSync()
-    ) {
+    if (value && !busy && own(row)) {
       setError(null);
+      revealing.current = row.id;
       setEditor({ binding, id: row.id, value });
     }
   }
+  function ask(row: CustomerReminder) {
+    if (!working.current) setAsked({ binding, row, question: deleteReminderQuestion(row) });
+  }
+  const message = error && (!changing || changing === editor?.id) ? (
+    <Text style={[styles.error, textDir(rtl)]} accessibilityLiveRegion="polite">
+      {error}
+    </Text>
+  ) : null;
+  const form = editor ? (
+    <View
+      key={`${binding}:${editor.id ?? "new"}`}
+      onLayout={({ nativeEvent }) => {
+        if (!editor.id || revealing.current !== editor.id) return;
+        revealing.current = null;
+        list.current?.scrollTo({ y: Math.max(0, nativeEvent.layout.y - 16), animated: false });
+      }}
+    >
+      <ReminderEditor
+        value={editor.value}
+        busy={busy}
+        onSave={(value) => void save(value)}
+        onCancel={() => {
+          setError(null);
+          setEditor(null);
+        }}
+        onDelete={editedRow ? () => ask(editedRow) : undefined}
+      />
+      {message}
+    </View>
+  ) : null;
   return (
     <SafeAreaView edges={["top", "bottom"]} style={styles.page}>
       <Stack.Screen options={{ gestureEnabled: !busy }} />
@@ -222,7 +292,22 @@ export default function PersonRemindersScreen() {
         onBack={() => router.back()}
         backDisabled={busy}
       />
-      <ScrollView contentContainerStyle={styles.body}>
+      <ScrollView
+        ref={list}
+        contentContainerStyle={styles.body}
+        onScrollBeginDrag={() => {
+          moving.current = true;
+        }}
+        onScrollEndDrag={() => {
+          moving.current = false;
+        }}
+        onMomentumScrollBegin={() => {
+          moving.current = true;
+        }}
+        onMomentumScrollEnd={() => {
+          moving.current = false;
+        }}
+      >
         {!state.loaded ? (
           <LoadingIndicator color={colors.textDefault} />
         ) : state.failed ? (
@@ -277,17 +362,8 @@ export default function PersonRemindersScreen() {
               <>
                 <ReminderPermissionNotice isRTL={rtl} />
                 <Text style={[styles.hint, textDir(rtl)]}>{t("reminders.personal")}</Text>
-                {editor ? (
-                  <ReminderEditor
-                    key={`${binding}:${editor.id ?? "new"}`}
-                    value={editor.value}
-                    busy={busy}
-                    onSave={(value) => void save(value)}
-                    onCancel={() => {
-                      setError(null);
-                      setEditor(null);
-                    }}
-                  />
+                {editor && !editedRow ? (
+                  form
                 ) : (
                   <Button
                     label={t("reminders.add")}
@@ -296,30 +372,34 @@ export default function PersonRemindersScreen() {
                       setError(null);
                       setEditor({ binding, value: { kind: "once", at: Date.now() + 3_600_000 } });
                     }}
-                    disabled={busy}
+                    disabled={busy || !!editor}
                     fullWidth
                   />
                 )}
-                {state.rows.map((row) => (
-                  <CustomerReminderRow
-                    key={row.id}
-                    reminder={row}
-                    now={state.now}
-                    busy={busy}
-                    onDone={() => void complete(row)}
-                    onEdit={() => edit(row)}
-                    onRemove={() => setRemoving({ binding, row })}
-                  />
-                ))}
+                {rows.map((row) =>
+                  row === editedRow ? (
+                    form
+                  ) : (
+                    <CustomerReminderRow
+                      key={row.id}
+                      reminder={row}
+                      now={state.now}
+                      busy={busy}
+                      deleted={deleted.includes(row)}
+                      working={busy && changing === row.id}
+                      error={changing === row.id ? error : null}
+                      isScrolling={() => moving.current}
+                      onDone={() => void change(row, "done")}
+                      onEdit={() => edit(row)}
+                      onDelete={() => ask(row)}
+                      onUndo={() => void change(row, "undo")}
+                    />
+                  ),
+                )}
               </>
             )}
           </>
         )}
-        {error && !selectedTab ? (
-          <Text style={[styles.error, textDir(rtl)]} accessibilityLiveRegion="polite">
-            {error}
-          </Text>
-        ) : null}
         {!selectedTab ? (
           <Button
             variant="secondary"
@@ -330,16 +410,12 @@ export default function PersonRemindersScreen() {
           />
         ) : null}
       </ScrollView>
-      <ConfirmDialog
-        visible={removing != null}
-        title={t("reminders.removeConfirm")}
-        confirmLabel={t("reminders.remove")}
-        cancelLabel={t("common.cancel")}
-        destructive
+      <RecordQuestion
+        question={asked?.question ?? null}
+        onKeep={() => setAsked(null)}
         onConfirm={() => {
-          if (removing) void complete(removing, true);
+          if (asked) void change(asked.row, "delete");
         }}
-        onCancel={() => setRemoving(null)}
       />
     </SafeAreaView>
   );

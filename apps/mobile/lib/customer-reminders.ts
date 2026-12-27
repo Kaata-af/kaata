@@ -152,11 +152,13 @@ export async function saveCustomerReminder(
   personId: string,
   schedule: ReminderSchedule,
   id?: string,
+  /** Only for bringing one back: the day it had, even when that is over. */
+  dueAt?: number,
 ): Promise<string> {
   const owner = reminderOwnerScope();
   const accountInstall = getInstallIdSync();
   const install = await getReminderDeviceId();
-  if (nextReminderOccurrence(schedule, Date.now()) == null)
+  if ((dueAt ?? nextReminderOccurrence(schedule, Date.now())) == null)
     throw new Error("invalid_reminder_schedule");
   const db = await getDb();
   const reminderId = id ?? Crypto.randomUUID();
@@ -169,7 +171,7 @@ export async function saveCustomerReminder(
         install !== getReminderDeviceIdSync()
       )
         throw new Error("reminder_account_changed");
-      const due = nextReminderOccurrence(schedule, Date.now());
+      const due = dueAt ?? nextReminderOccurrence(schedule, Date.now());
       if (due == null) throw new Error("invalid_reminder_schedule");
       if (!(await canReadReminderVault(db, vaultId))) throw new Error("reminder_access_denied");
       const relation = await db.getFirstAsync<{ id: string }>(
@@ -248,6 +250,14 @@ export async function saveCustomerReminder(
   );
   changed();
   return reminderId;
+}
+
+/** Undo of a deletion: the same reminder again. Everything that is checked for a
+ *  new one is checked here too, such as the access and how many there may be. */
+export async function restoreCustomerReminder(row: CustomerReminder): Promise<void> {
+  const schedule = readReminderSchedule(row);
+  if (!schedule) throw new Error("invalid_reminder_schedule");
+  await saveCustomerReminder(row.vault_id, row.person_id, schedule, row.id, row.next_due_at);
 }
 
 export async function dismissCustomerReminder(id: string, remove = false): Promise<void> {

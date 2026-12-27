@@ -19,6 +19,28 @@ import * as SQLite from "expo-sqlite";
 export const DB_NAME = "kaata.db";
 
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
+let openedDb: SQLite.SQLiteDatabase | null = null;
+
+/** One indexed preference read after boot, without opening another connection. */
+export function getAppMetaSync(key: string): string | null {
+  try {
+    return openedDb?.getFirstSync<{ value: string }>(
+      "SELECT value FROM app_meta WHERE key=?", key,
+    )?.value ?? null;
+  } catch {
+    // A local reset drops app_meta before closing the shared handle.
+    return null;
+  }
+}
+
+/** One indexed row for the first frame of a page. null: not there, or not readable. */
+export function getFirstRowSync<Row>(sql: string, ...args: SQLite.SQLiteBindValue[]): Row | null {
+  try {
+    return openedDb?.getFirstSync<Row>(sql, ...args) ?? null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Connection PRAGMAs. Applied HERE, on every handle — not in initDb().
@@ -79,6 +101,7 @@ export function getDb(): Promise<SQLite.SQLiteDatabase> {
         }
         throw err;
       }
+      openedDb = db;
       return db;
     })();
     // Uncache a REJECTED open, or the first transient failure is permanent for
@@ -98,9 +121,23 @@ export function getDb(): Promise<SQLite.SQLiteDatabase> {
   return dbPromise;
 }
 
+/** Call with the ledger writer mutex held. Reads on the app's shared handle
+ * keep seeing the last committed projection while a correction is in flight. */
+export async function withIsolatedLedgerWrite(work: (tx: SQLiteTx) => Promise<void>): Promise<void> {
+  const tx = await SQLite.openDatabaseAsync(DB_NAME, { useNewConnection: true });
+  try {
+    await tx.execAsync(CONNECTION_PRAGMAS);
+    await tx.withTransactionAsync(() => work(tx));
+  } finally {
+    await tx.closeAsync();
+  }
+}
+
 // Used by resetAllLocalData() in db.ts to drop the cached handle after closing.
 export function _resetDbHandleForReset(): void {
+  openedDb = null;
   dbPromise = null;
+  notifyBookContextChanged();
 }
 
 // Re-export the database type for consumers that want to type a "tx" parameter.
@@ -156,8 +193,22 @@ export async function setAppMetaInTx(tx: SQLiteTx, key: string, value: string): 
 let cachedInstallId: string | null = null;
 let cachedLocalSelfUserId: string | null = null;
 
+// The reopened database may carry the same account and vault IDs as before.
+const bookContextListeners = new Set<() => void>();
+export function onBookContextChanged(listener: () => void): () => void {
+  bookContextListeners.add(listener);
+  return () => { bookContextListeners.delete(listener); };
+}
+function notifyBookContextChanged() {
+  for (const listener of bookContextListeners) {
+    try { listener(); } catch { /* A subscriber cannot interrupt a switch. */ }
+  }
+}
+
 export function setInstallIdCache(id: string): void {
+  if (cachedInstallId === id) return;
   cachedInstallId = id;
+  notifyBookContextChanged();
 }
 
 export function setLocalSelfUserIdCache(id: string | null): void {
@@ -252,7 +303,10 @@ export function cacheLimitedState(state: LimitedState): void {
 }
 
 export function setActiveVaultIdCache(id: string | null): void {
-  cachedActiveVaultId = id && isLimitedVault(id) ? null : id;
+  const next = id && isLimitedVault(id) ? null : id;
+  if (next === cachedActiveVaultId) return;
+  cachedActiveVaultId = next;
+  notifyBookContextChanged();
 }
 
 export function getActiveVaultIdSyncMaybe(): string | null {
@@ -273,7 +327,7 @@ export async function getActiveVaultId(): Promise<string | null> {
   const db = await getDb();
   const value = await getAppMetaInTx(db, ACTIVE_VAULT_META_KEY);
   if (!value || isLimitedVault(value)) return null;
-  cachedActiveVaultId = value;
+  setActiveVaultIdCache(value);
   return value;
 }
 
@@ -288,18 +342,24 @@ export async function primeActiveVaultId(): Promise<string | null> {
 }
 
 // Switches the active vault (Phase 4 vault picker; Phase 2 UI does not call
-// this). Persists to app_meta AND updates the cache atomically. The cache
-// update lives inside the awaited block of withTransactionAsync so it only
-// runs after the SQLite txn commits — if the runAsync fails, the cache stays
-// pointed at the previous (still-correct) vault id.
+// this). Release Undo for the previous book before changing the active scope.
+// The same writer lock serializes this with staging and withdrawing a deletion.
 export async function setActiveVaultId(id: string): Promise<void> {
   const db = await getDb();
   if (isLimitedVault(id)) throw new Error("limited_vault");
-  await db.withTransactionAsync(async () => {
-    await setAppMetaInTx(db, ACTIVE_VAULT_META_KEY, id);
-    if (isLimitedVault(id)) throw new Error("limited_vault");
-    cachedActiveVaultId = id;
+  const { finalizeDeletionGroups, emitDeletionUndoChanged } = await import("./deletion-undo-state");
+  const { applyEventMutex } = await import("./projection");
+  let finalized = false;
+  await applyEventMutex.runExclusive(async () => {
+    await db.withTransactionAsync(async () => {
+      await setAppMetaInTx(db, ACTIVE_VAULT_META_KEY, id);
+      if (isLimitedVault(id)) throw new Error("limited_vault");
+      if (cachedActiveVaultId && cachedActiveVaultId !== id)
+        finalized = await finalizeDeletionGroups(db, Date.now(), cachedActiveVaultId, true);
+    });
+    setActiveVaultIdCache(id);
   });
+  if (finalized) emitDeletionUndoChanged();
 }
 
 // Clears the active vault pointer. Used by the archive-last-vault flow
@@ -307,22 +367,27 @@ export async function setActiveVaultId(id: string): Promise<void> {
 // exists, so subsequent reads of active_vault_id resolve to null and the
 // UI prompts the user to create / restore a Kaata. Deletes the row from
 // app_meta — leaving an explicit `("active_vault_id", "")` would leak a
-// confusing sentinel into debugging tools and the next migration; the
-// next call to getActiveVaultId() correctly returns null on a missing
-// row. Cache is nulled inside the same txn-callback so it commits in
-// lockstep with the persisted state.
+// confusing sentinel into debugging tools and the next migration. Clear the
+// cache after the transaction commits, while the writer lock is still held.
 export async function clearActiveVaultId(): Promise<void> {
   const db = await getDb();
-  await db.withTransactionAsync(async () => {
-    await db.runAsync("DELETE FROM app_meta WHERE key = ?", ACTIVE_VAULT_META_KEY);
-    cachedActiveVaultId = null;
+  const { finalizeDeletionGroups, emitDeletionUndoChanged } = await import("./deletion-undo-state");
+  const { applyEventMutex } = await import("./projection");
+  let finalized = false;
+  await applyEventMutex.runExclusive(async () => {
+    await db.withTransactionAsync(async () => {
+      await db.runAsync("DELETE FROM app_meta WHERE key = ?", ACTIVE_VAULT_META_KEY);
+      if (cachedActiveVaultId) finalized = await finalizeDeletionGroups(db, Date.now(), cachedActiveVaultId, true);
+    });
+    setActiveVaultIdCache(null);
   });
+  if (finalized) emitDeletionUndoChanged();
 }
 
 // Used by resetAllLocalData() after dropping tables so the next initDb()
 // + primeActiveVaultId() picks up the fresh state.
 export function _resetActiveVaultIdCacheForReset(): void {
-  cachedActiveVaultId = null;
+  setActiveVaultIdCache(null);
   cacheLimitedState({ books: [], noMesh: [] });
 }
 
@@ -346,6 +411,10 @@ let cachedAccountId: string | null = null;
 export const SESSION_ENDED_KEY = "session_ended";
 let sessionEnded = false;
 
+export function isSessionEnded(): boolean {
+  return sessionEnded;
+}
+
 export function setSessionEndedSync(ended: boolean): void {
   if (sessionEnded === ended) return;
   sessionEnded = ended;
@@ -359,10 +428,12 @@ export function getSessionAccountIdSync(): string | null {
   return sessionEnded ? null : cachedAccountId;
 }
 
-export function setAccountIdCache(id: string | null): void {
+export function setAccountIdCache(id: string | null, signedIn = false): void {
   const changed = cachedAccountId !== id;
   cachedAccountId = id;
-  if (changed) notifyAccountIdentity();
+  // A restored SQLite binding can outlive SecureStore. Wake AutoSync even
+  // when signing back in leaves that binding unchanged.
+  if (changed || signedIn) notifyAccountIdentity();
 }
 
 function notifyAccountIdentity(): void {

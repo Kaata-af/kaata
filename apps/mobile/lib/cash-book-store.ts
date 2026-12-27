@@ -1,5 +1,5 @@
 import { randomUUID } from "expo-crypto";
-import type { SessionSnapshot } from "./auth";
+import { SessionChangedError, type SessionSnapshot } from "./auth";
 import {
   canWriteCash,
   cashBase,
@@ -29,7 +29,7 @@ import { queuedHawalaCash } from "./hawala-queue";
 import { readSaleCosts } from "./profit-data";
 import { effectiveEntryCurrencySql } from "./currency-scope";
 import { listLedgerCurrencies } from "./db";
-import { getAppMetaInTx, setAppMetaInTx, type SQLiteTx } from "./db-tx";
+import { getActiveVaultIdSyncMaybe, getAppMetaInTx, setAppMetaInTx, type SQLiteTx } from "./db-tx";
 import { toMinorUnits } from "./money";
 import { unknownHistorySql } from "./tabs/history";
 import { shiftLocalDay } from "./tally-date-filter";
@@ -40,7 +40,9 @@ import {
   reportBookAccess,
   TransactionAccessError,
   withBookStore,
+  correctTransaction,
   type Access,
+  type BookCorrectionResult,
 } from "./transaction-store";
 
 // An upgrade must pull exchanges at revisions older clients could not see.
@@ -48,12 +50,19 @@ const cursorKey = (vault: string) => "book_cashbook_exchange_cursor:" + vault;
 const stockKey = (vault: string) => "book_cashbook_stock:" + vault;
 const exchangeKey = (vault: string) => "book_cashbook_supports_exchanges:" + vault;
 const denied = () => new TransactionAccessError();
-const changed = () => new Error("Cash book changed");
+export class CashBookChangedError extends Error {
+  readonly code = "changed";
+
+  constructor() {
+    super("Cash book changed");
+  }
+}
+const changed = () => new CashBookChangedError();
 
 // A private tally's editable business date is created_at. A shared entry
 // keeps its own occurred_at. Count payments across every shared period,
 // including pre-link and settled entries, without ever counting a carry.
-// Archiving a contact hides their name but does not undo cash already moved.
+// Keep the linked name and archive state for cash that already moved.
 // Restrict a recheck to one source ID when classifying a displayed row.
 export async function customerFlows(
   db: SQLiteTx,
@@ -63,10 +72,23 @@ export async function customerFlows(
   end: number,
   id?: string,
   start?: number,
+  summary = false,
 ) {
   const args = [vault, currency, end];
   if (start !== undefined) args.push(start);
   if (id) args.push(id);
+  // For long reports, collect row IDs from the covering date index first.
+  // Reading the wider entry records in rowid order avoids a random table
+  // lookup per timestamp. Neither drawer nor receipts use noncash debts.
+  const longRange = summary && start !== undefined && !id && end - start > 32 * 86400000;
+  const privateRange = longRange
+    ? `e.rowid IN (SELECT rowid FROM entries
+         WHERE vault_id=? AND deleted_at IS NULL AND created_at<? AND created_at>=?)
+       AND ${effectiveEntryCurrencySql("e")}=?
+       AND (e.receipt_method IS NULL OR e.receipt_method='cash'
+            OR (e.type='payment' AND e.receipt_method='bank'))`
+    : `e.vault_id=? AND ${effectiveEntryCurrencySql("e")}=? AND e.created_at<?
+       ${start === undefined ? "" : "AND e.created_at>=?"} ${id ? "AND e.id=?" : ""}`;
   // A free member may have never downloaded any inventory. The server
   // supplies only the affected tally keys. Include local offline edits too.
   const stock = await getAppMetaInTx(db, stockKey(vault));
@@ -81,8 +103,7 @@ export async function customerFlows(
      CAST(ROUND(e.amount_afn * 100) AS INTEGER) AS amount_minor,
      e.created_at AS occurred_at_ms, e.receipt_method AS method, 0 AS pending
    FROM entries e
-   WHERE e.vault_id=? AND ${effectiveEntryCurrencySql("e")}=? AND e.created_at<?
-     ${start === undefined ? "" : "AND e.created_at>=?"} ${id ? "AND e.id=?" : ""}
+   WHERE ${privateRange}
      AND e.type IN ('payment','debt') AND e.deleted_at IS NULL AND e.is_deleted=0
      AND e.disputed_at IS NULL AND e.transfer_id IS NULL AND e.transfer_side IS NULL
      AND e.hawala_id IS NULL
@@ -98,7 +119,9 @@ export async function customerFlows(
      AND te.kind='entry' AND te.voided_by_entry_id IS NULL AND te.removal_state IS NOT 'approved'
      AND te.status IN ('accepted','recorded','pending') AND te.direction IN ('a_to_b','b_to_a')
   )
-  SELECT m.source,m.id,CASE WHEN r.archived_at IS NULL THEN u.display_name ELSE '' END AS name,m.direction,m.amount_minor,
+  SELECT m.source,m.id,u.display_name AS name,
+    ${summary ? "" : "r.user_b_id AS person_id,r.id AS relationship_id,r.archived_at,"}
+    m.direction,m.amount_minor,
     m.occurred_at_ms,m.method,m.pending,? AS currency
   FROM movements m
   JOIN relationships r ON r.id=m.relationship_id AND r.vault_id=m.vault_id
@@ -109,7 +132,7 @@ export async function customerFlows(
     SELECT 1 FROM book_inventory i WHERE i.vault_id=m.vault_id AND i.kind=m.source AND i.id=m.id
       AND json_array_length(${inventory},'$.stock')>0
       AND json_extract(${inventory},'$.voided') IS NOT 1)`,
-    ...args,
+    ...(longRange ? [vault, end, start, currency] : args),
     ...args,
     currency,
     stock ?? "[]",
@@ -462,6 +485,56 @@ export function changeCashExchange(
     }
     await markBackupChange(db);
   });
+}
+
+async function cashCorrection(vault: string, work: () => Promise<unknown>): Promise<BookCorrectionResult<void>> {
+  try {
+    await work();
+    return { ok: true, value: undefined };
+  } catch (error) {
+    if (error instanceof CashBookChangedError || error instanceof SessionChangedError ||
+        getActiveVaultIdSyncMaybe() !== vault)
+      return { ok: false, reason: "changed" };
+    return { ok: false, reason: error instanceof TransactionAccessError ? "forbidden" : "unavailable" };
+  }
+}
+
+export function correctCashCount(
+  session: SessionSnapshot,
+  vault: string,
+  currency: string,
+  expected: CashDay,
+  edit: "delete" | { opening: number | null; counted: number | null },
+): Promise<BookCorrectionResult<void>> {
+  const values = edit === "delete" ? { opening: null, counted: null } : edit;
+  return cashCorrection(vault, () => changeCash(session, vault, currency, { day: expected, ...values }));
+}
+
+export function correctCashExchange(
+  session: SessionSnapshot,
+  vault: string,
+  expected: CashMovement,
+  edit: "delete" | CashExchangeDraft,
+): Promise<BookCorrectionResult<void>> {
+  return cashCorrection(vault, () => changeCashExchange(session, vault, edit === "delete" ? "void" : edit, expected));
+}
+
+export async function classifyCashMovement(
+  session: SessionSnapshot,
+  vault: string,
+  currency: string,
+  expected: CashMovement,
+  cash: boolean,
+): Promise<BookCorrectionResult<void>> {
+  if (!expected.canClassify) return { ok: false, reason: "forbidden" };
+  if (expected.source !== "transaction")
+    return cashCorrection(vault, () => changeCash(session, vault, currency, { row: expected, cash }));
+  const transaction = expected.transaction;
+  if (!transaction || transaction.currency !== currency) return { ok: false, reason: "changed" };
+  const result = await correctTransaction(session, vault, transaction, {
+    ...transaction, payment_method: cash ? "cash" : "other",
+  });
+  return result.ok ? { ok: true, value: undefined } : result;
 }
 
 export function cashCursor(session: SessionSnapshot, vault: string) {

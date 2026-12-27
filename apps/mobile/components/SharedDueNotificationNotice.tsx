@@ -5,6 +5,7 @@ import { AppState, Linking, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
 import { textDir, useIsRTL } from "../lib/direction";
 import { t } from "../lib/i18n";
+import { useLastAnswer } from "../lib/last-answer";
 import { notificationChannel } from "../lib/notification-policy";
 import {
   notificationOwnerScope,
@@ -26,7 +27,9 @@ type Setup = "app" | "contact" | "allow" | "phone" | "unavailable" | "ready";
 
 /** Either participant can set up phone alerts when they open the shared tally. */
 export function SharedDueSetupNudge({ link, personId }: { link: TabLink; personId: string }) {
-  const [due, setDue] = useState<SharedDueState | null>(null);
+  // What the server said the last time stays until it says something else, so the
+  // card doesn't leave and come back on every visit.
+  const [due, setDue] = useLastAnswer<SharedDueState | null>("due", link.tab_id, null);
   const refresh = useRef<(() => void) | null>(null);
   const latestLink = useRef(link);
   latestLink.current = link;
@@ -41,9 +44,7 @@ export function SharedDueSetupNudge({ link, personId }: { link: TabLink; personI
           .then((result) => {
             if (current()) setDue(result);
           })
-          .catch(() => {
-            if (current()) setDue(null);
-          });
+          .catch(() => {});
       };
       refresh.current = load;
       load();
@@ -51,7 +52,7 @@ export function SharedDueSetupNudge({ link, personId }: { link: TabLink; personI
         active = false;
         refresh.current = null;
       };
-    }, []),
+    }, [setDue]),
   );
   if (!due?.reminder || due.reminder.due_at_ms <= Date.now()) return null;
   return (
@@ -84,7 +85,7 @@ export function SharedDueNotificationNotice({
 }) {
   const rtl = useIsRTL();
   const router = useRouter();
-  const [setup, setSetup] = useState<Setup | null>(null);
+  const [setup, setSetup] = useLastAnswer<Setup | null>("due-setup", `${vaultId}|${personId}`, null);
   const [starting, setStarting] = useState(false);
   const [failed, setFailed] = useState(false);
   const check = useRef<(() => Promise<Setup | null>) | null>(null);
@@ -154,7 +155,7 @@ export function SharedDueNotificationNotice({
         app.remove();
         unsubscribe();
       };
-    }, [personId, vaultId]),
+    }, [personId, vaultId, setSetup]),
   );
 
   async function enable() {

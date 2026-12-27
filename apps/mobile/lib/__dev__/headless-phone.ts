@@ -17,7 +17,7 @@ const globals = globalThis as any;
 globals.__DEV__ = false;
 
 /** Answers a request. Returns undefined when the phone has no internet. */
-type Server = (method: string, path: string) => unknown;
+type Server = (method: string, path: string, request: RequestInit) => unknown | Promise<unknown>;
 export const phone = { dir: "", server: (() => undefined) as Server };
 /** Every error from the database. The app often shows only a plain word. */
 export const databaseErrors: string[] = [];
@@ -25,8 +25,9 @@ export const databaseErrors: string[] = [];
 export let database: Database.Database;
 
 globals.fetch = async (input: unknown, init: RequestInit = {}) => {
-  const body = phone.server(init.method ?? "GET", new URL(String(input)).pathname);
+  const body = await phone.server(init.method ?? "GET", new URL(String(input)).pathname, init);
   if (body === undefined) throw new TypeError("Network request failed");
+  if (body instanceof Response) return body;
   return Response.json(body);
 };
 

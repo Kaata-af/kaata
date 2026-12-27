@@ -100,7 +100,10 @@ const TABLES = [
                       (e.direction = 'b_to_a' AND l.role = 'b') THEN 'Gave' ELSE 'Received' END,
             ROUND(e.amount_minor / 100.0, 2), l.currency, e.note, e.kind, e.status,
             CASE WHEN e.voided_by_entry_id IS NULL THEN 'No' ELSE 'Yes' END,
-            CASE WHEN e.local_pending = 0 THEN 'No' ELSE 'Yes' END, e.id
+            CASE WHEN e.local_pending = 0 AND NOT EXISTS (
+              SELECT 1 FROM tab_outbox o WHERE o.vault_id=l.vault_id AND o.tab_id=e.tab_id
+                AND o.op='proposal' AND json_extract(o.payload,'$.entry_id')=e.id
+            ) THEN 'No' ELSE 'Yes' END, e.id
           FROM tab_entries e ${SHARED_CONTACT} ORDER BY v.name, e.occurred_at, e.id`,
   },
   {

@@ -436,7 +436,8 @@ export function ProductEditor({
           visible={!!confirm}
           destructive={confirm === "leave"}
           title={confirm === "save" ? tx.replaceTitle : tx.draftTitle}
-          description={confirm === "save" ? tx.replaceBody : tx.draftBody}
+          emphasizeCancel={confirm === "leave"}
+          description={confirm === "save" ? tx.replaceBody : undefined}
           confirmLabel={confirm === "save" ? t("entry.save") : t("credit.discard")}
           onCancel={() => setConfirm(null)}
           onConfirm={() => {

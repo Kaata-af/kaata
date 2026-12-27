@@ -3,6 +3,8 @@ import { isSettledCustomer } from "./settled-customers";
 import { personSharedAccountStatus } from "./tabs/link-status";
 import type { Direction, PersonWithBalance } from "./types";
 
+export { keepSettledCustomersKey, parseCustomerIds } from "./customer-list-preferences";
+
 // "Last tally · newest first" was dropped: it only differed from "Recent
 // activity" by mixing settled customers in. A saved "date_desc" parses as
 // "recent", which orders open customers identically.
@@ -82,18 +84,6 @@ export function hiddenSettledCustomersKey(accountId: string | null, vaultId: str
   return `hidden_settled_customers:${accountId ?? "local"}:${vaultId}`;
 }
 
-export function parseCustomerIds(raw: string | null): ReadonlySet<string> {
-  try {
-    const ids: unknown = raw && JSON.parse(raw);
-    if (Array.isArray(ids)) {
-      return new Set(ids.filter((id) => typeof id === "string" && id.length > 0));
-    }
-  } catch {
-    // A damaged preference must never prevent Home from opening.
-  }
-  return new Set();
-}
-
 /** Keep the chosen sort within each section. A pinned settled customer appears
  * once at the top and keeps its actual settled status and balance. */
 export function homeCustomerSections<T extends PersonWithBalance>(
@@ -101,13 +91,14 @@ export function homeCustomerSections<T extends PersonWithBalance>(
   pinnedIds: ReadonlySet<string>,
   settledIds: ReadonlySet<string>,
   hiddenSettledIds?: ReadonlySet<string>,
+  keepSettledIds?: ReadonlySet<string>,
 ) {
   const pinned: T[] = [];
   const active: T[] = [];
   const settled: T[] = [];
   for (const person of matches) {
     if (pinnedIds.has(person.id)) pinned.push(person);
-    else if (settledIds.has(person.id)) {
+    else if (settledIds.has(person.id) && !keepSettledIds?.has(person.id)) {
       if (!hiddenSettledIds?.has(person.id)) settled.push(person);
     }
     else active.push(person);

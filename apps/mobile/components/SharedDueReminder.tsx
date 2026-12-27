@@ -5,16 +5,19 @@ import { colors } from "../lib/colors";
 import { hasCurrencyChoice } from "../lib/currency";
 import { getSessionAccountIdSync } from "../lib/db-tx";
 import { textDir, useIsRTL } from "../lib/direction";
+import { editText } from "../lib/edit-text";
 import { formatTimestamp } from "../lib/format";
 import { t } from "../lib/i18n";
+import type { RecordQuestion as Question } from "../lib/record-view";
 import type { SharedDueChange, SharedDueState } from "../lib/tabs/api";
 import { sharedDueRequest } from "../lib/tabs/due-reminder";
 import { TabApiError } from "../lib/tabs/errors";
 import type { TabLink } from "../lib/tabs/types";
 import { typography } from "../lib/tokens";
 import { Button } from "./Button";
-import { ConfirmDialog } from "./ConfirmDialog";
 import { CurrencySelector } from "./CurrencySelector";
+import { RecordActions, recordBarButton } from "./RecordActions";
+import { RecordQuestion } from "./RecordQuestion";
 import { ReminderEditor } from "./ReminderEditor";
 import { SharedDueNotificationNotice } from "./SharedDueNotificationNotice";
 import { useToast } from "./Toast";
@@ -53,7 +56,7 @@ export function SharedDueReminder({
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<{ entryId: string; dueAt: number | null } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [confirm, setConfirm] = useState(false);
+  const [question, setQuestion] = useState<Question | null>(null);
   const [retry, setRetry] = useState(0);
   const [owner] = useState(getSessionAccountIdSync);
   const request = useRef(0);
@@ -70,7 +73,7 @@ export function SharedDueReminder({
       const current = () => generation === request.current && owner === getSessionAccountIdSync();
       setRefreshing(true);
       setError(null);
-      setConfirm(false);
+      setQuestion(null);
       void sharedDueRequest(link, current)
         .then((result) => {
           if (!current()) return;
@@ -122,7 +125,7 @@ export function SharedDueReminder({
     working.current = true;
     setBusy(true);
     setError(null);
-    setConfirm(false);
+    setQuestion(null);
     try {
       const result = await sharedDueRequest(link, current, change);
       if (!current()) return;
@@ -162,6 +165,11 @@ export function SharedDueReminder({
       draft.dueAt !== (reminder?.due_at_ms ?? null) ||
       (draft.entryId !== entryId && draft.entryId !== state.offer_entry_id));
   const currencyOptions = links.map((item) => item.currency);
+  const choose = () => {
+    if (!entryId) return;
+    setError(null);
+    setDraft({ entryId, dueAt: reminder?.due_at_ms ?? null });
+  };
   return (
     <View style={styles.body}>
       {!(initialEntryId && draft && !reminder) &&
@@ -227,38 +235,55 @@ export function SharedDueReminder({
           ) : !state.can_set ? (
             <Text style={[styles.hint, textDir(rtl)]}>{t("sharedDue.unavailable")}</Text>
           ) : null}
-          {state.can_set && entryId ? (
-            <Button
-              label={t(reminder ? "reminders.edit" : "sharedDue.chooseDate")}
-              disabled={busy || refreshing}
-              onPress={() => {
-                setError(null);
-                setDraft({ entryId, dueAt: reminder?.due_at_ms ?? null });
-              }}
-              fullWidth
-            />
-          ) : null}
-          {reminder && state.can_cancel ? (
+          {reminder ? (
             <>
-              <Button
-                label={t("reminders.remove")}
-                variant="secondary"
-                disabled={busy || refreshing}
-                onPress={() => setConfirm(true)}
-                fullWidth
+              <RecordActions
+                place="inside"
+                testID="shared-due-actions"
+                start={
+                  state.can_set && entryId
+                    ? recordBarButton({ action: "edit" }, choose, {
+                        about: formatTimestamp(reminder.due_at_ms),
+                        disabled: busy || refreshing,
+                      })
+                    : null
+                }
+                end={
+                  state.can_cancel
+                    ? recordBarButton(
+                        { action: "delete" },
+                        () =>
+                          setQuestion({
+                            title: { key: "askDeleteReminderBoth" },
+                            about: { date: reminder.due_at_ms, note: null },
+                            body: [{ key: "cantUndo" }],
+                            confirm: "delete",
+                            red: true,
+                            undo: false,
+                          }),
+                        {
+                          about: formatTimestamp(reminder.due_at_ms),
+                          disabled: busy || refreshing,
+                        },
+                      )
+                    : null
+                }
               />
-              <ConfirmDialog
-                visible={confirm}
-                title={t("sharedDue.removeConfirm")}
-                confirmLabel={t("reminders.remove")}
-                cancelLabel={t("common.cancel")}
-                destructive
+              <RecordQuestion
+                question={question}
+                onKeep={() => setQuestion(null)}
                 onConfirm={() =>
                   void submit({ cancel: true, expected_due_at_ms: reminder.due_at_ms })
                 }
-                onCancel={() => setConfirm(false)}
               />
             </>
+          ) : state.can_set && entryId ? (
+            <Button
+              label={t("sharedDue.chooseDate")}
+              disabled={busy || refreshing}
+              onPress={choose}
+              fullWidth
+            />
           ) : null}
         </>
       )}

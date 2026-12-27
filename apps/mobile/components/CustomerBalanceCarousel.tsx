@@ -36,11 +36,15 @@ export const useCustomerBalancePageMotion = () => useContext(PageMotionContext);
 /** Presents existing currency cards without combining or changing their balances. */
 export function CustomerBalanceCarousel({
   currencies,
+  saved,
+  onCurrency,
   lines,
   children,
   active = true,
 }: {
   currencies: readonly string[];
+  saved?: { id: string; currency: string };
+  onCurrency?: (code: string) => void;
   /** The same currencies with their balances, for the strip above the cards. */
   lines?: readonly CurrencyLine[];
   /** Card controls use this callback for activations that don't emit a touch. */
@@ -62,6 +66,11 @@ export function CustomerBalanceCarousel({
   const scroll = useRef<ScrollViewInstance | null>(null);
   const mounted = useRef(true);
   const selected = useRef({ code: currencies[0] ?? null, index: 0 });
+  const shownSave = useRef<string | undefined>(undefined);
+  if (saved && saved.id !== shownSave.current && currencies.includes(saved.currency)) {
+    shownSave.current = saved.id;
+    selected.current = { code: saved.currency, index: currencies.indexOf(saved.currency) };
+  }
   const [, repaint] = useState(0);
   const nativeDrag = useRef<number | null>(null);
   const automaticScroll = useRef<number | null>(null);
@@ -82,7 +91,7 @@ export function CustomerBalanceCarousel({
   const multiple = currencies.length > 1;
   // Assistive navigation uses only real pages; its controls still wrap.
   const loop = multiple && !screenReader;
-  const geometryKey = JSON.stringify([currencies, pageWidth, loop]);
+  const geometryKey = JSON.stringify([currencies, pageWidth, loop, shownSave.current]);
   const geometry = useRef({ key: geometryKey, epoch: 0 });
   if (geometry.current.key !== geometryKey)
     geometry.current = { key: geometryKey, epoch: geometry.current.epoch + 1 };
@@ -132,6 +141,7 @@ export function CustomerBalanceCarousel({
     const bounded = Math.max(0, Math.min(currencies.length - 1, next));
     const code = currencies[bounded];
     if (code == null) return;
+    onCurrency?.(code);
     if (selected.current.code !== code || selected.current.index !== bounded) {
       selected.current = { code, index: bounded };
       repaint((revision) => revision + 1);

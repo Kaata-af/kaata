@@ -15,7 +15,9 @@
 // to the dispatched chain below — verified by the shared JSON conformance
 // corpus in apps/_shared/projection-corpus/.
 
-import { getAccountIdSync, getAppMetaInTx, getDb, getInstallIdSync, setAppMetaInTx, type SQLiteTx } from "../db-tx";
+import { getAccountIdSync, getAppMetaInTx, getDb, getInstallIdSync, setAppMetaInTx, withIsolatedLedgerWrite, type SQLiteTx } from "../db-tx";
+import { isTransferUndoEvent } from "../entry-correction-ids";
+import { entryMoveId, hasPendingEntryMove, hasPendingMoveForRelationship, PendingEntryMoveError, validEntryMovePair } from "../entry-move-pair";
 import type { EventType, LedgerEvent, VaultRole } from "../events";
 import { isKnownEventType } from "../events";
 import { signEvent } from "../event-sig";
@@ -216,6 +218,9 @@ type ApplyEventOptions = {
   preflightAbort?: (tx: SQLiteTx) => Promise<boolean>;
   // Local side effects (e.g. media outbox) share the event's commit.
   onLocalAdmission?: (tx: SQLiteTx) => Promise<void>;
+  holdDeletion?: boolean;
+  correctionCreditPending?: boolean;
+  localOnlyTransferUndo?: boolean;
   guard?: () => void;
 };
 
@@ -306,6 +311,8 @@ export async function applyEvent(
   event: LedgerEvent,
   opts: ApplyEventOptions,
 ): Promise<ApplyEventResult> {
+  if (opts.origin === "local" && entryMoveId(event))
+    throw new Error("A customer move must be saved together");
   if (opts.origin === "local" && event.event_type === "entry_created" && event.payload.transfer_id)
     throw new Error("Transfer entries must be saved together");
   validateEventForApply(event, opts);
@@ -348,11 +355,26 @@ export async function applyLocalEventsAtomically(
     expectedSignerPubkey?: string;
     /** If either transfer account requires admission, hold both entries. */
     onTransferPending?: () => void;
+    /** Records a group of locally visible, unsent ordinary deletions. */
+    holdDeletion?: (tx: SQLiteTx) => Promise<void>;
+    correctionCreditAdmission?: (tx: SQLiteTx) => Promise<boolean>;
+    correctionOnSave?: (tx: SQLiteTx) => Promise<void>;
+    /** Keep a mixed archive and local preferences invisible until commit. */
+    isolated?: boolean;
+    localOnlyTransferUndo?: boolean;
     /** Synchronous session/scope check, including after asynchronous signing. */
     guard?: () => void;
   } = {},
-): Promise<void> {
+): Promise<{ credit_pending: boolean }> {
   if (events.length === 0) throw new Error("An atomic event batch cannot be empty");
+  const move = events.some(entryMoveId);
+  if (opts.holdDeletion && (move || events.some((e) => e.event_type !== "entry_deleted" || e.payload.bill_balance)))
+    throw new Error("Expected ordinary entry deletions");
+  const recordAgain = move && events[1]?.event_type === "entry_deleted" && events[1].payload.record_again === true;
+  const removal = events[recordAgain ? 1 : 0];
+  const replacement = events[recordAgain ? 0 : 1];
+  if (move && (events.length !== 2 || !validEntryMovePair(removal, replacement)))
+    throw new Error("Expected one customer move pair");
   const transfer = events.some((e) => e.event_type === "entry_created" && !!e.payload.transfer_id);
   if (
     transfer &&
@@ -381,27 +403,33 @@ export async function applyLocalEventsAtomically(
   await applyEventMutex.runExclusive(() =>
     withDeferredVaultRoleNotifications(async () => {
       try {
-        await db.withTransactionAsync(async () => {
+        const write = async (tx: SQLiteTx) => {
           opts.guard?.();
-          await opts.preflight?.(db);
+          await opts.preflight?.(tx);
+          const correctionCreditPending = await opts.correctionCreditAdmission?.(tx) ?? false;
           for (const [index, event] of events.entries()) {
             opts.guard?.();
             const result = await applyEventInTransaction(
-              db,
+              tx,
               event,
-              { origin: "local" },
+              { origin: "local", holdDeletion: !!opts.holdDeletion, correctionCreditPending,
+                localOnlyTransferUndo: opts.localOnlyTransferUndo },
               signer,
               transfer ? events[1 - index] : undefined,
             );
             if (!result.applied) {
-              if (!transfer || result.reason !== "credit_admission")
+              if ((!transfer && !correctionCreditPending) || result.reason !== "credit_admission")
                 throw new AtomicEventRejectionError(index, result);
               pending++;
             }
             opts.guard?.();
           }
-          if (pending === 1) throw new Error("Transfer admission changed during save");
-        });
+          if (pending && pending !== events.length) throw new Error("Group admission changed during save");
+          await opts.holdDeletion?.(tx);
+          await opts.correctionOnSave?.(tx);
+        };
+        if (move || opts.holdDeletion || opts.isolated) await withIsolatedLedgerWrite(write);
+        else await db.withTransactionAsync(() => write(db));
       } catch (err) {
         // A gate may have cached authority from an earlier event in the now
         // rolled-back batch. Clear it before the lock admits another write.
@@ -414,6 +442,7 @@ export async function applyLocalEventsAtomically(
   // subscriber, sweep or network worker sees only the promotion half.
   if (pending) opts.onTransferPending?.();
   notifyAppliedEvent(events[0], "local", { applied: true });
+  return { credit_pending: pending > 0 };
 }
 
 // Shared transaction body. The caller owns applyEventMutex and the transaction;
@@ -426,10 +455,19 @@ async function applyEventInTransaction(
   creditPeer?: LedgerEvent,
 ): Promise<ApplyEventResult> {
   const applier = validateEventForApply(event, opts);
+  const moveId = entryMoveId(event);
+  if (opts.origin === "local" && (event.event_type === "entry_settled" || event.event_type === "person_archived") &&
+    await hasPendingMoveForRelationship(db, event.vault_id, event.relationship_id))
+    throw new PendingEntryMoveError();
+  if (opts.origin === "local" && (event.event_type === "entry_settled" || event.event_type === "person_archived")) {
+    const { assertNoOpenDeletionForRelationship } = await import("../deletion-undo-state");
+    await assertNoOpenDeletionForRelationship(db, event.vault_id, event.relationship_id);
+  }
   if (
     opts.origin === "local" &&
     (event.event_type === "entry_amended" || event.event_type === "entry_deleted")
   ) {
+    if (await hasPendingEntryMove(db, event.vault_id, event.target_id)) throw new PendingEntryMoveError();
     const linked = await db.getFirstAsync(
       "SELECT 1 FROM entries WHERE vault_id=? AND id=? AND json_extract(field_hlcs,'$.bill_balance') IS NOT NULL",
       event.vault_id,
@@ -587,6 +625,9 @@ async function applyEventInTransaction(
         authorSeq = null;
       }
     }
+  } else if (opts.origin === "local" && (moveId || opts.holdDeletion || isTransferUndoEvent(stamped))) {
+    // HTTPS arbitrates changes that may need an atomic local rollback.
+    authorSeq = null;
   } else if (stamped.author_seq != null) {
     authorSeq = stamped.author_seq;
   } else {
@@ -681,15 +722,19 @@ async function applyEventInTransaction(
   }
 
   await captureCreditMutationBaseline(db, stamped);
-  if (
-    ((await requiresCreditAdmission(db, stamped, gate.current_role, gate.current_account_id)) ||
+  // Use the same durable admission hold even for an owner. The server picks
+  // one reversal, leaving the deterministic entry IDs free on the losing phone.
+  const pendingUndo = opts.origin === "local" && !opts.localOnlyTransferUndo && stamped.server_acked_at == null && isTransferUndoEvent(stamped);
+  const needsCreditAdmission = opts.correctionCreditPending || (!moveId && !opts.holdDeletion &&
+    (pendingUndo || (await requiresCreditAdmission(db, stamped, gate.current_role, gate.current_account_id)) ||
       (creditPeer &&
         (await requiresCreditAdmission(
           db,
           creditPeer,
           gate.current_role,
           gate.current_account_id,
-        )))) &&
+        )))));
+  if (needsCreditAdmission &&
     (stamped.event_type === "entry_created" ||
       stamped.event_type === "entry_amended" ||
       stamped.event_type === "entry_deleted")
@@ -703,6 +748,8 @@ async function applyEventInTransaction(
 
   // 4. Dispatch to projection applier. Throws roll the entire tx back.
   await applier(db, stamped, gate.current_account_id ?? null);
+  if (!moveId && stamped.event_type === "entry_deleted" && !stamped.payload.bill_balance)
+    await (await import("../deleted-tally")).reconcileDeletedTally(db, stamped);
 
   // 5. Advance the HLC cursor. Done last so a failed applier doesn't burn
   //    the frontier.
@@ -747,10 +794,8 @@ function notifyAppliedEvent(
     // committed state. Lazy require to avoid a projection↔ledger-events cycle.
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { emitLedgerApplied } = require("../ledger-events") as {
-        emitLedgerApplied: (vaultId: string, origin: "local" | "remote" | "backfill") => void;
-      };
-      emitLedgerApplied(event.vault_id, origin);
+      const { emitLedgerApplied } = require("../ledger-events") as typeof import("../ledger-events");
+      emitLedgerApplied(event.vault_id, origin, event.event_type);
     } catch {
       /* best-effort */
     }

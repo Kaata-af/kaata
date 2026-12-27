@@ -1,13 +1,15 @@
 import { useFocusEffect } from "expo-router";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef } from "react";
 import { AppState, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
 import { applyForUnchangedLocalSession, captureCurrentSession } from "../lib/auth";
 import { type CreditIntent, listCreditIntents } from "../lib/credit-limits";
+import { creditScope, NONE_WAIT } from "../lib/customer-credit";
 import { getActiveVaultIdSyncMaybe } from "../lib/db-tx";
 import { textDir, useIsRTL } from "../lib/direction";
 import { fonts } from "../lib/fonts";
 import { getLocale, t } from "../lib/i18n";
+import { useLastAnswer } from "../lib/last-answer";
 import { onLedgerApplied } from "../lib/ledger-events";
 import { formatMoneyAmount } from "../lib/money";
 import { getCurrencyLabel, useCurrency } from "../lib/currency";
@@ -31,15 +33,13 @@ export function CreditIntentList({
   const selected = useCurrency();
   const code = currency ?? selected;
   const scopeCode = allCurrencies ? "*" : code;
-  const scope = JSON.stringify([personId, vaultId, scopeCode]);
-  const [snapshot, setSnapshot] = useState<{ scope: string; rows: CreditIntent[] }>({
-    scope: "",
-    rows: [],
-  });
-  const rows = snapshot.scope === scope ? snapshot.rows : [];
   // Signed out, a waiting attempt can never be sent: say so instead of
   // "Waiting for server confirmation" forever (audit #24).
-  const [signedIn, setSignedIn] = useState(true);
+  const [{ rows, signedIn }, setWaiting] = useLastAnswer(
+    "waiting",
+    creditScope(personId, vaultId, scopeCode),
+    NONE_WAIT,
+  );
   const isRTL = useIsRTL();
   const toast = useToast();
   const toastRef = useRef(toast);
@@ -51,7 +51,6 @@ export function CreditIntentList({
     useCallback(() => {
       let alive = true;
       let generation = 0;
-      setSnapshot({ scope, rows: [] });
       statuses.current = new Map();
       async function load() {
         const request = ++generation;
@@ -67,13 +66,12 @@ export function CreditIntentList({
               row.admission_status === "refused" && statuses.current.get(row.id) === "pending",
           );
           statuses.current = new Map(next.map((row) => [row.id, row.admission_status]));
-          setSignedIn(session.jwt != null);
           if (refusedNow.length > 0)
             toastRef.current.push(
               t(refusedNow[0].transferRefused ? "transfer.refused" : "credit.blocked"),
               "error",
             );
-          setSnapshot({ scope, rows: next });
+          setWaiting({ rows: next, signedIn: session.jwt != null });
         }).catch(() => undefined);
       }
       void load();
@@ -93,7 +91,7 @@ export function CreditIntentList({
         tabs();
         app.remove();
       };
-    }, [personId, vaultId, scopeCode, allCurrencies]),
+    }, [personId, vaultId, scopeCode, allCurrencies, setWaiting]),
   );
   if (!rows.length) return null;
   return (

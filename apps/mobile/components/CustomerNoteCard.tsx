@@ -23,6 +23,7 @@ import type {
   PersonNoteHistoryPage,
   PersonNoteRevision,
 } from "../lib/person-note";
+import { dateInSentence } from "../lib/bidi";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
 import { bidiIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
@@ -38,8 +39,18 @@ function actorName(actor: EntryActor | null): string {
   return actor.name?.trim() || t("entry.by.someone");
 }
 
-function byline(kind: "added" | "edited", actor: EntryActor | null, at: number) {
-  return `${t(kind === "added" ? "customerNote.firstRecordedBy" : "customerNote.updatedBy", { name: bidiIsolate(actorName(actor)) })} · ${formatTimestamp(at)}`;
+function byline(kind: "added" | "edited", actor: EntryActor | null) {
+  return t(kind === "added" ? "customerNote.firstRecordedBy" : "customerNote.updatedBy", {
+    name: bidiIsolate(actorName(actor)),
+  });
+}
+
+function timestamp(at: number, rtl: boolean) {
+  return (
+    <Text style={[styles.meta, textDir(rtl)]} numberOfLines={1} adjustsFontSizeToFit>
+      {dateInSentence(formatTimestamp(at), rtl)}
+    </Text>
+  );
 }
 
 /** Staff-only note. Attribution comes from the same signed revisions as the text. */
@@ -138,8 +149,10 @@ export function CustomerNoteCard(props: {
       {details.note ?? t("customerNote.cleared")}
     </Text>
   );
-  return (
-    <View testID="customer-note" style={styles.card}>
+  // Keep the disclosure in the existing heading. The title and the note
+  // have exactly the same room before and after native line measurement.
+  const body = (
+    <>
       <View
         style={[
           styles.header,
@@ -149,21 +162,21 @@ export function CustomerNoteCard(props: {
         <View style={[styles.titleRow, rowDir(isRTL)]}>
           <Ionicons name="document-text-outline" size={16} color={colors.textSubtle} />
           <Text style={[styles.label, textDir(isRTL)]}>{t("customerNote.label")}</Text>
+          <Text
+            accessible={clipped && !expanded}
+            accessibilityElementsHidden={!clipped || expanded}
+            importantForAccessibility={clipped && !expanded ? "auto" : "no"}
+            style={[styles.link, textDir(isRTL), (!clipped || expanded) && styles.hidden]}
+          >
+            {t("common.more")}
+          </Text>
         </View>
       </View>
-      {props.onEdit ? (
-        <Pressable
-          testID="customer-note-edit"
-          accessibilityRole="button"
-          accessibilityLabel={t("person.sheet.edit")}
-          onPress={() => {
-            if (current()) props.onEdit?.();
-          }}
-          style={[styles.edit, isRTL ? styles.editRTL : styles.editLTR]}
-        >
-          <Ionicons name="create-outline" size={18} color={colors.textSubtle} />
-        </Pressable>
-      ) : null}
+      {noteValue}
+    </>
+  );
+  return (
+    <View testID="customer-note" style={styles.card}>
       <View
         testID="customer-note-text-layout"
         onLayout={(event) => {
@@ -182,13 +195,10 @@ export function CustomerNoteCard(props: {
               if (current()) setExpandedKey(expanded ? null : identity);
             }}
           >
-            {noteValue}
-            {!expanded ? (
-              <Text style={[styles.link, styles.more, textDir(isRTL)]}>{t("common.more")}</Text>
-            ) : null}
+            {body}
           </Pressable>
         ) : (
-          noteValue
+          body
         )}
         {details.note && measurement?.key !== measureKey ? (
           <Text
@@ -207,17 +217,32 @@ export function CustomerNoteCard(props: {
           </Text>
         ) : null}
       </View>
+      {props.onEdit ? (
+        <Pressable
+          testID="customer-note-edit"
+          accessibilityRole="button"
+          accessibilityLabel={t("person.sheet.edit")}
+          onPress={() => {
+            if (current()) props.onEdit?.();
+          }}
+          style={[styles.edit, isRTL ? styles.editRTL : styles.editLTR]}
+        >
+          <Ionicons name="create-outline" size={18} color={colors.textSubtle} />
+        </Pressable>
+      ) : null}
       <View style={[styles.footer, rowDir(isRTL)]}>
         <View testID="customer-note-attribution" style={styles.attribution}>
           {details.author && details.author.eventId !== details.updated?.eventId ? (
-            <Text style={[styles.meta, textDir(isRTL)]}>
-              {byline("added", details.author.actor, details.author.at)}
-            </Text>
+            <>
+              <Text style={[styles.meta, textDir(isRTL)]}>{byline("added", details.author.actor)}</Text>
+              {timestamp(details.author.at, isRTL)}
+            </>
           ) : null}
           {details.updated ? (
-            <Text style={[styles.meta, textDir(isRTL)]}>
-              {byline("edited", details.updated.actor, details.updated.at)}
-            </Text>
+            <>
+              <Text style={[styles.meta, textDir(isRTL)]}>{byline("edited", details.updated.actor)}</Text>
+              {timestamp(details.updated.at, isRTL)}
+            </>
           ) : null}
           {!details.author && !details.updated ? (
             <Text style={[styles.meta, textDir(isRTL)]}>{t("customerNote.authorUnavailable")}</Text>
@@ -339,9 +364,9 @@ function NoteHistorySheet(props: {
                   ) : null}
                 </View>
                 <Text style={[styles.meta, textDir(isRTL)]}>
-                  {t("customerNote.by", { name: bidiIsolate(actorName(revision.actor)) })} ·{" "}
-                  {formatTimestamp(revision.at)}
+                  {t("customerNote.by", { name: bidiIsolate(actorName(revision.actor)) })}
                 </Text>
+                {timestamp(revision.at, isRTL)}
                 {revision.note !== null ? (
                   <Text selectable style={[styles.value, textDir(isRTL)]}>
                     {revision.note}
@@ -421,10 +446,10 @@ const styles = StyleSheet.create({
   },
   measure: { position: "absolute", top: 0, left: 0, right: 0, opacity: 0 },
   cleared: { color: colors.textSubtle },
-  more: { marginTop: 6 },
+  hidden: { opacity: 0 },
   link: { fontSize: 12, fontFamily: fonts.sansMedium, color: colors.textSubtle },
   footer: { alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 6 },
-  attribution: { flexGrow: 1, flexBasis: 180, minWidth: 0, gap: 3 },
+  attribution: { flexGrow: 1, flexBasis: 228, flexShrink: 1, minWidth: 0, gap: 3 },
   meta: {
     fontSize: 11,
     lineHeight: sansLineHeight(11, 16),

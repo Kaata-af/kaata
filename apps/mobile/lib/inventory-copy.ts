@@ -1,3 +1,4 @@
+import { editCopy } from "./edit-copy";
 import type { LocaleCode } from "./i18n";
 
 export const inventoryHomeCopy = {
@@ -10,12 +11,11 @@ const labels = {
   photo: ["Product photo", "عکس جنس", "د توکي انځور"],
   camera: ["Camera", "کمره", "کمره"],
   gallery: ["Photos", "عکس‌ها", "انځورونه"],
-  removePhoto: ["Remove photo", "حذف عکس", "انځور لرې کړئ"],
   cancelPhoto: ["Discard new photo", "لغو عکس جدید", "نوی انځور لغوه کړئ"],
   photoConfirm: [
-    "Remove this photo from the product on all devices?",
-    "عکس این جنس از همه دستگاه‌ها حذف شود؟",
-    "د دې توکي انځور له ټولو وسیلو لرې شي؟",
+    "It is deleted on every phone of this Kaata.",
+    "از همهٔ تلفون‌های این کاتا حذف می‌شود.",
+    "د دې کاټې له ټولو ټیلیفونونو ړنګېږي.",
   ],
   photoPending: [
     "Photo waiting to upload",
@@ -89,14 +89,7 @@ const labels = {
   low: ["Low stock", "رو به اتمام", "لږ پاتې"],
   out: ["Out of stock", "تمام شده", "خلاص شوي"],
   below: ["Negative stock", "موجودی منفی", "منفي زېرمه"],
-  archived: ["Archived", "آرشیف‌شده", "آرشیف شوي"],
-  archive: ["Archive product", "آرشیف جنس", "توکی آرشیف کړئ"],
-  restore: ["Restore product", "بازگرداندن جنس", "توکی بېرته راګرځول"],
-  archiveHint: [
-    "This hides the product from new entries. Its stock and history stay in this Kaata.",
-    "جنس از فهرست ثبت جدید پنهان می‌شود. موجودی و سابقهٔ آن در این کاتا باقی می‌ماند.",
-    "دا توکی د نوي ثبت له لېست څخه پټېږي. زېرمه او مخینه یې په دې کاټه کې پاتې کېږي.",
-  ],
+  archived: [editCopy.en.removedList, editCopy.fa.removedList, editCopy.ps.removedList],
   name: ["Product name", "نام جنس", "د توکي نوم"],
   unit: ["Unit", "واحد", "واحد"],
   piece: ["piece", "عدد", "دانه"],
@@ -156,6 +149,17 @@ const labels = {
   ],
   adjust: ["Adjust stock", "تنظیم موجودی", "زېرمه تنظیم کړئ"],
   adjustment: ["Stock adjustment", "تنظیم موجودی", "د زېرمې سمون"],
+  // After the name of the product, for somebody who left its page meanwhile.
+  changeUndone: [
+    "the stock change was undone.",
+    "تغییر موجودی برگردانده شد.",
+    "د زېرمې بدلون بېرته وګرځول شو.",
+  ],
+  changeNotUndone: [
+    "the stock change was not undone.",
+    "تغییر موجودی برگردانده نشد.",
+    "د زېرمې بدلون بېرته ونه ګرځول شو.",
+  ],
   stockIn: ["Stock in", "ورود جنس", "ننوتلي توکي"],
   stockOut: ["Stock out", "خروج جنس", "وتلي توکي"],
   qty: ["Quantity", "مقدار", "اندازه"],

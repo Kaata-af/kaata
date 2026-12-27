@@ -161,6 +161,16 @@ stub("../api", {
 stub("../projection/sweep", { scheduleSweep: () => {} });
 stub("../ledger-events", { emitLedgerApplied: () => {} });
 
+const editScope = {
+  vaultId: "fixture-vault", installId: "fixture-device", accountId: null,
+  membership: "owner", epoch: 1, revision: 1, canEditPerson: true,
+};
+stub("../home-scope", { belongsToOpenKaata: (scope: unknown) => scope === editScope });
+function editTarget(id: string) {
+  const row = fixture.prepare("SELECT id FROM relationships WHERE vault_id=? AND user_b_id=?")
+    .get(editScope.vaultId, id) as { id: string };
+  return { scope: editScope, relationshipId: row.id };
+}
 const db = require("../db") as typeof import("../db");
 const dbTx = require("../db-tx") as typeof import("../db-tx");
 const { normalizePhone } = require("../phone") as typeof import("../phone");
@@ -473,28 +483,27 @@ async function main(): Promise<void> {
   await test("editing contact details preserves an untouched note; explicit blank clears it", async () => {
     const result = await db.createPerson("Synthetic", "Customer", null, "AF", { note: "Original" });
     assert.ok(result.ok);
-    await db.updatePerson(result.id, "New", "Name", null, "AF", { vaultId: "fixture-vault" });
+    assert.ok((await db.updatePerson(result.id, {
+      ...editTarget(result.id), name: { seen: "Synthetic Customer", value: "New Name" },
+    })).ok);
     assert.equal(await getPersonNote("fixture-vault", result.id), "Original");
     assert.equal(count("event_log"), 3);
-    await db.updatePerson(result.id, "New", "Name", null, "AF", {
-      vaultId: "fixture-vault",
-      note: "\n ",
-      expectedNote: "Original",
-    });
+    assert.ok((await db.updatePerson(result.id, {
+      ...editTarget(result.id), note: { seen: "Original", value: "\n " },
+    })).ok);
     assert.equal(await getPersonNote("fixture-vault", result.id), null);
     assert.equal(count("event_log"), 4);
   });
   await test("stale instructions refuse the entire edit rather than overwriting another staff member", async () => {
     const result = await db.createPerson("Synthetic", "Customer", null, "AF", { note: "Latest" });
     assert.ok(result.ok);
-    await assert.rejects(
-      db.updatePerson(result.id, "Stale", "Rename", null, "AF", {
-        vaultId: "fixture-vault",
-        note: "Old draft",
-        expectedNote: "Older note",
-      }),
-      /note changed/,
-    );
+    const changed = await db.updatePerson(result.id, {
+      ...editTarget(result.id),
+      name: { seen: "Synthetic Customer", value: "Stale Rename" },
+      note: { seen: "Older note", value: "Old draft" },
+    });
+    assert.ok(!changed.ok && changed.reason === "conflict");
+    assert.equal(changed.conflicts[0].current, "Latest");
     assert.equal(await getPersonNote("fixture-vault", result.id), "Latest");
     assert.equal(
       (fixture.prepare("SELECT display_name FROM users WHERE id=?").get(result.id) as any)
@@ -507,14 +516,11 @@ async function main(): Promise<void> {
     const result = await db.createPerson("Synthetic", "Customer", null, "AF", { note: "Keep" });
     assert.ok(result.ok);
     failEventType = "person_note_set";
-    await assert.rejects(
-      db.updatePerson(result.id, "Changed", "Name", null, "AF", {
-        vaultId: "fixture-vault",
-        note: "Replace",
-        expectedNote: "Keep",
-      }),
-      (error) => error === appendFailure,
-    );
+    assert.deepEqual(await db.updatePerson(result.id, {
+      ...editTarget(result.id),
+      name: { seen: "Synthetic Customer", value: "Changed Name" },
+      note: { seen: "Keep", value: "Replace" },
+    }), { ok: false, reason: "unavailable" });
     assert.equal(await getPersonNote("fixture-vault", result.id), "Keep");
     assert.equal(
       (fixture.prepare("SELECT display_name FROM users WHERE id=?").get(result.id) as any)

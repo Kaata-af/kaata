@@ -116,7 +116,12 @@ export function AppMetaProvider(props: { currentVersion: string; children: React
       // talks to the new backend. Omitted/null = leave the current setting
       // alone; "" = clear back to env default; any other string = use it.
       if (resp.migrate_to_backend_url != null) {
-        await setAppMeta("backend_url_override", resp.migrate_to_backend_url);
+        const previous = await getAppMeta("backend_url_override");
+        if ((previous ?? "") !== resp.migrate_to_backend_url) {
+          const { invalidateSponsorBackend } = await import("./sponsor-placement");
+          await setAppMeta("backend_url_override", resp.migrate_to_backend_url);
+          invalidateSponsorBackend();
+        }
       }
       // #43 P2 background-mesh kill-switch. Persist to app_meta (JS reads it) AND
       // mirror to native SharedPrefs (KaataBgMeshGate) so the killed-app

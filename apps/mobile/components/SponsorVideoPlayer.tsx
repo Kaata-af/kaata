@@ -22,17 +22,15 @@ import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { ProtectedModal } from "./ProtectedModal";
 import { LoadingIndicator } from "./LoadingIndicator";
 
-function canPlay() {
-  return AppState.currentState === "active" && !getAppLockPrivacy();
-}
-
 /** Only mounted after a tap. Keep the destination available throughout playback,
  * including buffering, connection errors and the end of the clip. */
 export function SponsorVideoPlayer({
   slide,
+  isApproved,
   onClose,
 }: {
   slide: SponsorSlide & { video_url: string };
+  isApproved: () => boolean;
   onClose: () => void;
 }) {
   const primary = usePrimary();
@@ -53,6 +51,10 @@ export function SponsorVideoPlayer({
   const [muted, setMuted] = useState(player.muted);
   const [linkFailed, setLinkFailed] = useState(false);
   const mounted = useRef(true);
+  const approval = useRef(isApproved);
+  approval.current = isApproved;
+  const canPlay = useCallback(() => mounted.current && approval.current() &&
+    AppState.currentState === "active" && !getAppLockPrivacy(), []);
   const opening = useRef(false);
   const request = useRef(0);
   const started = useRef(false);
@@ -76,7 +78,7 @@ export function SponsorVideoPlayer({
       }),
       player.addListener("mutedChange", (event) => setMuted(event.muted)),
       player.addListener("playingChange", ({ isPlaying }) => {
-        if (!isPlaying) return;
+        if (!isPlaying || !mounted.current) return;
         if (!canPlay()) return pause();
         if (!started.current && tracking) {
           started.current = true;
@@ -84,7 +86,7 @@ export function SponsorVideoPlayer({
         }
       }),
       player.addListener("playToEnd", () => {
-        if (started.current && !completed.current && tracking) {
+        if (canPlay() && started.current && !completed.current && tracking) {
           completed.current = true;
           recordSponsorEvent(tracking, "video_complete");
         }
@@ -97,7 +99,7 @@ export function SponsorVideoPlayer({
       listeners.forEach((listener) => listener.remove());
       pause();
     };
-  }, [pause, player, tracking]);
+  }, [pause, player, tracking, canPlay]);
 
   useEffect(() => {
     if (blocked) pause();
@@ -127,7 +129,7 @@ export function SponsorVideoPlayer({
     setLinkFailed(false);
     try {
       await Linking.openURL(destination);
-      if (tracking) recordSponsorEvent(tracking, "click");
+      if (tracking && mounted.current && isApproved()) recordSponsorEvent(tracking, "click");
     } catch {
       if (mounted.current) setLinkFailed(true);
     } finally {
@@ -167,6 +169,7 @@ export function SponsorVideoPlayer({
             accessibilityLabel={t(muted ? "sponsorBanner.unmute" : "sponsorBanner.mute")}
             style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
             onPress={() => {
+              if (!canPlay()) return;
               player.muted = !player.muted;
             }}
           >

@@ -35,13 +35,15 @@ import * as SQLite from "expo-sqlite";
 import type { EntryCreatedEvent, LedgerEvent } from "../events";
 import { getDb } from "../db";
 import { APPLIERS, applyEventMutex } from "./index";
-import { MissingPrereqError } from "./errors";
+import { EntryCurrencyBaselineRequiredError, MissingPrereqError } from "./errors";
 import { isKnownEventType, isUserLedgerEventType } from "../events";
 import type { RoleGateResult } from "./role-gate";
 import { checkRoleForEvent } from "./role-gate";
 import type { QuarantineReason, TombstoneReason } from "../ingest-types";
 import { captureCreditMutationBaseline, requiresCreditAdmission } from "../credit-admission";
 import { isMetal } from "../receipt-method";
+import { entryMoveId, pendingMoveDisplacedByDeletion, revertEntryMove, validEntryMovePair } from "../entry-move-pair";
+import { withIsolatedLedgerWrite } from "../db-tx";
 
 type SQLiteTx = SQLite.SQLiteDatabase;
 
@@ -97,6 +99,11 @@ function classifyApplierThrow(err: unknown): ApplyAlreadyIngestedVerdict {
   // Typed prerequisite signal — the applier KNOWS the referenced row
   // (entry/person to mutate) isn't on disk yet. Authoritative, not
   // message-string-dependent. Cured by a later sweep once the create lands.
+  // An existing entry with an imprecise money clock is visibly stale until
+  // the next baseline pull. Keep it in the retryable, customer-visible set.
+  if (err instanceof EntryCurrencyBaselineRequiredError) {
+    return { kind: "quarantined", reason: "applier_throw" };
+  }
   if (err instanceof MissingPrereqError) {
     return { kind: "quarantined", reason: "missing_prereq" };
   }
@@ -173,7 +180,14 @@ export async function applyAlreadyIngestedEvent(
   event: LedgerEvent,
   peer?: EntryCreatedEvent,
   siblings: EntryCreatedEvent[] = [],
+  moveSource?: LedgerEvent,
+  historical = false,
 ): Promise<ApplyAlreadyIngestedVerdict> {
+  if (entryMoveId(event) || moveSource) {
+    if (!moveSource || peer || siblings.length || !validEntryMovePair(moveSource, event) ||
+      moveSource.server_acked_at == null || event.server_acked_at == null)
+      return { kind: "quarantined", reason: "missing_prereq" };
+  }
   // A correction can reverse two old accounts and post to two new ones.
   // Authorize and project all its signed entries in the same SQLite transaction.
   if (
@@ -206,7 +220,7 @@ export async function applyAlreadyIngestedEvent(
       return { kind: "quarantined", reason: "missing_prereq" };
     }
   }
-  const related = peer ? [peer] : siblings;
+  const related = peer ? [peer] : moveSource ? [moveSource] : siblings;
   if (
     peer &&
     (event.event_type !== "entry_created" ||
@@ -274,9 +288,7 @@ export async function applyAlreadyIngestedEvent(
   // mutex, via the debounce timer), and no caller of this function holds
   // applyEventMutex — the acquisition here stays single-level, so the
   // non-reentrant Mutex cannot deadlock.
-  await applyEventMutex
-    .runExclusive(() =>
-      db.withTransactionAsync(async () => {
+  const write = async (db: SQLiteTx) => {
         // 1. role-gate. Read-only on credentials and role-events.
         const gate = await checkRoleForEvent(db as SQLiteTx, event);
         if (!gate.ok) {
@@ -309,10 +321,45 @@ export async function applyAlreadyIngestedEvent(
         // 2. applier dispatch. Throws roll the sub-txn back; we classify
         // the throw outside the await so the verdict survives the rollback.
         try {
-          for (const other of related)
-            await applier(db as SQLiteTx, other, gate.current_account_id ?? null);
-          await captureCreditMutationBaseline(db, event);
-          await applier(db as SQLiteTx, event, gate.current_account_id ?? null);
+          const displaced = await pendingMoveDisplacedByDeletion(db, moveSource ?? event);
+          if (displaced && historical) throw new MissingPrereqError("Pending local correction");
+          if (displaced) await revertEntryMove(db, displaced.vaultId, displaced.moveId, "entry_move_changed", Date.now());
+          // A restored view can already hold the replacement, including newer
+          // fields and a later tombstone. Keep it while admitting the pair.
+          const existing = moveSource && await db.getFirstAsync(
+            "SELECT 1 FROM entries WHERE vault_id=? AND id=?", event.vault_id, event.target_id,
+          );
+          const original = moveSource && await db.getFirstAsync<{ is_deleted: number }>(
+            "SELECT is_deleted FROM entries WHERE vault_id=? AND id=?", event.vault_id, moveSource.target_id,
+          );
+          if (moveSource && !existing && !original) throw new MissingPrereqError("Missing source tally for correction");
+          if (historical && moveSource && original && !original.is_deleted &&
+              await db.getFirstAsync("SELECT 1 FROM entries WHERE id=? AND updated_at>?",
+                moveSource.target_id, moveSource.hlc.pms))
+            throw new MissingPrereqError("Newer local correction source");
+          const recordAgain = moveSource?.event_type === "entry_deleted" && moveSource.payload.record_again;
+          const ordered = recordAgain ? [event, ...related] : [...related, event];
+          for (const member of ordered) {
+            if ((member === event && existing) || (member === moveSource && (!original || original.is_deleted))) continue;
+            // A snapshot can contain one or all legs of a transfer or
+            // correction. Its fields may already include later edits.
+            if ((historical || peer || siblings.length || (member.event_type === "entry_created" && member.payload.hawala_change_id)) &&
+              member.event_type === "entry_created" && await db.getFirstAsync(
+                "SELECT 1 FROM entries WHERE vault_id=? AND id=?", member.vault_id, member.payload.entry_id,
+              )) continue;
+            if (historical && !moveSource &&
+              (member.event_type === "entry_deleted" || member.event_type === "entry_amended") &&
+              await db.getFirstAsync(
+                "SELECT 1 FROM entries WHERE id=? AND (is_deleted=1 OR updated_at>?)",
+                member.target_id, member.hlc.pms,
+              )) continue;
+            const applyMember = member === moveSource ? APPLIERS.entry_deleted : applier;
+            if (!applyMember) throw new MissingPrereqError("Missing customer move applier");
+            if (member === event) await captureCreditMutationBaseline(db, event);
+            await applyMember(db, member, gate.current_account_id ?? null);
+            if (!moveSource && (member.event_type === "entry_amended" || member.event_type === "entry_deleted"))
+              await (await import("../deleted-tally")).reconcileDeletedTally(db, member);
+          }
         } catch (err) {
           verdict = classifyApplierThrow(err);
           // Re-throw so the txn rolls back — we don't want a half-applied
@@ -327,10 +374,17 @@ export async function applyAlreadyIngestedEvent(
             member.event_id,
           );
           if (marked.changes !== 1) throw new Error("Pending event changed during replay");
+          if (historical) await db.runAsync("DELETE FROM app_meta WHERE key=?", "history_add:" + member.event_id);
+          else if (moveSource) await db.runAsync("DELETE FROM credit_admission_intents WHERE event_id=?", member.event_id);
         }
         verdict = { kind: "applied" };
-      }),
-    )
+  };
+  await applyEventMutex
+    .runExclusive(async () => {
+      const isolated = !!moveSource || !!await pendingMoveDisplacedByDeletion(db, event);
+      if (isolated) await withIsolatedLedgerWrite(write);
+      else await db.withTransactionAsync(() => write(db));
+    })
     .catch((err) => {
       // Filter our sentinel rollback. Any OTHER throw is a SQLite-level
       // failure (e.g., trigger violation, busy) — surface as applier_

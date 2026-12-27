@@ -31,10 +31,17 @@ export { PersonalBackupError, PersonalCloudProviderError };
 export type { PersonalCloudProviderId };
 
 type BackupError = PersonalBackupErrorCode | PersonalCloudProviderError["code"];
+/** A copy the service has confirmed, and the kaatas in it. Copies made before
+ *  3.2.0 don't say which kaatas they hold. */
+type ConfirmedCopy = { at: number; vaults?: string[] };
 export type PersonalCloudStatus = {
   connection: PersonalCloudConnection;
   savedAt?: number;
+  /** Stays while a newer copy is still waiting to upload. */
+  confirmed?: ConfirmedCopy;
   pending?: boolean;
+  /** Changes recorded since the archive was prepared, before the next upload. */
+  changed?: boolean;
   running?: boolean;
   error?: BackupError;
   coverage?: PersonalBackupCoverage;
@@ -182,17 +189,30 @@ async function exclusively<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
+async function backupRevision(db: Awaited<ReturnType<typeof getDb>>): Promise<number> {
+  return (await db.getFirstAsync<{ revision: number }>(
+    `SELECT COALESCE(MAX(rowid), 0) + COALESCE(
+       (SELECT CAST(value AS INTEGER) FROM app_meta WHERE key='book_transactions_changes'), 0
+     ) AS revision FROM event_log`,
+  ))?.revision ?? 0;
+}
+
 export async function readPersonalCloudBackupStatuses(): Promise<
   Partial<Record<PersonalCloudProviderId, PersonalCloudStatus>>
 > {
   const session = await captureCurrentSession();
   const settings = await readSettings(session);
+  const revision = Object.values(settings).some((s) => s?.revision !== undefined)
+    ? await withPersonalBackupSession(session, async () => backupRevision(await getDb()))
+    : undefined;
   const result: Partial<Record<PersonalCloudProviderId, PersonalCloudStatus>> = {};
   for (const id of destinations) {
     const value = settings[id];
     if (value) {
       const { connection, savedAt, pending, error, coverage } = value;
-      result[id] = { connection, savedAt, pending, error, coverage, running: !!(
+      const confirmed = confirmedCopy(value);
+      const changed = value.revision !== undefined && value.revision !== revision;
+      result[id] = { connection, savedAt, confirmed, pending, changed, error, coverage, running: !!(
         running?.session.bindingVersion === session.bindingVersion &&
         running.session.accountId === session.accountId && running.ids.includes(id)
       ) };
@@ -255,6 +275,15 @@ async function requireNetwork(): Promise<void> {
     throw new PersonalCloudProviderError("offline");
 }
 
+function confirmedCopy(settings: Settings): ConfirmedCopy | undefined {
+  return (
+    settings.confirmed ??
+    (settings.savedAt && !settings.pending
+      ? { at: settings.savedAt, vaults: settings.coverage?.vaults }
+      : undefined)
+  );
+}
+
 function elapsed(now: number, then: number | undefined): number {
   return then === undefined || then > now ? Infinity : now - then;
 }
@@ -293,11 +322,7 @@ async function runBackups(force?: PersonalCloudProviderId): Promise<void> {
     const db = await getDb();
     const { install, revision } = await withPersonalBackupSession(session, async () => ({
       install: await getAppMetaInTx(db, "install_id"),
-      revision: (await db.getFirstAsync<{ revision: number }>(
-        `SELECT COALESCE(MAX(rowid), 0) + COALESCE(
-           (SELECT CAST(value AS INTEGER) FROM app_meta WHERE key='book_transactions_changes'), 0
-         ) AS revision FROM event_log`,
-      ))?.revision ?? 0,
+      revision: await backupRevision(db),
     }));
     if (!install) return;
     const target = { scope: scopeFor(session), device: keyFor(`device:${install}`) };
@@ -314,10 +339,16 @@ async function runBackups(force?: PersonalCloudProviderId): Promise<void> {
         setting.pending = copy?.pending === true;
         if (!copy) {
           setting.savedAt = undefined;
+          setting.confirmed = undefined;
           setting.coverage = undefined;
           setting.error = "providerFailed";
         } else {
           setting.error = copy.error;
+          if (!setting.pending)
+            setting.confirmed = {
+              at: setting.savedAt ?? copy.createdAt,
+              vaults: setting.coverage?.vaults,
+            };
         }
       } catch (error) {
         setting.error = errorCode(error);
@@ -341,6 +372,10 @@ async function runBackups(force?: PersonalCloudProviderId): Promise<void> {
           try {
             await withPersonalBackupSession(session, async () => {});
             const copy = await providers[id].upload(setting.connection, target, archive, now);
+            // iCloud keeps the older file until this one has arrived.
+            setting.confirmed = copy.pending
+              ? confirmedCopy(setting)
+              : { at: copy.createdAt, vaults: coverage.vaults };
             setting.savedAt = copy.createdAt;
             setting.pending = copy.pending === true;
             setting.copyId = copy.id;

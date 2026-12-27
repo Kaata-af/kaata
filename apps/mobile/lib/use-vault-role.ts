@@ -16,6 +16,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { getAccountIdSync, getDb, onAccountIdentityChanged } from "./db-tx";
 import { resolveAccountIdCandidates } from "./effective-account";
+import { keepSame } from "./keep-same";
 import { useLedgerRefresh } from "./ledger-events";
 import { invalidateRoleGateCache } from "./projection/role-gate";
 import { readCurrentTallyNoteRole } from "./tally-note-policy";
@@ -24,7 +25,14 @@ import { customRoleAllowsAction, readCachedCustomRole } from "./vault-custom-rol
 
 // Process-local cache. Account resets and applied membership/device events
 // clear it and refresh any mounted role consumers.
-const roleCache = new Map<string, VaultRole>();
+const roleCache = new Map<string, { accountId: string | null; role: VaultRole }>();
+type CustomRole = Awaited<ReturnType<typeof readCachedCustomRole>>;
+const customCache = new Map<string, { accountId: string | null; custom: CustomRole }>();
+/** Never use the hook's optimistic local-owner fallback for a shared write. */
+function peekVaultRole(vaultId: string, accountId: string | null): VaultRole | null {
+  const cached = roleCache.get(vaultId);
+  return !deferredRoleNotifications && cached?.accountId === accountId ? cached.role : null;
+}
 const roleInvalidationListeners = new Set<(vaultId?: string) => void>();
 let deferredRoleNotifications = 0;
 const pendingRoleNotifications = new Set<string | undefined>();
@@ -71,6 +79,9 @@ export async function withDeferredVaultRoleNotifications<T>(work: () => Promise<
 }
 
 export function invalidateVaultRoleCache(vaultId?: string): void {
+  roleReadEpoch++;
+  if (vaultId) customCache.delete(vaultId);
+  else customCache.clear();
   if (vaultId) roleCache.delete(vaultId);
   else roleCache.clear();
   // Phase 8 D-ROLE-ENFORCEMENT-MOBILE: chain through to the projection
@@ -81,6 +92,14 @@ export function invalidateVaultRoleCache(vaultId?: string): void {
   // remote role change applies. Notify its role reads before accepting writes.
   if (deferredRoleNotifications > 0) pendingRoleNotifications.add(vaultId);
   else notifyRoleInvalidated(vaultId);
+}
+
+/** Calls back whenever a role on this phone may have changed. */
+export function onVaultRoleInvalidated(listener: (vaultId?: string) => void): () => void {
+  roleInvalidationListeners.add(listener);
+  return () => {
+    roleInvalidationListeners.delete(listener);
+  };
 }
 
 function useLiveRoleRefresh(
@@ -98,7 +117,8 @@ function useLiveRoleRefresh(
     [reread],
   );
   useEffect(() => {
-    refresh();
+    // Opening a page is a routine look, like coming back to it.
+    refresh(true, true);
     const invalidated = (changedVaultId?: string) => {
       if (!changedVaultId || changedVaultId === vaultId) refresh();
     };
@@ -130,10 +150,13 @@ function useLiveRoleRefresh(
 const LOCAL_OWNER_DEFAULT: VaultRole = "owner";
 
 async function readRoleFromDb(vaultId: string, accountId: string | null): Promise<VaultRole> {
-  return readStableRole(() => readRoleSnapshotFromDb(vaultId, accountId));
+  return readStableRole(
+    () => readRoleSnapshotFromDb(vaultId, accountId),
+    (role) => roleCache.set(vaultId, { accountId, role }),
+  );
 }
 
-async function readStableRole<T>(read: () => Promise<T>): Promise<T> {
+async function readStableRole<T>(read: () => Promise<T>, publish?: (role: T) => void): Promise<T> {
   // A read already awaiting SQLite can overlap an atomic handover on Expo's
   // shared connection. Never publish that intermediate snapshot. Retry after
   // the batch commits or rolls back; no projection mutex nesting is needed.
@@ -141,7 +164,10 @@ async function readStableRole<T>(read: () => Promise<T>): Promise<T> {
     if (roleReadsSettled) await roleReadsSettled;
     const epoch = roleReadEpoch;
     const role = await read();
-    if (deferredRoleNotifications === 0 && epoch === roleReadEpoch) return role;
+    if (deferredRoleNotifications === 0 && epoch === roleReadEpoch) {
+      publish?.(role);
+      return role;
+    }
   }
 }
 
@@ -168,16 +194,19 @@ async function readRoleSnapshotFromDb(
   // Filtering revoked rows out made a member whose vault_member_removed had
   // applied locally (leaveVaultRouted; pull inside the removal window) resolve
   // to zero rows → 'owner', rendering owner affordances for a vault they left.
-  const rows = await db.getAllAsync<{
-    account_id: string;
-    role: VaultRole;
-    revoked_at: number | null;
-  }>(
+  const rows = await db.getAllAsync<MemberRow>(
     `SELECT account_id, role, revoked_at FROM vault_members_mirror
      WHERE vault_id = ? AND account_id IN (${placeholders})`,
     vaultId,
     ...candidates,
   );
+  return roleOf(rows, candidates);
+}
+
+type MemberRow = { account_id: string; role: VaultRole; revoked_at: number | null };
+
+/** My role, from every membership row of one kaata that stands for me. */
+function roleOf(rows: MemberRow[], candidates: string[]): VaultRole {
   if (rows.length === 0) return LOCAL_OWNER_DEFAULT;
   const active = rows.filter((r) => r.revoked_at == null);
   if (active.length === 0) {
@@ -207,11 +236,42 @@ export async function readVaultRole(vaultId: string, accountId: string | null): 
   return readRoleFromDb(vaultId, accountId);
 }
 
+/** The same answer for many kaatas at once, in one query instead of one each. */
+export async function readVaultRoles(
+  vaultIds: readonly string[],
+  accountId: string | null,
+): Promise<Map<string, VaultRole>> {
+  return readStableRole(async () => {
+    const candidates = await resolveAccountIdCandidates(accountId);
+    const rows =
+      vaultIds.length === 0 || candidates.length === 0
+        ? []
+        : await (await getDb()).getAllAsync<MemberRow & { vault_id: string }>(
+            `SELECT vault_id, account_id, role, revoked_at FROM vault_members_mirror
+              WHERE vault_id IN (${vaultIds.map(() => "?").join(",")})
+                AND account_id IN (${candidates.map(() => "?").join(",")})`,
+            ...vaultIds,
+            ...candidates,
+          );
+    return new Map(
+      vaultIds.map((id) => [
+        id,
+        roleOf(
+          rows.filter((row) => row.vault_id === id),
+          candidates,
+        ),
+      ]),
+    );
+  }, (roles) => {
+    for (const [id, role] of roles) roleCache.set(id, { accountId, role });
+  });
+}
+
 // Primer for the cache. auth.ts calls this after seeding vault_members_mirror
 // so the first render of useVaultRole after sign-in returns 'owner' without
 // a SELECT.
 export function primeVaultRoleCache(vaultId: string, role: VaultRole): void {
-  roleCache.set(vaultId, role);
+  roleCache.set(vaultId, { accountId: getAccountIdSync(), role });
 }
 
 /**
@@ -226,7 +286,7 @@ export function primeVaultRoleCache(vaultId: string, role: VaultRole): void {
  * useVaultPermission(...).
  */
 export function useVaultRole(vaultId: string, accountId: string | null): VaultRole {
-  const initial = roleCache.get(vaultId) ?? LOCAL_OWNER_DEFAULT;
+  const initial = peekVaultRole(vaultId, accountId) ?? LOCAL_OWNER_DEFAULT;
   const [role, setRole] = useState<VaultRole>(initial);
   const generation = useRef(0);
 
@@ -240,7 +300,6 @@ export function useVaultRole(vaultId: string, accountId: string | null): VaultRo
     readRoleFromDb(vaultId, accountId)
       .then((r) => {
         if (cancelled || run !== generation.current) return;
-        roleCache.set(vaultId, r);
         setRole(r);
       })
       .catch(() => {
@@ -276,7 +335,10 @@ export function useVaultPermission(
   const reread = useCallback(() => {
     let cancelled = false;
     if (accountId) {
-      void readStableRole(async () => readCachedCustomRole(await getDb(), vaultId, accountId))
+      void readStableRole(
+        async () => readCachedCustomRole(await getDb(), vaultId, accountId),
+        (custom) => customCache.set(vaultId, { accountId, custom }),
+      )
         .then((custom) => {
           if (!cancelled && getAccountIdSync() === accountId) {
             setAllowed({ vaultId, accountId, action, value: customRoleAllowsAction(custom, action) });
@@ -291,11 +353,44 @@ export function useVaultPermission(
   return canPerformAction(role, action) && (role === "owner" || !current || allowed.value);
 }
 
+function readPermissions(vaultId: string, accountId: string | null) {
+  return readStableRole(
+    async () => ({
+      role: await readRoleSnapshotFromDb(vaultId, accountId),
+      custom: await readCachedCustomRole(await getDb(), vaultId, accountId),
+    }),
+    ({ role, custom }) => {
+      roleCache.set(vaultId, { accountId, role });
+      customCache.set(vaultId, { accountId, custom });
+    },
+  );
+}
+
+function allowsAction(role: VaultRole, custom: CustomRole, action: VaultAction): boolean {
+  return canPerformAction(role, action) && (role === "owner" || customRoleAllowsAction(custom, action));
+}
+
+export async function readVaultAction(
+  vaultId: string, accountId: string | null, action: VaultAction,
+): Promise<boolean> {
+  const { role, custom } = await readPermissions(vaultId, accountId);
+  return allowsAction(role, custom, action);
+}
+
+export function peekVaultAction(
+  vaultId: string, accountId: string | null, action: VaultAction,
+): boolean | null {
+  const role = peekVaultRole(vaultId, accountId);
+  if (!role) return null;
+  if (role === "owner" || !canPerformAction(role, action)) return canPerformAction(role, action);
+  const cached = customCache.get(vaultId);
+  return cached?.accountId === accountId ? allowsAction(role, cached.custom, action) : null;
+}
+
 // Shared tallies have additional server checks, including the same custom
 // role restrictions as private tallies.
-function writeCaps(role: VaultRole, custom: Awaited<ReturnType<typeof readCachedCustomRole>>) {
-  const allows = (action: VaultAction) =>
-    canPerformAction(role, action) && (role === "owner" || customRoleAllowsAction(custom, action));
+function writeCaps(role: VaultRole, custom: CustomRole) {
+  const allows = (action: VaultAction) => allowsAction(role, custom, action);
   return {
     canCreate: allows("entry.create"),
     canAmend: allows("entry.amend"),
@@ -312,6 +407,19 @@ function writeCaps(role: VaultRole, custom: Awaited<ReturnType<typeof readCached
 
 const unresolvedCaps = { ...writeCaps("owner", null), canConfigureCredit: false };
 
+// What was read last for this kaata and account. Every change of a role clears it
+// before anybody is told, so an answer from here is never an older right.
+function peekWriteCaps(
+  vaultId: string | null,
+  accountId: string | null,
+): ReturnType<typeof writeCaps> | null {
+  const role = vaultId ? peekVaultRole(vaultId, accountId) : null;
+  if (!vaultId || !role) return null;
+  if (role === "owner") return writeCaps(role, null);
+  const cached = customCache.get(vaultId);
+  return cached?.accountId === accountId ? writeCaps(role, cached.custom) : null;
+}
+
 export function useActiveVaultWriteCaps(vaultId: string | null): ReturnType<typeof writeCaps> & {
   /** True only after the role for this exact vault was read successfully.
    * Consumers offering optional write/phone-book flows can wait for it. */
@@ -324,13 +432,31 @@ export function useActiveVaultWriteCaps(vaultId: string | null): ReturnType<type
     resolvedVaultId: string | null | undefined;
     resolvedAccountId?: string | null;
     presentationVaultId?: string | null;
-  }>({ ...unresolvedCaps, resolvedVaultId: undefined });
+  }>(() => {
+    const accountId = getAccountIdSync();
+    const known = peekWriteCaps(vaultId, accountId);
+    return known
+      ? { ...known, resolvedVaultId: vaultId, resolvedAccountId: accountId }
+      : { ...unresolvedCaps, resolvedVaultId: undefined };
+  });
   const generation = useRef(0);
   const reread = useCallback(
     (invalidate = true, routineRecheck = false) => {
       let cancelled = false;
       const run = ++generation.current;
       const accountId = getAccountIdSync();
+      // Coming back to a page or to the app is no reason to doubt what is known:
+      // the buttons, the badge and the offers on it stay where they are while the
+      // role is read again. A changed role has cleared it, then everything waits.
+      const known = peekWriteCaps(vaultId, accountId);
+      if (known && routineRecheck) {
+        invalidate = false;
+        setCaps((previous) =>
+          previous.resolvedVaultId === vaultId && previous.resolvedAccountId === accountId
+            ? previous
+            : { ...known, resolvedVaultId: vaultId, resolvedAccountId: accountId },
+        );
+      }
       // Fail closed for optional write/phone-book flows throughout the new read,
       // including an in-place downgrade while this screen is continuously open.
       if (invalidate)
@@ -359,17 +485,17 @@ export function useActiveVaultWriteCaps(vaultId: string | null): ReturnType<type
       // A background role event still invalidates permission immediately. The
       // resume listener pays the database read before restoring those controls.
       if (AppState.currentState !== "active") return cancel;
-      readStableRole(async () => ({
-        role: await readRoleSnapshotFromDb(vaultId, accountId),
-        custom: await readCachedCustomRole(await getDb(), vaultId, accountId),
-      }))
+      readPermissions(vaultId, accountId)
         .then(({ role, custom }) => {
           if (current()) {
-            setCaps({
-              ...writeCaps(role, custom),
-              resolvedVaultId: vaultId,
-              resolvedAccountId: accountId,
-            });
+            // The same answer again draws nothing again.
+            setCaps((previous) =>
+              keepSame(previous, {
+                ...writeCaps(role, custom),
+                resolvedVaultId: vaultId,
+                resolvedAccountId: accountId,
+              }),
+            );
           }
         })
         .catch(() => {

@@ -20,6 +20,8 @@ type CloudVaultRow = Omit<CloudVault, "pending"> & {
   /** Something a sync from here can't finish: a file on its way, or a hawala
    *  that only another account may send. */
   onlyHere: number;
+  /** Personal backups hold only the kaatas this account owns. */
+  owned: number;
   archived: number;
 };
 type BackupStatus = {
@@ -36,15 +38,34 @@ export class BackupSyncError extends Error {
   }
 }
 
-/** Where the active Kaata is saved besides this phone. */
+/** What a connected Google Drive or iCloud Drive has of one Kaata. */
+export type PersonalCopy = {
+  id: PersonalCloudProviderId;
+  /** saved: it has a copy from `at`. pending: it has that copy but further changes
+   * still need uploading. waiting: no confirmed copy yet. paused: it
+   *  needs reconnecting. failing: new copies don't get there. */
+  state: "saved" | "pending" | "waiting" | "paused" | "failing";
+  at?: number;
+};
+/** Where the active Kaata is saved besides this phone. Without `copies`, the
+ *  personal backups couldn't be read just now. */
 export type KaataSafety =
-  | { kind: "cloud"; at: number }
-  | { kind: "waiting" }
-  | { kind: "personal"; at: number; destination: PersonalCloudProviderId }
-  | { kind: "personalWaiting" }
-  | { kind: "personalPaused" }
+  | { kind: "cloud"; at: number; copies?: PersonalCopy[] }
+  | { kind: "waiting"; copies?: PersonalCopy[] }
   | { kind: "signedOut" }
-  | { kind: "phone" };
+  | { kind: "phone"; copies: PersonalCopy[] };
+
+/** Bad internet comes and goes. Only a copy this old makes it a problem. */
+const OLD_COPY_MS = 24 * 60 * 60_000;
+const PASSING_ERRORS = new Set<PersonalCloudStatus["error"]>([
+  "offline",
+  "providerFailed",
+  "busy",
+  "sessionChanged",
+  "ownershipUnavailable",
+  "empty",
+  "noOwnedVaults",
+]);
 
 async function cloudVaults(
   session: SessionSnapshot,
@@ -67,14 +88,19 @@ async function cloudVaults(
                        AND m.account_id IN ('',?) AND m.pending IS NOT NULL
                        AND NOT ${unansweredCash}) AS cashPending,
               (EXISTS (SELECT 1 FROM tally_media_outbox m WHERE m.vault_id=v.id
-                       AND m.account_id IN ('',?) AND m.blocked=0)
+                       AND m.account_id IN ('',?))
                OR EXISTS (SELECT 1 FROM hawala_outbox h WHERE h.vault_id=v.id)) AS onlyHere,
+              COALESCE((SELECT m.role='owner' AND m.accepted_at IS NOT NULL AND m.revoked_at IS NULL
+                          FROM vault_members_mirror m JOIN mine a ON a.account_id=m.account_id
+                         WHERE m.vault_id=v.id ORDER BY m.account_id=? DESC LIMIT 1), 1) AS owned,
               (EXISTS (SELECT 1 FROM event_log e WHERE e.vault_id=v.id AND e.server_acked_at IS NULL
                          AND e.tombstone_reason IS NULL)
                OR EXISTS (SELECT 1 FROM tab_links t JOIN tab_outbox o ON o.tab_id=t.tab_id AND o.vault_id=t.vault_id
                            WHERE t.vault_id=v.id)
                OR EXISTS (SELECT 1 FROM tab_links t JOIN tab_failed_ops f ON f.tab_id=t.tab_id AND f.vault_id=t.vault_id
-                           WHERE t.vault_id=v.id)
+                           WHERE t.vault_id=v.id AND json_extract(f.payload,'$._kaata_dismissed') IS NULL
+                             AND (f.op NOT IN ('append','proposal') OR
+                               COALESCE(json_extract(f.payload,'$._local.account_id'),json_extract(f.payload,'$.account_id'))=?))
                OR EXISTS (SELECT 1 FROM customer_credit_limits c WHERE c.vault_id=v.id AND c.sync_pending<>0)
                OR EXISTS (SELECT 1 FROM credit_alert_policies p WHERE p.vault_id=v.id AND p.sync_pending<>0)
                OR EXISTS (SELECT 1 FROM customer_credit_limit_notifications n
@@ -93,6 +119,8 @@ async function cloudVaults(
       session.accountId,
       session.accountId,
       session.accountId,
+      session.accountId,
+      session.accountId,
       only,
       only,
     );
@@ -100,38 +128,88 @@ async function cloudVaults(
     // A successful tally push alone cannot make its backup complete.
     return rows.map((row) => ({
       ...row,
-      pending: row.pending || row.transactionsPending || row.cashPending,
+      pending: row.pending || row.transactionsPending || row.cashPending || row.onlyHere,
     }));
   });
 }
 
-/** Null when it can't be told, so Home says nothing rather than a guess. */
+async function personalStatuses() {
+  const { readPersonalCloudBackupStatuses } = await import("./personal-cloud-backup");
+  return Object.entries(await readPersonalCloudBackupStatuses()) as [
+    PersonalCloudProviderId,
+    PersonalCloudStatus,
+  ][];
+}
+
+function personalCopies(
+  vaultId: string,
+  statuses: Awaited<ReturnType<typeof personalStatuses>>,
+): PersonalCopy[] {
+  const copies: PersonalCopy[] = [];
+  for (const [id, { confirmed, error, pending, changed, coverage }] of statuses) {
+    // A legacy date alone proves nothing about this kaata. A first upload
+    // which explicitly includes it can still be described as waiting.
+    const at = Array.isArray(confirmed?.vaults) && confirmed.vaults.includes(vaultId)
+      && Number.isSafeInteger(confirmed.at) && confirmed.at > 0 ? confirmed.at : undefined;
+    if (!at && (confirmed || coverage?.vaults) &&
+        !(pending && coverage?.vaults?.includes(vaultId))) continue;
+    const failing =
+      error !== undefined &&
+      (!PASSING_ERRORS.has(error) || (at !== undefined && Date.now() - at > OLD_COPY_MS));
+    const state = error === "reconnect" ? "paused" : failing ? "failing"
+      : !at ? "waiting" : pending || changed ? "pending" : "saved";
+    copies.push({ id, state, at });
+  }
+  return copies;
+}
+
+/** Check remembered answers against the committed queues before displaying
+ * them. A crash may leave an old clean cache alongside a committed write.
+ * One local query for all kaatas and one provider snapshot, no network. */
+export async function readSafetyAtBoot(ids: string[]): Promise<Map<string, KaataSafety>> {
+  const result = new Map<string, KaataSafety>();
+  if (!ids.length) return result;
+  const session = await captureCurrentSession();
+  if (!session.jwt && (session.accountId || await getAppMeta("account_id"))) {
+    for (const id of ids) result.set(id, { kind: "signedOut" });
+    return result;
+  }
+  if (session.accountId !== getSessionAccountIdSync()) return result;
+  const statuses = await personalStatuses().catch(() => []);
+  if (!session.accountId) {
+    for (const id of ids) result.set(id, { kind: "phone", copies: personalCopies(id, statuses) });
+  } else {
+    for (const vault of await cloudVaults(session)) {
+      if (!ids.includes(vault.id)) continue;
+      const copies = vault.owned ? personalCopies(vault.id, statuses) : [];
+      result.set(vault.id, cloudAnswer(vault, copies));
+    }
+  }
+  return result;
+}
+
+function cloudAnswer(vault: CloudVaultRow, copies?: PersonalCopy[]): KaataSafety {
+  // Read-only members may never have pushed anything.
+  const at = Math.max(vault.lastPushAt ?? 0, vault.lastPullAt ?? 0);
+  return vault.pending || !at ? { kind: "waiting", copies } : { kind: "cloud", at, copies };
+}
+
+/** Null when it can't be told, so Home doesn't guess. */
 export async function readKaataSafety(vaultId: string): Promise<KaataSafety | null> {
   const session = await captureCurrentSession();
   if (session.jwt && session.accountId) {
     if (session.accountId !== getSessionAccountIdSync()) return null;
     const vault = (await cloudVaults(session, vaultId))[0];
     if (!vault) return null;
-    // Members who only read never send anything. With nothing waiting here,
-    // the last time this phone heard from the server counts just as well.
-    const at = Math.max(vault.lastPushAt ?? 0, vault.lastPullAt ?? 0);
-    return vault.pending || vault.onlyHere || !at ? { kind: "waiting" } : { kind: "cloud", at };
+    // What Kaata Cloud has doesn't depend on being able to read these.
+    const copies = vault.owned ? await personalStatuses().then((s) => personalCopies(vaultId, s)).catch(() => undefined) : [];
+    if (session.accountId !== getSessionAccountIdSync()) return null;
+    return cloudAnswer(vault, copies);
   }
   // Signing out keeps the accounts here, but nothing new leaves this phone. A
   // copy from before the account doesn't change that.
   if (await getAppMeta("account_id")) return { kind: "signedOut" };
-  const { readPersonalCloudBackupStatuses } = await import("./personal-cloud-backup");
-  const personal = Object.entries(await readPersonalCloudBackupStatuses()) as [
-    PersonalCloudProviderId,
-    PersonalCloudStatus,
-  ][];
-  const saved = personal
-    .filter(([, status]) => status.savedAt && !status.pending)
-    .sort(([, a], [, b]) => b.savedAt! - a.savedAt!)[0];
-  if (personal.length && personal.every(([, status]) => status.error === "reconnect"))
-    return { kind: "personalPaused" };
-  if (saved) return { kind: "personal", at: saved[1].savedAt!, destination: saved[0] };
-  return { kind: personal.length ? "personalWaiting" : "phone" };
+  return { kind: "phone", copies: personalCopies(vaultId, await personalStatuses()) };
 }
 
 export async function readBackupStatus(): Promise<BackupStatus> {
@@ -200,6 +278,7 @@ export async function syncBackupNow(): Promise<void> {
   const latest = new Map((await cloudVaults(session)).map((vault) => [vault.id, vault]));
   if (
     failed ||
+    [...latest.values()].some((vault) => vault.pending) ||
     rows.some(({ id }) => {
       const vault = latest.get(id);
       return !vault || vault.pending !== 0 || (vault.lastPushAt ?? 0) < started;

@@ -240,7 +240,8 @@ async function runBackup(): Promise<boolean> {
     for (const f of sqliteSidecars(SCRATCH)) deleteQuietly(f);
 
     dest = await SQLite.openDatabaseAsync(SCRATCH);
-    await SQLite.backupDatabaseAsync({ sourceDatabase: source, destDatabase: dest });
+    const { withFinalizedDeletions } = await import("./deletion-undo");
+    await withFinalizedDeletions(() => SQLite.backupDatabaseAsync({ sourceDatabase: source, destDatabase: dest! }));
 
     // Verify the COPY, not the original: the point is knowing this file is
     // restorable later, when the original may not be. A copy so damaged that

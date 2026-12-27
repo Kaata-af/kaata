@@ -43,20 +43,41 @@ import { ProtectedModal } from "./ProtectedModal";
 import { SearchKeyboardFrame } from "./SearchKeyboardMotion";
 import { ScreenHeader } from "./SettingsScreen";
 import { useSheetMotionPreference } from "./SheetBackdrop";
+import { RecordActions, recordBarButton, type BarButton } from "./RecordActions";
+import { RecordQuestion } from "./RecordQuestion";
 import { SheetSurface } from "./SheetSurface";
-import { billNumber } from "../lib/bill-book";
+import {
+  changeText,
+  StockLine,
+  StockLineDetails,
+  type StockLineActions,
+  type UndoOutcome,
+} from "./StockLine";
+import { queuePendingToast, ToastHost } from "./Toast";
+import { TransactionEditor } from "./TransactionEditor";
+import { captureCurrentSession } from "../lib/auth";
 import { billBookCopy } from "../lib/bill-book-copy";
+import { removeProductQuestion, undoAdjustQuestion } from "../lib/book-questions";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
-import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
+import { getCurrencyLabel } from "../lib/currency";
+import { unarchivePerson } from "../lib/db";
+import { sayDeleted } from "../lib/deletions";
+import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
+import { actionAbout, amountText, editText } from "../lib/edit-text";
 import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { useInventory } from "../lib/inventory";
 import { usePro } from "../lib/pro";
 import { goldCheckoutRoute } from "../lib/gold-checkout-intent";
 import { inventoryCopy, inventoryPreviewCopy } from "../lib/inventory-copy";
-import { inventoryPinsKey, loadInventoryPins, setInventoryPin } from "../lib/inventory-pins";
+import {
+  inventoryPinsKey,
+  loadInventoryPins,
+  peekInventoryPins,
+  setInventoryPin,
+} from "../lib/inventory-pins";
 import { inventoryPreview } from "../lib/inventory-preview";
 import {
   inventoryValues,
@@ -65,8 +86,12 @@ import {
 } from "../lib/inventory-report";
 import { inventoryReportCopy } from "../lib/inventory-report-copy";
 import { outputInventoryReport } from "../lib/inventory-output";
+import { undoInventoryAdjustment } from "../lib/inventory-undo";
 import { sameProductCode } from "../lib/product-barcode";
+import { bringProductBack, sayStockUndo } from "../lib/product-list";
 import { isMetal } from "../lib/receipt-method";
+import type { RecordQuestion as Question } from "../lib/record-view";
+import { seenCurrencies } from "../lib/seen-before";
 import {
   formatQuantity,
   parseQuantity,
@@ -87,6 +112,8 @@ import {
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
 import { formatTransactionAmount, transactionDay, transactionTime } from "../lib/transaction-view";
+import type { BookTransaction } from "../lib/transactions";
+import { useOpenedLines } from "../lib/use-opened-lines";
 
 type Filter = "active" | "low" | "out" | "archived";
 
@@ -284,7 +311,9 @@ function Catalog({
   };
   const active = products.find((p) => p.id === open);
   const pinsKey = inventory?.vaultId ? inventoryPinsKey(account, inventory.vaultId) : null;
-  const [pins, setPins] = useState<ReadonlySet<string> | null>(null);
+  const [pins, setPins] = useState<ReadonlySet<string> | null>(() =>
+    pinsKey ? peekInventoryPins(pinsKey) : null,
+  );
   const [pinBusy, setPinBusy] = useState(false);
   const [pinFailed, setPinFailed] = useState(false);
   const savingPin = useRef(false);
@@ -302,7 +331,9 @@ function Catalog({
     let live = true;
     void loadInventoryPins(pinsKey)
       .then((stored) => {
-        if (live) setPins(stored);
+        const same = (old: ReadonlySet<string> | null) =>
+          old?.size === stored.size && [...stored].every((id) => old.has(id));
+        if (live) setPins((old) => (same(old) ? old : stored));
       })
       .catch(() => {
         if (live) setPins(null);
@@ -503,7 +534,7 @@ function Catalog({
                           ? "—"
                           : formatTransactionAmount(total.valueMinor)) +
                           " " +
-                          total.currency,
+                          getCurrencyLabel(total.currency),
                       )}
                     </Text>
                     {total.incomplete && (
@@ -654,7 +685,7 @@ function Catalog({
                   color={colors.textSubtle}
                 />
                 <Text style={[s.body, dir]}>
-                  {copy.archived} · {groups.archived.length}
+                  {editText("removedList")} · {groups.archived.length}
                 </Text>
               </Pressable>
             </View>
@@ -825,10 +856,30 @@ function ProductDetails({
   const [trade, setTrade] = useState<"purchase" | "sale" | null>(null);
   const [billProduct, setBillProduct] = useState<Product | null>(null);
   const [adjust, setAdjust] = useState(false);
-  const [archive, setArchive] = useState<Product | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [review, setReview] = useState(false);
+  const [transaction, setTransaction] = useState<BookTransaction | null>(null);
+  // Asked about the product or the change as it stood on the page then.
+  const [question, setQuestion] = useState<
+    { asked: Question } & ({ remove: Product } | { undo: Movement }) | null
+  >(null);
+  const [failed, setFailed] = useState("");
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
+  // What one line is doing. The page stays usable: undoing needs the network.
+  const [acting, setActing] = useState<string | null>(null);
+  // `stock` only where the answer was about the stock as it stood then.
+  const [outcomes, setOutcomes] = useState<
+    ReadonlyMap<string, { outcome: UndoOutcome; stock: string | null }>
+  >(new Map());
+  const working = useRef(false);
+  const shown = useRef(true);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
+  const lines = useOpenedLines<Movement>({ scope: product.id });
   const dismiss = () => {
     if (!saving.current) close();
   };
@@ -844,6 +895,24 @@ function ProductDetails({
   );
   const current = useRef(inventory);
   current.current = inventory;
+  const stockNow = () =>
+    JSON.stringify([
+      product.on_hand_milli,
+      history.map(({ kind, id, delta_milli, date, status }) => [kind, id, delta_milli, date, status]),
+    ]);
+  const readStock = useRef(stockNow);
+  readStock.current = stockNow;
+  const aboutStock = [...outcomes.values()].some(({ stock }) => stock !== null);
+  const stock = useMemo(
+    () => (aboutStock ? stockNow() : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [aboutStock, product.on_hand_milli, history],
+  );
+  /** "Not enough left" is true until something is added or taken out. */
+  const outcomeOf = (id: string) => {
+    const last = outcomes.get(id);
+    return last && (last.stock === null || last.stock === stock) ? last.outcome : undefined;
+  };
   const tradable = !product.archived && !stockProblem(product) && hasHistory;
   const canTrade =
     tradable && (!inventory || (inventory.canAccessTransactions && inventory.canCreate));
@@ -860,6 +929,9 @@ function ProductDetails({
     if (!canTrade) setTrade(null);
     if (!canBill) setBillProduct(null);
   }, [canTrade, canBill]);
+  useEffect(() => {
+    if (!hasHistory) setTransaction(null);
+  }, [hasHistory]);
   const openBill = (movement: Movement) => {
     if (
       saving.current ||
@@ -880,28 +952,150 @@ function ProductDetails({
   useEffect(() => {
     if (!manage) {
       setEditor(null);
-      setArchive(null);
+      setQuestion(null);
     }
     if (!manage || product.archived) setAdjust(false);
   }, [manage, product.archived]);
-  const action = product.archived ? copy.restore : copy.archive;
-  const archiveIcon = product.archived ? "refresh-outline" : "archive-outline";
-  const archiveAction = async () => {
-    if (!inventory || !archive || saving.current || !manage) return;
+  const problem = stockProblem(product);
+  const name = bidiIsolate(product.name);
+  const setListed = async (original: Product, listed: boolean) => {
+    const vault = inventory?.vaultId;
+    if (!inventory || !vault || saving.current || !manage) return;
     saving.current = true;
     setBusy(true);
-    setArchive(null);
-    setFailed(false);
+    setFailed("");
     try {
-      await inventory.saveProduct({ ...archive, archived: !archive.archived }, archive);
-      close();
-    } catch {
-      setFailed(true);
+      await inventory.saveProduct({ ...original, archived: !listed }, original);
+      const restored = t("peopleRemoved.restoredToast", { name });
+      if (listed) queuePendingToast(restored, "success");
+      else {
+        close();
+        sayDeleted({
+          text: editText("removed", { name: product.name }),
+          undo: { run: bringProductBack(vault, original.id) },
+          restored,
+        });
+      }
+    } catch (error) {
+      setFailed(
+        (error as { code?: string } | null)?.code === "changed"
+          ? editText("changedSince")
+          : copy.saveFailed,
+      );
     } finally {
       setBusy(false);
       saving.current = false;
     }
   };
+  /** Undoing a change that brought goods in takes them out again, on every day since. */
+  const tooLittle = (m: Movement) =>
+    m.delta_milli > 0 &&
+    (product.on_hand_milli < m.delta_milli ||
+      history.some((row, at) => {
+        const closing = balances[at];
+        return closing != null && row.date >= m.date && closing < m.delta_milli;
+      }));
+  const undo = async (m: Movement) => {
+    const vault = inventory?.vaultId;
+    const record = inventory?.records.find((row) => row.kind === "adjustment" && row.id === m.id);
+    if (!vault || !record || working.current || !manage) return;
+    working.current = true;
+    setActing(m.id);
+    const sayLater = sayStockUndo(vault, product.name);
+    // A refresh may arrive while the server is deciding about the old stock.
+    const requestedStock = readStock.current();
+    let outcome: UndoOutcome;
+    try {
+      const session = await captureCurrentSession();
+      const result = await undoInventoryAdjustment(session, vault, m.id, record.revision);
+      outcome = result.ok || result.reason === "already_undone" ? "done" : result.reason;
+    } catch {
+      outcome = "unavailable";
+    }
+    working.current = false;
+    if (!shown.current) return sayLater(outcome);
+    setActing(null);
+    const seen =
+      outcome === "negative_stock" || outcome === "not_available_yet" ? requestedStock : null;
+    setOutcomes((old) => new Map(old).set(m.id, { outcome, stock: seen }));
+    if (outcome === "pro_required") requestUpgrade();
+  };
+  const leaveFor = (go: () => void) => {
+    if (saving.current) return;
+    close();
+    go();
+  };
+  const lineActions: StockLineActions = {
+    openBill,
+    openTransaction: (m) => {
+      const row = current.current?.book.rows.find((item) => item.id === m.id);
+      if (row && !busy) setTransaction(row);
+    },
+    openTally: ({ personId, currency }, m) =>
+      leaveFor(() =>
+        router.push({ pathname: "/person/[id]", params: { id: personId, entry: m.id, currency } }),
+      ),
+    bringCustomerBack: async (tally, m, read) => {
+      const vault = inventory?.vaultId;
+      if (!vault || working.current || !inventory.isCurrent()) return;
+      working.current = true;
+      setActing(m.id);
+      try {
+        const before = read();
+        if (!before?.removed || before.personId !== tally.personId) {
+          queuePendingToast(editText("changedSince"), "error");
+          return;
+        }
+        await unarchivePerson(tally.personId, vault);
+        // It answers nothing, also where another phone was faster or the link is gone.
+        if (!inventory.isCurrent()) return;
+        const now = read();
+        if (!now || now.personId !== tally.personId) {
+          queuePendingToast(editText("changedSince"), "error");
+        } else if (!now.removed) {
+          const customer = bidiIsolate(now.name);
+          queuePendingToast(t("peopleRemoved.restoredToast", { name: customer }), "success");
+        } else queuePendingToast(t("peopleRemoved.restoreFailed"), "error");
+      } catch {
+        if (inventory.isCurrent()) queuePendingToast(t("peopleRemoved.restoreFailed"), "error");
+      } finally {
+        working.current = false;
+        if (shown.current) setActing(null);
+      }
+    },
+    adjust: () => setAdjust(true),
+    undo: (m) =>
+      setQuestion({
+        asked: undoAdjustQuestion(
+          changeText(m, product.unit),
+          units(product, product.on_hand_milli - m.delta_milli),
+          m.date,
+          m.note,
+        ),
+        undo: m,
+      }),
+    review: () => setReview(true),
+    upgrade: requestUpgrade,
+    signIn: () => leaveFor(() => router.push("/sign-in")),
+  };
+  // The bar. A locked one keeps its words and its place and leads to Gold.
+  const barButton = (label: string, icon: BarButton["icon"], press: () => void): BarButton => ({
+    label,
+    icon: manageLocked ? "lock-closed-outline" : icon,
+    accessibilityLabel: lockedLabel(label, manageLocked) ?? actionAbout(label, product.name),
+    onPress: inventory && manage ? press : requestUpgrade,
+    disabled: busy,
+  });
+  const listButton: BarButton = product.archived
+    ? { ...barButton(editText("bringBack"), "arrow-undo-outline", () => void setListed(product, true)), busy }
+    : {
+        ...barButton(editText("removeFromList"), "archive-outline", () =>
+          setQuestion({ asked: removeProductQuestion(product), remove: product }),
+        ),
+        busy,
+      };
+  const showAdjust = showManage && !product.archived;
+  const onlyLooking = !!inventory && !showManage && !problem && !showTrade;
   const sync = statusText(product.status, inventory?.onlineAccount ?? false);
   const header = (
     <View style={local.stack}>
@@ -939,7 +1133,11 @@ function ProductDetails({
               "  " +
               (value.valueMinor === null
                 ? "—"
-                : ltrIsolate(formatTransactionAmount(value.valueMinor) + " " + value.currency))}
+                : ltrIsolate(
+                    formatTransactionAmount(value.valueMinor) +
+                      " " +
+                      getCurrencyLabel(value.currency),
+                  ))}
           </Text>
         )}
         {!!(product.sku || product.category) && (
@@ -948,64 +1146,29 @@ function ProductDetails({
           </Text>
         )}
       </View>
+      {showTrade && (
+        <View style={[local.actions, rowDir(rtl)]}>
+          {(["purchase", "sale"] as const).map((kind) => {
+            const label = kind === "purchase" ? copy.buy : copy.sell;
+            const icon = kind === "purchase" ? "arrow-down" : "arrow-up";
+            return (
+              <View style={local.action} key={kind}>
+                <Button
+                  label={label}
+                  accessibilityLabel={lockedLabel(label, tradeLocked)}
+                  icon={tradeLocked ? "lock-closed-outline" : icon}
+                  variant={kind === "purchase" ? "secondary" : "primary"}
+                  disabled={busy}
+                  onPress={inventory && canTrade ? () => setTrade(kind) : requestUpgrade}
+                />
+              </View>
+            );
+          })}
+        </View>
+      )}
       <Text style={[s.body, dir]}>{copy.lowLevel + "  " + units(product, product.low_milli)}</Text>
       <PriceLabels product={product} />
-      {!!sync && <Text style={[s.hint, dir, stockProblem(product) && local.red]}>{sync}</Text>}
-      {showManage && (
-        <View style={[local.actions, rowDir(rtl)]}>
-          {!product.archived && (
-            <View style={local.action}>
-              <Button
-                label={copy.adjust}
-                accessibilityLabel={lockedLabel(copy.adjust, manageLocked)}
-                icon={manageLocked ? "lock-closed-outline" : undefined}
-                variant="secondary"
-                disabled={busy}
-                onPress={inventory && manage ? () => setAdjust(true) : requestUpgrade}
-              />
-            </View>
-          )}
-          <View style={local.action}>
-            <Button
-              label={copy.edit}
-              accessibilityLabel={lockedLabel(copy.edit, manageLocked)}
-              icon={manageLocked ? "lock-closed-outline" : undefined}
-              disabled={busy}
-              variant="secondary"
-              onPress={inventory && manage ? () => setEditor(product) : requestUpgrade}
-            />
-          </View>
-        </View>
-      )}
-      {failed && <Text style={[s.warn, dir]}>{copy.saveFailed}</Text>}
-      {(showBill || showManage) && (
-        <View style={[local.actions, rowDir(rtl)]}>
-          {showBill && (
-            <View style={local.action}>
-              <Button
-                variant="muted"
-                label={billBookCopy[getLocale()].create}
-                accessibilityLabel={lockedLabel(billBookCopy[getLocale()].create, tradeLocked)}
-                icon={tradeLocked ? "lock-closed-outline" : "receipt-outline"}
-                disabled={busy}
-                onPress={inventory && canBill ? () => setBillProduct(product) : requestUpgrade}
-              />
-            </View>
-          )}
-          {showManage && (
-            <View style={local.action}>
-              <Button
-                variant="muted"
-                label={action}
-                accessibilityLabel={lockedLabel(action, manageLocked)}
-                disabled={busy}
-                icon={manageLocked ? "lock-closed-outline" : showBill ? undefined : archiveIcon}
-                onPress={inventory && manage ? () => setArchive(product) : requestUpgrade}
-              />
-            </View>
-          )}
-        </View>
-      )}
+      {!!sync && <Text style={[s.hint, dir, problem && local.red]}>{sync}</Text>}
       <View style={[local.historyHeading, rowDir(rtl)]}>
         <Text style={[s.title, dir]}>{copy.history}</Text>
         {hasHistory && (
@@ -1033,7 +1196,7 @@ function ProductDetails({
   );
   return (
     <ProtectedModal
-      sheet={busy ? "locked" : "dismissible"}
+      sheet={busy || question ? "locked" : "dismissible"}
       visible
       animationType={reduced ? "none" : "slide"}
       onRequestClose={dismiss}
@@ -1099,48 +1262,117 @@ function ProductDetails({
             {copy.pinFailed}
           </Text>
         )}
-        <SheetFlatList
-          data={history}
-          keyExtractor={(m) => m.kind + ":" + m.id}
-          ListHeaderComponent={header}
-          contentContainerStyle={s.form}
-          // Pulling down at the top dismisses this sheet. A native refresh
-          // control would compete for that drag; refresh is in the header.
-          ListEmptyComponent={
-            <Text style={[s.hint, dir]}>{copy.opening + "  " + units(product, 0)}</Text>
-          }
-          renderItem={({ item, index }) => (
-            <MovementRow
-              movement={item}
-              closing={balances[index]}
-              product={product}
-              online={inventory?.onlineAccount ?? false}
-              openBill={
-                item.bill && inventory?.canAccessTransactions && !busy
-                  ? () => openBill(item)
-                  : undefined
-              }
-            />
-          )}
-        />
-        {showTrade && (
-          <View style={[s.footer, rowDir(rtl), local.actions]}>
-            {(["purchase", "sale"] as const).map((kind) => {
-              const label = kind === "purchase" ? copy.buy : copy.sell;
-              const icon = kind === "purchase" ? "arrow-down" : "arrow-up";
+        <View style={s.grow}>
+          <SheetFlatList
+            {...lines.scroll}
+            ref={lines.list}
+            style={s.grow}
+            data={history}
+            keyExtractor={(m) => m.kind + ":" + m.id}
+            ListHeaderComponent={header}
+            contentContainerStyle={s.form}
+            // Pulling down at the top dismisses this sheet. A native refresh
+            // control would compete for that drag; refresh is in the header.
+            ListEmptyComponent={
+              <Text style={[s.hint, dir]}>{copy.opening + "  " + units(product, 0)}</Text>
+            }
+            renderItem={({ item, index }) => {
+              const key = item.kind + ":" + item.id;
+              const open = !!inventory && lines.opened.has(key);
               return (
-                <View style={local.action} key={kind}>
-                  <Button
-                    label={label}
-                    accessibilityLabel={lockedLabel(label, tradeLocked)}
-                    icon={tradeLocked ? "lock-closed-outline" : icon}
-                    variant={kind === "purchase" ? "secondary" : "primary"}
-                    disabled={busy}
-                    onPress={inventory && canTrade ? () => setTrade(kind) : requestUpgrade}
-                  />
-                </View>
+                <StockLine
+                  movement={item}
+                  closing={balances[index]}
+                  product={product}
+                  status={statusText(item.status, inventory?.onlineAccount ?? false)}
+                  opens={!!inventory}
+                  open={open}
+                  onPress={() => lines.toggle(key)}
+                  onShown={(line) => lines.shown(key, index, line)}
+                  details={
+                    open && inventory ? (
+                      <StockLineDetails
+                        movement={item}
+                        product={product}
+                        inventory={inventory}
+                        short={tooLittle(item)}
+                        outcome={outcomeOf(item.id)}
+                        busy={acting === item.id}
+                        disabled={busy || !!acting}
+                        manage={inventory.canManage}
+                        manageLocked={manageLocked}
+                        upgradeLabel={inventoryPreviewCopy[getLocale()].upgrade}
+                        actions={lineActions}
+                        isScrolling={lines.isScrolling}
+                      />
+                    ) : null
+                  }
+                />
               );
-            })}
+            }}
+          />
+          {/* A message of the page behind would lie under this sheet. */}
+          <ToastHost bottom={space.md} />
+        </View>
+        {(showManage || showBill || problem || onlyLooking) && (
+          <View style={local.footer} testID="product-footer">
+            {!!failed && (
+              <Text accessibilityLiveRegion="polite" style={[s.warn, dir]}>
+                {failed}
+              </Text>
+            )}
+            {onlyLooking && (
+              <Text style={[s.hint, dir]}>
+                {editText("whyView", { owner: editText("ownerWord") })}
+              </Text>
+            )}
+            {problem && inventory?.canManage && (
+              <Button
+                variant="secondary"
+                label={copy.review}
+                icon="alert-circle-outline"
+                fullWidth
+                onPress={() => setReview(true)}
+              />
+            )}
+            {(showAdjust || showBill) && (
+              <View style={[local.actions, rowDir(rtl)]}>
+                {showAdjust && (
+                  <View style={local.action}>
+                    <Button
+                      label={copy.adjust}
+                      accessibilityLabel={lockedLabel(copy.adjust, manageLocked)}
+                      icon={manageLocked ? "lock-closed-outline" : "swap-vertical-outline"}
+                      variant="secondary"
+                      disabled={busy}
+                      onPress={inventory && manage ? () => setAdjust(true) : requestUpgrade}
+                    />
+                  </View>
+                )}
+                {showBill && (
+                  <View style={local.action}>
+                    <Button
+                      variant="secondary"
+                      label={billBookCopy[getLocale()].create}
+                      accessibilityLabel={lockedLabel(billBookCopy[getLocale()].create, tradeLocked)}
+                      icon={tradeLocked ? "lock-closed-outline" : "receipt-outline"}
+                      disabled={busy}
+                      onPress={
+                        inventory && canBill ? () => setBillProduct(product) : requestUpgrade
+                      }
+                    />
+                  </View>
+                )}
+              </View>
+            )}
+            {showManage && (
+              <RecordActions
+                testID="product-actions"
+                place="inside"
+                start={barButton(editText("edit"), "create-outline", () => setEditor(product))}
+                end={listButton}
+              />
+            )}
           </View>
         )}
         {trade && canTrade && inventory && (
@@ -1171,17 +1403,43 @@ function ProductDetails({
         {inventory && manage && !product.archived && adjust && (
           <Adjust inventory={inventory} product={product} close={() => setAdjust(false)} />
         )}
-        {inventory && (
-          <ConfirmDialog
-            visible={manage && !!archive}
-            title={action}
-            description={product.archived ? product.name : copy.archiveHint}
-            confirmLabel={action}
-            destructive={!product.archived}
-            onCancel={() => setArchive(null)}
-            onConfirm={archiveAction}
+        {inventory && transaction && (
+          <TransactionEditor
+            book={{
+              ...inventory.book,
+              // The line leaves the stock history, so a message says that it worked.
+              remove: async (row: BookTransaction) => {
+                const id = await inventory.book.remove(row);
+                const amount = amountText(row.amount_minor, row.currency);
+                sayDeleted({ text: editText("deleted", { amount }) });
+                return id;
+              },
+            }}
+            original={transaction}
+            currency={transaction.currency}
+            enabled={
+              (inventory.vaultId && seenCurrencies(inventory.vaultId)) || [transaction.currency]
+            }
+            close={() => setTransaction(null)}
           />
         )}
+        {inventory && review && (
+          <Review
+            inventory={inventory}
+            rows={inventory.records.filter(stockProblem)}
+            close={() => setReview(false)}
+          />
+        )}
+        <RecordQuestion
+          question={question?.asked ?? null}
+          onKeep={() => setQuestion(null)}
+          onConfirm={() => {
+            setQuestion(null);
+            if (!question) return;
+            if ("remove" in question) void setListed(question.remove, false);
+            else void undo(question.undo);
+          }}
+        />
         {children}
       </SheetSurface>
     </ProtectedModal>
@@ -1192,86 +1450,14 @@ function PriceLabels({ product }: { product: Extract<InventoryRecord, { kind: "p
   const dir = textDir(useIsRTL());
   const copy = inventoryCopy[getLocale()];
   const label = (value: number) =>
-    value ? ltrIsolate(formatTransactionAmount(value) + " " + product.currency) : "—";
+    value
+      ? ltrIsolate(formatTransactionAmount(value) + " " + getCurrencyLabel(product.currency))
+      : "—";
   return (
     <>
       <Text style={[s.body, dir]}>{copy.salePrice + "  " + label(product.price_minor)}</Text>
       <Text style={[s.body, dir]}>{copy.costPrice + "  " + label(product.cost_minor)}</Text>
     </>
-  );
-}
-
-function MovementRow({
-  movement: m,
-  closing,
-  product,
-  online,
-  openBill,
-}: {
-  movement: Movement;
-  closing?: number | null;
-  product: Product;
-  online: boolean;
-  openBill?: () => void;
-}) {
-  const copy = inventoryCopy[getLocale()],
-    tx = transactionCopy[getLocale()];
-  const rtl = useIsRTL(),
-    dir = textDir(rtl);
-  const desc = m.kind === "sale" || m.kind === "purchase" ? tx[m.kind] : copy[m.kind];
-  const incoming = m.delta_milli > 0;
-  const status = statusText(m.status, online);
-  const content = (
-    <View style={[s.row, rowDir(rtl)]}>
-      <Ionicons
-        name={incoming ? "arrow-down-circle-outline" : "arrow-up-circle-outline"}
-        size={22}
-        color={incoming ? colors.collectText : colors.payText}
-      />
-      <View style={s.grow}>
-        <Text style={[s.title, dir]}>
-          {openBill
-            ? billBookCopy[getLocale()].bill +
-              " " +
-              ltrIsolate("#" + (m.billNumber ?? billNumber(m.id)))
-            : desc}
-        </Text>
-        {m.date !== "" && <Text style={[s.hint, dir]}>{formatDate(transactionTime(m.date))}</Text>}
-        {m.unit_minor != null && m.currency && (
-          <Text style={[s.hint, dir]}>
-            {copy.price +
-              "  " +
-              ltrIsolate(formatTransactionAmount(m.unit_minor) + " " + m.currency)}
-          </Text>
-        )}
-        {closing != null && (
-          <Text style={[s.hint, dir]}>{copy.dayEnd + "  " + units(product, closing)}</Text>
-        )}
-        {!!m.note && <Text style={[s.body, dir]}>{m.note}</Text>}
-        {!!status && <Text style={[s.hint, dir]}>{status}</Text>}
-      </View>
-      <Text style={[s.title, local.delta, textDir(!rtl), incoming ? local.green : local.red]}>
-        {ltrIsolate((incoming ? "+" : "") + formatQuantity(m.delta_milli)) + " " + product.unit}
-      </Text>
-      {openBill && (
-        <Ionicons
-          name={rtl ? "chevron-back" : "chevron-forward"}
-          size={17}
-          color={colors.textSubtle}
-        />
-      )}
-    </View>
-  );
-  return openBill ? (
-    <Pressable
-      accessibilityRole="button"
-      onPress={openBill}
-      style={({ pressed }) => pressed && s.pressed}
-    >
-      {content}
-    </Pressable>
-  ) : (
-    content
   );
 }
 
@@ -1578,7 +1764,7 @@ function RecordInfo({ row, inventory }: { row: InventoryRecord; inventory: Inven
     return (
       <>
         <Text style={[s.title, dir]}>
-          {[row.name, row.sku, row.category, row.archived ? copy.archived : null]
+          {[row.name, row.sku, row.category, row.archived ? editText("removedList") : null]
             .filter(Boolean)
             .join(" · ")}
         </Text>
@@ -1712,9 +1898,15 @@ const local = StyleSheet.create({
   count: { ...typography.caption, color: colors.textSubtle },
   center: { textAlign: "center" },
   archived: { minHeight: TOUCH_MIN, alignItems: "center", gap: space.sm },
-  delta: { maxWidth: "43%" },
-  green: { color: colors.collectText },
   red: { color: colors.payText },
+  footer: {
+    paddingHorizontal: space.xl,
+    paddingVertical: 10,
+    gap: space.sm,
+    backgroundColor: colors.bgDefault,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderSubtle,
+  },
   actions: { gap: space.sm, flexWrap: "wrap" },
   action: { flex: 1, minWidth: 125 },
   reviews: { padding: space.lg, gap: space.lg },

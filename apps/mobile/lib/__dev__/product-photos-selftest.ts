@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { inventoryCopy } from "../inventory-copy";
 import type { MediaDraft, MediaItem, MediaTarget } from "../tally-media";
+import { editWords } from "./edit-words-fixture";
 import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
 const photo = (id: string, entry_id = "tea"): MediaItem => ({
@@ -271,6 +272,7 @@ function screen(mode: "editor" | "list" | "detail", id?: string, files?: Map<str
     ...shared,
     "../lib/auth": f.auth,
     "../lib/db-tx": { getSessionAccountIdSync: () => f.access.account },
+    "../lib/edit-text": editWords("en"),
     "../lib/inventory-copy": { inventoryCopy },
     "../lib/product-photos": f.lookup,
     "../lib/tally-media": {
@@ -533,13 +535,20 @@ async function editor() {
   e.render();
   assert.equal(e.find("Preview")?.uri, saved, "Discarding a draft preserves the saved photo");
   assert.deepEqual(e.removed, []);
-  e.action(inventoryCopy.en.removePhoto).onPress();
+  const { editText: words } = editWords("en");
+  e.action(words("delete")).onPress();
   e.render();
   assert.equal(e.find("Dialog")?.visible, true);
+  assert.equal(e.find("Dialog")!.title, words("askDeletePhoto"));
+  assert.equal(e.find("Dialog")!.description, inventoryCopy.en.photoConfirm);
+  assert.deepEqual(
+    [e.find("Dialog")!.cancelLabel, e.find("Dialog")!.confirmLabel],
+    [words("keep"), words("delete")],
+  );
   e.find("Dialog")!.onCancel();
   e.render();
   assert.deepEqual(e.removed, []);
-  e.action(inventoryCopy.en.removePhoto).onPress();
+  e.action(words("delete")).onPress();
   e.render();
   e.media.queryTallyMedia = async () => ({ attachments: [] });
   e.find("Dialog")!.onConfirm();

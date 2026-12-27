@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
 import { getSessionAccountIdSync, onAccountIdentityChanged } from "../lib/db-tx";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
+import { editText } from "../lib/edit-text";
 import { t } from "../lib/i18n";
 import {
   mediaTargetKey,
@@ -49,29 +50,34 @@ export function useBillAttachments(vault: string, id?: string) {
     setValue(files.current);
   }
   const filePicker = useMediaFilePicker({ drafts, onChange, onBusyChange: setBusy }, key);
+  const saved = useBillFiles(vault, id);
   return {
-    vault,
-    id,
     key,
     busy,
     setBusy,
     drafts,
     onChange,
     filePicker,
+    saved,
+    /** Photos, voice notes and files of the saved bill, as far as they are known. */
+    savedCount: saved.count,
   };
 }
 
-function useSaved(vault: string, id?: string) {
+/** The files of a saved bill. */
+export function useBillFiles(vault: string, id?: string) {
   const target = id ? { scope: "bill" as const, entry_id: id } : null;
   const { catalog, reload } = useMediaCatalog(target ? vault : null, target ? [target] : []);
   const access = target ? catalog?.get(mediaTargetKey(target)) : undefined;
-  return { vault, target, access, reload, loading: !!target && !catalog };
+  const count = access?.items.length ?? 0;
+  return { vault, target, access, reload, count, loading: !!target && !catalog };
 }
 
+type Files = ReturnType<typeof useBillFiles>;
 type Editor = ReturnType<typeof useBillAttachments>;
 
 export function BillAttachments({ media, disabled }: { media: Editor; disabled: boolean }) {
-  const saved = useSaved(media.vault, media.id);
+  const { saved } = media;
   const items = saved.access?.items ?? [];
   const imageCount = items.filter((item) => item.kind === "image").length;
   const voiceCount = items.filter((item) => item.kind === "voice").length;
@@ -98,9 +104,14 @@ export function BillAttachments({ media, disabled }: { media: Editor; disabled: 
   );
 }
 
-export function BillAttachmentList({ vault, id }: { vault: string; id: string }) {
-  const saved = useSaved(vault, id);
-  return <Saved key={vault + id} saved={saved} />;
+/** The last thing on a receipt, with its line kept free: what arrives late moves
+ *  nothing. */
+export function BillAttachmentList({ files }: { files: Files }) {
+  return (
+    <View style={s.late}>
+      <Saved key={files.target?.entry_id} saved={files} />
+    </View>
+  );
 }
 
 // Query only metadata when opening a receipt. A tap expands the files and
@@ -111,7 +122,7 @@ function Saved({
   editor,
   disabled,
 }: {
-  saved: ReturnType<typeof useSaved>;
+  saved: Files;
   editor?: Editor;
   disabled?: boolean;
 }) {
@@ -121,6 +132,7 @@ function Saved({
   const [failed, setFailed] = useState(false);
   const [working, setWorking] = useState(false);
   const [remove, setRemove] = useState<MediaItem>();
+  const word = copy("Attachments", "پیوست‌ها", "ضمیمې");
   const active = useRef(true);
   useEffect(() => {
     active.current = true;
@@ -129,8 +141,14 @@ function Saved({
     };
   }, []);
   if (!target) return null;
-  if (saved.loading) return <LoadingIndicator color={colors.textSubtle} />;
-  if (!access?.items.length) return null;
+  if (!access?.items.length)
+    // The form keeps the line, so the fields under it stay where they are.
+    return editor ? (
+      <View style={[s.row, rowDir(rtl)]}>
+        <Ionicons name="attach" color={colors.textSubtle} size={20} />
+        <Text style={[s.label, s.none, textDir(rtl)]}>{word}</Text>
+      </View>
+    ) : null;
   const local = access.items.some((item) => !!item.local);
   const blocked = access.items.some((item) => item.local === "blocked");
   const busy = disabled || working || editor?.busy;
@@ -151,7 +169,7 @@ function Saved({
       }
     }
   }
-  const label = copy("Attachments", "پیوست‌ها", "ضمیمې") + " · " + access.items.length;
+  const label = word + " · " + access.items.length;
   return (
     <View style={s.group}>
       <Pressable
@@ -177,14 +195,14 @@ function Saved({
         <Text style={[s.hint, textDir(rtl)]}>
           {blocked
             ? copy(
-                "Some files couldn’t upload.",
-                "برخی فایل‌ها بارگذاری نشدند.",
-                "ځینې فایلونه پورته نه شول.",
+                "Some files were not sent.",
+                "بعضی فایل‌ها فرستاده نشد.",
+                "ځینې فایلونه ونه لېږل شول.",
               )
             : copy(
-                "Files saved on this phone are waiting to upload.",
-                "فایل‌های ذخیره‌شده در این تلفن منتظر بارگذاری هستند.",
-                "په دې موبایل کې خوندي شوي فایلونه پورته کېدو ته منتظر دي.",
+                "The files are saved on this phone and not sent yet.",
+                "فایل‌ها در این تلفون ذخیره است و هنوز فرستاده نشده است.",
+                "فایلونه په دې ټیلیفون کې خوندي دي او لا نه دي لېږل شوي.",
               )}
         </Text>
       )}
@@ -203,8 +221,8 @@ function Saved({
         <Text accessibilityRole="alert" style={[s.hint, textDir(rtl)]}>
           {copy(
             "Check your connection and try again.",
-            "اتصال خود را بررسی کنید و دوباره تلاش کنید.",
-            "خپله اړیکه وګورئ او بیا هڅه وکړئ.",
+            "انترنت خود را ببینید و دوباره امتحان کنید.",
+            "خپل انټرنېټ وګورئ او بیا هڅه وکړئ.",
           )}
         </Text>
       )}
@@ -220,13 +238,18 @@ function Saved({
         <ConfirmDialog
           visible
           destructive
-          title={copy("Remove attachment?", "پیوست حذف شود؟", "ضمیمه لرې کړئ؟")}
+          title={
+            remove.kind === "image"
+              ? editText("askDeletePhoto")
+              : copy("Delete this file?", "این فایل حذف شود؟", "دا فایل ړنګ شي؟")
+          }
           description={copy(
-            "This immediately removes the file for everyone with access to the bill.",
-            "این فایل فوراً برای همه از بیل حذف می‌شود.",
-            "فایل سمدستي د ټولو لپاره له بل څخه لرې کېږي.",
+            "It is gone at once for everyone who can open this bill.",
+            "فوراً برای همه از این بل حذف می‌شود.",
+            "سمدستي د ټولو لپاره له دې بېل څخه ړنګېږي.",
           )}
-          confirmLabel={t("common.remove")}
+          confirmLabel={editText("delete")}
+          cancelLabel={editText("keep")}
           onCancel={() => setRemove(undefined)}
           onConfirm={() => {
             setRemove(undefined);
@@ -242,5 +265,7 @@ const s = StyleSheet.create({
   group: { gap: space.sm },
   row: { minHeight: TOUCH_MIN, alignItems: "center", gap: space.sm },
   label: { ...typography.label, color: colors.textDefault, flex: 1 },
+  none: { color: colors.textSubtle },
+  late: { minHeight: TOUCH_MIN },
   hint: { ...typography.bodySm, color: colors.textSubtle },
 });

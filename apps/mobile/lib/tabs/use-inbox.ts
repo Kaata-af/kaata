@@ -1,9 +1,10 @@
 import { useCallback, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { useFocusEffect } from "expo-router";
-import { getSessionAccountIdSync } from "../db-tx";
+import { getAppMetaSync, getSessionAccountIdSync } from "../db-tx";
 import { getAppMeta, setAppMeta } from "../db";
 import { getLocale } from "../i18n";
+import { keepSame } from "../keep-same";
 import { onNotificationInboxChanged, isRequestedConnectionNotice } from "../notification-events";
 import { fetchInbox, type InboxPage } from "./api";
 import { onTabApplied } from "./events";
@@ -113,13 +114,32 @@ onInboxReadsApplied((specs, source) => {
   }).catch(() => undefined);
 });
 
+/** What this phone last showed, for the first frame. */
+function storedInbox(account: string | null, locale: string): InboxPage {
+  if (account)
+    try {
+      const stored =
+        getAppMetaSync(cacheKey(account, locale)) ??
+        getAppMetaSync("notification_inbox:" + account + ":" + locale);
+      const page = stored ? (JSON.parse(stored) as InboxPage) : null;
+      if (page && Array.isArray(page.items)) return page;
+    } catch {
+      /* A broken cache never blocks a fresh read. */
+    }
+  return empty();
+}
+
 /** Server history survives dismissed pushes, reinstalls and permission denial.
  * The first page is cached per ACCOUNT + locale, never across sign-ins. */
 export function useInbox() {
-  const [page, setPage] = useState<InboxPage>(empty);
+  const locale = getLocale();
+  const account = getSessionAccountIdSync();
+  const [page, setPage] = useState<InboxPage>(() => storedInbox(account, locale));
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
-  const owner = useRef<string | null>(null);
+  const owner = useRef<string | null>(account);
+  // Whose page is on screen, and in which language.
+  const shown = useRef(`${account ?? ""}:${locale}`);
   const generation = useRef(0);
   const busy = useRef(false);
   const refreshPending = useRef(false);
@@ -128,11 +148,10 @@ export function useInbox() {
   // Every state write goes through `commit` so the two never disagree.
   const latest = useRef<InboxPage>(page);
   const commit = useCallback((next: InboxPage) => {
-    latest.current = next;
-    setPage(next);
+    // The same answer again is no news for Home.
+    latest.current = keepSame(latest.current, next);
+    setPage(latest.current);
   }, []);
-  const locale = getLocale();
-  const account = getSessionAccountIdSync();
   const isCurrent = () =>
     !!account && owner.current === account && getSessionAccountIdSync() === account;
   const reload = useCallback(
@@ -140,6 +159,7 @@ export function useInbox() {
       const who = getSessionAccountIdSync();
       if (owner.current !== who) {
         owner.current = who;
+        shown.current = `${who ?? ""}:${locale}`;
         commit(empty());
       }
       if (!who) return;
@@ -208,7 +228,13 @@ export function useInbox() {
       busy.current = false;
       refreshPending.current = false;
       owner.current = account;
-      commit(empty());
+      // Only another account or language starts over. Otherwise what is shown stays
+      // until the stored page and the server have answered.
+      const wanted = `${account ?? ""}:${locale}`;
+      if (shown.current !== wanted) {
+        shown.current = wanted;
+        commit(storedInbox(account, locale));
+      }
       setLoading(false);
       setFailed(false);
       void (async () => {

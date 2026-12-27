@@ -5,13 +5,14 @@ import { memo, useRef } from "react";
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { colors } from "../lib/colors";
 import { getCurrentCurrencyCode, getCurrencyLabel } from "../lib/currency";
-import { rowDir, textDir, useIsRTL } from "../lib/direction";
+import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { customerReference } from "../lib/customer-reference";
 import { fonts } from "../lib/fonts";
 import { formatAmount, formatRelative } from "../lib/format";
 import { t } from "../lib/i18n";
 import { icon } from "../lib/tokens";
 import type { PersonWithBalance } from "../lib/types";
+import { MetalMark } from "./MetalMark";
 import { SelectionMark } from "./SelectionMark";
 import { PublicPersonAvatar } from "./PublicPersonAvatar";
 import { personCurrencyRows } from "../lib/multi-currency-view";
@@ -28,7 +29,22 @@ import { isSettledCustomer } from "../lib/settled-customers";
 // handlers — home can show hundreds of customers, and without the memo a
 // toast push (which re-renders the whole screen twice via the toast context)
 // re-rendered hundreds of rows on low-end devices.
+export function PendingPersonRow({ name }: { name: string }) {
+  const rtl = useIsRTL();
+  return (
+    <View style={[styles.row, rowDir(rtl)]}>
+      <View style={styles.left}>
+        <Text numberOfLines={1} style={[styles.name, textDir(rtl)]}>
+          {name}
+        </Text>
+        <Text style={styles.sub}> </Text>
+      </View>
+    </View>
+  );
+}
+
 export const PersonRow = memo(function PersonRow(props: {
+  amountsKnown?: boolean;
   person: PersonWithBalance;
   onPress: (person: PersonWithBalance) => void;
   onLongPress?: (person: PersonWithBalance) => void;
@@ -44,6 +60,8 @@ export const PersonRow = memo(function PersonRow(props: {
   selecting?: boolean;
   selected?: boolean;
   disabled?: boolean;
+  /** The time of the last tally in words. The list knows when it was read. */
+  when?: string;
 }) {
   const isRTL = useIsRTL();
   const { fontScale } = useWindowDimensions();
@@ -63,7 +81,7 @@ export const PersonRow = memo(function PersonRow(props: {
     ? customerReference(person)
     : !person.last_entry_at
       ? t("person.row.noEntries")
-      : formatRelative(person.last_entry_at);
+      : (props.when ?? formatRelative(person.last_entry_at));
   // Mutual tab (docs/mutual-tab-design.md §4.4): tallies the OTHER party
   // added that this side has not reviewed lead the subtitle. On the sub line,
   // never in the amount column — that column is baseline-aligned between the
@@ -194,7 +212,7 @@ export const PersonRow = memo(function PersonRow(props: {
           style={[styles.sub, textDir(isRTL)]}
           numberOfLines={largeText ? undefined : props.showReference ? 2 : 1}
         >
-          {props.isFriend
+          {props.amountsKnown === false ? " " : props.isFriend
             ? `${t("peopleSearch.friend")} · ${subtitle}`
             : props.onKaata
               ? `${t("peopleSearch.onKaata")} · ${subtitle}`
@@ -207,7 +225,15 @@ export const PersonRow = memo(function PersonRow(props: {
           largeText && styles.largeTextBalances,
         ]}
       >
-        {settled ? (
+        {props.amountsKnown === false ? (
+          <View accessible={false} importantForAccessibility="no-hide-descendants">
+            {Array.from({ length: Math.max(1,balances.length) }, (_, index) => (
+              <View key={index} style={[styles.right, balances.length > 0 && { marginTop: 3 }]}>
+                <Text style={styles.amount}> </Text>
+              </View>
+            ))}
+          </View>
+        ) : settled ? (
           <Ionicons
             name="checkmark"
             size={icon.row}
@@ -263,12 +289,14 @@ export const PersonRow = memo(function PersonRow(props: {
                           : "−"
                         : "") + value}
                 </Text>
-                <Text style={styles.afn}>{getCurrencyLabel(code)}</Text>
+                {/* On a small phone a long amount needs the room for the name. */}
+                {value.length < 9 ? <MetalMark code={code} /> : null}
+                <Text style={styles.afn}>{ltrIsolate(getCurrencyLabel(code))}</Text>
               </View>
             );
           })
         )}
-        <CreditStatusBadge status={props.creditStatus ?? "none"} />
+        <CreditStatusBadge status={props.amountsKnown === false ? "none" : props.creditStatus ?? "none"} />
       </View>
     </Pressable>
   );

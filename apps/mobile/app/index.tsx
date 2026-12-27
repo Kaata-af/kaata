@@ -66,13 +66,15 @@ import {
   useNotificationInbox,
 } from "../components/NotificationInbox";
 import { useNotificationDropdown } from "../components/NotificationDropdown";
+import { KeptTab } from "../components/KeptTab";
 import { LoadingIndicator } from "../components/LoadingIndicator";
 import { LoadingSkeleton } from "../components/LoadingSkeleton";
 import { LostHawalas } from "../components/LostHawalas";
-import { CustomerRows, type CustomerRowsProps } from "../components/CustomerRows";
+import { CustomerRows, PendingCustomerRows, type CustomerRowsProps } from "../components/CustomerRows";
 import { HomeBalanceSummary } from "../components/HomeBalanceSummary";
 import { HomeBalanceFilterSwipe } from "../components/HomeBalanceFilterSwipe";
 import { HomePersonalBackupOffer } from "../components/HomePersonalBackupOffer";
+import { HiddenCustomersSection } from "../components/HiddenCustomersSection";
 import { HomeSafetyLine } from "../components/HomeSafetyLine";
 import { HomeFriendsSection } from "../components/HomeFriendsSection";
 import { SettledAccountsSection } from "../components/SettledAccountsSection";
@@ -84,8 +86,10 @@ import {
   type FilterViewport,
 } from "../components/HomeFilterPopover";
 import { SelectionToolbar } from "../components/SelectionToolbar";
-import { SponsorBanner } from "../components/SponsorBanner";
-import { SponsorButton } from "../components/SponsorButton";
+import { bannerShape, SponsorBanner, SponsorBannerSpace } from "../components/SponsorBanner";
+import { SponsorButton, SponsorButtonSpace } from "../components/SponsorButton";
+import { SponsorSlot } from "../components/SponsorSlot";
+import { createListRest, type ListRest } from "../lib/list-rest";
 import { useSponsorPlacement } from "../lib/sponsor-placement";
 import { SearchKeyboardFooter, SearchKeyboardFrame } from "../components/SearchKeyboardMotion";
 import {
@@ -113,6 +117,7 @@ import {
   getEnabledCurrencies,
   useCurrency,
 } from "../lib/currency";
+import { prepareKaataRights, type PreparedRights } from "../lib/use-kaata-rights";
 import { VaultPickerSheet, type VaultPickerItem } from "../components/VaultPickerSheet";
 import {
   applyForCurrentSession,
@@ -123,7 +128,6 @@ import {
   signOut,
 } from "../lib/auth";
 import {
-  archivePerson,
   getActiveVaultArchivedAt,
   getActiveVaultArchivedState,
   getAppMeta,
@@ -175,10 +179,23 @@ import type { CreditStatus } from "../components/CreditStatusBadge";
 import { useLedgerRefresh } from "../lib/ledger-events";
 import type { MissingVaultOffer } from "../lib/recovery";
 import { syncActiveVaultNow } from "../lib/sync";
-import { rowDir, textDir, useIsRTL } from "../lib/direction";
+import { bidiIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { fonts, sansLineHeight } from "../lib/fonts";
-import { UnsentHawalaError } from "../lib/hawala-queue";
-import { removeEmptyPerson } from "../lib/quick-removal";
+import { editText } from "../lib/edit-text";
+import { rememberPerson } from "../lib/first-frame";
+import { rememberedHome, rememberHome } from "../lib/home-memory";
+import { belongsToOpenKaata, currentAmounts, customerScope, useCustomerScope } from "../lib/home-scope";
+import { keepSame, keepSameRows } from "../lib/keep-same";
+import { noChoices, onListChoicesChanged, readListChoices } from "../lib/list-choices";
+import {
+  isSharedCustomer,
+  needsQuestion,
+  reviewQuestion,
+  type RemovalPrompt,
+  showInList,
+  removeReviewed,
+} from "../lib/quick-removal";
+import { holdCustomerStartPicture } from "../lib/start-picture";
 import { getLocale, t } from "../lib/i18n";
 import { KAATA_USE_KEY, parseKaataUse, type KaataUse } from "../lib/kaata-use";
 import { useTransactionAccess } from "../lib/transactions";
@@ -212,6 +229,7 @@ const EMPTY_PEOPLE: PersonWithBalance[] = [];
 const EMPTY_PERSON_IDS: ReadonlySet<string> = new Set();
 const EMPTY_CURRENCIES: string[] = [];
 const EMPTY_SEARCH_RELEVANCE = new Map<string, number>();
+const thisMinute = () => Math.floor(Date.now() / 60_000) * 60_000;
 
 /**
  * ONE sync toggle: enabling Nearby sync also turns on the native background
@@ -280,12 +298,21 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   const gold = usePro();
   const primary = usePrimary();
   const tabMotion = useHomeTabMotion();
-  const [self, setSelf] = useState<Self | null>(null);
+  // What the list showed last in this kaata: the search page and a page that is built
+  // again start with it, and read everything themselves under it.
+  const liveScope = useCustomerScope();
+  const [warm] = useState(rememberedHome);
+  const known = warm?.amounts === "current" ? warm.picture : null;
+  const [rowOwner, setRowOwner] = useState(known && warm ? warm.scope : null);
+  const rowOwnerRef = useRef(rowOwner);
+  rowOwnerRef.current = rowOwner;
+  const amountsKnown = currentAmounts(rowOwner);
+  const [self, setSelf] = useState<Self | null>(known?.self ?? null);
   const [summarySnapshot, setSummarySnapshot] = useState<{
     vaultId: string | null;
     accountId: string | null;
     balances: ReturnType<typeof currencyBalances>;
-  } | null>(null);
+  } | null>(known?.summary ?? null);
   const [keyboardShown, setKeyboardShown] = useState(false);
   const tabBarHeight = homeTabClearance(insets.bottom);
   const [searchFocused, setSearchFocused] = useState(false);
@@ -305,13 +332,15 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   const filterMeasureVersion = useRef(0);
   const [filterAnchor, setFilterAnchor] = useState<FilterAnchor | null>(null);
   const [filterViewport, setFilterViewport] = useState<FilterViewport>({ width: 0, height: 0 });
-  const [allPeople, setAllPeople] = useState<PersonWithBalance[]>([]);
+  const [allPeople, setAllPeople] = useState<PersonWithBalance[]>(known?.people ?? []);
   const [peopleScope, setPeopleScope] = useState<{
     vaultId: string | null;
     accountId: string | null;
     currency: string;
     currencies: string[];
-  } | null>(null);
+  } | null>(known?.peopleScope ?? null);
+  // The time under each name, worked out again when the list was read.
+  const [labelsAt, setLabelsAt] = useState(thisMinute);
   const [query, setCustomerQuery] = useState("");
   const customerQuery = searching ? query : "";
   const [allKaatas, setAllKaatas] = useState(false);
@@ -342,17 +371,23 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     setSearchFocused(false);
     Keyboard.dismiss();
   }, []);
-  const [customerGroups, setCustomerGroups] = useState<CustomerGroup[]>([]);
-  const [groupByPerson, setGroupByPerson] = useState<Record<string, string[]>>({});
-  const [savedListPreference, setListPreference] =
-    useState<CustomerListPreference>(DEFAULT_CUSTOMER_LIST);
-  const [customerPins, setCustomerPins] = useState<ReadonlySet<string> | null>(null);
-  const [hiddenSettledCustomers, setHiddenSettledCustomers] = useState(EMPTY_PERSON_IDS);
+  const [customerGroups, setCustomerGroups] = useState<CustomerGroup[]>(known?.groups ?? []);
+  const [groupByPerson, setGroupByPerson] = useState<Record<string, string[]>>(
+    known?.groupByPerson ?? {},
+  );
+  const [savedListPreference, setListPreference] = useState<CustomerListPreference>(
+    known?.preference ?? DEFAULT_CUSTOMER_LIST,
+  );
+  const [customerPins, setCustomerPins] = useState<ReadonlySet<string> | null>(known?.pins ?? null);
+  const [hiddenSettledCustomers, setHiddenSettledCustomers] = useState(
+    known?.hiddenSettled ?? EMPTY_PERSON_IDS,
+  );
+  const [choices, setChoices] = useState(known?.choices ?? noChoices);
   const pinVersion = useRef(0);
   const savingPin = useRef(false);
   const [creditByCurrency, setCreditByCurrency] = useState<
     Record<string, Record<string, CreditStatus>>
-  >({});
+  >(known?.credit ?? {});
   const preferenceVersion = useRef(0),
     loadGeneration = useRef(0);
   const locale = getLocale();
@@ -363,6 +398,8 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   singleDeleteRef.current = confirmDeleteFor;
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedPersonIds, setSelectedPersonIds] = useState<string[]>([]);
+  const [selectionPrompt, setSelectionPrompt] = useState<RemovalPrompt | null>(null);
+  const [singlePrompt, setSinglePrompt] = useState<RemovalPrompt | null>(null);
   const [confirmRemoveIds, setConfirmRemoveIds] = useState<string[] | null>(null);
   const confirmingIdsRef = useRef(confirmRemoveIds);
   confirmingIdsRef.current = confirmRemoveIds;
@@ -379,26 +416,28 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     setSelectedPersonIds([]);
     setConfirmRemoveIds(null);
   }, []);
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(known !== null);
   const [loadError, setLoadError] = useState(false);
   const inbox = useNotificationInbox();
   const inboxSource = useRef(inbox);
   inboxSource.current = inbox;
   const [notificationDropdownVisible, setNotificationDropdownVisible] = useState(false);
-  const [cachedUser, setCachedUser] = useState<SessionUser | null>(null);
+  const [cachedUser, setCachedUser] = useState<SessionUser | null>(known?.user ?? null);
   const [vaultPickerVisible, setVaultPickerVisible] = useState(false);
   // Carry a tab across a deliberate picker change only. External book changes
   // (including a different login or a cross-book customer link) reset to Home.
   const picked = useRef<KaataSwitch | null>(null);
-  const [activeVaultId, setActiveVaultIdState] = useState<string | null>(null);
-  const [activeAccountId, setActiveAccountId] = useState<string | null>(null);
+  // Known since the start of the app, so the rights are read beside the list and not
+  // after it: the tab bar, the badge and the add button come with the first rows.
+  const [activeVaultId, setActiveVaultIdState] = useState<string | null>(getActiveVaultIdSyncMaybe);
+  const [activeAccountId, setActiveAccountId] = useState<string | null>(getAccountIdSync);
   const sessionUser = useSessionProfile(
     activeAccountId === sessionAccountId ? sessionAccountId : null,
     cachedUser,
     focused && !searchPage,
   );
   const gravatar = useMemo(() => gravatarUrl(sessionUser?.email), [sessionUser?.email]);
-  const [hasAccountBinding, setHasAccountBinding] = useState(false);
+  const [hasAccountBinding, setHasAccountBinding] = useState(known?.bound ?? false);
   const previousAccount = useRef(activeAccountId);
   // Search is available to every role. Customer and group actions each wait
   // for the permission read for this Kaata and account.
@@ -406,6 +445,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   const canAccessTransactions = useTransactionAccess(activeVaultId);
   const currentVaultScope =
     activeVaultId != null &&
+    liveScope?.vaultId === activeVaultId &&
     activeVaultId === getActiveVaultIdSyncMaybe() &&
     activeAccountId === getAccountIdSync();
   const canCreate = caps.resolved && caps.canAddPerson && currentVaultScope;
@@ -459,7 +499,9 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   }, [tab, currentVaultScope, fullBook, canAccessTransactions, useCase]);
   // D-ARCHIVED-VAULT-FILTER: `vaults` holds only open kaatas; the picker's list
   // of deleted ones reads `archivedVaults`.
-  const [vaults, setVaults] = useState<VaultPickerItem[]>([]);
+  const [vaults, setVaults] = useState<VaultPickerItem[]>(known?.vaults ?? []);
+  const [pickerRights, setPickerRights] = useState<PreparedRights | null>(null);
+  const plannedRights = useRef<PreparedRights | null>(null);
   const limited = useSyncExternalStore(onLimitedAccessChanged, getLimitedState, getLimitedState);
   const pickerItems = [
     ...vaults.filter((row) => !isLimitedVault(row.id)),
@@ -527,11 +569,13 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     const requestedUseVersion = useCaseVersion.current;
     const requestedPinVersion = pinVersion.current;
     const requestedVault = getActiveVaultIdSyncMaybe();
+    const source = customerScope(requestedVault);
     const requestedAccount = getAccountIdSync();
     let requestedCurrency = getCurrentCurrencyCode();
     const current = () =>
       mounted.current &&
       generation === loadGeneration.current &&
+      (!source || currentAmounts(source)) &&
       getActiveVaultIdSyncMaybe() === requestedVault &&
       getAccountIdSync() === requestedAccount &&
       getCurrentCurrencyCode() === requestedCurrency;
@@ -548,7 +592,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       )
         return;
       requestedCurrency = getCurrentCurrencyCode();
-      const peopleRead = listAllPeopleForSearch(requestedVault, requestedCurrency, {
+      const peopleRead = !source ? Promise.resolve([] as PersonWithBalance[]) : listAllPeopleForSearch(requestedVault, requestedCurrency, {
         allCurrencies: true,
       });
       const [s, searchList, balances, user, vaultId, shopRaw, enabledCurrencies, binding, useRaw] =
@@ -563,8 +607,16 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
           requestedAccount ?? getAppMeta("account_id"),
           getAppMeta(KAATA_USE_KEY).catch(() => undefined),
         ]);
-      const [groupState, prefRaw, legacySearchRaw, pinsRaw, hiddenSettledRaw, creditPolicies] = await Promise.all([
-        vaultId
+      const [
+        groupState,
+        prefRaw,
+        legacySearchRaw,
+        pinsRaw,
+        hiddenSettledRaw,
+        creditPolicies,
+        listChoices,
+      ] = await Promise.all([
+        vaultId && source
           ? readCustomerGroups(vaultId)
           : Promise.resolve({ groups: [], groupByPerson: {}, groupsByPerson: {} }),
         vaultId
@@ -592,16 +644,23 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
               ),
             ).then((rows) => Object.fromEntries(rows))
           : Promise.resolve<Record<string, Record<string, CreditPolicy>>>({}),
+        // Who is kept out of the list belongs to its first frame. A choice that
+        // can't be read shows everybody.
+        vaultId ? readListChoices(vaultId).catch(() => noChoices) : Promise.resolve(noChoices),
       ]);
       if (!current() || requestedVault !== vaultId) return;
       if (useRaw !== undefined && requestedUseVersion === useCaseVersion.current) {
         setUseCase(parseKaataUse(useRaw));
       }
-      setSelf(s);
+      // Everything below keeps the old objects where nothing changed, so a return
+      // to Home draws only the rows that are different now.
+      setSelf((old) => keepSame(old, s));
       // One directory feeds Home and contact lookup. A first or last tally
       // changes Home membership without archiving or recreating the contact.
-      setAllPeople(searchList);
-      setPeopleScope({
+      setRowOwner(source);
+      setAllPeople((old) => keepSameRows(old, searchList));
+      setLabelsAt(thisMinute());
+      const nextScope = {
         vaultId: requestedVault,
         accountId: requestedAccount,
         currency: requestedCurrency,
@@ -613,54 +672,55 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
             ),
           ]),
         ].filter((code) => /^[A-Z]{3}$/.test(code)),
-      });
-      setSummarySnapshot({ vaultId: requestedVault, accountId: requestedAccount, balances });
-      setCustomerGroups(groupState.groups);
-      setGroupByPerson(
+      };
+      setPeopleScope((old) => keepSame(old, nextScope));
+      setSummarySnapshot((old) =>
+        keepSame(old, { vaultId: requestedVault, accountId: requestedAccount, balances }),
+      );
+      setCustomerGroups((old) => keepSame(old, groupState.groups));
+      const nextGroups: Record<string, string[]> =
         groupState.groupsByPerson ??
-          Object.fromEntries(
-            Object.entries(groupState.groupByPerson).map(([id, group]) => [
-              id,
-              group ? [group] : [],
-            ]),
-          ),
-      );
-      setCreditByCurrency(
         Object.fromEntries(
-          Object.entries(creditPolicies).map(([code, policies]) => [
-            code,
-            Object.fromEntries(
-              searchList.flatMap((person) => {
-                const row = personCurrencyRows(person).find(
-                  (balance) => (balance.currency ?? requestedCurrency) === code,
-                );
-                return row
-                  ? [
-                      [
-                        person.id,
-                        row.tab_unsynced === 1
-                          ? "none"
-                          : creditStatusForBalance(policies[person.id] ?? null, row.balance),
-                      ],
-                    ]
-                  : [];
-              }),
-            ),
-          ]),
-        ),
+          Object.entries(groupState.groupByPerson).map(([id, group]) => [id, group ? [group] : []]),
+        );
+      setGroupByPerson((old) => keepSame(old, nextGroups));
+      const nextCredit: Record<string, Record<string, CreditStatus>> = Object.fromEntries(
+        Object.entries(creditPolicies).map(([code, policies]) => [
+          code,
+          Object.fromEntries(
+            searchList.flatMap((person): [string, CreditStatus][] => {
+              const row = personCurrencyRows(person).find(
+                (balance) => (balance.currency ?? requestedCurrency) === code,
+              );
+              return row
+                ? [
+                    [
+                      person.id,
+                      row.tab_unsynced === 1
+                        ? "none"
+                        : creditStatusForBalance(policies[person.id] ?? null, row.balance),
+                    ],
+                  ]
+                : [];
+            }),
+          ),
+        ]),
       );
+      setCreditByCurrency((old) => keepSame(old, nextCredit));
       if (prefVersion === preferenceVersion.current) {
         const preference = parseHomeCustomerListPreference(prefRaw, legacySearchRaw);
         preference.group = availableCustomerGroupFilter(preference.group, groupState.groups);
-        setListPreference(preference);
+        setListPreference((old) => keepSame(old, preference));
       }
       // A ledger refresh can start just before a pin is saved. Never replace
       // that write with an older read, or overwrite an unreadable preference.
       if (requestedPinVersion === pinVersion.current) {
-        setCustomerPins(pinsRaw === undefined ? null : parseCustomerIds(pinsRaw));
+        const pins = pinsRaw === undefined ? null : parseCustomerIds(pinsRaw);
+        setCustomerPins((old) => keepSame(old, pins));
       }
-      setHiddenSettledCustomers(parseCustomerIds(hiddenSettledRaw));
-      setCachedUser(user);
+      setHiddenSettledCustomers((old) => keepSame(old, parseCustomerIds(hiddenSettledRaw)));
+      setChoices((old) => keepSame(old, listChoices));
+      setCachedUser((old) => keepSame(old, user));
       setActiveVaultIdState(vaultId);
       // The scope checks below compare against the in-memory account cache, so
       // record that same value. app_meta.account_id outlives sign-out (it is
@@ -676,6 +736,8 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       try {
         const [active, deleted] = await Promise.all([listActiveVaults(), listRestorableVaults()]);
         if (!current()) return;
+        const prepared = prepareKaataRights(plannedRights.current, [...active, ...deleted].map(v => v.id), requestedAccount);
+        plannedRights.current = prepared;
         const pickerVaults = await Promise.all(
           active.map(async (r) => ({
             id: r.id,
@@ -689,8 +751,9 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
           })),
         );
         if (!current()) return;
-        setVaults(pickerVaults);
-        setArchivedVaults(deleted);
+        setPickerRights(prepared);
+        setVaults((old) => keepSame(old, pickerVaults));
+        setArchivedVaults((old) => keepSame(old, deleted));
 
         // Edge case: if the active vault was just archived (e.g. by a remote
         // event applier between the previous load() and this one), move the
@@ -788,7 +851,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
         policies();
         app.remove();
       };
-    }, [load, selectedCurrency]),
+    }, [load, selectedCurrency, liveScope?.epoch]),
   );
 
   // Live refresh: a mesh/cloud sync that applies events re-runs load(), so a
@@ -807,6 +870,26 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   // screen is scoped to. Reload so the add button and row taps follow it
   // without waiting for the next focus.
   useEffect(() => onAccountIdentityChanged(() => void load()), [load]);
+  // Hidden, shown again or kept in the list on another page, or by a sync.
+  useEffect(
+    () =>
+      onListChoicesChanged(() => {
+        const vaultId = getActiveVaultIdSyncMaybe();
+        const accountId = getAccountIdSync();
+        if (!vaultId) return;
+        void readListChoices(vaultId)
+          .then((next) => {
+            if (
+              mounted.current &&
+              vaultId === getActiveVaultIdSyncMaybe() &&
+              accountId === getAccountIdSync()
+            )
+              setChoices((old) => keepSame(old, next));
+          })
+          .catch(() => {});
+      }),
+    [],
+  );
 
   // D-ACTIVE-VAULT-REACTIVE safety net.
   //
@@ -950,6 +1033,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
 
   // Search, balance direction, groups and sort share the list; totals keep the full book snapshot.
   const currentPeopleScope =
+    belongsToOpenKaata(rowOwner) &&
     peopleScope?.vaultId === getActiveVaultIdSyncMaybe() &&
     peopleScope?.accountId === getAccountIdSync() &&
     peopleScope?.currency === selectedCurrency &&
@@ -967,14 +1051,23 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   const actions = useRef(availableActions);
   actions.current = availableActions;
   const customerDirectory = currentPeopleScope ? allPeople : EMPTY_PEOPLE;
+  // A currency filter shows a part of somebody's account. What is asked, removed or
+  // handed to the next page is always the whole customer.
+  const directoryRef = useRef(customerDirectory);
+  directoryRef.current = customerDirectory;
+  const wholePerson = useCallback(
+    (person: PersonWithBalance) =>
+      directoryRef.current.find((row) => row.id === person.id) ?? person,
+    [],
+  );
   const ledgerPeople = useMemo(
     () => customerDirectory.filter(hasCustomerLedgerActivity),
     [customerDirectory],
   );
   const ledgerIds = useMemo(() => new Set(ledgerPeople.map((p) => p.id)), [ledgerPeople]);
-  // Selection is for ledger removal. Never include directory-only contacts
-  // in a bulk archive, even when selection starts from a search result.
-  const visibleAllPeople = searching && !selectionMode ? customerDirectory : ledgerPeople;
+  // The search lists everybody, also customers nothing was written about, and they can
+  // be selected there: that is where several added by mistake are found.
+  const visibleAllPeople = searching ? customerDirectory : ledgerPeople;
   const filterCurrencies = currentPeopleScope
     ? (peopleScope?.currencies ?? EMPTY_CURRENCIES)
     : EMPTY_CURRENCIES;
@@ -1140,15 +1233,37 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     () => new Set(visibleAllPeople.filter(isSettledCustomer).map((person) => person.id)),
     [visibleAllPeople],
   );
+  // A search for somebody finds them wherever they are. Without one, the customers
+  // that were put away wait in their own fold at the end.
+  const { shownHomePeople, hiddenHomePeople } = useMemo(() => {
+    if (localQuery.trim() || (!choices.hidden.size && !hiddenSettledCustomers.size))
+      return { shownHomePeople: homePeople, hiddenHomePeople: EMPTY_PEOPLE };
+    const away = homePeople.filter(
+      (person) =>
+        choices.hidden.has(person.id) ||
+        // Put away while settled: with new money they are back by themselves.
+        (hiddenSettledCustomers.has(person.id) &&
+          settledCustomerIds.has(person.id) &&
+          !pinnedPersonIds.has(person.id) &&
+          !choices.keep.has(person.id)),
+    );
+    if (!away.length) return { shownHomePeople: homePeople, hiddenHomePeople: EMPTY_PEOPLE };
+    const ids = new Set(away.map((person) => person.id));
+    return {
+      shownHomePeople: homePeople.filter((person) => !ids.has(person.id)),
+      hiddenHomePeople: away,
+    };
+  }, [homePeople, localQuery, choices, hiddenSettledCustomers, settledCustomerIds, pinnedPersonIds]);
   const { activeHomePeople, settledHomePeople } = useMemo(
     () =>
       homeCustomerSections(
-        homePeople,
+        shownHomePeople,
         pinnedPersonIds,
         settledCustomerIds,
-        localQuery.trim() ? undefined : hiddenSettledCustomers,
+        undefined,
+        choices.keep,
       ),
-    [homePeople, pinnedPersonIds, settledCustomerIds, localQuery, hiddenSettledCustomers],
+    [shownHomePeople, pinnedPersonIds, settledCustomerIds, choices.keep],
   );
   const settledViewScope = JSON.stringify([
     activeAccountId,
@@ -1169,9 +1284,17 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       ? settledDisclosure.expanded
       : customerQuery.trim().length > 0) ||
     (selecting && settledHomePeople.some((person) => selectedIds.has(person.id)));
+  const [hiddenDisclosure, setHiddenDisclosure] = useState({ epoch: -1, expanded: false });
+  const hiddenExpanded =
+    hiddenDisclosure.epoch === settledViewEpoch && hiddenDisclosure.expanded;
+  const [showingId, setShowingId] = useState<string | null>(null);
   const visibleHomePeople = useMemo(
     () => (settledExpanded ? [...activeHomePeople, ...settledHomePeople] : activeHomePeople),
     [activeHomePeople, settledHomePeople, settledExpanded],
+  );
+  const rowLayout = useMemo(
+    () => ({ header: 0, heights: new Map<string, number>() }),
+    [activeVaultId, activeAccountId, liveScope?.epoch, selectedCurrency],
   );
   const selectablePeople = visibleHomePeople;
   const selectableIds = useMemo(
@@ -1196,7 +1319,10 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     setSelectionMode(false);
     setSelectedPersonIds([]);
     setConfirmRemoveIds(null);
-  }, [activeVaultId, activeAccountId, canSelect, selectedCurrency]);
+    setSelectionPrompt(null);
+    setSinglePrompt(null);
+    setSheetFor(null);
+  }, [activeVaultId, activeAccountId, liveScope?.epoch, canSelect, selectedCurrency]);
   useEffect(() => {
     setSearchFocused(false);
     setKeyboardShown(false);
@@ -1209,12 +1335,16 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       const next = ids.filter((id) => available.has(id));
       return next.length === ids.length ? ids : next;
     });
-    selectionConfirmationVersion.current++;
-    setConfirmRemoveIds(null);
+    if (confirmingIdsRef.current?.some(id => !available.has(id))) {
+      selectionConfirmationVersion.current++;
+      setConfirmRemoveIds(null);
+    }
   }, [visibleAllPeople]);
   useEffect(() => {
-    selectionConfirmationVersion.current++;
-    setConfirmRemoveIds(null);
+    if (confirmingIdsRef.current?.some(id => !selectableIds.has(id))) {
+      selectionConfirmationVersion.current++;
+      setConfirmRemoveIds(null);
+    }
   }, [selectableIds]);
   useFocusEffect(
     useCallback(() => {
@@ -1250,12 +1380,9 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       )
         return;
       if (!isCurrentHome() || homeInteraction.current.confirming) return;
-      if (
-        person &&
-        (!homeInteraction.current.people.has(person.id) ||
-          !homeInteraction.current.ledgerIds.has(person.id))
-      )
-        return;
+      // In the search also those without a tally: that is where several who were added by
+      // mistake are taken off the list together.
+      if (person && !homeInteraction.current.people.has(person.id)) return;
       dismissKeyboard();
       selectionGeneration.current++;
       setSelectedPersonIds(
@@ -1270,14 +1397,39 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       activeVaultId,
       activeAccountId,
       homeRequest,
+      liveScope?.epoch,
       selectedCurrency,
     ],
   );
-  const removeSelected = async () => {
+  const pendingRemoval = useRef<{
+    owner: NonNullable<typeof rowOwner>;
+    ids: Set<string>;
+    announce: () => void;
+  } | null>(null);
+  // The Undo clock starts only after the updated list has reached the screen.
+  useEffect(() => {
+    const pending = pendingRemoval.current;
+    if (!pending) return;
+    if (!belongsToOpenKaata(pending.owner) || loadError) {
+      pendingRemoval.current = null;
+      return;
+    }
+    if (
+      !currentPeopleScope ||
+      !amountsKnown ||
+      confirmRemoveIds ||
+      visibleHomePeople.some((person) => pending.ids.has(person.id))
+    ) return;
+    pendingRemoval.current = null;
+    pending.announce();
+  }, [currentPeopleScope, amountsKnown, confirmRemoveIds, visibleHomePeople, loadError, liveScope]);
+  const removeSelected = async (asked: boolean) => {
     if (selectionBusyRef.current || !canSelectRef.current) return;
-    const ids = (confirmRemoveIds ?? []).filter((id) => selectedIdsRef.current.has(id));
-    setConfirmRemoveIds(null);
-    if (!ids.length) return;
+    const chosen = asked ? (confirmRemoveIds ?? []) : [...selectedIdsRef.current];
+    const people = visibleAllPeople.filter(
+      (person) => chosen.includes(person.id) && selectedIdsRef.current.has(person.id),
+    );
+    if (!people.length || !rowOwner || (asked && !selectionPrompt)) return;
     const vaultId = activeVaultId;
     const accountId = activeAccountId;
     if (!vaultId) return;
@@ -1292,28 +1444,29 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     if (!current()) return;
     selectionBusyRef.current = true;
     setSelectionBusy(true);
-    const removed = new Set<string>();
-    let unsentHawala = false;
     try {
-      for (const id of ids) {
-        if (!current()) break;
-        try {
-          await archivePerson(id, { vaultId, accountId });
-          removed.add(id);
-        } catch (err) {
-          if (err instanceof UnsentHawalaError) unsentHawala = true;
-          console.warn("[home] selected contact removal failed", err);
-        }
-      }
+      const result = await removeReviewed(people, rowOwner, {
+        prompt: asked ? selectionPrompt : null,
+        current,
+        afterList: (announce) => {
+          pendingRemoval.current = { owner: rowOwner, ids: new Set(chosen), announce };
+        },
+        // After Undo the page may be another one. Home reads again by itself then.
+        onChanged: () => {
+          if (mounted.current) void load();
+        },
+      });
       if (!current()) return;
-      const remaining = ids.filter((id) => !removed.has(id));
-      setSelectedPersonIds(remaining);
-      if (!remaining.length) setSelectionMode(false);
-      if (removed.size)
-        toast.push(t("selection.contactsRemoved", { count: removed.size }), "success");
-      if (remaining.length)
-        toast.push(t("selection.partialFailure", { count: remaining.length }), "error");
-      if (unsentHawala) toast.push(t("person.hawalaUnsent"), "error");
+      if (result.prompt) {
+        setSelectionPrompt(result.prompt);
+        selectionConfirmationVersion.current++;
+        setConfirmRemoveIds(people.map((person) => person.id));
+        return;
+      }
+      setConfirmRemoveIds(null);
+      setSelectedPersonIds(result.left);
+      if (!result.left.length) setSelectionMode(false);
+      if (result.problem) toast.push(result.problem, "error");
       await load();
     } finally {
       selectionBusyRef.current = false;
@@ -1352,7 +1505,9 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   // A new order starts at its top; otherwise the first rows of a re-sorted
   // long list are scrolled off-screen.
   const homeScrollRef = useRef<ScrollViewInstance>(null);
-  const summaryScopeKey = JSON.stringify([activeAccountId, activeVaultId]);
+  const summaryScopeKey = JSON.stringify([activeAccountId, activeVaultId, liveScope?.epoch]);
+  // A hidden page doesn't hear that the language changed, so it is built again.
+  const keptScope = `${locale}:${summaryScopeKey}`;
   const homeScrollScope = JSON.stringify([activeAccountId, activeVaultId, selectedCurrency]);
   const homeScrollPositions = useRef({
     scope: homeScrollScope,
@@ -1389,6 +1544,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     activeAccountId === getAccountIdSync() &&
     selectedCurrency === getCurrentCurrencyCode();
   const isCurrentHome = () =>
+    belongsToOpenKaata(liveScope) &&
     isHomeScopeCurrent() &&
     homeInteraction.current.scoped &&
     (tabRef.current === "home" || tabRef.current === "search");
@@ -1526,8 +1682,10 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   const sponsorshipInteractive =
     tab === "home" && directionControlsEnabled && !notificationDropdownVisible;
   const homeReady = loaded && !loadError && !!self && currentVaultScope && caps.resolved;
-  // Signed-out phones need this line most: nothing new leaves them.
-  const showSafety = homeReady && currentPeopleScope && visibleAllPeople.length > 0;
+  // Signed-out phones need this line most: nothing new leaves them. It comes
+  // together with the list and doesn't wait for permissions it never uses.
+  const showSafety =
+    !!self && currentVaultScope && currentPeopleScope && visibleAllPeople.length > 0;
   const canOfferPersonalBackup =
     (Platform.OS === "android" || Platform.OS === "ios") &&
     homeReady &&
@@ -1554,8 +1712,9 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   );
   // Dock tabs share this root screen. Keep its approved placement warm
   // instead of starting a network request every time the user returns Home.
+  // Behind another screen the ads stay where they are; the hook asks again on
+  // the way back.
   const sponsorContext =
-    focused &&
     !searchPage &&
     !forceUpdate &&
     !loadError &&
@@ -1565,9 +1724,14 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       : null;
   const {
     placement: sponsorship,
+    knownSlides,
     validated: sponsorshipValidated,
+    cut: sponsorCut,
     seenBanners,
+    confirm: confirmSponsorship,
   } = useSponsorPlacement(locale, sponsorContext, gold.active);
+  const sponsorSlides = sponsorship?.banner.slides ?? [];
+  const [listRest] = useState(createListRest);
   const cancelStoreReview = useStoreReviewPrompt({
     context: homeContext,
     ready:
@@ -1755,7 +1919,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     updateFilterAnchor,
   ]);
   const visibleBalances =
-    summarySnapshot?.vaultId === getActiveVaultIdSyncMaybe() &&
+    amountsKnown && summarySnapshot?.vaultId === getActiveVaultIdSyncMaybe() &&
     summarySnapshot?.accountId === getAccountIdSync()
       ? summarySnapshot.balances
       : undefined;
@@ -1784,9 +1948,10 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
         return;
       }
       dismissKeyboard();
+      if (currentAmounts(rowOwnerRef.current)) rememberPerson(wholePerson(person), rowOwnerRef.current);
       router.push({ pathname: "/person/[id]", params: { id: person.id } });
     },
-    [router, activeVaultId, activeAccountId, homeRequest, selectedCurrency, dismissKeyboard],
+    [router, activeVaultId, activeAccountId, homeRequest, liveScope?.epoch, selectedCurrency, dismissKeyboard],
   );
   const openHomePersonActions = useCallback(
     (p: PersonWithBalance) => {
@@ -1806,9 +1971,9 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       )
         return;
       dismissKeyboard();
-      setSheetFor(person);
+      setSheetFor(wholePerson(person));
     },
-    [activeVaultId, activeAccountId, homeRequest, selectedCurrency, dismissKeyboard],
+    [activeVaultId, activeAccountId, homeRequest, liveScope?.epoch, selectedCurrency, dismissKeyboard],
   );
 
   const sheetPinned = sheetFor !== null && pinnedPersonIds.has(sheetFor.id);
@@ -1855,23 +2020,65 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       savingPin.current = false;
     }
   };
-  // Nobody is asked about a contact without any history. Undo is on the toast.
-  const removeWithoutLedger = async (person: PersonWithBalance) => {
-    if (!activeVaultId) return;
-    const reload = () => {
-      if (isCurrentHome()) void load();
-    };
+  // From the hold menu. Its question stands in the same sheet; without tallies, and for
+  // a shared customer that is only hidden, there is none. Undo is in the message.
+  const removing = useRef(false);
+  const removeCustomer = async (person: PersonWithBalance, asked: boolean) => {
+    if (!activeVaultId || removing.current) return;
+    removing.current = true;
     try {
-      const scope = { vaultId: activeVaultId, accountId: activeAccountId };
-      if (await removeEmptyPerson(person.id, scope, reload)) reload();
-      else if (isCurrentHome()) setConfirmDeleteFor(person);
+      if (!rowOwner || (asked && !singlePrompt)) return;
+      const current = () => isCurrentHome() && canSelectRef.current;
+      const result = await removeReviewed([person], rowOwner, {
+        prompt: asked ? singlePrompt : null,
+        current,
+        alwaysAsk: !asked && needsQuestion([person]),
+        expectPrivate: !isSharedCustomer(person),
+        onChanged: () => { if (mounted.current) void load(); },
+      });
+      if (!current()) return;
+      if (result.prompt) {
+        setSinglePrompt(result.prompt);
+        if (!sheetFor || !needsQuestion([person])) setConfirmDeleteFor(person);
+      } else {
+        setConfirmDeleteFor(null);
+        setSheetFor(null);
+        if (result.problem) toast.push(result.problem, "error");
+      }
     } catch (err) {
-      console.warn("[home] archivePerson failed", err);
-      if (isCurrentHome())
-        toast.push(
-          t(err instanceof UnsentHawalaError ? "person.hawalaUnsent" : "entry.deleteFailed"),
-          "error",
-        );
+      console.warn("[home] removing failed", err);
+      if (isCurrentHome()) toast.push(editText("failed"), "error");
+    } finally {
+      removing.current = false;
+    }
+  };
+  // The person of the open menu, if everything still allows to change them.
+  const menuPerson = () => {
+    if (!isCurrentHome() || !canSelectRef.current || selectionBusyRef.current) return null;
+    const person = sheetFor && homeInteraction.current.people.get(sheetFor.id);
+    return person ? wholePerson(person) : null;
+  };
+  const showHidden = async (person: PersonWithBalance) => {
+    if (!activeVaultId || !isCurrentHome() || showingId || selectionBusyRef.current) return;
+    setShowingId(person.id);
+    try {
+      let shown = true;
+      if (choices.hidden.has(person.id)) shown = await showInList(activeVaultId, person.id);
+      if (shown && hiddenSettledCustomers.has(person.id)) {
+        const key = hiddenSettledCustomersKey(activeAccountId, activeVaultId);
+        const next = new Set(parseCustomerIds(await getAppMeta(key)));
+        next.delete(person.id);
+        await setAppMeta(key, JSON.stringify([...next]));
+        if (mounted.current) setHiddenSettledCustomers(next);
+      }
+      if (!isCurrentHome()) return;
+      if (shown)
+        toast.push(t("peopleRemoved.restoredToast", { name: bidiIsolate(person.name) }), "success");
+      else toast.push(editText("failed"), "error");
+    } catch {
+      if (isCurrentHome()) toast.push(editText("failed"), "error");
+    } finally {
+      if (mounted.current) setShowingId(null);
     }
   };
   const customerActions: SheetAction[] = [];
@@ -1884,7 +2091,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     });
   }
   if (canSelect) {
-    if (ledgerCustomer)
+    if (ledgerCustomer || searching)
       customerActions.push({
         label: t("selection.start"),
         icon: "checkmark-circle-outline",
@@ -1894,31 +2101,79 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       label: t("person.sheet.edit"),
       icon: "create-outline",
       onPress: () => {
-        if (!isCurrentHome() || !canSelectRef.current || selectionBusyRef.current) return;
-        const person = sheetFor && homeInteraction.current.people.get(sheetFor.id);
-        if (person) router.push({ pathname: "/person/[id]/edit", params: { id: person.id } });
-      },
-    });
-    customerActions.push({
-      label: t("common.remove"),
-      icon: "trash-outline",
-      destructive: true,
-      onPress: () => {
-        if (!isCurrentHome() || !canSelectRef.current || selectionBusyRef.current) return;
-        const person = sheetFor && homeInteraction.current.people.get(sheetFor.id);
+        const person = menuPerson();
         if (!person) return;
-        if (homeInteraction.current.ledgerIds.has(person.id)) setConfirmDeleteFor(person);
-        else void removeWithoutLedger(person);
+        if (currentAmounts(rowOwnerRef.current)) rememberPerson(wholePerson(person), rowOwnerRef.current);
+        router.push({ pathname: "/person/[id]/edit", params: { id: person.id } });
       },
     });
+    if (sheetFor && choices.hidden.has(sheetFor.id))
+      customerActions.push({
+        label: editText("showAgain"),
+        icon: "eye-outline",
+        onPress: () => {
+          const person = menuPerson();
+          if (person) void showHidden(person);
+        },
+      });
+    else if (sheetFor && isSharedCustomer(sheetFor))
+      customerActions.push({
+        label: editText("hide"),
+        icon: "eye-off-outline",
+        onPress: () => {
+          const person = menuPerson();
+          if (person) void removeCustomer(person, false);
+        },
+      });
+    else if (sheetFor && needsQuestion([sheetFor])) {
+      const question = reviewQuestion(singlePrompt);
+      customerActions.push({
+        label: editText("removeFromList"),
+        icon: "archive-outline",
+        onPress: () => {
+          const person = menuPerson();
+          setSinglePrompt(null);
+          if (person) void removeCustomer(person, false);
+        },
+        step: {
+          reviewKey: question.description,
+          title: question.title || actionName(sheetFor),
+          children: <Text style={[typography.bodySm, textDir(isRTL)]}>{question.description}</Text>,
+          actions: [
+            {
+              label: question.confirmLabel || editText("removeFromList"),
+              keepOpen: true,
+              disabled: !singlePrompt || !!singlePrompt.review.missing.length,
+              icon: "archive-outline",
+              onPress: () => {
+                const person = menuPerson();
+                if (person) void removeCustomer(person, true);
+              },
+            },
+            { label: question.cancelLabel || editText("keep"), icon: "close-outline", onPress: () => {} },
+          ],
+        },
+      });
+    } else
+      customerActions.push({
+        label: editText("removeFromList"),
+        icon: "archive-outline",
+        onPress: () => {
+          const person = menuPerson();
+          if (person) void removeCustomer(person, false);
+        },
+      });
   }
 
+  // The words stay while a dialog closes.
+  const selectionQuestion = reviewQuestion(selectionPrompt);
+  const singleQuestion = reviewQuestion(singlePrompt);
   const confirmationVersion = selectionConfirmationVersion.current;
   const selectionToolbar = selecting ? (
     <SelectionToolbar
       count={selectedIds.size}
       total={selectablePeople.length}
-      financialSummaries={financialSummary}
+      financialSummaries={amountsKnown ? financialSummary : []}
       allSelected={selectableIds.size > 0 && [...selectableIds].every((id) => selectedIds.has(id))}
       onClose={() => {
         if (
@@ -1949,8 +2204,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
         {
           key: "remove",
           label: t("selection.remove"),
-          icon: "trash-outline",
-          destructive: true,
+          icon: "archive-outline",
           onPress: () => {
             if (
               selectionBusyRef.current ||
@@ -1960,8 +2214,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
             )
               return;
             dismissKeyboard();
-            selectionConfirmationVersion.current++;
-            setConfirmRemoveIds([...selectedIdsRef.current]);
+            void removeSelected(false);
           },
         },
       ]}
@@ -1970,6 +2223,8 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
 
   const controlsDisabled =
     selectionBusy || confirmRemoveIds !== null || !currentVaultScope || !currentPeopleScope;
+  // Typing never waits for the list: what was typed searches as soon as it is there.
+  const typingLocked = selectionBusy || confirmRemoveIds !== null;
   const prepareSearchKeyboard = () => {
     if (isCurrentHome() && filtersExpandedRef.current) {
       dismissKeyboard();
@@ -2040,7 +2295,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
           }
           placeholderTextColor={colors.textMuted}
           value={customerQuery}
-          editable={!controlsDisabled || !activeVaultId}
+          editable={!typingLocked}
           onPress={prepareSearchKeyboard}
           onFocus={prepareSearchKeyboard}
           onBlur={() => {
@@ -2068,7 +2323,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={t("search.clearQuery")}
-            disabled={controlsDisabled && !!activeVaultId}
+            disabled={typingLocked}
             hitSlop={8}
             onPress={() => {
               if (
@@ -2292,6 +2547,67 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       };
     }
   }, [ready, accessSettled, activeVaultId, activeAccountId, showTransactions]);
+  // The start screen of the app goes away when this page can be drawn whole: header,
+  // list, tab bar and the add button together. Behind another page nobody waits for it.
+  const [releaseStart] = useState(() => (searchPage ? null : holdCustomerStartPicture(liveScope)));
+  const pictureReady =
+    !focused ||
+    !!forceUpdate ||
+    (loaded && (!self || loadError || !activeVaultId || (dockReady && caps.resolved)));
+  useEffect(() => {
+    if (pictureReady) releaseStart?.();
+  }, [pictureReady, releaseStart]);
+  useEffect(() => () => releaseStart?.(), [releaseStart]);
+  // What this page shows is the first frame of the next one with the same list.
+  useEffect(() => {
+    if (!loaded || loadError || !self || !activeVaultId || !currentPeopleScope) return;
+    if (!rowOwner || !currentAmounts(rowOwner)) return;
+    rememberHome(
+      rowOwner, selectedCurrency,
+      {
+        self,
+        people: allPeople,
+        firstRows: visibleHomePeople.slice(0, 30).map(({ id, name }) => ({ id, name })),
+        rowLayout,
+        peopleScope,
+        summary: summarySnapshot,
+        groups: customerGroups,
+        groupByPerson,
+        credit: creditByCurrency,
+        preference: savedListPreference,
+        pins: customerPins,
+        hiddenSettled: hiddenSettledCustomers,
+        choices,
+        user: cachedUser,
+        bound: hasAccountBinding,
+        vaults,
+      },
+    );
+  }, [
+    loaded,
+    loadError,
+    self,
+    activeVaultId,
+    activeAccountId,
+    currentPeopleScope,
+    rowOwner,
+    rowLayout,
+    visibleHomePeople,
+    selectedCurrency,
+    allPeople,
+    peopleScope,
+    summarySnapshot,
+    customerGroups,
+    groupByPerson,
+    creditByCurrency,
+    savedListPreference,
+    customerPins,
+    hiddenSettledCustomers,
+    choices,
+    cachedUser,
+    hasAccountBinding,
+    vaults,
+  ]);
   const showFind = tab === "home" && ready && !keyboardLayoutShown && !headerActionsDisabled;
   // This launcher only navigates to Search. Retain its last verified
   // same-book copy during a routine permission recheck; Search still uses
@@ -2633,7 +2949,11 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   });
   const bookName =
     pickerItems.find((item) => item.id === activeVaultId)?.name ?? self?.shop_name ?? "";
-  const kaataName = ready ? bookName || self?.name || "" : "";
+  const kaataName = ready
+    ? bookName || self?.name || ""
+    : accountReady
+      ? pickerItems.find((item) => item.id === getActiveVaultIdSyncMaybe())?.name ?? ""
+      : "";
   const canSwitch = ready && pickerItems.length > 0;
   const kaataSwitcher = canSwitch ? (
     <Pressable
@@ -2649,7 +2969,9 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
         )
           return;
         dismissKeyboard();
-        void load();
+        // Home keeps this list current by itself: on focus, on every change in a
+        // kaata, on another account and after the background. Reading the whole
+        // book again here made the sheet and its first taps wait for it.
         setVaultPickerVisible(true);
       }}
       hitSlop={6}
@@ -2759,7 +3081,34 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       </View>
     );
   };
-  const showCustomerList = loaded && (!loadError || allPeople.length > 0);
+  const showCustomerList = ready && currentPeopleScope && (!loadError || allPeople.length > 0);
+  // Commit only geometry, never ad content, above the locale and account
+  // remounts. Even the pending names are already readable customer rows.
+  const pendingRows = !loaded && warm?.amounts === "unknown" && belongsToOpenKaata(warm.scope);
+  const reserved = useRef<{
+    vault: string | null;
+    button: boolean;
+    banner: ReturnType<typeof bannerShape> | null;
+  } | null>(null);
+  const visiting = focused && tab === "home" && !searchPage;
+  const initialSlides = knownSlides ?? sponsorSlides;
+  const hasCustomers = !pendingRows && visibleAllPeople.length > 0;
+  const spaceForAds =
+    reserved.current && reserved.current.vault === activeVaultId
+      ? reserved.current
+      : {
+          vault: activeVaultId,
+          button: hasCustomers && !!sponsorship?.button.enabled,
+          banner: hasCustomers && initialSlides.length ? bannerShape(initialSlides) : null,
+        };
+  useLayoutEffect(() => {
+    if (!visiting) reserved.current = null;
+    else if (pendingRows || (showCustomerList && currentVaultScope)) reserved.current = spaceForAds;
+  }, [visiting, pendingRows, showCustomerList, currentVaultScope, spaceForAds]);
+  const bannerSpace = spaceForAds.banner;
+  const liveShape = sponsorSlides.length ? bannerShape(sponsorSlides) : null;
+  const matchesSpace =
+    liveShape && liveShape.ratio === bannerSpace?.ratio && liveShape.header === bannerSpace.header;
   const searchActionsInList = searching && !!activeVaultId && !allKaatas && showCustomerList;
   const showNewCustomer = searchActionsInList && canCreate && !selecting && !savedPhone;
   const newCustomerLabel = manualNameOrNumber
@@ -2868,48 +3217,60 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                 bottomClearance={bottomClearance}
               />
             )}
-            {!browsing ? (
-              tab === "notifications" && accountReady ? (
-                <>
-                  {pageHeading(t("inbox.title"))}
-                  <FullNotificationInbox source={inbox} bottomClearance={bottomClearance} />
-                </>
-              ) : !ready ||
+            {tab === "notifications" && accountReady ? (
+              <>
+                {pageHeading(t("inbox.title"))}
+                <FullNotificationInbox source={inbox} bottomClearance={bottomClearance} />
+              </>
+            ) : !browsing &&
+              (!ready ||
                 tab === "notifications" ||
-                (transactionTab && canAccessTransactions === null) ? (
-                <LoadingSkeleton variant={transactionTab ? "books" : "list"} />
-              ) : tab === "profile" ? (
+                (transactionTab && canAccessTransactions === null)) ? (
+              <LoadingSkeleton variant={transactionTab ? "books" : "list"} />
+            ) : null}
+            {/* A tab that was opened once stays as it was left. Its key drops it with the
+                kaata and the account; without the right to see it, it is gone. */}
+            {ready ? (
+              <KeptTab key={`profile:${keptScope}`} active={tab === "profile"}>
                 <ProfileSettingsSheet
                   {...profileProps}
                   header={pageHeading(labels.profile)}
                   dockScroll={tabMotion.dockScroll}
                 />
-              ) : tab === "transactions" ? (
-                showTransactions ? (
-                  <BooksPage
-                    hawalaPinned={useCase === "hawala"}
-                    dockScroll={tabMotion.dockScroll}
-                    header={pageHeading(t("books.title"))}
-                    key={`books:${useCase}:${summaryScopeKey}`}
-                    bottomClearance={bottomClearance}
-                  />
-                ) : null
-              ) : tab === "hawala" && useCase === "hawala" && showTransactions ? (
+              </KeptTab>
+            ) : null}
+            {ready && showTransactions ? (
+              <KeptTab
+                key={`books:${useCase}:${keptScope}`}
+                active={tab === "transactions"}
+              >
+                <BooksPage
+                  hawalaPinned={useCase === "hawala"}
+                  dockScroll={tabMotion.dockScroll}
+                  header={pageHeading(t("books.title"))}
+                  bottomClearance={bottomClearance}
+                />
+              </KeptTab>
+            ) : null}
+            {ready && showTransactions && useCase === "hawala" ? (
+              <KeptTab key={`hawala:${keptScope}`} active={tab === "hawala"}>
                 <HawalaTab
                   dockScroll={tabMotion.dockScroll}
-                  key={`hawala:${summaryScopeKey}`}
                   header={pageHeading(labels.hawala)}
                   bottomClearance={bottomClearance}
                 />
-              ) : tab === "inventory" && useCase === "inventory" && fullBook ? (
+              </KeptTab>
+            ) : null}
+            {ready && fullBook && useCase === "inventory" ? (
+              <KeptTab key={`inventory:${keptScope}`} active={tab === "inventory"}>
                 <InventoryPage
                   dockScroll={tabMotion.dockScroll}
-                  key={`inventory:${summaryScopeKey}`}
                   header={pageHeading(labels.inventory)}
                   bottomClearance={bottomClearance}
                 />
-              ) : null
-            ) : (
+              </KeptTab>
+            ) : null}
+            <KeptTab key={`customers:${locale}`} active={browsing}>
               <>
                 {!searching && (
                   <>
@@ -2997,7 +3358,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                           onOpen={openSearchResult}
                         />
                       ) : null
-                    ) : loaded && !activeVaultId && searching ? (
+                    ) : ready && !activeVaultId && searching ? (
                       <ScrollView
                         keyboardShouldPersistTaps="handled"
                         keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
@@ -3013,7 +3374,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                           />
                         )}
                       </ScrollView>
-                    ) : loaded && !activeVaultId ? (
+                    ) : ready && !activeVaultId ? (
                       // No kaatas yet — a fresh account that hasn't created one, or one where
                       // the last kaata was just left/archived. A DELIBERATE "create your
                       // first kaata" screen; the app never silently auto-creates a kaata.
@@ -3098,7 +3459,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                           />
                         </View>
                       </ScrollView>
-                    ) : loaded && loadError && allPeople.length === 0 ? (
+                    ) : loaded && loadError && (!currentPeopleScope || allPeople.length === 0) ? (
                       // Load failed with nothing cached to show. Rendering the page here
                       // would show "0" totals — the false data-loss signal this audience
                       // is most sensitive to. A later successful retry clears this.
@@ -3117,6 +3478,8 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                           <Text style={styles.loadErrorRetryText}>{t("common.tryAgain")}</Text>
                         </Pressable>
                       </View>
+                    ) : pendingRows ? (
+                      <PendingCustomerRows people={warm.people} layout={warm.rowLayout} searching={searching} />
                     ) : showCustomerList ? (
                       <HomePage
                         key={summaryScopeKey + tab}
@@ -3133,10 +3496,36 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                         ])}
                         directionCurrencyKey={JSON.stringify(selectedFilterCurrencies)}
                         onDirectionChange={changeSwipedDirection}
+                        rowLayout={rowLayout}
+                        amountsKnown={amountsKnown}
                         people={activeHomePeople}
                         settledPeople={settledHomePeople}
-                        hasHiddenSettled={
-                          homePeople.length > activeHomePeople.length + settledHomePeople.length
+                        keptPersonIds={choices.keep}
+                        rowLabelsAt={labelsAt}
+                        hiddenCount={hiddenHomePeople.length}
+                        hiddenSection={
+                          <HiddenCustomersSection
+                            scope={rowOwner}
+                            people={hiddenHomePeople}
+                            isShared={(person) => choices.hidden.has(person.id)}
+                            expanded={hiddenExpanded}
+                            disabled={selecting || selectionBusy || !normalCustomerList}
+                            busyId={showingId}
+                            onToggle={() => {
+                              if (!isCurrentHome()) return;
+                              setHiddenDisclosure({
+                                epoch: settledViewEpoch,
+                                expanded: !hiddenExpanded,
+                              });
+                            }}
+                            onOpen={(person) => {
+                              if (!isCurrentHome() || selectionBusyRef.current) return;
+                              dismissKeyboard();
+                              if (currentAmounts(rowOwnerRef.current)) rememberPerson(wholePerson(person), rowOwnerRef.current);
+                              router.push({ pathname: "/person/[id]", params: { id: person.id } });
+                            }}
+                            onShow={(person) => void showHidden(person)}
+                          />
                         }
                         settledExpanded={settledExpanded}
                         onToggleSettled={() => {
@@ -3159,9 +3548,15 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                         summary={
                           searching ? null : (
                             <>
+                              <View
+                                style={!amountsKnown && { opacity: 0 }}
+                                pointerEvents={amountsKnown ? "auto" : "none"}
+                                accessibilityElementsHidden={!amountsKnown}
+                                importantForAccessibility={amountsKnown ? "auto" : "no-hide-descendants"}
+                              >
                               <HomeBalanceSummary
                                 key={summaryScopeKey + "-balance"}
-                                people={visibleAllPeople}
+                                people={amountsKnown ? visibleAllPeople : EMPTY_PEOPLE}
                                 balances={visibleBalances}
                                 currency={selectedCurrency}
                                 gold={
@@ -3179,6 +3574,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                                   !selecting
                                 }
                               />
+                              </View>
                               {showSafety && activeVaultId ? (
                                 <HomeSafetyLine key={summaryScopeKey} vault={activeVaultId} />
                               ) : null}
@@ -3192,11 +3588,20 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                                   visible={showPersonalBackupOffer}
                                 />
                               ) : null}
-                              {showHomeExtras && sponsorship ? (
-                                <SponsorButton
-                                  {...sponsorship.button}
-                                  interactive={sponsorshipInteractive && sponsorshipValidated}
-                                />
+                              {showHomeExtras && spaceForAds.button ? (
+                                <SponsorSlot
+                                  space={<SponsorButtonSpace />}
+                                  cut={gold.active || sponsorCut}
+                                  rest={listRest}
+                                >
+                                  {sponsorship?.button.enabled ? (
+                                    <SponsorButton
+                                      {...sponsorship.button}
+                                      interactive={sponsorshipInteractive}
+                                      canPress={listRest.canPress}
+                                    />
+                                  ) : null}
+                                </SponsorSlot>
                               ) : null}
                             </>
                           )
@@ -3226,6 +3631,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                                     )
                                       return;
                                     dismissKeyboard();
+                                    if (currentAmounts(rowOwnerRef.current)) rememberPerson(wholePerson(person), rowOwnerRef.current);
                                     router.push({
                                       pathname: "/person/[id]",
                                       params: { id: person.id },
@@ -3263,19 +3669,30 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                           </>
                         }
                         renderFirstCustomerRow={
-                          showHomeExtras && sponsorship?.banner.slides.length
+                          showHomeExtras && bannerSpace
                             ? (hasFollowingRows, checkVisibility) => (
-                                <SponsorBanner
-                                  key={JSON.stringify(sponsorship.banner.slides)}
-                                  slides={sponsorship.banner.slides}
-                                  rotationSeconds={sponsorship.banner.rotation_seconds}
-                                  separated={hasFollowingRows}
-                                  interactive={sponsorshipInteractive && sponsorshipValidated}
-                                  seen={seenBanners}
-                                  viewport={homeScrollRef}
-                                  bottomClearance={homeClearance}
-                                  checkVisibility={checkVisibility}
-                                />
+                                <SponsorSlot
+                                  key="sponsor"
+                                  space={<SponsorBannerSpace shape={bannerSpace} separated={hasFollowingRows} />}
+                                  cut={gold.active || sponsorCut}
+                                  rest={listRest}
+                                >
+                                  {sponsorship && matchesSpace ? (
+                                    <SponsorBanner
+                                      slides={sponsorSlides}
+                                      rotationSeconds={sponsorship.banner.rotation_seconds}
+                                      separated={hasFollowingRows}
+                                      interactive={sponsorshipInteractive}
+                                      canPress={listRest.canPress}
+                                      confirmed={sponsorshipValidated}
+                                      confirm={confirmSponsorship}
+                                      seen={seenBanners}
+                                      viewport={homeScrollRef}
+                                      bottomClearance={homeClearance}
+                                      checkVisibility={checkVisibility}
+                                    />
+                                  ) : null}
+                                </SponsorSlot>
                               )
                             : undefined
                         }
@@ -3316,12 +3733,10 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                                   directoryPhone={peopleSearch.matches?.directoryPhone}
                                   onPick={(contact) => void addCustomer(contact)}
                                   onExisting={(id) => {
-                                    if (
-                                      !addIsCurrent() ||
-                                      !visibleAllPeople.some((p) => p.id === id)
-                                    )
-                                      return;
+                                    const person = visibleAllPeople.find((p) => p.id === id);
+                                    if (!addIsCurrent() || !person) return;
                                     dismissKeyboard();
+                                    if (currentAmounts(rowOwnerRef.current)) rememberPerson(wholePerson(person), rowOwnerRef.current);
                                     router.push({ pathname: "/person/[id]", params: { id } });
                                   }}
                                 />
@@ -3336,6 +3751,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                         selectedIds={selectedIds}
                         selectionBusy={selectionBusy}
                         scrollRef={homeScrollRef}
+                        listRest={listRest}
                         refreshControl={refreshControl}
                         scrollScope={homeScrollScope}
                         initialScrollY={homeScrollPosition.offset}
@@ -3374,7 +3790,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                   ) : null}
                 </SearchKeyboardFrame>
               </>
-            )}
+            </KeptTab>
           </BlurTargetView>
           {showFind && (
             <FloatingAddButton
@@ -3477,11 +3893,11 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       />
 
       <ConfirmDialog
-        visible={selecting && confirmRemoveIds !== null}
-        title={t("selection.removeContactsTitle", { count: confirmRemoveIds?.length ?? 0 })}
-        description={t("selection.removeContactsDescription")}
-        confirmLabel={t("selection.remove")}
-        destructive
+        visible={selecting && confirmRemoveIds !== null && belongsToOpenKaata(selectionPrompt?.review.scope)}
+        scrollable
+        confirmDisabled={selectionBusy || !!selectionPrompt?.review.missing.length}
+        {...selectionQuestion}
+        guarded
         onCancel={() => {
           if (
             !isCurrentHome() ||
@@ -3503,12 +3919,12 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
           )
             return;
           selectionConfirmationVersion.current++;
-          void removeSelected();
+          void removeSelected(true);
         }}
       />
 
       <BottomSheet
-        visible={sheetFor !== null && customerActions.length > 0}
+        visible={currentPeopleScope && sheetFor !== null && customerActions.length > 0}
         title={sheetFor ? actionName(sheetFor) : undefined}
         onDismiss={() => {
           if (isCurrentHome()) setSheetFor(null);
@@ -3516,44 +3932,24 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
         actions={customerActions}
       />
 
+      {/* Only when something was written that this list did not know about yet. */}
       <ConfirmDialog
-        visible={confirmDeleteFor !== null && canSelect}
-        title={t("common.remove.title", {
-          name: confirmDeleteFor ? actionName(confirmDeleteFor) : "",
-        })}
-        description={t("common.remove.description")}
-        confirmLabel={t("common.remove")}
-        destructive
-        onConfirm={async () => {
-          // Close the dialog FIRST — ConfirmDialog doesn't self-dismiss, and
-          // the success toast renders beneath the dialog's Modal, so leaving
-          // it open reads as "the tap did nothing" and invites a second
-          // Confirm tap (re-running archivePerson).
+        visible={confirmDeleteFor !== null && canSelect && belongsToOpenKaata(singlePrompt?.review.scope)}
+        scrollable
+        confirmDisabled={!!singlePrompt?.review.missing.length}
+        {...singleQuestion}
+        guarded
+        onConfirm={() => {
           const target = confirmDeleteFor;
           if (
             !isCurrentHome() ||
             !canSelectRef.current ||
             !target ||
             singleDeleteRef.current !== target ||
-            !homeInteraction.current.people.has(target.id) ||
-            !activeVaultId
+            !homeInteraction.current.people.has(target.id)
           )
             return;
-          singleDeleteRef.current = null;
-          setConfirmDeleteFor(null);
-          try {
-            await archivePerson(target.id, { vaultId: activeVaultId, accountId: activeAccountId });
-            if (!isCurrentHome()) return;
-            await load();
-            if (isCurrentHome()) toast.push(t("common.removed", { name: target.name }), "success");
-          } catch (err) {
-            console.warn("[home] archivePerson failed", err);
-            if (isCurrentHome())
-              toast.push(
-                t(err instanceof UnsentHawalaError ? "person.hawalaUnsent" : "entry.deleteFailed"),
-                "error",
-              );
-          }
+          void removeCustomer(target, true);
         }}
         onCancel={() => {
           if (!isCurrentHome() || singleDeleteRef.current !== confirmDeleteFor) return;
@@ -3571,6 +3967,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
         activeVaultId={activeVaultId}
         accountId={activeAccountId}
         vaults={pickerItems}
+        prepared={pickerRights}
         deleted={archivedVaults}
         onSelectVault={switchKaata}
         onAddVault={() => router.push("/vault/new")}
@@ -3772,7 +4169,11 @@ function HomePage(
       active: boolean;
       allPeople: PersonWithBalance[];
       settledPeople: PersonWithBalance[];
-      hasHiddenSettled: boolean;
+      /** Settled, but they stay in the main list. */
+      keptPersonIds: ReadonlySet<string>;
+      /** Customers that were put away, in their own fold at the very end. */
+      hiddenCount: number;
+      hiddenSection: ReactNode;
       settledExpanded: boolean;
       onToggleSettled: () => void;
       filtered: boolean;
@@ -3787,6 +4188,7 @@ function HomePage(
       summary: React.ReactNode;
       scrollScope: string;
       initialScrollY: number;
+      listRest: ListRest;
       dockScroll?: DockScroll;
       onScrollOffset: (offset: number) => void;
       direction: CustomerBalanceFilter;
@@ -3804,9 +4206,12 @@ function HomePage(
   const activePeople = useMemo(
     () =>
       props.allPeople.filter(
-        (person) => props.pinnedPersonIds?.has(person.id) || !isSettledCustomer(person),
+        (person) =>
+          props.pinnedPersonIds?.has(person.id) ||
+          props.keptPersonIds.has(person.id) ||
+          !isSettledCustomer(person),
       ),
-    [props.allPeople, props.pinnedPersonIds],
+    [props.allPeople, props.pinnedPersonIds, props.keptPersonIds],
   );
   const firstRowInSettled =
     props.people.length === 0 && props.settledExpanded && props.settledPeople.length > 0;
@@ -3834,6 +4239,7 @@ function HomePage(
   const selectionHeight = selectionSize.scope === props.scrollScope ? selectionSize.height : 0;
   useLayoutEffect(() => {
     props.scrollRef.current?.scrollTo({ y: props.initialScrollY, animated: false });
+    props.listRest.layoutChanged();
     // Keep the customer scroll position scoped to the current book and account.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.scrollRef, props.scrollScope]);
@@ -3882,10 +4288,26 @@ function HomePage(
           alwaysBounceVertical
           overScrollMode="always"
           stickyHeaderIndices={[1]}
-          onLayout={() => checkVisibility.current?.()}
-          onContentSizeChange={() => checkVisibility.current?.()}
-          onScrollBeginDrag={props.dockScroll?.onScrollBeginDrag}
-          onScrollEndDrag={props.dockScroll?.onScrollEndDrag}
+          onLayout={() => {
+            props.listRest.layoutChanged();
+            checkVisibility.current?.();
+          }}
+          onContentSizeChange={() => {
+            props.listRest.layoutChanged();
+            checkVisibility.current?.();
+          }}
+          onTouchStart={() => props.listRest.held(true)}
+          onTouchEnd={() => props.listRest.held(false)}
+          onTouchCancel={() => props.listRest.held(false)}
+          onScrollBeginDrag={(event) => {
+            props.listRest.layoutChanged();
+            props.dockScroll?.onScrollBeginDrag(event);
+          }}
+          onMomentumScrollEnd={props.listRest.layoutChanged}
+          onScrollEndDrag={(event) => {
+            props.listRest.layoutChanged();
+            props.dockScroll?.onScrollEndDrag(event);
+          }}
           onScroll={(event) => {
             if (props.active) {
               props.onScrollOffset(Math.max(0, event.nativeEvent.contentOffset.y));
@@ -3902,6 +4324,11 @@ function HomePage(
         >
           <View
             testID="home-balance-section"
+            onLayout={({ nativeEvent }) => {
+              props.listRest.layoutChanged();
+              if (props.rowLayout && !props.selecting && props.amountsKnown)
+                props.rowLayout.header = nativeEvent.layout.height;
+            }}
             style={[styles.topSection, props.selecting && styles.hiddenBalanceSection]}
             pointerEvents={props.selecting ? "none" : "auto"}
             accessibilityElementsHidden={Boolean(props.selecting)}
@@ -3945,21 +4372,17 @@ function HomePage(
                 {...props}
                 leadingRow={activeLeadingRow}
                 retained={{ scope: props.scrollScope, people: activePeople }}
+                startAt={props.initialScrollY}
                 showDirection
               />
             ) : null}
             {!props.discoveryActive &&
             props.people.length === 0 &&
-            props.settledPeople.length === 0 ? (
+            props.settledPeople.length === 0 &&
+            props.hiddenCount === 0 ? (
               <EmptyState
-                title={t(
-                  props.filtered || props.hasHiddenSettled ? "customers.noResults" : "home.empty.title",
-                )}
-                subtitle={
-                  props.hasHiddenSettled
-                    ? t("home.settled.searchHidden")
-                    : props.filtered ? undefined : t("home.empty.subtitle")
-                }
+                title={t(props.filtered ? "customers.noResults" : "home.empty.title")}
+                subtitle={props.filtered ? undefined : t("home.empty.subtitle")}
                 isRTL={isRTL}
               />
             ) : null}
@@ -3982,6 +4405,7 @@ function HomePage(
                 separated={props.people.length > 0}
               />
             </SettledAccountsSection>
+            {props.hiddenSection}
             {props.discovery}
           </HomeBalanceFilterSwipe>
         </ScrollView>
