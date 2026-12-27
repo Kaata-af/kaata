@@ -314,6 +314,8 @@ function watchNotes(check: () => void) {
 }
 
 type Side = "gave" | "recv";
+/** The words above the list, in reading order. */
+const SIDE_TABS = ["gave", "", "recv"] as const;
 const sideOf = (entry: SharedEntry): Side => (entry.type === "payment" ? "recv" : "gave");
 /** The side an earlier account has no tally of, so it can step aside with it. */
 const lacks = (entries: readonly SharedEntry[]) =>
@@ -807,8 +809,10 @@ export function Ledger({
     );
   }
 
-  // Both sides of the list or one of them. A total, a word above the list and a
-  // swipe over it all choose the same thing. Choosing it again shows both.
+  // Both sides of the list or one of them. The words above the list are tabs: a
+  // tap shows one, and a swipe goes to the next, round from the last to the
+  // first, as in the currency strip. A total is a button, and tapping it again
+  // shows both.
   const [side, setSide] = useState<Side | "">("");
   const list = useRef<HTMLDivElement>(null);
   const allOpen = history.open.has(count);
@@ -825,18 +829,19 @@ export function Ledger({
   const stop = useRef(() => {});
   function pick(next: Side | "") {
     stop.current();
-    if (mixed && bill.current)
-      turnSide(bill.current, list.current!, () =>
-        flushSync(() => setSide(next === picked ? "" : next)),
-      );
+    if (mixed && next !== picked && bill.current)
+      turnSide(bill.current, list.current!, () => flushSync(() => setSide(next)));
   }
-  const live = useRef({ mixed, pick });
-  live.current = { mixed, pick };
+  const live = useRef({ mixed, picked, pick });
+  live.current = { mixed, picked, pick };
   useEffect(
     () =>
       swipeBill(
         list.current!,
-        (by) => live.current.pick(by > 0 ? "recv" : "gave"),
+        (by) => {
+          const { picked, pick } = live.current;
+          pick(SIDE_TABS[(SIDE_TABS.indexOf(picked) + by + 3) % 3]);
+        },
         () => live.current.mixed,
       ),
     [],
@@ -979,7 +984,7 @@ export function Ledger({
               person={data.person}
               confirmed={confirmed}
               picked={picked}
-              onPick={pick}
+              onPick={(of) => pick(of === picked ? "" : of)}
               shown={shown}
             />
           ))}
@@ -1021,7 +1026,7 @@ export function Ledger({
 
         {mixed ? (
           <div className="sides" role="group" aria-label={L.tx}>
-            {(["gave", "", "recv"] as const).map((of) => (
+            {SIDE_TABS.map((of) => (
               <button
                 key={of}
                 type="button"

@@ -369,8 +369,8 @@ export function playBill(bill, next) {
 }
 
 // A sideways swipe: over the statement it turns to another currency, over the
-// list to one side of the tallies, as in the app. `turn` gets 1 for what comes
-// next in reading order and -1 for what came before. `able` can refuse a swipe.
+// list to the next of its tabs. `turn` gets 1 for what comes next in reading
+// order and -1 for what came before. `able` can refuse a swipe.
 export function swipeBill(area, turn, able) {
   let from = null;
   let offset = 0;

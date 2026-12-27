@@ -602,9 +602,11 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
     var total = (counts[at] || {})[picked()];
     document.getElementById('txCount').textContent = total ? fmtAmt(total) : '';
   }
-  // Both sides of the list or one of them. A total, a word above the list and a
-  // swipe over it all choose the same thing. Choosing it again shows both. Only
-  // a list with both sides has something to leave out: mixed says which do.
+  // Both sides of the list or one of them. The words above the list are tabs: a
+  // tap shows one, and a swipe goes to the next, round from the last to the
+  // first, as in the currency strip. A total is a button, and tapping it again
+  // shows both. Only a list with both sides has something to leave out: mixed
+  // says which do.
   var side = '', mixed = [], stop = function(){};
   var sides = document.getElementById('sides');
   sides.setAttribute('aria-label', L.tx);
@@ -633,17 +635,22 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
   }
   function pick(next){
     stop();
-    if(mixed[at]) turnSide(bill, container, function(){
-      side = next === picked() ? '' : next;
+    if(mixed[at] && next !== picked()) turnSide(bill, container, function(){
+      side = next;
       showPicked();
       rewireNotes();
     });
   }
   bill.addEventListener('click', function(ev){
     var button = ev.target.closest('[data-pick]');
-    if(button) pick(button.getAttribute('data-pick'));
+    if(!button) return;
+    var next = button.getAttribute('data-pick');
+    pick(button.classList.contains('only') && next === picked() ? '' : next);
   });
-  swipeBill(container, function(by){ pick(by > 0 ? 'recv' : 'gave'); }, function(){ return !!mixed[at]; });
+  swipeBill(container, function(by){
+    var tabs = ['gave', '', 'recv'];
+    pick(tabs[(tabs.indexOf(picked()) + by + 3) % 3]);
+  }, function(){ return !!mixed[at]; });
   // All currencies together. books has what the list of each currency shows.
   // Its rows are drawn when someone first looks, because a long bill has many.
   var books = [], merged = null, mergedOpen = false, mergedRows = [];
