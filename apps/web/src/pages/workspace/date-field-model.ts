@@ -22,12 +22,13 @@ export const isDate = (value: string) =>
 export const dateText = (value: string, lang: Lang, calendar: WebCalendar) =>
   isDate(value) ? formatCalendarDate(noon(value), lang, calendar) : "";
 
+/** The year tells the calendar: 1405 is Shamsi and 2026 is not, whichever of
+ *  the two the field shows. */
 export function readTypedDate(
   text: string,
-  calendar: WebCalendar,
   { min, max }: DateLimits,
 ): { value: string } | { problem: DateProblem } {
-  const day = parseTypedDate(text, calendar);
+  const day = parseTypedDate(text, "jalali");
   if (day === null) return { problem: "invalid" };
   const value = localDateValue(day);
   if (value < min) return { problem: "early" };

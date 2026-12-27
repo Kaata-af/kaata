@@ -66,7 +66,9 @@ const en = {
   "pricing.free.item1": "Automatic backups and sync",
   "pricing.free.item2": "Multiple businesses with separate ledgers",
   "pricing.free.item3": "Team access and permissions",
-  "pricing.free.item4": "Offline personal ledgers, many currencies, and gold and silver by weight",
+  // Without the note in brackets once 3.2 is public in both stores.
+  "pricing.free.item4":
+    "Offline personal ledgers, many currencies, and gold and silver by weight (in the phone app from version 3.2)",
   "pricing.free.item5": "Shared tallies, approvals, notifications and reminders",
   "pricing.free.item6": "PDF / CSV statements and WhatsApp sharing",
   "pricing.free.item7": "Income and expenses, plus a dashboard for each Kaata",
@@ -332,7 +334,8 @@ const fa: Record<keyof typeof en, string> = {
   "pricing.free.item1": "نسخۀ پشتیبان خودکار و همگام‌سازی",
   "pricing.free.item2": "چندین کاروبار با دفترهای حساب جداگانه",
   "pricing.free.item3": "دسترسی اعضای تیم و صلاحیت‌های‌شان",
-  "pricing.free.item4": "دفتر حساب شخصی بدون انترنت، چندین واحد پول و حساب طلا و نقره به وزن",
+  "pricing.free.item4":
+    "دفتر حساب شخصی بدون انترنت، چندین واحد پول و حساب طلا و نقره به وزن (در اپ موبایل از نسخۀ 3.2)",
   "pricing.free.item5": "ثبت‌های مشترک، تأییدها، اعلان‌ها و یادآوری‌ها",
   "pricing.free.item6": "صورت‌حساب PDF / CSV و اشتراک‌گذاری در واتساپ",
   "pricing.free.item7": "دخل و خرچ و داشبورد جداگانه برای هر کاتا",
@@ -599,7 +602,7 @@ const ps: Record<keyof typeof en, string> = {
   "pricing.free.item2": "څو کاروبارونه له جلا حساب کتاب سره",
   "pricing.free.item3": "د ټیم لاسرسی او واکونه",
   "pricing.free.item4":
-    "بې انټرنېټه شخصي حساب کتاب، بېلابېلې پیسې او د سرو او سپینو زرو حساب په وزن",
+    "بې انټرنېټه شخصي حساب کتاب، بېلابېلې پیسې او د سرو او سپینو زرو حساب په وزن (په موبایل اپ کې له 3.2 نسخې)",
   "pricing.free.item5": "ګډې راکړې ورکړې، تاییدونه، خبرتیاوې او یادونې",
   "pricing.free.item6": "د PDF / CSV حساب پاڼې او په واټس‌اپ کې شریکول",
   "pricing.free.item7": "عاید او لګښتونه او د هرې کاټې جلا ډشبورډ",

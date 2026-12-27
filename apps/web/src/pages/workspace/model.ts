@@ -115,6 +115,8 @@ function numberSearch(needle: string): ((person: WebPerson) => number) | null {
     const numbers: string[] = asciiDigits(person.name).match(/\d+/g) ?? [];
     if (numbers.includes(typed)) return 3;
     if (numbers.some((number) => number.includes(typed))) return 2;
+    // "12 45" and "10-25" can stand in a name just like that.
+    if (asciiDigits(person.name).includes(needle)) return 2;
     const phone = person.phone_e164?.replace(/\D/g, "") ?? "";
     return typed.length > 2 &&
       (phone.includes(typed) || (local.length > 2 && phone.includes(local)))

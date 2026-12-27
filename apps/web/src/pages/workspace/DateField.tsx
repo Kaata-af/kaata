@@ -137,7 +137,7 @@ function TypedDate({ children, ...props }: DateFieldProps & { children?: ReactNo
   });
 
   function choose(text: string): boolean {
-    const read = readTypedDate(text, calendar, limits);
+    const read = readTypedDate(text, limits);
     if ("problem" in read) {
       setProblem(read.problem);
       return false;
@@ -191,9 +191,10 @@ function TypedDate({ children, ...props }: DateFieldProps & { children?: ReactNo
               setTyped(text);
               setProblem(null);
               if (typedDateIsWhole(text) && choose(text)) return;
-              const read = readTypedDate(text, calendar, limits);
+              const read = readTypedDate(text, limits);
               const next = "value" in read ? read.value : "";
-              if (next) sent.current = next;
+              // The calendar may still pick the last day this text named.
+              sent.current = next || null;
               if (next !== value) onChange(next);
             }}
             onKeyDown={(event) => {

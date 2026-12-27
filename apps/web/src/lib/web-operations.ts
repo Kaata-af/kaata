@@ -491,7 +491,12 @@ export function emptyWebPeople(ledger: WebLedger): (person: WebPerson) => boolea
       .filter((entry) => !entry.is_deleted)
       .map((entry) => entry.relationship_id),
   );
-  return (person) => !person.shared && !person.note && !used.has(person.relationship_id);
+  return (person) =>
+    !person.shared &&
+    // A shared history that could not be read is still a history.
+    person.read_only_reason !== "shared_tab" &&
+    !person.note &&
+    !used.has(person.relationship_id);
 }
 
 export function privateSettlementEntries(ledger: WebLedger, person: WebPerson) {

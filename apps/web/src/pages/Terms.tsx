@@ -57,9 +57,10 @@ export function Terms() {
           <p>
             Gold covers inventory, a combined dashboard across Kaatas, and adding photos or voice
             notes to tallies. One membership covers your signed-in account on mobile and web. Gold
-            and silver entries, transfers between customer accounts, each Kaata’s own dashboard, and
-            income and expense records are free. The owner decides which members can access income
-            and expenses. Existing role and sharing permissions still apply.
+            and silver entries (in the phone app from version 3.2), transfers between customer
+            accounts, each Kaata’s own dashboard, and income and expense records are free. The owner
+            decides which members can access income and expenses. Existing role and sharing
+            permissions still apply.
           </p>
           <p>
             Choose one month or one year in your signed-in account. You pay in advance, either 200

@@ -1169,6 +1169,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     assert.ok(picked.every(client.emptyWebPeople(ledger)));
     assert.ok(!client.emptyWebPeople(ledger)(lifecycle));
     assert.ok(!client.emptyWebPeople(ledger)({ ...picked[0], note: "Pays on Friday" }));
+    assert.ok(!client.emptyWebPeople(ledger)({ ...picked[0], read_only_reason: "shared_tab" }));
     const before = structuredClone(picked);
     await client.archiveWebPeople(ledger, picked);
     assert.ok(picked.every((row) => row.archived_at && row.phone_e164 === null));

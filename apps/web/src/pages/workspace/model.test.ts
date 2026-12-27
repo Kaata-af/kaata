@@ -109,16 +109,21 @@ test("a number finds the customer who carries it, then longer numbers, then phon
     person("Ahmad 125", { created_at: 5 }),
     person("احمد ۲۵", { created_at: 1 }),
     person("Safi 7", { phone_e164: "+93799999999" }),
+    person("Shop 12 45"),
+    person("Wali 10-25"),
   ];
   const find = (query: string) =>
     peopleInView(rows, new Map(), query, "all").map((row) => row.name);
-  assert.deepEqual(find("25"), ["احمد ۲۵", "Ahmad 125"]);
-  assert.deepEqual(find("۲۵"), ["احمد ۲۵", "Ahmad 125"]);
+  assert.deepEqual(find("25"), ["احمد ۲۵", "Wali 10-25", "Ahmad 125"]);
+  assert.deepEqual(find("۲۵"), ["احمد ۲۵", "Wali 10-25", "Ahmad 125"]);
   assert.deepEqual(find("251"), ["Karim"]);
   assert.deepEqual(find("0702 512 345"), ["Karim"]);
   assert.deepEqual(find("+93 702512345"), ["Karim"]);
   assert.deepEqual(find("ahmad 1"), ["Ahmad 125"]);
-  assert.equal(find("07").length, 4);
+  // Shops also write a number with a gap or a dash into the name.
+  assert.deepEqual(find("12 45"), ["Shop 12 45"]);
+  assert.deepEqual(find("۱۰-۲۵"), ["Wali 10-25"]);
+  assert.equal(find("07").length, 6);
   assert.deepEqual(find("0701"), []);
 });
 

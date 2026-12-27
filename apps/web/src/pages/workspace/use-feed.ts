@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { getWebSession, type WebSession } from "../../lib/web-auth";
+import { getWebSession, isSameWebSession, type WebSession } from "../../lib/web-auth";
 import {
   addToFeedCopy,
   feedRefused,
@@ -60,8 +60,12 @@ export function useFeed<Feed extends FeedName>(
   },
 ) {
   const { enabled: keeps, items } = useOutbox();
-  const first = useRef(getWebSession()).current;
-  const session = owner ?? first;
+  // A renewed login is still the same person in the same browser. Starting over
+  // for it would empty the list, and close a form that is open above it.
+  const held = useRef(owner ?? getWebSession());
+  if (owner && owner !== held.current && !isSameWebSession(held.current, owner))
+    held.current = owner;
+  const session = held.current;
   // The rows of one kaata and seat never stay for another one.
   const scope = `${vaultID} ${isOwner}`;
   const [known, setKnown] = useState<(Known<Feed> & { scope: string }) | null>(null);

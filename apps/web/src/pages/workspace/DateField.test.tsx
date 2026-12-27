@@ -19,17 +19,19 @@ const limits = { min: "1970-01-01", max: "2026-12-27" };
 
 describe("a typed date", () => {
   test("reads the paper book's calendar and tells others by their year", () => {
-    assert.deepEqual(readTypedDate("1403/09/12", "jalali", limits), { value: "2024-12-02" });
-    assert.deepEqual(readTypedDate("12/9/1403", "gregorian", limits), { value: "2024-12-02" });
-    assert.deepEqual(readTypedDate("2024/12/02", "jalali", limits), { value: "2024-12-02" });
-    assert.deepEqual(readTypedDate("۱۴۰۳/۰۹/۱۲", "jalali", limits), { value: "2024-12-02" });
+    assert.deepEqual(readTypedDate("1403/09/12", limits), { value: "2024-12-02" });
+    assert.deepEqual(readTypedDate("12/9/1403", limits), { value: "2024-12-02" });
+    assert.deepEqual(readTypedDate("2024/12/02", limits), { value: "2024-12-02" });
+    assert.deepEqual(readTypedDate("۱۴۰۳/۰۹/۱۲", limits), { value: "2024-12-02" });
   });
   test("says what is wrong", () => {
-    assert.deepEqual(readTypedDate("1403/13/01", "jalali", limits), { problem: "invalid" });
-    assert.deepEqual(readTypedDate("1404/12/30", "jalali", limits), { problem: "invalid" });
-    assert.deepEqual(readTypedDate("1403", "jalali", limits), { problem: "invalid" });
-    assert.deepEqual(readTypedDate("1405/10/07", "jalali", limits), { problem: "late" });
-    assert.deepEqual(readTypedDate("1300/01/01", "jalali", limits), { problem: "early" });
+    assert.deepEqual(readTypedDate("1403/13/01", limits), { problem: "invalid" });
+    assert.deepEqual(readTypedDate("1404/12/30", limits), { problem: "invalid" });
+    assert.deepEqual(readTypedDate("1403", limits), { problem: "invalid" });
+    assert.deepEqual(readTypedDate("1405/10/07", limits), { problem: "late" });
+    // Not a day of the lunar year 1445, which was in 2024.
+    assert.deepEqual(readTypedDate("1445/10/06", limits), { problem: "late" });
+    assert.deepEqual(readTypedDate("1300/01/01", limits), { problem: "early" });
   });
   test("names the day in the other calendar", () => {
     assert.equal(dateText("2024-12-02", "en", "jalali"), "12 Qaws 1403");

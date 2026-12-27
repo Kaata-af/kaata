@@ -20,38 +20,54 @@ export function useQuickRemoval(ledger: WebLedger, onSettled: (saved: boolean) =
   const t = selectionCopy[lang];
   const { push } = useToast();
   const [busy, setBusy] = useState(false);
-  const working = useRef(false);
+  const running = useRef<Promise<void> | null>(null);
   // Undo is still there after this page has moved on.
   const settled = useRef(onSettled);
   useEffect(() => {
     settled.current = onSettled;
   });
-  async function change(work: () => Promise<void>, done: () => void) {
-    if (working.current) return;
-    working.current = true;
-    setBusy(true);
-    try {
-      await work();
-      done();
-      settled.current(true);
-    } catch (cause) {
-      if (!hasPendingWebWrite()) push(mutationError(cause, workspaceCopy[lang]), "error");
-      settled.current(false);
-    } finally {
-      working.current = false;
+  /** One after the other. `again` stands in the message when it did not work. */
+  function change(work: () => Promise<void>, done: () => void, again?: () => void) {
+    const save = async () => {
+      setBusy(true);
+      try {
+        await work();
+        done();
+        settled.current(true);
+      } catch (cause) {
+        // The page itself asks to confirm a save that got no answer. This one
+        // did not start yet when an earlier save is waiting for that.
+        const waits = (cause as { code?: unknown } | null)?.code === "pending_write";
+        if (waits || !hasPendingWebWrite())
+          push(
+            mutationError(cause, workspaceCopy[lang]),
+            "error",
+            again && { label: t.undo, run: again },
+          );
+        settled.current(false);
+      }
+    };
+    const mine = (running.current ?? Promise.resolve()).then(save).finally(() => {
+      if (running.current !== mine) return;
+      running.current = null;
       setBusy(false);
-    }
+    });
+    running.current = mine;
   }
   function remove(people: readonly WebPerson[], after?: () => void) {
+    if (running.current) return;
     const session = getWebSession();
+    // Someone nothing was recorded with is on no list once they are removed. So
+    // this waits for a removal that is being saved, and stays when it fails.
     const undo = () => {
       if (!session || !isSameWebSession(getWebSession(), session)) return;
-      void change(
+      change(
         () => undoWebArchive(ledger, people),
         () => push(t.undone, "success"),
+        undo,
       );
     };
-    void change(
+    change(
       () => archiveWebPeople(ledger, people),
       () => {
         push(
