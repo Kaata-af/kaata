@@ -103,6 +103,25 @@ test("group filters preserve multi-group membership and removed people stay in t
   assert.deepEqual(list({ archived: true }), ["D"]);
 });
 
+test("a number finds the customer who carries it, then longer numbers, then phones", () => {
+  const rows = [
+    person("Karim", { phone_e164: "+93702512345", created_at: 9 }),
+    person("Ahmad 125", { created_at: 5 }),
+    person("احمد ۲۵", { created_at: 1 }),
+    person("Safi 7", { phone_e164: "+93799999999" }),
+  ];
+  const find = (query: string) =>
+    peopleInView(rows, new Map(), query, "all").map((row) => row.name);
+  assert.deepEqual(find("25"), ["احمد ۲۵", "Ahmad 125"]);
+  assert.deepEqual(find("۲۵"), ["احمد ۲۵", "Ahmad 125"]);
+  assert.deepEqual(find("251"), ["Karim"]);
+  assert.deepEqual(find("0702 512 345"), ["Karim"]);
+  assert.deepEqual(find("+93 702512345"), ["Karim"]);
+  assert.deepEqual(find("ahmad 1"), ["Ahmad 125"]);
+  assert.equal(find("07").length, 4);
+  assert.deepEqual(find("0701"), []);
+});
+
 test("disputed tallies stay in history but never inflate balances or credit exposure", () => {
   const rows = [
     entry("normal", "A", "12.34"),

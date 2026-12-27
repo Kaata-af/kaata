@@ -162,9 +162,31 @@ export function searchContacts<T extends { name: string; phone?: string | null }
 export function searchCustomerMatches<
   T extends { id: string; name: string; phone?: string | null },
 >(
-  query: { first: string; last: string; phoneDigits: string },
+  query: { first: string; last: string; phoneDigits: string; number?: string },
   people: T[],
 ): { people: T[]; relevanceById: Map<string, number> } {
+  if (query.number) {
+    // "25" finds "Ahmad 25" first, then "Ahmad 125", then phone numbers.
+    const phones = new Set(
+      query.phoneDigits ? searchContacts("", "", query.phoneDigits, people) : [],
+    );
+    const found = new Map<string, number>();
+    const matches = people.filter((person) => {
+      const numbers: string[] = toAsciiDigits(person.name).match(/\d+/g) ?? [];
+      const relevance = numbers.includes(query.number!)
+        ? 3
+        : numbers.some((number) => number.includes(query.number!))
+          ? 2
+          : phones.has(person)
+            ? 1
+            : 0;
+      if (relevance) found.set(person.id, relevance);
+      return relevance > 0;
+    });
+    // One or two digits can also be the start of a phone number. With no such
+    // name, the list stays as it is.
+    return { people: matches.length || query.phoneDigits ? matches : people, relevanceById: found };
+  }
   // Names can contain a shop or branch number. Compare localized digits
   // consistently in Home, bill books and account pickers.
   const q = toAsciiDigits(normalize(`${query.first} ${query.last}`));

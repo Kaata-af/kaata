@@ -104,6 +104,25 @@ function compareNames(a: string, b: string, locale: string): number {
   return left.length - right.length || collator.compare(a, b);
 }
 
+/** Shops write their own numbers into names: "25" finds "Ahmad 25" first, then
+ * "Ahmad 125". From three digits on, phone numbers count too, however the
+ * country code is written. Null when the search isn't a number. */
+function numberSearch(needle: string): ((person: WebPerson) => number) | null {
+  if (!/^[\d\s+().-]*\d[\d\s+().-]*$/.test(needle)) return null;
+  const typed = needle.replace(/\D/g, "");
+  const local = typed.replace(/^0+/, "");
+  return (person) => {
+    const numbers: string[] = asciiDigits(person.name).match(/\d+/g) ?? [];
+    if (numbers.includes(typed)) return 3;
+    if (numbers.some((number) => number.includes(typed))) return 2;
+    const phone = person.phone_e164?.replace(/\D/g, "") ?? "";
+    return typed.length > 2 &&
+      (phone.includes(typed) || (local.length > 2 && phone.includes(local)))
+      ? 1
+      : 0;
+  };
+}
+
 export function peopleInView(
   people: readonly WebPerson[],
   balances: PersonBalanceMap,
@@ -117,7 +136,11 @@ export function peopleInView(
     hiddenSettledIds?: ReadonlySet<string>;
   } = {},
 ): WebPerson[] {
-  const needle = asciiDigits(query).trim().toLocaleLowerCase(locale);
+  let needle = asciiDigits(query).trim().toLocaleLowerCase(locale);
+  const rank = numberSearch(needle);
+  // One or two digits can also be the start of a phone number. With no such
+  // name, the list stays as it is.
+  if (rank && needle.replace(/\D/g, "").length < 3 && !people.some(rank)) needle = "";
   return people
     .filter((person) => {
       if ((person.archived_at != null) !== !!options.archived) return false;
@@ -128,9 +151,11 @@ export function peopleInView(
         return false;
       if (
         needle &&
-        !asciiDigits(`${person.name} ${person.phone_e164 ?? ""}`)
-          .toLocaleLowerCase(locale)
-          .includes(needle)
+        (rank
+          ? !rank(person)
+          : !asciiDigits(`${person.name} ${person.phone_e164 ?? ""}`)
+              .toLocaleLowerCase(locale)
+              .includes(needle))
       )
         return false;
       if (filter === "all") return true;
@@ -143,6 +168,8 @@ export function peopleInView(
           : values.every((balance) => balance === 0n);
     })
     .sort((a, b) => {
+      const number = rank ? rank(b) - rank(a) : 0;
+      if (number) return number;
       const activity =
         (b.last_entry_at ?? b.created_at ?? 0) - (a.last_entry_at ?? a.created_at ?? 0);
       const names = () => compareNames(a.name, b.name, locale);

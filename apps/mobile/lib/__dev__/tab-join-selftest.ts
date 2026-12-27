@@ -683,13 +683,15 @@ check("a name routes to the first-name axis only, trimmed", () => {
     ["Contact1", "Contact1"],
     ["a1", "a1"],
   ]) {
-    assert.deepEqual(splitSearchQuery(q), { first, last: "", phoneDigits: "" }, q);
+    assert.deepEqual(splitSearchQuery(q), { first, last: "", phoneDigits: "", number: "" }, q);
   }
 });
 
 check("a number below the digit floor is no filter, like person/new's phone field", () => {
   for (const q of ["07", "+9", "0", "+", "", "   "]) {
-    assert.deepEqual(splitSearchQuery(q), { first: "", last: "", phoneDigits: "" }, q);
+    const { number, ...filters } = splitSearchQuery(q);
+    assert.deepEqual(filters, { first: "", last: "", phoneDigits: "" }, q);
+    assert.equal(number, q.replace(/\D/g, ""), q);
   }
   assert.deepEqual(joinScreen("07"), oracle(PEOPLE, DEVICES, "", "", ""));
 });

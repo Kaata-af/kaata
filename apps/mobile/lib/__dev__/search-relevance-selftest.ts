@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { normalize, searchContacts, searchCustomerMatches } from "../search";
+import { splitSearchQuery } from "../contacts-merge";
 
 const names = [
   { id: "fuzzy-first", name: "احتمادی", phone: null },
@@ -138,6 +139,27 @@ const empty = searchCustomerMatches(query("  "), phones);
 assert.equal(empty.people, phones, "an empty query leaves the original list intact");
 assert.equal(empty.relevanceById.size, 0);
 assert.deepEqual(searchCustomerMatches(query("nothing"), phones).people, []);
+
+const numbered = [
+  { id: "phone", name: "Karim", phone: "+93702512345" },
+  { id: "inside", name: "Ahmad 125", phone: null },
+  { id: "own", name: "احمد ۲۵", phone: null },
+  { id: "other", name: "Safi 7", phone: "+93799999999" },
+];
+const byNumber = (typed: string) => {
+  const { people, relevanceById } = searchCustomerMatches(splitSearchQuery(typed), numbered);
+  return people
+    .slice()
+    .sort((a, b) => (relevanceById.get(b.id) ?? 0) - (relevanceById.get(a.id) ?? 0))
+    .map((person) => person.id);
+};
+assert.deepEqual(byNumber("25"), ["own", "inside"], "a number finds the customer who carries it");
+assert.deepEqual(byNumber("۲۵"), ["own", "inside"], "in either script");
+assert.deepEqual(byNumber("125"), ["inside"]);
+assert.deepEqual(byNumber("251"), ["phone"], "three digits also search phone numbers");
+assert.deepEqual(byNumber("0702512345"), ["phone"]);
+assert.equal(byNumber("07").length, 4, "the start of a phone number keeps the list");
+assert.deepEqual(byNumber("0701"), []);
 
 const fieldAware = [{ name: "Safi Ullah Rahimi" }, { name: "Omar Safi" }, { name: "Marwa Safi" }];
 assert.deepEqual(

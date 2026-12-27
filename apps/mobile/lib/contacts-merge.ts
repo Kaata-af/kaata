@@ -115,14 +115,16 @@ export function mergeContactSections<
  * "0700"`) matched nobody, since no NAME contains those digits. A query that is
  * nothing but digits (Latin or Persian/Arabic-Indic), spaces and phone
  * punctuation is a phone query, floored at PHONE_SEARCH_MIN_DIGITS exactly like
- * person/new's phone field (below the floor it is no filter, not a name);
- * everything else is a first-name query, whose loose whole-name fallback in
+ * person/new's phone field (below the floor it is no filter, not a name).
+ * `number` keeps all its digits: shops write their own numbers into names.
+ * Everything else is a first-name query, whose loose whole-name fallback in
  * scoreNameFielded still finds a last name.
  */
 export function splitSearchQuery(query: string): {
   first: string;
   last: string;
   phoneDigits: string;
+  number: string;
 } {
   const q = query.trim();
   const ascii = toAsciiDigits(q);
@@ -132,7 +134,8 @@ export function splitSearchQuery(query: string): {
       first: "",
       last: "",
       phoneDigits: digits.length >= PHONE_SEARCH_MIN_DIGITS ? digits : "",
+      number: digits,
     };
   }
-  return { first: q, last: "", phoneDigits: "" };
+  return { first: q, last: "", phoneDigits: "", number: "" };
 }

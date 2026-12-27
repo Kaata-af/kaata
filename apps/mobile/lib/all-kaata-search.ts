@@ -34,11 +34,11 @@ export function currentSearchScope({ accountId, activeVaultId }: AllKaataScope):
   );
 }
 
-// Phone input below the normal three-digit minimum parses as an empty filter.
-// Never interpret that or a name made entirely of formatting marks as "show all".
+// A short number without a match leaves the matcher's list as it is. Never
+// interpret that or a name made entirely of formatting marks as "show all".
 export function allKaataQuery(text: string) {
   const query = splitSearchQuery(text);
-  return query.phoneDigits || normalize(query.first + " " + query.last) ? query : null;
+  return query.number || normalize(query.first + " " + query.last) ? query : null;
 }
 
 // A customer can have an independent relationship in several Kaatas. Use the
@@ -53,6 +53,7 @@ export function matchAllKaataCustomers(
 ): AllKaataSearchResult[] {
   if (!query || !currentSearchScope(snapshot.scope)) return [];
   const { people, relevanceById } = searchCustomerMatches(query, snapshot.customers);
+  if (query.number && !relevanceById.size) return [];
   return people
     .filter((row) => !isLimitedVault(row.vaultId))
     .sort(
