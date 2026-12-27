@@ -64,6 +64,19 @@ function change(path: string, body: Record<string, unknown>): Response {
     return Response.json({ tab, entry: same ?? next(row) });
   }
   const row = entries.find(({ id }) => id === entryID)!;
+  if (verb === "correction") {
+    if (row.voided_by_entry_id) return Response.json({ tab, entry: row, entries });
+    if (body.expected_rev !== row.rev) return status(409, "stale_review")();
+    const rev = tab.rev + 1;
+    const replacement = body.action === "replace" ? next({
+      ...row, ...(body.replacement as object), rev, seq: entries.length + 2,
+      id: crypto.randomUUID(), replaces_entry_id: row.id,
+    }) : null;
+    const cancellation = next({ ...row, id: crypto.randomUUID(), kind: "void", rev, seq: entries.length + 1,
+      status: "accepted", direction: row.direction === "a_to_b" ? "b_to_a" : "a_to_b", voids_entry_id: row.id });
+    const original = next({ ...row, rev, voided_by_entry_id: cancellation.id, replaced_by_entry_id: replacement?.id });
+    return Response.json({ tab, entry: original, entries: period.entries });
+  }
   if (verb === "void") {
     if (row.voided_by_entry_id) return status(409, "already_voided")();
     if (row.status === "accepted") return status(409, "review_final")();
@@ -320,6 +333,155 @@ const answer = (id: string, kind: "accept" | "dispute" | "void") => {
   const entry = { id, rev, direction, amount, status };
   return save(kind === "dispute" ? { kind, entry, reason: "Not mine" } : { kind, entry });
 };
+
+test("one-way creator can add offline, then receive the recorded row", async () => {
+  use("notify_one_way");
+  open();
+  offline();
+  const id = await give("1.25");
+  assert.deepEqual(states(), ["waiting"]);
+  assert.equal(row(id).amount, "1.25");
+  await online();
+  assert.deepEqual(states(), ["sent"]);
+  assert.equal(row(id).status, "recorded");
+  assert.deepEqual(balance(), ["1.25", "0.00", "0.00", 0, 0]);
+});
+
+test("the outbox admits a fresh opening after cancellation and withdrawal of an unanswered carry", async () => {
+  use("review");
+  period.tab.access!.amend = true;
+  const id = serverTally("100", { kind: "opening", created_by: "a", direction: "a_to_b" });
+  open();
+  offline();
+  const context = { ledger: shown(), person: shown().people[0], tab: known[0].tab,
+    keep: true, signal: new AbortController().signal };
+  const tabs = context.ledger.people[0].shared!.tabs;
+  const prior = { ...tabs[0], id: crypto.randomUUID(), closed_at_ms: 1, unjoined_invitation: true };
+  tabs.push(prior);
+  const request = crypto.randomUUID();
+  await shared.replaceTallyDirect(context, row(id),
+    { amount: "8", direction: "b_to_a", occurred_at_ms: 555, note: null }, request);
+  assert.deepEqual(await shared.withdrawDirectChange(context, id, request), { ok: true });
+  prior.unjoined_invitation = false;
+  await shared.removeTallyDirect(context, { ...row(id), change_blocked: "recorded_history_final" });
+  assert.deepEqual(states(), ["waiting"]);
+  assert.deepEqual(calls, []);
+});
+
+for (const mode of ["notify_one_way", "notify", "review"] as const) {
+  for (const kind of ["opening", "entry"] as const) {
+    test(`${mode} ${kind} direct changes survive a lost answer and preserve balances until acknowledgement`, async () => {
+      use(mode);
+      period.tab.access!.amend = true;
+      const id = serverTally("100", { kind, created_by: "a", direction: "a_to_b" });
+      open();
+      const context = () => ({ ledger: shown(), person: shown().people[0], tab: known[0].tab,
+        keep: true, signal: new AbortController().signal });
+      const replacement = { amount: "12.34", direction: "b_to_a" as const, note: "changed", occurred_at_ms: 100 };
+      const requestId = crypto.randomUUID();
+      const before = balance();
+      offline();
+      const undo = crypto.randomUUID();
+      await shared.replaceTallyDirect(context(), row(id), replacement, undo);
+      assert.deepEqual(await shared.withdrawDirectChange(context(), id, undo), { ok: true });
+      assert.deepEqual(states(), []);
+      await shared.replaceTallyDirect(context(), row(id), replacement, requestId);
+      assert.deepEqual(states(), ["waiting"]);
+      assert.equal(row(id).direct_change?.action, "replace");
+      assert.equal(row(id).amount, "100");
+      assert.deepEqual(balance(), before);
+      answers = ["saved, but lost"];
+      await online();
+      assert.deepEqual(states(), ["uncertain"]);
+      assert.deepEqual(await shared.withdrawDirectChange(context(), id, requestId), { ok: false, reason: "too_late" });
+      assert.deepEqual(balance(), before);
+      await outbox.sendOutbox();
+      assert.deepEqual(states(), ["sent"]);
+      assert.equal(calls[0].path, `/v1/tabs/${period.tab.id}/entries/${id}/correction`);
+      assert.deepEqual(calls[0].body, { action: "replace", request_id: requestId, expected_rev: 1, replacement });
+      assert.deepEqual(calls[0], calls[1]);
+      const next = row(id).replaced_by_entry_id!;
+      assert.equal(row(next).kind, kind);
+      assert.equal(row(next).replaces_entry_id, id);
+      const expected = mode === "review" ? ["0.00", "0.00", "-12.34", 1, 0] : ["-12.34", "0.00", "0.00", 0, 0];
+      assert.deepEqual(balance(), expected);
+      // Exercise both sequences. An immediate second change can be made
+      // before the ledger has downloaded the first answer.
+      if (kind === "entry") open();
+      assert.deepEqual(balance(), expected);
+      offline();
+      const takeBack = crypto.randomUUID();
+      await shared.removeTallyDirect(context(), row(next), takeBack);
+      assert.deepEqual(await shared.withdrawDirectChange(context(), next, takeBack), { ok: true });
+      assert.equal(row(next).direct_change, undefined);
+      await shared.removeTallyDirect(context(), row(next));
+      assert.equal(row(next).direct_change?.action, "remove");
+      assert.deepEqual(balance(), expected);
+      await online();
+      assert.equal(calls.at(-1)?.body.action, "remove");
+      assert.equal(calls.at(-1)?.body.expected_rev, 2);
+      assert.ok(row(next).voided_by_entry_id);
+      assert.deepEqual(balance(), ["0.00", "0.00", "0.00", 0, 0]);
+      open();
+      assert.deepEqual(balance(), ["0.00", "0.00", "0.00", 0, 0]);
+    });
+  }
+}
+
+for (const kind of ["entry", "opening"] as const) {
+  for (const status of ["accepted", "disputed"] as const) {
+    test(`offline ${kind} edit after ${status} keeps the refusal without a POST`, async () => {
+      use("review");
+      period.tab.access!.amend = true;
+      const id = serverTally("7", { kind, created_by: "a", direction: "a_to_b" });
+      open();
+      offline();
+      const context = { ledger: shown(), person: shown().people[0], tab: known[0].tab,
+        keep: true, signal: new AbortController().signal };
+      const replacement = { amount: "8", direction: "b_to_a" as const, occurred_at_ms: 555, note: null };
+      await shared.replaceTallyDirect(context, row(id), replacement);
+      period.entries = period.entries.map((entry) => ({ ...entry, status, rev: 2 }));
+      period.tab.rev = 2;
+      await online();
+      assert.deepEqual(states(), ["stale_review"]);
+      assert.deepEqual(calls, []);
+      await assert.rejects(shared.replaceTallyDirect({ ...context, keep: false }, row(id), replacement),
+        { code: "stale_review" });
+      assert.deepEqual(calls, []);
+    });
+  }
+}
+
+test("a never-sent append is edited or erased in place and only the final terms leave this browser", async () => {
+  use("review");
+  period.tab.access!.amend = true;
+  open();
+  offline();
+  const context = () => ({ ledger: shown(), person: shown().people[0], tab: known[0].tab,
+    keep: true, signal: new AbortController().signal });
+  const replacement = { amount: "8.25", direction: "b_to_a" as const, occurred_at_ms: 555, note: "final" };
+  const id = await give("7");
+  const discarded = await give("4");
+  const order = outbox.outboxItems()[0].n;
+  const caps = tabs.getTallyChangeCapabilities(context().tab, row(id));
+  assert.equal(caps.edit, "direct");
+  assert.equal(caps.remove, "direct");
+  await shared.removeTallyDirect(context(), row(discarded));
+  assert.equal(row(discarded), undefined);
+  const undo = crypto.randomUUID();
+  await shared.replaceTallyDirect(context(), row(id), replacement, undo);
+  assert.equal(row(id).direct_change?.request_id, undo);
+  assert.equal(row(id).amount, "8.25");
+  assert.deepEqual(await shared.withdrawDirectChange(context(), id, undo), { ok: true });
+  assert.equal(row(id).amount, "7");
+  const request = crypto.randomUUID();
+  await shared.replaceTallyDirect(context(), row(id), replacement, request);
+  assert.equal(outbox.outboxItems()[0].n, order);
+  assert.deepEqual(states(), ["waiting"]);
+  await online();
+  assert.deepEqual(calls, [{ path: `/v1/tabs/${period.tab.id}/entries`, body: { id, ...replacement } }]);
+  assert.deepEqual(await shared.withdrawDirectChange(context(), id, request), { ok: false, reason: "too_late" });
+});
 
 test("a tally of a shared account is kept, counts, and is sent once", async () => {
   offline();

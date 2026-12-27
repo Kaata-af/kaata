@@ -6,6 +6,7 @@ import {
   clearSharedInvitation,
   pendingSharedInvitation,
   sharedInvitationToken,
+  watchSharedInvitation,
 } from "./web-shared-invite";
 
 const KEY = "kaata_web_shared_invitation_v1";
@@ -88,6 +89,33 @@ test("invitation fragments are scrubbed before caching and survive the auth-rout
     "an ordinary route change keeps the intended invitation",
   );
   assert.equal(local.size, 0, "the token stays in this tab's temporary storage");
+});
+
+test("an open workspace scrubs and replaces invitations without reloading the tab", () => {
+  const first = "g_abcdefghijklmnopqrstuvwx";
+  const next = "g_zyxwvutsrqponmlkjihgfedc";
+  const seen: (string | null)[] = [];
+  const stop = watchSharedInvitation((valid) => {
+    assert.equal(browser.location.hash, "");
+    assert.equal(valid, !!pendingSharedInvitation());
+    seen.push(pendingSharedInvitation());
+  });
+  const change = (hash: string) => {
+    browser.location.hash = hash;
+    browser.dispatchEvent(new Event("hashchange"));
+  };
+  try {
+    change(`#shared_invite=${first}`);
+    change("#unrelated");
+    assert.equal(pendingSharedInvitation(), first);
+    change(`#shared_invite=${next}`);
+    change("#shared_invite=short");
+    assert.deepEqual(seen, [first, next, null]);
+  } finally {
+    stop();
+  }
+  change(`#shared_invite=${first}`);
+  assert.equal(pendingSharedInvitation(), null);
 });
 
 test("an explicit malformed or ambiguous invitation cannot reuse an older cached token", () => {

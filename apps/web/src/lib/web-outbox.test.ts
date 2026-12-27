@@ -18,6 +18,7 @@ const browser = fakeBrowser();
 let auth: typeof import("./web-auth");
 let client: typeof import("./web-ledger");
 let outbox: typeof import("./web-outbox");
+let corrections: typeof import("./web-entry-corrections");
 let store: typeof import("./web-store");
 let copies: typeof import("./web-copies");
 let domain: typeof import("./mobile-domain");
@@ -219,6 +220,7 @@ before(async () => {
   auth = await import("./web-auth");
   client = await import("./web-ledger");
   outbox = await import("./web-outbox");
+  corrections = await import("./web-entry-corrections");
   store = await import("./web-store");
   copies = await import("./web-copies");
   domain = await import("./mobile-domain");
@@ -328,6 +330,209 @@ const online = async () => {
   browser.network.online = true;
   return outbox.sendOutbox();
 };
+
+test("a held deletion hides the tally, then Undo restores the original without a push", async () => {
+  const entry = saved("12.37");
+  ledger.entries.push(entry);
+  const rejected = await corrections.deleteEntryWithUndo(ledger, entry.id, { ...entry, updated_at: 0 });
+  assert.deepEqual(rejected, { ok: false, reason: "changed" });
+  const deleted = await corrections.deleteEntryWithUndo(ledger, entry.id, entry);
+  assert.ok(deleted.ok);
+  assert.deepEqual(amounts(), []);
+  await outbox.sendOutbox();
+  assert.equal(pushes.length, 0);
+  assert.deepEqual(await corrections.read(deleted.token), { status: "open", until: deleted.undoUntil });
+  assert.ok((await corrections.undo(deleted.token)).ok);
+  assert.deepEqual(amounts(), [12.37]);
+  assert.deepEqual(await corrections.read(deleted.token), { status: "undone" });
+  assert.deepEqual(await corrections.undo(deleted.token), { ok: false, reason: "already_undone" });
+});
+
+test("expiry sends an ordinary deletion and a move sends both halves to the atomic route", async () => {
+  const entry = saved("16.23");
+  const other = saved("3.04");
+  ledger.entries.push(entry, other);
+  const deleted = await corrections.deleteEntryWithUndo(ledger, entry.id, entry);
+  assert.ok(deleted.ok);
+  ahead = deleted.undoUntil - realNow() + 1;
+  await outbox.sendOutbox();
+  assert.deepEqual(pushes[0].types, ["entry_deleted"]);
+  assert.deepEqual(await corrections.undo(deleted.token), { ok: false, reason: "too_late" });
+  const moved = await corrections.moveEntryToPerson(shown(), other.id, ledger.people[1].user_id,
+    { amountAfn: 4.56, type: "payment", receiptMethod: "cash" }, other);
+  assert.ok(moved.ok);
+  await outbox.sendOutbox();
+  assert.equal(pushes[1].route, "/v1/sync/entry-move");
+  assert.deepEqual(pushes[1].types, ["entry_deleted", "entry_created"]);
+  assert.deepEqual(amounts(), [4.56]);
+});
+
+test("one Undo withdraws every deletion in a selection, including a held payment", async () => {
+  const debt = saved("100"), payment = { ...saved("100"), type: "payment" as const };
+  ledger.entries.push(debt, payment);
+  ledger.role = "editor";
+  await store.inWebStore(auth.getWebSession()!, "copies", "readwrite", (open) => {
+    open("copies").put({ key: store.limitsKey(vault), policies: [{
+      relationship_id: debt.relationship_id, currency: "AFN", mode: "clerk_block",
+      max_collect_minor: "1000", max_pay_minor: null, restrict_editors: true,
+    }] });
+  });
+  const group = await corrections.begin(ledger, [payment.id, debt.id]);
+  assert.ok(group.ok && group.credit_pending);
+  await outbox.sendOutbox();
+  assert.deepEqual(outbox.outboxItems().map((row) => [row.result, !!row.deferred, row.undo_until]), [
+    [payment.id, true, group.undoUntil], [debt.id, false, group.undoUntil],
+  ]);
+  assert.deepEqual(amounts(), [100]);
+  assert.ok((await corrections.undo(group.token)).ok);
+  assert.deepEqual(amounts(), [100, 100]);
+  assert.deepEqual(states(), []);
+  assert.deepEqual(pushes, []);
+  assert.deepEqual(await corrections.read(group.token), { status: "undone" });
+});
+
+for (const lostReply of [false, true]) {
+  test(`mixed deletion replies preserve individual outcomes, lost reply = ${lostReply}`, async () => {
+    const debt = saved("100"), payment = { ...saved("100"), type: "payment" as const };
+    ledger.entries.push(payment, debt);
+    const group = await corrections.begin(ledger, [payment.id, debt.id]);
+    assert.ok(group.ok);
+    await outbox.sendOutbox();
+    ahead = group.undoUntil - realNow() + 1;
+    if (lostReply) {
+      answers = [lost];
+      await outbox.sendOutbox();
+      assert.deepEqual(states(), ["uncertain", "uncertain"]);
+    }
+    answers = [(ids) => Response.json({
+      accepted: lostReply ? [] : [{ event_id: ids[1] }],
+      duplicates: lostReply ? [ids[1]] : [],
+      rejected: [{ event_id: ids[0], reason: "credit_limit_exceeded" }],
+    })];
+    await outbox.sendOutbox();
+    assert.deepEqual(states(), ["credit_limit_exceeded", "sent"]);
+    assert.deepEqual(shown().entries.filter((row) => !row.is_deleted).map((row) => row.id), [payment.id]);
+    assert.equal(pushes[0].ids.length, 2);
+    if (lostReply) assert.equal(pushes[0].body, pushes[1].body);
+    const results = [
+      { entryId: payment.id, status: "refused", reason: "credit_limit" },
+      { entryId: debt.id, status: "recorded" },
+    ];
+    assert.deepEqual(await corrections.read(group.token), { status: "results", results });
+    const session = auth.getWebSession()!;
+    await outbox.dropOutboxItems(session, outbox.sentOutboxItems(vault));
+    await outbox.removeOutboxItem(session, outbox.outboxItems()[0].id);
+    assert.deepEqual(await corrections.readDeletionResults(group.token), { ok: true, results });
+    assert.deepEqual(await corrections.undo(group.token), { ok: false, reason: "too_late" });
+  });
+}
+
+test("the existing multi-select sender keeps the accepted sibling after a refusal", async () => {
+  const first = saved("1"), second = saved("2");
+  ledger.entries.push(first, second);
+  answers = [(ids) => Response.json({
+    accepted: [{ event_id: ids[0] }], duplicates: [],
+    rejected: [{ event_id: ids[1], reason: "insufficient_role" }],
+  })];
+  await assert.rejects(client.deleteWebEntries(ledger, [first, second]), client.WebDeletionRejection);
+  assert.deepEqual(states(), ["sent", "insufficient_role"]);
+  assert.deepEqual(amounts(), [2]);
+});
+
+function privateTransfer() {
+  const transfer = crypto.randomUUID();
+  const gave = { ...saved("3.57"), read_only: true, transfer_id: transfer, transfer_side: "from" as const };
+  const got = { ...saved("3.57"), read_only: true, transfer_id: transfer, transfer_side: "to" as const,
+    type: "payment" as const, relationship_id: ledger.people[1].relationship_id };
+  ledger.entries.push(gave, got);
+  return { transfer, gave, got };
+}
+
+test("both sides must still permit a new reversal, including the opposite side", async () => {
+  const { transfer, gave, got } = privateTransfer();
+  const reason = () => corrections.readTransferUndo(ledger, gave.id);
+  assert.equal(reason().status, "available");
+  assert.equal(corrections.readTransferUndo(ledger, got.id).status, "available");
+  got.settled_at = Date.now();
+  assert.deepEqual(reason(), { status: "unavailable", reason: "settled" });
+  got.settled_at = null;
+  ledger.people[1].settled_through = { AFN: got.created_at };
+  assert.deepEqual(reason(), { status: "unavailable", reason: "settled" });
+  ledger.people[1].settled_through = {};
+  got.disputed_at = 100;
+  assert.deepEqual(reason(), { status: "unavailable", reason: "changed" });
+  got.disputed_at = null;
+  ledger.people[1].archived_at = 1;
+  assert.deepEqual(reason(), { status: "unavailable", reason: "archived" });
+  ledger.people[1].archived_at = null;
+  ledger.people[1].read_only_reason = "shared_tab";
+  assert.deepEqual(reason(), { status: "unavailable", reason: "shared" });
+  ledger.people[1].read_only_reason = null;
+  ledger.permissions = [];
+  assert.deepEqual(reason(), { status: "unavailable", reason: "role" });
+  ledger.permissions = ["entry.create"];
+  offline();
+  assert.ok((await corrections.undoTransfer(ledger, transfer)).ok);
+  got.settled_at = Date.now();
+  await online();
+  assert.deepEqual(states(), ["settled"]);
+  assert.equal(pushes.length, 0);
+});
+
+async function queueTransferPair() {
+  offline();
+  const { reviewWebTransfer } = await import("./web-transfer");
+  const transferId = await client.createWebTransfer(ledger, reviewWebTransfer(ledger, {
+    fromId: ledger.people[0].relationship_id, toId: ledger.people[1].relationship_id,
+    fromAmount: 3.57, toAmount: 3.57, fromCurrency: "AFN", toCurrency: "AFN",
+    note: "", locale: "en", occurredAtMs: Date.now(),
+  }));
+  const undo = await corrections.undoTransfer(shown(), transferId);
+  assert.ok(undo.ok);
+  assert.deepEqual(outbox.outboxItems()[1].needs, [outbox.outboxItems()[0].id]);
+  return transferId;
+}
+
+test("a refused original withdraws the dependent transfer Undo", async () => {
+  await queueTransferPair();
+  answers = [refuse("transfer_conflict")];
+  await online();
+  assert.deepEqual(states(), ["transfer_conflict", "needs_earlier"]);
+  assert.deepEqual(amounts(), []);
+  assert.equal(pushes.length, 1);
+});
+
+test("a delayed original is confirmed on both legs before a reversal is signed", async () => {
+  const transferId = await queueTransferPair();
+  answers = [lost];
+  await online();
+  assert.deepEqual(states(), ["uncertain", "waiting"]);
+  assert.equal(pushes.length, 1);
+  const original = shown().entries.filter((row) => row.transfer_id === transferId);
+  assert.equal(original.length, 2);
+  answers = [(ids) => {
+    ledger.entries.push(...original);
+    return Response.json({ accepted: [], duplicates: ids, rejected: [] });
+  }, refuse("transfer_original_settled")];
+  await outbox.sendOutbox();
+  assert.equal(pushes[0].body, pushes[1].body);
+  assert.deepEqual(states(), ["sent", "transfer_original_settled"]);
+  assert.equal(pushes.length, 3);
+  for (const event of JSON.parse(pushes[2].body).events) assert.equal(event.payload.transfer_undo_of, transferId);
+  assert.equal(shown().entries.length, 2);
+});
+
+test("transfer Undo posts one stable opposite pair and allows no Undo of Undo", async () => {
+  const { transfer, gave } = privateTransfer();
+  const undo = await corrections.undoTransfer(ledger, transfer);
+  assert.ok(undo.ok);
+  await outbox.sendOutbox();
+  assert.equal(pushes[0].route, "/v1/sync/transfer");
+  assert.deepEqual(pushes[0].types, ["entry_created", "entry_created"]);
+  const reverse = shown().entries.find((row) => row.transfer_id === undo.transferId)!;
+  assert.equal(corrections.readTransferUndo(shown(), reverse.id).status, "is_undo");
+  assert.equal(corrections.readTransferUndo(shown(), gave.id).status, "already_undone");
+});
 
 test("work done offline shows at once, waits, and goes in order", async () => {
   offline();
@@ -547,10 +752,12 @@ test("an earlier save without an answer comes first", async () => {
   answers = [lost];
   await assert.rejects(tally());
   outbox.enableOutbox(true);
-  await assert.rejects(tally(), { code: "pending_write" });
+  // Identical input in the same millisecond is a retry of the first save.
+  const nextTally = () => tally(0, "101");
+  await assert.rejects(nextTally(), { code: "pending_write" });
   assert.deepEqual(outbox.outboxItems(), []);
   await client.retryPendingWebWrite();
-  await tally();
+  await nextTally();
   assert.equal(new Set(pushes.map((push) => push.ids[0])).size, 2);
 });
 
@@ -625,6 +832,82 @@ test("work built again keeps the edits that followed it", async () => {
   await online();
   assert.deepEqual(states(), ["sent", "sent"]);
   assert.equal(Number(shown().entries[0].amount_afn), 150);
+});
+
+test("a version 1 tab cannot claim a held deletion, move or unsigned reversal after upgrade", async () => {
+  const session = auth.getWebSession()!;
+  await outbox.outboxReady(session);
+  offline();
+  await tally();
+  const [oldWaiting] = outbox.outboxItems();
+  const first = saved("1"), second = saved("2");
+  ledger.entries.push(first, second);
+  const { transfer } = privateTransfer();
+  const legacyEntries = [saved("5"), saved("6")];
+  ledger.entries.push(...legacyEntries);
+  const oldEvents = legacyEntries.map((entry) => ({
+    event_id: crypto.randomUUID(), event_type: "entry_deleted", target_id: entry.id,
+    relationship_id: entry.relationship_id, hlc: { physical_ms: 1, logical: 0, device_id: session.install_id },
+    payload: {}, event_sig_b64: "old-signature",
+  }));
+  await outbox.sendOutbox();
+  stop();
+  store.closeWebStore();
+  browser.forgetDatabases();
+  const name = `kaata-${owner}`;
+  const oldOpen = indexedDB.open(name, 1);
+  oldOpen.onupgradeneeded = () => {
+    oldOpen.result.createObjectStore("copies", { keyPath: "key" });
+    oldOpen.result.createObjectStore("rows", { keyPath: ["vault", "feed", "key"] });
+    const queue = oldOpen.result.createObjectStore("outbox", { keyPath: "n", autoIncrement: true });
+    queue.add(oldWaiting);
+    queue.add({
+      ...oldWaiting, n: 2, id: crypto.randomUUID(), state: "uncertain",
+      op: { action: "entries-delete", entries: legacyEntries },
+      provides: oldEvents.map((event) => event.event_id), events: oldEvents,
+    });
+  };
+  const oldTab = await store.stored(oldOpen);
+  // A stalled tab ignores versionchange until its owner closes it.
+  stop = outbox.startOutbox(session);
+  try {
+    await assert.rejects(outbox.outboxReady(session), { code: "close_other_tab" });
+    await outbox.sendOutbox();
+    assert.equal(outbox.outboxProblem(), "close_other_tab");
+    await assert.rejects(store.leaveWeb(), { code: "close_other_tab" });
+    assert.ok(auth.getWebSession());
+    assert.equal((await corrections.begin(ledger, first.id)).ok, false);
+    assert.equal(await store.stored(oldTab.transaction("outbox").objectStore("outbox").count()), 2);
+  } finally {
+    oldTab.close();
+  }
+  const resumed = new Promise<void>((resolve) => {
+    const unsubscribe = store.onWebStoreUpgrade(() => { unsubscribe(); resolve(); });
+  });
+  await resumed;
+  assert.ok(await outbox.outboxReady(session));
+  assert.equal(outbox.outboxItems()[0].id, oldWaiting.id);
+  assert.deepEqual(outbox.outboxItems().slice(1).map((row) => row.events), oldEvents.map((event) => [event]));
+  assert.ok((await corrections.begin(ledger, first.id)).ok);
+  assert.ok((await corrections.moveEntryToPerson(ledger, second.id, ledger.people[1].user_id)).ok);
+  assert.ok((await corrections.undoTransfer(ledger, transfer)).ok);
+  await outbox.sendOutbox();
+  const queue = await outbox.readEntryCorrectionItems(session);
+  assert.ok(queue.some((row) => row.undo_until && row.undo_until > Date.now()));
+  assert.ok(queue.some((row) => row.op.action === "transfer" && row.op.undo === transfer && !row.events));
+  assert.ok(queue.some((row) => row.op.action === "entry-move"));
+  assert.throws(() => oldTab.transaction("outbox"), { name: "InvalidStateError" });
+  await assert.rejects(store.stored(indexedDB.open(name, 1)));
+  assert.deepEqual(pushes, []);
+  await assert.rejects(store.leaveWeb(), { count: queue.length });
+  stop();
+  await store.leaveWeb(queue.length);
+  assert.equal(auth.getWebSession(), null);
+  browser.network.online = true;
+  browser.window.dispatchEvent(new Event("online"));
+  const clean = await store.stored(indexedDB.open(name, 1));
+  assert.equal(clean.objectStoreNames.length, 0);
+  clean.close();
 });
 
 test("another account neither sees nor sends this work", async () => {
@@ -1066,6 +1349,42 @@ test("a sale on credit is in the daybook and on the account at once", async () =
   await online();
   assert.equal(bodies()[2].event.event_type, "entry_deleted");
   assert.deepEqual(states(), ["sent"]);
+});
+
+test("editing a saved credit bill keeps the same balance entry across a lost reply and can clear it", async () => {
+  const { editWebBill } = await import("./web-bill-edit");
+  const { id } = await sell(onCredit());
+  ledger = shown();
+  const session = auth.getWebSession()!;
+  await outbox.dropOutboxItems(session, outbox.sentOutboxItems(vault));
+  const original = list("sales").get(id)!;
+  const { items, discount_minor, entry_id } = original.bill!;
+  const input = { items, date: "2026-12-16", discountMinor: discount_minor, paidMinor: 100 };
+  const place = { ledger, session, signal: new AbortController().signal };
+  offline();
+  const edited = await editWebBill(place, original, input);
+  assert.ok(edited.ok && edited.state === "pending");
+  assert.deepEqual(amounts(), [(original.amount_minor - 100) / 100]);
+  answers = [() => "saved, but lost"];
+  await online();
+  assert.deepEqual(states(), ["uncertain"]);
+  await outbox.sendOutbox();
+  assert.deepEqual(states(), ["sent"]);
+  assert.equal(pushes[1].body, pushes[2].body);
+  const amended = bodies()[2].event;
+  assert.equal(amended.event_type, "entry_amended");
+  assert.equal(amended.event_id, bodies()[2].transaction.mutation_id);
+  assert.equal(amended.target_id, entry_id);
+
+  ledger = shown();
+  await outbox.dropOutboxItems(session, outbox.sentOutboxItems(vault));
+  const current = list("sales").get(id)!;
+  const paid = await editWebBill({ ...place, ledger }, current, { ...input, paidMinor: current.amount_minor });
+  assert.ok(paid.ok && paid.state === "saved");
+  assert.deepEqual(amounts(), []);
+  assert.equal(bodies()[3].event.event_type, "entry_deleted");
+  assert.equal(bodies()[3].event.target_id, entry_id);
+  assert.equal(bodies()[3].transaction.bill.entry_id, undefined);
 });
 
 test("a sale on credit that is refused leaves both", async () => {

@@ -15,7 +15,8 @@ import type { Transaction } from "./web-transactions";
 const server = process.env.KAATA_TEST_SERVER;
 const secret = process.env.KAATA_TEST_JWT;
 // account:install, one pair for each test
-const accounts = (process.env.KAATA_TEST_ACCOUNTS ?? "").split(",").map((row) => row.split(":"));
+const accountPairs: string = process.env.KAATA_TEST_ACCOUNTS ?? "";
+const accounts = accountPairs.split(",").map((row) => row.split(":"));
 const run = server && secret ? test : test.skip;
 
 let browser: ReturnType<typeof fakeBrowser>;

@@ -4,6 +4,8 @@ import { clearWebSession } from "./web-auth";
 import type { WebLedger, WebPerson } from "./web-ledger";
 import {
   assertWebTabChange,
+  getTallyChangeCapabilities,
+  loadWebSharedTabs,
   cancelWebInvitation,
   cancelWebInvitationDraft,
   canCancelWebInvitation,
@@ -15,6 +17,12 @@ import {
   findWebSharedInvitationContact,
   joinWebSharedInvitation,
   parseWebTabResponse,
+  parseWebTabEntry,
+  requestCorrection,
+  decideCorrection,
+  withdrawProposal,
+  requestRemoval,
+  decideRemoval,
   prepareWebSharedCurrencies,
   sendWebTabChange,
   webInvitationState,
@@ -140,6 +148,79 @@ after(() => {
   globalThis.fetch = originalFetch;
   if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
   else Reflect.deleteProperty(globalThis, "window");
+});
+
+test("opening change options respect side, permissions, status, currency history and proposals", () => {
+  const opening = parseWebTabEntry({ ...entry, kind: "opening", status: "accepted" });
+  const unjoined = tab({ unjoined_invitation: true, access: { ...tab().access!, amend: true } });
+  const unanswered = parseWebTabEntry({ ...entry, kind: "opening" });
+  const options = getTallyChangeCapabilities(unjoined, unanswered);
+  assert.equal(options.edit, "direct");
+  assert.equal(options.remove, null);
+  assert.equal(options.removeReason, "join_required");
+  assert.throws(() => assertWebTabChange(unjoined, { kind: "remove", entry: unanswered, request_id: ENTRY }),
+    { code: "join_required" });
+  assert.throws(() => assertWebTabChange(unjoined, { kind: "void", entry: unanswered }), { code: "join_required" });
+  assert.deepEqual(getTallyChangeCapabilities(tab(), opening), { edit: "ask", remove: "ask" });
+  for (const kind of ["removal", "correction"]) {
+    const proposal = { kind, request_id: PERSON, requested_by: "a", requester_account_id: VAULT,
+      waiting_for: "b", replacement: kind === "removal" ? null :
+        { amount: "15", direction: "a_to_b", occurred_at_ms: 10, note: null } };
+    assert.equal(getTallyChangeCapabilities(tab(), parseWebTabEntry({ ...opening, proposal })).reason,
+      "correction_conflict");
+  }
+  const recorded = parseWebTabEntry({ ...opening, created_by: "b", status: "recorded" });
+  const book = tab({ recording_mode: "notify", you: "b", access: { ...tab().access!, amend: true } });
+  const caps = getTallyChangeCapabilities;
+  assert.deepEqual(caps(book, recorded), { edit: "direct", remove: "direct" });
+  for (const kind of ["entry", "opening"] as const) {
+    for (const you of ["a", "b"] as const) {
+      const mine = { ...book, you };
+      const theirs = { ...recorded, kind, created_by: you === "a" ? "b" as const : "a" as const };
+      assert.deepEqual(caps(mine, { ...recorded, kind, created_by: you }), { edit: "direct", remove: "direct" });
+      assert.equal(caps(mine, theirs).reason, "written_by_other_side");
+      assert.equal(caps(mine, theirs).edit, null);
+      assert.equal(caps(mine, theirs).remove, null);
+      const closed = { ...mine, recording_mode: "review" as const, closed_at_ms: 1 };
+      const unanswered = { ...recorded, kind, created_by: you, status: "pending" as const };
+      assert.equal(caps(closed, unanswered).remove, "direct");
+      assert.equal(caps(closed, unanswered).edit, null);
+      assert.equal(caps(closed, { ...theirs, status: "pending" }).remove, null);
+    }
+  }
+  assert.equal(caps({ ...book, recording_mode: "notify_one_way" }, recorded).reason, "one_way_read_only");
+  assert.equal(caps({ ...book, closed_at_ms: 1 }, recorded).reason, "tab_closed");
+  assert.equal(caps(book, recorded, { historyFinal: true }).reason, "recorded_history_final");
+  assert.equal(caps(book, recorded, { settledThroughSeq: 1 }).reason, "settled_record");
+  assert.equal(caps(book, recorded, { hasStock: true }).editReason, "correction_stock");
+  assert.equal(caps(book, recorded, { cash: true }).editReason, "correction_cash");
+  assert.equal(caps({ ...book, access: undefined }, recorded).reason, "role_insufficient");
+  assert.equal(caps({ ...book, access: { ...book.access!, void: false } }, recorded).remove, null);
+  assert.equal(caps(tab(), { ...opening, status: "disputed" }).reason, "review_final");
+});
+
+test("only real prior periods block opening edits, and unanswered openings can still be withdrawn", async () => {
+  for (const mode of ["review", "notify", "notify_one_way"] as const) {
+    const binding = { id: TAB, role: "a" as const, currency: "AFN", history_order: "1", linked_at_ms: 5,
+      closed_at_ms: null, recording_mode: mode, rev: 4, unjoined_invitation: false };
+    const current = tab({ recording_mode: mode, access: { ...tab().access!, amend: true } });
+    const opening = { ...entry, kind: "opening", status: mode === "review" ? "pending" : "recorded" };
+    for (const prior of ["unused", "live", "joined"]) {
+      const unused = prior !== "joined";
+      const past = { ...binding, id: GROUP, closed_at_ms: 9, unjoined_invitation: unused, history_order: "2" };
+      const contact: WebPerson = { ...person, shared: { tabs: [binding, past], balances: [], pending_for_you: 0 } };
+      globalThis.fetch = (async (url) => Response.json(String(url).includes(GROUP)
+        ? { tab: tab({ ...past }), entries: prior === "live" ? [entry] : [], full: true }
+        : { tab: current, entries: [opening], full: true })) as typeof fetch;
+      const result = (await loadWebSharedTabs(ledger, contact)).find(({ tab }) => tab.id === TAB)!;
+      const row = result.entries[0];
+      const caps = getTallyChangeCapabilities(current, row);
+      assert.equal(caps.edit, prior === "unused" ? "direct" : null);
+      assert.equal(caps.remove, prior === "unused" || mode === "review" ? "direct" : null);
+      if (mode === "review")
+        assertWebTabChange({ ...current, closed_at_ms: 9 }, { kind: "remove", request_id: ENTRY, entry: row });
+    }
+  }
 });
 
 test("shared amounts preserve exact signed hundredths beyond floating-point precision", () => {
@@ -730,4 +811,58 @@ test("invitation recovery matches its group or tab and the account's exact party
   } as unknown as WebSharedInvitation;
   assert.equal(findWebSharedInvitationContact(current, group), bound);
   assert.equal(findWebSharedInvitationContact(current, null), undefined);
+});
+
+test("accepted tally proposals use one revision-bound POST and a full, party-bound refresh", async () => {
+  const change = { amount: "18.05", direction: "b_to_a" as const, occurred_at_ms: 5000, note: null };
+  const original = { ...entry, status: "accepted" };
+  const calls: string[] = [];
+  let saved: Record<string, unknown> = original;
+  globalThis.fetch = (async (url, init) => {
+    if (String(url).endsWith("capabilities")) return Response.json({ multi_currency: true });
+    assert.equal(new Headers(init?.headers).get("X-Kaata-Party"), "a");
+    if (init?.method === "GET") {
+      assert.ok(String(url).endsWith(`/v1/tabs/${TAB}?after_rev=0`));
+      return Response.json({ tab: tab(), entries: [saved], full: true });
+    }
+    assert.equal(init?.method, "POST");
+    const kind = String(url).endsWith("/correction") ? "correction" : "removal";
+    assert.ok(String(url).endsWith(`/v1/tabs/${TAB}/entries/${ENTRY}/${kind}`));
+    const body = JSON.parse(String(init.body));
+    calls.push(kind + "/" + body.action);
+    const terms = kind === "correction" && body.action === "request" ? change : null;
+    assert.deepEqual(body, {
+      action: body.action, request_id: GROUP, expected_rev: 1,
+      ...(terms ? { replacement: terms } : {}),
+    });
+    saved = body.action === "request" ? {
+      ...original, proposal: {
+        kind, request_id: GROUP, requested_by: "a", requester_account_id: PERSON,
+        waiting_for: "b", replacement: terms,
+      },
+      ...(kind === "removal" ? {
+        removal_request_id: GROUP, removal_requested_by: "a", removal_state: "pending",
+      } : {}),
+    } : original;
+    return Response.json({ tab: tab(), entry: saved });
+  }) as typeof fetch;
+  const first = await requestCorrection(tab(), ENTRY, 1, change, GROUP);
+  assert.deepEqual(first.entries[0].proposal?.replacement, change);
+  assert.equal(first.entries[0].amount, "12.34");
+  for (const action of ["approve", "decline"] as const)
+    await decideCorrection(tab(), ENTRY, 1, GROUP, action);
+  await withdrawProposal(tab(), ENTRY, 1, GROUP, "correction");
+  const removal = await requestRemoval(tab(), ENTRY, 1, GROUP);
+  assert.equal(removal.entries[0].removal_requested_by, "a");
+  assert.equal(removal.entries[0].proposal?.kind, "removal");
+  for (const action of ["approve", "decline"] as const)
+    await decideRemoval(tab(), ENTRY, 1, GROUP, action);
+  await withdrawProposal(tab(), ENTRY, 1, GROUP, "removal");
+  await assert.rejects(requestCorrection(tab(), ENTRY, 1, { ...change, amount: "1.001" }, GROUP));
+  await assert.rejects(requestRemoval(tab({ closed_at_ms: 10 }), ENTRY, 1, GROUP));
+  assert.throws(() => parseWebTabEntry({ ...original, proposal: { ...first.entries[0].proposal, waiting_for: "a" } }));
+  assert.throws(() => parseWebTabEntry({ ...original, replaces_entry_id: "invalid" }));
+  assert.equal(parseWebTabEntry({ ...original, replaced_by_entry_id: GROUP }).replaced_by_entry_id, GROUP);
+  assert.deepEqual(calls, ["correction/request", "correction/approve", "correction/decline",
+    "correction/withdraw", "removal/request", "removal/approve", "removal/decline", "removal/withdraw"]);
 });

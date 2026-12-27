@@ -12,6 +12,7 @@ import {
   type HawalaNumbering,
 } from "./mobile-domain.ts";
 import { hawalaNoteKey } from "./web-hawala-notes.ts";
+import { applyLedgerChanges } from "./web-projection.ts";
 
 test("browser keeps its signing identity across reopen and safely retries a lost save response without another person", async () => {
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -344,6 +345,7 @@ test("browser keeps its signing identity across reopen and safely retries a lost
             person.archived_at = archived ? event.hlc.physical_ms : null;
             person.read_only = archived;
             person.read_only_reason = archived ? "archived" : null;
+            person.released_phone_e164 = archived ? person.phone_e164 : undefined;
             if (archived) person.phone_e164 = null;
           }
         }
@@ -1170,6 +1172,19 @@ test("browser keeps its signing identity across reopen and safely retries a lost
     assert.ok(!client.emptyWebPeople(ledger)(lifecycle));
     assert.ok(!client.emptyWebPeople(ledger)({ ...picked[0], note: "Pays on Friday" }));
     assert.ok(!client.emptyWebPeople(ledger)({ ...picked[0], read_only_reason: "shared_tab" }));
+    // A locally queued archive has to remember the same number as a downloaded one.
+    const queued = {
+      target: picked[0].user_id, relationship: picked[0].relationship_id,
+      payload: {}, hlc: { pms: 1000, l: 1, did: "browser" },
+    };
+    const offline = applyLedgerChanges(ledger, [{ ...queued, type: "person_archived", event_id: "a" }]);
+    const queuedPerson = (book: WebLedger) =>
+      book.people.find((row) => row.relationship_id === picked[0].relationship_id)!;
+    assert.equal(queuedPerson(offline).phone_e164, null);
+    assert.equal(queuedPerson(offline).released_phone_e164, "+93700000071");
+    const returned = applyLedgerChanges(offline, [{ ...queued, type: "person_unarchived", event_id: "b" }]);
+    assert.equal(queuedPerson(returned).released_phone_e164, undefined);
+    assert.equal(picked[0].phone_e164, "+93700000071");
     const before = structuredClone(picked);
     await client.archiveWebPeople(ledger, picked);
     assert.ok(picked.every((row) => row.archived_at && row.phone_e164 === null));
@@ -1182,6 +1197,15 @@ test("browser keeps its signing identity across reopen and safely retries a lost
         [null, null],
       ],
     );
+    await client.archiveWebPerson(ledger, picked[0]);
+    assert.deepEqual(await client.restoreWebPerson(ledger, picked[0]), { phoneTaken: false });
+    assert.equal(picked[0].phone_e164, "+93700000071");
+    await client.archiveWebPerson(ledger, picked[0]);
+    const other = await client.createWebPerson(ledger, { name: "Other", phone_e164: "+93700000071" });
+    assert.deepEqual(await client.restoreWebPerson(ledger, picked[0]), { phoneTaken: true });
+    assert.equal(picked[0].archived_at, null);
+    assert.equal(picked[0].phone_e164, null);
+    assert.equal(ledger.people.find((row) => row.relationship_id === other)?.phone_e164, "+93700000071");
     await client.archiveWebPerson(
       ledger,
       ledger.people.find((row) => row.relationship_id === heir)!,

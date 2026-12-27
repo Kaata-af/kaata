@@ -243,10 +243,18 @@ test("publication requires a fresh authorized read of the exact preview and hono
   const book = ledger([entry("one")]);
   const reviewed = buildWebBill(book, customer.relationship_id, "en", 50);
   const requests: string[] = [];
+  const preferenceReads: { method: string; authorization: string | null }[] = [];
   let responseURL = link;
   let denyRead = false;
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(input)).pathname;
+    if (path === `/v1/vaults/${book.vault_id}/shared-customer-list-preferences`) {
+      preferenceReads.push({
+        method: init?.method ?? "GET",
+        authorization: new Headers(init?.headers).get("Authorization"),
+      });
+      return Response.json({ preferences: [] });
+    }
     requests.push(path);
     if (path === "/v1/sync/ledger") {
       assert.equal(
@@ -278,6 +286,7 @@ test("publication requires a fresh authorized read of the exact preview and hono
     );
 
   assert.equal(await publish(), link);
+  assert.deepEqual(preferenceReads, [{ method: "GET", authorization: `Bearer ${session.session_jwt}` }]);
   assert.deepEqual(requests.splice(0), [
     "/v1/shared/capabilities",
     "/v1/sync/ledger",
