@@ -46,9 +46,9 @@ const WORDS: Record<MessageKind, Record<MessageLang, string>> = {
     ps: "سلام {name}. موږ د کاټه ټیم یو.",
   },
   checkout: {
-    en: "Salaam {name}. This is the Kaata team. You started to get Kaata Gold, but the payment did not go through. Did something go wrong? Write to me here and I will help. You can also pay with Atoma Pay or another way.",
-    fa: "سلام {name}. از تیم کاتا هستیم. می‌خواستید کاتا گولد را بگیرید، اما پرداخت تکمیل نشد. مشکلی پیش آمد؟ همین‌جا بنویسید تا کمک کنم. با اتوما پی یا راه دیگر هم می‌توانید پرداخت کنید.",
-    ps: "سلام {name}. موږ د کاټه ټیم یو. کاټه ګولډ مو اخیستل غوښتل، خو تادیه بشپړه نه شوه. کومه ستونزه وه؟ همدلته راته ولیکئ چې مرسته وکړم. په اتوما پې یا بله لاره هم پیسې ورکولی شئ.",
+    en: "Salaam {name}. This is the Kaata team. You started to get Kaata Gold, but the payment did not go through. Did something go wrong? Write to me here and I will help. You can also pay with Atoma Pay, Etisalat M-Hawala or another way. Mobile credit works too, at 220 AFN a month.",
+    fa: "سلام {name}. از تیم کاتا هستیم. می‌خواستید کاتا گولد را بگیرید، اما پرداخت تکمیل نشد. مشکلی پیش آمد؟ همین‌جا بنویسید تا کمک کنم. با اتوما پی، ام‌حوالهٔ اتصالات یا راه دیگر هم می‌توانید پرداخت کنید. با کریدیت موبایل هم می‌شود، ۲۲۰ افغانی برای یک ماه.",
+    ps: "سلام {name}. موږ د کاټه ټیم یو. کاټه ګولډ مو اخیستل غوښتل، خو تادیه بشپړه نه شوه. کومه ستونزه وه؟ همدلته راته ولیکئ چې مرسته وکړم. په اتوما پې، د اتصالات ام‌حواله یا بله لاره هم پیسې ورکولی شئ. د موبایل کریډیټ له لارې هم کېږي، د یوې میاشتې لپاره ۲۲۰ افغانۍ.",
   },
   gold_ending: {
     en: "Salaam {name}. This is the Kaata team. Your Kaata Gold ends on {day}. Would you like to renew it? Reply here and I will tell you how to pay. If you don’t renew, all your customers and tallies stay, and they stay free.",

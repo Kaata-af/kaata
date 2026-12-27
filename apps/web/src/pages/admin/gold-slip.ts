@@ -12,6 +12,10 @@ export type GoldDocument =
 
 type Recipient = NonNullable<AdminProStatus["gold_transfer_recipient"]>;
 
+// Paying with phone credit costs a tenth more: 220 AFN for a month, and a year
+// at the same rate.
+const MOBILE_CREDIT_RATE = 1.1;
+
 const copy = {
   en: {
     invoice: "Kaata Gold invoice",
@@ -62,7 +66,9 @@ const copy = {
     offer: { monthly: "Monthly Kaata Gold", yearly: "Yearly Kaata Gold" },
     period: (start: string, end: string) => `Your plan runs from ${start} to ${end}.`,
     termEnd: "Plan ends",
-    instructions: "Please send the payment via HesabPay or Atoma Pay to",
+    instructions: "Please send the payment via HesabPay, Atoma Pay or Etisalat M-Hawala to",
+    mobileCredit: (amount: string) =>
+      `Paying with mobile credit instead? Send ${amount} to the same number.`,
     followUp:
       "Check the recipient’s name before confirming, then send your receipt here. Thank you! 💛",
     contact: "Reply here for payment details or send your receipt if you’ve already paid.",
@@ -118,7 +124,10 @@ const copy = {
     offer: { monthly: "بستهٔ ماهانهٔ کاتا گولد", yearly: "بستهٔ سالانهٔ کاتا گولد" },
     period: (start: string, end: string) => `دورهٔ اشتراک شما از ${start} تا ${end} است.`,
     termEnd: "پایان دورهٔ اشتراک",
-    instructions: "لطفاً مبلغ بل را از طریق حساب‌پی یا اتوما پی به این شماره بفرستید.",
+    instructions:
+      "لطفاً مبلغ بل را از طریق حساب‌پی، اتوما پی یا ام‌حوالهٔ اتصالات به این شماره بفرستید.",
+    mobileCredit: (amount: string) =>
+      `اگر با کریدیت موبایل پرداخت می‌کنید، ${amount} به همین شماره بفرستید.`,
     followUp:
       "پیش از تأیید، نام گیرنده را بررسی کنید و پس از پرداخت، رسید را همین‌جا بفرستید. تشکر 💛",
     contact: "برای جزئیات پرداخت همین‌جا پیام بدهید. اگر پرداخت کرده‌اید، لطفاً رسید را بفرستید.",
@@ -174,7 +183,10 @@ const copy = {
     offer: { monthly: "د کاټه ګولډ میاشتنی ګډون", yearly: "د کاټه ګولډ کلنی ګډون" },
     period: (start: string, end: string) => `ستاسو د ګډون موده له ${start} څخه تر ${end} پورې ده.`,
     termEnd: "د ګډون پای",
-    instructions: "مهرباني وکړئ د بېل پیسې د حساب‌پي یا اټوما پي له لارې دې شمېرې ته راولېږئ.",
+    instructions:
+      "مهرباني وکړئ د بېل پیسې د حساب‌پي، اټوما پي یا د اتصالات ام‌حوالې له لارې دې شمېرې ته راولېږئ.",
+    mobileCredit: (amount: string) =>
+      `که د موبایل کریډیټ له لارې یې ورکوئ، ${amount} همدې شمېرې ته راولېږئ.`,
     followUp:
       "له تایید مخکې د ترلاسه کوونکي نوم وګورئ او له تادیې وروسته رسید همدلته راولېږئ. مننه 💛",
     contact: "د تادیې د معلوماتو لپاره همدلته پیغام راولېږئ. که مو پیسې ورکړې وي، رسید یې راولېږئ.",
@@ -323,6 +335,8 @@ export function goldSlip(
             "\n",
           )
         : t.contact,
+      recipient &&
+        t.mobileCredit(billingAmount(Math.round(line.amount_minor * MOBILE_CREDIT_RATE), lang)),
       recipient && t.followUp,
     ]
       .filter(Boolean)

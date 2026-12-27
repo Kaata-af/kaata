@@ -620,10 +620,10 @@ test("an open invoice shows existing Gold access separately from the money still
 test("unpaid WhatsApp drafts include the plan, amount, deadline and how to pay without claiming payment", () => {
   const now = Date.parse(ISSUED);
   const currentAccessUntil = THROUGH;
-  for (const [lang, method, otherMethod, receiptWord] of [
-    ["en", "HesabPay", "Atoma Pay", "receipt"],
-    ["fa", "حساب‌پی", "اتوما پی", "رسید"],
-    ["ps", "حساب‌پي", "اټوما پي", "رسید"],
+  for (const [lang, method, otherMethod, hawala, receiptWord] of [
+    ["en", "HesabPay", "Atoma Pay", "M-Hawala", "receipt"],
+    ["fa", "حساب‌پی", "اتوما پی", "ام‌حواله", "رسید"],
+    ["ps", "حساب‌پي", "اټوما پي", "ام‌حوال", "رسید"],
   ] as const) {
     const invoice = { ...open, plan_id: "web_pro_yearly", amount_minor: 200000 } as const;
     const data = { kind: "invoice", invoice } as const;
@@ -637,12 +637,16 @@ test("unpaid WhatsApp drafts include the plan, amount, deadline and how to pay w
     assert.ok(slip.message.includes(billingDateLabel(DUE, lang)));
     assert.ok(slip.message.includes(method));
     assert.ok(slip.message.includes(otherMethod));
+    assert.ok(slip.message.includes(hawala));
+    // Phone credit costs a tenth more than the bill.
+    assert.ok(slip.message.includes(billingAmount(220000, lang)));
     assert.ok(slip.message.includes(receiptWord));
     const phone = (lang === "en" ? "" : "\u200e") + recipient.phone;
     assert.ok(slip.message.includes(`\n${phone}\n${recipient.name}`));
     // The wallet changes only the WhatsApp draft, never the invoice sent as a file.
     const withoutRecipient = goldSlip(data, lang, { currentAccessUntil, now });
     assert.deepEqual({ ...slip, message: withoutRecipient.message }, withoutRecipient);
+    assert.ok(!withoutRecipient.message.includes(billingAmount(220000, lang)));
     assert.doesNotMatch(slip.message, /https?:/);
     assert.ok(!slip.message.includes(open.bill_to_email));
     assert.ok(!slip.message.includes(invoice.invoice_number));
