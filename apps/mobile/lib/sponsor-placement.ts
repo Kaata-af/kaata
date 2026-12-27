@@ -140,7 +140,7 @@ function checkScope(context: HomeContext) {
     throw new Error("sponsor_scope_changed");
 }
 
-function requestPlacement(
+async function requestPlacement(
   backend: string,
   locale: LocaleCode,
   context: HomeContext,
@@ -154,11 +154,18 @@ function requestPlacement(
       throw new Error("sponsor_account_changed");
     if (!sessionMatchesInstall(session, context.installId))
       throw new Error("sponsor_session_invalid");
-    return fetch(`${backend}/v1/account/sponsor-placement?locale=${locale}`, {
+    const response = await fetch(`${backend}/v1/account/sponsor-placement?locale=${locale}`, {
       headers: { ...headers, Authorization: "Bearer " + session.jwt },
       cache: "no-store",
       signal,
     });
+    if (response.status !== 401 || signal.aborted) return response;
+    // A stale token can outlive its server session. Only an explicit
+    // rejection permits one public placement request. Keep the ledger
+    // session untouched and never forward its credentials to that route.
+    await applyForUnchangedLocalSession(session, async () => checkScope(context));
+    if (signal.aborted) return response;
+    checkScope(context);
   }
   // Without a session the phone asks as a guest, also when it still belongs to
   // an account. The server knows that account and keeps Gold phones ad-free.

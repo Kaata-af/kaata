@@ -180,6 +180,7 @@ async function sponsorPlacementChecks() {
   let buttonEnabled = true;
   let bannerEnabled = true;
   let status = 200;
+  let accountExpired = false;
   let unavailable = false;
   let invalid = false;
   let flushes = 0;
@@ -309,9 +310,10 @@ async function sponsorPlacementChecks() {
             },
           };
           await waitForResponse;
+          const code = accountExpired && method === "GET" ? 401 : status;
           return {
-            status,
-            ok: status === 200,
+            status: code,
+            ok: code === 200,
             json: async () => (invalid ? {} : placement),
           };
         },
@@ -471,7 +473,7 @@ async function sponsorPlacementChecks() {
   unavailable = true;
   assert.equal(await reopened.poll(), null, "Offline refresh removes stale ads");
   unavailable = false;
-  for (const failure of [401, 403, 304, 500]) {
+  for (const failure of [403, 304, 500]) {
     status = 200;
     assert.deepEqual(await reopened.poll(), initial);
     status = failure;
@@ -479,6 +481,29 @@ async function sponsorPlacementChecks() {
   }
   assert.ok(requests.every(({ url }) => url === api + "/v1/account/sponsor-placement?locale=en"));
   status = 200;
+  accountExpired = true;
+  const beforeExpiry = requests.length;
+  const expired = mountPlacement();
+  expired.render();
+  await settle();
+  assert.deepEqual(expired.render().placement, initial, "a rejected token can still get the public ad");
+  assert.equal(requests.length, beforeExpiry + 2);
+  assert.equal(requests.at(-2)?.method, "GET");
+  assert.equal(requests.at(-1)?.method, "POST");
+  assert.equal(requests.at(-1)?.url, api + "/v1/guest/sponsor-placement");
+  assert.equal(requests.at(-1)?.headers.Authorization, undefined);
+  assert.deepEqual(JSON.parse(requests.at(-1)!.body!), { locale: "en", install_id: "phone" });
+  const lateExpiry = deferred<void>();
+  waitForResponse = lateExpiry.promise;
+  await expired.poll();
+  const beforeChange = requests.length;
+  expired.replaceSession();
+  lateExpiry.resolve();
+  await settle();
+  assert.equal(requests.length, beforeChange, "do not retry after a session change");
+  expired.unmount();
+  waitForResponse = undefined;
+  accountExpired = false;
   assert.deepEqual(await reopened.poll(), initial);
   reopened.appState("background");
   unavailable = true;

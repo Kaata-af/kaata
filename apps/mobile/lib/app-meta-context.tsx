@@ -62,13 +62,23 @@ export function AppMetaProvider(props: { currentVersion: string; children: React
     const annCtaUrl = await getAppMeta("latest_announcement_cta_url");
     const dismissedAnn = await getAppMeta("dismissed_announcement_id");
 
-    if (annId && annTitle && annBody && annId !== dismissedAnn) {
+    // -2 was the text alternative on releases that suppressed a guest
+    // image. An upgrade can open offline with that notice still cached.
+    // Ninja installs have no account to recover, even after a restore.
+    if (
+      annId &&
+      annId !== "-2" &&
+      annTitle &&
+      annBody &&
+      annId !== dismissedAnn &&
+      (annId !== "-1" || (await getAppMeta("account_id")))
+    ) {
       setAnnouncement({
         id: Number(annId),
         title: annTitle,
         body: annBody,
-        cta_label: annCtaLabel,
-        cta_url: annCtaUrl,
+        cta_label: annCtaLabel || null,
+        cta_url: annCtaUrl || null,
       });
     } else {
       setAnnouncement(null);
@@ -88,14 +98,19 @@ export function AppMetaProvider(props: { currentVersion: string; children: React
         // A successful check-in can withdraw an offer as well.
         await setAppMeta("latest_known_version", "");
       }
-      if (resp.announcement) {
-        await setAppMeta("latest_announcement_id", String(resp.announcement.id));
-        await setAppMeta("latest_announcement_title", resp.announcement.title);
-        await setAppMeta("latest_announcement_body", resp.announcement.body);
-        if (resp.announcement.cta_label)
-          await setAppMeta("latest_announcement_cta_label", resp.announcement.cta_label);
-        if (resp.announcement.cta_url)
-          await setAppMeta("latest_announcement_cta_url", resp.announcement.cta_url);
+      const notice = resp.announcement;
+      if (notice?.id && notice.id !== -2) {
+        // Publish the ID last. A button belongs only to this message.
+        await setAppMeta("latest_announcement_id", "");
+        await setAppMeta("latest_announcement_cta_label", notice.cta_label ?? "");
+        await setAppMeta("latest_announcement_cta_url", notice.cta_url ?? "");
+        await setAppMeta("latest_announcement_title", notice.title);
+        await setAppMeta("latest_announcement_body", notice.body);
+        await setAppMeta("latest_announcement_id", String(notice.id));
+      } else if (await getAppMeta("latest_announcement_id")) {
+        await setAppMeta("latest_announcement_id", "");
+        await setAppMeta("latest_announcement_cta_label", "");
+        await setAppMeta("latest_announcement_cta_url", "");
       }
       // Soft-migration: persist (or clear) the override so the next check-in
       // talks to the new backend. Omitted/null = leave the current setting

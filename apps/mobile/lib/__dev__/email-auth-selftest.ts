@@ -6981,6 +6981,30 @@ test("check-in: an upgrade cannot advertise an older release, even offline", asy
   assert.equal(render().update.release_notes, "New notes");
 });
 
+test("check-in: a cached ad cannot duplicate the guest image or donate its button", async () => {
+  const { meta, render, checkIn } = checkInFixture("3.2.0");
+  meta.set("latest_announcement_id", "-2");
+  meta.set("latest_announcement_title", "Ad");
+  meta.set("latest_announcement_body", "Old text alternative");
+  meta.set("latest_announcement_cta_label", "WhatsApp");
+  meta.set("latest_announcement_cta_url", "https://wa.me/123");
+  render();
+  await settle();
+  assert.equal(render().announcement, null, "no duplicate, even offline after upgrade");
+  const hint = { id: -1, title: "Sync paused", body: "Sign in", cta_label: null, cta_url: null };
+  const apply = (announcement: typeof hint) =>
+    render().applyCheckIn({ update: null, force_update: false, announcement });
+  await apply(hint);
+  assert.equal(render().announcement, null, "Ninja has no account to recover");
+  meta.set("account_id", "account");
+  await apply(hint);
+  assert.deepEqual(render().announcement, hint, "the previous ad button is gone");
+  await apply({ ...hint, id: 7, title: "News" });
+  assert.equal(render().announcement.id, 7);
+  await checkIn();
+  assert.equal(render().announcement, null, "a withdrawn notice stays gone");
+});
+
 test("check-in: the binding's heartbeat keys on account_id, and retries a name owed", async () => {
   const { meta, checkIn, nameSyncs } = checkInFixture("2.1.0");
   // An email-only binding: no provider subject, still a binding to protect.
