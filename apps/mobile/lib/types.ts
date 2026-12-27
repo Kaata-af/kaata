@@ -62,6 +62,8 @@ export type Entry = {
   /** Immutable save time used for private settlement chapters. */
   recorded_at_ms?: number;
   updated_at: number;
+  current_event_id?: string | null;
+  field_hlcs?: string | null;
   deleted_at: number | null;
   // Phase 2 columns — nullable in v1, populated when a customer-side app exists.
   proposed_by_user_id: string | null;

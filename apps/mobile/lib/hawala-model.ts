@@ -1,4 +1,5 @@
 import { getCurrencyNameForLocale } from "./currency-catalog";
+import { fromTo } from "./from-to";
 import { toAsciiDigits } from "./digits";
 import { formatCalendarDate, type DateLocale } from "./jalali";
 import {
@@ -201,6 +202,24 @@ export function previewHawalaAmounts(draft: HawalaDraft) {
   const amount = parseAmountInput(draft.amount);
   if (amount === null) invalid();
   return hawalaAmounts({ amount_minor: toMinorUnits(amount), ...draftFee(draft) });
+}
+
+/** In screen order. The write itself still goes through makeHawala. */
+export function firstHawalaProblem(draft: HawalaDraft): string | null {
+  try { reference(draft); } catch { return "number"; }
+  const sides = draft.amountMode === "sides";
+  if (!parseAmountInput(sides ? draft.senderAmount ?? "" : draft.amount)) return "amount";
+  try {
+    if (!previewHawalaAmounts(draft)) return sides ? "recipientAmount" : "amount";
+  } catch {
+    return sides ? "recipientAmount" : "commission";
+  }
+  try { clean(draft.destination, 80); } catch { return "destination"; }
+  for (const side of ["sender", "recipient"] as const) {
+    try { clean(draft[side].name, 100); } catch { return side; }
+    try { party(draft[side]); } catch { return side + "Phone"; }
+  }
+  return null;
 }
 
 export function makeHawala(draft: HawalaDraft, enabled: readonly string[]): HawalaInput {
@@ -596,8 +615,7 @@ export function hawalaMessage(input: HawalaInput, settings?: HawalaSettings) {
     s.company,
     s.number + " نمبر حواله",
     "تاریخ: " + s.date,
-    "از طرف: " + contact(s.sender),
-    "برای: " + contact(s.recipient),
+    ...fromTo.map(({ party, receipt }) => receipt + ": " + contact(s[party])),
     "مبلغ " + s.amount + " /" + s.currencyName,
     s.origin && "از " + s.origin,
     "ولایت " + s.destination + (s.district ? " / ولسوالی " + s.district : ""),
@@ -683,7 +701,7 @@ export function hawalaReceipt(row: HawalaInput, settings?: HawalaSettings) {
     <h1>${esc(s.company || s.title)}</h1>
     <header><bdi>نمبر حواله <bdi>${esc(s.number)}</bdi></bdi><bdi>${esc(s.date)}</bdi></header>
     <section>مبلغ <strong dir="ltr">${esc(s.displayAmount)} ${esc(s.currency)}</strong> ${esc(s.currencyName)}</section>
-    ${contact("از طرف", s.sender)}${contact("برای", s.recipient)}
+    ${fromTo.map(({ party, receipt }) => contact(receipt, s[party])).join("")}
     <section>${block("از", s.origin)}${block("ولایت", s.destination)}${block("ولسوالی", s.district)}${block("آدرس تحویل", s.address)}</section>
     ${block("تماس", s.phones)}${block("آدرس دفتر", s.office)}${block("", s.note)}
     <footer><span>کاتا</span><span>${esc(s.title)}</span></footer></body></html>`;

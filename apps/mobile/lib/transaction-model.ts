@@ -49,6 +49,7 @@ export type TransactionRecord = TransactionInput & {
   revision: number;
   mutation_id: string;
   deleted: boolean;
+  replaces_bill?: { id: string; revision: number; mutation_id: string };
   posting?: BillPosting;
 };
 export type BookTransaction = TransactionRecord & {
@@ -275,12 +276,18 @@ export function transactionRecord(value: unknown, allowLocal = false): Transacti
     typeof row.deleted !== "boolean"
   )
     throw new Error("Invalid transaction record");
+  const link = row.replaces_bill;
+  if (link !== undefined && (!link || !row.bill || row.kind !== "sale" ||
+    !transactionUUID.test(link.id) || link.id === row.id ||
+    !Number.isSafeInteger(link.revision) || link.revision < 1 || !transactionUUID.test(link.mutation_id)))
+    throw new Error("Invalid bill replacement link");
   return {
     ...transactionInput(row),
     id: row.id,
     mutation_id: row.mutation_id,
     revision: row.revision,
     deleted: row.deleted,
+    ...(link && { replaces_bill: { id: link.id, revision: link.revision, mutation_id: link.mutation_id } }),
   };
 }
 
@@ -346,13 +353,16 @@ export function mergeTransaction(
   remote: TransactionRecord,
 ): TransactionState {
   const { confirmed, pending, sending } = state;
+  if (!remote.replaces_bill && confirmed?.replaces_bill)
+    remote = { ...remote, replaces_bill: confirmed.replaces_bill };
   if (confirmed && remote.revision <= confirmed.revision) {
     // Cost visibility can change while the saved transaction stays immutable.
     if (
       remote.revision === confirmed.revision &&
       remote.mutation_id === confirmed.mutation_id &&
       remote.deleted === confirmed.deleted &&
-      !sameFields(confirmed, remote) && sameFields(confirmed, remote, false)
+      (!sameFields(confirmed, remote) || (!confirmed.replaces_bill && !!remote.replaces_bill)) &&
+      sameFields(confirmed, remote, false)
     ) return { ...state, confirmed: remote };
     return state;
   }
@@ -378,6 +388,27 @@ export function mergeTransaction(
   return { confirmed: remote, pending, sending: null, problem: "conflict" };
 }
 
+export class TransactionChangedError extends Error {
+  readonly code = "changed";
+
+  constructor(message = "Transaction changed") {
+    super(message);
+  }
+}
+
+export function matchesTransactionVersion(
+  current: BookTransaction | null | undefined,
+  expected: BookTransaction,
+): boolean {
+  if (!current || current.mutation_id !== expected.mutation_id) return false;
+  if (current.revision === expected.revision && current.status === expected.status) return true;
+  // An editor can stay open while the same local mutation gets its server
+  // revision. Acknowledgment alone does not invalidate the user's form.
+  return expected.status === "pending" &&
+    (current.status === "saved" || current.status === "pending") &&
+    current.deleted === expected.deleted && sameFields(current, expected);
+}
+
 export function changeTransaction(
   state: TransactionState,
   original: BookTransaction | undefined,
@@ -387,29 +418,18 @@ export function changeTransaction(
 ): TransactionState {
   const current = visibleTransaction(state);
   const { confirmed, pending, sending } = state;
-  // An editor can stay open while the same local mutation gets its server
-  // revision. Acknowledgment alone does not invalidate the user's form.
-  const acknowledged =
-    original?.status === "pending" &&
-    current &&
-    (current.status === "saved" || current.status === "pending") &&
-    current.deleted === original.deleted &&
-    sameFields(current, original);
   if (
     original
-      ? !current ||
-        current.mutation_id !== original.mutation_id ||
-        (!acknowledged &&
-          (current.revision !== original.revision || current.status !== original.status))
+      ? !matchesTransactionVersion(current, original)
       : !!confirmed || !!pending || typeof edit === "string"
   )
-    throw new Error("Transaction changed");
+    throw new TransactionChangedError();
   if (edit === "discard") {
     if (!state.problem) throw new Error("Unconfirmed request");
     return confirmedState(confirmed);
   }
   if (confirmed?.deleted || (pending?.deleted && !state.problem))
-    throw new Error("Transaction removed");
+    throw new TransactionChangedError("Transaction removed");
   if (edit === "delete" && !confirmed && !sending) return confirmedState(null);
   const data: TransactionInput =
     edit === "delete"

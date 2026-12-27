@@ -37,7 +37,10 @@ export type InventoryInput =
   | ({ kind: "product" } & ProductInput)
   | ({ kind: "adjustment" } & AdjustmentInput)
   | ({ kind: "private" | "shared" } & LinkInput);
-export type InventoryRecord = InventoryInput & {
+export type InventoryRecord = (
+  | Exclude<InventoryInput, { kind: "adjustment" }>
+  | (Extract<InventoryInput, { kind: "adjustment" }> & { undoes_adjustment_id?: string })
+) & {
   id: string;
   revision: number;
   mutation_id: string;
@@ -58,6 +61,8 @@ export type Movement = {
   /** The sale's existing transaction ID also opens its itemized receipt. */
   bill?: true;
   billNumber?: string;
+  undoesAdjustmentId?: string;
+  undoneByAdjustmentId?: string;
   /** Original quoted rate, independent of later catalog edits. Not a payment total. */
   unit_minor?: number;
   currency?: string;
@@ -185,17 +190,22 @@ export function inventoryRecord(value: unknown, allowLocal = false): InventoryRe
     };
   }
   if (r.kind === "adjustment") {
-    const { product_id, delta_milli, note, date } = r;
+    const { product_id, delta_milli, note, date, undoes_adjustment_id } = r;
     if (
       !uuid(product_id) ||
       !quantity(Math.abs(delta_milli)) ||
       !Number.isSafeInteger(delta_milli) ||
       !delta_milli ||
       !field(note, 250, true) ||
-      !validDate(date)
+      !validDate(date) ||
+      (undoes_adjustment_id !== undefined &&
+        (allowLocal || !uuid(undoes_adjustment_id) || undoes_adjustment_id === r.id))
     )
       throw new Error("Invalid adjustment");
-    return { ...key, kind: r.kind, product_id, delta_milli, note, date };
+    return {
+      ...key, kind: r.kind, product_id, delta_milli, note, date,
+      ...(undoes_adjustment_id && { undoes_adjustment_id }),
+    };
   }
   if (
     (r.kind !== "private" && r.kind !== "shared") ||
@@ -249,6 +259,10 @@ export function inventoryView(
 ): { products: Product[]; movements: Movement[] } {
   const catalog = new Map<string, Product>();
   const movements: Movement[] = [];
+  const reversals = new Map<string, string>();
+  for (const row of rows)
+    if (row.kind === "adjustment" && row.undoes_adjustment_id)
+      reversals.set(row.undoes_adjustment_id, row.id);
   function add(m: Movement) {
     const product = catalog.get(m.product_id);
     if (!product) return;
@@ -283,6 +297,8 @@ export function inventoryView(
         delta_milli: r.delta_milli,
         note: r.note,
         status: r.status,
+        ...(r.undoes_adjustment_id && { undoesAdjustmentId: r.undoes_adjustment_id }),
+        ...(reversals.has(r.id) && { undoneByAdjustmentId: reversals.get(r.id) }),
       });
     } else if (!r.voided) {
       for (const line of r.stock)
@@ -310,7 +326,7 @@ export function inventoryView(
         note: t.note,
         status: row.status ?? "saved",
         ...(line.unit_minor > 0 ? { unit_minor: line.unit_minor, currency: t.currency } : {}),
-        ...(t.kind === "sale" && t.bill && !row.deleted
+        ...(t.kind === "sale" && t.bill
           ? { bill: true, ...(t.bill.number && { billNumber: t.bill.number }) }
           : {}),
       });

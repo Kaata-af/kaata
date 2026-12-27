@@ -28,8 +28,15 @@ export function previewCount(day: CashDay, opening: number | null, counted: numb
 }
 
 // A refresh must never replace the figures under a half-entered cash count.
-export function sameCountBasis(a: CashDay, b: CashDay) {
+export function sameCountBasis(
+  a: CashDay,
+  b: CashDay,
+  ...currencies: [] | [opened: string, shown: string]
+) {
+  // The store must also detect a fallback when two empty drawers look identical.
   return (
+    a.currency === b.currency &&
+    currencies[0] === currencies[1] &&
     a.date === b.date &&
     a.token === b.token &&
     a.opening === b.opening &&

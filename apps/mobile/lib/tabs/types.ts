@@ -26,6 +26,47 @@ export type TabEntryStatus = "pending" | "accepted" | "disputed" | "recorded";
  *  visible cancellation row that references the original (D5). */
 export type TabEntryKind = "entry" | "opening" | "void";
 export type TabRemovalAction = "request" | "approve" | "decline";
+export type TabReplacement = {
+  amount: string;
+  direction: TabDirection;
+  occurred_at_ms: number;
+  note: string | null;
+};
+export type TabProposal = {
+  request_id: string;
+  requested_by: TabRole;
+  requester_account_id: string;
+  waiting_for: TabRole;
+  /** Only set on this phone until a matching server proposal arrives. */
+  local_pending?: boolean;
+} & (
+  | { kind: "correction"; replacement: TabReplacement }
+  | { kind: "removal"; replacement: null }
+);
+/** Never serialized into an append request. Absence means it might already have been sent. */
+export type LocalAppend = TabReplacement & {
+  id: string;
+  receipt_method?: string;
+  _local?: { account_id: string; role: TabRole; immutable?: 1; dispatched?: 1; edit?: { request_id: string; previous: TabReplacement } };
+};
+export type TabProposalOp = {
+  entry_id: string;
+  account_id: string;
+  role: TabRole;
+  request_id: string;
+  expected_rev: number;
+  old_amount?: string;
+  dispatched?: 1;
+} & (
+  | { direct?: undefined; replacement: TabReplacement }
+  | { direct: "replace"; replacement: TabReplacement }
+  | { direct: "remove"; replacement: null }
+);
+export type TabDirectChange = {
+  action: "replace" | "remove";
+  request_id: string;
+  replacement: TabReplacement | null;
+};
 /** A removal proposal never replaces the original tally's review evidence. */
 export type TabRemovalState = {
   removal_request_id?: string | null;
@@ -41,7 +82,13 @@ export type TabReviewEvidence = {
   reviewer_member_role?: string | null;
   review_semantics_version?: string | null;
 };
-type TabEntryEvidence = TabReviewEvidence & TabRemovalState;
+type TabEntryEvidence = TabReviewEvidence & TabRemovalState & {
+  /** Local outbox metadata only. The saved tally remains authoritative. */
+  direct_change?: TabDirectChange;
+  proposal?: TabProposal | null;
+  replaces_entry_id?: string | null;
+  replaced_by_entry_id?: string | null;
+};
 /** Outbox operations, in the order the server exposes them as routes. */
 export type TabOutboxOp = "append" | "accept" | "dispute" | "void" | "label" | "close";
 
@@ -167,6 +214,7 @@ export type AppendRequest = {
 export type DuplicateHint = { entry_id: string; by: TabRole; at_ms: number };
 
 export type EntryResponse = {
+  entries?: WireEntry[];
   entry: WireEntry;
   tab: WireTab;
   duplicate_hint: DuplicateHint | null;
@@ -300,6 +348,7 @@ export type TabLink = {
 };
 
 export type TabEntryRow = TabEntryEvidence & {
+  proposal_json?: string | null;
   receipt_method?: import("../receipt-method").ReceiptMethod | null;
   author_account_id?: string | null;
   author_name?: string;
@@ -322,6 +371,7 @@ export type TabEntryRow = TabEntryEvidence & {
   voided_by_entry_id: string | null;
   /** 1 = optimistic row not yet acked by the server. */
   local_pending: number;
+  dispatch_pending?: boolean;
   local_action_pending?: number;
 };
 
@@ -345,6 +395,8 @@ export type TabOutboxRow = {
  * mapped `Entry` as `entry.tab`. Absent on ordinary local entries.
  */
 export type TabEntryMeta = TabEntryEvidence & {
+  /** Local sequence and same-currency history checks, independent of the business date. */
+  change_blocked?: "settled_record" | "recorded_history_final";
   /** Relative requester only while there is an unresolved removal proposal. */
   removal_request_by?: "me" | "them";
   recording_mode?: TabRecordingMode;
@@ -362,6 +414,7 @@ export type TabEntryMeta = TabEntryEvidence & {
   voided: boolean;
   /** Optimistic row the server has not acked yet ("Sending…"). */
   local_pending: boolean;
+  dispatch_pending?: boolean;
   other_label: string;
   tab_id?: string;
   created_by?: TabRole;

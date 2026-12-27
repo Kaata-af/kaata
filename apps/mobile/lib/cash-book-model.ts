@@ -19,6 +19,7 @@ export type CashMovement = {
   canClassify: boolean;
   problem: boolean;
   transaction?: BookTransaction;
+  customer?: CashCustomer;
   exchange?: CashExchange;
   canEditExchange?: boolean;
   canVoidExchange?: boolean;
@@ -27,7 +28,14 @@ export type CashMovement = {
   token: string;
 };
 
+export type CashCustomer = {
+  personId: string;
+  relationshipId: string;
+  name: string;
+} & ({ state: "active" } | { state: "removed"; removedAt: number });
+
 export type CashDay = {
+  currency: string;
   date: string;
   opening: bigint;
   explicitOpening: number | null;
@@ -273,6 +281,9 @@ export type CashSource = {
   source: "private" | "shared";
   id: string;
   name: string;
+  person_id?: string;
+  relationship_id?: string;
+  archived_at?: number | null;
   direction: "in" | "out";
   currency: string;
   amount_minor: number;
@@ -341,6 +352,7 @@ export function deriveCashBook(
     const existing = days.get(key);
     if (existing) return existing;
     const result: CashDay = {
+      currency,
       date: key,
       opening: 0n,
       explicitOpening: null,
@@ -451,10 +463,22 @@ export function deriveCashBook(
     const problem = !!(matches && state?.problem);
     if (problem) review = true;
     if (matches && state?.pending) pending = true;
+    const customer =
+      item.person_id && item.relationship_id
+        ? {
+            personId: item.person_id,
+            relationshipId: item.relationship_id,
+            name: item.name,
+            ...(item.archived_at == null
+              ? { state: "active" as const }
+              : { state: "removed" as const, removedAt: item.archived_at }),
+          }
+        : undefined;
     add({
       source: item.source,
       id: item.id,
       name: item.name,
+      ...(customer && { customer }),
       kind: item.direction === "in" ? "received" : "lent",
       amount: BigInt(item.amount_minor),
       date: keyDate,
