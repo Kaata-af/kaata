@@ -1,0 +1,1444 @@
+{
+ "market": {
+  "USD/AFN": {
+   "buy": "64.3",
+   "sell": "64.4",
+   "at": 1798156951005
+  },
+  "EUR/AFN": {
+   "buy": "72.2",
+   "sell": "72.4",
+   "at": 1798156951009
+  },
+  "PKR/AFN": {
+   "buy": "0.236",
+   "sell": "0.236",
+   "at": 1798156951003
+  },
+  "IRT/AFN": {
+   "buy": "0.00022",
+   "sell": "0.00024",
+   "at": 1798156951007
+  },
+  "USD/IRT": {
+   "buy": "284500",
+   "sell": "285000",
+   "at": 1798156951002
+  },
+  "INR/AFN": {
+   "buy": "0.76",
+   "sell": "0.77",
+   "at": 1798156951000
+  },
+  "AED/AFN": {
+   "buy": "17.51",
+   "sell": "17.53",
+   "at": 1798156951001
+  }
+ },
+ "world": {
+  "at": 1798153351000,
+  "per_dollar": {
+   "USD": "1",
+   "AFN": "66.966216",
+   "PKR": "278.5",
+   "IRR": "2070000.5",
+   "EUR": "0.9345",
+   "AED": "3.6725",
+   "GBP": "0.785",
+   "SAR": "3.75",
+   "JPY": "155.2",
+   "TJS": "9.3",
+   "KWD": "0.3071",
+   "VND": "26320",
+   "LBP": "89500",
+   "XOF": "613.1",
+   "INR": "89.9"
+  }
+ },
+ "cases": [
+  {
+   "board": "both",
+   "pair": [
+    "USD",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "USD",
+    "count": 1,
+    "other": "AFN",
+    "price": "64.35",
+    "source": "sarai-shahzada",
+    "at": 1798156951005
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "AFN",
+    "USD"
+   ],
+   "rate": {
+    "unit": "USD",
+    "count": 1,
+    "other": "AFN",
+    "price": "64.35",
+    "source": "sarai-shahzada",
+    "at": 1798156951005
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "EUR",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "EUR",
+    "count": 1,
+    "other": "AFN",
+    "price": "72.3",
+    "source": "sarai-shahzada",
+    "at": 1798156951009
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "PKR",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "PKR",
+    "count": 1000,
+    "other": "AFN",
+    "price": "236",
+    "source": "sarai-shahzada",
+    "at": 1798156951003
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "IRT",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "IRT",
+    "count": 1000,
+    "other": "AFN",
+    "price": "0.226",
+    "source": "sarai-shahzada",
+    "at": 1798156951002
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "IRR",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "IRR",
+    "count": 10000,
+    "other": "AFN",
+    "price": "0.226",
+    "source": "sarai-shahzada",
+    "at": 1798156951002
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "IRR",
+    "IRT"
+   ],
+   "rate": {
+    "unit": "IRT",
+    "count": 1,
+    "other": "IRR",
+    "price": "10",
+    "source": "",
+    "at": 0
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "IRT",
+    "IRR"
+   ],
+   "rate": {
+    "unit": "IRT",
+    "count": 1,
+    "other": "IRR",
+    "price": "10",
+    "source": "",
+    "at": 0
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "USD",
+    "IRT"
+   ],
+   "rate": {
+    "unit": "USD",
+    "count": 1,
+    "other": "IRT",
+    "price": "284750",
+    "source": "sarai-shahzada",
+    "at": 1798156951002
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "IRR",
+    "USD"
+   ],
+   "rate": {
+    "unit": "USD",
+    "count": 1,
+    "other": "IRR",
+    "price": "2847500",
+    "source": "sarai-shahzada",
+    "at": 1798156951002
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "PKR",
+    "USD"
+   ],
+   "rate": {
+    "unit": "USD",
+    "count": 1,
+    "other": "PKR",
+    "price": "272.67",
+    "source": "sarai-shahzada",
+    "at": 1798156951003
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "EUR",
+    "USD"
+   ],
+   "rate": {
+    "unit": "EUR",
+    "count": 1,
+    "other": "USD",
+    "price": "1.1235",
+    "source": "sarai-shahzada",
+    "at": 1798156951005
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "EUR",
+    "PKR"
+   ],
+   "rate": {
+    "unit": "EUR",
+    "count": 1,
+    "other": "PKR",
+    "price": "306.36",
+    "source": "sarai-shahzada",
+    "at": 1798156951003
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "INR",
+    "PKR"
+   ],
+   "rate": {
+    "unit": "INR",
+    "count": 1,
+    "other": "PKR",
+    "price": "3.2415",
+    "source": "sarai-shahzada",
+    "at": 1798156951000
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "AED",
+    "PKR"
+   ],
+   "rate": {
+    "unit": "AED",
+    "count": 1,
+    "other": "PKR",
+    "price": "74.24",
+    "source": "sarai-shahzada",
+    "at": 1798156951001
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "AED",
+    "EUR"
+   ],
+   "rate": {
+    "unit": "EUR",
+    "count": 1,
+    "other": "AED",
+    "price": "4.1267",
+    "source": "sarai-shahzada",
+    "at": 1798156951001
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "GBP",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "GBP",
+    "count": 1,
+    "other": "AFN",
+    "price": "81.97",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "GBP",
+    "EUR"
+   ],
+   "rate": {
+    "unit": "GBP",
+    "count": 1,
+    "other": "EUR",
+    "price": "1.1904",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "SAR",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "SAR",
+    "count": 1,
+    "other": "AFN",
+    "price": "17.16",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "SAR",
+    "PKR"
+   ],
+   "rate": {
+    "unit": "SAR",
+    "count": 1,
+    "other": "PKR",
+    "price": "74.27",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "JPY",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "JPY",
+    "count": 1000,
+    "other": "AFN",
+    "price": "414.63",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "TJS",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "TJS",
+    "count": 1,
+    "other": "AFN",
+    "price": "6.9194",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "KWD",
+    "USD"
+   ],
+   "rate": {
+    "unit": "KWD",
+    "count": 1,
+    "other": "USD",
+    "price": "3.2563",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "KWD",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "KWD",
+    "count": 1,
+    "other": "AFN",
+    "price": "209.54",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "VND",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "VND",
+    "count": 1000,
+    "other": "AFN",
+    "price": "2.4449",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "LBP",
+    "IRR"
+   ],
+   "rate": {
+    "unit": "LBP",
+    "count": 1,
+    "other": "IRR",
+    "price": "31.82",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "VND",
+    "LBP"
+   ],
+   "rate": {
+    "unit": "VND",
+    "count": 1,
+    "other": "LBP",
+    "price": "3.4005",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "XOF",
+    "USD"
+   ],
+   "rate": {
+    "unit": "USD",
+    "count": 1,
+    "other": "XOF",
+    "price": "613.1",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "XOF",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "XOF",
+    "count": 1000,
+    "other": "AFN",
+    "price": "104.96",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "XOF",
+    "VND"
+   ],
+   "rate": {
+    "unit": "VND",
+    "count": 1,
+    "other": "XOF",
+    "price": "0.0233",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "GBP",
+    "SAR"
+   ],
+   "rate": {
+    "unit": "GBP",
+    "count": 1,
+    "other": "SAR",
+    "price": "4.7771",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "both",
+   "pair": [
+    "CAD",
+    "AFN"
+   ],
+   "rate": null
+  },
+  {
+   "board": "both",
+   "pair": [
+    "USD",
+    "CAD"
+   ],
+   "rate": null
+  },
+  {
+   "board": "both",
+   "pair": [
+    "IRR",
+    "PKR"
+   ],
+   "rate": {
+    "unit": "PKR",
+    "count": 1,
+    "other": "IRR",
+    "price": "10280",
+    "source": "sarai-shahzada",
+    "at": 1798156951003
+   }
+  },
+  {
+   "board": "market",
+   "pair": [
+    "USD",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "USD",
+    "count": 1,
+    "other": "AFN",
+    "price": "64.35",
+    "source": "sarai-shahzada",
+    "at": 1798156951005
+   }
+  },
+  {
+   "board": "market",
+   "pair": [
+    "AFN",
+    "USD"
+   ],
+   "rate": {
+    "unit": "USD",
+    "count": 1,
+    "other": "AFN",
+    "price": "64.35",
+    "source": "sarai-shahzada",
+    "at": 1798156951005
+   }
+  },
+  {
+   "board": "market",
+   "pair": [
+    "EUR",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "EUR",
+    "count": 1,
+    "other": "AFN",
+    "price": "72.3",
+    "source": "sarai-shahzada",
+    "at": 1798156951009
+   }
+  },
+  {
+   "board": "market",
+   "pair": [
+    "PKR",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "PKR",
+    "count": 1000,
+    "other": "AFN",
+    "price": "236",
+    "source": "sarai-shahzada",
+    "at": 1798156951003
+   }
+  },
+  {
+   "board": "market",
+   "pair": [
+    "IRT",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "IRT",
+    "count": 1000,
+    "other": "AFN",
+    "price": "0.226",
+    "source": "sarai-shahzada",
+    "at": 1798156951002
+   }
+  },
+  {
+   "board": "market",
+   "pair": [
+    "IRR",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "IRR",
+    "count": 10000,
+    "other": "AFN",
+    "price": "0.226",
+    "source": "sarai-shahzada",
+    "at": 1798156951002
+   }
+  },
+  {
+   "board": "market",
+   "pair": [
+    "IRR",
+    "IRT"
+   ],
+   "rate": {
+    "unit": "IRT",
+    "count": 1,
+    "other": "IRR",
+    "price": "10",
+    "source": "",
+    "at": 0
+   }
+  },
+  {
+   "board": "market",
+   "pair": [
+    "IRT",
+    "IRR"
+   ],
+   "rate": {
+    "unit": "IRT",
+    "count": 1,
+    "other": "IRR",
+    "price": "10",
+    "source": "",
+    "at": 0
+   }
+  },
+  {
+   "board": "market",
+   "pair": [
+    "USD",
+    "IRT"
+   ],
+   "rate": {
+    "unit": "USD",
+    "count": 1,
+    "other": "IRT",
+    "price": "284750",
+    "source": "sarai-shahzada",
+    "at": 1798156951002
+   }
+  },
+  {
+   "board": "market",
+   "pair": [
+    "IRR",
+    "USD"
+   ],
+   "rate": {
+    "unit": "USD",
+    "count": 1,
+    "other": "IRR",
+    "price": "2847500",
+    "source": "sarai-shahzada",
+    "at": 1798156951002
+   }
+  },
+  {
+   "board": "market",
+   "pair": [
+    "PKR",
+    "USD"
+   ],
+   "rate": {
+    "unit": "USD",
+    "count": 1,
+    "other": "PKR",
+    "price": "272.67",
+    "source": "sarai-shahzada",
+    "at": 1798156951003
+   }
+  },
+  {
+   "board": "market",
+   "pair": [
+    "EUR",
+    "USD"
+   ],
+   "rate": {
+    "unit": "EUR",
+    "count": 1,
+    "other": "USD",
+    "price": "1.1235",
+    "source": "sarai-shahzada",
+    "at": 1798156951005
+   }
+  },
+  {
+   "board": "market",
+   "pair": [
+    "EUR",
+    "PKR"
+   ],
+   "rate": {
+    "unit": "EUR",
+    "count": 1,
+    "other": "PKR",
+    "price": "306.36",
+    "source": "sarai-shahzada",
+    "at": 1798156951003
+   }
+  },
+  {
+   "board": "market",
+   "pair": [
+    "INR",
+    "PKR"
+   ],
+   "rate": {
+    "unit": "INR",
+    "count": 1,
+    "other": "PKR",
+    "price": "3.2415",
+    "source": "sarai-shahzada",
+    "at": 1798156951000
+   }
+  },
+  {
+   "board": "market",
+   "pair": [
+    "AED",
+    "PKR"
+   ],
+   "rate": {
+    "unit": "AED",
+    "count": 1,
+    "other": "PKR",
+    "price": "74.24",
+    "source": "sarai-shahzada",
+    "at": 1798156951001
+   }
+  },
+  {
+   "board": "market",
+   "pair": [
+    "AED",
+    "EUR"
+   ],
+   "rate": {
+    "unit": "EUR",
+    "count": 1,
+    "other": "AED",
+    "price": "4.1267",
+    "source": "sarai-shahzada",
+    "at": 1798156951001
+   }
+  },
+  {
+   "board": "market",
+   "pair": [
+    "GBP",
+    "AFN"
+   ],
+   "rate": null
+  },
+  {
+   "board": "market",
+   "pair": [
+    "GBP",
+    "EUR"
+   ],
+   "rate": null
+  },
+  {
+   "board": "market",
+   "pair": [
+    "SAR",
+    "AFN"
+   ],
+   "rate": null
+  },
+  {
+   "board": "market",
+   "pair": [
+    "SAR",
+    "PKR"
+   ],
+   "rate": null
+  },
+  {
+   "board": "market",
+   "pair": [
+    "JPY",
+    "AFN"
+   ],
+   "rate": null
+  },
+  {
+   "board": "market",
+   "pair": [
+    "TJS",
+    "AFN"
+   ],
+   "rate": null
+  },
+  {
+   "board": "market",
+   "pair": [
+    "KWD",
+    "USD"
+   ],
+   "rate": null
+  },
+  {
+   "board": "market",
+   "pair": [
+    "KWD",
+    "AFN"
+   ],
+   "rate": null
+  },
+  {
+   "board": "market",
+   "pair": [
+    "VND",
+    "AFN"
+   ],
+   "rate": null
+  },
+  {
+   "board": "market",
+   "pair": [
+    "LBP",
+    "IRR"
+   ],
+   "rate": null
+  },
+  {
+   "board": "market",
+   "pair": [
+    "VND",
+    "LBP"
+   ],
+   "rate": null
+  },
+  {
+   "board": "market",
+   "pair": [
+    "XOF",
+    "USD"
+   ],
+   "rate": null
+  },
+  {
+   "board": "market",
+   "pair": [
+    "XOF",
+    "AFN"
+   ],
+   "rate": null
+  },
+  {
+   "board": "market",
+   "pair": [
+    "XOF",
+    "VND"
+   ],
+   "rate": null
+  },
+  {
+   "board": "market",
+   "pair": [
+    "GBP",
+    "SAR"
+   ],
+   "rate": null
+  },
+  {
+   "board": "market",
+   "pair": [
+    "CAD",
+    "AFN"
+   ],
+   "rate": null
+  },
+  {
+   "board": "market",
+   "pair": [
+    "USD",
+    "CAD"
+   ],
+   "rate": null
+  },
+  {
+   "board": "market",
+   "pair": [
+    "IRR",
+    "PKR"
+   ],
+   "rate": {
+    "unit": "PKR",
+    "count": 1,
+    "other": "IRR",
+    "price": "10280",
+    "source": "sarai-shahzada",
+    "at": 1798156951003
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "USD",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "USD",
+    "count": 1,
+    "other": "AFN",
+    "price": "66.97",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "AFN",
+    "USD"
+   ],
+   "rate": {
+    "unit": "USD",
+    "count": 1,
+    "other": "AFN",
+    "price": "66.97",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "EUR",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "EUR",
+    "count": 1,
+    "other": "AFN",
+    "price": "71.66",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "PKR",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "PKR",
+    "count": 1000,
+    "other": "AFN",
+    "price": "240.45",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "IRT",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "IRT",
+    "count": 1000,
+    "other": "AFN",
+    "price": "0.3235",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "IRR",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "IRR",
+    "count": 10000,
+    "other": "AFN",
+    "price": "0.3235",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "IRR",
+    "IRT"
+   ],
+   "rate": {
+    "unit": "IRT",
+    "count": 1,
+    "other": "IRR",
+    "price": "10",
+    "source": "",
+    "at": 0
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "IRT",
+    "IRR"
+   ],
+   "rate": {
+    "unit": "IRT",
+    "count": 1,
+    "other": "IRR",
+    "price": "10",
+    "source": "",
+    "at": 0
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "USD",
+    "IRT"
+   ],
+   "rate": {
+    "unit": "USD",
+    "count": 1,
+    "other": "IRT",
+    "price": "207000",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "IRR",
+    "USD"
+   ],
+   "rate": {
+    "unit": "USD",
+    "count": 1,
+    "other": "IRR",
+    "price": "2070001",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "PKR",
+    "USD"
+   ],
+   "rate": {
+    "unit": "USD",
+    "count": 1,
+    "other": "PKR",
+    "price": "278.5",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "EUR",
+    "USD"
+   ],
+   "rate": {
+    "unit": "EUR",
+    "count": 1,
+    "other": "USD",
+    "price": "1.0701",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "EUR",
+    "PKR"
+   ],
+   "rate": {
+    "unit": "EUR",
+    "count": 1,
+    "other": "PKR",
+    "price": "298.02",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "INR",
+    "PKR"
+   ],
+   "rate": {
+    "unit": "INR",
+    "count": 1,
+    "other": "PKR",
+    "price": "3.0979",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "AED",
+    "PKR"
+   ],
+   "rate": {
+    "unit": "AED",
+    "count": 1,
+    "other": "PKR",
+    "price": "75.83",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "AED",
+    "EUR"
+   ],
+   "rate": {
+    "unit": "EUR",
+    "count": 1,
+    "other": "AED",
+    "price": "3.9299",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "GBP",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "GBP",
+    "count": 1,
+    "other": "AFN",
+    "price": "85.31",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "GBP",
+    "EUR"
+   ],
+   "rate": {
+    "unit": "GBP",
+    "count": 1,
+    "other": "EUR",
+    "price": "1.1904",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "SAR",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "SAR",
+    "count": 1,
+    "other": "AFN",
+    "price": "17.86",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "SAR",
+    "PKR"
+   ],
+   "rate": {
+    "unit": "SAR",
+    "count": 1,
+    "other": "PKR",
+    "price": "74.27",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "JPY",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "JPY",
+    "count": 1000,
+    "other": "AFN",
+    "price": "431.48",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "TJS",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "TJS",
+    "count": 1,
+    "other": "AFN",
+    "price": "7.2007",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "KWD",
+    "USD"
+   ],
+   "rate": {
+    "unit": "KWD",
+    "count": 1,
+    "other": "USD",
+    "price": "3.2563",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "KWD",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "KWD",
+    "count": 1,
+    "other": "AFN",
+    "price": "218.06",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "VND",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "VND",
+    "count": 1000,
+    "other": "AFN",
+    "price": "2.5443",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "LBP",
+    "IRR"
+   ],
+   "rate": {
+    "unit": "LBP",
+    "count": 1,
+    "other": "IRR",
+    "price": "23.13",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "VND",
+    "LBP"
+   ],
+   "rate": {
+    "unit": "VND",
+    "count": 1,
+    "other": "LBP",
+    "price": "3.4005",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "XOF",
+    "USD"
+   ],
+   "rate": {
+    "unit": "USD",
+    "count": 1,
+    "other": "XOF",
+    "price": "613.1",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "XOF",
+    "AFN"
+   ],
+   "rate": {
+    "unit": "XOF",
+    "count": 1000,
+    "other": "AFN",
+    "price": "109.23",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "XOF",
+    "VND"
+   ],
+   "rate": {
+    "unit": "VND",
+    "count": 1,
+    "other": "XOF",
+    "price": "0.0233",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "GBP",
+    "SAR"
+   ],
+   "rate": {
+    "unit": "GBP",
+    "count": 1,
+    "other": "SAR",
+    "price": "4.7771",
+    "source": "world",
+    "at": 1798153351000
+   }
+  },
+  {
+   "board": "world",
+   "pair": [
+    "CAD",
+    "AFN"
+   ],
+   "rate": null
+  },
+  {
+   "board": "world",
+   "pair": [
+    "USD",
+    "CAD"
+   ],
+   "rate": null
+  },
+  {
+   "board": "world",
+   "pair": [
+    "IRR",
+    "PKR"
+   ],
+   "rate": {
+    "unit": "PKR",
+    "count": 1,
+    "other": "IRR",
+    "price": "7433",
+    "source": "world",
+    "at": 1798153351000
+   }
+  }
+ ]
+}

@@ -15,6 +15,7 @@ func TestBillStylesheetIsTheWebsitesCopy(t *testing.T) {
 	for copy, own := range map[string]string{
 		"../../../web/src/pages/CustomerView.css": billStylesheet,
 		"../../../web/src/pages/bill-motion.js":   billMotionModule,
+		"../../../web/src/pages/bill-all.js":      billAllModule,
 	} {
 		web, err := os.ReadFile(copy)
 		if os.IsNotExist(err) {
@@ -29,14 +30,17 @@ func TestBillStylesheetIsTheWebsitesCopy(t *testing.T) {
 	}
 }
 
-func TestBillMotionIsAPlainScript(t *testing.T) {
-	script := string(billMotion)
+func TestBillModulesArePlainScripts(t *testing.T) {
+	script := string(billMotion) + string(billAll)
 	for _, unwanted := range []string{"export ", "import ", "</", "<!--", "//", "/*"} {
 		if strings.Contains(script, unwanted) {
 			t.Fatalf("the page's script contains %q", unwanted)
 		}
 	}
-	for _, name := range []string{"openBill", "turnBill", "currencyKey", "swipeBill"} {
+	for _, name := range []string{
+		"openBill", "turnBill", "turnSide", "currencyKey", "playBill", "swipeBill",
+		"mergeTallies", "aboutAmount", "aboutTotal", "readRates", "bySource", "priceText", "daysAgo",
+	} {
 		if !strings.Contains(script, "\nfunction "+name+"(") {
 			t.Fatalf("the page's script lost %s", name)
 		}

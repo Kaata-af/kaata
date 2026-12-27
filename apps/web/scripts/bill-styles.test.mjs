@@ -20,13 +20,17 @@ test("the website and the backend hold the same bill stylesheet", () => {
   );
 });
 
-test("the website and the backend hold the same motion script", () => {
-  assert.equal(
-    read("../src/pages/bill-motion.js"),
-    read("../../backend/internal/shared/bill.js"),
-    "Copy the changed file over the other one: " +
-      "apps/web/src/pages/bill-motion.js and apps/backend/internal/shared/bill.js",
-  );
+test("the website and the backend hold the same bill scripts", () => {
+  for (const [ours, theirs] of [
+    ["bill-motion.js", "bill.js"],
+    ["bill-all.js", "bill_all.js"],
+  ])
+    assert.equal(
+      read("../src/pages/" + ours),
+      read("../../backend/internal/shared/" + theirs),
+      "Copy the changed file over the other one: " +
+        `apps/web/src/pages/${ours} and apps/backend/internal/shared/${theirs}`,
+    );
 });
 
 test("a bill keeps the colors of the light look", () => {
@@ -60,6 +64,19 @@ test("the bill's styles reach nothing outside a bill", () => {
     if (rule.parent.type === "atrule" && rule.parent.name.endsWith("keyframes")) return;
     for (const selector of rule.selectors) assert.match(selector, /^\.bill(?![\w-])/, selector);
   });
+});
+
+test("a list of one side has no words to choose a side", () => {
+  // Both rules weigh the same as the one that hides everything with [hidden],
+  // so the last of them wins.
+  const rules = [];
+  css.walkDecls("display", ({ parent, value }) => {
+    if (parent.parent.type === "root")
+      for (const selector of parent.selectors) rules.push([selector, value]);
+  });
+  const last = (name) => rules.findLastIndex(([selector]) => selector === name);
+  assert.ok(last(".bill .sides[hidden]") > last(".bill .sides"));
+  assert.equal(rules[last(".bill .sides[hidden]")][1], "none");
 });
 
 test("the web app's preview of a bill shows no link", () => {

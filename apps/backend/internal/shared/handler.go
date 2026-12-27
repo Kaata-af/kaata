@@ -32,6 +32,7 @@ type Handler struct {
 	webBaseURL   string // canonical site origin, e.g. https://kaata.af (chrome links)
 	shareBaseURL string // origin the share link + og:url resolve to (defaults to webBaseURL)
 	apiBaseURL   string // backend's own public origin, e.g. https://api.kaata.af; "" → relative fetch
+	rates        rateBoards
 }
 
 func NewHandler(svc snapshotStore, webBaseURL, shareLinkBaseURL, apiBaseURL string) *Handler {
@@ -406,6 +407,7 @@ func ogDescForLanguage(absBal, currency, dir, lang, dateStr string) string {
 var viewTmpl = template.Must(template.New("view").Funcs(template.FuncMap{
 	"billCSS":    func() template.CSS { return billCSS },
 	"billMotion": func() template.JS { return billMotion },
+	"billAll":    func() template.JS { return billAll },
 }).Parse(viewHTML))
 var notFoundTmpl = template.Must(template.New("nf").Parse(notFoundHTML))
 

@@ -139,6 +139,26 @@ func previewCases() map[string]sharePayload {
 		})},
 	}
 
+	// Everything a list of all currencies has to hold at once: billions, a
+	// settled period, an earlier account, a photo and a voice note.
+	pashto := previewBill("د سرای شهزاده صرافي", "عبدالرحمن نوري او وروڼه", "ps", "jalali",
+		settledBefore(previewSection("AFN", 1950, append(shopPashto[:3:3],
+			previewEntry{kind: "payment", amount: 300, daysAgo: 21, note: "نغدې"},
+			previewEntry{kind: "debt", amount: 1400, daysAgo: 50, note: "اوړه یوه بوجۍ"},
+			previewEntry{kind: "payment", amount: 1400, daysAgo: 49, note: "رسید"})), 40),
+		previewSection("IRR", -1250000000.5, []previewEntry{
+			{kind: "payment", amount: 2450000000.5, daysAgo: 5, note: "لومړی بار", files: []publishedFile{
+				{ID: photoA, Kind: "image", ContentType: "image/jpeg"},
+				{ID: voice, Kind: "voice", ContentType: "audio/mp4"},
+			}},
+			{kind: "debt", amount: 1200000000, daysAgo: 12},
+		}))
+	pashto.Currencies[1].History = []shareHistory{
+		{Kind: "closed_shared", Entries: previewEntries("IRR", "shared", []previewEntry{
+			{kind: "debt", amount: 90000000, daysAgo: 100, note: "پخوانی حساب"},
+		})},
+	}
+
 	return map[string]sharePayload{
 		// The bill a shop sends most: one currency, a balance and an earlier
 		// period that was settled.
@@ -207,6 +227,7 @@ func previewCases() map[string]sharePayload {
 				{kind: "debt", amount: 2450000000, daysAgo: 20, note: "محمولهٔ اول"},
 			})),
 		"bill-en-history": history,
+		"bill-ps-multi":   pashto,
 		"bill-fa-media": previewBill("دوکان اخلاص", "حاجی محمد اخلاص", "fa", "jalali",
 			previewSection("AFN", 1850, []previewEntry{
 				{kind: "debt", amount: 1500, daysAgo: 1, note: "فرش", files: []publishedFile{

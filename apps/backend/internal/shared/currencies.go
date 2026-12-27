@@ -3,6 +3,7 @@ package shared
 import (
 	"errors"
 	"math"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -222,6 +223,25 @@ func (c currencyPreview) LongSymbol() bool { return utf8.RuneCountInString(c.Sym
 
 // Wide sizes the balance: see amountWide.
 func (c currencyPreview) Wide() float64 { return amountWide(c.AbsBalance) }
+
+// together is what the bill calls all of its currencies in one view.
+type together struct{ Name, Count, Before, After string }
+
+// Together names the last tile of the strip and heads its statement, where the
+// person's name stands between Before and After. Nil for a single currency.
+func (v viewData) Together() *together {
+	if len(v.Currencies) < 2 {
+		return nil
+	}
+	n := strconv.Itoa(len(v.Currencies))
+	switch v.Language() {
+	case "ps":
+		return &together{"ټول", localizeNum(n) + " اسعار", "د ", " حساب"}
+	case "fa":
+		return &together{"همه", localizeNum(n) + " واحد پول", "حساب ", ""}
+	}
+	return &together{"All", n + " currencies", "Account of ", ""}
+}
 
 // statementVerb is what a statement says about the person, from the
 // customer's side: a positive balance means they owe the shop.

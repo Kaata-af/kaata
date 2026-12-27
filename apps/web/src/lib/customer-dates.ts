@@ -164,6 +164,9 @@ export function localDigits(value: number | string, lang: Lang): string {
     : String(value).replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)]);
 }
 
+/** Made once: a long bill has hundreds of dates, and making it is slow. */
+let solarCalendar: Intl.DateTimeFormat | undefined;
+
 /** Language supplies vocabulary; the bill's frozen calendar supplies arithmetic.
  * Viewer settings never reinterpret an existing bill. */
 export function formatBillDate(
@@ -181,11 +184,12 @@ export function formatBillDate(
   }
   if (calendar === "jalali") {
     try {
-      const parts = new Intl.DateTimeFormat("en-US-u-ca-persian", {
+      solarCalendar ??= new Intl.DateTimeFormat("en-US-u-ca-persian", {
         year: "numeric",
         month: "numeric",
         day: "numeric",
-      }).formatToParts(dt);
+      });
+      const parts = solarCalendar.formatToParts(dt);
       const value = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
       const month = Number(value("month"));
       const year = value("year");
@@ -204,7 +208,7 @@ export function formatBillDate(
  * not by the browser: Chrome has no numbers for Pashto and writes Latin ones.
  * The server writes the same amount the same way (localizeNum in
  * apps/backend/internal/shared/templates.go). */
-function localAmount(latin: string, lang: Lang): string {
+export function localAmount(latin: string, lang: Lang): string {
   return lang === "en"
     ? latin
     : latin.replace(/[\d,.]/g, (mark) =>

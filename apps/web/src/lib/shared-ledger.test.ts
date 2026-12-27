@@ -166,18 +166,24 @@ test("actual SPA renders all three currencies independently, including zero and 
   );
   assert.deepEqual(
     html.match(/class="statement \w+"/g),
-    ['class="statement owe"', 'class="statement credit"', 'class="statement settled"'],
-    "only zero AUD is settled; opposite AFN/USD never cancel",
+    [
+      'class="statement owe"',
+      'class="statement credit"',
+      'class="statement settled"',
+      'class="statement all"',
+    ],
+    "only zero AUD is settled; opposite AFN/USD never cancel, and all of them have no sum",
   );
-  // Once on its statement, and once in the strip for a screen reader.
-  assert.equal((html.match(/is settled/g) ?? []).length, 2);
+  // On its statement, among all balances, and in the strip for a screen reader.
+  assert.equal((html.match(/is settled/g) ?? []).length, 3);
   assert.deepEqual(
     html.match(/aria-selected="\w+"/g),
-    ['aria-selected="true"', 'aria-selected="false"', 'aria-selected="false"'],
-    "the strip names every currency and the first one is in view",
+    ['aria-selected="true"', ...Array(3).fill('aria-selected="false"')],
+    "the strip names every currency, then all of them, and the first one is in view",
   );
-  assert.equal((html.match(/role="tabpanel"/g) ?? []).length, 3);
-  assert.equal((html.match(/role="tabpanel"[^>]*hidden=""/g) ?? []).length, 2);
+  assert.equal((html.match(/role="tabpanel"/g) ?? []).length, 4);
+  assert.equal((html.match(/role="tabpanel"[^>]*hidden=""/g) ?? []).length, 3);
+  assert.ok(!html.includes("≈"), "nothing is converted before someone asks for it");
   assert.doesNotMatch(
     html,
     /All settled/,
@@ -355,7 +361,10 @@ test("bill totals exclude separate earlier periods and disclose incomplete legac
     entries: [entry("USD", 10.05, 1), entry("USD", 0, 2), entry("USD", 2.5, 3, "payment")],
   };
   const legacy = render(legacyBill);
-  assert.match(legacy, /owes.*>191<.*Total given.*10\.05.*2 given.*Total received.*2\.50.*1 received/);
+  assert.match(
+    legacy,
+    /owes.*>191<.*Total given.*10\.05.*2 given.*Total received.*2\.50.*1 received/,
+  );
   assert.match(legacy, /Totals cover the tallies included in this bill/);
   legacyBill.entries.push(entry("USD", 0.001, 4));
   const malformed = render(legacyBill);
@@ -399,7 +408,11 @@ test("settled bills show exact large directional totals and localized counts", (
   );
   const expanded = render(bill);
   assert.match(expanded, /Total given.*180,143,985,094,802\.01.*4 given/);
-  assert.match(expanded, /old give.*old receive/, "an unsafe running net keeps all tallies visible");
+  assert.match(
+    expanded,
+    /old give.*old receive/,
+    "an unsafe running net keeps all tallies visible",
+  );
 });
 
 test("current and historical bill descriptions wrap as escaped text above the unchanged note", () => {

@@ -17,7 +17,18 @@ import { BACKEND_URL } from "../env";
 import { useI18n } from "../lib/i18n";
 import { isRtlLanguage, languageForLocale, type Lang } from "../lib/language";
 import { CURRENCIES } from "../lib/mobile-domain";
-import { currencyKey, openBill, playBill, swipeBill, turnBill } from "./bill-motion.js";
+import {
+  aboutAmount,
+  aboutTotal,
+  bySource,
+  daysAgo,
+  mergeTallies,
+  priceText,
+  readRates,
+  type BillRate,
+  type MergedTally,
+} from "./bill-all.js";
+import { currencyKey, openBill, playBill, swipeBill, turnBill, turnSide } from "./bill-motion.js";
 import { BillAttachments, BillToken } from "./BillAttachments";
 import {
   billCurrencyLabel,
@@ -35,6 +46,8 @@ import {
   formatBillDate as fmtDate,
   formatBillAmount as fmtAmount,
   formatBillMinorAmount,
+  localAmount,
+  localDigits,
   resolveBillCalendar,
   resolveQamariOffset,
   type BillCalendar,
@@ -48,12 +61,15 @@ import "./CustomerView.css";
 // (apps/backend/internal/shared/templates.go), so that WhatsApp can show the
 // customer's name and balance on the link. This page opens when that server
 // can't be reached. The two are one design: CustomerView.css here and bill.css
-// there hold the same text, and so do bill-motion.js and bill.js. Both pages
-// write the same class names. A change to one belongs in the other.
+// there hold the same text, and so do bill-motion.js and bill.js, and bill-all.js
+// and bill_all.js. Both pages write the same class names. A change to one belongs
+// in the other.
 //
 // From the top: who the bill is from and its date, the statement, then the
 // tallies. A bill in several currencies has a strip that names them all with
-// what is left in each, and shows one of them at a time. The shop is the
+// what is left in each, and shows one of them at a time. Its last tile shows all
+// of them together: every balance, one list of all tallies and, for who asks for
+// it, what it all comes to in one currency at today's rates. The shop is the
 // letterhead and the balance is the largest thing on the page, so the two names
 // never compete.
 
@@ -79,6 +95,21 @@ const LABELS = {
     loadError: "Couldn’t load this ledger.",
     retry: "Try again",
     save: "Save as PDF",
+    all: "All",
+    allCount: "{n} currencies",
+    account: "Account of {person}",
+    oneUnit: "See it all in one currency",
+    separate: "Separate",
+    ratesWait: "Getting the rates…",
+    ratesFailed: "The rates could not be loaded.",
+    estimate: "An estimate at the middle rate. The accounts keep their own currencies.",
+    rateSource: "Source: {source}, {time}",
+    withoutRate: "Not counted, because there is no rate: {codes}",
+    today: "today",
+    yesterday: "yesterday",
+    "sarai-shahzada": "Sarai Shahzada, Kabul",
+    world: "World rate",
+    both: "Both",
     debt: "I gave",
     payment: "I received",
     totalGiven: "Total given",
@@ -120,6 +151,21 @@ const LABELS = {
     loadError: "بارگذاری ناموفق بود",
     retry: "دوباره کوشش کنید",
     save: "ذخیرهٔ PDF",
+    all: "همه",
+    allCount: "{n} واحد پول",
+    account: "حساب {person}",
+    oneUnit: "دیدن همه به یک واحد پول",
+    separate: "جداجدا",
+    ratesWait: "نرخ‌ها گرفته می‌شود…",
+    ratesFailed: "نرخ‌ها گرفته نشد.",
+    estimate: "این یک تخمین با نرخ میانگین است. حساب‌ها به واحد پول خودشان می‌مانند.",
+    rateSource: "منبع: {source}، {time}",
+    withoutRate: "حساب نشده، چون نرخ ندارد: {codes}",
+    today: "امروز",
+    yesterday: "دیروز",
+    "sarai-shahzada": "سرای شهزاده، کابل",
+    world: "نرخ جهانی",
+    both: "هر دو",
     // Matee's wording (2026-12-27): what the shop gave is its "طلب".
     debt: "طلب",
     payment: "گرفتم",
@@ -160,6 +206,21 @@ const LABELS = {
     loadError: "کاټه پورته نه شوه.",
     retry: "بیا هڅه وکړئ",
     save: "د PDF په بڼه خوندي کړئ",
+    all: "ټول",
+    allCount: "{n} اسعار",
+    account: "د {person} حساب",
+    oneUnit: "ټول په یوه اسعار کې وګورئ",
+    separate: "جلا جلا",
+    ratesWait: "نرخونه راوړل کېږي…",
+    ratesFailed: "نرخونه ترلاسه نه شول.",
+    estimate: "دا په منځني نرخ یو اټکل دی. حسابونه په خپلو پیسو پاتې کېږي.",
+    rateSource: "سرچینه: {source}، {time}",
+    withoutRate: "نه دی حساب شوی، ځکه نرخ نه لري: {codes}",
+    today: "نن",
+    yesterday: "پرون",
+    "sarai-shahzada": "سرای شهزاده، کابل",
+    world: "نړیوال نرخ",
+    both: "دواړه",
     debt: "ورکړل",
     payment: "ترلاسه کړل",
     totalGiven: "ټول ورکړل شوي",
@@ -252,6 +313,15 @@ function watchNotes(check: () => void) {
   };
 }
 
+type Side = "gave" | "recv";
+const sideOf = (entry: SharedEntry): Side => (entry.type === "payment" ? "recv" : "gave");
+/** The side an earlier account has no tally of, so it can step aside with it. */
+const lacks = (entries: readonly SharedEntry[]) =>
+  isMixed(entries) || !entries.length ? undefined : sideOf(entries[0]) === "gave" ? "recv" : "gave";
+/** Only a list with both sides has something to leave out. */
+const isMixed = (entries: readonly SharedEntry[]) =>
+  entries.some((entry) => sideOf(entry) !== sideOf(entries[0]));
+
 // A photo or a voice note stands below its tally, outside the part that opens
 // a note, so playing one never toggles it.
 function Row({ fresh, ...props }: ComponentProps<typeof EntryRow>) {
@@ -259,7 +329,7 @@ function Row({ fresh, ...props }: ComponentProps<typeof EntryRow>) {
   const files = props.e.attachments;
   if (!token || !files?.length) return <EntryRow {...props} fresh={fresh} />;
   return (
-    <div className="filed" data-new={fresh ? "" : undefined}>
+    <div className="filed" data-of={sideOf(props.e)} data-new={fresh ? "" : undefined}>
       <EntryRow {...props} />
       <BillAttachments token={token} files={files} lang={props.shown.lang} />
     </div>
@@ -274,6 +344,7 @@ function EntryRow({
   currency,
   shown,
   historicalBalance,
+  about,
   fresh,
 }: {
   e: SharedEntry;
@@ -281,11 +352,13 @@ function EntryRow({
   shown: Shown;
   /** An earlier account's own balance after this tally. */
   historicalBalance?: number;
+  /** What it comes to in the currency someone chose for all. */
+  about?: string;
   /** It came in when settled history was opened. */
   fresh?: boolean;
 }) {
   const { L, lang } = shown;
-  const side = e.type === "payment" ? "recv" : "gave";
+  const side = sideOf(e);
   const note = useRef<HTMLParagraphElement>(null);
   const [clipped, setClipped] = useState(false);
   const [open, setOpen] = useState(false);
@@ -301,6 +374,7 @@ function EntryRow({
   return (
     <div
       className="row"
+      data-of={side}
       data-new={fresh ? "" : undefined}
       role={clipped ? "button" : undefined}
       aria-expanded={clipped ? open : undefined}
@@ -328,6 +402,7 @@ function EntryRow({
           </div>
           <span className="rwhen">{fmtDate(e.date, lang, shown.calendar, shown.qamariOffset)}</span>
         </div>
+        {about ? <p className="about">{about}</p> : null}
         {isSharedDescription(e.description) && e.description.trim() ? (
           <p className="rdescription" dir="auto">
             {e.description}
@@ -358,11 +433,28 @@ function EntryRow({
 }
 
 /** The line an account was settled at. */
-function SettledLine({ date, shown, fresh }: { date: number; shown: Shown; fresh?: boolean }) {
+function SettledLine({
+  date,
+  currency,
+  shown,
+  fresh,
+}: {
+  date: number;
+  /** Which account it was, in the list of all of them. */
+  currency?: string;
+  shown: Shown;
+  fresh?: boolean;
+}) {
   return (
     <div className="chline" data-new={fresh ? "" : undefined}>
       <span className="chrule" />
       <span className="chtext">
+        {currency ? (
+          <>
+            <bdi>{currency}</bdi>
+            {" · "}
+          </>
+        ) : null}
         {shown.L.settledOn.replace(
           "{date}",
           fmtDate(date, shown.lang, shown.calendar, shown.qamariOffset),
@@ -519,13 +611,15 @@ function readStatement(
   const totalsReconcile = tallies?.net === frozenBalance;
   return {
     key,
+    code: statement.currency_code,
     currency: billCurrencyLabel(statement.currency_code, statement.currency),
     symbol: badgeSymbol(statement.currency_code),
     balance,
     direction:
       balance > 0 ? ("owe" as const) : balance < 0 ? ("credit" as const) : ("settled" as const),
     all,
-    current,
+    /** What the list has while the settled history is closed. */
+    current: coherent ? current : all,
     /** The collapse is offered only while it is coherent and hides something. */
     folds: coherent && settled.length > 0,
     coherent,
@@ -555,7 +649,7 @@ type StatementView = ReturnType<typeof readStatement>;
 /** The tallies on the page for one currency, with its settled history open or closed. */
 function statementItems(view: StatementView, open: boolean): Item[] {
   const collapsed = view.coherent && !open;
-  const shownRows = collapsed ? view.current : view.all;
+  const shownRows = open ? view.all : view.current;
   const entry = ({ entry, key, at }: Recorded): Item => ({
     kind: "entry",
     key,
@@ -645,11 +739,11 @@ export function Ledger({
   useEffect(() => {
     const before = () =>
       flushSync(() =>
-        setHistory({
-          open: new Set(Array.from({ length: count }, (_, index) => index)),
+        setHistory(({ open }) => ({
+          open: new Set([...open, ...Array.from({ length: count }, (_, index) => index)]),
           fresh: null,
           still: true,
-        }),
+        })),
       );
     window.addEventListener("beforeprint", before);
     return () => window.removeEventListener("beforeprint", before);
@@ -661,8 +755,11 @@ export function Ledger({
   const bill = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLDivElement>(null);
   const [chosen, setChosen] = useState(0);
-  const at = chosen < count ? chosen : 0;
   const many = count > 1;
+  // The last tile stands for all currencies together.
+  const tiles = many ? count + 1 : count;
+  const at = chosen < tiles ? chosen : 0;
+  const together = at === count;
   function choose(next: number) {
     if (next !== at && bill.current)
       turnBill(bill.current, () => {
@@ -671,43 +768,127 @@ export function Ledger({
         flushSync(() => setChosen(next));
       });
   }
+
+  // What it all comes to in one currency. Nothing is converted, and no rate is
+  // asked for, before someone chooses that here. The balances and the tallies
+  // keep their own amounts, and an estimate stands beside each.
+  const codes = many
+    ? statements.flatMap(({ code }) => (code && code !== "AUM" && code !== "AGM" ? [code] : []))
+    : [];
+  const wanted = codes.join(",");
+  const [chosenUnit, setUnit] = useState("");
+  const unit = codes.includes(chosenUnit) ? chosenUnit : "";
+  const [answer, setAnswer] = useState<RatesAnswer | null>(null);
+  const known = answer?.codes === wanted ? answer : null;
+  const rates = known?.rates ?? null;
+  const showing = useRef(false);
+  showing.current = together && unit !== "";
+  async function askRates() {
+    if (known && !known.failed) return;
+    const asked: RatesAnswer = { codes: wanted, rates: null, failed: false };
+    setAnswer(asked);
+    let next: RatesAnswer = { ...asked, failed: true };
+    try {
+      const res = await fetch(`${BACKEND_URL}/v1/shared/rates?codes=${wanted}`);
+      if (res.ok) next = { ...asked, rates: readRates(await res.json()) };
+    } catch {
+      // The page says so and offers another try.
+    }
+    const arrive = () => setAnswer((now) => (now === asked ? next : now));
+    if (bill.current && showing.current) turnBill(bill.current, () => flushSync(arrive));
+    else arrive();
+  }
+  function chooseUnit(next: string) {
+    turnBill(bill.current!, () =>
+      flushSync(() => {
+        setUnit(next);
+        if (next) void askRates();
+      }),
+    );
+  }
+
+  // Both sides of the list or one of them. A total, a word above the list and a
+  // swipe over it all choose the same thing. Choosing it again shows both.
+  const [side, setSide] = useState<Side | "">("");
+  const list = useRef<HTMLDivElement>(null);
+  const allOpen = history.open.has(count);
+  const merged = useMemo(
+    () => (together ? mergeTallies(statements, allOpen) : []),
+    [together, statements, allOpen],
+  );
+  const viewed = together ? statements : [statements[at]];
+  const listed = together
+    ? merged.flatMap((item) => (item.kind === "entry" ? [item.row.entry] : []))
+    : statements[at][history.open.has(at) ? "all" : "current"].map(({ entry }) => entry);
+  const mixed = isMixed(listed);
+  const picked = mixed ? side : "";
+  const stop = useRef(() => {});
+  function pick(next: Side | "") {
+    stop.current();
+    if (mixed && bill.current)
+      turnSide(bill.current, list.current!, () =>
+        flushSync(() => setSide(next === picked ? "" : next)),
+      );
+  }
+  const live = useRef({ mixed, pick });
+  live.current = { mixed, pick };
+  useEffect(
+    () =>
+      swipeBill(
+        list.current!,
+        (by) => live.current.pick(by > 0 ? "recv" : "gave"),
+        () => live.current.mixed,
+      ),
+    [],
+  );
   const turn = useRef<(by: number) => void>(() => {});
-  turn.current = (by) => choose((at + by + count) % count);
-  useLayoutEffect(checkNotes, [at]);
+  turn.current = (by) => choose((at + by + tiles) % tiles);
+  useLayoutEffect(checkNotes, [at, picked]);
   useLayoutEffect(() => openBill(bill.current!), [data]);
   useEffect(() => {
     if (!many) return;
-    const stop = playBill(bill.current!, area.current!, () => turn.current(1));
+    stop.current = playBill(bill.current!, () => turn.current(1));
     const release = swipeBill(area.current!, (by) => {
-      stop();
+      stop.current();
       turn.current(by);
     });
     return () => {
-      stop();
+      stop.current();
       release();
     };
   }, [many]);
   function step(event: KeyboardEvent<HTMLElement>) {
-    const next = currencyKey(event.key, at, count, rtl);
+    const next = currencyKey(event.key, at, tiles, rtl);
     if (next < 0) return;
     event.preventDefault();
     choose(next);
     event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
   }
 
+  const aboutText = (amount: number | null) =>
+    amount === null ? undefined : `≈ ${fmtAmount(amount, lang)} ${unit}`;
+
   // One settled currency is good news and says so. Beside other currencies a
   // settled one reads like the rest, so opposite balances never look cancelled.
   const confirmed = statements.length === 1 && statements[0].direction === "settled";
-  const inView = statements[at];
-  const shownCount =
-    (inView.coherent && !history.open.has(at) ? inView.current.length : inView.all.length) +
-    inView.history.reduce((earlier, group) => earlier + group.entries.length, 0);
+  const shownCount = [
+    listed,
+    ...viewed.flatMap(({ history }) => history.map((group) => group.entries)),
+  ]
+    .flat()
+    .filter((entry) => !picked || sideOf(entry) === picked).length;
   const mark = data.shop ? shopMark(data.shop) : "";
   const Shop = standalone ? "h1" : "p";
 
   return (
     <BillToken.Provider value={sectioned ? token : undefined}>
-      <div className="bill" dir={rtl ? "rtl" : "ltr"} lang={lang} ref={bill}>
+      <div
+        className="bill"
+        dir={rtl ? "rtl" : "ltr"}
+        lang={lang}
+        data-side={picked || undefined}
+        ref={bill}
+      >
         {data.shop || data.generated_at > 0 ? (
           <div className="billhead">
             {mark ? (
@@ -766,6 +947,26 @@ export function Ledger({
                 </span>
               </button>
             ))}
+            <button
+              type="button"
+              className="currency every"
+              role="tab"
+              aria-selected={together}
+              aria-controls={id + count}
+              tabIndex={together ? 0 : -1}
+              onClick={() => choose(count)}
+            >
+              <span className="tile" aria-hidden="true" />
+              <span className="badge" aria-hidden="true">
+                <svg {...line} width="16" height="16" strokeWidth="2">
+                  <path d="m12 3 9 5-9 5-9-5 9-5Z" />
+                  <path d="m3 12.5 9 5 9-5" />
+                  <path d="m3 17 9 5 9-5" />
+                </svg>
+              </span>
+              <span className="code">{L.all}</span>
+              <span className="left">{L.allCount.replace("{n}", fmtAmount(count, lang))}</span>
+            </button>
           </div>
         ) : null}
         <div className="statements" ref={area}>
@@ -777,15 +978,31 @@ export function Ledger({
               view={view}
               person={data.person}
               confirmed={confirmed}
+              picked={picked}
+              onPick={pick}
               shown={shown}
             />
           ))}
+          {many ? (
+            <Together
+              id={id + count}
+              hidden={!together}
+              views={statements}
+              person={data.person}
+              codes={codes}
+              unit={unit}
+              rates={rates}
+              failed={known?.failed ?? false}
+              onUnit={chooseUnit}
+              shown={shown}
+            />
+          ) : null}
         </div>
 
         <div className="listhead">
           <h2 className="listtitle">
             <span>{L.tx}</span>
-            {many ? <bdi className="listcur">{inView.currency}</bdi> : null}
+            {many && !together ? <bdi className="listcur">{statements[at].currency}</bdi> : null}
             <span className="listcount">{shownCount ? fmtAmount(shownCount, lang) : null}</span>
           </h2>
           {/* Save as PDF is the browser's own print dialog. The web app has its
@@ -802,7 +1019,39 @@ export function Ledger({
           ) : null}
         </div>
 
-        <div className="groups">
+        {mixed ? (
+          <div className="sides" role="group" aria-label={L.tx}>
+            {(["gave", "", "recv"] as const).map((of) => (
+              <button
+                key={of}
+                type="button"
+                className={of ? "side " + of : "side"}
+                aria-pressed={of === picked}
+                onClick={() => pick(of)}
+              >
+                <span className="tile" aria-hidden="true" />
+                {of === "gave" ? <ArrowUp size={13} /> : of ? <ArrowDown size={13} /> : null}
+                {of === "gave" ? L.debt : of ? L.payment : L.both}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        <div className="groups" ref={list}>
+          {together ? (
+            <AllRows
+              views={statements}
+              items={merged}
+              open={allOpen}
+              fresh={history.fresh === count}
+              still={history.still}
+              onToggle={() => toggle(count)}
+              about={(amount, code) =>
+                aboutText(unit && rates && code ? aboutAmount(amount, code, unit, rates) : null)
+              }
+              shown={shown}
+            />
+          ) : null}
           {statements.map((view, index) => (
             <Fragment key={view.key}>
               {many ? (
@@ -822,7 +1071,7 @@ export function Ledger({
               {view.history.map((group, order) => (
                 <HistoricalLedger
                   key={order}
-                  hidden={index !== at}
+                  hidden={index !== at && !together}
                   group={group}
                   currency={view.currency}
                   shown={shown}
@@ -860,6 +1109,8 @@ function Statement({
   view,
   person,
   confirmed,
+  picked,
+  onPick,
   shown,
 }: {
   /** Names the panel that a tile of the strip opens. */
@@ -868,9 +1119,26 @@ function Statement({
   view: StatementView;
   person: string;
   confirmed: boolean;
+  /** The side of the list a total has left. */
+  picked: Side | "";
+  onPick: (side: Side) => void;
   shown: Shown;
 }) {
   const { L, lang } = shown;
+  const choosable = isMixed(view.current.map(({ entry }) => entry));
+  const count = (of: Side, words: string) =>
+    choosable ? (
+      <button
+        type="button"
+        className="only"
+        aria-pressed={picked === of}
+        onClick={() => onPick(of)}
+      >
+        {words}
+      </button>
+    ) : (
+      words
+    );
   const amount = fmtAmount(view.balance, lang);
   const balance = (
     <div className="balance">
@@ -940,7 +1208,7 @@ function Statement({
               </bdi>
             </dd>
             <dd className="flowcount">
-              {L.givenCount.replace("{n}", fmtAmount(tallies.given.count, lang))}
+              {count("gave", L.givenCount.replace("{n}", fmtAmount(tallies.given.count, lang)))}
             </dd>
           </div>
           <div className="flowtotal recv paper">
@@ -957,7 +1225,10 @@ function Statement({
               </bdi>
             </dd>
             <dd className="flowcount">
-              {L.receivedCount.replace("{n}", fmtAmount(tallies.received.count, lang))}
+              {count(
+                "recv",
+                L.receivedCount.replace("{n}", fmtAmount(tallies.received.count, lang)),
+              )}
             </dd>
           </div>
         </dl>
@@ -965,6 +1236,208 @@ function Statement({
       {view.scope ? <p className="flowscope">{L[view.scope]}</p> : null}
     </div>
   );
+}
+
+/** The rates for the currencies of a bill. Neither rates nor failed: still on their way. */
+type RatesAnswer = { codes: string; rates: BillRate[] | null; failed: boolean };
+
+// All currencies together. Money of two kinds has no sum, so every balance
+// stands on its own line. Below them someone can ask what it all comes to in one
+// currency. That is an estimate of a day: it says so, starts with ≈, and names
+// its rates, where they come from and from when. Paper never has it.
+function Together({
+  id,
+  hidden,
+  views,
+  person,
+  codes,
+  unit,
+  rates,
+  failed,
+  onUnit,
+  shown,
+}: {
+  id: string;
+  hidden: boolean;
+  views: readonly StatementView[];
+  person: string;
+  codes: readonly string[];
+  unit: string;
+  rates: BillRate[] | null;
+  failed: boolean;
+  onUnit: (code: string) => void;
+  shown: Shown;
+}) {
+  const { L, lang } = shown;
+  const [before, after] = L.account.split("{person}");
+  const account = (
+    <>
+      {before}
+      <span className="who">{person}</span>
+      {after}
+    </>
+  );
+  const total =
+    unit && rates
+      ? aboutTotal(
+          views.map(({ code = "", balance }) => ({ code, balance })),
+          unit,
+          rates,
+        )
+      : null;
+  const known = total && total.used.length > 0 ? total : null;
+  // Balances that cancel out are not a settled account.
+  const side = !known
+    ? null
+    : known.sum > 0
+      ? "owe"
+      : known.sum < 0
+        ? "credit"
+        : views.every(({ balance }) => !balance)
+          ? "settled"
+          : null;
+  const sum = known ? fmtAmount(known.sum, lang) : "";
+  const without = views.filter(({ code = "" }) => total?.without.includes(code));
+  return (
+    <div
+      className={side ? "statement all " + side : "statement all"}
+      id={id}
+      role="tabpanel"
+      aria-label={L.all}
+      hidden={hidden}
+    >
+      <div className="each">
+        <p className="stmt">{account}</p>
+        <ul>
+          {views.map((view, index) => {
+            const part =
+              known && view.balance && view.code !== unit ? (known.parts[index] ?? null) : null;
+            const amount = fmtAmount(view.balance, lang);
+            return (
+              <li key={view.key} style={wide(billAmountWide(amount))}>
+                <div className={view.direction} data-about={part === null ? undefined : ""}>
+                  <span
+                    className="badge"
+                    aria-hidden="true"
+                    data-long={Array.from(view.symbol).length > 2 ? "" : undefined}
+                  >
+                    {view.symbol}
+                  </span>
+                  <bdi className="code">{view.currency}</bdi>{" "}
+                  <span className="verb">{L[view.direction]}</span>
+                  <span className="worth">
+                    {view.direction === "owe" ? (
+                      <ArrowUp size={14} weight="2.6" />
+                    ) : view.direction === "credit" ? (
+                      <ArrowDown size={14} weight="2.6" />
+                    ) : null}
+                    <bdi dir="ltr">{amount}</bdi>
+                  </span>
+                  {part === null ? null : (
+                    <span className="about">{`≈ ${fmtAmount(part, lang)} ${unit}`}</span>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+      {codes.length > 1 && codes.length <= 24 ? (
+        <div className="oneunit">
+          <p className="ask">{L.oneUnit}</p>
+          <div className="sides units" role="group" aria-label={L.oneUnit}>
+            {["", ...codes].map((code) => (
+              <button
+                key={code}
+                type="button"
+                className="side"
+                aria-pressed={code === unit}
+                onClick={() => onUnit(code)}
+              >
+                <span className="tile" aria-hidden="true" />
+                {code || L.separate}
+              </button>
+            ))}
+          </div>
+          <div role="status">
+            {known ? (
+              <div className="hero paper" style={wide(billAmountWide(sum) + 1.5)}>
+                <p className="stmt">
+                  {side ? (
+                    <>
+                      <span className="who">{person}</span> {L[side]}
+                    </>
+                  ) : (
+                    account
+                  )}
+                </p>
+                <div className="balance">
+                  <span className="near">≈</span>
+                  <bdi dir="ltr" className="figure">
+                    {sum}
+                  </bdi>
+                  <span className="cur unit">{unit}</span>
+                </div>
+                <p className="guess">{L.estimate}</p>
+              </div>
+            ) : null}
+            {unit ? (
+              <div className="ratenote">
+                {total ? (
+                  <>
+                    {without.length ? (
+                      <p className="without">
+                        {L.withoutRate.replace(
+                          "{codes}",
+                          without.map(({ currency }) => currency).join(lang === "en" ? ", " : "، "),
+                        )}
+                      </p>
+                    ) : null}
+                    <ul className="rates">
+                      {bySource(total.used).map((group) => (
+                        <li key={group.source + group.minute}>
+                          {group.rates.map((rate) => (
+                            <bdi key={rate.unit + rate.other} dir="ltr">
+                              {`${fmtAmount(rate.count, lang)} ${rate.unit} = ${localAmount(priceText(rate.price), lang)} ${rate.other}`}
+                            </bdi>
+                          ))}
+                          {group.at ? (
+                            <span>{sourceText(group.source, group.at, shown)}</span>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : failed ? (
+                  <>
+                    {L.ratesFailed}{" "}
+                    <button type="button" className="again" onClick={() => onUnit(unit)}>
+                      {L.retry}
+                    </button>
+                  </>
+                ) : (
+                  L.ratesWait
+                )}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Where a rate comes from and from when. */
+function sourceText(from: string, at: number, { L, lang, calendar, qamariOffset }: Shown) {
+  const source = from === "world" || from === "sarai-shahzada" ? L[from] : from;
+  const date = new Date(at);
+  const days = daysAgo(at, Date.now());
+  const hour = `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
+  const time =
+    days === 0 || days === 1
+      ? `${days ? L.yesterday : L.today} ${localDigits(hour, lang)}`
+      : fmtDate(at, lang, calendar, qamariOffset);
+  return L.rateSource.replace("{source}", source).replace("{time}", time);
 }
 
 /** How much of what the shop gave has come back. */
@@ -997,7 +1470,7 @@ function StatementRows({
   onToggle: () => void;
   shown: Shown;
 }) {
-  const { L, lang } = shown;
+  const { L } = shown;
   const items = statementItems(view, open);
   // What opening the history adds comes in, and what was there stays still.
   // Only the first few move: the rest are below the screen.
@@ -1022,15 +1495,91 @@ function StatementRows({
           />
         ),
       )}
-      {/* Settled history is one quiet row, exactly like the app. It shows only
-          when there are ruled-off tallies and hiding them is coherent. */}
       {view.folds ? (
-        <button type="button" className="histbtn" aria-expanded={open} onClick={onToggle}>
-          {open ? L.settledHide : L.settledShow.replace("{n}", fmtAmount(view.chapters, lang))}
-          <svg {...line} width="14" height="14" strokeWidth="2.2">
-            <polyline points="6 9 12 15 18 9" />
-          </svg>
-        </button>
+        <HistoryButton open={open} chapters={view.chapters} onToggle={onToggle} shown={shown} />
+      ) : null}
+    </div>
+  );
+}
+
+/** Settled history is one quiet row, exactly like the app. It shows only when
+ *  there are ruled-off tallies and hiding them is coherent. */
+function HistoryButton({
+  open,
+  chapters,
+  onToggle,
+  shown,
+}: {
+  open: boolean;
+  chapters: number;
+  onToggle: () => void;
+  shown: Shown;
+}) {
+  const { L, lang } = shown;
+  return (
+    <button type="button" className="histbtn" aria-expanded={open} onClick={onToggle}>
+      {open ? L.settledHide : L.settledShow.replace("{n}", fmtAmount(chapters, lang))}
+      <svg {...line} width="14" height="14" strokeWidth="2.2">
+        <polyline points="6 9 12 15 18 9" />
+      </svg>
+    </button>
+  );
+}
+
+/** The tallies of every currency in one list. */
+function AllRows({
+  views,
+  items,
+  open,
+  fresh,
+  still,
+  onToggle,
+  about,
+  shown,
+}: {
+  views: readonly StatementView[];
+  items: readonly MergedTally<Recorded>[];
+  open: boolean;
+  fresh: boolean;
+  still: boolean;
+  onToggle: () => void;
+  about: (amount: number, code: string | undefined) => string | undefined;
+  shown: Shown;
+}) {
+  let moved = 0;
+  const comesIn = (settled: boolean) => fresh && settled && moved++ < 6;
+  const folded = views.filter(({ folds }) => folds);
+  return (
+    <div className="rows every" data-still={still ? "" : undefined}>
+      {items.length === 0 && !folded.length ? <p className="empty">{shown.L.empty}</p> : null}
+      {items.map((item) => {
+        const view = views[item.from];
+        return item.kind === "marker" ? (
+          <SettledLine
+            key={`${view.key} m${item.at}`}
+            date={item.at}
+            currency={view.currency}
+            shown={shown}
+            fresh={comesIn(true)}
+          />
+        ) : (
+          <Row
+            key={`${view.key} ${item.row.key}`}
+            e={item.row.entry}
+            currency={view.currency}
+            about={about(item.row.entry.amount, view.code)}
+            shown={shown}
+            fresh={comesIn(item.settled)}
+          />
+        );
+      })}
+      {folded.length ? (
+        <HistoryButton
+          open={open}
+          chapters={folded.reduce((sum, { chapters }) => sum + chapters, 0)}
+          onToggle={onToggle}
+          shown={shown}
+        />
       ) : null}
     </div>
   );
@@ -1069,7 +1618,7 @@ function HistoricalLedger({
   }
   const title = group.kind === "pre_link" ? L.preLink : L.closedShared;
   return (
-    <section aria-label={title} hidden={hidden}>
+    <section aria-label={title} hidden={hidden} data-lacks={lacks(group.entries)}>
       <h3 className="sectionhead">
         {title} · <bdi>{currency}</bdi>
       </h3>

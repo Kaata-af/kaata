@@ -29,6 +29,14 @@ var billMotionModule string
 // comments, and without "export", which only a module may say.
 var billMotion = template.JS(plainScript(billMotionModule))
 
+// All currencies together: the merged list and the estimate in one currency.
+// apps/web/src/pages/bill-all.js is the website's copy.
+//
+//go:embed bill_all.js
+var billAllModule string
+
+var billAll = template.JS(plainScript(billAllModule))
+
 func plainScript(module string) string {
 	var b strings.Builder
 	for _, line := range strings.Split(module, "\n") {
@@ -201,7 +209,7 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
 {{billCSS}}
 </style>
 {{if gt (len .Currencies) 1}}<!-- Without the script nothing can turn to another currency, so all stand open. -->
-<noscript><style>.bill .currencies{display:none}.bill .statement[hidden]{display:block;margin-top:16px}</style></noscript>{{end}}
+<noscript><style>.bill .currencies{display:none}.bill .statement[hidden]:not(.all){display:block;margin-top:16px}</style></noscript>{{end}}
 </head>
 <body>
 <div class="wrap bill" id="bill" dir="{{if .RTL}}rtl{{else}}ltr{{end}}">
@@ -227,6 +235,12 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
       <span class="left"><span class="said">{{.Verb}} </span>{{if eq .Direction "owe"}}<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V7m-6 6 6-6 6 6"/></svg>{{else if eq .Direction "credit"}}<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v12m6-6-6 6-6-6"/></svg>{{end}}<bdi>{{.AbsBalance}}</bdi></span>
     </button>
     {{end}}
+    {{with .Together}}<button type="button" class="currency every" role="tab" aria-selected="false" aria-controls="statementAll" tabindex="-1">
+      <span class="tile" aria-hidden="true"></span>
+      <span class="badge" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12.5 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg></span>
+      <span class="code">{{.Name}}</span>
+      <span class="left">{{.Count}}</span>
+    </button>{{end}}
   </div>
   {{end}}
   <div class="statements" id="statements">
@@ -239,6 +253,24 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
       {{with .Totals}}{{template "bar" .}}{{end}}
     </div>
     {{with .Totals}}{{template "statementTotals" .}}{{end}}
+  </div>
+  {{end}}
+  {{if gt (len .Currencies) 1}}
+  <!-- All of them together. The script adds the choice of one currency for all. -->
+  <div class="statement all" id="statementAll" role="tabpanel" aria-label="{{.Together.Name}}" hidden>
+    <div class="each">
+      <p class="stmt">{{.Together.Before}}<span class="who">{{.Person}}</span>{{.Together.After}}</p>
+      <ul>
+        {{range .Currencies}}<li style="--wide:{{.Wide}}"><div class="{{.Direction}}">
+          <span class="badge" aria-hidden="true"{{if .LongSymbol}} data-long{{end}}>{{.Symbol}}</span>
+          <bdi class="code">{{.Currency}}</bdi> <span class="verb">{{.Verb}}</span>
+          <span class="worth">{{if eq .Direction "owe"}}<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V7m-6 6 6-6 6 6"/></svg>{{else if eq .Direction "credit"}}<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v12m6-6-6 6-6-6"/></svg>{{end}}<bdi>{{.AbsBalance}}</bdi></span>
+          <span class="about" hidden></span>
+        </div></li>
+        {{end}}
+      </ul>
+    </div>
+    <div class="oneunit" id="oneUnit" hidden></div>
   </div>
   {{end}}
   {{else}}
@@ -271,6 +303,8 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
       <span id="dllabel"></span>
     </button>
   </div>
+  <!-- Both sides of the list, or one. The script fills it in when a list has both. -->
+  <div class="sides" id="sides" role="group" hidden></div>
   <div class="rows" id="entries">
     <div class="row"><div class="ic"></div><div class="rmid"><div class="rtop"><span class="sk" style="width:64px;height:14px"></span><span class="sk rwhen" style="width:84px;height:11px"></span></div></div></div>
     <div class="row"><div class="ic"></div><div class="rmid"><div class="rtop"><span class="sk" style="width:76px;height:14px"></span><span class="sk rwhen" style="width:78px;height:11px"></span></div></div></div>
@@ -284,7 +318,7 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
   </div>
 </div>
 <script>
-{{billMotion}}
+{{billMotion}}{{billAll}}
 (function(){
   var rtl = {{.RTL}};
   var lang = {{.Language}};
@@ -296,15 +330,25 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
   document.addEventListener('touchstart', function(){}, {passive:true});
   // hshow/hhide are COUNT-FREE on purpose: the settled count lives only on
   // the statement card's trust line (repeating it here read redundant).
-  var L = lang === "ps" ? {"owe": "پوروړی دی", "credit": "طلبکار دی", "settled": "حساب یې تصفیه شوی", "tx": "راکړې ورکړې", "empty": "تر اوسه راکړه ورکړه نشته.", "err": "کاټه پورته نه شوه.", "retry": "بیا هڅه وکړئ", "debt": "ورکړل", "payment": "ترلاسه کړل", "tag": "Powered by", "more": "نور", "hshow": "تصفیه شوې مخینه وګورئ ({n})", "hhide": "تصفیه شوې مخینه پټه کړئ", "seton": "تصفیه شو · {d}", "bill": "د {d} نېټې بل", "dl": "د PDF په بڼه خوندي کړئ"} : rtl ? {
+  var L = lang === "ps" ? {"owe": "پوروړی دی", "credit": "طلبکار دی", "settled": "حساب یې تصفیه شوی", "tx": "راکړې ورکړې", "empty": "تر اوسه راکړه ورکړه نشته.", "err": "کاټه پورته نه شوه.", "retry": "بیا هڅه وکړئ", "both": "دواړه", "one": "ټول په یوه اسعار کې وګورئ", "own": "جلا جلا", "wait": "نرخونه راوړل کېږي…", "norates": "نرخونه ترلاسه نه شول.", "guess": "دا په منځني نرخ یو اټکل دی. حسابونه په خپلو پیسو پاتې کېږي.", "from": "سرچینه: {s}، {d}", "without": "نه دی حساب شوی، ځکه نرخ نه لري: {codes}", "today": "نن", "yesterday": "پرون", "sarai-shahzada": "سرای شهزاده، کابل", "world": "نړیوال نرخ", "debt": "ورکړل", "payment": "ترلاسه کړل", "tag": "Powered by", "more": "نور", "hshow": "تصفیه شوې مخینه وګورئ ({n})", "hhide": "تصفیه شوې مخینه پټه کړئ", "seton": "تصفیه شو · {d}", "bill": "د {d} نېټې بل", "dl": "د PDF په بڼه خوندي کړئ"} : rtl ? {
     owe:"قرضدار است", credit:"طلبکار است", settled:"تصفیه شده",
     tx:"معاملات", empty:"معامله‌ای نیست", err:"بارگذاری ناموفق بود", retry:"دوباره کوشش کنید",
+    both:"هر دو", one:"دیدن همه به یک واحد پول", own:"جداجدا",
+    wait:"نرخ‌ها گرفته می‌شود…", norates:"نرخ‌ها گرفته نشد.",
+    guess:"این یک تخمین با نرخ میانگین است. حساب‌ها به واحد پول خودشان می‌مانند.",
+    from:"منبع: {s}، {d}", without:"حساب نشده، چون نرخ ندارد: {codes}", today:"امروز", yesterday:"دیروز",
+    "sarai-shahzada":"سرای شهزاده، کابل", world:"نرخ جهانی",
     debt:"طلب", payment:"گرفتم", tag:"Powered by", more:"بیشتر",
     hshow:"دیدن سابقهٔ تصفیه‌شده ({n})", hhide:"پنهان کردن سابقهٔ تصفیه‌شده",
     seton:"تصفیه شد · {d}", bill:"بل مورخ {d}", dl:"ذخیرهٔ PDF"
   } : {
     owe:"owes", credit:"is owed", settled:"is settled",
     tx:"Transactions", empty:"No transactions yet.", err:"Couldn't load this ledger.", retry:"Try again",
+    both:"Both", one:"See it all in one currency", own:"Separate",
+    wait:"Getting the rates…", norates:"The rates could not be loaded.",
+    guess:"An estimate at the middle rate. The accounts keep their own currencies.",
+    from:"Source: {s}, {d}", without:"Not counted, because there is no rate: {codes}", today:"today", yesterday:"yesterday",
+    "sarai-shahzada":"Sarai Shahzada, Kabul", world:"World rate",
     debt:"I gave", payment:"I received", tag:"Powered by", more:"more",
     hshow:"View settled history ({n})", hhide:"Hide settled history",
     seton:"Settled · {d}", bill:"Bill dated {d}", dl:"Save as PDF"
@@ -353,7 +397,9 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
         try{var q=qamariDate(dt);return dnum(q.d)+' '+(lang==='ps'?QMP:rtl?QMF:QME)[q.m-1]+' '+dnum(q.y);}catch(qerr){/* Pre-epoch dates fall back to Gregorian. */}
       }
       if(calendar==='jalali'){
-        var parts=new Intl.DateTimeFormat('en-US-u-ca-persian',{year:'numeric',month:'numeric',day:'numeric'}).formatToParts(dt);
+        // Made once: a long bill has hundreds of dates, and making it is slow.
+        fmtDate.solar=fmtDate.solar||new Intl.DateTimeFormat('en-US-u-ca-persian',{year:'numeric',month:'numeric',day:'numeric'});
+        var parts=fmtDate.solar.formatToParts(dt);
         var y='',m=0,d='';
         for(var i=0;i<parts.length;i++){var p=parts[i];if(p.type==='year')y=p.value;else if(p.type==='month')m=+p.value;else if(p.type==='day')d=p.value;}
         if(!y||!d||m<1||m>12) throw 0;
@@ -368,7 +414,8 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
   // The digits are changed here, not by the browser: Chrome carries no Pashto
   // numbers and writes Latin ones, beside the Persian ones the server wrote
   // into the statement above. This is localizeNum(absFmt(n)), in one line.
-  function fmtAmt(n){try{var s=Math.abs(n).toLocaleString('en-US',{minimumFractionDigits:Number.isInteger(n)?0:2,maximumFractionDigits:2});return rtl?s.replace(/[0-9,.]/g,function(c){return c===','?'٬':c==='.'?'٫':'۰۱۲۳۴۵۶۷۸۹'[+c];}):s;}catch(e){return Math.abs(n);}}
+  function localNum(s){return rtl?s.replace(/[0-9,.]/g,function(c){return c===','?'٬':c==='.'?'٫':'۰۱۲۳۴۵۶۷۸۹'[+c];}):s;}
+  function fmtAmt(n){try{return localNum(Math.abs(n).toLocaleString('en-US',{minimumFractionDigits:Number.isInteger(n)?0:2,maximumFractionDigits:2}));}catch(e){return Math.abs(n);}}
   function moneyMinor(n){var minor=typeof n==='number'?Math.round(n*100):NaN;return Number.isSafeInteger(minor)?minor:NaN;}
   function currencyLabel(p){
     if (p && p.currency_code === 'AUM') return 'Au mg';
@@ -436,22 +483,24 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
   }
   // attrs go on the outermost element, the one the list counts and animates.
   // below is one more line under the note, such as an old account's balance.
-  function rowHtml(e, cur, sectioned, attrs, below){
+  function rowHtml(e, cur, sectioned, attrs, below, about){
     var gave = e.type !== 'payment'; // debt → "I gave" (up); payment → "I received" (down)
     var files = filesHtml(e.attachments);
-    var row = '<div class="row"'+(files?'':attrs||'')+'>'
+    var of = ' data-of="'+(gave?'gave':'recv')+'"';
+    var row = '<div class="row"'+of+(files?'':attrs||'')+'>'
       + '<div class="ic '+(gave?'gave':'recv')+'" role="img" aria-label="'+esc(gave?L.debt:L.payment)+'">'+(gave?UP:DOWN)+'</div>'
       + '<div class="rmid">'
       +   '<div class="rtop">'
       +     '<div class="ramtrow '+(gave?'gave':'recv')+'"><span class="ramt">'+fmtAmt(e.amount)+'</span><span class="rcur">'+esc(cur)+'</span></div>'
       +     '<span class="rwhen">'+esc(fmtDate(e.date))+'</span>'
       +   '</div>'
+      +   (about||'')
       +   (sectioned && typeof e.description === 'string' && e.description ? '<div class="rdescription" dir="auto">'+esc(e.description)+'</div>' : '')
       +   (e.note ? '<div class="rnoterow"><div class="rnote">'+esc(e.note)+'</div></div>' : '')
       +   (below||'')
       + '</div>'
     + '</div>';
-    return files ? '<div class="filed"'+(attrs||'')+'>' + row + files + '</div>' : row;
+    return files ? '<div class="filed"'+of+(attrs||'')+'>' + row + files + '</div>' : row;
   }
   var historyCopy = lang === 'ps' ? {
     pre_link:'له شریک حساب مخکې',closed_shared:'پخوانی شریک حساب',balance:'د پخواني حساب بیلانس',note:'دا پخوانۍ راکړې ورکړې په اوسني بیلانس کې بیا نه جمع کېږي.'
@@ -464,11 +513,16 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
   // Whether a note is clipped depends on the width of the page and on the
   // font, so this runs again when either changes.
   function wireNotes(el){
-    el.querySelectorAll('.rnote').forEach(function(n){
-      var row = n.closest('.row'), cue = n.nextElementSibling;
-      // An open note is whole, so it says nothing about its one closed line.
-      if(row.getAttribute('aria-expanded') === 'true') return;
-      var clipped = n.scrollWidth > n.clientWidth + 1;
+    // All of them are measured before any row changes. One at a time, each cue
+    // would make the browser lay out the whole list again.
+    Array.prototype.map.call(el.querySelectorAll('.rnote'), function(n){
+      return {note: n, wide: n.scrollWidth, room: n.clientWidth};
+    }).forEach(function(one){
+      var n = one.note, row = n.closest('.row'), cue = n.nextElementSibling;
+      // An open note is whole, so it says nothing about its one closed line, and
+      // one that isn't in view has no width at all.
+      if(!one.room || row.getAttribute('aria-expanded') === 'true') return;
+      var clipped = one.wide > one.room + 1;
       if(clipped && !cue){
         row.setAttribute('role','button'); row.tabIndex = 0;
         row.setAttribute('aria-expanded', 'false');
@@ -533,17 +587,179 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
   });
   // One currency at a time. The server draws the statements, and shows the
   // first of them. at is the one in view, parts holds what the list below has
-  // of each, and counts how many tallies that is.
+  // of each, and counts how many tallies that is. The last tile, every, shows
+  // all currencies together: a list of its own, and all earlier accounts.
   var bill = document.getElementById('bill'), strip = document.getElementById('currencies');
-  var at = 0, parts = [], counts = [];
-  function addPart(index, part){
-    (parts[index] = parts[index] || []).push(part);
-    if(strip) part.hidden = index !== at;
+  var at = 0, parts = [], counts = [], every = strip ? strip.children.length - 1 : -1;
+  function addPart(index, part, earlier){
+    parts.push({part: part, at: index, earlier: earlier});
     container.appendChild(part);
   }
+  function showParts(){
+    if(strip) parts.forEach(function(one){ one.part.hidden = !(one.at === at || (one.earlier && at === every)); });
+  }
   function showCount(){
-    var total = strip ? counts[at] : counts.reduce(function(sum, count){ return sum + count; }, 0);
+    var total = (counts[at] || {})[picked()];
     document.getElementById('txCount').textContent = total ? fmtAmt(total) : '';
+  }
+  // Both sides of the list or one of them. A total, a word above the list and a
+  // swipe over it all choose the same thing. Choosing it again shows both. Only
+  // a list with both sides has something to leave out: mixed says which do.
+  var side = '', mixed = [], stop = function(){};
+  var sides = document.getElementById('sides');
+  sides.setAttribute('aria-label', L.tx);
+  sides.innerHTML = [['gave', UP, L.debt], ['', '', L.both], ['recv', DOWN, L.payment]].map(function(one){
+    return '<button type="button" class="side '+one[0]+'" data-pick="'+one[0]+'"><span class="tile" aria-hidden="true"></span>'+one[1]+esc(one[2])+'</button>';
+  }).join('');
+  function picked(){ return mixed[at] ? side : ''; }
+  function isMixed(list){
+    return list.some(function(entry){ return (entry.type === 'payment') !== (list[0].type === 'payment'); });
+  }
+  function countSides(lists){
+    var count = {'': 0, gave: 0, recv: 0};
+    lists.forEach(function(list){ list.forEach(function(entry){
+      count['']++; count[entry.type === 'payment' ? 'recv' : 'gave']++;
+    }); });
+    return count;
+  }
+  function showPicked(){
+    var now = picked();
+    sides.hidden = !mixed[at];
+    if(now) bill.setAttribute('data-side', now); else bill.removeAttribute('data-side');
+    bill.querySelectorAll('[data-pick]').forEach(function(button){
+      button.setAttribute('aria-pressed', button.getAttribute('data-pick') === now ? 'true' : 'false');
+    });
+    showCount();
+  }
+  function pick(next){
+    stop();
+    if(mixed[at]) turnSide(bill, container, function(){
+      side = next === picked() ? '' : next;
+      showPicked();
+      rewireNotes();
+    });
+  }
+  bill.addEventListener('click', function(ev){
+    var button = ev.target.closest('[data-pick]');
+    if(button) pick(button.getAttribute('data-pick'));
+  });
+  swipeBill(container, function(by){ pick(by > 0 ? 'recv' : 'gave'); }, function(){ return !!mixed[at]; });
+  // All currencies together. books has what the list of each currency shows.
+  // Its rows are drawn when someone first looks, because a long bill has many.
+  var books = [], merged = null, mergedOpen = false, mergedRows = [];
+  function drawAll(again){
+    if(!books.length) return;
+    if(!merged){
+      merged = document.createElement('div'); merged.className = 'rows every';
+      container.insertBefore(merged, container.firstChild);
+      parts.push({part: merged, at: every});
+    }
+    var fresh = 0, chapters = 0, html = '';
+    var items = mergeTallies(books, mergedOpen);
+    mergedRows = items.filter(function(item){ return item.kind === 'entry'; });
+    books.forEach(function(book){ chapters += book.folds ? book.chapters : 0; });
+    items.forEach(function(item){
+      var isNew = again && (item.kind === 'marker' || item.settled) && fresh++ < 6 ? ' data-new' : '';
+      var cur = books[item.from].currency;
+      html += item.kind === 'marker' ? markerHtml(item.at, isNew, cur)
+        : rowHtml(item.row.entry, cur, true, isNew, '', '<div class="about" hidden></div>');
+    });
+    var folds = books.some(function(book){ return book.folds; });
+    if(!html && !folds) html = '<div class="empty">'+esc(L.empty)+'</div>';
+    if(folds) html += historyButton(mergedOpen, chapters);
+    merged.innerHTML = html;
+    if(again) merged.setAttribute('data-still', '');
+    var lists = [mergedRows.map(function(item){ return item.row.entry; })];
+    mixed[every] = isMixed(lists[0]);
+    books.forEach(function(book){ book.history.forEach(function(group){ lists.push(group.entries); }); });
+    counts[every] = countSides(lists);
+    fillAbout();
+    if(folds) wireHistory(merged, function(){ mergedOpen = !mergedOpen; drawAll(true); showPicked(); wireNotes(merged); });
+  }
+  // What it all comes to in one currency. Nothing is converted, and no rate is
+  // asked for, before someone chooses that here. The balances and the tallies
+  // keep their own amounts, and an estimate stands beside each.
+  var unit = '', rates = null, asking = false, codes = [];
+  var oneUnit = document.getElementById('oneUnit');
+  function drawChoice(){
+    codes = books.map(function(book){ return book.code; }).filter(function(code){ return code && code !== 'AUM' && code !== 'AGM'; });
+    if(!oneUnit || codes.length < 2 || codes.length > 24) return;
+    oneUnit.innerHTML = '<p class="ask">'+esc(L.one)+'</p><div class="sides units" role="group">'
+      + [''].concat(codes).map(function(code){
+        return '<button type="button" class="side" data-unit="'+esc(code)+'" aria-pressed="'+(code ? 'false' : 'true')+'"><span class="tile" aria-hidden="true"></span>'+esc(code || L.own)+'</button>';
+      }).join('')
+      + '</div><div role="status"><div class="hero paper" hidden><p class="stmt"></p><div class="balance"><span class="near">≈</span><bdi class="figure"></bdi><span class="cur unit"></span></div><p class="guess">'+esc(L.guess)+'</p></div><div class="ratenote" hidden></div></div>';
+    oneUnit.firstChild.nextSibling.setAttribute('aria-label', L.one);
+    oneUnit.hidden = false;
+    oneUnit.addEventListener('click', function(ev){
+      var button = ev.target.closest('[data-unit], .again');
+      if(!button) return;
+      if(button.hasAttribute('data-unit')) unit = button.getAttribute('data-unit');
+      if(unit && !rates) askRates();
+      turnBill(bill, drawEstimate);
+    });
+  }
+  function askRates(){
+    if(asking) return;
+    asking = true;
+    fetch(apiBase + '/v1/shared/rates?codes=' + codes.join(','))
+      .then(function(r){ if(!r.ok) throw 0; return r.json(); })
+      .then(function(answer){ rates = readRates(answer); }, function(){})
+      .then(function(){
+        asking = false;
+        if(unit && at === every) turnBill(bill, drawEstimate); else drawEstimate();
+      });
+  }
+  function clock(time){
+    var date = new Date(time), days = daysAgo(time, Date.now());
+    var hour = localNum(date.getHours()+':'+(date.getMinutes() < 10 ? '0' : '')+date.getMinutes());
+    return days === 0 ? L.today+' '+hour : days === 1 ? L.yesterday+' '+hour : fmtDate(time);
+  }
+  function about(amount){ return '≈ '+fmtAmt(amount)+' '+unit; }
+  function put(place, text){ place.textContent = text; place.hidden = !text; }
+  function fillAbout(){
+    var places = merged ? merged.querySelectorAll('.about') : [];
+    mergedRows.forEach(function(item, index){
+      var amount = unit && rates ? aboutAmount(item.row.entry.amount, books[item.from].code, unit, rates) : null;
+      if(places[index]) put(places[index], amount === null ? '' : about(amount));
+    });
+  }
+  function drawEstimate(){
+    var ready = !!(unit && rates), panel = document.getElementById('statementAll');
+    oneUnit.querySelectorAll('[data-unit]').forEach(function(button){
+      button.setAttribute('aria-pressed', button.getAttribute('data-unit') === unit ? 'true' : 'false');
+    });
+    var total = ready ? aboutTotal(books, unit, rates) : null;
+    var known = !!total && total.used.length > 0;
+    panel.querySelectorAll('.each li > div').forEach(function(line, index){
+      var part = known && books[index].balance && books[index].code !== unit ? total.parts[index] : null;
+      put(line.querySelector('.about'), part === null ? '' : about(part));
+      if(part === null) line.removeAttribute('data-about'); else line.setAttribute('data-about', '');
+    });
+    // Balances that cancel out are not a settled account.
+    var side = !known ? '' : total.sum > 0 ? 'owe' : total.sum < 0 ? 'credit' : books.every(function(book){ return !book.balance; }) ? 'settled' : '';
+    panel.className = 'statement all ' + side;
+    var hero = oneUnit.querySelector('.hero'), note = oneUnit.querySelector('.ratenote');
+    hero.hidden = !known;
+    if(known){
+      var sum = fmtAmt(total.sum);
+      hero.style.setProperty('--wide', sum.replace(/[.,٬٫]/g, '').length + sum.replace(/[^.,٬٫]/g, '').length / 2 + 1.5);
+      hero.querySelector('.stmt').innerHTML = side
+        ? '<span class="who">'+esc({{.Person}})+'</span> '+esc(L[side])
+        : panel.querySelector('.each .stmt').innerHTML;
+      hero.querySelector('.figure').textContent = sum;
+      hero.querySelector('.unit').textContent = unit;
+    }
+    note.hidden = !unit;
+    note.innerHTML = !unit ? '' : !ready
+      ? esc(asking ? L.wait : L.norates) + (asking ? '' : ' <button type="button" class="again">'+esc(L.retry)+'</button>')
+      : (total.without.length ? '<p class="without">'+esc(L.without.replace('{codes}', books.filter(function(book){ return total.without.indexOf(book.code) >= 0; }).map(function(book){ return book.currency; }).join(rtl ? '، ' : ', ')))+'</p>' : '')
+        + '<ul class="rates">' + bySource(total.used).map(function(group){
+          return '<li>' + group.rates.map(function(rate){
+            return '<bdi dir="ltr">'+esc(localNum(rate.count.toLocaleString('en-US'))+' '+rate.unit+' = '+localNum(priceText(rate.price))+' '+rate.other)+'</bdi>';
+          }).join('') + (group.at ? '<span>'+esc(L.from.replace('{s}', L[group.source] || group.source).replace('{d}', clock(group.at)))+'</span>' : '')+'</li>';
+        }).join('') + '</ul>';
+    fillAbout();
   }
   if(strip){
     var tabs = Array.prototype.slice.call(strip.children);
@@ -556,10 +772,11 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
           tab.setAttribute('aria-selected', index === at ? 'true' : 'false');
           tab.tabIndex = index === at ? 0 : -1;
           area.children[index].hidden = index !== at;
-          (parts[index] || []).forEach(function(part){ part.hidden = index !== at; });
         });
-        document.getElementById('txCurrency').textContent = tabs[at].querySelector('.code').textContent;
-        showCount();
+        if(at === every && !merged) drawAll();
+        showParts();
+        document.getElementById('txCurrency').textContent = at === every ? '' : tabs[at].querySelector('.code').textContent;
+        showPicked();
         // A voice note must not go on where nobody can stop it.
         container.querySelectorAll('audio').forEach(function(audio){ audio.pause(); });
         rewireNotes();
@@ -571,10 +788,27 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
       if(next < 0) return;
       ev.preventDefault(); choose(next); tabs[next].focus();
     });
-    var stop = playBill(bill, area, function(){ choose((at + 1) % tabs.length); });
+    stop = playBill(bill, function(){ choose((at + 1) % tabs.length); });
     swipeBill(area, function(by){ stop(); choose((at + by + tabs.length) % tabs.length); });
   }
   openBill(bill);
+  function markerHtml(ms, attrs, cur){
+    return '<div class="chline"'+(attrs||'')+'><span class="chrule"></span><span class="chtext">'
+      + (cur ? '<bdi>'+esc(cur)+'</bdi> · ' : '') + esc(L.seton.replace('{d}', fmtDate(ms))) + '</span><span class="chrule"></span></div>';
+  }
+  function historyButton(open, chapters){
+    return '<button type="button" class="histbtn" aria-expanded="'+(open?'true':'false')+'">'
+      + esc(open ? L.hhide : L.hshow.replace('{n}', fmtAmt(chapters))) + CHEVRON + '</button>';
+  }
+  function wireHistory(list, toggle){
+    var button = list.querySelector('.histbtn');
+    if(button) button.addEventListener('click', function(ev){
+      toggle();
+      // The button was drawn again. Someone using the keyboard stays on it.
+      var again = ev && ev.detail === 0 ? list.querySelector('.histbtn') : null;
+      if(again && again.focus) again.focus();
+    });
+  }
   // A weak connection is the usual reason a bill doesn't load. The page then
   // offers another try, so nobody has to find the link in the chat again.
   function failed(){
@@ -590,7 +824,7 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
       var sectioned = payload && (payload.v === 2 || payload.v === 3);
       var groups = sectioned ? payload.currencies : [payload];
       if(!Array.isArray(groups) || !groups.length) throw new Error('invalid bill');
-      counts = []; parts = [];
+      counts = []; parts = []; books = [];
       expandAll = [];
       if(sectioned){ container.innerHTML = ''; container.className = 'groups'; }
       groups.forEach(function(p, index){
@@ -611,7 +845,6 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
       }
       var cur = currencyLabel(p);
       var history = payload.v === 3 ? (p.history || []) : [];
-      var historyCount = history.reduce(function(total, group){ return total + group.entries.length; }, 0);
       // Settled-chapter collapse (parity with the app + SPA): entries recorded
       // at/before the boundary are ruled-off history behind one collapsed row.
       // COHERENCE RULE: collapse only while the current chapter's sum
@@ -638,16 +871,13 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
       var bounds = (p && p.settled_boundaries && p.settled_boundaries.length)
         ? p.settled_boundaries.slice() : (boundary != null ? [boundary] : []);
       bounds.sort(function(a,b){ return b-a; });
-      function markerHtml(ms, attrs){
-        return '<div class="chline"'+(attrs||'')+'><span class="chrule"></span><span class="chtext">'
-          + esc(L.seton.replace('{d}', fmtDate(ms))) + '</span><span class="chrule"></span></div>';
-      }
       var open = false, drawn = false;
       // quiet is for printing: nothing may still be moving when the page is taken.
       function render(quiet){
         var list = open ? all.slice().sort(function(a,b){ return recordedAt(b)-recordedAt(a); }) : current;
-        counts[index] = list.length + historyCount;
-        showCount();
+        counts[index] = countSides([list].concat(history.map(function(group){ return group.entries; })));
+        mixed[index] = isMixed(list);
+        if(index === at) showPicked();
         var html = '', fresh = 0;
         // What opening the history adds comes in, and what was there stays
         // still. Only the first few move: the rest are below the screen.
@@ -669,30 +899,31 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
           }
         }
         else { for(var k2=0;k2<list.length;k2++){ html += rowHtml(list[k2], cur, sectioned); } }
-        if(settled.length){
-          html += '<button type="button" class="histbtn" aria-expanded="'+(open?'true':'false')+'">'
-            + esc(open ? L.hhide : L.hshow.replace('{n}', fmtAmt(chapters))) + CHEVRON + '</button>';
-        }
+        if(settled.length) html += historyButton(open, chapters);
         el.innerHTML = html;
         if(drawn) el.setAttribute('data-still', '');
         drawn = true;
         wireNotes(el);
-        var hb = el.querySelector('.histbtn');
-        if(hb){
-          hb.addEventListener('click', function(ev){
-            open = !open; render();
-            // The button was drawn again. Someone using the keyboard stays on it.
-            var again = ev && ev.detail === 0 ? el.querySelector('.histbtn') : null;
-            if(again && again.focus) again.focus();
-          });
-        }
+        wireHistory(el, function(){ open = !open; render(); });
       }
       render();
+      function recorded(entry){ return {entry: entry, at: recordedAt(entry)}; }
+      books.push({code: p.currency_code, currency: cur, balance: p.balance, current: current.map(recorded), all: all.map(recorded),
+        boundary: boundary, boundaries: bounds, folds: settled.length > 0, chapters: chapters, history: history});
+      // The totals count these same tallies, so each can leave only its own.
+      if(isMixed(current)) ['gave', 'recv'].forEach(function(of){
+        var words = document.querySelector('#statements > :nth-child('+(index + 1)+') .flowtotal.'+of+' .flowcount');
+        if(words && !words.firstElementChild)
+          words.innerHTML = '<button type="button" class="only" data-pick="'+of+'" aria-pressed="false">'+esc(words.textContent)+'</button>';
+      });
       history.forEach(function(group){
+        // An earlier account with no tally of the chosen side steps aside whole.
+        var lacks = group.entries.length && !isMixed(group.entries) ? (group.entries[0].type === 'payment' ? 'gave' : 'recv') : '';
         var heading = document.createElement('div'); heading.className = 'sectionhead';
         heading.textContent = historyCopy[group.kind] + ' · ' + cur;
-        addPart(index, heading);
+        addPart(index, heading, true);
         var archived = document.createElement('div'); archived.className = 'rows historical-rows';
+        if(lacks){ heading.setAttribute('data-lacks', lacks); archived.setAttribute('data-lacks', lacks); }
         var markers = new Map();
         (group.settlements || []).forEach(function(marker){ markers.set(marker.after_entry_id, marker.date); });
         var historyHtml = '<div class="histnote">' + esc(historyCopy.note) + '</div>';
@@ -705,11 +936,16 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
           if(markers.has(entry.id)) historyHtml += markerHtml(markers.get(entry.id));
         });
         archived.innerHTML = historyHtml;
-        addPart(index, archived);
+        addPart(index, archived, true);
         wireNotes(archived);
       });
       expandAll.push(function(){ if(!open){ open = true; render(true); } });
       });
+      if(strip){
+        drawChoice();
+        if(at === every) drawAll();
+        showParts(); showPicked();
+      }
       // Save as PDF shows only now: until the tallies are drawn the page is
       // three gray bars, and printing those would be worse than offering nothing.
       if(dlButton) dlButton.classList.add('on');

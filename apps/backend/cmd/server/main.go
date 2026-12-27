@@ -281,6 +281,9 @@ func main() {
 	sharedSvc := shared.NewService(pool)
 	sharedSvc.SetMediaStore(mediaStore)
 	sharedH := shared.NewHandler(sharedSvc, cfg.WebBaseURL, cfg.ShareLinkBaseURL, cfg.PublicAPIBaseURL)
+	// One service for bills and kaatas, so that a market is asked only once.
+	ratesSvc := rates.NewService(pool)
+	sharedH.SetRates(ratesSvc)
 
 	// Mutual tabs (Kaata 2.0, docs/mutual-tab-design.md): one running account
 	// shared by two signed-in parties, server-authoritative and app-only.
@@ -296,7 +299,7 @@ func main() {
 	// slow snapshot replay can't starve user-facing request connections.
 	syncSvc := syncapi.NewService(pool)
 	syncSvc.SetMediaStore(mediaStore)
-	syncSvc.SetRates(rates.NewService(pool))
+	syncSvc.SetRates(ratesSvc)
 	if requireObjects {
 		syncSvc.RequireObjectMedia()
 	}
@@ -462,6 +465,7 @@ func main() {
 	r.With(httpx.RateLimitPerIP(httpx.ShareCreateLimit, httpx.ShareCreateWindow)).
 		Post("/v1/shared", sharedH.Create)
 	r.Get("/v1/shared/capabilities", sharedH.Capabilities)
+	r.With(httpx.RateLimitPerIP(120, time.Minute)).Get("/v1/shared/rates", sharedH.Rates)
 	r.Get("/v1/shared/{token}", sharedH.Get)
 	billFiles := r.With(httpx.RateLimitPerIP(1200, time.Minute))
 	billFiles.Get("/v1/shared/{token}/media/{id}", sharedSvc.ServeAttachment)

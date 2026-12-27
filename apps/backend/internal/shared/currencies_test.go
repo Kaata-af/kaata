@@ -376,16 +376,19 @@ func TestMultiCurrencyBillInlineRendering(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := page.String()
-	// The strip names every currency with what is left in it, and the first one
-	// is in view. Without the script all of them stand open.
+	// The strip names every currency with what is left in it, then all of them
+	// together, and the first one is in view. Without the script every currency
+	// stands open.
 	for markup, times := range map[string]int{
 		`role="tab" aria-selected="true"`:          1,
-		`role="tab" aria-selected="false"`:         2,
-		`role="tabpanel" aria-label="`:             3,
+		`role="tab" aria-selected="false"`:         3,
+		`role="tabpanel" aria-label="`:             4,
 		`role="tabpanel" aria-label="AFN">`:        1,
 		`role="tabpanel" aria-label="USD" hidden>`: 1,
 		`role="tabpanel" aria-label="AUD" hidden>`: 1,
-		"<noscript>": 1,
+		`role="tabpanel" aria-label="All" hidden>`: 1,
+		`<span class="left">3 currencies</span>`:   1,
+		"<noscript>":                               1,
 	} {
 		if got := strings.Count(html, markup); got != times {
 			t.Fatalf("%s: %d times, want %d", markup, got, times)
@@ -409,13 +412,13 @@ class Element{
   const row=this.noteRow=new Element();
   return [{scrollWidth:201,clientWidth:100,closest:()=>row,insertAdjacentElement:(_,cue)=>row.cue=cue}];
  }
- setAttribute(key,value){this[key]=value;} getAttribute(key){return this[key];}
+ setAttribute(key,value){this[key]=value;} getAttribute(key){return this[key];} removeAttribute(key){delete this[key];}
  querySelector(selector){if(selector==='.histbtn'&&this._html.includes('class="histbtn"'))return this.button??=new Element();return null;}
  addEventListener(name,fn){this.listeners[name]=fn;}
 }
 async function run(payload){
- const ids=Object.fromEntries(['entries','stmtVerb','txTitle','txCount','foottag','billDate','dlbtn','dllabel'].map(id=>[id,new Element()]));let printed='';
- const document={getElementById:id=>ids[id]??null,createElement:()=>new Element(),addEventListener:()=>{}};
+ const ids=Object.fromEntries(['entries','stmtVerb','txTitle','txCount','foottag','billDate','dlbtn','dllabel','bill','sides'].map(id=>[id,new Element()]));let printed='';
+ const document={getElementById:id=>ids[id]??null,querySelector:()=>null,createElement:()=>new Element(),addEventListener:()=>{}};
  vm.runInNewContext(` + string(script) + `,{document,fetch:()=>Promise.resolve({ok:true,json:()=>Promise.resolve(payload)}),requestAnimationFrame:fn=>fn(),window:{print:()=>{printed=ids.entries.innerHTML;}}});
  await new Promise(resolve=>setImmediate(resolve));
  return {ids,groups:payload.v>=2?ids.entries.children.filter(child=>child.className==='rows'):[ids.entries],histories:ids.entries.children.filter(child=>child.className==='rows historical-rows'),print:()=>{ids.dlbtn.listeners.click();return printed;}};
@@ -428,7 +431,7 @@ async function run(payload){
  assert.ok(shown.includes(description)&&shown.indexOf(description)<shown.indexOf('afn current'),'escape the description above the original note');
  const rows=group=>(group.innerHTML.match(/class="row"/g)||[]).length;
  assert.deepEqual(bill.groups.map(rows),[1,1,0],'each currency uses only its own cutoff and balance');
- assert.match(bill.groups[0].innerHTML,/<span class="rcur">AFN<\/span>/);assert.match(bill.groups[1].innerHTML,/<span class="rcur">USD<\/span>/);assert.equal(bill.ids.txCount.textContent,'2');
+ assert.match(bill.groups[0].innerHTML,/<span class="rcur">AFN<\/span>/);assert.match(bill.groups[1].innerHTML,/<span class="rcur">USD<\/span>/);assert.equal(bill.ids.txCount.textContent,'1','the count is that of the currency in view');
  bill.groups[0].querySelector('.histbtn').listeners.click();assert.deepEqual(bill.groups.map(rows),[3,1,0],'expanding AFN leaves USD and AUD unchanged');
  bill.groups[0].querySelector('.histbtn').listeners.click();assert.deepEqual(bill.groups.map(rows),[1,1,0]);
  const printed=bill.print();assert.deepEqual(bill.groups.map(rows),[3,3,2]);assert.equal((printed.match(/class="chline"/g)||[]).length,3,'duplicate same-currency boundaries collapse');
@@ -477,7 +480,7 @@ async function run(payload){
  assert.doesNotMatch(active,/onerror|unsafe\.invalid|autoplay/);
  assert.ok(attached.histories[0].innerHTML.includes(src(webm.id)));
  assert.ok(attached.histories[1].innerHTML.includes(src(photo.id)));
- assert.equal(attached.ids.txCount.textContent,'6','attachments do not add any entries');
+ assert.equal(attached.ids.txCount.textContent,'5','attachments do not add any entries');
  assert.ok(!attached.groups[1].innerHTML.includes('/media/'),'no spill across currencies');
  attached.groups[0].querySelector('.histbtn').listeners.click();
  assert.ok((attached.groups[0].innerHTML.match(/<audio /g)||[]).length>1,'settled files reappear on expansion');
@@ -497,7 +500,7 @@ async function run(payload){
  }
  assert.deepEqual(historical.groups.map(rows),[1,1,0],'historic books never alter current balance/coherence');
  assert.deepEqual(historical.histories.map(rows),[2,2],'pre-link and earlier shared books remain complete');
- assert.equal(historical.ids.txCount.textContent,'6','visible count includes history without adding its money');
+ assert.equal(historical.ids.txCount.textContent,'5','visible count includes history without adding its money');
  const prior=historical.histories[1].innerHTML;
  assert.ok(prior.indexOf('Earlier shared tally')<prior.indexOf('class="chline"')&&prior.indexOf('class="chline"')<prior.indexOf('Backdated after clearance'),'clearance remains at its frozen sequence anchor');
  assert.equal((prior.match(/class="chline"/g)||[]).length,1,'duplicate adjacent anchors collapse');

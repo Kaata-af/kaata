@@ -140,7 +140,8 @@
 /* A bill in several currencies shows one of them at a time. The strip names
    them all with what is left in each, so no balance is ever out of sight: when
    they don't fit one line they take the next. */
-.bill .currencies {
+.bill .currencies,
+.bill .sides {
   position: relative;
   z-index: 0;
   display: flex;
@@ -151,6 +152,10 @@
   border: 1px solid var(--neutral-200);
   border-radius: 12px;
   background: var(--neutral-100);
+}
+/* The rule above comes after the one for [hidden], so it needs its own. */
+.bill .sides[hidden] {
+  display: none;
 }
 .bill .currency {
   position: relative;
@@ -192,7 +197,8 @@
     0 0 0 1px var(--neutral-200),
     0 1px 3px rgba(0, 0, 0, 0.08);
 }
-.bill .currency[aria-selected="true"] > .tile {
+.bill .currency[aria-selected="true"] > .tile,
+.bill .side[aria-pressed="true"] > .tile {
   display: block;
 }
 /* How long until the strip moves on by itself. */
@@ -256,8 +262,10 @@
 .bill .currency.credit > .left {
   color: var(--collect-text);
 }
-/* A sideways swipe turns to the next currency. Up and down scroll the page. */
-.bill .currencies + .statements {
+/* A sideways swipe turns to the next currency, or to one side of the list. Up
+   and down scroll the page. */
+.bill [data-swipe],
+.bill [data-swipe] :not(audio) {
   touch-action: pan-y pinch-zoom;
 }
 
@@ -517,6 +525,193 @@
   font-size: 12px;
 }
 
+/* All currencies together. Money of two kinds has no sum, so every balance
+   stands on its own line. */
+.bill .each {
+  padding: 12px 16px 3px;
+  border: 1px solid var(--neutral-200);
+  border-radius: 12px;
+  background: var(--neutral-0);
+}
+.bill .each ul,
+.bill .rates {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bill .each ul {
+  margin-top: 4px;
+}
+.bill .each li {
+  container-type: inline-size;
+}
+.bill .each li + li {
+  border-top: 1px solid var(--neutral-200);
+}
+.bill .each li > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 10px;
+  padding: 10px 0;
+}
+.bill .each .code {
+  grid-column: 2;
+  color: var(--neutral-900);
+  font-size: 13px;
+  font-weight: 600;
+}
+.bill .each .verb {
+  grid-row: 2;
+  grid-column: 2;
+  align-self: start;
+  color: var(--neutral-600);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.bill .each .worth {
+  display: flex;
+  grid-row: 1 / 3;
+  grid-column: 3;
+  align-items: center;
+  justify-self: end;
+  gap: 4px;
+  font-size: 16px;
+  font-size: clamp(12px, calc((min(100vw, 520px) - 210px) / (var(--wide, 6) * 0.62)), 18px);
+  font-size: clamp(12px, calc((100cqi - 128px) / (var(--wide, 6) * 0.62)), 18px);
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.bill .each .owe .worth {
+  color: var(--pay-text);
+}
+.bill .each .credit .worth {
+  color: var(--collect-text);
+}
+.bill .each [data-about] > .worth {
+  grid-row: 1;
+  align-self: end;
+}
+.bill .each .about {
+  grid-row: 2;
+  grid-column: 3;
+  justify-self: end;
+}
+/* An estimate starts with ≈ and stands in gray beside the bill's own amount.
+   What it all comes to has a card, and that card says in words what it is, also
+   in a picture someone passes on. */
+.bill .about {
+  color: var(--neutral-600);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.bill .oneunit {
+  margin-top: 14px;
+}
+.bill .ask {
+  margin: 0 2px 6px;
+  color: var(--neutral-600);
+  font-size: 13px;
+  font-weight: 500;
+}
+.bill .units {
+  margin-bottom: 0;
+}
+.bill .units > .side {
+  flex: 1 1 52px;
+  padding: 4px 8px;
+  min-width: -webkit-max-content;
+  min-width: max-content;
+}
+.bill .oneunit .hero {
+  margin-top: 8px;
+}
+.bill .near {
+  font-weight: 500;
+}
+.bill .guess {
+  margin-top: 6px;
+  color: var(--neutral-700);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.bill .without {
+  color: var(--neutral-900);
+  font-weight: 500;
+}
+.bill .ratenote {
+  margin-top: 8px;
+  padding: 0 2px;
+  color: var(--neutral-600);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.bill .rates li {
+  display: flex;
+  flex-wrap: wrap;
+}
+/* A margin and not a gap, which old phones leave out: two rates would run into
+   each other. A rate is always written from the left, so its own direction
+   doesn't say on which side the next one stands. */
+.bill .rates li > * {
+  margin-right: 12px;
+  white-space: nowrap;
+}
+.bill[dir="rtl"] .rates li > * {
+  margin-right: 0;
+  margin-left: 12px;
+}
+.bill .rates bdi {
+  color: var(--neutral-900);
+  font-weight: 600;
+}
+.bill .ratenote .again {
+  margin: -10px -8px;
+  padding: 10px 8px;
+  border: 0;
+  background: none;
+  color: var(--neutral-900);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* A total is also a button: it leaves only its own side in the list. The button
+   is the count, and it covers the whole tile. */
+.bill .only {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.bill .only::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 11px;
+}
+.bill .only:active::after {
+  background: rgba(0, 0, 0, 0.04);
+}
+.bill .only:focus-visible {
+  outline: none;
+}
+.bill .only:focus-visible::after {
+  outline: 2px solid var(--neutral-900);
+  outline-offset: 2px;
+}
+
 /* The tallies. */
 .bill .listhead {
   display: flex;
@@ -553,6 +748,50 @@
   color: var(--neutral-550);
   font-size: 13px;
   font-weight: 500;
+}
+.bill .listcur:empty {
+  display: none;
+}
+/* Both sides of the list, or one of them. They stand as the totals above do. */
+.bill .side {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  min-height: 36px;
+  margin: 0;
+  padding: 4px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--neutral-600);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.bill .side:focus-visible {
+  outline-offset: -2px;
+}
+.bill .side > svg {
+  width: 13px;
+  height: 13px;
+}
+.bill .side[aria-pressed="true"] {
+  color: var(--neutral-900);
+  font-weight: 600;
+}
+.bill .side.gave > svg,
+.bill .side.gave[aria-pressed="true"] {
+  color: var(--pay-text);
+}
+.bill .side.recv > svg,
+.bill .side.recv[aria-pressed="true"] {
+  color: var(--collect-text);
 }
 /* Save as PDF. It waits until the tallies are there: over a skeleton it would
    print three gray bars. Its place is kept, so nothing moves when it shows. */
@@ -706,6 +945,11 @@
   font-size: 13px;
   line-height: 1.6;
   overflow-wrap: break-word;
+}
+/* Among tallies of other currencies the currency matters as much as the amount. */
+.bill .every .rcur {
+  color: var(--neutral-900);
+  font-weight: 600;
 }
 .bill .rnoterow {
   display: flex;
@@ -1002,12 +1246,17 @@
       border-color 260ms ease,
       color 260ms ease;
   }
-  .bill .statements {
-    transform: translateX(var(--pull, 0));
+  .bill [data-swipe] {
     transition: transform 340ms cubic-bezier(0.32, 0.72, 0, 1);
   }
-  .bill .statements[data-pulling] {
+  .bill [data-swipe][data-pulling] {
+    transform: translateX(var(--pull, 0));
     transition: none;
+  }
+  .bill .flowtotal {
+    transition:
+      opacity 260ms ease,
+      border-color 260ms ease;
   }
   .bill .histbtn svg {
     transition: transform 200ms ease;
@@ -1020,6 +1269,7 @@
   .bill .statement,
   .bill .listhead,
   .bill .foot,
+  .bill .oneunit .hero,
   .bill .rows > :nth-child(-n + 8) {
     animation: bill-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
@@ -1085,6 +1335,32 @@
   }
 }
 
+/* One side of the tallies. Only a screen leaves the other side out: paper always
+   gets the whole bill. */
+@media screen {
+  .bill[data-side="gave"] .rows > [data-of="recv"],
+  .bill[data-side="recv"] .rows > [data-of="gave"],
+  .bill[data-side="gave"] [data-lacks="gave"],
+  .bill[data-side="recv"] [data-lacks="recv"],
+  .bill[data-side] .chline {
+    display: none;
+  }
+  /* The first tally left in the list tucks its line under the card's edge. */
+  .bill[data-side] .rows > * + * {
+    margin-top: -1px;
+  }
+  .bill[data-side="gave"] .flowtotal.recv,
+  .bill[data-side="recv"] .flowtotal.gave {
+    opacity: 0.5;
+  }
+  .bill[data-side="gave"] .flowtotal.gave {
+    border-color: var(--pay-mark);
+  }
+  .bill[data-side="recv"] .flowtotal.recv {
+    border-color: var(--collect-mark);
+  }
+}
+
 /* On paper. A printer drops backgrounds and turns text black unless it is
    told otherwise, and pale lines are lost, so the rules are darker there. */
 @media print {
@@ -1103,6 +1379,8 @@
   /* The whole bill goes on paper, also the currencies that weren't in view. */
   .bill .currencies,
   .bill .currencies ~ .listhead .listcount,
+  .bill[data-side] .listcount,
+  .bill .sides,
   .bill .listcur,
   .bill .paper-light,
   .bill .wheels {
@@ -1113,13 +1391,19 @@
   .bill .sectionhead[data-currency] {
     display: block !important;
   }
+  /* Paper has every currency on its own. It holds the bill, not an estimate of
+     a day. */
+  .bill .statement.all,
+  .bill .groups > .every {
+    display: none !important;
+  }
   .bill .statement + .statement {
     margin-top: 16px;
   }
   .bill .figure.turning {
     color: inherit;
   }
-  .bill .statements {
+  .bill [data-swipe] {
     transform: none;
   }
   .bill .paper,
