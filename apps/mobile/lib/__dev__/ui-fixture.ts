@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
+import { exchangeRates } from "../exchange-rates";
 import { standardPrimary } from "../primary-theme";
 
 export type UINode = { type: any; props: Record<string, any> };
@@ -38,6 +39,12 @@ const ratesParts: Record<string, () => unknown> = {
   "transaction-date": () => require("../transaction-date"),
 };
 export const mockRates = (name: string) => ratesParts[name.split("/").at(-1)!]?.();
+/** What a kaata with the market's prices has when a dollar costs this much. */
+export const dollarAt = (buy: string, sell: string) =>
+  exchangeRates({
+    settings: { revision: 1, source: "sarai-shahzada", currency: "AFN", total: false, own: {} },
+    market: { checked_at: Date.now(), prices: { "USD/AFN": { buy, sell, at: Date.now() } } },
+  });
 
 export function compileUI(
   file: string,

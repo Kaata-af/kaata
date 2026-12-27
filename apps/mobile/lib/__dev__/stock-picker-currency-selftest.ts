@@ -4,7 +4,7 @@ import type { useStockSelection } from "../../components/StockPicker";
 import { inventoryCopy } from "../inventory-copy";
 import { formatQuantity, type Product, type StockLine } from "../inventory-model";
 import { fromMinorUnits } from "../money";
-import { compileUI, jsx, nodes, uiHooks } from "./ui-fixture";
+import { compileUI, dollarAt, jsx, nodes, uiHooks } from "./ui-fixture";
 
 const usd: Product = {
   id: randomUUID(),
@@ -34,6 +34,7 @@ const afn: Product = {
   cost_minor: 3250,
 };
 const copy = inventoryCopy.en;
+let market: ReturnType<typeof dollarAt> | null = null;
 
 function picker(
   direction: "in" | "out",
@@ -76,6 +77,7 @@ function picker(
       useIsRTL: () => false,
     },
     "../lib/exchange-rate": require("../exchange-rate"),
+    "../lib/exchange-rates-store": { useRates: () => ({ rates: market }) },
     "../lib/i18n": { getLocale: () => "en", t: String },
     "../lib/inventory": { useInventory: () => inventory },
     "../lib/pro": { usePro: () => ({ active: true }) },
@@ -113,6 +115,7 @@ function picker(
         originalCurrency,
         originalLines,
         originalDirection,
+        saleToday: !!market,
       });
       return StockPicker({
         selection,
@@ -235,6 +238,17 @@ assert.equal(reversal.field(copy.price + " · USD").value, "4.5");
 assert.deepEqual(reversal.apply(), {
   amount: "4.5",
   lines: [{ product_id: usd.id, qty_milli: 1000, unit_minor: 450 }],
+});
+// A newer market price waits for the next sale.
+market = dollarAt("64", "66");
+const today = picker("out");
+today.add(afn);
+assert.equal(today.field("RateField").rate, "65");
+market = dollarAt("65", "67");
+assert.equal(today.field("RateField").rate, "65");
+assert.deepEqual(today.apply(), {
+  amount: "1",
+  lines: [{ product_id: afn.id, qty_milli: 1000, unit_minor: 100 }],
 });
 console.log(
   "PASS stock picker currency quotes, purchase costs, manual amounts, and quantity-only movements",

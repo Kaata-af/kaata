@@ -7,11 +7,12 @@ import {
   type StockLine,
 } from "../../lib/mobile-domain";
 import type { TallyStock } from "../../lib/web-inventory";
+import type { ExchangeRates } from "../../lib/web-rates";
 import { badRate } from "./exchange-quote";
 import { unitPrice, priceText, filterStock } from "./inventory-list";
 import { inventoryCopy } from "./inventory-copy";
 import { RateField } from "./RateField";
-import { saleRateDefaults } from "./rates-model";
+import { saleBoard, saleRateDefaults } from "./rates-model";
 import {
   amountFor,
   parseDrafts,
@@ -60,7 +61,8 @@ export function useStockPicker({
   autoSaleRate?: boolean;
 }) {
   const { lang } = useI18n();
-  const { rates: board } = useRates();
+  const { rates: live } = useRates();
+  const board = useRef<ExchangeRates | null>(null);
   const showInventory = useContext(InventoryModuleVisible);
   const c = workspaceCopy[lang],
     t = inventoryCopy[lang];
@@ -107,17 +109,14 @@ export function useStockPicker({
       (inventory.canUse &&
         (inventory.permissions.includes("entry.amend") ||
           (!entryID && inventory.permissions.includes("entry.create")))));
-  const defaultBoard = autoSaleRate && direction === "out" && vaultID && allowed ? board : null;
+  const defaultBoard = autoSaleRate && direction === "out" && vaultID && allowed ? live : null;
 
   // Keep automatic prices derived from the sale date and rate settings.
   function pricingFor(next: StockDraft[], entered = enteredRates) {
     const quoted = direction ? ratesFor(next, originals, items, direction, currency, sale) : [];
-    const rates = saleRateDefaults(
-      defaultBoard,
-      currency,
-      quoted.map(({ code }) => code),
-      entered,
-    );
+    const codes = quoted.map(({ code }) => code);
+    board.current = saleBoard(board.current, defaultBoard, codes);
+    const rates = saleRateDefaults(board.current, currency, codes, entered);
     const drafts =
       direction && rates !== entered ? repriced(next, items, direction, currency, rates) : next;
     const lines = parseDrafts(drafts);

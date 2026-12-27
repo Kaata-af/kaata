@@ -4,6 +4,7 @@ import { FlatList, Keyboard, Platform, Pressable, StyleSheet, Text, View } from 
 import { colors } from "../lib/colors";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { catalogPriceMinor, catalogPriceText, type CatalogPrice } from "../lib/exchange-rate";
+import type { ExchangeRates } from "../lib/exchange-rates";
 import { useRates } from "../lib/exchange-rates-store";
 import { getLocale, t } from "../lib/i18n";
 import { useInventory } from "../lib/inventory";
@@ -28,7 +29,7 @@ import {
   type Direction,
 } from "../lib/inventory-view";
 import { parseAmountInput, toMinorUnits } from "../lib/money";
-import { saleRateDefaults } from "../lib/rates-model";
+import { saleBoard, saleRateDefaults } from "../lib/rates-model";
 import { radius, space, TOUCH_MIN } from "../lib/tokens";
 import { formatTransactionAmount } from "../lib/transaction-view";
 import { Button } from "./Button";
@@ -391,7 +392,8 @@ function ChooseProducts({
       ? { currency: product.currency, minor: product.cost_minor }
       : undefined;
   const [entered, setEntered] = useState<Readonly<Record<string, string>>>({});
-  const { rates: board } = useRates();
+  const { rates: live } = useRates();
+  const board = useRef<ExchangeRates | null>(null);
   const original =
     selection.original?.kind === "private"
       ? selection.original.stock
@@ -426,12 +428,9 @@ function ChooseProducts({
         : [],
     ),
   );
-  const rates = saleRateDefaults(
-    selection.saleToday && direction === "out" ? board : null,
-    currency,
-    [...foreign],
-    entered,
-  );
+  const today = selection.saleToday && direction === "out";
+  board.current = saleBoard(board.current, today ? live : null, [...foreign]);
+  const rates = saleRateDefaults(board.current, currency, [...foreign], entered);
   const entries = drafts.map((d) => {
     const product = itemMap.get(d.id);
     const foreignCatalog = d.catalog?.currency !== currency ? d.catalog : undefined;

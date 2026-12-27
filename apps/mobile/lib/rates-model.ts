@@ -80,6 +80,16 @@ export function saleRateDefaults(
   return defaults.length ? { ...entered, ...Object.fromEntries(defaults) } : entered;
 }
 
+// An open sale stays at the prices it started with, because the customer has
+// seen its total. A newer market price waits for the next sale.
+export function saleBoard(
+  kept: ExchangeRates | null,
+  live: ExchangeRates | null,
+  codes: readonly string[],
+): ExchangeRates | null {
+  return codes.length && live && live.settings.source !== "off" ? (kept ?? live) : null;
+}
+
 // In a column every price has its decimals, so that the points line up.
 export function priceText(price: number, column = false) {
   return price.toLocaleString("en-US", {

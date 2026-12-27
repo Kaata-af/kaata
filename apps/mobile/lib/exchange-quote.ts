@@ -22,7 +22,9 @@ export type QuotePair = { unit: string; count: number; other: string };
 
 // Which way round people say a rate: how much `other` buys `count` `unit`.
 export function quotePair(a: string, b: string): QuotePair {
-  const swap = a === "AFN" || (b !== "AFN" && place(a) > place(b));
+  // Two that are not in the list still need one order for everybody.
+  const later = place(a) - place(b) || (a > b ? 1 : -1);
+  const swap = a === "AFN" || (b !== "AFN" && later > 0);
   const [unit, other] = swap ? [b, a] : [a, b];
   const count = other !== "AFN" ? 1 : unit === "IRR" ? 10_000 : THOUSANDS.has(unit) ? 1000 : 1;
   return { unit, count, other };

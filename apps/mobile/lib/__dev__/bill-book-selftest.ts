@@ -29,7 +29,16 @@ import { inventoryView, type Product } from "../inventory-model";
 import { goldPrimary, standardPrimary } from "../primary-theme";
 import { transactionCopy } from "../transaction-copy";
 import { transactionDay, transactionTime } from "../transaction-view";
-import { compileUI, deferred, flattenStyle, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
+import {
+  compileUI,
+  deferred,
+  dollarAt,
+  flattenStyle,
+  jsx,
+  nodes,
+  settleUI,
+  uiHooks,
+} from "./ui-fixture";
 
 const person = {
   id: randomUUID(),
@@ -482,6 +491,7 @@ const shared = {
     rowDir: (rtl: boolean) => ({ flexDirection: rtl ? "row-reverse" : "row" }),
   },
   "../lib/i18n": { getLocale: () => locale, t: String },
+  "../lib/exchange-rates-store": { useRates: () => ({ rates: market }) },
   "../lib/format": { formatDate: String },
   "../lib/tokens": {
     space: { md: 12, xl: 20 },
@@ -494,6 +504,8 @@ const shared = {
   "../lib/transaction-view": require("../transaction-view"),
   "../lib/receipt-method": require("../receipt-method"),
 };
+/** None in a kaata without exchange rates. */
+let market: ReturnType<typeof dollarAt> | null = null;
 const commonComponents = {
   Button: "Button",
   ConfirmDialog: "ConfirmDialog",
@@ -619,6 +631,29 @@ async function editorTest(
   const c = billBookCopy[locale];
   const stockAction = c.addStock + " · Kaata Gold";
   const hasCurrencySelector = () => editorNodes().some((n) => n.type === "CurrencySelector");
+  if (pos && market) {
+    const previousGold = gold;
+    gold = true;
+    const day = transactionDay(Date.now());
+    const rate = () => {
+      render("USD", day);
+      return get("RateField").rate;
+    };
+    render("USD", day);
+    await settleUI();
+    market = dollarAt("64", "66");
+    assert.equal(rate(), "65");
+    market = dollarAt("65", "67");
+    assert.equal(rate(), "65", "The customer has seen this total");
+    market = null;
+    assert.equal(rate(), undefined, "Switched off means off, for an open sale too");
+    market = dollarAt("65", "67");
+    assert.equal(rate(), "66");
+    market = null;
+    gold = previousGold;
+    hooks.unmount();
+    return;
+  }
   if (pos) {
     const previousGold = gold;
     gold = true;
@@ -2234,6 +2269,8 @@ async function main() {
     await editorTest();
     await editorTest(undefined, true);
     await editorTest(undefined, false, true);
+    await editorTest(undefined, false, false, true);
+    market = dollarAt("64", "66");
     await editorTest(undefined, false, false, true);
     await editorTest(row);
     await editorTest(legacy);

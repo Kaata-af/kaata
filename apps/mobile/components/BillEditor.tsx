@@ -37,6 +37,7 @@ import { listAllPeopleForSearch } from "../lib/db";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { badRate } from "../lib/exchange-quote";
 import { parseExchangeRate } from "../lib/exchange-rate";
+import type { ExchangeRates } from "../lib/exchange-rates";
 import { useRates } from "../lib/exchange-rates-store";
 import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
@@ -50,6 +51,7 @@ import { usePro } from "../lib/pro";
 import { goldCheckoutRoute } from "../lib/gold-checkout-intent";
 import { proCopy } from "../lib/pro-copy";
 import { ratesCopy } from "../lib/rates-copy";
+import { saleBoard } from "../lib/rates-model";
 import { isMetal } from "../lib/receipt-method";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
@@ -145,9 +147,13 @@ export function BillEditor({
   const latest = useRef<BillDraft | undefined>(undefined);
   // A sale of today starts with today's middle rate, for a kaata that switched
   // exchange rates on. The draft keeps only what somebody entered.
-  const { rates: board } = useRates();
-  const pricing = (from: BillDraft) =>
-    pricedBillDraft(from, !original && from.date === transactionDay(Date.now()) ? board : null);
+  const { rates } = useRates();
+  const board = useRef<ExchangeRates | null>(null);
+  const pricing = (from: BillDraft) => {
+    const today = !original && from.date === transactionDay(Date.now());
+    board.current = saleBoard(board.current, today ? rates : null, billRateCurrencies(from));
+    return pricedBillDraft(from, board.current);
+  };
   const [showCalendar, setShowCalendar] = useState(false);
   const [saving, setSaving] = useState(false);
   const busy = saving || media.busy;

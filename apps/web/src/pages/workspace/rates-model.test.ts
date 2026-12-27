@@ -24,6 +24,7 @@ import {
   rateCodes,
   rateRows,
   rateTime,
+  saleBoard,
   saleRateDefaults,
   typedPrices,
   type Offer,
@@ -100,6 +101,7 @@ test("rates are asked the way the boards in Kabul write them", () => {
     ["RUB", "AFN", "1 RUB in AFN"],
     ["USD", "PKR", "1 USD in PKR"],
     ["EUR", "USD", "1 EUR in USD"],
+    ["MXN", "HUF", "1 HUF in MXN"],
   ]) {
     assert.equal(asked(a, b), question);
     assert.equal(asked(b, a), question);
@@ -191,6 +193,19 @@ test("sale defaults use the midpoint in the quoted direction and keep entered ra
   const rupeeQuote = saleRateDefaults(rates, "AFN", ["PKR"], {}).PKR;
   assert.equal(quote("AFN", "PKR", rupeeQuote).value, "236.5");
   assert.deepEqual(saleRateDefaults(rates, "IRR", ["IRT", "AUM"], {}), { IRT: "1/10" });
+});
+
+test("an open sale stays at the prices it started with", () => {
+  const first = answer({ own: { "USD/AFN": price("64", "66") } });
+  const newer = answer({ own: { "USD/AFN": price("65", "67") } });
+  assert.equal(saleBoard(null, first, ["AFN"]), first);
+  assert.equal(saleBoard(first, newer, ["AFN"]), first);
+  // Nothing in it needs a rate any more, so the next one starts again.
+  assert.equal(saleBoard(first, newer, []), null);
+  assert.equal(saleBoard(null, newer, ["AFN"]), newer);
+  // Switched off means off, for an open sale too.
+  assert.equal(saleBoard(first, null, ["AFN"]), null);
+  assert.equal(saleBoard(first, answer({ source: "off" }), ["AFN"]), null);
 });
 
 test("one total adds what has a rate and names the rest", () => {

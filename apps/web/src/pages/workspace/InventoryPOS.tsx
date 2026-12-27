@@ -22,6 +22,7 @@ import { WebLedgerError } from "../../lib/web-ledger-protocol";
 import { waitsForLimit } from "../../lib/web-outbox";
 import { saveSales } from "../../lib/web-record-saves";
 import type { Transaction, TransactionChange } from "../../lib/web-transactions";
+import type { ExchangeRates } from "../../lib/web-rates";
 import { canCreateInWebBook } from "../../lib/web-visibility";
 import { workspaceCopy } from "./copy";
 import { badRate } from "./exchange-quote";
@@ -51,6 +52,7 @@ import { MenuSheet, usePanel } from "./MenuSheet";
 import { localDateValue, money } from "./model";
 import { RateField } from "./RateField";
 import { ratesCopy } from "./rates-copy";
+import { saleBoard } from "./rates-model";
 import { SaleSummary } from "./SaleSummary";
 import { transactionsCopy } from "./transactions-copy";
 import { notKept, unsentCopy } from "./unsent-copy";
@@ -103,7 +105,8 @@ export function InventoryPOS({
   onRefreshLedger,
 }: Props) {
   const { lang } = useI18n();
-  const { rates: rateBoard } = useRates();
+  const { rates } = useRates();
+  const board = useRef<ExchangeRates | null>(null);
   const c = workspaceCopy[lang];
   const t = inventoryCopy[lang];
   const p = posCopy[lang];
@@ -209,6 +212,8 @@ export function InventoryPOS({
     () => posCustomers(ledger.people).sort((a, z) => a.name.localeCompare(z.name, lang)),
     [ledger.people, lang],
   );
+  const foreign = posRateCurrencies(draft);
+  const rateBoard = (board.current = saleBoard(board.current, rates, foreign));
   const priced = useMemo(() => pricedPOSDraft(draft, rateBoard), [draft, rateBoard]);
   const single = calculateBill(priced);
   const sections = splitPOSDrafts(draft, currencies, splitPrices);
@@ -221,7 +226,6 @@ export function InventoryPOS({
     draft: part,
     ...(split ? calculateBill(part) : single),
   }));
-  const foreign = posRateCurrencies(draft);
   const mode = draft.paid === null ? "full" : draft.payment === "unpaid" ? "unpaid" : "partial";
   const blocked = !canSell || !!pending || busy || initial.unavailable;
   const validQuantityToAdd = !!parseQuantity(quantityToAdd);
