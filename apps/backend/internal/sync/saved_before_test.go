@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/matee/kaata-backend/internal/auth"
+	"github.com/matee/kaata-backend/internal/gold"
 	"github.com/matee/kaata-backend/internal/rolepolicy"
 )
 
@@ -92,6 +93,18 @@ func TestRepeatOfAChangedRecordSaysItWasSaved(t *testing.T) {
 			}
 			if code, saved, _ := put(owner, kind.path, kind.body(uuid.NewString(), created, 900), 409); code != kind.conflict || saved != 0 {
 				t.Fatalf("a different save got %q, saved %d", code, saved)
+			}
+			if kind.name != "product" {
+				return
+			}
+			// Stock needs Gold. When that ended, the old save still arrived.
+			setGold(t, f, owner, false)
+			defer setGold(t, f, owner, true)
+			if code, saved, _ := put(owner, kind.path, first, 409); code != kind.conflict || saved != created {
+				t.Fatalf("repeat without Gold answered %q, saved %d, want %d", code, saved, created)
+			}
+			if code, _, _ := put(owner, kind.path, kind.body(uuid.NewString(), created, 900), 403); code != gold.RequiredCode {
+				t.Fatalf("new work without Gold got %q", code)
 			}
 		})
 	}

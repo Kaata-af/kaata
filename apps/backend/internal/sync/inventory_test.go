@@ -110,6 +110,15 @@ func TestInventoryTallyLinksAndLegacyReversals(t *testing.T) {
 	link.Direction = "in"
 	write(book, clerk, "shared", shared, link, errInventoryDenied)
 	saved := write(book, owner, "shared", shared, link, nil)
+	// Its answer was lost, and the account was closed before the repeat.
+	exec(`UPDATE tabs SET closed_at=NOW() WHERE id=$1`, tab)
+	if again := write(book, owner, "shared", shared, link, nil); again.Revision != saved.Revision {
+		t.Fatalf("a repeat became revision %d, not %d", again.Revision, saved.Revision)
+	}
+	late := link
+	late.BaseRevision, late.MutationID = saved.Revision, uuid.NewString()
+	write(book, owner, "shared", shared, late, errInventoryConflict)
+	exec(`UPDATE tabs SET closed_at=NULL WHERE id=$1`, tab)
 	if got := read(peerBook, peer, 0); len(got) != 0 {
 		t.Fatalf("peer saw inventory %+v", got)
 	}

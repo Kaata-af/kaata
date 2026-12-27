@@ -324,19 +324,24 @@ func saveInventory(ctx context.Context, tx pgx.Tx, vault, account, kind, id stri
 	if err != nil {
 		return saved, false, err
 	}
+	// The answer to this very save may have been lost. It arrived, whatever
+	// happened to Gold or to its tally since, so a repeat is never refused. Only
+	// the original actor with the exact payload can recover that revision.
+	var current bool
+	repeated := tx.QueryRow(ctx, `SELECT revision,is_current FROM inventory_records
+	 WHERE vault_id=$1::uuid AND kind=$2 AND id=$3::uuid AND account_id=$4::uuid
+	 AND mutation_id=$5::uuid AND base_revision=$6 AND data=$7::jsonb`,
+		vault, kind, id, account, in.MutationID, in.BaseRevision, data)
+	switch err := repeated.Scan(&saved.Revision, &current); {
+	case err == nil && current:
+		return saved, false, nil
+	case err == nil:
+		// savedBefore adds the revision it got.
+		return saved, false, errInventoryConflict
+	case !errors.Is(err, pgx.ErrNoRows):
+		return saved, false, err
+	}
 	if err := gold.Require(ctx, tx, account); err != nil {
-		if !errors.Is(err, gold.ErrRequired) {
-			return saved, false, err
-		}
-		// A lost acknowledgement may be retried after expiry. Only the
-		// original actor with the exact payload can recover that revision.
-		err = tx.QueryRow(ctx, `SELECT revision FROM inventory_records
-		 WHERE vault_id=$1::uuid AND kind=$2 AND id=$3::uuid AND account_id=$4::uuid
-		 AND mutation_id=$5::uuid AND base_revision=$6 AND data=$7::jsonb AND is_current`,
-			vault, kind, id, account, in.MutationID, in.BaseRevision, data).Scan(&saved.Revision)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return saved, false, gold.ErrRequired
-		}
 		return saved, false, err
 	}
 	switch kind {
@@ -348,13 +353,12 @@ func saveInventory(ctx context.Context, tx pgx.Tx, vault, account, kind, id stri
 	if err != nil {
 		return saved, false, err
 	}
-	var revision, base int64
-	var mutation, actor string
-	var same bool
+	var revision int64
+	var mutation string
 	var oldData []byte
-	err = tx.QueryRow(ctx, `SELECT revision,base_revision,mutation_id::text,COALESCE(account_id::text,''),data,data=$4::jsonb
- FROM inventory_records WHERE vault_id=$1::uuid AND kind=$2 AND id=$3::uuid AND is_current`, vault, kind, id, data).
-		Scan(&revision, &base, &mutation, &actor, &oldData, &same)
+	err = tx.QueryRow(ctx, `SELECT revision,mutation_id::text,data
+ FROM inventory_records WHERE vault_id=$1::uuid AND kind=$2 AND id=$3::uuid AND is_current`, vault, kind, id).
+		Scan(&revision, &mutation, &oldData)
 	if err == nil && kind == "private" && mutation != in.MutationID && revision != in.BaseRevision {
 		// Correcting the type of the tally turns its link around, in a revision
 		// that no person made. The products are still the ones that were changed.
@@ -376,13 +380,7 @@ func saveInventory(ctx context.Context, tx pgx.Tx, vault, account, kind, id stri
 		}
 	case err != nil:
 		return saved, false, err
-	case mutation == in.MutationID:
-		if base != in.BaseRevision || account != actor || !same {
-			return saved, false, errInventoryConflict
-		}
-		saved.Revision = revision
-		return saved, false, nil
-	case revision != in.BaseRevision || kind == "adjustment":
+	case mutation == in.MutationID || revision != in.BaseRevision || kind == "adjustment":
 		return saved, false, errInventoryConflict
 	default:
 		if !decodeBookObject(oldData, previous.fields(kind)) {
