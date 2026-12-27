@@ -310,6 +310,9 @@ test("hidden settled customers remain searchable and reappear when the account r
   const shown = person("shown", { is_settled: true });
   const options = { hiddenSettledIds: new Set(["hidden"]) };
   assert.deepEqual(peopleInView([hidden, shown], new Map(), "", "all", "en", options), [shown]);
+  const kept = { ...options, keepSettledIds: new Set(["hidden"]) };
+  assert.deepEqual(peopleInView([hidden], new Map(), "", "all", "en", kept), [hidden]);
+  assert.deepEqual(peopleInView([hidden], new Map(), "", "settled", "en", kept), [hidden]);
   assert.deepEqual(peopleInView([hidden], new Map(), "Ahmad", "all", "en", options), [hidden]);
   assert.deepEqual(peopleInView([hidden], new Map(), "۷۰۰", "all", "fa", options), [hidden]);
   const reopened = { ...hidden, is_settled: false };

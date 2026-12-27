@@ -145,7 +145,7 @@ test("one total stands in front of the currencies, and never looks like an exact
   const figures = html.slice(html.indexOf('role="tabpanel"'), html.indexOf("currency-sheet"));
   assert.match(
     text(figures),
-    /People owe you ≈ 23,515 AFN You owe people ≈ 2,000 AFN Net to collect ≈ 21,515 AFN At the middle price 1 USD = 67\.575 AFN Sarai Shahzada, Kabul \d\d:\d\d Without Fine gold \(no rate\)/,
+    /People owe you ≈ 23,515 AFN You owe people ≈ 2,000 AFN Net to collect ≈ 21,515 AFN At the middle price 1 USD = 67\.575 AFN Sarai Shahzada, Kabul \d\d:\d\d Without Gold in milligrams \(no rate\)/,
   );
   assert.ok(figures.includes('<bdi dir="ltr">1 USD = 67.575 AFN</bdi>'));
   assert.ok(!html.includes("#rates"), "it is on already");

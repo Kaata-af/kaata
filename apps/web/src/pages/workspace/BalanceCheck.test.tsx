@@ -199,7 +199,14 @@ test("an open invitation blocks comparisons until joined or closed", () => {
 
 test("a pending removal or a synthetic zero must never look like agreement", () => {
   const unavailable = [{ currency: "USD", balance: null }];
-  for (const change of [{ removal_state: "pending" }, { status: "pending" }] as const)
+  for (const change of [
+    { removal_state: "pending" },
+    { status: "pending" },
+    { proposal: {
+      kind: "correction", request_id: "request", requested_by: "b", requester_account_id: "peer",
+      waiting_for: "a", replacement: { amount: "20", direction: "a_to_b", occurred_at_ms: 1, note: null },
+    } },
+  ] as const)
     assert.deepEqual(
       checkShared([row], [{ ...period, entries: [{ ...accepted, ...change }] }]),
       unavailable,

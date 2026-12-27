@@ -64,9 +64,9 @@ test("a reminder distinguishes fine metal milligrams from ounces", () => {
       { currency: "XAU", balance: 100n },
     ],
   });
-  assert.match(message, /219,056\.25 Au mg/);
-  assert.match(message, /1 Ag mg/);
-  assert.match(message, /1 XAU/);
+  assert.match(message, /219,056\.25 mg gold/);
+  assert.match(message, /1 mg silver/);
+  assert.match(message, /1 oz gold/);
 });
 
 test("the direct WhatsApp draft retains the green circle, plus sign and bill link", () => {

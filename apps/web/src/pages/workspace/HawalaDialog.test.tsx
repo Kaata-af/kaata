@@ -125,10 +125,10 @@ test("an unsent hawala can be changed or removed here, and never corrected in th
     });
   const waiting = show();
   assert.match(waiting, /Not sent yet/);
-  assert.match(waiting, /Edit hawala/);
-  assert.match(waiting, /Remove/);
+  assert.match(waiting, />Edit</);
+  assert.match(waiting, /Delete/);
   assert.match(waiting, /Share slip|hawala-message|Print/);
-  assert.doesNotMatch(waiting, /Cancel hawala|History/);
+  assert.doesNotMatch(waiting, /Cancel hawala|What was changed/);
 
   const refused = show({ state: "refused", reason: "transfer_requires_private_accounts" });
   assert.match(refused, /Not accepted/);
@@ -138,10 +138,10 @@ test("an unsent hawala can be changed or removed here, and never corrected in th
   assert.doesNotMatch(refused, /Share slip|Print/);
 
   // It may be on the server already: only the journal can change that one.
-  assert.doesNotMatch(show({ state: "uncertain" }), /Edit hawala|Record again|Remove/);
+  assert.doesNotMatch(show({ state: "uncertain" }), />Edit<|Record again|Delete/);
   const stopped = show({}, { canRecord: false });
-  assert.match(stopped, switchedOff("Edit hawala"));
-  assert.match(stopped, /Remove/);
+  assert.match(stopped, switchedOff(">Edit<"));
+  assert.match(stopped, /Delete/);
   assert.match(show({}, { repeated: true }), /Another hawala has the same number/);
 });
 
@@ -151,9 +151,9 @@ test("a hawala of the journal is only corrected with internet", () => {
     canRecord: true,
     online: false,
   });
-  assert.match(offline, switchedOff("Edit hawala"));
+  assert.match(offline, switchedOff(">Edit<"));
   assert.match(offline, switchedOff("Cancel hawala"));
-  assert.doesNotMatch(render(row), switchedOff("Edit hawala"));
+  assert.doesNotMatch(render(row), switchedOff(">Edit<"));
 });
 
 test("a new hawala is numbered by the kaata's rule", () => {
@@ -179,22 +179,24 @@ test("a new hawala is numbered by the kaata's rule", () => {
 
 test("only authorized users can change a hawala, cancelled records retain history with no share actions", () => {
   const owner = render(row);
-  assert.match(owner, /Edit hawala/);
+  assert.match(owner, />Edit</);
   assert.match(owner, /Cancel hawala/);
+  assert.ok(owner.indexOf(">Edit<") < owner.indexOf("Cancel hawala"));
   const cancelled = { ...row, cancelled: true };
   const html = render(cancelled);
   assert.match(html, /Cancelled/);
-  assert.match(html, /History/);
-  assert.doesNotMatch(html, /Edit hawala|Cancel hawala|hawala-message|Print|Copy/);
+  assert.match(html, /What was changed/);
+  assert.match(html, /Record again/);
+  assert.doesNotMatch(html, />Edit<|Cancel hawala|hawala-message|Print|Copy/);
   assert.doesNotMatch(html, anyChat);
   assert.deepEqual(recentCashContacts([cancelled], "سیلاب"), []);
-  assert.doesNotMatch(render(row, "", { ...book, role: "clerk" }), /Edit hawala|Cancel hawala/);
+  assert.doesNotMatch(render(row, "", { ...book, role: "clerk" }), />Edit<|Cancel hawala/);
   assert.doesNotMatch(
     render(row, "", { ...book, permissions: ["entry.amend", "entry.delete"] }),
-    /Edit hawala|Cancel hawala/,
+    />Edit<|Cancel hawala/,
   );
   const editor = render(row, "", { ...book, permissions: ["entry.create", "entry.amend"] });
-  assert.match(editor, /Edit hawala/);
+  assert.match(editor, />Edit</);
   assert.doesNotMatch(editor, /Cancel hawala/);
 });
 
@@ -572,8 +574,8 @@ test("the Daybook cash report links to the source and never exposes private deta
     </I18nProvider>,
   );
   assert.match(html, /Open hawala #2107/);
-  assert.match(html, /سیلاب<\/bdi><svg[^>]*>.*?<\/svg><small[^>]*>Ledger/);
-  assert.match(html, /قمرالله<\/bdi><small[^>]*>Cash/);
+  assert.match(html, /Sender · <bdi>سیلاب<\/bdi><\/span><svg[^>]*>.*?<\/svg><small[^>]*>Ledger/);
+  assert.match(html, /Recipient · <bdi>قمرالله<\/bdi><\/span><small[^>]*>Cash/);
   assert.match(html, /28,030 AFN/);
   assert.match(html, /−28,030/);
   assert.doesNotMatch(html, /0700|رحیم|حبیب|Add transaction|Edit transaction|WhatsApp/);

@@ -45,6 +45,16 @@ function reports(rows: HawalaRecord[]) {
   return { journal, cash };
 }
 
+test("journal roles stay with Latin names even on a cancelled hawala", () => {
+  const { journal } = reports([{
+    ...row,
+    cancelled: true,
+    sender: { ...row.sender, name: "Aziz" },
+    recipient: { ...row.recipient, name: "Omar" },
+  }]);
+  assert.match(journal, /Sender · <bdi>Aziz<\/bdi>.*Recipient · <bdi>Omar<\/bdi>/s);
+});
+
 test("the journal marks what has not arrived, what was refused and a number used twice", () => {
   const unsent = { id: crypto.randomUUID(), state: "waiting", deferred: false };
   const html = (more: object) => reports([{ ...row, ...more } as HawalaRecord]).journal;

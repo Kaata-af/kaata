@@ -48,14 +48,16 @@ test("every currency and metal is in the strip and the sheet with its own net", 
     { currency: "USD", collect: 0n, pay: 500n },
   ]);
   const strip = text(html.slice(0, html.indexOf('role="tabpanel"')));
-  assert.match(strip, /AFN Net to pay −2.45 .*Au mg Net to collect \+19 .*USD Net to pay −5/);
+  assert.match(strip, /AFN Net to pay −2.45 .*mg gold Net to collect \+19 .*USD Net to pay −5/);
   assert.equal(html.match(/role="tab"/g)?.length, 3);
+  // Gold has its stamp, in the strip and in the sheet, and never as text.
+  assert.equal(html.match(/data-metal="gold"/g)?.length, 2);
   assert.match(html, /role="tab"[^>]*aria-selected="true"[^>]*title="Afghan Afghani"/);
   const sheet = html.slice(html.indexOf('class="currency-sheet"'));
   assert.match(sheet, /^class="currency-sheet"[^>]*data-open="false" inert=""/);
   assert.match(
     text(sheet),
-    /Au mg Fine gold \(milligrams\) People owe you 20 You owe people 1 Net to collect 19 .*USD US Dollar People owe you 0 You owe people 5 Net to pay 5/,
+    /mg gold Gold in milligrams People owe you 20 You owe people 1 Net to collect 19 .*USD US Dollar People owe you 0 You owe people 5 Net to pay 5/,
   );
 });
 

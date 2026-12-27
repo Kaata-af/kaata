@@ -100,3 +100,13 @@ test("product photo editing is limited to writable product forms, separate from 
     assert.doesNotMatch(detail, /type="file"/);
   }
 });
+
+
+test("edit offers one list action for the current product state, with no archive checkbox", () => {
+  const active = render({ action: "edit", product });
+  assert.match(active, /Remove from list/);
+  assert.doesNotMatch(active, /Bring back|Archive|type="checkbox"/);
+  const removed = render({ action: "edit", product: { ...product, archived: true } });
+  assert.match(removed, /Bring back/);
+  assert.doesNotMatch(removed, /Remove from list|Archive|type="checkbox"/);
+});

@@ -11,6 +11,7 @@ import {
   canClassifyReceipt,
   fineGrams,
   fineMetalWeight,
+  getCurrencyNameForLocale,
   isFineMetal,
   isMetal,
   metalCopy,
@@ -56,10 +57,10 @@ test("gold and silver are free, and adding stock needs an active Gold membership
     assert.equal(html.includes("Loading inventory"), false);
     for (const code of metals) {
       assert.ok(isMetal(code));
-      const button = html.match(new RegExp(`<button [^>]*><bdi>${code}</bdi>`))?.[0];
-      const checkbox = html.match(
-        new RegExp(`<input type="checkbox"[^>]*><bdi>${code}</bdi>`),
-      )?.[0];
+      // A stamp and a name, where a currency has its code.
+      const label = `<bdi><svg(?:(?!</bdi>).)*</bdi><span>${getCurrencyNameForLocale(code, "en")}<small>`;
+      const button = html.match(new RegExp("<button [^>]*>" + label))?.[0];
+      const checkbox = html.match(new RegExp('<input type="checkbox"[^>]*>' + label))?.[0];
       for (const control of [button, checkbox]) {
         assert.ok(control, code);
         assert.equal(control.includes("disabled"), false, code);
@@ -150,7 +151,7 @@ test("fine weights are opt-in, never cash receipts and separate from ounce accou
     );
   for (const code of ["USD", "XAU", "XAG"]) {
     assert.equal(isFineMetal(code), false);
-    assert.equal(metalUnitLabel(code), code);
+    assert.equal(metalUnitLabel(code) === code, code === "USD");
     assert.equal(render(code), "");
   }
   for (const code of ["AUM", "AGM"]) {
