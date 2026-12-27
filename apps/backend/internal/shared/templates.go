@@ -571,7 +571,8 @@ body{margin:0;background:#fff;text-rendering:optimizeLegibility}
       if(next < 0) return;
       ev.preventDefault(); choose(next); tabs[next].focus();
     });
-    swipeBill(area, function(by){ choose((at + by + tabs.length) % tabs.length); });
+    var stop = playBill(bill, area, function(){ choose((at + 1) % tabs.length); });
+    swipeBill(area, function(by){ stop(); choose((at + by + tabs.length) % tabs.length); });
   }
   openBill(bill);
   // A weak connection is the usual reason a bill doesn't load. The page then

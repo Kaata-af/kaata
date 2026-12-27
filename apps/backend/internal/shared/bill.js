@@ -12,6 +12,8 @@
 const CELL = 12;
 const LIGHT = 900;
 const TURN = 760;
+const STAY = 4600;
+const QUIET = 3000;
 const EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 
 function moves(element) {
@@ -280,6 +282,56 @@ export function currencyKey(key, shown, count, rtl) {
   if (key === "End") return count - 1;
   if (key !== "ArrowRight" && key !== "ArrowLeft") return -1;
   return (shown + ((key === "ArrowRight") === !rtl ? 1 : -1) + count) % count;
+}
+
+// The strip moves on by itself, as in the web app, so nobody takes the first
+// currency for the whole debt. Scrolling holds it still, and so does a list that
+// someone has scrolled down to. A tap or a key anywhere on the bill ends it for
+// good, and so does the function this returns.
+export function playBill(bill, area, next) {
+  if (!moves(bill)) return () => {};
+  const line = document.createElement("i");
+  line.className = "time";
+  let run = null;
+  let timer = setTimeout(play, QUIET / 2);
+  function hold() {
+    clearTimeout(timer);
+    if (run) {
+      run.onfinish = null;
+      run.cancel();
+    }
+    run = null;
+    line.remove();
+  }
+  function rest() {
+    hold();
+    timer = setTimeout(play, QUIET);
+  }
+  function play() {
+    hold();
+    const tile = bill.querySelector('.currency[aria-selected="true"] > .tile');
+    const place = area.getBoundingClientRect();
+    if (!tile || document.hidden || !place.height || place.top < 0) return rest();
+    line.style.transformOrigin = getComputedStyle(bill).direction === "rtl" ? "100% 50%" : "0 50%";
+    tile.appendChild(line);
+    run = line.animate([{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], STAY);
+    run.onfinish = () => {
+      next();
+      play();
+    };
+  }
+  const touches = ["pointerdown", "pointermove", "wheel", "scroll"];
+  const options = { capture: true, passive: true };
+  function stop() {
+    hold();
+    touches.forEach((name) => window.removeEventListener(name, rest, options));
+    bill.removeEventListener("click", stop, true);
+    bill.removeEventListener("keydown", stop, true);
+  }
+  touches.forEach((name) => window.addEventListener(name, rest, options));
+  bill.addEventListener("click", stop, true);
+  bill.addEventListener("keydown", stop, true);
+  return stop;
 }
 
 /** A sideways swipe over the statement turns to the next currency, as in the app. */

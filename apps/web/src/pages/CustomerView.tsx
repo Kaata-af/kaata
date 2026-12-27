@@ -17,7 +17,7 @@ import { BACKEND_URL } from "../env";
 import { useI18n } from "../lib/i18n";
 import { isRtlLanguage, languageForLocale, type Lang } from "../lib/language";
 import { CURRENCIES } from "../lib/mobile-domain";
-import { currencyKey, openBill, swipeBill, turnBill } from "./bill-motion.js";
+import { currencyKey, openBill, playBill, swipeBill, turnBill } from "./bill-motion.js";
 import { BillAttachments, BillToken } from "./BillAttachments";
 import {
   billCurrencyLabel,
@@ -675,7 +675,18 @@ export function Ledger({
   turn.current = (by) => choose((at + by + count) % count);
   useLayoutEffect(checkNotes, [at]);
   useLayoutEffect(() => openBill(bill.current!), [data]);
-  useEffect(() => (many ? swipeBill(area.current!, (by) => turn.current(by)) : undefined), [many]);
+  useEffect(() => {
+    if (!many) return;
+    const stop = playBill(bill.current!, area.current!, () => turn.current(1));
+    const release = swipeBill(area.current!, (by) => {
+      stop();
+      turn.current(by);
+    });
+    return () => {
+      stop();
+      release();
+    };
+  }, [many]);
   function step(event: KeyboardEvent<HTMLElement>) {
     const next = currencyKey(event.key, at, count, rtl);
     if (next < 0) return;
