@@ -13,6 +13,7 @@ import { NavRow, ScreenHeader, SectionHeader } from "../../components/SettingsSc
 import {
   applyForCurrentSession,
   captureCurrentSession,
+  getSessionUser,
   SessionChangedError,
   type SessionSnapshot,
 } from "../../lib/auth";
@@ -29,12 +30,14 @@ import {
   type PersonProfile,
 } from "../../lib/friends-api";
 import { t } from "../../lib/i18n";
+import { savedGoldUntil } from "../../lib/pro";
 import { radius, typography } from "../../lib/tokens";
 import { TabApiError } from "../../lib/tabs/errors";
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 type ProfileView = {
   scope: string;
+  who: string;
   data?: PersonProfile;
   session?: SessionSnapshot;
   error?: "failed" | "unavailable";
@@ -68,7 +71,9 @@ export default function PeopleProfileScreen() {
   const identity = useSyncExternalStore(subscribe, identitySnapshot, identitySnapshot);
   const viewer = getSessionAccountIdSync();
   const [attempt, setAttempt] = useState(0);
-  const scope = JSON.stringify([accountId, identity, focused, offline, attempt]);
+  // The same person for the same viewer, read by the same request to refresh.
+  const who = JSON.stringify([accountId, identity, attempt]);
+  const scope = JSON.stringify([who, focused, offline]);
   const latestScope = useRef(scope);
   latestScope.current = scope;
   const mounted = useRef(true);
@@ -91,10 +96,15 @@ export default function PeopleProfileScreen() {
   const assertCurrent = () => {
     if (!current()) throw new SessionChangedError();
   };
-  const view = stored?.scope === scope ? stored : null;
+  const own = !!accountId && accountId === viewer;
+  // Your own page keeps what it shows under the account settings and reads it
+  // again in place on return. Somebody else's always starts over: what you may
+  // see of them, or do together, can have changed.
+  const keeps = (previous: ProfileView | null) =>
+    own && previous?.who === who && !!previous.data;
+  const view = stored?.scope === scope || keeps(stored) ? stored : null;
   const profile = view?.data;
   const actionFailed = failureScope === scope;
-  const own = !!accountId && accountId === viewer;
   const refresh = () => {
     if (current() && !busyRef.current) setAttempt((value) => value + 1);
   };
@@ -105,11 +115,42 @@ export default function PeopleProfileScreen() {
       mounted.current = false;
     };
   }, []);
+  // The sign-in profile is already stored on this phone. Only the owner
+  // can use it, and it never replaces fresher details from a profile request.
+  useEffect(() => {
+    if (!own || !focused || !viewer || view?.data || view?.error) return;
+    let alive = true;
+    void (async () => {
+      const session = await captureCurrentSession();
+      if (!alive || !current() || session.accountId !== viewer || !session.jwt) return;
+      // Gold is known here too, so its ring is there with the name.
+      const [user, goldUntil] = await Promise.all([getSessionUser(viewer), savedGoldUntil(viewer)]);
+      const name = user?.name || user?.username || user?.email;
+      if (!name || !alive || !current()) return;
+      await applyForCurrentSession(session, async () => {
+        if (!alive || !current()) return;
+        setStored(previous => previous?.who === who && (previous.data || previous.error) ? previous : {
+          scope, who, session,
+          data: {
+            person: {
+              account_id: viewer, name, username: user?.username, picture_url: user?.picture_url,
+              ...((goldUntil ?? 0) > Date.now() ? { is_gold: true } : {}),
+            },
+            friendship: { state: "none" }, can_receive_requests: false,
+          },
+        });
+      });
+    })().catch(() => {});
+    return () => { alive = false; };
+  }, [scope, own, viewer]);
+
   useEffect(() => {
     let alive = true;
     let running = false;
     if (!focused || offline || !viewer || !accountId) return;
-    setStored({ scope });
+    setStored((previous) =>
+      previous && keeps(previous) ? { ...previous, scope } : { scope, who },
+    );
     const mutating = () => busyRef.current && busyScope.current === scope;
     const load = async () => {
       if (!alive || !current() || running || mutating() || AppState.currentState !== "active")
@@ -126,7 +167,7 @@ export default function PeopleProfileScreen() {
         });
         await applyForCurrentSession(session, async () => {
           if (!stillCurrent()) return;
-          setStored({ scope, data, session });
+          setStored({ scope, who, data, session });
           if (data.friendship.state !== "friends") setRemoveScope(null);
         });
       } catch (error) {
@@ -140,6 +181,7 @@ export default function PeopleProfileScreen() {
           if (!accessChanged && previous?.scope === scope && previous.data) return previous;
           return {
             scope,
+            who,
             error: error instanceof TabApiError && error.status === 404 ? "unavailable" : "failed",
           };
         });
@@ -211,7 +253,7 @@ export default function PeopleProfileScreen() {
       });
     } catch (error) {
       if (!current()) return;
-      if (error instanceof SessionChangedError) setStored({ scope, error: "failed" });
+      if (error instanceof SessionChangedError) setStored({ scope, who, error: "failed" });
       else if (
         error instanceof TabApiError &&
         error.status === 429 &&
@@ -260,7 +302,7 @@ export default function PeopleProfileScreen() {
           <Text style={[profileStyles.group, styles.message, styles.hint, textDir(rtl)]}>
             {t("peopleProfile.unavailable")}
           </Text>
-        ) : offline ? (
+        ) : offline && !(own && profile && view?.session) ? (
           <Text style={[profileStyles.group, styles.message, styles.hint, textDir(rtl)]}>
             {t("peopleProfile.offline")}
           </Text>
@@ -289,11 +331,6 @@ export default function PeopleProfileScreen() {
                 <Text style={styles.goldLabel}>{t("peopleProfile.gold")}</Text>
               ) : null}
             </View>
-            {own ? (
-              <MyProfileActivity key={viewer} accountId={viewer} active={focused && !offline} />
-            ) : profile.activity_calendar ? (
-              <ProfileActivity calendar={profile.activity_calendar} />
-            ) : null}
             {own ? (
               <View style={profileStyles.group}>
                 <NavRow
@@ -424,6 +461,12 @@ export default function PeopleProfileScreen() {
                 </View>
               </>
             )}
+            {/* The person, what you can do together, then the calendar. */}
+            {own ? (
+              <MyProfileActivity key={viewer} accountId={viewer} active={focused && !offline} />
+            ) : profile.activity_calendar ? (
+              <ProfileActivity key={accountId} calendar={profile.activity_calendar} />
+            ) : null}
           </>
         )}
       </ScrollView>

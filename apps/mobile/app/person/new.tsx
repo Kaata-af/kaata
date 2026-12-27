@@ -54,6 +54,8 @@ import {
 import { EventSigningUnavailableError, RoleGateRejectionError } from "../../lib/event-log";
 import { fonts } from "../../lib/fonts";
 import { formatAmount } from "../../lib/format";
+import { belongsToOpenKaata, currentAmounts, customerScope, useCustomerScope, type CustomerScope } from "../../lib/home-scope";
+import { homePicture } from "../../lib/home-memory";
 import { getLocale, t } from "../../lib/i18n";
 import { useLedgerRefresh } from "../../lib/ledger-events";
 import {
@@ -146,6 +148,7 @@ export default function PersonAddOrFindScreen() {
   const account = getSessionAccountIdSync();
   const focused = useRef(false);
   const qrOpening = useRef(false);
+  const live = useCustomerScope();
   const activeVaultId = getActiveVaultIdSyncMaybe();
   const caps = useActiveVaultWriteCaps(activeVaultId);
   const requestedAdd = params.mode === "add";
@@ -197,11 +200,21 @@ export default function PersonAddOrFindScreen() {
     vaultId: string | null;
     identity: string;
     rows: PersonWithBalance[];
-  } | null>(null);
+    scope: CustomerScope;
+  } | null>(() => {
+    // Home has just shown them. The list is read again below.
+    const known = homePicture.read()?.people;
+    return known && live
+      ? { scope: live, vaultId: activeVaultId, identity: identitySnapshot(), rows: known }
+      : null;
+  });
   // Never display the previous kaata's people while the next scoped read is
   // pending, even if a role refresh caused this render before the list reload.
+  const amountsKnown = currentAmounts(loadedPeople?.scope);
   const people =
-    loadedPeople?.vaultId === activeVaultId && loadedPeople.identity === identity
+    loadedPeople?.vaultId === activeVaultId &&
+    loadedPeople.identity === identity &&
+    belongsToOpenKaata(loadedPeople.scope)
       ? loadedPeople.rows
       : null;
   const deadlines = useMemo(() => customerInvitationDeadlines(people ?? []), [people]);
@@ -257,6 +270,7 @@ export default function PersonAddOrFindScreen() {
   const reload = useCallback(() => {
     const vaultId = getActiveVaultIdSyncMaybe();
     const session = identitySnapshot();
+    const scope = customerScope(vaultId);
     const run = ++loadGeneration.current;
     setLoadFailed(false);
     setLoadedPeople((previous) =>
@@ -281,9 +295,10 @@ export default function PersonAddOrFindScreen() {
         return;
       }
       // Match customers even when they have no entries or use another currency.
+      if (!scope) return;
       const list = await listAllPeopleForSearch(vaultId, undefined, { allCurrencies: true });
-      if (!current()) return;
-      setLoadedPeople({ vaultId, identity: session, rows: list });
+      if (!current() || !currentAmounts(scope)) return;
+      setLoadedPeople({ scope, vaultId, identity: session, rows: list });
     })().catch((err) => {
       if (current()) setLoadFailed(true);
       if (__DEV__) console.warn("[person/find] reload failed", err);
@@ -291,7 +306,7 @@ export default function PersonAddOrFindScreen() {
     return () => {
       if (run === loadGeneration.current) loadGeneration.current++;
     };
-  }, [router, toast, identitySnapshot]);
+  }, [router, toast, identitySnapshot, live?.epoch, live?.revision]);
   useEffect(() => {
     mounted.current = true;
     let previous = AppState.currentState;
@@ -414,6 +429,7 @@ export default function PersonAddOrFindScreen() {
 
   function currentScreen() {
     return (
+      belongsToOpenKaata(live) &&
       mounted.current &&
       focused.current &&
       identitySnapshot() === identity &&
@@ -435,7 +451,7 @@ export default function PersonAddOrFindScreen() {
     cc: string,
     customerNote?: string,
   ) {
-    if (!canCreateRef.current || !currentScreen() || savingRef.current || people === null) return;
+    if (!canCreateRef.current || !currentScreen() || savingRef.current || people === null || !currentAmounts(loadedPeople?.scope)) return;
     const fn = first.trim();
     if (!fn) return; // first name is required to create
     savingRef.current = true;
@@ -535,7 +551,7 @@ export default function PersonAddOrFindScreen() {
       : nameQuery.length > 0
         ? t("personAdd.add", { name: nameQuery })
         : t(addOnly ? "personAdd.new" : "personAdd.title");
-  const canAdd = firstName.trim().length > 0 && !duplicatePhone && people !== null;
+  const canAdd = firstName.trim().length > 0 && !duplicatePhone && people !== null && amountsKnown;
 
   function renderItem({ item }: { item: Row }) {
     if (item.kind === "app") {
@@ -579,16 +595,18 @@ export default function PersonAddOrFindScreen() {
             <Text style={[styles.rowSub, textDir(isRTL)]} numberOfLines={1}>
               {isFriend ? `${t("peopleSearch.friend")} · ${phoneLabel}` : phoneLabel}
             </Text>
-            {inviteHint ? <Text style={[styles.rowSub, textDir(isRTL)]}>{inviteHint}</Text> : null}
+            {inviteHint ? <Text style={[styles.rowSub, textDir(isRTL)]}>{amountsKnown ? inviteHint : " "}</Text> : null}
           </View>
           <View style={styles.amounts}>
-            {amounts.map((amount) => (
+            {amounts.map((amount) => amountsKnown ? (
               <RightAmount
                 key={amount.currency ?? "default"}
                 balance={amount.balance}
                 hasEntries={amount.last_entry_at != null}
                 currency={addOnly ? amount.currency : undefined}
               />
+            ) : (
+              <Text key={amount.currency ?? "default"} style={styles.rowName}>{" "}</Text>
             ))}
           </View>
           {addOnly ? (
@@ -966,12 +984,8 @@ export default function PersonAddOrFindScreen() {
                 testID="person-add-actions"
                 style={[styles.formActions, !addOnly && styles.actionDivider]}
               >
-                {addOnly && people === null ? (
-                  loadFailed ? (
-                    <Button label={t("common.retry")} onPress={reload} />
-                  ) : (
-                    <LoadingIndicator color={colors.textDefault} />
-                  )
+                {addOnly && people === null && loadFailed ? (
+                  <Button label={t("common.retry")} onPress={reload} />
                 ) : null}
                 {saveError ? (
                   <Text

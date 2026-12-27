@@ -1,7 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useFocusEffect, useRouter } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
   AppState,
   FlatList,
   Keyboard,
@@ -25,6 +26,7 @@ import { LoadingSkeleton } from "../components/LoadingSkeleton";
 import { FLOATING_ADD_CLEARANCE, FloatingAddButton } from "../components/NewBillButton";
 import { OptionSheet } from "../components/OptionSheet";
 import { ProfitDetails } from "../components/ProfitDetails";
+import { deletedWord, RecordActions, recordBarButton } from "../components/RecordActions";
 import { ScreenHeader } from "../components/SettingsScreen";
 import { TransactionDates, type TransactionPeriod } from "../components/TransactionDates";
 import { TransactionEditor } from "../components/TransactionEditor";
@@ -38,18 +40,29 @@ import {
   amountLabelWithCurrency,
   getCurrentCurrencyCode,
   getCurrencyLabel,
-  getEnabledCurrencies,
   hasCurrencyChoice,
 } from "../lib/currency";
 import { getAccountIdSync } from "../lib/db-tx";
+import { read } from "../lib/deletion-undo";
+import { bringBack, useDeletion } from "../lib/deletions";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
+import { editText } from "../lib/edit-text";
+import type { EntryCorrectionReason } from "../lib/entry-correction-model";
 import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { useLedgerRefresh } from "../lib/ledger-events";
+import { readCurrencies as readEnabled, seenCurrencies } from "../lib/seen-before";
+import { refusedDeletionText } from "../lib/refused-deletion";
 import { datePresetRange, shiftLocalDay } from "../lib/tally-date-filter";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
-import { useTransactions, type BookTransaction, type TransactionInput } from "../lib/transactions";
+import {
+  canUndoTransaction,
+  useTransactions,
+  type BookTransaction,
+  type TransactionInput,
+  type TransactionUndo,
+} from "../lib/transactions";
 import {
   formatTransactionAmount,
   isIncome,
@@ -62,6 +75,24 @@ import {
 } from "../lib/transaction-view";
 
 type Book = ReturnType<typeof useTransactions>;
+
+/** A line that was just deleted. It keeps its place, struck through, until the
+ *  next visit. `undo` is empty while it is being deleted, or without a way back.
+ *  `late`: the question had promised one, but it was just being sent. */
+type Gone = {
+  row: BookTransaction;
+  undo: TransactionUndo | null;
+  back?: boolean;
+  late?: boolean;
+};
+// Outside the page, so somebody who left and came back in time still finds Undo. After
+// its time a line stays here: the server can still refuse, and that is said on the next
+// visit then.
+const recent = new Map<string, Gone & { book: string }>();
+const bookOf = (vault: string) => JSON.stringify([getAccountIdSync(), vault]);
+const stillOpen = ({ undo }: Gone) => !!undo && Date.now() < undo.until;
+const openGone = (vault: string): ReadonlyMap<string, Gone> =>
+  new Map([...recent].filter(([, gone]) => gone.book === bookOf(vault) && stillOpen(gone)));
 
 export default function TransactionsScreen() {
   return <TransactionsPage />;
@@ -152,7 +183,7 @@ function TransactionList({
   const calendar = useCalendar();
   const { width, fontScale } = useWindowDimensions();
   const [currency, setCurrency] = useState(getCurrentCurrencyCode);
-  const [enabled, setEnabled] = useState<string[] | null>(null);
+  const [enabled, setEnabled] = useState(() => seenCurrencies(vault));
   const [currencyError, setCurrencyError] = useState(false);
   const [period, setPeriod] = useState<TransactionPeriod>("all");
   const [kind, setKind] = useState<TransactionInput["kind"] | null>(null);
@@ -171,7 +202,7 @@ function TransactionList({
   const generation = useRef(0);
   const readCurrencies = () => {
     const current = ++generation.current;
-    void getEnabledCurrencies(vault)
+    void readEnabled(vault)
       .then((codes) => {
         if (current !== generation.current) return;
         setEnabled(codes);
@@ -209,11 +240,99 @@ function TransactionList({
     readCurrencies();
     void book.refresh().catch(() => undefined);
   }
-  // Bills have their own ledger and review flow. Keep ordinary inventory trades here.
-  const rows = useMemo(
-    () => book.rows.filter((row) => !row.bill && (!row.deleted || needsReview(row))),
-    [book.rows],
+  const [gone, setGone] = useState(() => openGone(vault));
+  // Not deleted after all: the server did not accept it. Until the next visit.
+  const [refused, setRefused] = useState<ReadonlyMap<string, EntryCorrectionReason>>(new Map());
+  // What can't be undone any more leaves on the next visit, never while somebody
+  // looks at it.
+  useFocusEffect(
+    useCallback(() => {
+      setGone((old) => {
+        const next = new Map([...old].filter(([, item]) => !item.back && stillOpen(item)));
+        return next.size === old.size ? old : next;
+      });
+      setRefused((old) => (old.size ? new Map() : old));
+    }, []),
   );
+  // The line that came back stands in the book again.
+  useEffect(() => {
+    setGone((old) => {
+      const live = new Set(book.rows.filter((row) => !row.deleted).map((row) => row.id));
+      const next = new Map([...old].filter(([id, item]) => !item.back || !live.has(id)));
+      return next.size === old.size ? old : next;
+    });
+  }, [book.rows]);
+  const mark = (id: string, item: Gone | null) =>
+    setGone((old) => {
+      const next = new Map(old);
+      if (item) next.set(id, item);
+      else next.delete(id);
+      return next;
+    });
+  // A deleted line that is in the book: either the book was not read again yet, or the
+  // deletion did not go through. The data knows which.
+  useFocusEffect(
+    useCallback(() => {
+      // The book can already have refreshed under another page.
+      let live = true;
+      const scope = bookOf(vault);
+      for (const { id, deleted } of book.rows) {
+        const item = recent.get(id);
+        if (deleted || !item?.undo || item.book !== scope) continue;
+        void read(item.undo.token).then((answer) => {
+          if (!live || recent.get(id) !== item || answer.status !== "refused") return;
+          recent.delete(id);
+          mark(id, null);
+          setRefused((old) => new Map(old).set(id, answer.reason));
+          AccessibilityInfo.announceForAccessibility(
+            refusedDeletionText(answer.reason, book.canDelete),
+          );
+        });
+      }
+      return () => {
+        live = false;
+      };
+    }, [book.rows, book.canDelete, vault]),
+  );
+  const extra = useMemo(() => [gone, refused], [gone, refused]);
+  async function remove(row: BookTransaction) {
+    // First the mark: the line must not be gone for a moment.
+    mark(row.id, { row, undo: null });
+    setRefused((old) => {
+      const next = new Map(old);
+      return next.delete(row.id) ? next : old;
+    });
+    try {
+      const undo = await book.removeWithUndo(row);
+      if (undo) recent.set(row.id, { row, undo, book: bookOf(vault) });
+      mark(row.id, { row, undo, late: !undo && canUndoTransaction(row) });
+      AccessibilityInfo.announceForAccessibility(editText("deletedHere"));
+      return row.id;
+    } catch (error) {
+      mark(row.id, null);
+      throw error;
+    }
+  }
+  async function restore(item: Gone) {
+    if (!item.undo || !(await bringBack(item.undo))) return;
+    recent.delete(item.row.id);
+    mark(item.row.id, { ...item, back: true });
+  }
+  // Bills have their own ledger and review flow. Keep ordinary inventory trades here.
+  const rows = useMemo(() => {
+    const listed: BookTransaction[] = [];
+    const held = new Map(gone);
+    for (const row of book.rows) {
+      if (row.bill || (row.deleted && !needsReview(row))) continue;
+      const item = held.get(row.id);
+      // The book is read again a moment later: until then it still has the old line.
+      if (item && !item.back && row.mutation_id === item.row.mutation_id) continue;
+      held.delete(row.id);
+      listed.push(row);
+    }
+    for (const { row, back } of held.values()) listed.push(back ? row : { ...row, deleted: true });
+    return listed;
+  }, [book.rows, gone]);
   // Bills and hawala commission have pages of their own, but the shop earned
   // them all the same.
   const elsewhere = useMemo(
@@ -475,9 +594,21 @@ function TransactionList({
         onRefresh={refresh}
         ListHeaderComponent={header}
         ListEmptyComponent={empty}
-        renderItem={({ item }) => (
-          <TransactionRow row={item} signedIn={book.onlineAccount} onOpen={() => open(item)} />
-        )}
+        extraData={extra}
+        renderItem={({ item }) => {
+          const deleted = item.deleted && !needsReview(item) ? gone.get(item.id) : undefined;
+          const reason = refused.get(item.id);
+          return deleted ? (
+            <DeletedRow item={deleted} onUndo={() => restore(deleted)} />
+          ) : (
+            <TransactionRow
+              row={item}
+              signedIn={book.onlineAccount}
+              onOpen={() => open(item)}
+              notice={reason && refusedDeletionText(reason, book.canDelete)}
+            />
+          );
+        }}
       />
       {embedded && book.canCreate && (
         <FloatingAddButton
@@ -512,7 +643,7 @@ function TransactionList({
       />
       {editor && (
         <TransactionEditor
-          book={book}
+          book={{ ...book, remove }}
           original={editor.row}
           currency={selectedCurrency}
           enabled={enabled}
@@ -608,39 +739,87 @@ function Summary(props: {
   );
 }
 
+/** Struck through where it stood, with Undo as long as the data allows it. */
+function DeletedRow({ item, onUndo }: { item: Gone; onUndo: () => Promise<void> }) {
+  const step = useDeletion(item.undo);
+  const [busy, setBusy] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const undo = () => {
+    setBusy(true);
+    void onUndo().finally(() => {
+      if (mounted.current) setBusy(false);
+    });
+  };
+  return (
+    <View style={s.deleted}>
+      <TransactionRow
+        row={{ ...item.row, deleted: true }}
+        signedIn
+        gone
+        notice={item.late ? transactionCopy[getLocale()].lateUndo : undefined}
+      />
+      <RecordActions
+        testID="deleted-transaction"
+        start={step === "open" ? recordBarButton({ action: "undo" }, undo, { busy }) : null}
+        end={deletedWord()}
+      />
+    </View>
+  );
+}
+
 function TransactionRow({
   row,
   signedIn,
   onOpen,
+  gone = false,
+  notice,
 }: {
   row: BookTransaction;
   signedIn: boolean;
-  onOpen: () => void;
+  onOpen?: () => void;
+  gone?: boolean;
+  /** What became of deleting it. */
+  notice?: string;
 }) {
   const rtl = useIsRTL(),
     dir = textDir(rtl);
   const copy = transactionCopy[getLocale()];
   const incoming = isIncome(row.kind);
-  const ink = incoming ? colors.collectText : colors.payText;
-  const status = row.deleted
-    ? copy.deletion
-    : row.status === "saved"
-      ? ""
-      : row.status === "pending" && !signedIn
-        ? copy.local
-        : copy[row.status];
+  const ink = gone ? colors.textSubtle : incoming ? colors.collectText : colors.payText;
+  const status = gone
+    ? ""
+    : row.deleted
+      ? copy.deletion
+      : row.status === "saved"
+        ? ""
+        : row.status === "pending" && !signedIn
+          ? copy.local
+          : copy[row.status];
   return (
     <Pressable
-      accessibilityRole="button"
+      accessible
+      accessibilityRole={onOpen ? "button" : "text"}
+      disabled={!onOpen}
       onPress={onOpen}
-      style={({ pressed }) => [s.row, rowDir(rtl), pressed && s.pressed]}
+      style={({ pressed }) => [s.row, !gone && s.rule, rowDir(rtl), pressed && s.pressed]}
     >
-      <View style={[s.icon, { backgroundColor: incoming ? colors.collectBg : colors.payBg }]}>
+      <View
+        style={[
+          s.icon,
+          { backgroundColor: gone ? colors.bgMuted : incoming ? colors.collectBg : colors.payBg },
+        ]}
+      >
         <Ionicons name={incoming ? "arrow-down" : "arrow-up"} size={20} color={ink} />
       </View>
       <View style={s.grow}>
         <View style={[s.top, rowDir(rtl)]}>
-          <Text numberOfLines={2} style={[s.title, s.grow, dir]}>
+          <Text numberOfLines={2} style={[s.title, s.grow, dir, gone && s.strike]}>
             {copy[row.kind]}
           </Text>
           <Text
@@ -670,6 +849,7 @@ function TransactionRow({
           </Text>
         )}
         {!!status && <Text style={[s.hint, dir, needsReview(row) && s.warn]}>{status}</Text>}
+        {!!notice && <Text style={[s.hint, dir, !gone && s.warn]}>{notice}</Text>}
       </View>
     </Pressable>
   );
@@ -723,9 +903,9 @@ const s = StyleSheet.create({
     gap: space.md,
     alignItems: "flex-start",
     paddingVertical: space.md,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.borderSubtle,
   },
+  rule: { borderBottomWidth: 1, borderBottomColor: colors.borderSubtle },
+  deleted: { borderBottomWidth: 1, borderBottomColor: colors.borderSubtle },
   pressed: { backgroundColor: colors.bgMuted },
   icon: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
   rowAmount: { maxWidth: "65%" },

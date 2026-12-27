@@ -18,6 +18,7 @@ import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
 import { getAccountIdSync } from "../lib/db-tx";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
+import { fromTo } from "../lib/from-to";
 import { hawalaCopy } from "../lib/hawala-copy";
 import {
   filterHawalas,
@@ -37,7 +38,11 @@ import {
   type HawalaSettings,
   type HawalaWhatsAppTarget,
 } from "../lib/hawala-model";
-import { repeatedHawalaNumbers, usualHawalaNumbering } from "../lib/hawala-numbering";
+import {
+  repeatedHawalaNumbers,
+  usualHawalaNumbering,
+  type HawalaNumbering,
+} from "../lib/hawala-numbering";
 import { hawalaCounts, type HawalaRow } from "../lib/hawala-queue";
 import {
   hawalasPulledAt,
@@ -49,6 +54,7 @@ import {
 } from "../lib/hawala-sync";
 import { HawalaError, hawalaHistory } from "../lib/hawalas";
 import { getLocale, t } from "../lib/i18n";
+import { putAnswer, useLastAnswer } from "../lib/last-answer";
 import { datePresetRange } from "../lib/tally-date-filter";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { subscribeTransactions } from "../lib/transaction-sync";
@@ -73,6 +79,14 @@ type Props = {
   standalone?: boolean;
   onEditorChange?: (open: boolean) => void;
   linked?: { id: string; close: () => void };
+};
+
+// What the page showed the last time, for the first frame of the next visit.
+type Seen = {
+  entries: HawalaRow[];
+  complete: boolean;
+  numbering: HawalaNumbering;
+  settings: HawalaSettings;
 };
 
 export function HawalaPage(props: Props) {
@@ -131,22 +145,26 @@ function Journal({
       ? "miladi"
       : "shamsi";
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settings, setSettings] = useState<HawalaSettings>(() => ({
-    ...hawalaSettings({ revision: 0 }, fallback),
-    include_contacts: false,
-  }));
+  const [seen] = useLastAnswer<Seen | null>("hawalas", vault, null);
+  const [settings, setSettings] = useState<HawalaSettings>(
+    () =>
+      seen?.settings ?? {
+        ...hawalaSettings({ revision: 0 }, fallback),
+        include_contacts: false,
+      },
+  );
   const currentSettings = useRef(settings);
   currentSettings.current = settings;
   const calendar = settings.calendar === "shamsi" ? "jalali" : "gregorian";
   const toast = useToast();
   const active = useIsFocused() && (!!standalone || !!onEditorChange || !!linked);
   const linkedId = linked?.id;
-  const [entries, setEntries] = useState<HawalaRow[] | null>(null);
+  const [entries, setEntries] = useState<HawalaRow[] | null>(() => seen?.entries ?? null);
   const heads = useRef(entries);
   heads.current = entries;
-  const [numbering, setNumbering] = useState(usualHawalaNumbering);
+  const [numbering, setNumbering] = useState(() => seen?.numbering ?? usualHawalaNumbering);
   // Without the whole journal nobody knows the next number.
-  const [complete, setComplete] = useState(false);
+  const [complete, setComplete] = useState(() => seen?.complete ?? false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -207,7 +225,11 @@ function Journal({
       setError(c.failed);
     }
   }, [vault, c, fallback]);
+  useEffect(() => {
+    if (entries) putAnswer("hawalas", vault, { entries, complete, numbering, settings });
+  }, [vault, entries, complete, numbering, settings]);
   function clear() {
+    putAnswer("hawalas", vault, null);
     setEntries(null);
     setSelection(null);
     setSettingsOpen(false);
@@ -542,29 +564,22 @@ function Journal({
                   {bidiIsolate("#" + item.number)} ·{" "}
                   {hawalaDate(item, getLocale(), settings.calendar)}
                   {" · "}
-                  {rowMethod === "mixed"
-                    ? c[hawalaSettlement(item.sender)] +
-                      (rtl ? " ← " : " → ") +
-                      c[hawalaSettlement(item.recipient)]
-                    : methodLabels[rowMethod]}
+                  {methodLabels[rowMethod]}
                 </Text>
-                <Text style={[s.label, dir]}>
-                  {bidiIsolate(item.sender.name)}
-                  {!!item.sender.father_name && (
-                    <Text style={s.subtle}>
-                      {" "}
-                      ({c.fatherName} · {bidiIsolate(item.sender.father_name)})
-                    </Text>
-                  )}
-                  {rtl ? " ← " : " → "}
-                  {bidiIsolate(item.recipient.name)}
-                  {!!item.recipient.father_name && (
-                    <Text style={s.subtle}>
-                      {" "}
-                      ({c.fatherName} · {bidiIsolate(item.recipient.father_name)})
-                    </Text>
-                  )}
-                </Text>
+                {fromTo.map(({ party }) => (
+                  <Text key={party} style={[s.label, dir]}>
+                    {c[party]} · {bidiIsolate(item[party].name)}
+                    {!!item[party].father_name && (
+                      <Text style={s.subtle}>
+                        {" "}
+                        ({c.fatherName} · {bidiIsolate(item[party].father_name)})
+                      </Text>
+                    )}
+                    {rowMethod === "mixed" && (
+                      <Text style={s.subtle}> · {c[hawalaSettlement(item[party])]}</Text>
+                    )}
+                  </Text>
+                ))}
                 <Text style={[s.subtle, dir]}>
                   {[item.origin, item.destination, item.district]
                     .filter(Boolean)

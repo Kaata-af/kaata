@@ -2,6 +2,7 @@ import { useIsFocused } from "expo-router";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Animated,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -56,6 +57,8 @@ export function useNotificationDropdown({
     animation: null as Animated.CompositeAnimation | null,
     timer: null as ReturnType<typeof setTimeout> | null,
     finishClose: null as (() => void) | null,
+    /** Goes to the chosen page once the window is gone. */
+    leave: null as (() => void) | null,
   });
   const latest = useRef({ focused, disabled, onSeeAll, reducedMotion });
   latest.current = { focused, disabled, onSeeAll, reducedMotion };
@@ -65,6 +68,7 @@ export function useNotificationDropdown({
     state.generation++;
     state.phase = "closed";
     state.finishClose = null;
+    state.leave = null;
     if (state.timer) clearTimeout(state.timer);
     state.timer = null;
     state.animation?.stop();
@@ -174,16 +178,23 @@ export function useNotificationDropdown({
       setVisible(false);
       setClosing(false);
       if (after) {
-        // Wait for the modal portal to disappear before another route opens.
-        state.timer = setTimeout(() => {
+        const leave = () => {
+          if (state.leave !== leave) return;
+          state.leave = null;
+          if (state.timer) clearTimeout(state.timer);
           state.timer = null;
           const current = () => isCurrent(generation, account);
           if (current()) after(current);
-        }, 250);
+        };
+        state.leave = leave;
+        // iOS can't open a page while this window is still leaving, and says when it
+        // is gone. The timer is for the case that it never says so.
+        state.timer = setTimeout(leave, Platform.OS === "ios" ? 250 : 0);
       }
     };
     state.finishClose = finish;
-    if (latest.current.reducedMotion) finish();
+    // A chosen notification opens at once. Only closing without a choice fades.
+    if (after || latest.current.reducedMotion) finish();
     else {
       state.animation = Animated.timing(opacity, {
         toValue: 0,
@@ -228,6 +239,7 @@ export function useNotificationDropdown({
         statusBarTranslucent
         navigationBarTranslucent
         onRequestClose={() => closeDisplayed()}
+        onDismiss={() => lifetime.current.leave?.()}
       >
         <Animated.View
           style={[styles.overlay, { opacity }]}

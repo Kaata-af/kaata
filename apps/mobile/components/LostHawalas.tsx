@@ -4,22 +4,29 @@ import { StyleSheet, Text, View } from "react-native";
 import { captureCurrentSession } from "../lib/auth";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
+import { sayDeleted } from "../lib/deletions";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
+import { actionAbout, editText } from "../lib/edit-text";
+import { deleteHawalaQuestion } from "../lib/hawala-cancel";
+import { fromTo } from "../lib/from-to";
 import { hawalaCopy } from "../lib/hawala-copy";
 import { hawalaDate } from "../lib/hawala-model";
 import { queuedHawalas, type QueuedHawala } from "../lib/hawala-queue";
 import { removeHawala } from "../lib/hawala-sync";
 import { getLocale, t } from "../lib/i18n";
+import { useLastAnswer } from "../lib/last-answer";
 import { useLedgerRefresh } from "../lib/ledger-events";
+import type { RecordQuestion as Question } from "../lib/record-view";
 import { radius, space, typography } from "../lib/tokens";
 import { withBookStore } from "../lib/transaction-store";
 import { subscribeTransactions } from "../lib/transaction-sync";
 import { formatTransactionAmount as money } from "../lib/transaction-view";
 import { Button } from "./Button";
-import { ConfirmDialog } from "./ConfirmDialog";
+import { RecordQuestion } from "./RecordQuestion";
 import { useToast } from "./Toast";
 
 const SHOWN = 3;
+const nothing: QueuedHawala[] = [];
 
 /** Hawalas that this member recorded before losing the Daybook. The page that
  * lists them is closed to them now, and the amounts left the balances. */
@@ -29,9 +36,9 @@ export function LostHawalas({ vault }: { vault: string }) {
   const dir = textDir(rtl);
   const gregorian = useCalendar() === "gregorian";
   const toast = useToast();
-  const [lost, setLost] = useState<QueuedHawala[]>([]);
+  const [lost, setLost] = useLastAnswer<QueuedHawala[]>("lost-hawalas", vault, nothing);
   const [all, setAll] = useState(false);
-  const [removing, setRemoving] = useState<string | null>(null);
+  const [asked, setAsked] = useState<{ id: string; question: Question } | null>(null);
   const [busy, setBusy] = useState(false);
   const reads = useRef(0);
   const read = useCallback(() => {
@@ -50,7 +57,7 @@ export function LostHawalas({ vault }: { vault: string }) {
       .then((rows) => {
         if (run === reads.current) setLost(rows);
       });
-  }, [vault]);
+  }, [vault, setLost]);
   useLedgerRefresh(vault, read);
   useFocusEffect(
     useCallback(() => {
@@ -66,11 +73,11 @@ export function LostHawalas({ vault }: { vault: string }) {
   );
 
   async function remove(id: string) {
-    setRemoving(null);
+    setAsked(null);
     setBusy(true);
     try {
       await removeHawala(await captureCurrentSession(), vault, id);
-      toast.push(c.removed, "success");
+      sayDeleted({ text: editText("hawalaDeleted") });
     } catch {
       toast.push(c.unsaved, "error");
     } finally {
@@ -86,14 +93,15 @@ export function LostHawalas({ vault }: { vault: string }) {
         {t("home.lostHawalas.title")}
       </Text>
       <Text style={[s.note, dir]}>{t("home.lostHawalas.body")}</Text>
-      {(all ? lost : lost.slice(0, SHOWN)).map(({ id, input }) => (
+      {(all ? lost : lost.slice(0, SHOWN)).map(({ id, input, status, reason, deferred }) => (
         <View key={id} style={[s.row, rowDir(rtl)]}>
           <View style={s.grow}>
-            <Text style={[s.name, dir]}>
-              {bidiIsolate("#" + input.number)} · {bidiIsolate(input.sender.name)}
-              {rtl ? " ← " : " → "}
-              {bidiIsolate(input.recipient.name)}
-            </Text>
+            <Text style={[s.note, dir]}>{bidiIsolate("#" + input.number)}</Text>
+            {fromTo.map(({ party }) => (
+              <Text key={party} style={[s.name, dir]}>
+                {c[party]} · {bidiIsolate(input[party].name)}
+              </Text>
+            ))}
             <Text style={[s.note, dir]}>
               {ltrIsolate(money(input.amount_minor) + " " + input.currency)} ·{" "}
               {bidiIsolate(hawalaDate(input, getLocale(), gregorian ? "miladi" : "shamsi"))}
@@ -101,26 +109,29 @@ export function LostHawalas({ vault }: { vault: string }) {
           </View>
           <Button
             size="pill"
-            variant="secondary"
-            label={c.remove}
-            accessibilityLabel={c.remove + " · #" + input.number}
+            variant="dangerQuiet"
+            label={editText("delete")}
+            accessibilityLabel={actionAbout(editText("delete"), "#" + input.number)}
             disabled={busy}
-            onPress={() => setRemoving(id)}
+            onPress={() =>
+              setAsked({
+                id,
+                question: deleteHawalaQuestion(
+                  { ...input, revision: 0, unsent: { status, reason, deferred } },
+                  {},
+                ),
+              })
+            }
           />
         </View>
       ))}
       {!all && lost.length > SHOWN && (
         <Button size="pill" variant="muted" label={c.more} onPress={() => setAll(true)} />
       )}
-      <ConfirmDialog
-        visible={removing !== null}
-        title={c.removeTitle}
-        description={c.removeBody}
-        destructive
-        confirmLabel={c.remove}
-        cancelLabel={c.cancel}
-        onConfirm={() => removing && void remove(removing)}
-        onCancel={() => setRemoving(null)}
+      <RecordQuestion
+        question={asked?.question ?? null}
+        onKeep={() => setAsked(null)}
+        onConfirm={() => asked && void remove(asked.id)}
       />
     </View>
   );

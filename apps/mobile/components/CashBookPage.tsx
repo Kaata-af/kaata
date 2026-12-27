@@ -1,14 +1,28 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AppState, FlatList, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import {
+  AccessibilityInfo,
+  AppState,
+  FlatList,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import { billNumber } from "../lib/bill-book";
-import { billBookCopy } from "../lib/bill-book-copy";
+import { deleteLeftoverQuestion } from "../lib/book-questions";
 import { normalize } from "../lib/search";
 import { useCalendar } from "../lib/calendar";
 import { type CashBook, type CashDay, type CashMovement, useCashBook } from "../lib/cash-book";
 import { cashCopy } from "../lib/cash-copy";
 import { cashChange, previewCount } from "../lib/cash-count";
+import {
+  deleteCashCustomerEntry,
+  restoreCashCustomer,
+  type CashCustomerActionReason,
+} from "../lib/cash-customer";
 import { colors } from "../lib/colors";
 import {
   amountLabelWithCurrency,
@@ -16,22 +30,34 @@ import {
   getCurrentCurrencyCode,
   hasCurrencyChoice,
 } from "../lib/currency";
-import { getSessionAccountIdSync } from "../lib/db-tx";
-import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
-import { formatDate, formatTime } from "../lib/format";
+import { getAccountIdSync, getSessionAccountIdSync } from "../lib/db-tx";
+import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
+import { actionAbout, amountText, editText } from "../lib/edit-text";
+import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
+import type { RecordQuestion as Question, RecordText } from "../lib/record-view";
+import { refusedDeletionText } from "../lib/refused-deletion";
 import { shiftLocalDay } from "../lib/tally-date-filter";
 import { icon, radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
 import {
   formatTransactionAmount,
-  needsReview,
   transactionDay,
   transactionTime,
 } from "../lib/transaction-view";
 import type { useTransactions, BookTransaction, TransactionInput } from "../lib/transactions";
+import { lineKey, useDeletedLines, withDeleted } from "../lib/use-deleted-lines";
+import { useOpenedLines } from "../lib/use-opened-lines";
 import { Button } from "./Button";
 import { CalendarDayPicker } from "./CalendarDayPicker";
+import {
+  CashBookLine,
+  CashQuestion,
+  DeletedCashBar,
+  hawalaNumber,
+  lineLabel,
+  lineOpens,
+} from "./CashBookLine";
 import { CashCount, CashLine, Difference } from "./CashCount";
 import { CashExchangeEditor } from "./CashExchangeEditor";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -43,12 +69,14 @@ import { OtherCurrencies } from "./OtherCurrencies";
 import type { DockScroll } from "./HomeTabBar";
 import { LoadingIndicator } from "./LoadingIndicator";
 import { LoadingSkeleton } from "./LoadingSkeleton";
-import { OptionSheet } from "./OptionSheet";
 import { SheetFlatList } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
+import { RecordActions, recordBarButton, type BarButton } from "./RecordActions";
+import { RecordQuestion } from "./RecordQuestion";
 import { ScreenHeader } from "./SettingsScreen";
 import { SheetSurface } from "./SheetSurface";
 import { useSheetMotionPreference } from "./SheetBackdrop";
+import { TallyNotice, TallyReasons } from "./TallyOpened";
 import { useToast } from "./Toast";
 import { TransactionEditor } from "./TransactionEditor";
 
@@ -214,83 +242,6 @@ function CashHistory({
   );
 }
 
-function MovementRow({ row, open }: { row: CashMovement; open: () => void }) {
-  const rtl = useIsRTL(),
-    dir = textDir(rtl);
-  const c = cashCopy[getLocale()],
-    tx = transactionCopy[getLocale()];
-  const incoming = row.kind === "received" || row.kind === "income" || row.kind === "exchangeIn";
-  const ink =
-    row.cash !== true ? colors.textSubtle : incoming ? colors.collectText : colors.payText;
-  const editable = !!row.transaction || !!row.exchange || row.canClassify || row.problem;
-  const label = row.exchange ? c.exchange : row.transaction?.bill
-    ? billBookCopy[getLocale()].bill + " #" + billNumber(row.id, row.transaction.bill)
-    : row.transaction
-      ? tx[row.transaction.kind]
-      : c[row.kind];
-  const question = incoming ? c.receivedQuestion : c.givenQuestion;
-  const note = row.cash === null ? question : !row.cash ? c.noncash : row.name ? label : "";
-  const counterpart = row.exchange && (incoming
-    ? money(row.exchange.from_minor) + " " + ltrIsolate(row.exchange.from_currency)
-    : money(row.exchange.to_minor) + " " + ltrIsolate(row.exchange.to_currency));
-  const description = [note, counterpart, row.occurredAt === null ? null : formatTime(row.occurredAt)]
-    .filter(Boolean)
-    .join("  ");
-  return (
-    <Pressable
-      disabled={!editable}
-      accessibilityRole={editable ? "button" : "text"}
-      onPress={open}
-      style={({ pressed }) => [s.movement, rowDir(rtl), pressed && s.pressed]}
-    >
-      <View
-        style={[
-          s.glyph,
-          {
-            backgroundColor:
-              row.cash !== true ? colors.bgMuted : incoming ? colors.collectBg : colors.payBg,
-          },
-        ]}
-      >
-        <Ionicons
-          name={
-            row.exchange
-              ? "swap-horizontal-outline"
-              : row.cash === null
-              ? "help"
-              : row.cash === false
-                ? "remove"
-                : incoming
-                  ? "arrow-down"
-                  : "arrow-up"
-          }
-          size={20}
-          color={ink}
-        />
-      </View>
-      <View style={s.grow}>
-        <Text style={[s.label, dir]} numberOfLines={2}>
-          {row.name || label}
-        </Text>
-        {!!description && <Text style={[s.note, dir]}>{description}</Text>}
-        {(row.problem || (row.transaction && needsReview(row.transaction))) && (
-          <Text style={[s.note, dir]}>{tx.review}</Text>
-        )}
-      </View>
-      <Text style={[s.amount, { color: ink }]} numberOfLines={1} adjustsFontSizeToFit>
-        {ltrIsolate((row.cash ? (incoming ? "+" : "−") : "") + formatTransactionAmount(row.amount))}
-      </Text>
-      {editable && (
-        <Ionicons
-          name={rtl ? "chevron-back" : "chevron-forward"}
-          size={16}
-          color={colors.textMuted}
-        />
-      )}
-    </Pressable>
-  );
-}
-
 function useToday() {
   const [date, setDate] = useState(() => transactionDay(Date.now()));
   useEffect(() => {
@@ -321,7 +272,7 @@ export function CashBookPage({ bottomClearance, dockScroll, book, onEditorChange
   const cash = useCashBook(currency, date ?? today);
   const tx = transactionCopy[getLocale()];
   const rtl = useIsRTL();
-  if (!cash.data)
+  if (!cash.shown)
     return (
       <View style={[s.page, { paddingBottom: bottomClearance }]}>
         {cash.loadingError || cash.unavailable ? (
@@ -339,11 +290,12 @@ export function CashBookPage({ bottomClearance, dockScroll, book, onEditorChange
     );
   return (
     <CashDayView
-      key={JSON.stringify([cash.vaultId, cash.data.currency, cash.data.day.date])}
+      key={cash.vaultId}
       cash={cash}
       book={book}
       onEditorChange={onEditorChange}
-      data={cash.data}
+      data={cash.shown}
+      asked={{ date: date ?? today, currency }}
       today={today}
       bottomClearance={bottomClearance}
       dockScroll={dockScroll}
@@ -366,11 +318,41 @@ function needsCashReview(data: CashBook, day: CashDay, syncFailed: boolean) {
   );
 }
 
+/** True once something takes long enough that a person begins to wonder. */
+function useLate(waiting: boolean): boolean {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setLate(true), 400);
+    return () => {
+      clearTimeout(timer);
+      setLate(false);
+    };
+  }, [waiting]);
+  return waiting && late;
+}
+
+type DayState = {
+  key: string;
+  query: string;
+  review: boolean;
+  /** Answered here, by line: whether they stood under "outside the total" then. They
+   *  stay where they were until somebody looks at the other list. */
+  answered: ReadonlyMap<string, boolean>;
+};
+const freshDay = (key: string): DayState => ({
+  key,
+  query: "",
+  review: false,
+  answered: new Map(),
+});
+
 function CashDayView({
   book,
   onEditorChange,
   cash,
   data,
+  asked,
   today,
   bottomClearance,
   dockScroll,
@@ -378,6 +360,8 @@ function CashDayView({
 }: {
   cash: ReturnType<typeof useCashBook>;
   data: CashBook;
+  /** The day somebody chose. `data` can still be the day before it for a moment. */
+  asked: { date: string; currency: string };
   today: string;
   choose: (day: string, code: string) => void;
 } & PageProps) {
@@ -391,7 +375,7 @@ function CashDayView({
   const [history, setHistory] = useState(false);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [exchange, setExchange] = useState<{ original?: CashMovement } | null>(null);
-  const activeEditor = useRef<Editor | null>(null);
+  const activeEditor = useRef<{ editor: Editor; line?: CashMovement } | null>(null);
   useEffect(
     () => () => {
       activeEditor.current = null;
@@ -399,18 +383,36 @@ function CashDayView({
     [],
   );
   const [count, setCount] = useState<"opening" | "counted" | null>(null);
-  const [mark, setMark] = useState<CashMovement | null>(null);
   const [discard, setDiscard] = useState<CashMovement | "day" | null>(null);
+  const [question, setQuestion] = useState<{ asked: Question; row: CashMovement } | null>(null);
+  // What one line is doing right now, so its button turns and the others wait.
+  const [acting, setActing] = useState<{
+    key: string;
+    doing: "cash" | "bringBack" | "delete" | "discard";
+    cash?: boolean;
+  } | null>(null);
+  // Brought back a moment ago. The book is read again after that.
+  const [returned, setReturned] = useState<ReadonlySet<string>>(new Set());
   const working = useRef(false);
   const { day, currency } = data;
+  const waiting = !cash.data;
+  const late = useLate(waiting);
+  // Where the arrows and the pickers start from. The book can answer with another
+  // currency than the one that was asked for.
+  const target = waiting ? asked : { date: day.date, currency };
   const showCurrency = hasCurrencyChoice(currency, data.currencies);
   const moneyLabel = (label: string) =>
     showCurrency ? label : amountLabelWithCurrency(label, currency);
-  const [query, setQuery] = useState("");
-  const [reviewOpen, setReviewOpen] = useState(false);
+  const dayKey = JSON.stringify([currency, day.date]);
+  const [kept, setKept] = useState(() => freshDay(dayKey));
+  // Another day starts without a search and with its records.
+  const view = kept.key === dayKey ? kept : freshDay(dayKey);
+  const { query, answered } = view;
+  const change = (next: Partial<DayState>) =>
+    setKept((old) => ({ ...(old.key === dayKey ? old : freshDay(dayKey)), ...next }));
   const [expanded, setExpanded] = useState(false);
   const [actionHeight, setActionHeight] = useState(ENTRY_ACTION_HEIGHT);
-  const busy = !!(editor || exchange || count || history || mark || discard);
+  const busy = !!(editor || exchange || count || history || question || discard);
   useEffect(() => {
     if (!data.canSave) setCount(null);
   }, [data.canSave]);
@@ -419,12 +421,24 @@ function CashDayView({
     onEditorChange(true);
     return () => onEditorChange(false);
   }, [busy, onEditorChange]);
+  const { lines: deleted, mark } = useDeletedLines(
+    JSON.stringify([getAccountIdSync(), cash.vaultId]),
+    { rows: data.rows, currency, date: day.date },
+    (reason) =>
+      AccessibilityInfo.announceForAccessibility(refusedDeletionText(reason, book.canDelete)),
+  );
+  const listed = useMemo(
+    () => withDeleted(data.rows, deleted, currency, day.date),
+    [data.rows, deleted, currency, day.date],
+  );
   const reviewCount = data.rows.filter((r) => r.cash !== true).length;
-  const reviewing = reviewOpen && reviewCount > 0;
+  const reviewing =
+    view.review && (reviewCount > 0 || [...answered.values()].some((outside) => outside));
   const rows = useMemo(() => {
     const term = normalize(query.trim());
-    return data.rows.filter((entry) => {
-      if ((entry.cash !== true) !== reviewing) return false;
+    return listed.filter(({ row: entry }) => {
+      const outside = answered.get(lineKey(entry)) ?? entry.cash !== true;
+      if (outside !== reviewing) return false;
       if (!term) return true;
       const tx = entry.transaction;
       return normalize(
@@ -433,7 +447,7 @@ function CashDayView({
           tx?.note,
           tx?.category,
           tx?.bill && billNumber(entry.id, tx.bill),
-          entry.exchange && c.exchange,
+          (entry.exchange || entry.source === "hawala") && lineLabel(entry),
           entry.exchange?.from_currency,
           entry.exchange?.to_currency,
           formatTransactionAmount(entry.amount).replaceAll(",", ""),
@@ -442,43 +456,212 @@ function CashDayView({
           .join(" "),
       ).includes(term.replaceAll(",", ""));
     });
-  }, [data.rows, reviewing, query, c.exchange]);
+  }, [listed, answered, reviewing, query]);
   const summary = previewCount(day, day.explicitOpening, day.counted);
   const warning = needsCashReview(data, day, cash.syncFailed);
   const noStart = summary.expected === null;
   const canAdd = !!cash.vaultId && data.canCreate && data.enabled.includes(currency);
-  const openEditor = (next: Editor) => {
-    if (!cash.vaultId || activeEditor.current || (!("original" in next) && !canAdd)) return;
-    activeEditor.current = next;
+  const openEditor = (next: Editor, line?: CashMovement) => {
+    if (waiting || !cash.vaultId || activeEditor.current || (!("original" in next) && !canAdd))
+      return;
+    activeEditor.current = { editor: next, line };
     setEditor(next);
   };
   const listClearance = bottomClearance + (canAdd ? actionHeight + space.md : 0);
+  const lines = useOpenedLines<(typeof rows)[number]>({
+    scope: dayKey,
+    bottomInset: listClearance,
+    handlers: dockScroll,
+  });
+  const { list } = lines;
+  const drawnDay = useRef(dayKey);
+  useEffect(() => {
+    if (drawnDay.current === dayKey) return;
+    drawnDay.current = dayKey;
+    list.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [dayKey, list]);
   const selectDay = (date: string) => {
     setHistory(false);
-    choose(date, currency);
+    choose(date, target.currency);
   };
+  // Two quick taps go two days, also while the first one is still being read.
   const go = (offset: number) =>
-    selectDay(transactionDay(shiftLocalDay(transactionTime(day.date), offset)));
-  const open = (entry: CashMovement) => {
-    if (entry.exchange) setExchange({ original: entry });
-    else if (entry.cash !== true && (entry.canClassify || entry.problem)) setMark(entry);
-    else if (entry.transaction?.bill) {
-      router.push({ pathname: "/bill-book", params: { id: entry.id } });
-    } else if (entry.transaction) {
-      openEditor({ original: book.rows.find((row) => row.id === entry.id) ?? entry.transaction });
-    } else if (entry.canClassify || entry.problem) setMark(entry);
+    selectDay(transactionDay(shiftLocalDay(transactionTime(target.date), offset)));
+  const openForm = (entry: CashMovement) => {
+    if (!entry.transaction) return;
+    const original = book.rows.find((row) => row.id === entry.id) ?? entry.transaction;
+    openEditor({ original }, entry);
   };
-  async function change(run: () => Promise<void>) {
-    if (working.current) return;
+  const open = (entry: CashMovement) => {
+    if (lineOpens(entry) === "here") lines.toggle(lineKey(entry));
+    else if (!entry.exchange) openForm(entry);
+    else if (!waiting) setExchange({ original: entry });
+  };
+  const say = (reason: CashCustomerActionReason) => {
+    const text = {
+      missing: () => editText("whyGone"),
+      changed: () => editText("changedSince"),
+      forbidden: () => editText("whyView", { owner: editText("ownerWord") }),
+      shared: () => editText("changedSince"),
+      settled: () => editText("changedSince"),
+      unavailable: () => editText("failed"),
+    }[reason]();
+    toast.push(text, "error");
+  };
+  async function act(state: NonNullable<typeof acting>, run: () => Promise<void>) {
+    if (working.current || waiting) return;
     working.current = true;
+    setActing(state);
     try {
       await run();
-    } catch {
-      toast.push(tx.saveFailed, "error");
+    } catch (error) {
+      toast.push(
+        (error as { code?: string } | null)?.code === "changed"
+          ? editText("changedSince")
+          : tx.saveFailed,
+        "error",
+      );
     } finally {
       working.current = false;
+      setActing(null);
     }
   }
+  const answer = (entry: CashMovement, value: boolean) =>
+    act({ key: lineKey(entry), doing: "cash", cash: value }, async () => {
+      // Before the write: the line must not leave the list under the finger.
+      change({ answered: new Map(answered).set(lineKey(entry), reviewing) });
+      await cash.classify(entry, value);
+    });
+  const returnKey = ({ customer }: CashMovement) =>
+    customer?.state === "removed" ? customer.personId + ":" + customer.removedAt : "";
+  const bringBack = (entry: CashMovement) =>
+    act({ key: lineKey(entry), doing: "bringBack" }, async () => {
+      if (!cash.vaultId) return;
+      const result = await restoreCashCustomer(cash.vaultId, currency, entry);
+      if (!result.ok) return say(result.reason);
+      setReturned((old) => new Set(old).add(returnKey(entry)));
+      toast.push(t("peopleRemoved.restoredToast", { name: bidiIsolate(entry.name) }), "success");
+    });
+  const deleteLeftover = (entry: CashMovement) =>
+    act({ key: lineKey(entry), doing: "delete" }, async () => {
+      if (!cash.vaultId) return;
+      const result = await deleteCashCustomerEntry(cash.vaultId, currency, entry);
+      if (!result.ok) return say(result.reason);
+      if (result.value.status === "recorded") {
+        mark(lineKey(entry), { row: entry, currency, undo: null });
+        AccessibilityInfo.announceForAccessibility(editText("deletedHere"));
+      } else
+        toast.push(
+          t(result.value.status === "pending" ? "credit.pendingChange" : "credit.refusedChange"),
+          result.value.status === "pending" ? "success" : "error",
+        );
+    });
+  // From the form of an income or expense. The line stays, struck through.
+  async function remove(original: BookTransaction) {
+    const row = activeEditor.current?.line;
+    if (!row) return book.remove(original);
+    const key = lineKey(row);
+    // First the mark: the line must not be gone for a moment.
+    mark(key, { row, currency, undo: null });
+    try {
+      const undo = await book.removeWithUndo(original);
+      mark(key, { row, currency, undo });
+      AccessibilityInfo.announceForAccessibility(editText("deletedHere"));
+      return original.id;
+    } catch (error) {
+      mark(key, null);
+      throw error;
+    }
+  }
+  /** Where a line came from and what can be done about it, for an opened one. */
+  const details = (entry: CashMovement) => {
+    const key = lineKey(entry);
+    const doing = acting?.key === key ? acting : null;
+    const { customer, transaction, source } = entry;
+    const reasons: RecordText[] = [];
+    let start: BarButton | null = null;
+    let end: BarButton | null = null;
+    if (source === "private" || source === "shared") {
+      const name = { text: entry.name };
+      if (!customer) reasons.push({ key: "fromTallyOnly" });
+      else if (customer.state === "removed" && !returned.has(returnKey(entry))) {
+        reasons.push({ key: "cashOrphan", values: { name } });
+        const about = `${entry.name}, ${amountText(Number(entry.amount), currency)}`;
+        const options = { about, disabled: !!acting || waiting };
+        if (book.canEdit)
+          start = recordBarButton({ action: "bringBack" }, () => void bringBack(entry), {
+            ...options,
+            busy: doing?.doing === "bringBack",
+          });
+        if (source === "private" && book.canDelete)
+          end = recordBarButton(
+            { action: "delete" },
+            () => setQuestion({ asked: deleteLeftoverQuestion(entry, currency), row: entry }),
+            { ...options, busy: doing?.doing === "delete" },
+          );
+        if (!start && !end)
+          reasons.push({ key: "whyView", values: { owner: { word: "ownerWord" } } });
+      } else {
+        reasons.push({ key: "cashFromTally", values: { name } });
+        start = {
+          label: editText("openTally"),
+          accessibilityLabel: actionAbout(editText("openTally"), entry.name),
+          icon: "open-outline",
+          onPress: () =>
+            router.push({
+              pathname: "/person/[id]",
+              params: { id: customer.personId, entry: entry.id, currency },
+            }),
+        };
+      }
+    } else if (transaction?.bill) {
+      const number = { text: billNumber(entry.id, transaction.bill) };
+      reasons.push({ key: "whyBill", values: { number } });
+      start = recordBarButton({ action: "openBill", values: { number } }, () =>
+        router.push({ pathname: "/bill-book", params: { id: entry.id } }),
+      );
+    } else if (source === "hawala") {
+      const number = { text: hawalaNumber(entry) };
+      const account = getAccountIdSync();
+      const vault = cash.vaultId;
+      reasons.push({ key: "whyHawala", values: { number } });
+      if (account && vault)
+        start = recordBarButton({ action: "openHawala", values: { number } }, () =>
+          router.push({ pathname: "/hawala", params: { id: entry.token, vault, account } }),
+        );
+    } else if (transaction)
+      start = recordBarButton({ action: "edit" }, () => openForm(entry), {
+        about: lineLabel(entry),
+      });
+    return (
+      <>
+        {entry.canClassify && (
+          <CashQuestion
+            answer={doing?.cash ?? entry.cash}
+            disabled={!!acting || waiting}
+            onAnswer={(value) => void answer(entry, value)}
+          />
+        )}
+        {entry.problem && (
+          <View style={s.problem}>
+            <Button
+              variant="secondary"
+              label={t("credit.discard")}
+              disabled={!!acting || waiting}
+              onPress={() => setDiscard(entry)}
+            />
+          </View>
+        )}
+        <TallyReasons reasons={reasons} />
+        <RecordActions
+          testID="cash-line-actions"
+          start={start}
+          end={end}
+          isScrolling={lines.isScrolling}
+        />
+      </>
+    );
+  };
   if (!currency)
     return (
       <View style={[s.page, { paddingBottom: bottomClearance }]}>
@@ -492,7 +675,7 @@ function CashDayView({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={c.previous}
-            disabled={day.date <= "1900-01-01"}
+            disabled={target.date <= "1900-01-01"}
             style={s.arrow}
             onPress={() => go(-1)}
           >
@@ -504,20 +687,24 @@ function CashDayView({
             onPress={() => setHistory(true)}
           >
             <Text style={s.action}>{day.date === today ? c.today : dayLabel(day.date)}</Text>
-            <Ionicons name="chevron-down" size={14} />
+            {late ? (
+              <LoadingIndicator size={14} />
+            ) : (
+              <Ionicons name="chevron-down" size={14} />
+            )}
           </Pressable>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={c.next}
-            accessibilityState={{ disabled: day.date >= today }}
-            disabled={day.date >= today}
+            accessibilityState={{ disabled: target.date >= today }}
+            disabled={target.date >= today}
             style={s.arrow}
             onPress={() => go(1)}
           >
             <Ionicons
               name={rtl ? "chevron-back" : "chevron-forward"}
               size={18}
-              color={day.date >= today ? colors.borderEmphasis : colors.textEmphasis}
+              color={target.date >= today ? colors.borderEmphasis : colors.textEmphasis}
             />
           </Pressable>
         </View>
@@ -526,17 +713,19 @@ function CashDayView({
             compact
             value={currency}
             allowedCurrencies={data.currencies}
-            onChange={(code) => choose(day.date, code)}
+            onChange={(code) => choose(target.date, code)}
           />
         )}
       </View>
       <View style={s.totals}>
-        <OtherCurrencies totals={data.others ?? []} onPick={(code) => choose(day.date, code)} />
+        <OtherCurrencies totals={data.others ?? []} onPick={(code) => choose(target.date, code)} />
         <Pressable
           accessibilityRole={data.canSave ? "button" : "text"}
           disabled={!data.canSave}
           style={({ pressed }) => [s.between, row, s.opening, pressed && s.pressed]}
-          onPress={() => setCount("opening")}
+          onPress={() => {
+            if (!waiting) setCount("opening");
+          }}
         >
           <View style={s.grow}>
             <Text style={[s.label, dir]}>
@@ -598,7 +787,9 @@ function CashDayView({
               variant="secondary"
               size="pill"
               label={day.counted === null ? c.count : c.reviewCount}
-              onPress={() => setCount("counted")}
+              onPress={() => {
+                if (!waiting) setCount("counted");
+              }}
             />
           )}
         </View>
@@ -633,7 +824,7 @@ function CashDayView({
           <Button variant="secondary" size="pill" label={c.exchange} icon="swap-horizontal-outline"
             onPress={() => {
               if (data.enabled.length < 2) toast.push(c.exchangeCurrencies, "error");
-              else setExchange({});
+              else if (!waiting) setExchange({});
             }} />
         )}
       </View>
@@ -668,15 +859,12 @@ function CashDayView({
           <Text style={s.action}>{c.history}</Text>
         </Pressable>
       </View>
-      {!!reviewCount && (
+      {(!!reviewCount || reviewing) && (
         <Pressable
           style={[s.review, row]}
           accessibilityRole="button"
           accessibilityState={{ expanded: reviewing }}
-          onPress={() => {
-            setReviewOpen(!reviewing);
-            setQuery("");
-          }}
+          onPress={() => change({ review: !reviewing, query: "", answered: new Map() })}
         >
           <Ionicons
             name={reviewing ? "arrow-undo-outline" : "help-circle-outline"}
@@ -698,7 +886,7 @@ function CashDayView({
             placeholderTextColor={colors.textMuted}
             style={[s.grow, s.searchText, dir]}
             value={query}
-            onChangeText={setQuery}
+            onChangeText={(value) => change({ query: value })}
             returnKeyType="search"
             maxLength={140}
           />
@@ -707,7 +895,7 @@ function CashDayView({
               accessibilityRole="button"
               accessibilityLabel={t("person.search.clear")}
               style={s.arrow}
-              onPress={() => setQuery("")}
+              onPress={() => change({ query: "" })}
             >
               <Ionicons name="close-circle" size={18} color={colors.textMuted} />
             </Pressable>
@@ -727,10 +915,12 @@ function CashDayView({
       >
         <FlatList
           {...dockScroll}
+          {...lines.scroll}
+          ref={list}
           data={rows}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
-          keyExtractor={(entry) => entry.source + ":" + entry.id}
+          keyExtractor={(entry) => lineKey(entry.row)}
           refreshing={cash.refreshing}
           onRefresh={cash.refresh}
           contentContainerStyle={[s.body, { paddingBottom: listClearance + space.xl }]}
@@ -739,7 +929,33 @@ function CashDayView({
           ListEmptyComponent={
             <Text style={[s.note, dir, s.block]}>{query ? tx.noMatches : c.empty}</Text>
           }
-          renderItem={({ item }) => <MovementRow row={item} open={() => open(item)} />}
+          renderItem={({ item: { row: entry, deleted: line, refused }, index }) => {
+            const key = lineKey(entry);
+            const isOpen = !line && lines.opened.has(key);
+            return (
+              <CashBookLine
+                row={entry}
+                open={isOpen || !!refused}
+                deleted={!!line}
+                onPress={() => open(entry)}
+                onShown={(view) => lines.shown(key, index, view)}
+                details={
+                  line ? (
+                    <DeletedCashBar line={line} onBack={() => mark(key, { ...line, back: true })} />
+                  ) : refused ? (
+                    <>
+                      <View style={s.refused}>
+                        <TallyNotice text={refusedDeletionText(refused, book.canDelete)} />
+                      </View>
+                      {isOpen && details(entry)}
+                    </>
+                  ) : isOpen ? (
+                    details(entry)
+                  ) : null
+                }
+              />
+            );
+          }}
         />
         {/* Keep the footer laid out behind the sheet for its exit transition. */}
         {canAdd && (
@@ -772,12 +988,12 @@ function CashDayView({
       )}
       {editor && cash.vaultId && (
         <CashEditor
-          book={book}
+          book={{ ...book, remove }}
           editor={editor}
           data={data}
           vault={cash.vaultId}
           close={(saved) => {
-            if (activeEditor.current !== editor) return;
+            if (activeEditor.current?.editor !== editor) return;
             activeEditor.current = null;
             setEditor(null);
             if (saved && (saved.date !== day.date || saved.currency !== currency))
@@ -791,6 +1007,7 @@ function CashDayView({
           currency={currency}
           currencies={data.enabled}
           original={exchange.original}
+          canCreate={data.canCreate}
           save={(draft) => cash.recordExchange(draft, exchange.original)}
           voidExchange={async () => { if (exchange.original) await cash.voidExchange(exchange.original); }}
           discard={() => cash.discard(exchange.original)}
@@ -810,26 +1027,12 @@ function CashDayView({
           close={() => setCount(null)}
         />
       )}
-      <OptionSheet
-        visible={!!mark}
-        isRTL={rtl}
-        title={mark ? [mark.name, money(mark.amount), currency].join("  ") : c.unknown}
-        selected={mark?.cash == null ? "" : mark.cash ? "cash" : "other"}
-        options={[
-          ...(mark?.canClassify
-            ? [
-                { key: "cash", label: mark.kind === "lent" ? c.markOut : c.markIn },
-                { key: "other", label: c.exclude },
-              ]
-            : []),
-          ...(mark?.problem ? [{ key: "discard", label: t("credit.discard") }] : []),
-        ]}
-        onDismiss={() => setMark(null)}
-        onSelect={(key) => {
-          setMark(null);
-          if (!mark) return;
-          if (key === "discard") setDiscard(mark);
-          else void change(() => cash.classify(mark, key === "cash"));
+      <RecordQuestion
+        question={question?.asked ?? null}
+        onKeep={() => setQuestion(null)}
+        onConfirm={() => {
+          setQuestion(null);
+          if (question) void deleteLeftover(question.row);
         }}
       />
       <ConfirmDialog
@@ -841,7 +1044,10 @@ function CashDayView({
         confirmLabel={t("credit.discard")}
         onConfirm={() => {
           setDiscard(null);
-          if (discard) void change(() => cash.discard(discard === "day" ? undefined : discard));
+          if (discard)
+            void act({ key: discard === "day" ? "" : lineKey(discard), doing: "discard" }, () =>
+              cash.discard(discard === "day" ? undefined : discard),
+            );
         }}
       />
     </View>
@@ -909,22 +1115,10 @@ const s = StyleSheet.create({
   },
   section: { ...typography.title, color: colors.textEmphasis, flexShrink: 1 },
   block: { paddingVertical: space.sm },
-  movement: {
-    alignItems: "center",
-    minHeight: 62,
-    paddingVertical: space.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.borderSubtle,
-    gap: space.sm,
-  },
-  glyph: {
-    height: 36,
-    width: 36,
-    borderRadius: 18,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   pressed: { opacity: 0.62 },
+  problem: { paddingHorizontal: 14, paddingBottom: 10 },
+  // As high as the bar with "Deleted" that stood here, so the lines below stay in place.
+  refused: { minHeight: TOUCH_MIN + 18 },
   history: { padding: space.lg },
   historyDay: {
     paddingVertical: space.md,

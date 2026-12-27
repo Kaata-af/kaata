@@ -1,5 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useLocalSearchParams, usePreventRemove, useRouter } from "expo-router";
+import type { ScrollViewInstance, TextInputInstance } from "react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
@@ -14,21 +15,33 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { LoadingIndicator } from "../components/LoadingIndicator";
 import { Button } from "../components/Button";
+import { RecordActions, recordBarButton } from "../components/RecordActions";
+import { RecordQuestion } from "../components/RecordQuestion";
+import { FormField } from "../components/FormField";
 import { ScreenHeader } from "../components/SettingsScreen";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
 import { splitSearchQuery } from "../lib/contacts-merge";
-import { assignCustomerGroups } from "../lib/customer-groups";
+import { deleteGroupQuestion, groupErrorText } from "../lib/customer-group-words";
+import {
+  archiveCustomerGroup,
+  assignCustomerGroups,
+  saveCustomerGroup,
+  type CustomerGroup,
+} from "../lib/customer-groups";
 import { compareCustomerNames } from "../lib/customer-list";
 import { listAllPeopleForSearch } from "../lib/db";
+import { sayDeleted } from "../lib/deletions";
 import { getAccountIdSync, getActiveVaultIdSyncMaybe } from "../lib/db-tx";
 import { ltrIsolate } from "../lib/bidi";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
-import { RoleGateRejectionError } from "../lib/event-log";
+import { editText } from "../lib/edit-text";
 import { fonts } from "../lib/fonts";
 import { getLocale, t } from "../lib/i18n";
-import { searchContacts } from "../lib/search";
-import { icon, radius } from "../lib/tokens";
+import { useLastAnswer } from "../lib/last-answer";
+import type { RecordQuestion as Question } from "../lib/record-view";
+import { searchCustomerMatches } from "../lib/search";
+import { icon, radius, TOUCH_MIN } from "../lib/tokens";
 import type { PersonWithBalance } from "../lib/types";
 import { useCustomerGroups } from "../lib/use-customer-groups";
 import { useActiveVaultWriteCaps } from "../lib/use-vault-role";
@@ -37,6 +50,7 @@ import { useActiveVaultWriteCaps } from "../lib/use-vault-role";
 // customer's own picker changes one person at a time). Every role can look;
 // only owner/manager/editor tick. Ticks are saved on Done or on the way out,
 // like the customer's picker; a failed save lets the next Back discard.
+// It is also the page of the group itself, so it ends with Edit and Delete.
 export default function GroupMembersScreen() {
   const primary = usePrimary();
   const router = useRouter(),
@@ -49,8 +63,17 @@ export default function GroupMembersScreen() {
   const caps = useActiveVaultWriteCaps(vaultId);
   const inScope = viewAccount === getAccountIdSync() && vaultId === getActiveVaultIdSyncMaybe();
   const canManage = caps.resolved && caps.canManageGroups && inScope;
-  const group = state.groups.find((candidate) => candidate.id === params.groupId) ?? null;
-  const [people, setPeople] = useState<PersonWithBalance[] | null>(null);
+  // Once deleted, the page stays as it is until it has closed.
+  const [deleting, setDeleting] = useState<CustomerGroup | null>(null);
+  const group =
+    state.groups.find((candidate) => candidate.id === params.groupId) ?? deleting;
+  const [name, setName] = useState<string | null>(null);
+  const [question, setQuestion] = useState<Question | null>(null);
+  const [people, setPeople] = useLastAnswer<PersonWithBalance[] | null>(
+    "group-people",
+    vaultId ?? "",
+    null,
+  );
   const [loadFailed, setLoadFailed] = useState(false);
   const [query, setQuery] = useState("");
   // Desired membership per touched customer; untouched rows follow storage.
@@ -60,6 +83,8 @@ export default function GroupMembersScreen() {
   const [discardAllowed, setDiscardAllowed] = useState(false);
   const writing = useRef(false),
     mounted = useRef(true);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const nameRef = useRef<TextInputInstance>(null);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -94,17 +119,14 @@ export default function GroupMembersScreen() {
     (state.groupsByPerson[personId] ?? []).includes(params.groupId);
   const member = (personId: string) => desired.get(personId) ?? stored(personId);
   const pending = [...desired].filter(([personId, want]) => want !== stored(personId));
-  const changed = canManage && group != null && pending.length > 0;
+  const renamed = name !== null && group != null && name.trim() !== group.name;
+  const changed = canManage && group != null && (renamed || pending.length > 0);
   const memberCount = (people ?? []).filter((person) => member(person.id)).length;
 
   const rows = useMemo(() => {
     const all = people ?? [];
     const searched = query.trim()
-      ? (() => {
-          const q = splitSearchQuery(query);
-          const ids = new Set(searchContacts(q.first, q.last, q.phoneDigits, all).map((p) => p.id));
-          return all.filter((person) => ids.has(person.id));
-        })()
+      ? searchCustomerMatches(splitSearchQuery(query), all).people
       : all;
     // Members first by what is SAVED, so a row never jumps when it is ticked.
     const visible = canManage ? searched : searched.filter((person) => stored(person.id));
@@ -116,31 +138,18 @@ export default function GroupMembersScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [people, query, canManage, state.groupsByPerson, params.groupId, locale]);
 
-  async function save(leave: () => void = () => router.back()) {
+  // One write at a time. What fails stays on the page, with the reason.
+  async function write(work: (vault: string, still: () => boolean) => Promise<void>) {
     if (!vaultId || !group || !canManage || writing.current) return;
     writing.current = true;
     setBusy(true);
     setError(null);
     const account = getAccountIdSync();
     try {
-      for (const [personId, want] of pending) {
-        const ids = state.groupsByPerson[personId] ?? [];
-        await assignCustomerGroups(
-          vaultId,
-          personId,
-          want ? [...ids, params.groupId] : ids.filter((id) => id !== params.groupId),
-        );
-      }
-      if (current() && getAccountIdSync() === account) {
-        setDiscardAllowed(true);
-        disablePrevention();
-        leave();
-      }
+      await work(vaultId, () => current() && getAccountIdSync() === account);
     } catch (e) {
       if (current()) {
-        setError(
-          e instanceof RoleGateRejectionError ? t("entry.roleDenied") : t("entry.saveFailed"),
-        );
+        setError(groupErrorText(e));
         setDiscardAllowed(true);
       }
     } finally {
@@ -148,6 +157,61 @@ export default function GroupMembersScreen() {
       if (mounted.current) setBusy(false);
     }
   }
+  const leave = (go: () => void) => {
+    setDiscardAllowed(true);
+    disablePrevention();
+    go();
+  };
+  const save = (go: () => void = () => router.back()) =>
+    write(async (vault, still) => {
+      if (renamed && name !== null) await saveCustomerGroup(vault, params.groupId, name);
+      for (const [personId, want] of pending) {
+        const ids = state.groupsByPerson[personId] ?? [];
+        await assignCustomerGroups(
+          vault,
+          personId,
+          want ? [...ids, params.groupId] : ids.filter((id) => id !== params.groupId),
+        );
+      }
+      if (still()) leave(go);
+    });
+  const rename = () => {
+    if (!renamed) return closeName();
+    void write(async (vault, still) => {
+      await saveCustomerGroup(vault, params.groupId, name!);
+      if (!still()) return;
+      await state.refresh();
+      if (still()) setName(null);
+    });
+  };
+  const closeName = () => {
+    setName(null);
+    setError(null);
+  };
+  const remove = () => {
+    const target = group;
+    setQuestion(null);
+    void write(async (vault, still) => {
+      setDeleting(target);
+      try {
+        await archiveCustomerGroup(vault, params.groupId);
+      } catch (e) {
+        if (mounted.current) setDeleting(null);
+        throw e;
+      }
+      sayDeleted({ text: editText("groupDeleted") });
+      // Who was ticked doesn't matter any more.
+      if (still()) leave(() => router.back());
+    });
+  };
+  // The field has its place now: it comes into view and takes the keyboard once.
+  const revealed = useRef(false);
+  const reveal = () => {
+    if (revealed.current) return;
+    revealed.current = true;
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+    nameRef.current?.focus();
+  };
   const disablePrevention = usePreventRemove(changed && !discardAllowed, ({ repeat }) => {
     if (writing.current) return;
     void save(repeat);
@@ -169,6 +233,7 @@ export default function GroupMembersScreen() {
         enabled={Platform.OS === "android"}
       >
         <ScrollView
+          ref={scrollRef}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           automaticallyAdjustKeyboardInsets
@@ -182,9 +247,43 @@ export default function GroupMembersScreen() {
             <Text style={[styles.hint, textDir(isRTL)]}>{t("groups.members.missing")}</Text>
           ) : (
             <>
-              <Text style={[styles.hint, textDir(isRTL)]}>
-                {canManage ? t("groups.members.help") : t("groups.members.viewHelp")}
-              </Text>
+              {canManage && name !== null ? (
+                <View style={styles.editor} onLayout={reveal}>
+                  <FormField
+                    ref={nameRef}
+                    label={t("groups.name")}
+                    value={name}
+                    error={error}
+                    editable={!busy}
+                    maxLength={80}
+                    returnKeyType="done"
+                    onSubmitEditing={rename}
+                    onChangeText={(value) => {
+                      setName(value);
+                      setError(null);
+                      setDiscardAllowed(false);
+                    }}
+                  />
+                  <View style={[styles.editorActions, rowDir(isRTL)]}>
+                    <View style={styles.half}>
+                      <Button
+                        label={editText("close")}
+                        variant="secondary"
+                        disabled={busy}
+                        fullWidth
+                        onPress={closeName}
+                      />
+                    </View>
+                    <View style={styles.half}>
+                      <Button label={editText("save")} loading={busy} fullWidth onPress={rename} />
+                    </View>
+                  </View>
+                </View>
+              ) : (
+                <Text style={[styles.hint, textDir(isRTL)]}>
+                  {canManage ? t("groups.members.help") : t("groups.members.viewHelp")}
+                </Text>
+              )}
               <Text style={[styles.count, textDir(isRTL)]}>
                 {t(memberCount === 1 ? "groups.memberCountOne" : "groups.memberCount", {
                   count: memberCount,
@@ -253,14 +352,16 @@ export default function GroupMembersScreen() {
                   );
                 })
               )}
-              {inScope && error ? (
-                <Text style={[styles.error, textDir(isRTL)]}>{error}</Text>
-              ) : null}
             </>
           )}
         </ScrollView>
-        {canManage && group ? (
+        {canManage && group && name === null ? (
           <View style={styles.footer}>
+            {error ? (
+              <Text accessibilityRole="alert" style={[styles.error, textDir(isRTL)]}>
+                {error}
+              </Text>
+            ) : null}
             <Button
               label={t("common.done")}
               onPress={() => void save()}
@@ -271,6 +372,40 @@ export default function GroupMembersScreen() {
           </View>
         ) : null}
       </KeyboardAvoidingView>
+      {/* Under the part that moves up for the keyboard, so the keyboard covers it
+          while somebody searches. */}
+      {inScope && group && name === null ? (
+        <View style={[styles.bar, !canManage && styles.barAlone]} testID="group-footer">
+          {canManage ? (
+            <RecordActions
+              place="inside"
+              testID="group-bar"
+              start={recordBarButton(
+                { action: "edit" },
+                () => {
+                  revealed.current = false;
+                  setError(null);
+                  setName(group.name);
+                },
+                { about: group.name, disabled: busy },
+              )}
+              end={recordBarButton(
+                { action: "delete" },
+                () => {
+                  setError(null);
+                  setQuestion(deleteGroupQuestion(group));
+                },
+                { about: group.name, busy: !!deleting, disabled: busy },
+              )}
+            />
+          ) : caps.resolved ? (
+            <Text style={[styles.hint, textDir(isRTL)]}>
+              {editText("whyView", { owner: editText("ownerWord") })}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+      <RecordQuestion question={question} onKeep={() => setQuestion(null)} onConfirm={remove} />
     </SafeAreaView>
   );
 }
@@ -307,7 +442,23 @@ const styles = StyleSheet.create({
   name: { fontFamily: fonts.sansRegular, fontSize: 15, color: colors.textDefault },
   phone: { fontFamily: fonts.monoRegular, fontSize: 12, color: colors.textSubtle, marginTop: 2 },
   error: { fontFamily: fonts.sansRegular, fontSize: 13, color: colors.danger },
+  editor: { gap: 12 },
+  editorActions: { gap: 12 },
+  half: { flex: 1, minWidth: 0 },
+  // Its place is kept while the role is still being read.
+  bar: {
+    minHeight: TOUCH_MIN + 10,
+    paddingHorizontal: 20,
+    paddingBottom: 10,
+    backgroundColor: colors.bgDefault,
+  },
+  barAlone: {
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.borderDefault,
+  },
   footer: {
+    gap: 8,
     paddingHorizontal: 20,
     paddingTop: 12,
     paddingBottom: 8,

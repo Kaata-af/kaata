@@ -25,12 +25,20 @@ import { EmptyState } from "../components/EmptyState";
 import { FormField, LTR_INPUT } from "../components/FormField";
 import { EntrySaveBar } from "../components/EntrySaveBar";
 import { AmountRate } from "../components/RateSuggestion";
+import { useFieldProblem } from "../components/useFieldProblem";
+import { useMoneyBack } from "../components/useMoneyBack";
 import { ScreenHeader } from "../components/SettingsScreen";
 import { useToast } from "../components/Toast";
 import { captureCurrentSession } from "../lib/auth";
 import { useCalendar } from "../lib/calendar";
+import { transferSides } from "../lib/from-to";
 import { colors } from "../lib/colors";
-import { getCurrentCurrencyCode, getEnabledCurrencies, hasCurrencyChoice } from "../lib/currency";
+import {
+  getCurrencyLabel,
+  getCurrentCurrencyCode,
+  getEnabledCurrencies,
+  hasCurrencyChoice,
+} from "../lib/currency";
 import { customerReference } from "../lib/customer-reference";
 import {
   getAccountIdSync,
@@ -51,6 +59,7 @@ import { isMetal } from "../lib/receipt-method";
 import { PHONE_SEARCH_MIN_DIGITS, searchContacts, searchPeople } from "../lib/search";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transferCopy } from "../lib/transfer-copy";
+import { readTransferFill, type FilledLeg, type TransferParams } from "../lib/transfer-fill";
 import {
   transferBalances,
   transferRate,
@@ -67,7 +76,7 @@ import {
 import { useActiveVaultWriteCaps } from "../lib/use-vault-role";
 
 type Side = "from" | "to";
-type Leg = { id: string; currency: string; text: string; currencyChosen?: boolean };
+type Leg = FilledLeg;
 type Book = { accounts: TransferAccount[]; currencies: string[] };
 type Review = {
   draft: TransferDraft;
@@ -100,14 +109,11 @@ export default function TransferScreen() {
 
 function CustomerTransfer() {
   const router = useRouter();
-  const params = useLocalSearchParams<{
-    from?: string;
-    to?: string;
-    returnTo?: string;
-    currency?: string;
-    convert?: string;
-  }>();
-  const conversion = !!params.convert;
+  const params = useLocalSearchParams<TransferParams>();
+  // Again after an undone transfer, or the other way round: filled in once, and
+  // from then on it is a draft like any other.
+  const [filled] = useState(() => readTransferFill(params));
+  const { conversion } = filled;
   const toast = useToast();
   const locale = getLocale(),
     copy = transferCopy[locale];
@@ -132,21 +138,14 @@ function CustomerTransfer() {
   const [book, setBook] = useState<Book | null>(null);
   const [failure, setFailure] = useState("");
   const [error, setError] = useState("");
+  const fields = useFieldProblem(error, setError);
   const [picker, setPicker] = useState<Side | null>(null);
   const [search, setSearch] = useState("");
-  const [from, setFrom] = useState<Leg>({
-    id: params.convert ?? params.from ?? "",
-    currency: "",
-    text: "",
-  });
-  const [to, setTo] = useState<Leg>({
-    id: params.convert ?? params.to ?? "",
-    currency: "",
-    text: "",
-  });
-  const [day, setDay] = useState(Date.now);
+  const [from, setFrom] = useState<Leg>(filled.from);
+  const [to, setTo] = useState<Leg>(filled.to);
+  const [day, setDay] = useState(() => filled.day ?? Date.now());
   const [calendarOpen, setCalendarOpen] = useState(false);
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState(filled.note);
   const [review, setReview] = useState<Review | null>(null);
 
   const current = useCallback(
@@ -219,6 +218,10 @@ function CustomerTransfer() {
     }, [load]),
   );
 
+  const { request, finish: leave, dialog } = useMoneyBack(
+    from.text !== filled.from.text || to.text !== filled.to.text || note !== filled.note,
+    busy,
+  );
   const back = useCallback(() => {
     if (writing.current) return;
     if (picker) setPicker(null);
@@ -226,9 +229,9 @@ function CustomerTransfer() {
       setReview(null);
       setError("");
     } else if (calendarOpen) setCalendarOpen(false);
-    else router.back();
-  }, [picker, review, calendarOpen, router]);
-  const finish = useCallback(() => {
+    else request(() => router.back());
+  }, [picker, review, calendarOpen, router, request]);
+  const finish = useCallback(() => leave(() => {
     if (
       params.returnTo &&
       (params.returnTo === params.from ||
@@ -237,7 +240,7 @@ function CustomerTransfer() {
     ) {
       router.dismissTo({ pathname: "/person/[id]", params: { id: params.returnTo } });
     } else router.back();
-  }, [params.from, params.to, params.convert, params.returnTo, router]);
+  }), [params.from, params.to, params.convert, params.returnTo, router, leave]);
   useFocusEffect(
     useCallback(() => {
       if (savedWhileAway.current) {
@@ -285,13 +288,14 @@ function CustomerTransfer() {
     if (!book || !vault || writing.current || !current()) return;
     Keyboard.dismiss();
     if (typingDate.current) return setError(t("person.date.typeFinish"));
-    if (!source || !destination) return setError(copy.shared);
+    if (!source) return fields.mark("from", from.id ? copy.shared : copy.chooseFrom);
+    if (!destination) return fields.mark("to", to.id ? copy.shared : copy.chooseTo);
     if (!conversion && source.id === destination.id) return setError(copy.sameCustomer);
-    if (!sent || !received) return setError(t("entry.invalidAmount"));
+    if (!sent || !received) return fields.mark(!sent ? "fromAmount" : "toAmount", t("entry.invalidAmount"));
     if (disabledCode) return setError(t("entry.currency.disabled"));
     if (note.trim().length > 420) return setError(copy.noteLimit);
     const sourceBalance = source.balances[from.currency] ?? 0;
-    if (conversion && (same || Math.abs(sourceBalance) < sent)) return setError(copy.convertAmount);
+    if (conversion && (same || Math.abs(sourceBalance) < sent)) return fields.mark("fromAmount", copy.convertAmount);
     const sourceIsPayment = conversion && sourceBalance > 0;
     const draft: TransferDraft = review?.draft ?? {
       locale,
@@ -369,7 +373,7 @@ function CustomerTransfer() {
 
   function balance(value: number, code: string) {
     if (value === 0) return copy.settled;
-    return `${value > 0 ? copy.theyOwe : copy.weOwe} ${ltrIsolate(`${value > 0 ? "+" : "−"}${formatAmount(value)} ${code}`)}`;
+    return `${value > 0 ? copy.theyOwe : copy.weOwe} ${ltrIsolate(`${value > 0 ? "+" : "−"}${formatAmount(value)} ${getCurrencyLabel(code)}`)}`;
   }
 
   function accountRow(side: Side, leg: Leg, customer?: TransferAccount) {
@@ -397,7 +401,8 @@ function CustomerTransfer() {
     const ink = outgoing ? colors.payText : colors.collectText;
     const reference = customer && customerReference(customer);
     return (
-      <View style={[s.account, !stackFields && row]}>
+      <View ref={fields.anchor(side)} style={[s.account, !stackFields && row,
+        !!fields.field(side).error && { borderWidth: 1, borderColor: colors.danger }]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={title}
@@ -459,7 +464,8 @@ function CustomerTransfer() {
           : copy.destinationAmount;
     return (
       <FormField
-        label={`${title} (${ltrIsolate(leg.currency)})`}
+        label={`${title} (${ltrIsolate(getCurrencyLabel(leg.currency))})`}
+        {...fields.field(side + "Amount")}
         testID={`transfer-${side}-amount`}
         keyboardType="decimal-pad"
         value={leg.text}
@@ -483,7 +489,7 @@ function CustomerTransfer() {
     const ink = outgoing ? colors.payText : colors.collectText;
     const before = customer.balances[code] ?? 0;
     return (
-      <MoneyPaper tone={outgoing ? "pay" : "collect"} name={code} style={s.card}>
+      <MoneyPaper key={side} tone={outgoing ? "pay" : "collect"} name={code} style={s.card}>
         <Text style={[s.title, dir]}>
           {data.draft.exchangeSource
             ? side === data.draft.exchangeSource
@@ -500,7 +506,8 @@ function CustomerTransfer() {
             color={ink}
           />
           <Text style={[s.title, dir, s.grow, { color: ink }]}>
-            {outgoing ? copy.gave : copy.received} {ltrIsolate(`${formatAmount(amount)} ${code}`)}
+            {outgoing ? copy.gave : copy.received}{" "}
+            {ltrIsolate(`${formatAmount(amount)} ${getCurrencyLabel(code)}`)}
           </Text>
         </View>
         <Text style={[s.body, dir]}>
@@ -550,13 +557,14 @@ function CustomerTransfer() {
       <Button
         label={stale ? copy.back : review ? copy.confirm : copy.review}
         loading={busy}
-        disabled={!stale && (!source || !destination || !sent || !received || !!disabledCode)}
+        disabled={!stale && (!!disabledCode || (!!from.id && !source) || (!!to.id && !destination))}
         onPress={stale ? back : submit}
       />
     </>
   );
   return (
     <SafeAreaView style={s.page}>
+      {dialog}
       <Stack.Screen options={{ gestureEnabled: !busy && !review && !picker }} />
       <ScreenHeader title={heading} isRTL={rtl} onBack={back} backDisabled={busy} />
       <KeyboardAvoidingView style={s.grow} behavior={Platform.OS === "ios" ? "padding" : "height"}>
@@ -657,13 +665,13 @@ function CustomerTransfer() {
           <>
             <ScrollView
               key={review ? "review" : "form"}
+              ref={fields.scroll}
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={s.form}
             >
               {review ? (
                 <>
-                  {reviewCard(review, review.draft.exchangeSource === "to" ? "to" : "from")}
-                  {reviewCard(review, review.draft.exchangeSource === "to" ? "from" : "to")}
+                  {transferSides(review.draft.exchangeSource).map((side) => reviewCard(review, side))}
                   {rate}
                   <Text style={[s.body, dir]}>
                     {copy.date} · {formatDate(review.draft.occurredAtMs)}

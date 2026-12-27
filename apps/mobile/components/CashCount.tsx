@@ -1,14 +1,17 @@
 import { useRef, useState } from "react";
 import { Keyboard, Platform, StyleSheet, Text, View, type TextInputInstance } from "react-native";
+import { deleteCountQuestion } from "../lib/book-questions";
 import type { CashDay } from "../lib/cash-book";
 import { cashCopy } from "../lib/cash-copy";
 import { parseCount, previewCount, sameCountBasis } from "../lib/cash-count";
 import { colors } from "../lib/colors";
 import { amountLabelWithCurrency } from "../lib/currency";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
+import { amountText } from "../lib/edit-text";
 import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { fromMinorUnits } from "../lib/money";
+import type { RecordQuestion as Question } from "../lib/record-view";
 import { space, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
 import { formatTransactionAmount, transactionTime } from "../lib/transaction-view";
@@ -18,6 +21,8 @@ import { FormField, LTR_INPUT } from "./FormField";
 import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { useDraftDismissal } from "./useDraftDismissal";
 import { ProtectedModal } from "./ProtectedModal";
+import { RecordActions, recordBarButton } from "./RecordActions";
+import { RecordQuestion } from "./RecordQuestion";
 import { ScreenHeader } from "./SettingsScreen";
 import { SheetSurface } from "./SheetSurface";
 import { useSheetMotionPreference } from "./SheetBackdrop";
@@ -70,13 +75,15 @@ const inputText = (n: number | null) => (n === null ? "" : String(fromMinorUnits
 
 export function CashCount({
   day,
-  currency,
+  currency: shown,
   save,
   close,
   warning,
   firstField,
 }: {
   day: CashDay;
+  /** The page can answer with another currency while the form is open: another phone
+   *  can switch off one that has no records yet. */
   currency: string;
   warning: boolean;
   firstField: "opening" | "counted";
@@ -87,9 +94,11 @@ export function CashCount({
   const rtl = useIsRTL(),
     dir = textDir(rtl);
   const [initial] = useState(day);
+  const [currency] = useState(shown);
   const [opening, setOpening] = useState(() => inputText(initial.explicitOpening));
   const [count, setCount] = useState(() => inputText(initial.counted));
-  const [error, setError] = useState(false);
+  const [error, setError] = useState("");
+  const [question, setQuestion] = useState<Question | null>(null);
   const [busy, setBusy] = useState(false);
   const writing = useRef(false);
   const openingInput = useRef<TextInputInstance>(null);
@@ -98,7 +107,7 @@ export function CashCount({
     actual = parseCount(count);
   const valid = start !== undefined && actual !== undefined;
   const unchanged = initial.explicitOpening === start && initial.counted === actual;
-  const stale = !sameCountBasis(initial, day);
+  const stale = !sameCountBasis(initial, day, currency, shown);
   const preview = valid ? previewCount(initial, start, actual) : null;
   const inferred = preview?.inferred;
   const reduced = useSheetMotionPreference();
@@ -107,17 +116,21 @@ export function CashCount({
     if (!writing.current) dismiss();
   };
 
-  async function submit() {
-    if (!valid || writing.current || stale || (unchanged && !initial.problem)) return;
+  async function write(opening: number | null, counted: number | null) {
+    if (writing.current) return;
     writing.current = true;
     Keyboard.dismiss();
     setBusy(true);
-    setError(false);
+    setError("");
     try {
-      await save(start, actual, initial);
+      await save(opening, counted, initial);
       close();
-    } catch {
-      setError(true);
+    } catch (failure) {
+      setError(
+        (failure as { code?: string } | null)?.code === "changed"
+          ? c.changed
+          : transactionCopy[getLocale()].saveFailed,
+      );
     } finally {
       writing.current = false;
       setBusy(false);
@@ -126,14 +139,16 @@ export function CashCount({
 
   const saveAction = {
     label: t("entry.save"),
-    onPress: submit,
+    onPress: () => {
+      if (valid && !stale && (!unchanged || initial.problem)) void write(start, actual);
+    },
     loading: busy,
     disabled: stale || !valid || (unchanged && !initial.problem),
   };
 
   return (
     <ProtectedModal
-      sheet={sheet}
+      sheet={question ? "locked" : sheet}
       visible
       animationType={reduced ? "none" : "slide"}
       onRequestClose={leave}
@@ -204,8 +219,29 @@ export function CashCount({
             {warning && <Text style={[s.hint, dir]}>{c.warning}</Text>}
             {(stale || error) && !busy && (
               <Text accessibilityLiveRegion="polite" style={[s.error, dir]}>
-                {stale ? c.changed : transactionCopy[getLocale()].saveFailed}
+                {stale ? c.changed : error}
               </Text>
+            )}
+            {initial.counted !== null && (
+              <View style={s.delete}>
+                <RecordActions
+                  testID="count-actions"
+                  place="form"
+                  end={recordBarButton(
+                    { action: "delete" },
+                    () => {
+                      if (initial.counted === null) return;
+                      Keyboard.dismiss();
+                      setQuestion(deleteCountQuestion(initial.counted, currency, initial.date));
+                    },
+                    {
+                      about: `${c.counted} ${amountText(initial.counted, currency)}`,
+                      // An opening that can't be read is said under its field.
+                      disabled: busy || stale || start === undefined,
+                    },
+                  )}
+                />
+              </View>
             )}
           </SheetScrollView>
           <EntrySaveBar>
@@ -214,6 +250,16 @@ export function CashCount({
         </SheetKeyboardAvoidingView>
         {dialog}
       </SheetSurface>
+      {/* Only the counted money goes. The opening cash stays as it stands in the form,
+          also when it was typed a moment ago. */}
+      <RecordQuestion
+        question={question}
+        onKeep={() => setQuestion(null)}
+        onConfirm={() => {
+          setQuestion(null);
+          if (start !== undefined && !stale) void write(start, null);
+        }}
+      />
     </ProtectedModal>
   );
 }
@@ -228,5 +274,6 @@ const s = StyleSheet.create({
   emphasis: { ...typography.labelBold, color: colors.textEmphasis, flexShrink: 1 },
   hint: { ...typography.bodySm, color: colors.textSubtle },
   error: { ...typography.body, color: colors.danger },
+  delete: { marginTop: space.md },
   group: { gap: space.sm, paddingVertical: space.md },
 });

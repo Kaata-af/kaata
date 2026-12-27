@@ -1,25 +1,32 @@
 import { useRef, useState } from "react";
 import { Keyboard, Platform, StyleSheet, Text, View } from "react-native";
+import { deleteExchangeQuestion } from "../lib/book-questions";
 import { useCalendar } from "../lib/calendar";
 import type { CashExchangeDraft, CashMovement } from "../lib/cash-book-model";
 import { cashCopy } from "../lib/cash-copy";
 import { colors } from "../lib/colors";
 import { amountLabelWithCurrency } from "../lib/currency";
+import { sayDeleted } from "../lib/deletions";
 import { textDir, useIsRTL } from "../lib/direction";
+import { amountText, editText } from "../lib/edit-text";
 import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { fromMinorUnits, parseAmountInput, toMinorUnits } from "../lib/money";
+import type { RecordQuestion as Question } from "../lib/record-view";
 import { space, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
 import { transactionDay, transactionTime } from "../lib/transaction-view";
 import { Button } from "./Button";
 import { EntrySaveBar } from "./EntrySaveBar";
 import { CalendarDayPicker } from "./CalendarDayPicker";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { CurrencySelector } from "./CurrencySelector";
 import { FormField, LTR_INPUT } from "./FormField";
 import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
 import { ProtectedModal } from "./ProtectedModal";
 import { AmountRate } from "./RateSuggestion";
+import { RecordActions, recordBarButton } from "./RecordActions";
+import { RecordQuestion } from "./RecordQuestion";
 import { ScreenHeader } from "./SettingsScreen";
 import { useSheetMotionPreference } from "./SheetBackdrop";
 import { SheetSurface } from "./SheetSurface";
@@ -30,6 +37,7 @@ export function CashExchangeEditor({
   currency,
   currencies,
   original,
+  canCreate = true,
   save,
   voidExchange,
   discard,
@@ -39,6 +47,8 @@ export function CashExchangeEditor({
   currency: string;
   currencies: string[];
   original?: CashMovement;
+  /** May add to the cash book. Only for the sentence that says what this person can't do. */
+  canCreate?: boolean;
   save: (draft: CashExchangeDraft) => Promise<void>;
   voidExchange: () => Promise<void>;
   discard: () => Promise<void>;
@@ -64,12 +74,18 @@ export function CashExchangeEditor({
   });
   const [draft, setDraft] = useState(start);
   const [calendarOpen, setCalendarOpen] = useState(false);
-  const [confirm, setConfirm] = useState<"void" | "discard" | null>(null);
+  const [question, setQuestion] = useState<Question | null>(null);
+  const [discarding, setDiscarding] = useState(false);
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
   const writing = useRef(false);
   const typingDate = useRef(false);
   const canEdit = !original || !!original.canEditExchange;
+  const saved = original?.exchange;
+  const why =
+    canEdit || original?.canVoidExchange
+      ? ""
+      : editText(canCreate ? "whyAdd" : "whyView", { owner: editText("ownerWord") });
   const dirty = draft !== start;
   const sent = parseAmountInput(draft.sent);
   const received = parseAmountInput(draft.received);
@@ -91,8 +107,13 @@ export function CashExchangeEditor({
     setBusy(true);
     setFailure("");
     try {
-      if (action === "void") await voidExchange();
-      else if (action === "discard") await discard();
+      if (action === "void") {
+        await voidExchange();
+        close();
+        sayDeleted({ text: editText("exchangeDeleted") });
+        return;
+      }
+      if (action === "discard") await discard();
       else if (sent !== null && received !== null) {
         await save({
           from_currency: draft.from,
@@ -107,30 +128,33 @@ export function CashExchangeEditor({
         return;
       }
       close();
-    } catch {
-      setFailure(tx.saveFailed);
+    } catch (failure) {
+      setFailure(
+        (failure as { code?: string } | null)?.code === "changed"
+          ? editText("changedSince")
+          : tx.saveFailed,
+      );
     } finally {
       setBusy(false);
       writing.current = false;
     }
   }
 
-  const editable = canEdit && !busy && !confirm;
+  const editable = canEdit && !busy;
   const choices = [...new Set([start.from, start.to, ...currencies])].filter(Boolean);
   const fromChoices = choices.filter((code) => code !== draft.to);
   const toChoices = choices.filter((code) => code !== draft.from);
-  const saveAction =
-    canEdit && !confirm
-      ? {
-          label: t("entry.save"),
-          onPress: () => void submit("save"),
-          loading: busy,
-          disabled: !valid || (!dirty && !original?.problem),
-        }
-      : undefined;
+  const saveAction = canEdit
+    ? {
+        label: t("entry.save"),
+        onPress: () => void submit("save"),
+        loading: busy,
+        disabled: !valid || (!dirty && !original?.problem),
+      }
+    : undefined;
   return (
     <ProtectedModal
-      sheet={dismissal.sheet}
+      sheet={question || discarding ? "locked" : dismissal.sheet}
       visible
       animationType={reduced ? "none" : "slide"}
       onRequestClose={dismissal.dismiss}
@@ -264,42 +288,35 @@ export function CashExchangeEditor({
                 {failure}
               </Text>
             )}
-            {confirm ? (
-              <View style={s.actions}>
-                <Text style={[s.hint, dir]}>
-                  {confirm === "void" ? c.exchangeVoidConfirm : tx.discardBody}
-                </Text>
-                <Button
-                  variant="danger"
-                  label={confirm === "void" ? c.exchangeVoid : t("credit.discard")}
-                  loading={busy}
-                  onPress={() => void submit(confirm)}
+            {original?.problem && (
+              <Button
+                variant="secondary"
+                disabled={busy}
+                label={t("credit.discard")}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setDiscarding(true);
+                }}
+              />
+            )}
+            {!!why && <Text style={[s.hint, dir]}>{why}</Text>}
+            {saved && original?.canVoidExchange && (
+              <View style={s.delete}>
+                <RecordActions
+                  testID="exchange-actions"
+                  place="form"
+                  end={recordBarButton(
+                    { action: "delete" },
+                    () => {
+                      Keyboard.dismiss();
+                      setQuestion(deleteExchangeQuestion(saved));
+                    },
+                    {
+                      about: `${c.exchange} ${amountText(saved.from_minor, saved.from_currency)}`,
+                      disabled: busy,
+                    },
+                  )}
                 />
-                <Button
-                  variant="secondary"
-                  label={t("common.cancel")}
-                  disabled={busy}
-                  onPress={() => setConfirm(null)}
-                />
-              </View>
-            ) : (
-              <View style={s.actions}>
-                {original?.canVoidExchange && (
-                  <Button
-                    variant="secondary"
-                    disabled={busy}
-                    label={c.exchangeVoid}
-                    onPress={() => setConfirm("void")}
-                  />
-                )}
-                {original?.problem && (
-                  <Button
-                    variant="secondary"
-                    disabled={busy}
-                    label={t("credit.discard")}
-                    onPress={() => setConfirm("discard")}
-                  />
-                )}
               </View>
             )}
           </SheetScrollView>
@@ -311,6 +328,26 @@ export function CashExchangeEditor({
         </SheetKeyboardAvoidingView>
         {dismissal.dialog}
       </SheetSurface>
+      <ConfirmDialog
+        visible={discarding}
+        destructive
+        title={tx.discardTitle}
+        description={tx.discardBody}
+        confirmLabel={t("credit.discard")}
+        onCancel={() => setDiscarding(false)}
+        onConfirm={() => {
+          setDiscarding(false);
+          void submit("discard");
+        }}
+      />
+      <RecordQuestion
+        question={question}
+        onKeep={() => setQuestion(null)}
+        onConfirm={() => {
+          setQuestion(null);
+          void submit("void");
+        }}
+      />
     </ProtectedModal>
   );
 }
@@ -318,7 +355,7 @@ export function CashExchangeEditor({
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.bgDefault },
   form: { padding: space.lg, gap: space.md },
-  actions: { gap: space.sm, paddingVertical: space.md },
+  delete: { marginTop: space.sm },
   hint: { ...typography.bodySm, color: colors.textSubtle },
   error: { ...typography.body, color: colors.danger },
 });

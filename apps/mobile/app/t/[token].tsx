@@ -677,8 +677,8 @@ export default function TabJoinScreen() {
             : // ISO codes are Latin tokens dropped into Dari prose: isolate each
               // one or the bidi algorithm runs it into the punctuation beside it.
               t("tab.join.currencyMismatch", {
-                kaata: bidiIsolate(err.vaultCurrency),
-                tab: bidiIsolate(err.tabCurrency),
+                kaata: bidiIsolate(getCurrencyLabel(err.vaultCurrency)),
+                tab: bidiIsolate(getCurrencyLabel(err.tabCurrency)),
               }),
         );
       } else if (err instanceof TabSameKaataError) {
@@ -757,7 +757,10 @@ export default function TabJoinScreen() {
       factsRef.current = patched;
       setFacts(patched);
       setSwitchedNote(
-        t("tab.join.switched", { name: vault.name, currency: bidiIsolate(tab.currency) }),
+        t("tab.join.switched", {
+          name: vault.name,
+          currency: bidiIsolate(getCurrencyLabel(tab.currency)),
+        }),
       );
       setVaultId(vault.id);
       void loadFacts();
@@ -957,7 +960,7 @@ export default function TabJoinScreen() {
   // with what a switch would do to it, or why it cannot be switched.
   function renderCurrencyPlan(p: CurrencyPlan) {
     if (!tab || !facts) return null;
-    const tabCode = bidiIsolate(tab.currency);
+    const tabCode = bidiIsolate(getCurrencyLabel(tab.currency));
     const active = getActiveVaultIdSyncMaybe();
     const mine = facts.find((v) => v.id === active) ?? facts[0] ?? null;
     const only = p.primary === "switch" ? p.switchable[0].vault : null;
@@ -968,7 +971,7 @@ export default function TabJoinScreen() {
       <View>
         <Text style={[styles.body, textDir(isRTL)]}>
           {mine
-            ? t("tab.join.currencyIntro", { kaata: bidiIsolate(mine.currency), tab: tabCode })
+            ? t("tab.join.currencyIntro", { kaata: bidiIsolate(getCurrencyLabel(mine.currency)), tab: tabCode })
             : t("tab.join.noCurrencyKaata", { currency: tabCode })}
         </Text>
         <View style={{ height: 20 }} />
@@ -1014,7 +1017,9 @@ export default function TabJoinScreen() {
                         ? t("tab.join.switchRelabelHint", { currency: tabCode })
                         : t("tab.join.switchEmptyHint")
                       : lk?.reason === "open_tab"
-                        ? t("tab.join.lockedByTab", { currency: bidiIsolate(v.currency) })
+                        ? t("tab.join.lockedByTab", {
+                            currency: bidiIsolate(getCurrencyLabel(v.currency)),
+                          })
                         : t("tab.join.lockedByRole");
                     const inert = !sw || switching !== null;
                     return (
@@ -1048,7 +1053,9 @@ export default function TabJoinScreen() {
                             // a unit, and the arrow must keep pointing at
                             // the new currency.
                             <Text style={styles.rowTrailing}>
-                              {ltrIsolate(`${v.currency} → ${tab.currency}`)}
+                              {ltrIsolate(
+                                `${getCurrencyLabel(v.currency)} → ${getCurrencyLabel(tab.currency)}`,
+                              )}
                             </Text>
                           ) : (
                             <Ionicons
@@ -1574,18 +1581,22 @@ export default function TabJoinScreen() {
           confirmSwitch && tab
             ? t("tab.join.switchConfirmTitle", {
                 name: confirmSwitch.name,
-                currency: bidiIsolate(tab.currency),
+                currency: bidiIsolate(getCurrencyLabel(tab.currency)),
               })
             : ""
         }
         description={
-          tab ? t("tab.join.switchRelabelHint", { currency: bidiIsolate(tab.currency) }) : ""
+          tab
+            ? t("tab.join.switchRelabelHint", {
+                currency: bidiIsolate(getCurrencyLabel(tab.currency)),
+              })
+            : ""
         }
         confirmLabel={
           confirmSwitch && tab
             ? t("tab.join.switchCurrency", {
                 name: confirmSwitch.name,
-                currency: bidiIsolate(tab.currency),
+                currency: bidiIsolate(getCurrencyLabel(tab.currency)),
               })
             : ""
         }

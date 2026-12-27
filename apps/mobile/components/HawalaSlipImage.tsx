@@ -1,3 +1,4 @@
+import { fromTo } from "../lib/from-to";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Image, PixelRatio, Platform, StyleSheet, Text, View, type TextStyle } from "react-native";
 import { fonts } from "../lib/fonts";
@@ -212,8 +213,9 @@ export const HawalaSlipImage = forwardRef<HawalaSlipHandle, Props>(function Hawa
             </Text>
           </View>
         </View>
-        <Contact label="از طرف" person={s.sender} />
-        <Contact label="برای" person={s.recipient} />
+        {fromTo.map(({ party, receipt }) => (
+          <Contact key={party} label={receipt} person={s[party]} />
+        ))}
         <View style={styles.place}>
           <View style={styles.row}>
             {!!s.district && (

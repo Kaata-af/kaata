@@ -20,18 +20,18 @@ import { Button } from "../../components/Button";
 import { EntryCalculator } from "../../components/EntryCalculator";
 import { EntrySaveBar } from "../../components/EntrySaveBar";
 import { EntryDateField } from "../../components/EntryDateField";
+import { useMoneyBack } from "../../components/useMoneyBack";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { RecurringEditor, scheduleFromRecurringDraft, type RecurringDraft } from "../../components/RecurringEditor";
+import {
+  RecurringEditor,
+  scheduleFromRecurringDraft,
+  type RecurringDraft,
+} from "../../components/RecurringEditor";
 import { GoldFeatureButton } from "../../components/GoldFeatureButton";
 import { TallyCashParty } from "../../components/TallyCashParty";
 import { TallyPartyPicker } from "../../components/TallyPartyPicker";
 import { billBookCopy } from "../../lib/bill-book-copy";
-import {
-  BILL_REFERENCE_LIMIT,
-  extraCopy,
-  splitTallyNote,
-  withBillReference,
-} from "../../lib/tally-extras";
+import { BILL_REFERENCE_LIMIT, extraCopy, withBillReference } from "../../lib/tally-extras";
 import {
   confirmTallyTransfer,
   reviewTallyTransfer,
@@ -53,17 +53,14 @@ import { prepareTallyMedia, sharedAudience, type MediaDraft } from "../../lib/ta
 import { discardDraft } from "../../lib/tally-media-capture";
 import { CurrencySelector } from "../../components/CurrencySelector";
 import { AndroidKeyboardFrame } from "../../components/SearchKeyboardMotion";
+import { SignInHere } from "../../components/SignInHere";
+import { LineAboveSave } from "../../components/TallyFormParts";
 import { ScreenLoading } from "../../components/ScreenLoading";
 import { ScreenHeader } from "../../components/SettingsScreen";
 import { queuePendingToast, useToast } from "../../components/Toast";
 import { colors } from "../../lib/colors";
 import { entryEditorStyles } from "../../lib/entry-editor-styles";
-import {
-  applyForUnchangedLocalSession,
-  captureCurrentSession,
-  SessionChangedError,
-  type SessionSnapshot,
-} from "../../lib/auth";
+import { captureCurrentSession, SessionChangedError } from "../../lib/auth";
 import { getAccountIdSync, getActiveVaultIdSyncMaybe, getInstallIdSync } from "../../lib/db-tx";
 import {
   DEFAULT_CURRENCY,
@@ -72,25 +69,24 @@ import {
   hasCurrencyChoice,
   setCurrentCurrency,
 } from "../../lib/currency";
-import {
-  createEntryDetailed,
-  getActiveVaultArchivedState,
-  getPerson,
-  updateEntry,
-  SettledChapterError,
-  TabLinkedEntryError,
-  EntryEditChangedError,
-  EntryEditCurrencyDisabledError,
-} from "../../lib/db";
+import { createEntryDetailed, getActiveVaultArchivedState, getPerson } from "../../lib/db";
 import { getPersonEntryCurrency, getPersonEnabledCurrencies } from "../../lib/person-currency";
 import { ltrIsolate, rowDir, textDir, trackingSafe, useIsRTL } from "../../lib/direction";
 import { getEntryActionLabels, useEntryActionPreset } from "../../lib/entry-action-labels";
-import { EventSigningUnavailableError, RoleGateRejectionError } from "../../lib/event-log";
-import { EntryCurrencyBaselineRequiredError } from "../../lib/projection/errors";
+import { editText } from "../../lib/edit-text";
+import { saveErrorKey } from "../../lib/entry-save-errors";
 import { fonts, sansLineHeight } from "../../lib/fonts";
 import { getLocale, t } from "../../lib/i18n";
 import { onLedgerApplied } from "../../lib/ledger-events";
 import { parseAmountInput, toMinorUnits } from "../../lib/money";
+import {
+  currencyToBegin,
+  newTallyStart,
+  readNewTallyStart,
+  readTallyChoices,
+  rememberNewTally,
+  type TallyChoices,
+} from "../../lib/new-tally-start";
 import { recurringCopy } from "../../lib/recurring-copy";
 import { localRecurringDate } from "../../lib/recurring-schedule";
 import { getReducedMotion } from "../../lib/reduced-motion";
@@ -106,24 +102,15 @@ import {
 import { getTabLinkForPerson, listOpenTabLinksForPerson } from "../../lib/tabs/db";
 import { canWriteSharedTallies } from "../../lib/tabs/recording-mode";
 import type { TabLink } from "../../lib/tabs/types";
-import { creditWarning, creditWarningForEdit } from "../../lib/credit-limits";
+import { creditWarning } from "../../lib/credit-limits";
 import { noteSavedEntry } from "../../lib/recent-entry";
 import { noteReviewableTally } from "../../lib/store-review";
 import { addTallyNote, normalizeTallyNote, TALLY_NOTE_MAX_LENGTH } from "../../lib/tally-notes";
-import {
-  TabAuthUnavailableError,
-  TabApiError,
-  TabClosedError,
-  TabInputError,
-  TabPermissionError,
-} from "../../lib/tabs/errors";
+import { TabAuthUnavailableError } from "../../lib/tabs/errors";
+import { useSignedOut } from "../../lib/use-signed-out";
+import { useSlow } from "../../lib/use-slow";
 import { radius, TOUCH_MIN, typography } from "../../lib/tokens";
-import {
-  ENTRY_NOTE_MAX_LENGTH,
-  type Entry,
-  type EntryType,
-  type PersonWithBalance,
-} from "../../lib/types";
+import { ENTRY_NOTE_MAX_LENGTH, type EntryType, type PersonWithBalance } from "../../lib/types";
 
 // Loading branches need modal-safe edges too, so the header stays in place
 // when content arrives. The loaded iOS dock owns its bottom safe padding.
@@ -136,11 +123,15 @@ type ScreenScope = {
   installId: string;
 };
 type UIAttempt = ScreenScope & { focus: number };
+const keyOf = ({ vaultId, accountId, installId, personId, type }: ScreenScope) =>
+  JSON.stringify([vaultId, accountId, installId, personId, type]);
+const readOnlyKey = (link: TabLink | null | undefined) =>
+  link?.recording_mode === "notify_one_way" && link.role === "b"
+    ? "tab.recordingMode.oneWayReadOnly"
+    : "tab.recordingMode.unknown";
 
-export default function EntryFormScreen({
-  editingEntry,
-  editPersonId,
-}: { editingEntry?: Entry; editPersonId?: string } = {}) {
+/** A new tally. One that is there already opens in entry/[id]/edit. */
+export default function EntryFormScreen() {
   const router = useRouter();
   const gold = usePro();
   const locale = getLocale();
@@ -159,24 +150,47 @@ export default function EntryFormScreen({
     Math.min(Math.ceil(noteLineHeight * 6 + 26), Math.floor(windowHeight * 0.24)),
   );
   const toast = useToast();
-  const params = useLocalSearchParams<{ personId?: string; type?: string }>();
-  const personId = editPersonId ?? params.personId ?? "";
-  const type: EntryType = editingEntry?.type ?? (params.type === "payment" ? "payment" : "debt");
+  const params = useLocalSearchParams<{ personId?: string; type?: string; currency?: string }>();
+  const personId = params.personId ?? "";
+  const type: EntryType = params.type === "payment" ? "payment" : "debt";
+  const scope: ScreenScope = {
+    personId,
+    type,
+    vaultId: getActiveVaultIdSyncMaybe(),
+    accountId: getAccountIdSync(),
+    installId: getInstallIdSync(),
+  };
+  const scopeKey = keyOf(scope);
 
-  const [person, setPerson] = useState<PersonWithBalance | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [calculation, setCalculation] = useState(() =>
-    calculatorDraft(editingEntry ? String(editingEntry.amount_afn) : ""),
+  // Read ahead by the page before, or known from the last time: then the whole form,
+  // its keys too, stands on the first frame. It is empty only for another customer.
+  const [begun] = useState(() => {
+    const cached = newTallyStart(scope.vaultId, personId);
+    if (!cached) return null;
+    const start = params.currency && cached.currencies.includes(params.currency)
+      ? { ...cached, currency: currencyToBegin(params.currency, cached) }
+      : cached;
+    const writable =
+      Object.hasOwn(start.links, start.currency) &&
+      canWriteSharedTallies(start.links[start.currency]);
+    return { start, keys: writable ? { ...scope, focus: 1 } : null };
+  });
+  const [shown, setShown] = useState<{ key: string; person: PersonWithBalance | null } | null>(
+    begun && { key: scopeKey, person: begun.start.person },
   );
+  const shownKey = useRef(shown?.key ?? null);
+  const loading = shown?.key !== scopeKey;
+  const person = loading ? null : shown.person;
+  const slow = useSlow(loading);
+  const [calculation, setCalculation] = useState(() => calculatorDraft(""));
   const calculationRef = useRef(calculation);
   const calculationResult = evaluateCalculation(calculation.expression);
   const hasCalculationPreview =
     calculationResult.status === "valid" ||
     (calculationResult.status === "incomplete" && calculationResult.normalizedExpression === "");
   const amount = calculationResult.canApply ? calculationResult.amount : "";
-  const [initialNote] = useState(() => splitTallyNote(editingEntry?.note));
-  const [note, setNote] = useState(initialNote.text);
-  const [billNumber, setBillNumber] = useState(initialNote.bill);
+  const [note, setNote] = useState("");
+  const [billNumber, setBillNumber] = useState("");
   const [cashChoice, setCashChoice] = useState<boolean | null>(null);
   const [recurring, setRecurring] = useState<RecurringDraft | null>(null);
   const [party, setParty] = useState<TransferAccount | null>(null);
@@ -191,48 +205,47 @@ export default function EntryFormScreen({
     audience: "",
   });
   const [mediaBusy, setMediaBusy] = useState(false);
-  const [currency, setCurrency] = useState<string>(editingEntry?.currency ?? DEFAULT_CURRENCY);
-  const [enabledCurrencies, setEnabledCurrencies] = useState<readonly string[]>([]);
-  const currencyOptions =
-    editingEntry?.currency && !enabledCurrencies.includes(editingEntry.currency)
-      ? [...enabledCurrencies, editingEntry.currency]
-      : enabledCurrencies;
-  const showCurrency = hasCurrencyChoice(currency, currencyOptions);
+  const [currency, setCurrency] = useState<string>(begun?.start.currency ?? DEFAULT_CURRENCY);
+  const currencyRef = useRef(currency);
+  currencyRef.current = currency;
+  const currencyPicked = useRef(false);
+  const [enabledCurrencies, setEnabledCurrencies] = useState<readonly string[]>(
+    begun?.start.currencies ?? [],
+  );
+  const showCurrency = hasCurrencyChoice(currency, enabledCurrencies);
   const currencyLabel = getCurrencyLabel(currency);
   const amountLabel = t("entry.amount.labelTemplate", {
     code: isRTL ? ltrIsolate(currencyLabel) : currencyLabel,
   });
-  const enabledCurrencyRef = useRef<readonly string[]>([]);
+  const enabledCurrencyRef = useRef(enabledCurrencies);
+  const choicesRef = useRef<TallyChoices>(begun?.start ?? { currencies: [], links: {} });
   const enabledCurrencyRead = useRef(0);
-  const [currencyLinks, setCurrencyLinks] = useState<Record<string, TabLink | null>>({});
-  const currencyLinksRef = useRef<Record<string, TabLink | null>>({});
-  const [currencyLinksReady, setCurrencyLinksReady] = useState(false);
+  const [currencyLinks, setCurrencyLinks] = useState<Record<string, TabLink | null>>(
+    begun?.start.links ?? {},
+  );
   const currentCurrencyLink = currencyLinks[currency];
-  const editSourceLink = editingEntry?.currency ? currencyLinks[editingEntry.currency] : null;
-  const blockedCurrencyLink = !canWriteSharedTallies(currentCurrencyLink)
-    ? currentCurrencyLink
-    : !canWriteSharedTallies(editSourceLink)
-      ? editSourceLink
-      : null;
   const currencyWritable =
-    currencyLinksReady &&
-    Object.hasOwn(currencyLinks, currency) &&
-    canWriteSharedTallies(currentCurrencyLink) &&
-    canWriteSharedTallies(editSourceLink);
+    Object.hasOwn(currencyLinks, currency) && canWriteSharedTallies(currentCurrencyLink);
+  // A shared account takes nothing from a phone that lost its sign-in. In the own
+  // book nobody needs one.
+  const [lostSignIn, setLostSignIn] = useState(false);
+  const signedOut =
+    useSignedOut(!!currentCurrencyLink, currentCurrencyLink ?? null, "entry.create") ||
+    (lostSignIn && !!currentCurrencyLink);
+  const [signingIn, setSigningIn] = useState(false);
+  const draftScope = useRef(scopeKey);
   const currencyScope = useRef<string | null>(null);
   // Null keeps the usual save-time timestamp, even if this form stays open overnight.
-  const [entryTimestamp, setEntryTimestamp] = useState<number | null>(
-    editingEntry?.created_at ?? null,
-  );
+  const [entryTimestamp, setEntryTimestamp] = useState<number | null>(null);
   const [moreOptionsOpen, setMoreOptionsOpen] = useState(false);
   const moreOptionsRef = useRef(false);
   const revealOptions = useRef(false);
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const datePickerRef = useRef(false);
-  const [calculatorAttempt, setCalculatorAttempt] = useState<UIAttempt | null>(null);
-  const calculatorRef = useRef<UIAttempt | null>(null);
+  const [calculatorAttempt, setCalculatorAttempt] = useState<UIAttempt | null>(begun?.keys ?? null);
+  const calculatorRef = useRef(calculatorAttempt);
   const [calculatorHistory, setCalculatorHistory] = useState<CalculatorRecord[]>([]);
-  const activeField = useRef<"amount" | "note" | "bill" | null>(null);
+  const activeField = useRef<"amount" | "note" | "bill" | null>(begun?.keys ? "amount" : null);
   const amountSelectionIntent = useRef(false);
   const [nativeKeyboardOpen, setNativeKeyboardOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -251,15 +264,7 @@ export default function EntryFormScreen({
     }
     let alive = true;
     const timer = setTimeout(() => {
-      (editingEntry
-        ? creditWarningForEdit(
-            editingEntry.id,
-            parsed,
-            getActiveVaultIdSyncMaybe() ?? undefined,
-            currency,
-          )
-        : creditWarning(personId, type, parsed, getActiveVaultIdSyncMaybe() ?? undefined, currency)
-      )
+      creditWarning(personId, type, parsed, getActiveVaultIdSyncMaybe() ?? undefined, currency)
         .then((over) => {
           if (alive) setOverLimit(over);
         })
@@ -269,7 +274,7 @@ export default function EntryFormScreen({
       alive = false;
       clearTimeout(timer);
     };
-  }, [amount, personId, type, currency, editingEntry?.id]);
+  }, [amount, personId, type, currency]);
   const [saveError, setSaveError] = useState<string | null>(null);
   const saveErrorRef = useRef(saveError);
   const typingRepeat = useRef(false);
@@ -299,33 +304,19 @@ export default function EntryFormScreen({
   // synchronously before any await.
   const savingRef = useRef(false);
   const mounted = useRef(true);
-  const focused = useRef(false);
-  const focusGeneration = useRef(0);
-  const [focusVersion, setFocusVersion] = useState(0);
-  const scope: ScreenScope = {
-    personId,
-    type,
-    vaultId: getActiveVaultIdSyncMaybe(),
-    accountId: getAccountIdSync(),
-    installId: getInstallIdSync(),
-  };
+  // A page that has just opened is in front, and its first frame is measured before
+  // the focus event arrives.
+  const focused = useRef(true);
+  const opened = useRef(false);
+  const focusGeneration = useRef(1);
+  const [focusVersion, setFocusVersion] = useState(1);
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
-  const mediaKey = JSON.stringify([
-    scope.vaultId,
-    scope.accountId,
-    scope.installId,
-    personId,
-    type,
-  ]);
   const stock = useStockSelection({
-    scope: JSON.stringify([mediaKey, editingEntry?.id]),
+    scope: scopeKey,
     direction: type === "debt" ? "out" : "in",
     currency,
-    originalCurrency: editingEntry?.currency,
-    entryId: editingEntry?.id,
     saleToday:
-      !editingEntry &&
       type === "debt" &&
       (entryTimestamp === null || transactionDay(entryTimestamp) === transactionDay(Date.now())),
   });
@@ -333,27 +324,35 @@ export default function EntryFormScreen({
   const cashAccess = useTransactionAccess(scope.vaultId);
   const allowCash = cashAccess === true && !isMetal(currency) && !hasProducts;
   const cash = allowCash && !party && cashChoice === true;
-  const allowParty = !currentCurrencyLink && !editingEntry;
-  const drafts = media.key === mediaKey ? media.drafts : [];
-  const canRepeat = !editingEntry && !isMetal(currency) && !party && !hasProducts &&
-    !drafts.length && !billNumber.trim() && cashChoice === null;
+  const allowParty = !currentCurrencyLink;
+  const drafts = media.key === scopeKey ? media.drafts : [];
+  const canRepeat =
+    !isMetal(currency) &&
+    !party &&
+    !hasProducts &&
+    !drafts.length &&
+    !billNumber.trim() &&
+    cashChoice === null;
   const hasEvidence = drafts.length > 0 || hasProducts;
+  const exit = useMoneyBack(
+    !!(calculation.expression || note || billNumber || recurring || party || hasEvidence || stock.dirty),
+    busy || mediaBusy,
+  );
   const draftsRef = useRef(media);
   draftsRef.current = media;
   useEffect(
     () => () => {
       const remaining = draftsRef.current;
-      if (remaining.key === mediaKey) for (const file of remaining.drafts) discardDraft(file.uri);
+      if (remaining.key === scopeKey) for (const file of remaining.drafts) discardDraft(file.uri);
     },
-    [mediaKey],
+    [scopeKey],
   );
   const audienceChanged =
     drafts.length > 0 && media.audience !== sharedAudience(currentCurrencyLink);
   // Note-only records have no financial entry id. Never silently drop a file.
-  const canSaveNote =
-    !editingEntry && !recurring && !drafts.length && !hasProducts && !party && !billNumber.trim();
+  const canSaveNote = !recurring && !drafts.length && !hasProducts && !party && !billNumber.trim();
   const noteOnly = canSaveNote && calculation.expression.trim() === "" && note.trim() !== "";
-  const combinedNote = withBillReference(note, billNumber, initialNote.prefix ?? details.prefix);
+  const combinedNote = withBillReference(note, billNumber, details.prefix);
   const noteTooLong =
     (combinedNote?.length ?? 0) > (party ? 420 : ENTRY_NOTE_MAX_LENGTH) &&
     (!!billNumber.trim() || !!party);
@@ -369,27 +368,12 @@ export default function EntryFormScreen({
   async function refreshEnabledCurrencies(attempt: UIAttempt) {
     if (!attempt.vaultId) return;
     const read = ++enabledCurrencyRead.current;
-    const codes = await getPersonEnabledCurrencies(attempt.vaultId, attempt.personId);
+    const choices = await readTallyChoices(attempt.vaultId, attempt.personId);
     if (!isCurrent(attempt) || read !== enabledCurrencyRead.current) return;
-    const linkCodes = [
-      ...new Set([...codes, ...(editingEntry?.currency ? [editingEntry.currency] : [])]),
-    ];
-    const openLinks = await listOpenTabLinksForPerson(attempt.personId);
-    const byCurrency = new Map<string, TabLink>();
-    for (const link of openLinks)
-      if (!byCurrency.has(link.currency)) byCurrency.set(link.currency, link);
-    const groupContract = openLinks.find((link) => link.group_id);
-    // Missing currencies inherit only the account's write permission. Saving
-    // still resolves or creates their own currency-specific shared link.
-    const links = Object.fromEntries(
-      linkCodes.map((code) => [code, byCurrency.get(code) ?? groupContract ?? null]),
-    );
-    if (!isCurrent(attempt) || read !== enabledCurrencyRead.current) return;
-    enabledCurrencyRef.current = codes;
-    setEnabledCurrencies(codes);
-    currencyLinksRef.current = links;
-    setCurrencyLinks(links);
-    setCurrencyLinksReady(true);
+    choicesRef.current = choices;
+    enabledCurrencyRef.current = choices.currencies;
+    setEnabledCurrencies(choices.currencies);
+    setCurrencyLinks(choices.links);
   }
   useEffect(() => {
     mounted.current = true;
@@ -551,25 +535,41 @@ export default function EntryFormScreen({
         androidKeyboardLayout.current = null;
         nativeKeyboardReady.current = false;
       }
-      const focus = ++focusGeneration.current;
+      // The first frame already stands as it should. Coming back leaves what was
+      // typed and shows it at once, with the keys closed as they were left.
+      if (opened.current) {
+        focusGeneration.current++;
+        setBusy(savingRef.current);
+        saveErrorField.current = null;
+        setSaveError(null);
+        calculatorRef.current = null;
+        activeField.current = null;
+        amountSelectionIntent.current = false;
+        setCalculatorAttempt(null);
+        setCalculatorHistory([]);
+        moreOptionsRef.current = false;
+        revealOptions.current = false;
+        setMoreOptionsOpen(false);
+        datePickerRef.current = false;
+        setDatePickerOpen(false);
+      }
+      opened.current = true;
+      const focus = focusGeneration.current;
       const attempt = { ...scopeRef.current, focus };
+      const key = keyOf(attempt);
       setFocusVersion(focus);
-      setBusy(savingRef.current);
-      setLoading(true);
-      setPerson(null);
-      setCurrencyLinksReady(false);
-      saveErrorField.current = null;
-      setSaveError(null);
-      calculatorRef.current = null;
-      activeField.current = null;
-      amountSelectionIntent.current = false;
-      setCalculatorAttempt(null);
-      setCalculatorHistory([]);
-      moreOptionsRef.current = false;
-      revealOptions.current = false;
-      setMoreOptionsOpen(false);
-      datePickerRef.current = false;
-      setDatePickerOpen(false);
+      if (draftScope.current !== key) {
+        // Another customer, kaata or account: a new tally.
+        draftScope.current = key;
+        currencyScope.current = null;
+        currencyPicked.current = false;
+        setLostSignIn(false);
+        setSigningIn(false);
+        setEntryTimestamp(null);
+        setBillNumber("");
+        setCashChoice(null);
+        setParty(null);
+      }
       const unsubscribe = onLedgerApplied((vaultId) => {
         if (vaultId === attempt.vaultId && isCurrent(attempt))
           void refreshEnabledCurrencies(attempt).catch(() => {});
@@ -580,56 +580,67 @@ export default function EntryFormScreen({
           if (!isCurrent(attempt)) return;
           if (guard.state === "none") {
             toast.push(t("entry.noActiveVault"), "error");
-            router.replace("/");
+            exit.finish(() => router.replace("/"));
             return;
           }
           if (guard.state === "archived") {
             toast.push(t("entry.vaultArchived"), "error");
-            router.replace("/vault/archived");
+            exit.finish(() => router.replace("/vault/archived"));
             return;
           }
           if (!attempt.personId) {
-            setLoading(false);
+            setShown({ key, person: null });
             return;
           }
-          const currencyKey = JSON.stringify([
-            attempt.vaultId,
-            attempt.accountId,
-            attempt.installId,
-            attempt.personId,
-            attempt.type,
+          // The usual currency is asked for once per tally. What the user chooses
+          // after that stays.
+          const [usual] = await Promise.all([
+            attempt.vaultId && currencyScope.current !== key
+              ? getPersonEntryCurrency(attempt.vaultId, attempt.personId)
+              : null,
+            refreshEnabledCurrencies(attempt),
           ]);
-          if (attempt.vaultId && currencyScope.current !== currencyKey) {
-            setEntryTimestamp(editingEntry?.created_at ?? null);
-            setBillNumber(initialNote.bill);
-            setCashChoice(null);
-            setParty(null);
-            const [defaultCurrency] = await Promise.all([
-              editingEntry
-                ? Promise.resolve(editingEntry.currency ?? DEFAULT_CURRENCY)
-                : getPersonEntryCurrency(attempt.vaultId, attempt.personId),
-              refreshEnabledCurrencies(attempt),
-            ]);
-            if (!isCurrent(attempt)) return;
-            const suggestedCurrency =
-              !editingEntry && !canWriteSharedTallies(currencyLinksRef.current[defaultCurrency])
-                ? enabledCurrencyRef.current.find((code) =>
-                    canWriteSharedTallies(currencyLinksRef.current[code]),
-                  )
-                : undefined;
-            setCurrency(suggestedCurrency ?? defaultCurrency);
-            currencyScope.current = currencyKey;
-          } else await refreshEnabledCurrencies(attempt);
+          if (!isCurrent(attempt)) return;
           const p = await getPerson(attempt.personId);
           if (!isCurrent(attempt)) return;
-          setPerson(p);
-          setLoading(false);
+          const choices = choicesRef.current;
+          let code = currencyRef.current;
+          if (usual !== null) {
+            currencyScope.current = key;
+            const preferred = params.currency && choices.currencies.includes(params.currency)
+              ? params.currency
+              : usual;
+            const begin = currencyToBegin(preferred, choices);
+            // The form may have stood there from the first frame. An amount typed
+            // since then keeps the currency it was typed in.
+            const inUse =
+              shownKey.current === key &&
+              (currencyPicked.current || calculationRef.current.expression !== "") &&
+              choices.currencies.includes(code);
+            if (!inUse) code = begin;
+            if (p && attempt.vaultId)
+              rememberNewTally(attempt.vaultId, { ...choices, person: p, currency: begin });
+          }
+          setCurrency(code);
+          if (
+            shownKey.current !== key &&
+            p &&
+            Object.hasOwn(choices.links, code) &&
+            canWriteSharedTallies(choices.links[code])
+          ) {
+            // The keys come with the form, not after it.
+            calculatorRef.current = attempt;
+            activeField.current = "amount";
+            setCalculatorAttempt(attempt);
+          }
+          shownKey.current = key;
+          setShown({ key, person: p });
         } catch (err) {
-          // A rejected SQLite read must not leave a permanent spinner with no
-          // back affordance on this modal — clear loading so the screen renders.
+          // A rejected SQLite read must not leave an empty page for ever. What
+          // already stands stays.
           if (!isCurrent(attempt)) return;
           console.warn("[entry/new] load failed", err);
-          setLoading(false);
+          if (shownKey.current !== key) setShown({ key, person: null });
         }
       })();
       return () => {
@@ -657,15 +668,14 @@ export default function EntryFormScreen({
     }, [personId, type, scope.vaultId, scope.accountId, scope.installId]),
   );
 
-  // Reliable keyboard pop-up on Android — autoFocus on a modally-presented
-  // screen fires before the slide-in finishes and the soft keyboard never
-  // opens. Defer past the animation; see entry/[id]/edit for the pattern.
+  // The app's own keys are there from the first frame. Only the cursor comes after
+  // the page has slid in: a native field that takes the focus earlier loses it again.
   useEffect(() => {
-    if (loading || !person || !currencyWritable) return;
+    if (loading || !calculatorRef.current) return;
     const attempt = { ...scopeRef.current, focus: focusGeneration.current };
     const focusTimer = setTimeout(() => {
       if (initialFocusTimer.current === focusTimer) initialFocusTimer.current = null;
-      if (isCurrent(attempt) && activeField.current === null && !datePickerRef.current)
+      if (isCurrent(attempt) && calculatorRef.current && activeField.current === "amount")
         amountRef.current?.focus();
     }, 280);
     initialFocusTimer.current = focusTimer;
@@ -673,7 +683,7 @@ export default function EntryFormScreen({
       clearTimeout(focusTimer);
       if (initialFocusTimer.current === focusTimer) initialFocusTimer.current = null;
     };
-  }, [loading, person, focusVersion, currencyWritable]);
+  }, [loading, focusVersion]);
 
   async function onSave(confirmation?: TallyReview) {
     const attempt = { ...scope, focus: focusGeneration.current };
@@ -704,6 +714,7 @@ export default function EntryFormScreen({
     const parsedAmount = result.canApply ? parseAmountInput(result.amount) : null;
     const noteOnly = canSaveNote && expression.trim() === "" && note.trim() !== "";
     if (parsedAmount === null && !noteOnly) {
+      scrollRef.current?.scrollTo({ y: 0, animated: false });
       setAmountError(t("entry.invalidAmount"));
       return;
     }
@@ -713,50 +724,48 @@ export default function EntryFormScreen({
     setBusy(true);
     saveErrorField.current = null;
     setSaveError(null);
-    let session: SessionSnapshot | null = null;
-    const present = async (work: () => void) => {
-      if (!isCurrent(attempt)) return;
-      if (session) {
-        await applyForUnchangedLocalSession(session, async () => {
-          if (isCurrent(attempt)) work();
-        });
-      } else work();
+    // The same customer, kaata and account on this page. Signing in again while it is
+    // being saved takes nothing back: what was written is said, or it would be
+    // written twice.
+    const present = (work: () => void) => {
+      if (isCurrent(attempt)) work();
     };
     try {
-      session = await captureCurrentSession();
+      const session = await captureCurrentSession();
       const vaultId = attempt.vaultId;
-      if (!vaultId || !isCurrent(attempt) || session.accountId !== attempt.accountId) return;
+      if (!vaultId || !isCurrent(attempt)) return;
+      if (session.accountId !== attempt.accountId) throw new SessionChangedError();
       // Re-check at save time: the user may have sat on this screen long
       // enough for a mesh-sourced archive event to land. Cheaper than
       // hand-rolling a subscription and good enough for a defensive guard.
       const guard = await getActiveVaultArchivedState();
       if (!isCurrent(attempt)) return;
       if (guard.state === "none") {
-        await present(() => {
+        present(() => {
           toast.push(t("entry.noActiveVault"), "error");
-          router.replace("/");
+          exit.finish(() => router.replace("/"));
         });
         return;
       }
       if (guard.state === "archived") {
-        await present(() => {
+        present(() => {
           toast.push(t("entry.vaultArchived"), "error");
-          router.replace("/vault/archived");
+          exit.finish(() => router.replace("/vault/archived"));
         });
         return;
       }
       if (parsedAmount === null) {
         const text = normalizeTallyNote(note);
         if (text === null) {
-          await present(() =>
+          present(() =>
             setSaveError(t("tallyNotes.invalidText", { count: TALLY_NOTE_MAX_LENGTH })),
           );
           return;
         }
         await addTallyNote(vaultId, attempt.personId, text, undefined, session);
-        await present(() => {
+        present(() => {
           toast.push(t("customerNote.saved"), "success");
-          router.back();
+          exit.finish(() => router.back());
         });
         return;
       }
@@ -764,39 +773,17 @@ export default function EntryFormScreen({
       if (!isCurrent(attempt)) return;
       enabledCurrencyRef.current = enabled;
       setEnabledCurrencies(enabled);
-      if (!enabled.includes(currency) && currency !== editingEntry?.currency) {
+      if (!enabled.includes(currency)) {
         setSaveError(t("entry.currency.disabled"));
         return;
       }
       const link = await getTabLinkForPerson(attempt.personId, currency);
       if (!isCurrent(attempt)) return;
-      const sourceLink =
-        editingEntry?.currency && editingEntry.currency !== currency
-          ? await getTabLinkForPerson(attempt.personId, editingEntry.currency)
-          : link;
+      const account =
+        link ?? (await listOpenTabLinksForPerson(attempt.personId)).find((other) => other.group_id);
       if (!isCurrent(attempt)) return;
-      const groupContract =
-        !link || !sourceLink
-          ? (await listOpenTabLinksForPerson(attempt.personId)).find(
-              (candidate) => candidate.group_id,
-            )
-          : null;
-      if (!isCurrent(attempt)) return;
-      const currencyPermission = link ?? groupContract;
-      const sourcePermission = sourceLink ?? groupContract;
-      const blockedLink = !canWriteSharedTallies(currencyPermission)
-        ? currencyPermission
-        : !canWriteSharedTallies(sourcePermission)
-          ? sourcePermission
-          : null;
-      if (blockedLink) {
-        setSaveError(
-          t(
-            blockedLink.recording_mode === "notify_one_way" && blockedLink.role === "b"
-              ? "tab.recordingMode.oneWayReadOnly"
-              : "tab.recordingMode.unknown",
-          ),
-        );
+      if (!canWriteSharedTallies(account)) {
+        setSaveError(t(readOnlyKey(account)));
         return;
       }
       if (recurring) {
@@ -811,42 +798,32 @@ export default function EntryFormScreen({
         }
         const { saveRecurringPlan } = await import("../../lib/recurring-store");
         if (!isCurrent(attempt)) return;
-        await saveRecurringPlan(vaultId, {
-          kind: "tally", direction: type, personId: attempt.personId, currency, note: savedNote ?? "",
-        }, schedule, recurring.notification, session);
+        await saveRecurringPlan(
+          vaultId,
+          {
+            kind: "tally",
+            direction: type,
+            personId: attempt.personId,
+            currency,
+            note: savedNote ?? "",
+          },
+          schedule,
+          recurring.notification,
+          session,
+        );
         if (recurring.notification !== "off") {
           void import("../../lib/recurring-notifications")
             .then(({ requestRecurringNotifications }) => requestRecurringNotifications())
             .catch(() => {});
         }
-        await present(() => {
+        present(() => {
           toast.push(repeat.scheduleSaved, "success");
-          router.back();
-        });
-        return;
-      }
-      if (editingEntry) {
-        const updateStock =
-          stock.dirty ||
-          (hasProducts && occurredAtMs !== undefined && occurredAtMs !== editingEntry.created_at);
-        // Edits preserve the stored classification, including unclassified
-        // receipts. The store still handles changes to products or metals.
-        await updateEntry(editingEntry.id, parsedAmount, savedNote, occurredAtMs, currency, {
-          ...(updateStock ? { inventory: { stock: stock.lines, original: stock.original } } : {}),
-          session,
-          vaultId,
-          original: editingEntry,
-          shouldContinue: () => isCurrent(attempt),
-        });
-        await present(() => {
-          noteSavedEntry(attempt.personId, editingEntry.id);
-          toast.push(t("entry.updated"), "success");
-          router.back();
+          exit.finish(() => router.back());
         });
         return;
       }
       if (party) {
-        if (currencyPermission) throw new TransferError("shared");
+        if (account) throw new TransferError("shared");
         if (!confirmation) {
           Keyboard.dismiss();
           const next = await reviewTallyTransfer(
@@ -866,19 +843,19 @@ export default function EntryFormScreen({
             party,
             person,
           );
-          await present(() => setReview(next));
+          present(() => setReview(next));
           return;
         }
         const saved = await confirmTallyTransfer(session, vaultId, confirmation, () =>
           isCurrent(attempt),
         );
-        await present(() => {
+        present(() => {
           setReview(null);
           toast.push(
             saved.pending ? transfer.pending : transfer.saved,
             saved.pending ? "info" : "success",
           );
-          router.back();
+          exit.finish(() => router.back());
         });
         return;
       }
@@ -917,7 +894,15 @@ export default function EntryFormScreen({
       );
       // A refused clerk tally is not in the ledger; anything else should be
       // visible when the customer's page comes back, filters or not.
-      if (saved.admission_status !== "refused") noteSavedEntry(attempt.personId, saved.entry_id);
+      if (saved.admission_status !== "refused" && isCurrent(attempt)) {
+        setCurrentCurrency(currency);
+        await noteSavedEntry(attempt.personId, saved.entry_id, {
+          accountId: attempt.accountId,
+          vaultId,
+        });
+      }
+      // The next one usually begins in the currency of this one.
+      void readNewTallyStart(vaultId, attempt.personId).catch(() => {});
       // Signed out, a shared tally waits on this phone until sign-in; "Saved"
       // alone hid that it has not reached the other side (audit #24).
       const waitingLink =
@@ -933,7 +918,7 @@ export default function EntryFormScreen({
         const link = await getTabLinkForPerson(attempt.personId, currency).catch(() => null);
         duplicateName = link?.other_label || t("tab.them");
       }
-      await present(() => {
+      present(() => {
         if (
           saved.admission_status !== "refused" &&
           saved.admission_status !== "pending" &&
@@ -949,7 +934,6 @@ export default function EntryFormScreen({
             },
             saved.entry_id,
           );
-        if (saved.admission_status !== "refused") setCurrentCurrency(currency);
         if (waitingLink)
           toast.push(
             t("tab.savedSignIn", { name: waitingLink.other_label || t("tab.them") }),
@@ -978,16 +962,17 @@ export default function EntryFormScreen({
           queuePendingToast(t("credit.warning"), "info");
         if (duplicateName)
           queuePendingToast(t("tab.duplicateHint", { name: duplicateName }), "info");
-        router.back();
+        exit.finish(() => router.back());
       });
     } catch (err) {
-      // Distinguish "you don't have permission to edit this Kaata"
-      // (role-gate refusal — caused by a demotion that landed via
-      // mesh/sync between the screen load and the save tap) from a
-      // generic storage error. Without this branch the user sees the
-      // same generic "couldn't save" copy in both cases and assumes the
-      // app is broken, when the real story is "you're now a viewer".
-      if (err instanceof SessionChangedError || !isCurrent(attempt)) return;
+      if (!isCurrent(attempt)) return;
+      if (err instanceof SessionChangedError || err instanceof TabAuthUnavailableError) {
+        // Nothing was written. Without a sign-in a shared account takes nothing, and
+        // the button now says so. In every other case Save can be pressed again.
+        const session = await captureCurrentSession().catch(() => null);
+        if (!isCurrent(attempt)) return;
+        if (currentCurrencyLink && !session?.jwt) return setLostSignIn(true);
+      }
       if (recurring) {
         setSaveError(repeat.scheduleFailed);
         return;
@@ -997,75 +982,7 @@ export default function EntryFormScreen({
         setSaveError(err instanceof TransferError ? transfer[err.code] : transfer.storage);
         return;
       }
-      let errorKey: Parameters<typeof t>[0];
-      if (err instanceof Error && err.name === "CreditMutationAdmissionError") {
-        errorKey =
-          (err as Error & { status: string }).status === "pending"
-            ? "credit.pendingChange"
-            : "credit.refusedChange";
-      } else if (err instanceof EntryCurrencyBaselineRequiredError) {
-        errorKey = "entry.currency.needsSync";
-      } else if (err instanceof EntryEditChangedError) {
-        errorKey = "entry.edit.changed";
-      } else if (err instanceof EntryEditCurrencyDisabledError) {
-        errorKey = "entry.currency.disabled";
-      } else if (err instanceof SettledChapterError) {
-        errorKey = "entry.settledLocked";
-      } else if (err instanceof TabLinkedEntryError) {
-        errorKey = "tab.editLocked";
-      } else if (err instanceof RoleGateRejectionError) {
-        errorKey = "entry.roleDenied";
-      } else if (err instanceof EventSigningUnavailableError) {
-        // Mythos Fix Set C: signing-unavailable gets an actionable message.
-        errorKey = "entry.signingUnavailable";
-      } else if (err instanceof TabAuthUnavailableError) {
-        // Linked contact, signed out, and the party token is gone (reinstall
-        // without an account — D10): the phone cannot reach the tab at all.
-        errorKey = "tab.needsConnection";
-      } else if (err instanceof TabClosedError) {
-        // The other side closed the shared account since this screen loaded.
-        errorKey = "tab.closed";
-      } else if (err instanceof TabPermissionError) {
-        errorKey = "entry.roleDenied";
-      } else if (err instanceof TabApiError && err.code === "one_way_read_only") {
-        errorKey = "tab.recordingMode.oneWayReadOnly";
-      } else if (err instanceof TabApiError && err.code === "shared_account_currency_history") {
-        errorKey = "tab.group.currencyHistory";
-      } else if (err instanceof TabApiError && err.code === "shared_account_pending") {
-        errorKey = "tab.group.pending";
-      } else if (err instanceof TabApiError && err.code === "shared_account_source_unsynced") {
-        errorKey = "tab.group.syncFirst";
-      } else if (err instanceof TabApiError && err.code === "shared_history_pending") {
-        errorKey = "tab.history.pending";
-      } else if (
-        err instanceof TabApiError &&
-        ["shared_account_unsupported", "multi_currency_tabs_unsupported"].includes(err.code)
-      ) {
-        errorKey = "tab.link.serverUpdate";
-      } else if (err instanceof TabApiError && err.code === "shared_account_upgrade_required") {
-        errorKey = "tab.link.clientUpdate";
-      } else if (err instanceof TabApiError && err.code === "shared_account_closed") {
-        errorKey = "tab.closed";
-      } else if (err instanceof TabApiError && err.code === "shared_account_conflict") {
-        errorKey = "tab.group.conflict";
-      } else if (err instanceof TabApiError && err.code === "shared_account_changed") {
-        errorKey = "tab.history.changed";
-      } else if (err instanceof TabApiError && err.status === 0) {
-        errorKey = "tab.needsConnection";
-      } else if (err instanceof TabApiError && err.code === "credit_limit_exceeded") {
-        errorKey = "credit.blocked";
-      } else if (err instanceof TabInputError) {
-        errorKey = "entry.saveFailed";
-      } else {
-        errorKey = "entry.saveFailed";
-      }
-      // A failed admission can finish after a same-account sign-in replaced
-      // the session, too. Only the original session may paint its error.
-      try {
-        await present(() => setSaveError(t(errorKey)));
-      } catch {
-        /* stale session */
-      }
+      setSaveError(t(saveErrorKey(err)));
     } finally {
       savingRef.current = false;
       // Returning while a durable save is still running keeps double-taps
@@ -1238,14 +1155,21 @@ export default function EntryFormScreen({
   // param, not from the person, so the loading header can already show the
   // final title and nothing moves when the read resolves.
   const labels = getEntryActionLabels(useEntryActionPreset());
-  const action = type === "debt" ? labels.outgoing : labels.incoming;
-  const verb = editingEntry ? t("entry.edit.title", { verb: action }) : action;
+  const verb = type === "debt" ? labels.outgoing : labels.incoming;
 
-  if (loading) {
-    return (
+  if (loading)
+    return slow ? (
       <ScreenLoading title={verb} onBack={() => router.back()} isRTL={isRTL} edges={MODAL_EDGES} />
+    ) : (
+      <SafeAreaView style={styles.container} edges={MODAL_EDGES}>
+        <ScreenHeader
+          title={verb}
+          onBack={() => router.back()}
+          isRTL={isRTL}
+          backLabel={t("common.cancel")}
+        />
+      </SafeAreaView>
     );
-  }
 
   if (!person) {
     // Not-found still needs a way OUT — this is a modal screen, and without
@@ -1266,6 +1190,7 @@ export default function EntryFormScreen({
     nativeKeyboardOpen &&
     (activeField.current === "note" || activeField.current === "bill");
   const KeyboardFrame = Platform.OS === "android" ? AndroidKeyboardFrame : View;
+  const signIn = signedOut && !noteOnly;
   const saveBar = (
     <EntrySaveBar
       onLayout={(event) => {
@@ -1273,24 +1198,30 @@ export default function EntryFormScreen({
         if (height > 0) setSaveBarHeight(height);
       }}
     >
+      {signIn ? <LineAboveSave lines={[{ text: editText("signedOut") }]} /> : null}
       <Button
         label={
-          recurring
-            ? repeat.saveSchedule
-            : party
-              ? transfer.review
-              : t(noteOnly ? "tallyNotes.save" : editingEntry ? "entry.saveChanges" : "entry.save")
+          signIn
+            ? editText("signIn")
+            : recurring
+              ? repeat.saveSchedule
+              : party
+                ? transfer.review
+                : t(noteOnly ? "tallyNotes.save" : "entry.save")
         }
-        onPress={() => onSave()}
+        onPress={() => {
+          if (!signIn) return onSave();
+          if (prepareForPicker()) setSigningIn(true);
+        }}
         loading={busy}
         disabled={
-          mediaBusy ||
-          noteTooLong ||
-          (!!party && !allowParty) ||
-          stock.invalid ||
-          audienceChanged ||
-          (!noteOnly &&
-            (!currencyWritable || !calculationResult.canApply))
+          !signIn &&
+          (mediaBusy ||
+            noteTooLong ||
+            (!!party && !allowParty) ||
+            stock.invalid ||
+            audienceChanged ||
+            (!noteOnly && (!currencyWritable || !calculationResult.canApply)))
         }
         fullWidth
       />
@@ -1314,11 +1245,12 @@ export default function EntryFormScreen({
       style={styles.container}
       edges={Platform.OS === "ios" || nativeKeyboardOpen ? ["top", "left", "right"] : MODAL_EDGES}
     >
+      {exit.dialog}
       {/* The "Cancel" word becomes the shared chevron; it survives as the a11y
           label so TalkBack still announces "Cancel", not "Back". */}
       <ScreenHeader
         title={verb}
-        onBack={() => router.back()}
+        onBack={() => exit.request(() => router.back())}
         isRTL={isRTL}
         backLabel={t("common.cancel")}
       />
@@ -1414,12 +1346,7 @@ export default function EntryFormScreen({
                 <Text style={[styles.contextName, textDir(isRTL)]}>{person.name}</Text>
                 {!currencyWritable ? (
                   <Text accessibilityRole="alert" style={[styles.calculationHint, textDir(isRTL)]}>
-                    {t(
-                      blockedCurrencyLink?.recording_mode === "notify_one_way" &&
-                        blockedCurrencyLink.role === "b"
-                        ? "tab.recordingMode.oneWayReadOnly"
-                        : "tab.recordingMode.unknown",
-                    )}
+                    {t(readOnlyKey(currentCurrencyLink))}
                   </Text>
                 ) : null}
               </View>
@@ -1432,8 +1359,7 @@ export default function EntryFormScreen({
               >
                 <View style={[styles.amountHeader, rowDir(isRTL)]}>
                   <Text style={[styles.label, { flex: 1, marginBottom: 0 }, textDir(isRTL)]}>
-                    {amountLabel}{" "}
-                    {editingEntry ? <Text style={styles.required}>*</Text> : null}
+                    {amountLabel}
                   </Text>
                 </View>
                 <View style={[styles.amountCard, amountError ? styles.inputError : null]}>
@@ -1509,7 +1435,7 @@ export default function EntryFormScreen({
                           compact
                           symbolOnly
                           value={currency}
-                          allowedCurrencies={currencyOptions}
+                          allowedCurrencies={enabledCurrencies}
                           disabled={
                             busy || !isCurrent(renderAttempt) || enabledCurrencies.length === 0
                           }
@@ -1518,10 +1444,10 @@ export default function EntryFormScreen({
                             if (
                               savingRef.current ||
                               !isCurrent(renderAttempt) ||
-                              (!enabledCurrencyRef.current.includes(code) &&
-                                code !== editingEntry?.currency)
+                              !enabledCurrencyRef.current.includes(code)
                             )
                               return;
+                            currencyPicked.current = true;
                             setSaveError(null);
                             if (
                               code !== currency &&
@@ -1550,11 +1476,6 @@ export default function EntryFormScreen({
                     </View>
                   ) : null}
                 </View>
-                {editingEntry && currency !== editingEntry.currency ? (
-                  <Text style={[styles.calculationHint, textDir(isRTL)]}>
-                    {t("entry.currency.editHint")}
-                  </Text>
-                ) : null}
                 {currencyNeedsPrecisionHint(currency) ? (
                   <Text style={[styles.calculationHint, textDir(isRTL)]}>
                     {t("currency.precisionHint")}
@@ -1678,35 +1599,33 @@ export default function EntryFormScreen({
 
               {moreOptionsOpen ? (
                 <>
-                  {!editingEntry && (
-                    <TallyCashParty
-                      allowCash={allowCash}
-                      cash={cash}
-                      incoming={type === "payment"}
-                      allowParty={allowParty}
-                      party={party}
-                      disabled={busy || mediaBusy || !currencyWritable}
-                      onCash={(next) => {
-                        if (!prepareForPicker()) return;
-                        setPartyHint(false);
-                        setParty(null);
-                        setCashChoice(next);
-                        setSaveError(null);
-                      }}
-                      onClear={() => {
-                        if (!prepareForPicker()) return;
-                        setParty(null);
-                        setSaveError(null);
-                      }}
-                      onParty={() => {
-                        if (!prepareForPicker()) return;
-                        if (hasEvidence) return setPartyHint(true);
-                        setPartyHint(false);
-                        setSaveError(null);
-                        setChoosingParty(true);
-                      }}
-                    />
-                  )}
+                  <TallyCashParty
+                    allowCash={allowCash}
+                    cash={cash}
+                    incoming={type === "payment"}
+                    allowParty={allowParty}
+                    party={party}
+                    disabled={busy || mediaBusy || !currencyWritable}
+                    onCash={(next) => {
+                      if (!prepareForPicker()) return;
+                      setPartyHint(false);
+                      setParty(null);
+                      setCashChoice(next);
+                      setSaveError(null);
+                    }}
+                    onClear={() => {
+                      if (!prepareForPicker()) return;
+                      setParty(null);
+                      setSaveError(null);
+                    }}
+                    onParty={() => {
+                      if (!prepareForPicker()) return;
+                      if (hasEvidence) return setPartyHint(true);
+                      setPartyHint(false);
+                      setSaveError(null);
+                      setChoosingParty(true);
+                    }}
+                  />
                   {partyHint && hasEvidence && allowParty && (
                     <Text
                       accessibilityRole="alert"
@@ -1755,13 +1674,13 @@ export default function EntryFormScreen({
                         addLabel={billBookCopy[locale].addItem}
                       />
                     ))}
-                  {!editingEntry && !party ? (
+                  {!party ? (
                     <TallyMediaPicker
-                      key={mediaKey}
+                      key={scopeKey}
                       drafts={drafts}
                       onChange={(next) =>
                         setMedia({
-                          key: mediaKey,
+                          key: scopeKey,
                           drafts: next,
                           audience: drafts.length
                             ? media.audience
@@ -1948,6 +1867,16 @@ export default function EntryFormScreen({
           }}
         />
       )}
+      {signingIn && (
+        <SignInHere
+          onClose={() => setSigningIn(false)}
+          onSignedIn={() => {
+            setSigningIn(false);
+            setLostSignIn(false);
+            setSaveError(null);
+          }}
+        />
+      )}
       {/* Mount before Note is focused so UIKit can attach it to that input.
           Only Save is in the accessory; the multiline Note stays in the form.
           UIKit keeps this toolbar above every native keyboard frame. */}
@@ -2020,7 +1949,6 @@ const styles = StyleSheet.create({
     color: colors.textSubtle,
     flexShrink: 1,
   },
-  required: { color: colors.danger },
   amountCard: {
     borderWidth: 1,
     borderColor: colors.borderDefault,

@@ -14,11 +14,11 @@ import { TransactionSection } from "../app/transactions";
 import { billBookCopy } from "../lib/bill-book-copy";
 import { cashCopy } from "../lib/cash-copy";
 import { hawalaCopy } from "../lib/hawala-copy";
-import { hasHawalas } from "../lib/hawalas";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
 import { useIsRTL } from "../lib/direction";
 import { getLocale } from "../lib/i18n";
+import { readHawalas, seenHawalas } from "../lib/seen-before";
 import { space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
 import { useTransactions } from "../lib/transactions";
@@ -29,9 +29,6 @@ import { useSheetMotionPreference } from "./SheetBackdrop";
 
 const books = ["cash", "bills", "transactions", "hawala"] as const;
 type Book = (typeof books)[number];
-
-// Kaatas seen with a hawala, so the tabs don't move on the next visit.
-const withHawalas = new Set<string>();
 
 type TabProps = {
   header: ReactNode;
@@ -66,13 +63,13 @@ export function BooksPage({
   const rtl = useIsRTL();
   const locale = getLocale();
   const { vaultId, rows } = book;
-  const [found, setFound] = useState(() => !!vaultId && withHawalas.has(vaultId));
+  // Known from the last visit, so the tabs stand still from the first frame.
+  const [found, setFound] = useState(() => !!vaultId && seenHawalas(vaultId));
   useEffect(() => {
     if (!vaultId || hawalaPinned || found) return;
     let live = true;
-    void hasHawalas(vaultId)
+    void readHawalas(vaultId)
       .then((has) => {
-        if (has) withHawalas.add(vaultId);
         if (has && live) setFound(true);
       })
       .catch(() => {});

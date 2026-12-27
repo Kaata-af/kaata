@@ -18,7 +18,7 @@ import { ScreenLoading } from "../../components/ScreenLoading";
 import { ScreenHeader } from "../../components/SettingsScreen";
 import { queuePendingToast } from "../../components/Toast";
 import { colors } from "../../lib/colors";
-import { getCurrentCurrencySymbol } from "../../lib/currency";
+import { getCurrencyLabel, getCurrentCurrencyCode } from "../../lib/currency";
 import { textDir, useIsRTL } from "../../lib/direction";
 import { fonts, sansLineHeight } from "../../lib/fonts";
 import { formatAmount } from "../../lib/format";
@@ -159,7 +159,7 @@ export default function DisputeEntryScreen() {
   // the same in Dari.
   const title = entry
     ? t("tab.dispute.title", {
-        amount: `${formatAmount(entry.amount_afn)} ${getCurrentCurrencySymbol()}`,
+        amount: `${formatAmount(entry.amount_afn)} ${getCurrencyLabel(entry.currency ?? link?.currency ?? getCurrentCurrencyCode())}`,
       })
     : t("tab.dispute");
 

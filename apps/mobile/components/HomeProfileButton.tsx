@@ -1,5 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Image, Pressable, StyleSheet, type PressableProps } from "react-native";
+import { useState } from "react";
+import { Image, Pressable, StyleSheet, View, type PressableProps } from "react-native";
 import { colors } from "../lib/colors";
 import { useProfilePhoto } from "../lib/profile-photo";
 import { GoldTabIcon } from "./GoldTabIcon";
@@ -20,25 +21,42 @@ export function HomeProfileButton({
   profileName?: string | null;
   gold?: boolean;
 }) {
-  const { photo, source, onError } = useProfilePhoto(gravatar, picture);
+  const { photo, loaded, behind, sourceOf, onLoad, onError } = useProfilePhoto(gravatar, picture);
   const initial = Array.from(profileName?.trim() || "")[0]?.toUpperCase();
 
-  const avatar = photo ? (
-    <Image
-      key={photo}
-      source={source}
-      accessible={false}
-      accessibilityIgnoresInvertColors
-      onError={onError}
-      style={s.photo}
-    />
-  ) : initial ? (
+  const letter = initial ? (
     <InitialAvatar
       size={size}
       label={initial}
       backgroundColor={gold ? colors.goldBlack : colors.borderDefault}
       color={gold ? colors.textInverted : undefined}
     />
+  ) : null;
+  // After a photo failed, the next try loads over what already stands there.
+  const [failed, setFailed] = useState(false);
+  const fail = () => {
+    setFailed(true);
+    onError();
+  };
+  const avatar = photo ? (
+    <View style={s.frame}>
+      {failed && !loaded && !behind ? letter : null}
+      {[behind, photo].map((url) =>
+        url ? (
+          <Image
+            key={url}
+            source={sourceOf(url)}
+            accessible={false}
+            accessibilityIgnoresInvertColors
+            onLoad={url === photo ? onLoad : undefined}
+            onError={url === photo ? fail : undefined}
+            style={s.photo}
+          />
+        ) : null,
+      )}
+    </View>
+  ) : letter ? (
+    letter
   ) : gold ? (
     <GoldTabIcon tab="profile" color={colors.textInverted} />
   ) : (
@@ -58,5 +76,6 @@ export function HomeProfileButton({
 }
 
 const s = StyleSheet.create({
-  photo: { width: size, height: size, borderRadius: size / 2, backgroundColor: colors.bgSubtle },
+  frame: { width: size, height: size, borderRadius: size / 2, backgroundColor: colors.bgSubtle },
+  photo: { position: "absolute", width: size, height: size, borderRadius: size / 2 },
 });

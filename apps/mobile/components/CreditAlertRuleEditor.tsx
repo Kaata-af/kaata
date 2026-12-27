@@ -192,7 +192,7 @@ export function CreditAlertRuleEditor(props: {
                         <Pressable
                           testID={`credit-alert-currency-${condition.key}`}
                           accessibilityRole="button"
-                          accessibilityLabel={`${t("creditAlerts.currency")}: ${condition.currency}`}
+                          accessibilityLabel={`${t("creditAlerts.currency")}: ${getCurrencyLabel(condition.currency)}`}
                           accessibilityState={{ disabled: props.disabled || !canPick }}
                           disabled={props.disabled || !canPick}
                           style={[styles.currency, props.disabled && styles.disabled]}

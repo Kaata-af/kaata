@@ -1,7 +1,8 @@
 import { useFocusEffect } from "expo-router";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { getAccountIdSync } from "../lib/db-tx";
 import { t } from "../lib/i18n";
+import { holdStartPicture } from "../lib/start-picture";
 import { readVaultRole } from "../lib/use-vault-role";
 import { PersonalBackupSetup } from "./PersonalBackupSetup";
 import { useToast } from "./Toast";
@@ -27,11 +28,17 @@ export function HomePersonalBackupOffer({
   const focus = useRef<symbol | null>(null);
   const dismissed = useRef(false);
   const otherVaults = ownsActiveVault ? NO_OTHER_VAULTS : vaults;
+  // After a cold start the list appears together with the offer, not before it.
+  const release = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    release.current = holdStartPicture();
+    return () => release.current?.();
+  }, []);
 
   useFocusEffect(useCallback(() => {
     const token = Symbol();
     focus.current = token;
-    setOffer(null);
+    // The last answer stays while it is asked again, so the list under it stands still.
     const current = () => focus.current === token && getAccountIdSync() === accountId;
     void (async () => {
       if (dismissed.current || (!ownsActiveVault && !otherVaults.some(({ id }) => id !== activeVaultId)))
@@ -48,11 +55,11 @@ export function HomePersonalBackupOffer({
     })().then(
       (service) => { if (current()) setOffer(dismissed.current ? null : service); },
       () => { if (current()) setOffer(null); },
-    );
+    ).finally(() => release.current?.());
     return () => { focus.current = null; };
   }, [accountId, activeVaultId, ownsActiveVault, otherVaults]));
 
-  if (!visible || !offer || !focus.current || getAccountIdSync() !== accountId) return null;
+  if (!visible || !offer || getAccountIdSync() !== accountId) return null;
   return (
     <PersonalBackupSetup
       placement="home"

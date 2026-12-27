@@ -19,6 +19,7 @@ import {
   onLimitedAccessChanged,
 } from "../../../lib/db-tx";
 import { rowDir, textDir, useIsRTL } from "../../../lib/direction";
+import { editText } from "../../../lib/edit-text";
 import { t } from "../../../lib/i18n";
 import { usePro } from "../../../lib/pro";
 import { goldCheckoutRoute } from "../../../lib/gold-checkout-intent";
@@ -62,7 +63,7 @@ export default function AttachmentsScreen() {
   return (
     <SafeAreaView style={styles.fill}>
       <ScreenHeader
-        title={copy("Attachments", "پیوست‌ها", "ضمیمې")}
+        title={editText("photos")}
         isRTL={rtl}
         onBack={() => router.back()}
       />
@@ -81,8 +82,10 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
   const pro = usePro();
   const router = useRouter();
   const rtl = useIsRTL();
-  const { catalog, reload } = useMediaCatalog(vault, [target]);
+  const { catalog, local: here, reload } = useMediaCatalog(vault, [target]);
   const access = catalog?.get(mediaTargetKey(target));
+  // What this phone holds is there at once, and the network adds the rest.
+  const shown = access ?? here?.get(mediaTargetKey(target));
   const [drafts, setDrafts] = useState<MediaDraft[]>([]);
   const [working, setWorking] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -100,7 +103,7 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
     };
   }, []);
   const busy = working || recording;
-  const files = access?.items ?? [];
+  const files = shown?.items ?? [];
   const existing = files.filter((item) => !drafts.some((d) => d.id === item.id));
   const local = existing.some((item) => item.local);
   const blocked = existing.some((item) => item.local === "blocked");
@@ -140,7 +143,6 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
       }
     }
   }
-  if (!catalog) return <LoadingIndicator style={styles.loader} />;
   return (
     <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
       <View style={[styles.line, rowDir(rtl)]}>
@@ -164,14 +166,14 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
           {t("share.media.audience")}
         </Text>
       </View>
-      {access &&
+      {shown &&
         existing.map((item) => (
           <TallyAttachment
             key={item.id + ":" + String(item.local)}
             item={item}
             vault={vault}
-            session={access.session}
-            disabled={busy}
+            session={shown.session}
+            disabled={busy || !access}
             onRemove={() => setRemoving(item)}
           />
         ))}
@@ -180,7 +182,9 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
           {error}
         </Text>
       )}
-      {!access || access.offline ? (
+      {!catalog ? (
+        <LoadingIndicator style={styles.loader} />
+      ) : !access || access.offline ? (
         <View style={styles.section}>
           <Text style={[styles.hint, dir]}>
             {copy(
@@ -238,7 +242,7 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
           />
           {drafts.length > 0 && pro.active && (
             <Button
-              label={copy("Save attachments", "ذخیرهٔ پیوست‌ها", "ضمیمې خوندي کړئ")}
+              label={editText("saveNew")}
               loading={working}
               disabled={
                 busy || !access.writable || (drafts.some((d) => d.kind === "pdf") && !allowPdf)
@@ -259,21 +263,26 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
       ) : null}
       <ConfirmDialog
         visible={!!removing}
-        title={copy("Remove attachment?", "پیوست حذف شود؟", "ضمیمه لرې کړئ؟")}
+        title={
+          removing?.kind === "image" || !removing
+            ? editText("askDeletePhoto")
+            : copy("Delete this file?", "این فایل حذف شود؟", "دا فایل ړنګ شي؟")
+        }
         description={
           removing?.kind === "pdf"
             ? copy(
-                "This removes the PDF from the tally for everyone.",
-                "فایل PDF از این ثبت برای همه حذف می‌شود.",
-                "د PDF فایل د ټولو لپاره له دې ثبت څخه لرې کېږي.",
+                "It is deleted for everyone who can see this tally.",
+                "برای همه کسانی که این ثبت را می‌بینند حذف می‌شود.",
+                "د ټولو هغو لپاره ړنګېږي چې دا ثبت ویني.",
               )
             : copy(
-                "This removes the file from the tally for everyone. Copies on bills already shared stay available.",
-                "فایل از این ثبت برای همه حذف می‌شود. نسخه‌های آن در بیل‌های قبلاً فرستاده‌شده باقی می‌مانند.",
-                "فایل د ټولو لپاره له دې ثبت څخه لرې کېږي. په پخوا لېږل شویو بلونو کې یې کاپۍ پاتې کېږي.",
+                "It is deleted for everyone who can see this tally. Bills you already sent keep it.",
+                "برای همه کسانی که این ثبت را می‌بینند حذف می‌شود. در بیل‌هایی که قبلاً فرستاده‌اید باقی می‌ماند.",
+                "د ټولو هغو لپاره ړنګېږي چې دا ثبت ویني. په هغو بلونو کې چې مخکې مو لېږلي دي پاتې کېږي.",
               )
         }
-        confirmLabel={t("common.remove")}
+        confirmLabel={editText("delete")}
+        cancelLabel={editText("keep")}
         destructive
         onCancel={() => setRemoving(null)}
         onConfirm={() => {
@@ -288,7 +297,7 @@ function Editor({ vault, target }: { vault: string; target: MediaTarget }) {
 
 const styles = StyleSheet.create({
   fill: { flex: 1, backgroundColor: colors.bgDefault },
-  loader: { marginTop: 40 },
+  loader: { marginTop: 16 },
   body: { padding: 18, gap: 16 },
   flex: { flex: 1 },
   line: { alignItems: "center", gap: 10 },

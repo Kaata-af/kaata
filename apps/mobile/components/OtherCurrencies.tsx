@@ -8,6 +8,7 @@ import { t } from "../lib/i18n";
 import { typography } from "../lib/tokens";
 import { formatTransactionAmount } from "../lib/transaction-view";
 import { sideText } from "./CurrencyRail";
+import { MetalMark } from "./MetalMark";
 
 /** A shop with two currencies must never read one of them as the whole. */
 export function OtherCurrencies({
@@ -38,6 +39,7 @@ export function OtherCurrencies({
             style={({ pressed }) => [s.chip, rowDir(rtl), pressed && s.pressed]}
           >
             <View style={s.amount}>
+              <MetalMark code={currency} />
               <Text style={s.code}>{getCurrencyLabel(currency)}</Text>
               <Text style={[s.value, { color: sideText(side) }]}>{text}</Text>
             </View>

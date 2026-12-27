@@ -107,6 +107,9 @@ import { initCalendarFromPref } from "../lib/calendar";
 import { initCurrencyFromPref } from "../lib/currency";
 import { initEntryActionPreset } from "../lib/entry-action-labels";
 import { initDefaultCountryFromPref } from "../lib/phone";
+import { primeSafety } from "../lib/home-safety";
+import { primeSponsorPlacement } from "../lib/sponsor-placement";
+import { whenStartPictureReady } from "../lib/start-picture";
 import { fonts, monoLineHeight, useAppFontsWithError } from "../lib/fonts";
 import {
   getLocale,
@@ -518,6 +521,8 @@ function RootLayoutContent() {
         // Prime account_id cache so post-sign-in event appends stamp
         // actor_account_id directly.
         await refreshAccountIdCache();
+        // What Home last knew about each kaata's backup, for its first frame.
+        await primeSafety();
       });
       if (aborted) return;
 
@@ -535,6 +540,8 @@ function RootLayoutContent() {
           // data loss. initCalendarFromPref resolves 'auto' lazily, so it
           // does not depend on initLocaleFromPref winning the race.
           initCalendarFromPref(),
+          // Home's ad stands in its place in the first frame.
+          primeSponsorPlacement(),
         ]);
       });
       if (aborted) return;
@@ -883,18 +890,24 @@ function RootLayoutContent() {
     const booted = !bootError && appReady && fontsReady && dbReady === true;
     if (!bootError && dbReady !== false && !booted) return;
     // Double rAF: let the just-mounted tree commit + lay out a frame before we
-    // pull the splash, so what's revealed underneath is already drawn.
+    // pull the splash, so what's revealed underneath is already drawn. Home holds it
+    // until its list and its tab bar are there, an error is shown at once.
     let raf2 = 0;
-    const raf1 = requestAnimationFrame(() => {
-      raf2 = requestAnimationFrame(() => {
-        SplashScreen.hideAsync().catch(() => {});
-        if (booted && personalBackupRestored.current) {
-          personalBackupRestored.current = false;
-          queuePendingToast(t("backups.restored"), "success");
-        }
+    let raf1 = 0;
+    const show = () => {
+      raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => {
+          SplashScreen.hideAsync().catch(() => {});
+          if (booted && personalBackupRestored.current) {
+            personalBackupRestored.current = false;
+            queuePendingToast(t("backups.restored"), "success");
+          }
+        });
       });
-    });
+    };
+    const stop = booted ? whenStartPictureReady(show) : show();
     return () => {
+      stop?.();
       cancelAnimationFrame(raf1);
       if (raf2) cancelAnimationFrame(raf2);
     };
@@ -1042,7 +1055,12 @@ function RootLayoutContent() {
                   <Stack.Screen name="pro" options={{ presentation: "modal" }} />
                   <Stack.Screen name="inventory" />
                   <Stack.Screen name="transfer" />
-                  <Stack.Screen name="entry/new" options={{ presentation: "modal" }} />
+                  {/* The form is opaque. Keep the Android customer view attached
+                    behind it so closing never exposes an empty native screen. */}
+                  <Stack.Screen
+                    name="entry/new"
+                    options={{ presentation: Platform.OS === "android" ? "transparentModal" : "modal" }}
+                  />
                   <Stack.Screen name="entry/[id]/edit" options={{ presentation: "modal" }} />
                   <Stack.Screen name="entry/[id]/attachments" options={{ presentation: "modal" }} />
                   <Stack.Screen name="tab/dispute" options={{ presentation: "modal" }} />
@@ -1097,6 +1115,7 @@ function RootLayoutContent() {
                   <Stack.Screen name="vault/settings" />
                   <Stack.Screen name="vault/rates" />
                   <Stack.Screen name="vault/members" />
+                  <Stack.Screen name="vault/member/[accountId]" />
                   <Stack.Screen name="vault/invite" />
                   <Stack.Screen name="vault/audit-log" />
                   {/* Phase 7 D-ARCHIVED-SCREEN — dedicated list of archived
