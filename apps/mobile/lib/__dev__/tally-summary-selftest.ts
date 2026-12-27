@@ -773,6 +773,7 @@ console.log(
         },
         "expo-router": { useIsFocused: () => focused },
         "./SheetBackdrop": { useSheetMotionPreference: () => reducedMotion },
+        "./CurrencyRail": { CurrencyRail: "CurrencyRail" },
         "@expo/vector-icons": { Ionicons: "Icon" },
         "../lib/colors": require("../colors"),
         "../lib/currency": { getCurrencyLabel: (code: string) => `${code} unit` },

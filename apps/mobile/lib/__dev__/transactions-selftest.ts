@@ -123,6 +123,7 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     },
     "../components/SettingsScreen": { ScreenHeader: "Header" },
     "../components/FlowComparison": { FlowComparison: "Flow" },
+    "../components/OtherCurrencies": { OtherCurrencies: "OtherCurrencies" },
     "../components/Button": { Button: "Button" },
     "../components/CurrencySelector": { CurrencySelector: "Currency" },
     "../components/EmptyState": { EmptyState: "EmptyState" },
@@ -136,6 +137,7 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     "../lib/calendar": { useCalendar: () => "gregorian" },
     "../lib/colors": require("../colors"),
     "../lib/currency": {
+      getCurrencyLabel: (code: string) => code,
       amountLabelWithCurrency: (label: string, currency: string) => `${label} (${currency})`,
       getCurrentCurrencyCode: () => "AFN",
       getEnabledCurrencies: async () => ["AFN"],

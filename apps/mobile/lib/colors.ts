@@ -96,11 +96,83 @@ export const colors = {
   danger: "#DC2626",
 } as const;
 
-// Direction on the solid black Home card. Neutral and pending totals have no tint.
-export const goldBalance = {
-  collect: { fg: colors.goldLight, bg: colors.goldBg },
-  pay: { fg: "#FF8580", bg: "#482526" },
-  neutral: { fg: colors.textInverted, bg: "#353535" },
+// The faint graph paper behind money, in the web workspace's own shades
+// (--collect-* and --pay-* in apps/web/src/globals.css). `square` is a lit
+// square, `mark` the bar and arrows, `ink` the figures. A net balance takes the
+// lighter sheet, so it never competes with the two sides it comes from.
+export type MoneyPaperTone = "collect" | "pay" | "neutral";
+export const moneyPaper = {
+  collect: {
+    paper: "#F0FDF4",
+    line: "#CDF9DD",
+    edge: "#B9F8CF",
+    square: "#A4EEBF",
+    soft: "#DCFCE7",
+    mark: "#00A63E",
+    text: "#016630",
+    ink: "#0D542B",
+  },
+  pay: {
+    paper: "#FFF1F2",
+    line: "#FFDFE1",
+    edge: "#FFD0D5",
+    square: "#FFC0C8",
+    soft: "#FFE5E7",
+    mark: "#E34C67",
+    text: "#A0193A",
+    ink: "#821631",
+  },
+  neutral: {
+    paper: "#FAFAFA",
+    line: "#ECECEC",
+    edge: "#E5E5E5",
+    square: "#DEDEDE",
+    soft: "#F0F0F0",
+    mark: "#A3A3A3",
+    text: "#525252",
+    ink: "#171717",
+  },
+} as const;
+export const lightMoneyPaper = {
+  collect: {
+    ...moneyPaper.collect,
+    paper: "#FAFFFB",
+    line: "#E6FAED",
+    edge: "#CDF3DA",
+    square: "#B9F8CF",
+  },
+  pay: { ...moneyPaper.pay, paper: "#FFFAFA", line: "#FFECED", edge: "#FFDCDF", square: "#FFD0D5" },
+  neutral: moneyPaper.neutral,
+} as const;
+/** Kaata Gold keeps its black card. The squares glow in gold and garnet. */
+export const goldMoneyPaper = {
+  collect: {
+    paper: "#1E1D1B",
+    line: "#2D2A24",
+    edge: "#695431",
+    square: "#5C4520",
+    mark: "#FFDB89",
+    text: "#FFDB89",
+    ink: "#FFDB89",
+  },
+  pay: {
+    paper: "#211C1B",
+    line: "#33241F",
+    edge: "#6B3A33",
+    square: "#5A2B2A",
+    mark: "#FF8580",
+    text: "#FF8580",
+    ink: "#FF8580",
+  },
+  neutral: {
+    paper: "#1E1D1B",
+    line: "#2C2B29",
+    edge: "#695431",
+    square: "#3D3B38",
+    mark: "#8C8A85",
+    text: "#FFFFFF",
+    ink: "#FFFFFF",
+  },
 } as const;
 
 // memberTints — the ONLY place in the app where color identifies a PERSON

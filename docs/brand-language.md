@@ -15,8 +15,8 @@ surfaces; keep important text and touch targets crisp, and respect reduced-
 transparency settings.
 
 For exact implementation colors, use `apps/mobile/lib/colors.ts` and
-`apps/web/src/theme.ts`. The mobile balance-card glass treatment is implemented
-in `apps/mobile/components/BalanceCardGlass.tsx`. Follow those current sources
+`apps/web/src/theme.ts`. The mint and rose graph paper behind the balances is in
+`apps/mobile/components/MoneyPaper.tsx`. Follow those current sources
 when matching the product UI; do not infer current colors from old artwork.
 
 ## The name in each language

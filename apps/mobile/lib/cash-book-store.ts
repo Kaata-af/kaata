@@ -13,6 +13,7 @@ import {
   deriveCashBook,
   matchesSource,
   mergeCash,
+  type CashBook,
   type CashDay,
   type CashExchangeDraft,
   type CashMovement,
@@ -22,7 +23,7 @@ import {
   type HawalaCash,
   type StoredCash,
 } from "./cash-book-model";
-import { sameCountBasis } from "./cash-count";
+import { cashChange, sameCountBasis } from "./cash-count";
 import { getEnabledCurrencies } from "./currency";
 import { queuedHawalaCash } from "./hawala-queue";
 import { readSaleCosts } from "./profit-data";
@@ -210,7 +211,8 @@ async function snapshot(
         posted.filter((row) => row && row.currency === currency && row.date <= date),
       )
     : null;
-  return deriveCashBook(
+  const supportsExchanges = (await getAppMetaInTx(db, exchangeKey(vault))) === "1";
+  const book = deriveCashBook(
     currency,
     date,
     [...choices],
@@ -221,9 +223,30 @@ async function snapshot(
     tx,
     missing,
     currency ? await hawalaCashRows(db, vault, currency, end) : [],
-    (await getAppMetaInTx(db, exchangeKey(vault))) === "1",
+    supportsExchanges,
     costs ?? undefined,
   );
+  // A shop with two drawers must never read one of them as the whole day.
+  const others: NonNullable<CashBook["others"]> = [];
+  for (const code of choices) {
+    if (code === currency) continue;
+    const { day, rows } = deriveCashBook(
+      code,
+      date,
+      [...choices],
+      enabled,
+      caps,
+      records,
+      await customerFlows(db, vault, caps.owner, code, end),
+      tx,
+      false,
+      await hawalaCashRows(db, vault, code, end),
+      supportsExchanges,
+    );
+    if (rows.some((row) => row.cash === true))
+      others.push({ currency: code, amount: cashChange(day) });
+  }
+  return { ...book, others };
 }
 
 async function find(

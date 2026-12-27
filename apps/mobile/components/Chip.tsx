@@ -1,5 +1,5 @@
 import { StyleSheet, Text, View } from "react-native";
-import { colors, goldBalance } from "../lib/colors";
+import { colors } from "../lib/colors";
 import { useIsRTL } from "../lib/direction";
 import { radius, typography } from "../lib/tokens";
 
@@ -18,7 +18,7 @@ const palettes = {
 // flex-end in RTL — because Yoga's automatic RTL handling is disabled
 // globally (see _layout.tsx) so logical alignSelf no longer follows the
 // active script direction on its own.
-export function Chip(props: { label: string; variant?: keyof typeof palettes; gold?: boolean }) {
+export function Chip(props: { label: string; variant?: keyof typeof palettes }) {
   const isRTL = useIsRTL();
   const variant = props.variant ?? "neutral";
   // `outline` is the lightest weight in the set: a hollow pill for a state
@@ -26,7 +26,7 @@ export function Chip(props: { label: string; variant?: keyof typeof palettes; go
   // never ruled off). Deliberately monochrome — emerald/garnet are reserved
   // for direction (money toward you / away from you), and a zero balance has
   // no direction.
-  const palette = props.gold && variant !== "outline" ? goldBalance[variant] : palettes[variant];
+  const palette = palettes[variant];
 
   return (
     <View

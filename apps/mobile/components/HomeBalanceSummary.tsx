@@ -1,73 +1,58 @@
-import { useIsFocused } from "expo-router";
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Ionicons } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  AccessibilityInfo,
-  AppState,
   Dimensions,
-  Platform,
-  ScrollView,
+  Pressable,
   StyleSheet,
+  Text,
   useWindowDimensions,
   View,
-  type ScrollViewInstance,
+  type StyleProp,
+  type ViewStyle,
 } from "react-native";
-import { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
-import { colors, goldBalance } from "../lib/colors";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withTiming,
+} from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
+import { colors, goldMoneyPaper, lightMoneyPaper, type MoneyPaperTone } from "../lib/colors";
+import { getCurrentCurrencyCode, getCurrencyLabel } from "../lib/currency";
+import {
+  COMBINED,
+  currencyLine,
+  lineAmount,
+  netOf,
+  type CurrencyLine,
+} from "../lib/currency-lines";
 import {
   selectedCustomerCurrencyCodes,
   type CustomerBalanceFilter,
   type CustomerCurrencyFilter,
 } from "../lib/customer-list";
-import { getCurrentCurrencyCode, getCurrencyLabel, getCurrencySymbol } from "../lib/currency";
-import { useIsRTL } from "../lib/direction";
-import { formatAmount } from "../lib/format";
-import { getLocale, t, type LocaleCode } from "../lib/i18n";
-import { formatMinorAmount, toMinorUnits } from "../lib/money";
+import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
+import { useRates } from "../lib/exchange-rates-store";
+import { fonts, sansLineHeight } from "../lib/fonts";
+import { getLocale, t } from "../lib/i18n";
 import { currencyBalances } from "../lib/multi-currency-view";
+import { ratesCopy } from "../lib/rates-copy";
+import { radius, TOUCH_MIN, typography } from "../lib/tokens";
 import type { PersonWithBalance } from "../lib/types";
+import { useSelfTurning } from "../lib/use-self-turning";
+import { CombinedTotal, useCombinedTotal } from "./CombinedTotal";
+import { BalanceBar, CurrencyBadge, CurrencyRail, SheetToggle, sideText } from "./CurrencyRail";
+import { MoneyPaper, paperPalette } from "./MoneyPaper";
+import { MoneyFigure } from "./RollingNumber";
 import { useSheetMotionPreference } from "./SheetBackdrop";
-import { BalanceCard, BalanceHeadline } from "./BalanceCard";
-import { BalanceFilterButton } from "./BalanceFilterButton";
-import { Chip } from "./Chip";
 
-const PAGE_GAP = 12;
-// Android prefetch catch-up must settle before its page can be painted. Keep
-// iOS's existing passive layout timing and presentation unchanged.
-const useCardLayoutEffect = Platform.OS === "android" ? useLayoutEffect : useEffect;
+const EASE = Easing.bezier(0.22, 1, 0.36, 1);
+const SIDES = ["collect", "pay"] as const;
 
 export type HomeCurrencyBalance = ReturnType<typeof currencyBalances>[number];
-
-// Keep the difference in exact cents. Even when both totals fit in major
-// units, converting their difference back to a number can lose a cent.
-function netBalance(row: HomeCurrencyBalance) {
-  const minor = row.pending ? 0 : toMinorUnits(row.collect) - toMinorUnits(row.pay);
-  const side = minor > 0 ? "collect" : minor < 0 ? "pay" : null;
-  const label = t(
-    side === "collect"
-      ? "home.total.net.collect"
-      : side === "pay"
-        ? "home.total.net.pay"
-        : "home.total.net",
-  );
-  const amount = row.pending ? "…" : formatMinorAmount(minor);
-  return {
-    side,
-    label,
-    amount,
-    spoken: row.pending ? t("home.total.pending") : `${label}: ${amount}`,
-  } as const;
-}
-
-function customerCount(row: HomeCurrencyBalance, side: "collect" | "pay") {
-  return row.pending ? "…" : row[side === "collect" ? "collectCount" : "payCount"];
-}
-
-function customerCountLabel(row: HomeCurrencyBalance, side: "collect" | "pay") {
-  const count = customerCount(row, side);
-  return t(count === 1 ? "customers.filteredCount.one" : "customers.filteredCount.other", {
-    count,
-  });
-}
 
 export function visibleCurrencyBalances(
   balances: readonly HomeCurrencyBalance[],
@@ -89,8 +74,9 @@ export function visibleCurrencyBalances(
       ];
 }
 
-/** One board per currency. Its two sides also control the list's
- * balance filter, while native horizontal scrolling moves between currencies. */
+/** Every currency at a glance, as in the web app. The strip names them all, the
+ * figures show one of them in full and also filter the list, and the sheet lays
+ * them out side by side. A kaata that asked for one total finds it in front. */
 export function HomeBalanceSummary({
   people,
   balances,
@@ -98,7 +84,7 @@ export function HomeBalanceSummary({
   gold = false,
   searchOpen = false,
   active = true,
-  direction: balanceDirection = "all",
+  direction = "all",
   currencyFilter,
   onDirectionChange,
   interactionEnabled = true,
@@ -111,679 +97,547 @@ export function HomeBalanceSummary({
   active?: boolean;
   direction?: CustomerBalanceFilter;
   currencyFilter?: CustomerCurrencyFilter;
-  onDirectionChange?: (side: "collect" | "pay", currency: string) => void;
+  onDirectionChange?: (side: CustomerBalanceFilter, currency?: string) => void;
   interactionEnabled?: boolean;
 }) {
-  const isRTL = useIsRTL();
+  const rtl = useIsRTL();
   const locale = getLocale();
-  const focused = useIsFocused();
-  const { width, fontScale = 1 } = useWindowDimensions();
-  // Android can resize the window for the IME. Only the physical screen size
-  // selects the small-screen layout, so opening search never shrinks the cards.
-  const small = Dimensions.get("screen").height < 500;
-  const rows = visibleCurrencyBalances(balances ?? currencyBalances(people, currency), currency);
-  const codes = JSON.stringify(rows.map((row) => row.currency));
-  const scroll = useRef<ScrollViewInstance | null>(null);
-  const [measuredWidth, setMeasuredWidth] = useState(0);
-  const viewport = measuredWidth || Math.max(0, width - 32);
-  const multiple = rows.length > 1;
-  const pageWidth = Math.max(0, viewport);
-  const step = pageWidth + PAGE_GAP;
-  const selectedCurrencies = selectedCustomerCurrencyCodes(currencyFilter);
-  const [position, setPosition] = useState(0);
-  const selectedCode = useRef(rows[0].currency);
-  const offset = useRef(0);
-  const stopped = useRef(false);
-  const [manuallyStopped, setManuallyStopped] = useState(false);
-  const [appState, setAppState] = useState(AppState.currentState);
-  const [windowFocused, setWindowFocused] = useState(true);
-  // Wait for both queries before starting motion. An initial async response
-  // must not overwrite a preference changed while that query was in flight.
-  const [screenReader, setScreenReader] = useState(true);
-  const reducedMotion = useSheetMotionPreference();
-  // Only two extra cards are needed for a seamless edge in either direction.
-  // Assistive navigation uses the real cards and wraps through its controls.
-  const loop = multiple && !screenReader;
-  const geometry = useRef({ codes, step, loop, epoch: 0 });
-  const previousGeometry = geometry.current;
-  if (
-    previousGeometry.codes !== codes ||
-    previousGeometry.step !== step ||
-    previousGeometry.loop !== loop
-  )
-    geometry.current = { codes, step, loop, epoch: previousGeometry.epoch + 1 };
-  const epoch = geometry.current.epoch;
-  const retainedIndex = rows.findIndex((row) => row.currency === selectedCode.current);
-  const alignedIndex =
-    retainedIndex < 0 ? Math.max(0, Math.min(rows.length - 1, position)) : retainedIndex;
-  const initialOffset = useRef({ epoch: -1, x: 0 });
-  if (initialOffset.current.epoch !== epoch) {
-    initialOffset.current = { epoch, x: (alignedIndex + (loop ? 1 : 0)) * step };
-    offset.current = initialOffset.current.x;
-    selectedCode.current = rows[alignedIndex].currency;
-  }
-  // Native scroll commands store their destination before the first frame.
-  // Track the observed viewport separately so Android only lays out the cards
-  // actually on screen, including either physical copy at the loop boundary.
-  const [motionPages, setMotionPages] = useState({ epoch: -1, first: 0, last: 0 });
-  const initialPhysical = Math.round(initialOffset.current.x / step);
-  const visibleMotionPages =
-    motionPages.epoch === epoch ? motionPages : { first: initialPhysical, last: initialPhysical };
-  const dragging = useRef(false);
-  const touching = useRef(false);
-  const nativeCommand = useRef<{ epoch: number; x: number; animated: boolean } | null>(null);
-  const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const settleVersion = useRef(0);
-  useEffect(() => {
-    let alive = true;
-    let readerChanged = false;
-    const reader = AccessibilityInfo.addEventListener("screenReaderChanged", (value) => {
-      readerChanged = true;
-      if (alive) setScreenReader(value);
-    });
-    void AccessibilityInfo.isScreenReaderEnabled()
-      .then((value) => {
-        if (alive && !readerChanged) setScreenReader(value);
-      })
-      .catch(() => undefined);
-    const app = AppState.addEventListener("change", (value) => {
-      if (alive) setAppState(value);
-    });
-    const blur =
-      Platform.OS === "android"
-        ? AppState.addEventListener("blur", () => {
-            if (alive) setWindowFocused(false);
-          })
-        : null;
-    const focus =
-      Platform.OS === "android"
-        ? AppState.addEventListener("focus", () => {
-            if (alive) setWindowFocused(true);
-          })
-        : null;
-    return () => {
-      alive = false;
-      reader.remove();
-      app.remove();
-      blur?.remove();
-      focus?.remove();
-    };
-  }, []);
-  const autoAllowed =
-    active &&
-    focused &&
-    appState === "active" &&
-    windowFocused &&
-    !small &&
-    !searchOpen &&
-    !screenReader &&
-    !reducedMotion &&
-    !manuallyStopped &&
-    multiple &&
-    measuredWidth > 0;
-  const latest = useRef({ autoAllowed, epoch });
-  latest.current = { autoAllowed, epoch };
-  const mounted = useRef(true);
-  const latestInteraction = useRef({
-    onDirectionChange,
-    currencies: rows.map((row) => row.currency),
-    enabled: false,
-  });
-  latestInteraction.current = {
-    onDirectionChange,
-    currencies: rows.map((row) => row.currency),
-    enabled: interactionEnabled && active && focused && appState === "active" && windowFocused,
-  };
-  const timerVersion = useRef(0);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      timerVersion.current++;
-      settleVersion.current++;
-      if (settleTimer.current !== null) clearTimeout(settleTimer.current);
-      settleTimer.current = null;
-    };
-  }, []);
-  const stopAutomaticScroll = useCallback(() => {
-    if (!mounted.current) return;
-    stopped.current = true;
-    setManuallyStopped(true);
-  }, []);
-  const toggleDirection = useCallback(
-    (side: "collect" | "pay", rowCurrency: string) => {
-      const latest = latestInteraction.current;
-      if (
-        !mounted.current ||
-        !latest.enabled ||
-        !latest.onDirectionChange ||
-        !latest.currencies.includes(rowCurrency)
-      )
-        return;
-      stopAutomaticScroll();
-      latest.onDirectionChange(side, rowCurrency);
-    },
-    [stopAutomaticScroll],
-  );
-  const currentGeometry = () => mounted.current && latest.current.epoch === epoch;
-  const cancelSettle = () => {
-    settleVersion.current++;
-    if (settleTimer.current !== null) clearTimeout(settleTimer.current);
-    settleTimer.current = null;
-  };
-  const physicalIndex = (x: number) =>
-    Math.max(0, Math.min(rows.length - 1 + (loop ? 2 : 0), Math.round(x / step)));
-  const logicalIndex = (physical: number) =>
-    loop ? (physical - 1 + rows.length) % rows.length : physical;
-  const observeMotionOffset = (x: number) => {
-    if (Platform.OS !== "android") return;
-    const lastPage = rows.length - 1 + (loop ? 2 : 0);
-    // Card rectangles exclude the gap. Fractional native offsets near a snap
-    // must not treat the empty gutter as a second visible page; genuine partial
-    // card intersections still keep both pages current and animated.
-    const first = Math.max(0, Math.min(lastPage, Math.floor((x + PAGE_GAP) / step)));
-    const last = Math.max(first, Math.min(lastPage, Math.ceil((x + pageWidth) / step) - 1));
-    setMotionPages((previous) =>
-      previous.epoch === epoch && previous.first === first && previous.last === last
-        ? previous
-        : { epoch, first, last },
-    );
-  };
-  const observeOffset = (x: number) => {
-    if (!currentGeometry() || !Number.isFinite(x)) return false;
-    offset.current = Math.max(0, Math.min((rows.length - 1 + (loop ? 2 : 0)) * step, x));
-    observeMotionOffset(offset.current);
-    const logical = logicalIndex(physicalIndex(offset.current));
-    selectedCode.current = rows[logical].currency;
-    setPosition(logical);
-    return true;
-  };
-  const scrollToPhysical = (physical: number, animated: boolean) => {
-    if (!currentGeometry()) return;
-    cancelSettle();
-    const next = physicalIndex(physical * step);
-    const x = next * step;
-    // Update before the native command: a nonanimated scroll can synchronously
-    // finish on iOS, and an interrupted Android animation can emit an old end.
-    nativeCommand.current = { epoch, x, animated };
-    offset.current = x;
-    if (!animated) {
-      observeMotionOffset(x);
-      const logical = logicalIndex(next);
-      selectedCode.current = rows[logical].currency;
-      setPosition(logical);
-    }
-    scroll.current?.scrollTo({ x, animated });
-  };
-  const boundaryPage = (x = offset.current) => {
-    if (!loop || !Number.isFinite(x)) return null;
-    const physical = physicalIndex(x);
-    if (Math.abs(x - physical * step) > 1) return null;
-    return physical === 0 ? rows.length : physical === rows.length + 1 ? 1 : null;
-  };
-  const settleBoundary = () => {
-    if (!currentGeometry() || dragging.current || touching.current) return;
-    const target = boundaryPage();
-    if (target !== null) scrollToPhysical(target, false);
-  };
-  const queueBoundarySettle = (endX?: number) => {
-    cancelSettle();
-    if (
-      !currentGeometry() ||
-      dragging.current ||
-      touching.current ||
-      (endX === undefined ? boundaryPage() === null : !Number.isFinite(endX))
-    )
-      return;
-    const version = settleVersion.current;
-    // A slow drag may end without momentum. Only recycle after native scroll
-    // events have been quiet, never underneath an active finger or glide.
-    settleTimer.current = setTimeout(() => {
-      if (!currentGeometry() || settleVersion.current !== version) return;
-      settleTimer.current = null;
-      if (dragging.current || touching.current) return;
-      if (endX !== undefined) {
-        // Momentum end can contain a newer final offset than the throttled
-        // onScroll stream. Adopt it only after no newer motion has arrived.
-        observeOffset(endX);
-        nativeCommand.current = { epoch, x: offset.current, animated: false };
-      }
-      settleBoundary();
-    }, 140);
-  };
-  const scrollToPosition = (index: number, animated: boolean) => {
-    const next = ((index % rows.length) + rows.length) % rows.length;
-    scrollToPhysical(next + (loop ? 1 : 0), animated);
-  };
-  // Retire old native callbacks with the old geometry. The new scroller starts
-  // at the retained real currency before its first frame, not at a clone.
-  useEffect(() => {
-    dragging.current = false;
-    touching.current = false;
-    cancelSettle();
-    scrollToPosition(alignedIndex, false);
-    return cancelSettle;
-    // Amount refreshes retain both the geometry and manual control.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [epoch]);
-  useEffect(() => {
-    // Turning motion off also ends an autoplay glide already sent to native.
-    // User-controlled dragging and its native scroll physics keep ownership.
-    if (
-      reducedMotion &&
-      nativeCommand.current?.epoch === epoch &&
-      nativeCommand.current.animated &&
-      !dragging.current &&
-      !touching.current
-    )
-      scrollToPosition(alignedIndex, false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reducedMotion, epoch]);
-  useEffect(() => {
-    const version = ++timerVersion.current;
-    if (!autoAllowed) return;
-    let timer: ReturnType<typeof setTimeout>;
-    const queue = () => {
-      timer = setTimeout(() => {
-        if (
-          !mounted.current ||
-          version !== timerVersion.current ||
-          stopped.current ||
-          !latest.current.autoAllowed ||
-          latest.current.epoch !== epoch ||
-          !scroll.current
-        )
-          return;
-        // A missed native end cannot strand autoplay at a sentinel. Normalize
-        // invisibly first, then always advance one adjacent card forward.
-        settleBoundary();
-        scrollToPhysical(physicalIndex(offset.current) + 1, true);
-        queue();
-      }, 5000);
-    };
-    queue();
-    return () => {
-      timerVersion.current++;
-      clearTimeout(timer);
-    };
-    // The trailing first-currency copy makes the last-to-first turn adjacent.
-    // A refresh does not restart the cadence or resume manual control.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoAllowed, epoch]);
-  const shownPosition = Math.max(0, Math.min(position, rows.length - 1));
-  const current = rows[shownPosition];
-  const pages = [
-    ...(loop ? [{ row: rows[rows.length - 1], kind: "leading" as const }] : []),
-    ...rows.map((row) => ({ row, kind: "real" as const })),
-    ...(loop ? [{ row: rows[0], kind: "trailing" as const }] : []),
-  ];
-  const prefetchedCurrencies = new Set(
-    pages
-      .filter(
-        (_, physical) =>
-          physical >= visibleMotionPages.first - 1 && physical <= visibleMotionPages.last + 1,
-      )
-      .map(({ row }) => row.currency),
-  );
-  const summaryLabel = current.pending
-    ? `${getCurrencyLabel(current.currency)}, ${t("home.total.pending")}`
-    : `${getCurrencyLabel(current.currency)}, ${t("home.total.label.collect")}: ${formatAmount(current.collect)}, ${customerCountLabel(current, "collect")}, ${t("home.total.label.pay")}: ${formatAmount(current.pay)}, ${customerCountLabel(current, "pay")}, ${netBalance(current).spoken}`;
-  const thumbWidth = Math.min(viewport, Math.max(24, viewport / rows.length));
-  return (
-    <View
-      style={[styles.summary, small && styles.compactSummary]}
-      onTouchStart={() => {
-        if (!currentGeometry()) return;
-        touching.current = true;
-        cancelSettle();
-        stopAutomaticScroll();
-      }}
-      onTouchEnd={() => {
-        if (!currentGeometry()) return;
-        touching.current = false;
-        queueBoundarySettle();
-      }}
-      onTouchCancel={() => {
-        if (!currentGeometry()) return;
-        touching.current = false;
-        queueBoundarySettle();
-      }}
-      accessible={false}
-    >
-      <ScrollView
-        key={epoch}
-        ref={scroll}
-        contentOffset={{ x: initialOffset.current.x, y: 0 }}
-        horizontal
-        accessible={false}
-        style={{ flexGrow: 0, flexShrink: 0, direction: "ltr" }}
-        contentContainerStyle={{
-          gap: PAGE_GAP,
-          direction: "ltr",
-          alignItems: "stretch",
-        }}
-        scrollEnabled={multiple}
-        showsHorizontalScrollIndicator={false}
-        // Absolute targets avoid accumulated interval rounding on Android
-        // phones whose density turns the inter-card gap into half a pixel.
-        snapToOffsets={pages.map((_, index) => index * step)}
-        decelerationRate="fast"
-        bounces={multiple && !loop}
-        overScrollMode={multiple && !loop ? "auto" : "never"}
-        onLayout={(event) => {
-          const next = event.nativeEvent.layout.width;
-          if (currentGeometry() && Number.isFinite(next) && next > 0) setMeasuredWidth(next);
-        }}
-        onScrollBeginDrag={() => {
-          if (!currentGeometry()) return;
-          stopAutomaticScroll();
-          dragging.current = true;
-          nativeCommand.current = null;
-          cancelSettle();
-        }}
-        onScroll={(event) => {
-          const x = event.nativeEvent.contentOffset.x;
-          if (observeOffset(x)) queueBoundarySettle();
-        }}
-        onScrollEndDrag={(event) => {
-          if (!currentGeometry()) return;
-          dragging.current = false;
-          touching.current = false;
-          if (observeOffset(event.nativeEvent.contentOffset.x)) {
-            const velocity = event.nativeEvent.velocity?.x;
-            const target = event.nativeEvent.targetContentOffset?.x;
-            const stoppedAtEdge =
-              Number.isFinite(velocity) &&
-              Math.abs(velocity ?? 0) < 0.01 &&
-              (!Number.isFinite(target) || Math.abs((target ?? 0) - offset.current) <= 1);
-            if (stoppedAtEdge) settleBoundary();
-            else queueBoundarySettle();
-          }
-        }}
-        onMomentumScrollBegin={() => {
-          if (currentGeometry()) cancelSettle();
-        }}
-        onMomentumScrollEnd={(event) => {
-          if (!currentGeometry() || dragging.current || touching.current) return;
-          const x = event.nativeEvent.contentOffset.x;
-          // Ignore an older animation's end, including the sentinel end which
-          // follows our own nonanimated recenter command.
-          if (!Number.isFinite(x)) return;
-          const command = nativeCommand.current;
-          if (command?.epoch === epoch) {
-            if (Math.abs(x - command.x) > 1) return;
-          } else if (Math.abs(x - offset.current) > 1) {
-            queueBoundarySettle(x);
-            return;
-          }
-          cancelSettle();
-          if (observeOffset(x)) {
-            nativeCommand.current = { epoch, x, animated: false };
-            settleBoundary();
-          }
-        }}
-        scrollEventThrottle={64}
-        keyboardShouldPersistTaps="always"
-      >
-        {pages.map(({ row, kind }, physical) => (
-          <CurrencyBalanceCard
-            key={`${row.currency}:${kind}`}
-            idPrefix={kind === "real" ? "home-balance" : `home-balance-loop-${kind}`}
-            row={row}
-            multiple={multiple}
-            gold={gold}
-            pageWidth={pageWidth}
-            fontScale={fontScale}
-            isRTL={isRTL}
-            locale={locale}
-            reducedMotion={reducedMotion}
-            prefetched={Platform.OS !== "android" || prefetchedCurrencies.has(row.currency)}
-            animationEnabled={
-              Platform.OS !== "android" ||
-              (active &&
-                focused &&
-                appState === "active" &&
-                windowFocused &&
-                physical >= visibleMotionPages.first &&
-                physical <= visibleMotionPages.last)
-            }
-            direction={
-              selectedCurrencies.length === 0 || selectedCurrencies.includes(row.currency)
-                ? balanceDirection
-                : "all"
-            }
-            visible={kind === "real" && row.currency === current.currency}
-            enabled={latestInteraction.current.enabled && !!onDirectionChange}
-            onDirectionChange={toggleDirection}
-          />
-        ))}
-      </ScrollView>
-      {multiple ? (
-        <View
-          testID="home-balance-currency-navigation"
-          style={styles.track}
-          accessible
-          accessibilityRole="adjustable"
-          accessibilityLabel={summaryLabel}
-          accessibilityValue={{ min: 1, max: rows.length, now: shownPosition + 1 }}
-          accessibilityActions={[
-            { name: "increment", label: t("home.total.nextCurrency") },
-            { name: "decrement", label: t("home.total.previousCurrency") },
-          ]}
-          onAccessibilityTap={stopAutomaticScroll}
-          onAccessibilityAction={(event) => {
-            stopAutomaticScroll();
-            if (event.nativeEvent.actionName === "increment")
-              scrollToPosition(shownPosition + 1, false);
-            else if (event.nativeEvent.actionName === "decrement")
-              scrollToPosition(shownPosition - 1, false);
-          }}
-        >
-          <View
-            style={[
-              styles.thumb,
-              {
-                width: thumbWidth,
-                transform: [
-                  { translateX: ((viewport - thumbWidth) * shownPosition) / (rows.length - 1) },
-                ],
-              },
-            ]}
-          />
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
-type CurrencyBalanceCardProps = {
-  idPrefix?: string;
-  row: HomeCurrencyBalance;
-  multiple: boolean;
-  gold: boolean;
-  pageWidth: number;
-  fontScale: number;
-  isRTL: boolean;
-  locale: LocaleCode;
-  reducedMotion: boolean;
-  prefetched: boolean;
-  animationEnabled: boolean;
-  direction: CustomerBalanceFilter;
-  visible: boolean;
-  enabled: boolean;
-  onDirectionChange: (side: "collect" | "pay", currency: string) => void;
-};
-
-function sameAndroidCard(before: CurrencyBalanceCardProps, after: CurrencyBalanceCardProps) {
-  if (Platform.OS !== "android") return false;
-  // Data, language (including Dari → Pashto), dimensions, motion and access
-  // changes always publish. Only a far page's direction may wait; entering the
-  // viewport-plus-neighbors range forces a fresh render before it is needed.
-  const keys = Object.keys(after) as (keyof CurrencyBalanceCardProps)[];
-  if (Object.keys(before).length !== keys.length) return false;
-  return keys.every((key) => {
-    if (key === "direction" && !after.prefetched) return true;
-    if (key === "row")
-      return (
-        before.row.currency === after.row.currency &&
-        Object.is(before.row.collect, after.row.collect) &&
-        Object.is(before.row.pay, after.row.pay) &&
-        before.row.collectCount === after.row.collectCount &&
-        before.row.payCount === after.row.payCount &&
-        before.row.pending === after.row.pending
-      );
-    return Object.is(before[key], after[key]);
-  });
-}
-
-/** Each denomination owns its animation so a currency-specific filter never
- * stretches another currency's collect/pay pair. Android defers far-page-only
- * direction changes instead of rebuilding their native text on every swipe. */
-const CurrencyBalanceCard = memo(function CurrencyBalanceCard({
-  idPrefix = "home-balance",
-  row,
-  multiple,
-  gold,
-  pageWidth,
-  fontScale,
-  isRTL,
-  reducedMotion,
-  prefetched,
-  animationEnabled,
-  direction,
-  visible,
-  enabled,
-  onDirectionChange,
-}: CurrencyBalanceCardProps) {
+  const r = ratesCopy[locale];
+  const router = useRouter();
+  const { fontScale = 1 } = useWindowDimensions();
   const largeText = fontScale > 1.3;
-  const innerWidth = Math.max(0, pageWidth - 2);
-  // Leave room for the translated label and customer count on one line.
-  const compactWidth = Math.min(innerWidth / 2, 120);
-  const targetCollectWidth =
-    direction === "collect"
-      ? innerWidth - compactWidth
-      : direction === "pay"
-        ? compactWidth
-        : innerWidth / 2;
-  const collectWidth = useSharedValue(targetCollectWidth);
-  const collectStyle = useAnimatedStyle(() => ({
-    width: largeText ? innerWidth : Math.max(0, Math.min(innerWidth, collectWidth.value)),
-  }));
-  const payStyle = useAnimatedStyle(() => ({
-    width: largeText ? innerWidth : Math.max(0, innerWidth - collectWidth.value),
-  }));
-  const previousLayout = useRef({ pageWidth, targetCollectWidth, prefetched });
-  useCardLayoutEffect(() => {
-    // Resize immediately when rotating; only the user's filter change stretches
-    // the pair. Amount refreshes and keyboard events never restart this motion.
-    const resized = previousLayout.current.pageWidth !== pageWidth;
-    const changed = previousLayout.current.targetCollectWidth !== targetCollectWidth;
-    const entering = prefetched && !previousLayout.current.prefetched;
-    previousLayout.current = { pageWidth, targetCollectWidth, prefetched };
-    // Comparing requested targets avoids a synchronous UI-runtime read on JS.
-    // Prefetched neighbors and pages arriving from farther away take their
-    // final layout immediately; a carousel swipe never replays old filters.
-    if (!resized && !changed && !entering && animationEnabled && !reducedMotion) return;
-    collectWidth.value =
-      reducedMotion || resized || entering || !animationEnabled
-        ? targetCollectWidth
-        : withTiming(targetCollectWidth, { duration: 200 });
-  }, [targetCollectWidth, pageWidth, reducedMotion, prefetched, animationEnabled, collectWidth]);
-  const net = netBalance(row);
-  const tone = net.side ?? "neutral";
-  const netColor = gold
-    ? goldBalance[tone].fg
-    : row.pending
-      ? colors.textMuted
-      : net.side === "collect"
-        ? colors.collectStrong
-        : net.side === "pay"
-          ? colors.payStrong
-          : colors.textEmphasis;
-  return (
-    <BalanceCard
-      tone={tone}
-      gold={gold}
-      testID={`${idPrefix}-${row.currency}`}
-      style={{ direction: "ltr", width: pageWidth }}
-      accessibilityElementsHidden={!visible}
-      importantForAccessibility={visible ? "auto" : "no-hide-descendants"}
-    >
-      <View style={styles.header}>
-        <BalanceHeadline
-          ids={{
-            amount: `${idPrefix}-net-${row.currency}`,
-            value: `${idPrefix}-net-amount-${row.currency}`,
-            unit: `${idPrefix}-${multiple ? "currency" : "symbol"}-${row.currency}`,
-            status: `${idPrefix}-status-${row.currency}`,
-          }}
-          value={net.amount}
-          color={netColor}
-          gold={gold}
-          symbol={!multiple}
-          unit={multiple ? getCurrencyLabel(row.currency) : getCurrencySymbol(row.currency)}
-          largeText={largeText}
-          isRTL={isRTL}
-          accessibilityLabel={`${getCurrencyLabel(row.currency)}, ${net.spoken}`}
-        >
-          {!row.pending ? (
-            <View
-              style={styles.status}
-              accessibilityElementsHidden
-              importantForAccessibility="no-hide-descendants"
-            >
-              <Chip label={net.label.toUpperCase()} variant={tone} gold={gold} />
-            </View>
-          ) : null}
-        </BalanceHeadline>
-      </View>
-      <View
-        style={[styles.quoteRow, gold && styles.goldDivider, largeText && styles.largeQuoteRow]}
-      >
-        {(["collect", "pay"] as const).map((side) => {
-          const collect = side === "collect";
-          const selected = direction === side;
-          const compact = !largeText && direction !== "all" && !selected;
-          const title = t(collect ? "home.total.label.collect" : "home.total.label.pay");
-          const amount = row.pending ? "…" : formatAmount(row[side]);
-          const count = customerCount(row, side);
+  // Android can resize the window for the keyboard, so only the real screen
+  // decides whether this is a small phone.
+  const small = Dimensions.get("screen").height < 500;
+  const still = useSheetMotionPreference();
+  const selfTurning = useSelfTurning();
+  const { loaded } = useRates();
+  const rows = useMemo(
+    () => visibleCurrencyBalances(balances ?? currencyBalances(people, currency), currency),
+    [balances, people, currency],
+  );
+  const combined = useCombinedTotal(rows);
+  const lines: CurrencyLine[] = rows.map(currencyLine);
+  if (combined)
+    lines.unshift({
+      ...combined,
+      key: COMBINED,
+      label: r.all.replace("{currency}", getCurrencyLabel(combined.currency)),
+      name: r.all.replace("{currency}", getCurrencyLabel(combined.currency)),
+    });
+  const many = lines.length > 1;
+  const [key, setKey] = useState("");
+  const [chosen, setChosen] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [turns, setTurns] = useState(0);
+  const filtered = selectedCustomerCurrencyCodes(currencyFilter);
+  const only = filtered.length === 1 ? filtered[0] : "";
+  useEffect(() => {
+    // A list of dollar accounts belongs under the dollar figures.
+    if (!only) return;
+    setKey(only);
+    setChosen(true);
+  }, [only]);
+  const shown =
+    combined && !chosen
+      ? 0
+      : Math.max(
+          0,
+          lines.findIndex((line) => line.key === key),
+        );
+  const line = lines[shown];
+  const about = line.key === COMBINED;
+  // Where one total says it all, nothing needs to turn by itself. After two
+  // rounds the strip rests, so an open phone does not keep drawing.
+  const playing =
+    many &&
+    active &&
+    selfTurning &&
+    !chosen &&
+    !open &&
+    !still &&
+    !searchOpen &&
+    !combined &&
+    direction === "all" &&
+    turns < lines.length * 2;
+  const enabled = interactionEnabled && !!onDirectionChange;
+  const show = (index: number) => {
+    setChosen(true);
+    setKey(lines[index].key);
+  };
+  const turn = (by: 1 | -1) => setKey(lines[(shown + by + lines.length) % lines.length].key);
+
+  const figures = (
+    <View>
+      <View style={[styles.pair, largeText && styles.stacked]}>
+        {SIDES.map((side) => {
+          const selected =
+            direction === side &&
+            (filtered.length === 0 || (!about && filtered.includes(line.currency)));
           return (
-            <BalanceFilterButton
+            <SideCard
               key={side}
-              ids={{
-                button: `${idPrefix}-${side}-${row.currency}`,
-                content: `${idPrefix}-content-${side}-${row.currency}`,
-                label: `${idPrefix}-count-${side}-${row.currency}`,
-                amount: `${idPrefix}-amount-${side}-${row.currency}`,
-              }}
-              incoming={collect}
+              side={side}
+              line={line}
               gold={gold}
               selected={selected}
-              compact={compact}
-              compactLabelLines={1}
-              disabled={!enabled}
-              isRTL={isRTL}
-              largeText={largeText}
-              widthStyle={collect ? collectStyle : payStyle}
-              targetWidth={
-                largeText
-                  ? innerWidth
-                  : collect
-                    ? targetCollectWidth
-                    : innerWidth - targetCollectWidth
+              dimmed={
+                !selected &&
+                direction !== "all" &&
+                direction !== side &&
+                (filtered.length === 0 || (!about && filtered.includes(line.currency)))
               }
-              label={`${title} (${count})`}
-              amount={amount}
-              accessibilityLabel={`${getCurrencyLabel(row.currency)}, ${title}: ${amount}, ${customerCountLabel(row, side)}`}
-              accessibilityHint={selected ? t("customers.balanceFilter.clear") : undefined}
-              onPress={() => onDirectionChange(side, row.currency)}
+              largeText={largeText}
+              enabled={enabled}
+              onPress={() => {
+                setChosen(true);
+                setKey(line.key);
+                if (about) onDirectionChange?.(selected ? "all" : side);
+                else onDirectionChange?.(side, line.currency);
+              }}
             />
           );
         })}
       </View>
-    </BalanceCard>
+      <NetCard line={line} gold={gold} largeText={largeText} />
+    </View>
   );
-}, sameAndroidCard);
+  return (
+    <View testID="home-balance-summary" style={[styles.summary, small && styles.compactSummary]}>
+      {many && (
+        <View style={[styles.bar, rowDir(rtl)]}>
+          <CurrencyRail
+            testID="home-balance-currencies"
+            lines={lines}
+            shown={shown}
+            playing={playing}
+            onShow={show}
+            onNext={() => {
+              setTurns((count) => count + 1);
+              turn(1);
+            }}
+          />
+          <SheetToggle
+            testID="home-balance-sheet-toggle"
+            open={open}
+            label={t("home.total.allCurrencies")}
+            onToggle={() => setOpen(!open)}
+          />
+        </View>
+      )}
+      {many ? (
+        <SwipeFigures
+          rtl={rtl}
+          onTurn={(by) => {
+            setChosen(true);
+            turn(by);
+          }}
+        >
+          {figures}
+        </SwipeFigures>
+      ) : (
+        figures
+      )}
+      {about && (
+        <View style={styles.note}>
+          <CombinedTotal balances={rows} inset={false} note />
+        </View>
+      )}
+      {many && (
+        <Unroll open={open}>
+          <View style={styles.sheet}>
+            {lines.map((row, index) => (
+              <Rise key={row.key} order={index}>
+                <CurrencyRow
+                  line={row}
+                  first={index === 0}
+                  selected={index === shown}
+                  rtl={rtl}
+                  largeText={largeText}
+                  onPress={() => show(index)}
+                />
+              </Rise>
+            ))}
+            {loaded?.can_manage && !combined && (
+              <Pressable
+                testID="home-balance-offer"
+                accessibilityRole="button"
+                onPress={() => router.push("/vault/rates")}
+                style={({ pressed }) => [styles.offer, rowDir(rtl), pressed && styles.pressedRow]}
+              >
+                <Text style={[styles.offerText, textDir(rtl)]}>{r.total}</Text>
+                <Ionicons
+                  name={rtl ? "chevron-back" : "chevron-forward"}
+                  size={14}
+                  color={colors.textSubtle}
+                />
+              </Pressable>
+            )}
+          </View>
+        </Unroll>
+      )}
+    </View>
+  );
+}
+
+function SideCard({
+  side,
+  line,
+  gold,
+  selected,
+  dimmed,
+  largeText,
+  enabled,
+  onPress,
+}: {
+  side: "collect" | "pay";
+  line: CurrencyLine;
+  gold: boolean;
+  selected: boolean;
+  dimmed: boolean;
+  largeText: boolean;
+  enabled: boolean;
+  onPress: () => void;
+}) {
+  const rtl = useIsRTL();
+  const still = useSheetMotionPreference();
+  const palette = paperPalette(side, gold ? "gold" : undefined);
+  const title = t(`home.total.label.${side}`);
+  const amount = lineAmount(line, line[side]);
+  const count = line.pending ? "…" : line[side === "collect" ? "collectCount" : "payCount"];
+  const spoken =
+    count === undefined || count === "…"
+      ? null
+      : t(count === 1 ? "customers.filteredCount.one" : "customers.filteredCount.other", { count });
+  const light = useSharedValue(dimmed ? 0.45 : 1);
+  useEffect(() => {
+    light.value = still ? (dimmed ? 0.45 : 1) : withTiming(dimmed ? 0.45 : 1, { duration: 220 });
+  }, [dimmed, still, light]);
+  const dim = useAnimatedStyle(() => ({ opacity: light.value }));
+  return (
+    <Animated.View style={[styles.side, largeText && styles.stackedSide, dim]}>
+      <Pressable
+        testID={`home-balance-${side}-${line.key}`}
+        accessibilityRole="button"
+        accessibilityState={{ selected, disabled: !enabled }}
+        accessibilityLabel={[line.label, `${title}: ${ltrIsolate(amount)}`, spoken]
+          .filter(Boolean)
+          .join(", ")}
+        accessibilityHint={selected ? t("customers.balanceFilter.clear") : undefined}
+        disabled={!enabled}
+        onPress={onPress}
+        style={({ pressed }) => pressed && styles.pressed}
+      >
+        <MoneyPaper
+          tone={side}
+          look={gold ? "gold" : undefined}
+          name={line.key}
+          style={[styles.sidePaper, selected && { borderColor: palette.mark }]}
+        >
+          <View style={[styles.heading, rowDir(rtl)]}>
+            <Ionicons
+              name={side === "collect" ? "arrow-down" : "arrow-up"}
+              size={15}
+              color={palette.text}
+            />
+            <Text
+              style={[styles.title, textDir(rtl), { color: palette.text }]}
+              numberOfLines={largeText ? 2 : 1}
+              adjustsFontSizeToFit={!largeText}
+              minimumFontScale={0.75}
+            >
+              {title}
+              {count === undefined ? "" : ` (${count})`}
+            </Text>
+          </View>
+          <MoneyFigure
+            testID={`home-balance-amount-${side}-${line.key}`}
+            value={amount}
+            unit={getCurrencyLabel(line.currency)}
+            size={21}
+            color={palette.ink}
+            right={rtl}
+          />
+        </MoneyPaper>
+      </Pressable>
+    </Animated.View>
+  );
+}
+
+function NetCard({
+  line,
+  gold,
+  largeText,
+}: {
+  line: CurrencyLine;
+  gold: boolean;
+  largeText: boolean;
+}) {
+  const rtl = useIsRTL();
+  const { net, side } = netOf(line);
+  const look = gold ? "gold" : "light";
+  const palette = paperPalette(side, look);
+  const label = t(side === "neutral" ? "home.total.net" : `home.total.net.${side}`);
+  const amount = lineAmount(line, net);
+  return (
+    <MoneyPaper
+      testID={`home-balance-net-${line.key}`}
+      tone={side}
+      look={look}
+      name={line.key}
+      style={styles.net}
+      accessible
+      accessibilityLabel={
+        line.pending
+          ? `${line.label}, ${t("home.total.pending")}`
+          : `${line.label}, ${label}: ${ltrIsolate(amount)}`
+      }
+    >
+      <View style={[styles.netRow, rowDir(rtl), largeText && styles.stackedNet]}>
+        <Appear key={label} style={[styles.netLabel, rowDir(rtl)]}>
+          {side !== "neutral" && (
+            <Ionicons
+              name={side === "collect" ? "arrow-down" : "arrow-up"}
+              size={15}
+              color={palette.text}
+            />
+          )}
+          <Text style={[styles.title, textDir(rtl), { color: palette.text }]} numberOfLines={2}>
+            {label}
+          </Text>
+        </Appear>
+        <View style={largeText ? styles.netFigureStacked : styles.netFigure}>
+          <MoneyFigure
+            testID={`home-balance-net-amount-${line.key}`}
+            value={amount}
+            unit={getCurrencyLabel(line.currency)}
+            size={17}
+            color={palette.ink}
+            right={largeText ? rtl : !rtl}
+          />
+        </View>
+      </View>
+      <BalanceBar
+        collect={line.pending ? 0n : line.collect}
+        pay={line.pending ? 0n : line.pay}
+        gap={palette.paper}
+        tones={gold ? goldMoneyPaper : lightMoneyPaper}
+      />
+    </MoneyPaper>
+  );
+}
+
+function CurrencyRow({
+  line,
+  first,
+  selected,
+  rtl,
+  largeText,
+  onPress,
+}: {
+  line: CurrencyLine;
+  first: boolean;
+  selected: boolean;
+  rtl: boolean;
+  largeText: boolean;
+  onPress: () => void;
+}) {
+  const { net, side } = netOf(line);
+  const label = t(side === "neutral" ? "home.total.net" : `home.total.net.${side}`);
+  const amounts = SIDES.map((of) => lineAmount(line, line[of]));
+  // Longer amounts leave no room between them, so the bar gets its own line.
+  const long = largeText || amounts.join("").length > 20;
+  const bar = (
+    <View style={long ? styles.longBar : styles.rowBar}>
+      <BalanceBar
+        collect={line.pending ? 0n : line.collect}
+        pay={line.pending ? 0n : line.pay}
+        height={6}
+      />
+    </View>
+  );
+  const amount = (of: "collect" | "pay") => (
+    <Text
+      style={[
+        styles.rowAmount,
+        { color: line[of] && !line.pending ? sideText(of as MoneyPaperTone) : colors.textMuted },
+      ]}
+      numberOfLines={1}
+      adjustsFontSizeToFit
+      maxFontSizeMultiplier={1.4}
+    >
+      {ltrIsolate(amounts[of === "collect" ? 0 : 1])}
+    </Text>
+  );
+  return (
+    <Pressable
+      testID={`home-balance-row-${line.key}`}
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      accessibilityLabel={
+        line.pending
+          ? `${line.name}, ${t("home.total.pending")}`
+          : [
+              line.name,
+              `${t("home.total.label.collect")}: ${ltrIsolate(amounts[0])}`,
+              `${t("home.total.label.pay")}: ${ltrIsolate(amounts[1])}`,
+              `${label}: ${ltrIsolate(lineAmount(line, net))}`,
+            ].join(", ")
+      }
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.row,
+        rowDir(rtl),
+        !first && styles.rowLine,
+        pressed && styles.pressedRow,
+      ]}
+    >
+      <CurrencyBadge code={line.key} selected={selected} />
+      <View style={styles.rowBody}>
+        <View style={[styles.rowTop, rowDir(rtl)]}>
+          <Text style={[styles.rowName, textDir(rtl)]} numberOfLines={1}>
+            {line.label}
+            {line.name !== line.label && <Text style={styles.rowFull}> {line.name}</Text>}
+          </Text>
+          <View style={styles.rowNet}>
+            {side !== "neutral" && (
+              <Ionicons
+                name={side === "collect" ? "arrow-down" : "arrow-up"}
+                size={13}
+                color={sideText(side)}
+              />
+            )}
+            <Text
+              style={[styles.rowNetText, { color: sideText(side) }]}
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.4}
+            >
+              {ltrIsolate(lineAmount(line, net))}
+            </Text>
+          </View>
+        </View>
+        {/* Money received stays on the left in every language. */}
+        {long && bar}
+        <View style={[styles.rowSides, long && styles.longSides]}>
+          {amount("collect")}
+          {!long && bar}
+          {amount("pay")}
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
+/** A sideways swipe over the figures turns to the next currency. */
+function SwipeFigures({
+  rtl,
+  onTurn,
+  children,
+}: {
+  rtl: boolean;
+  onTurn: (by: 1 | -1) => void;
+  children: ReactNode;
+}) {
+  const pull = useSharedValue(0);
+  const latest = useRef(onTurn);
+  latest.current = onTurn;
+  const gesture = useMemo(() => {
+    const turn = (by: 1 | -1) => latest.current(by);
+    return Gesture.Pan()
+      .activeOffsetX([-12, 12])
+      .failOffsetY([-12, 12])
+      .onUpdate(({ translationX }) => {
+        "worklet";
+        pull.value = Math.sign(translationX) * Math.min(28, Math.abs(translationX) * 0.32);
+      })
+      .onEnd(({ translationX }) => {
+        "worklet";
+        if (Math.abs(translationX) > 44) scheduleOnRN(turn, translationX > 0 === rtl ? 1 : -1);
+      })
+      .onFinalize(() => {
+        "worklet";
+        pull.value = withTiming(0, { duration: 420, easing: EASE });
+      });
+  }, [rtl, pull]);
+  const pulled = useAnimatedStyle(() => ({ transform: [{ translateX: pull.value }] }));
+  return (
+    <GestureDetector gesture={gesture}>
+      <Animated.View testID="home-balance-figures" style={pulled}>
+        {children}
+      </Animated.View>
+    </GestureDetector>
+  );
+}
+
+/** Its contents unroll from under the figures and roll up again. */
+function Unroll({ open, children }: { open: boolean; children: ReactNode }) {
+  const still = useSheetMotionPreference();
+  const [mounted, setMounted] = useState(open);
+  const [height, setHeight] = useState(0);
+  const opened = useSharedValue(0);
+  if (open && !mounted) setMounted(true);
+  useEffect(() => {
+    if (open) {
+      if (height) opened.value = still ? 1 : withTiming(1, { duration: 380, easing: EASE });
+      return;
+    }
+    if (still) {
+      opened.value = 0;
+      setMounted(false);
+      return;
+    }
+    opened.value = withTiming(0, { duration: 300, easing: EASE }, (finished) => {
+      if (finished) scheduleOnRN(setMounted, false);
+    });
+  }, [open, height, still, opened]);
+  const roll = useAnimatedStyle(() => ({ height: opened.value * height }));
+  if (!mounted) return null;
+  return (
+    <Animated.View
+      testID="home-balance-sheet"
+      style={[styles.unroll, roll]}
+      accessibilityElementsHidden={!open}
+      importantForAccessibility={open ? "auto" : "no-hide-descendants"}
+    >
+      <View
+        style={styles.unrolled}
+        onLayout={({ nativeEvent }) => setHeight(nativeEvent.layout.height)}
+      >
+        {children}
+      </View>
+    </Animated.View>
+  );
+}
+
+function Rise({ order, children }: { order: number; children: ReactNode }) {
+  const still = useSheetMotionPreference();
+  const up = useSharedValue(still ? 1 : 0);
+  useEffect(() => {
+    up.value = still
+      ? 1
+      : withDelay(60 + Math.min(order, 8) * 45, withTiming(1, { duration: 420, easing: EASE }));
+    // Once, when its sheet opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const style = useAnimatedStyle(() => ({
+    opacity: up.value,
+    transform: [{ translateY: (1 - up.value) * 10 }],
+  }));
+  return <Animated.View style={style}>{children}</Animated.View>;
+}
+
+function Appear({ style, children }: { style: StyleProp<ViewStyle>; children: ReactNode }) {
+  const still = useSheetMotionPreference();
+  const seen = useSharedValue(still ? 1 : 0);
+  useEffect(() => {
+    seen.value = still ? 1 : withTiming(1, { duration: 420, easing: EASE });
+  }, [still, seen]);
+  const appear = useAnimatedStyle(() => ({
+    opacity: seen.value,
+    transform: [{ translateY: (1 - seen.value) * 5 }],
+  }));
+  return <Animated.View style={[style, appear]}>{children}</Animated.View>;
+}
 
 const styles = StyleSheet.create({
   summary: {
@@ -794,17 +648,76 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   compactSummary: { marginTop: 2, marginBottom: 8 },
-  header: { minWidth: 0, paddingHorizontal: 14, paddingVertical: 10 },
-  status: { maxWidth: "100%" },
-  quoteRow: {
-    flexDirection: "row",
-    direction: "ltr",
-    alignItems: "stretch",
+  bar: { gap: 8, marginBottom: 8 },
+  pair: { flexDirection: "row", gap: 8, direction: "ltr" },
+  stacked: { flexDirection: "column" },
+  side: { flex: 1, minWidth: 0 },
+  stackedSide: { flex: 0 },
+  sidePaper: { paddingHorizontal: 13, paddingTop: 10, paddingBottom: 11, gap: 3 },
+  pressed: { opacity: 0.75 },
+  heading: { alignItems: "center", gap: 5 },
+  title: {
+    flexShrink: 1,
+    fontFamily: fonts.sansMedium,
+    fontSize: 13,
+    lineHeight: sansLineHeight(13, 20),
+  },
+  net: { marginTop: 8, paddingHorizontal: 13, paddingTop: 9, paddingBottom: 12, gap: 8 },
+  netRow: { alignItems: "center", gap: 10 },
+  stackedNet: { flexDirection: "column", alignItems: "stretch", gap: 2 },
+  netLabel: { alignItems: "center", gap: 5, flexShrink: 1, maxWidth: "58%" },
+  netFigure: { flex: 1, minWidth: 0 },
+  netFigureStacked: { alignSelf: "stretch" },
+  note: { marginTop: 4 },
+  unroll: { overflow: "hidden" },
+  unrolled: { position: "absolute", top: 0, left: 0, right: 0, paddingTop: 8 },
+  sheet: {
+    overflow: "hidden",
+    borderWidth: 1,
+    borderColor: colors.borderDefault,
+    borderRadius: radius.md,
+    backgroundColor: colors.bgDefault,
+  },
+  row: { alignItems: "flex-start", gap: 10, paddingHorizontal: 13, paddingVertical: 11 },
+  rowLine: { borderTopWidth: 1, borderTopColor: colors.borderDefault },
+  pressedRow: { backgroundColor: colors.bgMuted },
+  rowBody: { flex: 1, minWidth: 0, gap: 3 },
+  rowTop: { alignItems: "center", gap: 8 },
+  rowName: {
+    flex: 1,
+    minWidth: 0,
+    fontFamily: fonts.sansSemi,
+    fontSize: 14,
+    lineHeight: sansLineHeight(14, 21),
+    color: colors.textEmphasis,
+  },
+  rowFull: { fontFamily: fonts.sansRegular, fontSize: 13, color: colors.textSubtle },
+  rowNet: { direction: "ltr", flexDirection: "row", alignItems: "center", gap: 3 },
+  rowNetText: {
+    fontFamily: fonts.sansSemi,
+    fontSize: 15,
+    lineHeight: sansLineHeight(15, 22),
+    writingDirection: "ltr",
+  },
+  rowSides: { direction: "ltr", flexDirection: "row", alignItems: "center", gap: 10 },
+  longSides: { justifyContent: "space-between" },
+  rowBar: { flex: 1, minWidth: 0 },
+  longBar: { marginVertical: 4 },
+  rowAmount: {
+    flexShrink: 1,
+    fontFamily: fonts.sansMedium,
+    fontSize: 13,
+    lineHeight: sansLineHeight(13, 19),
+    writingDirection: "ltr",
+  },
+  offer: {
+    minHeight: TOUCH_MIN,
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 14,
     borderTopWidth: 1,
     borderTopColor: colors.borderDefault,
+    backgroundColor: "#FAFAFA",
   },
-  largeQuoteRow: { flexDirection: "column", gap: 8 },
-  goldDivider: { borderTopColor: colors.goldBorder },
-  track: { height: 2, marginTop: 8, backgroundColor: colors.borderDefault, borderRadius: 1 },
-  thumb: { height: 2, backgroundColor: colors.textSubtle, borderRadius: 1 },
+  offerText: { ...typography.bodySm, fontFamily: fonts.sansMedium, color: colors.textDefault },
 });

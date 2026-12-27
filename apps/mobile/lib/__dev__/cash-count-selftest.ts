@@ -104,6 +104,7 @@ function fixture(locale: keyof typeof cashCopy) {
     "../lib/money": require("../money"),
     "../lib/colors": { colors },
     "../lib/currency": {
+      getCurrencyLabel: (code: string) => code,
       amountLabelWithCurrency: (label: string, currency: string) => `${label} (${currency})`,
       hasCurrencyChoice: (currency: string, codes: string[]) =>
         codes.some((code) => code !== currency),
@@ -247,6 +248,7 @@ async function checkPage(locale: keyof typeof cashCopy) {
       "./EmptyState": { EmptyState: "EmptyState" },
       "./EntryActionPair": entryActions,
       "./FlowComparison": { FlowComparison: "Flow" },
+      "./OtherCurrencies": { OtherCurrencies: "OtherCurrencies" },
       "./OptionSheet": { OptionSheet: "OptionSheet" },
       "./Toast": { useToast: () => ({}) },
       "./TransactionEditor": { TransactionEditor: "TransactionEditor" },

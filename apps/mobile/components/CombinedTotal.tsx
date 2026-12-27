@@ -19,26 +19,10 @@ import { BottomSheet } from "./BottomSheet";
 
 type Balance = { currency: string; collect: number; pay: number; pending?: boolean };
 
-/** Everything in one currency, for a kaata that asked for it. The accounts keep
- * their own currencies, so this is always an estimate and says so. */
-export function CombinedTotal({
-  balances,
-  inset = true,
-  onOpenChange,
-}: {
-  balances: readonly Balance[] | undefined;
-  inset?: boolean;
-  onOpenChange?: (open: boolean) => void;
-}) {
-  const rtl = useIsRTL();
-  const router = useRouter();
-  const row = rowDir(rtl);
-  const dir = textDir(rtl);
+/** Every currency in one, when the kaata asked for that total. */
+export function useCombinedTotal(balances: readonly Balance[] | undefined) {
   const { rates } = useRates();
-  const [open, setOpen] = useState(false);
-  const locale = getLocale();
-  const r = ratesCopy[locale];
-  const total = useMemo(() => {
+  return useMemo(() => {
     const used = (balances ?? []).filter(({ collect, pay, pending }) => pending || collect || pay);
     // A shared account that is still downloading would make the total wrong.
     if (!rates?.settings.total || used.length < 2 || used.some(({ pending }) => pending))
@@ -52,6 +36,31 @@ export function CombinedTotal({
       rates,
     );
   }, [balances, rates]);
+}
+
+/** Everything in one currency, for a kaata that asked for it. The accounts keep
+ * their own currencies, so this is always an estimate and says so. */
+export function CombinedTotal({
+  balances,
+  inset = true,
+  note = false,
+  onOpenChange,
+}: {
+  balances: readonly Balance[] | undefined;
+  inset?: boolean;
+  /** Below a card that already shows the total, only how it was worked out. */
+  note?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}) {
+  const rtl = useIsRTL();
+  const router = useRouter();
+  const row = rowDir(rtl);
+  const dir = textDir(rtl);
+  const { rates } = useRates();
+  const [open, setOpen] = useState(false);
+  const locale = getLocale();
+  const r = ratesCopy[locale];
+  const total = useCombinedTotal(balances);
   if (!rates || !total) return null;
 
   const show = (next: boolean) => {
@@ -71,6 +80,8 @@ export function CombinedTotal({
         ? colors.payStrong
         : colors.textEmphasis;
   const separator = rtl ? "، " : " · ";
+  const first = total.applied[0];
+  const basis = [r.middle, first && first.at > 0 && rateTime(first.at)].filter(Boolean) as string[];
   return (
     <>
       <Pressable
@@ -82,11 +93,13 @@ export function CombinedTotal({
         style={({ pressed }) => [s.line, row, inset && s.inset, pressed && s.pressed]}
       >
         <Text style={[s.title, dir]} numberOfLines={2}>
-          {title}
+          {note ? basis.map(bidiIsolate).join(separator) : title}
         </Text>
-        <Text style={[s.amount, { color: ink }]} numberOfLines={1} adjustsFontSizeToFit>
-          {amount(net)}
-        </Text>
+        {!note && (
+          <Text style={[s.amount, { color: ink }]} numberOfLines={1} adjustsFontSizeToFit>
+            {amount(net)}
+          </Text>
+        )}
         <Ionicons
           name={rtl ? "chevron-back" : "chevron-forward"}
           size={14}

@@ -21,8 +21,10 @@ import {
 } from "react-native";
 import { colors } from "../lib/colors";
 import { getCurrencyLabel } from "../lib/currency";
+import type { CurrencyLine } from "../lib/currency-lines";
 import { useIsRTL } from "../lib/direction";
 import { t } from "../lib/i18n";
+import { CurrencyRail } from "./CurrencyRail";
 import { useSheetMotionPreference } from "./SheetBackdrop";
 
 const PAGE_GAP = 12;
@@ -34,10 +36,13 @@ export const useCustomerBalancePageMotion = () => useContext(PageMotionContext);
 /** Presents existing currency cards without combining or changing their balances. */
 export function CustomerBalanceCarousel({
   currencies,
+  lines,
   children,
   active = true,
 }: {
   currencies: readonly string[];
+  /** The same currencies with their balances, for the strip above the cards. */
+  lines?: readonly CurrencyLine[];
   /** Card controls use this callback for activations that don't emit a touch. */
   children: ReactNode | ((onInteract: () => void) => ReactNode);
   active?: boolean;
@@ -343,6 +348,15 @@ export function CustomerBalanceCarousel({
     automaticScroll.current = null;
     scrollToPosition(currentIndex() + direction, false);
   };
+  const show = (next: number) => {
+    if (!isCurrent()) return;
+    stopAutomaticScroll();
+    nativeDrag.current = null;
+    automaticScroll.current = null;
+    scrollToPosition(next, !reducedMotion && !screenReader);
+    // The tile in the strip leaves with the finger, not when the card arrives.
+    select(next);
+  };
   if (!current) return null;
   const cards = Children.toArray(
     typeof children === "function"
@@ -404,6 +418,16 @@ export function CustomerBalanceCarousel({
           );
       }}
     >
+      {multiple && lines ? (
+        <View style={styles.rail}>
+          <CurrencyRail
+            testID="customer-balance-currencies"
+            lines={lines}
+            shown={index}
+            onShow={show}
+          />
+        </View>
+      ) : null}
       <ScrollView
         key={epoch}
         ref={scroll}
@@ -534,7 +558,7 @@ export function CustomerBalanceCarousel({
           </View>
         ))}
       </ScrollView>
-      {multiple ? (
+      {multiple && !lines ? (
         <View
           testID="customer-balance-indicator"
           style={styles.track}
@@ -575,6 +599,7 @@ export function CustomerBalanceCarousel({
 
 const styles = StyleSheet.create({
   carousel: { width: "100%", direction: "ltr" },
+  rail: { flexDirection: "row", marginBottom: 8 },
   scroll: { flexGrow: 0, flexShrink: 0, direction: "ltr" },
   // One row takes the tallest card's natural height, rather than adding pages.
   pages: { flexDirection: "row", alignItems: "stretch", gap: PAGE_GAP, direction: "ltr" },

@@ -12,6 +12,7 @@ import { cashChange, previewCount } from "../lib/cash-count";
 import { colors } from "../lib/colors";
 import {
   amountLabelWithCurrency,
+  getCurrencyLabel,
   getCurrentCurrencyCode,
   hasCurrencyChoice,
 } from "../lib/currency";
@@ -38,6 +39,7 @@ import { CurrencySelector } from "./CurrencySelector";
 import { EmptyState } from "./EmptyState";
 import { ENTRY_ACTION_HEIGHT, EntryActionPair } from "./EntryActionPair";
 import { FlowComparison } from "./FlowComparison";
+import { OtherCurrencies } from "./OtherCurrencies";
 import type { DockScroll } from "./HomeTabBar";
 import { LoadingIndicator } from "./LoadingIndicator";
 import { LoadingSkeleton } from "./LoadingSkeleton";
@@ -529,6 +531,7 @@ function CashDayView({
         )}
       </View>
       <View style={s.totals}>
+        <OtherCurrencies totals={data.others ?? []} onPick={(code) => choose(day.date, code)} />
         <Pressable
           accessibilityRole={data.canSave ? "button" : "text"}
           disabled={!data.canSave}
@@ -558,6 +561,8 @@ function CashDayView({
         >
           <View style={s.grow}>
             <FlowComparison
+              name={currency}
+              unit={getCurrencyLabel(currency)}
               incoming={day.income + day.received + day.exchangeIn}
               outgoing={day.spent + day.lent + day.exchangeOut}
               inLabel={c.cashIn}

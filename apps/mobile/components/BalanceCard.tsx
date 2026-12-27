@@ -1,26 +1,33 @@
 import type { ReactElement, ReactNode } from "react";
-import { StyleSheet, Text, View, type ViewProps } from "react-native";
-import { colors } from "../lib/colors";
-import { ltrIsolate, rowDir } from "../lib/direction";
-import { fonts } from "../lib/fonts";
-import { radius, typography } from "../lib/tokens";
-import { BalanceCardGlass } from "./BalanceCardGlass";
-
-type Tone = "collect" | "pay" | "neutral";
+import { StyleSheet, View, type ViewProps } from "react-native";
+import type { MoneyPaperTone } from "../lib/colors";
+import { rowDir } from "../lib/direction";
+import { radius } from "../lib/tokens";
+import { useCustomerBalancePageMotion } from "./CustomerBalanceCarousel";
+import { MoneyPaper } from "./MoneyPaper";
+import { MoneyFigure } from "./RollingNumber";
 
 /** One currency per card. The footer belongs to the screen's filter controls. */
 export function BalanceCard({
   tone,
-  gold,
+  name,
   style,
   children,
   ...view
-}: ViewProps & { tone: Tone; gold?: boolean }) {
+}: ViewProps & { tone: MoneyPaperTone; name: string }) {
+  const moving = useCustomerBalancePageMotion();
   return (
-    <View {...view} style={[styles.card, gold && styles.goldCard, style]}>
-      {!gold && <BalanceCardGlass tone={tone} />}
+    <MoneyPaper
+      {...view}
+      tone={tone}
+      name={name}
+      moving={moving}
+      // The amount is on the left in every language.
+      wordsOn="left"
+      style={[styles.card, style]}
+    >
       {children}
-    </View>
+    </MoneyPaper>
   );
 }
 
@@ -30,7 +37,6 @@ export function BalanceHeadline({
   value,
   color,
   unit,
-  gold,
   symbol,
   largeText,
   isRTL,
@@ -41,7 +47,6 @@ export function BalanceHeadline({
   value: string | ReactElement;
   color: string;
   unit?: string;
-  gold?: boolean;
   symbol: boolean;
   largeText: boolean;
   isRTL: boolean;
@@ -49,6 +54,7 @@ export function BalanceHeadline({
   ids: { amount: string; value: string; unit: string; status: string };
   children?: ReactNode;
 }) {
+  const moving = useCustomerBalancePageMotion();
   return (
     <View style={[styles.headline, largeText && styles.largeHeadline]}>
       <View
@@ -58,36 +64,25 @@ export function BalanceHeadline({
         accessibilityLabel={accessibilityLabel}
       >
         {typeof value === "string" ? (
-          <Text
+          <MoneyFigure
             testID={ids.value}
-            style={[styles.amount, { color }]}
-            numberOfLines={largeText ? undefined : 1}
-            adjustsFontSizeToFit={!largeText}
-            minimumFontScale={largeText ? 1 : 0.1}
-            maxFontSizeMultiplier={largeText ? 0 : 1.4}
-          >
-            {value}
-          </Text>
+            unitTestID={ids.unit}
+            value={value}
+            unit={unit}
+            size={32}
+            unitSize={symbol ? 20 : 14}
+            color={color}
+            moving={moving}
+          />
         ) : (
           value
         )}
-        {unit ? (
-          <Text
-            testID={ids.unit}
-            style={[symbol ? styles.symbol : styles.currency, gold && { color }]}
-            numberOfLines={1}
-            maxFontSizeMultiplier={largeText ? 0 : 1.4}
-          >
-            {ltrIsolate(unit)}
-          </Text>
-        ) : null}
       </View>
       {children ? (
         <View
           testID={ids.status}
           style={[
             styles.status,
-            gold && styles.goldStatus,
             largeText && styles.largeStatus,
             rowDir(isRTL),
             { justifyContent: isRTL ? "flex-start" : "flex-end" },
@@ -101,14 +96,7 @@ export function BalanceHeadline({
 }
 
 const styles = StyleSheet.create({
-  card: {
-    borderWidth: 1,
-    borderColor: colors.borderBalanceGlass,
-    borderRadius: radius.lg,
-    backgroundColor: colors.bgBalanceGlass,
-    overflow: "hidden",
-  },
-  goldCard: { borderColor: colors.goldBorder, backgroundColor: colors.goldBlack },
+  card: { borderRadius: radius.lg },
   headline: {
     direction: "ltr",
     flexDirection: "row",
@@ -117,38 +105,8 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   largeHeadline: { flexDirection: "column", alignItems: "stretch" },
-  amountRow: {
-    flex: 1,
-    direction: "ltr",
-    flexDirection: "row",
-    alignItems: "baseline",
-    gap: 8,
-    minWidth: 0,
-  },
-  largeAmountRow: { flex: 0, flexWrap: "wrap" },
-  amount: {
-    ...typography.numHero,
-    flexShrink: 1,
-    minWidth: 0,
-    maxWidth: "100%",
-    letterSpacing: -0.5,
-    writingDirection: "ltr",
-    textAlign: "left",
-  },
-  symbol: {
-    fontFamily: fonts.sansSemi,
-    fontSize: 22,
-    color: colors.textSubtle,
-    writingDirection: "ltr",
-    flexShrink: 0,
-  },
-  currency: {
-    ...typography.bodySm,
-    fontFamily: fonts.sansSemi,
-    color: colors.textSubtle,
-    writingDirection: "ltr",
-    flexShrink: 0,
-  },
+  amountRow: { flex: 1, direction: "ltr", minWidth: 0 },
+  largeAmountRow: { flex: 0 },
   status: {
     minWidth: 0,
     maxWidth: "48%",
@@ -158,7 +116,5 @@ const styles = StyleSheet.create({
     gap: 8,
     flexWrap: "wrap",
   },
-  // The single Home badge needs room for the longer Pashto balance directions.
-  goldStatus: { maxWidth: "55%" },
   largeStatus: { maxWidth: "100%", alignSelf: "flex-start" },
 });

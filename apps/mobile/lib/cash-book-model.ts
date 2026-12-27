@@ -68,6 +68,8 @@ export type CashBook = {
   pending: boolean;
   review: boolean;
   transactionProblem: boolean;
+  /** What moved that day in the shop's other drawers. */
+  others?: { currency: string; amount: bigint }[];
 };
 
 type CashDayRecord = {

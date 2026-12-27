@@ -71,7 +71,7 @@ import { OptionSheet } from "../../components/OptionSheet";
 import { WhatsAppMessageEditor } from "../../components/WhatsAppMessageEditor";
 import { TOAST_LIFT, useToast, useToastOffset } from "../../components/Toast";
 import { loadRelationshipAttribution, type EntryAttribution } from "../../lib/attribution";
-import { colors } from "../../lib/colors";
+import { colors, moneyPaper } from "../../lib/colors";
 import { customerPinsKey, hiddenSettledCustomersKey, parseCustomerIds } from "../../lib/customer-list";
 import { isSettledCustomer } from "../../lib/settled-customers";
 import { usePrimary } from "../../lib/primary-theme";
@@ -82,6 +82,7 @@ import {
   setCurrentCurrency,
   useCurrency,
 } from "../../lib/currency";
+import { currencyLine } from "../../lib/currency-lines";
 import {
   getAppMeta,
   getLocalSelf,
@@ -3960,6 +3961,7 @@ export default function PersonDetailScreen() {
                       <CustomerBalanceCarousel
                         key={JSON.stringify([getAccountIdSync(), activeVaultId, person.id])}
                         currencies={balanceRows.map((row) => row.currency ?? selectedCurrency)}
+                        lines={combinedBalances.map(currencyLine)}
                         active={
                           !compactDock &&
                           !selecting &&
@@ -4006,11 +4008,13 @@ export default function PersonDetailScreen() {
                                   ? ("pay" as const)
                                   : null;
                             const balanceColor =
-                              person.balance > 0
-                                ? colors.collectStrong
-                                : person.balance < 0
-                                  ? colors.payStrong
-                                  : colors.textEmphasis;
+                              moneyPaper[
+                                person.balance > 0
+                                  ? "collect"
+                                  : person.balance < 0
+                                    ? "pay"
+                                    : "neutral"
+                              ].ink;
                             const balanceState = currencyBalanceState(person, period);
                             const balanceSettled = combinedZeroBalance
                               ? overallSettled
@@ -4039,6 +4043,7 @@ export default function PersonDetailScreen() {
                             return (
                               <BalanceCard
                                 key={code}
+                                name={code}
                                 tone={balanceState.unknown ? "neutral" : (chipVariant ?? "neutral")}
                               >
                                 <View style={styles.balanceSide}>

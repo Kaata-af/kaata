@@ -370,7 +370,7 @@ These are coordination patterns that recur across screens and bit us once each. 
 
 - **`archivePerson` nulls `users.phone_e164` in its transaction** (see Phone canonical identity above). Don't refactor it without preserving this.
 
-- **Current Kaata visual direction (Matee, 2026-12-03):** soft red/garnet and green/emerald with blurred gradients/glows and frosted-glass surfaces. Do not describe Kaata as purple/Aubergine. The app still uses neutral reading surfaces and black primary actions; red and green communicate give/pay and receive/collect. Keep those meanings, labels/arrows, legibility, and reduced-transparency behavior. Follow `docs/brand-language.md` and the current tokens in `apps/mobile/lib/colors.ts`, `apps/mobile/components/BalanceCardGlass.tsx`, and `apps/web/src/theme.ts`.
+- **Current Kaata visual direction (Matee, 2026-12-03):** soft red/garnet and green/emerald with blurred gradients/glows and frosted-glass surfaces. Do not describe Kaata as purple/Aubergine. The app still uses neutral reading surfaces and black primary actions; red and green communicate give/pay and receive/collect. Keep those meanings, labels/arrows, legibility, and reduced-transparency behavior. Follow `docs/brand-language.md` and the current tokens in `apps/mobile/lib/colors.ts`, `apps/mobile/components/MoneyPaper.tsx`, and `apps/web/src/theme.ts`.
 
   `apps/_shared/brand-palette.json`, `marketing/assets/logo.png`, `marketing/recolor_logo.py`, and the existing flyer/social generators still contain the old Aubergine/Saffron identity. They are legacy reproduction assets, not current brand guidance; do not use them for new artwork. Past Canva work may use blue-and-glass styling and is historical, superseded by the newer red/green direction.
 

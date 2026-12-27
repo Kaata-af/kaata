@@ -1,15 +1,14 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, { type useAnimatedStyle } from "react-native-reanimated";
-import { colors, goldBalance } from "../lib/colors";
-import { fonts, monoLineHeight, sansLineHeight } from "../lib/fonts";
+import { colors, moneyPaper } from "../lib/colors";
+import { fonts, sansLineHeight } from "../lib/fonts";
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 type Props = {
   ids: { button: string; content: string; label: string; amount?: string };
   incoming: boolean;
-  gold?: boolean;
   selected: boolean;
   compact: boolean;
   compactLabelLines?: 1 | 2;
@@ -25,11 +24,10 @@ type Props = {
   onPress: () => void;
 };
 
-/** Shared by Home's customer totals and the customer's transaction totals. */
+/** One side of a customer's transaction totals, which also filters the list. */
 export function BalanceFilterButton({
   ids,
   incoming,
-  gold,
   selected,
   compact,
   compactLabelLines = 2,
@@ -47,9 +45,9 @@ export function BalanceFilterButton({
   // Fit text to its final width once. Only the clipping button resizes during
   // a filter animation, so long amounts never pulse between font sizes.
   const contentWidth = Math.max(0, targetWidth - (compact ? 12 : 24) - (incoming ? 0 : 1));
-  const palette = gold ? goldBalance[incoming ? "collect" : "pay"] : undefined;
-  const tone = palette?.fg ?? (incoming ? colors.entryActionReceivedText : colors.payStrong);
-  const foreground = gold ? colors.textInverted : selected ? tone : undefined;
+  const palette = moneyPaper[incoming ? "collect" : "pay"];
+  const tone = palette.text;
+  const foreground = selected ? tone : undefined;
   return (
     <AnimatedPressable
       testID={ids.button}
@@ -64,18 +62,12 @@ export function BalanceFilterButton({
         styles.flowButton,
         !incoming && styles.flowButtonGave,
         compact && styles.compactFlowButton,
-        selected && {
-          backgroundColor: palette?.bg ?? (incoming ? colors.entryActionReceived : colors.payBg),
-        },
+        selected && { backgroundColor: palette.soft },
         disabled && styles.disabledFlowButton,
         widthStyle,
         largeText && !incoming && styles.largeFlowButtonGave,
-        gold && !incoming && styles.goldDivider,
       ]}
     >
-      {gold && selected ? (
-        <View style={[styles.goldSelection, { backgroundColor: tone }]} pointerEvents="none" />
-      ) : null}
       <View
         testID={ids.content}
         style={[
@@ -140,17 +132,11 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     justifyContent: "center",
     overflow: "hidden",
+    // The paper's lit squares stay faint behind these smaller words.
+    backgroundColor: "#FFFFFFC4",
   },
   flowContent: { flexShrink: 0, gap: 4 },
   flowButtonGave: { borderLeftWidth: 1, borderLeftColor: colors.borderDefault },
-  goldDivider: { borderLeftColor: colors.goldBorder, borderTopColor: colors.goldBorder },
-  goldSelection: {
-    position: "absolute",
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: 2,
-  },
   flowHeading: { flexDirection: "row", direction: "ltr", alignItems: "center", gap: 5 },
   flowButtonLabel: { flex: 1, minWidth: 0 },
   compactFlowButton: { paddingHorizontal: 6, alignItems: "center" },
@@ -167,10 +153,10 @@ const styles = StyleSheet.create({
   footerAmount: {
     width: "100%",
     minWidth: 0,
-    fontFamily: fonts.monoMedium,
+    fontFamily: fonts.sansSemi,
     fontVariant: ["tabular-nums"],
     fontSize: 15,
-    lineHeight: monoLineHeight(15, 20),
+    lineHeight: sansLineHeight(15, 21),
     color: colors.textEmphasis,
     writingDirection: "ltr",
     textAlign: "left",

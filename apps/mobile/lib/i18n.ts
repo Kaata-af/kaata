@@ -592,6 +592,7 @@ const en = {
   "home.total.net.pay": "You owe them",
   "home.total.label.pay": "To pay",
   "home.total.nextCurrency": "Next currency",
+  "home.total.allCurrencies": "All currencies",
   "home.total.previousCurrency": "Previous currency",
   "home.total.pending":
     "Shared accounts are still downloading. Totals will appear when they're ready.",
@@ -1332,6 +1333,7 @@ const en = {
   // Country picker
   "country.title": "Choose country",
   "currency.title": "Choose currency",
+  "currency.others": "Other currencies",
   "currency.search": "Search by name, code or symbol",
   "currency.noMatch": "No matching currency.",
   "currency.precisionHint": "Kaata currently supports up to 2 decimal places for this currency.",
@@ -3759,6 +3761,7 @@ const fa: Partial<Record<Key, string>> = {
   "home.total.net.pay": "از آن‌ها قرضدارید",
   "home.total.label.pay": "قابل پرداخت",
   "home.total.nextCurrency": "واحد پول بعدی",
+  "home.total.allCurrencies": "تمام واحدهای پول",
   "home.total.previousCurrency": "واحد پول قبلی",
   "home.total.pending":
     "حساب‌های مشترک هنوز در حال دانلود است. مجموع‌ها پس از آماده‌شدن نمایش داده می‌شود.",
@@ -4531,6 +4534,7 @@ const fa: Partial<Record<Key, string>> = {
   // Country picker
   "country.title": "انتخاب کشور",
   "currency.title": "انتخاب ارز",
+  "currency.others": "واحدهای پول دیگر",
   "currency.search": "جستجو با نام، کد یا نماد ارز",
   "currency.noMatch": "ارزی پیدا نشد.",
   "currency.precisionHint": "کاتا فعلاً برای این ارز تا ۲ رقم اعشار را پشتیبانی می‌کند.",
@@ -6843,6 +6847,7 @@ const ps: Record<Key, string> = {
   "settings.currency.changed": "پیسه بدله شوه.",
   "country.title": "هېواد وټاکئ",
   "currency.title": "د پیسو واحد وټاکئ",
+  "currency.others": "نورې پولي واحدونه",
   "currency.search": "په نوم، کوډ یا نښه یې ولټوئ",
   "currency.noMatch": "د پیسو واحد ونه موندل شو.",
   "currency.precisionHint": "کاتا اوس د دې پیسو واحد لپاره تر ۲ اعشاري ځایونو پورې ملاتړ کوي.",
@@ -7145,6 +7150,7 @@ const ps: Record<Key, string> = {
   "home.total.net.pay": "تاسې د هغوی پوروړي یاست",
   "home.total.label.pay": "ورکونکې پیسې",
   "home.total.nextCurrency": "راتلونکی اسعار",
+  "home.total.allCurrencies": "ټول اسعار",
   "home.total.previousCurrency": "مخکینی اسعار",
   "home.total.pending": "ګډ حسابونه لا ډاونلوډېږي. ټولې پیسې به د چمتو کېدو وروسته ښکاره شي.",
   "home.empty.title": "تر اوسه پېرودونکي نشته",

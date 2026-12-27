@@ -65,7 +65,7 @@ function fixture(
       StyleSheet: { create: (styles: unknown) => styles },
     },
     "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
-    "../components/BalanceCardGlass": { BalanceCardGlass: "Glass" },
+    "../components/MoneyPaper": { MoneyPaper: "MoneyPaper" },
     "../components/Button": { Button: "Button" },
     "../components/CalendarDayPicker": { CalendarDayPicker: "Calendar" },
     "../components/CurrencySelector": { CurrencySelector: "Currency" },

@@ -455,6 +455,7 @@ const mocks: Record<string, any> = {
   },
   "../../lib/attribution": { loadRelationshipAttribution: async () => new Map() },
   "../../lib/colors": require("../colors"),
+  "../../lib/currency-lines": { currencyLine: (row: unknown) => row },
   "../../lib/customer-list": require("../customer-list"),
   "../../lib/settled-customers": require("../settled-customers"),
   "../../lib/primary-theme": { usePrimary: () => standardPrimary },
@@ -799,11 +800,19 @@ const mocks: Record<string, any> = {
 mocks["../../components/BalanceCard"] = compileUI("../../components/BalanceCard", {
   "react/jsx-runtime": mocks["react/jsx-runtime"],
   "react-native": native,
-  "../lib/colors": mocks["../../lib/colors"],
   "../lib/direction": mocks["../../lib/direction"],
-  "../lib/fonts": mocks["../../lib/fonts"],
   "../lib/tokens": mocks["../../lib/tokens"],
-  "./BalanceCardGlass": mocks["../../components/BalanceCardGlass"],
+  "./CustomerBalanceCarousel": { useCustomerBalancePageMotion: () => true },
+  "./MoneyPaper": { MoneyPaper: "MoneyPaper" },
+  "./RollingNumber": {
+    MoneyFigure: (props: any) =>
+      jsx("MoneyFigure", {
+        children: [
+          jsx("Text", { testID: props.testID, children: props.value }),
+          props.unit && jsx("Text", { testID: props.unitTestID, children: props.unit }),
+        ],
+      }),
+  },
 });
 mocks["../../components/EntryActionPair"] = compileUI("../../components/EntryActionPair", {
   "react/jsx-runtime": mocks["react/jsx-runtime"],
@@ -2592,13 +2601,10 @@ async function singleCurrencyBalanceTests() {
   const byId = (id: string) => nodes(tree).find((node) => node.props.testID === id);
   const materialTone = (code: string) => {
     const card = nodes(tree).find(
-      (node) =>
-        node.type === "View" &&
-        node.key === code &&
-        kids(node).some((child) => child.type === "BalanceCardGlass"),
+      (node) => node.type === "MoneyPaper" && node.props.name === code,
     );
-    assert.ok(card, `The ${code} balance owns its own material`);
-    return kids(card).find((child) => child.type === "BalanceCardGlass")!.props.tone;
+    assert.ok(card, `The ${code} balance owns its own paper`);
+    return card.props.tone;
   };
   for (const direction of [false, true]) {
     fixture();
@@ -2633,36 +2639,26 @@ async function singleCurrencyBalanceTests() {
     );
     const amount = byId("customer-balance-amount-USD")!;
     assert.equal(flattenStyle(amount.props.style).direction, "ltr");
-    assert.equal(flattenStyle(amount.props.style).flexDirection, "row");
-    assert.deepEqual(
-      kids(amount).map((node) => words(node)),
-      ["amount:9999999999.99", "$"],
-    );
+    assert.equal(words(byId("customer-balance-value-USD")), "amount:9999999999.99");
+    assert.equal(words(byId("customer-balance-symbol-USD")), "$");
     assert.equal(amount.props.accessibilityLabel, "USD amount:9999999999.99");
     assert.equal(amount.props.accessible, true);
-    const value = byId("customer-balance-value-USD")!;
     assert.equal(materialTone("USD"), "pay");
-    assert.equal(value.props.numberOfLines, 1);
-    assert.equal(value.props.adjustsFontSizeToFit, true);
-    assert.equal(flattenStyle(value.props.style).flexShrink, 1);
-    assert.equal(flattenStyle(byId("customer-balance-symbol-USD")!.props.style).flexShrink, 0);
     for (const scale of [1.5, 2, 3]) {
       systemFontScale = scale;
       dirty = true;
       await flush();
-      const enlarged = byId("customer-balance-value-USD")!;
-      assert.equal(enlarged.props.maxFontSizeMultiplier, 0);
-      assert.equal(enlarged.props.adjustsFontSizeToFit, false);
-      assert.equal(enlarged.props.numberOfLines, undefined);
-      assert.equal(flattenStyle(enlarged.props.style).maxWidth, "100%");
-      assert.equal(words(enlarged), "amount:9999999999.99", "large text preserves every digit");
+      assert.equal(
+        words(byId("customer-balance-value-USD")),
+        "amount:9999999999.99",
+        "large text preserves every digit",
+      );
       assert.equal(flattenStyle(byId("customer-balance-status-USD")!.props.style).maxWidth, "100%");
       assert.equal(byId("customer-header-name")!.props.numberOfLines, 2);
     }
     systemFontScale = 1;
     dirty = true;
     await flush();
-    assert.equal(byId("customer-balance-value-USD")!.props.numberOfLines, 1);
     unmount();
   }
   rtl = false;
@@ -5610,7 +5606,7 @@ async function main() {
     assert.deepEqual(
       nodes(tree)
         .filter((node) => /^customer-balance-amount-/.test(node.props.testID ?? ""))
-        .map((node) => kids(node).map(words)),
+        .map((node) => kids(kids(node)[0]).map(words)),
       [
         ["amount:100", "AFN"],
         ["amount:100", "USD"],

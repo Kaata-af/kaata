@@ -431,6 +431,7 @@ export function DashboardPage({
                 )}
                 {sales && hasActivity && (
                   <FlowComparison
+                    name={unit}
                     incoming={moneyIn}
                     outgoing={moneyOut}
                     inLabel={trans.moneyIn}
@@ -521,6 +522,7 @@ export function DashboardPage({
                     {bills.rows.length > 0 ? (
                       <>
                         <FlowComparison
+                          name={unit}
                           incoming={bills.paid}
                           outgoing={bills.due}
                           inLabel={bill.paid}
@@ -613,6 +615,7 @@ export function DashboardPage({
                 )}
               </View>
               <FlowComparison
+                name={unit}
                 incoming={report.collect}
                 outgoing={report.pay}
                 inLabel={t("home.total.label.collect")}
@@ -774,6 +777,7 @@ export function DashboardPage({
                   </Text>
                 </View>
                 <FlowComparison
+                  name={unit}
                   incoming={cashIn}
                   outgoing={cashOut}
                   inLabel={cash.cashIn}

@@ -16,6 +16,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { FlowComparison } from "../components/FlowComparison";
+import { OtherCurrencies } from "../components/OtherCurrencies";
 import { Button } from "../components/Button";
 import { CurrencySelector } from "../components/CurrencySelector";
 import { EmptyState } from "../components/EmptyState";
@@ -36,6 +37,7 @@ import { recurringCopy } from "../lib/recurring-copy";
 import {
   amountLabelWithCurrency,
   getCurrentCurrencyCode,
+  getCurrencyLabel,
   getEnabledCurrencies,
   hasCurrencyChoice,
 } from "../lib/currency";
@@ -272,14 +274,13 @@ function TransactionList({
     [visible, selectedCurrency],
   );
   const filtered = !!search.trim() || !!kind;
+  const inPeriod = (row: { date: string }) =>
+    (!from || row.date >= from) && (!to || row.date <= to);
   // A search or a type compares what is listed. Otherwise the figures are for
   // the whole business in this period.
   const earned = useMemo(() => {
     if (filtered) return null;
-    const others = elsewhere.filter(
-      (row) =>
-        row.currency === selectedCurrency && (!from || row.date >= from) && (!to || row.date <= to),
-    );
+    const others = elsewhere.filter((row) => row.currency === selectedCurrency && inPeriod(row));
     const sum = profitOf(
       [...visible.filter((row) => !row.deleted), ...others],
       book.costs ?? undefined,
@@ -294,7 +295,27 @@ function TransactionList({
       bills: others.some((row) => "bill" in row),
       commission: sum.commission > 0n,
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filtered, visible, elsewhere, selectedCurrency, from, to, book.costs]);
+  // A shop with two currencies must never read one of them as the whole.
+  const others = useMemo(
+    () =>
+      filtered
+        ? []
+        : choices.flatMap((code) => {
+            if (code === selectedCurrency) return [];
+            const own = [...rows.filter((row) => !row.deleted), ...elsewhere].filter(
+              (row) => row.currency === code && inPeriod(row),
+            );
+            if (!own.length) return [];
+            const sum = profitOf(own, book.costs ?? undefined);
+            const income = sum.sales + sum.income + sum.commission;
+            const expenses = sum.expenses + sum.purchases + sum.stocked;
+            return [{ currency: code, amount: book.costs ? sum.profit : income - expenses }];
+          }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [filtered, choices, rows, elsewhere, selectedCurrency, from, to, book.costs],
+  );
   const reset = () => {
     setSearch("");
     setPeriod("all");
@@ -373,6 +394,7 @@ function TransactionList({
         choices={choices}
         totals={totals}
         earned={earned}
+        others={others}
         filtered={filtered}
         showProducts={book.canReadInventory}
         onExplain={setExplaining}
@@ -512,6 +534,7 @@ function Summary(props: {
     bills: boolean;
     commission: boolean;
   } | null;
+  others: { currency: string; amount: bigint }[];
   filtered: boolean;
   showProducts: boolean;
   onExplain: (open: boolean) => void;
@@ -561,7 +584,10 @@ function Summary(props: {
           />
         )}
       </View>
+      <OtherCurrencies totals={props.others} onPick={props.onChange} />
       <FlowComparison
+        name={props.currency}
+        unit={getCurrencyLabel(props.currency)}
         incoming={income}
         outgoing={expenses}
         inLabel={copy.moneyIn}

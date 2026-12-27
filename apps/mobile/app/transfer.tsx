@@ -17,7 +17,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { LoadingIndicator } from "../components/LoadingIndicator";
-import { BalanceCardGlass } from "../components/BalanceCardGlass";
+import { MoneyPaper } from "../components/MoneyPaper";
 import { Button } from "../components/Button";
 import { CalendarDayPicker } from "../components/CalendarDayPicker";
 import { CurrencySelector } from "../components/CurrencySelector";
@@ -483,8 +483,7 @@ function CustomerTransfer() {
     const ink = outgoing ? colors.payText : colors.collectText;
     const before = customer.balances[code] ?? 0;
     return (
-      <View style={s.card}>
-        <BalanceCardGlass tone={outgoing ? "pay" : "collect"} />
+      <MoneyPaper tone={outgoing ? "pay" : "collect"} name={code} style={s.card}>
         <Text style={[s.title, dir]}>
           {data.draft.exchangeSource
             ? side === data.draft.exchangeSource
@@ -510,7 +509,7 @@ function CustomerTransfer() {
         <Text style={[s.label, dir]}>
           {copy.after} · {balance(data.after[side], code)}
         </Text>
-      </View>
+      </MoneyPaper>
     );
   }
 
@@ -523,6 +522,8 @@ function CustomerTransfer() {
       : conversion
         ? copy.convert
         : copy.title;
+  // What is left to convert, however small.
+  const outstanding = Math.abs(source?.balances[from.currency] ?? 0);
   const rate =
     !same && sent && received ? (
       <Text style={[s.label, dir]}>
@@ -680,8 +681,7 @@ function CustomerTransfer() {
                   <Text style={[s.body, dir]}>
                     {conversion ? copy.convertHint : copy.intro} {copy.recordOnly}
                   </Text>
-                  <View style={s.card}>
-                    <BalanceCardGlass />
+                  <MoneyPaper tone="neutral" name={`${from.currency}${to.currency}`} style={s.card}>
                     {accountRow("from", from, source)}
                     <View style={[row, s.line]}>
                       <View style={s.divider} />
@@ -707,8 +707,26 @@ function CustomerTransfer() {
                       <View style={s.divider} />
                     </View>
                     {accountRow("to", to, destination)}
-                  </View>
+                  </MoneyPaper>
                   {amountField("from", from)}
+                  {conversion && outstanding > 0 && (
+                    <Pressable
+                      accessibilityRole="button"
+                      testID="transfer-convert-all"
+                      disabled={busy}
+                      hitSlop={10}
+                      style={({ pressed }) => [s.all, row, pressed && s.pressed]}
+                      onPress={() => {
+                        setError("");
+                        setFrom({ ...from, text: String(outstanding) });
+                      }}
+                    >
+                      <Text style={s.allText}>{copy.convertAll}</Text>
+                      <Text style={s.body}>
+                        {ltrIsolate(`${formatAmount(outstanding)} ${from.currency}`)}
+                      </Text>
+                    </Pressable>
+                  )}
                   {!same && amountField("to", to)}
                   {!same && !busy && (
                     <AmountRate
@@ -790,12 +808,11 @@ const s = StyleSheet.create({
   label: { ...typography.labelBold, color: colors.textDefault },
   card: {
     borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.borderBalanceGlass,
     padding: space.lg,
     gap: space.sm,
-    overflow: "hidden",
   },
+  all: { alignItems: "center", gap: space.sm, marginTop: -space.sm },
+  allText: { ...typography.labelBold, color: colors.textEmphasis, textDecorationLine: "underline" },
   line: { gap: space.sm, alignItems: "center" },
   swap: {
     backgroundColor: colors.bgDefault,
