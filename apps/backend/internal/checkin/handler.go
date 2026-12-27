@@ -56,6 +56,7 @@ func (h *Handler) CheckIn(w http.ResponseWriter, r *http.Request) {
 		ctx = WithActorAccountID(ctx, claims.AccountID)
 	}
 
+	notice := h.svc.signInNotice(ctx, req, r.Header.Get("Authorization") != "")
 	resp, err := h.svc.Handle(ctx, req, httpx.ClientIP(r))
 	if err != nil {
 		if errors.Is(err, ErrInstallDeleted) {
@@ -78,6 +79,11 @@ func (h *Handler) CheckIn(w http.ResponseWriter, r *http.Request) {
 		}
 		httpx.Error(w, http.StatusInternalServerError, "check-in failed")
 		return
+	}
+
+	withdrawCachedUpdate(req, &resp)
+	if resp.Announcement == nil && !resp.ForceUpdate {
+		resp.Announcement = notice
 	}
 
 	// JWT refresh path. /v1/check-in is wrapped in OptionalMiddleware, so

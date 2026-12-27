@@ -41,7 +41,9 @@ Response:
 }
 ```
 
-`update` and `announcement` are explicitly `null` when there's nothing to report.
+`update` and `announcement` normally use `null` when there's nothing to report.
+Some installed mobile builds interpret `null` as "keep the cached value".
+The HTTP handler sends explicit withdrawals for those builds as described below.
 
 ## Server-side logic
 
@@ -55,6 +57,27 @@ The handler in `apps/backend/internal/checkin/`:
    - `force_update` ← `client.app_version < app_releases.min_supported_version`.
    - `update` block ← present when `client.app_version < app_releases.version`; otherwise `null`.
 5. **Pick an announcement** — iterate active, unexpired announcements in published_at DESC order; pick the first one whose `min_app_version`/`max_app_version` window (where set) covers the client. At most one is returned.
+
+### Installed mobile builds through 3.2.0
+
+On Android and iOS, when no update is due, the handler returns the installed
+version as `latest_version` and an update object with an empty `version`. This
+clears an older offer from SQLite on the next successful check-in. Real
+updates and minimum-version checks still take precedence.
+
+On versions 2.2.2 through 3.2.0, a previously linked phone can have its
+ledger but no sign-in token after a restore. A check-in without an
+Authorization header can return a dismissible Home hint in the app language
+when the onboarded install and its previously recorded device estimate match,
+the account is active, and an unrevoked credential older than five minutes
+still exists for that account and install. The device estimate never grants
+access. Only a normal sign-in can reconnect the phone.
+
+The hint uses announcement ID `-1` so dismissal survives restarts. A matching
+authenticated check-in clears it with an empty title and body. A configured
+announcement always takes priority. No customer details or sign-in links
+are included in the hint. The app checks in on a fresh launch and when
+returning to the foreground after more than five minutes since its last check.
 
 ## Version comparison
 
