@@ -125,6 +125,7 @@ type entryCreatedPayload struct {
 	ReceiptMethod          *string     `json:"receipt_method,omitempty"`
 	EntryID                string      `json:"entry_id"`
 	TransferID             string      `json:"transfer_id,omitempty"`
+	TransferUndoOf         string      `json:"transfer_undo_of,omitempty"`
 	TransferSide           string      `json:"transfer_side,omitempty"`
 	BalanceExchange        string      `json:"balance_exchange,omitempty"`
 	RelationshipID         string      `json:"relationship_id"`
@@ -242,6 +243,7 @@ type EntryProjection struct {
 	ID               string  `json:"id"`
 	TransferID       string  `json:"transfer_id,omitempty"`
 	TransferSide     string  `json:"transfer_side,omitempty"`
+	BalanceExchange  string  `json:"balance_exchange,omitempty"`
 	VaultID          string  `json:"vault_id"`
 	RelationshipID   string  `json:"relationship_id"`
 	Type             string  `json:"type"`
@@ -271,6 +273,10 @@ type EntryProjection struct {
 	// Only a fresh server-side fold can use this for read visibility. The
 	// winning amendment and the device that relayed it do not own the tally.
 	creatorAccountID string
+
+	lastEditAccountID *string
+	lastEditAtMS      *int64
+	deletionHistory   *webDeletionHistory
 
 	// Internal LWW bookkeeping. Per-field "winning HLC" so a later event
 	// touching a DIFFERENT field doesn't dethrone this field's value. Not
@@ -478,6 +484,7 @@ func applyEntryCreated(p *Projection, e *LedgerEvent) error {
 		ID:               payload.EntryID,
 		TransferID:       payload.TransferID,
 		TransferSide:     payload.TransferSide,
+		BalanceExchange:  payload.BalanceExchange,
 		VaultID:          e.VaultID,
 		RelationshipID:   payload.RelationshipID,
 		Type:             payload.Type,
@@ -603,6 +610,9 @@ func applyEntryAmended(p *Projection, e *LedgerEvent) error {
 	if !wrote {
 		return nil
 	}
+	entry.lastEditAccountID = e.ActorAccountID
+	at := e.HLC.PMS
+	entry.lastEditAtMS = &at
 	if latestWrite {
 		entry.UpdatedAt = e.HLC.PMS
 		entry.CurrentEventID = e.EventID
@@ -614,6 +624,12 @@ func applyEntryDeleted(p *Projection, e *LedgerEvent) error {
 	entry, ok := p.Entries[e.TargetID]
 	if !ok {
 		return nil
+	}
+	if !entry.IsDeleted && !entry.BillBalance && entry.TransferID == "" && entry.HawalaID == "" && entryMoveID(e.Payload) == "" {
+		entry.deletionHistory = &webDeletionHistory{
+			EditedByAccountID: entry.lastEditAccountID, EditedAtMS: entry.lastEditAtMS,
+			DeletedByAccountID: e.ActorAccountID, DeletedAtMS: e.HLC.PMS,
+		}
 	}
 	entry.IsDeleted = true
 	pms := e.HLC.PMS

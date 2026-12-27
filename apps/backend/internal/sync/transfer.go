@@ -22,7 +22,7 @@ const (
 	rejectTransferEdit     = "transfer_immutable"
 )
 
-// Transfers and hawala corrections occupy adjacent sequences in one vault.
+// Transfers, entry moves and hawala corrections occupy adjacent sequences in one vault.
 // Defer a group spanning the boundary, or let the complete group through
 // when it starts the page so small limits still advance the cursor.
 func trimTransferPage(events []PulledEvent, limit int) []PulledEvent {
@@ -36,6 +36,18 @@ func trimTransferPage(events []PulledEvent, limit int) []PulledEvent {
 		Count      int    `json:"hawala_change_count"`
 	}
 	a, b := events[limit-1], events[limit]
+	remove, create := a, b
+	if a.EventType == EventEntryCreated {
+		remove, create = b, a
+	}
+	if remove.EventType == EventEntryDeleted && create.EventType == EventEntryCreated && a.DeviceID == b.DeviceID &&
+		b.ServerSeq == a.ServerSeq+1 && ledgerUUID(remove.EventID) &&
+		entryMoveID(remove.Payload) == remove.EventID && entryMoveID(create.Payload) == remove.EventID {
+		if limit == 1 {
+			return events[:2]
+		}
+		return events[:limit-1]
+	}
 	var left, right posting
 	if a.EventType != EventEntryCreated || b.EventType != EventEntryCreated ||
 		json.Unmarshal(a.Payload, &left) != nil || json.Unmarshal(b.Payload, &right) != nil {
@@ -96,7 +108,7 @@ func decodeTransfer(in PushInput) ([2]entryCreatedPayload, bool) {
 		if ev.EventType != EventEntryCreated || ev.SchemaVersion != 1 || !ledgerUUID(ev.EventID) ||
 			(ev.ActorAccountID != nil && *ev.ActorAccountID != in.AccountID) ||
 			!limitedPayload(ev.Payload, "entry_id", "relationship_id", "type", "amount_afn", "currency", "note",
-				"occurred_at_ms", "recorded_at_ms", "transfer_id", "transfer_side", "balance_exchange") ||
+				"occurred_at_ms", "recorded_at_ms", "transfer_id", "transfer_undo_of", "transfer_side", "balance_exchange") ||
 			json.Unmarshal(ev.Payload, leg) != nil || !ledgerUUID(leg.TransferID) ||
 			!ledgerUUID(leg.EntryID) || leg.EntryID != derefStr(ev.TargetID) ||
 			!ledgerUUID(leg.RelationshipID) || leg.RelationshipID != derefStr(ev.RelationshipID) ||
@@ -123,7 +135,7 @@ func decodeTransfer(in PushInput) ([2]entryCreatedPayload, bool) {
 	} else if x.RelationshipID == y.RelationshipID {
 		return legs, false
 	}
-	return legs, x.TransferID == y.TransferID && x.TransferSide != y.TransferSide &&
+	return legs, x.TransferID == y.TransferID && x.TransferUndoOf == y.TransferUndoOf && x.TransferSide != y.TransferSide &&
 		x.EntryID != y.EntryID &&
 		x.OccurredAtMS == y.OccurredAtMS && *x.RecordedAtMS == *y.RecordedAtMS &&
 		(x.Currency != y.Currency || amounts[0] == amounts[1])
@@ -206,6 +218,15 @@ func prepareTransfer(ctx context.Context, tx pgx.Tx, in PushInput, role string, 
 	if err != nil {
 		return nil, err
 	}
+	if legs[0].TransferUndoOf != "" {
+		reason, err := checkTransferUndo(ctx, tx, in.VaultID, p, legs)
+		if err != nil {
+			return nil, err
+		}
+		if reason != "" {
+			return refuse(reason)
+		}
+	}
 	if legs[0].BalanceExchange != "" {
 		enabled, err := explicitBookCurrencies(ctx, tx, in.VaultID)
 		if err != nil {
@@ -271,6 +292,9 @@ func linkedEntryGuards(ctx context.Context, tx pgx.Tx, vaultID string, events []
 		var payload map[string]json.RawMessage
 		_ = json.Unmarshal(ev.Payload, &payload)
 		for key, value := range payload {
+			if strings.EqualFold(key, "entry_move_id") {
+				reasons[i] = "entry_move_required"
+			}
 			if strings.EqualFold(key, "transfer_id") || strings.EqualFold(key, "transfer_side") || strings.EqualFold(key, "balance_exchange") || strings.EqualFold(key, "hawala_id") ||
 				strings.EqualFold(key, "hawala_change_id") || strings.EqualFold(key, "hawala_change_count") {
 				reasons[i] = rejectTransferRequired

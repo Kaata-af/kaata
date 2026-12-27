@@ -121,6 +121,7 @@ type WebLedgerPerson struct {
 	LastEntryAt          *int64           `json:"last_entry_at"`
 	IsSettled            *bool            `json:"is_settled"`
 	PhoneE164            *string          `json:"phone_e164"`
+	ReleasedPhoneE164    *string          `json:"released_phone_e164,omitempty"`
 	BillLanguage         string           `json:"bill_language,omitempty"`
 	DefaultEntryCurrency *string          `json:"default_entry_currency"`
 	Note                 *string          `json:"note,omitempty"`
@@ -137,6 +138,13 @@ type WebLedgerPerson struct {
 type WebCustomerGroup struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+}
+
+type webDeletionHistory struct {
+	EditedByAccountID  *string `json:"edited_by_account_id"`
+	EditedAtMS         *int64  `json:"edited_at_ms"`
+	DeletedByAccountID *string `json:"deleted_by_account_id"`
+	DeletedAtMS        int64   `json:"deleted_at_ms"`
 }
 
 type WebLedgerEntry struct {
@@ -160,6 +168,8 @@ type WebLedgerEntry struct {
 	ReadOnly       bool    `json:"read_only"`
 	SettledAt      *int64  `json:"settled_at"`
 	DisputedAt     *int64  `json:"disputed_at"`
+
+	DeletionHistory *webDeletionHistory `json:"deletion_history,omitempty"`
 
 	// Private web-only display data. Note is the wording a customer can see.
 	HawalaDescription *WebHawalaDescription `json:"hawala_description,omitempty"`
@@ -480,6 +490,7 @@ func populateWebLedger(view *WebLedger, p *Projection, events []LedgerEvent, lin
 		currency string
 	}
 	settlements := map[string][]boundary{}
+	released := releasedPhones(view, p, events)
 	noteWinners := map[string]*string{}
 	for _, event := range events {
 		if CompareHLC(event.HLC, view.HLCLast) > 0 {
@@ -524,6 +535,9 @@ func populateWebLedger(view *WebLedger, p *Projection, events []LedgerEvent, lin
 			NoteHLC:        rel.NoteFieldHLC,
 			NoteEventID:    noteWinners[rel.ID],
 			SettledThrough: map[string]int64{}, GroupIDs: []string{}}
+		if rel.ArchivedAt != nil {
+			person.ReleasedPhoneE164 = released[user.ID]
+		}
 		for _, id := range relationshipGroupIDs(rel) {
 			if activeGroups[id] {
 				person.GroupIDs = append(person.GroupIDs, id)
@@ -594,6 +608,7 @@ func populateWebLedger(view *WebLedger, p *Projection, events []LedgerEvent, lin
 			row.ReadOnly = true
 			view.SharedPrivateEntries = append(view.SharedPrivateEntries, row)
 		} else {
+			row.DeletionHistory = entry.deletionHistory
 			view.Entries = append(view.Entries, row)
 		}
 	}

@@ -218,7 +218,9 @@ type PushInput struct {
 	// ReadmissionInviteID is set only on the dedicated atomic owner approval.
 	ReadmissionInviteID string
 	// Transfer is set by the dedicated route, never by the client envelope.
-	Transfer bool
+	Transfer         bool
+	Move             bool
+	recordAgainStock json.RawMessage
 	// Only the dedicated bill route can atomically save a sale with its debt.
 	bill *billWrite
 	// Creation posts at most two entries. A correction may affect up to
@@ -239,7 +241,7 @@ type PushInput struct {
 //
 // Failure semantics: any per-event error rolls back the entire batch.
 func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, error) {
-	atomicPosting := in.Transfer || in.hawala != nil
+	atomicPosting := in.Transfer || in.Move || in.hawala != nil
 	if (in.hawalaChange != nil && in.hawala == nil) || (in.hawala != nil && !validHawalaEnvelope(in)) {
 		return nil, errInvalidHawala
 	}
@@ -412,6 +414,16 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 	if in.bill != nil {
 		retry, err := prepareLinkedBill(ctx, tx, in, creditState, vaultAnchor)
 		if err != nil {
+			recorded, saveErr := rememberBillReplacementRefusal(ctx, tx, in.VaultID, in.AccountID, in.bill.id, in.bill.input, err)
+			if saveErr != nil {
+				return nil, saveErr
+			}
+			// Bill validation has not written a sale or a ledger event.
+			if recorded {
+				if commitErr := tx.Commit(ctx); commitErr != nil {
+					return nil, commitErr
+				}
+			}
 			return nil, err
 		}
 		if retry {
@@ -421,6 +433,8 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 		var result *PushResponse
 		if in.hawala != nil {
 			result, err = prepareHawala(ctx, tx, in, curSeq, sharedScopes, creditState, vaultAnchor)
+		} else if in.Move {
+			result, err = prepareEntryMove(ctx, tx, in, role, curSeq, sharedScopes, creditState, legacyCurrency)
 		} else {
 			result, err = prepareTransfer(ctx, tx, in, role, curSeq, sharedScopes, creditState)
 		}
@@ -441,6 +455,15 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 
 	nowMS := time.Now().UnixMilli()
 
+	// Credit follows the final balance of a replacement. The new tally is
+	// inserted first only so its media has a valid parent before the tombstone.
+	var recordAgainCredit *creditCorrectionProjection
+	if in.Move && isRecordAgain(in) {
+		recordAgainCredit, err = projectCreditCorrection(ctx, tx, in.VaultID, creditState, ordered)
+		if err != nil {
+			return nil, err
+		}
+	}
 	for i := range ordered {
 		if atomicPosting && len(rejected) != 0 {
 			break
@@ -797,10 +820,14 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 			// the credit checks on a new clerk's append.
 			eventRole = role
 		}
-		if err := creditAdmit(ctx, tx, in.VaultID, ev, eventRole, eventActor, creditState); err != nil {
+		if err := creditAdmit(ctx, tx, in.VaultID, ev, eventRole, eventActor, creditState, recordAgainCredit); err != nil {
 			if errors.Is(err, credit.ErrLimit) {
 				if atomicPosting {
 					return refuseTransferCredit(ctx, tx, in, initialSeq, ev.EventID, errors.Is(err, errCreditOverLimit))
+				}
+				if errors.Is(err, errRecurringTallyCollision) {
+					rejected = append(rejected, RejectedEvent{EventID: ev.EventID, Reason: "credit_limit_exceeded", ConflictCode: "recurring_tally_collision"})
+					continue
 				}
 				// The signed author is the member; the pusher only relays.
 				if err := recordCreditRefusal(ctx, tx, in.VaultID, ev, eventActor, errors.Is(err, errCreditOverLimit)); err != nil {
@@ -1113,6 +1140,11 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 			EventID:   ev.EventID,
 			ServerSeq: nextSeq,
 		})
+		if in.Move && ev.EventType == EventEntryCreated && isRecordAgain(in) {
+			if err := moveRecordAgainMedia(ctx, tx, in); err != nil {
+				return nil, err
+			}
+		}
 		if webUsage != nil {
 			webUsage.events = append(webUsage.events, ev)
 		}
@@ -1134,6 +1166,14 @@ func (s *Service) PushEvents(ctx context.Context, in PushInput) (*PushResponse, 
 			reason = rejected[0]
 		}
 		return rejectTransfer(in, initialSeq, reason), nil
+	}
+	if in.Move && len(in.recordAgainStock) > 0 {
+		if err := saveRecordAgainInventory(ctx, tx, in); err != nil {
+			if reason := recordAgainInventoryRefusal(err); reason != "" {
+				return rejectTransfer(in, initialSeq, RejectedEvent{Reason: reason}), nil
+			}
+			return nil, err
+		}
 	}
 	var hawala *hawalaRecord
 	if in.hawala != nil {

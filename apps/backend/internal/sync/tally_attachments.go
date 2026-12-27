@@ -433,10 +433,11 @@ func (r *mediaRequest) privateTargets(ctx context.Context, tx pgx.Tx, out map[ta
 }
 
 func (r *mediaRequest) sharedTargets(ctx context.Context, tx pgx.Tx, out map[tallyRef]mediaTarget, create, edit, lock bool) error {
-	q := `SELECT e.id::text, COALESCE(COALESCE(e.author_evidence_account_id,e.author_account_id)=$3::uuid,false),
-   (p.role=e.created_by AND t.closed_at IS NULL AND (t.recording_mode<>'notify_one_way' OR p.role='a')),
+	q := `SELECT e.id::text, COALESCE(writer.actor=$3::uuid,false),
+   (p.role=writer.created_by AND t.closed_at IS NULL AND (t.recording_mode<>'notify_one_way' OR p.role='a')),
    COALESCE((SELECT other.vault_id::text FROM tab_parties other WHERE other.tab_id=e.tab_id AND other.role<>p.role AND other.joined_at IS NOT NULL),'')
  FROM tab_entries e JOIN tabs t ON t.id=e.tab_id JOIN tab_parties p ON p.tab_id=e.tab_id
+ `+tallyWriterSQL+`
  WHERE e.id=ANY($2::uuid[]) AND p.vault_id=$1::uuid AND p.joined_at IS NOT NULL
   AND p.relationship_id IS NOT NULL AND e.kind='entry' AND e.voided_by_entry_id IS NULL
   AND e.removal_state IS DISTINCT FROM 'approved'`
@@ -503,7 +504,8 @@ func (r *mediaRequest) index(ctx context.Context, tx pgx.Tx, targets map[tallyRe
 	rows, err := tx.Query(ctx, `SELECT entry_id::text,
  CASE WHEN private_event_id IS NOT NULL THEN 'private' WHEN shared_entry_id IS NOT NULL THEN 'shared'
       WHEN bill_mutation_id IS NOT NULL THEN 'bill' ELSE 'product' END,
- id::text,content_type,byte_size,COALESCE(uploader_id=$3::uuid,false)
+ id::text,content_type,byte_size,COALESCE(uploader_id=$3::uuid,false),
+ shared_entry_id IS NULL OR vault_id=$4::uuid
  FROM tally_attachments WHERE removed_at IS NULL AND pending_until IS NULL AND (private_event_id=ANY($1::uuid[]) OR shared_entry_id=ANY($2::uuid[])
  OR (vault_id=$4::uuid AND (bill_mutation_id=ANY($5::uuid[]) OR product_mutation_id=ANY($6::uuid[]))))
  ORDER BY created_at,id`, private, shared, r.account, r.vault, bills, products)
@@ -515,15 +517,15 @@ func (r *mediaRequest) index(ctx context.Context, tx pgx.Tx, targets map[tallyRe
 		var ref tallyRef
 		var id, mime string
 		var size int
-		var own bool
-		if err = rows.Scan(&ref.id, &ref.scope, &id, &mime, &size, &own); err != nil {
+		var own, sameBook bool
+		if err = rows.Scan(&ref.id, &ref.scope, &id, &mime, &size, &own, &sameBook); err != nil {
 			return result, err
 		}
 		target, ok := targets[ref]
 		if !ok || (mime == "application/pdf" && !r.includePDF) {
 			continue
 		}
-		result.Attachments = append(result.Attachments, infoForAttachment(ref, id, mime, size, target.write && (target.edit || own)))
+		result.Attachments = append(result.Attachments, infoForAttachment(ref, id, mime, size, sameBook && target.write && (target.edit || own)))
 	}
 	return result, rows.Err()
 }
@@ -567,16 +569,17 @@ func (r *mediaRequest) item(ctx context.Context, tx pgx.Tx, target mediaTarget, 
 		}
 		return nil, err
 	case http.MethodDelete:
-		var mine bool
-		err := tx.QueryRow(ctx, `SELECT COALESCE(uploader_id=$7::uuid,false) FROM tally_attachments`+item+
-			` AND removed_at IS NULL FOR UPDATE`, append(args, r.account)...).Scan(&mine)
+		var mine, sameBook bool
+		err := tx.QueryRow(ctx, `SELECT COALESCE(uploader_id=$7::uuid,false),
+ shared_entry_id IS NULL OR vault_id=$1::uuid FROM tally_attachments`+item+
+			` AND removed_at IS NULL FOR UPDATE`, append(args, r.account)...).Scan(&mine, &sameBook)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
 		if err != nil {
 			return nil, err
 		}
-		if !mine && !target.edit {
+		if !sameBook || (!mine && !target.edit) {
 			return nil, errMediaPermission
 		}
 		_, err = tx.Exec(ctx, `UPDATE tally_attachments SET media=NULL,removed_at=NOW()`+item, args...)
@@ -587,7 +590,7 @@ func (r *mediaRequest) item(ctx context.Context, tx pgx.Tx, target mediaTarget, 
 		// Expired reservations are the only non-tombstone rows that can be
 		// retried with a different object key. DELETE also clears pending_until.
 		if _, err := tx.Exec(ctx, `DELETE FROM tally_attachments WHERE `+parent+
-			` AND (id=$6::uuid OR product_mutation_id IS NOT NULL) AND pending_until <= now()`, args...); err != nil {
+			` AND vault_id=$1::uuid AND (id=$6::uuid OR product_mutation_id IS NOT NULL) AND pending_until <= now()`, args...); err != nil {
 			return nil, err
 		}
 		var original []byte

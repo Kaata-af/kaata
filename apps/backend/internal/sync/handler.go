@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/matee/kaata-backend/internal/auth"
 	"github.com/matee/kaata-backend/internal/httpx"
@@ -38,12 +39,18 @@ const (
 )
 
 type Handler struct {
-	svc         *Service
-	liveTickets *liveTicketStore
+	svc            *Service
+	liveTickets    *liveTicketStore
+	historyPercent int
+	historyPool    *pgxpool.Pool
 }
 
 func NewHandler(svc *Service) *Handler {
-	return &Handler{svc: svc, liveTickets: newLiveTicketStore()}
+	h := &Handler{svc: svc, liveTickets: newLiveTicketStore(), historyPercent: historyRollout()}
+	if h.historyPercent > 0 && svc != nil && svc.pool != nil {
+		h.historyPool = newHistoryPool(svc.pool)
+	}
+	return h
 }
 
 // ==========================================================================
@@ -56,9 +63,10 @@ type pushRequest struct {
 	// other devices (relays, sync v2 §4 scenario 4) are legitimate: each
 	// event's author is its hlc.device_id, which is what gets stored and
 	// what author_seq slots key on.
-	DeviceID            string      `json:"device_id"`
-	Events              []PushEvent `json:"events"`
-	ReadmissionInviteID string      `json:"readmission_invite_id,omitempty"`
+	DeviceID            string          `json:"device_id"`
+	Events              []PushEvent     `json:"events"`
+	ReadmissionInviteID string          `json:"readmission_invite_id,omitempty"`
+	RecordAgainStock    json.RawMessage `json:"record_again_stock,omitempty"`
 }
 
 // PushEvent is the wire format for a single event on push.
@@ -118,6 +126,7 @@ type RejectedEvent struct {
 	Reason       string `json:"reason"`
 	CurrentRole  string `json:"current_role,omitempty"`
 	RequiredRole string `json:"required_role,omitempty"`
+	ConflictCode string `json:"conflict_code,omitempty"`
 }
 
 // Push — POST /v1/sync/push (PROTECTED).
@@ -140,6 +149,10 @@ func (h *Handler) PushBalanceExchange(w http.ResponseWriter, r *http.Request) {
 	h.push(w, r, pushBalanceExchange)
 }
 
+func (h *Handler) PushEntryMove(w http.ResponseWriter, r *http.Request) {
+	h.push(w, r, pushEntryMove)
+}
+
 type pushMode int
 
 const (
@@ -147,6 +160,7 @@ const (
 	pushReadmission
 	pushTransfer
 	pushBalanceExchange
+	pushEntryMove
 )
 
 func (h *Handler) push(w http.ResponseWriter, r *http.Request, mode pushMode) {
@@ -195,6 +209,10 @@ func (h *Handler) push(w http.ResponseWriter, r *http.Request, mode pushMode) {
 		return
 	}
 	paired := mode == pushTransfer || mode == pushBalanceExchange
+	if mode == pushEntryMove && len(req.Events) != 2 {
+		httpx.Error(w, http.StatusBadRequest, "a move requires a removal and a replacement")
+		return
+	}
 	if paired && len(req.Events) != 2 {
 		httpx.Error(w, http.StatusBadRequest, "a transfer requires exactly two entries")
 		return
@@ -396,6 +414,8 @@ func (h *Handler) push(w http.ResponseWriter, r *http.Request, mode pushMode) {
 		Events:              req.Events,
 		ReadmissionInviteID: req.ReadmissionInviteID,
 		Transfer:            paired,
+		Move:                mode == pushEntryMove,
+		recordAgainStock:    req.RecordAgainStock,
 	})
 	if err != nil {
 		switch {

@@ -16,10 +16,14 @@ import (
 // single repeatable-read snapshot for reads. Writes follow the same account
 // -> credit -> vault lock order as role changes and financial admission.
 func activeBookSeat(ctx context.Context, tx pgx.Tx, vault, account, device string, write bool) (string, rolepolicy.Visibility, error) {
+	return bookSeat(ctx, tx, vault, account, device, write, false)
+}
+
+func bookSeat(ctx context.Context, tx pgx.Tx, vault, account, device string, write, allowArchivedOwner bool) (string, rolepolicy.Visibility, error) {
 	var vis rolepolicy.Visibility
 	accountSQL := `SELECT 1 FROM accounts WHERE id=$1::uuid AND disabled_at IS NULL AND pending_delete_at IS NULL`
 	seatSQL := `SELECT m.role FROM vaults v JOIN vault_members m USING(vault_id)
- WHERE v.vault_id=$1::uuid AND v.archived_at IS NULL AND v.purged_at IS NULL
+ WHERE v.vault_id=$1::uuid AND (v.archived_at IS NULL OR ($3 AND m.role='owner' AND m.account_id=v.owner_account_id)) AND v.purged_at IS NULL
    AND m.account_id=$2::uuid AND m.accepted_at IS NOT NULL AND m.revoked_at IS NULL`
 	if write {
 		accountSQL += " FOR SHARE"
@@ -37,7 +41,7 @@ func activeBookSeat(ctx context.Context, tx pgx.Tx, vault, account, device strin
 		}
 	}
 	var role string
-	if err := tx.QueryRow(ctx, seatSQL, vault, account).Scan(&role); errors.Is(err, pgx.ErrNoRows) {
+	if err := tx.QueryRow(ctx, seatSQL, vault, account, allowArchivedOwner).Scan(&role); errors.Is(err, pgx.ErrNoRows) {
 		return "", vis, ErrNotMember
 	} else if err != nil {
 		return "", vis, err

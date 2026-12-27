@@ -193,7 +193,57 @@ func (state *creditProjection) proposed(ctx context.Context, tx pgx.Tx, vaultID 
 	return &candidate, nil
 }
 
-func creditAdmit(ctx context.Context, tx pgx.Tx, vaultID string, ev PushEvent, actorRole, actorAccountID string, state *creditProjection) error {
+type creditCorrectionProjection struct{ before, after *Projection }
+
+func projectCreditCorrection(ctx context.Context, tx pgx.Tx, vaultID string, state *creditProjection, events []PushEvent) (*creditCorrectionProjection, error) {
+	current, err := state.load(ctx, tx, vaultID)
+	if err != nil {
+		return nil, err
+	}
+	before, after := *current, *current
+	before.Entries = make(map[string]*EntryProjection, len(current.Entries))
+	after.Entries = make(map[string]*EntryProjection, len(current.Entries)+1)
+	for id, row := range current.Entries {
+		before.Entries[id], after.Entries[id] = row, row
+	}
+	for _, ev := range events {
+		ledger := creditLedgerEvent(vaultID, ev)
+		ledger.LegacyCurrency = state.legacyCurrency
+		if old := after.Entries[ledger.TargetID]; old != nil {
+			copy := *old
+			after.Entries[ledger.TargetID] = &copy
+		}
+		if err := applyOne(&after, &ledger); err != nil {
+			return nil, err
+		}
+	}
+	return &creditCorrectionProjection{before: &before, after: &after}, nil
+}
+
+var errRecurringTallyCollision = fmt.Errorf("recurring tally envelope differs: %w", credit.ErrLimit)
+
+func recurringTallyCollision(ctx context.Context, tx pgx.Tx, vaultID string, ev PushEvent) (bool, error) {
+	if ev.EventType != EventEntryCreated {
+		return false, nil
+	}
+	id, idErr := uuid.Parse(ev.EventID)
+	target, targetErr := uuid.Parse(derefStr(ev.TargetID))
+	if idErr != nil || targetErr != nil || id.Version() != 8 || target.Version() != 8 {
+		return false, nil
+	}
+	var p entryCreatedPayload
+	if json.Unmarshal(ev.Payload, &p) != nil || p.EntryID != derefStr(ev.TargetID) || p.TransferID != "" || p.HawalaID != "" || p.BillBalance {
+		return false, nil
+	}
+	var exists bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE event_id=$1::uuid AND vault_id=$2::uuid
+		AND event_type='entry_created' AND COALESCE(local_target_id,target_id::text)=$3 AND redacted_at IS NULL
+		AND payload->>'entry_id'=$3 AND payload->>'transfer_id' IS NULL AND payload->>'hawala_id' IS NULL
+		AND payload->>'entry_move_id' IS NULL AND COALESCE(payload->>'bill_balance','false')='false')`, ev.EventID, vaultID, p.EntryID).Scan(&exists)
+	return exists, err
+}
+
+func creditAdmit(ctx context.Context, tx pgx.Tx, vaultID string, ev PushEvent, actorRole, actorAccountID string, state *creditProjection, correction ...*creditCorrectionProjection) error {
 	if !isCreditMutation(ev.EventType) {
 		return nil
 	}
@@ -207,6 +257,13 @@ func creditAdmit(ctx context.Context, tx pgx.Tx, vaultID string, ev PushEvent, a
 			return err
 		}
 		if !matches {
+			collision, err := recurringTallyCollision(ctx, tx, vaultID, ev)
+			if err != nil {
+				return err
+			}
+			if collision {
+				return errRecurringTallyCollision
+			}
 			return credit.ErrLimit
 		}
 		return nil
@@ -314,13 +371,18 @@ func creditAdmit(ctx context.Context, tx pgx.Tx, vaultID string, ev PushEvent, a
 			return credit.ErrLimit
 		}
 	}
-	projection, err := state.load(ctx, tx, vaultID)
-	if err != nil {
-		return err
-	}
-	candidate, err := state.proposed(ctx, tx, vaultID, ev)
-	if err != nil {
-		return credit.ErrLimit
+	var projection, candidate *Projection
+	if len(correction) > 0 && correction[0] != nil {
+		projection, candidate = correction[0].before, correction[0].after
+	} else {
+		projection, err = state.load(ctx, tx, vaultID)
+		if err != nil {
+			return err
+		}
+		candidate, err = state.proposed(ctx, tx, vaultID, ev)
+		if err != nil {
+			return credit.ErrLimit
+		}
 	}
 	for code, policy := range policies {
 		before, err := creditBalanceWithProjection(ctx, tx, vaultID, relationshipID, projection, code)

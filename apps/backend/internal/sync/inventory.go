@@ -21,10 +21,11 @@ import (
 )
 
 type inventoryPage struct {
-	TransactionStockMilli *map[string]int64 `json:"transaction_stock_milli,omitempty"`
-	Records               []inventoryRecord `json:"records"`
-	HasMore               bool              `json:"has_more"`
-	Permissions           []string          `json:"permissions"`
+	TransactionStockMilli  *map[string]int64 `json:"transaction_stock_milli,omitempty"`
+	Records                []inventoryRecord `json:"records"`
+	HasMore                bool              `json:"has_more"`
+	Permissions            []string          `json:"permissions"`
+	SupportsAdjustmentUndo bool              `json:"supports_adjustment_undo"`
 }
 
 type inventoryRights struct {
@@ -199,9 +200,11 @@ func (s *Service) inventory(ctx context.Context, vault, account, device, kind, i
 }
 
 func readInventory(ctx context.Context, tx pgx.Tx, vault, account string, after int64, permissions []string) (inventoryPage, error) {
-	page := inventoryPage{Records: []inventoryRecord{}, Permissions: permissions}
-	rows, err := tx.Query(ctx, `SELECT id::text,kind,revision,mutation_id::text,data FROM inventory_records
- WHERE vault_id=$1::uuid AND is_current AND revision>$2 ORDER BY revision LIMIT $3`, vault, after, transactionPageSize+1)
+	page := inventoryPage{Records: []inventoryRecord{}, Permissions: permissions, SupportsAdjustmentUndo: true}
+	rows, err := tx.Query(ctx, `SELECT r.id::text,r.kind,r.revision,r.mutation_id::text,r.data,COALESCE(u.original_id::text,'')
+ FROM inventory_records r LEFT JOIN inventory_adjustment_undos u
+   ON r.kind='adjustment' AND u.vault_id=r.vault_id AND u.reversal_id=r.id
+ WHERE r.vault_id=$1::uuid AND r.is_current AND r.revision>$2 ORDER BY r.revision LIMIT $3`, vault, after, transactionPageSize+1)
 	if err != nil {
 		return page, err
 	}
@@ -213,7 +216,7 @@ func readInventory(ctx context.Context, tx pgx.Tx, vault, account string, after 
 		}
 		var row inventoryRecord
 		var raw []byte
-		if err := rows.Scan(&row.ID, &row.Kind, &row.Revision, &row.MutationID, &raw); err != nil {
+		if err := rows.Scan(&row.ID, &row.Kind, &row.Revision, &row.MutationID, &raw, &row.UndoesAdjustmentID); err != nil {
 			return page, err
 		}
 		if !decodeBookObject(raw, row.fields(row.Kind)) {
@@ -292,11 +295,12 @@ func checkSharedStockParent(ctx context.Context, tx pgx.Tx, vault, account, id, 
 	var own, authorSide, removed bool
 	var expected string
 	err = tx.QueryRow(ctx, `SELECT
- COALESCE(COALESCE(e.author_evidence_account_id,e.author_account_id)=$3::uuid,false),
- p.role=e.created_by AND (t.recording_mode<>'notify_one_way' OR p.role='a'),
+ COALESCE(writer.actor=$3::uuid,false),
+ p.role=writer.created_by AND (t.recording_mode<>'notify_one_way' OR p.role='a'),
  e.voided_by_entry_id IS NOT NULL OR e.removal_state IS NOT DISTINCT FROM 'approved' OR t.closed_at IS NOT NULL,
  CASE WHEN (p.role='a' AND e.direction='a_to_b') OR (p.role='b' AND e.direction='b_to_a') THEN 'out' ELSE 'in' END
  FROM tabs t JOIN tab_entries e ON e.tab_id=t.id JOIN tab_parties p ON p.tab_id=t.id
+ `+tallyWriterSQL+`
  WHERE p.vault_id=$1::uuid AND e.id=$2::uuid AND t.id=$4::uuid AND e.kind='entry'
  AND p.joined_at IS NOT NULL AND p.relationship_id IS NOT NULL FOR SHARE OF e,p`, vault, id, account, tab).
 		Scan(&own, &authorSide, &removed, &expected)

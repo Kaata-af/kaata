@@ -97,9 +97,10 @@ func webSharedPeriods(ctx context.Context, tx pgx.Tx, vaultID string, relationsh
 		return periods, bindings, nil
 	}
 	rows, err = tx.Query(ctx, `SELECT e.tab_id::text,e.amount_minor::text,e.direction,e.kind,e.status,e.created_by,e.seq,e.occurred_at_ms,
-		e.voided_by_entry_id IS NOT NULL,e.removal_state IS NOT DISTINCT FROM 'pending'
-		FROM tab_entries e WHERE e.tab_id IN (SELECT p.tab_id FROM tab_parties p
-			WHERE p.vault_id=$1::uuid AND p.relationship_id IS NOT NULL AND ($2::uuid IS NULL OR p.relationship_id=$2::uuid))
+		e.voided_by_entry_id IS NOT NULL,(e.removal_state IS NOT DISTINCT FROM 'pending' OR e.correction_request_id IS NOT NULL)
+		FROM tab_entries e WHERE EXISTS (SELECT 1 FROM tab_parties p
+			WHERE p.tab_id=e.tab_id AND p.vault_id=$1::uuid AND p.relationship_id IS NOT NULL
+			AND ($2::uuid IS NULL OR p.relationship_id=$2::uuid) AND (p.role='a' OR e.invitation_private IS NOT TRUE))
 		ORDER BY e.tab_id,e.seq`, vaultID, relationshipID)
 	if err != nil {
 		return nil, nil, err
@@ -138,14 +139,22 @@ func populateWebSharedLedger(ctx context.Context, tx pgx.Tx, view *WebLedger, pr
 	if err != nil || len(periods) == 0 {
 		return err
 	}
+	private, err := webPrivateRows(view.SharedPrivateEntries, projection)
+	if err != nil {
+		return err
+	}
+	return applyWebSummaries(view, projection, periods, bindings, private)
+}
+
+func webPrivateRows(entries []WebLedgerEntry, projection *Projection) (map[string][]tabstate.SummaryPrivate, error) {
 	private := map[string][]tabstate.SummaryPrivate{}
-	for _, entry := range view.SharedPrivateEntries {
+	for _, entry := range entries {
 		if entry.IsDeleted {
 			continue
 		}
 		minor, ok := new(big.Rat).SetString(entry.AmountAFN)
 		if !ok {
-			return errLedgerAmountUnsupported
+			return nil, errLedgerAmountUnsupported
 		}
 		minor.Mul(minor, big.NewRat(100, 1))
 		value := new(big.Int).Set(minor.Num())
@@ -159,6 +168,10 @@ func populateWebSharedLedger(ctx context.Context, tx pgx.Tx, view *WebLedger, pr
 			OccurredAt: entry.CreatedAt, Settled: settled, Disputed: entry.DisputedAt != nil,
 		})
 	}
+	return private, nil
+}
+
+func applyWebSummaries(view *WebLedger, projection *Projection, periods map[string][]tabstate.SummaryPeriod, bindings map[string][]WebSharedTab, private map[string][]tabstate.SummaryPrivate) error {
 	unused := map[string]*WebLedgerPerson{}
 	for i := range view.People {
 		person := &view.People[i]

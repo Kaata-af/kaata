@@ -392,6 +392,36 @@ func TestCreditDuplicateRequiresSameImmutableFinancialEvent(t *testing.T) {
 	}
 }
 
+func TestRecurringTallyCollisionKeepsLegacyRefusalAndCanonicalPosting(t *testing.T) {
+	f := newM1Fixture(t)
+	rel := seedCreditContact(t, f)
+	entry := "67af0e55-6117-8c1b-994a-5df4961183d1"
+	first := creditEntry(f, rel, "debt", "6.38")
+	first.Payload = json.RawMessage(strings.Replace(string(first.Payload), *first.TargetID, entry, 1))
+	first.TargetID = &entry
+	first.EventID = "27c4b9be-ad8e-8dda-8d37-61c6a79264bf"
+	accepted := f.push(t, first)
+	if len(accepted.Accepted) != 1 {
+		t.Fatalf("original %+v", accepted)
+	}
+	second := first
+	second.HLC.DeviceID = uuid.NewString()
+	second.Payload = json.RawMessage(strings.Replace(string(first.Payload), `"amount_afn":6.38`, `"amount_afn":7.05`, 1))
+	got := f.push(t, second)
+	if len(got.Accepted) != 0 || len(got.Duplicates) != 0 || len(got.Rejected) != 1 ||
+		got.Rejected[0].Reason != "credit_limit_exceeded" || got.Rejected[0].ConflictCode != "recurring_tally_collision" ||
+		got.VaultServerSeqHigh != accepted.VaultServerSeqHigh {
+		t.Fatalf("competing recurring posting %+v", got)
+	}
+	var amount string
+	if err := f.pool.QueryRow(t.Context(), `SELECT payload->>'amount_afn' FROM events WHERE event_id=$1::uuid`, first.EventID).Scan(&amount); err != nil || amount != "6.38" {
+		t.Fatalf("canonical amount = %q, %v", amount, err)
+	}
+	if retry := f.push(t, first); len(retry.Duplicates) != 1 || len(retry.Rejected) != 0 {
+		t.Fatalf("identical retry %+v", retry)
+	}
+}
+
 func TestCreditRollingBatchAndHistoricalMutationOrdering(t *testing.T) {
 	f := newM1Fixture(t)
 	rel := seedCreditContact(t, f)

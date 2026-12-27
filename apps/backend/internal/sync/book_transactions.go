@@ -59,13 +59,15 @@ func (c transactionChange) sameDetails(other transactionChange) bool {
 }
 
 type transactionInput struct {
-	BaseRevision int64 `json:"base_revision"`
+	BaseRevision int64                  `json:"base_revision"`
+	Replacement  *billReplacementSource `json:"replacement,omitempty"`
 	transactionChange
 }
 
 type bookTransaction struct {
-	ID       string `json:"id"`
-	Revision int64  `json:"revision"`
+	ID           string               `json:"id"`
+	Revision     int64                `json:"revision"`
+	ReplacesBill *billReplacementLink `json:"replaces_bill,omitempty"`
 	transactionChange
 }
 
@@ -86,6 +88,7 @@ type transactionPage struct {
 	SupportsHawalas       bool              `json:"supports_hawalas"`
 	SupportsBillLinks     bool              `json:"supports_bill_links"`
 	SupportsBillDetails   bool              `json:"supports_bill_details"`
+	SupportsReplacements  bool              `json:"supports_bill_replacements"`
 	SupportsStockCosts    bool              `json:"supports_stock_costs"`
 	Transactions          []bookTransaction `json:"transactions"`
 	Permissions           []string          `json:"permissions"`
@@ -133,13 +136,15 @@ func parseTransactionFields(raw []byte, id *string) (transactionInput, bool) {
 		"kind": &in.Kind, "amount_minor": &in.AmountMinor, "currency": &in.Currency,
 		"date": &in.Date, "category": &in.Category, "note": &in.Note, "deleted": &in.Deleted,
 		"stock": &in.Stock, "bill": &in.Bill, "payment_method": &method,
+		"replacement": &in.Replacement,
 	}
 	if id != nil {
 		fields["id"] = id
 	}
-	if !decodeBookObject(raw, fields, "stock", "bill", "payment_method") ||
+	if !decodeBookObject(raw, fields, "stock", "bill", "payment_method", "replacement") ||
 		(method != nil && (json.Unmarshal(method, &in.PaymentMethod) != nil || !credit.ValidReceiptMethod(in.PaymentMethod))) ||
-		(in.Bill != nil && (in.Kind != "sale" || !in.Bill.matches(in.AmountMinor))) {
+		(in.Bill != nil && (in.Kind != "sale" || !in.Bill.matches(in.AmountMinor))) ||
+		(in.Replacement != nil && (id != nil || in.Bill == nil || in.Deleted || in.BaseRevision != 0 || in.Bill.CheckoutID != "")) {
 		return in, false
 	}
 	switch in.Kind {
@@ -203,6 +208,18 @@ func (h *Handler) BookTransactions(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeTransactionResponse(w http.ResponseWriter, result any, err error) {
+	if code, related := billReplacementErrorDetails(err); code != "" {
+		body := map[string]string{"error": err.Error(), "error_code": code}
+		if related != "" {
+			key := "replacement_id"
+			if code == "bill_replacement_source_alive" {
+				key = "source_id"
+			}
+			body[key] = related
+		}
+		httpx.JSON(w, http.StatusConflict, body)
+		return
+	}
 	switch {
 	case errors.Is(err, errBillPending):
 		httpx.ErrorCode(w, http.StatusServiceUnavailable, "bill_pending", err.Error())
@@ -254,7 +271,8 @@ func transactionPermission(input *transactionInput) string {
 }
 
 func (s *Service) bookTransactions(ctx context.Context, vault, account, device, id string, after int64, input *transactionInput) (any, error) {
-	return s.withTransactionAccess(ctx, vault, account, device, transactionPermission(input), func(tx pgx.Tx, permissions []string) (any, bool, error) {
+	type recordedRefusal struct{ err error }
+	result, err := s.withTransactionAccess(ctx, vault, account, device, transactionPermission(input), func(tx pgx.Tx, permissions []string) (any, bool, error) {
 		canReadInventory, err := transactionInventoryRead(ctx, tx, vault, account)
 		if err != nil {
 			return nil, false, err
@@ -265,6 +283,9 @@ func (s *Service) bookTransactions(ctx context.Context, vault, account, device, 
 		}
 		change := *input
 		previous, changed, err := prepareTransaction(ctx, tx, vault, account, id, &change, canReadInventory, false)
+		if recorded, saveErr := rememberBillReplacementRefusal(ctx, tx, vault, account, id, change, err); recorded {
+			return recordedRefusal{err}, false, saveErr
+		}
 		if err != nil || !changed {
 			return previous.withVisibleCosts(canReadInventory), false, err
 		}
@@ -272,8 +293,15 @@ func (s *Service) bookTransactions(ctx context.Context, vault, account, device, 
 			return nil, false, err
 		}
 		saved, changed, err := saveTransaction(ctx, tx, vault, account, id, previous, change)
+		if recorded, saveErr := rememberBillReplacementRefusal(ctx, tx, vault, account, id, change, err); recorded {
+			return recordedRefusal{err}, false, saveErr
+		}
 		return saved.withVisibleCosts(canReadInventory), changed, err
 	})
+	if refused, ok := result.(recordedRefusal); ok {
+		return nil, refused.err
+	}
+	return result, err
 }
 
 func transactionInventoryRead(ctx context.Context, tx pgx.Tx, vault, account string) (bool, error) {
@@ -391,16 +419,20 @@ func bookPermissions(ctx context.Context, tx pgx.Tx, vault, account, device stri
 }
 
 const transactionColumns = `id::text, revision, mutation_id::text, kind, amount_minor, currency,
- to_char(occurred_on, 'YYYY-MM-DD'), category, note, deleted, stock, COALESCE(payment_method,''), bill`
+ to_char(occurred_on, 'YYYY-MM-DD'), category, note, deleted, stock, COALESCE(payment_method,''), bill,
+ CASE WHEN bill IS NOT NULL THEN (
+   SELECT jsonb_build_object('id', r.source_id, 'revision', r.source_revision, 'mutation_id', r.source_mutation_id)
+   FROM bill_replacements r WHERE r.vault_id=book_transactions.vault_id AND r.replacement_id=book_transactions.id
+ ) END`
 
 func (v *bookTransaction) columns() []any {
 	return []any{&v.ID, &v.Revision, &v.MutationID, &v.Kind, &v.AmountMinor, &v.Currency,
-		&v.Date, &v.Category, &v.Note, &v.Deleted, &v.Stock, &v.PaymentMethod, &v.Bill}
+		&v.Date, &v.Category, &v.Note, &v.Deleted, &v.Stock, &v.PaymentMethod, &v.Bill, &v.ReplacesBill}
 }
 
 func readTransactions(ctx context.Context, tx pgx.Tx, vault string, after int64, permissions []string, canReadInventory bool) (transactionPage, error) {
 	page := transactionPage{CanAccessTransactions: true, CanReadInventory: canReadInventory,
-		SupportsCashbook: true, SupportsHawalas: true, SupportsBillLinks: true, SupportsBillDetails: true,
+		SupportsCashbook: true, SupportsHawalas: true, SupportsBillLinks: true, SupportsBillDetails: true, SupportsReplacements: true,
 		SupportsStockCosts: true, Transactions: []bookTransaction{}, Permissions: permissions}
 	rows, err := tx.Query(ctx, `SELECT `+transactionColumns+` FROM book_transactions
  WHERE vault_id=$1::uuid AND is_current AND revision>$2 ORDER BY revision LIMIT $3`,
@@ -433,6 +465,9 @@ func prepareTransaction(ctx context.Context, tx pgx.Tx, vault, account, id strin
 	}()
 	if !canReadInventory && input.Stock.hasCosts() {
 		return bookTransaction{}, false, errInventoryDenied
+	}
+	if err := checkBillReplacement(ctx, tx, vault, account, id, *input); err != nil {
+		return bookTransaction{}, false, err
 	}
 	var current bookTransaction
 	var base int64
@@ -517,6 +552,9 @@ func prepareTransaction(ctx context.Context, tx pgx.Tx, vault, account, id strin
 }
 
 func saveTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, current bookTransaction, input transactionInput) (bookTransaction, bool, error) {
+	if err := writeBillReplacement(ctx, tx, vault, account, id, input); err != nil {
+		return bookTransaction{}, false, err
+	}
 	if current.Revision != 0 {
 		if _, err := tx.Exec(ctx, `UPDATE book_transactions SET is_current=false
  WHERE vault_id=$1::uuid AND revision=$2`, vault, current.Revision); err != nil {
@@ -535,7 +573,10 @@ func saveTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, 
 	if input.Stock == nil {
 		input.Stock = stockLines{}
 	}
-	saved := bookTransaction{ID: id, transactionChange: input.transactionChange}
+	saved := bookTransaction{ID: id, ReplacesBill: current.ReplacesBill, transactionChange: input.transactionChange}
+	if source := input.Replacement; source != nil {
+		saved.ReplacesBill = &billReplacementLink{ID: source.ID, Revision: source.Revision, MutationID: source.MutationID}
+	}
 	err := tx.QueryRow(ctx, `INSERT INTO book_transactions (
  vault_id,revision,id,base_revision,mutation_id,account_id,kind,amount_minor,currency,occurred_on,category,note,deleted,stock,payment_method,bill)
  VALUES ($1::uuid,(SELECT COALESCE(MAX(revision),0)+1 FROM book_transactions WHERE vault_id=$1::uuid),
