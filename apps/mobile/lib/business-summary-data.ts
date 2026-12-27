@@ -12,6 +12,7 @@ import { inventoryView } from "./inventory-model";
 import { readInventoryRows } from "./inventory-store";
 import { sumAmounts } from "./money";
 import { hasGold } from "./pro";
+import { readCommissions, readSaleCosts } from "./profit-data";
 import { unknownHistorySql } from "./tabs/history";
 import { shiftLocalDay, type TallyDateRange } from "./tally-date-filter";
 import {
@@ -285,9 +286,18 @@ export function readBusinessSummary(
             }
           }
         }
+        const costs = !caps.canAccessTransactions
+          ? null
+          : (stock?.costs ?? (await readSaleCosts(db, id, caps, selected)));
         books.push({
           id,
           name,
+          costs,
+          commissions: caps.canAccessTransactions
+            ? (await readCommissions(db, id)).filter(
+                (row) => row.currency === currency && row.date >= from && row.date < until,
+              )
+            : [],
           canAccessTransactions: caps.canAccessTransactions,
           currencies,
           balances,
@@ -315,7 +325,7 @@ export function readBusinessSummary(
                   items: bill.items.map(({ product_id }) => ({ product_id })),
                 },
               }),
-              ...(stock &&
+              ...((stock || costs) &&
                 lines?.length && {
                   stock: lines,
                   stockOnly: !bill || bill.items.every((item) => !!item.product_id),

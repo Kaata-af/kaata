@@ -2,14 +2,12 @@ import * as Popover from "@radix-ui/react-popover";
 import { ChevronRight, CircleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { useI18n } from "../../lib/i18n";
-import { cashCopy } from "../../lib/mobile-domain";
+import { profitCopy, type Profit } from "../../lib/mobile-domain";
 import { WORKSPACE_PATHS } from "../../lib/web-routes";
 import { BalanceCard } from "./BalanceOverview";
 import { MenuSheet, usePanel } from "./MenuSheet";
 import { PageLink } from "./PageLink";
 import { money } from "./model";
-import { transactionsCopy } from "./transactions-copy";
-import type { Profit } from "./transactions-model";
 import "./ProfitCard.css";
 
 // What the shop earned, and on request every figure that made it.
@@ -25,7 +23,7 @@ export function ProfitCard({
   showProducts: boolean;
 }) {
   const { lang } = useI18n();
-  const t = transactionsCopy[lang];
+  const t = profitCopy[lang];
   const panel = usePanel();
   const missing = profit.unknownSales;
   const amount = (minor: bigint) => (
@@ -37,7 +35,7 @@ export function ProfitCard({
   const lines: readonly [string, bigint, ReactNode?][] = [
     [t.sales, profit.sales],
     [t.unknownCost, -profit.unknown],
-    [cashCopy[lang].costOfSales, -profit.cost, profit.estimated && t.estimatedCost],
+    [t.costOfSales, -profit.cost, profit.estimated && t.estimatedCost],
     [t.income, profit.income],
     [t.commission, profit.commission],
     [t.expenses, -profit.expenses],
@@ -66,11 +64,12 @@ export function ProfitCard({
                 >
                   {missing > 0 && <CircleAlert aria-hidden="true" />}
                   <span>
-                    {!missing
-                      ? t.profitWhy
-                      : missing === 1
-                        ? t.uncountedOne
-                        : t.uncounted.replace("{count}", String(missing))}
+                    {missing
+                      ? (missing === 1 ? t.uncountedOne : t.uncounted).replace(
+                          "{count}",
+                          String(missing),
+                        )
+                      : t.profitWhy}
                   </span>
                   <ChevronRight aria-hidden="true" />
                 </button>

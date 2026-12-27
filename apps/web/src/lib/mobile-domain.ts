@@ -83,7 +83,9 @@ export {
 } from "../../../mobile/lib/cash-book-model";
 export { previewCount } from "../../../mobile/lib/cash-count";
 export { cashCopy } from "../../../mobile/lib/cash-copy";
-export { saleCost, type CostCatalog } from "../../../mobile/lib/sale-cost";
+export { type CostCatalog } from "../../../mobile/lib/sale-cost";
+export { profitOf, type Profit } from "../../../mobile/lib/profit";
+export { profitCopy } from "../../../mobile/lib/profit-copy";
 export { transactionTime } from "../../../mobile/lib/transaction-date";
 export {
   inventoryRecord,

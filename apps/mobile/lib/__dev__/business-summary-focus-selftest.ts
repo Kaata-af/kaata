@@ -73,6 +73,8 @@ async function checkFocus() {
                 people: [],
                 cashDays: [],
                 cashReview: false,
+                costs: null,
+                commissions: [],
                 transactions: [],
                 missing: false,
               },

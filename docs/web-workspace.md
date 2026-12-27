@@ -175,7 +175,7 @@ A rejected or unconfirmed save keeps the original entry ID. Retrying checks that
 
 ## Profit and exchange rates
 
-The Daybook shows **Profit** beside income and spending. Select **How it’s worked out** to see each figure. [Profit in the web Daybook](transactions.md#profit-in-the-web-daybook) explains what counts.
+The Daybook shows **Profit** beside income and spending. Select **How it’s worked out** to see each figure. [Profit](transactions.md#profit) explains what counts.
 
 A product keeps one currency. When you buy or sell it in another one, Kaata asks for the exchange rate as the price of the dearer currency, such as “How much AFN buys 1 USD?”. This works the same way in the Daybook, in customer accounts and at the point of sale. The rate converts the price, and for a sale also the cost. A price you typed stays as it is.
 

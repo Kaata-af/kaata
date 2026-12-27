@@ -16,6 +16,8 @@ import { restrictedVisibility } from "./limited-access";
 import type { OccurrencePosting } from "./event-log";
 import { parseTransactionStock } from "./inventory-model";
 import { hasGold } from "./pro";
+import type { Commission } from "./profit-data";
+import type { CostCatalog } from "./sale-cost";
 import type { MediaDraft } from "./tally-media";
 import { readCurrentTallyNoteRole } from "./tally-note-policy";
 import { canAccessTransactions, grantKey, grantLasts } from "./transaction-access";
@@ -275,7 +277,15 @@ export function readTransactions(
           require("./inventory-store") as typeof import("./inventory-store")
         ).readInventoryRows(db, vault, caps.owner)
       : [];
-    return { ...caps, rows, inventory, transactionStockMilli };
+    // Only the books show what the shop earned.
+    let costs: CostCatalog | null = null;
+    let commissions: Commission[] = [];
+    if (caps.canAccessTransactions && !includeInventory) {
+      const profit = require("./profit-data") as typeof import("./profit-data");
+      costs = await profit.readSaleCosts(db, vault, caps, rows);
+      commissions = await profit.readCommissions(db, vault);
+    }
+    return { ...caps, rows, inventory, transactionStockMilli, costs, commissions };
   });
 }
 

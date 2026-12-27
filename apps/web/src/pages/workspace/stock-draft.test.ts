@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Product, StockLine } from "../../lib/mobile-domain";
+import { profitOf, type Product, type StockLine } from "../../lib/mobile-domain";
 import { badRate, quotedRate } from "./exchange-quote";
 import {
   parseDrafts,
@@ -10,7 +10,6 @@ import {
   withCosts,
   type StockDraft,
 } from "./stock-draft";
-import { profitOf } from "./transactions-model";
 
 const product = (currency: string, price_minor: number, cost_minor: number): Product => ({
   id: crypto.randomUUID(),

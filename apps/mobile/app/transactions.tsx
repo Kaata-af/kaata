@@ -23,12 +23,15 @@ import type { DockScroll } from "../components/HomeTabBar";
 import { LoadingSkeleton } from "../components/LoadingSkeleton";
 import { FLOATING_ADD_CLEARANCE, FloatingAddButton } from "../components/NewBillButton";
 import { OptionSheet } from "../components/OptionSheet";
+import { ProfitDetails } from "../components/ProfitDetails";
 import { ScreenHeader } from "../components/SettingsScreen";
 import { TransactionDates, type TransactionPeriod } from "../components/TransactionDates";
 import { TransactionEditor } from "../components/TransactionEditor";
 import { useCalendar } from "../lib/calendar";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
+import { profitOf, type Profit } from "../lib/profit";
+import { profitCopy } from "../lib/profit-copy";
 import { recurringCopy } from "../lib/recurring-copy";
 import {
   amountLabelWithCurrency,
@@ -49,6 +52,7 @@ import {
   formatTransactionAmount,
   isIncome,
   needsReview,
+  postedSale,
   transactionDay,
   transactionSearch,
   transactionTime,
@@ -153,7 +157,8 @@ function TransactionList({
   const [selectKind, setSelectKind] = useState(false);
   const [search, setSearch] = useState("");
   const [editor, setEditor] = useState<{ row?: BookTransaction } | null>(null);
-  const sheetOpen = !!editor || selectKind;
+  const [explaining, setExplaining] = useState(false);
+  const sheetOpen = !!editor || selectKind || explaining;
   useEffect(() => {
     if (!sheetOpen || !onEditorChange) return;
     onEditorChange(true);
@@ -207,9 +212,27 @@ function TransactionList({
     () => book.rows.filter((row) => !row.bill && (!row.deleted || needsReview(row))),
     [book.rows],
   );
+  // Bills and hawala commission have pages of their own, but the shop earned
+  // them all the same.
+  const elsewhere = useMemo(
+    () => [
+      ...book.rows.flatMap((draft) => {
+        const row = draft.bill && postedSale(draft);
+        return row && !row.deleted ? [row] : [];
+      }),
+      ...book.commissions,
+    ],
+    [book.rows, book.commissions],
+  );
   const choices = useMemo(
-    () => [...new Set([...(enabled ?? []), ...rows.map((row) => row.currency)])],
-    [enabled, rows],
+    () => [
+      ...new Set([
+        ...(enabled ?? []),
+        ...rows.map((row) => row.currency),
+        ...elsewhere.map((row) => row.currency),
+      ]),
+    ],
+    [enabled, rows, elsewhere],
   );
   const selectedCurrency = choices.includes(currency) ? currency : (choices[0] ?? currency);
   const review = rows.find(needsReview);
@@ -249,6 +272,29 @@ function TransactionList({
     [visible, selectedCurrency],
   );
   const filtered = !!search.trim() || !!kind;
+  // A search or a type compares what is listed. Otherwise the figures are for
+  // the whole business in this period.
+  const earned = useMemo(() => {
+    if (filtered) return null;
+    const others = elsewhere.filter(
+      (row) =>
+        row.currency === selectedCurrency && (!from || row.date >= from) && (!to || row.date <= to),
+    );
+    const sum = profitOf(
+      [...visible.filter((row) => !row.deleted), ...others],
+      book.costs ?? undefined,
+    );
+    return {
+      totals: {
+        income: sum.sales + sum.income + sum.commission,
+        expenses: sum.expenses + sum.purchases + sum.stocked,
+      },
+      // Somebody who may not see what goods cost gets income minus expenses.
+      profit: book.costs && sum,
+      bills: others.some((row) => "bill" in row),
+      commission: sum.commission > 0n,
+    };
+  }, [filtered, visible, elsewhere, selectedCurrency, from, to, book.costs]);
   const reset = () => {
     setSearch("");
     setPeriod("all");
@@ -326,7 +372,10 @@ function TransactionList({
         onChange={setCurrency}
         choices={choices}
         totals={totals}
+        earned={earned}
         filtered={filtered}
+        showProducts={book.canReadInventory}
+        onExplain={setExplaining}
       />
       {(anyRows || filtered) && (
         <View style={[s.controls, rowDir(rtl)]}>
@@ -457,14 +506,30 @@ function Summary(props: {
   onChange: (code: string) => void;
   choices: string[];
   totals: ReturnType<typeof transactionTotals>;
+  earned: {
+    totals: { income: bigint; expenses: bigint };
+    profit: Profit | null;
+    bills: boolean;
+    commission: boolean;
+  } | null;
   filtered: boolean;
+  showProducts: boolean;
+  onExplain: (open: boolean) => void;
 }) {
   const rtl = useIsRTL(),
     dir = textDir(rtl);
   const copy = transactionCopy[getLocale()];
-  const { income, expenses, net } = props.totals;
+  const { earned } = props;
+  const { income, expenses } = earned?.totals ?? props.totals;
+  const profit = earned?.profit;
+  const net = profit ? profit.profit : income - expenses;
   const showCurrency = hasCurrencyChoice(props.currency, props.choices);
-  const label = props.filtered ? copy.netFiltered : copy.net;
+  const label = props.filtered
+    ? copy.netFiltered
+    : profit
+      ? profitCopy[getLocale()].profit
+      : copy.net;
+  const included = [earned?.bills && copy.withBills, earned?.commission && copy.withCommission];
   return (
     <View style={s.summary}>
       <View style={[s.top, rowDir(rtl)]}>
@@ -502,6 +567,17 @@ function Summary(props: {
         inLabel={copy.moneyIn}
         outLabel={copy.moneyOut}
       />
+      {profit && (income > 0n || expenses > 0n) && (
+        <ProfitDetails
+          profit={profit}
+          currency={props.currency}
+          showProducts={props.showProducts}
+          onOpenChange={props.onExplain}
+        />
+      )}
+      {included.some(Boolean) && (
+        <Text style={[s.hint, dir]}>{included.filter(Boolean).join(" ")}</Text>
+      )}
     </View>
   );
 }

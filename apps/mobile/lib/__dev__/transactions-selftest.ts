@@ -9,6 +9,7 @@ import * as model from "../transaction-model";
 import * as inventory from "../inventory-model";
 import * as grants from "../transaction-access";
 import * as inventoryState from "../inventory-state";
+import { profitCopy } from "../profit-copy";
 import { transactionCopy } from "../transaction-copy";
 import {
   formatTransactionAmount,
@@ -76,6 +77,13 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     syncWarning: false,
     loadingError: false,
     rows: [example, receipt, blockedBill, trade],
+    // The tea in the bill cost 20.
+    costs: new Map([[stockLine.product_id, { currency: "AFN", cost_minor: 20 }]]) as Map<
+      string,
+      { currency: string; cost_minor: number }
+    > | null,
+    commissions: [] as unknown[],
+    canReadInventory: true,
     refresh: async () => {},
   };
   const rtl = locale !== "en";
@@ -120,6 +128,9 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     "../components/EmptyState": { EmptyState: "EmptyState" },
     "../components/NewBillButton": { FloatingAddButton: "FloatingAdd", FLOATING_ADD_CLEARANCE: 64 },
     "../components/OptionSheet": { OptionSheet: "Sheet" },
+    "../components/ProfitDetails": { ProfitDetails: "Profit" },
+    "../lib/profit": require("../profit"),
+    "../lib/profit-copy": require("../profit-copy"),
     "../components/TransactionDates": { TransactionDates: "Dates" },
     "../components/TransactionEditor": { TransactionEditor: "Editor" },
     "../lib/calendar": { useCalendar: () => "gregorian" },
@@ -220,9 +231,30 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     render();
     assert.deepEqual(list().data, [trade, example], "Stock trades stay, itemized bills do not");
     const totals = controls().find((n) => n.type === "Flow")!.props;
-    assert.deepEqual([totals.incoming, totals.outgoing], [BigInt(29), BigInt(29)]);
+    assert.deepEqual([totals.incoming, totals.outgoing], [58n, 29n], "Bills count in the totals");
+    const earned = () => controls().find((n) => n.type === "Profit")?.props.profit;
+    assert.equal(earned().profit, 38n, "Goods bought for stock are no loss, goods sold cost 20");
+    assert.equal(earned().stocked, 29n);
+    // USD has only a bill that was not accepted.
     assert.ok(!controls().some((n) => n.type === "Currency"));
+    assert.ok(controls().some((n) => n.props.children === `${profitCopy[locale].profit} (AFN)`));
+    assert.ok(controls().some((n) => n.props.children === copy.withBills));
+    book.commissions = [
+      { kind: "income", hawalaId: "one", currency: "AFN", amount_minor: 12, date: example.date },
+    ];
+    render();
+    assert.equal(earned().profit, 50n, "The commission of a hawala is earned too");
+    assert.ok(
+      controls().some((n) => n.props.children === copy.withBills + " " + copy.withCommission),
+    );
+    book.commissions = [];
+    book.costs = null;
+    render();
+    assert.equal(earned(), undefined, "A member who may not see costs gets income minus expenses");
     assert.ok(controls().some((n) => n.props.children === `${copy.net} (AFN)`));
+    book.costs = new Map();
+    render();
+    assert.deepEqual([earned().unknownSales, earned().profit], [1, 29n]);
     book.rows = [example, trade, { ...example, id: "historical", currency: "USD" }];
     render();
     assert.deepEqual(
@@ -266,6 +298,7 @@ async function checkTransactionsPage(embedded: boolean, locale: "en" | "fa" | "p
     assert.equal(get("Sheet")!.visible, true);
     get("Sheet")!.onSelect("expense");
     render();
+    assert.ok(!earned(), "A filter compares only what is listed");
     assert.equal(list().data.length, 0);
     if (embedded) assert.deepEqual(sheets, [true, false, true, false]);
     get("Sheet")!.onSelect("");
@@ -805,6 +838,7 @@ async function main() {
   const inventoryStore = {};
   const forgotten: unknown[][] = [];
   const store = compileUI("../transaction-store", {
+    "./profit-data": { readSaleCosts: async () => new Map(), readCommissions: async () => [] },
     ...common,
     "./hawala-queue": {
       forgetHawalas: async (_: unknown, ...args: unknown[]) => forgotten.push(args),

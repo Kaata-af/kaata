@@ -113,6 +113,10 @@ async function run() {
   }) as typeof import("../hawala-queue");
   const store = compileUI("../cash-book-store", {
     ...common,
+    "./profit-data": compileUI("../profit-data", {
+      ...common,
+      "./transaction-date": require("../transaction-date"),
+    }),
     "./hawala-queue": queue,
     "./hawala-model": require("../hawala-model"),
     "./transaction-store": tx,

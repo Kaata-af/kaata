@@ -9,6 +9,7 @@ import {
   summaryRange,
 } from "../business-summary";
 import { summaryCopy } from "../business-summary-copy";
+import { profitCopy } from "../profit-copy";
 import { calendarDay, shiftLocalDay } from "../tally-date-filter";
 import { transactionDay } from "../transaction-view";
 import { Mutex } from "../util/mutex";
@@ -29,6 +30,8 @@ async function run() {
  CREATE TABLE book_transactions(vault_id TEXT,id TEXT,account_id TEXT,confirmed TEXT,pending TEXT,sending TEXT,problem TEXT);
  CREATE TABLE book_cashbook(vault_id TEXT,kind TEXT,id TEXT,account_id TEXT,confirmed TEXT,pending TEXT,sending TEXT,problem TEXT);
  CREATE TABLE book_hawala_cash(vault_id TEXT,id TEXT,number TEXT,currency TEXT,amount_minor INTEGER,occurred_at_ms INTEGER,cash_in INTEGER,cash_out INTEGER,cash_in_minor INTEGER,cash_out_minor INTEGER);
+ CREATE TABLE hawala_journal(vault_id TEXT,id TEXT,revision INTEGER,record TEXT);
+ CREATE TABLE hawala_outbox(vault_id TEXT,id TEXT,input TEXT,status TEXT,deferred INTEGER DEFAULT 0);
  ALTER TABLE entries ADD COLUMN field_hlcs TEXT;
  ALTER TABLE tab_entries ADD COLUMN removal_state TEXT;
  INSERT INTO users VALUES('p','Farid');`);
@@ -180,7 +183,20 @@ async function run() {
     },
     "./vault-roles": require("../vault-roles"),
   });
+  const inventory = new Map<string, unknown[]>();
+  let inventoryReads = 0;
+  const inventoryStore = {
+    readInventoryRows: async (_: unknown, id: string) => {
+      inventoryReads++;
+      return inventory.get(id) ?? [];
+    },
+  };
+  const profitData = compileUI("../profit-data", {
+    "./inventory-store": inventoryStore,
+    "./transaction-date": require("../transaction-date"),
+  });
   const cashStore = compileUI("../cash-book-store", {
+    "./profit-data": profitData,
     "./hawala-queue": { queuedHawalaCash: async () => [] },
     "./hawala-model": require("../hawala-model"),
     "expo-crypto": { randomUUID },
@@ -196,20 +212,14 @@ async function run() {
     "./tally-date-filter": require("../tally-date-filter"),
     "./transaction-view": require("../transaction-view"),
   });
-  const inventory = new Map<string, unknown[]>();
-  let inventoryReads = 0;
   const data = compileUI("../business-summary-data", {
     "./pro": { hasGold: () => gold },
     "./business-summary": require("../business-summary"),
     "./cash-book-model": require("../cash-book-model"),
     "./cash-book-store": cashStore,
     "./inventory-model": require("../inventory-model"),
-    "./inventory-store": {
-      readInventoryRows: async (_: unknown, id: string) => {
-        inventoryReads++;
-        return inventory.get(id) ?? [];
-      },
-    },
+    "./inventory-store": inventoryStore,
+    "./profit-data": profitData,
     "./currency": { getEnabledCurrencies: async () => ["AFN"] },
     "./currency-scope": require("../currency-scope"),
     "./db": {
@@ -369,6 +379,8 @@ async function run() {
       "../components/SettingsScreen": { ScreenHeader: "Header" },
       "../components/CurrencySelector": { CurrencySelector: "Currency" },
       "../components/OptionSheet": { OptionSheet: "Sheet" },
+      "../components/ProfitDetails": { ProfitDetails: "Profit" },
+      "../lib/profit-copy": require("../profit-copy"),
       "../lib/business-summary": require("../business-summary"),
       "../lib/business-summary-copy": { summaryCopy },
       "../lib/cash-copy": require("../cash-copy"),
@@ -757,10 +769,11 @@ async function run() {
   );
   assert.equal(withBill.stock.onHand, null, "missing costs cannot value remaining stock");
   assert.equal(withBill.stock.soldCost, null);
-  assert.equal(withBill.stock.grossProfit, null, "an unknown cost must not look like free stock");
+  assert.equal(withBill.profit?.unknownSales, 1);
+  assert.equal(withBill.profit?.profit, 211n, "an unknown cost must not look like free stock");
   const free = businessSummary(loaded.books, "AFN", range, false);
   assert.equal(free.stock.products.length, 0);
-  assert.equal(free.stock.grossProfit, null, "an unauthorized report cannot expose costs");
+  assert.equal(free.profit?.profit, 211n, "the profit of the owner's books does not need Gold");
   assert.equal(free.bills.total, 500n);
   const deniedReport = businessSummary(
     loaded.books.map((book) => ({ ...book, canAccessTransactions: false })),
@@ -819,8 +832,8 @@ async function run() {
   assert.equal(sales.stock.onHand, 144000n, "eight units left at current cost 180");
   assert.equal(sales.stock.soldCost, 36000n, "two units sold at current cost 180");
   assert.equal(sales.stock.soldCostEstimated, true);
-  assert.equal(sales.stock.grossProfit, 24000n);
-  assert.equal(sales.stock.grossEstimated, true);
+  assert.equal(sales.profit?.profit, 24000n);
+  assert.equal(sales.profit?.estimated, true);
   assert.equal(sales.stock.sales, 60000n);
   assert.equal(sales.bills.total, 60000n);
   assert.equal(sales.transactions.sale, 60000n, "stock bill is only one sale");
@@ -835,7 +848,8 @@ async function run() {
   const legacy = businessSummary(legacyForeign.books, "USD", range, true);
   assert.equal(legacy.stock.sales, 60000n, "all-stock sales still use the full sale currency");
   assert.equal(legacy.stock.soldCost, null, "catalog AFN cannot stand in for a legacy USD cost");
-  assert.equal(legacy.stock.grossProfit, null);
+  assert.equal(legacy.profit?.profit, 0n);
+  assert.equal(legacy.profit?.needsRate, true, "a cost in another currency needs a rate");
   sql.exec("ROLLBACK TO foreign_stock_sale; RELEASE foreign_stock_sale");
   assert.equal(
     sales.transactions.purchase + sales.transactions.expense,
@@ -867,8 +881,9 @@ async function run() {
       .filter((n) => n.props.testID?.startsWith("summary-stock-"))
       .map((n) => n.props.children);
   assert.deepEqual(amounts(), ["600", "1,440", "360"], "Dari stock section shows all three values");
-  assert.equal(controls().find((n) => n.props.testID === "summary-gross-profit")?.props.children, "240");
-  assert.ok(controls().some((n) => n.props.children === summaryCopy.fa.grossProfitEstimated));
+  assert.equal(controls().find((n) => n.props.testID === "summary-net")?.props.children, "240");
+  assert.ok(controls().some((n) => n.props.children === profitCopy.fa.profit));
+  assert.equal(controls().find((n) => n.type === "Profit")?.props.profit.cost, 36000n);
   controls().find((n) => n.props.testID === "summary-cash-details")?.props.onPress();
   assert.equal(controls().find((n) => n.props.testID === "summary-cash-exchangeIn")?.props.children, "6,500");
   gold = false;
@@ -901,7 +916,26 @@ async function run() {
   assert.equal(mixedReport.stock.sales, 0n, "mixed sales cannot be allocated without guessing");
   assert.equal(mixedReport.stock.soldCost, 36000n);
   assert.equal(mixedReport.transactions.sale, 60600n);
-  assert.equal(mixedReport.stock.grossProfit, null, "manual items have no recorded cost");
+  assert.equal(mixedReport.profit?.profit, 24600n, "a typed line counts in full, like a sale without products");
+  // The commission of a hawala is income too, also while it waits to be sent.
+  const slip = (commission_minor: number, more = {}) =>
+    JSON.stringify({ currency: "AFN", occurred_at_ms: now, commission_minor, ...more });
+  sql.exec("SAVEPOINT hawala");
+  const journal = sql.prepare("INSERT INTO hawala_journal VALUES(?,?,1,?)");
+  journal.run(a, "sent", slip(700));
+  journal.run(a, "cancelled", slip(5000, { cancelled: true }));
+  journal.run(a, "dollars", slip(3000, { currency: "USD" }));
+  journal.run(a, "earlier", slip(4000, { occurred_at_ms: range.start - 1 }));
+  journal.run(b, "elsewhere", slip(9000));
+  const waits = sql.prepare("INSERT INTO hawala_outbox VALUES(?,?,?,?,?)");
+  waits.run(a, "waiting", slip(50), "waiting", 0);
+  waits.run(a, "refused", slip(6000), "refused", 0);
+  waits.run(a, "held", slip(8000), "waiting", 1);
+  const hawala = businessSummary((await readSingle()).books, "AFN", range, true);
+  assert.equal(hawala.commission, 750n);
+  assert.equal(hawala.profit?.profit, 25350n);
+  assert.equal(hawala.businessTrend[0].incoming, mixedReport.businessTrend[0].incoming + 750n);
+  sql.exec("ROLLBACK TO hawala; RELEASE hawala");
 
   const dollarsProduct = { ...priced, id: randomUUID(), name: "Tea", currency: "USD" };
   inventory.set(a, [{ ...priced, archived: true, cost_minor: 90000 }, dollarsProduct]);
@@ -949,11 +983,11 @@ async function run() {
   assert.equal(mixedCurrencies.bills.due, 5000n);
   assert.equal(mixedCurrencies.stock.sales, 25000n);
   assert.equal(mixedCurrencies.stock.soldCost, 10000n, "settlement snapshots survive catalog changes");
-  assert.equal(mixedCurrencies.stock.grossProfit, 15000n);
-  assert.equal(mixedCurrencies.stock.grossEstimated, false);
+  assert.equal(mixedCurrencies.profit?.profit, 14200n, "sales, less their cost and the purchase");
+  assert.equal(mixedCurrencies.profit?.estimated, false);
   assert.deepEqual(mixedCurrencies.stock.products.map(({ name }) => name), ["Rice", "Tea"]);
   assert.equal(
-    businessSummary(usdSummary.books.map(({ stock, ...book }) => book), "USD", range, true).stock.grossProfit,
+    businessSummary(usdSummary.books.map((book) => ({ ...book, costs: null })), "USD", range, true).profit,
     null, "inventory write snapshots do not bypass read permissions",
   );
   const beforeDenied = inventoryReads;
@@ -964,7 +998,7 @@ async function run() {
   const deniedCash = businessSummary(deniedCosts.books, "USD", range, true);
   assert.equal(deniedCash.transactions.sale, 25000n);
   assert.equal(deniedCash.drawer.income, 20000n);
-  assert.equal(deniedCash.stock.grossProfit, null);
+  assert.equal(deniedCash.profit, null);
   costsDenied = false;
   sql.exec("ROLLBACK TO stock_example; RELEASE stock_example");
   inventory.set(a, [product]);

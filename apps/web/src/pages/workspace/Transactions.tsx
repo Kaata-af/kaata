@@ -5,7 +5,7 @@ import { useToast } from "../../components/Toast";
 import { SelectField } from "../../components/ui/select-field";
 import { formatBillDate } from "../../lib/customer-dates";
 import { useI18n } from "../../lib/i18n";
-import { billNumber, cashCopy, hawalaCopy } from "../../lib/mobile-domain";
+import { billNumber, cashCopy, hawalaCopy, profitOf } from "../../lib/mobile-domain";
 import { workspacePath, type WorkspaceProduct } from "../../lib/web-routes";
 import { inventoryCopy } from "./inventory-copy";
 import type { WebSession } from "../../lib/web-auth";
@@ -34,7 +34,6 @@ import {
   hawalaIncomeRows,
   incoming,
   lacksCosts,
-  profitOf,
   transactionCSV,
   transactionsInView,
   type TransactionFilters,

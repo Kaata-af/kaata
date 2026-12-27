@@ -282,7 +282,12 @@ export function phone(
     ...common,
     "./projection/entries": entries,
   }) as typeof import("../hawala-queue");
+  const profit = compileUI("../profit-data", {
+    "./inventory-store": { readInventoryRows: async () => [] },
+    "./transaction-date": require("../transaction-date"),
+  });
   const store = compileUI("../transaction-store", {
+    "./profit-data": profit,
     ...common,
     "./projection": { applyEventMutex: new Mutex() },
     "./limited-access": { restrictedVisibility: () => false },
@@ -339,6 +344,7 @@ export function phone(
     },
   ) as typeof import("../hawala-sync");
   const cash = compileUI("../cash-book-store", {
+    "./profit-data": profit,
     ...common,
     "./cash-book-model": require("../cash-book-model"),
     "./cash-count": require("../cash-count"),

@@ -17,6 +17,7 @@ import { EmptyState } from "../components/EmptyState";
 import { LoadingSkeleton } from "../components/LoadingSkeleton";
 import type { DockScroll } from "../components/HomeTabBar";
 import { OptionSheet } from "../components/OptionSheet";
+import { ProfitDetails } from "../components/ProfitDetails";
 import { ScreenHeader } from "../components/SettingsScreen";
 import {
   businessSummary,
@@ -40,6 +41,7 @@ import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { formatDate, formatTime, formatTimestamp } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { faDigits, formatCalendarDate } from "../lib/jalali";
+import { profitCopy } from "../lib/profit-copy";
 import { calendarDay } from "../lib/tally-date-filter";
 import type { Calendar } from "../lib/calendar";
 import { usePro } from "../lib/pro";
@@ -85,6 +87,7 @@ export function DashboardPage({
   const localDigits = (value: number) => (rtl ? faDigits(String(value)) : String(value));
   const copy = summaryCopy[locale];
   const trans = transactionCopy[locale];
+  const earned = profitCopy[locale];
   const params = useLocalSearchParams<{ currency?: string }>();
   const [currency, setCurrency] = useState(() =>
     !embedded && isValidCurrencyCode(params.currency) ? params.currency : getCurrentCurrencyCode(),
@@ -203,9 +206,6 @@ export function DashboardPage({
     const cash = cashCopy[locale];
     const inventory = inventoryCopy[locale];
     const { drawer, bills, stock, customers } = report;
-    const grossTone = stock.grossProfit === null || stock.grossProfit === 0n
-      ? s.ink
-      : stock.grossProfit < 0n ? s.red : s.green;
     const cashIn = drawer.received + drawer.income + drawer.exchangeIn;
     const cashOut = drawer.spent + drawer.lent + drawer.exchangeOut;
     const ranking = customers[side];
@@ -233,9 +233,9 @@ export function DashboardPage({
     const showCurrencySelector = choices.length > 1;
     const pendingSwitch = currency !== unit || (choices.length > 0 && !choices.includes(unit));
     const { sale, income, purchase, expense } = report.transactions;
-    const moneyIn = sale + income,
+    const { commission, profit } = report;
+    const moneyIn = sale + income + commission,
       moneyOut = purchase + expense;
-    const net = moneyIn - moneyOut;
     const hourly = period === "today" || period === "yesterday";
     const showPeriod = !metal || sales;
     const hasActivity = sales ? moneyIn + moneyOut > 0 : report.count > 0;
@@ -244,6 +244,7 @@ export function DashboardPage({
       ? [
           { label: copy.sales, value: sale },
           { label: trans.income, value: income },
+          ...(commission > 0n ? [{ label: earned.commission, value: commission }] : []),
           { label: copy.purchases, value: purchase, cost: true },
           { label: copy.expenses, value: expense, cost: true },
         ]
@@ -403,7 +404,7 @@ export function DashboardPage({
                     >
                       <Text style={[s.section, dir, !sales && s.muted]}>{copy.business}</Text>
                       <View style={[s.line, row]}>
-                        <Text style={[s.sub, dir]}>{trans.net}</Text>
+                        <Text style={[s.sub, dir]}>{profit ? earned.profit : trans.net}</Text>
                         <Text
                           style={[
                             s.total,
@@ -416,7 +417,7 @@ export function DashboardPage({
                           adjustsFontSizeToFit
                           numberOfLines={1}
                         >
-                          {ltrIsolate(amount(net))}
+                          {ltrIsolate(amount(profit ? profit.profit : moneyIn - moneyOut))}
                         </Text>
                       </View>
                     </Pressable>
@@ -477,31 +478,8 @@ export function DashboardPage({
                         </Text>
                       </View>
                     ))}
-                    {!!stock.books && sale > 0n && (
-                      <View style={s.costs}>
-                        <View style={[s.line, row]}>
-                          <Text style={[s.sub, s.flex, dir]}>
-                            {stock.grossEstimated && stock.grossProfit !== null
-                              ? copy.grossProfitEstimated
-                              : copy.grossProfit}
-                          </Text>
-                          <Text
-                            style={[s.value, grossTone]}
-                            adjustsFontSizeToFit
-                            numberOfLines={1}
-                            testID="summary-gross-profit"
-                          >
-                            {stock.grossProfit === null ? "—" : ltrIsolate(amount(stock.grossProfit))}
-                          </Text>
-                        </View>
-                        {stock.grossProfit === null || stock.grossEstimated ? (
-                          <Text style={[s.sub, dir]}>
-                            {stock.grossProfit === null
-                              ? copy.grossCostsMissing
-                              : copy.historicalCosts}
-                          </Text>
-                        ) : null}
-                      </View>
+                    {profit && (
+                      <ProfitDetails profit={profit} currency={unit} showProducts={inActive} />
                     )}
                   </View>
                 )}

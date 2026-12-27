@@ -49,13 +49,13 @@ Open **Income & expenses** in the mobile wallet or the web workspace sidebar. Se
 | Sale, other income | Adds to money in  |
 | Purchase, expense  | Adds to money out |
 
-On the phone, **Net** equals money in minus money out for the current currency and filters. It measures the transactions you recorded. The web shows [profit](#profit-in-the-web-daybook) instead. Neither one calculates stock value, taxes or the amount customers owe. Recording a tally never creates a transaction automatically. Neither customers nor partners on shared tallies receive transaction records through sharing, bills or reminders.
+The page shows the [profit](#profit) for the chosen currency and dates. On the phone, bills and hawala commission are counted there too, although they are listed on their own pages. A search or a type filter on the phone shows **Net for matches** instead, which is income minus expenses of the listed records. Profit does not include stock value, taxes or the amount customers owe. Recording a tally never creates a transaction automatically. Neither customers nor partners on shared tallies receive transaction records through sharing, bills or reminders.
 
 Choose a currency, date range or type to narrow the list. Search for an amount, type, category or note. Select a record to review, correct or delete it. On the web, the CSV download uses the current filters.
 
-### Profit in the web Daybook
+### Profit
 
-Profit covers the current currency and filters. Select **How it’s worked out** to see every part.
+The web Daybook, the phone's Income & expenses page and the phone's Dashboard use the same calculation (`profitOf` in `apps/mobile/lib/profit.ts`). On the web, it covers the current currency and filters. Select **How it’s worked out** to see every part.
 
 | Part                             | Effect on profit                                           |
 | -------------------------------- | ---------------------------------------------------------- |
@@ -70,7 +70,7 @@ For example, buy 10 chargers for 5,280 AFN, sell two for 1,584 and pay 200 for t
 
 An older sale without a saved cost uses today's cost price in the same currency. The breakdown marks that figure. A sale whose cost can't be found stays out of the profit, and the card says how many sales that affects. Add the cost price in **Products**. If the product has another currency, edit the sale and enter the exchange rate. Point of sale bills can't be edited this way. Delete such a bill and sell again. Sales without products count in full.
 
-Members who can't see product costs get **Net**, as on the phone.
+Members who can't see product costs get **Net**, which is income minus expenses. The Dashboard does the same if one of the combined Kaatas hides its costs.
 
 ### Recurring entries on mobile
 

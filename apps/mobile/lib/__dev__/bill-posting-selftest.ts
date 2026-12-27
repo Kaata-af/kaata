@@ -164,6 +164,7 @@ async function main() {
       )
       .all();
   const store = compileUI("../transaction-store", {
+    "./profit-data": { readSaleCosts: async () => new Map(), readCommissions: async () => [] },
     ...common,
     "./tally-media": { ...media, flushTallyMedia: async () => mediaFlushes++ },
     "./bill-posting": posting,

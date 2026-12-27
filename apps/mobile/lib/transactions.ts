@@ -12,6 +12,7 @@ import {
 import { useLedgerRefresh } from "./ledger-events";
 import { onInventoryAccessChanged } from "./inventory-access";
 import { usePro } from "./pro";
+import type { Commission } from "./profit-data";
 import type { MediaDraft } from "./tally-media";
 import { onTransactionAccessChanged } from "./transaction-access";
 import type { BookTransaction, TransactionInput } from "./transaction-model";
@@ -29,6 +30,7 @@ import {
 } from "./use-book-sync-status";
 
 export type { BookTransaction, TransactionInput } from "./transaction-model";
+const none: readonly Commission[] = [];
 type Snapshot = Awaited<ReturnType<typeof readTransactions>> & { onlineAccount: boolean };
 
 // A pushed screen can cover a mounted tab while its grant is revoked.
@@ -297,6 +299,10 @@ export function useTransactions(includeInventory = false) {
     vaultId: vault,
     rows: data?.rows ?? [],
     inventory: data?.inventory ?? [],
+    // What the goods cost, or null for a member who may not see it.
+    costs: data?.costs ?? null,
+    commissions: data?.commissions ?? none,
+    canReadInventory: !!data?.canReadInventory,
     canAccessTransactions: !!data?.canAccessTransactions,
     canUseInventory: gold.active && !!data?.canUseInventory,
     canManageInventory: gold.active && !!data?.canManageInventory,

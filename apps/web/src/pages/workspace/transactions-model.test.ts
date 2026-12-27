@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { profitOf } from "../../lib/mobile-domain";
 import type { Transaction } from "../../lib/web-transactions";
 import {
   allTransactions,
-  profitOf,
   transactionCSV,
   transactionsInView,
   type TransactionFilters,

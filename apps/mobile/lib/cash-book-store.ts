@@ -25,7 +25,7 @@ import {
 import { sameCountBasis } from "./cash-count";
 import { getEnabledCurrencies } from "./currency";
 import { queuedHawalaCash } from "./hawala-queue";
-import type { CostCatalog } from "./sale-cost";
+import { readSaleCosts } from "./profit-data";
 import { effectiveEntryCurrencySql } from "./currency-scope";
 import { listLedgerCurrencies } from "./db";
 import { getAppMetaInTx, setAppMetaInTx, type SQLiteTx } from "./db-tx";
@@ -202,23 +202,14 @@ async function snapshot(
     : false;
   const end = shiftLocalDay(transactionTime(date), 1);
   const customers = currency ? await customerFlows(db, vault, caps.owner, currency, end) : [];
-  let costs: CostCatalog | undefined;
-  if (caps.canReadInventory && caps.canReadSaleCosts !== false) {
-    costs = new Map();
-    const needsCatalog = posted.some((row) =>
-      row && !row.deleted && row.kind === "sale" && row.currency === currency && row.date <= date &&
-      row.stock?.some((line) => line.unit_cost_minor === undefined),
-    );
-    if (needsCatalog) {
-      const { readInventoryRows } = require("./inventory-store") as typeof import("./inventory-store");
-      const inventory = await readInventoryRows(db, vault, caps.owner);
-      costs = new Map(inventory.flatMap((row) =>
-        row.kind === "product" && row.status !== "blocked" && row.status !== "conflict"
-          ? [[row.id, row] as const]
-          : [],
-      ));
-    }
-  }
+  const costs = caps.canReadInventory
+    ? await readSaleCosts(
+        db,
+        vault,
+        caps,
+        posted.filter((row) => row && row.currency === currency && row.date <= date),
+      )
+    : null;
   return deriveCashBook(
     currency,
     date,
@@ -231,7 +222,7 @@ async function snapshot(
     missing,
     currency ? await hawalaCashRows(db, vault, currency, end) : [],
     (await getAppMetaInTx(db, exchangeKey(vault))) === "1",
-    costs,
+    costs ?? undefined,
   );
 }
 

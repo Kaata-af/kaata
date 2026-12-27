@@ -3,7 +3,9 @@ import type { CashDay } from "./cash-book-model";
 import type { StockLine } from "./inventory-model";
 import { toMinorUnits } from "./money";
 import { isMetal, type ReceiptMethod } from "./receipt-method";
-import { saleCost } from "./sale-cost";
+import { profitOf, type Profit, type ProfitRow } from "./profit";
+import type { Commission } from "./profit-data";
+import { saleCost, type CostCatalog } from "./sale-cost";
 import {
   calendarDay,
   datePresetRange,
@@ -78,6 +80,9 @@ export type SummaryBook = {
     stock?: StockLine[];
     stockOnly?: boolean;
   })[];
+  // What goods cost, or null for a member who may not see it.
+  costs: CostCatalog | null;
+  commissions: Commission[];
   missing: boolean;
 };
 
@@ -172,11 +177,11 @@ export function businessSummary(
     soldCost: 0n as bigint | null,
     soldCostEstimated: false,
     soldLines: 0,
-    grossEstimated: false,
     books: 0,
     products: [] as Ranked[],
   };
-  let grossCost: bigint | null = 0n;
+  let profit: Profit | null = profitOf([]);
+  let commission = 0n;
   const customers = { collect: [] as Ranked[], pay: [] as Ranked[] };
   const hasTransactionsAccess = books.some((book) => book.canAccessTransactions);
   if (hasTransactionsAccess) {
@@ -251,6 +256,15 @@ export function businessSummary(
       stock.low += inventory.low;
       stock.out += inventory.out;
     }
+    const earned: ProfitRow[] = [];
+    for (const row of book.canAccessTransactions ? book.commissions : []) {
+      const day = row.currency === currency && daily.get(row.date);
+      if (!day) continue;
+      const value = BigInt(row.amount_minor);
+      commission += value;
+      day.incoming += value;
+      earned.push(row);
+    }
     for (const row of book.canAccessTransactions ? book.transactions : []) {
       if (row.currency !== currency || row.date < from || row.date >= until) continue;
       // Match Transactions' local draft totals and surface conflicts explicitly.
@@ -261,15 +275,8 @@ export function businessSummary(
       const value = BigInt(row.amount_minor);
       transactions[row.kind] += value;
       day[isIncome(row.kind) ? "incoming" : "outgoing"] += value;
+      earned.push(row);
       if (row.kind !== "sale") continue;
-      if (includeStock && grossCost !== null) {
-        // The reporting scope includes all sales in the selected currency.
-        // An inaccessible book or a sale without complete costs makes the
-        // gross profit unavailable even when other sales have exact costs.
-        const cost = inventory ? saleCost(row, inventory.costs) : null;
-        grossCost = cost?.cost == null ? null : grossCost + cost.cost;
-        stock.grossEstimated ||= !!cost?.estimated;
-      }
       if (row.bill) {
         const paid = BigInt(row.bill.paid_minor);
         bills.total += value;
@@ -302,6 +309,10 @@ export function businessSummary(
         }
       }
     }
+    // One Kaata whose costs are hidden would make the profit of all of them
+    // look higher than it is.
+    if (book.canAccessTransactions)
+      profit = profit && book.costs && profitOf(earned, book.costs, profit);
     for (const [id, value] of salesByProduct) {
       const name = inventory?.products.get(id);
       if (name) stock.products.push({ ...scope, id, name, value });
@@ -339,10 +350,9 @@ export function businessSummary(
     customers,
     bills,
     drawer,
-    stock: {
-      ...stock,
-      grossProfit: stock.books && grossCost !== null ? transactions.sale - grossCost : null,
-    },
+    stock,
+    commission,
+    profit,
     breakdown,
     missing,
     review,
