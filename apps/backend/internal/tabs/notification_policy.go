@@ -113,7 +113,8 @@ func (p NotificationPreferences) permits(kind string, now time.Time) bool {
 		if !p.Reviews {
 			return false
 		}
-	case "entry_voided", "entry_removal_requested", "entry_removal_approved", "entry_removal_declined":
+	case "entry_voided", "entry_removal_requested", "entry_removal_approved", "entry_removal_declined", "entry_removal_withdrawn",
+		"entry_correction_requested", "entry_correction_approved", "entry_correction_declined", "entry_correction_withdrawn":
 		if !p.Cancellations {
 			return false
 		}
@@ -161,7 +162,7 @@ func (p NotificationPreferences) allowsReviewActions() bool {
 	return p.ReviewActions && p.Previews == "full"
 }
 
-func notificationBodyWithPreferences(p NotificationPreferences, kind, locale, actor string, minor int64, direction, currency, recipient string, canReview bool) string {
+func notificationBodyWithPreferences(p NotificationPreferences, kind, locale, actor string, minor int64, direction, currency, recipient string, canReview bool, change ...noticeChange) string {
 	canReview = canReview && p.allowsReviewActions()
 	switch p.Previews {
 	case "private":
@@ -169,7 +170,7 @@ func notificationBodyWithPreferences(p NotificationPreferences, kind, locale, ac
 	case "name":
 		return detailedPushBody(kind, locale, actor, 0, "", "", recipient, false)
 	default:
-		return detailedPushBody(kind, locale, actor, minor, direction, currency, recipient, canReview)
+		return detailedPushBody(kind, locale, actor, minor, direction, currency, recipient, canReview, change...)
 	}
 }
 

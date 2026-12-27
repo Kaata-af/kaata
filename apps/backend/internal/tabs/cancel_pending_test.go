@@ -65,8 +65,8 @@ func TestHTTPCannotCancelReviewedTallies(t *testing.T) {
 func TestConcurrentReviewAndCancellationOnlyOneWins(t *testing.T) {
 	f := newTabFixture(t)
 	ctx := context.Background()
-	c := f.create(t, "A", "", "")
-	pa, pb := f.party(t, c.MyToken, c.Tab.ID), f.party(t, c.InviteToken, c.Tab.ID)
+	// A cancellation is only announced once the recipient has joined.
+	pa, pb := settlementParties(t, f)
 	for _, verdict := range []string{"accepted", "disputed"} {
 		for i := 0; i < 8; i++ {
 			entry := f.append(t, pa, "a_to_b", "10", time.Now().UnixMilli()).Entry

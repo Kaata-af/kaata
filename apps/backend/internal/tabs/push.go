@@ -151,6 +151,9 @@ func (h *Handler) Notifications(w http.ResponseWriter, r *http.Request) {
 }
 
 type pushEvent struct {
+	ProposedMinor     int64
+	ProposedDirection string
+	ReminderEnded     bool
 	Kind, EntryID  string
 	ActorAccountID *string
 	ActorInstallID *string
@@ -186,11 +189,11 @@ func queuePush(ctx context.Context, tx pgx.Tx, tabID, actor string, rev int64, e
 
 	// Also persist when no device has granted push permission. A delivery job
 	// can expire or be deleted without erasing the user's notification history.
-	_, err := tx.Exec(ctx, `INSERT INTO tab_notifications(tab_id,rev,recipient_role,event_kind,entry_id,actor_label,actor_account_id,actor_install_id)
+	_, err := tx.Exec(ctx, `INSERT INTO tab_notifications(tab_id,rev,recipient_role,event_kind,entry_id,actor_label,actor_account_id,actor_install_id,proposed_minor,proposed_direction,reminder_ended)
  SELECT $1::uuid,$2,CASE WHEN $3='a' THEN 'b' ELSE 'a' END,$4,NULLIF($5,'')::uuid,
- CASE WHEN $4='shared_due' THEN label ELSE COALESCE((SELECT COALESCE(display_name, name) FROM accounts WHERE id=$6::uuid),'') END,$6::uuid,$7::uuid
+ CASE WHEN $4='shared_due' THEN label ELSE COALESCE((SELECT COALESCE(display_name, name) FROM accounts WHERE id=$6::uuid),'') END,$6::uuid,$7::uuid,NULLIF($8::bigint,0),NULLIF($9::text,''),$10
  FROM tab_parties WHERE tab_id=$1::uuid AND role=$3 ON CONFLICT DO NOTHING`,
-		tabID, rev, actor, event.Kind, event.EntryID, event.ActorAccountID, event.ActorInstallID)
+		tabID, rev, actor, event.Kind, event.EntryID, event.ActorAccountID, event.ActorInstallID, event.ProposedMinor, event.ProposedDirection, event.ReminderEnded)
 	if err != nil || event.InboxOnly {
 		return err
 	}
@@ -322,7 +325,7 @@ func (s *Service) deliverPush(ctx context.Context) (bool, error) {
     WHERE vm.vault_id=p.vault_id AND vm.account_id=s.account_id AND vm.accepted_at IS NOT NULL AND vm.revoked_at IS NULL),s.account_id=p.account_id,FALSE)),
 	  s.renewed_at>NOW()-INTERVAL '30 days' AND o.created_at>NOW()-INTERVAL '24 hours'
 	  AND NOT vault_limited(p.vault_id,s.account_id)
-	  AND (t.closed_at IS NULL OR o.event_kind IN ('settled','unlinked','invitation_accepted','invitation_declined','entry_accepted','entry_rejected','entry_voided','entry_removal_approved','entry_removal_declined'))
+	  AND (t.closed_at IS NULL OR o.event_kind IN ('settled','unlinked','invitation_accepted','invitation_declined','entry_accepted','entry_rejected','entry_voided','entry_removal_approved','entry_removal_declined','entry_removal_withdrawn','entry_correction_approved','entry_correction_declined','entry_correction_withdrawn'))
 	  AND EXISTS(SELECT 1 FROM auth_credentials ac WHERE ac.install_id=s.install_id AND ac.account_id=s.account_id AND ac.revoked_at IS NULL)
  AND NOT EXISTS(SELECT 1 FROM vault_members removed WHERE removed.vault_id=p.vault_id
    AND removed.account_id=s.account_id AND removed.revoked_at IS NOT NULL
@@ -334,8 +337,12 @@ func (s *Service) deliverPush(ctx context.Context) (bool, error) {
    WHERE n.tab_id=s.tab_id AND n.rev=o.rev AND nr.account_id=s.account_id)
  AND (o.event_kind<>'entry_created' OR EXISTS(SELECT 1 FROM tab_entries e JOIN tabs t ON t.id=e.tab_id
    WHERE e.id=o.entry_id AND e.tab_id=s.tab_id AND e.status IN ('pending','recorded') AND e.voided_by_entry_id IS NULL AND t.closed_at IS NULL))
+ AND (o.event_kind<>'entry_correction_requested' OR EXISTS(SELECT 1 FROM tab_entries e
+   WHERE e.id=o.entry_id AND e.tab_id=s.tab_id AND e.rev=o.rev AND e.correction_request_id IS NOT NULL))
  AND (o.event_kind<>'entry_removal_requested' OR EXISTS(SELECT 1 FROM tab_entries e
-   WHERE e.id=o.entry_id AND e.tab_id=s.tab_id AND e.rev=o.rev AND e.removal_state='pending'))
+   WHERE e.id=o.entry_id AND e.tab_id=s.tab_id AND e.rev=o.rev AND (e.removal_state='pending' OR
+     (e.kind='opening' AND EXISTS (SELECT 1 FROM tab_entry_removal_requests r
+       WHERE r.id=e.correction_request_id AND r.replacement IS NULL AND r.state='pending')))))
 	  AND COALESCE((
    (s.account_id IS NOT NULL AND (s.account_id=p.account_id OR EXISTS(
     SELECT 1 FROM vault_members vm WHERE vm.vault_id=p.vault_id AND vm.account_id=s.account_id
@@ -386,18 +393,20 @@ func (s *Service) deliverPush(ctx context.Context) (bool, error) {
 			var actor, direction, currency, notificationID string
 			var actorID *string
 			var minor int64
-			err = tx.QueryRow(ctx, `SELECT n.actor_label,COALESCE(e.amount_minor,0),COALESCE(e.direction,''),t.currency,n.id::text,n.actor_account_id::text
+			var proposed noticeChange
+			err = tx.QueryRow(ctx, `SELECT n.actor_label,COALESCE(e.amount_minor,0),COALESCE(e.direction,''),t.currency,n.id::text,n.actor_account_id::text,
+ COALESCE(n.proposed_minor,0),COALESCE(n.proposed_direction,''),n.reminder_ended
  FROM tab_notifications n JOIN tabs t ON t.id=n.tab_id
  LEFT JOIN tab_entries e ON e.id=n.entry_id AND e.tab_id=n.tab_id
- WHERE n.tab_id=$1::uuid AND n.rev=$2`, tabID, rev).Scan(&actor, &minor, &direction, &currency, &notificationID, &actorID)
+ WHERE n.tab_id=$1::uuid AND n.rev=$2`, tabID, rev).Scan(&actor, &minor, &direction, &currency, &notificationID, &actorID, &proposed.minor, &proposed.direction, &proposed.reminderEnded)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return false, err
 			}
 			if err == nil {
-				body = detailedPushBody(kind, locale, actor, minor, direction, currency, role, canReview)
+				body = detailedPushBody(kind, locale, actor, minor, direction, currency, role, canReview, proposed)
 			}
 			if preferences != nil {
-				body = notificationBodyWithPreferences(*preferences, kind, locale, actor, minor, direction, currency, role, canReview)
+				body = notificationBodyWithPreferences(*preferences, kind, locale, actor, minor, direction, currency, role, canReview, proposed)
 			}
 			data := map[string]any{"tab_id": tabID, "rev": rev, "kind": kind, "role": role}
 			if notificationID != "" {
@@ -472,12 +481,75 @@ func (s *Service) deliverPush(ctx context.Context) (bool, error) {
 	}
 	return true, tx.Commit(ctx)
 }
+
+// Each amount is isolated individually. Keep the comparison itself in
+// the reader's language and direction, including the old-first Pashto form.
+func changedAmounts(locale, old, next string) string {
+	switch locale {
+	case "fa":
+		return next + " به‌جای " + old
+	case "ps":
+		return "د " + old + " پر ځای " + next
+	default:
+		return next + " instead of " + old
+	}
+}
+
+// Use the same wording for inbox and push. The caller has already
+// stripped unsafe label characters and isolated names and signed amounts.
+// An empty actor is a private preview. No amounts go into name-only previews.
+func proposalRequestBody(kind, locale, actor, amounts string) string {
+	if kind != "entry_correction_requested" && kind != "entry_removal_requested" {
+		return ""
+	}
+	fix := kind == "entry_correction_requested"
+	if amounts != "" {
+		if fix {
+			amounts = ": " + amounts
+		} else {
+			amounts = " (" + amounts + ")"
+		}
+	}
+	switch applocale.Normalize(locale) {
+	case "fa":
+		if actor == "" {
+			actor = "طرف مقابل"
+		}
+		if fix {
+			return actor + " می‌خواهد این ثبت اصلاح شود" + amounts + ". اگر درخواست را نمی‌بینید، کاتا را تازه کنید."
+		}
+		return actor + " می‌خواهد این ثبت حذف شود" + amounts + "."
+	case "ps":
+		if actor == "" {
+			actor = "بل لوری"
+		}
+		if fix {
+			return actor + " غواړي دا ثبت سم شي" + amounts + ". که غوښتنه نه وینئ، کاتا تازه کړئ."
+		}
+		return actor + " غواړي دا ثبت ړنګ شي" + amounts + "."
+	default:
+		if actor == "" {
+			actor = "The other party"
+		}
+		if fix {
+			return actor + " asks to correct this tally" + amounts + ". Update Kaata if you can't see the request."
+		}
+		return actor + " asks to delete this tally" + amounts + "."
+	}
+}
+
 func pushBody(kind, locale string) string { return pushBodyFor(kind, locale, true) }
 
 // pushBodyFor words a notice for its reader. Only someone who may review (the
 // party's own account, or an owner/manager/editor of its kaata) is asked to
 // accept or reject; a clerk or viewer is told what happened (audit #7).
 func pushBodyFor(kind, locale string, canReview bool) string {
+	if message := proposalRequestBody(kind, locale, "", ""); message != "" {
+		return message
+	}
+	if message := proposalMessage(kind, locale); message != "" {
+		return message
+	}
 	if kind == "settled" || kind == "unlinked" {
 		return tabLifecycleBody(kind, locale, "")
 	}
@@ -508,8 +580,6 @@ func pushBodyFor(kind, locale string, canReview bool) string {
 			return "ستاسو راکړه ورکړه رد شوه او نور په پاتې حساب کې نه شمېرل کېږي."
 		case "entry_voided":
 			return "ستاسو په ګډ حساب کې یوه راکړه ورکړه لغوه شوه."
-		case "entry_removal_requested":
-			return "له ګډ حسابه د یوې راکړې ورکړې د لرې کولو غوښتنه شوې."
 		case "entry_removal_approved":
 			return "یوه راکړه ورکړه د دواړو په هوکړه له ګډ حسابه لرې شوه."
 		case "entry_removal_declined":
@@ -533,8 +603,6 @@ func pushBodyFor(kind, locale string, canReview bool) string {
 			return "ثبت شما رد شد و دیگر در ماندهٔ حساب حساب نمی‌شود."
 		case "entry_voided":
 			return "یک ثبت در حساب مشترک لغو شد."
-		case "entry_removal_requested":
-			return "درخواست حذف یک ثبت از حساب مشترک فرستاده شد."
 		case "entry_removal_approved":
 			return "یک ثبت با توافق دو طرف از حساب مشترک حذف شد."
 		case "entry_removal_declined":
@@ -551,8 +619,6 @@ func pushBodyFor(kind, locale string, canReview bool) string {
 		return "Your tally was rejected and no longer counts toward the balance."
 	case "entry_voided":
 		return "A tally on your shared account was voided."
-	case "entry_removal_requested":
-		return "Someone requested to remove a tally from your shared account."
 	case "entry_removal_approved":
 		return "A tally was removed from your shared account by agreement."
 	case "entry_removal_declined":

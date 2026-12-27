@@ -75,6 +75,20 @@ func mapServiceError(err error) (int, string, string) {
 		return http.StatusConflict, "due_reminder_changed", err.Error()
 	case errors.Is(err, errInvalidDueReminder):
 		return http.StatusBadRequest, "invalid_body", err.Error()
+	case errors.Is(err, ErrRequesterUnavailable):
+		return http.StatusConflict, "proposal_requester_unavailable", err.Error()
+	case errors.Is(err, ErrInvalidCorrection):
+		return http.StatusBadRequest, "invalid_correction", err.Error()
+	case errors.Is(err, ErrCorrectionConflict):
+		return http.StatusConflict, "correction_conflict", err.Error()
+	case errors.Is(err, ErrCorrectionWrongParty):
+		return http.StatusForbidden, "correction_wrong_party", err.Error()
+	case errors.Is(err, ErrCorrectionIneligible):
+		return http.StatusConflict, "correction_ineligible", err.Error()
+	case errors.Is(err, ErrCorrectionStock):
+		return http.StatusConflict, "correction_stock", err.Error()
+	case errors.Is(err, ErrCorrectionCash):
+		return http.StatusConflict, "correction_cash", err.Error()
 	case errors.Is(err, ErrInvalidRemoval):
 		return http.StatusBadRequest, "invalid_removal", err.Error()
 	case errors.Is(err, ErrRemovalIneligible):
@@ -137,6 +151,8 @@ func mapServiceError(err error) (int, string, string) {
 		return http.StatusConflict, "tab_closed", err.Error()
 	case errors.Is(err, ErrInvitationAlreadyJoined):
 		return http.StatusConflict, "invitation_already_joined", err.Error()
+	case errors.Is(err, ErrWrittenByOtherSide):
+		return http.StatusForbidden, "written_by_other_side", err.Error()
 	case errors.Is(err, ErrNotAuthor):
 		return http.StatusForbidden, "not_author", err.Error()
 	case errors.Is(err, ErrOwnEntry):

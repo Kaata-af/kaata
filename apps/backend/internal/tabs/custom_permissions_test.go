@@ -69,7 +69,7 @@ func TestSharedCustomPermissionsRecheckCurrentSeat(t *testing.T) {
 	assignTabCustomPermissions(t, f, f.vaultB, editor, rolepolicy.EntryAmend)
 	review, err := f.svc.Accept(ctx, stale, row.ID)
 	if err != nil || review.Tab.Access == nil ||
-		*review.Tab.Access != (TabAccess{Review: true, Settle: true, Manage: true}) {
+		*review.Tab.Access != (TabAccess{Amend: true, Review: true, Settle: true, Manage: true}) {
 		t.Fatalf("amend-only editor: %+v %v", review, err)
 	}
 	if _, err := f.svc.Removal(ctx, stale, row.ID, RemovalInput{

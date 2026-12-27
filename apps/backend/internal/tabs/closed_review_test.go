@@ -129,8 +129,8 @@ func TestConcurrentReviewAndCancellationAfterCloseOnlyOneWins(t *testing.T) {
 	ctx := context.Background()
 	for _, verdict := range []string{"accepted", "disputed"} {
 		for range 8 {
-			c := f.create(t, "A", "", "")
-			pa, pb := f.party(t, c.MyToken, c.Tab.ID), f.party(t, c.InviteToken, c.Tab.ID)
+			// A cancellation is only announced once the recipient has joined.
+			pa, pb := settlementParties(t, f)
 			entry := f.append(t, pa, "a_to_b", "10", time.Now().UnixMilli()).Entry
 			if _, err := f.svc.Close(ctx, pb); err != nil {
 				t.Fatal(err)
@@ -163,7 +163,7 @@ func TestConcurrentReviewAndCancellationAfterCloseOnlyOneWins(t *testing.T) {
 			}
 			var decisions int
 			if err := f.pool.QueryRow(ctx, `SELECT COUNT(*) FROM tab_notifications WHERE tab_id=$1::uuid
-			 AND entry_id=$2::uuid AND event_kind IN ('entry_accepted','entry_rejected','entry_voided')`, c.Tab.ID, entry.ID).Scan(&decisions); err != nil || decisions != 1 {
+			 AND entry_id=$2::uuid AND event_kind IN ('entry_accepted','entry_rejected','entry_voided')`, pa.TabID, entry.ID).Scan(&decisions); err != nil || decisions != 1 {
 				t.Fatalf("race decision count=%d err=%v", decisions, err)
 			}
 		}

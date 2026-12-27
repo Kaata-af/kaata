@@ -208,6 +208,9 @@ type Entry struct {
 	DisputeReason          *string `json:"dispute_reason"`
 	VoidsEntryID           *string `json:"voids_entry_id"`
 	VoidedByEntryID        *string `json:"voided_by_entry_id"`
+	Proposal               *EntryProposal `json:"proposal,omitempty"`
+	ReplacesEntryID        *string `json:"replaces_entry_id,omitempty"`
+	ReplacedByEntryID      *string `json:"replaced_by_entry_id,omitempty"`
 	RemovalRequestID       *string `json:"removal_request_id,omitempty"`
 	RemovalRequestedBy     *string `json:"removal_requested_by,omitempty"`
 	RemovalState           *string `json:"removal_state,omitempty"`
@@ -273,6 +276,7 @@ type Tab struct {
 }
 
 type TabAccess struct {
+	Amend  bool `json:"amend"`
 	Append bool `json:"append"`
 	Review bool `json:"review"`
 	Void   bool `json:"void"`
@@ -289,7 +293,7 @@ func callerTabAccess(p Party, tab Tab) *TabAccess {
 	// Closing stops new collaboration while finite pending proposals can
 	// still be reviewed or withdrawn. Entry-specific finality checks remain
 	// authoritative for recorded rows, settlements and carried history.
-	return &TabAccess{Append: writes && joined && p.allowsAction(rankClerk, rolepolicy.EntryCreate),
+	return &TabAccess{Amend: writes && joined && canAmend, Append: writes && joined && p.allowsAction(rankClerk, rolepolicy.EntryCreate),
 		Review: canAmend && tab.RecordingMode == "review", Void: tallyWriterAllowed(tab.RecordingMode, p.Role) && canDelete,
 		Settle: writes && canAmend, Manage: open && canAmend}
 }
@@ -313,6 +317,7 @@ type DuplicateHint struct {
 
 // EntryResponse follows append / accept / dispute.
 type EntryResponse struct {
+	Entries       []Entry        `json:"entries,omitempty"`
 	Entry         Entry          `json:"entry"`
 	Tab           Tab            `json:"tab"`
 	DuplicateHint *DuplicateHint `json:"duplicate_hint"`
@@ -682,12 +687,32 @@ func nextSeq(ctx context.Context, tx pgx.Tx, tabID string) (int64, error) {
 
 // entryCols is the SELECT / RETURNING list every entry read shares; scanEntry
 // consumes it in the same order.
-const entryCols = `id::text, seq, rev, created_by, direction, amount_minor, kind, note,
+const entryCols = entryBeforeLink + "replaces_entry_id::text" + entryAfterLink
+const entryBeforeLink = `id::text, seq, rev, created_by, direction, amount_minor, kind, note,
 	occurred_at_ms, created_at, status, status_at_ms, dispute_reason,
 	voids_entry_id::text, voided_by_entry_id::text,
 	COALESCE(author_evidence_account_id, author_account_id)::text, author_name, author_member_role,
 	reviewer_account_id::text, reviewer_name, reviewer_party, reviewer_member_role, review_semantics_version,
-	removal_request_id::text, removal_requested_by, removal_state, receipt_method`
+	removal_request_id::text, removal_requested_by, removal_state, receipt_method,
+	`
+const entryAfterLink = `, replaced_by_entry_id::text,
+	CASE WHEN correction_request_id IS NOT NULL OR removal_state='pending' THEN
+	  (SELECT jsonb_build_object('kind',CASE WHEN r.replacement IS NULL THEN 'removal' ELSE 'correction' END,
+	    'request_id',r.id,'requested_by',r.requested_by,'requester_account_id',r.requester_account_id,
+	    'waiting_for',CASE WHEN r.requested_by='a' THEN 'b' ELSE 'a' END,'replacement',r.replacement)
+	   FROM tab_entry_removal_requests r WHERE r.id=COALESCE(correction_request_id,removal_request_id) AND r.state='pending')
+	END`
+
+// A replacement of a private draft is the first version seen by B.
+// Apply this to individual acknowledgements as well as lists and pulls.
+func visibleEntryCols(role string) string {
+	if role == "a" {
+		return entryCols
+	}
+	return entryBeforeLink + `CASE WHEN NOT EXISTS (
+	 SELECT 1 FROM tab_entries prev WHERE prev.id=tab_entries.replaces_entry_id AND prev.invitation_private
+	) THEN replaces_entry_id::text END` + entryAfterLink
+}
 
 func scanEntry(row pgx.Row) (Entry, error) {
 	var e Entry
@@ -696,8 +721,13 @@ func scanEntry(row pgx.Row) (Entry, error) {
 		&e.OccurredAtMS, &createdAt, &e.Status, &e.StatusAtMS, &e.DisputeReason,
 		&e.VoidsEntryID, &e.VoidedByEntryID, &e.AuthorAccountID, &e.AuthorName, &e.AuthorMemberRole,
 		&e.ReviewerAccountID, &e.ReviewerName, &e.ReviewerParty, &e.ReviewerMemberRole, &e.ReviewSemanticsVersion,
-		&e.RemovalRequestID, &e.RemovalRequestedBy, &e.RemovalState, &e.ReceiptMethod); err != nil {
+		&e.RemovalRequestID, &e.RemovalRequestedBy, &e.RemovalState, &e.ReceiptMethod,
+		&e.ReplacesEntryID, &e.ReplacedByEntryID, &e.Proposal); err != nil {
 		return Entry{}, err
+	}
+	if e.Kind == "opening" && e.Proposal != nil && e.Proposal.Kind == "removal" {
+		pending := "pending"
+		e.RemovalState, e.RemovalRequestID, e.RemovalRequestedBy = &pending, &e.Proposal.RequestID, &e.Proposal.RequestedBy
 	}
 	e.Amount = formatMinor(e.amountMinor)
 	e.CreatedAtMS = createdAt.UnixMilli()
@@ -705,13 +735,20 @@ func scanEntry(row pgx.Row) (Entry, error) {
 }
 
 // loadEntries returns the tab's entries with rev > afterRev, in rev order
-// (seq breaks the tie a void creates, where two rows share one rev).
-func loadEntries(ctx context.Context, q querier, tabID string, afterRev int64) ([]Entry, error) {
+// (seq breaks ties for voids, corrections and proposal endings).
+func loadEntries(ctx context.Context, q querier, tab Tab, afterRev int64) ([]Entry, error) {
+	cols := visibleEntryCols(tab.You)
+	if tab.You == "b" && tab.UnjoinedInvitation {
+		// Also protect an invitation last changed on an older server,
+		// before first Join has persisted its private rows.
+		cols = entryBeforeLink + "NULL::text" + entryAfterLink
+	}
 	rows, err := q.Query(ctx, `
-		SELECT `+entryCols+` FROM tab_entries
-		 WHERE tab_id = $1::uuid AND rev > $2
+		SELECT `+cols+` FROM tab_entries
+		 WHERE tab_id = $1::uuid AND rev > $2 AND ($3 OR (invitation_private IS NOT TRUE
+		   AND (NOT $4 OR (kind<>'void' AND voided_by_entry_id IS NULL))))
 		 ORDER BY rev ASC, seq ASC
-	`, tabID, afterRev)
+	`, tab.ID, afterRev, tab.You == "a", tab.UnjoinedInvitation)
 	if err != nil {
 		return nil, fmt.Errorf("load entries: %w", err)
 	}
@@ -729,11 +766,11 @@ func loadEntries(ctx context.Context, q querier, tabID string, afterRev int64) (
 
 // loadEntryForUpdate locks one entry of the tab. ErrEntryNotFound covers both
 // an unknown id and an id that belongs to a different tab.
-func loadEntryForUpdate(ctx context.Context, tx pgx.Tx, tabID, entryID string) (Entry, error) {
+func loadEntryForUpdate(ctx context.Context, tx pgx.Tx, p Party, entryID string) (Entry, error) {
 	e, err := scanEntry(tx.QueryRow(ctx, `
-		SELECT `+entryCols+` FROM tab_entries
-		 WHERE tab_id = $1::uuid AND id = $2::uuid FOR UPDATE
-	`, tabID, entryID))
+		SELECT `+visibleEntryCols(p.Role)+` FROM tab_entries
+		 WHERE tab_id = $1::uuid AND id = $2::uuid AND ($3 OR invitation_private IS NOT TRUE) FOR UPDATE
+	`, p.TabID, entryID, p.Role == "a"))
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Entry{}, ErrEntryNotFound
@@ -850,7 +887,7 @@ func fullResponse(ctx context.Context, q querier, p Party) (TabResponse, error) 
 	if err != nil {
 		return TabResponse{}, err
 	}
-	entries, err := loadEntries(ctx, q, p.TabID, 0)
+	entries, err := loadEntries(ctx, q, tab, 0)
 	if err != nil {
 		return TabResponse{}, err
 	}
@@ -1584,7 +1621,7 @@ func (s *Service) Get(ctx context.Context, p Party, afterRev int64) (TabResponse
 	if err != nil {
 		return TabResponse{}, err
 	}
-	entries, err := loadEntries(ctx, tx, p.TabID, afterRev)
+	entries, err := loadEntries(ctx, tx, tab, afterRev)
 	if err != nil {
 		return TabResponse{}, err
 	}
@@ -1675,6 +1712,11 @@ func (s *Service) joinTx(ctx context.Context, tx pgx.Tx, p Party, in JoinInput, 
 	}
 	if err := checkSameAccount(ctx, tx, p.TabID, p.Role, in.AccountID, in.VaultID); err != nil {
 		return TabResponse{}, err
+	}
+	if p.Role == "b" && p.JoinedAt == nil {
+		if err := protectInvitationHistory(ctx, tx, p.TabID); err != nil {
+			return TabResponse{}, err
+		}
 	}
 	if p.Role == "b" && notificationOnlyMode(locked.RecordingMode) {
 		if err := validateNotifyOpeningSource(ctx, tx, p.TabID); err != nil {
@@ -1785,6 +1827,11 @@ func (s *Service) Bind(ctx context.Context, p Party, in BindInput) (TabResponse,
 	}
 	if err := checkSameAccount(ctx, tx, p.TabID, p.Role, &in.AccountID, in.VaultID); err != nil {
 		return TabResponse{}, err
+	}
+	if p.Role == "b" && p.JoinedAt == nil {
+		if err := protectInvitationHistory(ctx, tx, p.TabID); err != nil {
+			return TabResponse{}, err
+		}
 	}
 	// Re-registering recovery after an app restart is not a ledger change.
 	// Avoid revision bumps (and peer notifications) for the same binding.
@@ -1955,7 +2002,7 @@ func (s *Service) Append(ctx context.Context, p Party, in AppendInput) (AppendRe
 		if existingTab != p.TabID || existingBy != p.Role {
 			return AppendResult{}, ErrIDTaken
 		}
-		e, err := loadEntryForUpdate(ctx, tx, p.TabID, in.ID)
+		e, err := loadEntryForUpdate(ctx, tx, p, in.ID)
 		if err != nil {
 			return AppendResult{}, err
 		}
@@ -2275,7 +2322,7 @@ func (s *Service) setStatus(ctx context.Context, p Party, entryID, status string
 			return EntryResponse{}, err
 		}
 	}
-	e, err := loadEntryForUpdate(ctx, tx, p.TabID, entryID)
+	e, err := loadEntryForUpdate(ctx, tx, p, entryID)
 	if err != nil {
 		return EntryResponse{}, err
 	}
@@ -2323,7 +2370,7 @@ func (s *Service) setStatus(ctx context.Context, p Party, entryID, status string
 		       reviewer_name = COALESCE((SELECT COALESCE(display_name, name) FROM accounts WHERE id=$7::uuid), ''),
 		       reviewer_party = $8, reviewer_member_role = $9, review_semantics_version = $10
 		 WHERE tab_id = $1::uuid AND id = $2::uuid
-		 RETURNING `+entryCols,
+		 RETURNING `+visibleEntryCols(p.Role),
 		p.TabID, entryID, status, now, reason, rev, p.actorAccount(), p.Role, p.evidenceRole(), reviewSemanticsVersion))
 	if err != nil {
 		return EntryResponse{}, fmt.Errorf("update status: %w", err)
@@ -2410,7 +2457,7 @@ func (s *Service) Void(ctx context.Context, p Party, entryID string) (VoidRespon
 	if !sameCreditVault(selectedParty, p) {
 		return VoidResponse{}, ErrNotFound
 	}
-	orig, err := loadEntryForUpdate(ctx, tx, p.TabID, entryID)
+	orig, err := loadEntryForUpdate(ctx, tx, p, entryID)
 	if err != nil {
 		return VoidResponse{}, err
 	}
@@ -2422,6 +2469,11 @@ func (s *Service) Void(ctx context.Context, p Party, entryID string) (VoidRespon
 	}
 	if orig.Status != "pending" && orig.Status != "recorded" {
 		return VoidResponse{}, ErrReviewFinal
+	}
+	if orig.Kind == "opening" {
+		if err := checkOpeningRemoval(ctx, tx, p.TabID); err != nil {
+			return VoidResponse{}, err
+		}
 	}
 	if orig.Status == "recorded" {
 		if orig.Kind == "opening" {
@@ -2460,6 +2512,20 @@ func (s *Service) Void(ctx context.Context, p Party, entryID string) (VoidRespon
 	return response, nil
 }
 
+// Check participation under the tab lock. Until join the creator still
+// counts the private source. Removing its opening would erase that balance
+// at join. Closing an unused invitation explicitly withdraws the copy.
+func checkOpeningRemoval(ctx context.Context, tx pgx.Tx, tabID string) error {
+	var unused bool
+	if err := tx.QueryRow(ctx, "SELECT "+tabstate.UnjoinedInvitationSQL+" FROM tabs t WHERE t.id=$1", tabID).Scan(&unused); err != nil {
+		return err
+	}
+	if unused {
+		return ErrJoinRequired
+	}
+	return nil
+}
+
 // withdrawPendingEntry runs under the tab lock after the caller verifies that
 // orig is its own withdrawable pending/recorded monetary entry. The accepted void is a creator
 // withdrawal audit row, never a fabricated counterparty review.
@@ -2486,6 +2552,11 @@ func withdrawPendingEntry(ctx context.Context, tx pgx.Tx, p Party, orig Entry) (
 		p.TabID, orig.ID, void.ID, rev))
 	if err != nil {
 		return VoidResponse{}, fmt.Errorf("mark voided: %w", err)
+	}
+	if p.Role == "a" {
+		if err := protectInvitationHistory(ctx, tx, p.TabID); err != nil {
+			return VoidResponse{}, err
+		}
 	}
 	if err := markEntryNoticesRead(ctx, tx, p, orig.ID); err != nil {
 		return VoidResponse{}, err
@@ -2572,7 +2643,7 @@ func (s *Service) closeTx(ctx context.Context, tx pgx.Tx, p Party, suppress bool
 			return TabResponse{}, false, ErrInvitationAlreadyJoined
 		}
 		if current.UnjoinedInvitation {
-			entries, err := loadEntries(ctx, tx, p.TabID, 0)
+			entries, err := loadEntries(ctx, tx, current, 0)
 			if err != nil {
 				return TabResponse{}, false, err
 			}
@@ -2587,7 +2658,8 @@ func (s *Service) closeTx(ctx context.Context, tx pgx.Tx, p Party, suppress bool
 		}
 	}
 	// Leaving does not create or erase money. Credit limits must never force
-	// either party to keep sharing; existing proposals remain resolvable.
+	// either party to keep sharing. Pending first reviews remain resolvable.
+	// Migration 159 ends removal/correction proposals at the closing revision.
 	if t.ClosedAt == nil {
 		var unjoined bool
 		if err := tx.QueryRow(ctx, `SELECT joined_at IS NULL AND NOT account_bound_once FROM tab_parties WHERE tab_id=$1::uuid AND role='b'`, p.TabID).Scan(&unjoined); err != nil {

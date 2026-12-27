@@ -336,7 +336,9 @@ func TestCancelledUntouchedOpeningCannotEraseOriginalPrivateCreditExposure(t *te
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := f.svc.Void(t.Context(), a, created.Entries[0].ID); err != nil {
+			if participation == "untouched" || participation == "closed untouched" {
+				seedLegacyOpeningWithdrawal(t, f, a, created.Entries[0])
+			} else if _, err := f.svc.Void(t.Context(), a, created.Entries[0].ID); err != nil {
 				t.Fatal(err)
 			}
 			want := int64(0)
@@ -381,9 +383,7 @@ func TestCancelledUntouchedReplacementPreservesAcceptedHistoryAndPrivateOffsets(
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.Void(ctx, f.party(t, next.MyToken, next.Tab.ID), next.Entries[0].ID); err != nil {
-		t.Fatal(err)
-	}
+	seedLegacyOpeningWithdrawal(t, f, f.party(t, next.MyToken, next.Tab.ID), next.Entries[0])
 	if got := readPrivateCreditBalance(t, f, relationship); got != 10000 {
 		t.Fatalf("accepted120 less original private payment20 became %d, want 10000", got)
 	}

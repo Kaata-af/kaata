@@ -49,7 +49,8 @@ func (s *Service) dispatchDueReminder(ctx context.Context) (bool, error) {
 	var tabID, mode string
 	err = tx.QueryRow(ctx, `SELECT t.id::text,t.recording_mode
 		FROM tab_due_reminders d JOIN tabs t ON t.id=d.tab_id
-		WHERE d.due_at_ms<=$1 ORDER BY d.due_at_ms LIMIT 1 FOR UPDATE OF t SKIP LOCKED`,
+		JOIN tab_entries e ON e.id=d.entry_id
+		WHERE d.due_at_ms<=$1 AND e.correction_request_id IS NULL ORDER BY d.due_at_ms LIMIT 1 FOR UPDATE OF t SKIP LOCKED`,
 		now).Scan(&tabID, &mode)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -58,7 +59,10 @@ func (s *Service) dispatchDueReminder(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	var entryID, accountID, role string
-	err = tx.QueryRow(ctx, `DELETE FROM tab_due_reminders WHERE tab_id=$1::uuid AND due_at_ms<=$2
+	// A correction may have landed between the candidate snapshot and lock.
+	// Keep an overdue reminder paused until the original or successor is final.
+	err = tx.QueryRow(ctx, `DELETE FROM tab_due_reminders d WHERE tab_id=$1::uuid AND due_at_ms<=$2
+		AND NOT EXISTS (SELECT 1 FROM tab_entries e WHERE e.id=d.entry_id AND e.correction_request_id IS NOT NULL)
 		RETURNING entry_id::text, scheduled_by::text, role`, tabID, now).Scan(&entryID, &accountID, &role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return true, nil

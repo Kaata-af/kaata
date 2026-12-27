@@ -107,7 +107,7 @@ func outstanding(ctx context.Context, q querier, tabID, entryID string) (outstan
 	err := q.QueryRow(ctx, `WITH chapter AS (
 		SELECT COALESCE(MAX(through_seq),0) AS through_seq FROM tab_settlements WHERE tab_id=$1::uuid
 	), amounts AS (
-		SELECT id, seq, kind, status, removal_state, direction, author_account_id,
+		SELECT id, seq, kind, status, removal_state, correction_request_id, direction, author_account_id,
 			CASE WHEN direction='a_to_b' THEN amount_minor ELSE -amount_minor END AS amount
 		FROM tab_entries
 		WHERE tab_id=$1::uuid AND kind<>'void' AND voided_by_entry_id IS NULL
@@ -125,7 +125,7 @@ func outstanding(ctx context.Context, q querier, tabID, entryID string) (outstan
 	), open_entries AS (
 		-- While a repayment or removal awaits review, keep the original
 		-- reminder visible for cancellation even though it cannot fire.
-		SELECT id, seq, status, removal_state IS DISTINCT FROM 'pending' AND (
+		SELECT id, seq, status, correction_request_id IS NULL AND removal_state IS DISTINCT FROM 'pending' AND (
 			(direction='a_to_b' AND projected_low>0) OR
 			(direction='b_to_a' AND projected_high<0)) AS ready
 		FROM limits WHERE kind='entry' AND (status='pending' OR

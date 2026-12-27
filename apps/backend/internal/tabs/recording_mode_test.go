@@ -159,21 +159,20 @@ func TestNotifyJoinDoesNotReviveWithdrawnOpening(t *testing.T) {
 	ctx := t.Context()
 	created := createNotify(t, f, "125")
 	a, b := f.party(t, created.MyToken, created.Tab.ID), f.party(t, created.InviteToken, created.Tab.ID)
-	withdrawn, err := f.svc.Void(ctx, a, created.Entries[0].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	withdrawn := seedLegacyOpeningWithdrawal(t, f, a, created.Entries[0])
 	joined, err := f.svc.Join(ctx, b, JoinInput{Label: "B", AccountID: &f.acctB})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if joined.Tab.RecordedBalance["a"] != "0" || joined.Tab.ConfirmedBalance["a"] != "0" || joined.Tab.PendingBalance["a"] != "0" || len(joined.Entries) != 2 {
-		t.Fatalf("Join revived withdrawn money: %+v", joined)
+	if joined.Tab.RecordedBalance["a"] != "0" || joined.Tab.ConfirmedBalance["a"] != "0" || joined.Tab.PendingBalance["a"] != "0" || len(joined.Entries) != 0 {
+		t.Fatalf("Join exposed the withdrawn opening or revived its money: %+v", joined)
 	}
-	if !reflect.DeepEqual(joined.Entries[0], withdrawn.Voided) {
-		t.Fatal("Join rewrote withdrawn opening evidence")
+	author, err := f.svc.Get(ctx, a, 0)
+	if err != nil || len(author.Entries) != 2 || !reflect.DeepEqual(author.Entries[0], withdrawn.Voided) ||
+		!reflect.DeepEqual(author.Entries[1], withdrawn.Void) {
+		t.Fatal("Join rewrote the author's withdrawn opening evidence", author, err)
 	}
-	assertNoReview(t, joined.Entries[0])
+	assertNoReview(t, author.Entries[0])
 }
 
 func TestNotifyUnusedCancellationPreservesPrivateExposureAndOwnRecordedTallies(t *testing.T) {

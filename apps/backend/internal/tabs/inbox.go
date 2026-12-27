@@ -15,6 +15,7 @@ import (
 	"github.com/matee/kaata-backend/internal/auth"
 	"github.com/matee/kaata-backend/internal/httpx"
 	applocale "github.com/matee/kaata-backend/internal/locale"
+	"github.com/matee/kaata-backend/internal/metal"
 )
 
 // Re-evaluate access for EVERY read/mark-read. A previously subscribed device,
@@ -101,7 +102,8 @@ func (s *Service) listInbox(ctx context.Context, accountID, locale string, befor
 	defer tx.Rollback(ctx)
 	// Keep old clients' counts and cursors scoped to rows they can display.
 	err = tx.QueryRow(ctx, `SELECT tabs.unread+connections.unread,GREATEST(tabs.latest,connections.latest)::text,connections.request_unread FROM (
- SELECT COUNT(*) FILTER (WHERE nr.notification_id IS NULL) AS unread,COALESCE(MAX(n.id),0) AS latest
+ SELECT COUNT(*) FILTER (WHERE nr.notification_id IS NULL AND NOT (n.event_kind='entry_created'
+   AND EXISTS (SELECT 1 FROM tab_entries e WHERE e.id=n.entry_id AND e.replaced_by_entry_id IS NOT NULL))) AS unread,COALESCE(MAX(n.id),0) AS latest
  FROM tab_notifications n JOIN tab_parties p ON p.tab_id=n.tab_id AND p.role=n.recipient_role
  LEFT JOIN tab_notification_reads nr ON nr.notification_id=n.id AND nr.account_id=$1::uuid
  WHERE `+inboxAccess+`
@@ -116,11 +118,12 @@ func (s *Service) listInbox(ctx context.Context, accountID, locale string, befor
 	}
 	rows, err := tx.Query(ctx, `(
  SELECT n.id,n.tab_id::text,n.recipient_role,n.rev,n.event_kind,
- COALESCE(n.entry_id::text,''),n.actor_label,n.created_at,nr.notification_id IS NOT NULL,
- COALESCE(e.amount_minor,0),COALESCE(e.direction,''),t.currency,
+ COALESCE(n.entry_id::text,''),n.actor_label,n.created_at,
+ nr.notification_id IS NOT NULL OR (n.event_kind='entry_created' AND e.replaced_by_entry_id IS NOT NULL),
+ COALESCE(e.amount_minor,0),COALESCE(e.direction,''),t.currency,COALESCE(n.proposed_minor,0),COALESCE(n.proposed_direction,''),n.reminder_ended,
  COALESCE((SELECT vm.role IN ('owner','manager','editor') FROM vault_members vm WHERE vm.vault_id=p.vault_id
    AND vm.account_id=$1::uuid AND vm.accepted_at IS NOT NULL AND vm.revoked_at IS NULL),p.account_id=$1::uuid,FALSE)
-   AND t.recording_mode='review' AND COALESCE(e.status='pending',FALSE),
+   AND t.recording_mode='review' AND COALESCE(e.status='pending',FALSE) AND e.voided_by_entry_id IS NULL,
  ''::text,''::text,''::text,''::text,''::text,''::text
  FROM tab_notifications n JOIN tab_parties p ON p.tab_id=n.tab_id AND p.role=n.recipient_role
  JOIN tabs t ON t.id=n.tab_id LEFT JOIN tab_entries e ON e.id=n.entry_id AND e.tab_id=n.tab_id
@@ -128,7 +131,7 @@ func (s *Service) listInbox(ctx context.Context, accountID, locale string, befor
  WHERE `+inboxAccess+` AND ($2::bigint=0 OR n.id<$2) ORDER BY n.id DESC LIMIT 51
  ) UNION ALL (
  SELECT n.id,''::text,''::text,0,n.event_kind,''::text,n.actor_label,n.created_at,(n.read_at IS NOT NULL OR NOT (`+connectionNoticeCurrentSQL+`)),
- 0,''::text,''::text,FALSE,n.actor_account_id::text,COALESCE(n.vault_label,''),n.recipient_account_id::text,n.source_id::text,COALESCE(n.vault_id::text,''),COALESCE(n.detail,'')
+ 0,''::text,''::text,0,''::text,FALSE,FALSE,n.actor_account_id::text,COALESCE(n.vault_label,''),n.recipient_account_id::text,n.source_id::text,COALESCE(n.vault_id::text,''),COALESCE(n.detail,'')
  FROM account_connection_notifications n
  WHERE n.recipient_account_id=$1::uuid AND n.event_kind=ANY($3::text[]) AND ($2::bigint=0 OR n.id<$2)
  AND `+connectionNoticeAccessSQL+`
@@ -144,8 +147,9 @@ func (s *Service) listInbox(ctx context.Context, accountID, locale string, befor
 		var at time.Time
 		var actor, direction, currency, vault, detail string
 		var amount int64
+		var proposed noticeChange
 		var canReview bool
-		if err = rows.Scan(&id, &item.TabID, &item.Role, &item.Rev, &item.Kind, &item.EntryID, &actor, &at, &item.Read, &amount, &direction, &currency, &canReview, &item.ActorAccountID, &vault, &item.RecipientAccountID, &item.SourceID, &item.VaultID, &detail); err != nil {
+		if err = rows.Scan(&id, &item.TabID, &item.Role, &item.Rev, &item.Kind, &item.EntryID, &actor, &at, &item.Read, &amount, &direction, &currency, &proposed.minor, &proposed.direction, &proposed.reminderEnded, &canReview, &item.ActorAccountID, &vault, &item.RecipientAccountID, &item.SourceID, &item.VaultID, &detail); err != nil {
 			return page, err
 		}
 		item.ID = strconv.FormatInt(id, 10)
@@ -153,7 +157,7 @@ func (s *Service) listInbox(ctx context.Context, accountID, locale string, befor
 		if item.SourceID != "" {
 			item.Body = connectionNoticeBody(item.Kind, locale, actor, vault, detail)
 		} else {
-			item.Body = detailedPushBody(item.Kind, locale, actor, amount, direction, currency, item.Role, canReview)
+			item.Body = detailedPushBody(item.Kind, locale, actor, amount, direction, currency, item.Role, canReview, proposed)
 		}
 		page.Items = append(page.Items, item)
 	}
@@ -379,7 +383,7 @@ func vaultInviteAcceptedBody(locale, actor, vault string) string {
 	}
 }
 
-func detailedPushBody(kind, locale, actor string, minor int64, direction, currency, recipient string, canReview bool) string {
+func detailedPushBody(kind, locale, actor string, minor int64, direction, currency, recipient string, canReview bool, change ...noticeChange) string {
 	if kind == "shared_due" {
 		// The original tally amount may differ from the remaining balance.
 		// Identify the other party without claiming that amount is owed.
@@ -405,13 +409,60 @@ func detailedPushBody(kind, locale, actor string, minor int64, direction, curren
 	}
 	actor = "\u2068" + actor + "\u2069"
 	if minor <= 0 {
+		if request := proposalRequestBody(kind, locale, actor, ""); request != "" {
+			return request
+		}
 		return actor + ": " + pushBodyFor(kind, locale, canReview)
 	}
-	sign := "−"
-	if (direction == "a_to_b" && recipient == "a") || (direction == "b_to_a" && recipient == "b") {
-		sign = "+"
+	currency = metal.Unit(currency, locale)
+	amount := signedNoticeAmount(minor, direction, currency, recipient)
+	if kind == "entry_correction_requested" || kind == "entry_removal_requested" {
+		if kind == "entry_correction_requested" && len(change) > 0 && change[0].minor > 0 {
+			amount = changedAmounts(locale, amount, signedNoticeAmount(change[0].minor, change[0].direction, currency, recipient))
+		}
+		return proposalRequestBody(kind, locale, actor, amount)
 	}
-	amount := "\u2066" + sign + formatMinor(minor) + " " + currency + "\u2069"
+	message := proposalMessage(kind, locale)
+	direct := kind == "entry_created" && len(change) > 0 && change[0].minor > 0
+	if direct {
+		switch locale {
+		case "fa":
+			message = "ثبت را تغییر داد."
+			if canReview {
+				message += " قبول یا رد کنید."
+			}
+		case "ps":
+			message = "راکړه ورکړه بدله کړه."
+			if canReview {
+				message += " ویې منئ یا یې رد کړئ."
+			}
+		default:
+			message = "Changed a tally."
+			if canReview {
+				message += " Accept or reject it."
+			}
+		}
+	}
+	if message != "" {
+		if len(change) > 0 && change[0].reminderEnded {
+			switch locale {
+			case "fa":
+				message += " یادآوری پرداخت لغو شد."
+			case "ps":
+				message += " د تادیې یادونه لغوه شوه."
+			default:
+				message += " The payment reminder was cancelled."
+			}
+		}
+		if len(change) > 0 && change[0].minor > 0 {
+			other := signedNoticeAmount(change[0].minor, change[0].direction, currency, recipient)
+			if direct {
+				amount, other = other, amount
+			}
+			amount = changedAmounts(locale, amount, other)
+		}
+		return actor + ": " + message + " (" + amount + ")"
+	}
 	if locale == "ps" {
 		switch kind {
 		case "entry_created":
@@ -425,8 +476,6 @@ func detailedPushBody(kind, locale, actor string, minor int64, direction, curren
 			return fmt.Sprintf("ستاسو راکړه ورکړه (%s) د %s له خوا رد شوه. په پاتې حساب کې نه شمېرل کېږي.", amount, actor)
 		case "entry_voided":
 			return fmt.Sprintf("%s یوه راکړه ورکړه (%s) لغوه کړه.", actor, amount)
-		case "entry_removal_requested":
-			return fmt.Sprintf("%s د راکړې ورکړې (%s) د لرې کولو غوښتنه کړې.", actor, amount)
 		case "entry_removal_approved":
 			return fmt.Sprintf("%s د راکړې ورکړې (%s) لرې کول تایید کړل.", actor, amount)
 		case "entry_removal_declined":
@@ -446,8 +495,6 @@ func detailedPushBody(kind, locale, actor string, minor int64, direction, curren
 			return fmt.Sprintf("ثبت %s شما توسط %s رد شد؛ در مانده حساب نمی‌شود.", amount, actor)
 		case "entry_voided":
 			return fmt.Sprintf("ثبت %s توسط %s لغو شد.", amount, actor)
-		case "entry_removal_requested":
-			return fmt.Sprintf("%s درخواست حذف ثبت %s را فرستاد.", actor, amount)
 		case "entry_removal_approved":
 			return fmt.Sprintf("%s حذف ثبت %s را تأیید کرد.", actor, amount)
 		case "entry_removal_declined":
@@ -466,12 +513,50 @@ func detailedPushBody(kind, locale, actor string, minor int64, direction, curren
 		return fmt.Sprintf("Your tally (%s) was rejected by %s. Excluded from the balance.", amount, actor)
 	case "entry_voided":
 		return fmt.Sprintf("%s voided a tally (%s).", actor, amount)
-	case "entry_removal_requested":
-		return fmt.Sprintf("%s requested to remove a tally (%s).", actor, amount)
 	case "entry_removal_approved":
 		return fmt.Sprintf("%s approved removing a tally (%s).", actor, amount)
 	case "entry_removal_declined":
 		return fmt.Sprintf("%s declined to remove a tally (%s).", actor, amount)
 	}
 	return actor + ": " + pushBodyFor(kind, locale, canReview)
+}
+
+type noticeChange struct {
+	reminderEnded bool
+	minor     int64
+	direction string
+}
+
+func signedNoticeAmount(minor int64, direction, currency, recipient string) string {
+	sign := "−"
+	if (direction == "a_to_b" && recipient == "a") || (direction == "b_to_a" && recipient == "b") {
+		sign = "+"
+	}
+	return "\u2066" + sign + formatMinor(minor) + " " + currency + "\u2069"
+}
+
+// Both old and new inboxes render the server's text. Never attach a legacy
+// accept/reject action to a proposal about an already accepted tally.
+func proposalMessage(kind, locale string) string {
+	var en, fa, ps string
+	switch kind {
+	case "entry_correction_approved":
+		en, fa, ps = "Correction approved.", "اصلاح ثبت تأیید شد.", "سمون ومنل شو."
+	case "entry_correction_declined":
+		en, fa, ps = "Correction declined.", "درخواست اصلاح رد شد.", "د سمون غوښتنه رد شوه."
+	case "entry_correction_withdrawn":
+		en, fa, ps = "Correction request withdrawn.", "درخواست اصلاح پس گرفته شد.", "د سمون غوښتنه بېرته واخیستل شوه."
+	case "entry_removal_withdrawn":
+		en, fa, ps = "Removal request withdrawn.", "درخواست حذف پس گرفته شد.", "د لرې کولو غوښتنه بېرته واخیستل شوه."
+	default:
+		return ""
+	}
+	switch applocale.Normalize(locale) {
+	case "fa":
+		return fa
+	case "ps":
+		return ps
+	default:
+		return en
+	}
 }

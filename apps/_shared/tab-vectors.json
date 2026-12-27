@@ -76,6 +76,62 @@
         { "direction": "a_to_b", "amount": "2.50", "kind": "entry", "voided": false, "status": "pending" }
       ],
       "expected": "-10"
+    },
+    {
+      "name": "correction pending or declined for a",
+      "role": "a",
+      "entries": [
+        { "direction": "a_to_b", "amount": "100", "kind": "entry", "voided": false, "status": "accepted" }
+      ],
+      "expected": "100"
+    },
+    {
+      "name": "correction approved for a",
+      "role": "a",
+      "entries": [
+        { "direction": "a_to_b", "amount": "100", "kind": "entry", "voided": true, "status": "accepted" },
+        { "direction": "b_to_a", "amount": "100", "kind": "void", "voided": false, "status": "accepted" },
+        { "direction": "a_to_b", "amount": "120.35", "kind": "entry", "voided": false, "status": "accepted" }
+      ],
+      "expected": "120.35"
+    },
+    {
+      "name": "correction approved with reversed direction for a",
+      "role": "a",
+      "entries": [
+        { "direction": "a_to_b", "amount": "100", "kind": "entry", "voided": true, "status": "accepted" },
+        { "direction": "b_to_a", "amount": "100", "kind": "void", "voided": false, "status": "accepted" },
+        { "direction": "b_to_a", "amount": "120.35", "kind": "entry", "voided": false, "status": "accepted" }
+      ],
+      "expected": "-120.35"
+    },
+    {
+      "name": "correction pending or declined for b",
+      "role": "b",
+      "entries": [
+        { "direction": "a_to_b", "amount": "100", "kind": "entry", "voided": false, "status": "accepted" }
+      ],
+      "expected": "-100"
+    },
+    {
+      "name": "correction approved for b",
+      "role": "b",
+      "entries": [
+        { "direction": "a_to_b", "amount": "100", "kind": "entry", "voided": true, "status": "accepted" },
+        { "direction": "b_to_a", "amount": "100", "kind": "void", "voided": false, "status": "accepted" },
+        { "direction": "a_to_b", "amount": "120.35", "kind": "entry", "voided": false, "status": "accepted" }
+      ],
+      "expected": "-120.35"
+    },
+    {
+      "name": "correction approved with reversed direction for b",
+      "role": "b",
+      "entries": [
+        { "direction": "a_to_b", "amount": "100", "kind": "entry", "voided": true, "status": "accepted" },
+        { "direction": "b_to_a", "amount": "100", "kind": "void", "voided": false, "status": "accepted" },
+        { "direction": "b_to_a", "amount": "120.35", "kind": "entry", "voided": false, "status": "accepted" }
+      ],
+      "expected": "120.35"
     }
   ]
 }

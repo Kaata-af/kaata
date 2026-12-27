@@ -27,6 +27,14 @@ func TestNotificationDetails(t *testing.T) {
 			}
 		}
 	}
+	// Nobody knows gold by its code, so a push names it in the reader's words.
+	for locale, want := range map[string]string{
+		"en": "\u2066−500.25 mg gold\u2069", "fa-AF": "\u2066−500.25 \u200fmg طلا\u2069", "ps": "\u2066−500.25 \u200fmg سره زر\u2069",
+	} {
+		if body := detailedPushBody("entry_created", locale, "احمد", 50025, "a_to_b", "AUM", "b", true); !strings.Contains(body, want) {
+			t.Fatal(body)
+		}
+	}
 	// A clerk or viewer is told what happened, never asked to review (audit #7).
 	for _, locale := range []string{"en", "fa", "ps"} {
 		reviewer := detailedPushBody("entry_created", locale, "Ahmad", 50025, "a_to_b", "AFN", "b", true)

@@ -60,9 +60,7 @@ func TestNonzeroAcceptedHistoryRequiresUsableOpeningForNewBinding(t *testing.T) 
 							t.Fatal(reviewErr)
 						}
 					} else if state == "cancelled" {
-						if _, cancelErr := f.svc.Void(ctx, p, candidate.Entries[0].ID); cancelErr != nil {
-							t.Fatal(cancelErr)
-						}
+						seedLegacyOpeningWithdrawal(t, f, p, candidate.Entries[0])
 					}
 					if route == "join" {
 						_, err = f.svc.Join(ctx, p, JoinInput{Label: "A", AccountID: &f.acctA, VaultID: &f.vaultA, RelationshipID: &rel,
@@ -128,9 +126,7 @@ func TestOpeningGuardPreservesInitialAndSameBindingRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	newA := f.party(t, newPeriod.MyToken, newPeriod.Tab.ID)
-	if _, err := f.svc.Void(ctx, newA, newPeriod.Entries[0].ID); err != nil {
-		t.Fatal(err)
-	}
+	seedLegacyOpeningWithdrawal(t, f, newA, newPeriod.Entries[0])
 	if _, err := f.svc.Bind(ctx, newA, BindInput{AccountID: f.acctA}); err != nil {
 		t.Fatalf("recovery wrongly applied new-binding opening requirement: %v", err)
 	}

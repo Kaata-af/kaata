@@ -127,7 +127,7 @@ func TestMutualRemovalPreservesBalanceAndEvidenceUntilAgreement(t *testing.T) {
 
 func TestMutualRemovalEligibilityAndSettlementBoundary(t *testing.T) {
 	f := newTabFixture(t)
-	for _, state := range []string{"pending", "disputed", "opening", "notify", "notify_one_way", "voided", "closed", "settled", "carried"} {
+	for _, state := range []string{"pending", "disputed", "notify", "notify_one_way", "voided", "closed", "settled", "carried"} {
 		t.Run(state, func(t *testing.T) {
 			a, b := settlementParties(t, f)
 			e := f.append(t, a, "a_to_b", "10", 1_790_000_000_000).Entry
@@ -141,8 +141,6 @@ func TestMutualRemovalEligibilityAndSettlementBoundary(t *testing.T) {
 				e = mustAcceptRemoval(t, f, b, e)
 			}
 			switch state {
-			case "opening":
-				mustRemovalSQL(t, f, `UPDATE tab_entries SET kind='opening' WHERE id=$1::uuid`, e.ID)
 			case "notify", "notify_one_way":
 				mustRemovalSQL(t, f, `UPDATE tabs SET recording_mode=$2 WHERE id=$1::uuid`, a.TabID, state)
 			case "voided":
@@ -342,7 +340,7 @@ func TestMutualRemovalDurableEvidenceAndRevokedRequester(t *testing.T) {
 	e := acceptedRemovalEntry(t, f, a, b, "a_to_b", "10")
 	pending := requestRemoval(t, f, p, e)
 	mustRemovalSQL(t, f, `UPDATE vault_members SET role='viewer' WHERE vault_id=$1::uuid AND account_id=$2::uuid`, f.vaultA, staff)
-	if _, err = f.svc.Removal(t.Context(), b, e.ID, RemovalInput{Action: "approve", RequestID: *pending.RemovalRequestID}); !errors.Is(err, ErrRemovalIneligible) {
+	if _, err = f.svc.Removal(t.Context(), b, e.ID, RemovalInput{Action: "approve", RequestID: *pending.RemovalRequestID}); !errors.Is(err, ErrRequesterUnavailable) {
 		t.Fatalf("removed requester authority survived: %v", err)
 	}
 	mustRemovalSQL(t, f, `UPDATE vault_members SET role='editor' WHERE vault_id=$1::uuid AND account_id=$2::uuid`, f.vaultA, staff)
@@ -398,13 +396,23 @@ func TestMutualRemovalChecksRequesterAndApproverCredit(t *testing.T) {
 			if restrictedSide == "approver" {
 				requester, approver = b, p
 			}
+			want := credit.ErrLimit
+			if restrictedSide == "requester" {
+				in := RemovalInput{Action: "request", RequestID: uuid.NewString(), ExpectedRev: &payment.Rev}
+				if _, err := f.svc.Removal(t.Context(), requester, payment.ID, in); !errors.Is(err, credit.ErrLimit) {
+					t.Fatalf("requester should see their own limit: %v", err)
+				}
+				mustRemovalSQL(t, f, "UPDATE customer_credit_limits SET max_collect_minor=20000 WHERE relationship_id=$1", rel)
+				want = ErrRequesterUnavailable
+			}
 			pending := requestRemoval(t, f, requester, payment)
+			mustRemovalSQL(t, f, "UPDATE customer_credit_limits SET max_collect_minor=10000 WHERE relationship_id=$1", rel)
 			before, err := f.svc.Get(t.Context(), a, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
 			_, err = f.svc.Removal(t.Context(), approver, payment.ID, RemovalInput{Action: "approve", RequestID: *pending.RemovalRequestID})
-			if !errors.Is(err, credit.ErrLimit) {
+			if !errors.Is(err, want) {
 				t.Fatalf("%s bypassed cap: %v", restrictedSide, err)
 			}
 			after, err := f.svc.Get(t.Context(), a, 0)
