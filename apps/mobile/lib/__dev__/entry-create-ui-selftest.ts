@@ -1012,10 +1012,19 @@ async function main() {
   {
     const f = fixture({});
     await f.ready();
-    const editor = nodes(f.hooks.tree).find((node) => node.type === "RecurringEditor")!;
-    assert.equal(editor.props.value, null, "Repeat is off on a fresh tally");
-    editor.props.onChange({ notification: "off" });
+    const editors = () => nodes(f.hooks.tree).filter((node) => node.type === "RecurringEditor");
+    const more = () =>
+      nodes(f.hooks.tree).find((node) => node.props.testID === "entry-more-options")!;
+    assert.equal(editors().length, 0, "Repeat waits behind Show more");
+    more().props.onPress();
     f.render();
+    assert.equal(editors()[0].props.value, null, "Repeat is off on a fresh tally");
+    editors()[0].props.onChange({ notification: "off" });
+    f.render();
+    more().props.onPress();
+    f.render();
+    assert.equal(editors().length, 1, "A schedule that is on never hides");
+    assert.ok(editors()[0].props.value);
     assert.equal(f.button().props.label, recurringCopy.en.saveSchedule);
     await f.button().props.onPress();
     assert.equal(f.writes.length, 0, "enabling Repeat saves a plan without recording a tally");

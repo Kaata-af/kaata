@@ -1286,6 +1286,14 @@ export default function EntryFormScreen({
     </EntrySaveBar>
   );
 
+  const repeatEditor = (
+    <RecurringEditor
+      value={recurring}
+      onChange={setRecurring}
+      disabled={busy || mediaBusy}
+      defaultStartDate={localRecurringDate()}
+    />
+  );
   return (
     <SafeAreaView
       style={styles.container}
@@ -1627,14 +1635,8 @@ export default function EntryFormScreen({
                   {party && !billNumber.trim() ? transfer.noteLimit : details.tooLong}
                 </Text>
               )}
-              {(canRepeat || recurring) && (
-                <RecurringEditor
-                  value={recurring}
-                  onChange={setRecurring}
-                  disabled={busy || mediaBusy}
-                  defaultStartDate={localRecurringDate()}
-                />
-              )}
+              {/* A schedule that is on stays in sight when the options close. */}
+              {recurring && !moreOptionsOpen && repeatEditor}
               <Pressable
                 testID="entry-more-options"
                 accessibilityRole="button"
@@ -1808,6 +1810,7 @@ export default function EntryFormScreen({
                       setEntryTimestamp(timestamp);
                     }}
                   />
+                  {(canRepeat || recurring) && repeatEditor}
                 </>
               ) : null}
               {saveError ? (
