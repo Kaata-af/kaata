@@ -1,0 +1,1 @@
+In a test kaata, turn airplane mode on and record a tally, a hawala, a sale and a cash count. Turn the internet on again and check on kaata.af that each one is there once. Then switch on exchange rates in Kaata settings, check the profit in Books, edit the note of a hawala, and remove an empty customer.
