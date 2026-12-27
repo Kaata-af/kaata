@@ -39,6 +39,7 @@ import { colors } from "../lib/colors";
 import { joinName, splitName } from "../lib/contacts-sync";
 import { getLocalSelf, updateSelfProfile } from "../lib/db";
 import { getAccountIdSync } from "../lib/db-tx";
+import { toAsciiDigits } from "../lib/digits";
 import { ltrIsolate, textDir, useIsRTL } from "../lib/direction";
 import { EventSigningUnavailableError, RoleGateRejectionError } from "../lib/event-log";
 import { fonts } from "../lib/fonts";
@@ -326,7 +327,7 @@ export default function EditProfileScreen() {
                 onChangeText={(v) => {
                   setPhoneError(null);
                   setSaveError(null);
-                  setPhone(v);
+                  setPhone(toAsciiDigits(v));
                 }}
                 placeholder={
                   phoneC.code === "AF" ? "70 123 4567" : t("personAdd.phone.placeholderGeneric")

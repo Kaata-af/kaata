@@ -42,6 +42,7 @@ import {
   getEnabledCurrencies,
 } from "../../../lib/currency";
 import { getPersonDefaultCurrency } from "../../../lib/person-currency";
+import { toAsciiDigits } from "../../../lib/digits";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../../../lib/direction";
 import { EventSigningUnavailableError, RoleGateRejectionError } from "../../../lib/event-log";
 import { UnsentHawalaError } from "../../../lib/hawala-queue";
@@ -538,7 +539,7 @@ label so TalkBack still announces "Cancel", not "Back". */}
                 onChangeText={(v) => {
                   if (!canEdit(renderAttempt) || savingRef.current) return;
                   setPhoneError(null);
-                  setPhone(v);
+                  setPhone(toAsciiDigits(v));
                 }}
                 placeholder={
                   country.code === "AF" ? "70 123 4567" : t("personAdd.phone.placeholderGeneric")

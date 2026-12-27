@@ -31,6 +31,7 @@ import {
 import { currentSessionKind, fetchAccountMe, syncAccountName } from "../../lib/auth";
 import { colors } from "../../lib/colors";
 import { getAppMeta, setAppMeta } from "../../lib/db";
+import { toAsciiDigits } from "../../lib/digits";
 import { ltrIsolate, textDir, useIsRTL } from "../../lib/direction";
 import { fonts, sansLineHeight } from "../../lib/fonts";
 import { t } from "../../lib/i18n";
@@ -389,7 +390,7 @@ export default function OnboardingProfileScreen() {
                   if (savingRef.current) return;
                   phoneEdited.current = true;
                   setPhoneError(null);
-                  setPhone(v);
+                  setPhone(toAsciiDigits(v));
                 }}
                 placeholder={
                   country.code === "AF" ? "70 123 4567" : t("personAdd.phone.placeholderGeneric")

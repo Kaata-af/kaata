@@ -199,6 +199,7 @@ function fixture({
         getCurrencyLabel: currencyLabel,
         getCurrencyName: (code: string) => getCurrencyNameForLocale(code, locale),
       },
+      "../../../lib/digits": require("../digits"),
       "../../../lib/direction": {
         ltrIsolate,
         useIsRTL: () => locale !== "en",

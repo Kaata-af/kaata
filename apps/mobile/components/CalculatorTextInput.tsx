@@ -119,6 +119,7 @@ export const CalculatorTextInput = forwardRef<TextInputInstance, CalculatorTextI
         <TextInput
           {...props}
           ref={ref}
+          style={[props.style, s.number]}
           value={shown}
           inputMode="none"
           showSoftInputOnFocus={false}
@@ -299,6 +300,8 @@ function NumberCalculator({
 }
 
 const s = StyleSheet.create({
+  // A number starts at the left in every language, also in an empty field.
+  number: { writingDirection: "ltr", textAlign: "left" },
   dock: { flex: 1, justifyContent: "flex-end" },
   surface: {
     backgroundColor: colors.bgDefault,

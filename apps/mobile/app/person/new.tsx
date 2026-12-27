@@ -864,7 +864,7 @@ export default function PersonAddOrFindScreen() {
                     value={phone}
                     onChangeText={(v) => {
                       setPhoneError(null);
-                      setPhone(v);
+                      setPhone(toAsciiDigits(v));
                     }}
                     placeholder={
                       country.code === "AF"

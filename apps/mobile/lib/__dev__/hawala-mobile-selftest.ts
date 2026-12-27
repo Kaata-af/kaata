@@ -1578,6 +1578,7 @@ async function slipSettings() {
     },
     "../lib/auth": auth,
     "../lib/colors": require("../colors"),
+    "../lib/digits": require("../digits"),
     "../lib/direction": { rowDir: () => ({}), textDir: () => ({}), useIsRTL: () => false },
     "../lib/hawala-copy": { hawalaCopy },
     "../lib/hawala-model": require("../hawala-model"),
@@ -1618,7 +1619,7 @@ async function slipSettings() {
   assert.ok(!nodes(hooks.tree).some((n) => n.type === "Png"));
   get("Field", c.office).onChangeText(" Kabul ");
   get("Field", c.company).onChangeText("Nawin");
-  get("Field", c.phones).onChangeText("0700123456");
+  get("Field", c.phones).onChangeText("۰۷۰۰۱۲۳۴۵۶");
   get("Field", c.note).onChangeText("Thank you");
   get("Switch").onValueChange(false);
   get("Option", "calendar").onChange("shamsi");

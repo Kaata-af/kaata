@@ -66,6 +66,7 @@ const render = () =>
         editable,
         calculatorPrecision: precision,
         accessibilityLabel: "Rate USD / AFN",
+        style: { fontSize: 15, writingDirection: "rtl", textAlign: "right" },
         selectTextOnFocus: true,
         onChangeText: (next: string) => {
           changes.push(next);
@@ -91,6 +92,11 @@ const open = () => {
 render();
 assert.equal(input().showSoftInputOnFocus, false);
 assert.equal(input().accessibilityLabel, "Rate USD / AFN");
+assert.deepEqual(
+  Object.assign({}, ...input().style),
+  { fontSize: 15, writingDirection: "ltr", textAlign: "left" },
+  "a Dari form can't turn a number around",
+);
 open();
 assert.equal(back, 1);
 assert.deepEqual(keypad()!.getDraft().selection, { start: 0, end: 4 });

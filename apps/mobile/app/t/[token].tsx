@@ -1425,7 +1425,7 @@ export default function TabJoinScreen() {
                           value={phone}
                           onChangeText={(v) => {
                             setPhoneError(null);
-                            setPhone(v);
+                            setPhone(toAsciiDigits(v));
                           }}
                           placeholder={t("personAdd.phone.placeholderGeneric")}
                           placeholderTextColor={colors.textMuted}

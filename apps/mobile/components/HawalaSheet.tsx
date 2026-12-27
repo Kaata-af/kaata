@@ -598,7 +598,9 @@ export function HawalaSheet({
           keyboardType="phone-pad"
           maxLength={32}
           value={person.phone}
-          onChangeText={(phone) => update({ [side]: { ...person, phone } })}
+          onChangeText={(phone) =>
+            update({ [side]: { ...person, phone: toAsciiDigits(phone) } })
+          }
         />
         <View style={s.settlement}>
           <Text style={[s.label, dir]}>{c.settlement}</Text>
@@ -1064,7 +1066,7 @@ export function HawalaSheet({
                   autoCorrect={false}
                   maxLength={32}
                   hint={complete ? undefined : c.numberOffline}
-                  onChangeText={(number) => update({ number })}
+                  onChangeText={(number) => update({ number: toAsciiDigits(number) })}
                 />
                 <FormField
                   label={draft.amountMode === "sides" ? c.senderAmount : c.amount}

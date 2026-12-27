@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Image, Keyboard, Platform, StyleSheet, Switch, Text, View } from "react-native";
 import { captureCurrentSession } from "../lib/auth";
 import { colors } from "../lib/colors";
+import { toAsciiDigits } from "../lib/digits";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { hawalaCopy } from "../lib/hawala-copy";
 import {
@@ -205,7 +206,7 @@ export function HawalaSettingsSheet({
               value={draft.phones}
               maxLength={100}
               placeholder={c.optional}
-              onChangeText={(phones) => update({ phones })}
+              onChangeText={(phones) => update({ phones: toAsciiDigits(phones) })}
             />
             <FormField
               label={c.office}

@@ -4760,6 +4760,7 @@ const profileModule = load<{ default: () => unknown }>("../../app/onboarding/pro
       profileMeta.set(key, value);
     },
   },
+  "../../lib/digits": require("../digits"),
   "../../lib/direction": {
     ltrIsolate: (value: string) => value,
     rowDir: () => ({}),
@@ -4936,6 +4937,7 @@ componentTest(
       await mount();
       country().props.onSelect(selected);
       phoneInput().props.onChangeText(raw);
+      assert.doesNotMatch(phoneInput().props.value, /[۰-۹٠-٩]/, "the field shows 123");
       await next().props.onPress();
       assert.deepEqual(
         profileRoutes,
@@ -5244,6 +5246,7 @@ const accountMocks: Record<string, unknown> = {
       accountWriteHook?.();
     },
   },
+  "../lib/digits": require("../digits"),
   "../lib/direction": {
     ltrIsolate: (value: string) => value,
     rowDir: () => ({}),

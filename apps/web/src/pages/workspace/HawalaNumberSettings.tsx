@@ -578,8 +578,9 @@ export function HawalaNumberField({
           {hawalaCopy[lang].number}
           <input
             type="text"
+            data-latin-digits
             required
-            dir="auto"
+            dir="ltr"
             autoComplete="off"
             maxLength={32}
             value={value}

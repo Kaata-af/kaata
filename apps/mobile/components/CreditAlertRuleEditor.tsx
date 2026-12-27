@@ -234,7 +234,6 @@ export function CreditAlertRuleEditor(props: {
                           placeholder={t("creditAlerts.amount")}
                           style={[
                             styles.input,
-                            textDir(isRTL),
                             props.disabled && styles.disabled,
                             invalid && styles.invalid,
                           ]}

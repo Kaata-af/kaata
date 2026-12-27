@@ -223,7 +223,7 @@ export function BillAddCustomer(props: Props) {
               editable={!busy && props.allowed}
               value={phone}
               onChangeText={(value) => {
-                setPhone(value);
+                setPhone(toAsciiDigits(value));
                 setConflict(undefined);
                 setError("");
               }}

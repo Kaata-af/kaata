@@ -592,7 +592,7 @@ export default function CreditLimitScreen() {
                 {amountLabelWithCurrency(t("credit.maxCollect"), selected.currency)}
               </Text>
               <CalculatorTextInput
-                style={[styles.input, textDir(isRTL), controlsDisabled && styles.inputDisabled]}
+                style={[styles.input, controlsDisabled && styles.inputDisabled]}
                 value={draft.collect}
                 onChangeText={(value) => changeDraft({ collect: normalizeAmountInput(value) })}
                 placeholder={t("credit.unlimited")}
@@ -609,7 +609,7 @@ export default function CreditLimitScreen() {
                 {amountLabelWithCurrency(t("credit.maxPay"), selected.currency)}
               </Text>
               <CalculatorTextInput
-                style={[styles.input, textDir(isRTL), controlsDisabled && styles.inputDisabled]}
+                style={[styles.input, controlsDisabled && styles.inputDisabled]}
                 value={draft.pay}
                 onChangeText={(value) => changeDraft({ pay: normalizeAmountInput(value) })}
                 placeholder={t("credit.unlimited")}

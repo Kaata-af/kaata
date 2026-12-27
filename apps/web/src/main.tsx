@@ -25,6 +25,7 @@ import { openAddress, Site } from "./Site";
 import { openNewestVersion, reloadNewest } from "./lib/app-worker";
 import { showAppearance } from "./lib/appearance";
 import { useI18n } from "./lib/i18n";
+import { keepDigitsLatin } from "./lib/number-fields";
 import { contactHref } from "./lib/whatsapp";
 import "./globals.css";
 
@@ -141,6 +142,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { hasError: bo
   }
 }
 
+keepDigitsLatin();
 const root = createRoot(document.getElementById("root")!);
 if (mobilePayment) {
   // The phone app is light, and this page continues it.

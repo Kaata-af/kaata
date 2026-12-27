@@ -1,7 +1,7 @@
 // Execute the real combined-rule editor/settings route with controlled UI,
 // session and persistence boundaries. No phone, account or server is used.
 import assert from "node:assert/strict";
-import { compileUI, deferred, flattenStyle, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
+import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 import * as money from "../money";
 import * as policy from "../credit-alert-policy";
 import type { CreditAlertDraft } from "../../components/CreditAlertRuleEditor";
@@ -25,7 +25,6 @@ function editorFixture(
   options: {
     drafts?: CreditAlertDraft[];
     currencies?: string[];
-    rtl?: boolean;
     disabled?: boolean;
   } = {},
 ) {
@@ -55,7 +54,7 @@ function editorFixture(
       hasCurrencyChoice: (value: string, options: string[]) => options.some((code) => code !== value),
     },
     "../lib/direction": {
-      useIsRTL: () => !!options.rtl,
+      useIsRTL: () => false,
       rowDir: (rtl: boolean) => ({ flexDirection: rtl ? "row-reverse" : "row" }),
       textDir: (rtl: boolean) => ({
         writingDirection: rtl ? "rtl" : "ltr",
@@ -198,11 +197,6 @@ function editorChecks() {
   f.node(`credit-alert-direction-${first.key}-pay`).props.onPress();
   f.button("creditAlerts.addRule").props.onPress();
   assert.equal(f.changes(), beforeDisable, "disabled controls refuse retained handlers");
-  const rtl = editorFixture({ drafts: [first], rtl: true });
-  assert.equal(
-    flattenStyle(rtl.node(`credit-alert-amount-${usd.key}`).props.style).writingDirection,
-    "rtl",
-  );
   const single = editorFixture({ drafts: [first], currencies: ["USD"] });
   assert.ok(
     !nodes(single.hooks.tree).some(

@@ -255,6 +255,7 @@ export function HawalaSettingsDialog({
                 <input
                   type="text"
                   dir={key === "phones" ? "ltr" : "auto"}
+                  data-latin-digits={key === "phones" || undefined}
                   maxLength={limit}
                   autoComplete="off"
                   value={draft[key]}
