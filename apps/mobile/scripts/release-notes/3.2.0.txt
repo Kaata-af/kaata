@@ -5,3 +5,4 @@
 • See what you really earned, after the cost of the goods you sold.
 • Type a date by hand, and remove an empty customer with one tap.
 • Show today's exchange rates, if you switch them on.
+• Add a second code to your sign-in for more security.
