@@ -3,6 +3,7 @@ import { useRouter } from "expo-router";
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { colors } from "../lib/colors";
+import { getCurrencyLabel } from "../lib/currency";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { getLocale } from "../lib/i18n";
 import { faDigits } from "../lib/jalali";
@@ -35,7 +36,8 @@ export function ProfitDetails({
     onOpenChange?.(next);
   };
   const missing = profit.unknownSales;
-  const amount = (minor: bigint) => ltrIsolate(formatTransactionAmount(minor) + " " + currency);
+  const amount = (minor: bigint) =>
+    ltrIsolate(formatTransactionAmount(minor) + " " + getCurrencyLabel(currency));
   const lines: readonly [string, bigint, (string | false)?][] = [
     [t.sales, profit.sales],
     [t.unknownCost, -profit.unknown],

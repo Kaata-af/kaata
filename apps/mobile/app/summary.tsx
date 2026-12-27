@@ -1,14 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import {
-  FlatList,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-  useWindowDimensions,
-} from "react-native";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { FlatList, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { FlowComparison } from "../components/FlowComparison";
 import { Button } from "../components/Button";
@@ -28,6 +21,7 @@ import {
   summaryRange,
   type Receipt,
   type ReportPeriod,
+  type TrendPoint as Point,
 } from "../lib/business-summary";
 import { summaryCopy } from "../lib/business-summary-copy";
 import { billBookCopy } from "../lib/bill-book-copy";
@@ -55,6 +49,30 @@ type Breakdown = ReturnType<typeof businessSummary>["breakdown"][number];
 type Row = { key: string; book: Breakdown } | { key: string; receipt: Receipt };
 const all = "all";
 
+// What stands around the figures. It stays in its place while other figures are
+// read, a year can take seconds. No money and no customers in here: those go at
+// once when somebody loses the right to see them.
+type Frame = {
+  books: { id: string; name: string }[];
+  currencies: string[];
+  canChoose: boolean;
+  access: boolean;
+  sales: boolean;
+  profit: boolean;
+  missing: boolean;
+  stale: boolean;
+  partial: boolean;
+  review: boolean;
+};
+
+// The period somebody chose stays chosen, also after opening another Kaata.
+const lastPeriod: { home: ReportPeriod; page: ReportPeriod } = { home: "last7", page: "today" };
+
+// From this width on, all six periods stand in one row with each name on one line
+// and at least 44 pt to tap. Below it they are two rows of three. Nothing scrolls,
+// so the chosen one is always in sight.
+const sixAcross: Record<ReturnType<typeof getLocale>, number> = { en: 436, fa: 334, ps: 390 };
+
 export default function SummaryScreen() {
   return <DashboardPage />;
 }
@@ -80,9 +98,8 @@ export function DashboardPage({
   const rtl = useIsRTL();
   const row = rowDir(rtl),
     dir = textDir(rtl);
-  const { width, fontScale } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
   const compact = width / fontScale < 360;
-  const large = fontScale > 1.25;
   const locale = getLocale();
   const localDigits = (value: number) => (rtl ? faDigits(String(value)) : String(value));
   const copy = summaryCopy[locale];
@@ -95,8 +112,9 @@ export function DashboardPage({
   const gold = usePro();
   const [scope, setScope] = useState<string>();
   const combined = scope === all && gold.active;
-  const [period, setPeriod] = useState<ReportPeriod>(embedded ? "last7" : "today");
-  const monthly = period === "months";
+  const place = embedded ? "home" : "page";
+  const [period, setPeriod] = useState<ReportPeriod>(lastPeriod[place]);
+  const monthly = period === "months" || period === "year";
   const { data, active, now, calendar, failed, refreshing, refresh } = useBusinessSummary(
     currency,
     scope === all && !combined ? undefined : scope,
@@ -111,7 +129,6 @@ export function DashboardPage({
   const [more, setMore] = useState(false);
   const [recent, setRecent] = useState(false);
   const [showCash, setShowCash] = useState(false);
-  const canChoose = (data?.choices.length ?? 0) > 1 || !!data?.incomplete || combined;
   const selected = combined ? null : data?.books[0];
   // Embedded reports always refer to the home switcher's active Kaata or
   // to all accessible Kaatas. Only the standalone route can preview another.
@@ -147,30 +164,63 @@ export function DashboardPage({
         : null,
     [data, combined, range, gold.active],
   );
+  // Another period, Kaata or currency is still being read.
+  const pending =
+    !data ||
+    !report ||
+    data.currency !== currency ||
+    (choices.length > 0 && !choices.includes(currency));
+  const blank = useMemo(() => businessSummary([], currency, range), [currency, range]);
+  const shown = pending ? blank : report;
+  const frame = useRef<Frame | null>(null);
+  const before = frame.current;
+  const access = pending ? !!before?.access : report.hasTransactionsAccess;
+  // Until somebody taps a tab, the one with something in it is open. Collections that
+  // are open stay open while they have payments, or the page would turn over to the
+  // other tab when a year's figures arrive.
+  const collecting = !!before?.access && !before.sales;
   const sales =
-    !!report?.hasTransactionsAccess &&
+    access &&
     (isMetal(currency) ||
       (business ??
-        (report.businessTrend.some((point) => point.incoming > 0n || point.outgoing > 0n) ||
-          !report.count)));
+        (pending
+          ? !!before?.sales
+          : !report.count ||
+            (!collecting &&
+              report.businessTrend.some((point) => point.incoming > 0n || point.outgoing > 0n)))));
+  if (!pending)
+    frame.current = {
+      books: data.choices,
+      currencies: choices,
+      canChoose: data.choices.length > 1 || data.incomplete || combined,
+      access,
+      sales,
+      profit: !!report.profit,
+      missing: report.missing || (combined && data.incomplete),
+      stale: data.stale,
+      partial: access && report.partialTransactions,
+      review: report.review,
+    };
+  const around = frame.current;
+  const canChoose = combined || !!around?.canChoose;
   const trend = useMemo(() => {
-    if (!report) return [];
-    const points = sales
-      ? report.businessTrend
-      : collectionTrend(report, range, period).map(({ start, total }) => ({
-          start,
-          incoming: total,
-          outgoing: BigInt(0),
-        }));
+    const points =
+      sales && !pending
+        ? shown.businessTrend
+        : collectionTrend(shown, range, period).map(({ total, ...point }) => ({
+            ...point,
+            incoming: total,
+            outgoing: BigInt(0),
+          }));
     return monthly ? monthlyPoints(points, calendar) : points;
-  }, [report, range, period, sales, monthly, calendar]);
+  }, [shown, pending, range, period, sales, monthly, calendar]);
   const cashTrend = useMemo(() => {
     const points = report?.cashTrend ?? [];
     return monthly ? monthlyPoints(points, calendar) : points;
   }, [report, monthly, calendar]);
   const rows = useMemo(() => {
     const result: Row[] = [];
-    if (sales || !report || !data || isMetal(data.currency)) return result;
+    if (sales || pending || !report || isMetal(currency)) return result;
     for (const book of report.breakdown) {
       if (combined) result.push({ key: book.id, book });
       if (!combined || book.id === expanded) {
@@ -179,7 +229,10 @@ export function DashboardPage({
       }
     }
     return result;
-  }, [report, data, combined, expanded, sales]);
+  }, [report, pending, currency, combined, expanded, sales]);
+  // The page keeps its length while it waits, or a page that was scrolled a little
+  // would slide down under the finger.
+  const length = useRef(0);
   if (!enabled) return null;
   const content = () => {
     if (failed)
@@ -199,13 +252,13 @@ export function DashboardPage({
           }
         />
       );
-    if (!data || !report) return <LoadingSkeleton variant="dashboard" />;
-    const unit = data.currency;
+    if (pending && !around && !embedded) return <LoadingSkeleton variant="dashboard" />;
+    const unit = currency;
     const inActive = !combined && selected?.id === active;
     const bill = billBookCopy[locale];
     const cash = cashCopy[locale];
     const inventory = inventoryCopy[locale];
-    const { drawer, bills, stock, customers } = report;
+    const { drawer, bills, stock, customers } = shown;
     const cashIn = drawer.received + drawer.income + drawer.exchangeIn;
     const cashOut = drawer.spent + drawer.lent + drawer.exchangeOut;
     const ranking = customers[side];
@@ -219,27 +272,32 @@ export function DashboardPage({
       />
     );
     const metal = isMetal(unit);
-    const missing = report.missing || (combined && data.incomplete);
+    const missing = !!around?.missing;
+    const stale = !!around?.stale;
     // An unsynced shared account does not affect local sales. The balance
     // query already excludes those accounts from both totals and rankings.
-    const unknownReceipts = missing && !report.count;
+    const unknownReceipts = missing && !shown.count;
     const maxBalance = combined
-      ? report.breakdown.reduce(
+      ? shown.breakdown.reduce(
           (largest, book) => [book.collect, book.pay].reduce((a, b) => (a > b ? a : b), largest),
           BigInt(0),
         )
       : BigInt(0);
-    const summaryLabel = combined ? copy.all : selected?.name;
-    const showCurrencySelector = choices.length > 1;
-    const pendingSwitch = currency !== unit || (choices.length > 0 && !choices.includes(unit));
-    const { sale, income, purchase, expense } = report.transactions;
-    const { commission, profit } = report;
+    const target = scope && scope !== all ? scope : active;
+    const summaryLabel = combined
+      ? copy.all
+      : (selected?.name ?? around?.books.find((book) => book.id === target)?.name);
+    const currencies = around?.currencies ?? [];
+    const yearName = copy.yearName(localDigits(calendarDay(now, calendar).year));
+    const oneRow = width / fontScale >= sixAcross[locale];
+    const { sale, income, purchase, expense } = shown.transactions;
+    const { commission, profit } = shown;
     const moneyIn = sale + income + commission,
       moneyOut = purchase + expense;
     const hourly = period === "today" || period === "yesterday";
     const showPeriod = !metal || sales;
-    const hasActivity = sales ? moneyIn + moneyOut > 0 : report.count > 0;
-    const showTrend = hasActivity && (hourly ? !sales : trend.length > 1);
+    const hasActivity = sales ? moneyIn + moneyOut > 0 : shown.count > 0;
+    const showTrend = (hasActivity || pending) && (hourly ? !sales : trend.length > 1);
     const categories: { label: string; value: bigint; cost?: boolean }[] = sales
       ? [
           { label: copy.sales, value: sale },
@@ -253,12 +311,18 @@ export function DashboardPage({
       (max, item) => (item.value > max ? item.value : max),
       BigInt(0),
     );
+    const loading = {
+      accessible: true,
+      accessibilityRole: "progressbar",
+      accessibilityLabel: t("common.loading"),
+      accessibilityState: { busy: true },
+    } as const;
     const canCompare = combined && !missing && maxBalance > 0;
     const title = (
       <View style={[s.title, row]}>
         <Ionicons name="storefront-outline" size={18} color={colors.textDefault} />
         <Text style={[s.heading, dir]} numberOfLines={2}>
-          {summaryLabel && choices.length === 1 && choices[0] === unit
+          {summaryLabel && currencies.length === 1 && currencies[0] === unit
             ? amountLabelWithCurrency(summaryLabel, unit)
             : summaryLabel}
         </Text>
@@ -314,11 +378,11 @@ export function DashboardPage({
           ) : (
             <View style={s.flex}>{title}</View>
           )}
-          {showCurrencySelector ? (
+          {currencies.length > 1 ? (
             <CurrencySelector
               value={unit}
               compact
-              allowedCurrencies={choices}
+              allowedCurrencies={currencies}
               onChange={(code) => {
                 setCurrency(code);
                 setExpanded(null);
@@ -326,47 +390,49 @@ export function DashboardPage({
             />
           ) : null}
         </View>
-        {pendingSwitch ? (
-          <LoadingSkeleton variant="dashboard" />
+        {(missing || stale || refreshing) && (
+          <Text accessibilityLiveRegion="polite" style={[s.sub, dir, s.gap]}>
+            {missing ? copy.missing : refreshing ? copy.syncing : copy.stale}
+          </Text>
+        )}
+
+        {showPeriod && (
+          <View style={[s.periods, row]}>
+            {periods.map((key) => (
+              <Pressable
+                key={key}
+                accessibilityRole="button"
+                accessibilityLabel={key === "year" ? copy.year + ", " + yearName : undefined}
+                testID={"summary-" + key}
+                accessibilityState={{ selected: key === period }}
+                onPress={() => {
+                  lastPeriod[place] = key;
+                  setPeriod(key);
+                  setExpanded(null);
+                }}
+                style={[
+                  s.period,
+                  oneRow ? (key === "yesterday" || key === "month") && s.wide : s.third,
+                  key === period && primary.fill,
+                ]}
+              >
+                <Text
+                  style={[s.periodLabel, key === period && s.selectedLabel]}
+                  numberOfLines={2}
+                  adjustsFontSizeToFit
+                >
+                  {copy[key]}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
+        {!around ? (
+          <LoadingSkeleton variant="dashboard" style={s.skeleton} />
         ) : (
           <>
-            {(missing || data.stale || refreshing) && (
-              <Text accessibilityLiveRegion="polite" style={[s.sub, dir, s.gap]}>
-                {missing ? copy.missing : refreshing ? copy.syncing : copy.stale}
-              </Text>
-            )}
-
             {showPeriod && (
               <>
-                <View style={[s.periods, row]}>
-                  {periods.map((key) => (
-                    <Pressable
-                      key={key}
-                      accessibilityRole="button"
-                      testID={"summary-" + key}
-                      accessibilityState={{ selected: key === period }}
-                      onPress={() => {
-                        setPeriod(key);
-                        setExpanded(null);
-                      }}
-                      style={[
-                        s.period,
-                        (key === "yesterday" || key === "month") && s.wide,
-                        key === period && primary.fill,
-                        (large || compact) && s.largePeriod,
-                      ]}
-                    >
-                      <Text
-                        style={[s.periodLabel, key === period && s.selectedLabel]}
-                        numberOfLines={2}
-                        adjustsFontSizeToFit
-                      >
-                        {copy[key]}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-
                 <View style={[s.metrics, row]}>
                   {!metal && (
                     <Pressable
@@ -374,10 +440,14 @@ export function DashboardPage({
                       accessibilityLabel={
                         copy.received +
                         ", " +
-                        (unknownReceipts ? copy.missing : unit + " " + amount(report.total))
+                        (pending
+                          ? t("common.loading")
+                          : unknownReceipts
+                            ? copy.missing
+                            : unit + " " + amount(shown.total))
                       }
-                      disabled={!report.hasTransactionsAccess}
-                      accessibilityRole={report.hasTransactionsAccess ? "tab" : "text"}
+                      disabled={!access}
+                      accessibilityRole={access ? "tab" : "text"}
                       accessibilityState={{ selected: !sales }}
                       onPress={() => setBusiness(false)}
                       style={[s.metric, !sales && activeMetric]}
@@ -389,13 +459,16 @@ export function DashboardPage({
                         adjustsFontSizeToFit
                         numberOfLines={1}
                       >
-                        {unknownReceipts ? "—" : amount(report.total)}
+                        {pending ? "…" : unknownReceipts ? "—" : amount(shown.total)}
                       </Text>
                     </Pressable>
                   )}
-                  {report.hasTransactionsAccess && (
+                  {access && (
                     <Pressable
                       testID="summary-sales"
+                      accessibilityLabel={
+                        pending ? copy.business + ", " + t("common.loading") : undefined
+                      }
                       disabled={metal}
                       accessibilityRole={metal ? "text" : "tab"}
                       accessibilityState={{ selected: sales }}
@@ -404,7 +477,9 @@ export function DashboardPage({
                     >
                       <Text style={[s.section, dir, !sales && s.muted]}>{copy.business}</Text>
                       <View style={[s.line, row]}>
-                        <Text style={[s.sub, dir]}>{profit ? earned.profit : trans.net}</Text>
+                        <Text style={[s.sub, dir]}>
+                          {around.profit ? earned.profit : trans.net}
+                        </Text>
                         <Text
                           style={[
                             s.total,
@@ -417,37 +492,49 @@ export function DashboardPage({
                           adjustsFontSizeToFit
                           numberOfLines={1}
                         >
-                          {ltrIsolate(amount(profit ? profit.profit : moneyIn - moneyOut))}
+                          {pending
+                            ? "…"
+                            : ltrIsolate(amount(profit ? profit.profit : moneyIn - moneyOut))}
                         </Text>
                       </View>
                     </Pressable>
                   )}
                 </View>
-                {report.hasTransactionsAccess && report.partialTransactions && (
-                  <Text style={[s.sub, dir, s.gap]}>{copy.partial}</Text>
+                {around.partial && <Text style={[s.sub, dir, s.gap]}>{copy.partial}</Text>}
+                {period === "year" && (
+                  <Text style={[s.section, s.yearName, dir]} accessibilityRole="header">
+                    {yearName}
+                  </Text>
                 )}
-                {sales && report.review && (
+                <View {...(pending && loading)}>
+                  {sales && (hasActivity || pending) && (
+                    <FlowComparison
+                      name={unit}
+                      incoming={moneyIn}
+                      outgoing={moneyOut}
+                      inLabel={trans.moneyIn}
+                      outLabel={trans.moneyOut}
+                      incomplete={pending}
+                    />
+                  )}
+                  {sales && pending && <View style={s.shareBar} />}
+                  {showTrend && (
+                    <ActivityChart
+                      key={JSON.stringify([scope, unit, period, range.start, sales])}
+                      points={trend}
+                      hourly={hourly}
+                      unit={unit}
+                      calendar={calendar}
+                      paired={sales}
+                      monthly={monthly}
+                      year={period === "year"}
+                      waiting={pending}
+                    />
+                  )}
+                </View>
+                {/* Below the chart: a longer period can bring this line along. */}
+                {sales && around.review && (
                   <Text style={[s.sub, dir, s.gap]}>{trans.reviewHint}</Text>
-                )}
-                {sales && hasActivity && (
-                  <FlowComparison
-                    name={unit}
-                    incoming={moneyIn}
-                    outgoing={moneyOut}
-                    inLabel={trans.moneyIn}
-                    outLabel={trans.moneyOut}
-                  />
-                )}
-                {showTrend && (
-                  <ActivityChart
-                    key={JSON.stringify([scope, unit, period, range.start, sales])}
-                    points={trend}
-                    hourly={hourly}
-                    unit={unit}
-                    calendar={calendar}
-                    paired={sales}
-                    monthly={monthly}
-                  />
                 )}
                 {hasActivity && sales && (
                   <View style={s.categories}>
@@ -484,18 +571,18 @@ export function DashboardPage({
                     )}
                   </View>
                 )}
-                {!sales && report.unclassified > 0 && (
-                  <Excluded label={copy.unclassified} value={report.unclassified} />
+                {!sales && shown.unclassified > 0 && (
+                  <Excluded label={copy.unclassified} value={shown.unclassified} />
                 )}
-                {!sales && report.pending > 0 && (
-                  <Excluded label={copy.pending} value={report.pending} />
+                {!sales && shown.pending > 0 && (
+                  <Excluded label={copy.pending} value={shown.pending} />
                 )}
-                {!hasActivity && (
+                {!hasActivity && !pending && (
                   <Text style={[s.empty, dir]}>
                     {sales ? copy.noBusiness : unknownReceipts ? copy.noLocalPayments : copy.empty}
                   </Text>
                 )}
-                {sales && inActive && (
+                {sales && inActive && !pending && (
                   <Pressable
                     accessibilityRole="button"
                     style={[s.line, row, s.link]}
@@ -506,7 +593,7 @@ export function DashboardPage({
                     {actionIcon}
                   </Pressable>
                 )}
-                {report.hasTransactionsAccess && !metal && (
+                {shown.hasTransactionsAccess && !metal && (
                   <View style={s.panel} testID="summary-bills">
                     <Pressable
                       accessibilityRole={inActive ? "button" : "text"}
@@ -591,177 +678,179 @@ export function DashboardPage({
                 )}
               </>
             )}
-            <View style={s.panel}>
-              <View style={[s.line, row]}>
-                <Text style={[s.section, s.flex, dir]}>
-                  {missing ? copy.knownBalances : copy.balances}
-                </Text>
-                {canCompare && (
-                  <Pressable
-                    accessibilityRole="button"
-                    testID="summary-by-book"
-                    accessibilityState={{ expanded: byBook }}
-                    onPress={() => setByBook(!byBook)}
-                    style={[s.line, row]}
-                    hitSlop={10}
-                  >
-                    <Text style={[s.sub, dir]}>{copy.breakdown}</Text>
-                    <Ionicons
-                      name={byBook ? "chevron-up" : "chevron-down"}
-                      size={15}
-                      color={colors.textSubtle}
-                    />
-                  </Pressable>
-                )}
-              </View>
-              <FlowComparison
-                name={unit}
-                incoming={report.collect}
-                outgoing={report.pay}
-                inLabel={t("home.total.label.collect")}
-                outLabel={t("home.total.label.pay")}
-                testID="balance-chart"
-              />
-              {canCompare &&
-                byBook &&
-                report.breakdown.map((item) => (
-                  <View key={item.id} style={s.byBook}>
-                    <Text style={[s.label, dir]}>{item.name}</Text>
-                    {(["collect", "pay"] as const).map((side) => {
-                      const incoming = side === "collect";
-                      const color = incoming ? colors.collectStrong : colors.payStrong;
-                      const label = t(
-                        incoming ? "home.total.label.collect" : "home.total.label.pay",
-                      );
-                      const value = amount(item[side]);
-                      return (
-                        <View
-                          key={side}
-                          style={[s.line, row]}
-                          accessible
-                          accessibilityLabel={label + " " + value}
-                        >
-                          <Ionicons
-                            name={incoming ? "arrow-down" : "arrow-up"}
-                            size={15}
-                            color={color}
-                          />
-                          <View style={[s.track, row]}>
-                            <View
-                              style={[
-                                s.fill,
-                                {
-                                  width: percentage(item[side], maxBalance),
-                                  backgroundColor: color,
-                                },
-                              ]}
-                            />
-                          </View>
-                          <Text
-                            style={[s.barValue, { color }]}
-                            adjustsFontSizeToFit
-                            numberOfLines={1}
-                          >
-                            {ltrIsolate(value)}
-                          </Text>
-                        </View>
-                      );
-                    })}
-                  </View>
-                ))}
-
-              {ranked.length > 0 && (
-                <View style={s.ranking} testID="summary-top-customers">
-                  <View style={[s.line, row, s.wrap]}>
-                    <Text style={[s.label, s.flex, dir]}>{copy.topCustomers}</Text>
-                    <View style={[s.pill, row]}>
-                      {(["collect", "pay"] as const).map((key) => (
-                        <Pressable
-                          accessibilityRole="tab"
-                          accessibilityState={{
-                            selected: visibleSide === key,
-                            disabled: !customers[key].length,
-                          }}
-                          disabled={!customers[key].length}
-                          key={key}
-                          testID={"summary-top-" + key}
-                          style={[s.chip, visibleSide === key && primary.fill]}
-                          onPress={() => {
-                            setSide(key);
-                            setMore(false);
-                          }}
-                        >
-                          <Text style={[s.sub, visibleSide === key && s.selectedLabel]}>
-                            {key === "collect" ? copy.receivable : copy.payable}
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </View>
-                  </View>
-                  {ranked.slice(0, more ? 10 : 3).map((item) => {
-                    const share = Number((item.value * 1000n) / report[visibleSide]) / 10;
-                    const label = (share === 0 ? "<0.1" : String(share)) + "%";
-                    const actionable = canOpen(item.book);
-                    return (
-                      <Pressable
-                        key={item.book + item.id}
-                        style={[s.line, row, s.link]}
-                        accessibilityRole={actionable ? "button" : "text"}
-                        disabled={!actionable}
-                        testID={"summary-customer-" + item.book + "-" + item.id}
-                        onPress={() =>
-                          item.book === active
-                            ? router.push({
-                                pathname: "/person/[id]",
-                                params: { id: item.id, currency: unit },
-                              })
-                            : selectScope(item.book)
-                        }
-                      >
-                        <View style={s.flex}>
-                          <Text style={[s.label, dir]} numberOfLines={1}>
-                            {item.name}
-                          </Text>
-                          {combined && (
-                            <Text style={[s.sub, dir]} numberOfLines={1}>
-                              {item.bookName}
-                            </Text>
-                          )}
-                        </View>
-                        <Text style={s.sub}>{ltrIsolate(rtl ? faDigits(label) : label)}</Text>
-                        <Text
-                          style={[
-                            s.barValue,
-                            visibleSide === "collect" ? s.green : s.red,
-                            rtl && s.alignLeft,
-                          ]}
-                          numberOfLines={1}
-                          adjustsFontSizeToFit
-                        >
-                          {ltrIsolate(amount(item.value))}
-                        </Text>
-                        {actionable && actionIcon}
-                      </Pressable>
-                    );
-                  })}
-                  {ranked.length > 3 && (
+            {!pending && (
+              <View style={s.panel}>
+                <View style={[s.line, row]}>
+                  <Text style={[s.section, s.flex, dir]}>
+                    {missing ? copy.knownBalances : copy.balances}
+                  </Text>
+                  {canCompare && (
                     <Pressable
-                      style={[s.line, row, s.link]}
                       accessibilityRole="button"
-                      accessibilityState={{ expanded: more }}
-                      onPress={() => setMore(!more)}
+                      testID="summary-by-book"
+                      accessibilityState={{ expanded: byBook }}
+                      onPress={() => setByBook(!byBook)}
+                      style={[s.line, row]}
+                      hitSlop={10}
                     >
-                      <Text style={[s.sub, s.flex, dir]}>{more ? copy.less : copy.more}</Text>
+                      <Text style={[s.sub, dir]}>{copy.breakdown}</Text>
                       <Ionicons
-                        name={more ? "chevron-up" : "chevron-down"}
-                        size={16}
+                        name={byBook ? "chevron-up" : "chevron-down"}
+                        size={15}
                         color={colors.textSubtle}
                       />
                     </Pressable>
                   )}
                 </View>
-              )}
-            </View>
+                <FlowComparison
+                  name={unit}
+                  incoming={shown.collect}
+                  outgoing={shown.pay}
+                  inLabel={t("home.total.label.collect")}
+                  outLabel={t("home.total.label.pay")}
+                  testID="balance-chart"
+                />
+                {canCompare &&
+                  byBook &&
+                  shown.breakdown.map((item) => (
+                    <View key={item.id} style={s.byBook}>
+                      <Text style={[s.label, dir]}>{item.name}</Text>
+                      {(["collect", "pay"] as const).map((side) => {
+                        const incoming = side === "collect";
+                        const color = incoming ? colors.collectStrong : colors.payStrong;
+                        const label = t(
+                          incoming ? "home.total.label.collect" : "home.total.label.pay",
+                        );
+                        const value = amount(item[side]);
+                        return (
+                          <View
+                            key={side}
+                            style={[s.line, row]}
+                            accessible
+                            accessibilityLabel={label + " " + value}
+                          >
+                            <Ionicons
+                              name={incoming ? "arrow-down" : "arrow-up"}
+                              size={15}
+                              color={color}
+                            />
+                            <View style={[s.track, row]}>
+                              <View
+                                style={[
+                                  s.fill,
+                                  {
+                                    width: percentage(item[side], maxBalance),
+                                    backgroundColor: color,
+                                  },
+                                ]}
+                              />
+                            </View>
+                            <Text
+                              style={[s.barValue, { color }]}
+                              adjustsFontSizeToFit
+                              numberOfLines={1}
+                            >
+                              {ltrIsolate(value)}
+                            </Text>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  ))}
+
+                {ranked.length > 0 && (
+                  <View style={s.ranking} testID="summary-top-customers">
+                    <View style={[s.line, row, s.wrap]}>
+                      <Text style={[s.label, s.flex, dir]}>{copy.topCustomers}</Text>
+                      <View style={[s.pill, row]}>
+                        {(["collect", "pay"] as const).map((key) => (
+                          <Pressable
+                            accessibilityRole="tab"
+                            accessibilityState={{
+                              selected: visibleSide === key,
+                              disabled: !customers[key].length,
+                            }}
+                            disabled={!customers[key].length}
+                            key={key}
+                            testID={"summary-top-" + key}
+                            style={[s.chip, visibleSide === key && primary.fill]}
+                            onPress={() => {
+                              setSide(key);
+                              setMore(false);
+                            }}
+                          >
+                            <Text style={[s.sub, visibleSide === key && s.selectedLabel]}>
+                              {key === "collect" ? copy.receivable : copy.payable}
+                            </Text>
+                          </Pressable>
+                        ))}
+                      </View>
+                    </View>
+                    {ranked.slice(0, more ? 10 : 3).map((item) => {
+                      const share = Number((item.value * 1000n) / shown[visibleSide]) / 10;
+                      const label = (share === 0 ? "<0.1" : String(share)) + "%";
+                      const actionable = canOpen(item.book);
+                      return (
+                        <Pressable
+                          key={item.book + item.id}
+                          style={[s.line, row, s.link]}
+                          accessibilityRole={actionable ? "button" : "text"}
+                          disabled={!actionable}
+                          testID={"summary-customer-" + item.book + "-" + item.id}
+                          onPress={() =>
+                            item.book === active
+                              ? router.push({
+                                  pathname: "/person/[id]",
+                                  params: { id: item.id, currency: unit },
+                                })
+                              : selectScope(item.book)
+                          }
+                        >
+                          <View style={s.flex}>
+                            <Text style={[s.label, dir]} numberOfLines={1}>
+                              {item.name}
+                            </Text>
+                            {combined && (
+                              <Text style={[s.sub, dir]} numberOfLines={1}>
+                                {item.bookName}
+                              </Text>
+                            )}
+                          </View>
+                          <Text style={s.sub}>{ltrIsolate(rtl ? faDigits(label) : label)}</Text>
+                          <Text
+                            style={[
+                              s.barValue,
+                              visibleSide === "collect" ? s.green : s.red,
+                              rtl && s.alignLeft,
+                            ]}
+                            numberOfLines={1}
+                            adjustsFontSizeToFit
+                          >
+                            {ltrIsolate(amount(item.value))}
+                          </Text>
+                          {actionable && actionIcon}
+                        </Pressable>
+                      );
+                    })}
+                    {ranked.length > 3 && (
+                      <Pressable
+                        style={[s.line, row, s.link]}
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded: more }}
+                        onPress={() => setMore(!more)}
+                      >
+                        <Text style={[s.sub, s.flex, dir]}>{more ? copy.less : copy.more}</Text>
+                        <Ionicons
+                          name={more ? "chevron-up" : "chevron-down"}
+                          size={16}
+                          color={colors.textSubtle}
+                        />
+                      </Pressable>
+                    )}
+                  </View>
+                )}
+              </View>
+            )}
             {!!drawer.books && (
               <View style={s.panel} testID="summary-cash">
                 <View style={[s.line, row]}>
@@ -792,6 +881,7 @@ export function DashboardPage({
                     unit={unit}
                     calendar={calendar}
                     monthly={monthly}
+                    year={period === "year"}
                     cashFlow
                   />
                 )}
@@ -810,7 +900,7 @@ export function DashboardPage({
                       : cash.notCounted}
                   </Text>
                 </View>
-                {(drawer.review || report.review) && (
+                {(drawer.review || shown.review) && (
                   <Text style={[s.sub, dir]}>{cash.warning}</Text>
                 )}
                 <Pressable
@@ -829,11 +919,13 @@ export function DashboardPage({
                 </Pressable>
                 {showCash &&
                   (["received", "income", "exchangeIn", "spent", "lent", "exchangeOut"] as const)
-                    .filter((kind) =>
-                      (kind !== "exchangeIn" && kind !== "exchangeOut") || drawer[kind] > 0n,
+                    .filter(
+                      (kind) =>
+                        (kind !== "exchangeIn" && kind !== "exchangeOut") || drawer[kind] > 0n,
                     )
                     .map((kind) => {
-                      const incoming = kind === "income" || kind === "received" || kind === "exchangeIn";
+                      const incoming =
+                        kind === "income" || kind === "received" || kind === "exchangeIn";
                       return (
                         <View style={[s.line, row]} key={kind}>
                           <Text style={[s.sub, s.flex, dir]}>{cash[kind]}</Text>
@@ -849,7 +941,7 @@ export function DashboardPage({
               </View>
             )}
             {gold.active &&
-              report.hasTransactionsAccess &&
+              shown.hasTransactionsAccess &&
               !metal &&
               (stock.out + stock.available > 0 || stock.soldLines > 0) && (
                 <View style={s.panel} testID="summary-inventory">
@@ -953,7 +1045,7 @@ export function DashboardPage({
                       {combined ? copy.breakdown : copy.payments}
                     </Text>
                     <Text style={[s.sub, dir]}>
-                      {unknownReceipts ? "—" : copy.count(report.count)}
+                      {unknownReceipts ? "—" : copy.count(shown.count)}
                     </Text>
                   </View>
                 )}
@@ -967,13 +1059,17 @@ export function DashboardPage({
       <>
         <FlatList
           {...dockScroll}
-          data={pendingSwitch ? [] : rows}
+          data={rows}
           keyExtractor={(item) => item.key}
           ListHeaderComponent={listHeader}
           contentContainerStyle={[
             s.body,
             embedded && { paddingBottom: space.xxxl + bottomClearance },
+            pending && { minHeight: Math.min(length.current, 2 * height) },
           ]}
+          onContentSizeChange={(_, size) => {
+            length.current = size;
+          }}
           scrollIndicatorInsets={embedded ? { bottom: bottomClearance } : undefined}
           onRefresh={refresh}
           refreshing={refreshing}
@@ -1029,9 +1125,9 @@ export function DashboardPage({
             isRTL={rtl}
             options={[
               { key: all, label: copy.all, hint: gold.active ? undefined : copy.gold },
-              ...data.choices.map((book) => ({ key: book.id, label: book.name })),
+              ...(around?.books ?? []).map((book) => ({ key: book.id, label: book.name })),
             ]}
-            selected={selected?.id ?? all}
+            selected={combined || !target ? all : target}
             onSelect={selectScope}
             onDismiss={() => setPicker(false)}
           />
@@ -1062,7 +1158,6 @@ function percentage(value: bigint, max: bigint) {
   return ((Number(value) / Number(max)) * 100 + "%") as `${number}%`;
 }
 
-type Point = { start: number; incoming: bigint; outgoing: bigint };
 const barHeight = 100;
 
 function ActivityChart({
@@ -1072,7 +1167,9 @@ function ActivityChart({
   calendar,
   paired,
   monthly = false,
+  year = false,
   cashFlow = false,
+  waiting = false,
 }: {
   points: Point[];
   hourly: boolean;
@@ -1080,8 +1177,13 @@ function ActivityChart({
   calendar: Calendar;
   paired: boolean;
   monthly?: boolean;
+  /** The year stands above the chart, so its months go without it. */
+  year?: boolean;
   cashFlow?: boolean;
+  /** The figures are still being read: only the axis, in its final place. */
+  waiting?: boolean;
 }) {
+  const { width, fontScale } = useWindowDimensions();
   const rtl = useIsRTL();
   const dir = textDir(rtl);
   const row = rowDir(rtl);
@@ -1091,21 +1193,50 @@ function ActivityChart({
   const peak = points.reduce((max, point) => (high(point) > high(max) ? point : max));
   const max = high(peak);
   const selected = points[index ?? -1] ?? peak;
+  // "20 Rabi al-Awwal 1448": a name can have several words.
+  const month = (start: number, end?: number) =>
+    formatCalendarDate(start, getLocale(), calendar).split(" ").slice(1, end).join(" ");
   const interval = (start: number) => {
-    if (monthly)
-      return formatCalendarDate(start, getLocale(), calendar).split(" ").slice(1).join(" ");
+    if (monthly) return month(start, year ? -1 : undefined);
     if (!hourly) return formatDate(start);
     const end = new Date(start);
     end.setHours(end.getHours() + 4);
     return formatTime(start) + " – " + formatTime(end.getTime());
   };
   const tick = (start: number) => {
+    if (monthly) return month(start, -1);
     const n = hourly
       ? String(new Date(start).getHours()).padStart(2, "0")
-      : String(monthly ? calendarDay(start, calendar).month : calendarDay(start, calendar).day);
+      : String(calendarDay(start, calendar).day);
     return rtl ? faDigits(n) : n;
   };
-  const stride = Math.ceil(points.length / 8);
+  // A month has its name under it where all names fit, otherwise every second or
+  // third one, always counted from the first.
+  const room = width - 2 * space.lg;
+  const slot = room / points.length;
+  const stride = !monthly
+    ? Math.ceil(points.length / 8)
+    : ([1, 2].find((step) =>
+        points.every(
+          ({ start }, i) =>
+            i % step > 0 || tick(start).length * 6.4 * Math.min(fontScale, 1.3) + 8 <= slot * step,
+        ),
+      ) ?? 3);
+  const figures = (point: Point) => [
+    (paired ? "↓ " : unit + " ") + amount(point.incoming),
+    ...(paired ? ["↑ " + amount(point.outgoing)] : []),
+  ];
+  // Large sums get a line of their own. The largest one decides for all, so the bars
+  // stay where they are when another one is tapped. Months are read slowly: their
+  // line is settled before the figures are known, and a larger sum becomes smaller.
+  const longest = monthly
+    ? paired
+      ? 30
+      : 17
+    : Math.max(...points.map((point) => figures(point).join("").length));
+  const title = Math.max(...points.map(({ start }) => interval(start).length));
+  const ownLine = (title * 6.6 + longest * 7.8) * fontScale + 24 > room;
+  const shrinks = monthly && !ownLine;
   const column = (value: bigint, color: string, active: boolean) => (
     <View
       style={[
@@ -1123,17 +1254,26 @@ function ActivityChart({
       style={s.chart}
       testID={cashFlow ? "cash-chart" : paired ? "sales-chart" : "collections-chart"}
     >
-      <View style={[s.line, row, s.selection, paired && s.pairedSelection]}>
-        <Text style={[s.sub, dir]}>{interval(selected.start)}</Text>
-        <View style={[s.line, row, s.readout]}>
-          <Text style={[s.smallValue, s.green]}>
-            {ltrIsolate((paired ? "↓ " : unit + " ") + amount(selected.incoming))}
-          </Text>
-          {paired && (
-            <Text style={[s.smallValue, s.red]}>
-              {ltrIsolate("↑ " + amount(selected.outgoing))}
+      <View
+        style={[s.line, row, s.selection, shrinks && s.oneLine, paired && s.pairedSelection]}
+      >
+        <Text style={[s.sub, dir]}>{waiting ? "…" : interval(selected.start)}</Text>
+        <View style={[s.line, row, s.readout, shrinks && s.oneLine, ownLine && s.ownLine]}>
+          {(waiting ? [" "] : figures(selected)).map((figure, i) => (
+            <Text
+              key={i}
+              style={[
+                s.smallValue,
+                i ? s.red : s.green,
+                shrinks && s.shrink,
+                ownLine && [s.flex, dir],
+              ]}
+              numberOfLines={shrinks || ownLine ? 1 : undefined}
+              adjustsFontSizeToFit={shrinks || ownLine}
+            >
+              {ltrIsolate(figure)}
             </Text>
-          )}
+          ))}
         </View>
       </View>
       <View style={[s.bars, row]}>
@@ -1141,7 +1281,38 @@ function ActivityChart({
           <View key={step} style={[s.grid, { top: step * barHeight }]} />
         ))}
         {points.map((point, i) => {
-          const active = point === selected;
+          const active = !waiting && point === selected;
+          // The first name must not reach over the edge of the screen.
+          const wide = i ? slot * stride : Math.min(slot * stride, slot + 2 * space.md);
+          const name = i % stride === 0 && (
+            <Text
+              style={[
+                s.tick,
+                monthly && { width: wide, maxWidth: wide },
+                active && s.ink,
+                point.future && s.future,
+              ]}
+              maxFontSizeMultiplier={1.3}
+              numberOfLines={1}
+              adjustsFontSizeToFit={monthly}
+            >
+              {tick(point.start)}
+            </Text>
+          );
+          // A month that hasn't come yet is an empty place with a pale name. A month
+          // without sales has its flat line.
+          if (point.future || waiting)
+            return (
+              <View
+                key={point.start}
+                testID={"summary-empty-" + i}
+                style={s.barSlot}
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+              >
+                {name}
+              </View>
+            );
           const label =
             interval(point.start) +
             ", " +
@@ -1164,15 +1335,7 @@ function ActivityChart({
                 {column(point.incoming, colors.collectStrong, active)}
                 {paired && column(point.outgoing, colors.payStrong, active)}
               </View>
-              {i % stride === 0 && (
-                <Text
-                  style={[s.tick, active && s.ink]}
-                  maxFontSizeMultiplier={1.3}
-                  numberOfLines={1}
-                >
-                  {tick(point.start)}
-                </Text>
-              )}
+              {name}
             </Pressable>
           );
         })}
@@ -1224,7 +1387,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 2,
   },
   wide: { flexGrow: 1.35 },
-  largePeriod: { flexBasis: "33%", flexGrow: 1 },
+  third: { flexBasis: "33%", flexGrow: 1 },
   periodLabel: { ...typography.bodySm, textAlign: "center", color: colors.textSubtle },
   selectedLabel: { color: colors.textInverted },
   line: { alignItems: "center", gap: 6 },
@@ -1254,7 +1417,11 @@ const s = StyleSheet.create({
   costs: { backgroundColor: colors.bgMuted, borderRadius: 12, padding: space.sm, gap: space.xs },
   intrinsic: { width: "auto" },
   byBook: { marginTop: space.sm, gap: space.xs },
-  metrics: { marginBottom: space.md },
+  metrics: { marginBottom: space.md, gap: space.sm },
+  yearName: { marginBottom: space.sm },
+  // The bar with the shares of both sides, before there are any.
+  shareBar: { height: 14 },
+  skeleton: { marginHorizontal: -space.lg },
   metric: {
     flex: 1,
     minWidth: 0,
@@ -1271,6 +1438,8 @@ const s = StyleSheet.create({
   selection: { justifyContent: "space-between", flexWrap: "wrap", rowGap: space.xs },
   pairedSelection: { marginTop: space.md },
   readout: { flexWrap: "wrap", columnGap: space.md },
+  oneLine: { flexShrink: 1, flexWrap: "nowrap" },
+  ownLine: { width: "100%", flexWrap: "nowrap" },
   smallValue: { ...typography.numMeta },
   bars: { height: barHeight + 30 },
   grid: {
@@ -1299,8 +1468,9 @@ const s = StyleSheet.create({
     position: "absolute",
     top: barHeight + space.xs,
   },
+  future: { opacity: 0.5 },
   categories: { marginTop: space.sm, gap: 10 },
-  category: { ...typography.bodySm, width: "29%", color: colors.textDefault },
+  category: { ...typography.bodySm, width: "33%", color: colors.textDefault },
   track: { flex: 1, height: 6, backgroundColor: colors.bgMuted, borderRadius: 4 },
   fill: { borderRadius: 4 },
   barValue: { width: "34%", ...typography.numRow, textAlign: "right", color: colors.textEmphasis },

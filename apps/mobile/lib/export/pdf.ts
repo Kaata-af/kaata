@@ -18,6 +18,8 @@ import { Platform } from "react-native";
 import { Vazirmatn_400Regular, Vazirmatn_700Bold } from "@expo-google-fonts/vazirmatn";
 import { colors } from "../colors";
 import type { BillPaperSize } from "../bill-book";
+import { getCurrencyNameForLocale, getCurrencyUnitForLocale } from "../currency-catalog";
+import { METAL_MARK_LINE, metalMarkColors, metalMarks, metalOf } from "../metal-weight";
 import { IS_EXPO_GO } from "../expo-go";
 import { formatAmount } from "../format";
 import { tExtraIn } from "../mobile-copy";
@@ -103,6 +105,20 @@ function num(inner: string): string {
  *  reorder the words around it. */
 function isolated(text: string): string {
   return `<span style="unicode-bidi:isolate" dir="auto">${esc(text)}</span>`;
+}
+
+/** What stands after an amount, in the document's language: AFN, or mg gold. */
+function unitOf(doc: { currencyCode: string; locale: LocaleCode }): string {
+  return getCurrencyUnitForLocale(doc.currencyCode, doc.locale);
+}
+
+/** The head of a document has room for a metal's stamp and its whole name. */
+function currencyTitle(code: string, locale: LocaleCode): string {
+  const metal = metalOf(code);
+  if (!metal) return num(esc(code));
+  const { tile, word } = metalMarks[metal];
+  const { fill, line, ink } = metalMarkColors[metal];
+  return `<svg width="16" height="16" viewBox="0 0 24 24" style="vertical-align:-4px" aria-hidden="true"><path d="${tile}" fill="${fill}" stroke="${line}" stroke-width="${METAL_MARK_LINE}" stroke-linejoin="round"/><path d="${word}" fill="${ink}"/></svg> ${isolated(getCurrencyNameForLocale(code, locale))}`;
 }
 
 /** Names retain their own script direction inside a translated sentence. */
@@ -692,7 +708,7 @@ function archivedPeriodHtml(
 <td class="idx n">${num(String(++index))}</td>
 <td class="muted" dir="auto">${esc(formatSettlementDate(entry.created_at, locale, calendar))}</td>
 <td class="c"><span class="type ${cls}" dir="auto">${esc(tIn(locale, gave ? "export.col.gave" : "export.col.received"))}</span><span class="recordStatus" dir="auto">${esc(recordStatus(entry.tab, locale))}</span></td>
-<td class="n amount ${cls}${isExcludedRecord(entry) ? " excluded" : ""}">${num(`${formatAmount(entry.amount_afn)} ${esc(period.link.currency)}`)}</td>
+<td class="n amount ${cls}${isExcludedRecord(entry) ? " excluded" : ""}">${num(`${formatAmount(entry.amount_afn)} ${esc(getCurrencyUnitForLocale(period.link.currency, locale))}`)}</td>
 <td class="n bal">${num(fmtSigned(row.balanceAfter))}</td>
 <td class="note" dir="auto">${esc(noteFor(entry.note, entry.tab?.kind, locale) ?? "")}</td>
 </tr>${recordDetailHtml(entry, locale)}`;
@@ -700,7 +716,7 @@ function archivedPeriodHtml(
     .join("");
   return `<section class="section">
 <h2 class="sectionTitle" dir="auto">${esc(tIn(locale, "export.record.archiveTitle"))} — ${esc(formatSettlementDate(period.link.linked_at, locale, calendar))}</h2>
-<p class="recordNotes metaLine"><span dir="auto">${esc(period.link.my_label)}</span><span class="sep">·</span><span dir="auto">${esc(period.link.other_label)}</span><span class="sep">·</span><span dir="ltr">${esc(period.link.currency)}</span></p>
+<p class="recordNotes metaLine"><span dir="auto">${esc(period.link.my_label)}</span><span class="sep">·</span><span dir="auto">${esc(period.link.other_label)}</span><span class="sep">·</span><span dir="ltr">${esc(getCurrencyUnitForLocale(period.link.currency, locale))}</span></p>
 <p class="recordNotes" dir="auto">${esc(tIn(locale, "export.record.archiveExplanation"))}</p>
 ${period.link.closed_reason === "account_deleted" ? `<p class="recordNotes" dir="auto">${esc(tIn(locale, "export.record.closedDeleted"))}</p>` : ""}
 <table><thead><tr>
@@ -712,7 +728,8 @@ ${period.link.closed_reason === "account_deleted" ? `<p class="recordNotes" dir=
 
 function preLinkHistoryHtml(st: PersonStatement): string {
   if (!st.preLinkRows?.length) return "";
-  const { locale, calendar, currencyCode } = st;
+  const { locale, calendar } = st;
+  const unit = unitOf(st);
   let index = 0;
   const rows = st.preLinkRows
     .map((row) => {
@@ -724,14 +741,14 @@ function preLinkHistoryHtml(st: PersonStatement): string {
 <td class="idx n">${num(String(++index))}</td>
 <td class="muted" dir="auto">${esc(formatSettlementDate(entry.created_at, locale, calendar))}</td>
 <td class="c"><span class="type ${cls}" dir="auto">${esc(tIn(locale, gave ? "export.col.gave" : "export.col.received"))}</span></td>
-<td class="n amount ${cls}">${num(`${formatAmount(entry.amount_afn)} ${esc(currencyCode)}`)}</td>
+<td class="n amount ${cls}">${num(`${formatAmount(entry.amount_afn)} ${esc(unit)}`)}</td>
 <td class="n bal">${num(fmtSigned(row.balanceAfter))}</td>
 <td class="note" dir="auto">${esc(noteFor(entry.note, undefined, locale) ?? "")}</td>
 </tr>`;
     })
     .join("");
   return `<section class="section">
-<h2 class="sectionTitle" dir="auto">${esc(tIn(locale, "export.preLinkHistory.title"))} — ${esc(currencyCode)}</h2>
+<h2 class="sectionTitle" dir="auto">${esc(tIn(locale, "export.preLinkHistory.title"))} — ${esc(unit)}</h2>
 <p class="recordNotes" dir="auto">${esc(tIn(locale, "export.preLinkHistory.note"))}</p>
 <table><thead><tr>
 <th class="n">${esc(tIn(locale, "export.col.num"))}</th><th>${esc(tIn(locale, "export.col.date"))}</th>
@@ -764,7 +781,7 @@ function periodLabel(doc: DocumentContext): string {
 function documentMeta(doc: DocumentContext, currency: string): string[] {
   return [
     `${esc(pdfCopy(doc.locale, "period"))}: ${isolated(periodLabel(doc))}`,
-    `${esc(pdfCopy(doc.locale, "currency"))}: ${num(esc(currency))}`,
+    `${esc(pdfCopy(doc.locale, "currency"))}: ${currencyTitle(currency, doc.locale)}`,
     isolated(
       tIn(doc.locale, "export.doc.generated", {
         date: formatSettlementDate(doc.generatedAtMs, doc.locale, doc.calendar),
@@ -837,7 +854,7 @@ function compactStatementBody(st: PersonStatement): string {
       const description = noteFor(e.note, e.tab?.kind, locale) || "—";
       const counts = countsTowardBalance(e);
       const status = e.tab
-        ? `<span class="status" dir="auto">${esc(recordStatus(e.tab, locale))}${!counts ? ` · ${isolated(tIn(locale, e.type === "debt" ? "export.col.gave" : "export.col.received"))} ${num(`${formatAmount(e.amount_afn)} ${esc(st.currencyCode)}`)}` : ""}</span>`
+        ? `<span class="status" dir="auto">${esc(recordStatus(e.tab, locale))}${!counts ? ` · ${isolated(tIn(locale, e.type === "debt" ? "export.col.gave" : "export.col.received"))} ${num(`${formatAmount(e.amount_afn)} ${esc(unitOf(st))}`)}` : ""}</span>`
         : "";
       const amount = num(formatAmount(e.amount_afn));
       const cls = isExcludedRecord(e) ? " excluded" : "";
@@ -850,11 +867,11 @@ function compactStatementBody(st: PersonStatement): string {
 </tr>`;
     })
     .join("");
-  const context = `${isolated(shop)} · ${isolated(st.person.name)} · ${num(esc(st.currencyCode))}`;
+  const context = `${isolated(shop)} · ${isolated(st.person.name)} · ${num(esc(unitOf(st)))}`;
   return `${masthead({ brand: shop, docTitle: tIn(locale, "export.doc.statementTitle"), meta: documentMeta(st, st.currencyCode) })}
 <div class="summaryTop">
 <div class="customerInfo"><div class="subtle" dir="auto">${esc(pdfCopy(locale, "customer"))}</div><div class="customerName" dir="auto">${esc(st.person.name)}</div>${st.person.phone ? `<div class="subtle">${num(esc(st.person.phone))}</div>` : ""}${st.exportOptions?.includeNotes && st.personDescription ? `<div class="reportDescription" dir="auto">${esc(st.personDescription)}</div>` : ""}</div>
-<div class="closing"><div class="subtle" dir="auto">${esc(pdfCopy(locale, "closing"))}</div><div class="closingValue">${num(`${formatAmount(st.balance)} ${esc(st.currencyCode)}`)}</div><div class="balanceDirection" dir="${locale === "en" ? "ltr" : "rtl"}">${direction}</div></div>
+<div class="closing"><div class="subtle" dir="auto">${esc(pdfCopy(locale, "closing"))}</div><div class="closingValue">${num(`${formatAmount(st.balance)} ${esc(unitOf(st))}`)}</div><div class="balanceDirection" dir="${locale === "en" ? "ltr" : "rtl"}">${direction}</div></div>
 </div>
 <div class="facts">${fact(pdfCopy(locale, "opening"), num(fmtSigned(st.openingBalance ?? 0)))}${fact(tIn(locale, "export.doc.totalGave"), num(formatAmount(totals.gave)))}${fact(tIn(locale, "export.doc.totalReceived"), num(formatAmount(totals.received)))}</div>
 <p class="subtle" dir="${locale === "en" ? "ltr" : "rtl"}">${pdfSentence(locale, "perspective", { shop })}</p>
@@ -870,6 +887,7 @@ ${internalNotesHtml(st.notes, st)}`;
 
 function compactReportBody(report: VaultReport): string {
   const { locale, calendar, currencyCode } = report;
+  const unit = unitOf(report);
   const asOf = formatSettlementDate(
     (report.exportOptions?.period?.endMs ?? report.generatedAtMs + 1) - 1,
     locale,
@@ -887,10 +905,10 @@ function compactReportBody(report: VaultReport): string {
     .join("");
   return `${masthead({ brand: report.vaultName, docTitle: tIn(locale, "export.doc.summaryTitle"), meta: documentMeta(report, currencyCode) })}
 <section class="section"><h2 class="sectionTitle" dir="auto">${esc(pdfCopy(locale, "asOf", { date: asOf }))}</h2>
-<div class="facts">${fact(pdfCopy(locale, "collect"), num(`${formatAmount(report.totals.collect)} ${esc(currencyCode)}`))}${fact(pdfCopy(locale, "pay"), num(`${formatAmount(report.totals.pay)} ${esc(currencyCode)}`))}${fact(tIn(locale, "export.doc.net"), num(`${fmtSigned(report.totals.net)} ${esc(currencyCode)}`))}</div>
+<div class="facts">${fact(pdfCopy(locale, "collect"), num(`${formatAmount(report.totals.collect)} ${esc(unit)}`))}${fact(pdfCopy(locale, "pay"), num(`${formatAmount(report.totals.pay)} ${esc(unit)}`))}${fact(tIn(locale, "export.doc.net"), num(`${fmtSigned(report.totals.net)} ${esc(unit)}`))}</div>
 ${report.exportOptions?.period && report.periodTotals ? `<p class="subtle" dir="auto">${esc(pdfCopy(locale, "periodFlows"))}: ${isolated(tIn(locale, "export.col.gave"))} ${num(formatAmount(report.periodTotals.gave))} · ${isolated(tIn(locale, "export.col.received"))} ${num(formatAmount(report.periodTotals.received))}</p>` : ""}
 <table class="ledger"><colgroup><col style="width:44%"><col style="width:20%"><col style="width:18%"><col style="width:18%"></colgroup>
-<thead><tr class="identity"><th colspan="4">${isolated(report.vaultName)} · ${num(esc(currencyCode))}</th></tr><tr><th>${esc(tIn(locale, "export.col.person"))}</th><th>${esc(tIn(locale, "export.col.lastActivity"))}</th><th class="n">${esc(pdfCopy(locale, "collect"))}</th><th class="n">${esc(pdfCopy(locale, "pay"))}</th></tr></thead>
+<thead><tr class="identity"><th colspan="4">${isolated(report.vaultName)} · ${num(esc(unit))}</th></tr><tr><th>${esc(tIn(locale, "export.col.person"))}</th><th>${esc(tIn(locale, "export.col.lastActivity"))}</th><th class="n">${esc(pdfCopy(locale, "collect"))}</th><th class="n">${esc(pdfCopy(locale, "pay"))}</th></tr></thead>
 <tbody>${rows || `<tr><td colspan="4" class="empty" dir="auto">${esc(tIn(locale, "export.doc.empty"))}</td></tr>`}</tbody></table></section>
 ${internalNotesHtml(report.notes, report, true)}`;
 }
@@ -1038,7 +1056,7 @@ ${card({ tone: "flat", label: tIn(locale, "export.doc.balance"), value: `${fmtSi
 <div class="content">
 <section class="party">${partyRows.join("")}</section>
 <section class="section">
-<h2 class="sectionTitle" dir="auto">${esc(tIn(locale, "export.doc.summarySection"))} — ${esc(st.currencyCode)}</h2>
+<h2 class="sectionTitle" dir="auto">${esc(tIn(locale, "export.doc.summarySection"))} — ${esc(unitOf(st))}</h2>
 ${summaryHtml}
 </section>
 <section class="section">
@@ -1089,7 +1107,8 @@ export async function renderPersonCurrenciesPdf(
 }
 
 function reportJournalHtml(report: VaultReport): string {
-  const { locale, calendar, currencyCode } = report;
+  const { locale, calendar } = report;
+  const unit = unitOf(report);
   return report.people
     .map((person) => {
       const entries = report.journal.filter((entry) => entry.person_id === person.id);
@@ -1098,14 +1117,14 @@ function reportJournalHtml(report: VaultReport): string {
         .map((entry) => {
           const counts = countsTowardBalance(entry);
           const status = entry.tab
-            ? `<span class="status" dir="auto">${esc(recordStatus(entry.tab, locale))}${!counts ? ` · ${isolated(tIn(locale, entry.type === "debt" ? "export.col.gave" : "export.col.received"))} ${num(`${formatAmount(entry.amount_afn)} ${esc(currencyCode)}`)}` : ""}</span>`
+            ? `<span class="status" dir="auto">${esc(recordStatus(entry.tab, locale))}${!counts ? ` · ${isolated(tIn(locale, entry.type === "debt" ? "export.col.gave" : "export.col.received"))} ${num(`${formatAmount(entry.amount_afn)} ${esc(unit)}`)}` : ""}</span>`
             : "";
           return `<tr><td class="date" dir="auto">${esc(formatSettlementDate(entry.created_at, locale, calendar))}</td><td class="description" dir="auto">${esc(noteFor(entry.note, entry.tab?.kind, locale) || "—")}${status}</td><td class="n">${counts && entry.type === "debt" ? num(formatAmount(entry.amount_afn)) : "—"}</td><td class="n">${counts && entry.type === "payment" ? num(formatAmount(entry.amount_afn)) : "—"}</td><td class="n">${num(fmtSigned(entry.balanceAfter))}</td></tr>`;
         })
         .join("");
       return `<section class="section"><h2 class="sectionTitle" dir="auto">${esc(person.name)} — ${esc(pdfCopy(locale, "journal"))}</h2>
 <table class="ledger"><colgroup><col style="width:17%"><col style="width:35%"><col style="width:16%"><col style="width:16%"><col style="width:16%"></colgroup>
-<thead><tr class="identity"><th colspan="5">${isolated(report.vaultName)} · ${isolated(person.name)} · ${num(esc(currencyCode))}</th></tr><tr><th>${esc(tIn(locale, "export.col.date"))}</th><th>${esc(pdfCopy(locale, "description"))}</th><th class="n">${esc(tIn(locale, "export.col.gave"))}</th><th class="n">${esc(tIn(locale, "export.col.received"))}</th><th class="n">${esc(tIn(locale, "export.col.balance"))}</th></tr></thead>
+<thead><tr class="identity"><th colspan="5">${isolated(report.vaultName)} · ${isolated(person.name)} · ${num(esc(unit))}</th></tr><tr><th>${esc(tIn(locale, "export.col.date"))}</th><th>${esc(pdfCopy(locale, "description"))}</th><th class="n">${esc(tIn(locale, "export.col.gave"))}</th><th class="n">${esc(tIn(locale, "export.col.received"))}</th><th class="n">${esc(tIn(locale, "export.col.balance"))}</th></tr></thead>
 <tbody><tr class="balanceRow"><td colspan="4" dir="auto">${esc(pdfCopy(locale, "opening"))}</td><td class="n">${num(fmtSigned(person.openingBalance ?? 0))}</td></tr>${rows}<tr class="balanceRow"><td colspan="4" dir="auto">${esc(pdfCopy(locale, "closing"))}</td><td class="n">${num(fmtSigned(person.balance))}</td></tr></tbody></table>
 ${
   entries.some((entry) => entry.tab)
@@ -1223,7 +1242,7 @@ ${card({ tone: "flat", label: tIn(locale, "export.doc.net"), value: `${fmtSigned
 <div class="content">
 ${partyRows.length ? `<section class="party">${partyRows.join("")}</section>` : ""}
 <section class="section">
-<h2 class="sectionTitle" dir="auto">${esc(tIn(locale, "export.doc.summarySection"))} — ${esc(report.currencyCode)}</h2>
+<h2 class="sectionTitle" dir="auto">${esc(tIn(locale, "export.doc.summarySection"))} — ${esc(unitOf(report))}</h2>
 ${summaryHtml}
 </section>
 <section class="section">

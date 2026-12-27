@@ -7,6 +7,7 @@ import type {
 } from "./data";
 import { addAmounts } from "../money";
 import type { Entry } from "../types";
+import { entryRecordedAt } from "../entry-date";
 import { balanceContribution, countsTowardBalance, recordTotals } from "./shared-record";
 
 export class ExportScopeError extends Error {
@@ -87,6 +88,45 @@ function scopedNotes(
     : undefined;
 }
 
+function byBusinessDate(
+  a: Pick<Entry, "id" | "created_at" | "recorded_at_ms">,
+  b: Pick<Entry, "id" | "created_at" | "recorded_at_ms">,
+): number {
+  return a.created_at - b.created_at || entryRecordedAt(a) - entryRecordedAt(b) ||
+    a.id.localeCompare(b.id);
+}
+
+type StatementEntry = Extract<StatementRow, { kind: "entry" }>;
+
+function orderStatementRows(source: readonly StatementRow[], options: NormalizedExportOptions) {
+  const ordered: StatementRow[] = [];
+  if (!options.period && options.detail === "detailed") {
+    // Detailed history retains which records a clearance actually covered.
+    // Business dates only order entries inside their original chapter.
+    const chapter: StatementEntry[] = [];
+    const appendChapter = () => {
+      for (const row of chapter.sort((a, b) => byBusinessDate(a.entry, b.entry))) ordered.push(row);
+      chapter.length = 0;
+    };
+    for (const row of source) {
+      if (row.kind === "entry") chapter.push(row);
+      else {
+        appendChapter();
+        ordered.push(row);
+      }
+    }
+    appendChapter();
+    return ordered;
+  }
+  const chronological = options.period ? source.filter((row) => row.kind === "entry") : [...source];
+  return chronological.sort((a, b) => {
+    if (a.kind === "entry" && b.kind === "entry") return byBusinessDate(a.entry, b.entry);
+    const dateA = a.kind === "entry" ? a.entry.created_at : a.ms;
+    const dateB = b.kind === "entry" ? b.entry.created_at : b.ms;
+    return dateA - dateB || Number(a.kind === "settled") - Number(b.kind === "settled");
+  });
+}
+
 function projectRows(source: readonly StatementRow[], options: NormalizedExportOptions) {
   let openingBalance = 0;
   for (const row of source)
@@ -99,13 +139,14 @@ function projectRows(source: readonly StatementRow[], options: NormalizedExportO
   let balance = openingBalance;
   const periodTotals: ExportPeriodTotals = { gave: 0, received: 0 };
   const rows: StatementRow[] = [];
-  for (const row of source) {
+  for (const row of orderStatementRows(source, options)) {
     if (row.kind === "settled") {
       // A date selection can cut across an immutable chapter (including a
       // backdated tally). Its partial running balance is not a clearance.
       // Full history retains the actual boundaries; selected periods show
       // transactions and the correctly computed opening/closing balances.
-      if (!options.period) rows.push({ ...row, balanceAfter: balance });
+      if (!options.period)
+        rows.push({ ...row, balanceAfter: options.detail === "detailed" ? balance : row.balanceAfter });
       continue;
     }
     if (!within(row.entry.created_at, options)) continue;
@@ -119,7 +160,7 @@ function projectRows(source: readonly StatementRow[], options: NormalizedExportO
   return { rows, openingBalance, balance, periodTotals };
 }
 
-/** Pure projection: source receipts and their immutable order are never changed. */
+/** Order the displayed statement and recompute its balances from exact contributions. */
 export function scopePersonStatement(
   source: PersonStatement,
   input: ExportOptions = {},
@@ -226,6 +267,7 @@ export function scopeVaultReport(source: VaultReport, input: ExportOptions = {})
   const running = new Map(openingByPerson);
   const journal = source.journal
     .filter((row) => within(row.created_at, options))
+    .sort(byBusinessDate)
     .map((row) => {
       const balanceAfter = addAmounts(running.get(row.person_id) ?? 0, balanceContribution(row));
       running.set(row.person_id, balanceAfter);

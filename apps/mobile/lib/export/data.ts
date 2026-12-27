@@ -16,7 +16,8 @@ import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
 import { SAVE_FILE_ERR, saveFileToPhone } from "kaata-save-file";
 import { getEffectiveCalendar, type Calendar } from "../calendar";
-import { getCurrencySymbol } from "../currency";
+import { getCurrencySign, getCurrencyUnitForLocale } from "../currency-catalog";
+import { metalOf } from "../metal-weight";
 import {
   getLocalSelf,
   getDb,
@@ -46,6 +47,10 @@ import type { TabSettlement } from "../tabs/types";
 import { applyEventMutex } from "../projection";
 import { assertSingleCurrency } from "../currency-totals";
 import type { ExportOptions, NormalizedExportOptions } from "./options";
+
+/** The sign beside an amount, in the language of the document. */
+const symbolIn = (code: string, locale: LocaleCode) =>
+  metalOf(code) ? getCurrencyUnitForLocale(code, locale) : getCurrencySign(code);
 
 /** Internal notes are unitless. They never enter a money column or balance. */
 export type ExportNote = {
@@ -269,7 +274,7 @@ export async function buildPersonStatements(
             personId,
             locale,
             code,
-            getCurrencySymbol(code),
+            symbolIn(code, locale),
             generatedAtMs,
             calendar,
           ),
@@ -476,7 +481,7 @@ export async function buildVaultReport(
     journal,
     totals: { collect, pay, net: addAmounts(collect, -pay) },
     currencyCode,
-    currencySymbol: getCurrencySymbol(currencyCode),
+    currencySymbol: symbolIn(currencyCode, locale),
     locale,
     calendar,
     generatedAtMs,

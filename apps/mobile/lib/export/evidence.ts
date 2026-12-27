@@ -1,8 +1,13 @@
 import { tIn, type LocaleCode } from "../i18n";
 import type { TabEntryMeta } from "../tabs/types";
 
+function waitingChange(tab: TabEntryMeta): boolean {
+  return !!(tab.direct_change || tab.proposal?.local_pending);
+}
+
 export function recordStatus(tab: TabEntryMeta | undefined, locale: LocaleCode): string {
   if (!tab) return tIn(locale, "export.record.private");
+  if (waitingChange(tab)) return tIn(locale, "export.record.awaitingSync");
   if (tab.local_pending) {
     if (tab.voided) return tIn(locale, "export.record.cancellationAwaitingSync");
     if (tab.status === "accepted") return tIn(locale, "export.record.acceptanceAwaitingSync");
@@ -56,7 +61,7 @@ export function evidenceCells(tab: TabEntryMeta | undefined, locale: LocaleCode)
   const reviewed = !tab.local_pending && (tab.status === "accepted" || tab.status === "disputed");
   return [
     recordStatus(tab, locale),
-    tIn(locale, tab.local_pending ? "export.record.awaitingSync" : "export.record.saved"),
+    tIn(locale, tab.local_pending || waitingChange(tab) ? "export.record.awaitingSync" : "export.record.saved"),
     tab.tab_id ?? "",
     tab.author_name ?? "",
     tab.author_account_id ?? "",
