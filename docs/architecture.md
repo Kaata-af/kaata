@@ -160,9 +160,14 @@ older editors that cannot preserve a saved restriction.
 
 Signed-in Home requests `GET /v1/account/sponsor-placement?locale=en`
 with the session token. The API takes both IDs from that token and checks
-the binding. A local-only guest uses `POST /v1/guest/sponsor-placement`
+the binding. A phone without a session uses `POST /v1/guest/sponsor-placement`
 with `locale` and `install_id`. Guests can only receive general banners.
-An expired session never falls back to the guest route.
+
+That includes a phone that signed out or lost its session but still belongs to
+an account. The API looks up that account and sends nothing when it has Gold,
+**No ads**, **Selected banners** or a pending deletion. Released apps up to
+3.1.1 send no request in this state, so they show no banner until the person
+signs in again.
 
 The default requirements are three full days since the installation first
 reached the server, five reported tally creations and usage on two UTC days

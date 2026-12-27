@@ -55,7 +55,12 @@ func readAdInput(w http.ResponseWriter, r *http.Request, input any) bool {
 // Evaluate entitlement, the operator's rules and this language's carousel
 // in a single snapshot. The only activity reads are the install row and at
 // most a year of its indexed daily check-ins. No ledger or event scans.
-// A guest can never resolve an account via an installation identifier.
+//
+// A phone that lost its session asks as a guest, often without the server
+// having heard of a sign-out, so its credential may still look live. It gets
+// the general banners unless the account it was last linked to is ad-free.
+// Banners chosen for that account need its session: a guest gets nothing
+// instead, and the empty answer never says which of these rules applied.
 const readDecision = `
 	SELECT p.button_enabled, p.rotation_seconds, p.locale_settings->$3::text,
 	       COALESCE(o.mode, 'default'), COALESCE(o.tracking_ids, '{}'),
@@ -73,17 +78,18 @@ const readDecision = `
 	            ELSE false END
 	FROM installs i
 	CROSS JOIN sponsor_placement p
-	LEFT JOIN sponsor_account_ads o ON o.account_id=$2::uuid
+	LEFT JOIN sponsor_account_ads o ON o.account_id=i.account_id
 	WHERE p.singleton AND i.install_id=$1::uuid AND i.has_onboarded
-	  AND i.account_deleted_at IS NULL AND i.account_id IS NOT DISTINCT FROM $2::uuid
-	  AND (CASE WHEN $2::uuid IS NULL THEN
+	  AND i.account_deleted_at IS NULL AND ($2::uuid IS NULL OR i.account_id=$2::uuid)
+	  AND (CASE WHEN i.account_id IS NULL THEN
 	             NOT EXISTS (SELECT 1 FROM auth_credentials c WHERE c.install_id=i.install_id)
 	            ELSE
-	             EXISTS (SELECT 1 FROM accounts a WHERE a.id=$2::uuid
+	             EXISTS (SELECT 1 FROM accounts a WHERE a.id=i.account_id
 	                     AND a.disabled_at IS NULL AND a.pending_delete_at IS NULL)
-	             AND NOT EXISTS (SELECT 1 FROM active_kaata_pro WHERE account_id=$2::uuid)
+	             AND NOT EXISTS (SELECT 1 FROM active_kaata_pro WHERE account_id=i.account_id)
 	       END)
-	  AND COALESCE(o.mode, 'default') <> 'off'`
+	  AND COALESCE(o.mode, 'default') <> 'off'
+	  AND ($2::uuid IS NOT NULL OR COALESCE(o.mode, 'default') <> 'selected')`
 
 func (h *Handler) servePlacement(w http.ResponseWriter, r *http.Request, install string, account *string, locale string) {
 	if !slices.Contains(placementLocales[:], locale) {

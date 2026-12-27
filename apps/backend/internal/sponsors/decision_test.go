@@ -260,6 +260,27 @@ func TestAdDecisions(t *testing.T) {
 	set("default", 200)
 	assertDecision(read("en"), true, publicID)
 	assertDecision(secondPhone(), true, publicID)
+
+	// A phone that lost its session asks as a guest while its account link and
+	// even its credential are still here. It sees the general banners only.
+	exec(`INSERT INTO auth_credentials(install_id,provider,provider_sub,account_id,expires_at)
+		VALUES($1,'google',$2,$3,NOW()+INTERVAL '20 days')`, install, account, account)
+	assertDecision(guest(), true, publicID)
+	set("selected", 200, privateID)
+	assertDecision(guest(), false)
+	set("off", 200)
+	assertDecision(guest(), false)
+	set("default", 200)
+	assertDecision(guest(), true, publicID)
+	exec(`UPDATE kaata_store_customers SET valid_until=NOW()+INTERVAL '1 day' WHERE account_id=$1`, account)
+	assertDecision(guest(), false)
+	exec(`UPDATE kaata_store_customers SET valid_until=NOW() WHERE account_id=$1`, account)
+	exec(`UPDATE accounts SET pending_delete_at=NOW() WHERE id=$1`, account)
+	assertDecision(guest(), false)
+	exec(`UPDATE accounts SET pending_delete_at=NULL WHERE id=$1`, account)
+	assertDecision(guest(), true, publicID)
+
 	exec(`UPDATE installs SET account_id=NULL WHERE install_id=$1`, install)
 	assertDecision(secondPhone(), false)
+	assertDecision(guest(), false) // A credential without a linked account proves nothing.
 }

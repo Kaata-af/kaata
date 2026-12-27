@@ -148,9 +148,10 @@ function requestPlacement(
   signal: AbortSignal,
 ) {
   checkScope(context);
-  if (session.accountId !== context.accountId) throw new Error("sponsor_account_changed");
   const headers = { Accept: "application/json", "Cache-Control": "no-store" };
-  if (context.accountId) {
+  if (session.jwt !== null) {
+    if (!context.accountId || session.accountId !== context.accountId)
+      throw new Error("sponsor_account_changed");
     if (!sessionMatchesInstall(session, context.installId))
       throw new Error("sponsor_session_invalid");
     return fetch(`${backend}/v1/account/sponsor-placement?locale=${locale}`, {
@@ -159,8 +160,8 @@ function requestPlacement(
       signal,
     });
   }
-  // A missing or expired token on a bound phone must never become a guest request.
-  if (session.jwt !== null) throw new Error("sponsor_session_unresolved");
+  // Without a session the phone asks as a guest, also when it still belongs to
+  // an account. The server knows that account and keeps Gold phones ad-free.
   return fetch(`${backend}/v1/guest/sponsor-placement`, {
     method: "POST",
     headers: { ...headers, "Content-Type": "application/json" },

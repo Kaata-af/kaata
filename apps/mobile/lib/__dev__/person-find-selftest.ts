@@ -5031,7 +5031,8 @@ async function main() {
   fixture(home, "owner");
   persistedAccountId = "acc-1";
   await flush();
-  assert.equal(sponsorContext, null, "Sign-out never opts a bound install into guest ads");
+  const guestAds = { installId: "install", accountId: null, vaultId: "kaata" };
+  assert.deepEqual(sponsorContext, guestAds, "A signed-out phone asks for ads as a guest");
   await goTo("search");
   assert.ok(newCustomer(), "A signed-out owner can add customers");
   await goTo("home");
@@ -5057,7 +5058,7 @@ async function main() {
   await goTo("search");
   assert.ok(newCustomer(), "Adding customers survives sign-out");
   await goTo("home");
-  assert.equal(sponsorContext, null, "An in-session sign-out also stops sponsor requests");
+  assert.deepEqual(sponsorContext, guestAds, "An in-session sign-out also turns to guest ads");
   routes.length = 0;
   openFirstRow();
   assert.deepEqual(

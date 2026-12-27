@@ -3973,6 +3973,17 @@ async function main() {
     false,
     "Signed-out Search hides the QR action",
   );
+  showTab("home");
+  await flush();
+  const signedOutAds = sponsorContext;
+  assert.deepEqual(
+    signedOutAds,
+    { installId: "install", accountId: null, vaultId: vault },
+    "A signed-out phone asks for ads as a guest and never names its last account",
+  );
+  render();
+  assert.equal(sponsorContext, signedOutAds, "Repainting doesn't restart the ad request");
+  await enterSearch();
   await flush();
   signedIn = true;
   identityListeners.forEach((listener) => listener());

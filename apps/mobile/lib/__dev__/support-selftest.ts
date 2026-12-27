@@ -197,6 +197,7 @@ async function sponsorPlacementChecks() {
     const hooks = uiHooks();
     let context: Context = { installId: "phone", accountId: "first", vaultId: "book" };
     let session: Session = { bindingVersion: 1, accountId: "first", jwt: "first-token" };
+    let signedInAs: string | null = "first";
     let locale: LocaleCode = "en";
     let membership = false;
     const intervals = new Set<() => void>();
@@ -232,7 +233,7 @@ async function sponsorPlacementChecks() {
           },
         },
         "./db-tx": {
-          getSessionAccountIdSync: () => session.accountId,
+          getSessionAccountIdSync: () => signedInAs,
           getInstallIdSync: () => context.installId,
           getActiveVaultIdSyncMaybe: () => context.vaultId,
         },
@@ -343,9 +344,18 @@ async function sponsorPlacementChecks() {
       intervals,
       timeouts,
       unmount: hooks.unmount,
-      switchAccount: (accountId: string | null, jwt = accountId ? accountId + "-token" : null) => {
+      switchAccount: (
+        accountId: string | null,
+        jwt = accountId ? accountId + "-token" : null,
+        cachedAccount = accountId,
+      ) => {
         context = { ...context, accountId };
-        session = { bindingVersion: session.bindingVersion + 1, accountId, jwt };
+        signedInAs = accountId;
+        session = {
+          bindingVersion: session.bindingVersion + 1,
+          accountId: cachedAccount,
+          jwt,
+        };
         return render().placement;
       },
       replaceSession: () => {
@@ -578,19 +588,16 @@ async function sponsorPlacementChecks() {
   assert.equal(reopened.render().placement, null, "The old account cannot publish its late ads");
   const sent = requests.length;
   for (const [id, jwt] of [
-    ["second", null],
     [null, "second-token"],
     ["second", "wrong-token"],
   ] as const) {
     assert.equal(reopened.switchAccount(id, jwt), null);
     await settle();
   }
-  assert.equal(requests.length, sent, "An unresolved session never sends a request or falls back");
+  assert.equal(requests.length, sent, "A session that doesn't fit never sends a request");
 
   buttonEnabled = true;
-  assert.equal(reopened.switchAccount(null), null);
-  await settle();
-  assert.deepEqual(requests.at(-1), {
+  const guestRequest = {
     url: api + "/v1/guest/sponsor-placement",
     method: "POST",
     headers: {
@@ -599,9 +606,21 @@ async function sponsorPlacementChecks() {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({ locale: "en", install_id: "phone" }),
-  });
-  assert.equal(reopened.render().placement?.button.enabled, true);
-  assert.deepEqual(reopened.render().placement?.banner.slides, []);
+  };
+  // Never linked, signed out after a relaunch (the account stays cached), and
+  // a phone that lost its token while it still believes it is signed in.
+  for (const [id, cachedAccount] of [
+    [null, null],
+    [null, "second"],
+    ["second", "second"],
+  ] as const) {
+    assert.equal(reopened.switchAccount(id, null, cachedAccount), null);
+    await settle();
+    assert.equal(requests.length, sent + 1, "A phone without a session asks as a guest");
+    assert.deepEqual(requests.pop(), guestRequest);
+    assert.equal(reopened.render().placement?.button.enabled, true);
+    assert.deepEqual(reopened.render().placement?.banner.slides, []);
+  }
   assert.equal(reopened.switchAccount("second"), null);
   await settle();
   const lateArtwork = deferred<void>();

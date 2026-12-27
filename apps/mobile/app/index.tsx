@@ -1548,7 +1548,11 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
       return null;
     }
   }, [loaded, hasSelf, currentPeopleScope, currentVaultScope, activeAccountId, activeVaultId]);
-  // A bound phone with an expired session must never request guest ads.
+  // A signed-out phone keeps its account link but asks for ads as a guest.
+  const adContext = useMemo(
+    () => (homeContext && boundWithoutSession ? { ...homeContext, accountId: null } : homeContext),
+    [homeContext, boundWithoutSession],
+  );
   // Dock tabs share this root screen. Keep its approved placement warm
   // instead of starting a network request every time the user returns Home.
   const sponsorContext =
@@ -1557,9 +1561,8 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     !forceUpdate &&
     !loadError &&
     !signingOut &&
-    !boundWithoutSession &&
-    activeAccountId === sessionAccountId
-      ? homeContext
+    (boundWithoutSession || activeAccountId === sessionAccountId)
+      ? adContext
       : null;
   const {
     placement: sponsorship,
