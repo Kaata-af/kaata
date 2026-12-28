@@ -51,12 +51,14 @@ export function homeListMocks(lib: {
   };
   const tx = lib.dbTx as any;
   let epoch = 0;
+  // An entry arrived and Home hasn't read it yet.
+  let outdated = false;
   tx.onAccountIdentityChanged?.(() => epoch++);
   const customerScope = (vaultId = tx.getActiveVaultIdSyncMaybe()) =>
     vaultId && vaultId === tx.getActiveVaultIdSyncMaybe() && !tx.isLimitedVault?.(vaultId)
       ? { vaultId, accountId: tx.getAccountIdSync(), epoch }
       : null;
-  const currentAmounts = (scope: ReturnType<typeof customerScope>) => {
+  const belongsToOpenKaata = (scope: ReturnType<typeof customerScope>) => {
     const live = customerScope();
     return (
       !!scope &&
@@ -68,9 +70,10 @@ export function homeListMocks(lib: {
   };
   const scopes = {
     customerScope,
-    currentAmounts,
+    currentAmounts: (scope: ReturnType<typeof customerScope>) =>
+      belongsToOpenKaata(scope) && !outdated,
     useCustomerScope: () => customerScope(),
-    belongsToOpenKaata: currentAmounts,
+    belongsToOpenKaata,
   };
   let targets: import("../types").PersonWithBalance[] = [];
   let changedAmount: number | null = null;
@@ -206,6 +209,7 @@ export function homeListMocks(lib: {
     unarchived,
     said,
     remembered,
+    setOutdated: (value: boolean) => void (outdated = value),
     modules: {
       "../lib/keep-same": require("../keep-same"),
       "../lib/start-picture": {holdCustomerStartPicture:require("../start-picture").holdStartPicture},

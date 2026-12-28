@@ -210,7 +210,9 @@ export default function PersonAddOrFindScreen() {
   });
   // Never display the previous kaata's people while the next scoped read is
   // pending, even if a role refresh caused this render before the list reload.
-  const amountsKnown = currentAmounts(loadedPeople?.scope);
+  // Amounts stay while a newer read runs, as on Home. Saving waits for that read.
+  const amountsShown = belongsToOpenKaata(loadedPeople?.scope);
+  const listCurrent = currentAmounts(loadedPeople?.scope);
   const people =
     loadedPeople?.vaultId === activeVaultId &&
     loadedPeople.identity === identity &&
@@ -551,7 +553,7 @@ export default function PersonAddOrFindScreen() {
       : nameQuery.length > 0
         ? t("personAdd.add", { name: nameQuery })
         : t(addOnly ? "personAdd.new" : "personAdd.title");
-  const canAdd = firstName.trim().length > 0 && !duplicatePhone && people !== null && amountsKnown;
+  const canAdd = firstName.trim().length > 0 && !duplicatePhone && people !== null && listCurrent;
 
   function renderItem({ item }: { item: Row }) {
     if (item.kind === "app") {
@@ -595,10 +597,10 @@ export default function PersonAddOrFindScreen() {
             <Text style={[styles.rowSub, textDir(isRTL)]} numberOfLines={1}>
               {isFriend ? `${t("peopleSearch.friend")} · ${phoneLabel}` : phoneLabel}
             </Text>
-            {inviteHint ? <Text style={[styles.rowSub, textDir(isRTL)]}>{amountsKnown ? inviteHint : " "}</Text> : null}
+            {inviteHint ? <Text style={[styles.rowSub, textDir(isRTL)]}>{amountsShown ? inviteHint : " "}</Text> : null}
           </View>
           <View style={styles.amounts}>
-            {amounts.map((amount) => amountsKnown ? (
+            {amounts.map((amount) => amountsShown ? (
               <RightAmount
                 key={amount.currency ?? "default"}
                 balance={amount.balance}

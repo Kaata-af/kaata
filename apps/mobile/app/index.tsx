@@ -306,7 +306,11 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
   const [rowOwner, setRowOwner] = useState(known && warm ? warm.scope : null);
   const rowOwnerRef = useRef(rowOwner);
   rowOwnerRef.current = rowOwner;
-  const amountsKnown = currentAmounts(rowOwner);
+  // An entry that just arrived makes these amounts a moment old, not wrong to show:
+  // they stay until the next read has the new ones. Another account, kaata or role
+  // hides them at once.
+  const amountsKnown = belongsToOpenKaata(rowOwner);
+  const amountsCurrent = currentAmounts(rowOwner);
   const [self, setSelf] = useState<Self | null>(known?.self ?? null);
   const [summarySnapshot, setSummarySnapshot] = useState<{
     vaultId: string | null;
@@ -1416,13 +1420,13 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     }
     if (
       !currentPeopleScope ||
-      !amountsKnown ||
+      !amountsCurrent ||
       confirmRemoveIds ||
       visibleHomePeople.some((person) => pending.ids.has(person.id))
     ) return;
     pendingRemoval.current = null;
     pending.announce();
-  }, [currentPeopleScope, amountsKnown, confirmRemoveIds, visibleHomePeople, loadError, liveScope]);
+  }, [currentPeopleScope, amountsCurrent, confirmRemoveIds, visibleHomePeople, loadError, liveScope]);
   const removeSelected = async (asked: boolean) => {
     if (selectionBusyRef.current || !canSelectRef.current) return;
     const chosen = asked ? (confirmRemoveIds ?? []) : [...selectedIdsRef.current];

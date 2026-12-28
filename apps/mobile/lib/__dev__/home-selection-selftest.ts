@@ -1190,6 +1190,17 @@ async function settledHomeAccounts() {
     completeBalances.balances,
     "Disclosure never changes the account totals",
   );
+  list.setOutdated(true);
+  render();
+  assert.deepEqual(
+    homeNodes().find((node) => node.type === "HomeBalanceSummary")!.props.balances,
+    completeBalances.balances,
+    "An entry that just arrived keeps the last totals on screen until they are read again",
+  );
+  assert.deepEqual(ids(), [...activeIds, "settled"].sort());
+  assert.ok(homeRows().every((row) => row.props.amountsKnown !== false));
+  list.setOutdated(false);
+  render();
   const swipeRows = nodes(homeSwipe()).filter((node) => node.type === "PersonRow");
   assert.equal(swipeRows.at(-1)!.props.person.id, "settled", "Settled accounts follow active rows");
   const pinAction = async (label: string) => {
