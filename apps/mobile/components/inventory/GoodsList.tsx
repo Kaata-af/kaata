@@ -116,7 +116,7 @@ export function GoodsList({
           {value && !removed && <ValueLine value={value} onPress={onValue} />}
         </View>
       }
-      ListEmptyComponent={<>{empty}</>}
+      ListEmptyComponent={<View>{empty}</View>}
       ListFooterComponent={
         counts.removed > 0 && !removed ? (
           <Pressable

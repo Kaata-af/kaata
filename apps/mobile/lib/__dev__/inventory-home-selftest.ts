@@ -739,6 +739,26 @@ async function selling(locale: LocaleCode) {
   assert.equal(page.find("BottomSheet"), undefined);
   page.later();
   assert.equal(onBill().length, 2);
+  sheet()!.close();
+  page.render();
+  // With large letters the three buttons are rows of the same list, so it can scroll.
+  world.fontScale = 1.5;
+  page.byId("sell-row-" + rice.id)!.onLongPress();
+  page.render();
+  const menu = page.find("BottomSheet")!;
+  assert.deepEqual(
+    [menu.title, menu.children, page.byId("product-sell")],
+    ["Rice", null, undefined],
+  );
+  assert.deepEqual(
+    menu.actions.slice(0, 4).map(({ label }: { label: string }) => label),
+    [words.sell, words.buy, words.correct, words.openProduct],
+  );
+  menu.actions[0].onPress();
+  page.render();
+  page.later();
+  assert.equal(onBill().length, 3);
+  world.fontScale = 1;
   sheet()!.onEmpty();
   page.render();
 

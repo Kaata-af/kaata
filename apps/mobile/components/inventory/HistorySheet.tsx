@@ -25,7 +25,6 @@ import { closingQuantities, stockProblem } from "../../lib/inventory-view";
 import { sayStockUndo } from "../../lib/product-list";
 import type { RecordQuestion as Question } from "../../lib/record-view";
 import { seenCurrencies } from "../../lib/seen-before";
-import { stockCopy } from "../../lib/stock-copy";
 import { balanceText, changeText, moneyText, say } from "../../lib/stock-text";
 import { space, TOUCH_MIN, typography } from "../../lib/tokens";
 import { transactionCopy } from "../../lib/transaction-copy";
@@ -47,7 +46,7 @@ import { p, useLocaleText } from "./parts";
 
 export const changeKey = (movement: Movement) => movement.kind + ":" + movement.id;
 
-/** "Bill #12", "Purchase", "Correct stock": what the change was. */
+/** "Bill #12", "Purchase", "Stock correction": what the change was. */
 export function changeTitle(movement: Movement, locale: "fa" | "en" | "ps") {
   if (movement.bill)
     return (
@@ -55,7 +54,6 @@ export function changeTitle(movement: Movement, locale: "fa" | "en" | "ps") {
       " " +
       ltrIsolate("#" + (movement.billNumber ?? billNumber(movement.id)))
     );
-  if (movement.kind === "adjustment") return stockCopy[locale].correct;
   return movement.kind === "sale" || movement.kind === "purchase"
     ? transactionCopy[locale][movement.kind]
     : inventoryCopy[locale][movement.kind];

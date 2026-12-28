@@ -375,7 +375,7 @@ export function SearchBar({
 }
 
 export type { ProductVerb as Verb } from "../../lib/product-rights";
-const verbIcon: Record<Verb, IconName> = {
+export const verbIcon: Record<Verb, IconName> = {
   sell: "receipt-outline",
   buy: "cube-outline",
   correct: "clipboard-outline",

@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Keyboard, Platform, StyleSheet, Text, View, type TextInputInstance } from "react-native";
+import {
+  Keyboard,
+  Platform,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+  type TextInputInstance,
+} from "react-native";
 import {
   amountLabelWithCurrency,
   getCurrentCurrencyCode,
@@ -174,6 +182,8 @@ export function ProductForm({
             : old[key];
       return { ...old, currency, price: move("price"), cost: move("cost") };
     });
+  // Beside the price there is no room for the word as well then.
+  const largeText = useWindowDimensions().fontScale > 1.3;
   const switcher = (codeOnly: boolean) =>
     choice ? (
       <CurrencySelector
@@ -409,7 +419,7 @@ export function ProductForm({
                 form.currency !== initial.currency && !form.price ? copy.currencyHint : undefined
               }
               style={[LTR_INPUT, s.price]}
-              trailing={switcher(false)}
+              trailing={switcher(largeText)}
               calculatorAccessory={switcher(true)}
             />
             {!base && (

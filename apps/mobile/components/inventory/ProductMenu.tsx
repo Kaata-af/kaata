@@ -1,13 +1,15 @@
 import { useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { editText } from "../../lib/edit-text";
 import type { Product } from "../../lib/inventory-model";
+import { balanceText } from "../../lib/stock-text";
 import { space } from "../../lib/tokens";
 import { BottomSheet } from "../BottomSheet";
 import {
   p,
   StockLeft,
   useLocaleText,
+  verbIcon,
   VerbTiles,
   type IconName,
   type PictureOf,
@@ -44,7 +46,10 @@ export function ProductMenu({
   onRemove?: () => void;
   onDismiss: () => void;
 }) {
-  const { c, row, dir } = useLocaleText();
+  const { c, row, dir, locale } = useLocaleText();
+  // Large letters on a small phone leave no room for the picture and the tiles above
+  // the rows. Then all of it is one list that scrolls.
+  const listed = useWindowDimensions().fontScale > 1.3;
   // The sheet still shows it while it moves out.
   const [product, setProduct] = useState(held);
   if (held && held !== product) setProduct(held);
@@ -55,14 +60,23 @@ export function ProductMenu({
     <BottomSheet
       visible={!!held}
       onDismiss={onDismiss}
+      title={listed ? product?.name : undefined}
+      description={
+        listed && product ? balanceText(locale, product, product.on_hand_milli) : undefined
+      }
       actions={[
+        ...(listed ? verbs : []).flatMap((verb) =>
+          action(c[verb], locked?.(verb) ? "lock-closed-outline" : verbIcon[verb], () =>
+            onVerb(verb),
+          ),
+        ),
         ...action(c.openProduct, "eye-outline", onOpen),
         ...action(pinned ? c.unpin : c.pin, pinned ? "pin" : "pin-outline", onPin),
         ...action(editText("edit"), lock("create-outline"), onEdit),
         ...action(editText("removeFromList"), lock("archive-outline"), onRemove),
       ]}
     >
-      {product && (
+      {product && !listed ? (
         <View style={s.top}>
           <View style={[s.product, row]}>
             {pictureOf(product)}
@@ -73,7 +87,7 @@ export function ProductMenu({
           </View>
           {verbs.length > 0 && <VerbTiles verbs={verbs} locked={locked} onPress={onVerb} />}
         </View>
-      )}
+      ) : null}
     </BottomSheet>
   );
 }

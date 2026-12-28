@@ -17,6 +17,7 @@ export function productFormIn(
     StyleSheet: { create: (styles: unknown) => styles },
     Text: "Text",
     View: "View",
+    useWindowDimensions: () => ({ fontScale: 1, width: 360 }),
   };
   const i18n = { getLocale: () => locale, t: (key: string) => key };
   const drawn = { "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" } };

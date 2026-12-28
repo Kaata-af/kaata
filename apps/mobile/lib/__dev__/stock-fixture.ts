@@ -37,6 +37,8 @@ export function stockWorld(vault: string) {
     /** Who is signed in and which kaata is open, when an answer comes late. */
     open: { account: "owner", vault },
     focused: true,
+    /** How large the phone writes. */
+    fontScale: 1,
     gold: { ready: true, account: "owner" as string | null, active: true, unavailable: false },
     /** How often the shop's own stock was read. */
     reads: 0,
@@ -135,7 +137,7 @@ export function stockApp(
         Text: "Text",
         TextInput: "TextInput",
         View: "View",
-        useWindowDimensions: () => ({ fontScale: 1, width: 360 }),
+        useWindowDimensions: () => ({ fontScale: world.fontScale, width: 360 }),
       },
       "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
       "@expo/vector-icons": { Ionicons: "Icon" },
