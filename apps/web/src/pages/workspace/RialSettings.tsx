@@ -7,7 +7,7 @@ import "./RialSettings.css";
 
 const words = {
   fa: {
-    title: "ریال و تومان", rule: "هر ۱۰ ریال برابر با ۱ تومان است. نرخ بازار دخیل نیست.",
+    title: "ریال و تومان", rule: "هر 10 ریال برابر با 1 تومان است. نرخ بازار دخیل نیست.",
     open: "دیدن تغییرات", close: "بستن", entries: "ثبت", customers: "مشتری", records: "مورد دیگر",
     collect: "طلب شما", pay: "بدهی شما", IRR: "ریال", IRT: "تومان",
     convert: "تبدیل همه به تومان", back: "تبدیل همه به ریال", undo: "برگرداندن تغییر",
@@ -15,8 +15,10 @@ const words = {
     backHint: "همهٔ مبلغ‌های تومان، از جمله ثبت‌های تازه، به ریال تبدیل می‌شوند.",
     saved: "واحد پول تغییر کرد.", wait: "در حال بررسی…", retry: "بررسی دوباره",
     failed: "نتیجه روشن نیست. دوباره بررسی کنید.", blocked: "پیش از تبدیل این موارد را بررسی کنید.",
-    phone: "این کاته فقط در وب استفاده نشده یا وضعیت گوشی‌ها روشن نیست. منتظر نسخهٔ تازهٔ برنامه باشید.",
-    shared: "این مشتری حساب مشترک دارد. کاته‌ای که حساب مشترک داشته باشد تبدیل نمی‌شود.",
+    phone: "این کاتا در گوشی هم استفاده می‌شود. تبدیل آن با نسخهٔ تازهٔ برنامه ممکن می‌شود.",
+    webOnly: "بعد از تبدیل، این کاتا تا نسخهٔ تازهٔ برنامه فقط در وب باز می‌شود.",
+    checkFailed: "بررسی نشد. دوباره کوشش کنید.", more: "مورد دیگر",
+    shared: "حساب مشترک این مشتری مانع تبدیل کاتا می‌شود.",
     fraction: "این مبلغ به بیشتر از دو رقم اعشار نیاز دارد. مبلغ را بررسی کنید.",
     opposite: "در یک واحد طلب و در دیگری بدهی دارید. حساب این مشتری را بررسی کنید.",
     exchange: "دو طرف این تبدیل هم‌واحد می‌شوند.", policy: "حد اعتبار یا هشدارهای این مشتری را بررسی کنید.",
@@ -24,7 +26,7 @@ const words = {
     stock: "قیمت و تعداد کالا را بررسی کنید.", link: "ثبت مرتبط را بررسی کنید.",
     bill: "جمع سطرهای بل با مبلغ بل برابر نیست.", range: "مبلغ از حد مجاز بیشتر است.",
     settled: "این تغییر روی دورهٔ تصفیه‌شده اثر دارد.", proof: "جمع مبلغ‌ها برابر نشد.",
-    owner: "فقط صاحب کاته می‌تواند این تغییر را ثبت کند.", empty: "مبلغی برای تبدیل نیست.",
+    owner: "فقط صاحب کاتا می‌تواند این تغییر را ثبت کند.", empty: "مبلغی برای تبدیل نیست.",
     pending: "ابتدا ثبت‌های فرستاده‌نشده را بررسی و همگام کنید.",
   },
   en: {
@@ -35,7 +37,9 @@ const words = {
     backHint: "All Toman amounts will change to Rial, including new entries.",
     saved: "Currency changed.", wait: "Checking…", retry: "Check again", failed: "The result is uncertain. Check again.",
     blocked: "Review these items before converting.", phone: "This book has mobile or unknown devices. Wait for the phone update.",
-    shared: "This customer has shared history. It blocks the whole conversion.",
+    webOnly: "After conversion, this kaata will open only on the web until the next app version.",
+    checkFailed: "Couldn't check. Try again.", more: "more",
+    shared: "This customer's shared account prevents conversion.",
     fraction: "This amount needs more than two decimal places. Check the record.",
     opposite: "There is a balance on each side. Review this customer.",
     exchange: "Both sides of this exchange would have the same unit.", policy: "Review credit limits or alerts.",
@@ -47,12 +51,14 @@ const words = {
   },
   // Pashto needs a native speaker's review, especially settlement and alert wording.
   ps: {
-    title: "ریال او تومان", rule: "۱۰ ریاله تل له ۱ تومان سره برابر دي. د بازار نرخ نه کارېږي.",
+    title: "ریال او تومان", rule: "10 ریاله تل له 1 تومان سره برابر دي. د بازار نرخ نه کارېږي.",
     open: "بدلونونه وګورئ", close: "تړل", entries: "ثبتونه", customers: "پېرودونکي", records: "نور توکي",
     collect: "اخیستل", pay: "ورکول", IRR: "ریال", IRT: "تومان", convert: "ټول په تومان بدل کړئ",
     back: "ټول په ریال بدل کړئ", undo: "بدلون بېرته واخلئ", undoHint: "تر بل مالي ثبت یا د امستنو تر بدلون پورې دا بدلون بېرته اخیستلای شئ.",
     backHint: "ټول تومان، د نویو ثبتونو په ګډون، په ریال بدلېږي.",
     saved: "د پیسو واحد بدل شو.", wait: "کتل کېږي…", retry: "بیا وګورئ", failed: "پایله روښانه نه ده. بیا وګورئ.",
+    webOnly: "له بدلولو وروسته دا کاتا د اپ تر نوې نسخې پورې یوازې په وېب کې خلاصېږي.",
+    checkFailed: "کتنه ونه شوه. بیا هڅه وکړئ.", more: "نور",
     blocked: "دا توکي وګورئ.", phone: "د موبایل نوې نسخې ته انتظار وکړئ.",
     shared: "دا پېرودونکی ګډ حساب لري. ټوله کاټه نشي بدلېدای.", fraction: "دا اندازه له دوو ډېرو اعشاري ځایونو ته اړتیا لري.",
     opposite: "د دې پېرودونکي حساب دواړو خواوو ته بیلانس لري.", exchange: "دواړه خواوې یو واحد کېږي.",
@@ -63,12 +69,49 @@ const words = {
   },
 };
 
-function money(raw: string, code: string, locale: string) {
+function money(raw: string, code: string) {
   const places = code === "IRR" ? 2 : 3;
   const digits = raw.padStart(places + 1, "0");
   const fraction = digits.slice(-places).replace(/0+$/, "");
-  const whole = BigInt(digits.slice(0, -places)).toLocaleString(locale);
-  return whole + (fraction ? "." + fraction.replace(/\d/g, n => Number(n).toLocaleString(locale)) : "");
+  const whole = BigInt(digits.slice(0, -places)).toLocaleString("en-US");
+  return whole + (fraction ? "." + fraction : "");
+}
+
+const blockerLimit = 20;
+
+export function RialPreviewDetails({ lang, preview, blocks, vault, undo }: {
+  lang: keyof typeof words;
+  preview: RialPreview;
+  blocks: RialPreview["blocks"];
+  vault: string;
+  undo: boolean;
+}) {
+  const c = words[lang];
+  const source = preview.change.from;
+  const target = otherUnit(source) as "IRR" | "IRT";
+  return <>
+    <p>{preview.entries.toLocaleString(lang)} {c.entries} · {preview.customers.toLocaleString(lang)} {c.customers}
+      {!!preview.records && <> · {preview.records.toLocaleString(lang)} {c.records}</>}</p>
+    {(["collect", "pay"] as const).map(key => {
+      const value = preview.before[key] ?? "0";
+      return <div key={key} className={"rial-total " + key}>
+        <span>{c[key]}</span>
+        <strong dir="ltr"><bdi dir="ltr">{money(value, source)} {c[source]}</bdi> = <bdi dir="ltr">{money(value, target)} {c[target]}</bdi></strong>
+      </div>;
+    })}
+    {blocks.length > 0 ? <div role="alert">
+      <p>{c.blocked}</p>
+      <ul>{blocks.slice(0, blockerLimit).map(({id, reason}, i) => {
+        const name = preview.names?.[id] ?? preview.names?.[id.split("/").slice(0,3).join("/")];
+        return <li key={i}>{id && id !== vault && <bdi>{name || id} · </bdi>}
+          {c[reason as keyof typeof c] ?? c.proof}</li>;
+      })}</ul>
+      {blocks.length > blockerLimit && <p>{(blocks.length - blockerLimit).toLocaleString(lang)} {c.more}</p>}
+    </div> : <>
+      <p>{source === "IRT" && !undo ? c.backHint : c.undoHint}</p>
+      {!undo && <p>{c.webOnly}</p>}
+    </>}
+  </>;
 }
 
 export function RialSettings({ ledger, online, refresh }: {
@@ -119,34 +162,14 @@ export function RialSettings({ ledger, online, refresh }: {
   }
   const blocks = preview ? [...preview.blocks] : [];
   if (open && hasUnsent(ledger)) blocks.push({ id: "", reason: "pending" });
-  const source: "IRR" | "IRT" = preview?.change.from ?? from;
-  const target = otherUnit(source) as "IRR" | "IRT";
-  const names = preview?.names;
   return (
     <section className="settings-card rial-settings">
       <div className="settings-card-body">
         <h2>{c.title}</h2>
         <p>{c.rule}</p>
         {saved && <p role="status">{c.saved}</p>}
-        {open && (error ? <p role="alert">{c.failed}</p> : !preview ? <p role="status">{c.wait}</p> : <>
-          <p>{preview.entries.toLocaleString(lang)} {c.entries} · {preview.customers.toLocaleString(lang)} {c.customers}
-            {!!preview.records && <> · {preview.records.toLocaleString(lang)} {c.records}</>}</p>
-          {(["collect", "pay"] as const).map(key => {
-            const value = preview.before[key] ?? "0";
-            return <div key={key} className={"rial-total " + key}>
-              <span>{c[key]}</span>
-              <strong><bdi>{money(value,source,lang)} {c[source]}</bdi> = <bdi>{money(value,target,lang)} {c[target]}</bdi></strong>
-            </div>;
-          })}
-          {blocks.length > 0 ? <div role="alert">
-            <p>{c.blocked}</p>
-            <ul>{blocks.map(({id, reason}, i) => {
-              const name = names?.[id] ?? names?.[id.split("/").slice(0,3).join("/")];
-              return <li key={i}>{id && id !== ledger.vault_id && <bdi>{name || id} · </bdi>}
-                {c[reason as keyof typeof c] ?? c.proof}</li>;
-            })}</ul>
-          </div> : <p>{source === "IRT" && !undo ? c.backHint : c.undoHint}</p>}
-        </>)}
+        {open && (error ? <p role="alert">{retry ? c.failed : c.checkFailed}</p> : !preview ? <p role="status">{c.wait}</p> :
+          <RialPreviewDetails lang={lang} preview={preview} blocks={blocks} vault={ledger.vault_id} undo={undo} />)}
       </div>
       <div className="settings-card-footer">
         <button className="workspace-button" type="button" disabled={busy || (!online && !open)}

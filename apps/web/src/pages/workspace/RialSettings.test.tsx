@@ -5,7 +5,7 @@ import { I18nProvider } from "../../lib/i18n";
 import { attachBookVersion, observeBookVersion } from "../../lib/web-sync-headers";
 import type { WebLedger } from "../../lib/web-ledger";
 import { CurrencySettings } from "./CurrencySettings";
-import { RialSettings } from "./RialSettings";
+import { RialPreviewDetails, RialSettings } from "./RialSettings";
 
 const book = {
   vault_id: "book", name: "Shop", has_rial: true, rial_version: 24, role: "owner",
@@ -20,6 +20,26 @@ test("a converted kaata retains Toman and hides Rial in both pickers", () => {
   assert.match(ui, /Preview changes/);
   assert.match(ui, />IRT</);
   assert.doesNotMatch(ui, />IRR</);
+});
+
+test("preview isolates English money in all languages and warns before confirmation", () => {
+  const preview = {
+    version: 0, entries: 312, customers: 48, records: 0, blocks: [], can_undo: false, names: null,
+    before: { collect: "4500000010" }, after: {}, change: { from: "IRR" as const, token: "test" },
+  };
+  for (const lang of ["fa", "ps", "en"] as const) {
+    const render = (count: number) => renderToStaticMarkup(<RialPreviewDetails
+      lang={lang} preview={preview} vault="book" undo={false}
+      blocks={Array.from({ length: count }, (_, i) => ({ id: "entry-" + i, reason: "fraction" }))} />);
+    const ui = render(0);
+    assert.match(ui, /<strong dir="ltr"><bdi dir="ltr">45,000,000\.1 /);
+    assert.match(ui, /<bdi dir="ltr">4,500,000\.01 /);
+    if (lang === "fa") assert.ok(ui.includes("بعد از تبدیل، این کاتا تا نسخهٔ تازهٔ برنامه فقط در وب باز می‌شود."));
+    const blocked = render(27);
+    assert.equal(blocked.match(/<li>/g)?.length, 20);
+    assert.ok(!blocked.includes("entry-20"));
+    assert.ok(blocked.includes("<p>" + (7).toLocaleString(lang) + " "));
+  }
 });
 
 test("body, query and path writes carry only their own reviewed version", () => {
