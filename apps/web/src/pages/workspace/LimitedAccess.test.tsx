@@ -553,7 +553,7 @@ test("a transfer names the other customer and is undone as a whole, never edited
     },
     { opened: "entry" },
   );
-  assert.match(html, /Transfer to \u2068?Recipient/);
+  assert.match(html, /Transfer with \u2068?Recipient/);
   assert.match(html, /To change it, undo it first/);
   assert.match(html, /Open \u2068?Recipient/);
   assert.match(html, /<span>Undo transfer<\/span>/);
