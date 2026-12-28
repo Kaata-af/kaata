@@ -244,7 +244,7 @@ async function exercise() {
             one("SELECT count(*) n FROM entries WHERE currency='IRR' AND is_deleted=0").n,
             1,
           );
-        } else await form();
+        } else await assert.rejects(form(), /book_changed/);
         return;
       }
     }
