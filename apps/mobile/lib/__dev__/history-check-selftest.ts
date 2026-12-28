@@ -250,6 +250,10 @@ async function exercise(dir: string) {
     assert.equal(one("SELECT 1 FROM entries WHERE id=?", original.id), undefined);
     assert.equal(one("SELECT server_acked_at FROM event_log WHERE event_id=?", retained.event_id).server_acked_at, null);
     globalThis.fetch = validFetch;
+    // The check steps aside for a pass that is already running, which then applies the row.
+    // Let the delayed one of the tally above finish, so that the check does it itself.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await sweep(vault, true);
     await ready();
     await check();
     assert.equal(await progress(), null);
