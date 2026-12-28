@@ -203,16 +203,20 @@ export function currentSale(
   return { ...now, sale: settleSplit(now.sale, currencies) };
 }
 
-/** The bill that this tab kept. One of the old page goes on here, and is taken from there so
- *  that it can't be sold a second time. */
+type Keys = { bill: string; pending: string };
+/** The bill that this tab kept. One of the old page goes on here together with its sale that
+ *  got no answer, and both are taken from there, so that it can't be sold a second time. */
 export function openSale(
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">,
-  key: string,
-  oldKey: string,
+  here: Keys,
+  there: Keys,
   currencies: readonly string[],
 ): WebSale {
-  if (storage.getItem(key) === null) {
-    const old = readSale(storage, oldKey, currencies);
+  if (storage.getItem(here.bill) === null && storage.getItem(here.pending) === null) {
+    const old = readSale(storage, there.bill, currencies);
+    // First, because without it the bill would look as if it was never sold.
+    const sent = storage.getItem(there.pending);
+    if (sent !== null) storage.setItem(here.pending, sent);
     if (old.items.length) {
       // There a price that was written had no currency beside it. It was the product's.
       const splitPrices = Object.fromEntries(
@@ -223,11 +227,14 @@ export function openSale(
             : [];
         }),
       );
-      storage.setItem(key, JSON.stringify({ ...old, splitPrices }));
-      storage.removeItem(oldKey);
+      storage.setItem(here.bill, JSON.stringify({ ...old, splitPrices }));
+    }
+    if (old.items.length || sent !== null) {
+      storage.removeItem(there.bill);
+      storage.removeItem(there.pending);
     }
   }
-  return readSale(storage, key, currencies);
+  return readSale(storage, here.bill, currencies);
 }
 
 export function readSale(

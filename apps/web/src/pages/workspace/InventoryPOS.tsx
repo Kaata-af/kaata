@@ -1,7 +1,7 @@
 import { Check, ChevronsUpDown, Minus, Plus, ShoppingCart } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { SelectField } from "../../components/ui/select-field";
-import { useI18n, type Lang } from "../../lib/i18n";
+import { useI18n } from "../../lib/i18n";
 import { webCustomerNumbersAvailable } from "../../lib/web-customer-numbers";
 import { CustomerMenu } from "./CustomerMenu";
 import {
@@ -39,8 +39,11 @@ import { posCopy } from "./inventory-pos-copy";
 import {
   addPOSProduct,
   changePOSCurrency,
+  keepPendingSale,
+  neverSent,
   newPOSDraft,
   pendingPOSKey,
+  pendingSaleLeaves,
   posCartKey,
   posCurrencies,
   posCustomers,
@@ -60,11 +63,12 @@ import { fieldDigits, localDateValue, money } from "./model";
 import { RateField } from "./RateField";
 import { ratesCopy } from "./rates-copy";
 import { saleBoard } from "./rates-model";
+import { saleRefusal } from "./sale-refusal";
 import { SaleSummary } from "./SaleSummary";
 import { wholePieces } from "./stock-draft";
 import { StockCount } from "./StockCount";
 import { transactionsCopy } from "./transactions-copy";
-import { notKept, unsentCopy } from "./unsent-copy";
+import { unsentCopy } from "./unsent-copy";
 import { useRates } from "./useExchangeRates";
 import { useMedia } from "./use-media";
 import { GoldLink, refreshWebProDisplays } from "./WebPro";
@@ -99,44 +103,6 @@ type Props = {
   onRefresh: () => void;
   onRefreshLedger: () => Promise<void>;
 };
-
-// prepareTransaction checks the mutation before stock and Gold, prepareLinkedBill
-// before the customer and credit checks, and readCheckout before any split leg.
-// Access checks and revision conflicts can still hide an earlier successful sale.
-export function saleRefusal(cause: unknown, retry: boolean, lang: Lang) {
-  const c = workspaceCopy[lang];
-  const b = billBookCopy[lang];
-  if (cause instanceof WebApiError) {
-    const { status, code } = cause;
-    if (status < 400 || status >= 500) return;
-    const final = new Map<string, [number, string]>([
-      ["credit_limit_exceeded", [422, b.creditLimit]],
-      ["bill_requires_private_customer", [422, b.choosePrivate]],
-      ["customer_missing", [404, b.customerUnavailable]],
-      ["product_missing", [404, posCopy[lang].unavailable]],
-      ["bill_entry_rejected", [422, posCopy[lang].balanceRejected]],
-      ["pro_required", [403, c.goldRequired]],
-    ]).get(code);
-    const known = final?.[0] === status;
-    // The server looked for this very sale and has nothing of it.
-    const definitive = known || (status === 409 && cause.details?.not_saved === true);
-    const message = known ? final[1]
-      : status === 401 ? c.sessionEnded
-      : status === 403 ? c.forbidden
-      : status === 409 ? inventoryCopy[lang].conflict
-      : status === 426 ? unsentCopy[lang].update
-      : c.saveError;
-    const clear = !cause.details?.saved_revision &&
-      (retry ? definitive : [400, 401, 403, 404, 409, 422, 426].includes(status));
-    return { message, clear };
-  }
-  if (cause instanceof WebLedgerError) {
-    const message = cause.code === "permission_denied" ? c.forbidden
-      : cause.code === "stale_person" || cause.code === "person_read_only" ? b.customerUnavailable
-      : notKept(cause, lang);
-    if (message || retry) return { message: message ?? c.saveError, clear: !retry };
-  }
-}
 
 export function InventoryPOS({
   ledger,
@@ -218,7 +184,13 @@ export function InventoryPOS({
   const [cartOpen, setCartOpen] = useState(false);
   const [adding, setAdding] = useState<HawalaAccountSeed | null>(null);
   const sending = useRef<AbortController | null>(null);
-  useEffect(() => () => sending.current?.abort(), []);
+  // A sale that somebody confirmed is still sent when only the page changes. It stays in this
+  // tab, and the next visit finds it among the saved ones.
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => void (gone.current = true);
+  }, []);
   useEffect(() => {
     try {
       if (draft.items.length) {
@@ -410,10 +382,7 @@ export function InventoryPOS({
         changes = [posSaleChange(prepared.input, records?.values())];
       }
       try {
-        window.sessionStorage.setItem(
-          pendingKey,
-          JSON.stringify(changes.length > 1 ? changes : changes[0]),
-        );
+        keepPendingSale(window.sessionStorage, pendingKey, changes);
       } catch {
         setError(p.storage);
         return;
@@ -425,8 +394,12 @@ export function InventoryPOS({
     setBusy(true);
     setError("");
     try {
-      const rows = await saveSales({ session, ledger, signal: controller.signal }, changes);
-      if (!controller.signal.aborted)
+      const onSend = () => pendingSaleLeaves(window.sessionStorage, pendingKey);
+      const rows = await saveSales(
+        { session, ledger, signal: controller.signal, onSend },
+        changes,
+      );
+      if (!gone.current)
         confirm(
           rows.map((row) => {
             const latest = records?.get(row.id);
@@ -435,8 +408,9 @@ export function InventoryPOS({
           changes,
         );
     } catch (cause) {
-      if (controller.signal.aborted) return;
-      const rejected = saleRefusal(cause, !!pending, lang);
+      if (gone.current) return;
+      const unsent = neverSent(window.sessionStorage, pendingKey, changes);
+      const rejected = saleRefusal(cause, !!pending, lang, unsent);
       if (cause instanceof WebApiError) {
         if (cause.code === "pro_required") refreshWebProDisplays();
         else if (cause.status === 401 || cause.status === 403) onDenied();
@@ -454,7 +428,7 @@ export function InventoryPOS({
       onRefresh();
     } finally {
       sending.current = null;
-      if (!controller.signal.aborted) setBusy(false);
+      if (!gone.current) setBusy(false);
     }
   }
 

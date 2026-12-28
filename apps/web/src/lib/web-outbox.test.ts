@@ -1473,6 +1473,27 @@ test("a sale on credit waits for the right clock and is signed again", async () 
   assert.deepEqual(pushes[0].ids, pushes[1].ids);
 });
 
+test("a sale counts as sent right before the server is asked, and not while it is signed", async () => {
+  // This seat keeps nothing offline, so every sale asks the server.
+  const limited = { ...shown(), visibility: { hide_members: true } } as WebLedger;
+  const asked: number[] = [];
+  const at = { ...place(), ledger: limited, onSend: () => void asked.push(pushes.length) };
+  const [person] = shown().people;
+  const unknown = { ...person, user_id: crypto.randomUUID() };
+  Object.assign(globalThis, { sessionStorage: browser.window.sessionStorage });
+  try {
+    await assert.rejects(saves.saveSales(at, [onCredit(unknown)]), { name: "WebLedgerError" });
+    assert.deepEqual([asked, pushes.length], [[], 0]);
+    await saves.saveSales(at, [onCredit()]);
+    assert.deepEqual([asked, pushes.length], [[0], 1]);
+  } finally {
+    Reflect.deleteProperty(globalThis, "sessionStorage");
+  }
+  answers.push(() => "lost");
+  await assert.rejects(saves.saveSales(at, [sale()]), { code: "network" });
+  assert.deepEqual([asked, pushes.length], [[0, 1], 2]);
+});
+
 test("the currencies of one checkout stay together", async () => {
   offline();
   const checkout = crypto.randomUUID();

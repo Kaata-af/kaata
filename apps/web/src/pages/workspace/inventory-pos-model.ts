@@ -300,6 +300,29 @@ export function pendingPOSKey(account: string, vaultID: string) {
   return `kaata_pos_sale:${account}:${vaultID}`;
 }
 
+/** The new page keeps its own unanswered sale too, so each page only confirms what it sent. */
+export function pendingSaleKey(account: string, vaultID: string) {
+  return `kaata_stock_sale:${account}:${vaultID}`;
+}
+
+type Tab = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+const unsentKey = (key: string) => key + ":unsent";
+/** Keeps a sale until its answer is known, and beside it that it hasn't been sent yet. */
+export function keepPendingSale(tab: Tab, key: string, changes: readonly TransactionChange[]) {
+  tab.setItem(unsentKey(key), changes[0].mutation_id);
+  tab.setItem(key, JSON.stringify(changes.length > 1 ? changes : changes[0]));
+}
+/** It is on its way now. When this can't be written down, it must not be sent. */
+export const pendingSaleLeaves = (tab: Tab, key: string) => tab.removeItem(unsentKey(key));
+/** Whether no try of it has ever left this browser. */
+export function neverSent(tab: Tab, key: string, changes: readonly TransactionChange[]) {
+  try {
+    return tab.getItem(unsentKey(key)) === changes[0].mutation_id;
+  } catch {
+    return false;
+  }
+}
+
 function pendingPOSChange(value: unknown): TransactionChange {
   const change = value as TransactionChange;
   const row = transactionRecord({ ...change, revision: 0 }, true);

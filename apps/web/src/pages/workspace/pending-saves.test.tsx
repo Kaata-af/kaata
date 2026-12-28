@@ -11,10 +11,19 @@ import {
 } from "../../lib/web-ledger";
 import { WebLedgerError } from "../../lib/web-ledger-protocol";
 import { fakeBrowser } from "../../lib/web-outbox.fixture";
+import { transactionChange } from "../../lib/web-transactions";
 import { workspaceCopy } from "./copy";
 import { inventoryCopy } from "./inventory-copy";
-import { saleRefusal } from "./InventoryPOS";
+import {
+  keepPendingSale,
+  neverSent,
+  pendingPOSKey,
+  pendingSaleKey,
+  pendingSaleLeaves,
+  readPendingPOSCheckout,
+} from "./inventory-pos-model";
 import { PendingUnitNotice } from "./PendingUnitNotice";
+import { saleRefusal } from "./sale-refusal";
 import { book, customer, privateRow } from "./tally-fixture";
 import { unsentCopy } from "./unsent-copy";
 
@@ -58,6 +67,42 @@ test("ambiguous refusals explain why the original sale must stay pending", () =>
     assert.ok(result.message);
   }
   assert.equal(saleRefusal(new TypeError("network offline"), true, "en"), undefined);
+});
+
+test("a sale that never left this browser is free again after any refusal here", () => {
+  for (const code of ["stale_person", "person_read_only", "permission_denied"]) {
+    const cause = new WebLedgerError("", code);
+    assert.equal(saleRefusal(cause, true, "en")?.clear, false, code);
+    assert.equal(saleRefusal(cause, true, "en", true)?.clear, true, code);
+  }
+  // No answer is still no answer.
+  assert.equal(saleRefusal(new TypeError("network offline"), true, "en", true), undefined);
+
+  const values = new Map<string, string>();
+  const tab = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => void values.set(key, value),
+    removeItem: (key: string) => void values.delete(key),
+  };
+  const sale = transactionChange(null, {
+    kind: "sale", payment_method: "cash", category: "", amount_minor: 6500, currency: "AFN",
+    note: "", date: "2026-12-28",
+    bill: {
+      number: "7", customer: "", paid_minor: 6500, discount_minor: 0,
+      items: [{ name: "Rice", qty_milli: 1000, unit_minor: 6500 }],
+    },
+  });
+  keepPendingSale(tab, "sale", [sale]);
+  assert.equal(readPendingPOSCheckout(tab, "sale")?.[0].id, sale.id);
+  assert.equal(neverSent(tab, "sale", [sale]), true);
+  pendingSaleLeaves(tab, "sale");
+  assert.equal(neverSent(tab, "sale", [sale]), false);
+  assert.equal(readPendingPOSCheckout(tab, "sale")?.[0].id, sale.id);
+  // The mark of another sale says nothing about this one.
+  keepPendingSale(tab, "sale", [{ ...sale, mutation_id: crypto.randomUUID() }]);
+  assert.equal(neverSent(tab, "sale", [sale]), false);
+  // Each of the two Sell pages keeps its own.
+  assert.notEqual(pendingSaleKey("a", "b"), pendingPOSKey("a", "b"));
 });
 
 test("after conversion, retry checks the original events without sending old amounts", async () => {

@@ -1,17 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { useI18n } from "../../lib/i18n";
 import { calculateBill, stockTotal, type Product } from "../../lib/mobile-domain";
-import { billRateCurrencies, emptySale, saleTotals, type SaleBill } from "../../lib/mobile-sale";
-import { WebApiError, type WebSession } from "../../lib/web-auth";
+import { billRateCurrencies, emptySale, saleTotals } from "../../lib/mobile-sale";
+import { getWebSession, isSameWebSession, WebApiError, type WebSession } from "../../lib/web-auth";
 import type { WebLedger } from "../../lib/web-ledger";
 import { WebLedgerError } from "../../lib/web-ledger-protocol";
 import type { ExchangeRates } from "../../lib/web-rates";
 import { saveSales } from "../../lib/web-record-saves";
 import type { Transaction, TransactionChange } from "../../lib/web-transactions";
-import { saleRefusal } from "./InventoryPOS";
 import { posCopy } from "./inventory-pos-copy";
 import {
+  keepPendingSale,
+  neverSent,
   pendingPOSKey,
+  pendingSaleKey,
+  pendingSaleLeaves,
   posCartKey,
   posCurrencies,
   posCustomers,
@@ -21,6 +24,7 @@ import {
 } from "./inventory-pos-model";
 import { localDateValue } from "./model";
 import { saleBoard } from "./rates-model";
+import { saleRefusal } from "./sale-refusal";
 import {
   currentSale,
   lineKey,
@@ -35,6 +39,8 @@ import { useRates } from "./useExchangeRates";
 import { refreshWebProDisplays } from "./WebPro";
 
 const nothing: readonly Product[] = [];
+/** The Sell page that is open now. */
+let shown: { key: string; set: Dispatch<SetStateAction<WebSale>> } | undefined;
 
 /** The bill of this tab. It stays while somebody looks something up, and what was sent but
  *  not confirmed is kept until it is known whether it was saved. */
@@ -44,6 +50,7 @@ export function useSale({
   products = nothing,
   records,
   noTrade,
+  missing,
   onSaved,
   onDenied,
   onRefresh,
@@ -54,6 +61,8 @@ export function useSale({
   records?: ReadonlyMap<string, Transaction>;
   /** Why this person can't sell products now, if so. */
   noTrade?: string;
+  /** What was scanned but isn't on the bill yet, in words. It is asked once. */
+  missing?: () => string | undefined;
   onSaved: (rows: Transaction[]) => void;
   onDenied: () => void;
   onRefresh: () => void;
@@ -62,13 +71,17 @@ export function useSale({
   const p = posCopy[lang];
   const { on: ratesOn, rates } = useRates();
   const currencies = posCurrencies(ledger);
-  const pendingKey = pendingPOSKey(session.account_id, ledger.vault_id);
+  const pendingKey = pendingSaleKey(session.account_id, ledger.vault_id);
   const saleKey = saleKeyOf(session.account_id, ledger.vault_id);
   const [initial] = useState(() => {
     try {
-      const pending = readPendingPOSCheckout(window.sessionStorage, pendingKey);
-      const oldKey = posCartKey(session.account_id, ledger.vault_id);
-      return { pending, sale: openSale(window.sessionStorage, saleKey, oldKey, currencies) };
+      const old = {
+        bill: posCartKey(session.account_id, ledger.vault_id),
+        pending: pendingPOSKey(session.account_id, ledger.vault_id),
+      };
+      const here = { bill: saleKey, pending: pendingKey };
+      const sale = openSale(window.sessionStorage, here, old, currencies);
+      return { sale, pending: readPendingPOSCheckout(window.sessionStorage, pendingKey) };
     } catch {
       return { pending: null, sale: emptySale(), unavailable: true };
     }
@@ -81,10 +94,21 @@ export function useSale({
   const [problem, setProblem] = useState<SaleProblem>();
   const [saving, setSaving] = useState<Paid | "again">();
   const [changedPrices, setChangedPrices] = useState<string[]>([]);
-  const last = useRef<SaleBill>(undefined);
+  const last = useRef<WebSale>(undefined);
   if (!ratesOn) last.current = undefined;
-  const sending = useRef<AbortController | null>(null);
-  useEffect(() => () => sending.current?.abort(), []);
+  const sending = useRef(false);
+  // A sale that somebody confirmed is still sent when only the page changes. It stays in this
+  // tab, and the next visit finds it among the saved ones.
+  const gone = useRef(false);
+  useEffect(() => {
+    const here = { key: saleKey, set: setKept };
+    shown = here;
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      if (shown === here) shown = undefined;
+    };
+  }, []);
 
   // While it is being saved its goods already leave the stock. It rests until then.
   const settled = useMemo(
@@ -167,14 +191,15 @@ export function useSale({
   }, [pending, records, saving]);
 
   async function send(changes: readonly TransactionChange[], how: Paid | "again") {
-    const controller = new AbortController();
-    sending.current = controller;
+    sending.current = true;
     setSaving(how);
     setProblem(undefined);
     try {
-      const rows = await saveSales({ session, ledger, signal: controller.signal }, changes);
-      if (controller.signal.aborted) return;
-      sending.current = null;
+      const { signal } = new AbortController();
+      const onSend = () => pendingSaleLeaves(window.sessionStorage, pendingKey);
+      const rows = await saveSales({ session, ledger, signal, onSend }, changes);
+      if (gone.current) return;
+      sending.current = false;
       confirm(
         rows.map((row) => {
           const latest = records?.get(row.id);
@@ -183,8 +208,9 @@ export function useSale({
         changes,
       );
     } catch (cause) {
-      if (controller.signal.aborted) return;
-      const rejected = saleRefusal(cause, how === "again", lang);
+      if (gone.current) return;
+      const unsent = neverSent(window.sessionStorage, pendingKey, changes);
+      const rejected = saleRefusal(cause, how === "again", lang, unsent);
       if (cause instanceof WebApiError) {
         if (cause.code === "pro_required") refreshWebProDisplays();
         else if (cause.status === 401 || cause.status === 403) onDenied();
@@ -201,9 +227,14 @@ export function useSale({
       if (rejected) setProblem({ text: rejected.message });
       onRefresh();
     } finally {
-      sending.current = null;
-      if (!controller.signal.aborted) setSaving(undefined);
+      sending.current = false;
+      if (!gone.current) setSaving(undefined);
     }
+  }
+  function asksFirst() {
+    const text = missing?.();
+    if (text) setProblem({ text });
+    return !!text;
   }
 
   return {
@@ -228,11 +259,22 @@ export function useSale({
     changedPrices: changedPrices.filter((name) => sale.items.some((line) => line.name === name)),
     update,
     set: (change: Partial<WebSale>) => update({ ...sale, ...change }),
-    /** Takes back that the bill was emptied, unless another one has begun. */
-    restore: (before: WebSale) => setKept((now) => (now.items.length ? now : before)),
+    /** Takes back that the bill was emptied, unless another one has begun. The page that
+     *  offered it can be gone by now. */
+    restore(before: WebSale) {
+      if (shown?.key === saleKey) return shown.set((now) => (now.items.length ? now : before));
+      if (!isSameWebSession(getWebSession(), session)) return;
+      try {
+        if (window.sessionStorage.getItem(saleKey) === null)
+          window.sessionStorage.setItem(saleKey, JSON.stringify(before));
+      } catch {
+        /* This browser keeps no bill. */
+      }
+    },
     done: () => setReceipt(undefined),
     /** Whether it could be saved now. What is missing is said. */
     check(): boolean {
+      if (asksFirst()) return false;
       const ready = prepareSale(
         priced,
         day,
@@ -243,7 +285,7 @@ export function useSale({
       return !("problem" in ready);
     },
     async save(how: Paid, paid?: string, by?: "cash" | "bank") {
-      if (sending.current || pending || initial.unavailable) return;
+      if (sending.current || pending || initial.unavailable || asksFirst()) return;
       const ready = prepareSale(
         priced,
         localDateValue(),
@@ -253,10 +295,7 @@ export function useSale({
       if ("problem" in ready) return setProblem(ready.problem);
       const { changes } = ready;
       try {
-        window.sessionStorage.setItem(
-          pendingKey,
-          JSON.stringify(changes.length > 1 ? changes : changes[0]),
-        );
+        keepPendingSale(window.sessionStorage, pendingKey, changes);
       } catch {
         setProblem({ text: p.storage });
         return;

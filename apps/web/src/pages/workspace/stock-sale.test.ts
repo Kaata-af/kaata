@@ -342,7 +342,9 @@ test("the old page's cart moves here once, and can't be sold a second time there
     setItem: (key: string, value: string) => void values.set(key, value),
     removeItem: (key: string) => void values.delete(key),
   };
-  const open = () => openSale(tab, "new", "old", currencies);
+  const here = { bill: "new", pending: "newSale" };
+  const there = { bill: "old", pending: "oldSale" };
+  const open = () => openSale(tab, here, there, currencies);
   let old = addPOSProduct(newPOSDraft("AFN"), flour, currencies, "2");
   old = addPOSProduct(old, charger, currencies, "1");
   // The old page kept a written price without its currency.
@@ -358,4 +360,26 @@ test("the old page's cart moves here once, and can't be sold a second time there
   assert.equal(open().items.length, 2);
   values.set("new", JSON.stringify(emptySale()));
   assert.equal(open().items.length, 0);
+
+  // A sale without an answer comes along with its bill, or this page would sell it again.
+  const sent = JSON.stringify(save(bill([flour])));
+  const start = (more: Record<string, string>) => {
+    values.clear();
+    for (const [key, value] of Object.entries(more)) values.set(key, value);
+    return open();
+  };
+  assert.equal(start({ old: JSON.stringify(old), oldSale: sent }).items.length, 2);
+  assert.deepEqual([...values.keys()].sort(), ["new", "newSale"]);
+  assert.equal(values.get("newSale"), sent);
+  // Its bill can be gone or broken. The sale is still asked about here.
+  assert.equal(start({ old: "{", oldSale: sent }).items.length, 0);
+  assert.deepEqual([...values], [["newSale", sent]]);
+
+  // This page has work of its own, so that of the old page waits there, both parts of it.
+  const mine = JSON.stringify(bill([eggs, tray.id]));
+  for (const own of [{ new: mine }, { newSale: sent }] as Record<string, string>[]) {
+    const before = { ...own, old: JSON.stringify(old), oldSale: "other" };
+    start(before);
+    assert.deepEqual(Object.fromEntries(values), before);
+  }
 });

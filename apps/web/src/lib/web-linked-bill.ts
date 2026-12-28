@@ -6,7 +6,13 @@ import { readWebBrowserValue, removeWebBrowserValue, writeWebBrowserValue } from
 import { WEB_SYNC_HEADERS } from "./web-sync-headers";
 import { confirmsTransaction, type Transaction, type TransactionChange } from "./web-transactions";
 
-type Context = { session: WebSession; vaultID: string; signal: AbortSignal };
+type Context = {
+  session: WebSession;
+  vaultID: string;
+  signal: AbortSignal;
+  /** Called right before the server is asked. From then on it may have the sale. */
+  onSend?: () => void;
+};
 
 function assertContext({ session, signal }: Context) {
   if (signal.aborted || !isSameWebSession(getWebSession(), session))
@@ -61,6 +67,7 @@ export async function saveLinkedSale(
   else sessionStorage.setItem(key, JSON.stringify(event));
   // The caller clears its pending change after this returns. Leave the
   // signature available for the gap between confirmation and that clear.
+  ctx.onSend?.();
   const saved = await putLinkedSale(ctx, change, event);
   if (correction) {
     try { removeWebBrowserValue(key); } catch { /* The confirmed save can still be used. */ }

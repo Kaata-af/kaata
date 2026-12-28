@@ -18,7 +18,13 @@ import { limitedWebBook } from "./web-visibility";
 // Every form saves sales, stock and cash through these. A browser that works
 // offline keeps the change first. Any other one asks the server, as always.
 
-type Place = { session: WebSession; ledger: WebLedger; signal: AbortSignal };
+type Place = {
+  session: WebSession;
+  ledger: WebLedger;
+  signal: AbortSignal;
+  /** Called right before a sale is asked of the server. From then on it may have it. */
+  onSend?: () => void;
+};
 /** The version on the screen that the person changed. */
 type Original = { mutation_id: string } | null | undefined;
 
@@ -68,16 +74,17 @@ export function saveSales(
     changes: changes.map((change) => ({ record: asRecord(change), base })),
     ...(billBalanceCorrection && { billBalanceCorrection }),
   };
-  const { session, ledger, signal } = place;
+  const { session, ledger, signal, onSend } = place;
   const ctx = { session, vaultID: ledger.vault_id, signal };
   return keep(place, op, async () => {
-    if (changes.length > 1) return saveTransactionCheckout(ctx, changes);
     const [change] = changes;
-    return [
-      await (creditSale(op)
-        ? saveLinkedSale(ctx, ledger, change, billBalanceCorrection)
-        : saveTransaction(ctx, change)),
-    ];
+    // It has to be signed first, and that can fail before anything is sent.
+    if (creditSale(op))
+      return [await saveLinkedSale({ ...ctx, onSend }, ledger, change, billBalanceCorrection)];
+    onSend?.();
+    return changes.length > 1
+      ? saveTransactionCheckout(ctx, changes)
+      : [await saveTransaction(ctx, change)];
   });
 }
 
