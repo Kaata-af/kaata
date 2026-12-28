@@ -157,7 +157,18 @@ const words = {
     "Write how many are in each, 2 or more.",
     "د هر واحد شمېر ولیکئ، له 2 پورته.",
   ],
+  uneven: [
+    "{count} ثبت شده است، و با این تعداد {small} پوره نمی‌شود.",
+    "{count} is recorded, and with this number that isn’t a whole {small}.",
+    "{count} ثبت شوي، او په دې شمېر {small} پوره نه کېږي.",
+  ],
   save: ["ذخیره", "Save", "خوندي کول"],
+  sizesSaved: ["واحدها ذخیره شد", "Sizes saved", "واحدونه خوندي شول"],
+  counted: [
+    "با این واحدها خرید و فروش شده است. مقدار آن‌ها دیگر عوض نمی‌شود.",
+    "These sizes were already bought or sold. How much they hold can’t change any more.",
+    "په دې واحدونو پېر او پلور شوی. د هغو اندازه نور نه بدلېږي.",
+  ],
 
   // Before the first size
   turnOnTitle: [

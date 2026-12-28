@@ -1,14 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useState } from "react";
-import {
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { colors } from "../../lib/colors";
 import { getCurrencyLabel } from "../../lib/currency";
 import type { Product } from "../../lib/inventory-model";
@@ -18,11 +10,13 @@ import {
   growLadder,
   ladderSizes,
   shrinkLadder,
+  stepHeld,
   suggestedSizePrice,
   type SizeLadder,
 } from "../../lib/size-ladder";
 import {
   countDigits,
+  countOf,
   howManyText,
   moneyText,
   say,
@@ -33,29 +27,54 @@ import { radius, space, TOUCH_MIN, typography } from "../../lib/tokens";
 import { CalculatorTextInput } from "../CalculatorTextInput";
 import { EntrySaveBar } from "../EntrySaveBar";
 import { LTR_INPUT } from "../FormField";
+import { SheetScrollView } from "../PageSheet";
 import { ScreenHeader } from "../SettingsScreen";
-import { Heading, IconButton, LARGE_TEXT, middle, p, ProductPicture, useLocaleText } from "./parts";
+import {
+  Heading,
+  IconButton,
+  LARGE_TEXT,
+  middle,
+  p,
+  ProductPicture,
+  useLocaleText,
+  type PictureOf,
+} from "./parts";
+
+const NOTHING: ReadonlySet<string> = new Set();
 
 /** One line is one sentence: «1 کارتن = 6 پتنوس». Nobody meets a factor here. */
 export function SizeSetup({
   product,
   uri,
+  pictureOf = (item, look) => <ProductPicture product={item} uri={uri} {...look} />,
   ladder,
   onChange,
   used,
+  held = NOTHING,
+  uneven,
   newId,
   saving,
+  changed = true,
+  problem,
   onBack,
   onSave,
 }: {
   product: Product;
   uri?: string;
+  pictureOf?: PictureOf;
   ladder: SizeLadder;
   onChange: (ladder: SizeLadder) => void;
   /** It has opening stock or a movement: what is saved now stays. */
   used: boolean;
+  /** Saved sizes that were already counted in. */
+  held?: ReadonlySet<string>;
+  /** A quantity from before that this count would break into halves. */
+  uneven?: number;
   newId: () => string;
   saving?: boolean;
+  /** There is something to save. */
+  changed?: boolean;
+  problem?: string;
   onBack: () => void;
   onSave: (sizes: NonNullable<Product["sizes"]>) => void;
 }) {
@@ -86,17 +105,21 @@ export function SizeSetup({
     onChange(growLadder(ladder, end, { id, name: likely, price: "" }));
     setNaming(id);
   };
+  // The last extra size may go again as long as nothing was sold in it.
+  const least = product.sizes ? 1 : 2;
+  const complete = !!sizes && sizes.length >= least && !uneven;
   return (
-    <View style={p.page}>
+    <>
       <ScreenHeader title={c.sizes} isRTL={rtl} onBack={onBack} backDisabled={saving} />
-      <ScrollView
+      <SheetScrollView
         style={p.grow}
         contentContainerStyle={s.content}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
+        pointerEvents={saving ? "none" : "auto"}
       >
         <View style={[s.product, row]}>
-          <ProductPicture product={product} uri={uri} size={40} />
+          {pictureOf(product, { size: 40 })}
           <View style={p.grow}>
             <Text style={[p.title, dir]}>{product.name}</Text>
             <Text style={[p.small, dir]}>{`${c.original}: ${product.unit}`}</Text>
@@ -104,7 +127,9 @@ export function SizeSetup({
         </View>
 
         <View style={s.ladder}>
-          <Add label={say(locale, "bigger", { unit: names[0] })} onPress={() => grow("bigger")} />
+          {!!names[0] && (
+            <Add label={say(locale, "bigger", { unit: names[0] })} onPress={() => grow("bigger")} />
+          )}
           {ladder.steps.map((step, i) => {
             const small = ladder.units[i + 1];
             // The original unit keeps its name, so the other one of the pair is named.
@@ -112,6 +137,9 @@ export function SizeSetup({
             const end = i === last - 1 ? "smaller" : i === 0 ? "bigger" : null;
             const gone = end === "smaller" ? small : ladder.units[i];
             const own = gone.name === product.unit;
+            const fixed = stepHeld(ladder, held, i);
+            // Without the smallest one, all that was counted in it would be wrong.
+            const removable = end && !own && (end === "bigger" || !held.size);
             return (
               <View key={small.id} style={s.step}>
                 <View style={[s.equation, row, large && s.wraps]}>
@@ -120,23 +148,27 @@ export function SizeSetup({
                     <Text style={s.oneUnit}>{ladder.units[i].name || "…"}</Text>
                   </Text>
                   <Text style={s.equals}>=</Text>
-                  <CalculatorTextInput
-                    value={step}
-                    onChangeText={(value) =>
-                      onChange({
-                        ...ladder,
-                        steps: ladder.steps.map((old, at) => (at === i ? value : old)),
-                      })
-                    }
-                    accessibilityLabel={`${c.howMany} ${small.name}`}
-                    calculatorPrecision={0}
-                    keyboardType="number-pad"
-                    maxLength={7}
-                    placeholder="0"
-                    placeholderTextColor={colors.textMuted}
-                    selectTextOnFocus
-                    style={[LTR_INPUT, s.count, middle(step, 60, fontScale)]}
-                  />
+                  {fixed ? (
+                    <Text style={s.fixedCount}>{countDigits(step)}</Text>
+                  ) : (
+                    <CalculatorTextInput
+                      value={step}
+                      onChangeText={(value) =>
+                        onChange({
+                          ...ladder,
+                          steps: ladder.steps.map((old, at) => (at === i ? value : old)),
+                        })
+                      }
+                      accessibilityLabel={`${c.howMany} ${small.name}`}
+                      calculatorPrecision={0}
+                      keyboardType="number-pad"
+                      maxLength={7}
+                      placeholder="0"
+                      placeholderTextColor={colors.textMuted}
+                      selectTextOnFocus
+                      style={[LTR_INPUT, s.count, middle(step, 60, fontScale)]}
+                    />
+                  )}
                   {small.name === product.unit ? (
                     <Text style={[s.oneUnit, p.grow, dir]}>{small.name}</Text>
                   ) : (
@@ -160,12 +192,22 @@ export function SizeSetup({
                       <Ionicons name="chevron-down" size={16} color={colors.textSubtle} />
                     </Pressable>
                   )}
-                  {end && !own ? (
+                  {removable ? (
                     <IconButton
                       name="close"
                       label={say(locale, "removeUnit", { unit: gone.name })}
                       color={colors.textSubtle}
-                      onPress={() => onChange(shrinkLadder(ladder, end))}
+                      onPress={() =>
+                        onChange(
+                          shrinkLadder(
+                            ladder,
+                            end,
+                            held.has(gone.id)
+                              ? product.sizes?.find((size) => size.id === gone.id)
+                              : undefined,
+                          ),
+                        )
+                      }
                     />
                   ) : null}
                 </View>
@@ -198,13 +240,25 @@ export function SizeSetup({
               </View>
             );
           })}
-          <Add
-            label={say(locale, "smaller", { unit: names[last] })}
-            onPress={() => grow("smaller")}
-          />
+          {!held.size && !!names[last] && (
+            <Add
+              label={say(locale, "smaller", { unit: names[last] })}
+              onPress={() => grow("smaller")}
+            />
+          )}
+          {held.size > 0 && <Text style={[p.small, dir, s.counted]}>{c.counted}</Text>}
         </View>
 
-        {sizes && sizes.length > 1 ? (
+        {uneven ? (
+          <View style={[s.result, s.question]} accessibilityLiveRegion="polite">
+            <Text style={[p.attention, dir]}>
+              {say(locale, "uneven", {
+                count: countOf(locale, product.unit, uneven),
+                small: names[last],
+              })}
+            </Text>
+          </View>
+        ) : sizes && sizes.length > 1 ? (
           <>
             <View style={s.result} accessibilityLiveRegion="polite">
               <Text style={[s.sentence, dir]}>{sizeSentence(locale, sizes)}</Text>
@@ -273,16 +327,21 @@ export function SizeSetup({
             </View>
           )
         )}
-      </ScrollView>
+      </SheetScrollView>
       <EntrySaveBar
         action={{
           label: c.save,
           loading: saving,
-          disabled: !sizes || sizes.length < 2,
+          disabled: !complete || !changed,
           onPress: () => sizes && onSave(sizes),
         }}
       >
-        {used && sizes && sizes.length > 1 && (
+        {!!problem && (
+          <Text accessibilityLiveRegion="polite" style={[p.attention, dir]}>
+            {problem}
+          </Text>
+        )}
+        {used && !held.size && sizes && sizes.length > 1 && (
           <View style={[s.fixed, row]}>
             <Ionicons name="lock-closed-outline" size={16} color={colors.needsYouText} />
             <Text style={[p.attention, p.grow, dir]}>
@@ -296,7 +355,7 @@ export function SizeSetup({
           </View>
         )}
       </EntrySaveBar>
-    </View>
+    </>
   );
 }
 
@@ -340,6 +399,8 @@ const s = StyleSheet.create({
   oneUnit: { ...typography.labelBold, color: colors.textEmphasis },
   equals: { ...typography.heading, color: colors.textSubtle },
   count: { ...field, ...typography.numRow, color: colors.textEmphasis, padding: 0 },
+  fixedCount: { ...typography.numRow, color: colors.textEmphasis, paddingHorizontal: space.xs },
+  counted: { paddingHorizontal: space.sm, paddingTop: space.xs },
   unit: { ...field, alignItems: "center", gap: 4, paddingHorizontal: 10 },
   unitText: { ...typography.label, color: colors.textEmphasis },
   names: { flexWrap: "wrap", gap: 6 },

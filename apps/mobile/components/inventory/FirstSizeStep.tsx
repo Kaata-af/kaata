@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { colors } from "../../lib/colors";
 import { ltrIsolate } from "../../lib/direction";
 import { t } from "../../lib/i18n";
@@ -10,6 +10,7 @@ import { Button } from "../Button";
 import { EntrySaveBar } from "../EntrySaveBar";
 import { InitialAvatar } from "../InitialAvatar";
 import { LoadingIndicator } from "../LoadingIndicator";
+import { SheetScrollView } from "../PageSheet";
 import { ScreenHeader } from "../SettingsScreen";
 import { Heading, p, useLocaleText } from "./parts";
 
@@ -24,18 +25,22 @@ export type MemberPhone = {
   older: boolean | null;
 };
 export type PhoneCheck =
-  { state: "checking" } | { state: "failed" } | { state: "done"; phones: readonly MemberPhone[] };
+  | { state: "checking" }
+  | { state: "failed" }
+  | { state: "done"; phones: readonly MemberPhone[] };
 
 /** Between Save and the first size of a kaata. It takes the place of the setup in the
  *  same sheet, so the way back keeps everything that was filled in. */
 export function FirstSizeStep({
   check,
   saving,
+  problem,
   onBack,
   onCheck,
   onTurnOn,
 }: {
   check: PhoneCheck;
+  problem?: string;
   saving?: boolean;
   onBack: () => void;
   onCheck: () => void;
@@ -49,9 +54,9 @@ export function FirstSizeStep({
         [...check.phones].sort((a, b) => rank(a) - rank(b))
       : [];
   return (
-    <View style={p.page}>
+    <>
       <ScreenHeader title={c.sizes} isRTL={rtl} onBack={onBack} backDisabled={saving} />
-      <ScrollView style={p.grow} contentContainerStyle={s.content}>
+      <SheetScrollView style={p.grow} contentContainerStyle={s.content}>
         <Text accessibilityRole="header" style={[s.title, dir]}>
           {c.turnOnTitle}
         </Text>
@@ -89,9 +94,11 @@ export function FirstSizeStep({
             phones.map((phone) => <Phone key={phone.key} phone={phone} />)
           )}
         </View>
-      </ScrollView>
+      </SheetScrollView>
       <EntrySaveBar>
-        <Text style={[p.attention, dir]}>{c.noWayBack}</Text>
+        <Text accessibilityLiveRegion="polite" style={[p.attention, dir]}>
+          {problem ?? c.noWayBack}
+        </Text>
         <Button label={c.turnOn} fullWidth loading={saving} onPress={onTurnOn} />
         <Button
           label={c.checkAgain}
@@ -102,7 +109,7 @@ export function FirstSizeStep({
           onPress={onCheck}
         />
       </EntrySaveBar>
-    </View>
+    </>
   );
 }
 
@@ -137,9 +144,9 @@ function Phone({ phone }: { phone: MemberPhone }) {
 export function AskOwnerStep({ owner, onBack }: { owner: string; onBack: () => void }) {
   const { c, rtl, row, dir, locale } = useLocaleText();
   return (
-    <View style={p.page}>
+    <>
       <ScreenHeader title={c.sizes} isRTL={rtl} onBack={onBack} />
-      <ScrollView style={p.grow} contentContainerStyle={s.content}>
+      <SheetScrollView style={p.grow} contentContainerStyle={s.content}>
         <Text accessibilityRole="header" style={[s.title, dir]}>
           {c.askOwnerTitle}
         </Text>
@@ -155,9 +162,9 @@ export function AskOwnerStep({ owner, onBack }: { owner: string; onBack: () => v
             <Text style={[p.small, dir]}>{c.ownerOf}</Text>
           </View>
         </View>
-      </ScrollView>
+      </SheetScrollView>
       <EntrySaveBar action={{ label: c.understood, onPress: onBack }} />
-    </View>
+    </>
   );
 }
 

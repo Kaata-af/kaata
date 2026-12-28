@@ -1,11 +1,12 @@
 import { toAsciiDigits } from "./digits";
 import {
+  originalFactor,
   suggestPriceMinor,
   validFactor,
   validateSizes,
   type InventorySize,
 } from "./inventory-units";
-import type { Product } from "./inventory-model";
+import type { Movement, Product } from "./inventory-model";
 import { parsePrice } from "./inventory-view";
 import { fromMinorUnits } from "./money";
 
@@ -36,8 +37,18 @@ export function openLadder(product: Goods, newId: () => string): SizeLadder {
   };
 }
 
-/** The setup never opens empty. A carton asks for its pieces and a piece for its carton,
- *  because that is what nearly everybody sells. `order` is large to small. */
+/** Goods by weight come in sacks, not in cartons. */
+const byWeight: Record<string, { end: "smaller" | "bigger"; name: string }> = {
+  بوجی: { end: "smaller", name: "کیلو" },
+  بوجۍ: { end: "smaller", name: "کیلو" },
+  bag: { end: "smaller", name: "kg" },
+  کیلو: { end: "bigger", name: "بوجی" },
+  kg: { end: "bigger", name: "bag" },
+};
+
+/** The setup never opens empty. A carton asks for its pieces, and a piece, a bottle or
+ *  any other unit for its carton, because that is what nearly everybody sells. `order`
+ *  is large to small. */
 export function startLadder(
   product: Goods,
   newId: () => string,
@@ -45,9 +56,11 @@ export function startLadder(
 ): SizeLadder {
   const ladder = openLadder(product, newId);
   if (ladder.units.length > 1) return ladder;
+  const weight = byWeight[product.unit];
+  if (weight) return growLadder(ladder, weight.end, { id: newId(), name: weight.name, price: "" });
   const at = order.indexOf(product.unit);
-  const end = at === order.length - 1 ? "bigger" : "smaller";
-  const name = at < 0 ? "" : end === "bigger" ? order[0] : order[order.length - 1];
+  const end = at < 0 || at === order.length - 1 ? "bigger" : "smaller";
+  const name = end === "bigger" ? order[0] : order[order.length - 1];
   return growLadder(ladder, end, { id: newId(), name, price: "" });
 }
 
@@ -62,11 +75,38 @@ export function growLadder(
     : { ...ladder, units: [unit, ...ladder.units], steps: ["", ...ladder.steps] };
 }
 
-/** Only the ends can go: a unit in the middle is what its neighbours count in. */
-export function shrinkLadder(ladder: SizeLadder, end: "smaller" | "bigger"): SizeLadder {
+/** Only the ends can go: a unit in the middle is what its neighbours count in. A size
+ *  that stands on old bills is kept as `retired`, so that they can still be read. */
+export function shrinkLadder(
+  ladder: SizeLadder,
+  end: "smaller" | "bigger",
+  retired?: InventorySize,
+): SizeLadder {
   const cut = <T>(items: T[]) => (end === "smaller" ? items.slice(0, -1) : items.slice(1));
-  return { ...ladder, units: cut(ladder.units), steps: cut(ladder.steps) };
+  return {
+    units: cut(ladder.units),
+    steps: cut(ladder.steps),
+    retired: retired ? [...ladder.retired, { ...retired, retired: true }] : ladder.retired,
+  };
 }
+
+/** The saved sizes that stock was counted in. How much they hold can't change any more. */
+export function heldSizes(
+  product: Pick<Product, "id" | "unit" | "sizes" | "opening_milli">,
+  movements: readonly Pick<Movement, "product_id" | "size_id">[],
+): ReadonlySet<string> {
+  const original = product.sizes?.find((size) => !size.retired && size.name === product.unit);
+  if (!original) return new Set();
+  const moved = movements.filter((movement) => movement.product_id === product.id);
+  return new Set([
+    ...(product.opening_milli || moved.length ? [original.id] : []),
+    ...moved.map((movement) => movement.size_id ?? original.id),
+  ]);
+}
+
+/** A step counts for every unit above it, so one of them holds it still. */
+export const stepHeld = (ladder: SizeLadder, held: ReadonlySet<string>, step: number) =>
+  ladder.units.slice(0, step + 1).some((unit) => held.has(unit.id));
 
 /** The sizes to save, or null while something is missing or not allowed. */
 export function ladderSizes(
@@ -92,6 +132,24 @@ export function ladderSizes(
   return validateSizes({ unit: product.unit, opening_milli: product.opening_milli, sizes: all })
     ? all
     : null;
+}
+
+/** Half a carton of 7 is no whole number of pieces. This finds a quantity that was
+ *  written down before and doesn't come out even, or nothing. */
+export function unevenMilli(
+  ladder: SizeLadder,
+  product: Pick<Product, "id" | "unit" | "opening_milli">,
+  movements: readonly Pick<Movement, "product_id" | "size_id" | "source_milli" | "delta_milli">[],
+): number | undefined {
+  const sizes = ladderSizes(ladder, { unit: product.unit, opening_milli: 0 });
+  if (!sizes) return;
+  const factor = originalFactor({ unit: product.unit, sizes });
+  return [
+    product.opening_milli,
+    ...movements
+      .filter((movement) => movement.product_id === product.id && !movement.size_id)
+      .map((movement) => Math.abs(movement.source_milli ?? movement.delta_milli)),
+  ].find((milli) => (milli * factor) % 1000 !== 0);
 }
 
 /** What a size costs when its price field stays empty. */

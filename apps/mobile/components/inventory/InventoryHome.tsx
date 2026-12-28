@@ -49,6 +49,7 @@ import { p, useLocaleText, type Verb } from "./parts";
 import { ProductMenu } from "./ProductMenu";
 import { ProductSheet } from "./ProductSheet";
 import { SellPane } from "./SellPane";
+import { SizesSheet } from "./SizesSheet";
 
 type PageProps = { header: ReactNode; bottomClearance: number; dockScroll?: DockScroll };
 
@@ -148,7 +149,7 @@ function Book({
 /** One thing at a time stands over the lists or over a product's page. */
 type Task =
   | { kind: "add" | "review" | "bill" }
-  | { kind: "sellOne" | "buy" | "correct" | "edit" | "remove"; id: string };
+  | { kind: "sellOne" | "buy" | "correct" | "edit" | "sizes" | "remove"; id: string };
 
 /** Two native windows must not change places in one frame. */
 const SHEET_GONE_MS = 280;
@@ -257,7 +258,7 @@ function Shop({
     Keyboard.dismiss();
     setOpen(product.id);
   };
-  const begin = (kind: "buy" | "correct" | "edit" | "sellOne", product: Product) => {
+  const begin = (kind: "buy" | "correct" | "edit" | "sizes" | "sellOne", product: Product) => {
     Keyboard.dismiss();
     const rights = rightsOf(product);
     const mine = kind === "buy" || kind === "sellOne" ? rights.canTrade : rights.canManage;
@@ -385,6 +386,15 @@ function Shop({
       )}
       {inventory && allowed && task?.kind === "edit" && about && (
         <ProductEditor inventory={inventory} original={about} close={closeTask} />
+      )}
+      {inventory && allowed && task?.kind === "sizes" && about && (
+        <SizesSheet
+          key={about.id}
+          inventory={inventory}
+          product={about}
+          pictureOf={pictureOf}
+          close={closeTask}
+        />
       )}
       {inventory && allowed && (task?.kind === "buy" || task?.kind === "sellOne") && about && (
         <InventoryTrade
@@ -561,7 +571,7 @@ function Shop({
           pictureOf={largePicture}
           onPin={togglePin && !active.archived ? () => togglePin(active.id) : undefined}
           onVerb={(name) => verb(active, name)}
-          onSizes={() => begin("edit", active)}
+          onSizes={() => begin("sizes", active)}
           onHistory={(start) => setHistory({ start })}
           onEdit={() => begin("edit", active)}
           onListed={(listed) => askListed(active, listed)}

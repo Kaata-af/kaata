@@ -4,11 +4,14 @@ import type { Product } from "../inventory-model";
 import { validateSizes } from "../inventory-units";
 import {
   growLadder,
+  heldSizes,
   ladderSizes,
   openLadder,
   shrinkLadder,
   startLadder,
+  stepHeld,
   suggestedSizePrice,
+  unevenMilli,
 } from "../size-ladder";
 import { countOf, howManyText, sizeSentence, stockText } from "../stock-text";
 
@@ -47,7 +50,9 @@ const opened = (name: string) => {
 };
 assert.deepEqual(opened("کارتن"), ["کارتن", "دانه"]);
 assert.deepEqual(opened("دانه"), ["کارتن", "دانه"]);
-assert.deepEqual(opened("بوجی"), ["بوجی", ""], "for a word of the shop's own nobody can guess");
+assert.deepEqual(opened("بوتل"), ["کارتن", "بوتل"], "any other unit comes in cartons");
+assert.deepEqual(opened("بوجی"), ["بوجی", "کیلو"], "but a sack is opened by the kilo");
+assert.deepEqual(opened("کیلو"), ["بوجی", "کیلو"]);
 assert.equal(plain(howManyText("fa", "کارتن", "دانه")), "در 1 کارتن چند دانه است؟");
 assert.equal(plain(howManyText("en", "carton", "piece")), "How many pieces are in 1 carton?");
 ladder = growLadder(ladder, "smaller", unit("پتنوس"));
@@ -104,5 +109,56 @@ for (const steps of [["1"], ["0"], ["2.5"], ["-3"], ["1000001"], [" "]])
   assert.equal(ladderSizes({ ...up, steps }, soap), null, steps[0]);
 assert.equal(ladderSizes({ ...up, units: [unit("دانه"), up.units[1]] }, soap), null);
 assert.equal(ladderSizes(up, { ...soap, opening_milli: 500 }), null);
+
+// What was sold in a size holds it, and every size above the one that it is made of.
+const [pc, tr, ct] = [randomUUID(), randomUUID(), randomUUID()];
+const sized: Product = {
+  ...eggs,
+  opening_milli: 0,
+  sizes: [
+    { id: pc, name: "دانه", factor: 1 },
+    { id: tr, name: "پتنوس", factor: 30 },
+    { id: ct, name: "کارتن", factor: 180 },
+  ],
+};
+const moved = (size_id?: string, source_milli = 1000) => ({
+  product_id: eggs.id,
+  size_id,
+  source_milli,
+  delta_milli: -source_milli,
+});
+assert.equal(heldSizes(eggs, [moved()]).size, 0, "before the first size nothing is fixed");
+assert.equal(heldSizes(sized, []).size, 0);
+assert.deepEqual([...heldSizes({ ...sized, opening_milli: 1000 }, [])], [ct]);
+assert.deepEqual([...heldSizes(sized, [moved(tr)])].sort(), [ct, tr].sort());
+assert.deepEqual([...heldSizes(sized, [moved()])], [ct]);
+const open = openLadder(sized, randomUUID);
+const held = heldSizes(sized, [moved()]);
+assert.deepEqual([stepHeld(open, held, 0), stepHeld(open, held, 1)], [true, true]);
+const larger = growLadder(open, "bigger", unit("بوجی"));
+assert.equal(stepHeld(larger, held, 0), false, "a new bigger size is still free");
+larger.steps[0] = "10";
+assert.equal(ladderSizes(larger, sized)?.at(-1)?.factor, 1800);
+// Taking a sold size away keeps it for the old bills.
+const wide: Product = { ...sized, unit: "دانه", opening_milli: 0 };
+const without = shrinkLadder(openLadder(wide, randomUUID), "bigger", wide.sizes![2]);
+assert.deepEqual(
+  ladderSizes(without, wide)?.map((s) => [s.name, s.retired]),
+  [
+    ["دانه", undefined],
+    ["پتنوس", undefined],
+    ["کارتن", true],
+  ],
+);
+
+// 2.5 cartons are 15 trays of a carton of 6, and no whole number of a carton of 7.
+const half = (step: string) => {
+  const next = growLadder(openLadder(eggs, randomUUID), "smaller", unit("پتنوس"));
+  next.steps[0] = step;
+  return unevenMilli(next, eggs, [moved(undefined, 2500)]);
+};
+assert.equal(half("6"), undefined);
+assert.equal(half("7"), 2500);
+assert.equal(half(""), undefined);
 
 console.log("size ladder: factors, sentence, prices and limits ok");
