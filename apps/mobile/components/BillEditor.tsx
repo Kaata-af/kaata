@@ -69,8 +69,10 @@ import { formatDate } from "../lib/format";
 import { getLocale, t } from "../lib/i18n";
 import { useInventory } from "../lib/inventory";
 import { inventoryCopy, inventoryPreviewCopy } from "../lib/inventory-copy";
-import { formatQuantity, stockSource, type Product } from "../lib/inventory-model";
+import { stockSource, type Product } from "../lib/inventory-model";
 import { projectedStock, sameStock, stockProblem } from "../lib/inventory-view";
+import { changeSize } from "../lib/sale-bill";
+import { balanceText } from "../lib/stock-text";
 import { useLedgerRefresh } from "../lib/ledger-events";
 import { fromMinorUnits } from "../lib/money";
 import { usePro } from "../lib/pro";
@@ -99,6 +101,7 @@ import { CurrencySelector } from "./CurrencySelector";
 import { EntrySaveBar } from "./EntrySaveBar";
 import { useFieldProblem } from "./useFieldProblem";
 import { FormField, LTR_INPUT } from "./FormField";
+import { Segments } from "./inventory/parts";
 import { LoadingIndicator } from "./LoadingIndicator";
 import { LoadingSkeleton } from "./LoadingSkeleton";
 import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
@@ -121,8 +124,6 @@ type Props = {
   initialDate?: string;
   initialCurrency?: string;
   initialProduct?: Product;
-  initialProducts?: readonly { product: Product; quantity: string }[];
-  mode?: "pos";
   /** `replaced`: the old bill still counts and is waiting for its question. */
   close: (id?: string, saved?: { date: string; currency: string; replaced?: boolean }) => void;
 };
@@ -140,8 +141,6 @@ export function BillEditor({
   initialDate,
   initialCurrency,
   initialProduct,
-  initialProducts,
-  mode,
   close,
 }: Props) {
   const rtl = useIsRTL(),
@@ -199,9 +198,7 @@ export function BillEditor({
   const begin = (codes: string[]): Opened | null => {
     const choices = codes.filter((code) => !isMetal(code));
     if (again) return { choices, start: again.draft };
-    const seed =
-      initialProducts ?? (initialProduct ? [{ product: initialProduct, quantity: "1" }] : []);
-    const current = [initialCurrency, seed[0]?.product.currency, getCurrentCurrencyCode()].find(
+    const current = [initialCurrency, initialProduct?.currency, getCurrentCurrencyCode()].find(
       (code) => code !== undefined && choices.includes(code),
     );
     const start = startBill(
@@ -210,10 +207,9 @@ export function BillEditor({
       billBookCopy[getLocale()].amount,
       suggested,
     );
-    if (!original && seed.length) {
-      for (const [key, { product, quantity }] of seed.entries())
-        start.items = addBillProduct(start, product, key, quantity);
-      if (start.items.filter((line) => line.productId).length !== seed.length) return null;
+    if (!original && initialProduct) {
+      start.items = addBillProduct(start, initialProduct, 0);
+      if (!start.items[0]?.productId) return null;
     }
     if (
       !original &&
@@ -304,7 +300,7 @@ export function BillEditor({
       mounted.current = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vault, original, initialDate, initialCurrency, initialProduct, initialProducts, suggested]);
+  }, [vault, original, initialDate, initialCurrency, initialProduct, suggested]);
 
   // Record again is kept while it is filled in. A phone that ran empty opens it
   // again from the old bill, which still counts until the new one is saved.
@@ -668,9 +664,7 @@ export function BillEditor({
       ? c.chooseAccount
       : editing
         ? t("entry.saveChanges")
-        : mode === "pos"
-          ? c.completeSale
-          : c.save,
+        : c.save,
     loading: saving,
     disabled: media.busy || unlocking || (unchanged && !chooseAccountToSave),
     onPress: chooseAccountToSave ? chooseAccount : save,
@@ -689,9 +683,7 @@ export function BillEditor({
               ? editText("recordAgain")
               : editing
                 ? c.edit
-                : mode === "pos"
-                  ? c.checkout
-                  : c.create
+                : c.create
           }
           isRTL={rtl}
           onBack={leave}
@@ -954,10 +946,25 @@ export function BillEditor({
                     ? projectedStock(
                         product,
                         { lines: stockBaseline ?? [], direction: "out" },
-                        { ...line, product_id: product.id },
+                        values.items.flatMap((sold) =>
+                          sold.product_id && sold.qty_milli
+                            ? [{ ...sold, product_id: sold.product_id }]
+                            : [],
+                        ),
                         "out",
                       )
                     : null;
+                // Largest first. A size with a line of its own is taken.
+                const sizes = (product?.sizes ?? [])
+                  .filter(
+                    (size) =>
+                      size.id === item.size_id ||
+                      (!size.retired &&
+                        !draft.items.some(
+                          (line) => line.productId === product?.id && line.size_id === size.id,
+                        )),
+                  )
+                  .reverse();
                 const removable =
                   !item.productId ||
                   stockReady ||
@@ -997,11 +1004,7 @@ export function BillEditor({
                             stock.stockOut,
                             product?.sku && bidiIsolate(product.sku),
                             product && after != null
-                              ? stock.after +
-                                " " +
-                                ltrIsolate(formatQuantity(after)) +
-                                " " +
-                                bidiIsolate(product.unit)
+                              ? stock.after + " " + balanceText(getLocale(), product, after)
                               : "",
                           ]
                             .filter(Boolean)
@@ -1033,13 +1036,25 @@ export function BillEditor({
                         onChangeText={(name) => lineChange(item.key, { name })}
                       />
                     )}
+                    {product && !frozen && item.size_id && sizes.length > 1 && (
+                      <Segments
+                        testID="bill-line-size"
+                        options={sizes}
+                        value={item.size_id}
+                        disabled={busy}
+                        onChange={(sizeId) => {
+                          if (latest.current)
+                            update(changeSize(latest.current, item.key, product, sizeId).sale);
+                        }}
+                      />
+                    )}
                     <View style={[s.row, row]}>
                       <View style={s.flex}>
                         <FormField
-                          label={c.quantity}
+                          label={c.quantity + (item.size ? " · " + bidiIsolate(item.size) : "")}
                           style={LTR_INPUT}
                           keyboardType="decimal-pad"
-                          calculatorPrecision={3}
+                          calculatorPrecision={item.size_id ? 0 : 3}
                           editable={!busy && !frozen}
                           {...fields.field("quantity" + index)}
                           value={item.quantity}

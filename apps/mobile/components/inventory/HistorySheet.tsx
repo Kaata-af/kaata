@@ -26,7 +26,7 @@ import { sayStockUndo } from "../../lib/product-list";
 import type { RecordQuestion as Question } from "../../lib/record-view";
 import { seenCurrencies } from "../../lib/seen-before";
 import { stockCopy } from "../../lib/stock-copy";
-import { moneyText, movementText, say, stockText } from "../../lib/stock-text";
+import { balanceText, changeText, moneyText, say } from "../../lib/stock-text";
 import { space, TOUCH_MIN, typography } from "../../lib/tokens";
 import { transactionCopy } from "../../lib/transaction-copy";
 import { transactionTime } from "../../lib/transaction-view";
@@ -202,8 +202,6 @@ export function HistorySheet({
     if (outcome === "pro_required") onUpgrade();
   }
 
-  const change = (m: Movement) =>
-    ltrIsolate(m.delta_milli > 0 ? "+" : "−") + " " + movementText(locale, product, m);
   const actions: StockLineActions = {
     openBill: (m) => {
       const now = current.current;
@@ -250,8 +248,8 @@ export function HistorySheet({
     undo: (m) =>
       setQuestion({
         asked: undoAdjustQuestion(
-          change(m),
-          stockText(locale, product, product.on_hand_milli - m.delta_milli),
+          changeText(locale, product, m),
+          balanceText(locale, product, product.on_hand_milli - m.delta_milli),
           m.date,
           m.note,
         ),
@@ -354,14 +352,14 @@ export function HistorySheet({
                     )}
                     {closing != null && (
                       <Text style={[p.hint, dir]}>
-                        {say(locale, "dayEnd", { count: stockText(locale, product, closing) })}
+                        {say(locale, "dayEnd", { count: balanceText(locale, product, closing) })}
                       </Text>
                     )}
                     {!!m.note && <Text style={[p.body, dir]}>{m.note}</Text>}
                     {!!status && <Text style={[p.hint, dir]}>{status}</Text>}
                   </View>
                   <Text style={[s.count, { writingDirection: rtl ? "rtl" : "ltr" }]}>
-                    {change(m)}
+                    {changeText(locale, product, m)}
                   </Text>
                 </BookLine>
               );

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { useStockSelection } from "../../components/StockPicker";
 import { inventoryCopy } from "../inventory-copy";
-import { formatQuantity, type Product, type StockLine } from "../inventory-model";
+import type { Product, StockLine } from "../inventory-model";
 import { fromMinorUnits } from "../money";
 import { compileUI, dollarAt, jsx, nodes, uiHooks } from "./ui-fixture";
 
@@ -42,9 +42,10 @@ function picker(
   originalCurrency?: string,
   originalLines?: StockLine[],
   originalDirection?: "in" | "out",
+  { products = [usd, afn], captureSaleCost = false } = {},
 ) {
   const inventory = {
-    products: [usd, afn],
+    products,
     records: [],
     canUse: true,
     ready: true,
@@ -91,12 +92,11 @@ function picker(
     "./Button": { Button: "Button" },
     "./FormField": { FormField: "FormField" },
     "./InventoryControls": {
-      inventoryStyles: {},
-      ProductLabel: "ProductLabel",
-      ProductSearch: "ProductSearch",
       priceInput: (minor: number) => (minor ? String(fromMinorUnits(minor)) : ""),
-      units: (p: Product, qty = p.on_hand_milli) => formatQuantity(qty) + " " + p.unit,
     },
+    "./inventory/ProductForm": { ProductForm: "ProductForm" },
+    "./ProductBarcodeScanner": { ProductBarcodeScanner: "Scanner" },
+    "./ProductPhoto": { ProductThumbnail: "ProductThumbnail" },
     "./PageSheet": { SheetKeyboardAvoidingView: "Keyboard", SheetFlatList: "FlatList" },
     "./useDraftDismissal": { useDraftDismissal: () => ({ sheet: "dismissible" }) },
     "./ProtectedModal": { ProtectedModal: "ProtectedModal" },
@@ -115,6 +115,7 @@ function picker(
         originalCurrency,
         originalLines,
         originalDirection,
+        captureSaleCost,
         saleToday: !!market,
       });
       return StockPicker({
@@ -134,19 +135,30 @@ function picker(
     hooks = child.react;
     return nodes(child.render(() => choice.type(choice.props)));
   };
-  const field = (label: string) => {
-    const list = details().find((node) => node.type === "FlatList")!;
-    return nodes(list.props.ListHeaderComponent).find(
-      (node) => node.props.label === label || node.type === label,
-    )!.props;
-  };
+  const list = () => details().find((node) => node.type === "FlatList")!.props;
+  const lines = () => nodes(list().ListHeaderComponent);
+  const field = (label: string) =>
+    lines().find((node) => node.props.label === label || node.type === label)!.props;
   return {
     requiresRepricing: selection.invalid,
     add(product: Product) {
-      const list = details().find((node) => node.type === "FlatList")!;
-      assert.ok(list.props.data.includes(product));
-      list.props.renderItem({ item: product }).props.onPress();
+      const { data, renderItem } = list();
+      assert.ok(data.includes(product));
+      renderItem({ item: product }).props.onPress();
     },
+    offers: (product: Product) => list().data.includes(product),
+    /** What stands in the lines, without the marks that keep a number in its place. */
+    reads: () =>
+      lines()
+        .filter((node) => node.type === "Text")
+        .map((node) => String([node.props.children].flat().join("")))
+        .join("\n")
+        .replace(/[\u2066-\u2069]/g, "")
+        .replaceAll("\u00a0", " "),
+    sizes: () =>
+      lines()
+        .filter((node) => node.type === "Segments")
+        .map((node) => node.props),
     field,
     quote(value: string) {
       field("RateField").onChange(value);
@@ -250,6 +262,109 @@ assert.deepEqual(today.apply(), {
   amount: "1",
   lines: [{ product_id: afn.id, qty_milli: 1000, unit_minor: 100 }],
 });
+market = null;
+
+// Eggs come in cartons of six trays with 30 pieces each. Each line says its size.
+const [piece, tray, carton] = [1, 30, 180].map((factor, at) => ({
+  id: randomUUID(),
+  name: ["piece", "tray", "carton"][at],
+  factor,
+}));
+const eggs: Product = {
+  ...usd,
+  id: randomUUID(),
+  name: "Eggs",
+  unit: "carton",
+  price_minor: 1800,
+  cost_minor: 1620,
+  on_hand_milli: 361000,
+  sizes: [{ ...piece, price_minor: 12 }, tray, carton],
+};
+const asSize = (size: typeof piece) => ({
+  size_id: size.id,
+  size: size.name,
+  size_factor: size.factor,
+});
+const shop = { products: [eggs], captureSaleCost: true };
+const cost = { unit_cost_minor: 1620, cost_factor: 180 };
+const price = copy.price + " · USD";
+
+const eggSale = picker("out", "", undefined, undefined, undefined, shop);
+eggSale.add(eggs);
+assert.match(eggSale.reads(), /2 cartons, 1 piece/, "What is left is said in its sizes");
+assert.equal(eggSale.field(copy.qty + " · carton").calculatorPrecision, 0, "Whole goods");
+assert.deepEqual(
+  eggSale.sizes().map(({ value, options }) => [value, options.map((o: any) => o.name)]),
+  [[carton.id, ["carton", "tray", "piece"]]],
+);
+eggSale.sizes()[0].onChange(piece.id);
+assert.equal(eggSale.field(price).value, "0.12", "The size brings its own price");
+eggSale.field(copy.qty + " · piece").onChangeText("5");
+assert.match(eggSale.reads(), /1 carton, 5 trays, 26 pieces/);
+eggSale.field(copy.qty + " · piece").onChangeText("5.5");
+assert.equal(eggSale.applyButton().disabled, true, "Half an egg is not sold");
+eggSale.field(copy.qty + " · piece").onChangeText("5");
+// The same product once more, in another size. Both lines count against the stock.
+eggSale.add(eggs);
+assert.deepEqual(
+  eggSale.sizes().map(({ value, options }) => [value, options.length]),
+  [
+    [carton.id, 2],
+    [piece.id, 2],
+  ],
+  "A size with a line of its own is not offered again",
+);
+eggSale.field(copy.qty + " · carton").onChangeText("2");
+assert.match(eggSale.reads(), /Below zero 4 pieces/);
+eggSale.add(eggs);
+assert.equal(eggSale.offers(eggs), false, "Every size has its line");
+eggSale.field(copy.qty + " · tray").onChangeText("1");
+assert.equal(eggSale.field(copy.qty + " · tray").value, "1");
+assert.deepEqual(eggSale.apply(), {
+  amount: "39.6",
+  lines: [
+    { product_id: eggs.id, qty_milli: 1000, unit_minor: 300, ...asSize(tray), ...cost },
+    { product_id: eggs.id, qty_milli: 2000, unit_minor: 1800, ...asSize(carton), ...cost },
+    { product_id: eggs.id, qty_milli: 5000, unit_minor: 12, ...asSize(piece), ...cost },
+  ],
+});
+
+// Changing a recorded line keeps its size, its price and what it cost then.
+const recorded = [
+  {
+    product_id: eggs.id,
+    qty_milli: 2000,
+    unit_minor: 350,
+    ...asSize(tray),
+    unit_cost_minor: 1500,
+    cost_factor: 180,
+  },
+];
+const eggEdit = picker("out", "7", "USD", recorded, "out", shop);
+eggEdit.field(copy.qty + " · tray").onChangeText("3");
+assert.deepEqual(eggEdit.apply(), { amount: "10.5", lines: [{ ...recorded[0], qty_milli: 3000 }] });
+
+// A line from before the sizes stays as it was written, also half a carton.
+const early = [{ product_id: eggs.id, qty_milli: 500, unit_minor: 1800 }];
+const earlier = picker("out", "9", "USD", early, "out", { ...shop, captureSaleCost: false });
+assert.deepEqual(earlier.apply(), { amount: "9", lines: early });
+earlier.field(copy.qty + " · carton").onChangeText("1.5");
+assert.equal(earlier.applyButton().disabled, true);
+earlier.sizes()[0].onChange(tray.id);
+earlier.field(copy.qty + " · tray").onChangeText("3");
+assert.deepEqual(earlier.apply().lines, [
+  { product_id: eggs.id, qty_milli: 3000, unit_minor: 300, ...asSize(tray) },
+]);
+// A size that was taken away can stay on a line, but not in another number.
+const gone = { ...eggs, sizes: [piece, carton, { ...tray, retired: true }] };
+const old = picker("out", "7", "USD", recorded, "out", { ...shop, products: [gone] });
+assert.equal(old.applyButton().disabled, false);
+old.field(copy.qty + " · tray").onChangeText("3");
+assert.equal(old.applyButton().disabled, true);
+old.sizes()[0].onChange(piece.id);
+assert.equal(old.applyButton().disabled, false);
+assert.equal(old.apply().lines[0].size, "piece");
+
 console.log(
-  "PASS stock picker currency quotes, purchase costs, manual amounts, and quantity-only movements",
+  "PASS stock picker currency quotes, purchase costs, manual amounts, quantity-only movements and sizes",
 );

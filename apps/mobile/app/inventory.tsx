@@ -1,7 +1,7 @@
 import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { inventoryStyles } from "../components/InventoryControls";
-import { InventoryPage } from "../components/InventoryPage";
+import { InventoryHome } from "../components/inventory/InventoryHome";
+import { p } from "../components/inventory/parts";
 import { ScreenHeader } from "../components/SettingsScreen";
 import { useIsRTL } from "../lib/direction";
 import { getLocale } from "../lib/i18n";
@@ -11,8 +11,8 @@ export default function InventoryScreen() {
   const router = useRouter();
   const rtl = useIsRTL();
   return (
-    <SafeAreaView style={inventoryStyles.page}>
-      <InventoryPage
+    <SafeAreaView style={p.page}>
+      <InventoryHome
         header={
           <ScreenHeader
             title={inventoryHomeCopy[getLocale()].title}

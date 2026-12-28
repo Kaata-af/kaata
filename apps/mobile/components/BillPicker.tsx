@@ -11,13 +11,15 @@ import { getActiveVaultIdSyncMaybe, getSessionAccountIdSync, isLimitedVault } fr
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { getLocale, t } from "../lib/i18n";
 import { inventoryCopy } from "../lib/inventory-copy";
-import { formatQuantity, type Product } from "../lib/inventory-model";
+import type { Product } from "../lib/inventory-model";
 import { productSearch } from "../lib/inventory-view";
+import { balanceText, say } from "../lib/stock-text";
 import { space, TOUCH_MIN, typography } from "../lib/tokens";
 import { formatTransactionAmount as money } from "../lib/transaction-view";
 import { BillAddCustomer, useBillCustomerAccess } from "./BillAddCustomer";
 import { FormField } from "./FormField";
-import { ProductEditor, type Inventory } from "./InventoryControls";
+import { ProductForm } from "./inventory/ProductForm";
+import type { Inventory } from "./InventoryControls";
 import { ProductThumbnail } from "./ProductPhoto";
 import { ProductBarcodeScanner } from "./ProductBarcodeScanner";
 import { SheetFlatList } from "./PageSheet";
@@ -244,11 +246,11 @@ export function BillPicker(props: Picker) {
                     <Text style={[s.hint, dir]}>
                       {[
                         item.sku && bidiIsolate(item.sku),
-                        ltrIsolate(formatQuantity(item.on_hand_milli)) +
-                          " " +
-                          bidiIsolate(item.unit),
+                        balanceText(locale, item, item.on_hand_milli),
                         item.price_minor
-                          ? ltrIsolate(money(item.price_minor) + " " + getCurrencyLabel(item.currency))
+                          ? ltrIsolate(
+                              money(item.price_minor) + " " + getCurrencyLabel(item.currency),
+                            ) + (item.sizes ? " " + say(locale, "per", { unit: item.unit }) : "")
                           : "",
                       ]
                         .filter(Boolean)
@@ -288,7 +290,7 @@ export function BillPicker(props: Picker) {
           }}
         />
         {!account && creating && canCreate && (
-          <ProductEditor
+          <ProductForm
             inventory={props.inventory}
             currency={props.currency}
             initialName={scanned ? undefined : search.trim()}

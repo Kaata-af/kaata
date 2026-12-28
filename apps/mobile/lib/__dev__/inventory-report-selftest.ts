@@ -9,7 +9,11 @@ import {
 import { inventoryReportCopy } from "../inventory-report-copy";
 import { dateRangeBetween, datePresetRange } from "../tally-date-filter";
 import { transactionTime } from "../transaction-view";
-import { compileUI, deferred, jsx, nodes, uiHooks } from "./ui-fixture";
+import { stockCopy } from "../stock-copy";
+import { linesIn } from "./bill-fixture";
+import { stockApp, stockOf, stockWorld } from "./stock-fixture";
+import { deferred, nodes, settleUI } from "./ui-fixture";
+import { element } from "./ui-tree";
 
 const product: Product = {
   ...inventoryPreview("en").products[0],
@@ -172,7 +176,7 @@ assert.equal(outgoing.rows.length, 3);
 assert.deepEqual(
   outgoing.rows.map((row) => row.slice(1)),
   [
-    ["21 Mar 2026", "Stock adjustment", "1.2 kg", "—", "—"],
+    ["21 Mar 2026", "Stock correction", "1.2 kg", "—", "—"],
     ["20 Mar 2026", "Sale", "1.5 kg", "0.75 USD", "1.13 USD"],
     ["19 Mar 2026", "Sale", "1.5 kg", "0.75 AFN", "1.13 AFN"],
   ],
@@ -219,119 +223,115 @@ assert.equal(solar.rows.length, 1, "Solar Hijri month excludes the following yea
 assert.ok(solar.rows[0][1].includes("حوت"));
 
 async function ui(locale: "en" | "fa" | "ps") {
-  const hooks = uiHooks();
   const c = inventoryReportCopy[locale];
-  const { InventoryReport } = compileUI("../../components/InventoryReport", {
-    react: hooks.react,
-    "react/jsx-runtime": { jsx, jsxs: jsx },
-    "react-native": {
-      FlatList: "FlatList",
-      Keyboard: { dismiss() {} },
-      StyleSheet: { create: (styles: any) => styles },
-      Text: "Text",
-      View: "View",
-    },
-    "../lib/calendar": { useCalendar: () => "gregorian" },
-    "../lib/colors": { colors: {} },
-    "../lib/direction": {
-      useIsRTL: () => locale !== "en",
-      rowDir: (rtl: boolean) => ({ rtl }),
-      textDir: (rtl: boolean) => ({ rtl }),
-      ...require("../bidi"),
-    },
-    "../lib/i18n": { getLocale: () => locale },
-    "../lib/inventory-copy": require("../inventory-copy"),
-    "../lib/inventory-report": require("../inventory-report"),
-    "../lib/inventory-view": require("../inventory-view"),
-    "../lib/inventory-report-copy": require("../inventory-report-copy"),
-    "../lib/tally-date-filter": require("../tally-date-filter"),
-    "../lib/tokens": { space: {}, typography: {} },
-    "./Button": { Button: "Button" },
-    "./InventoryControls": { inventoryStyles: {}, ProductSearch: "ProductSearch" },
-    "./PageSheet": { SheetFlatList: "FlatList" },
-    "./ProtectedModal": { ProtectedModal: "ProtectedModal" },
-    "./SettingsScreen": { ScreenHeader: "ScreenHeader" },
-    "./SheetBackdrop": { useSheetMotionPreference: () => true },
-    "./SheetSurface": { SheetSurface: "SheetSurface" },
-    "./TransactionDates": { TransactionDates: "TransactionDates" },
-  });
+  const words = stockCopy[locale];
+  const world = stockWorld("shop");
+  const { ui: tree, load } = stockApp(locale, world, stockOf(world, []));
+  const { ReportSheet } = load("components/inventory/ReportSheet");
   const jobs: { doc: InventoryReportDocument; action: string }[] = [];
+  const missing: [string, string][] = [];
   const failure = deferred<void>();
-  let closed = false;
-  const onExport = (doc: InventoryReportDocument, action: string) => {
-    jobs.push({ doc, action });
-    if (jobs.length === 1) return failure.promise;
+  const state: Record<string, unknown> = {
+    kind: "out",
+    kinds: ["value", "prices", "in", "out"],
+    singleProduct: false,
+    products: input.products,
+    movements,
+    closed: false,
+    close: () => (state.closed = true),
+    onKind: (kind: string) => (state.kind = kind),
+    onExport: (doc: InventoryReportDocument, action: string) => {
+      jobs.push({ doc, action });
+      if (jobs.length === 1) return failure.promise;
+    },
+    onMissing: (row: Product, what: string) => missing.push([row.id, what]),
+    children: element("Upgrade", {}),
   };
-  const render = () =>
-    hooks.render(() =>
-      InventoryReport({
-        kind: "out",
-        products: input.products,
-        movements,
-        close: () => {
-          closed = true;
-        },
-        onExport,
-        children: jsx("Upgrade", {}),
-      }),
-    );
-  const find = (type: string) => nodes(hooks.tree).find((n) => n.type === type)!.props;
-  const header = (type: string) =>
-    nodes(find("FlatList").ListHeaderComponent).find((n) => n.type === type)!.props;
-  const action = (label: string) =>
-    nodes(hooks.tree).find((n) => n.type === "Button" && n.props.label === label)!.props;
+  const render = () => void tree.render(() => element(ReportSheet, state));
+  const all = (type: string) => nodes(tree.tree).filter((node) => node.type === type);
+  const find = (type: string) => all(type)[0]?.props;
+  const action = (label: string) => all("Button").find((n) => n.props.label === label)!.props;
+  const lines = () => linesIn(tree.tree);
+  const search = (text: string) => {
+    find("TextInput").onChangeText(text);
+    render();
+  };
   render();
   assert.equal(find("ScreenHeader").title, c.out);
   assert.equal(find("ProtectedModal").sheet, "dismissible");
   assert.equal(find("ScreenHeader").isRTL, locale !== "en");
-  assert.ok(find("Upgrade"));
+  assert.ok(find("Upgrade"), "What opens over a report belongs to it");
   assert.equal(find("FlatList").data.length, 3);
   const oldPress = action(c.pdf).onPress;
-  header("ProductSearch").set("absent");
-  render();
+  search("absent");
   assert.ok(action(c.print).disabled && action(c.pdf).disabled);
   await oldPress();
   assert.equal(jobs.length, 0);
-  header("ProductSearch").set("T-15");
-  header("TransactionDates").onChange(dateRangeBetween(day, day));
+  search("T-15");
+  find("TransactionDates").onChange(dateRangeBetween(day, day));
   render();
-  const list = find("FlatList");
-  assert.equal(list.data.length, 1);
-  assert.ok(
-    nodes(list.renderItem({ item: list.data[0] })).some((n) =>
-      String(n.props.children).includes("1.13 USD"),
-    ),
-  );
+  assert.equal(find("FlatList").data.length, 1);
+  assert.ok(lines().includes("1.13 USD"));
   const run = action(c.pdf).onPress();
   await action(c.print).onPress();
   render();
-  assert.equal(jobs.length, 1);
-  assert.equal(jobs[0].action, "pdf");
-  assert.deepEqual(jobs[0].doc.rows, list.data);
+  assert.deepEqual(
+    jobs.map((job) => [job.action, job.doc.rows]),
+    [["pdf", find("FlatList").data.map((entry: { cells: string[] }) => entry.cells)]],
+    "The paper has what the screen has",
+  );
   assert.ok(action(c.pdf).loading && action(c.print).disabled);
   assert.equal(find("ProtectedModal").sheet, "locked");
   find("ProtectedModal").onRequestClose();
-  assert.ok(!closed);
+  assert.equal(state.closed, false);
   failure.reject(new Error("lost access"));
   await run;
+  await settleUI();
   render();
-  assert.ok(nodes(hooks.tree).some((n) => n.props.children === c.failed));
+  assert.ok(lines().includes(c.failed));
   assert.equal(find("ProtectedModal").sheet, "dismissible");
   await action(c.print).onPress();
   render();
   assert.equal(jobs[1].action, "print");
-  assert.ok(!nodes(hooks.tree).some((n) => n.props.children === c.failed));
+  assert.ok(!lines().includes(c.failed));
+
+  // The value page names every product that the sum leaves out, and leads to the gap.
+  Object.assign(state, { products: [archived, unknown, negative, product] });
+  search("");
+  const chip = all("Pressable").find((n) => n.props.testID === "inventory-report-value")!;
+  chip.props.onPress();
+  render();
+  assert.deepEqual(
+    find("FlatList").data.map((entry: { title?: string; product?: Product }) =>
+      entry.product ? entry.product.id : entry.title,
+    ),
+    [words.noCostTitle, unknown.id, words.belowZero, negative.id, words.inTotal, product.id],
+  );
+  assert.ok(lines().includes("1,440 AFN"));
+  assert.ok(!lines().includes("—"), "Never a dash that explains nothing");
+  for (const { props } of all("Pressable"))
+    if (!props.testID && props.onPress && !props.disabled) props.onPress();
+  assert.deepEqual(missing, [
+    [unknown.id, "cost"],
+    [negative.id, "stock"],
+  ]);
+  Object.assign(state, { products: [unknown], onMissing: undefined });
+  render();
+  assert.ok(lines().includes(words.valueNone));
+  assert.ok(all("Pressable").every(({ props }) => props.testID || props.disabled));
+
   find("ScreenHeader").onBack();
-  assert.ok(closed);
-  hooks.unmount();
+  assert.equal(state.closed, true);
+  tree.unmount();
   await oldPress();
   assert.equal(jobs.length, 2);
+  assert.equal(tree.lateWrites, 0);
 }
 
 async function main() {
   for (const locale of ["en", "fa", "ps"] as const) await ui(locale);
   console.log(
-    "PASS inventory reports: valuation, price privacy, stock movements, date boundaries, localized export and retry.",
+    "PASS inventory reports: valuation, price privacy, stock movements, date boundaries, localized export and retry, and the value page with what is missing.",
   );
 }
 void main().catch((error) => {

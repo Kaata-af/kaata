@@ -208,11 +208,7 @@ async function catalog() {
   assert.deepEqual(discarded, [jpeg("stale").uri]);
 }
 
-function screen(
-  mode: "editor" | "tile" | "list" | "detail",
-  id?: string,
-  files?: Map<string, number>,
-) {
+function screen(mode: "editor" | "list" | "detail", id?: string, files?: Map<string, number>) {
   const f = store(files),
     hooks = uiHooks();
   const disposed: string[] = [],
@@ -308,11 +304,13 @@ function screen(
         });
       const result = ui.useProductPhotoEditor(inventory, state.id, state.disabled);
       editor = result;
-      return mode === "tile" ? jsx("Tile", { children: result.tile }) : result.controls;
+      return jsx("Editor", { children: [result.tile, result.notice] });
     });
   const all = () => nodes(hooks.tree);
   const find = (type: string) => all().find((n) => n.type === type)?.props;
+  /** A choice behind the photo, or a button beside it. */
   const action = (key: string) =>
+    find("Choices")?.actions.find((choice: { label: string }) => choice.label === key) ??
     all().find(
       (n) => n.props.testID === "product-photo-" + key || n.props.accessibilityLabel === key,
     )!.props;
@@ -473,15 +471,15 @@ async function editor() {
   const f = screen("editor");
   f.inventory.canManage = false;
   await f.reload();
-  assert.equal(f.action("camera").disabled, true);
-  f.action("gallery").onPress();
+  assert.equal(f.action(inventoryCopy.en.photo).disabled, true);
+  f.action(inventoryCopy.en.gallery).onPress();
   assert.equal(f.captures.length, 0);
   f.inventory.canManage = true;
   f.render();
-  f.action("gallery").onPress();
+  f.action(inventoryCopy.en.gallery).onPress();
   await f.reload();
   assert.deepEqual(f.editor().draft, jpeg("pick-1"));
-  f.action("camera").onPress();
+  f.action(inventoryCopy.en.camera).onPress();
   await f.reload();
   assert.deepEqual(f.captures, [
     [false, 1, 768],
@@ -497,7 +495,7 @@ async function editor() {
 
   const late = deferred<MediaDraft[]>();
   f.capture.photos = () => late.promise;
-  f.action("camera").onPress();
+  f.action(inventoryCopy.en.camera).onPress();
   f.render();
   assert.equal(f.editor().busy, true);
   f.access.gold = false;
@@ -509,16 +507,16 @@ async function editor() {
 
   const switched = screen("editor", "tea");
   await switched.reload();
-  switched.action("gallery").onPress();
+  switched.action(inventoryCopy.en.gallery).onPress();
   await switched.reload();
   switched.state.id = "rice";
   await switched.reload();
   assert.equal(switched.editor().draft, undefined);
   assert.ok(switched.disposed.includes(jpeg("pick-1").uri));
-  assert.equal(switched.find("Preview")?.uri, savedUri("rice", "saved-rice"));
+  assert.equal(switched.find("Image")?.source.uri, savedUri("rice", "saved-rice"));
   switched.access.account = "other";
   await switched.reload();
-  assert.equal(switched.find("Preview"), undefined);
+  assert.equal(switched.find("Image"), undefined);
   assert.ok(switched.files.has(savedUri("rice", "saved-rice")));
   switched.hooks.unmount();
 
@@ -528,18 +526,18 @@ async function editor() {
     throw new Error("Offline");
   };
   await e.reload();
-  assert.equal(e.find("Preview"), undefined);
+  assert.equal(e.find("Image"), undefined);
   e.media.previewTallyMedia = preview;
   e.retry();
   await e.reload();
   const saved = savedUri("tea", "saved-tea");
-  assert.equal(e.find("Preview")?.uri, saved);
-  e.action("gallery").onPress();
+  assert.equal(e.find("Image")?.source.uri, saved);
+  e.action(inventoryCopy.en.gallery).onPress();
   await e.reload();
-  assert.equal(e.find("Preview")?.uri, jpeg("pick-1").uri);
+  assert.equal(e.find("Image")?.source.uri, jpeg("pick-1").uri);
   e.action(inventoryCopy.en.cancelPhoto).onPress();
   e.render();
-  assert.equal(e.find("Preview")?.uri, saved, "Discarding a draft preserves the saved photo");
+  assert.equal(e.find("Image")?.source.uri, saved, "Discarding a draft preserves the saved photo");
   assert.deepEqual(e.removed, []);
   const { editText: words } = editWords("en");
   e.action(words("delete")).onPress();
@@ -561,7 +559,7 @@ async function editor() {
   await settleUI();
   await e.reload();
   assert.deepEqual(e.removed, ["saved-tea"]);
-  assert.equal(e.find("Preview"), undefined);
+  assert.equal(e.find("Image"), undefined);
   assert.equal(e.files.has(saved), false);
   e.hooks.unmount();
 
@@ -575,7 +573,7 @@ async function editor() {
 }
 
 async function tile() {
-  const f = screen("tile", "tea");
+  const f = screen("editor", "tea");
   await f.reload();
   const choices = () => f.find("Choices")!;
   const choose = (label: string) => {

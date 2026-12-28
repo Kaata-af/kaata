@@ -1,6 +1,6 @@
 import { ltrIsolate, sentenceValue } from "./bidi";
 import type { LocaleCode } from "./i18n";
-import { formatQuantity, type Movement, type Product } from "./inventory-model";
+import { formatQuantity, type Movement, type Product, type StockLine } from "./inventory-model";
 import {
   baseUnit,
   convertMilli,
@@ -61,6 +61,10 @@ export function stockText(locale: LocaleCode, product: Goods, milli: number): st
   return phrase(locale, parts.join(locale === "en" ? ", " : "، "));
 }
 
+/** The same where it can go below nothing: «زیر صفر 2 کارتن». */
+export const balanceText = (locale: LocaleCode, product: Goods, milli: number) =>
+  (milli < 0 ? stockCopy[locale].belowZero + " " : "") + stockText(locale, product, milli);
+
 /** "Low" in the unit it was written in. */
 export const lowText = (locale: LocaleCode, product: Product) =>
   stockText(locale, product, convertMilli(product.low_milli, originalFactor(product)));
@@ -105,9 +109,20 @@ export function say(locale: LocaleCode, key: StockWord, values: Record<string, s
 export const productsText = (locale: LocaleCode, count: number) =>
   countDigits(count) + (locale === "en" ? (count === 1 ? " product" : " products") : "");
 
+/** One line of a bill or a tally in its own size: «2 کارتن». */
+export const lineText = (
+  locale: LocaleCode,
+  product: Pick<Product, "unit"> | undefined,
+  line: Pick<StockLine, "qty_milli" | "size">,
+) => countOf(locale, line.size ?? product?.unit ?? "", line.qty_milli);
+
 /** What one change moved, in the size it was written in: «2 کارتن». No sign. */
 export const movementText = (locale: LocaleCode, product: Goods, movement: Movement) =>
   countOf(locale, movement.size ?? product.unit, movement.source_milli ?? movement.delta_milli);
+
+/** The same with its sign: «+ 2 کارتن». */
+export const changeText = (locale: LocaleCode, product: Goods, movement: Movement) =>
+  ltrIsolate(movement.delta_milli > 0 ? "+" : "−") + " " + movementText(locale, product, movement);
 
 export const moneyText = (minor: number, currency?: string) =>
   ltrIsolate(formatTransactionAmount(minor) + (currency ? ` ${currency}` : ""));

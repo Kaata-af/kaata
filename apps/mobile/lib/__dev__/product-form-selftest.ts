@@ -1,14 +1,9 @@
 // The add and edit form of the new Inventory: what it saves, and what it never does.
 import assert from "node:assert/strict";
 import type { Product, ProductInput } from "../inventory-model";
-import { compileUI, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
+import { productFormIn } from "./product-form-fixture";
+import { nodes, settleUI, uiHooks } from "./ui-fixture";
 
-const direction = {
-  useIsRTL: () => true,
-  textDir: () => ({}),
-  rowDir: () => ({}),
-  ltrIsolate: (s: string) => s,
-};
 const eggs: Product = {
   kind: "product",
   id: "eggs",
@@ -39,62 +34,14 @@ function screen(options: { original?: Product; currencies?: string[]; offerSizes
   const photo: { draft?: unknown; busy: boolean } = { busy: false };
   const store = { failure: undefined as unknown };
   const words = require("../stock-copy").stockCopy.fa;
-  const { ProductForm } = compileUI("../../components/inventory/ProductForm", {
-    react: hooks.react,
-    "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
-    "react-native": {
-      Keyboard: { dismiss() {} },
-      Platform: { OS: "android" },
-      Pressable: "Pressable",
-      StyleSheet: { create: (x: unknown) => x },
-      Text: "Text",
-      View: "View",
+  const ProductForm = productFormIn(
+    hooks.react,
+    "fa",
+    {
+      "../ProductPhoto": { useProductPhotoEditor: () => ({ ...photo, tile: null, notice: null }) },
     },
-    "@expo/vector-icons": { Ionicons: "Icon" },
-    "../../lib/colors": require("../colors"),
-    "../../lib/currency": {
-      getCurrentCurrencyCode: () => "AFN",
-      getEnabledCurrencies: async () => options.currencies ?? ["AFN"],
-      hasCurrencyChoice: (value: string, all: string[]) => all.some((code) => code !== value),
-      amountLabelWithCurrency: (label: string, code: string) => `${label} (${code})`,
-    },
-    "../../lib/edit-text": { editText: (key: string) => key },
-    "../../lib/i18n": { t: (key: string) => key },
-    "../../lib/inventory-copy": require("../inventory-copy"),
-    "../../lib/inventory-model": require("../inventory-model"),
-    "../../lib/inventory-units": require("../inventory-units"),
-    "../../lib/inventory-view": require("../inventory-view"),
-    "../../lib/product-barcode": require("../product-barcode"),
-    "../../lib/stock-text": require("../stock-text"),
-    "../../lib/tokens": { space: {}, radius: {}, typography: { labelBold: {}, numRow: {} } },
-    "../../lib/transaction-copy": require("../transaction-copy"),
-    "../ConfirmDialog": { ConfirmDialog: "Confirm" },
-    "../CurrencySelector": { CurrencySelector: "Currency" },
-    "../FormField": { FormField: "Field", LTR_INPUT: {} },
-    "../InventoryControls": {
-      priceInput: (minor: number) => (minor ? String(minor / 100) : ""),
-    },
-    "../PageSheet": { SheetScrollView: "Scroll", SheetKeyboardAvoidingView: "Keyboard" },
-    "../ProductBarcodeScanner": { ProductBarcodeScanner: "Scanner" },
-    "../ProductPhoto": { useProductPhotoEditor: () => ({ ...photo, tile: null, notice: null }) },
-    "../ProtectedModal": { ProtectedModal: "Modal" },
-    "../SettingsScreen": { ScreenHeader: "Header" },
-    "../SheetBackdrop": { useSheetMotionPreference: () => true },
-    "../SheetSurface": { SheetSurface: "Surface" },
-    "../useDraftDismissal": {
-      useDraftDismissal: (dirty: boolean, busy: boolean) => ({
-        sheet: busy ? "locked" : dirty ? "guarded" : "dismissible",
-        dismiss() {},
-        dialog: null,
-      }),
-    },
-    "./parts": {
-      Chip: "Chip",
-      Heading: "Heading",
-      p: {},
-      useLocaleText: () => ({ c: words, rtl: true, row: {}, dir: {}, locale: "fa", ...direction }),
-    },
-  });
+    () => options.currencies ?? ["AFN"],
+  );
   const inventory = {
     vaultId: "shop",
     canManage: true,
@@ -275,8 +222,9 @@ async function refused() {
   await settleUI();
   waiting.render();
   assert.equal(waiting.saves.length, 0);
-  assert.equal(waiting.all("Confirm")[0].props.visible, true);
-  waiting.all("Confirm")[0].props.onConfirm();
+  const asked = waiting.all("Confirm").filter((n) => n.props.visible);
+  assert.equal(asked.length, 1);
+  asked[0].props.onConfirm();
   await settleUI();
   assert.equal(waiting.saves.length, 1);
   waiting.hooks.unmount();

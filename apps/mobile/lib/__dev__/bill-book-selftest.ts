@@ -22,24 +22,22 @@ import {
 } from "../bill-book";
 import { billBookCopy } from "../bill-book-copy";
 import { ltrIsolate } from "../bidi";
-import { colors } from "../colors";
 import { parseExchangeRate } from "../exchange-rate";
 import { inventoryCopy, inventoryPreviewCopy } from "../inventory-copy";
 import { inventoryView, type Product } from "../inventory-model";
-import { goldPrimary, standardPrimary } from "../primary-theme";
 import { transactionCopy } from "../transaction-copy";
 import {
   changeTransaction,
   confirmedState,
   mergeTransaction,
   visibleTransaction,
+  type TransactionInput,
 } from "../transaction-model";
 import { transactionDay, transactionTime } from "../transaction-view";
 import type { BillAgain } from "../bill-again";
 import type { BillReplacementNote } from "../bill-replacement";
 import { barIn, billAgainFixture, linesIn, recordBar } from "./bill-fixture";
 import { editWords, plain } from "./edit-words-fixture";
-import { stockLineIn, stockParts, stockWorld } from "./stock-fixture";
 import {
   compileUI,
   deferred,
@@ -628,19 +626,13 @@ async function editorTest(
   original?: BillRow,
   amountOnly = false,
   singleCurrency = false,
-  pos = false,
+  twoProducts = false,
 ) {
   const hooks = uiHooks();
   const pushed: string[] = [];
   let focused = true;
   const media = { busy: false, drafts: [] as unknown[], savedCount: 0 };
   let enabled = singleCurrency ? ["AFN"] : ["AFN", "USD", "XAU"];
-  const initialProducts = pos
-    ? [
-        { product: afnProduct, quantity: "1.5" },
-        { product, quantity: "1" },
-      ]
-    : undefined;
   const fixed = (label: string, currency: string) =>
     `${label} (${locale === "en" ? currency : ltrIsolate(currency)})`;
   const { BillEditor } = compileUI(
@@ -650,7 +642,7 @@ async function editorTest(
       router: { focused: () => focused, push: (path) => pushed.push(path) },
       media,
       currencies: () => enabled,
-      products: () => (pos ? [afnProduct, product] : [product]),
+      products: () => (twoProducts ? [afnProduct, product] : [product]),
     }),
   );
   const saved: any[] = [];
@@ -678,8 +670,6 @@ async function editorTest(
       BillEditor({
         original,
         initialProduct,
-        initialProducts,
-        mode: pos ? "pos" : undefined,
         initialCurrency,
         initialDate,
         book,
@@ -711,15 +701,15 @@ async function editorTest(
   const c = billBookCopy[locale];
   const stockAction = c.addStock + " · Kaata Gold";
   const hasCurrencySelector = () => editorNodes().some((n) => n.type === "CurrencySelector");
-  if (pos && market) {
+  if (twoProducts && market) {
     const previousGold = gold;
     gold = true;
     const day = transactionDay(Date.now());
     const rate = () => {
-      render("USD", day);
+      render("USD", day, afnProduct);
       return get("RateField").rate;
     };
-    render("USD", day);
+    render("USD", day, afnProduct);
     await settleUI();
     market = dollarAt("64", "66");
     assert.equal(rate(), "65");
@@ -734,13 +724,18 @@ async function editorTest(
     hooks.unmount();
     return;
   }
-  if (pos) {
+  if (twoProducts) {
     const previousGold = gold;
     gold = true;
-    render();
+    const show = () => render("USD", "2024-02-29", afnProduct);
+    show();
     await settleUI();
-    render();
-    assert.equal(get("ScreenHeader").title, c.checkout);
+    show();
+    get(c.quantity).onChangeText("1.5");
+    get(stockAction).onPress();
+    show();
+    get("BillPicker").select(product);
+    show();
     assert.equal(get("CurrencySelector").value, "USD");
     assert.deepEqual(
       editorNodes()
@@ -753,8 +748,8 @@ async function editorTest(
     const quote = get("RateField");
     assert.deepEqual([quote.currency, quote.code, quote.defaulted], ["USD", "AFN", false]);
     quote.onChange("32.5");
-    render();
-    const submit = get(c.completeSale).onPress();
+    show();
+    const submit = get(c.save).onPress();
     wait.resolve(row.id);
     await submit;
     assert.equal(saved[0][0].amount_minor, 900);
@@ -1135,6 +1130,128 @@ async function editorTest(
   hooks.unmount();
 }
 
+/** A saved bill keeps the sizes it was sold in, and a line can go to another size. */
+async function sizedEditorTest() {
+  const [piece, tray, carton] = [1, 30, 180].map((factor, at) => ({
+    id: randomUUID(),
+    name: ["piece", "tray", "carton"][at],
+    factor,
+  }));
+  const eggs: Product = {
+    ...product,
+    id: randomUUID(),
+    name: "Eggs",
+    unit: "carton",
+    price_minor: 1800,
+    cost_minor: 1620,
+    on_hand_milli: 361000,
+    sizes: [piece, tray, carton],
+  };
+  const sold = { ...startBill("USD", undefined, undefined, "31"), date: "2024-02-29" };
+  sold.items = [];
+  sold.items = addBillProduct(sold, eggs, 0, "2", tray.id);
+  sold.items = addBillProduct(sold, eggs, 1, "1");
+  sold.items = addBillProduct(sold, eggs, 2, "1");
+  assert.deepEqual(
+    sold.items.map((line) => line.size),
+    ["tray", "carton", "piece"],
+    "Without a size it is the original unit, then what is left",
+  );
+  assert.deepEqual(availableBillProducts([eggs], sold.items), []);
+  sold.items = sold.items.slice(0, 2);
+  const made = prepareBill(sold);
+  assert.ok("input" in made && made.input.bill);
+  const original: BillRow = {
+    ...made.input,
+    bill: made.input.bill,
+    id: randomUUID(),
+    mutation_id: randomUUID(),
+    revision: 1,
+    status: "saved",
+    deleted: false,
+  };
+  const hooks = uiHooks();
+  const { BillEditor } = compileUI(
+    "../../components/BillEditor",
+    editorMocks({
+      react: hooks.react,
+      media: { busy: false, drafts: [], savedCount: 0 },
+      currencies: () => ["USD"],
+      products: () => [eggs],
+    }),
+  );
+  const saved: TransactionInput[] = [];
+  const book = {
+    rows: [original],
+    canAccessTransactions: true,
+    ready: true,
+    vaultId: vault,
+    canCreate: true,
+    canEdit: true,
+    billNotes: [],
+    save: async (input: TransactionInput) => {
+      saved.push(input);
+      return original.id;
+    },
+  };
+  const previousGold = gold;
+  gold = true;
+  const render = () =>
+    hooks.render(() =>
+      BillEditor({ original, initialCurrency: "USD", book, vault, close: () => {} }),
+    );
+  const c = billBookCopy[locale];
+  const fields = (label: string) =>
+    nodes(hooks.tree).filter((node) => plain(node.props.label ?? "").startsWith(label));
+  const sizes = () => nodes(hooks.tree).filter((node) => node.type === "Segments");
+  render();
+  await settleUI();
+  render();
+  assert.deepEqual(
+    fields(c.quantity).map(({ props }) => [plain(props.label), props.value, props.calculatorPrecision]),
+    [
+      [c.quantity + " · tray", "2", 0],
+      [c.quantity + " · carton", "1", 0],
+    ],
+  );
+  // One carton is left of three, one piece and the two trays: they were sold already.
+  assert.match(
+    nodes(hooks.tree)
+      .map((node) => (typeof node.props.children === "string" ? plain(node.props.children) : ""))
+      .join("\n"),
+    /2 cartons, 1 piece|2 carton، 1 piece/,
+  );
+  assert.deepEqual(
+    sizes().map(({ props }) => props.options.map((size: { name: string }) => size.name)),
+    [
+      ["tray", "piece"],
+      ["carton", "piece"],
+    ],
+    "A size that another line has is not offered",
+  );
+  sizes()[0].props.onChange(piece.id);
+  render();
+  assert.equal(plain(fields(c.quantity)[0].props.label), c.quantity + " · piece");
+  await nodes(hooks.tree)
+    .find((node) => node.props.label === "entry.saveChanges")!
+    .props.onPress();
+  assert.deepEqual(
+    saved[0].stock?.map(({ size, size_factor, qty_milli, unit_minor, cost_factor }) => [
+      size,
+      size_factor,
+      qty_milli,
+      unit_minor,
+      cost_factor,
+    ]),
+    [
+      ["piece", 1, 2000, 10, 180],
+      ["carton", 180, 1000, 1800, 180],
+    ],
+  );
+  gold = previousGold;
+  hooks.unmount();
+}
+
 function pickerTest() {
   const hooks = uiHooks();
   const { BillPicker } = compileUI("../../components/BillPicker", {
@@ -1148,7 +1265,7 @@ function pickerTest() {
     "./FormField": { FormField: "Field" },
     "./ProductBarcodeScanner": { ProductBarcodeScanner: "Scanner" },
     "./ProductPhoto": { ProductThumbnail: "ProductThumbnail" },
-    "./InventoryControls": { ProductEditor: "ProductEditor" },
+    "./inventory/ProductForm": { ProductForm: "ProductForm" },
     "./BillAddCustomer": { BillAddCustomer: "BillAddCustomer", useBillCustomerAccess: () => false },
     "./SheetBackdrop": { useSheetMotionPreference: () => true },
     "../lib/customer-picker-search": require("../customer-picker-search"),
@@ -2678,608 +2795,6 @@ function navigationTest() {
   detail.hooks.unmount();
 }
 
-async function inventoryNavigationTest() {
-  const routes: any[] = [];
-  let focused = true;
-  let validGrant = true;
-  let refreshes = 0;
-  const exportChecks: (() => void)[] = [];
-  const adjustments: unknown[] = [];
-  const pinPreferences = new Map<string, string>();
-  const inventoryPins = compileUI("../inventory-pins", {
-    "./db": {
-      getAppMeta: async (key: string) => pinPreferences.get(key) ?? null,
-      setAppMeta: async (key: string, value: string) => pinPreferences.set(key, value),
-    },
-    "./db-tx": { getAppMetaSync: (key: string) => pinPreferences.get(key) ?? null },
-    "./util/mutex": require("../util/mutex"),
-  }) as typeof import("../inventory-pins");
-  const copyModule = require("../inventory-copy") as typeof import("../inventory-copy");
-  const inventory = {
-    ...inventoryView([product], [stockRow]),
-    vaultId: vault,
-    ready: true,
-    canManage: false,
-    unavailable: false,
-    failed: false,
-    loadingError: false,
-    syncWarning: false,
-    refreshing: false,
-    refresh: () => refreshes++,
-    records: [product],
-    canAccessTransactions: true,
-    canCreate: true,
-    roleCanUse: false,
-    roleCanManage: false,
-    book: { canCreate: true },
-    isCurrent: () => validGrant,
-    adjust: async (data: unknown) => {
-      adjustments.push(data);
-    },
-  };
-  const gold = { active: false, ready: false, account: null as string | null, unavailable: false };
-  let reads = 0;
-  const runtime = {
-    ...shared,
-    "react-native": { ...native, useWindowDimensions: () => ({ fontScale: 1 }) },
-    "../lib/tokens": {
-      ...shared["../lib/tokens"],
-      icon: { row: 22 },
-      space: { sm: 8, md: 12, lg: 16, xl: 20 },
-    },
-    "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
-    "expo-router": {
-      Redirect: "Redirect",
-      useIsFocused: () => focused,
-      useRouter: () => ({ push: (path: any) => routes.push(path) }),
-    },
-    "../lib/pro": { usePro: () => gold },
-    "../lib/gold-checkout-intent": {
-      goldCheckoutRoute: () => ({ pathname: "/pro", params: { checkout: "inventory-intent" } }),
-    },
-    "../lib/primary-theme": { usePrimary: () => (gold.active ? goldPrimary : standardPrimary) },
-    "../lib/inventory": {
-      useInventory: () => {
-        reads++;
-        return inventory;
-      },
-    },
-    "../lib/inventory-copy": copyModule,
-    "../lib/inventory-pins": inventoryPins,
-    "../lib/inventory-preview": require("../inventory-preview"),
-    "../lib/inventory-report": require("../inventory-report"),
-    "../lib/inventory-report-copy": require("../inventory-report-copy"),
-    "../lib/product-barcode": require("../product-barcode"),
-    "../lib/inventory-output": {
-      outputInventoryReport: (_doc: unknown, _action: string, check: () => void) => {
-        assert.ok(gold.active, "No sample exports");
-        check();
-        exportChecks.push(check);
-      },
-    },
-    "./InventoryReport": { InventoryReport: "InventoryReport" },
-    "./BillEditor": { BillEditor: "BillEditor" },
-    "./CalendarDayPicker": { CalendarDayPicker: "CalendarDayPicker" },
-    "../lib/calendar": { useCalendar: () => "gregorian" },
-    "./InventoryTrade": { InventoryTrade: "InventoryTrade" },
-    "./InventoryTabs": { InventoryTabs: ({ products }: { products: unknown }) => products },
-    "./InventoryPOS": { InventoryPOS: "InventoryPOS" },
-    "./InventoryArtwork": { StockArtwork: "StockArtwork", SamplePack: "SamplePack" },
-    "./ProductPhoto": { ProductThumbnail: "ProductThumbnail" },
-    "./LoadingIndicator": { LoadingIndicator: "LoadingIndicator" },
-    "./SheetBackdrop": { useSheetMotionPreference: () => true },
-    "./SearchKeyboardMotion": { SearchKeyboardFrame: "SearchKeyboardFrame" },
-    "./InventoryControls": {
-      inventoryStyles: {},
-      units: String,
-      ProductEditor: "ProductEditor",
-      ProductSearch: "ProductSearch",
-      ProductLabel: "ProductLabel",
-    },
-    ...components("./", {
-      ...commonComponents,
-      EmptyState: "EmptyState",
-      FormField: "FormField",
-      ProtectedModal: "ProtectedModal",
-      SheetSurface: "SheetSurface",
-    }),
-  };
-  const expand = (node: any): any => {
-    if (Array.isArray(node)) return node.map(expand);
-    if (!node?.props) return node;
-    return typeof node.type === "function"
-      ? expand(node.type(node.props))
-      : jsx(node.type, { ...node.props, children: expand(node.props.children) });
-  };
-  const dock = 94;
-  const page = () => {
-    const hooks = uiHooks();
-    const { InventoryPage } = compileUI("../../components/InventoryPage", {
-      ...runtime,
-      ...stockParts(runtime, hooks.react, locale, stockWorld(vault)),
-      "./useDraftDismissal": compileUI("../../components/useDraftDismissal", {
-        ...runtime,
-        react: hooks.react,
-        "./ConfirmDialog": { ConfirmDialog: "ConfirmDialog" },
-        "../lib/transaction-copy": require("../transaction-copy"),
-      }),
-      react: hooks.react,
-      "./NewBillButton": compileUI("../../components/NewBillButton", runtime),
-    });
-    const standalone = compileUI("../../app/inventory", {
-      ...runtime,
-      react: hooks.react,
-      "../components/InventoryControls": runtime["./InventoryControls"],
-      "../components/InventoryPage": { InventoryPage },
-      "../components/SettingsScreen": { ScreenHeader: "ScreenHeader" },
-    });
-    const renderStandalone = () => hooks.render(() => expand(standalone.default()));
-    const render = () =>
-      hooks.render(() =>
-        expand(InventoryPage({ header: jsx("TabHeader", {}), bottomClearance: dock })),
-      );
-    const find = (type: string) => nodes(hooks.tree).find((n) => n.type === type)?.props;
-    const add = () =>
-      nodes(hooks.tree).find((n) => n.props.testID === "inventory-add-product")?.props;
-    const list = (index: number) =>
-      nodes(hooks.tree).filter((n) => n.type === "FlatList")[index].props;
-    return { hooks, render, renderStandalone, find, add, list };
-  };
-
-  const free = page();
-  const copy = inventoryCopy[locale];
-  const example = copyModule.inventoryPreviewCopy[locale];
-  const controls = () => nodes(free.list(0).ListHeaderComponent);
-  const filter = (key: "active" | "low" | "out") => {
-    const control = controls().find(
-      (n) => n.type === "Pressable" && nodes(n).some((child) => child.props.children === copy[key]),
-    );
-    assert.ok(control, key);
-    control.props.onPress();
-    free.render();
-    return free.list(0).data as Product[];
-  };
-  const search = (query: string) => {
-    controls()
-      .find((n) => n.type === "ProductSearch")!
-      .props.set(query);
-    free.render();
-    return free.list(0).data as Product[];
-  };
-  const prompt = () =>
-    nodes(free.hooks.tree).find((n) => n.type === "ConfirmDialog" && n.props.visible)?.props;
-  const requestChange = (press: () => void) => {
-    press();
-    free.render();
-    assert.equal(prompt()!.title, example.title);
-    assert.equal(prompt()!.cancelLabel, example.cancel);
-    assert.equal(prompt()!.confirmLabel, example.upgrade);
-    assert.equal(routes.length, 0, "Only explicit confirmation may open Gold");
-    assert.ok(!free.find("ProductEditor") && !free.find("FormField"));
-    prompt()!.onCancel();
-    free.render();
-    assert.ok(!prompt());
-  };
-
-  free.render();
-  assert.equal(free.find("LoadingSkeleton")?.variant, "books");
-  assert.ok(!free.find("FlatList") && !free.add());
-  assert.equal(reads, 0);
-  gold.ready = true;
-  free.render();
-  assert.ok(free.find("TabHeader") && !free.find("Redirect"));
-  assert.equal(free.list(0).onRefresh, undefined);
-  assert.ok(controls().some((n) => n.props.children === example.preview));
-  const samples: Product[] = free.list(0).data;
-  assert.deepEqual(
-    samples.map((item) => item.name).sort(),
-    [example.rice, example.tea, example.soap, example.coffee, example.oil, example.flour].sort(),
-  );
-  assert.ok(samples.every((item) => !item.archived && item.id !== product.id));
-  assert.equal(prompt(), undefined);
-  requestChange(free.add()!.onPress);
-  const headerControl = (id: string) => controls().find((node) => node.props.testID === id)!.props;
-  for (const kind of ["value", "prices", "in", "out"] as const) {
-    headerControl(kind === "value" ? "inventory-value" : "inventory-report-" + kind).onPress();
-    free.render();
-    const report = free.find("InventoryReport")!;
-    assert.equal(report.kind, kind);
-    assert.equal(report.products.length, 6);
-    requestChange(() => report.onExport({ kind }, "pdf"));
-    assert.equal(free.find("InventoryReport")?.kind, kind);
-    free.find("InventoryReport")!.close();
-    free.render();
-  }
-  const low = filter("low");
-  assert.equal(low.length, 2);
-  assert.ok(low[0].on_hand_milli > 0 && low[0].on_hand_milli <= low[0].low_milli);
-  const out = filter("out");
-  assert.equal(out.length, 1);
-  assert.equal(out[0].on_hand_milli, 0);
-  assert.deepEqual(filter("active"), samples);
-  assert.equal(search("not-a-sample-123").length, 0);
-  const sample = samples.find((item) => item.on_hand_milli > item.low_milli)!;
-  assert.deepEqual(search(sample.name), [sample]);
-  free.list(0).renderItem({ item: sample }).props.onPress();
-  free.render();
-  assert.equal(free.find("ScreenHeader")!.title, sample.name);
-  assert.ok(!nodes(free.find("ScreenHeader")!.trailing).some((n) => n.props.testID === "product-pin"));
-  const stockCard = (header: unknown) =>
-    nodes(header).find((n) => n.props.testID === "product-stock-card")!;
-  assert.equal(
-    flattenStyle(stockCard(free.list(1).ListHeaderComponent).props.style).backgroundColor,
-    standardPrimary.color,
-  );
-  assert.equal(free.find("ProtectedModal")!.sheet, "dismissible");
-  free.find("ProtectedModal")!.onRequestClose();
-  free.render();
-  assert.ok(!free.find("ProtectedModal"), "Swiping down returns to the product catalog");
-  assert.deepEqual(free.list(0).data, [sample], "Dismissing preserves the catalog search");
-  free.list(0).renderItem({ item: sample }).props.onPress();
-  free.render();
-  const history: typeof inventory.movements = free.list(1).data;
-  assert.ok(history.every((item) => item.product_id === sample.id));
-  assert.deepEqual(history.map((item) => item.kind).sort(), ["opening", "purchase", "sale"]);
-  assert.equal(
-    history.reduce((sum, item) => sum + item.delta_milli, 0),
-    sample.on_hand_milli,
-  );
-  for (const item of history) {
-    const line = stockLineIn(free.list(1), item.kind, locale, item.id)!;
-    assert.equal(line.opens, null, "No real bill links");
-    assert.equal(line.line.props.details, null);
-  }
-  const words = editWords(locale);
-  // The bar and the two buttons above it stand under the list, always in reach.
-  type Page = Pick<typeof free, "hooks">;
-  const footer = (page: Page) =>
-    nodes(page.hooks.tree).find((n) => n.props.testID === "product-footer");
-  const footerButton = (page: Page, label: string) =>
-    nodes(footer(page)).find((n) => n.type === "Button" && n.props.label === label)?.props;
-  const bar = (page: Page) => barIn(footer(page), "product-actions");
-  const barWords = [words.editText("edit"), words.editText("removeFromList")];
-  assert.deepEqual(bar(free).words, barWords);
-  for (const label of [copy.buy, copy.sell]) {
-    requestChange(
-      nodes(free.list(1).ListHeaderComponent).find(
-        (n) => n.type === "Button" && n.props.label === label,
-      )!.props.onPress,
-    );
-    assert.equal(free.find("InventoryTrade"), undefined);
-  }
-  for (const press of [
-    bar(free).start!.onPress,
-    bar(free).end!.onPress,
-    footerButton(free, copy.adjust)!.onPress,
-    footerButton(free, billBookCopy[locale].create)!.onPress,
-  ]) {
-    requestChange(press);
-    assert.deepEqual(free.list(1).data, history, "Cancelling leaves stock history open");
-    assert.deepEqual(free.list(0).data, [sample], "Cancelling preserves the filtered catalog");
-  }
-  bar(free).start!.onPress();
-  free.render();
-  prompt()!.onConfirm();
-  assert.deepEqual(routes.splice(0), [{ pathname: "/pro", params: { checkout: "inventory-intent" } }]);
-  free.renderStandalone();
-  assert.ok(free.find("ScreenHeader") && free.find("SafeAreaView") && !free.find("Redirect"));
-  assert.ok(!prompt() && !free.find("ProtectedModal"));
-  assert.ok(controls().some((n) => n.props.children === example.preview));
-  assert.equal(free.add()!.accessibilityLabel, copy.create);
-  assert.equal(reads, 0, "Browsing the preview must never read the user's inventory");
-  assert.equal(exportChecks.length, 0);
-  free.hooks.unmount();
-
-  const { hooks, render, renderStandalone, find, add, list } = page();
-  gold.account = "owner";
-  render();
-  assert.equal(list(0).data[0].id, product.id, "Free owners see retained inventory");
-  assert.equal(add(), undefined);
-  inventory.roleCanManage = true;
-  inventory.roleCanUse = true;
-  inventory.canCreate = false;
-  gold.unavailable = true;
-  render();
-  assert.equal(list(0).data[0].id, product.id);
-  assert.ok(!add(), "An unavailable membership check must preserve stock without an upsell");
-  gold.unavailable = false;
-  render();
-  assert.equal(add()!.accessibilityLabel, copy.create + " · " + example.upgrade);
-  add()!.onPress();
-  render();
-  const livePrompt = () =>
-    nodes(hooks.tree).find((n) => n.type === "ConfirmDialog" && n.props.visible)?.props;
-  assert.equal(livePrompt()!.title, copy.goldInventory);
-  assert.equal(livePrompt()!.description, copy.goldInventoryHint);
-  assert.ok(!find("ProductEditor"));
-  livePrompt()!.onCancel();
-  render();
-  list(0)
-    .renderItem({ item: list(0).data[0] })
-    .props.onPress();
-  render();
-  assert.equal(find("ScreenHeader")!.title, product.name);
-  assert.ok(list(1).data.length > 0, "Gold expiry preserves stock history");
-  // Gold is over: every button keeps its words and its place, with a lock.
-  const live = { hooks };
-  assert.deepEqual(bar(live).words, barWords);
-  for (const action of [
-    () => bar(live).start!,
-    () => footerButton(live, copy.adjust)!,
-    () => footerButton(live, billBookCopy[locale].create)!,
-    () => bar(live).end!,
-  ]) {
-    assert.equal(action().icon, "lock-closed-outline");
-    assert.ok(action().accessibilityLabel!.endsWith(example.upgrade));
-    action().onPress();
-    render();
-    assert.equal(livePrompt()!.description, copy.goldInventoryHint);
-    assert.ok(!find("ProductEditor") && !find("BillEditor") && !find("FormField"));
-    livePrompt()!.onCancel();
-    render();
-    assert.equal(find("ScreenHeader")!.title, product.name);
-  }
-  inventory.roleCanManage = false;
-  render();
-  assert.ok(!add(), "Record-stock seats cannot add products after upgrading");
-  const lockedTrade = () =>
-    nodes(list(1).ListHeaderComponent).find((n) => n.props.label === copy.buy)?.props;
-  assert.equal(lockedTrade()!.icon, "lock-closed-outline");
-  inventory.roleCanUse = false;
-  render();
-  assert.equal(lockedTrade(), undefined, "Viewing stock is independent of Gold eligibility");
-  inventory.roleCanUse = true;
-  render();
-  lockedTrade()!.onPress();
-  render();
-  assert.ok(!find("InventoryTrade"));
-  livePrompt()!.onConfirm();
-  render();
-  assert.deepEqual(routes.splice(0), [{ pathname: "/pro", params: { checkout: "inventory-intent" } }]);
-  assert.equal(list(0).data[0].id, product.id);
-  inventory.roleCanManage = true;
-  inventory.canCreate = true;
-  gold.active = true;
-  inventory.unavailable = true;
-  inventory.ready = false;
-  render();
-  assert.equal(find("EmptyState")!.title, inventoryCopy[locale].unavailable);
-  assert.ok(!find("FlatList") && !add());
-  inventory.unavailable = false;
-  inventory.ready = true;
-  render();
-  const syncFailure = transactionCopy[locale].syncFailed;
-  const headerText = (label: string) =>
-    nodes(list(0).ListHeaderComponent).some((n) => n.props.children === label);
-  assert.ok(!headerText(syncFailure), "A usable offline inventory has no sync-failure warning");
-  inventory.syncWarning = true;
-  render();
-  assert.ok(headerText(syncFailure), "A genuine cloud sync failure is still shown");
-  inventory.syncWarning = false;
-  inventory.loadingError = true;
-  render();
-  assert.ok(headerText(inventoryCopy[locale].failed));
-  assert.ok(!headerText(syncFailure), "A local read failure must not masquerade as a sync failure");
-  inventory.loadingError = false;
-  render();
-  assert.ok(find("TabHeader") && !find("ScreenHeader") && !find("SafeAreaView"));
-  assert.equal(find("SearchKeyboardFrame")!.avoidAndroidKeyboard, true);
-  assert.equal(list(0).onRefresh, inventory.refresh);
-  assert.equal(list(0).scrollIndicatorInsets.bottom, dock);
-  assert.equal(flattenStyle(list(0).contentContainerStyle).paddingBottom, dock + 16);
-  assert.equal(add(), undefined);
-  inventory.canManage = true;
-  render();
-  const button = add()!;
-  assert.equal(button.accessibilityLabel, inventoryCopy[locale].create);
-  const style = flattenStyle(button.style({ pressed: false }));
-  const caption = nodes(button.children).find((node) => node.type === "Text")!;
-  assert.equal(style.flexDirection, locale === "en" ? "row" : "row-reverse");
-  assert.deepEqual(
-    flattenStyle(caption.props.style).transform,
-    locale === "en" ? [{ translateY: 1.5 }] : undefined,
-    "Only the English label gets a vertical adjustment",
-  );
-  assert.equal(style.right, 16);
-  assert.equal(style.bottom, dock + 12);
-  assert.equal(list(0).scrollIndicatorInsets.bottom, style.height + style.bottom);
-  assert.equal(
-    flattenStyle(list(0).contentContainerStyle).paddingBottom,
-    style.height + style.bottom + 16,
-  );
-  button.onPress();
-  render();
-  assert.ok(find("ProductEditor"));
-  inventory.canManage = false;
-  render();
-  assert.ok(!add() && !find("ProductEditor"));
-  inventory.canManage = true;
-  renderStandalone();
-  assert.ok(find("ScreenHeader") && find("SafeAreaView") && !find("ProductEditor"));
-  assert.equal(flattenStyle(add()!.style({ pressed: false })).bottom, 12);
-  render();
-  const shortcut = (id: string) =>
-    nodes(list(0).ListHeaderComponent).find((n) => n.props.testID === id)?.props;
-  shortcut("inventory-report-out")!.onPress();
-  render();
-  find("InventoryReport")!.onExport({ kind: "out" }, "pdf");
-  assert.equal(exportChecks.length, 1);
-  validGrant = false;
-  assert.throws(exportChecks[0], /no longer available/);
-  inventory.canAccessTransactions = false;
-  render();
-  validGrant = true;
-  assert.ok(
-    !find("InventoryReport") &&
-      !shortcut("inventory-report-in") &&
-      !shortcut("inventory-report-out"),
-  );
-  assert.throws(exportChecks[0], /no longer available/);
-  assert.ok(shortcut("inventory-value"));
-  shortcut("inventory-report-prices")!.onPress();
-  render();
-  find("InventoryReport")!.onExport({ kind: "prices" }, "print");
-  assert.equal(exportChecks.length, 2);
-  focused = false;
-  render();
-  assert.throws(exportChecks[1], /no longer available/);
-  find("InventoryReport")!.close();
-  focused = true;
-  inventory.canAccessTransactions = true;
-  render();
-  list(0).renderItem({ item: product }).props.onPress();
-  render();
-  const liveCard = stockCard(list(1).ListHeaderComponent);
-  assert.equal(flattenStyle(liveCard.props.style).backgroundColor, goldPrimary.color);
-  const stockLabel = nodes(liveCard).find((n) => n.props.children === copy.onHand)!;
-  assert.equal(flattenStyle(stockLabel.props.style).color, colors.textInverted);
-  assert.equal(find("ProtectedModal")!.sheet, "dismissible");
-  assert.equal(list(1).onRefresh, undefined, "The detail list cannot intercept a downward drag");
-  assert.equal(list(1).refreshing, undefined);
-  assert.equal(list(0).onRefresh, inventory.refresh, "Catalog pull-to-refresh remains available");
-  const productControl = (id: string) =>
-    nodes(find("ScreenHeader")!.trailing).find((n) => n.props.testID === id)?.props;
-  const refreshProduct = () => productControl("product-refresh")!;
-  assert.equal(refreshProduct().testID, "product-refresh");
-  refreshProduct().onPress();
-  assert.equal(refreshes, 1, "Product detail can still refresh explicitly");
-  inventory.refreshing = true;
-  render();
-  assert.equal(refreshProduct().disabled, true);
-  refreshProduct().onPress();
-  assert.equal(refreshes, 1);
-  inventory.refreshing = false;
-  render();
-  validGrant = false;
-  refreshProduct().onPress();
-  assert.equal(refreshes, 1, "Stale product detail cannot refresh a different scope");
-  validGrant = true;
-  await settleUI();
-  render();
-  const productPin = () => productControl("product-pin")!;
-  const earlier = { ...product, id: "earlier", name: "A A", sku: "SKU-EARLIER" };
-  const ordinaryProducts = inventory.products;
-  const visibleIds = () => list(0).data.map((item: Product) => item.id);
-  inventory.products = [product, earlier];
-  inventory.canManage = false;
-  render();
-  assert.deepEqual(visibleIds(), [earlier.id, product.id]);
-  assert.equal(productPin().accessibilityLabel, copy.pin);
-  validGrant = false;
-  await productPin().onPress();
-  assert.equal(pinPreferences.size, 0, "Stale detail cannot write a pin");
-  validGrant = true;
-  await productPin().onPress();
-  render();
-  assert.equal(productPin().accessibilityLabel, copy.unpin);
-  assert.deepEqual(visibleIds(), [product.id, earlier.id]);
-  const storedPins = inventoryPins.inventoryPinsKey(gold.account, vault);
-  assert.equal(pinPreferences.get(storedPins), JSON.stringify([product.id]));
-  assert.equal(list(0).renderItem({ item: product }).props.accessibilityHint, copy.pinned);
-  const reopened = page();
-  reopened.render();
-  assert.equal(reopened.list(0).data[0].id, product.id, "A pinned product is on top at once");
-  await settleUI();
-  reopened.render();
-  assert.equal(reopened.list(0).data[0].id, product.id, "A remounted list reads the saved pin");
-  reopened.hooks.unmount();
-  const signedInAccount = gold.account;
-  const otherAccount = page();
-  gold.account = "another-account";
-  otherAccount.render();
-  await settleUI();
-  otherAccount.render();
-  assert.equal(otherAccount.list(0).data[0].id, earlier.id, "Pins belong to the current account");
-  otherAccount.hooks.unmount();
-  gold.account = signedInAccount;
-  inventory.products = [{ ...product, archived: true }, earlier];
-  render();
-  assert.deepEqual(visibleIds(), [earlier.id], "A pin cannot show an archived product among active ones");
-  assert.equal(productPin().accessibilityLabel, copy.unpin, "Archived stock can still be unpinned");
-  inventory.products = [product, earlier];
-  render();
-  assert.deepEqual(visibleIds(), [product.id, earlier.id], "A restored product keeps its pin");
-  await productPin().onPress();
-  render();
-  assert.deepEqual(visibleIds(), [earlier.id, product.id]);
-  assert.equal(pinPreferences.get(storedPins), "[]");
-  inventory.products = ordinaryProducts;
-  inventory.canManage = true;
-  render();
-  const buy = () =>
-    nodes(list(1).ListHeaderComponent).find(
-      (n) => n.type === "Button" && n.props.label === copy.buy,
-    );
-  buy()!.props.onPress();
-  render();
-  assert.equal(find("InventoryTrade")!.kind, "purchase");
-  inventory.canCreate = false;
-  render();
-  assert.ok(!find("InventoryTrade") && !buy());
-  inventory.canCreate = true;
-  render();
-  assert.ok(!find("InventoryTrade"));
-  const newBill = () => footerButton(live, billBookCopy[locale].create);
-  newBill()!.onPress();
-  render();
-  assert.equal(find("BillEditor")!.initialProduct.id, product.id);
-  find("BillEditor")!.close();
-  render();
-  assert.ok(!find("BillEditor") && list(1).data.length > 0);
-  footerButton(live, copy.adjust)!.onPress();
-  render();
-  const fields = nodes(hooks.tree).filter((n) => n.type === "FormField");
-  fields[0].props.onChangeText("1.5");
-  fields[1].props.onChangeText("Stock count");
-  nodes(hooks.tree)
-    .find((n) => n.props.icon === "calendar-outline")!
-    .props.onPress();
-  render();
-  const save = () =>
-    nodes(hooks.tree)
-      .find((n) => n.props.label === "entry.save")!
-      .props.onPress();
-  find("CalendarDayPicker")!.onTyping(true);
-  await save();
-  render();
-  assert.deepEqual(adjustments, [], "Save waits for a date that is still being typed");
-  assert.ok(nodes(hooks.tree).some((n) => n.props.children === "person.date.typeFinish"));
-  find("CalendarDayPicker")!.onTyping(false);
-  find("CalendarDayPicker")!.onChange(new Date(2026, 1, 10, 16).getTime());
-  render();
-  await save();
-  render();
-  assert.deepEqual(adjustments, [
-    { product_id: product.id, delta_milli: 1500, note: "Stock count", date: "2026-02-10" },
-  ]);
-  nodes(list(1).ListHeaderComponent)
-    .find((n) => n.props.testID === "product-report-out")!
-    .props.onPress();
-  render();
-  assert.equal(find("InventoryReport")!.singleProduct, true);
-  assert.equal(find("InventoryReport")!.products[0].id, product.id);
-  find("InventoryReport")!.close();
-  render();
-  const line = (kind: "opening" | "sale") => stockLineIn(list(1), kind, locale);
-  assert.deepEqual([line("opening")!.opens, line("opening")!.open], ["here", false]);
-  line("sale")!.tap();
-  render();
-  assert.equal(line("sale")!.open, true);
-  assert.equal(routes.length, 0, "A tap opens the line in place, the bill waits for its button");
-  const tap = line("sale")!.bar.start!.onPress;
-  inventory.canAccessTransactions = false;
-  render();
-  assert.ok(!list(1).data.some((m: { kind: string }) => m.kind === "sale") && !buy() && !newBill());
-  assert.equal(line("sale"), null);
-  tap();
-  assert.equal(routes.length, 0, "Revocation prevents a stale drilldown");
-  inventory.canAccessTransactions = true;
-  render();
-  line("sale")!.bar.start!.onPress();
-  assert.deepEqual(routes, [{ pathname: "/bill-book", params: { id: stockRow.id } }]);
-  hooks.unmount();
-}
-
 async function receiptTest() {
   const platform = { OS: "android" };
   const prints: string[] = [],
@@ -3449,6 +2964,7 @@ async function main() {
     await editorTest(row);
     await editorTest(legacy);
     await editorTest(stockRow);
+    await sizedEditorTest();
     embeddedBillsTest();
     navigationTest();
     await paperSelectionTest();
@@ -3456,7 +2972,6 @@ async function main() {
     await deletingTest();
     await twoBillsTest();
     await recordAgainTest();
-    await inventoryNavigationTest();
     await receiptTest();
   }
   console.log(

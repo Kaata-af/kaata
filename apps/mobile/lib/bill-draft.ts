@@ -1,6 +1,7 @@
 import {
   originalFactor,
   readSizeFields,
+  freeSize,
   sizeFields,
   stockKey,
   suggestPriceMinor,
@@ -92,16 +93,16 @@ export function billStockMatches(row: BillRow): boolean {
 }
 
 export function availableBillProducts(products: readonly Product[], items: readonly DraftLine[]) {
-  const chosen = new Set(items.map((item) => item.productId + (item.size_id ?? "")));
   return products.filter(
-    (product) =>
-      !product.archived &&
-      !stockProblem(product) &&
-      (product.sizes
-        ? product.sizes.some((s) => !s.retired && !chosen.has(product.id + s.id))
-        : !chosen.has(product.id)),
+    (product) => !product.archived && !stockProblem(product) && freeBillSize(product, items),
   );
 }
+/** The size one more line of this product would have on the bill. */
+const freeBillSize = (product: Product, items: readonly DraftLine[]) =>
+  freeSize(
+    product,
+    items.filter((item) => item.productId === product.id).map((item) => item.size_id),
+  );
 
 export function setBillRate(draft: BillDraft, source: string, rate: string): BillDraft {
   if (source === draft.currency) return draft;
@@ -139,6 +140,7 @@ export function addBillProduct(
   sizeId?: string,
 ) {
   if (!availableBillProducts([product], draft.items).length) return draft.items;
+  sizeId ??= freeBillSize(product, draft.items)?.sizeId;
   const fields = sizeFields(product, sizeId);
   if (draft.items.some((l) => l.productId === product.id && l.size_id === fields.size_id))
     return draft.items;

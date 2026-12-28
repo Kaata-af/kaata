@@ -139,7 +139,6 @@ const words = {
   bigger: ["واحد کلان‌تر از {unit}", "Bigger than {unit}", "تر {unit} لوی واحد"],
   nameIt: ["نام واحد را انتخاب کنید.", "Choose a name for the size.", "د واحد نوم وټاکئ."],
   removeUnit: ["حذف {unit}", "Remove {unit}", "{unit} لرې کول"],
-  soItIs: ["پس", "So", "نو"],
   stockThen: ["موجودی شما: {count}", "Your stock: {count}", "ستاسو زېرمه: {count}"],
   unitPrices: ["قیمت فروش هر واحد", "Selling price of each", "د هر واحد د پلور بیه"],
   workedOut: [

@@ -87,6 +87,7 @@ import { usePro } from "../lib/pro";
 import { proCopy } from "../lib/pro-copy";
 import { isMetal } from "../lib/receipt-method";
 import type { RecordQuestion as Question } from "../lib/record-view";
+import { lineText } from "../lib/stock-text";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transactionCopy } from "../lib/transaction-copy";
 import { billSubtotal } from "../lib/transaction-model";
@@ -1217,7 +1218,9 @@ function BillReceipt({ bill, online }: { bill: BillRow; online: boolean }) {
           <View style={s.flex}>
             <Text style={[s.label, dir]}>{bidiIsolate(item.name)}</Text>
             <Text style={[s.hint, dir]}>
-              {ltrIsolate(formatQuantity(item.qty_milli) + " × " + money(item.unit_minor))}
+              {item.size
+                ? lineText(locale, undefined, item) + " × " + ltrIsolate(money(item.unit_minor))
+                : ltrIsolate(formatQuantity(item.qty_milli) + " × " + money(item.unit_minor))}
               {item.product_id ? " · " + inventoryCopy[locale].stockOut : ""}
             </Text>
           </View>

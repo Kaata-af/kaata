@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { inventoryCopy } from "../inventory-copy";
 import { sameProductCode, scannedProductCode } from "../product-barcode";
+import type { Inventory } from "../../components/InventoryControls";
+import { stockCopy } from "../stock-copy";
+import { productFormIn } from "./product-form-fixture";
 import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
 const upc = "036000291452";
@@ -149,38 +152,12 @@ async function run(locale: keyof typeof inventoryCopy) {
   assert.equal(hooks.lateWrites, 0);
 
   const editor = uiHooks();
-  const { ProductSearch, ProductEditor } = compileUI("../../components/InventoryControls", {
-    ...base,
-    react: editor.react,
-    "../lib/currency": {
-      getCurrentCurrencyCode: () => "AFN",
-      getEnabledCurrencies: async (vault: string) => (vault === "multi" ? ["AFN", "USD"] : ["AFN"]),
-      hasCurrencyChoice: (code: string, choices: string[]) =>
-        choices.some((choice) => choice !== code),
-      amountLabelWithCurrency: (label: string, code: string) => `${label} (${code})`,
-    },
-    "../lib/inventory-copy": require("../inventory-copy"),
-    "../lib/inventory-model": require("../inventory-model"),
-    "../lib/inventory-view": require("../inventory-view"),
-    "../lib/money": require("../money"),
-    "../lib/transaction-copy": require("../transaction-copy"),
-    "./ConfirmDialog": { ConfirmDialog: "Confirm" },
-    "./CurrencySelector": { CurrencySelector: "Currency" },
-    "./FormField": { FormField: "Field" },
-    "./PageSheet": {
-      SheetScrollView: "ScrollView",
-      SheetKeyboardAvoidingView: "KeyboardAvoidingView",
-    },
-    "./ProductBarcodeScanner": { ProductBarcodeScanner },
-    "./ProductPhoto": { useProductPhotoEditor: () => ({ busy: false }) },
-  });
-  const search = (scan?: typeof onScan) =>
-    nodes(ProductSearch({ value: "", set: onScan, scan })).find(
-      (n) => n.type === ProductBarcodeScanner,
-    );
-  assert.ok(!search());
-  search(onScan)!.props.onScan("001");
-  assert.deepEqual(scans, [upc, "001"]);
+  const ProductForm = productFormIn(
+    editor.react,
+    locale,
+    { "../ProductBarcodeScanner": { ProductBarcodeScanner } },
+    (vault) => (vault === "multi" ? ["AFN", "USD"] : ["AFN"]),
+  );
   const saves: any[] = [];
   const inventory = {
     vaultId: "single",
@@ -189,32 +166,34 @@ async function run(locale: keyof typeof inventoryCopy) {
     saveProduct: async (input: any) => saves.push(input),
   };
   let closed = 0;
-  editor.render(() => ProductEditor({ inventory, close: () => closed++ }));
+  editor.render(() =>
+    ProductForm({ inventory: inventory as unknown as Inventory, close: () => closed++ }),
+  );
   const modal = () => editor.tree.props;
   assert.equal(modal().sheet, "dismissible");
+  const fields = () => nodes(editor.tree).filter((n) => n.type === "Field");
   const field = (label: string) =>
-    nodes(editor.tree).find((n) => n.type === "Field" && n.props.label === label)!.props;
-  const save = () => nodes(editor.tree).find((n) => n.type === "Button")!.props;
-  const copy = inventoryCopy[locale];
+    fields().find((n) => String(n.props.label).startsWith(label))!.props;
+  const save = () => nodes(editor.tree).find((n) => n.type === "EntrySaveBar")!.props.action;
+  const c = stockCopy[locale];
   await settleUI();
   editor.render();
-  const currency = () => nodes(editor.tree).find((n) => n.type === "Currency");
-  assert.equal(currency(), undefined);
-  assert.ok(field(`${copy.salePrice} (AFN)`));
-  assert.ok(field(`${copy.costPrice} (AFN)`));
-  const sku = () => field(copy.sku);
-  field(copy.name).onChangeText("Tea");
-  field(copy.unit).onFocus();
+  const press = (label: string) => {
+    nodes(editor.tree)
+      .find((n) => n.type === "Chip" && n.props.label === label)!
+      .props.onPress();
+    editor.render();
+  };
+  assert.equal(field(c.sellingPrice).trailing, undefined, "One currency needs no switch");
+  assert.match(field(c.sellingPrice).label, /\(AFN\)$/);
+  press(c.barcode);
+  const sku = () => field(c.barcode);
+  field(c.name).onChangeText("Tea");
   editor.render();
-  nodes(editor.tree)
-    .find((n) => n.type === "Pressable" && nodes(n).some((child) => child.props.children === "kg"))!
-    .props.onPress();
-  editor.render();
-  assert.equal(field(copy.unit).value, "kg");
-  field(copy.unit).onBlur();
+  press("kg");
   sku().accessory.props.onScan(ean);
   editor.render();
-  assert.equal(sku().error, copy.duplicate);
+  assert.equal(sku().error, inventoryCopy[locale].duplicate);
   assert.ok(save().disabled);
   save().onPress();
   assert.equal(saves.length, 0);
@@ -227,7 +206,7 @@ async function run(locale: keyof typeof inventoryCopy) {
   assert.equal(modal().sheet, "guarded");
   modal().onRequestClose();
   editor.render();
-  const leave = nodes(editor.tree).find((n) => n.type === "Confirm")!.props;
+  const leave = nodes(editor.tree).find((n) => n.type === "Confirm" && n.props.visible)!.props;
   assert.ok(leave.visible && leave.destructive);
   assert.equal(modal().sheet, "locked");
   leave.onCancel();
@@ -242,13 +221,13 @@ async function run(locale: keyof typeof inventoryCopy) {
   await settleUI();
   assert.equal(saves[0].sku, "000123");
   assert.equal(saves[0].currency, "AFN");
+  assert.equal(saves[0].unit, "kg");
   assert.equal(closed, 1);
   inventory.vaultId = "multi";
   editor.render();
   await settleUI();
   editor.render();
-  assert.deepEqual(currency()!.props.allowedCurrencies, ["AFN", "USD"]);
-  assert.ok(field(copy.salePrice));
+  assert.deepEqual(field(c.sellingPrice).trailing.props.allowedCurrencies, ["AFN", "USD"]);
   editor.unmount();
 }
 

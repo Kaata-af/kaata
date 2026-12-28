@@ -1,13 +1,19 @@
-// The parts of the stock page that change something: the lines of a product and what
-// their buttons call. For every test that opens the page or one of its lines.
+// The whole Inventory page as somebody uses it: the real lists, the real page of a
+// product, its history and the running bill. Only the phone, the stores behind it and
+// the forms that have tests of their own are played.
+import assert from "node:assert/strict";
+import type { InventoryRow, Movement, Product } from "../inventory-model";
+import { inventoryView } from "../inventory-model";
 import type { LocaleCode } from "../i18n";
-import type { Movement } from "../inventory-model";
-import type { UndoOutcome } from "../../components/StockLine";
 import type { LineTally } from "../line-tally";
-import { barIn } from "./bill-fixture";
-import { bookParts } from "./book-fixture";
+import type { BookTransaction } from "../transaction-model";
+import type { UndoOutcome } from "../../components/StockLine";
+import { goldPrimary, standardPrimary } from "../primary-theme";
+import { barIn, linesIn, recordBar } from "./bill-fixture";
+import { askedIn, bookQuestions } from "./book-fixture";
 import { editWords, plain } from "./edit-words-fixture";
-import { compileUI, nodes, type uiHooks } from "./ui-fixture";
+import { compileUI, nodes, settleUI } from "./ui-fixture";
+import { appModules, element, uiTree } from "./ui-tree";
 
 const { adjustmentUndoSupportKey } = compileUI(
   "../inventory-store",
@@ -15,8 +21,9 @@ const { adjustmentUndoSupportKey } = compileUI(
 ) as typeof import("../inventory-store");
 
 type Said = { text: string; undo?: { run: () => Promise<boolean> }; restored?: string };
+type Toast = [text: string, kind?: string, action?: { label: string; run: () => void }];
 
-/** What the stores behind the page answer, and what the page asked of them. */
+/** This phone: what it stores, who is signed in, and what the servers answer. */
 export function stockWorld(vault: string) {
   return {
     /** The server can undo a stock change. An older one never says so. */
@@ -25,9 +32,16 @@ export function stockWorld(vault: string) {
     calls: [] as unknown[][],
     /** Messages after something left the list, and the short ones. */
     said: [] as Said[],
-    toasts: [] as [string, string][],
+    toasts: [] as Toast[],
+    routes: [] as unknown[],
     /** Who is signed in and which kaata is open, when an answer comes late. */
     open: { account: "owner", vault },
+    focused: true,
+    gold: { ready: true, account: "owner" as string | null, active: true, unavailable: false },
+    /** How often the shop's own stock was read. */
+    reads: 0,
+    exports: [] as (() => void)[],
+    currencies: ["AFN", "USD"],
     tally: null as LineTally | null,
     undo: async (): Promise<{ ok: true } | { ok: false; reason: UndoOutcome }> => ({ ok: true }),
     /** What the call does to the line's tally. It answers nothing. */
@@ -35,110 +49,335 @@ export function stockWorld(vault: string) {
     productBack: async () => true,
   };
 }
+export type StockWorld = ReturnType<typeof stockWorld>;
 
-export function stockParts(
-  runtime: Record<string, unknown>,
-  react: ReturnType<typeof uiHooks>["react"],
-  locale: LocaleCode,
-  world: ReturnType<typeof stockWorld>,
-) {
-  const parts = bookParts(locale);
+/** The stock of a kaata, as lib/inventory.ts hands it to the page. */
+export function stockOf(world: StockWorld, rows: InventoryRow[], trades: BookTransaction[] = []) {
+  const removed: string[] = [];
   return {
-    ...parts,
-    "./StockLine": compileUI("../../components/StockLine", {
-      ...runtime,
-      ...parts,
-      // A line is drawn on its own, outside of the page's hooks.
-      react: { useState: (value: unknown) => [value, () => {}] },
-      "../lib/db-tx": { getAppMetaSync: (key: string) => world.meta.get(key) ?? null },
-      "../lib/inventory-store": { adjustmentUndoSupportKey },
-      "../lib/ledger-events": { useLedgerRefresh() {} },
-      "../lib/ledger-source": require("../ledger-source"),
-      "../lib/line-tally": {
+    ...inventoryView(rows, trades),
+    removed,
+    vaultId: world.open.vault as string | null,
+    ready: true,
+    checking: false,
+    offline: false,
+    unavailable: false,
+    failed: false,
+    loadingError: false,
+    syncWarning: false,
+    refreshing: false,
+    refresh() {},
+    records: rows,
+    onlineAccount: true,
+    canAccessTransactions: true,
+    canCreate: true,
+    canManage: true,
+    roleCanUse: true,
+    roleCanManage: true,
+    book: {
+      rows: trades,
+      canAccessTransactions: true,
+      canCreate: true,
+      canEdit: true,
+      canDelete: true,
+      save: async (input: unknown): Promise<string> => {
+        world.calls.push(["save", input]);
+        return "saved";
+      },
+      remove: async (row: BookTransaction) => {
+        removed.push(row.id);
+        return row.id;
+      },
+    },
+    isCurrent: () => world.open.account === "owner" && world.open.vault === "shop",
+    saveProduct: async (data: Product, original: Product | null): Promise<void> => {
+      world.calls.push(["product", data, original]);
+    },
+    discard: async (row: InventoryRow): Promise<void> => {
+      world.calls.push(["discard", row.id]);
+    },
+    retry: async (row: InventoryRow): Promise<void> => {
+      world.calls.push(["retry", row.id]);
+    },
+  };
+}
+export type Stock = ReturnType<typeof stockOf>;
+
+const named = (folder: string, ...names: string[]) =>
+  Object.fromEntries(names.map((name) => [folder + name, { [name]: name }]));
+
+/** The app around the stock. `more` has the parts that a test only wants by name. */
+export function stockApp(
+  locale: LocaleCode,
+  world: StockWorld,
+  inventory: Stock,
+  more: Record<string, unknown> = {},
+) {
+  const ui = uiTree();
+  const words = editWords(locale);
+  const timers = new Map<object, () => void>();
+  const queuePendingToast = (text: string, ...rest: unknown[]) =>
+    void world.toasts.push([plain(text), ...rest] as Toast);
+  const setAppMeta = async (key: string, value: string) => void world.meta.set(key, value);
+  const load = appModules(
+    {
+      react: ui.react,
+      "react/jsx-runtime": { jsx: element, jsxs: element, Fragment: "Fragment" },
+      "react-native": {
+        AppState: { addEventListener: () => ({ remove() {} }) },
+        FlatList: "FlatList",
+        Image: "Image",
+        Keyboard: { dismiss() {} },
+        Platform: { OS: "android", select: (from: { android?: unknown }) => from.android },
+        Pressable: "Pressable",
+        ScrollView: "ScrollView",
+        StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
+        Text: "Text",
+        TextInput: "TextInput",
+        View: "View",
+        useWindowDimensions: () => ({ fontScale: 1, width: 360 }),
+      },
+      "react-native-safe-area-context": { SafeAreaView: "SafeAreaView" },
+      "@expo/vector-icons": { Ionicons: "Icon" },
+      "@expo-google-fonts/inter": {},
+      "@expo-google-fonts/jetbrains-mono": {},
+      "@expo-google-fonts/vazirmatn": {},
+      "expo-router": {
+        useIsFocused: () => world.focused,
+        useRouter: () => ({
+          push: (route: unknown) => world.routes.push(route),
+          back: () => world.routes.push("back"),
+        }),
+      },
+      "lib/auth": {
+        captureCurrentSession: async () => ({ accountId: world.open.account, jwt: "token" }),
+      },
+      "lib/book-questions": bookQuestions(locale),
+      "lib/calendar": { useCalendar: () => "gregorian" },
+      "lib/currency": {
+        getCurrencyLabel: (code: string) => code,
+        getCurrentCurrencyCode: () => "AFN",
+      },
+      "lib/db": {
+        getAppMeta: async (key: string) => world.meta.get(key) ?? null,
+        setAppMeta,
+        unarchivePerson: async (...args: unknown[]) => {
+          world.calls.push(["customer back", ...args]);
+          await world.bringCustomerBack();
+        },
+      },
+      "lib/db-tx": {
+        getAccountIdSync: () => world.open.account,
+        getActiveVaultIdSyncMaybe: () => world.open.vault,
+        getAppMetaSync: (key: string) => world.meta.get(key) ?? null,
+      },
+      "lib/deletions": { sayDeleted: (message: Said) => world.said.push(message) },
+      "lib/edit-text": words,
+      "lib/exchange-rates-store": { useRates: () => ({ on: false, rates: null }) },
+      "lib/format": { formatDate: String },
+      "lib/gold-checkout-intent": { goldCheckoutRoute: () => "/pro" },
+      "lib/i18n": {
+        getLocale: () => locale,
+        subscribeLocale: () => () => {},
+        t: (key: string, values?: Record<string, string>) =>
+          values ? key + ":" + Object.values(values).join() : key,
+      },
+      "lib/inventory": {
+        useInventory: () => {
+          world.reads++;
+          return inventory;
+        },
+      },
+      "lib/inventory-output": {
+        outputInventoryReport: (_report: unknown, _action: string, check: () => void) => {
+          check();
+          world.exports.push(check);
+        },
+      },
+      "lib/inventory-store": {
+        adjustmentUndoSupportKey,
+        relistProduct: async (_session: unknown, ...args: unknown[]) => {
+          world.calls.push(["product back", ...args]);
+          return world.productBack();
+        },
+      },
+      "lib/inventory-undo": {
+        undoInventoryAdjustment: (_session: unknown, ...args: unknown[]) => {
+          world.calls.push(["undo", ...args]);
+          return world.undo();
+        },
+      },
+      "lib/ledger-events": { useLedgerRefresh() {} },
+      "lib/line-tally": {
         readLineTally: (...args: unknown[]) => {
           world.calls.push(["tally", ...args]);
           return world.tally;
         },
       },
-      "./BookLine": { BookLine: "BookLine" },
-      "./TallyOpened": { TallyReasons: "Reasons" },
-    }),
-    "./Toast": {
-      queuePendingToast: (...message: [string, string]) => world.toasts.push(message),
-      ToastHost: "ToastHost",
-    },
-    "./TransactionEditor": { TransactionEditor: "TransactionEditor" },
-    "../lib/auth": { captureCurrentSession: async () => ({ accountId: "owner", jwt: "token" }) },
-    "../lib/db": {
-      unarchivePerson: async (...args: unknown[]) => {
-        world.calls.push(["customer back", ...args]);
-        await world.bringCustomerBack();
+      "lib/primary-theme": {
+        usePrimary: () => (world.gold.active ? goldPrimary : standardPrimary),
       },
-    },
-    "../lib/deletions": { sayDeleted: (message: Said) => world.said.push(message) },
-    "../lib/inventory-undo": {
-      undoInventoryAdjustment: (_session: unknown, ...args: unknown[]) => {
-        world.calls.push(["undo", ...args]);
-        return world.undo();
+      "lib/pro": { usePro: () => world.gold },
+      "lib/reduced-motion": { getReducedMotion: () => false },
+      "lib/seen-before": {
+        seenCurrencies: () => world.currencies,
+        readCurrencies: async () => world.currencies,
       },
-    },
-    "../lib/product-list": {
-      ...compileUI("../product-list", {
-        "../components/Toast": {
-          queuePendingToast: (...message: [string, string]) => world.toasts.push(message),
-        },
-        "./auth": {},
-        "./db-tx": {
-          getAccountIdSync: () => world.open.account,
-          getActiveVaultIdSyncMaybe: () => world.open.vault,
-        },
-        "./direction": { bidiIsolate: String },
-        "./edit-text": editWords(locale),
-        "./i18n": { getLocale: () => locale },
-        "./inventory-copy": require("../inventory-copy"),
-        "./inventory-store": {},
-        "./transaction-sync": {},
-      }),
-      bringProductBack: (...args: unknown[]) => async () => {
-        world.calls.push(["product back", ...args]);
-        return world.productBack();
+      "lib/transaction-sync": { notifyTransactions() {}, syncTransactions: async () => {} },
+      ...named(
+        "components/",
+        "Button",
+        "CalculatorTextInput",
+        "ConfirmDialog",
+        "EmptyState",
+        "EntrySaveBar",
+        "LoadingIndicator",
+        "LoadingSkeleton",
+        "ProductBarcodeScanner",
+        "ProtectedModal",
+        "RecordQuestion",
+        "SheetSurface",
+        "TransactionDates",
+        "TransactionEditor",
+      ),
+      "components/BookLine": {
+        BookLine: ({ details, children, ...line }: Record<string, unknown>) =>
+          element("BookLine", { ...line, details, children: [children, details] }),
       },
+      "components/BottomSheet": {
+        BottomSheet: ({ visible, ...sheet }: Record<string, unknown>) =>
+          visible ? element("BottomSheet", sheet) : null,
+      },
+      "components/FormField": { FormField: "FormField", LTR_INPUT: {} },
+      "components/PageSheet": { SheetFlatList: "FlatList", SheetScrollView: "ScrollView" },
+      "components/RecordActions": recordBar(locale),
+      "components/SearchKeyboardMotion": { SearchKeyboardFrame: "SearchKeyboardFrame" },
+      "components/SettingsScreen": {
+        ScreenHeader: ({ trailing, ...header }: Record<string, unknown>) =>
+          element("ScreenHeader", { ...header, children: trailing }),
+      },
+      "components/SheetBackdrop": { useSheetMotionPreference: () => true },
+      "components/TallyOpened": { TallyReasons: "Reasons" },
+      "components/Toast": { queuePendingToast, ToastHost: "ToastHost" },
+      "components/inventory/LivePicture": { livePictures: () => () => null },
+      ...more,
     },
-    "../lib/seen-before": { seenCurrencies: () => null },
-    "../lib/use-opened-lines": compileUI("../use-opened-lines", {
-      react,
-      "./reduced-motion": { getReducedMotion: () => false },
-    }),
-  };
+    /^(app|components)\/|^lib\/(direction|fonts|inventory-pins|product-list|tokens|use-[a-z-]+)$/,
+    {
+      setTimeout: (run: () => void) => {
+        const timer = {};
+        timers.set(timer, run);
+        return timer;
+      },
+      clearTimeout: (timer: object) => timers.delete(timer),
+    },
+  );
+  return { ui, words, load, timers };
 }
 
-type StockList = {
-  data: Movement[];
-  renderItem: (row: { item: Movement; index: number }) => { type: any; props: any };
-};
+/** `inventory` may be changed between two frames, like the shop behind a real page. */
+export function stockPage(locale: LocaleCode, world: StockWorld, inventory: Stock, dock = 94) {
+  const { ui, words, load, timers } = stockApp(
+    locale,
+    world,
+    inventory,
+    named(
+      "components/inventory/",
+      "BillSheet",
+      "CorrectSheet",
+      "ProductForm",
+      "ReportSheet",
+      "SizesSheet",
+      "TradeSheet",
+    ),
+  );
+  const home = load("components/inventory/InventoryHome").InventoryHome;
+  const screen = load("app/inventory").default;
+  const tab = () =>
+    ui.render(() => element(home, { header: element("TabHeader", {}), bottomClearance: dock }));
+  const all = (type?: string) => nodes(ui.tree).filter((node) => !type || node.type === type);
+  const find = (type: string): Record<string, any> | undefined => all(type).at(-1)?.props;
+  const byId = (testID: string) =>
+    nodes(ui.tree).find((node) => node.props.testID === testID)?.props;
 
-/** One line of the product's list as a person sees it. */
-export function stockLineIn(
-  props: Record<string, any>,
-  kind: Movement["kind"],
-  locale: LocaleCode,
-  id?: string,
-) {
-  const list = props as StockList;
-  const index = list.data.findIndex((item) => item.kind === kind && (!id || item.id === id));
-  if (index < 0) return null;
-  const words = editWords(locale);
-  const element = list.renderItem({ item: list.data[index], index });
-  const line = element.type(element.props);
-  const part = nodes(line.props.details)[0];
-  const details = part && part.type(part.props);
-  const reasons = nodes(details).find((node) => node.type === "Reasons")?.props.reasons ?? [];
-  return {
-    opens: line.props.opens as "here" | null,
-    open: line.props.open as boolean,
-    tap: line.props.onPress as () => void,
-    line,
-    reasons: reasons.map((reason: any) => plain(words.recordText(reason))) as string[],
-    bar: barIn(details),
+  const page = {
+    ui,
+    world,
+    inventory,
+    words,
+    render: () => void ui.render(),
+    /** The page inside Home's bar, and the same page as a screen of its own. */
+    tab,
+    standalone: () => ui.render(() => element(screen, {})),
+    all,
+    /** The topmost one: what opened last stands last. */
+    find,
+    byId,
+    press(testID: string) {
+      const control = byId(testID);
+      assert.ok(control, testID + " is there");
+      assert.ok(!control.disabled, testID + " can be pressed");
+      control.onPress();
+      page.render();
+    },
+    /** Two native windows never change places in one frame. This is the moment after. */
+    later() {
+      const due = [...timers.values()];
+      timers.clear();
+      due.forEach((run) => run());
+      page.render();
+    },
+    async settle() {
+      await settleUI();
+      page.render();
+    },
+    /** Another state of the books, as a sync or another screen makes it. */
+    become(rows: InventoryRow[], trades = inventory.book.rows) {
+      Object.assign(inventory, inventoryView(rows, trades), { records: rows });
+      page.render();
+    },
+    says: (text: string) => linesIn(ui.tree).includes(plain(text)),
+    list: () => find("FlatList")!,
+    sheets: () => all("ProtectedModal").map((node) => node.props),
+    openProduct(id: string) {
+      if (!byId("product-row-" + id)) page.press("inventory-removed");
+      page.press("product-row-" + id);
+      assert.ok(page.there());
+    },
+    /** The page of a product is open. */
+    there: () => !!byId("product-actions"),
+    openHistory(id: string) {
+      page.openProduct(id);
+      page.press("product-history");
+    },
+    bar: () => barIn(ui.tree, "product-actions"),
+    asked: () => askedIn(ui.tree, locale),
+    prompt: () => all("ConfirmDialog").find((node) => node.props.visible)?.props,
+    /** One line of the history as it stands now. */
+    line(kind: Movement["kind"], id?: string) {
+      page.render();
+      const node = all("BookLine").find(({ props }) =>
+        id
+          ? props.testID === `stock-line-${kind}:${id}`
+          : props.testID.startsWith(`stock-line-${kind}:`),
+      );
+      assert.ok(node, kind + " is in the history");
+      const reasons = nodes(node).find(({ type }) => type === "Reasons")?.props.reasons ?? [];
+      return {
+        opens: node.props.opens as "here" | null,
+        open: node.props.open as boolean,
+        details: node.props.details,
+        press: node.props.onPress as () => void,
+        reasons: reasons.map((reason: any) => plain(words.recordText(reason))) as string[],
+        bar: barIn(node),
+      };
+    },
+    tap(kind: Movement["kind"], id?: string) {
+      page.line(kind, id).press();
+      page.render();
+      return page.line(kind, id);
+    },
   };
+  return page;
 }
+export type StockPage = ReturnType<typeof stockPage>;

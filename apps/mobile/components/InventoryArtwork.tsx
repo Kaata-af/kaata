@@ -1,42 +1,4 @@
-import Svg, { Circle, Defs, Ellipse, G, LinearGradient, Path, Rect, Stop } from "react-native-svg";
-
-// Isometric cartons share one light direction. The artwork is decorative,
-// so the amounts and controls remain native text with independent scaling.
-function Parcel({ x, y, light = false }: { x: number; y: number; light?: boolean }) {
-  return (
-    <G transform={`translate(${x} ${y})`}>
-      <Path d="M0 12 24 0 48 12 24 24Z" fill={light ? "#FFF3C6" : "#F9CD78"} />
-      <Path d="M0 12 24 24V50L0 38Z" fill={light ? "#F2CA77" : "#DDA24B"} />
-      <Path d="M48 12 24 24V50L48 38Z" fill={light ? "#D89B45" : "#99642C"} />
-      <Path d="M10 7 15 4.5 39 16.5V26.5L34 29V19Z" fill="#FFEDC1" opacity={0.82} />
-      <Path d="M4 31 12 35V37L4 33ZM4 34 9 36.5V38L4 35.5Z" fill="#76501F" opacity={0.74} />
-      <Path d="M1 12.6 24 24 47 12.5M24 24V49" stroke="#FFF1B6" strokeWidth={0.8} opacity={0.55} />
-    </G>
-  );
-}
-
-export function StockArtwork() {
-  return (
-    <Svg width={114} height={100} viewBox="0 0 130 114" accessible={false}>
-      <Path
-        d="M1 76 65 44 129 76 65 109ZM13 76 65 50 117 76 65 102Z"
-        fill="none"
-        stroke="#FFC45F"
-        opacity={0.25}
-      />
-      <Ellipse cx={65} cy={83} rx={39} ry={11} fill="#000" opacity={0.35} />
-      <Parcel x={40} y={31} />
-      <Parcel x={14} y={44} />
-      <Parcel x={66} y={44} light />
-      <Parcel x={40} y={5} light />
-      <Path
-        d="M107 14Q108 22 115 23Q108 24 107 32Q106 24 99 23Q106 22 107 14ZM19 23Q20 28 25 29Q20 30 19 35Q18 30 13 29Q18 28 19 23Z"
-        fill="#FFE9AC"
-      />
-      <Circle cx={117} cy={14} r={1.6} fill="#DEAF69" />
-    </Svg>
-  );
-}
+import Svg, { Defs, Ellipse, G, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 
 const packs: Record<string, { tint: string; ink: string; light: string }> = {
   "R-101": { tint: "#FFF1DC", ink: "#B45227", light: "#E59652" },

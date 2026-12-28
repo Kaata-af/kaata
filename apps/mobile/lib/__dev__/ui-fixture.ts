@@ -51,6 +51,9 @@ export const dollarAt = (buy: string, sell: string) =>
     market: { checked_at: Date.now(), prices: { "USD/AFN": { buy, sell, at: Date.now() } } },
   });
 
+/** A test that opens many screens reads and translates each file once. */
+const compiled = new Map<string, string>();
+
 // Queries that several files share, without the storage they normally run on.
 export const { unansweredCash } = compileUI(
   "../cash-book-store",
@@ -63,13 +66,17 @@ export function compileUI(
   globals: Record<string, any> = {},
 ) {
   const exports: any = {};
-  const code = ts.transpileModule(readFileSync(require.resolve(file), "utf8"), {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      jsx: ts.JsxEmit.ReactJSX,
-      target: ts.ScriptTarget.ES2022,
-    },
-  }).outputText;
+  const path = require.resolve(file);
+  const code =
+    compiled.get(path) ??
+    ts.transpileModule(readFileSync(path, "utf8"), {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        jsx: ts.JsxEmit.ReactJSX,
+        target: ts.ScriptTarget.ES2022,
+      },
+    }).outputText;
+  compiled.set(path, code);
   new Function("require", "exports", ...Object.keys(globals), code)(
     (name: string) => {
       if (name === "./home-scope" && !(name in mocks) && mocks["./db-tx"]) {
@@ -88,7 +95,11 @@ export function compileUI(
       }
       if (name.endsWith("/rial-restore") && !(name in mocks)) return require("../rial-restore");
       if (name.endsWith("/currency-sync") && !(name in mocks)) return require("../currency-sync");
-      if (name === "./inventory-units" && !(name in mocks)) return require("../inventory-units");
+      // How a product's sizes are counted and said has no boundary to stand in for.
+      const words = /\/(inventory-units|sale-bill|stock-copy|stock-text)$/.exec(name);
+      if (words && !(name in mocks)) return require("../" + words[1]);
+      if (name.endsWith("/inventory/parts") && !(name in mocks))
+        return { SearchBar: "SearchBar", Segments: "Segments", StockLeft: "StockLeft" };
       if (name === "./vault-preferences-model") return require("../vault-preferences-model");
       if (name.endsWith("/lib/primary-theme") && !(name in mocks))
         return { usePrimary: () => standardPrimary };

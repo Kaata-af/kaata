@@ -806,7 +806,7 @@ const componentMocks: Record<string, any> = {
   LoadingSkeleton: { LoadingSkeleton: "LoadingSkeleton" },
   ProfileSettingsSheet: { ProfileSettingsSheet: "ProfileSettingsSheet" },
   DeviceContactResults: { DeviceContactResults: "DeviceContactResults" },
-  InventoryPage: { InventoryPage: "InventoryPage" },
+  "inventory/InventoryHome": { InventoryHome: "InventoryHome" },
   PeopleSearchSection: { PeopleSearchSection: "PeopleSearchSection" },
   DiscoveredPersonDialog: { DiscoveredPersonDialog: "DiscoveredPersonDialog" },
   CustomerRows: compile("../../components/CustomerRows", {
@@ -1686,7 +1686,7 @@ async function main() {
       const heading =
         find("DashboardPage")?.props.header ??
         find("BooksPage")?.props.header ??
-        find("InventoryPage")?.props.header ??
+        find("InventoryHome")?.props.header ??
         find("ProfileSettingsSheet")?.props.header ??
         tree;
       nodes(heading)
@@ -3576,7 +3576,7 @@ async function main() {
         nodes(
           find("DashboardPage")?.props.header ??
             find("BooksPage")?.props.header ??
-            find("InventoryPage")?.props.header ??
+            find("InventoryHome")?.props.header ??
             find("ProfileSettingsSheet")?.props.header ??
             tree,
         ).find((n) => n.props.testID === "kaata-page-header")!;
@@ -3947,7 +3947,7 @@ async function main() {
   retainedTab("inventory");
   settleScreenCommit();
   assert.equal(find("HomeTabBar")!.props.active, "inventory");
-  assert.ok(find("InventoryPage"), "Inventory stays available without Gold or Cash book access");
+  assert.ok(find("InventoryHome"), "Inventory stays available without Gold or Cash book access");
   assert.equal(routes.length, 0, "A retained tab action opens the preview without a redirect");
   await goTo("search");
   const add = newCustomer()!.props.onPress;
@@ -3986,7 +3986,7 @@ async function main() {
     find("HomeTabBar")!.props.onSelect("inventory");
     settleScreenCommit();
     assert.equal(
-      find("InventoryPage"),
+      find("InventoryHome"),
       undefined,
       "Limited books cannot open either Inventory view",
     );
@@ -4060,7 +4060,7 @@ async function main() {
     activeVaultsOverride = [{ id: "kaata", name, currency: "AFN" }];
     await flush();
     await goTo("inventory");
-    const inventoryHeader = find("InventoryPage")!.props.header;
+    const inventoryHeader = find("InventoryHome")!.props.header;
     const inventoryNodes = nodes(inventoryHeader);
     const inventoryTitle = inventoryNodes.find((node) => node.props.testID === "kaata-page-title")!;
     assert.equal(inventoryTitle.props.numberOfLines, 1);

@@ -1,21 +1,18 @@
-// The page of one product: its bar, and every line of its history. Where a line came
-// from, what can be done about it, undoing a stock change with everything the server
-// can answer, and taking a product off the list and bringing it back.
+// The page of one product and its history: every line of it. Where a line came from,
+// what can be done about it, undoing a stock change with everything the server can
+// answer, and taking a product off the list and bringing it back.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { billBookCopy } from "../bill-book-copy";
 import type { LocaleCode } from "../i18n";
-import { inventoryCopy, inventoryPreviewCopy } from "../inventory-copy";
-import { inventoryView, type InventoryRow, type Movement, type Product } from "../inventory-model";
+import { inventoryCopy } from "../inventory-copy";
+import type { InventoryRow, Product } from "../inventory-model";
 import { InventoryChangedError } from "../inventory-state";
-import { standardPrimary } from "../primary-theme";
+import { stockCopy } from "../stock-copy";
 import { transactionCopy } from "../transaction-copy";
 import type { BookTransaction } from "../transaction-model";
-import { barIn, linesIn } from "./bill-fixture";
-import { askedIn } from "./book-fixture";
 import { editWords, plain } from "./edit-words-fixture";
-import { stockLineIn, stockParts, stockWorld } from "./stock-fixture";
-import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
+import { stockOf, stockPage, stockWorld, type Stock } from "./stock-fixture";
+import { deferred, settleUI } from "./ui-fixture";
 
 const VAULT = "shop";
 const DAY = "2026-02-10";
@@ -82,225 +79,18 @@ const trade = (id: string, kind: "sale" | "purchase", change: object = {}) =>
     ...change,
   }) as BookTransaction;
 
-const native = {
-  AccessibilityInfo: { announceForAccessibility() {} },
-  AppState: { addEventListener: () => ({ remove() {} }) },
-  Platform: { OS: "android", select: (styles: { android?: object }) => styles.android },
-  StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
-  Keyboard: { dismiss() {} },
-  KeyboardAvoidingView: "Avoid",
-  TextInput: "TextInput",
-  Text: "Text",
-  View: "View",
-  Pressable: "Pressable",
-  ScrollView: "ScrollView",
-  FlatList: "FlatList",
-  useWindowDimensions: () => ({ fontScale: 1, width: 360 }),
-};
-const named = (...names: string[]) =>
-  Object.fromEntries(names.map((name) => ["./" + name, { [name]: name }]));
-
 function open(
   locale: LocaleCode,
   rows: InventoryRow[],
   trades: BookTransaction[] = [],
-  change: Record<string, unknown> = {},
+  change: Partial<Stock> = {},
   gold = true,
 ) {
-  const hooks = uiHooks();
-  const words = editWords(locale);
   const world = stockWorld(VAULT);
-  const routes: any[] = [];
-  const saves: { data: any; original: any }[] = [];
-  const removedRows: string[] = [];
-  const inventory: Record<string, any> = {
-    ...inventoryView(rows, trades),
-    vaultId: VAULT,
-    ready: true,
-    unavailable: false,
-    failed: false,
-    loadingError: false,
-    syncWarning: false,
-    refreshing: false,
-    refresh() {},
-    records: rows,
-    onlineAccount: true,
-    canAccessTransactions: true,
-    canCreate: true,
-    canManage: true,
-    roleCanUse: true,
-    roleCanManage: true,
-    book: {
-      rows: trades,
-      canCreate: true,
-      canEdit: true,
-      canDelete: true,
-      remove: async (row: BookTransaction) => {
-        removedRows.push(row.id);
-        return row.id;
-      },
-    },
-    isCurrent: () => world.open.account === "owner" && world.open.vault === VAULT,
-    saveProduct: async (data: any, original: any) => {
-      saves.push({ data, original });
-    },
-    adjust: async () => {},
-    ...change,
-  };
-  const runtime = {
-    react: hooks.react,
-    "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
-    "react-native": native,
-    "@expo/vector-icons": { Ionicons: "Icon" },
-    "expo-router": {
-      useIsFocused: () => true,
-      useRouter: () => ({ push: (route: unknown) => routes.push(route) }),
-    },
-    "../lib/bill-book": require("../bill-book"),
-    "../lib/bill-book-copy": { billBookCopy },
-    "../lib/calendar": { useCalendar: () => "gregorian" },
-    "../lib/colors": require("../colors"),
-    "../lib/currency": { getCurrencyLabel: (code: string) => code },
-    "../lib/direction": {
-      ltrIsolate: String,
-      bidiIsolate: String,
-      useIsRTL: () => locale !== "en",
-      textDir: () => ({}),
-      rowDir: () => ({}),
-    },
-    "../lib/format": { formatDate: String },
-    "../lib/gold-checkout-intent": { goldCheckoutRoute: () => "/pro" },
-    "../lib/i18n": {
-      getLocale: () => locale,
-      t: (key: string, values?: Record<string, string>) =>
-        values ? key + ":" + Object.values(values).join() : key,
-    },
-    "../lib/inventory": { useInventory: () => inventory },
-    "../lib/inventory-copy": { inventoryCopy, inventoryPreviewCopy },
-    "../lib/inventory-model": require("../inventory-model"),
-    "../lib/inventory-output": { outputInventoryReport() {} },
-    "../lib/inventory-pins": {
-      inventoryPinsKey: () => "pins",
-      peekInventoryPins: () => new Set(),
-      loadInventoryPins: async () => new Set(),
-      setInventoryPin: async () => null,
-    },
-    "../lib/inventory-preview": require("../inventory-preview"),
-    "../lib/inventory-report": require("../inventory-report"),
-    "../lib/inventory-report-copy": require("../inventory-report-copy"),
-    "../lib/inventory-view": require("../inventory-view"),
-    "../lib/primary-theme": { usePrimary: () => standardPrimary },
-    "../lib/pro": {
-      usePro: () => ({ ready: true, account: "owner", active: gold, unavailable: false }),
-    },
-    "../lib/product-barcode": require("../product-barcode"),
-    "../lib/receipt-method": require("../receipt-method"),
-    "../lib/tokens": { icon: {}, radius: {}, space: {}, typography: {}, TOUCH_MIN: 44 },
-    "../lib/transaction-copy": { transactionCopy },
-    "../lib/transaction-view": require("../transaction-view"),
-    ...named(
-      "BillEditor",
-      "Button",
-      "CalendarDayPicker",
-      "ConfirmDialog",
-      "EmptyState",
-      "InventoryPOS",
-      "InventoryReport",
-      "InventoryTrade",
-      "ProtectedModal",
-      "SheetSurface",
-    ),
-    "./FormField": { FormField: "FormField", LTR_INPUT: {} },
-    "./InventoryArtwork": { StockArtwork: "StockArtwork", SamplePack: "SamplePack" },
-    "./InventoryControls": {
-      inventoryStyles: {},
-      units: ({ unit, on_hand_milli }: Product, milli = on_hand_milli) => `${milli / 1000} ${unit}`,
-      ProductEditor: "ProductEditor",
-      ProductLabel: "ProductLabel",
-      ProductSearch: "ProductSearch",
-    },
-    "./InventoryTabs": { InventoryTabs: ({ products }: { products: unknown }) => products },
-    "./PageSheet": {
-      SheetFlatList: "FlatList",
-      SheetKeyboardAvoidingView: "Avoid",
-      SheetScrollView: "ScrollView",
-    },
-    "./ProductPhoto": { ProductThumbnail: "ProductThumbnail" },
-    "./SearchKeyboardMotion": { SearchKeyboardFrame: "SearchKeyboardFrame" },
-    "./SettingsScreen": { ScreenHeader: "ScreenHeader" },
-    "./SheetBackdrop": { useSheetMotionPreference: () => true },
-  };
-  const { InventoryPage } = compileUI("../../components/InventoryPage", {
-    ...runtime,
-    ...stockParts(runtime, hooks.react, locale, world),
-    "./NewBillButton": { FLOATING_ADD_CLEARANCE: 60, FloatingAddButton: "FloatingAddButton" },
-    "./useDraftDismissal": {
-      useDraftDismissal: (_changed: boolean, _busy: boolean, close: () => void) => ({
-        sheet: "dismissible",
-        dismiss: close,
-        dialog: null,
-      }),
-    },
-  });
-  const expand = (node: any): any => {
-    if (Array.isArray(node)) return node.map(expand);
-    if (!node?.props) return node;
-    return typeof node.type === "function"
-      ? expand(node.type(node.props))
-      : jsx(node.type, { ...node.props, children: expand(node.props.children) });
-  };
-  const render = () =>
-    hooks.render(() => expand(InventoryPage({ header: null, bottomClearance: 90 })));
-  const all = () => nodes(hooks.tree);
-  const lists = () => all().filter((node) => node.type === "FlatList");
-  const list = () => lists()[1]?.props as any;
-  render();
-  const footer = () => all().find((node) => node.props.testID === "product-footer");
-  const page = {
-    hooks,
-    world,
-    routes,
-    saves,
-    removedRows,
-    inventory,
-    words,
-    render,
-    /** Another state of the books, as a sync or another screen makes it. */
-    become(next: InventoryRow[], nextTrades = trades) {
-      Object.assign(inventory, inventoryView(next, nextTrades), { records: next });
-      render();
-    },
-    openProduct() {
-      const catalog = lists()[0].props as any;
-      const item = inventory.products.find((row: Product) => row.id === TEA);
-      catalog.renderItem({ item }).props.onPress();
-      render();
-    },
-    there: () => !!list(),
-    find: (type: string) => all().find((node) => node.type === type)?.props,
-    line: (kind: Movement["kind"], id?: string) => {
-      const line = stockLineIn(list(), kind, locale, id);
-      assert.ok(line, kind + " is in the history");
-      return line;
-    },
-    tap(kind: Movement["kind"], id?: string) {
-      page.line(kind, id).tap();
-      render();
-      return page.line(kind, id);
-    },
-    footer,
-    said: () => linesIn(footer()),
-    button: (label: string) =>
-      nodes(footer()).find((node) => node.type === "Button" && node.props.label === label)?.props,
-    bar: () => barIn(footer(), "product-actions"),
-    asked: () => askedIn(hooks.tree, locale),
-    editor: () => all().find((node) => node.type === "TransactionEditor")?.props as any,
-    async settle() {
-      await settleUI();
-      render();
-    },
-  };
-  page.openProduct();
+  world.gold.active = gold;
+  const page = stockPage(locale, world, { ...stockOf(world, rows, trades), ...change });
+  page.tab();
+  page.openHistory(TEA);
   return page;
 }
 
@@ -325,7 +115,7 @@ async function checkSources(locale: LocaleCode) {
   for (const kind of ["opening", "adjustment", "private", "shared", "purchase"] as const) {
     const line = page.line(kind);
     assert.deepEqual([line.opens, line.open], ["here", false], kind);
-    assert.equal(line.line.props.details, null, "A closed line draws nothing extra");
+    assert.equal(line.details, null, "A closed line draws nothing extra");
   }
 
   const billLine = page.tap("sale", bill.id);
@@ -334,27 +124,28 @@ async function checkSources(locale: LocaleCode) {
   assert.deepEqual(billLine.bar.words, [say("openBill", { number: "57" }), null]);
   billLine.bar.start!.onPress();
   page.render();
-  assert.deepEqual(page.routes.pop(), { pathname: "/bill-book", params: { id: bill.id } });
+  assert.deepEqual(page.world.routes.pop(), { pathname: "/bill-book", params: { id: bill.id } });
   assert.equal(page.there(), false, "The product closes, its bill opens");
 
-  page.openProduct();
+  page.openHistory(TEA);
   const sale = page.tap("sale", "s1");
   assert.equal(sale.reasons.length, 1);
   assert.deepEqual(sale.bar.words, [say("openSale"), null]);
   sale.bar.start!.onPress();
   page.render();
-  assert.equal(page.editor().original.id, "s1", "The form opens over the product");
+  assert.equal(page.find("TransactionEditor")!.original.id, "s1", "The form opens over the product");
   assert.equal(page.there(), true);
-  await page.editor().book.remove(page.editor().original);
-  assert.deepEqual(page.removedRows, ["s1"]);
+  const editor = page.find("TransactionEditor")!;
+  await editor.book.remove(editor.original);
+  assert.deepEqual(page.inventory.removed, ["s1"]);
   assert.deepEqual(
     page.world.said.map((message) => plain(message.text)),
     [say("deleted", { amount: words.amountText(1200, "AFN") })],
   );
   assert.equal(page.world.said[0].undo, undefined, "Nothing offers an Undo that can't work");
-  page.editor().close();
+  editor.close();
   page.render();
-  assert.equal(page.editor(), undefined);
+  assert.equal(page.find("TransactionEditor"), undefined);
   const purchase = page.tap("purchase");
   assert.deepEqual(purchase.bar.words, [say("openPurchase"), null]);
   assert.notDeepEqual(purchase.reasons, sale.reasons);
@@ -393,6 +184,12 @@ async function checkSources(locale: LocaleCode) {
   assert.deepEqual(page.world.toasts, [["peopleRemoved.restoredToast:Zahra", "success"]]);
   // The button can outlive the link that supplied its name.
   page.world.tally = { ...zahra, personId: "p3" };
+  removed.bar.start!.onPress();
+  await page.settle();
+  assert.deepEqual(page.world.toasts.pop(), [words.editText("changedSince"), "error"]);
+  assert.equal(page.world.calls.filter(([what]) => what === "customer back").length, 1);
+  // Another phone was faster: there is nothing left to bring back.
+  page.world.tally = { ...zahra, removed: false };
   removed.bar.start!.onPress();
   await page.settle();
   assert.deepEqual(page.world.toasts.pop(), [words.editText("changedSince"), "error"]);
@@ -444,19 +241,26 @@ async function checkSources(locale: LocaleCode) {
   page.world.tally = { personId: "p1", name: "Karim", currency: "USD", removed: false };
   page.line("private").bar.start!.onPress();
   page.render();
-  assert.deepEqual(page.routes.pop(), {
+  assert.deepEqual(page.world.routes.pop(), {
     pathname: "/person/[id]",
     params: { id: "p1", entry: "t1", currency: "USD" },
   });
 
-  page.openProduct();
+  // A change that was tapped on the product's page is open in the whole history.
+  page.openProduct(TEA);
+  const [latest] = page.inventory.movements;
+  page.press(`product-change-${latest.kind}:${latest.id}`);
+  assert.deepEqual(
+    page.all("BookLine").map((node) => node.props.open),
+    page.inventory.movements.map((movement) => movement === latest),
+  );
   const opening = page.tap("opening");
   assert.deepEqual(opening.reasons, [say("fromOpening")]);
   assert.deepEqual(opening.bar.words, [plain(inventoryCopy[locale].adjust), null]);
   opening.bar.start!.onPress();
   page.render();
-  assert.ok(page.find("FormField"), "Correcting the first count opens the form for it");
-  page.hooks.unmount();
+  assert.equal(page.find("CorrectSheet")!.product.id, TEA, "A wrong first count can be corrected");
+  page.ui.unmount();
 }
 
 async function checkUndo(locale: LocaleCode) {
@@ -475,11 +279,11 @@ async function checkUndo(locale: LocaleCode) {
   page.render();
   let asked = page.asked()!;
   assert.equal(asked.title, say("askUndoAdjust"));
-  assert.ok(asked.text.includes("-1 kg") && asked.text.includes("Broken bag"), asked.text);
+  assert.ok(asked.text.includes("− 1 kg") && asked.text.includes("Broken bag"), asked.text);
   assert.ok(asked.text.includes(say("undoAdjustBody", { after: "13 kg" })), asked.text);
   assert.equal(asked.yes, undoWord);
   assert.equal(asked.red, false, "Undoing takes nothing away");
-  assert.equal(page.find("ProtectedModal")!.sheet, "locked", "The sheet can't leave under it");
+  assert.equal(page.sheets().at(-1)!.sheet, "locked", "The sheet can't leave under it");
   asked.keep();
   page.render();
   assert.equal(page.asked(), null);
@@ -501,7 +305,7 @@ async function checkUndo(locale: LocaleCode) {
   assert.deepEqual(page.world.calls, [["undo", VAULT, "a1", 7]]);
   assert.equal(page.line("adjustment", "a1").bar.end!.busy, true);
   assert.equal(page.tap("adjustment", "a2").bar.end!.disabled, true, "One at a time");
-  assert.ok(!page.button(inventoryCopy[locale].adjust)!.disabled, "The page stays usable meanwhile");
+  assert.ok(!page.find("ScreenHeader")!.backDisabled, "The page stays usable meanwhile");
   answer.resolve({ ok: true });
   await page.settle();
   assert.deepEqual(page.line("adjustment", "a1").reasons, [say("adjustUndone")]);
@@ -512,7 +316,7 @@ async function checkUndo(locale: LocaleCode) {
   assert.deepEqual(page.tap("adjustment", "a3").reasons, [say("adjustIsUndo")]);
   assert.deepEqual(page.line("adjustment", "a3").bar.words, [null, null]);
   page.become(rows);
-  page.hooks.unmount();
+  page.ui.unmount();
 
   // Everything the server or this phone can say, and what is left to do then.
   const outcomes = [
@@ -538,7 +342,7 @@ async function checkUndo(locale: LocaleCode) {
     assert.deepEqual(after.reasons, [say(text)], reason);
     assert.deepEqual(after.bar.words, [start, end], reason);
     assert.ok(!after.bar.end?.busy);
-    again.hooks.unmount();
+    again.ui.unmount();
   }
   const thrown = open(locale, rows);
   thrown.world.undo = async () => {
@@ -550,7 +354,7 @@ async function checkUndo(locale: LocaleCode) {
   await thrown.settle();
   assert.deepEqual(thrown.line("adjustment", "a1").reasons, [say("failed")]);
   assert.equal(thrown.line("adjustment", "a1").bar.words[1], undoWord);
-  thrown.hooks.unmount();
+  thrown.ui.unmount();
 
   // What the server said about the stock is true until the stock changes, on any phone.
   for (const [reason, text] of [
@@ -577,7 +381,7 @@ async function checkUndo(locale: LocaleCode) {
     assert.deepEqual(more.line("adjustment", "a2").reasons, [say(text)]);
     more.become([...rows, { ...added, status: "saved" }]);
     assert.deepEqual(more.line("adjustment", "a2").bar.words, [null, undoWord]);
-    more.hooks.unmount();
+    more.ui.unmount();
 
     const waiting = open(locale, rows);
     const reply = deferred<{ ok: false; reason: typeof reason }>();
@@ -590,7 +394,7 @@ async function checkUndo(locale: LocaleCode) {
     reply.resolve({ ok: false, reason });
     await waiting.settle();
     assert.deepEqual(waiting.line("adjustment", "a2").bar.words, [null, undoWord]);
-    waiting.hooks.unmount();
+    waiting.ui.unmount();
   }
 
   // The page is closed before the answer: it is said all the same, with the product.
@@ -611,7 +415,7 @@ async function checkUndo(locale: LocaleCode) {
       left.render();
       left.asked()!.confirm();
       await settleUI();
-      left.hooks.unmount();
+      left.ui.unmount();
       if (scope === "account") left.world.open.account = "somebody else";
       if (scope === "vault") left.world.open.vault = "another kaata";
       late.resolve(reason ? { ok: false, reason: reason as never } : { ok: true });
@@ -622,7 +426,7 @@ async function checkUndo(locale: LocaleCode) {
         scope === "same" ? [["Tea: " + text, kind]] : [],
         scope + " / " + String(reason),
       );
-      assert.equal(left.hooks.lateWrites, 0);
+      assert.equal(left.ui.lateWrites, 0);
     }
   }
 
@@ -634,7 +438,7 @@ async function checkUndo(locale: LocaleCode) {
   assert.deepEqual(old.bar.words, [adjust, null]);
   older.world.meta.delete(older.world.supportKey);
   assert.deepEqual(older.line("adjustment", "a1").reasons, [say("adjustAgain")]);
-  older.hooks.unmount();
+  older.ui.unmount();
 }
 
 /** Undoing goods that came in takes them out again, on every day since. */
@@ -645,7 +449,7 @@ function checkNotEnough(locale: LocaleCode) {
   const reasons = (rows: InventoryRow[], trades: BookTransaction[]) => {
     const page = open(locale, [tea({ opening_milli: 0 }), ...rows], trades);
     const { reasons, bar } = page.tap("adjustment", "a1");
-    page.hooks.unmount();
+    page.ui.unmount();
     return [reasons[0], bar.words] as const;
   };
   const adjust = plain(inventoryCopy[locale].adjust);
@@ -666,13 +470,13 @@ function checkNotEnough(locale: LocaleCode) {
   );
 }
 
-function checkRights(locale: LocaleCode) {
+async function checkRights(locale: LocaleCode) {
   const words = editWords(locale);
   const say = (...args: Parameters<typeof words.editText>) => plain(words.editText(...args));
   const owner = say("ownerWord");
   const copy = inventoryCopy[locale];
   const rows = (change: object = {}) => [tea(change), adjustment("a1", -1000)];
-  const upgrade = inventoryPreviewCopy[locale].upgrade;
+  const upgrade = stockCopy[locale].needsGold;
 
   const viewer = open(locale, rows(), [], {
     canManage: false,
@@ -680,19 +484,14 @@ function checkRights(locale: LocaleCode) {
     roleCanUse: false,
     canCreate: false,
   });
-  assert.equal(viewer.bar().there, false);
-  assert.deepEqual(viewer.said(), [say("whyView", { owner })], "The page says who can");
+  assert.deepEqual(viewer.bar().words, [null, null]);
+  assert.equal(viewer.byId("product-correct"), undefined);
+  assert.ok(viewer.says(say("whyView", { owner })), "The page says who can");
   assert.deepEqual(viewer.tap("adjustment").reasons, [say("whyView", { owner })]);
   assert.deepEqual(viewer.line("adjustment").bar.words, [null, null]);
-  viewer.hooks.unmount();
+  viewer.ui.unmount();
 
-  const expired = open(
-    locale,
-    rows(),
-    [],
-    { canManage: false, canCreate: false },
-    false,
-  );
+  const expired = open(locale, rows(), [], { canManage: false, canCreate: false }, false);
   const lock = expired.tap("adjustment");
   assert.deepEqual(lock.reasons, [say("adjustWhy")]);
   assert.deepEqual(lock.bar.words, [null, say("undoAdjust")]);
@@ -701,65 +500,89 @@ function checkRights(locale: LocaleCode) {
   lock.bar.end!.onPress();
   expired.render();
   assert.equal(expired.asked(), null);
-  assert.equal(
-    nodes(expired.hooks.tree).find((n) => n.type === "ConfirmDialog" && n.props.visible)!.props
-      .title,
-    copy.goldInventory,
-  );
+  assert.equal(expired.prompt()!.title, copy.goldInventory);
   assert.deepEqual(expired.bar().words, [say("edit"), say("removeFromList")]);
-  expired.hooks.unmount();
+  expired.ui.unmount();
 
   const waiting = open(locale, [tea(), adjustment("a1", -1000, { status: "pending" })]);
   assert.deepEqual(waiting.tap("adjustment").reasons, [say("whySending")]);
   assert.deepEqual(waiting.line("adjustment").bar.words, [null, null]);
-  waiting.hooks.unmount();
+  waiting.ui.unmount();
 
+  // What the server refused: both ways out, and nothing is thrown away unasked.
   const refused = open(locale, [tea(), adjustment("a1", -1000, { status: "blocked" })]);
-  assert.deepEqual(refused.tap("adjustment").bar.words, [plain(transactionCopy[locale].review), null]);
+  assert.deepEqual(refused.tap("adjustment").bar.words, [
+    plain(transactionCopy[locale].review),
+    null,
+  ]);
   refused.line("adjustment").bar.start!.onPress();
   refused.render();
-  assert.equal(
-    nodes(refused.hooks.tree).filter((n) => n.type === "ProtectedModal").length,
-    2,
-    "What went wrong opens over the product",
-  );
-  refused.hooks.unmount();
+  assert.equal(refused.sheets().length, 3, "What went wrong opens over the history");
+  assert.equal(refused.find("ScreenHeader")!.title, copy.review);
+  assert.ok(refused.says(transactionCopy[locale].blocked));
+  const choose = (label: string) => {
+    refused
+      .all("Button")
+      .find((node) => node.props.label === label)!
+      .props.onPress();
+    refused.render();
+  };
+  choose("credit.discard");
+  assert.equal(refused.prompt()!.destructive, true);
+  assert.deepEqual(refused.world.calls, []);
+  refused.prompt()!.onCancel();
+  refused.render();
+  refused.inventory.retry = async () => {
+    throw new Error("fixture");
+  };
+  choose("common.retry");
+  await refused.settle();
+  assert.ok(refused.says(copy.saveFailed));
+  assert.equal(refused.sheets().length, 3, "It can be tried again");
+  choose("credit.discard");
+  refused.prompt()!.onConfirm();
+  await refused.settle();
+  assert.deepEqual(refused.world.calls, [["discard", "a1"]]);
+  assert.equal(refused.sheets().length, 2, "The last one closes it");
+  refused.ui.unmount();
 
   const signedOut = open(locale, rows(), [], { onlineAccount: false });
   assert.deepEqual(signedOut.tap("adjustment").reasons, [say("signedOut")]);
   signedOut.line("adjustment").bar.start!.onPress();
   signedOut.render();
-  assert.deepEqual(signedOut.routes, ["/sign-in"]);
+  assert.deepEqual(signedOut.world.routes, ["/sign-in"]);
   assert.equal(signedOut.there(), false);
-  signedOut.hooks.unmount();
+  signedOut.ui.unmount();
 
   // A product that isn't in the list: bring it back, everything else waits for that.
   const gone = open(locale, rows({ archived: true }));
   assert.deepEqual(gone.tap("adjustment").reasons, [say("whyRemoved", { name: "Tea" })]);
   assert.deepEqual(gone.line("adjustment").bar.words, [null, null]);
-  assert.equal(gone.button(copy.adjust), undefined);
-  assert.equal(gone.button(billBookCopy[locale].create), undefined);
+  for (const verb of ["sell", "buy", "correct"])
+    assert.equal(gone.byId("product-" + verb), undefined);
   assert.deepEqual(gone.bar().words, [say("edit"), say("bringBack")]);
-  gone.hooks.unmount();
+  gone.ui.unmount();
 }
 
 async function checkList(locale: LocaleCode) {
   const words = editWords(locale);
   const say = (...args: Parameters<typeof words.editText>) => plain(words.editText(...args));
-  const copy = inventoryCopy[locale];
   const page = open(locale, [tea()]);
-  const sheet = nodes(page.hooks.tree).find((node) => node.type === "SheetSurface");
-  assert.ok(
-    nodes(sheet).some((node) => node.type === "ToastHost"),
-    "A message is seen over the open product, not behind it",
+  const saves: { data: Product; original: Product | null }[] = [];
+  assert.equal(
+    page.all("ToastHost").length,
+    page.sheets().length,
+    "A message is seen over what is open, not behind it",
   );
-  // The first frame has every button, in the footer, where it stays.
-  assert.ok(page.button(copy.adjust) && page.button(billBookCopy[locale].create));
+  page.find("ScreenHeader")!.onBack();
+  page.render();
+  // The first frame has every button.
+  for (const verb of ["sell", "buy", "correct"]) assert.ok(page.byId("product-" + verb));
   assert.deepEqual(page.bar().words, [say("edit"), say("removeFromList")]);
   page.bar().start!.onPress();
   page.render();
-  assert.equal(page.find("ProductEditor")!.original.id, TEA);
-  page.find("ProductEditor")!.close();
+  assert.equal(page.find("ProductForm")!.original.id, TEA);
+  page.find("ProductForm")!.close();
   page.render();
 
   page.bar().end!.onPress();
@@ -770,39 +593,40 @@ async function checkList(locale: LocaleCode) {
   assert.deepEqual([asked.yes, asked.red], [say("removeFromList"), false]);
   asked.keep();
   page.render();
-  assert.equal(page.saves.length, 0);
+  assert.equal(page.world.calls.length, 0);
 
-  // It isn't said to be gone before it is, and a refusal is said in place.
+  // It isn't said to be gone before it is, and a refusal leaves the page as it was.
   const saving = deferred<void>();
-  page.inventory.saveProduct = async (data: any, original: any) => {
-    page.saves.push({ data, original });
+  page.inventory.saveProduct = async (data, original) => {
+    saves.push({ data, original });
     await saving.promise;
   };
   page.bar().end!.onPress();
   page.render();
   page.asked()!.confirm();
   page.render();
-  assert.equal(page.bar().end!.busy, true);
+  assert.equal(page.bar().end!.disabled, true);
   assert.equal(page.bar().start!.disabled, true);
+  assert.equal(page.find("ProtectedModal")!.sheet, "locked");
   assert.equal(page.world.said.length, 0);
   assert.equal(page.there(), true);
   // The error that lib/inventory-store.ts really throws.
   saving.reject(new InventoryChangedError());
   await page.settle();
-  assert.deepEqual(page.said().slice(0, 1), [say("changedSince")]);
+  assert.deepEqual(page.world.toasts, [[words.editText("changedSince"), "error"]]);
   assert.deepEqual(page.bar().words, [say("edit"), say("removeFromList")]);
   assert.equal(page.world.said.length, 0);
-  assert.equal(page.saves[0].data.archived, true);
-  assert.equal(page.saves[0].original.id, TEA);
+  assert.equal(saves[0].data.archived, true);
+  assert.equal(saves[0].original!.id, TEA);
 
-  page.inventory.saveProduct = async (data: any) => void page.saves.push({ data, original: null });
+  page.inventory.saveProduct = async (data, original) => void saves.push({ data, original });
   page.bar().end!.onPress();
   page.render();
   page.asked()!.confirm();
   await page.settle();
   assert.equal(page.there(), false, "The page closes with the product");
   assert.deepEqual(
-    page.world.said.map(({ text, restored }) => [plain(text), restored]),
+    page.world.said.map(({ text, restored }) => [plain(text), plain(restored!)]),
     [[say("removed", { name: "Tea" }), "peopleRemoved.restoredToast:Tea"]],
   );
   assert.equal(await page.world.said[0].undo!.run(), true);
@@ -810,18 +634,18 @@ async function checkList(locale: LocaleCode) {
 
   // Later, from "Removed from the list".
   page.become([tea({ archived: true })]);
-  page.openProduct();
+  page.openProduct(TEA);
   assert.deepEqual(page.bar().words, [say("edit"), say("bringBack")]);
   page.bar().end!.onPress();
   page.render();
   assert.equal(page.asked(), null, "Bringing back needs no question");
   await page.settle();
-  assert.equal(page.saves.at(-1)!.data.archived, false);
+  assert.equal(saves.at(-1)!.data.archived, false);
   assert.equal(page.there(), true, "The page stays, now with its buttons");
-  assert.deepEqual(page.world.toasts, [["peopleRemoved.restoredToast:Tea", "success"]]);
+  assert.deepEqual(page.world.toasts.at(-1), ["peopleRemoved.restoredToast:Tea", "success"]);
   page.become([tea()]);
   assert.deepEqual(page.bar().words, [say("edit"), say("removeFromList")]);
-  page.hooks.unmount();
+  page.ui.unmount();
 }
 
 async function main() {
@@ -829,11 +653,11 @@ async function main() {
     await checkSources(locale);
     await checkUndo(locale);
     checkNotEnough(locale);
-    checkRights(locale);
+    await checkRights(locale);
     await checkList(locale);
   }
   console.log(
-    "PASS stock lines: every source opens in place, undo with all answers, days since, rights, Gold, removing and bringing back in EN/FA/PS",
+    "PASS stock lines: every source opens in place, undo with all answers, days since, rights, Gold, refused changes, removing and bringing back in EN/FA/PS",
   );
 }
 main().catch((error) => {

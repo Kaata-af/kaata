@@ -26,22 +26,6 @@ const labels = {
   buy: ["Buy", "خرید", "پېرود"],
   sell: ["Sell", "فروش", "پلور"],
   pos: ["POS", "صندوق فروش", "د پلور صندوق"],
-  posTitle: ["Point of sale", "صندوق فروش", "د پلور صندوق"],
-  posUnavailable: [
-    "Sales and stock recording access are required to use the point of sale.",
-    "برای استفاده از صندوق فروش، اجازهٔ ثبت فروش و موجودی لازم است.",
-    "د پلور صندوق کارولو لپاره د پلور او زېرمې د ثبت اجازه پکار ده.",
-  ],
-  posCart: ["Cart", "سبد فروش", "د پلور ټوکرۍ"],
-  posAdd: ["Add to cart", "افزودن به سبد", "ټوکرۍ ته زیاتول"],
-  posBrowse: ["Back to products", "بازگشت به اجناس", "بېرته توکو ته"],
-  posReview: ["Review sale", "بررسی فروش", "پلور وڅېړئ"],
-  posCartHint: [
-    "Select or scan a product to add it to the cart.",
-    "برای افزودن به سبد، جنس را انتخاب یا بارکُد آن را اسکن کنید.",
-    "ټوکرۍ ته د زیاتولو لپاره توکی وټاکئ یا یې بارکوډ سکن کړئ.",
-  ],
-  atCost: ["At purchase cost", "به قیمت خرید", "د پېر په بیه"],
   partial: ["Partial value", "ارزش بخشی از موجودی", "نیمګړی ارزښت"],
   order: ["Sort products", "ترتیب اجناس", "د توکو ترتیب"],
   pin: ["Pin to top", "سنجاق کردن در بالای فهرست", "د لېست په سر کې ټینګول"],
@@ -101,12 +85,6 @@ const labels = {
     "دا کوډ مخکې کارول شوی.",
   ],
   opening: ["Opening stock", "موجودی اولیه", "لومړنۍ زېرمه"],
-  openingHint: [
-    "The unit and opening stock stay fixed. Use a stock adjustment for later corrections.",
-    "واحد و موجودی اولیه ثابت می‌مانند. برای اصلاح موجودی از تنظیم موجودی استفاده کنید.",
-    "واحد او لومړنۍ زېرمه ثابت پاتې کېږي. د سمون لپاره زېرمه تنظیم کړئ.",
-  ],
-  lowLevel: ["Low stock at", "حد کمبود موجودی", "د کمې زېرمې کچه"],
   prices: ["Default unit prices", "قیمت پیش‌فرض هر واحد", "د هر واحد لومړنۍ بیې"],
   salePrice: ["Selling price", "قیمت فروش", "د پلور بیه"],
   costPrice: ["Purchase cost", "قیمت خرید", "د پېرود بیه"],
@@ -147,8 +125,8 @@ const labels = {
     "موجودی منفی می‌شود. تعداد را بررسی کنید یا جنس ورودی ثبت‌نشده را اضافه کنید.",
     "زېرمه به منفي شي. شمېر وګورئ یا ناثبت شوي ورغلي توکي ثبت کړئ.",
   ],
-  adjust: ["Adjust stock", "تنظیم موجودی", "زېرمه تنظیم کړئ"],
-  adjustment: ["Stock adjustment", "تنظیم موجودی", "د زېرمې سمون"],
+  adjust: ["Correct stock", "اصلاح موجودی", "زېرمه سمول"],
+  adjustment: ["Stock correction", "اصلاح موجودی", "د زېرمې سمون"],
   // After the name of the product, for somebody who left its page meanwhile.
   changeUndone: [
     "the stock change was undone.",
@@ -168,11 +146,6 @@ const labels = {
     "Damage, returns, recount…",
     "خرابی، برگشت، شمارش مجدد…",
     "خرابي، بېرته راتګ، بیا شمېرنه…",
-  ],
-  changeHint: [
-    "This only changes stock. Record sales and purchases in Transactions.",
-    "فقط موجودی تغییر می‌کند. فروش و خرید را در معاملات ثبت کنید.",
-    "یوازې زېرمه بدلېږي. پلور او پېرود په راکړو ورکړو کې ثبت کړئ.",
   ],
   needReason: [
     "Add a reason, up to 250 characters.",

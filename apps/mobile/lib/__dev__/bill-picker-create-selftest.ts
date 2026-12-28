@@ -1,5 +1,6 @@
 // Exercise both in-place creation paths without writing a ledger or device contacts.
 import assert from "node:assert/strict";
+import { productFormIn } from "./product-form-fixture";
 import { compileUI, deferred, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 import type { BillCustomer } from "../bill-book";
 
@@ -36,7 +37,6 @@ const common = {
   "./ProductBarcodeScanner": { ProductBarcodeScanner: "Scanner" },
   "./ProductPhoto": {
     ProductThumbnail: "ProductThumbnail",
-    useProductPhotoEditor: () => ({ busy: false }),
   },
   "./PageSheet": {
     SheetScrollView: "Scroll",
@@ -59,10 +59,10 @@ async function product() {
     "../lib/db-tx": { getSessionAccountIdSync: () => "owner" },
     "../lib/transaction-view": require("../transaction-view"),
     "./BillAddCustomer": { BillAddCustomer: "Customer", useBillCustomerAccess: () => false },
-    "./InventoryControls": { ProductEditor: "Editor" },
+    "./inventory/ProductForm": { ProductForm: "Editor" },
   });
   const current = { value: false };
-  const products = [{ id: "old", name: "Soap", sku: "001" }];
+  const products = [{ id: "old", name: "Soap", sku: "001", unit: "piece", category: "" }];
   const photo = { id: "photo", uri: "file:///soap.jpg", kind: "image", content_type: "image/jpeg" };
   const savedPhotos: unknown[] = [];
   const inventory = {
@@ -112,28 +112,22 @@ async function product() {
   assert.equal(editor.currency, "USD");
   const form = uiHooks();
   const image = { busy: true, draft: photo };
-  const { ProductEditor } = compileUI("../../components/InventoryControls", {
-    ...common,
-    react: form.react,
-    "./ProductPhoto": { useProductPhotoEditor: () => image },
-    "../lib/currency": {
-      getEnabledCurrencies: async () => ["USD"],
-      hasCurrencyChoice: (value: string, allowed: string[]) => allowed.some((code) => code !== value),
-      amountLabelWithCurrency: (label: string, code: string) => `${label} (${code})`,
-    },
-    "../lib/money": require("../money"),
-    "../lib/product-barcode": require("../product-barcode"),
-    "../lib/transaction-copy": require("../transaction-copy"),
-    "./ConfirmDialog": { ConfirmDialog: "Confirm" },
-    "./CurrencySelector": { CurrencySelector: "Currency" },
+  const ProductForm = productFormIn(form.react, "en", {
+    "../ProductPhoto": { useProductPhotoEditor: () => image },
   });
-  form.render(() => ProductEditor(editor));
+  form.render(() => ProductForm(editor));
   assert.equal(props(form, "Modal").sheet, "locked", "Opening the camera locks sheet dismissal");
-  assert.equal(props(form, "Field", 1).value, "000234");
+  const { barcode } = require("../stock-copy").stockCopy.en;
+  assert.equal(
+    nodes(form.tree).find((n) => n.props.label === barcode)?.props.value,
+    "000234",
+    "The scanned code is there already",
+  );
   props(form, "Field").onChangeText("Soap");
   form.render();
-  assert.equal(props(form, "Button").disabled, true);
-  props(form, "Button").onPress();
+  const save = () => props(form, "EntrySaveBar").action;
+  assert.equal(save().disabled, true);
+  save().onPress();
   await settleUI();
   assert.deepEqual(savedPhotos, [], "cannot submit while the camera is still open");
   image.busy = false;
@@ -145,7 +139,7 @@ async function product() {
   props(form, "Confirm").onCancel();
   form.render();
   assert.equal(props(form, "Modal").sheet, "guarded");
-  props(form, "Button").onPress();
+  save().onPress();
   await settleUI();
   assert.deepEqual(savedPhotos, [photo], "the product created during billing keeps its photo");
   render();
@@ -173,7 +167,7 @@ function customerSearch() {
     },
     "../lib/transaction-view": require("../transaction-view"),
     "./BillAddCustomer": { BillAddCustomer: "Customer", useBillCustomerAccess: () => true },
-    "./InventoryControls": { ProductEditor: "Editor" },
+    "./inventory/ProductForm": { ProductForm: "Editor" },
   });
   const customers: BillCustomer[] = [
     { id: "phone", name: "Ali", phone: "+93701234567", shared: false, balances: [] },

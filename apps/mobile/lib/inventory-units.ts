@@ -147,6 +147,19 @@ export function sizeFields(p: Catalog, sizeId?: string): SizeFields {
   if (!s) throw new Error("Unavailable size");
   return { size_id: s.id, size: s.name, size_factor: s.factor };
 }
+/** One line per product and size. The size for one more line: the original unit, or
+ *  else the largest that is left. No answer when every size has its line already. */
+export function freeSize(
+  p: Catalog,
+  used: readonly (string | undefined)[],
+): { sizeId?: string } | undefined {
+  if (!p.sizes) return used.length ? undefined : {};
+  const original = p.sizes.find((s) => !s.retired && s.name === p.unit);
+  const taken = new Set(used.map((id) => id ?? original?.id));
+  const free = p.sizes.filter((s) => !s.retired && !taken.has(s.id));
+  const next = free.find((s) => s.id === original?.id) ?? free.at(-1);
+  return next && { sizeId: next.id };
+}
 export function suggestPriceMinor(p: Priced, sizeId?: string, kind: "sale" | "purchase" = "sale") {
   const { size_factor = 1, size_id } = sizeFields(p, sizeId);
   const own = kind === "sale" ? p.sizes?.find((s) => s.id === size_id)?.price_minor : undefined;

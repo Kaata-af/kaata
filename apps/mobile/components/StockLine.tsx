@@ -1,20 +1,13 @@
-// One line of a product's stock history. A tap opens it in place and says where it
-// came from: a bill, a purchase, a customer's tally, or a change of the stock, which
-// can be undone.
-import { Ionicons } from "@expo/vector-icons";
-import { useState, type ReactNode } from "react";
-import { StyleSheet, Text, View, type ViewInstance } from "react-native";
+// What opens under a line of a product's stock history: where it came from, a bill, a
+// purchase, a customer's tally, or a change of the stock, which can be undone.
+import { useState } from "react";
+import { View } from "react-native";
 import { billNumber } from "../lib/bill-book";
-import { billBookCopy } from "../lib/bill-book-copy";
-import { colors } from "../lib/colors";
-import { getCurrencyLabel } from "../lib/currency";
 import { getAppMetaSync } from "../lib/db-tx";
-import { ltrIsolate, textDir, useIsRTL } from "../lib/direction";
 import { actionAbout, editText } from "../lib/edit-text";
-import { formatDate } from "../lib/format";
 import { getLocale } from "../lib/i18n";
 import { inventoryCopy } from "../lib/inventory-copy";
-import { formatQuantity, type Movement, type Product } from "../lib/inventory-model";
+import type { Movement, Product } from "../lib/inventory-model";
 import { adjustmentUndoSupportKey } from "../lib/inventory-store";
 import type { AdjustmentUndoReason } from "../lib/inventory-undo-types";
 import { useLedgerRefresh } from "../lib/ledger-events";
@@ -22,92 +15,12 @@ import { stockMovementSource } from "../lib/ledger-source";
 import { readLineTally, type LineTally } from "../lib/line-tally";
 import { stockProblem } from "../lib/inventory-view";
 import type { RecordText } from "../lib/record-view";
+import { changeText } from "../lib/stock-text";
 import { transactionCopy } from "../lib/transaction-copy";
-import { formatTransactionAmount, transactionTime } from "../lib/transaction-view";
-import { BookLine } from "./BookLine";
-import { inventoryStyles as s, units, type Inventory } from "./InventoryControls";
+import { transactionTime } from "../lib/transaction-view";
+import type { Inventory } from "./InventoryControls";
 import { RecordActions, recordBarButton, type BarButton } from "./RecordActions";
 import { TallyReasons } from "./TallyOpened";
-
-/** "+5 kg", read from left to right in every language. */
-export const changeText = (m: Movement, unit: string) =>
-  ltrIsolate((m.delta_milli > 0 ? "+" : "") + formatQuantity(m.delta_milli)) + " " + unit;
-
-export function StockLine({
-  movement: m,
-  closing,
-  product,
-  status,
-  opens,
-  open = false,
-  onPress,
-  onShown,
-  details,
-}: {
-  movement: Movement;
-  closing?: number | null;
-  product: Product;
-  /** What is still open about it: waiting, or not accepted. */
-  status: string | null;
-  /** The example's lines are only there to look at. */
-  opens: boolean;
-  open?: boolean;
-  onPress?: () => void;
-  onShown?: (line: ViewInstance) => void;
-  details?: ReactNode;
-}) {
-  const copy = inventoryCopy[getLocale()],
-    tx = transactionCopy[getLocale()];
-  const rtl = useIsRTL(),
-    dir = textDir(rtl);
-  const incoming = m.delta_milli > 0;
-  const undone = !!m.undoneByAdjustmentId;
-  const label = m.bill
-    ? billBookCopy[getLocale()].bill + " " + ltrIsolate("#" + (m.billNumber ?? billNumber(m.id)))
-    : m.kind === "sale" || m.kind === "purchase"
-      ? tx[m.kind]
-      : copy[m.kind];
-  return (
-    <BookLine
-      testID={"stock-line-" + m.kind + ":" + m.id}
-      opens={opens ? "here" : null}
-      open={open}
-      onPress={onPress}
-      onShown={onShown}
-      details={details}
-    >
-      <Ionicons
-        name={incoming ? "arrow-down-circle-outline" : "arrow-up-circle-outline"}
-        size={22}
-        color={incoming ? colors.collectText : colors.payText}
-      />
-      <View style={s.grow}>
-        <Text style={[s.title, dir]}>{label}</Text>
-        {m.date !== "" && <Text style={[s.hint, dir]}>{formatDate(transactionTime(m.date))}</Text>}
-        {m.unit_minor != null && m.currency && (
-          <Text style={[s.hint, dir]}>
-            {copy.price +
-              "  " +
-              ltrIsolate(
-                formatTransactionAmount(m.unit_minor) + " " + getCurrencyLabel(m.currency),
-              )}
-          </Text>
-        )}
-        {closing != null && (
-          <Text style={[s.hint, dir]}>{copy.dayEnd + "  " + units(product, closing)}</Text>
-        )}
-        {!!m.note && <Text style={[s.body, dir]}>{m.note}</Text>}
-        {undone && <Text style={[s.hint, dir]}>{editText("statusUndone")}</Text>}
-        {!!status && <Text style={[s.hint, dir]}>{status}</Text>}
-      </View>
-      <Text
-        style={[s.title, local.delta, textDir(!rtl), incoming ? local.green : local.red]}
-      >
-        {changeText(m, product.unit)}
-      </Text>
-    </BookLine>
-  );
-}
 
 /** What the last try to undo a stock change came to. */
 export type UndoOutcome = AdjustmentUndoReason | "done";
@@ -172,7 +85,7 @@ export function StockLineDetails({
   let start: BarButton | null = null;
   let end: BarButton | null = null;
   const off = { disabled };
-  const about = changeText(m, product.unit);
+  const about = changeText(getLocale(), product, m);
   const adjust = (): BarButton => ({
     label: inventoryCopy[getLocale()].adjust,
     icon: manageLocked ? "lock-closed-outline" : "swap-vertical-outline",
@@ -291,9 +204,3 @@ export function StockLineDetails({
     </>
   );
 }
-
-const local = StyleSheet.create({
-  delta: { maxWidth: "43%" },
-  green: { color: colors.collectText },
-  red: { color: colors.payText },
-});

@@ -17,7 +17,7 @@ import {
 } from "../../lib/inventory-trade";
 import { originalFactor, suggestPriceMinor } from "../../lib/inventory-units";
 import { activeSizes, stepQuantity } from "../../lib/stock-correct";
-import { moneyText, say, stockText } from "../../lib/stock-text";
+import { balanceText, moneyText, say } from "../../lib/stock-text";
 import { space, typography } from "../../lib/tokens";
 import { transactionCopy } from "../../lib/transaction-copy";
 import { transactionDay } from "../../lib/transaction-date";
@@ -173,7 +173,7 @@ export function TradeSheet({
               </View>
               {after !== null && (
                 <Text style={[p.hint, dir]}>
-                  {c.afterSaving + "  " + stockText(locale, product, after)}
+                  {c.afterSaving + "  " + balanceText(locale, product, after)}
                 </Text>
               )}
               {after !== null && after < 0 && <Text style={[p.attention, dir]}>{c.underZero}</Text>}

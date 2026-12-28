@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import type { ReactNode } from "react";
+import type { Inventory } from "../../components/InventoryControls";
+import { productFormIn } from "./product-form-fixture";
 import { compileUI, flattenStyle, jsx, nodes, uiHooks, type UINode } from "./ui-fixture";
 
 // Execute the real shared surface and real sheet callers. Only platform hooks,
@@ -294,41 +296,17 @@ for (const name of ["BottomSheet", "OptionSheet"] as const) {
 function productEditor() {
   const hooks = uiHooks();
   let closed = 0;
-  const { ProductEditor } = compileUI("../../components/InventoryControls", {
-    react: hooks.react,
-    "react/jsx-runtime": { jsx, jsxs: jsx },
-    "react-native": { ...native, KeyboardAvoidingView: "Keyboard", Keyboard: { dismiss() {} } },
-    "@expo/vector-icons": { Ionicons: "Icon" },
-    "../lib/colors": { colors: { bgDefault: "white" } },
-    "../lib/currency": {
-      getCurrentCurrencyCode: () => "AFN",
-      hasCurrencyChoice: () => false,
-      amountLabelWithCurrency: (label: string, code: string) => `${label} (${code})`,
-    },
-    "../lib/direction": { useIsRTL: () => true, textDir: () => ({}), rowDir: () => ({}) },
-    "../lib/i18n": { getLocale: () => "fa", t: (key: string) => key },
-    "../lib/inventory-copy": require("../inventory-copy"),
-    "../lib/inventory-model": require("../inventory-model"),
-    "../lib/inventory-view": require("../inventory-view"),
-    "../lib/product-barcode": require("../product-barcode"),
-    "../lib/money": require("../money"),
-    "../lib/tokens": tokens,
-    "../lib/transaction-copy": require("../transaction-copy"),
-    "./Button": { Button: "Button" },
-    "./ConfirmDialog": { ConfirmDialog: "Confirm" },
-    "./CurrencySelector": { CurrencySelector: "Currency" },
-    "./FormField": { FormField: "Field" },
-    "./ProductBarcodeScanner": { ProductBarcodeScanner: "Scanner" },
-    "./ProductPhoto": { useProductPhotoEditor: () => ({ busy: false }) },
-    "./PageSheet": { SheetScrollView: "ScrollView", SheetKeyboardAvoidingView: "Keyboard" },
-    "./ProtectedModal": { ProtectedModal: "Modal" },
-    "./SettingsScreen": { ScreenHeader: "Header" },
-    "./SheetBackdrop": { useSheetMotionPreference: () => false },
-    "./SheetSurface": surface,
+  const ProductForm = productFormIn(hooks.react, "fa", {
+    "../../lib/tokens": tokens,
+    "../SheetBackdrop": { useSheetMotionPreference: () => false },
+    "../SheetSurface": surface,
   });
   const render = () => {
     const modal = hooks.render(() =>
-      ProductEditor({ inventory: { canManage: true }, close: () => closed++ }),
+      ProductForm({
+        inventory: { canManage: true, products: [] } as unknown as Inventory,
+        close: () => closed++,
+      }),
     );
     assert.equal(modal.type, "Modal");
     assert.equal(modal.props.animationType, "slide");
@@ -343,8 +321,8 @@ function productEditor() {
     assert.equal(header.props.title, "افزودن جنس");
     assert.equal(header.props.isRTL, true);
     assert.equal(keyboard.type, "Keyboard");
-    assert.equal(keyboard.props.children[0].type, "ScrollView");
-    assert.ok(nodes(keyboard.props.children[1]).some((node) => node.type === "Button"));
+    assert.equal(keyboard.props.children[0].type, "Scroll");
+    assert.equal(keyboard.props.children[1].type, "EntrySaveBar");
     return { page, header, modal };
   };
   return { render, closed: () => closed, unmount: hooks.unmount };
@@ -374,7 +352,9 @@ for (const top of [59, 47, 20, 59]) {
   assert.equal(style(editor.render().page).paddingTop, 59);
   assert.equal(field().props.value, "چای", "inset changes keep the current draft");
   editor.render().modal.props.onRequestClose();
-  const leave = nodes(editor.render().page).find((node) => node.type === "Confirm")!.props;
+  const leave = nodes(editor.render().page).find(
+    (node) => node.type === "Confirm" && node.props.visible,
+  )!.props;
   assert.ok(leave.visible && leave.destructive);
   assert.equal(editor.closed(), 0);
   leave.onConfirm();

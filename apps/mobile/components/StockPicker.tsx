@@ -21,6 +21,14 @@ import {
   type StockLine,
 } from "../lib/inventory-model";
 import {
+  freeSize,
+  originalFactor,
+  sizeFields,
+  stockKey,
+  suggestPriceMinor,
+  type SizeFields,
+} from "../lib/inventory-units";
+import {
   parsePrice,
   productSearch,
   projectedStock,
@@ -31,22 +39,19 @@ import {
 } from "../lib/inventory-view";
 import { parseAmountInput, toMinorUnits } from "../lib/money";
 import { saleBoard, saleRateDefaults } from "../lib/rates-model";
-import { radius, space, TOUCH_MIN } from "../lib/tokens";
+import { balanceText, lineText } from "../lib/stock-text";
+import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { formatTransactionAmount } from "../lib/transaction-view";
 import { Button } from "./Button";
 import { FormField, LTR_INPUT } from "./FormField";
 import { EntrySaveBar } from "./EntrySaveBar";
-import {
-  inventoryStyles as s,
-  priceInput,
-  ProductEditor,
-  ProductLabel,
-  ProductSearch,
-  units,
-  type Inventory,
-} from "./InventoryControls";
+import { priceInput, type Inventory } from "./InventoryControls";
+import { ProductForm } from "./inventory/ProductForm";
+import { SearchBar, Segments, StockLeft } from "./inventory/parts";
 import { SheetKeyboardAvoidingView, SheetFlatList } from "./PageSheet";
 import { useDraftDismissal } from "./useDraftDismissal";
+import { ProductBarcodeScanner } from "./ProductBarcodeScanner";
+import { ProductThumbnail } from "./ProductPhoto";
 import { ProtectedModal } from "./ProtectedModal";
 import { RateField } from "./RateField";
 import { ScreenHeader } from "./SettingsScreen";
@@ -146,10 +151,10 @@ export function StockSummary({
       {items.map((line) => {
         const item = products.find((p) => p.id === line.product_id);
         return (
-          <View key={line.product_id} style={[s.line, rowDir(rtl)]}>
+          <View key={stockKey(line)} style={[s.line, rowDir(rtl)]}>
             <Text style={[s.body, dir, s.grow]}>{item?.name ?? copy.missing}</Text>
             <Text style={[s.hint, textDir(!rtl), local.lineAmount]}>
-              {item ? units(item, line.qty_milli) : formatQuantity(line.qty_milli)}
+              {lineText(getLocale(), item, line)}
               {!!line.unit_minor &&
                 " × " + ltrIsolate(
                   formatTransactionAmount(line.unit_minor) + " " + getCurrencyLabel(currency),
@@ -244,7 +249,7 @@ export function StockPicker({
         projectedStock(
           p,
           { lines: initialLines ?? [], direction: selection.originalDirection ?? direction },
-          line,
+          lines,
           direction,
         ) < 0
       );
@@ -349,14 +354,19 @@ export function StockPicker({
   );
 }
 
-type DraftLine = {
+/** One line per product and size, so the two together are its key. */
+type DraftLine = SizeFields & {
   id: string;
   qty: string;
   price?: string;
   catalog?: CatalogPrice;
   catalogCost?: CatalogPrice;
   unitCost?: number;
+  costFactor?: number;
 };
+const keyOf = (line: DraftLine) => stockKey({ product_id: line.id, size_id: line.size_id });
+const activeSize = (product: Product, id?: string) =>
+  product.sizes?.find((size) => size.id === id && !size.retired);
 
 function ChooseProducts({
   selection,
@@ -388,14 +398,22 @@ function ChooseProducts({
   };
   const { products } = inventory;
   const itemMap = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
-  const catalog = (product: Product): CatalogPrice => ({
-    currency: product.currency,
-    minor: direction === "out" ? product.price_minor : product.cost_minor,
-  });
-  const catalogCost = (product: Product): CatalogPrice | undefined =>
-    selection.captureSaleCost && product.cost_minor > 0
-      ? { currency: product.currency, minor: product.cost_minor }
-      : undefined;
+  const catalogOf = (product: Product, sizeId?: string): Partial<DraftLine> =>
+    // A size that is gone has no price any more.
+    sizeId && !activeSize(product, sizeId)
+      ? {}
+      : {
+          catalog: {
+            currency: product.currency,
+            minor: suggestPriceMinor(product, sizeId, direction === "out" ? "sale" : "purchase"),
+          },
+          // The cost always counts for the original unit.
+          ...(selection.captureSaleCost &&
+            product.cost_minor > 0 && {
+              catalogCost: { currency: product.currency, minor: product.cost_minor },
+              costFactor: product.sizes && originalFactor(product),
+            }),
+        };
   const [entered, setEntered] = useState<Readonly<Record<string, string>>>({});
   const { rates: live } = useRates();
   const board = useRef<ExchangeRates | null>(null);
@@ -409,19 +427,29 @@ function ChooseProducts({
       const product = itemMap.get(line.product_id);
       return {
         id: line.product_id,
+        size_id: line.size_id,
+        size: line.size,
+        size_factor: line.size_factor,
         qty: formatQuantity(line.qty_milli),
         ...(priceReview
-          ? { catalog: product && catalog(product), catalogCost: product && catalogCost(product) }
-          : { price: priceInput(line.unit_minor), unitCost: line.unit_cost_minor }),
+          ? product && catalogOf(product, line.size_id)
+          : {
+              price: priceInput(line.unit_minor),
+              unitCost: line.unit_cost_minor,
+              costFactor: line.cost_factor,
+            }),
       };
     }),
   );
+  const nextSize = (item: Product, lines: readonly DraftLine[]) =>
+    freeSize(
+      item,
+      lines.filter((d) => d.id === item.id).map((d) => d.size_id),
+    );
   const matches = useMemo(
     () =>
       productSearch(
-        products.filter(
-          (item) => !item.archived && !stockProblem(item) && !drafts.some((d) => d.id === item.id),
-        ),
+        products.filter((item) => !item.archived && !stockProblem(item) && nextSize(item, drafts)),
         search,
       ),
     [search, drafts, products],
@@ -444,23 +472,36 @@ function ChooseProducts({
     const invalidQuote = d.price === undefined && !!rate?.trim() && !priceText;
     const qty = parseQuantity(d.qty),
       price = invalidQuote ? null : parsePrice(priceText);
-    const previousLine = original.find((line) => line.product_id === d.id);
+    const previousLine = original.find((line) => stockKey(line) === keyOf(d));
+    const kept =
+      !!previousLine &&
+      originalDirection === direction &&
+      selection.originalCurrency === currency;
     const unitCost = selection.captureSaleCost
-      ? previousLine && originalDirection === direction && selection.originalCurrency === currency
+      ? kept
         ? previousLine.unit_cost_minor
-        : d.unitCost ?? catalogPriceMinor(d.catalogCost, currency, d.catalogCost && rates[d.catalogCost.currency])
+        : (d.unitCost ??
+          catalogPriceMinor(d.catalogCost, currency, d.catalogCost && rates[d.catalogCost.currency]))
       : undefined;
+    // What was recorded before stays as it is, also from before the sizes.
+    const same = !!previousLine && previousLine.qty_milli === qty;
     const unavailable =
       !product ||
       (stockProblem(product) && !previousLine) ||
-      (product.archived && (!previousLine || previousLine.qty_milli !== qty));
-    const line =
-      !unavailable && qty && price !== null
+      (product.archived && !same) ||
+      (!!d.size_id && !same && activeSize(product, d.size_id)?.factor !== d.size_factor);
+    const broken = !!product?.sizes && !same && !!qty && qty % 1000 !== 0;
+    const line: StockLine | null =
+      !unavailable && !broken && qty && price !== null
         ? {
             product_id: d.id,
             qty_milli: qty,
             unit_minor: price,
-            ...(unitCost !== undefined && { unit_cost_minor: unitCost }),
+            ...(d.size_id && { size_id: d.size_id, size: d.size, size_factor: d.size_factor }),
+            ...(unitCost !== undefined && {
+              unit_cost_minor: unitCost,
+              ...(d.size_id && { cost_factor: kept ? previousLine.cost_factor : d.costFactor }),
+            }),
           }
         : null;
     return { d, product, unavailable, line, foreignCatalog, priceText, invalidQuote };
@@ -471,19 +512,37 @@ function ChooseProducts({
   const { sheet, dismiss, dialog } = useDraftDismissal(dirty, create, close);
   const add = (item: Product) => {
     Keyboard.dismiss();
-    setDrafts((current) =>
-      current.length >= 50 || current.some((d) => d.id === item.id)
+    setDrafts((current) => {
+      const next = nextSize(item, current);
+      return current.length >= 50 || !next
         ? current
-        : [{ id: item.id, qty: "1", catalog: catalog(item), catalogCost: catalogCost(item) }, ...current],
-    );
+        : [
+            {
+              id: item.id,
+              qty: "1",
+              ...sizeFields(item, next.sizeId),
+              ...catalogOf(item, next.sizeId),
+            },
+            ...current,
+          ];
+    });
     setDirty(true);
     setSearch("");
     list.current?.scrollToOffset({ offset: 0, animated: false });
   };
-  const update = (id: string, patch: Partial<DraftLine>) => {
+  const update = (key: string, patch: Partial<DraftLine>) => {
     setDirty(true);
-    setDrafts((current) => current.map((d) => (d.id === id ? { ...d, ...patch } : d)));
+    setDrafts((current) => current.map((d) => (keyOf(d) === key ? { ...d, ...patch } : d)));
   };
+  /** The same count in another size, at that size's price. */
+  const resize = (line: DraftLine, product: Product, sizeId: string) =>
+    update(keyOf(line), {
+      ...sizeFields(product, sizeId),
+      price: undefined,
+      unitCost: undefined,
+      costFactor: undefined,
+      ...catalogOf(product, sizeId),
+    });
   return (
     <ProtectedModal
       sheet={sheet}
@@ -517,7 +576,11 @@ function ChooseProducts({
           behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
           <View style={local.search}>
-            <ProductSearch value={search} set={updateSearch} scan={updateSearch} />
+            <SearchBar
+              value={search}
+              onChange={updateSearch}
+              scanner={<ProductBarcodeScanner onScan={updateSearch} />}
+            />
           </View>
           <SheetFlatList
             ref={list}
@@ -561,9 +624,23 @@ function ChooseProducts({
                         invalidQuote,
                       } = entry;
                       const after =
-                        product && line ? projectedStock(product, previous, line, direction) : null;
+                        product && line
+                          ? projectedStock(product, previous, validLines, direction)
+                          : null;
+                      const locale = getLocale();
+                      const mine = d.size_id ?? (product && sizeFields(product).size_id);
+                      // Largest first, as everywhere. A size with a line of its own is taken.
+                      const sizes = (product?.sizes ?? [])
+                        .filter(
+                          (size) =>
+                            size.id === mine ||
+                            (!size.retired &&
+                              !drafts.some((o) => o.id === d.id && o.size_id === size.id)),
+                        )
+                        .reverse();
+                      const unit = d.size ?? product?.unit;
                       return (
-                        <View style={s.surface} key={d.id}>
+                        <View style={s.surface} key={keyOf(d)}>
                           <View style={[s.line, rowDir(rtl)]}>
                             <View style={s.grow}>
                               <Text style={[s.title, dir]}>{product?.name ?? copy.missing}</Text>
@@ -572,7 +649,9 @@ function ChooseProducts({
                               ) : (
                                 product && (
                                   <Text style={[s.hint, dir]}>
-                                    {copy.onHand + "  " + units(product)}
+                                    {copy.onHand +
+                                      "  " +
+                                      balanceText(locale, product, product.on_hand_milli)}
                                   </Text>
                                 )
                               )}
@@ -583,7 +662,9 @@ function ChooseProducts({
                               accessibilityLabel={copy.remove}
                               onPress={() => {
                                 setDirty(true);
-                                setDrafts((list) => list.filter((line) => line.id !== d.id));
+                                setDrafts((list) =>
+                                  list.filter((line) => keyOf(line) !== keyOf(d)),
+                                );
                               }}
                             >
                               <Ionicons
@@ -605,16 +686,27 @@ function ChooseProducts({
                               )}
                             </Text>
                           )}
+                          {product && mine && sizes.length > 1 && (
+                            <Segments
+                              testID="stock-line-size"
+                              options={sizes}
+                              value={mine}
+                              disabled={product.archived}
+                              onChange={(sizeId) => {
+                                if (sizeId !== mine) resize(d, product, sizeId);
+                              }}
+                            />
+                          )}
                           <View style={[s.pair, rowDir(rtl)]}>
                             <View style={s.grow}>
                               <FormField
-                                label={copy.qty + (product ? " · " + product.unit : "")}
+                                label={copy.qty + (unit ? " · " + unit : "")}
                                 editable={!product?.archived}
                                 keyboardType="decimal-pad"
-                                calculatorPrecision={3}
+                                calculatorPrecision={product?.sizes ? 0 : 3}
                                 selectTextOnFocus
                                 value={d.qty}
-                                onChangeText={(qty) => update(d.id, { qty })}
+                                onChangeText={(qty) => update(keyOf(d), { qty })}
                                 style={LTR_INPUT}
                               />
                             </View>
@@ -626,14 +718,14 @@ function ChooseProducts({
                                 selectTextOnFocus
                                 value={priceText}
                                 error={invalidQuote ? copy.rateOutOfRange : null}
-                                onChangeText={(price) => update(d.id, { price })}
+                                onChangeText={(price) => update(keyOf(d), { price })}
                                 style={LTR_INPUT}
                               />
                             </View>
                           </View>
                           {product && after !== null && (
                             <Text style={[s.hint, dir, after < 0 && s.warn]}>
-                              {copy.after + "  " + units(product, after)}
+                              {copy.after + "  " + balanceText(locale, product, after)}
                             </Text>
                           )}
                           {after !== null && after < 0 && (
@@ -671,7 +763,16 @@ function ChooseProducts({
                 onPress={() => add(item)}
                 style={({ pressed }) => [s.row, rowDir(rtl), pressed && s.pressed]}
               >
-                <ProductLabel product={item} inventory={inventory} />
+                <ProductThumbnail inventory={inventory} id={item.id} />
+                <View style={s.grow}>
+                  <Text style={[s.title, dir]}>{item.name}</Text>
+                  {!!(item.sku || item.category) && (
+                    <Text style={[s.hint, dir]} numberOfLines={2}>
+                      {[item.sku, item.category].filter(Boolean).join(" · ")}
+                    </Text>
+                  )}
+                  <StockLeft product={item} quiet />
+                </View>
                 <Ionicons name="add-circle-outline" size={22} color={colors.textEmphasis} />
               </Pressable>
             )}
@@ -702,7 +803,7 @@ function ChooseProducts({
           </EntrySaveBar>
         </SheetKeyboardAvoidingView>
         {create && (
-          <ProductEditor
+          <ProductForm
             inventory={inventory}
             currency={currency}
             close={(saved) => {
@@ -720,6 +821,39 @@ function ChooseProducts({
   );
 }
 
+const s = StyleSheet.create({
+  page: { flex: 1, backgroundColor: colors.bgDefault },
+  grow: { flex: 1, minWidth: 0 },
+  clear: { width: TOUCH_MIN, minHeight: TOUCH_MIN, alignItems: "center", justifyContent: "center" },
+  line: { alignItems: "center", gap: space.md },
+  pair: { alignItems: "flex-start", gap: space.md },
+  gap: { marginBottom: space.md },
+  title: { ...typography.labelBold, color: colors.textEmphasis },
+  body: { ...typography.body, color: colors.textDefault },
+  hint: { ...typography.bodySm, color: colors.textSubtle },
+  warn: { ...typography.bodySm, color: colors.payText },
+  surface: {
+    backgroundColor: colors.bgMuted,
+    borderRadius: radius.md,
+    padding: space.md,
+    gap: space.sm,
+  },
+  banner: {
+    backgroundColor: colors.payBg,
+    borderRadius: radius.md,
+    padding: space.md,
+    gap: space.sm,
+  },
+  row: {
+    alignItems: "center",
+    gap: space.sm,
+    minHeight: TOUCH_MIN,
+    paddingVertical: space.md,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderSubtle,
+  },
+  pressed: { opacity: 0.55 },
+});
 const local = StyleSheet.create({
   box: {
     borderRadius: radius.md,

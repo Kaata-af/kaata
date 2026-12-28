@@ -366,7 +366,7 @@ const mocks: Record<string, any> = {
     },
   },
   "../components/DeviceContactResults": { DeviceContactResults: "DeviceContactResults" },
-  "../components/InventoryPage": { InventoryPage: "InventoryPage" },
+  "../components/inventory/InventoryHome": { InventoryHome: "InventoryHome" },
   "../components/BooksPage": { BooksPage: "BooksPage", HawalaTab: "HawalaTab" },
   "../lib/kaata-use": require("../kaata-use"),
   "../components/NewBillButton": {
@@ -1847,7 +1847,7 @@ async function main() {
     assert.ok(balance, "Home keeps the balance cards");
     assert.equal(balance.props.renderFooter, undefined, "No Dashboard shortcut under balances");
     for (const node of content) {
-      assert.ok(!["HomeCollections", "InventoryPage", "BooksPage"].includes(node.type));
+      assert.ok(!["HomeCollections", "InventoryHome", "BooksPage"].includes(node.type));
       if (node.type === "DashboardPage") assert.equal(node.props.enabled, false);
       assert.doesNotMatch(
         node.props.testID ?? "",
@@ -1981,7 +1981,7 @@ async function main() {
     true,
     "The single-Kaata dashboard remains available without Gold",
   );
-  const pane = (type: "DashboardPage" | "BooksPage" | "InventoryPage") =>
+  const pane = (type: "DashboardPage" | "BooksPage" | "InventoryHome") =>
     homeNodes().find((node) => node.type === type);
   const paneKey = (node: UINode | undefined) => {
     assert.ok(node);
@@ -1991,7 +1991,7 @@ async function main() {
     return key;
   };
   const dashboardKey = paneKey(pane("DashboardPage"));
-  const expectDistinctPane = (type: "BooksPage" | "InventoryPage") => {
+  const expectDistinctPane = (type: "BooksPage" | "InventoryHome") => {
     const retainedDashboard = pane("DashboardPage");
     assert.equal(retainedDashboard?.props.enabled, false);
     assert.equal(paneKey(retainedDashboard), dashboardKey, "Tab switches retain the Dashboard");
@@ -2001,7 +2001,7 @@ async function main() {
   };
   const expectInventory = () => {
     assert.equal(bar()?.props.active, "inventory");
-    const page = homeNodes().find((n) => n.type === "InventoryPage");
+    const page = homeNodes().find((n) => n.type === "InventoryHome");
     assert.ok(page, "Both sample and live inventory use the same embedded tab");
     assert.equal(page.props.bottomClearance, 74);
     assert.ok(nodes(page.props.header).some((n) => n.props.testID === "kaata-switcher"));
@@ -2011,7 +2011,7 @@ async function main() {
   showTab("inventory");
   assert.equal(sponsorContext, tabSponsorContext, "Inventory keeps the same ad decision scope");
   const preview = expectInventory();
-  const inventoryKey = expectDistinctPane("InventoryPage");
+  const inventoryKey = expectDistinctPane("InventoryHome");
   bell(preview.props.header)!.props.onPress();
   render();
   expectInventory();
@@ -2057,7 +2057,7 @@ async function main() {
   showTab("inventory");
   const inventory = expectInventory();
   assert.equal(
-    expectDistinctPane("InventoryPage"),
+    expectDistinctPane("InventoryHome"),
     inventoryKey,
     "Returning to Inventory keeps its key",
   );

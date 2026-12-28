@@ -33,7 +33,6 @@ import { ConfirmDialog } from "../ConfirmDialog";
 import { EmptyState } from "../EmptyState";
 import type { DockScroll } from "../HomeTabBar";
 import type { Inventory } from "../InventoryControls";
-import { Review } from "../InventoryPage";
 import { KeptTab } from "../KeptTab";
 import { LoadingSkeleton } from "../LoadingSkeleton";
 import { RecordQuestion } from "../RecordQuestion";
@@ -50,6 +49,7 @@ import { ProductForm } from "./ProductForm";
 import { ProductMenu } from "./ProductMenu";
 import { ProductSheet } from "./ProductSheet";
 import { ReportSheet } from "./ReportSheet";
+import { ReviewSheet } from "./ReviewSheet";
 import { SellPane } from "./SellPane";
 import { SizesSheet } from "./SizesSheet";
 import { TradeSheet } from "./TradeSheet";
@@ -465,7 +465,7 @@ function Shop({
         />
       )}
       {inventory && task?.kind === "review" && (
-        <Review inventory={inventory} rows={problems} close={closeTask} />
+        <ReviewSheet inventory={inventory} rows={problems} close={closeTask} />
       )}
       <RecordQuestion
         question={allowed && task?.kind === "remove" && about ? removeProductQuestion(about) : null}

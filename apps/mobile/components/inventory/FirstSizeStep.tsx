@@ -25,9 +25,7 @@ export type MemberPhone = {
   older: boolean | null;
 };
 export type PhoneCheck =
-  | { state: "checking" }
-  | { state: "failed" }
-  | { state: "done"; phones: readonly MemberPhone[] };
+  { state: "checking" } | { state: "failed" } | { state: "done"; phones: readonly MemberPhone[] };
 
 /** Between Save and the first size of a kaata. It takes the place of the setup in the
  *  same sheet, so the way back keeps everything that was filled in. */

@@ -20,7 +20,7 @@ import {
 } from "../lib/tally-media";
 import { discardDraft } from "../lib/tally-media-capture";
 import { stockCopy } from "../lib/stock-copy";
-import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
+import { radius, space, typography } from "../lib/tokens";
 import { BottomSheet } from "./BottomSheet";
 import { ConfirmDialog } from "./ConfirmDialog";
 import type { Inventory } from "./InventoryControls";
@@ -345,76 +345,11 @@ export function useProductPhotoEditor(
       {question}
     </>
   );
-  const controls = (
-    <View style={s.editor}>
-      <View style={[s.line, row]}>
-        {uri ? (
-          <PhotoPreview uri={uri} />
-        ) : (
-          <Pressable
-            style={s.placeholder}
-            onPress={() => pick(false)}
-            disabled={locked}
-            accessibilityRole="button"
-            accessibilityLabel={copy.photo}
-          >
-            <Ionicons name="image-outline" size={27} color={colors.textSubtle} />
-          </Pressable>
-        )}
-        <View style={s.grow}>
-          <Text style={[s.label, dir]}>{copy.photo}</Text>
-          <View style={[s.actions, row]}>
-            {(
-              [
-                ["camera", "camera-outline"],
-                ["gallery", "images-outline"],
-              ] as const
-            ).map(([key, icon]) => (
-              <Pressable
-                key={key}
-                testID={"product-photo-" + key}
-                accessibilityRole="button"
-                disabled={locked}
-                style={[s.action, row]}
-                onPress={() => pick(key === "camera")}
-              >
-                <Ionicons name={icon} size={18} color={colors.textEmphasis} />
-                <Text style={s.link}>{copy[key]}</Text>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-        {(draft || item?.can_delete) && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={removeLabel}
-            style={s.remove}
-            disabled={locked}
-            onPress={remove}
-          >
-            <Ionicons
-              name={draft || item?.local ? "close" : "trash-outline"}
-              size={20}
-              color={colors.textSubtle}
-            />
-          </Pressable>
-        )}
-      </View>
-      {notice}
-      {question}
-    </View>
-  );
-  return { draft, busy, tile, notice, controls };
+  return { draft, busy, tile, notice };
 }
 
 const s = StyleSheet.create({
-  editor: { marginBottom: space.lg },
   line: { alignItems: "center", gap: space.md },
-  grow: { flex: 1, minWidth: 0 },
-  actions: { gap: space.md, flexWrap: "wrap" },
-  action: { minHeight: TOUCH_MIN, gap: 5, alignItems: "center" },
-  remove: { height: TOUCH_MIN, width: TOUCH_MIN, alignItems: "center", justifyContent: "center" },
-  label: { ...typography.labelBold, color: colors.textEmphasis },
   link: { ...typography.label, color: colors.textEmphasis },
   hint: { ...typography.bodySm, flexShrink: 1, color: colors.textSubtle },
   thumb: { width: 46, height: 46, borderRadius: radius.md, backgroundColor: colors.bgSubtle },

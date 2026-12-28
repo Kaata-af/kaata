@@ -46,7 +46,7 @@ import { EmptyState } from "../components/EmptyState";
 import { DeviceContactResults } from "../components/DeviceContactResults";
 import type { DeviceContact } from "../lib/contacts-sync";
 import { preparePersonDraft } from "../lib/person-draft";
-import { InventoryPage } from "../components/InventoryPage";
+import { InventoryHome } from "../components/inventory/InventoryHome";
 import {
   HomeTabBar,
   useHomeTabMotion,
@@ -3271,7 +3271,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
             ) : null}
             {ready && fullBook && useCase === "inventory" ? (
               <KeptTab key={`inventory:${keptScope}`} active={tab === "inventory"}>
-                <InventoryPage
+                <InventoryHome
                   dockScroll={tabMotion.dockScroll}
                   header={pageHeading(labels.inventory)}
                   bottomClearance={bottomClearance}

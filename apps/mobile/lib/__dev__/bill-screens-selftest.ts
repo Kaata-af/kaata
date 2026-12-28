@@ -254,7 +254,7 @@ function mocks() {
       }
       if (name === "./useFieldProblem") return component("../../components/useFieldProblem");
       if (name.startsWith("../lib/")) return lib(name.slice(7));
-      if (name.startsWith("../components/") || /^\.\/[A-Z]/.test(name)) return names();
+      if (name.startsWith("../components/") || /^\.\/([A-Z]|inventory\/)/.test(name)) return names();
       if (name.startsWith("./")) return lib(name.slice(2));
       throw new Error("mock " + name);
     },
