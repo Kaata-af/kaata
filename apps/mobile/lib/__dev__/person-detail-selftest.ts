@@ -2135,6 +2135,7 @@ async function tallyButtonsTests() {
       }
     }
     if (when === "failed-covered") {
+      noteReadGate = null;
       gate.reject(new Error("Synthetic covered refresh failure"));
       await flush();
     }
@@ -2164,8 +2165,9 @@ async function tallyButtonsTests() {
       else gate.resolve(null);
       await flush();
     }
-    assert.equal(entryReads.length, before + (when === "newer" ? 2 : 1), "reuse the read unless newer work arrived");
-    if (when === "failed" || when === "failed-covered") {
+    const retry = when === "newer" || when === "failed-covered";
+    assert.equal(entryReads.length, before + (retry ? 2 : 1), "reuse only a successful, current read");
+    if (when === "failed") {
       assert.ok(words(tree).includes("home.loadFailed"));
       assert.equal(find("CustomerBalanceCarousel"), undefined);
       assert.equal(byTestId("customer-actions"), undefined);

@@ -2757,6 +2757,7 @@ export default function PersonDetailScreen() {
       return tl;
     } catch (err) {
       if (!current()) return stale();
+      if (!focused.current) savedRead.current = null;
       console.warn("[person] load failed", err);
       // The committed tally cannot be written again. Never offer the stale
       // balance and Add buttons if even the local read failed.
