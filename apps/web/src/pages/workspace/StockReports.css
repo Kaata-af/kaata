@@ -1,0 +1,326 @@
+/* What the stock is worth, the price list, and what came in and went out. */
+.stock-report-back:dir(rtl) svg {
+  transform: scaleX(-1);
+}
+.stock-report-back.ghost {
+  justify-self: start;
+  margin-block-end: -8px;
+  margin-inline-start: -10px;
+}
+.stock-report :is(.stock-report-list, .stock-gap) > :is(h2, p) {
+  padding-inline: 16px;
+}
+.stock-report :is(.stock-report-list, .stock-gap) > h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 14px 2px;
+  color: var(--neutral-900);
+  font-size: 15px;
+  font-weight: 600;
+}
+.stock-report :is(.stock-report-list, .stock-gap) > p {
+  color: var(--neutral-550);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.stock-report-list > p:first-child {
+  padding-block-start: 10px;
+}
+
+/* The sum, and what it leaves out, beside what it is made of */
+.stock-worth,
+.stock-worth-side {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+  min-width: 0;
+}
+.stock-worth-sum {
+  --largest: 28px;
+  container-type: inline-size;
+  display: grid;
+  gap: 4px;
+  padding: 14px 18px;
+  border-radius: var(--workspace-pane-radius);
+  font-size: 14px;
+  line-height: 1.7;
+}
+.stock-worth-sum > strong {
+  font-weight: 600;
+  line-height: 1.5;
+}
+.stock-worth-sum small {
+  font-size: 0.72em;
+}
+.stock-gap .workspace-tally[data-gap] {
+  color: var(--gold-text);
+  background: var(--gold-surface);
+}
+.stock-gap > ul {
+  margin: 8px 0 0;
+  padding: 0 16px;
+  list-style: none;
+}
+.stock-gap > ul > li {
+  padding-block: 10px;
+  border-block-start: 1px solid var(--workspace-line);
+}
+.stock-gap > ul > li:has(> form) {
+  padding-block-end: 6px;
+}
+.stock-gap-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+}
+form.stock-gap-row {
+  grid-template-columns: minmax(0, 1fr) 148px;
+  align-items: start;
+}
+.stock-gap-row strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.stock-gap-row > p {
+  grid-column: 1 / -1;
+  color: var(--pay-text);
+  font-size: 13px;
+}
+.stock-gap-row .workspace-joined > span {
+  font-size: 13px;
+}
+/* The button has its place before it is there, so nothing moves while somebody types. */
+.stock-gap-cost > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 32px;
+  margin-block-start: 4px;
+}
+.stock-gap-cost small {
+  min-width: 0;
+  color: var(--neutral-550);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.stock-gap-cost .workspace-button {
+  flex: none;
+}
+
+/* The tables. On a phone every line is a small block of its own. */
+.stock-report-list .stock-table {
+  margin-block-start: 4px;
+}
+.stock-report-list .stock-table :is(th, td):first-child {
+  padding-inline-start: 16px;
+}
+.stock-report-list .stock-table :is(th, td):last-child {
+  padding-inline-end: 16px;
+}
+.stock-report-list .stock-table :is(th, td) {
+  overflow-wrap: anywhere;
+}
+.stock-report-table :is(th, td):not([data-number]) {
+  text-align: start;
+}
+.stock-report-table [data-number] {
+  font-variant-numeric: tabular-nums;
+}
+.stock-report-table [data-none] {
+  color: var(--neutral-400);
+}
+.stock-report-table tbody td:last-child,
+.stock-worth-table tbody td:last-child {
+  font-weight: 600;
+}
+.stock-report-list tfoot :is(th, td) {
+  padding-block: 11px;
+  border-block-start: 1px solid var(--workspace-line);
+  font-weight: 600;
+}
+.stock-report-list tfoot tr + tr :is(th, td) {
+  padding-block-start: 0;
+  border: 0;
+}
+.stock-worth-table tbody th > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.stock-worth-table .inventory-photo {
+  width: 40px;
+}
+.stock-worth-table tbody small {
+  white-space: nowrap;
+}
+@container (max-width: 35.99rem) {
+  .stock-report .workspace-toolbar.plain > .workspace-segments {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stock-report-list thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .stock-report-list tbody tr {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
+    padding: 10px 16px;
+    border-block-start: 1px solid var(--workspace-line);
+  }
+  .stock-report-list > .stock-table {
+    margin: 0;
+  }
+  .stock-report-list > table:first-child tbody tr:first-child {
+    border: 0;
+  }
+  .stock-report-list.stock-report-list .stock-table tbody :is(th, td) {
+    padding: 0;
+    border: 0;
+    text-align: start;
+  }
+  .stock-report-list tbody th {
+    grid-area: 1 / 1 / auto / span 2;
+  }
+  .stock-report-list.stock-report-list .stock-table tbody td {
+    grid-area: 2 / 1;
+    padding-inline-end: 12px;
+    color: var(--neutral-550);
+    font-size: 13px;
+    line-height: 20px;
+  }
+  .stock-report-list.stock-report-list .stock-table tbody td:nth-child(3) {
+    grid-area: 2 / 2;
+  }
+  .stock-report-list.stock-report-list .stock-table tbody td:nth-child(4) {
+    grid-area: 3 / 1;
+  }
+  .stock-report-list.stock-report-list .stock-table tbody td:nth-child(5) {
+    grid-area: 3 / 2;
+  }
+  .stock-report-list.stock-report-list .stock-worth-table tbody td:nth-child(2) {
+    grid-area: 2 / 1 / auto / span 2;
+  }
+  .stock-report-list.stock-report-list .stock-worth-table.stock-worth-table tbody td:nth-child(3) {
+    grid-area: 3 / 1 / auto / span 2;
+  }
+  .stock-report-list.stock-report-list .stock-table.stock-table tbody td:last-child {
+    grid-area: 1 / 3 / span 3;
+    align-self: center;
+    max-width: 46cqi;
+    padding: 0;
+    color: var(--neutral-900);
+    font-size: 14px;
+    text-align: end;
+  }
+  .stock-report-list tbody :is(td:empty, [data-none]) {
+    display: none;
+  }
+  .stock-worth-table tbody tr {
+    padding-inline-start: 68px;
+  }
+  .stock-worth-table .inventory-photo {
+    position: absolute;
+    inset-block-start: 12px;
+    inset-inline-start: 16px;
+  }
+  .stock-report-list tfoot {
+    display: block;
+    border-block-start: 1px solid var(--workspace-line);
+  }
+  .stock-report-list tfoot tr {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .stock-report-list tfoot :is(th, td) {
+    border: 0;
+  }
+}
+@container (min-width: 60rem) {
+  .stock-worth:has(> .stock-worth-side > * + *, > .stock-report-list) {
+    grid-template-columns: 348px minmax(0, 1fr);
+  }
+}
+
+.stock-paper {
+  display: none;
+}
+@media print {
+  @page stock-paper {
+    margin: 14mm 12mm 16mm;
+
+    @bottom-center {
+      content: counter(page) " / " counter(pages);
+      direction: ltr;
+      font: 9pt sans-serif;
+      color: #616161;
+    }
+  }
+
+  body:has(> .stock-paper) > :not(.stock-paper) {
+    display: none !important;
+  }
+
+  .stock-paper {
+    display: block;
+    page: stock-paper;
+    color: #171717;
+    font:
+      12px/1.5 "Vazirmatn",
+      sans-serif;
+  }
+  .stock-paper > header {
+    margin-block-end: 12px;
+  }
+  .stock-paper h1 {
+    font-size: 20px;
+    font-weight: 700;
+  }
+  .stock-paper p {
+    color: #505050;
+    white-space: pre-line;
+  }
+  .stock-paper table {
+    width: 100%;
+    font-size: inherit;
+  }
+  .stock-paper thead {
+    display: table-header-group;
+  }
+  .stock-paper tfoot {
+    display: table-row-group;
+  }
+  .stock-paper tr {
+    break-inside: avoid;
+  }
+  .stock-paper .stock-table :is(th, td) {
+    padding: 7px 5px;
+    border: 0;
+    border-block-end: 1px solid #bbb;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+  }
+  .stock-paper .stock-table thead th {
+    border-color: #333;
+    color: #171717;
+    background: #f3f3f3;
+    font-size: inherit;
+    font-weight: 700;
+    print-color-adjust: exact;
+  }
+  .stock-paper tfoot :is(th, td) {
+    font-size: 14px;
+    font-weight: 700;
+  }
+}

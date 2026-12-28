@@ -123,6 +123,9 @@ button.stock-value {
   align-items: start;
   gap: 20px;
 }
+.stock-split.stock-split[hidden] {
+  display: none;
+}
 .stock-split[data-open] .stock-find {
   flex-basis: 100%;
 }

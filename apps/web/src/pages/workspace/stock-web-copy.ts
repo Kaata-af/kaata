@@ -15,6 +15,16 @@ const words = {
     "That is too much of this product for one bill.",
     "د دې توکي اندازه په بل کې ډېره زیاتېږي.",
   ],
+  costHere: [
+    "این اجناس در جمله حساب نیست. قیمت خریدش را همین‌جا بنویسید.",
+    "These are not in the total. Write here what they cost you.",
+    "دا توکي په ټولګه کې نه دي. د پېرود بیه یې همدلته ولیکئ.",
+  ],
+  countHere: [
+    "بیشتر از آنچه ثبت شده بود فروخته شده است. بنویسید چند تا دارید.",
+    "More was sold than was written down. Write how many you have.",
+    "له ثبت شوي ډېر پلورل شوي. ولیکئ چې څومره لرئ.",
+  ],
   you: ["شما", "You", "تاسو"],
   member: ["عضو کاتا", "Kaata member", "د کاټې غړی"],
   notNow: ["حالا نه", "Not now", "اوس نه"],

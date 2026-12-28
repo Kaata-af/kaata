@@ -108,6 +108,9 @@ export function useBackLayer(open: boolean, onBack: () => void) {
   }, [open]);
 }
 
+/** The page that is already open was chosen again in the side list. */
+export const PAGE_AGAIN = "kaata:page-again";
+
 export function openPage(navigate: NavigateFunction, to: string) {
   navigate(to, { replace: backStack().replaceLayer() || to === window.location.pathname });
 }

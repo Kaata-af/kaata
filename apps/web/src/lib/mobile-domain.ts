@@ -130,6 +130,8 @@ export {
   calendarMonthDays,
   adjacentCalendarMonth,
   datePresetRange,
+  dateRangeBetween,
+  formatDateRangeLabel,
   shiftLocalDay,
 } from "../../../mobile/lib/tally-date-filter";
 export * from "../../../mobile/lib/typed-date";

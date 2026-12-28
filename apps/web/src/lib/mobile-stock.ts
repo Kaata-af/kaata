@@ -14,6 +14,16 @@ export * from "../../../mobile/lib/size-ladder";
 export { type CatalogOrder } from "../../../mobile/lib/inventory-view";
 export { stockValue, type StockValue } from "../../../mobile/lib/stock-value";
 export {
+  buildInventoryReport,
+  inventoryValues,
+  isBelowZero,
+  lacksCost,
+  stockCost,
+  type InventoryReportDocument,
+  type InventoryReportKind,
+} from "../../../mobile/lib/inventory-report";
+export { inventoryReportCopy } from "../../../mobile/lib/inventory-report-copy";
+export {
   activeSizes,
   countsNow,
   prepareCorrection,

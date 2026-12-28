@@ -13,7 +13,6 @@ import { useToast } from "../../components/Toast";
 import { useI18n } from "../../lib/i18n";
 import {
   formatQuantity,
-  type InventoryRecord,
   type Movement,
   type Product,
   type RecordQuestion,
@@ -27,6 +26,7 @@ import {
   stockCopy,
   stockText,
   type CatalogOrder,
+  type InventoryReportKind,
   type ProductVerb,
 } from "../../lib/mobile-stock";
 import { getWebSession, isSameWebSession } from "../../lib/web-auth";
@@ -35,7 +35,7 @@ import { undoInventoryAdjustment } from "../../lib/web-inventory-undo";
 import { saveStock } from "../../lib/web-record-saves";
 import { WEB_ROUTES, WORKSPACE_PATHS } from "../../lib/web-routes";
 import type { WebVaultMember } from "../../lib/web-vault-settings";
-import { useBackLayer } from "./back-stack";
+import { PAGE_AGAIN, useBackLayer } from "./back-stack";
 import { removeProductQuestion, undoAdjustQuestion } from "./book-questions";
 import { workspaceCopy } from "./copy";
 import { Inventory } from "./Inventory";
@@ -48,6 +48,7 @@ import { StockGoods } from "./StockGoods";
 import { StockCorrect, StockTrade } from "./StockMove";
 import { StockQuestion } from "./StockParts";
 import { StockChanges, StockProduct } from "./StockProduct";
+import { StockReports } from "./StockReports";
 import { StockSell } from "./StockSell";
 import { useTallyWords } from "./tally-words";
 import { unsentCopy } from "./unsent-copy";
@@ -128,6 +129,8 @@ function Goods({
   const [order, setOrder] = useState<CatalogOrder>("nameAsc");
   const [openID, setOpenID] = useState(handed && "open" in handed ? handed.open : undefined);
   const [rows, setRows] = useState<string[]>([]);
+  const [chosen, setReport] = useState<InventoryReportKind>();
+  const [valued, setValued] = useState<string[]>([]);
   const [task, setTask] = useState<StockTask>();
   useEffect(onTaken, [onTaken]);
   const [move, setMove] = useState<{ verb: ProductVerb; product: Product }>();
@@ -148,15 +151,25 @@ function Goods({
     [movements, openID],
   );
   const place = { ledger, refreshVersion, online };
-  const { photos, photo } = useStockPhotos(stock, place, rows.concat(openID ?? []));
+  // What came in and went out also tells what was sold.
+  const reports: InventoryReportKind[] = ["value", "prices"];
+  if (sales.visible) reports.push("in", "out");
+  const report = products.length && chosen && reports.includes(chosen) ? chosen : undefined;
+  const { photos, photo } = useStockPhotos(
+    stock,
+    place,
+    report ? valued : rows.concat(openID ?? []),
+  );
 
-  // On a small screen the product is a page of its own, and the list waits where it was.
-  const alone = single && !!product;
+  // On a small screen the product is a page of its own, and so are the reports everywhere.
+  // The list waits where it was.
+  const alone = single && !!product && !report;
+  const away = alone || !!report;
   const left = useRef<{ top: number; row: Element | null } | null>(null);
   useLayoutEffect(() => {
-    if (alone) {
+    if (away) {
       scrollPage(0);
-      document.getElementById("stock-product-name")?.focus({ preventScroll: true });
+      if (alone) document.getElementById("stock-product-name")?.focus({ preventScroll: true });
       return;
     }
     // Only now the list is as long again as it was.
@@ -165,16 +178,29 @@ function Goods({
     if (!place) return;
     scrollPage(place.top);
     if (place.row instanceof HTMLElement) place.row.focus({ preventScroll: true });
-  }, [alone]);
+  }, [alone, away]);
   const close = useCallback(() => setOpenID(undefined), []);
+  const closeReport = useCallback(() => setReport(undefined), []);
   useBackLayer(alone, close);
+  useBackLayer(!!report, closeReport);
+  useEffect(() => {
+    // Back to the top of the list, from whatever covers it.
+    const again = () => {
+      left.current = null;
+      closeReport();
+      if (single) close();
+    };
+    window.addEventListener(PAGE_AGAIN, again);
+    return () => window.removeEventListener(PAGE_AGAIN, again);
+  }, [single, close, closeReport]);
   useEffect(() => setUndone(new Set()), [openID]);
+  function leaveList() {
+    left.current = { top: pageTop(), row: document.activeElement };
+    // The browser would go back to where this step of the history was made: the top.
+    window.history.scrollRestoration = "manual";
+  }
   function open({ id }: Product) {
-    if (single && !alone) {
-      left.current = { top: pageTop(), row: document.activeElement };
-      // The browser would go back to where this step of the history was made: the top.
-      window.history.scrollRestoration = "manual";
-    }
+    if (single && !alone) leaveList();
     setOpenID(id);
   }
 
@@ -187,23 +213,33 @@ function Goods({
       toast.push(t.pinFailed, "error");
     }
   }
+  /** Sends one change of a product as it stands on the page. */
+  async function change(seen: Product, fields: { archived: boolean } | { cost_minor: number }) {
+    if (!session || !isSameWebSession(getWebSession(), session)) return { refused: w.saveError };
+    const now = latest.current.find(({ id }) => id === seen.id);
+    if (!now || now.mutation_id !== seen.mutation_id)
+      return { refused: words.edit("changedSince") };
+    try {
+      const next = inventoryChange({ ...now, ...fields }, now.id, now.revision);
+      const place = { session, ledger, signal: new AbortController().signal };
+      const saved = await saveStock(place, next, now, now.name);
+      inventory.apply(saved);
+      return { now, saved, sent: saved.revision > now.revision };
+    } catch (cause) {
+      return { refused: saveFailure(cause, lang).text };
+    } finally {
+      inventory.refresh();
+    }
+  }
+  async function setCost(product: Product, cost_minor: number): Promise<string | undefined> {
+    const { refused, sent } = await change(product, { cost_minor });
+    if (!refused) toast.push(sent ? w.saved : words.edit("savedLater"), "success");
+    return refused;
+  }
   /** Off the list, or back on it. Gives the reason when that was not possible. */
   async function setListed(seen: Product, listed: boolean): Promise<string | undefined> {
-    if (!session || !isSameWebSession(getWebSession(), session)) return w.saveError;
-    const now = latest.current.find(({ id }) => id === seen.id);
-    if (!now || now.mutation_id !== seen.mutation_id) return words.edit("changedSince");
-    let saved: InventoryRecord;
-    try {
-      const change = inventoryChange({ ...now, archived: !listed }, now.id, now.revision);
-      const place = { session, ledger, signal: new AbortController().signal };
-      saved = await saveStock(place, change, now, now.name);
-    } catch (cause) {
-      inventory.refresh();
-      return saveFailure(cause, lang).text;
-    }
-    inventory.apply(saved);
-    inventory.refresh();
-    const sent = saved.revision > now.revision;
+    const { refused, now, saved, sent } = await change(seen, { archived: !listed });
+    if (!saved) return refused;
     const after = { ...now, revision: saved.revision, mutation_id: saved.mutation_id };
     if (listed) toast.push(sent ? w.saved : words.edit("savedLater"), "success");
     else {
@@ -264,11 +300,11 @@ function Goods({
     });
   const verbLocked = (verb: ProductVerb) =>
     verb === "correct" ? !canManage && locked.manage : !canTrade && locked.trade;
-  function start(verb: ProductVerb) {
+  function start(verb: ProductVerb, of = product!) {
     if (verbLocked(verb)) return gold();
     // Gold and silver have a price for every day, so they are sold on their own.
-    if (verb === "sell" && onBill(product!)) return onHand({ sell: product!.id });
-    setMove({ verb, product: product! });
+    if (verb === "sell" && onBill(of)) return onHand({ sell: of.id });
+    setMove({ verb, product: of });
   }
   function moved(sent: boolean, text: string) {
     inventory.refresh();
@@ -348,15 +384,30 @@ function Goods({
 
   return (
     <>
-      <WorkspaceHeader
-        id="stock-heading"
-        title={small ? t.title : c.goods}
-        hint={hint}
-        action={!alone && products.length > 0 && create}
-      >
-        {!small && products.length > 0 && sort}
-      </WorkspaceHeader>
-      {view && failure}
+      {report ? (
+        <StockReports
+          kind={report}
+          kinds={reports}
+          onKind={setReport}
+          {...{ ledger, products, movements, photo }}
+          notice={failure}
+          needsGold={!canManage && locked.manage}
+          onShown={setValued}
+          onCost={canManage ? setCost : undefined}
+          onCorrect={canManage ? (of) => start("correct", of) : undefined}
+          onClose={closeReport}
+        />
+      ) : (
+        <WorkspaceHeader
+          id="stock-heading"
+          title={small ? t.title : c.goods}
+          hint={hint}
+          action={!alone && products.length > 0 && create}
+        >
+          {!small && products.length > 0 && sort}
+        </WorkspaceHeader>
+      )}
+      {view && !report && failure}
       {!view ? (
         failure || inventory.missing ? (
           <section className="workspace-report" aria-labelledby="stock-heading">
@@ -378,7 +429,11 @@ function Goods({
           </Empty>
         </>
       ) : (
-        <div className="stock-split" data-open={(!!product && !single) || undefined}>
+        <div
+          className="stock-split"
+          data-open={(!!product && !single) || undefined}
+          hidden={!!report}
+        >
           <section className="stock-goods" aria-labelledby="stock-heading" hidden={alone}>
             {tabs}
             <StockGoods
@@ -391,6 +446,10 @@ function Goods({
               tools={small && sort}
               onOpen={open}
               onShown={setRows}
+              onValue={() => {
+                leaveList();
+                setReport("value");
+              }}
             />
           </section>
           {product && rights && session && (

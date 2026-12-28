@@ -26,6 +26,7 @@ import {
   type WorkspaceProduct,
   type WorkspaceSection,
 } from "../../lib/web-routes";
+import { PAGE_AGAIN } from "./back-stack";
 import { workspaceCopy } from "./copy";
 import { bookDetail } from "./KaataDeletion";
 import { opensElsewhere, PageLink } from "./PageLink";
@@ -83,7 +84,7 @@ function scrollPageToTop() {
 }
 
 // One rule for every link in either column. The page that is already open
-// scrolls back to its top, and the ledger also closes its customer.
+// scrolls back to its top, and closes what was opened on it.
 function useFollow({ active, product, peopleRoute, settings, onLedger, dismiss }: ColumnProps) {
   const here = settings
     ? undefined
@@ -100,6 +101,7 @@ function useFollow({ active, product, peopleRoute, settings, onLedger, dismiss }
     if (event.currentTarget.pathname !== here) return;
     event.preventDefault();
     if (active === "ledger" && !peopleRoute) onLedger();
+    window.dispatchEvent(new Event(PAGE_AGAIN));
     scrollPageToTop();
   };
 }
