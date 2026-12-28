@@ -1,5 +1,14 @@
 import { CheckCircle2, Download, Printer, Share2, X } from "lucide-react";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { createPortal, flushSync } from "react-dom";
 import { BrandLogo } from "../../components/BrandLogo";
 import { WhatsAppGlyph, WhatsAppLink } from "../../components/WhatsApp";
@@ -15,7 +24,13 @@ import {
   whatsAppImageDraft,
   type ImageChatResult,
 } from "../../lib/whatsapp-image";
-import { goldSlip, type GoldDocument, type GoldSlip, type SlipContext } from "./gold-slip";
+import {
+  goldSlip,
+  SLIP_TONES,
+  type GoldDocument,
+  type GoldSlip,
+  type SlipContext,
+} from "./gold-slip";
 import { renderGoldSlip } from "./gold-slip-image";
 import "./AdminProDocument.css";
 
@@ -23,13 +38,23 @@ const languages = { en: "English", fa: "دری", ps: "پښتو" };
 const titles = { invoice: "Invoice", receipt: "Receipt", grant: "Gold access" };
 
 // Text stays selectable in print/PDF and available to assistive technology.
+// gold-slip-image.ts draws the same sheet as the picture for WhatsApp.
 function DocumentPaper({ slip, title }: { slip: GoldSlip; title: string }) {
+  const tone = SLIP_TONES[slip.tone];
   return (
     <article
       className="kaata-pro-document"
       lang={slip.lang}
       dir={slip.dir}
       aria-label={slip.number ? `${title} ${slip.number}` : slip.title}
+      style={
+        {
+          "--slip-surface": tone.surface,
+          "--slip-border": tone.border,
+          "--slip-mark": tone.mark,
+          "--slip-text": tone.text,
+        } as CSSProperties
+      }
     >
       <header dir="ltr">
         <strong lang="en">
@@ -41,38 +66,55 @@ function DocumentPaper({ slip, title }: { slip: GoldSlip; title: string }) {
         </span>
       </header>
       <h2>{slip.title}</h2>
-      {slip.number && (
-        <p className="kaata-pro-document-number">
-          <bdi dir="ltr">{slip.number}</bdi>
+      <p className="kaata-pro-document-customer">
+        <span className="sr-only">{slip.customerLabel}: </span>
+        <bdi>{slip.name || "—"}</bdi>
+      </p>
+      {slip.email && (
+        <p className="kaata-pro-document-email">
+          <bdi dir="ltr">{slip.email}</bdi>
         </p>
       )}
       <p className="kaata-pro-document-total">
         {slip.totalLabel} <strong>{slip.total}</strong>
       </p>
       <dl>
-        <div>
-          <dt>{slip.customerLabel}</dt>
-          <dd>
-            <bdi>{slip.name || "—"}</bdi>
-          </dd>
-          {slip.email && (
-            <dd>
-              <bdi dir="ltr">{slip.email}</bdi>
-            </dd>
-          )}
-        </div>
-        {slip.details.map(({ label, value, code }) => (
-          <div key={label}>
-            <dt>{label}</dt>
-            <dd>{code ? <bdi>{value}</bdi> : value}</dd>
-          </div>
+        {slip.details.map((row) => (
+          <DocumentRow key={row.label} row={row} />
         ))}
       </dl>
+      {slip.pay && (
+        <section className="kaata-pro-document-pay">
+          <h3>{slip.pay.title}</h3>
+          <p>{slip.pay.methods}</p>
+          <dl>
+            {slip.pay.rows.map((row) => (
+              <DocumentRow key={row.label} row={row} />
+            ))}
+          </dl>
+        </section>
+      )}
       <footer>
-        <bdi>kaata.af</bdi>
-        <bdi>hello@kaata.af</bdi>
+        {slip.number && (
+          <p>
+            {slip.numberLabel} <bdi dir="ltr">{slip.number}</bdi>
+          </p>
+        )}
+        <p>
+          <bdi>kaata.af</bdi>
+          <bdi>hello@kaata.af</bdi>
+        </p>
       </footer>
     </article>
+  );
+}
+
+function DocumentRow({ row }: { row: GoldSlip["details"][number] }) {
+  return (
+    <div>
+      <dt>{row.label}</dt>
+      <dd>{row.code || row.ltr ? <bdi dir="ltr">{row.value}</bdi> : row.value}</dd>
+    </div>
   );
 }
 

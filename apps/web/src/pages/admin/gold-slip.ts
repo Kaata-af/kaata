@@ -19,8 +19,8 @@ const copy = {
     receipt: "Kaata Gold payment receipt",
     grant: "Kaata Gold access",
     paid: "Paid",
-    unpaid: "Unpaid",
-    void: "Void",
+    unpaid: "Not paid yet",
+    void: "Cancelled",
     complimentary: "Complimentary",
     amountPaid: "Amount paid",
     amountDue: "Amount due",
@@ -30,7 +30,7 @@ const copy = {
     customer: "Customer",
     due: "Due date",
     paidOn: "Payment date",
-    voided: "Voided on",
+    voided: "Cancelled on",
     started: "Start date",
     through: "Access through",
     currentAccess: "Gold active until",
@@ -39,6 +39,7 @@ const copy = {
     yearly: "Yearly",
     method: "Payment method",
     invoiceNumber: "Invoice number",
+    receiptNumber: "Receipt number",
     reference: "Payment reference",
     methods: {
       cash: "Cash",
@@ -76,7 +77,7 @@ const copy = {
     receipt: "رسید پرداخت کاتا گولد",
     grant: "دسترسی به کاتا گولد",
     paid: "پرداخت‌شده",
-    unpaid: "پرداخت‌نشده",
+    unpaid: "هنوز پرداخت نشده",
     void: "لغوشده",
     complimentary: "رایگان",
     amountPaid: "مبلغ پرداخت‌شده",
@@ -96,6 +97,7 @@ const copy = {
     yearly: "سالانه",
     method: "روش پرداخت",
     invoiceNumber: "شمارهٔ بل",
+    receiptNumber: "شمارهٔ رسید",
     reference: "شمارهٔ پیگیری",
     methods: {
       cash: "نقدی",
@@ -133,7 +135,7 @@ const copy = {
     receipt: "د کاټه ګولډ د تادیې رسید",
     grant: "کاټه ګولډ ته لاسرسی",
     paid: "تادیه شوی",
-    unpaid: "تادیه شوی نه دی",
+    unpaid: "لا تادیه شوی نه دی",
     void: "لغوه شوی",
     complimentary: "وړیا",
     amountPaid: "ورکړل شوې پیسې",
@@ -153,6 +155,7 @@ const copy = {
     yearly: "کلنی",
     method: "د تادیې طریقه",
     invoiceNumber: "د بېل شمېره",
+    receiptNumber: "د رسید شمېره",
     reference: "د تادیې شمېره",
     methods: {
       cash: "نغدي",
@@ -188,11 +191,15 @@ const copy = {
 };
 
 export const billingMethod = copy.en.methods;
-const latinAmount = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
-const localAmount = new Intl.NumberFormat("fa-AF", {
-  maximumFractionDigits: 2,
-  numberingSystem: "arabext",
-});
+const amount = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+
+// The payment status in one glance: green paid, amber not paid yet, gray
+// cancelled. The sheet, its picture and the invoice list all read them here.
+export const SLIP_TONES = {
+  paid: { surface: "#f0fdf4", border: "#b9f8cf", mark: "#00a63e", text: "#016630" },
+  unpaid: { surface: "#fffbeb", border: "#fde68a", mark: "#d97706", text: "#92400e" },
+  void: { surface: "#f5f5f5", border: "#e5e5e5", mark: "#a3a3a3", text: "#525252" },
+};
 
 export function billingDateLabel(date: string, lang: Lang = "en") {
   if (lang === "en") return fmtDateTimeParts(date).date;
@@ -201,29 +208,33 @@ export function billingDateLabel(date: string, lang: Lang = "en") {
   return formatBillDate(Date.parse(reportingDay(date) + "T12:00:00"), lang, "gregorian");
 }
 
+// Amounts keep English digits in every language, as everywhere in Kaata.
 export function billingAmount(minor: number, lang: Lang = "en") {
-  const number = (lang === "en" ? latinAmount : localAmount).format(minor / 100);
-  return number + " " + copy[lang].currency;
+  return amount.format(minor / 100) + " " + copy[lang].currency;
 }
 
 export function billingPlan(id: WebProPlan["id"]) {
   return id === "web_pro_monthly" ? copy.en.monthly : copy.en.yearly;
 }
 
-type Detail = { label: string; value: string; code?: boolean };
+type Detail = { label: string; value: string; code?: boolean; ltr?: boolean };
 
 export type GoldSlip = {
   lang: Lang;
   dir: "ltr" | "rtl";
   title: string;
   number: string;
+  numberLabel: string;
   status: string;
+  tone: keyof typeof SLIP_TONES;
   totalLabel: string;
   total: string;
   customerLabel: string;
   name: string;
   email: string;
   details: Detail[];
+  // Only on an invoice that still has to be paid.
+  pay?: { title: string; methods: string; rows: Detail[] };
   message: string;
   messageExpiresAt?: number;
 };
@@ -257,7 +268,9 @@ export function goldSlip(
       dir,
       title: t.grant,
       number: "",
+      numberLabel: "",
       status: t.complimentary,
+      tone: "paid",
       totalLabel: t.through,
       total: end,
       customerLabel: t.customer,
@@ -293,9 +306,9 @@ export function goldSlip(
     planEnd && activatedAt && Date.parse(planEnd) > now
       ? { start: activatedAt, end: planEnd }
       : null;
-  const due = invoice?.due_on ? date(invoice.due_on) : null;
+  const due = status === "unpaid" && invoice?.due_on ? date(invoice.due_on) : null;
   const total = billingAmount(status === "void" ? 0 : line.amount_minor, lang);
-  const details: Detail[] = [{ label: t.plan, value: t[plan] }];
+  const details: Detail[] = [{ label: t.plan, value: t.offer[plan] }];
   if (status === "paid" && through) details.push({ label: t.through, value: date(through) });
   if (period) {
     details.push({ label: t.termEnd, value: date(period.end) });
@@ -368,13 +381,27 @@ export function goldSlip(
     dir,
     title: t[data.kind],
     number: data.kind === "invoice" ? data.invoice.invoice_number : data.receipt.receipt_number,
+    numberLabel: data.kind === "invoice" ? t.invoiceNumber : t.receiptNumber,
     status: t[status],
+    tone: status,
     totalLabel: status === "paid" ? t.amountPaid : t.amountDue,
     total,
     customerLabel: invoice ? t.billTo : t.from,
     name: doc.bill_to_name,
     email: doc.bill_to_email,
     details,
+    ...(status === "unpaid" && recipient
+      ? {
+          pay: {
+            title: t.how,
+            methods: t.methodsOffered,
+            rows: [
+              { label: t.sendTo, value: recipient.phone, ltr: true },
+              { label: t.recipient, value: recipient.name },
+            ],
+          },
+        }
+      : {}),
     message,
     messageExpiresAt:
       period && planEnd

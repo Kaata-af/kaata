@@ -1,5 +1,4 @@
 import { formatBillDate } from "../../lib/customer-dates";
-import { webProAmount } from "../../lib/web-pro";
 import type { CustomerPerson, Product } from "./customers";
 import { reportingDay } from "./dates";
 
@@ -40,9 +39,10 @@ export function messageNumber(value: string, lang: MessageLang) {
 }
 
 const AFN = { en: "AFN", fa: "افغانی", ps: "افغانۍ" };
+const amount = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 
 export function messageAmount(minor: number, lang: MessageLang) {
-  return messageNumber(webProAmount(minor, lang), lang) + "\u00a0" + AFN[lang];
+  return messageNumber(amount.format(minor / 100), lang) + "\u00a0" + AFN[lang];
 }
 
 export function mobileCreditPrice(plan: "monthly" | "yearly", lang: MessageLang) {

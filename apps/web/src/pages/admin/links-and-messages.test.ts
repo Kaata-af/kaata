@@ -35,8 +35,8 @@ test("every message can be written in each language without a leftover placehold
 test("payment reminders keep the plan, total and credit rates readable on separate lines", () => {
   for (const [lang, plan, amount, hawala, date] of [
     ["en", "1 year", "2,000.5\u00a0AFN", "M-Hawala", "1 Apr 2026"],
-    ["fa", "۱ سال", "\u2066۲٬۰۰۰٫۵\u2069\u00a0افغانی", "ام‌حواله", "۱۲ حمل ۱۴۰۵"],
-    ["ps", "۱ کال", "\u2066۲٬۰۰۰٫۵\u2069\u00a0افغانۍ", "ام‌حواله", "۱۲ وری ۱۴۰۵"],
+    ["fa", "۱ سال", "\u20662,000.5\u2069\u00a0افغانی", "ام‌حواله", "۱۲ حمل ۱۴۰۵"],
+    ["ps", "۱ کال", "\u20662,000.5\u2069\u00a0افغانۍ", "ام‌حواله", "۱۲ وری ۱۴۰۵"],
   ] as const) {
     const facts = { plan: "web_pro_yearly", amount_minor: 200050, day: "2026-03-31T19:30:00Z" };
     for (const kind of ["invoice", "checkout"] as const) {
@@ -51,8 +51,8 @@ test("payment reminders keep the plan, total and credit rates readable on separa
       assert.ok(noPlan.split("\n")[2].endsWith(": " + amount));
       if (kind === "checkout") {
         assert.ok(text.includes(hawala));
-        assert.match(text, /220|۲۲۰/);
-        assert.match(text, /2,200|۲٬۲۰۰/);
+        assert.match(text, /220/);
+        assert.match(text, /2,200/);
       }
     }
     assert.equal(fillMessage("{day}", facts, lang), date);

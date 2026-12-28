@@ -19,7 +19,7 @@ import {
   type BillingOperation,
 } from "./admin-pro-invoices";
 import { AdminTokenContext, AuthError } from "./api";
-import { billingDateLabel, goldSlip } from "./gold-slip";
+import { billingDateLabel, goldSlip, SLIP_TONES } from "./gold-slip";
 import { messageAmount, messageDay } from "./messages";
 
 const ACCOUNT = "00000000-0000-4000-8000-000000000001";
@@ -518,7 +518,8 @@ test("invoice previews distinguish an unpaid amount, a paid amount, and a void i
   assert.match(unpaidHTML, /<header dir="ltr"><strong lang="en">/);
   assert.doesNotMatch(unpaidHTML, /Access through|Gold active until|Set after payment/);
   assert.ok(unpaidHTML.includes(`aria-label="Invoice ${INVOICE_CODE}"`));
-  assert.match(unpaidHTML, /Unpaid/);
+  assert.match(unpaidHTML, /Not paid yet/);
+  assert.ok(unpaidHTML.includes("--slip-mark:" + SLIP_TONES.unpaid.mark));
   assert.match(unpaidHTML, /Amount due\s*<strong>200 AFN/);
   assert.doesNotMatch(unpaidHTML, /<dt>(Issued|Activated on)<\/dt>/);
   assert.match(unpaidHTML, /<dt>Due date<\/dt><dd>Nov 14, 2026/);
@@ -530,13 +531,15 @@ test("invoice previews distinguish an unpaid amount, a paid amount, and a void i
   assert.match(paidHTML, /Amount paid\s*<strong>200 AFN/);
   assert.match(paidHTML, /<dt>Access through<\/dt><dd>Dec 11, 2026<\/dd>/);
   assert.match(paidHTML, /<dt>Payment date<\/dt><dd>Nov 10, 2026/);
-  assert.doesNotMatch(paidHTML, /Amount due/);
+  assert.doesNotMatch(paidHTML, /Amount due|Due date|Nov 14, 2026/);
+  assert.ok(paidHTML.includes("--slip-mark:" + SLIP_TONES.paid.mark));
 
   const voidHTML = preview({ kind: "invoice", invoice: voided });
-  assert.match(voidHTML, />Void</);
+  assert.match(voidHTML, />Cancelled</);
+  assert.ok(voidHTML.includes("--slip-mark:" + SLIP_TONES.void.mark));
   assert.match(voidHTML, /Amount due\s*<strong>0 AFN/);
-  assert.match(voidHTML, /<dt>Voided on<\/dt><dd>Nov 10, 2026/);
-  assert.doesNotMatch(voidHTML, /Amount paid|Access through/);
+  assert.match(voidHTML, /<dt>Cancelled on<\/dt><dd>Nov 10, 2026/);
+  assert.doesNotMatch(voidHTML, /Amount paid|Access through|Due date/);
 });
 
 test("receipt previews show evidence of money received without an amount due", () => {
@@ -545,7 +548,7 @@ test("receipt previews show evidence of money received without an amount due", (
   assert.match(html, /Kaata Gold payment receipt/);
   assert.ok(html.includes(`aria-label="Receipt ${RECEIPT_CODE}"`));
   assert.match(html, /<dt>Payment method<\/dt><dd>Cash/);
-  assert.match(html, /<dt>Payment reference<\/dt><dd><bdi>CASH-1042/);
+  assert.match(html, /<dt>Payment reference<\/dt><dd><bdi dir="ltr">CASH-1042/);
   assert.match(html, /Amount paid\s*<strong>200 AFN/);
   assert.match(html, /<dt>Access through<\/dt><dd>Dec 11, 2026<\/dd>/);
   assert.doesNotMatch(html, /Amount due|Due date/);
@@ -606,14 +609,18 @@ test("an open invoice shows existing Gold access separately from the money still
       onClose={() => {}}
     />,
   );
-  assert.match(html, />Unpaid</);
+  assert.match(html, />Not paid yet</);
   assert.match(html, /Amount due\s*<strong>200 AFN/);
   assert.match(html, /<dt>Gold active until<\/dt><dd>Jan 1, 2099<\/dd>/);
   assert.match(html, /<dt>Due date<\/dt><dd>Nov 14, 2026<\/dd>/);
   assert.match(html, /Gold active until: 1 Jan 2099 ✅/);
   const paper = html.match(/<article\b[\s\S]*?<\/article>/)?.[0];
   assert.ok(paper);
-  assert.doesNotMatch(paper, /Sample Recipient|\+93700000001|HesabPay|Atoma Pay/);
+  // The picture is forwarded without its message, so it says how to pay too.
+  assert.match(paper, /How to pay/);
+  assert.match(paper, /HesabPay, Atoma Pay or Etisalat M-Hawala/);
+  assert.match(paper, /<dt>Send to<\/dt><dd><bdi dir="ltr">\+93700000001/);
+  assert.match(paper, /<dt>Recipient<\/dt><dd>Sample Recipient/);
   assert.match(html, /Send to: \+93700000001\nRecipient: Sample Recipient/);
   assert.doesNotMatch(html, /Set after payment|Amount paid|Payment received/);
 });
@@ -642,11 +649,12 @@ test("unpaid WhatsApp drafts include the plan, amount, deadline and how to pay w
     assert.ok(slip.message.includes(method));
     assert.ok(slip.message.includes(otherMethod));
     assert.ok(slip.message.includes(hawala));
+    assert.match(slip.total, /^2,000 /);
     // Phone credit has its own price, for a year and for a month.
     const annualCredit = {
       en: "2,200\u00a0AFN",
-      fa: "\u2066۲٬۲۰۰\u2069\u00a0افغانی",
-      ps: "\u2066۲٬۲۰۰\u2069\u00a0افغانۍ",
+      fa: "\u20662,200\u2069\u00a0افغانی",
+      ps: "\u20662,200\u2069\u00a0افغانۍ",
     }[lang];
     assert.ok(lines.some((line) => line.endsWith(": " + annualCredit)));
     const monthly = goldSlip({ kind: "invoice", invoice: open }, lang, { recipient, now });
@@ -657,9 +665,13 @@ test("unpaid WhatsApp drafts include the plan, amount, deadline and how to pay w
     const numberAt = lines.findIndex((line) => line.endsWith(": " + phone));
     assert.ok(numberAt > 0);
     assert.ok(lines[numberAt + 1].endsWith(": " + recipient.name));
-    // The wallet changes only the WhatsApp draft, never the invoice sent as a file.
+    // Without a wallet the sheet leaves "how to pay" out and the message asks for a reply.
     const withoutRecipient = goldSlip(data, lang, { currentAccessUntil, now });
-    assert.deepEqual({ ...slip, message: withoutRecipient.message }, withoutRecipient);
+    const { pay, ...sheet } = slip;
+    assert.deepEqual(pay?.rows.map((row) => row.value), [recipient.phone, recipient.name]);
+    assert.deepEqual({ ...sheet, message: withoutRecipient.message }, withoutRecipient);
+    // The sheet has the ordinary price only. Phone credit costs more.
+    assert.ok(!JSON.stringify(pay).includes("2,200"));
     assert.ok(!withoutRecipient.message.includes(annualCredit));
     assert.ok(!withoutRecipient.message.includes(recipient.phone));
     assert.doesNotMatch(slip.message, /https?:/);

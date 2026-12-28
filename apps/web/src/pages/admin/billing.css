@@ -468,7 +468,7 @@
   }
   .kb-due .kb-unpaid-label {
     display: block;
-    color: var(--muted);
+    color: #92400e;
   }
   .kb-open-invoices {
     padding: 8px 0 0;

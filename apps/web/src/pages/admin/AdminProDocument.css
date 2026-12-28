@@ -145,19 +145,20 @@
   text-underline-offset: 3px;
 }
 
-/* Selectable paper for print and browsers without PNG export. */
+/* Selectable paper for print and browsers without PNG export. The colors come
+   from SLIP_TONES in gold-slip.ts. */
 .kaata-pro-document {
   padding: 6%;
   color: #171717;
   background: white;
-  border-top: 5px solid #171717;
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
 }
 
-.kaata-pro-document :is(header, header strong, footer),
-.kaata-pro-document dl > div:not(:first-child) {
+.kaata-pro-document :is(header, header strong, dl > div, footer p) {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -165,87 +166,121 @@
 }
 
 .kaata-pro-document header strong {
-  font-size: 1.375rem;
+  font-size: 1.25rem;
   letter-spacing: -0.05em;
 }
 
 .kaata-pro-document-state {
-  background: #f2f2f2;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.25rem 0.75rem;
+  color: var(--slip-text);
+  background: var(--slip-surface);
+  border: 1px solid var(--slip-border);
   border-radius: 2rem;
-  padding: 0.25rem 0.7rem;
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   font-weight: 600;
 }
 
+.kaata-pro-document-state::before {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--slip-mark);
+}
+
 .kaata-pro-document h2 {
-  margin: 1.25rem 0 0.25rem;
-  font-size: 1.375rem;
-  font-weight: 600;
-  line-height: 1.35;
+  margin: 1.5rem 0 0.125rem;
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.4;
 }
 
 .kaata-pro-document[dir="ltr"] h2 {
   letter-spacing: -0.03em;
 }
 
-.kaata-pro-document-number {
-  font-family: "JetBrains Mono", monospace;
-  font-size: 0.8125rem;
+.kaata-pro-document-customer {
+  font-size: 1.125rem;
+  font-weight: 500;
+}
+
+.kaata-pro-document-email {
+  font-size: 0.875rem;
   color: #525252;
 }
 
 .kaata-pro-document-total {
-  margin: 1.125rem 0 0.75rem;
+  margin: 1.25rem 0 0.5rem;
   padding: 0.95rem 1.125rem;
-  border-radius: 0.7rem;
-  background: repeating-radial-gradient(
-    ellipse 13rem 10rem at 100% 145%,
-    #191919 0 5px,
-    #363636 6px,
-    #191919 7px
-  );
-  color: white;
-  print-color-adjust: exact;
-  -webkit-print-color-adjust: exact;
+  color: var(--slip-text);
+  background: var(--slip-surface);
+  border: 1px solid var(--slip-border);
+  border-radius: 0.8rem;
 }
 
 .kaata-pro-document-total strong {
   display: block;
-  font-size: 2rem;
-  line-height: 1.3;
+  color: #171717;
+  font-size: 2.5rem;
+  line-height: 1.35;
 }
 
-.kaata-pro-document dl > div {
-  padding: 0.725rem 0;
-  border-bottom: 1px solid #e5e5e5;
+.kaata-pro-document > dl > div {
+  padding: 0.75rem 0;
+  border-bottom: 1px solid #ececec;
 }
 
-.kaata-pro-document dl > div:last-child {
-  border-bottom: 1px dashed #bcbcbc;
+.kaata-pro-document > dl > div:last-child {
+  border-bottom: none;
 }
 
-.kaata-pro-document dl > div:first-child dd:first-of-type {
-  font-size: 1.125rem;
-  font-weight: 600;
-}
-
-.kaata-pro-document dl > div:not(:first-child) dd {
+.kaata-pro-document dd {
   text-align: end;
   font-weight: 600;
   max-width: 62%;
 }
 
-.kaata-pro-document :is(dt, footer, dd + dd) {
+.kaata-pro-document :is(dt, footer, .kaata-pro-document-pay p) {
   color: #525252;
-  font-weight: 400;
+}
+
+.kaata-pro-document-pay {
+  margin-top: 0.5rem;
+  padding: 0.875rem 1.125rem;
+  background: #f7f7f7;
+  border-radius: 0.8rem;
+  break-inside: avoid;
+}
+
+.kaata-pro-document-pay h3 {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.kaata-pro-document-pay dl {
+  margin-top: 0.5rem;
+}
+
+.kaata-pro-document-pay dl > div {
+  padding: 0.25rem 0;
 }
 
 .kaata-pro-document footer {
   margin-top: 1.25rem;
+  padding-top: 0.875rem;
+  border-top: 1px solid #ececec;
   font-size: 0.8125rem;
+  line-height: 1.8;
 }
 
-.kaata-pro-document footer bdi:first-child {
+.kaata-pro-document footer p:not(:last-child) bdi {
+  font-family: "JetBrains Mono", monospace;
+}
+
+.kaata-pro-document footer p:last-child bdi:first-child {
   font-weight: 700;
   color: #171717;
 }

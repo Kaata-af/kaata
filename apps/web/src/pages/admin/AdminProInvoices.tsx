@@ -22,7 +22,13 @@ import {
 } from "./AdminPaymentFields";
 import { AdminProDocument } from "./AdminProDocument";
 import { CancelledPayments, CancelPayment, UnfinishedCheckouts } from "./AdminCancelPayment";
-import { billingAmount, billingDateLabel, billingMethod, billingPlan } from "./gold-slip";
+import {
+  billingAmount,
+  billingDateLabel,
+  billingMethod,
+  billingPlan,
+  SLIP_TONES,
+} from "./gold-slip";
 import { activationEnd, defaultActivation } from "./gold-activation";
 import { adminProKey, type AdminProStatus } from "./admin-pro";
 import {
@@ -100,8 +106,11 @@ function InvoiceInfo({ invoice }: { invoice: AdminInvoice }) {
         <p className="font-medium">
           {billingAmount(invoice.amount_minor)} · {billingPlan(invoice.plan_id)}
         </p>
-        <span className="inline-flex items-center gap-1 text-xs font-medium text-neutral-700">
-          <Status aria-hidden size={14} />
+        <span
+          className="inline-flex items-center gap-1 text-xs font-medium"
+          style={{ color: SLIP_TONES[invoice.status].text }}
+        >
+          <Status aria-hidden size={14} color={SLIP_TONES[invoice.status].mark} />
           {STATE_LABELS[invoice.status]}
         </span>
       </div>
