@@ -12,6 +12,7 @@ function fixture() {
   const memberReads: string[] = [];
   const syncReads: string[] = [];
   let count = 3;
+  let listedCount: number | null = null;
   let timestamp = Date.now();
   let membersReply = async () => ({ n: count });
   const db = {
@@ -33,6 +34,7 @@ function fixture() {
     {
       react: hooks.react,
       "react-native": { AppState: appState },
+      "./members-store": { listedMemberCount: () => listedCount },
       "./db-tx": {
         getDb: () => {
           dbCalls++;
@@ -75,6 +77,9 @@ function fixture() {
     syncReads,
     get dbCalls() {
       return dbCalls;
+    },
+    listed(next: number) {
+      listedCount = next;
     },
     setCount(next: number) {
       count = next;
@@ -184,6 +189,11 @@ async function main() {
   f.tick(15_000);
   await settleUI();
   assert.equal(f.render().count, 1, "the existing local-only single-member fallback is preserved");
+  f.setCount(3);
+  f.listed(2);
+  f.tick(15_000);
+  await settleUI();
+  assert.equal(f.render().count, 2, "Profile agrees with Members after a remote removal");
   f.hooks.unmount();
   assert.equal(f.timers.size, 0);
   assert.equal(f.listeners.size, 0);

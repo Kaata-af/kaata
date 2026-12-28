@@ -384,7 +384,8 @@ export default function VaultSettingsScreen() {
           currencySession.current = session;
           currencyLoadedVault.current = targetVaultId;
           // Members opens with its people already there.
-          if (targetVaultId === getActiveVaultIdSyncMaybe()) warmMembers(targetVaultId);
+          const roster = targetVaultId === getActiveVaultIdSyncMaybe()
+            ? warmMembers(targetVaultId) : undefined;
           setVault(row);
           // Keep an in-progress draft across a child-screen round trip
           // (Members, Invite): only sync the field to the row while clean.
@@ -410,7 +411,12 @@ export default function VaultSettingsScreen() {
           // settings shows "0 people" while the picker shows "1 member" and
           // the two surfaces disagree.
           const raw = count?.n ?? 0;
-          setMemberCount(raw === 0 ? 1 : raw);
+          if (cancelled || scopeVersion !== currencyScopeVersion.current) return;
+          setMemberCount(Math.max(1, raw));
+          void roster?.then((listed) => {
+            if (listed != null && !cancelled && scopeVersion === currencyScopeVersion.current)
+              setMemberCount(listed);
+          });
 
           // Removed-people row: active vault only (see state comment).
           const activeId = getActiveVaultIdSyncMaybe();

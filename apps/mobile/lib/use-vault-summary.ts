@@ -25,6 +25,7 @@
 import { useEffect, useState } from "react";
 import { AppState } from "react-native";
 import { getDb } from "./db-tx";
+import { listedMemberCount } from "./members-store";
 import { getSyncIndicator } from "./sync";
 import { t } from "./i18n";
 
@@ -101,7 +102,7 @@ export function useMembersCount(vaultId: string | null, enabled = true): number 
         const raw = row?.n ?? 0;
         // Empty mirror in Phase 2 means "no rows yet" — present that as a
         // single-member vault (the shopkeeper themself).
-        setCount(raw === 0 ? 1 : raw);
+        setCount(listedMemberCount(vaultId!) ?? Math.max(1, raw));
       } catch {
         // Transient read failure → leave the existing value in place. A
         // count of "1" if we never read once is the safest fallback (the

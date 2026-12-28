@@ -269,6 +269,21 @@ async function arriving() {
   let f = await open((g) => {
     g.state.server = [mine];
   });
+  assert.equal(person(f, PEER), undefined, "A manager removed this person on another phone");
+  assert.equal(people(f).length, 1, "Only the owner remains");
+  assert.equal(f.store.listedMemberCount("v"), 1);
+  assert.equal(f.store.listedMemberCount("other"), null);
+  const offline = await open((g) => {
+    g.state.server = [mine];
+    g.mirror("local:offline", "viewer", { name: "Local" });
+  });
+  offline.store.clearMembers();
+  await offline.store.loadMembers();
+  assert.ok(person(offline, "local:offline"), "A local person need not be listed");
+  assert.equal(person(offline, PEER), undefined, "Restarting offline keeps the removal");
+  offline.setSeat(PEER, { accepted_at: 123456789 });
+  await offline.store.loadMembers();
+  assert.ok(person(offline, PEER), "A new signed admission supersedes the old omission");
   const asked = f.count("listVaults");
   f.state.server = [mine, seen(FARID)];
   await f.every(POLL);

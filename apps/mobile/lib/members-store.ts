@@ -112,6 +112,8 @@ type UnsentRow = { event_type: string; target_id: string; name: string | null; s
 
 /** What the server said last, kept for the next cold start (members_seen:…). */
 type Seen = {
+  /** Absent from the owner's last listing, only for this particular admission. */
+  missing: Record<string, number>;
   access: Record<string, MemberAccess>;
   pictures: Record<string, string>;
   roleNames: Record<string, string>;
@@ -142,6 +144,7 @@ type Raw = {
 };
 
 const nothingSeen = (): Seen => ({
+  missing: {},
   access: {},
   pictures: {},
   roleNames: {},
@@ -185,6 +188,13 @@ export function peekMembers(): MembersSnapshot | null {
     snapshot.identity === membersIdentity()
     ? snapshot
     : null;
+}
+
+/** The same people as Members, while its confirmed list still belongs here. */
+export function listedMemberCount(vaultId: string): number | null {
+  const page = peekMembers();
+  return page?.vaultId === vaultId && page.checkedAt != null && page.myRole === "owner"
+    ? Math.max(1, page.people.length) : null;
 }
 
 export function clearMembers(): void {
@@ -233,7 +243,12 @@ function visibleEmail(email: string | null): string | null {
 }
 
 function build(now: Raw): MembersSnapshot {
-  const { rows, selfIds, seen } = now;
+  const { selfIds, seen } = now;
+  // A manager's removal may not have reached the signed mirror here.
+  // This is presentation only. Membership and authorization stay untouched.
+  const rows = now.myRole === "owner" && getSessionAccountIdSync() === now.accountId
+    ? now.rows.filter((row) => row.accepted_at !== seen.missing[row.account_id])
+    : now.rows;
   const excluded = new Set(now.excluded);
   const viewer = getSessionAccountIdSync();
   const removedMyself =
@@ -579,6 +594,16 @@ function seenFrom(roster: MemberRosterSnapshot, now: Raw): Seen {
     if (row.picture_url) next.pictures[row.account_id] = row.picture_url;
     if (row.custom_role_name) next.roleNames[row.account_id] = row.custom_role_name;
   }
+  if (now.myRole === "owner" && roster.members.some(
+    (member) => member.account_id === roster.viewerAccountId && member.role === "owner",
+  )) {
+    for (const row of now.rows) {
+      const id = row.account_id;
+      if (row.role !== "owner" && !isLocal(id) && row.accepted_at != null &&
+          !now.selfIds.includes(id) && !next.access[id])
+        next.missing[id] = row.accepted_at;
+    }
+  }
   if (roster.viewerAccess) next.access[roster.viewerAccountId] = roster.viewerAccess;
   const owners = roster.members.filter((row) => row.role === "owner");
   next.owner = owners.length === 1 ? owners[0].account_id : null;
@@ -656,7 +681,7 @@ export function membersFresh(within: number): boolean {
 }
 
 /** Kaata settings reads the people before the Members page is opened. */
-export async function warmMembers(vaultId: string): Promise<void> {
+export async function warmMembers(vaultId: string): Promise<number | undefined> {
   if (getActiveVaultIdSyncMaybe() !== vaultId || watchers > 0) return;
   try {
     // A sync that lands in the middle outdates the first read.
@@ -664,6 +689,7 @@ export async function warmMembers(vaultId: string): Promise<void> {
     const mine = peekMembers()?.myRole;
     if ((mine === "owner" || mine === "manager") && !membersFresh(60_000) && !watchers)
       await refreshMembers(vaultId, true);
+    return listedMemberCount(vaultId) ?? undefined;
   } catch (error) {
     if (__DEV__) console.warn("[members] warm-up failed", error);
   }
