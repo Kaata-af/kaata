@@ -162,22 +162,88 @@ async function recordedSteps() {
     await close();
   }
 
-  for (const [step, sql] of [
-    [11, damage[100]],
-    [74, "DROP INDEX idx_event_log_by_device_hlc"],
-    [74, "DROP TRIGGER event_log_state_machine_update"],
-  ] as const) {
-    const file = await atStep(step);
+  // A failed boot can populate both diagnostic tables. Where the captured
+  // delay left a sound prefix, remove one recorded index to force the rescue.
+  for (const [i, step] of delays.entries()) {
+    const delay = i * 10;
+    if (delay < 160) continue;
+    phone.dir = fs.mkdtempSync(path.join(root, "diagnostics-"));
+    const file = path.join(phone.dir, tx.DB_NAME);
+    fs.writeFileSync(file, snapshots.get(step)!);
+    const raw = new Database(file);
+    raw.exec(damage[delay] ?? "DROP INDEX idx_event_log_by_device_hlc");
+    raw.exec(`INSERT INTO mem_samples(at) VALUES(1);
+              INSERT INTO crash_outbox(kind,created_at) VALUES('boot',1),('boot',2)`);
+    raw.close();
+    await startApp(phone.dir);
+    assert.deepEqual(await shape(), expected, `diagnostic rows at delay ${delay}`);
+    const shared = await tx.getDb();
+    assert.equal(await shared.getFirstAsync("SELECT * FROM crash_outbox"), null);
+    assert.equal(await shared.getFirstAsync("SELECT * FROM mem_samples"), null);
+    await close();
+  }
+
+  const onePerson = `INSERT INTO users(id,display_name,is_local_self,created_at,updated_at)
+                     VALUES('person','Private name',0,1,1)`;
+  for (const [sql, message] of [
+    ["DROP INDEX idx_event_log_by_device_hlc", "014 idx_event_log_by_device_hlc"],
+    ["DROP TRIGGER event_log_state_machine_update", "014 event_log_state_machine_update"],
+    [damage[180], "022 event_log.push_attempts"],
+    [damage[240], "035 customer_groups"],
+  ]) {
+    const file = await atStep(74);
     const raw = new Database(file);
     raw.exec(sql);
-    raw.exec(`INSERT INTO users(id,display_name,is_local_self,created_at,updated_at)
-              VALUES('person','Test',0,1,1)`);
+    raw.exec(onePerson);
+    raw.exec("DELETE FROM app_meta WHERE key='install_id'");
+    raw.exec("INSERT INTO mem_samples(at) VALUES(9)");
+    const person = raw.prepare("SELECT * FROM users").all();
+    const schema = raw.prepare("SELECT name,sql FROM sqlite_master ORDER BY name").all();
     raw.close();
-    const before = fs.readFileSync(file);
-    await assert.rejects(startApp(phone.dir), /missing database objects/);
+    for (let boot = 0; boot < 2; boot++) {
+      await startApp(phone.dir);
+      const shared = await tx.getDb();
+      assert.deepEqual(await shared.getAllAsync("SELECT * FROM users"), person);
+      assert.deepEqual(await shared.getAllAsync("SELECT at FROM mem_samples"), [{ at: 9 }]);
+      assert.deepEqual(await shared.getAllAsync("SELECT name,sql FROM sqlite_master ORDER BY name"), schema);
+      assert.deepEqual(await shared.getAllAsync("SELECT stage,message FROM crash_outbox"),
+        [{ stage: "db_schema_gap", message }]);
+      await close();
+    }
+    // The report can already have been sent and pruned.
+    const sent = new Database(file);
+    sent.exec("DELETE FROM crash_outbox");
+    sent.close();
+    await startApp(phone.dir);
+    assert.equal(await (await tx.getDb()).getFirstAsync("SELECT * FROM crash_outbox"), null);
     await close();
-    assert.ok(before.equals(fs.readFileSync(file)), "one person vetoes every repair");
   }
+
+  // With no outbox, use the same anonymous endpoint as a failed start.
+  const noOutbox = new Database(await atStep(74));
+  noOutbox.exec("DROP TABLE crash_outbox");
+  noOutbox.exec(onePerson);
+  noOutbox.close();
+  const messages: string[] = [];
+  phone.server = (_method, endpoint, request) => {
+    if (endpoint === "/v1/crash-reports") messages.push(JSON.parse(String(request.body)).reports[0].message);
+    return {};
+  };
+  for (let boot = 0; boot < 2; boot++) {
+    await startApp(phone.dir);
+    await close();
+  }
+  assert.deepEqual(messages, ["017 crash_outbox"]);
+
+  // With a person present, let the original upgrade run. Its own failure
+  // still reaches the caller, including when the catalog detected the gap.
+  const partial = new Database(await atStep(11));
+  partial.exec(damage[100]);
+  partial.exec(onePerson);
+  partial.close();
+  await assert.rejects(startApp(phone.dir), /runMigration013 failed: .*no such table: revocation_list/);
+  assert.equal((await (await tx.getDb()).getFirstAsync("SELECT id FROM users")).id, "person");
+  await close();
 
   for (const sql of [
     "DROP INDEX idx_event_log_by_device_hlc",
@@ -238,6 +304,19 @@ async function failedMigration() {
   assert.ok(!JSON.stringify(report).includes("fixture refused stamp"));
   await shared.execAsync("DROP TRIGGER refuse");
   await db.initDb({ installId });
+  await close();
+
+  const previous = new Database(await atStep(73));
+  previous.exec(`CREATE TRIGGER refuse BEFORE INSERT ON schema_migrations
+    BEGIN SELECT RAISE(ABORT,'fixture refused upgrade'); END;`);
+  previous.close();
+  const upgradeId = await install.ensureInstallId();
+  const error = await db.initDb({ installId: upgradeId }).catch((err: unknown) => err);
+  assert.match(error.message, /^runMigration074 failed: .*fixture refused upgrade/);
+  await lib("crash-report").reportDatabaseStartFailure(upgradeId, error);
+  assert.equal(report.install_id, upgradeId);
+  assert.equal(report.reports[0].message, "Migration 074 failed");
+  assert.ok(!JSON.stringify(report).includes("fixture refused upgrade"));
   await close();
 }
 

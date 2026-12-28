@@ -67,6 +67,10 @@ async function historicalBoot() {
     scalar("SELECT max(CAST(substr(name,1,3) AS INTEGER)) FROM schema_migrations"),
     through,
   );
+  if (version.startsWith("3.")) {
+    const markers = database.prepare("SELECT name FROM schema_migrations").pluck().all();
+    assert.equal(await lib("db-schema").missingSchemaObject(await tx.getDb(), markers), undefined, version);
+  }
   if (version === "2.3.0") {
     await tx.primeActiveVaultId();
     await signIn(account, installId);

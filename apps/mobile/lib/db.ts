@@ -42,6 +42,7 @@ import {
 } from "./event-log";
 import { requestImmediateCheckIn } from "./checkin-trigger";
 import { assertLedgerReadable, checkedMigrations, MIGRATION_001, rebuildEmptyBootstrap } from "./db-health";
+import type { SchemaGap } from "./db-schema";
 import { deleteLocalBackups } from "./db-backup";
 import { resolveAccountIdCandidates } from "./effective-account";
 import { normalizePhone } from "./phone";
@@ -274,8 +275,12 @@ async function integrityCheckDue(db: SQLite.SQLiteDatabase): Promise<boolean> {
   return true;
 }
 
-export function initDb(opts: { installId?: string } = {}): Promise<void> {
-  return changeDatabaseSchema((db) => migrateDatabase(db, opts));
+export async function initDb(opts: { installId?: string } = {}): Promise<SchemaGap | undefined> {
+  let warning: SchemaGap | undefined;
+  await changeDatabaseSchema(async (db) => {
+    warning = await migrateDatabase(db, opts);
+  });
+  return warning;
 }
 
 // Every migration and helper must use this connection. Calling getDb() from
@@ -283,16 +288,26 @@ export function initDb(opts: { installId?: string } = {}): Promise<void> {
 async function migrateDatabase(db: SQLite.SQLiteDatabase, opts: { installId?: string }) {
   // A missing dependency can also surface in a migration before it appears
   // in the catalog contract. Attempt at most one rebuild per boot.
-  const applied = await checkedMigrations(db);
-  if (applied) {
-    try {
-      return await runMigrations(db, opts, applied);
-    } catch (error) {
-      if (!/no such (table|column|index|trigger):|has no column named /i.test(String(error))) throw error;
+  let warning: SchemaGap | undefined;
+  const check = () => checkedMigrations(db, (gap) => { warning = gap; });
+  let applied = await check();
+  if (!applied) {
+    if (await rebuildEmptyBootstrap(db)) {
+      await runMigrations(db, opts, new Set());
+      return;
     }
+    // A concurrent writer won the race between inspection and rebuild.
+    applied = await check();
+    if (!applied) throw new Error("Database changed during initialization");
   }
-  await rebuildEmptyBootstrap(db);
-  await runMigrations(db, opts, new Set());
+  try {
+    await runMigrations(db, opts, applied);
+    return warning;
+  } catch (error) {
+    if (warning || !/no such (table|column|index|trigger):|has no column named /i.test(String(error))) throw error;
+    if (!(await rebuildEmptyBootstrap(db))) throw error;
+    await runMigrations(db, opts, new Set());
+  }
 }
 
 async function runMigrations(db: SQLite.SQLiteDatabase, opts: { installId?: string }, applied: Set<string>) {
@@ -694,20 +709,28 @@ async function runMigrations(db: SQLite.SQLiteDatabase, opts: { installId?: stri
     });
   }
   if (!applied.has(MIGRATION_073)) {
-    await db.withTransactionAsync(async () => {
-      // Sizes live in the versioned JSON, including pending edits. This
-      // index distinguishes an enabled book without rewriting any history.
-      await db.execAsync(`CREATE INDEX IF NOT EXISTS book_inventory_sizes ON book_inventory(vault_id)
-        WHERE kind='product' AND json_type(confirmed,'$.sizes')='array'`);
-      await db.runAsync("INSERT INTO schema_migrations(name, applied_at) VALUES (?, ?)", MIGRATION_073, Date.now());
-    });
+    try {
+      await db.withTransactionAsync(async () => {
+        // Sizes live in the versioned JSON, including pending edits. This
+        // index distinguishes an enabled book without rewriting any history.
+        await db.execAsync(`CREATE INDEX IF NOT EXISTS book_inventory_sizes ON book_inventory(vault_id)
+          WHERE kind='product' AND json_type(confirmed,'$.sizes')='array'`);
+        await db.runAsync("INSERT INTO schema_migrations(name, applied_at) VALUES (?, ?)", MIGRATION_073, Date.now());
+      });
+    } catch (err) {
+      throw new Error("runMigration073 failed: " + String(err));
+    }
   }
   if (!applied.has(MIGRATION_074)) {
-    await db.withTransactionAsync(async () => {
-      if (!(await columnExists(db, "vault_settings", "customer_number_event_id")))
-        await db.execAsync("ALTER TABLE vault_settings ADD COLUMN customer_number_event_id TEXT");
-      await db.runAsync("INSERT INTO schema_migrations(name, applied_at) VALUES (?, ?)", MIGRATION_074, Date.now());
-    });
+    try {
+      await db.withTransactionAsync(async () => {
+        if (!(await columnExists(db, "vault_settings", "customer_number_event_id")))
+          await db.execAsync("ALTER TABLE vault_settings ADD COLUMN customer_number_event_id TEXT");
+        await db.runAsync("INSERT INTO schema_migrations(name, applied_at) VALUES (?, ?)", MIGRATION_074, Date.now());
+      });
+    } catch (err) {
+      throw new Error("runMigration074 failed: " + String(err));
+    }
   }
   const { finalizeDeletionGroups } = await import("./deletion-undo-state");
   await db.withTransactionAsync(async () => { await finalizeDeletionGroups(db, Date.now(), undefined, true); });

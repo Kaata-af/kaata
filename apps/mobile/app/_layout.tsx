@@ -474,8 +474,9 @@ function RootLayoutContent() {
       //    init_db failure; every OTHER stage falls through to the
       //    generic BootFailedPrompt with the captured stage tag.
       let dbOk = false;
+      let schemaGap;
       try {
-        await initDb({ installId: id });
+        schemaGap = await initDb({ installId: id });
         dbOk = true;
       } catch (err) {
         // Corruption is a DIFFERENT failure from "a migration threw": the
@@ -666,6 +667,12 @@ function RootLayoutContent() {
       // wraps this body — appReady flips true ONLY on the success path.
       if (aborted) return;
       setAppReady(true);
+      if (schemaGap) {
+        const gap = schemaGap;
+        void import("../lib/crash-report")
+          .then((cr) => cr.reportSchemaGap(id, gap))
+          .catch(() => {});
+      }
     })();
     return () => {
       aborted = true;

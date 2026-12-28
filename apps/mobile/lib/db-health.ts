@@ -23,24 +23,28 @@
 //     we set out to fix. So the boot path asks a narrower question: can the
 //     LEDGER be read? Only that answer is allowed to stop the app.
 import type { SQLiteDatabase } from "expo-sqlite";
+import type { SchemaGap } from "./db-schema";
 
 export const MIGRATION_001 = "001_v0_to_users_relationships";
 export class IncompleteSchemaError extends Error {}
 
 // A failed BEGIN on the old shared connection could roll back part of any
 // migration and leave its stamp. Inspect the catalog before any boot writes.
-// Return the exact marker set for this migration run, or null for an empty
-// interrupted bootstrap. A database with any data must never enter recovery.
-export async function checkedMigrations(db: SQLiteDatabase): Promise<Set<string> | null> {
+// The catalog is advisory except when an essential ledger table is gone.
+// Return null only after proving the file contains no work.
+export async function checkedMigrations(db: SQLiteDatabase, warn?: (gap: SchemaGap) => void): Promise<Set<string> | null> {
   if (!(await db.getFirstAsync("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'")))
     return new Set();
   const rows = await db.getAllAsync<{ name: string }>("SELECT name FROM schema_migrations");
   const applied = new Set(rows.map((row) => row.name));
   if (!applied.has(MIGRATION_001)) return applied;
   const { missingSchemaObject } = require("./db-schema") as typeof import("./db-schema");
-  if (!(await missingSchemaObject(db, [...applied]))) return applied;
-  await emptyBootstrapTables(db);
-  return null;
+  const gap = await missingSchemaObject(db, [...applied]).catch(() => undefined);
+  if (!gap) return applied;
+  if (await emptyBootstrapTables(db).catch(() => null)) return null;
+  if (gap.coreTable) throw new IncompleteSchemaError("Recorded migration is missing database objects");
+  warn?.(gap);
+  return applied;
 }
 
 const quoted = (name: string) => '"' + name.replace(/"/g, '""') + '"';
@@ -50,11 +54,12 @@ async function emptyBootstrapTables(db: SQLiteDatabase) {
     `SELECT name FROM sqlite_master WHERE type='table' AND substr(name,1,7)<>'sqlite_'
       AND name NOT IN ('app_meta','schema_migrations')`,
   );
-  // Even one row in a table unknown to this version vetoes the repair. On a
-  // blank phone 007 creates no vault, 006 no events and 018 writes only metadata.
+  // Failed boots can themselves leave crash notes and memory samples.
+  // Drop those tables too on rebuild, but never let a single row in any
+  // other table (including one unknown to this version) pass this check.
   for (const { name } of tables) {
-    if (await db.getFirstAsync(`SELECT 1 FROM ${quoted(name)} LIMIT 1`))
-      throw new IncompleteSchemaError("Recorded migration is missing database objects");
+    if (name === "crash_outbox" || name === "mem_samples") continue;
+    if (await db.getFirstAsync(`SELECT 1 FROM ${quoted(name)} LIMIT 1`)) return null;
   }
   return tables;
 }
@@ -64,18 +69,22 @@ async function emptyBootstrapTables(db: SQLiteDatabase) {
 export async function rebuildEmptyBootstrap(db: SQLiteDatabase) {
   // SQLite checks foreign keys even for DROP on an empty child whose
   // parent is already missing. This connection is private to the rebuild.
+  let rebuilt = false;
   await db.execAsync("PRAGMA foreign_keys=OFF");
   try {
     await db.withTransactionAsync(async () => {
       const tables = await emptyBootstrapTables(db);
+      if (!tables) return;
       if ((await runQuickCheck(db)) !== "ok")
         throw new IncompleteSchemaError("Database integrity check failed before rebuild");
       for (const { name } of tables) await db.execAsync(`DROP TABLE ${quoted(name)}`);
       await db.execAsync("DROP TABLE IF EXISTS schema_migrations");
+      rebuilt = true;
     });
   } finally {
     await db.execAsync("PRAGMA foreign_keys=ON");
   }
+  return rebuilt;
 }
 
 /** Thrown when the database is damaged badly enough that the ledger can't be

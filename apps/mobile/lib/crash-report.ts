@@ -28,7 +28,8 @@
 import * as Application from "expo-application";
 import { Platform } from "react-native";
 
-import { getDb } from "./db-tx";
+import { getDb, withIsolatedLedgerWrite, type SQLiteTx } from "./db-tx";
+import type { SchemaGap } from "./db-schema";
 import { getAppMeta, setAppMeta } from "./db";
 import { getBackendUrl } from "./api";
 import { getSessionJWT } from "./auth";
@@ -47,10 +48,18 @@ const FLUSH_TIMEOUT_MS = 5_000;
 // stay untouched. Send only a fixed reason and an optional migration number.
 export async function reportDatabaseStartFailure(installId: string | null, error: unknown) {
   if (!installId) return;
+  const step = error instanceof Error && /^runMigration(\d{3}) failed/.exec(error.message);
+  await postBootReport(installId, {
+    stage: "init_db",
+    name: "DatabaseInitializationError",
+    message: step ? `Migration ${step[1]} failed` : "Database initialization failed",
+  });
+}
+
+async function postBootReport(installId: string, report: { stage: string; name: string; message: string }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FLUSH_TIMEOUT_MS);
   try {
-    const step = error instanceof Error && /^runMigration(\d{3}) failed/.exec(error.message);
     await fetch(`${await getBackendUrl()}/v1/crash-reports`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -61,9 +70,7 @@ export async function reportDatabaseStartFailure(installId: string | null, error
         platform: Platform.OS,
         reports: [{
           kind: "boot",
-          stage: "init_db",
-          name: "DatabaseInitializationError",
-          message: step ? `Migration ${step[1]} failed` : "Database initialization failed",
+          ...report,
           created_at_unix_ms: Date.now(),
         }],
       }),
@@ -100,28 +107,64 @@ type QueueArgs = {
 export async function queueCrashReport(args: QueueArgs): Promise<void> {
   try {
     const db = await getDb();
-    const msg = (args.message ?? "").slice(0, MESSAGE_CAP);
-    await db.runAsync(
-      `INSERT INTO crash_outbox (kind, stage, name, message, rss_kb, aux_kb, app_version, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      args.kind,
-      args.stage ?? null,
-      args.name ?? null,
-      msg,
-      args.rssKb ?? null,
-      args.auxKb ?? null,
-      APP_VERSION,
-      args.createdAtMs ?? Date.now(),
-    );
-    // Drop the oldest rows beyond the cap so a device that can never flush
-    // doesn't accumulate outbox rows forever. rowid is monotonic with insertion.
-    await db.runAsync(
-      `DELETE FROM crash_outbox
-        WHERE rowid NOT IN (SELECT rowid FROM crash_outbox ORDER BY rowid DESC LIMIT ?)`,
-      OUTBOX_CAP,
-    );
+    await appendCrashReport(db, args);
   } catch {
     /* swallow — diagnostics are best-effort */
+  }
+}
+
+async function appendCrashReport(db: SQLiteTx, args: QueueArgs) {
+  const msg = (args.message ?? "").slice(0, MESSAGE_CAP);
+  await db.runAsync(
+    `INSERT INTO crash_outbox (kind, stage, name, message, rss_kb, aux_kb, app_version, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    args.kind,
+    args.stage ?? null,
+    args.name ?? null,
+    msg,
+    args.rssKb ?? null,
+    args.auxKb ?? null,
+    APP_VERSION,
+    args.createdAtMs ?? Date.now(),
+  );
+  // Drop the oldest rows beyond the cap so a device that can never flush
+  // doesn't accumulate outbox rows forever. rowid is monotonic with insertion.
+  await db.runAsync(
+    `DELETE FROM crash_outbox
+      WHERE rowid NOT IN (SELECT rowid FROM crash_outbox ORDER BY rowid DESC LIMIT ?)`,
+    OUTBOX_CAP,
+  );
+}
+
+// Called only after a successful boot. The marker survives outbox pruning
+// and is committed together with the report, including across concurrent boots.
+export async function reportSchemaGap(installId: string, gap: SchemaGap) {
+  const report = {
+    stage: "db_schema_gap",
+    name: "MissingSchemaObject",
+    message: `${String(gap.step).padStart(3, "0")} ${gap.object}`,
+  };
+  try {
+    const { applyEventMutex } = await import("./projection");
+    let direct = false;
+    await applyEventMutex.runExclusive(() => withIsolatedLedgerWrite(async (db) => {
+      const claim = await db.runAsync(
+        `INSERT OR IGNORE INTO app_meta(key,value)
+         SELECT ?, '1' WHERE EXISTS (SELECT 1 FROM app_meta WHERE key='install_id' AND value=?)`,
+        `schema_gap_report:${APP_VERSION}`, installId,
+      );
+      if (!claim.changes) return;
+      try {
+        await appendCrashReport(db, { kind: "boot", ...report });
+      } catch (error) {
+        // The missing object can be the outbox itself.
+        if (!/no such table: (main\.)?crash_outbox|table crash_outbox has no column named/i.test(String(error))) throw error;
+        direct = true;
+      }
+    }));
+    if (direct) await postBootReport(installId, report);
+  } catch {
+    // Diagnostics must never stop a working ledger from opening.
   }
 }
 

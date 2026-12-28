@@ -140,9 +140,11 @@ const required: [number, string, string][] = [
   [74, "vault_settings", "customer_number_event_id"],
 ];
 
+export type SchemaGap = { step: number; object: string; coreTable?: boolean };
+
 // One schema-only query. pragma_table_info reads SQLite's catalog, never
 // user rows. A version gap is legitimate, so check each exact recorded step.
-export async function missingSchemaObject(db: SQLiteDatabase, markers: string[]) {
+export async function missingSchemaObject(db: SQLiteDatabase, markers: string[]): Promise<SchemaGap | undefined> {
   const applied = new Set(markers.map((name) => Number(name.slice(0, 3))));
   const rows = await db.getAllAsync<{ type: string; name: string; columns: string | null }>(
     `SELECT type, name, CASE WHEN type='table'
@@ -155,12 +157,27 @@ export async function missingSchemaObject(db: SQLiteDatabase, markers: string[])
     if (row.type === "table") objects.set(row.name, new Set(row.columns?.split(" ")));
     else objects.get(row.type)!.add(row.name);
   }
-  for (const [step, kind, names] of required) {
-    if (!applied.has(step) || (step === 23 && applied.has(26))) continue; // 026 retires shared_links.
-    const actual = objects.get(kind);
-    if (!actual || names.split(" ").some((name) => !actual.has(name))) return true;
+  // A missing table also removes its indexes. Check the four essential
+  // tables first so an index can never mask the failure to open the ledger.
+  for (const name of ["users", "shop_profile", "relationships", "entries"]) {
+    if (!objects.has(name)) return { step: 1, object: name, coreTable: true };
+  }
+  // Report only constants from the migration contract, never contents or
+  // identifiers discovered in a file from another version. Prefer the lost
+  // table over the indexes that disappeared with it.
+  const active = required.filter(([step]) => applied.has(step) && !(step === 23 && applied.has(26)));
+  for (const [step, kind] of active) {
+    if (!objects.has(kind)) return { step, object: kind };
+  }
+  for (const [step, kind, names] of active) {
+    const actual = objects.get(kind)!;
+    const missing = names.split(" ").find((name) => !actual.has(name));
+    if (missing) return { step, object: kind === "index" || kind === "trigger" ? missing : `${kind}.${missing}` };
   }
   // The vault rewrite replaces the old single shop profile key.
-  return applied.has(1) && !applied.has(7) &&
-    (!objects.get("shop_profile")?.has("id") || !objects.get("shop_profile")?.has("user_id"));
+  if (applied.has(1) && !applied.has(7)) {
+    for (const name of ["id", "user_id"]) {
+      if (!objects.get("shop_profile")?.has(name)) return { step: 1, object: `shop_profile.${name}` };
+    }
+  }
 }

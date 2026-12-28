@@ -168,6 +168,7 @@ const native: Record<string, any> = {
     backupDatabaseAsync: ({ sourceDatabase, destDatabase }: any) =>
       destDatabase.replaceWith(sourceDatabase),
   }),
+  "expo-application": partly({ nativeApplicationVersion: "0.0.0" }),
   "expo-file-system": partly({ File: PhoneFile }),
   "expo-secure-store": partly({
     getItemAsync: async (key: string) => (await tick(), keychain.read()[key] ?? null),
@@ -242,7 +243,7 @@ export async function startApp(dir: string) {
   const restored = await lib("personal-backup-db").finishPendingPersonalBackupRestore();
   const installId = await lib("install-id").ensureInstallId();
   tx.setInstallIdCache(installId);
-  await db.initDb({ installId });
+  const schemaGap = await db.initDb({ installId });
   await tx.primeActiveVaultId();
   await db.healActiveVaultId();
   await tx.primeActiveVaultId();
@@ -250,6 +251,7 @@ export async function startApp(dir: string) {
   tx.setLocalSelfUserIdCache((await db.getLocalSelf())?.user_id ?? null);
   await lib("mesh/device-key").ensureDeviceKey({ interactive: true });
   await lib("projection/sweep").sweepAllQuarantinedVaults();
+  if (schemaGap) await lib("crash-report").reportSchemaGap(installId, schemaGap);
   return { restored, installId };
 }
 
