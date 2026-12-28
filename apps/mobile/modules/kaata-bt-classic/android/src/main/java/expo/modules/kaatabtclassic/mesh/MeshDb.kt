@@ -50,6 +50,13 @@ class MeshDb private constructor(private val db: SQLiteDatabase) {
     }
   }
 
+  /** Peer frontiers cannot prove a matching switch snapshot. */
+  fun requirePeerBook(vaultId: String) {
+    db.rawQuery("SELECT 1 FROM app_meta WHERE key=?", arrayOf("rial_version:" + vaultId)).use {
+      if (it.moveToFirst()) throw MeshHandshake.HandshakeError("Sync this converted book through the server")
+    }
+  }
+
   /** Whole-book gate, independent of relay frontiers and already-sent events.
    * Parse JSON here because older Android system SQLite lacks JSON functions. */
   fun usesEntryCurrencyEdits(vaultId: String): Boolean {

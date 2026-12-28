@@ -1,5 +1,6 @@
 import { randomUUID } from "expo-crypto";
 import { getBackendUrl } from "./api";
+import { currencyRequestHeaders } from "./currency-sync";
 import {
   applyForCurrentSession,
   captureCurrentSession,
@@ -191,6 +192,7 @@ async function run(
       response = await fetch(base + path, {
         method: action ? "POST" : "GET",
         headers: {
+          ...(await currencyRequestHeaders(await getDb(), vault)),
           Authorization: "Bearer " + session.jwt,
           "Content-Type": "application/json",
           "Cache-Control": "no-store",

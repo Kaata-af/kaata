@@ -16,6 +16,7 @@ import {
   type SessionSnapshot,
 } from "./auth";
 import { getAppMeta, setAppMeta } from "./db";
+import { currencyRequestHeaders } from "./currency-sync";
 import {
   getActiveVaultIdSyncMaybe,
   getAppMetaInTx,
@@ -86,12 +87,15 @@ async function httpThrowing(
     return await Promise.race([
       timeout,
       (async () => {
+        const book = /^\/v1\/vaults\/([\da-f-]{36})(?:\/|\?|$)/i.exec(path)?.[1];
+        const bookHeaders = book ? await currencyRequestHeaders(await getDb(), book) : {};
         const res = await fetch(`${baseUrl}${path}`, {
           method,
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${jwt}`,
-            ...(path === "/v1/vaults" && { "X-Kaata-Inventory-Units": "1" }),
+            ...bookHeaders,
+            ...(path === "/v1/vaults" && { "X-Kaata-Inventory-Units": "1", "X-Kaata-Rial-Toman": "1" }),
           },
           body: body == null ? undefined : JSON.stringify(body),
           signal: controller.signal,

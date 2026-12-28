@@ -31,6 +31,7 @@ object MeshAntiEntropy {
     peerEntryCurrencyEdits: Boolean = false,
     peerBalanceExchanges: Boolean = false,
   ): Result {
+    db.requirePeerBook(vaultId)
     requireCurrencyCompatible(peerEntryCurrencyEdits) { db.usesEntryCurrencyEdits(vaultId) }
     requireBalanceCompatible(peerBalanceExchanges) { db.usesBalanceExchanges(vaultId) }
     // --- vector exchange ---
@@ -114,6 +115,7 @@ object MeshAntiEntropy {
       if (sentBatches >= MAX_BATCHES_SENT || receivedBatches >= MAX_BATCHES_RECEIVED) {
         throw MeshCrypto.MeshCryptoError("anti-entropy exceeded batch budget")
       }
+      db.requirePeerBook(vaultId)
       requireCurrencyCompatible(peerEntryCurrencyEdits) { db.usesEntryCurrencyEdits(vaultId) }
       requireBalanceCompatible(peerBalanceExchanges) { db.usesBalanceExchanges(vaultId) }
 
@@ -148,6 +150,7 @@ object MeshAntiEntropy {
       if (outBatch.isNotEmpty()) sentBatches++
 
       val inEvents = inMsg.optJSONArray("events")
+      db.requirePeerBook(vaultId)
       requireCurrencyCompatible(peerEntryCurrencyEdits) { db.usesEntryCurrencyEdits(vaultId) }
       requireBalanceCompatible(peerBalanceExchanges) { db.usesBalanceExchanges(vaultId) }
       if (inEvents != null) {

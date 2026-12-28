@@ -1,4 +1,5 @@
 import { getBackendUrl } from "./api";
+import { currencyRequestHeaders } from "./currency-sync";
 import { applyForCurrentSession, captureCurrentSession, type SessionSnapshot } from "./auth";
 import { emitCreditPoliciesChanged } from "./credit-policy-events";
 import { getDb } from "./db-tx";
@@ -56,6 +57,7 @@ async function request(
     const response = await fetch(`${base}${path}`, {
       method: value === undefined ? "GET" : "PUT",
       headers: {
+        ...(await currencyRequestHeaders(await getDb(), path.split("/")[3])),
         Authorization: `Bearer ${session.jwt}`,
         ...(value === undefined ? {} : { "Content-Type": "application/json" }),
       },

@@ -33,6 +33,7 @@ import {
   type SQLiteTx,
 } from "./db-tx";
 import type { LedgerEvent } from "./events";
+import { beginRialSeed, finishRialSeed, type RialSnapshot } from "./rial-restore";
 import { compareHLC, deserializeHLC, serializeHLC, type HLC } from "./hlc";
 import { serializeFieldHLCs, type FieldHLCMap } from "./projection/field-hlc";
 import { restoredEntryDateHLCs } from "./entry-date";
@@ -61,6 +62,7 @@ const PAYLOAD_SCHEMA = 1;
 // the server returns them so the client lands on the up-to-date projection
 // without a follow-up pull round-trip.
 export type Snapshot = {
+  rial?: RialSnapshot;
   credit_limits?: import("./credit-policy").CreditPolicy[];
   credit_alerts?: import("./credit-alert-policy").CreditAlertPolicy[];
   credit_limit_notifications?: import("./credit-limit-notification-policy").CreditLimitNotificationPolicy[];
@@ -500,9 +502,14 @@ async function seedSnapshot(snapshot: Snapshot, opts: RestoreOptions): Promise<b
     `SELECT 1 AS n FROM event_log WHERE vault_id = ? AND applied_at IS NOT NULL LIMIT 1`,
     snapshot.vault.id,
   );
-  const alreadyPopulated = populatedRow != null;
+  let alreadyPopulated = populatedRow != null;
 
   await db.withTransactionAsync(async () => {
+    // Only an advancing, committed switch supersedes a populated projection.
+    // A repeat restore must not replace newer local work at the same version.
+    const switching = await beginRialSeed(db, snapshot);
+    if (switching) alreadyPopulated = false;
+    else if (snapshot.rial) alreadyPopulated = true;
     // A restored projection establishes a quiet notification baseline. Durable
     // latches from this installation's earlier ledger cannot replay crossings.
     await clearCreditAlertRestoreLatches(db);
@@ -528,7 +535,11 @@ async function seedSnapshot(snapshot: Snapshot, opts: RestoreOptions): Promise<b
          (id, name, currency, legacy_currency, default_entry_currency, created_at, updated_at, archived_at,
           is_default, account_id, registered_with_server_at,
           vault_epoch, hlc_logical, hlc_wall_ms, vault_trust_anchor_pubkey)
-       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, 0, 0, 0, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, 0, 0, 0, ?)
+       ${switching ? `ON CONFLICT(id) DO UPDATE SET currency=excluded.currency,
+         default_entry_currency=excluded.default_entry_currency,
+         vault_trust_anchor_pubkey=excluded.vault_trust_anchor_pubkey,
+         registered_with_server_at=excluded.registered_with_server_at` : ""}`,
         v.id,
         v.name,
         v.currency,
@@ -554,7 +565,10 @@ async function seedSnapshot(snapshot: Snapshot, opts: RestoreOptions): Promise<b
            id, phone_e164, display_name, is_local_self,
            google_sub, account_id,
            created_at, updated_at, archived_at, field_hlcs
-         ) VALUES (?, ?, ?, ?,  ?, ?,  ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?,  ?, ?,  ?, ?, ?, ?)
+         ${switching ? `ON CONFLICT(id) DO UPDATE SET display_name=excluded.display_name,
+           phone_e164=excluded.phone_e164, updated_at=excluded.updated_at, archived_at=excluded.archived_at,
+           field_hlcs=excluded.field_hlcs` : ""}`,
           u.id,
           u.phone_e164,
           u.display_name,
@@ -601,7 +615,10 @@ async function seedSnapshot(snapshot: Snapshot, opts: RestoreOptions): Promise<b
           `INSERT OR REPLACE INTO relationships (
            id, user_a_id, user_b_id, context, vault_id,
            created_at, updated_at, archived_at, field_hlcs, group_id, group_ids
-         ) VALUES (?, ?, ?, ?, ?,  ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?,  ?, ?, ?, ?, ?, ?)
+         ${switching ? `ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,
+           archived_at=excluded.archived_at, group_id=excluded.group_id, group_ids=excluded.group_ids,
+           field_hlcs=excluded.field_hlcs` : ""}`,
           r.id,
           r.user_a_id || localSelfId,
           r.user_b_id,
@@ -697,6 +714,7 @@ async function seedSnapshot(snapshot: Snapshot, opts: RestoreOptions): Promise<b
           );
         }
       }
+      if (switching) await finishRialSeed(db, snapshot);
     } // end else — snapshot projection seed (fresh recovery only; see B9 guard)
 
     // Policies are read live by the snapshot endpoint, independent of snapshot
@@ -763,6 +781,10 @@ async function seedSnapshot(snapshot: Snapshot, opts: RestoreOptions): Promise<b
     await setAppMetaInTx(db, "hlc_last", serializeHLC(mergedHlc));
   });
 
+  if (!alreadyPopulated && snapshot.rial) {
+    const { applyVaultCurrency } = await import("./currency");
+    await applyVaultCurrency(snapshot.vault.id, true);
+  }
   return alreadyPopulated;
 }
 
@@ -804,7 +826,12 @@ async function restoreFromSnapshotInner(
   const settlementEvents = (snapshot.settlement_events ?? []).map((ev) =>
     mapPulledWireToEvent(ev as unknown as PulledWireEvent, snapshot.vault.id),
   );
-  const enabledCurrencyEvents = (snapshot.enabled_currency_events ?? [])
+  // Keep signed history unchanged on the server. The projected settings
+  // already include every pre-switch event. Only apply newer settings.
+  const afterSeed = (e: LedgerEvent) => !snapshot.rial ||
+    ((e as unknown as PulledWireEvent).server_seq ?? 0) >
+      (alreadyPopulated ? snapshot.rial.version : snapshot.snapshot_server_seq);
+  const enabledCurrencyEvents = (snapshot.enabled_currency_events ?? []).filter(afterSeed)
     .map((ev) => mapPulledWireToEvent(ev as unknown as PulledWireEvent, snapshot.vault.id))
     .filter(
       (ev) => ev.event_type === "vault_setting_set" && ev.payload?.key === "enabled_currencies",
@@ -828,7 +855,7 @@ async function restoreFromSnapshotInner(
           ["en", "fa", "ps", "ask", "default"].includes(ev.payload.value))
       );
     });
-  const personCurrencyEvents = (snapshot.person_currency_events ?? [])
+  const personCurrencyEvents = (snapshot.person_currency_events ?? []).filter(afterSeed)
     .map((ev) => mapPulledWireToEvent(ev as unknown as PulledWireEvent, snapshot.vault.id))
     .filter((ev) => ev.event_type === "person_default_currency_set");
   const personNoteEvents = (snapshot.person_note_events ?? [])

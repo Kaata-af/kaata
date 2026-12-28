@@ -67,12 +67,8 @@ async function request(
   if (!transactionUUID.test(vault) || !session.jwt || !session.accountId)
     throw new ResponseError(401);
   const url = (await getBackendUrl()) + "/v1/vaults/" + vault + "/" + resource + suffix;
-  const billHeaders = suffix.endsWith("/bill")
-    ? await (require("./currency-sync") as typeof import("./currency-sync")).currencyRequestHeaders(
-        await getDb(),
-        vault,
-      )
-    : {};
+  const bookHeaders = await (require("./currency-sync") as typeof import("./currency-sync"))
+    .currencyRequestHeaders(await getDb(), vault);
   await applyForCurrentSession(session, async () => {});
   if (isLimitedVault(vault)) throw new ResponseError(403);
   const controller = new AbortController();
@@ -81,7 +77,7 @@ async function request(
     const response = await fetch(url, {
       method: body ? "PUT" : "GET",
       headers: {
-        ...billHeaders,
+        ...bookHeaders,
         "X-Kaata-Inventory-Units": "1",
         Authorization: "Bearer " + session.jwt,
         "Cache-Control": "no-store",

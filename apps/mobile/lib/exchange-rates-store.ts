@@ -8,7 +8,9 @@ import {
   type SessionSnapshot,
 } from "./auth";
 import { getAppMeta, setAppMeta } from "./db";
+import { currencyRequestHeaders } from "./currency-sync";
 import {
+  getDb,
   getActiveVaultIdSyncMaybe,
   getSessionAccountIdSync,
   isLimitedVault,
@@ -96,6 +98,7 @@ async function request(session: SessionSnapshot, vault: string, body?: unknown) 
     const response = await fetch(url, {
       method: body ? "PUT" : "GET",
       headers: {
+        ...await currencyRequestHeaders(await getDb(), vault),
         Authorization: `Bearer ${session.jwt}`,
         "Cache-Control": "no-store",
         ...(body ? { "Content-Type": "application/json" } : {}),

@@ -13,6 +13,7 @@
 
 import { getBackendUrl } from "../api";
 import { currencyRequestHeaders } from "../currency-sync";
+import { assertRialSnapshot, switchSequence } from "../rial-restore";
 import { needsHawalaRecovery, recoverHawalaTallies } from "../hawala-recovery";
 import { syncPersonNotesHistory, syncTallyNotesHistory } from "../person-note-sync";
 import { applyForCurrentSession, captureCurrentSession, type SessionSnapshot } from "../auth";
@@ -254,6 +255,28 @@ async function pullWithPriority(
         requestHawalaBaselines,
       );
       if (batch.events.length || batch.has_more) options?.onPage?.();
+      const barrier = switchSequence(batch.events);
+      if (barrier) {
+        const { fetchSnapshot, restoreFromSnapshot } = await import("../restore");
+        const snapshot = await fetchSnapshot({ defaultVaultId: vaultId, session });
+        if (!snapshot) throw new Error("rial_snapshot_missing");
+        assertRialSnapshot(snapshot, barrier);
+        if (options?.deferProjection) {
+          // Readmission must verify its signed membership pair first. Leave
+          // the cursor before the switch until an ordinary authorized pull.
+          await apply(() => ingestPulledEvents((snapshot.membership_events ?? []).map(e =>
+            mapPulledWireToEvent(e as unknown as PulledWireEvent, vaultId)), Date.now()));
+          return { pulled: totalPulled };
+        }
+        if (ingestedAny) await apply(() => projectPending(vaultId, true, false));
+        const result = await restoreFromSnapshot(snapshot, { session, setActiveDefault: false });
+        await apply(async () => { emitLedgerApplied(vaultId, "remote"); });
+        cursor = await getLastPulledServerSeq(vaultId);
+        if (cursor < barrier) throw new Error("rial_snapshot_incomplete");
+        totalPulled += batch.events.length + result.ingested_events;
+        repairedAny = true;
+        break;
+      }
       await apply(() => acceptPage(batch));
       if (!batch.has_more) break;
     } catch (err) {

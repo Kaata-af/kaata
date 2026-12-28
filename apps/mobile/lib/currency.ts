@@ -191,9 +191,9 @@ export async function selectLedgerCurrency(code: string, vaultId: string): Promi
 
 // Restore this kaata's selected view. A new view starts at its entry default;
 // switching to another currency leaves existing tallies and defaults alone.
-export async function applyVaultCurrency(vaultId: string | null): Promise<void> {
+export async function applyVaultCurrency(vaultId: string | null, refresh = false): Promise<void> {
   if (!vaultId) return;
-  if (selectedVault === vaultId) return;
+  if (!refresh && selectedVault === vaultId) return;
   try {
     const db = await getDb();
     const [stored, row, setting] = await Promise.all([

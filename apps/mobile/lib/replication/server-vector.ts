@@ -37,6 +37,7 @@ export async function fetchServerVector(vaultId: string): Promise<ServerVectorRe
       method: "GET",
       headers: {
         Accept: "application/json",
+        "X-Kaata-Rial-Toman": "1",
         Authorization: `Bearer ${jwt}`,
       },
       signal: controller.signal,

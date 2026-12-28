@@ -7,6 +7,7 @@ import {
 } from "./auth";
 import { getActiveVaultArchivedState, getPerson, setAppMeta } from "./db";
 import { getAccountIdSync, getActiveVaultIdSyncMaybe, getDb } from "./db-tx";
+import { currencyRequestHeaders } from "./currency-sync";
 import { appendPersonAdded } from "./event-log";
 import type { DiscoveredPerson } from "./people-search";
 import { notifyPeopleSearchChanged } from "./people-search-events";
@@ -62,6 +63,9 @@ export async function peopleRequest<T>(
   const session = expectedSession ?? (await captureCurrentSession());
   if (!session.jwt || !session.accountId) throw new TabAuthUnavailableError();
   const base = await getBackendUrl();
+  const vault = /^\/v1\/vaults\/([\da-f-]{36})(?:\/|$)/i.exec(path)?.[1] ??
+    (path === "/v1/sync/member-readmission" ? (body as { vault_id?: string })?.vault_id : undefined);
+  const bookHeaders = vault ? await currencyRequestHeaders(await getDb(), vault) : {};
   await applyForCurrentSession(session, async () => {});
   beforeDispatch?.();
   const controller = new AbortController();
@@ -70,6 +74,7 @@ export async function peopleRequest<T>(
     const response = await fetch(`${base}${path}`, {
       method,
       headers: {
+        ...bookHeaders,
         Authorization: `Bearer ${session.jwt}`,
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       },

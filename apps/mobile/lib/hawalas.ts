@@ -121,7 +121,7 @@ export async function callHawalas(
   if (!session.jwt || !session.accountId || !transactionUUID.test(vault))
     throw new HawalaError("access");
   const url = (await getBackendUrl()) + path;
-  const headers = method === "POST" ? await currencyRequestHeaders(await getDb(), vault) : {};
+  const headers = await currencyRequestHeaders(await getDb(), vault);
   const guard = () =>
     applyForCurrentSession(session, async () => {
       if (isLimitedVault(vault) || (open && vault !== getActiveVaultIdSyncMaybe()))

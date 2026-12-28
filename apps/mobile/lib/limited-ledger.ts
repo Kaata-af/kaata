@@ -39,6 +39,7 @@ export type LimitedEntry = {
   disputed_at?: number | null;
 };
 type Ledger = {
+  rial_version?: number;
   vault_id: string;
   name: string;
   role: string;
@@ -95,7 +96,7 @@ export function limitedBalances(entries: LimitedEntry[], visibility: VaultVisibi
   return totals;
 }
 
-async function request<T>(session: SessionSnapshot, path: string, body?: unknown): Promise<T> {
+async function request<T>(session: SessionSnapshot, path: string, body?: unknown, version = 0): Promise<T> {
   const base = await getBackendUrl();
   await applyForCurrentSession(session, async () => {});
   const controller = new AbortController();
@@ -108,6 +109,8 @@ async function request<T>(session: SessionSnapshot, path: string, body?: unknown
         "Content-Type": "application/json",
         "Cache-Control": "no-store",
         "X-Kaata-Currencies": "1",
+        "X-Kaata-Rial-Toman": "1",
+        ...(version ? { "X-Kaata-Book-Version": String(version) } : {}),
         "X-Kaata-Entry-Currency-Edit": "1",
         "X-Kaata-Tab-Group": "1",
       },
@@ -193,12 +196,12 @@ async function signedEvents(session: SessionSnapshot, ledger: Ledger, drafts: Dr
 }
 type SignedEvents = Awaited<ReturnType<typeof signedEvents>>;
 
-async function push(session: SessionSnapshot, id: string, events: SignedEvents) {
+async function push(session: SessionSnapshot, id: string, events: SignedEvents, version = 0) {
   const result = await request<PushResult>(session, "/v1/sync/push", {
     vault_id: id,
     device_id: getInstallIdSync(),
     events,
-  });
+  }, version);
   if (result.rejected.length) throw new LimitedWriteRejected(result.rejected[0].reason);
   const confirmed = new Set([...result.accepted.map((row) => row.event_id), ...result.duplicates]);
   if (events.some((row) => !confirmed.has(row.event_id))) throw new Error("pending_write");
@@ -237,7 +240,7 @@ async function enroll(session: SessionSnapshot, ledger: Ledger) {
       },
     });
   if (!drafts.length) return ledger;
-  await push(session, ledger.vault_id, await signedEvents(session, ledger, drafts));
+  await push(session, ledger.vault_id, await signedEvents(session, ledger, drafts), ledger.rial_version);
   return readLedger(session, ledger.vault_id);
 }
 
@@ -357,13 +360,18 @@ export async function saveLimitedChange(view: LimitedBookView, input?: LimitedIn
   const events: SignedEvents = await applyForCurrentSession(session, async () => {
     const db = await getDb();
     const pending = await getAppMetaInTx(db, key);
-    if (!signed && pending) return JSON.parse(pending);
+    if (!signed && pending) {
+      if ((await getAppMetaInTx(db, key + ":version") ?? "0") !== String(ledger.rial_version ?? 0))
+        throw new Error("rial_local_work_pending");
+      return JSON.parse(pending);
+    }
     if (!signed || pending) throw new Error("pending_changed");
+    await setAppMetaInTx(db, key + ":version", String(ledger.rial_version ?? 0));
     await setAppMetaInTx(db, key, JSON.stringify(signed));
     return signed;
   });
   try {
-    await push(session, id, events);
+    await push(session, id, events, ledger.rial_version);
   } catch (error) {
     if (!(error instanceof LimitedWriteRejected)) throw error;
     await clear();
@@ -376,7 +384,7 @@ export async function saveLimitedChange(view: LimitedBookView, input?: LimitedIn
     await applyForCurrentSession(session, async () => {
       const db = await getDb();
       if ((await getAppMetaInTx(db, key)) === JSON.stringify(events))
-        await db.runAsync("DELETE FROM app_meta WHERE key=?", key);
+        await db.runAsync("DELETE FROM app_meta WHERE key IN (?,?)", key, key + ":version");
     });
   }
 }

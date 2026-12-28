@@ -2,6 +2,7 @@
 // the server explicitly confirms it understands separate currency balances.
 const supported = new Map<string, number>();
 export const CURRENCY_SYNC_HEADERS = {
+  "X-Kaata-Rial-Toman": "1",
   "X-Kaata-Hawala": "2",
   "X-Kaata-Currencies": "1",
   "X-Kaata-Entry-Currency-Edit": "1",
@@ -15,12 +16,13 @@ export async function currencyRequestHeaders(
   db: Pick<import("./db-tx").SQLiteTx, "getFirstAsync">,
   vaultId: string,
 ): Promise<Record<string, string>> {
-  const row = await db.getFirstAsync<{ legacy_currency: string | null }>(
-    "SELECT legacy_currency FROM vaults WHERE id=?",
+  const row = await db.getFirstAsync<{ legacy_currency: string | null; version: string | null }>(
+    "SELECT legacy_currency,(SELECT value FROM app_meta WHERE key='rial_version:'||v.id) AS version FROM vaults v WHERE id=?",
     vaultId,
   );
   return {
     ...CURRENCY_SYNC_HEADERS,
+    ...(row?.version ? { "X-Kaata-Book-Version": row.version } : {}),
     ...(row?.legacy_currency ? { "X-Kaata-Legacy-Currency": row.legacy_currency } : {}),
   };
 }

@@ -7074,7 +7074,9 @@ export async function listLedgerCurrencies(vaultId: string, tx?: import("./db-tx
   );
   const codes = new Set([
     preferred,
-    vault.legacy_currency ?? vault.currency,
+    // The frozen legacy unit still decodes unsigned currency fields. A
+    // switched book offers it only if a real row uses it again.
+    ...((await getAppMetaInTx(db, "rial_version:" + vaultId)) ? [] : [vault.legacy_currency ?? vault.currency]),
     ...rows.map((row) => row.currency),
   ]);
   return [...codes]

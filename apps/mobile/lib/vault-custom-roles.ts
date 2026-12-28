@@ -1,4 +1,5 @@
 import { getBackendUrl } from "./api";
+import { currencyRequestHeaders } from "./currency-sync";
 import { applyForCurrentSession, captureCurrentSession, type SessionSnapshot } from "./auth";
 import { getAppMetaInTx, getDb, setAppMetaInTx } from "./db-tx";
 import { Mutex } from "./util/mutex";
@@ -46,6 +47,7 @@ async function request(
     const response = await fetch(`${base}${path}`, {
       method,
       headers: {
+        ...(await currencyRequestHeaders(await getDb(), path.split("/")[3])),
         Authorization: `Bearer ${session.jwt}`,
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       },

@@ -1775,6 +1775,9 @@ async function assertPeerCurrencyCompatible(vaultId: string, peer: PeerSession):
   if (isVaultMeshDisabled(vaultId))
     throw new MeshVMCRevokedError("Limited seats require server-filtered access");
   const db = await getDb();
+  // Peer frontiers cannot prove a matching switch snapshot.
+  if (await db.getFirstAsync("SELECT 1 FROM app_meta WHERE key=?", "rial_version:" + vaultId))
+    throw new MeshVMCRevokedError("Sync this converted book through the server");
   if (!peer.balanceExchanges) {
     const restored = await db.getFirstAsync(
       `SELECT 1 FROM entries a JOIN entries b ON b.vault_id=a.vault_id AND b.transfer_id=a.transfer_id

@@ -1,6 +1,7 @@
 import { File, Paths } from "expo-file-system";
 import { randomUUID } from "expo-crypto";
 import { getBackendUrl } from "./api";
+import { currencyRequestHeaders } from "./currency-sync";
 import {
   applyForCurrentSession,
   applyForUnchangedLocalSession,
@@ -200,6 +201,7 @@ async function request<T>(
       ...init,
       headers: {
         ...init.headers,
+        ...(await currencyRequestHeaders(await getDb(), vault)),
         Authorization: "Bearer " + session.jwt,
         "Cache-Control": "no-store",
       },
