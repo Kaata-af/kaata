@@ -2184,6 +2184,32 @@ async function tallyButtonsTests() {
     justSaved = null;
   }
 
+  for (const covered of [true, false]) {
+    fixture();
+    await flush();
+    blur();
+    await flush();
+    const before = entryReads.length;
+    const gate = deferred<string | null>();
+    noteReadGate = gate.promise;
+    justSaved = "new-tea";
+    void recent.noteSavedEntry(params.id, justSaved, { accountId, vaultId });
+    await flush();
+    if (!covered) refocus();
+    await flush();
+    accountId = "another-account";
+    justSaved = null;
+    identityListeners.forEach((notify) => notify());
+    gate.resolve(null);
+    await flush();
+    if (covered) refocus();
+    await flush();
+    assert.equal(byTestId("customer-ledger")!.props.pointerEvents, "auto", "account change releases the ledger");
+    assert.equal(entryReads.length, before + 2, "read again under the new account");
+    assert.ok(row("new-tea"));
+    unmount();
+  }
+
   for (const os of ["android", "ios"] as const)
     for (const direction of [false, true]) {
       // The newest tally was just saved. Its row is drawn open, with its number of photos.

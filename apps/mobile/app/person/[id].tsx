@@ -2420,7 +2420,7 @@ export default function PersonDetailScreen() {
   // Returns the contact's latest tab link — open OR closed — so the focus
   // effect and the pull listener can ask for a sync and mark the tab's
   // notices seen without waiting on state; every other caller ignores it.
-  const readPage = useCallback(async (): Promise<TabLink | null> => {
+  const readPage = useCallback(async function readPage(): Promise<TabLink | null> {
     const generation = ++loadGeneration.current;
     const account = getAccountIdSync(),
       vault = getActiveVaultIdSyncMaybe();
@@ -2432,6 +2432,16 @@ export default function PersonDetailScreen() {
       getCurrentCurrencyCode() === currency &&
       getAccountIdSync() === account &&
       getActiveVaultIdSyncMaybe() === vault;
+    // A session can end during the push after Save. Only the newest read
+    // may retry, and a covered page leaves that retry to its focus effect.
+    const stale = () => {
+      if (loadMounted.current && generation === loadGeneration.current &&
+          getAccountIdSync() !== account && getActiveVaultIdSyncMaybe() === vault) {
+        savedRead.current = null;
+        if (focused.current && saveBlocked.current) return readPage();
+      }
+      return null;
+    };
     if (!id) {
       if (current()) {
         setFlowHistory(null);
@@ -2578,7 +2588,7 @@ export default function PersonDetailScreen() {
           enabled: enabledCurrencies,
         };
       });
-      if (!current()) return null;
+      if (!current()) return stale();
       // What hangs on the tallies, who wrote them, the notes and what I may do: all of
       // it is on the screen in the same moment as the tallies, never one after another.
       const visitScope = `${account ?? "local"}:${vault ?? "none"}:${id}`;
@@ -2606,7 +2616,7 @@ export default function PersonDetailScreen() {
             )
           : null,
       ]);
-      if (!current()) return null;
+      if (!current()) return stale();
       const flows = new Map(
         periods.map((period) => [period.currency, summarizeCurrencyTallyFlows(period)]),
       );
@@ -2746,7 +2756,7 @@ export default function PersonDetailScreen() {
         } satisfies CustomerPage);
       return tl;
     } catch (err) {
-      if (!current()) return null;
+      if (!current()) return stale();
       console.warn("[person] load failed", err);
       // The committed tally cannot be written again. Never offer the stale
       // balance and Add buttons if even the local read failed.
@@ -2754,10 +2764,8 @@ export default function PersonDetailScreen() {
       setLoadFailed(true);
       return null;
     } finally {
-      if (current()) {
-        setLoaded(true);
-        setReadingSave(false);
-      }
+      if (current()) setLoaded(true);
+      if (loadMounted.current && generation === loadGeneration.current) setReadingSave(false);
     }
   }, [id, selectedCurrency, showNotes]);
 
