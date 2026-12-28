@@ -13,8 +13,8 @@ async function check(lang: string, held: boolean) {
     react: ui.react,
     "react/jsx-runtime": { jsx, jsxs: jsx },
     "expo-router": { useFocusEffect: (fn: () => void) => ui.react.useEffect(fn, [fn]) },
+    "./ProtectedModal": { ProtectedModal: "Modal" },
     "react-native": {
-      Modal: "Modal",
       ScrollView: "ScrollView",
       StyleSheet: { create: (s: unknown) => s },
       Text: "Text",
@@ -82,7 +82,12 @@ async function check(lang: string, held: boolean) {
   } else {
     assert.match(content, /125 IRR → 12\.5 IRT/);
     assert.match(content, /IRR → IRT/);
+    assert.equal(actions().length, 4);
+    const skip = actions()[1].props.label;
     actions()[1].props.onPress();
+    assert.notEqual(actions()[1].props.label, skip);
+    assert.equal(submitted, 0);
+    actions()[2].props.onPress();
     await settleUI();
     assert.equal(submitted, 1);
     assert.equal(actions().length, 2);
@@ -90,6 +95,7 @@ async function check(lang: string, held: boolean) {
   actions().at(-1)!.props.onPress();
   await settleUI();
   assert.equal(dismissed, held ? 0 : 1);
+  if (!held) assert.equal(ui.render(), null);
   reset();
   assert.equal(ui.render(), null);
 }

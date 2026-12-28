@@ -484,6 +484,7 @@ audit(join(mobile, "components"));
 audit(join(mobile, "app"));
 for (const host of [
   "app/recurring.tsx",
+  "components/RialReview.tsx",
   "components/BalanceCheck.tsx",
   "components/BillEditor.tsx",
   "components/BillMessageEditor.tsx",

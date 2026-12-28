@@ -1,6 +1,6 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
-import { Modal, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { colors } from "../lib/colors";
 import {
@@ -14,10 +14,16 @@ import { bidiIsolate, ltrIsolate, textDir, useIsRTL } from "../lib/direction";
 import { getLocale } from "../lib/i18n";
 import { useLedgerRefresh } from "../lib/ledger-events";
 import { formatMinorAmount } from "../lib/money";
-import { dismissRialNotice, postRialReview, readRialReview } from "../lib/rial-review";
+import {
+  dismissRialNotice,
+  postRialReview,
+  readRialReview,
+  skipRialDraft,
+} from "../lib/rial-review";
 import { otherUnit } from "../lib/rial-toman";
 import { radius, space, typography } from "../lib/tokens";
 import { Button } from "./Button";
+import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
 
 const copy = {
@@ -34,6 +40,10 @@ const copy = {
     done: "Done",
     save: "Record all in the new currency",
     answered: "Recorded again",
+    skip: "Do not record",
+    confirmSkip: "Confirm without adding to the balance",
+    skipped: "Left out of the balance",
+    blocked: "Still waiting. Check the customer, settlement and credit limit with the owner.",
     failed: "Check the remaining tallies and try again.",
     tally: "Tally",
     bill: "Bill",
@@ -55,6 +65,10 @@ const copy = {
     done: "تمام",
     save: "ثبت همه با واحد تازه",
     answered: "دوباره ثبت شد",
+    skip: "ثبت نکن",
+    confirmSkip: "تأیید بدون افزودن به بیلانس",
+    skipped: "به بیلانس افزوده نشد",
+    blocked: "هنوز ثبت نشده. مشتری، تصفیه و حد قرض را با صاحب کاتا بررسی کنید.",
     failed: "ثبت‌های باقی‌مانده را بررسی کنید و دوباره کوشش کنید.",
     tally: "ثبت",
     bill: "بل",
@@ -76,6 +90,10 @@ const copy = {
     done: "بشپړ",
     save: "ټول په نوي واحد ثبت کړئ",
     answered: "بیا ثبت شول",
+    skip: "مه یې ثبتوئ",
+    confirmSkip: "بیلانس ته له زیاتولو پرته تایید کړئ",
+    skipped: "بیلانس ته زیات نه شو",
+    blocked: "لا نه دی ثبت شوی. پېرودونکی، تصفیه او د پور حد د کاتا له خاوند سره وګورئ.",
     failed: "پاتې ثبتونه وګورئ او بیا هڅه وکړئ.",
     tally: "ثبت",
     bill: "بل",
@@ -98,6 +116,7 @@ export function RialReview({ vault }: { vault: string }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [skip, setSkip] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);
   const run = useRef(0);
   const read = useCallback(() => {
@@ -134,6 +153,7 @@ export function RialReview({ vault }: { vault: string }) {
         setData(null);
         setOpen(false);
         setFailed(false);
+        setSkip(null);
       };
       const off = onAccountIdentityChanged(reset),
         stop = onBookContextChanged(reset),
@@ -146,14 +166,7 @@ export function RialReview({ vault }: { vault: string }) {
       };
     }, [read]),
   );
-  if (
-    !data ||
-    (!data.status &&
-      !data.held.length &&
-      !data.notice &&
-      !data.waiting.length &&
-      !data.answered.length)
-  )
+  if (!data || (!data.status && !data.held.length && !data.notice && !data.waiting.length && !open))
     return null;
   const previous = data.notice?.split(":")[1];
   const changed = previous
@@ -169,15 +182,34 @@ export function RialReview({ vault }: { vault: string }) {
   const close = () => {
     if (busy) return;
     setOpen(false);
+    setSkip(null);
     if (data.notice)
       void dismissRialNotice(vault, data.notice)
         .then(read)
         .catch(() => {});
   };
+  async function omit(row: Review["waiting"][number]) {
+    if (busy) return;
+    if (skip !== row.id) {
+      setSkip(row.id);
+      return;
+    }
+    setBusy(true);
+    try {
+      await skipRialDraft(vault, row);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+      setSkip(null);
+      read();
+    }
+  }
   async function save(rows: Review) {
     if (busy) return;
     setBusy(true);
     setFailed(false);
+    setSkip(null);
     try {
       await postRialReview(vault, rows.waiting);
       void import("../lib/sync/scheduler").then((s) => s.syncActiveVaultNow()).catch(() => {});
@@ -197,7 +229,7 @@ export function RialReview({ vault }: { vault: string }) {
       ) : (
         <Button size="pill" variant="muted" label={c.done} onPress={close} />
       )}
-      <Modal visible={open} onRequestClose={close} presentationStyle="fullScreen">
+      <ProtectedModal visible={open} onRequestClose={close} presentationStyle="fullScreen">
         <SafeAreaView style={styles.page}>
           <ScreenHeader title={c.title} isRTL={rtl} onBack={close} backDisabled={busy} />
           <ScrollView contentContainerStyle={styles.items}>
@@ -213,9 +245,15 @@ export function RialReview({ vault }: { vault: string }) {
                 )}
               </View>
             ))}
-            {[data.waiting, data.answered].map((rows, i) => (
+            {[
+              data.waiting,
+              data.answered.filter((d) => !d.skipped),
+              data.answered.filter((d) => d.skipped),
+            ].map((rows, i) => (
               <View key={i}>
-                {!!i && !!rows.length && <Text style={[styles.title, dir]}>{c.answered}</Text>}
+                {!!i && !!rows.length && (
+                  <Text style={[styles.title, dir]}>{i === 1 ? c.answered : c.skipped}</Text>
+                )}
                 {rows.map((d) => (
                   <View key={d.id} style={styles.row}>
                     <Text style={[styles.title, dir]}>
@@ -226,6 +264,17 @@ export function RialReview({ vault }: { vault: string }) {
                         money(d.minor, d.from) + " → " + money(d.converted, otherUnit(d.from)),
                       )}
                     </Text>
+                    {!i && !data.status && (
+                      <>
+                        {failed && <Text style={[styles.text, dir]}>{c.blocked}</Text>}
+                        <Button
+                          variant="muted"
+                          label={skip === d.id ? c.confirmSkip : c.skip}
+                          disabled={busy}
+                          onPress={() => void omit(d)}
+                        />
+                      </>
+                    )}
                     {!!d.note && <Text style={[styles.text, dir]}>{bidiIsolate(d.note)}</Text>}
                   </View>
                 ))}
@@ -242,7 +291,7 @@ export function RialReview({ vault }: { vault: string }) {
             <Button label={c.done} variant="muted" disabled={busy} onPress={close} />
           </ScrollView>
         </SafeAreaView>
-      </Modal>
+      </ProtectedModal>
     </View>
   );
 }
