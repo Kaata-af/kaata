@@ -378,6 +378,7 @@ async function main() {
     "expo-modules-core": { requireOptionalNativeModule: () => supported },
     "./foreground-notification-cue": { setTallyVoiceActive: () => {} },
     "expo-audio": {
+      getRecordingPermissionsAsync: async () => ({ granted: permission }),
       requestRecordingPermissionsAsync: async () => {
         requests++;
         return { granted: permission };

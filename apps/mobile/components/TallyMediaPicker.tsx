@@ -33,7 +33,7 @@ import Animated, {
 import { scheduleOnRN } from "react-native-worklets";
 import { GoldFeatureButton } from "./GoldFeatureButton";
 import { ProtectedModal as Modal } from "./ProtectedModal";
-import { getAppLockPrivacy, useAppLockPrivacy } from "../lib/app-lock-privacy";
+import { afterAppLock, getAppLockPrivacy, useAppLockPrivacy } from "../lib/app-lock-privacy";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
@@ -921,6 +921,9 @@ function MediaControls(props: PickerProps & { filePicker: FilePicker }) {
     let started = false;
     try {
       const result = await microphone();
+      if (!current()) return;
+      // Asking for the microphone locked Kaata. Record after the lock, never behind it.
+      if (typeof result !== "string" && !(await afterAppLock())) return;
       if (!current()) return;
       if (typeof result === "string") setError(result);
       else {

@@ -75,7 +75,12 @@ function captureAvailable() {
 export async function microphone(): Promise<Audio | CaptureFailure> {
   if (!captureAvailable() || !requireOptionalNativeModule("ExpoAudio")) return "update";
   const audio = await import("expo-audio");
-  return (await audio.requestRecordingPermissionsAsync()).granted ? audio : "microphone";
+  // Up to Android 15 every request opens a window, also for a microphone that is allowed
+  // already. That window locks Kaata, so ask only when there is something to ask.
+  const allowed =
+    (await audio.getRecordingPermissionsAsync()).granted ||
+    (await audio.requestRecordingPermissionsAsync()).granted;
+  return allowed ? audio : "microphone";
 }
 
 async function jpeg(source: string, sizeLimit: number): Promise<MediaDraft> {
