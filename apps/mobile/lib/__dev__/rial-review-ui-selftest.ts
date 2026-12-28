@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { compileUI, jsx, nodes, settleUI, uiHooks } from "./ui-fixture";
 
-async function check(lang: string, held: boolean) {
+async function check(lang: string, held: boolean, omit = false) {
   const ui = uiHooks();
   let submitted = 0,
     dismissed = 0,
     reset = () => {};
-  let aside = false;
+  let aside = false,
+    skipped = false;
   const count = {
     id: "IRR-2026-01-01",
     opening_minor: 700,
@@ -51,10 +52,10 @@ async function check(lang: string, held: boolean) {
     "../lib/money": { formatMinorAmount: (n: number) => String(n / 100) },
     "../lib/rial-review": {
       readRialReview: async () => ({
-        notice: held || dismissed ? null : "3:IRR",
+        notice: held || omit || dismissed ? null : "3:IRR",
         status: held ? "3:IRR" : null,
-        waiting: held || submitted ? [] : waiting,
-        answered: submitted ? waiting : [],
+        waiting: held || submitted || skipped ? [] : waiting,
+        answered: submitted ? waiting : skipped ? [{ ...waiting[0], skipped: true }] : [],
         counts: aside ? [count] : [],
         held: held
           ? [
@@ -68,9 +69,13 @@ async function check(lang: string, held: boolean) {
         assert.equal(row, count);
         aside = true;
       },
+      skipRialDraft: async () => {
+        skipped = true;
+      },
       postRialReview: async (v: string, rows: unknown) => {
         assert.equal(v, "v");
         assert.equal(rows, waiting);
+        if (omit) throw Error("blocked");
         submitted++;
       },
       dismissRialNotice: async () => {
@@ -82,6 +87,7 @@ async function check(lang: string, held: boolean) {
       listRecurringPlans: async () => [{ paused: true, currency: "IRR" }],
     },
     "../lib/sync/scheduler": { syncActiveVaultNow: () => {} },
+    "./ConfirmDialog": { DESTRUCTIVE_ARM_MS: 350 },
     "./Button": { Button: "Button" },
     "./SettingsScreen": { ScreenHeader: "Header" },
   });
@@ -101,10 +107,28 @@ async function check(lang: string, held: boolean) {
     assert.equal(actions().length, 3);
     actions()[1].props.onPress();
     assert.equal(aside, false);
+    assert.equal(actions()[1].props.disabled, true);
+    await new Promise((resolve) => setTimeout(resolve, 360));
     actions()[1].props.onPress();
     await settleUI();
     assert.equal(aside, true);
     assert.equal(actions().length, 2);
+  } else if (omit) {
+    actions()[2].props.onPress();
+    await settleUI();
+    const alert = () => all().some((n) => n.props.role === "alert");
+    assert.ok(alert());
+    actions()[1].props.onPress();
+    actions()[1].props.onPress();
+    await settleUI();
+    assert.equal(skipped, false, "ignore the second tap");
+    assert.equal(actions()[1].props.disabled, true);
+    await new Promise((resolve) => setTimeout(resolve, 360));
+    actions()[1].props.onPress();
+    await settleUI();
+    assert.equal(skipped, true);
+    assert.ok(!alert());
+    if (lang === "en") assert.doesNotMatch(JSON.stringify(ui.tree), /Recorded again/);
   } else {
     assert.match(content, /125 IRR → 12\.5 IRT/);
     assert.match(content, /IRR → IRT/);
@@ -120,13 +144,14 @@ async function check(lang: string, held: boolean) {
   }
   actions().at(-1)!.props.onPress();
   await settleUI();
-  assert.equal(dismissed, held ? 0 : 1);
+  assert.equal(dismissed, held || omit ? 0 : 1);
   if (!held) assert.equal(ui.render(), null);
   reset();
   assert.equal(ui.render(), null);
 }
 async function main() {
   for (const lang of ["en", "fa", "ps"]) for (const held of [true, false]) await check(lang, held);
+  for (const lang of ["en", "fa", "ps"]) await check(lang, false, true);
   console.log("Rial notice, held work, review and account change passed in all three languages");
 }
 main().catch((e) => {

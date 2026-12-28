@@ -1,5 +1,5 @@
 import { useFocusEffect } from "expo-router";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { colors } from "../lib/colors";
@@ -25,6 +25,7 @@ import {
 import { otherUnit } from "../lib/rial-toman";
 import { radius, space, typography } from "../lib/tokens";
 import { Button } from "./Button";
+import { DESTRUCTIVE_ARM_MS } from "./ConfirmDialog";
 import { ProtectedModal } from "./ProtectedModal";
 import { ScreenHeader } from "./SettingsScreen";
 
@@ -139,6 +140,14 @@ export function RialReview({ vault }: { vault: string }) {
   const [skip, setSkip] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);
   const run = useRef(0);
+  // Disable the second action at press-in as well as in its callback.
+  const [armed, setArmed] = useState<string | null>(null);
+  useEffect(() => {
+    setArmed(null);
+    if (!skip) return;
+    const timer = setTimeout(() => setArmed(skip), DESTRUCTIVE_ARM_MS);
+    return () => clearTimeout(timer);
+  }, [skip]);
   const read = useCallback(() => {
     const generation = ++run.current;
     void (async () => {
@@ -200,13 +209,18 @@ export function RialReview({ vault }: { vault: string }) {
   const changed = previous
     ? c.changed + " " + ltrIsolate(previous + " → " + otherUnit(previous))
     : "";
+  const result = data.answered.some((d) => !d.skipped)
+    ? c.answered
+    : data.answered.length
+      ? c.skipped
+      : c.title;
   const info = data.status
     ? c.hold
     : data.held.length
       ? c.help
       : data.waiting.length
         ? [changed, c.waiting].filter(Boolean).join(" ")
-        : changed || (data.counts.length ? c.compare : c.answered);
+        : changed || (data.counts.length ? c.compare : result);
   const close = () => {
     if (busy) return;
     setOpen(false);
@@ -222,7 +236,9 @@ export function RialReview({ vault }: { vault: string }) {
       setSkip(row.id);
       return;
     }
+    if (armed !== row.id) return;
     setBusy(true);
+    setFailed(false);
     try {
       await skipRialDraft(vault, row);
     } catch {
@@ -239,6 +255,7 @@ export function RialReview({ vault }: { vault: string }) {
       setSkip(count.mutation_id);
       return;
     }
+    if (!saved && armed !== count.mutation_id) return;
     setBusy(true);
     setFailed(false);
     try {
@@ -273,7 +290,7 @@ export function RialReview({ vault }: { vault: string }) {
         {(!saved || !data.status) && (
           <Button
             variant="muted"
-            disabled={busy}
+            disabled={busy || (!saved && skip === count.mutation_id && armed !== skip)}
             label={saved ? c.checked : skip === count.mutation_id ? c.confirmAside : c.setAside}
             onPress={() => void countAction(count, saved)}
           />
@@ -355,7 +372,7 @@ export function RialReview({ vault }: { vault: string }) {
                         <Button
                           variant="muted"
                           label={skip === d.id ? c.confirmSkip : c.skip}
-                          disabled={busy}
+                          disabled={busy || (skip === d.id && armed !== skip)}
                           onPress={() => void omit(d)}
                         />
                       </>
