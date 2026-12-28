@@ -27,7 +27,7 @@ export function sameTradeProduct(original: Product, current: Product) {
     original.currency === current.currency &&
     original.unit === current.unit &&
     original.price_minor === current.price_minor &&
-    original.cost_minor === current.cost_minor
+    (original.derivedCost ? 0 : original.cost_minor) === (current.derivedCost ? 0 : current.cost_minor)
   );
 }
 

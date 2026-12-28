@@ -222,7 +222,9 @@ function Goods({
     if (!now || now.mutation_id !== seen.mutation_id)
       return { refused: words.edit("changedSince") };
     try {
-      const next = inventoryChange({ ...now, ...fields }, now.id, now.revision);
+      const { derivedCost, ...product } = now;
+      if (derivedCost) product.cost_minor = 0;
+      const next = inventoryChange({ ...product, ...fields }, now.id, now.revision);
       const place = { session, ledger, signal: new AbortController().signal };
       const saved = await saveStock(place, next, now, now.name);
       inventory.apply(saved);

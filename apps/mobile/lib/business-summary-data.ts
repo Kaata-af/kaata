@@ -296,7 +296,7 @@ export function readBusinessSummary(
         }
         const costs = !caps.canAccessTransactions
           ? null
-          : (stock?.costs ?? (await readSaleCosts(db, id, caps, selected)));
+          : (stock?.costs ?? (await readSaleCosts(db, id, caps, drafts, selected)));
         books.push({
           id,
           name,

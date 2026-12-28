@@ -294,6 +294,7 @@ export function phone(
     "./projection/entries": entries,
   }) as typeof import("../hawala-queue");
   const profit = compileUI("../profit-data", {
+    "./inventory-model": require("../inventory-model"),
     "./inventory-store": { readInventoryRows: async () => [] },
     "./transaction-date": require("../transaction-date"),
   });

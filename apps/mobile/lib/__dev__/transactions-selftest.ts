@@ -1622,6 +1622,7 @@ async function main() {
     await store.saveTransactionStock(session, vault, {}, ["entry.amend", "inventory.read"]);
     const viewOnly = await store.readTransactions(session, vault, true);
     assert.equal(viewOnly.inventory.length, 1);
+    assert.deepEqual(viewOnly.rows, [], "an inventory-only member receives no purchases");
     assert.equal(viewOnly.inventoryRoleCanManage, false);
     assert.equal(viewOnly.canUseInventory, false);
     stockGrant = "hidden";

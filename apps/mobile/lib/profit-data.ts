@@ -1,5 +1,6 @@
 import type { SQLiteTx } from "./db-tx";
-import type { StockLine } from "./inventory-model";
+import { catalogCosts, type StockLine } from "./inventory-model";
+import type { BookTransaction } from "./transaction-model";
 import type { ProfitRow } from "./profit";
 import type { CostCatalog } from "./sale-cost";
 import { transactionDay } from "./transaction-date";
@@ -14,29 +15,29 @@ export async function readSaleCosts(
   caps: {
     owner: string;
     isOwner: boolean;
+    canAccessTransactions: boolean;
     canReadInventory: boolean;
     canReadSaleCosts?: boolean;
   },
+  transactions: readonly BookTransaction[],
   sales: Iterable<{
     kind: ProfitRow["kind"];
     deleted: boolean;
     stock?: readonly StockLine[];
-  } | null>,
+  } | null> = transactions,
 ): Promise<CostCatalog | null> {
-  if (caps.canReadSaleCosts === false || !(caps.isOwner || caps.canReadInventory)) return null;
-  const costs = new Map<string, { currency: string; cost_minor: number }>();
+  if (!caps.canAccessTransactions || caps.canReadSaleCosts === false ||
+      !(caps.isOwner || caps.canReadInventory)) return null;
   let needed = false;
   for (const row of sales)
     needed ||=
       row?.kind === "sale" &&
       !row.deleted &&
       !!row.stock?.some((line) => line.unit_cost_minor === undefined);
-  if (!needed || !caps.canReadInventory) return costs;
+  if (!needed || !caps.canReadInventory) return new Map();
   const { readInventoryRows } = require("./inventory-store") as typeof import("./inventory-store");
-  for (const row of await readInventoryRows(db, vault, caps.owner))
-    if (row.kind === "product" && row.status !== "blocked" && row.status !== "conflict")
-      costs.set(row.id, row);
-  return costs;
+  const rows = await readInventoryRows(db, vault, caps.owner);
+  return catalogCosts(rows.filter((row) => row.status !== "blocked" && row.status !== "conflict"), transactions);
 }
 
 /** What the hawalas on this phone earned, those that wait to be sent included. */

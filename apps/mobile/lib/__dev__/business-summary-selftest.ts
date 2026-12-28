@@ -250,6 +250,7 @@ async function run() {
     },
   };
   const profitData = compileUI("../profit-data", {
+    "./inventory-model": require("../inventory-model"),
     "./inventory-store": inventoryStore,
     "./transaction-date": require("../transaction-date"),
   });
@@ -1343,6 +1344,12 @@ async function run() {
   const unknownCost = businessSummary((await readSingle()).books, "AFN", range, true);
   assert.equal(unknownCost.stock.soldCost, null);
   assert.equal(unknownCost.stock.onHand, null);
+  const bought = { ...sample, kind: "purchase", id: randomUUID(), bill: undefined,
+    stock: [{ product_id, qty_milli: 1000, unit_minor: 17000 }] };
+  const access = { owner: session.accountId, isOwner: true, canReadInventory: true, canAccessTransactions: true };
+  const costs = await profitData.readSaleCosts(db, a, access, [sample, bought], [sample]);
+  assert.equal(costs.get(product_id).cost_minor, 17000, "older sales use the first purchase even outside a report");
+  assert.equal(await profitData.readSaleCosts(db, a, { ...access, canAccessTransactions: false }, [sample, bought]), null);
   const mixed = {
     ...sample,
     amount_minor: 60600,

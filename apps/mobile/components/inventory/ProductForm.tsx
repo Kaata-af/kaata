@@ -89,7 +89,7 @@ export function ProductForm({
     unit: original?.unit ?? unitSuggestions[locale].at(-1)!,
     currency: original?.currency ?? preferred ?? getCurrentCurrencyCode(),
     opening: "",
-    cost: priceInput(original?.cost_minor ?? 0),
+    cost: priceInput(original?.derivedCost ? 0 : original?.cost_minor ?? 0),
     sku: original?.sku ?? initialSku ?? "",
     low: amount(original?.low_milli),
     category: original?.category ?? "",
@@ -97,7 +97,9 @@ export function ProductForm({
   }));
   const [form, setForm] = useState(initial);
   const [open, setOpen] = useState<ReadonlySet<Extra>>(
-    () => new Set(extras.filter((extra) => !!initial[extra] || extra === start)),
+    () => new Set(extras.filter((extra) =>
+      !!initial[extra] || extra === start || (extra === "cost" && original?.derivedCost),
+    )),
   );
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
   const [problem, setProblem] = useState("");
@@ -307,7 +309,7 @@ export function ProductForm({
         keyboardType="decimal-pad"
         calculatorAccessory={switcher(true)}
         selectTextOnFocus
-        placeholder="0"
+        placeholder={original?.derivedCost && original.currency === form.currency ? priceInput(original.cost_minor) : "0"}
         style={LTR_INPUT}
       />
     ),

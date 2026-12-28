@@ -205,7 +205,7 @@ export function Transactions({
     () => canReadCosts && [...records.values()].some(lacksCosts),
     [canReadCosts, records],
   );
-  const catalog = useCatalogCosts({ ...place, active: needsCatalog });
+  const catalog = useCatalogCosts({ ...place, active: needsCatalog }, records);
   const waiting = needsCatalog && !catalog;
   const profit = useMemo(
     () => (canReadCosts && view ? profitOf(view.rows, catalog ?? undefined) : null),

@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nProvider, type Lang } from "../../lib/i18n";
-import type { InventoryRecord, Movement, Product } from "../../lib/mobile-domain";
+import { inventoryView, catalogCosts, type InventoryRecord, type Movement, type Product } from "../../lib/mobile-domain";
+import { inventoryChange } from "../../lib/web-inventory";
 import { catalogCopy, stockCopy } from "../../lib/mobile-stock";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
 import type { WebLedger } from "../../lib/web-ledger";
@@ -100,6 +101,24 @@ test("a new product asks for a name and a price, and the rest can stay empty", (
     assert.equal(saves(html), false, "a product needs a name");
   }
   assert.ok(!read(form("en")).includes(stockCopy.en.sizesNext), "only where sizes can follow");
+});
+
+test("a purchase gives the product a hint, never an authored price", () => {
+  const raw = { ...plain, cost_minor: 0 };
+  const purchase = {
+    kind: "purchase" as const, id: id(), mutation_id: id(), revision: 1, deleted: false,
+    currency: "AFN", date: "2026-12-01", note: "", category: "", amount_minor: 4250,
+    stock: [{ product_id: raw.id, qty_milli: 1000, unit_minor: 4250 }],
+  };
+  const [derived] = inventoryView([raw], [purchase]).products;
+  assert.equal(derived.cost_minor, 4250);
+  assert.equal(catalogCosts([raw], [purchase]).get(raw.id)?.cost_minor, 4250);
+  const archived = inventoryChange({ ...derived, archived: true }, raw.id, raw.revision);
+  assert.ok(archived.kind === "product" && archived.cost_minor === 0);
+  assert.ok(!("derivedCost" in archived));
+  const html = form("en", { product: derived });
+  assert.equal(field(html, "cost"), "");
+  assert.match(html.match(/<input[^>]*data-field="cost"[^>]*>/)?.[0] ?? "", /placeholder="42\.50"/);
 });
 
 test("what was looked for in vain is already written", () => {

@@ -62,7 +62,10 @@ export type InventoryRow = InventoryRecord & {
   status: "saved" | "pending" | "blocked" | "conflict";
   server?: InventoryRecord;
 };
-export type Product = Extract<InventoryRow, { kind: "product" }> & { on_hand_milli: number };
+type CatalogProduct = Extract<InventoryRecord, { kind: "product" }> & { derivedCost?: true };
+export type Product = CatalogProduct & Pick<InventoryRow, "status" | "server"> & {
+  on_hand_milli: number;
+};
 export type Movement = SizeFields & {
   source_milli?: number;
   kind: "opening" | "adjustment" | "sale" | "purchase" | "private" | "shared";
@@ -230,7 +233,9 @@ export function inventoryRecord(value: unknown, allowLocal = false): InventoryRe
       category,
       currency,
       price_minor,
-      cost_minor,
+      // Archive and size edits can spread a view product into a local save.
+      // A Daybook hint must never become part of the shared product record.
+      cost_minor: allowLocal && "derivedCost" in r && r.derivedCost ? 0 : cost_minor,
       opening_milli,
       low_milli,
       archived,
@@ -301,6 +306,48 @@ export function stockSource(row: StockTransaction): TransactionRecord | undefine
   return row.status === "conflict" || row.status === "blocked" || row.posting?.deferred
     ? row.server
     : row;
+}
+
+// Product records have no purchase history. Keep the hint in the reader's
+// own catalog only. Date then ID is stable across edits, sync and restores.
+function purchaseCosts<T extends CatalogProduct>(
+  catalog: Map<string, T>,
+  own: ReadonlyMap<string, CatalogProduct> = catalog,
+) {
+  const first = new Map<string, TransactionRecord>();
+  return (purchase: TransactionRecord) => {
+    for (const line of purchase.stock ?? []) {
+      const product = catalog.get(line.product_id);
+      if (!product || (product.cost_minor && !product.derivedCost) ||
+          product.currency !== purchase.currency || !line.unit_minor) continue;
+      if (line.size_id && countedMilli(product, own.get(product.id) ?? product, {
+        ...line, milli: line.qty_milli,
+      }) === undefined) continue;
+      const earlier = first.get(product.id);
+      if (earlier && (earlier.date < purchase.date ||
+          (earlier.date === purchase.date && earlier.id <= purchase.id))) continue;
+      let cost = line.unit_minor;
+      if (line.size_factor) {
+        const size = BigInt(line.size_factor);
+        cost = Number((BigInt(cost) * BigInt(originalFactor(product)) + size / 2n) / size);
+      }
+      if (!cost || !money(cost)) continue;
+      first.set(product.id, purchase);
+      catalog.set(product.id, { ...product, cost_minor: cost, derivedCost: true });
+    }
+  };
+}
+
+/** Profit on older sales uses the same prices without building a movement list. */
+export function catalogCosts(rows: Iterable<InventoryRecord>, transactions: Iterable<StockTransaction>) {
+  const catalog = new Map<string, CatalogProduct>();
+  for (const row of rows) if (row.kind === "product") catalog.set(row.id, row);
+  const consider = purchaseCosts(catalog);
+  for (const row of transactions) {
+    const source = stockSource(row);
+    if (source?.kind === "purchase" && !source.deleted) consider(source);
+  }
+  return catalog;
 }
 
 // Derive on-hand from the latest version of each source, never increment a
@@ -384,28 +431,13 @@ export function inventoryView(
         });
     }
   }
-  // New offline purchases are listed newest first. Preview the oldest eligible
-  // one until sync publishes the product revision under the book's write lock.
-  if (!transactionStockMilli) {
-    for (let i = transactions.length - 1; i >= 0; i--) {
-      const row = transactions[i];
-      if (row.status !== "pending" || row.revision || row.kind !== "purchase" ||
-          row.deleted || row.posting?.deferred) continue;
-      for (const line of row.stock ?? []) {
-        const product = catalog.get(line.product_id);
-        if (!product || product.cost_minor || product.currency !== row.currency) continue;
-        const factor = BigInt(originalFactor(product));
-        const size = line.size_factor ? BigInt(line.size_factor) : factor;
-        const cost = Number((BigInt(line.unit_minor) * factor + size / 2n) / size);
-        if (money(cost)) product.cost_minor = cost;
-      }
-    }
-  }
+  const consider = purchaseCosts(catalog, own);
   for (const row of transactionStockMilli ? [] : transactions) {
     const t = stockSource(row);
     if (!t || t.deleted || (t.kind !== "sale" && t.kind !== "purchase")) continue;
-    for (const line of t.stock ?? [])
-      add({
+    if (t.kind === "purchase") consider(t);
+    for (const line of t.stock ?? []) {
+      const movement: Movement = {
         kind: t.kind,
         id: t.id,
         product_id: line.product_id,
@@ -414,11 +446,17 @@ export function inventoryView(
         delta_milli: t.kind === "sale" ? -line.qty_milli : line.qty_milli,
         note: t.note,
         status: row.status ?? "saved",
-        ...(line.unit_minor > 0 ? { unit_minor: line.unit_minor, currency: t.currency } : {}),
-        ...(t.kind === "sale" && t.bill
-          ? { bill: true, ...(t.bill.number && { billNumber: t.bill.number }) }
-          : {}),
-      });
+      };
+      if (line.unit_minor > 0) {
+        movement.unit_minor = line.unit_minor;
+        movement.currency = t.currency;
+      }
+      if (t.kind === "sale" && t.bill) {
+        movement.bill = true;
+        if (t.bill.number) movement.billNumber = t.bill.number;
+      }
+      add(movement);
+    }
   }
   movements.sort((a, b) => (a.date === b.date ? 0 : a.date > b.date ? -1 : 1));
   return { products: [...catalog.values()], movements };

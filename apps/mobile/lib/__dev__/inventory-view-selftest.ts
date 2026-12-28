@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { sameTradeProduct } from "../inventory-trade";
 import { inventoryView, stockSource, type Product } from "../inventory-model";
 import { stockMovementSource } from "../ledger-source";
 import type { BookTransaction } from "../transaction-model";
@@ -102,9 +103,29 @@ assert.equal(cost(purchase), line.unit_minor);
 assert.equal(cost({ ...purchase, currency: "USD" }), 0);
 assert.equal(cost({ ...purchase, deleted: true }), 0);
 assert.equal(cost({ ...purchase, status: "blocked" }), 0);
-assert.equal(cost({ ...purchase, revision: 2 }), 0);
+const saved = { ...purchase, status: "saved" as const, revision: 2 };
+assert.equal(cost(saved), line.unit_minor);
+const corrected = { ...saved, revision: 4, stock: [{ ...line, unit_minor: 99 }] };
+const later = { ...purchase, id: "later", date: "2026-12-18", stock: [{ ...line, unit_minor: 64 }] };
+assert.equal(cost(later, corrected), 99);
+assert.equal(cost(corrected, later), 99);
+assert.equal(cost({ ...later, date: saved.date }, corrected), 99, "stable ID breaks date ties");
+assert.equal(cost({ ...corrected, deleted: true }, later), 64);
+assert.equal(cost({ ...corrected, status: "conflict", server: saved }), line.unit_minor);
+assert.equal(cost({ ...saved, stock: [{ ...line, unit_minor: 0 }] }, later), 64);
 assert.equal(inventoryView([tea], [purchase]).products[0].cost_minor, 75);
-assert.equal(cost({ ...purchase, stock: [{...line, unit_minor: 99}] }, purchase), line.unit_minor);
+assert.equal(inventoryView([emptyCost], [saved], { tea: 2000 }).products[0].cost_minor, 0,
+  "an inventory-only seat never derives a Daybook price");
+const derived = inventoryView([emptyCost], [saved]).products[0];
+assert.equal(emptyCost.cost_minor, 0, "the stored row is unchanged");
+assert.ok(sameTradeProduct(emptyCost, derived), "a purchase arriving cannot close a trade");
+assert.ok(!sameTradeProduct(tea, derived));
+const carton = { id: "11111111-1111-4111-8111-111111111111", name: "carton", factor: 12 };
+const inCartons = { ...saved, stock: [{
+  ...line, unit_minor: 1206, qty_milli: 1000, size_id: carton.id, size: carton.name, size_factor: carton.factor,
+}] };
+assert.equal(inventoryView([{ ...emptyCost, sizes: [carton] }], [inCartons]).products[0].cost_minor, 101);
+assert.equal(cost(inCartons, later), 64, "a discarded size contributes neither stock nor cost");
 const view = (transaction: BookTransaction) => inventoryView([tea], [transaction]);
 assert.equal(view(sale).movements.find((m) => m.kind === "sale")?.bill, true);
 assert.deepEqual(stockMovementSource(view(sale).movements[0]), {

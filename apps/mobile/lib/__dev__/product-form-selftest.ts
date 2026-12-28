@@ -151,6 +151,18 @@ async function add() {
 }
 
 async function edit() {
+  const derived = { ...eggs, derivedCost: true as const };
+  const blank = screen({ original: derived });
+  await settleUI();
+  blank.render();
+  const field = blank.field(blank.words.purchaseCost)!;
+  assert.equal(field.value, "");
+  assert.equal(field.placeholder, "1620");
+  await blank.write(blank.words.name, "Test");
+  blank.save().onPress();
+  await settleUI();
+  assert.equal(blank.saves[0].input.cost_minor, 0);
+  blank.hooks.unmount();
   const f = screen({ original: eggs, currencies: ["AFN", "USD"] });
   const c = f.words;
   await settleUI();

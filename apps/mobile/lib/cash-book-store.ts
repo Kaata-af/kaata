@@ -231,6 +231,7 @@ async function snapshot(
         db,
         vault,
         caps,
+        tx,
         posted.filter((row) => row && row.currency === currency && row.date <= date),
       )
     : null;

@@ -122,14 +122,14 @@ const TABLES = [
     columns: ["Kaata", "Product", "SKU", "Category", "Unit", "On hand", "Low at", "Currency", "Price", "Cost", "Archived", "Product ID", "Pricing unit", "Sizes"],
     sql: `WITH sources AS (${inventorySources}),
           items AS (
-            SELECT vault_id,kind,id,CASE WHEN held OR refused THEN COALESCE(json_extract(fallback,'$.pending'),confirmed)
+            SELECT vault_id,kind,id,pending,CASE WHEN held OR refused THEN COALESCE(json_extract(fallback,'$.pending'),confirmed)
               -- Until an edit in conflict is settled, the saved sizes count, as in countedCatalog.
               WHEN kind='product' AND problem IS NOT NULL AND confirmed IS NOT NULL
                 THEN json_set(COALESCE(pending,confirmed),'$.sizes',json(json_extract(confirmed,'$.sizes')))
               ELSE COALESCE(pending,confirmed) END AS data
             FROM sources WHERE NOT removed
           ),
-          sales AS (SELECT vault_id, CASE WHEN problem IS NOT NULL OR json_extract(pending,'$.posting.deferred')=1
+          sales AS (SELECT vault_id,id, CASE WHEN problem IS NOT NULL OR json_extract(pending,'$.posting.deferred')=1
             THEN confirmed ELSE COALESCE(pending,confirmed) END AS data FROM book_transactions),
           lines AS (
             SELECT vault_id, data, CASE json_extract(data,'$.kind') WHEN 'sale' THEN -1 ELSE 1 END AS sign
@@ -143,6 +143,28 @@ const TABLES = [
               WHERE json_extract(s.value,'$.name')=json_extract(items.data,'$.unit') AND NOT COALESCE(json_extract(s.value,'$.retired'),0)),1) AS factor
             FROM items WHERE kind='product'
           ),
+          -- Mirror purchaseCosts: first eligible day, transaction ID, then line.
+          purchases AS (
+            SELECT p.vault_id,p.id,json_extract(s.data,'$.date') AS day,s.id AS sale_id,l.key AS line,
+              CASE WHEN json_extract(l.value,'$.size_factor') IS NULL THEN json_extract(l.value,'$.unit_minor')
+                ELSE (json_extract(l.value,'$.unit_minor')*p.factor+json_extract(l.value,'$.size_factor')/2)
+                     /json_extract(l.value,'$.size_factor') END AS cost
+            FROM sales s JOIN json_each(s.data,'$.stock') l
+            JOIN products p ON p.vault_id=s.vault_id AND p.id=json_extract(l.value,'$.product_id')
+            WHERE json_extract(s.data,'$.kind')='purchase' AND json_extract(s.data,'$.deleted')=0
+              AND json_extract(p.data,'$.cost_minor')=0
+              AND json_extract(s.data,'$.currency')=json_extract(p.data,'$.currency')
+              AND (json_extract(l.value,'$.size_id') IS NULL
+                OR json_extract(l.value,'$.size')=json_extract(p.data,'$.unit')
+                OR EXISTS (SELECT 1 FROM json_each(p.data,'$.sizes') sz
+                  WHERE json_extract(sz.value,'$.id')=json_extract(l.value,'$.size_id'))
+                OR EXISTS (SELECT 1 FROM json_each(p.pending,'$.sizes') sz
+                  WHERE json_extract(sz.value,'$.id')=json_extract(l.value,'$.size_id')))
+          ),
+          ranked AS (
+            SELECT *,row_number() OVER (PARTITION BY vault_id,id ORDER BY day,sale_id,line) AS position
+            FROM purchases WHERE cost BETWEEN 1 AND 999999999999
+          ),
           changes AS (
             SELECT vault_id,json_extract(l.value,'$.product_id') AS product_id,sign*json_extract(l.value,'$.qty_milli') AS delta,json_extract(l.value,'$.size_factor') AS factor
             FROM lines JOIN json_each(lines.data,'$.stock') l
@@ -155,10 +177,11 @@ const TABLES = [
             COALESCE(json_extract(p.data,'$.sizes[0].name'),json_extract(p.data,'$.unit')),
             (json_extract(p.data,'$.opening_milli')*p.factor+COALESCE(t.change_milli,0))/1000.0,
             json_extract(p.data,'$.low_milli')*p.factor/1000.0,json_extract(p.data,'$.currency'),
-            json_extract(p.data,'$.price_minor')/100.0,json_extract(p.data,'$.cost_minor')/100.0,
+            json_extract(p.data,'$.price_minor')/100.0,COALESCE(r.cost,json_extract(p.data,'$.cost_minor'))/100.0,
             CASE json_extract(p.data,'$.archived') WHEN 1 THEN 'Yes' ELSE 'No' END,p.id,json_extract(p.data,'$.unit'),json_extract(p.data,'$.sizes')
           FROM products p JOIN vaults v ON v.id=p.vault_id
           LEFT JOIN totals t ON t.vault_id=p.vault_id AND t.product_id=p.id
+          LEFT JOIN ranked r ON r.vault_id=p.vault_id AND r.id=p.id AND r.position=1
           WHERE p.kind='product' ORDER BY 1,2,3`,
   },
   {

@@ -103,6 +103,7 @@ export { transactionTime } from "../../../mobile/lib/transaction-date";
 export {
   inventoryRecord,
   inventoryView,
+  catalogCosts,
   parseTransactionStock,
   parseQuantity,
   unreadableQuantity,

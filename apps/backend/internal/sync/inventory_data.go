@@ -118,13 +118,8 @@ func (lines stockLines) withPreviousCosts(previous stockLines) stockLines {
 // keep or remove an existing archived line. Restore it before changing quantity.
 // Negative on-hand stock is permitted: an offline sale is still real money.
 func checkStockProducts(ctx context.Context, tx pgx.Tx, vault string, lines, previous stockLines) error {
-	_, err := validatedStockProducts(ctx, tx, vault, lines, previous)
-	return err
-}
-
-func validatedStockProducts(ctx context.Context, tx pgx.Tx, vault string, lines, previous stockLines) (map[string]inventoryProduct, error) {
 	if len(lines) == 0 {
-		return nil, nil
+		return nil
 	}
 	ids := make([]string, 0, len(lines))
 	for _, line := range lines {
@@ -133,7 +128,7 @@ func validatedStockProducts(ctx context.Context, tx pgx.Tx, vault string, lines,
 	rows, err := tx.Query(ctx, `SELECT id::text,data FROM inventory_records
  WHERE vault_id=$1::uuid AND kind='product' AND is_current AND id=ANY($2::uuid[])`, vault, ids)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
 	products := make(map[string]inventoryProduct, len(lines))
@@ -141,25 +136,25 @@ func validatedStockProducts(ctx context.Context, tx pgx.Tx, vault string, lines,
 		var id string
 		var product inventoryProduct
 		if err = rows.Scan(&id, &product); err != nil {
-			return nil, err
+			return err
 		}
 		products[id] = product
 	}
 	if err = rows.Err(); err != nil {
-		return nil, err
+		return err
 	}
 	seen := map[string]bool{}
 	for _, line := range lines {
 		product, exists := products[line.ProductID]
 		if !exists {
-			return nil, errStockProductMissing
+			return errStockProductMissing
 		}
 		key := line.ProductID + line.SizeID
 		if line.SizeID == "" {
 			key += product.original().ID
 		}
 		if seen[key] {
-			return nil, errInventoryConflict
+			return errInventoryConflict
 		}
 		seen[key] = true
 		retained := false
@@ -170,48 +165,7 @@ func validatedStockProducts(ctx context.Context, tx pgx.Tx, vault string, lines,
 			}
 		}
 		if (product.Archived && !retained) || !product.accepts(line, retained) {
-			return nil, errInventoryConflict
-		}
-	}
-	return products, nil
-}
-
-// Cost is per original catalog unit. Round once to the nearest hundredth,
-// just as the size price suggestion does. Both factors are bounded at 1e6.
-func firstPurchaseCost(product inventoryProduct, currency string, line stockLine) int64 {
-	if product.CostMinor != 0 || product.Currency != currency || line.UnitMinor <= 0 {
-		return 0
-	}
-	cost := line.UnitMinor
-	if line.SizeFactor > 0 {
-		cost = (cost*product.original().Factor + line.SizeFactor/2) / line.SizeFactor
-	}
-	if cost > maxInventoryPrice {
-		return 0
-	}
-	return cost
-}
-
-// The book write lock serializes purchases and product changes. A new
-// inventory revision reaches every client without changing the wire format.
-func fillPurchaseCosts(ctx context.Context, tx pgx.Tx, vault, account string, input transactionInput, products map[string]inventoryProduct) error {
-	for _, line := range input.Stock {
-		cost := firstPurchaseCost(products[line.ProductID], input.Currency, line)
-		if cost == 0 {
-			continue
-		}
-		_, err := tx.Exec(ctx, `WITH prior AS (
- UPDATE inventory_records SET is_current=false
- WHERE vault_id=$1::uuid AND kind='product' AND id=$2::uuid AND is_current
-   AND data->>'cost_minor'='0' AND data->>'currency'=$3
- RETURNING revision,data
-)
-INSERT INTO inventory_records(vault_id,revision,base_revision,mutation_id,account_id,kind,id,data)
- SELECT $1::uuid,next_inventory_revision($1::uuid),revision,gen_random_uuid(),$4::uuid,
-        'product',$2::uuid,jsonb_set(data,'{cost_minor}',to_jsonb($5::bigint)) FROM prior`,
-			vault, line.ProductID, input.Currency, account, cost)
-		if err != nil {
-			return err
+			return errInventoryConflict
 		}
 	}
 	return nil

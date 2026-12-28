@@ -90,7 +90,7 @@ export function InventoryDialog({
   const [category, setCategory] = useState(product?.category ?? "");
   const [unit, setUnit] = useState(product?.unit ?? { en: "piece", fa: "عدد", ps: "دانه" }[lang]);
   const [currency, setCurrency] = useState(product?.currency ?? enabled[0]);
-  const [cost, setCost] = useState(priceText(product?.cost_minor ?? 0));
+  const [cost, setCost] = useState(product?.derivedCost ? "" : priceText(product?.cost_minor ?? 0));
   const [price, setPrice] = useState(priceText(product?.price_minor ?? 0));
   const [opening, setOpening] = useState(formatQuantity(product?.opening_milli ?? 0));
   const [low, setLow] = useState(formatQuantity(product?.low_milli ?? 0));
@@ -166,7 +166,7 @@ export function InventoryDialog({
         category: category.trim(),
         currency,
         price_minor: unitPrice(price) ?? -1,
-        cost_minor: unitPrice(cost) ?? -1,
+        cost_minor: cost.trim() ? unitPrice(cost) ?? -1 : 0,
         opening_milli: parseQuantity(opening) ?? -1,
         low_milli: parseQuantity(low) ?? -1,
         archived,
@@ -575,10 +575,10 @@ export function InventoryDialog({
                       {t.cost}
                     </AmountLabel>
                     <input
-                      required
                       inputMode="decimal"
                       maxLength={18}
                       dir="ltr"
+                      placeholder={current?.derivedCost && current.currency === currency ? priceText(current.cost_minor) : "0"}
                       value={cost}
                       onChange={(e) => setCost(asciiDigits(e.target.value))}
                     />

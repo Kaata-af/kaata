@@ -98,7 +98,7 @@ export function StockForm({
     unit: base?.unit ?? unitSuggestions[lang].at(-1)!,
     currency: base?.currency ?? enabled[0],
     opening: "",
-    cost: priceOf(base?.cost_minor),
+    cost: priceOf(base?.derivedCost ? 0 : base?.cost_minor),
     sku: base?.sku ?? seed?.sku ?? "",
     low: amountOf(base?.low_milli),
     category: base?.category ?? "",
@@ -435,7 +435,10 @@ export function StockForm({
           <label>
             <span>{per(c.purchaseCost)}</span>
             <span className="workspace-joined">
-              <input {...number("cost")} />
+              <input
+                {...number("cost")}
+                placeholder={live?.derivedCost && live.currency === form.currency ? priceOf(live.cost_minor) : "0"}
+              />
               <span dir="ltr">{metalUnitLabel(form.currency, lang)}</span>
             </span>
           </label>
