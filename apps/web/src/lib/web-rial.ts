@@ -8,6 +8,7 @@ export type RialPreview = {
   phones?: { name: string; model?: string; version: string; last_sync: string | null;
     status: "update" | "sync" | "ready" | "unused" }[];
   phones_closed?: boolean;
+  minimum_phone?: string;
   version: number;
   entries: number;
   customers: number;

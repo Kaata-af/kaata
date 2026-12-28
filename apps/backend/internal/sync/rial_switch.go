@@ -23,6 +23,7 @@ import (
 )
 
 type rialPreview struct {
+	MinimumPhone string            `json:"minimum_phone,omitempty"`
 	Phones       []rialPhone       `json:"phones,omitempty"`
 	PhonesClosed bool              `json:"phones_closed,omitempty"`
 	Change       rialChange        `json:"change"`
@@ -119,6 +120,7 @@ func (s *Service) prepareRial(ctx context.Context, tx pgx.Tx, vault, from string
 	settings := rialChange{Currency: cur, Default: def, Enabled: enabled}
 	preview := &rialPreview{Blocks: []rt.Block{}, Names: map[string]string{}}
 	w := &rialPlan{rialWork: rialWork{From: from, Rows: rows, Before: before, Changed: map[string]bool{}, Preview: preview, Offset: offset}, Seq: seq, Projection: &p, Backup: rialBackup{Settings: settings, Rows: map[string]rialRow{}}}
+	preview.MinimumPhone = minimumRialPhone
 	preview.Phones, err = rialPhones(ctx, tx, vault, seq)
 	if err != nil {
 		return nil, err

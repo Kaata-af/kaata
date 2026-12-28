@@ -179,7 +179,7 @@ func exerciseRialBook(t *testing.T, long bool) {
 			requireAccepted(t, f.push(t, history...), len(history))
 		}
 		phone := uuid.NewString()
-		exec("INSERT INTO installs(install_id,account_id,app_version,platform) SELECT $2,$3,'3.3.2','android' FROM vaults WHERE vault_id=$1", phone, f.accountID)
+		exec("INSERT INTO installs(install_id,account_id,app_version,platform) SELECT $2,$3,$4,'android' FROM vaults WHERE vault_id=$1", phone, f.accountID, minimumRialPhone)
 		var cursor int64
 		if err := f.pool.QueryRow(ctx, "SELECT max(server_seq) FROM events WHERE vault_id=$1", v).Scan(&cursor); err != nil {
 			t.Fatal(err)

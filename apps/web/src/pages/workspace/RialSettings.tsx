@@ -17,7 +17,7 @@ const words = {
     failed: "نتیجه روشن نیست. دوباره بررسی کنید.", blocked: "پیش از تبدیل این موارد را بررسی کنید.",
     phone: "کاتا را در گوشی‌ها به‌روز یا همگام کنید.",
     webOnly: "پیش از تبدیل، کاتا را با اینترنت در همهٔ گوشی‌ها باز کنید تا همهٔ ثبت‌ها فرستاده شوند.",
-    update: "کاتا را به نسخهٔ 3.3.2 یا تازه‌تر به‌روز کنید.", sync: "همگام‌سازی کنید و دوباره بررسی کنید.",
+    update: "کاتا را به نسخهٔ {version} یا تازه‌تر به‌روز کنید.", sync: "همگام‌سازی کنید و دوباره بررسی کنید.",
     ready: "آماده", unused: "بیش از 90 روز استفاده نشده", unknown: "نامعلوم", last: "آخرین همگام‌سازی",
     retired: "تأیید می‌کنم که دیگر از گوشی‌های غیرفعال استفاده نمی‌شود.",
     closed: "تبدیل برای گوشی‌ها هنوز فعال نیست.",
@@ -42,7 +42,7 @@ const words = {
     saved: "Currency changed.", wait: "Checking…", retry: "Check again", failed: "The result is uncertain. Check again.",
     blocked: "Review these items before converting.", phone: "Update or sync the listed phones.",
     webOnly: "Before converting, open Kaata on every phone with internet and let all work sync.",
-    update: "Update Kaata to 3.3.2 or newer.", sync: "Sync and check again.", ready: "Ready",
+    update: "Update Kaata to {version} or newer.", sync: "Sync and check again.", ready: "Ready",
     unused: "No activity for 90 days", unknown: "Unknown", last: "Last sync",
     retired: "I confirm that the inactive phones are no longer used.",
     closed: "Conversion for phones is not available yet.",
@@ -66,7 +66,7 @@ const words = {
     backHint: "ټول تومان، د نویو ثبتونو په ګډون، په ریال بدلېږي.",
     saved: "د پیسو واحد بدل شو.", wait: "کتل کېږي…", retry: "بیا وګورئ", failed: "پایله روښانه نه ده. بیا وګورئ.",
     webOnly: "تر بدلولو مخکې په ټولو موبایلونو کې کاتا له انټرنېټ سره پرانیزئ او ټول ثبتونه ولېږئ.",
-    update: "کاتا 3.3.2 یا نوې نسخې ته تازه کړئ.", sync: "ثبتونه ولېږئ او بیا یې وګورئ.",
+    update: "کاتا {version} یا نوې نسخې ته تازه کړئ.", sync: "ثبتونه ولېږئ او بیا یې وګورئ.",
     ready: "چمتو", unused: "له 90 ورځو راهیسې نه دی کارول شوی", unknown: "ناڅرګند", last: "وروستۍ همغږي",
     retired: "تاییدوم چې غیر فعال موبایلونه نور نه کارول کېږي.",
     closed: "په موبایلونو کې بدلون لا فعال نه دی.",
@@ -117,7 +117,7 @@ export function RialPreviewDetails({ lang, preview, blocks, vault, undo }: {
       <li key={i}>
         <bdi>{phone.name || c.unknown}</bdi> · <bdi>{phone.model || c.unknown}</bdi> · <bdi dir="ltr">{phone.version || c.unknown}</bdi>
         <br />{c.last} · <bdi dir="ltr">{phone.last_sync ? new Date(phone.last_sync).toLocaleString("en-GB", {dateStyle:"short",timeStyle:"short"}) : c.unknown}</bdi>
-        <br />{c[phone.status]}
+        <br />{c[phone.status].replace("{version}",preview.minimum_phone || c.unknown)}
       </li>
     ))}</ul>}
     {blocks.length > 0 ? <div role="alert">

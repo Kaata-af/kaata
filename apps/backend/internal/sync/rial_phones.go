@@ -22,15 +22,18 @@ type rialPhone struct {
 	device   string
 }
 
+const minimumRialPhone = "3.3.3"
+
 var rialVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$`)
 
 func supportsRialPhone(version string) bool {
 	if !rialVersionPattern.MatchString(version) {
 		return false
 	}
+	minimum := strings.Split(minimumRialPhone, ".")
 	for i, part := range strings.Split(version, ".") {
 		n, _ := strconv.Atoi(part)
-		want := [3]int{3, 3, 2}[i]
+		want, _ := strconv.Atoi(minimum[i])
 		if n != want {
 			return n > want
 		}

@@ -24,6 +24,9 @@ func TestRialPhoneReadiness(t *testing.T) {
 			t.Fatal(err)
 		}
 		p := result.(*rialPreview)
+		if p.MinimumPhone != minimumRialPhone {
+			t.Fatal("wrong minimum")
+		}
 		if status == "" {
 			if len(p.Phones) != 0 {
 				t.Fatal("unexpected phone")
@@ -43,11 +46,11 @@ func TestRialPhoneReadiness(t *testing.T) {
 	}
 	check("update", true)
 	f.svc.EnableRialPhones(true)
-	for _, v := range []string{"3.0.1", "3.1.1", "3.2.0", "3.2.1", "3.3.0", "3.3.1", "", "3.3.2-beta", "03.3.2", "9999999999.0.0"} {
+	for _, v := range []string{"3.0.1", "3.1.1", "3.2.0", "3.2.1", "3.3.0", "3.3.1", "3.3.2", "", "3.3.2-beta", "03.3.2", "9999999999.0.0"} {
 		run("UPDATE installs SET app_version=$2 WHERE install_id=$1", phone, v)
 		check("update", true)
 	}
-	run("UPDATE installs SET app_version='3.3.2' WHERE install_id=$1", phone)
+	run("UPDATE installs SET app_version=$2 WHERE install_id=$1", phone, minimumRialPhone)
 	check("sync", true)
 	observe := func(seq int64, work bool) {
 		if err := f.svc.observeRialPhone(ctx, v, owner, phone, seq, work); err != nil {
