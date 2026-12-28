@@ -13,7 +13,7 @@ import {
   removeWebBrowserValue,
   writeWebBrowserValue,
 } from "./web-browser-storage";
-import { WEB_SYNC_HEADERS } from "./web-sync-headers";
+import { WEB_SYNC_HEADERS, observeBookVersion, bookVersion } from "./web-sync-headers";
 import type { Lang } from "./language";
 import {
   billLanguages,
@@ -113,6 +113,7 @@ export {
 } from "./web-operations";
 export type WebRole = "owner" | "manager" | "editor" | "clerk" | "viewer";
 export type WebVault = {
+  rial_version?: number;
   sent_invitations?: SentInvitation[];
   members?: WebVaultMember[] | null;
   vault_id: string;
@@ -212,6 +213,8 @@ export type WebEntry = {
   balance_exchange?: "source" | "destination" | null;
 };
 export type WebLedger = {
+  rial_version?: number;
+  has_rial?: boolean;
   vault_id: string;
   visibility?: BookVisibility;
   permissions?: string[];
@@ -280,6 +283,7 @@ type PushResult = {
 };
 type Identity = { installID: string; publicKey: string; privateKey: CryptoKey };
 type PendingWrite = {
+  rial_version?: number;
   hawala?: HawalaInput;
   change?: HawalaChange;
   installID: string;
@@ -333,6 +337,7 @@ function sessionJSON<T>(key: string): T | null {
 
 function storePending(value: PendingWrite): void {
   try {
+    value.rial_version ??= bookVersion(value.vaultID);
     writeWebBrowserValue(PENDING_KEY, JSON.stringify(value));
   } catch {
     throw new WebLedgerError(
@@ -503,8 +508,12 @@ export async function getWebLedger(vaultID: string, signal?: AbortSignal): Promi
   // Personal preferences can change on another phone without changing the ledger ETag.
   if (!limitedWebBook(answer?.value ?? known!.ledger))
     void flushHiddenSharedCustomers(vaultID).catch(() => {});
-  if (!answer) return known!.ledger;
+  if (!answer) {
+    observeBookVersion(vaultID, known!.ledger.rial_version ?? 0);
+    return known!.ledger;
+  }
   const ledger = privateWebLedger(answer.value);
+  observeBookVersion(vaultID, ledger.rial_version ?? 0);
   if (answer.version) rememberWebLedger(session, ledger, answer.version);
   else knownLedgers.delete(vaultID);
   return ledger;
@@ -854,6 +863,11 @@ async function replayPending(
   onHawala?: (record: HawalaRecord) => void,
 ): Promise<string> {
   assertSession(session);
+  if (retry && !pending.create) {
+    const latest = await getWebLedger(pending.vaultID);
+    if ((pending.rial_version ?? 0) !== (latest.rial_version ?? 0))
+      throw new WebLedgerError("Review this pending change in its original currency.", "book_changed");
+  }
   if (pending.installID !== session.install_id || pending.accountID !== session.account_id)
     throw new WebLedgerError("Your account changed. Sign in again.", "session_expired");
   if (
@@ -1065,6 +1079,8 @@ async function write(
       return replayPending(session, pending, true, onHawala);
     }
     let fresh = await getWebLedger(ledger.vault_id);
+    if ((fresh.rial_version ?? 0) !== (ledger.rial_version ?? 0))
+      throw new WebLedgerError("Reopen this book before saving.", "book_changed");
     assertSession(session);
     assertCanWrite(fresh, action);
     const identity = await getIdentity(session, fresh.device_registered);
@@ -1131,6 +1147,15 @@ function save(
 // other save, so two saves never get the same place in the ledger's clock.
 
 /** Refuses now what this browser could not sign later. */
+export async function prepareRialReview(ledger: WebLedger): Promise<void> {
+  if (ledger.device_registered || ledger.role !== "owner") return;
+  const session = currentSession();
+  await serialized(async () => {
+    const fresh = await getWebLedger(ledger.vault_id);
+    await admitDevice(session, await getIdentity(session, fresh.device_registered), fresh);
+  });
+}
+
 export async function prepareWebSigning(session: WebSession, ledger: WebLedger): Promise<void> {
   checkDeviceKey(await getIdentity(session, ledger.device_registered), ledger);
 }

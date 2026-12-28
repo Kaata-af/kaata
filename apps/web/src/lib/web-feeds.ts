@@ -4,6 +4,7 @@ import {
   type HawalaRecord,
   type InventoryRecord,
 } from "./mobile-domain";
+import { bookVersion } from "./web-sync-headers";
 import { WebApiError, type WebSession } from "./web-auth";
 import { cashKey, readWebCashbook, type WebCashbook } from "./web-cashbook";
 import { inventoryKey, readInventory } from "./web-inventory";
@@ -124,6 +125,8 @@ export async function readFeed<Feed extends FeedName>(
   after: number,
   known?: FeedAbout<Feed>,
 ): Promise<Changes<Feed>> {
+  // Day keys contain the unit. A delta cannot remove an obsolete cash day.
+  if (feed === "cash" && bookVersion(place.vaultID)) after = 0;
   const next = await read(feed, place, after);
   // A new grant shows or hides costs on sales that did not change.
   const costs = (about?: object) => (about as { canReadCosts?: boolean })?.canReadCosts;

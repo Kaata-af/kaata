@@ -149,7 +149,8 @@ export async function readLedgerCopy(
       return [await ledger, await at] as const;
     });
     // A copy belongs to one seat. The next answer replaces it.
-    if (!copy || !checked || webBookScope(copy.ledger) !== webBookScope(book)) return;
+    if (!copy || !checked || webBookScope(copy.ledger) !== webBookScope(book) ||
+        (copy.ledger.rial_version ?? 0) !== (book.rial_version ?? 0)) return;
     if (book.role !== "owner" && Math.abs(Date.now() - checked.at) > MEMBER_DAYS * DAY_MS) return;
     if (copy.version) rememberWebLedger(session, copy.ledger, copy.version);
     return { ledger: copy.ledger, checkedAt: checked.at };

@@ -1,0 +1,14 @@
+.rial-settings .rial-total {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .25rem 1rem;
+  justify-content: space-between;
+  padding: .75rem 1rem;
+  border-radius: .75rem;
+  font-variant-numeric: tabular-nums;
+}
+.rial-settings .rial-total.collect { background: var(--collect-surface); color: var(--collect-text); }
+.rial-settings .rial-total.pay { background: var(--pay-surface); color: var(--pay-text); }
+.rial-settings ul { padding-inline-start: 1.25rem; overflow-wrap: anywhere; line-height: 1.8; }
+.rial-settings .settings-card-footer { flex-wrap: wrap; }

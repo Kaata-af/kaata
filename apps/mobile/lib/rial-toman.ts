@@ -25,7 +25,7 @@ export function rialTotals(rows: Atom[]) {
       const signed = side === "give" ? v : -v;
       nets.set(key, (nets.get(key) ?? 0n) + signed);
       add("net/" + group, signed);
-    } else days.add(group);
+    } else if (["in", "out", "opening", "counted"].includes(side)) days.add(group);
   }
   for (const v of nets.values()) if (v) add(v > 0n ? "collect" : "pay", v > 0n ? v : -v);
   let carry = 0n;

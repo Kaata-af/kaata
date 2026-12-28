@@ -94,6 +94,7 @@ import { LedgerRefresh } from "./ledger-refresh";
 import { SignOutDialog } from "./SignOutDialog";
 import { workspaceCopy } from "./copy";
 import { CreditPanel } from "./CreditPanel";
+import { RialSettings } from "./RialSettings";
 import { CurrencySettings } from "./CurrencySettings";
 import { useWorkspaceGold, WebProAccess } from "./WebPro";
 import { AccountPages } from "./AccountPages";
@@ -681,6 +682,12 @@ export default function LedgerWorkspace({
       const next = await getWebLedger(id);
       if (id !== activeVault.current) return;
       if (downloads.accept(version)) {
+        if (next.rial_version && downloaded.current?.rial_version !== next.rial_version) {
+          await forgetLedgerCopy(signedIn, id);
+          if (id !== activeVault.current || !downloads.isNewest(version)) return;
+          setModal(null);
+          setToolsDialog(null);
+        }
         setLedger(next);
         setReachable(true);
         setCheckedAt(Date.now());
@@ -1048,7 +1055,7 @@ export default function LedgerWorkspace({
           ...(hawalaVisible ? ["hawala" as const] : []),
           ...(fullBook && (ledger.role === "owner" || ledger.role === "manager")
             ? (["currencies", "credit"] as const)
-            : []),
+            : fullBook && ledger.has_rial ? (["currencies"] as const) : []),
         ]
       : settingsBook
         ? ["general"]
@@ -1665,7 +1672,15 @@ export default function LedgerWorkspace({
                 <SettingsUnavailable />
               ) : bookSection === "currencies" && ledger ? (
                 <div className="settings-card-stack" key={selectedScope}>
+                  {ledger.has_rial && (
+                    <RialSettings ledger={ledger} online={online} refresh={async () => {
+                      if (activeVault.current !== ledger.vault_id) return;
+                      await loadVaults(undefined, true);
+                      await refreshCurrentLedger();
+                    }} />
+                  )}
                   <CurrencySettings
+                    key={ledger.rial_version ?? 0}
                     inline
                     ledger={ledger}
                     disabled={!canChangeSettings}
@@ -1679,7 +1694,7 @@ export default function LedgerWorkspace({
                     }}
                   />
                   {ledger.exchange_rates && (
-                    <RateSettings ledger={ledger} disabled={!canChangeSettings} />
+                    <RateSettings key={"rates-" + (ledger.rial_version ?? 0)} ledger={ledger} disabled={!canChangeSettings} />
                   )}
                 </div>
               ) : bookSection === "credit" && ledger ? (

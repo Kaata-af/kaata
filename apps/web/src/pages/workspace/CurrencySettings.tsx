@@ -183,11 +183,13 @@ export function CurrencyPicker({
 
 export function EnabledCurrencies({
   value,
+  hiddenCode,
   defaultCurrency,
   onChange,
   disabled = false,
 }: {
   value: readonly string[];
+  hiddenCode?: string;
   defaultCurrency: string;
   onChange: (codes: string[]) => void;
   disabled?: boolean;
@@ -196,7 +198,7 @@ export function EnabledCurrencies({
   const c = copy[lang];
   const [query, setQuery] = useState("");
   const [selectedOnly, setSelectedOnly] = useState(false);
-  const choices = searchCurrencies(query, lang).map((item) => item.code);
+  const choices = searchCurrencies(query, lang).map((item) => item.code).filter(code => code !== hiddenCode);
   const custom = value.filter(
     (code) =>
       !CURRENCIES.some((item) => item.code === code) &&
@@ -280,6 +282,9 @@ export function CurrencySettings({
     enabled.length !== baseline.enabled_currencies.length ||
     enabled.some((code) => !baseline.enabled_currencies.includes(code));
   const controlsDisabled = busy || disabled;
+  const hiddenCode = ledger.rial_version
+    ? ["IRR", "IRT"].find(code => !ledger.enabled_currencies.includes(code))
+    : undefined;
   function reset() {
     setDefaultCurrency(baseline.default_entry_currency);
     setEnabled([...baseline.enabled_currencies]);
@@ -319,6 +324,7 @@ export function CurrencySettings({
         <fieldset disabled={controlsDisabled}>
           <CurrencyPicker
             label={c.default}
+            codes={hiddenCode ? CURRENCIES.map(c => c.code).filter(code => code !== hiddenCode) : undefined}
             value={defaultCurrency}
             disabled={controlsDisabled}
             onChange={(code) => {
@@ -332,6 +338,7 @@ export function CurrencySettings({
             }}
           />
           <EnabledCurrencies
+            hiddenCode={hiddenCode}
             value={enabled}
             defaultCurrency={defaultCurrency}
             onChange={setEnabled}

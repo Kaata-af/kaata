@@ -75,6 +75,7 @@ import { canActInWebBook, limitedWebBook } from "./web-visibility";
 export type WorkAmount = Pick<WebEntryInput, "type" | "currency"> & { amount: string };
 
 export type OutboxItem = {
+  rial_version?: number;
   /** The order in which it was done. */
   n: number;
   id: string;
@@ -325,7 +326,8 @@ export function projectOutbox(
   const unsent = new Set<string>();
   const added = new Set<string>();
   for (const item of all) {
-    if (item.vault !== ledger.vault_id || item.state === "refused") continue;
+    if (item.vault !== ledger.vault_id || item.state === "refused" ||
+        (item.rial_version ?? 0) !== (ledger.rial_version ?? 0)) continue;
     if (item.deferred && live(item)) {
       for (const id of operationPeople(item.op)) unsent.add(id);
       continue;
@@ -486,6 +488,7 @@ async function planItem(
   const item: Omit<OutboxItem, "n"> = {
     id,
     vault: ledger.vault_id,
+    rial_version: ledger.rial_version,
     vault_name: ledger.name,
     made_at_ms: Date.now(),
     op,
@@ -982,6 +985,21 @@ async function drain(session: WebSession) {
       waiting.set(item.id, closed);
       continue;
     }
+    // An offline browser can wake up after another owner session switched units.
+    // Keep its original signed intent out of the new book until reviewed.
+    let current = ledgers.get(item.vault);
+    if (!current) {
+      try {
+        current = await getWebLedger(item.vault);
+        ledgers.set(item.vault, current);
+      } catch {
+        return report("network");
+      }
+    }
+    if ((item.rial_version ?? 0) !== (current.rial_version ?? 0)) {
+      waiting.set(item.id, "book_changed");
+      continue;
+    }
     const { action } = item.op;
     if (action === "entries-delete" && item.deletion_group && (item.deletion_count ?? 0) > 1) {
       const result = await sendDeletions(session, item, waiting, ledgers);
@@ -1054,6 +1072,7 @@ async function sendDeletions(
   let signed: OutboxItem[];
   try {
     const fresh = await getWebLedger(first.vault);
+    if (group.some(row => (row.rial_version ?? 0) !== (fresh.rial_version ?? 0))) return "single";
     if (first.events) {
       for (const row of group) {
         if (row.events?.length !== 1 || hasArrived(fresh, row)) return "single";
@@ -1113,6 +1132,8 @@ async function sendItem(
     if (item.events) {
       // Nobody knows whether this request arrived, and it may be days old.
       const fresh = await getWebLedger(item.vault);
+      if ((fresh.rial_version ?? 0) !== (item.rial_version ?? 0))
+        return { do: "hold", reason: "book_changed" };
       ledgers.set(item.vault, fresh);
       if (hasArrived(fresh, item)) {
         await put(session, [{ ...item, state: "sent" }]);
@@ -1122,6 +1143,8 @@ async function sendItem(
     } else {
       const known = ledgers.get(item.vault);
       const fresh = known && !needsLatestLedger(item.op) ? known : await getWebLedger(item.vault);
+      if ((fresh.rial_version ?? 0) !== (item.rial_version ?? 0))
+        return { do: "hold", reason: "book_changed" };
       let built: BuiltOperation | undefined;
       const signed = await signWebOperation(
         session,

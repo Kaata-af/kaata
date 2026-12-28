@@ -1,3 +1,4 @@
+import { attachBookVersion } from "./web-sync-headers";
 import { BACKEND_URL } from "../env";
 import { dropAccountSteps } from "./web-account-steps";
 import { isDirectoryID } from "./web-routes";
@@ -345,6 +346,7 @@ async function request<T>(
       "Accept",
       binary ? "image/jpeg, audio/mp4, audio/webm, application/pdf" : "application/json",
     );
+    if (authenticated) attachBookVersion(headers, path, init.body);
     if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
     if (session) headers.set("Authorization", `Bearer ${session.session_jwt}`);
     const response = await fetch(`${BACKEND_URL.replace(/\/$/, "")}${path}`, {

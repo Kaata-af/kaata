@@ -1,0 +1,165 @@
+import { useEffect, useState } from "react";
+import { useI18n } from "../../lib/i18n";
+import type { WebLedger } from "../../lib/web-ledger";
+import { hasUnsent, pendingSwitch, reviewRial, saveRial, type RialPreview } from "../../lib/web-rial";
+import { otherUnit } from "../../../../mobile/lib/rial-toman";
+import "./RialSettings.css";
+
+const words = {
+  fa: {
+    title: "ریال و تومان", rule: "هر ۱۰ ریال برابر با ۱ تومان است. نرخ بازار دخیل نیست.",
+    open: "دیدن تغییرات", close: "بستن", entries: "ثبت", customers: "مشتری", records: "مورد دیگر",
+    collect: "طلب شما", pay: "بدهی شما", IRR: "ریال", IRT: "تومان",
+    convert: "تبدیل همه به تومان", back: "تبدیل همه به ریال", undo: "برگرداندن تغییر",
+    undoHint: "تا پیش از ثبت مبلغ تازه یا تغییر تنظیمات، می‌توانید این تغییر را برگردانید.",
+    backHint: "همهٔ مبلغ‌های تومان، از جمله ثبت‌های تازه، به ریال تبدیل می‌شوند.",
+    saved: "واحد پول تغییر کرد.", wait: "در حال بررسی…", retry: "بررسی دوباره",
+    failed: "نتیجه روشن نیست. دوباره بررسی کنید.", blocked: "پیش از تبدیل این موارد را بررسی کنید.",
+    phone: "این کاته فقط در وب استفاده نشده یا وضعیت گوشی‌ها روشن نیست. منتظر نسخهٔ تازهٔ برنامه باشید.",
+    shared: "این مشتری حساب مشترک دارد. کاته‌ای که حساب مشترک داشته باشد تبدیل نمی‌شود.",
+    fraction: "این مبلغ به بیشتر از دو رقم اعشار نیاز دارد. مبلغ را بررسی کنید.",
+    opposite: "در یک واحد طلب و در دیگری بدهی دارید. حساب این مشتری را بررسی کنید.",
+    exchange: "دو طرف این تبدیل هم‌واحد می‌شوند.", policy: "حد اعتبار یا هشدارهای این مشتری را بررسی کنید.",
+    collision: "دو سابقه با هم تداخل دارند. شمارش پول نقد یا حد اعتبار را بررسی کنید.",
+    stock: "قیمت و تعداد کالا را بررسی کنید.", link: "ثبت مرتبط را بررسی کنید.",
+    bill: "جمع سطرهای بل با مبلغ بل برابر نیست.", range: "مبلغ از حد مجاز بیشتر است.",
+    settled: "این تغییر روی دورهٔ تصفیه‌شده اثر دارد.", proof: "جمع مبلغ‌ها برابر نشد.",
+    owner: "فقط صاحب کاته می‌تواند این تغییر را ثبت کند.", empty: "مبلغی برای تبدیل نیست.",
+    pending: "ابتدا ثبت‌های فرستاده‌نشده را بررسی و همگام کنید.",
+  },
+  en: {
+    title: "Rial and Toman", rule: "10 Rial always equals 1 Toman. Market rates do not apply.",
+    open: "Preview changes", close: "Close", entries: "entries", customers: "customers", records: "other records",
+    collect: "To collect", pay: "To pay", IRR: "Rial", IRT: "Toman", convert: "Convert all to Toman",
+    back: "Convert all to Rial", undo: "Undo conversion", undoHint: "Undo is available until the next financial or settings change.",
+    backHint: "All Toman amounts will change to Rial, including new entries.",
+    saved: "Currency changed.", wait: "Checking…", retry: "Check again", failed: "The result is uncertain. Check again.",
+    blocked: "Review these items before converting.", phone: "This book has mobile or unknown devices. Wait for the phone update.",
+    shared: "This customer has shared history. It blocks the whole conversion.",
+    fraction: "This amount needs more than two decimal places. Check the record.",
+    opposite: "There is a balance on each side. Review this customer.",
+    exchange: "Both sides of this exchange would have the same unit.", policy: "Review credit limits or alerts.",
+    collision: "Check for conflicting cash counts or credit limits.", stock: "Check stock and prices.",
+    link: "Check the linked record.", bill: "The lines do not add up to the bill total.",
+    range: "This amount exceeds the limit.", settled: "This would change a settled period.",
+    proof: "The totals do not match.", owner: "Only the owner can confirm.", empty: "There is nothing to convert.",
+    pending: "Review and sync unsent work first.",
+  },
+  // Pashto needs a native speaker's review, especially settlement and alert wording.
+  ps: {
+    title: "ریال او تومان", rule: "۱۰ ریاله تل له ۱ تومان سره برابر دي. د بازار نرخ نه کارېږي.",
+    open: "بدلونونه وګورئ", close: "تړل", entries: "ثبتونه", customers: "پېرودونکي", records: "نور توکي",
+    collect: "اخیستل", pay: "ورکول", IRR: "ریال", IRT: "تومان", convert: "ټول په تومان بدل کړئ",
+    back: "ټول په ریال بدل کړئ", undo: "بدلون بېرته واخلئ", undoHint: "تر بل مالي ثبت یا د امستنو تر بدلون پورې دا بدلون بېرته اخیستلای شئ.",
+    backHint: "ټول تومان، د نویو ثبتونو په ګډون، په ریال بدلېږي.",
+    saved: "د پیسو واحد بدل شو.", wait: "کتل کېږي…", retry: "بیا وګورئ", failed: "پایله روښانه نه ده. بیا وګورئ.",
+    blocked: "دا توکي وګورئ.", phone: "د موبایل نوې نسخې ته انتظار وکړئ.",
+    shared: "دا پېرودونکی ګډ حساب لري. ټوله کاټه نشي بدلېدای.", fraction: "دا اندازه له دوو ډېرو اعشاري ځایونو ته اړتیا لري.",
+    opposite: "د دې پېرودونکي حساب دواړو خواوو ته بیلانس لري.", exchange: "دواړه خواوې یو واحد کېږي.",
+    policy: "د پور حد او خبرتیاوې وګورئ.", collision: "د نغدو پیسو شمېر یا د پور حد وګورئ.", stock: "بیه او شمېر وګورئ.",
+    link: "اړوند ثبت وګورئ.", bill: "د بل ټول مبلغ سم نه دی.", range: "مبلغ له حده اوړي.", settled: "تصفیه شوې دوره بدلېږي.",
+    proof: "مبلغونه برابر نه دي.", owner: "یوازې د کاټې خاوند یې تاییدولای شي.", empty: "د بدلولو لپاره مبلغ نشته.",
+    pending: "لومړی نالېږل شوي ثبتونه ولېږئ.",
+  },
+};
+
+function money(raw: string, code: string, locale: string) {
+  const places = code === "IRR" ? 2 : 3;
+  const digits = raw.padStart(places + 1, "0");
+  const fraction = digits.slice(-places).replace(/0+$/, "");
+  const whole = BigInt(digits.slice(0, -places)).toLocaleString(locale);
+  return whole + (fraction ? "." + fraction.replace(/\d/g, n => Number(n).toLocaleString(locale)) : "");
+}
+
+export function RialSettings({ ledger, online, refresh }: {
+  ledger: WebLedger; online: boolean; refresh: () => Promise<void>;
+}) {
+  const { lang } = useI18n();
+  const c = words[lang];
+  const [open, setOpen] = useState(false);
+  const [preview, setPreview] = useState<RialPreview | null>(null);
+  const [undo, setUndo] = useState(false);
+  const [reload, setReload] = useState(0);
+  const [error, setError] = useState(false);
+  const [retry, setRetry] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const from = ledger.rial_version && !ledger.enabled_currencies.includes("IRR") ? "IRT" : "IRR";
+  useEffect(() => {
+    if (!open) return;
+    const abort = new AbortController();
+    setPreview(null);
+    setError(false);
+    try {
+      if (pendingSwitch(ledger)) { setRetry(true); setError(true); return; }
+      setRetry(false);
+      void reviewRial(ledger, from, undo, abort.signal).then(value => {
+        if (!abort.signal.aborted) setPreview(value);
+      }).catch(() => { if (!abort.signal.aborted) setError(true); });
+    } catch { setError(true); }
+    return () => abort.abort();
+  }, [ledger.vault_id, ledger.rial_version, from, open, undo, reload]);
+
+  async function confirm() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await saveRial(ledger, preview);
+      setSaved(true);
+      setRetry(false);
+      setUndo(false);
+      setPreview(null);
+      await refresh();
+      setReload(x => x + 1);
+    } catch {
+      setError(true);
+      setPreview(null);
+      try { setRetry(!!pendingSwitch(ledger)); } catch { setRetry(false); }
+    } finally { setBusy(false); }
+  }
+  const blocks = preview ? [...preview.blocks] : [];
+  if (open && hasUnsent(ledger)) blocks.push({ id: "", reason: "pending" });
+  const source: "IRR" | "IRT" = preview?.change.from ?? from;
+  const target = otherUnit(source) as "IRR" | "IRT";
+  const names = preview?.names;
+  return (
+    <section className="settings-card rial-settings">
+      <div className="settings-card-body">
+        <h2>{c.title}</h2>
+        <p>{c.rule}</p>
+        {saved && <p role="status">{c.saved}</p>}
+        {open && (error ? <p role="alert">{c.failed}</p> : !preview ? <p role="status">{c.wait}</p> : <>
+          <p>{preview.entries.toLocaleString(lang)} {c.entries} · {preview.customers.toLocaleString(lang)} {c.customers}
+            {!!preview.records && <> · {preview.records.toLocaleString(lang)} {c.records}</>}</p>
+          {(["collect", "pay"] as const).map(key => {
+            const value = preview.before[key] ?? "0";
+            return <div key={key} className={"rial-total " + key}>
+              <span>{c[key]}</span>
+              <strong><bdi>{money(value,source,lang)} {c[source]}</bdi> = <bdi>{money(value,target,lang)} {c[target]}</bdi></strong>
+            </div>;
+          })}
+          {blocks.length > 0 ? <div role="alert">
+            <p>{c.blocked}</p>
+            <ul>{blocks.map(({id, reason}, i) => {
+              const name = names?.[id] ?? names?.[id.split("/").slice(0,3).join("/")];
+              return <li key={i}>{id && id !== ledger.vault_id && <bdi>{name || id} · </bdi>}
+                {c[reason as keyof typeof c] ?? c.proof}</li>;
+            })}</ul>
+          </div> : <p>{source === "IRT" && !undo ? c.backHint : c.undoHint}</p>}
+        </>)}
+      </div>
+      <div className="settings-card-footer">
+        <button className="workspace-button" type="button" disabled={busy || (!online && !open)}
+          onClick={() => {setOpen(!open);setUndo(false);setSaved(false);}}>{open ? c.close : c.open}</button>
+        {open && error && <button className="workspace-button" type="button" disabled={!online || busy}
+          onClick={() => retry ? void confirm() : (setUndo(false),setReload(x=>x+1))}>{c.retry}</button>}
+        {open && preview?.can_undo && !undo && ledger.role === "owner" &&
+          <button type="button" className="workspace-button" disabled={busy} onClick={() => setUndo(true)}>{c.undo}</button>}
+        {open && preview && !blocks.length && ledger.role === "owner" &&
+          <button type="button" className="workspace-button primary" disabled={busy || !online} onClick={() => void confirm()}>
+            {busy ? c.wait : undo ? c.undo : source === "IRR" ? c.convert : c.back}
+          </button>}
+      </div>
+    </section>
+  );
+}

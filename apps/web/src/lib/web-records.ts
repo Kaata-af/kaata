@@ -6,6 +6,7 @@ import { saveInventory, type InventoryChange } from "./web-inventory";
 import type { SignedPushEvent } from "./web-ledger";
 import { putLinkedSale } from "./web-linked-bill";
 import type { EventDraft } from "./web-operations";
+import { bookVersion } from "./web-sync-headers";
 import type { OutboxItem } from "./web-outbox";
 import { saveTransaction, saveTransactionCheckout, type Transaction } from "./web-transactions";
 
@@ -214,7 +215,8 @@ export function withUnsentRecords<Feed extends RecordFeed>(
     (rows ??= new Map<string, RecordRow>(saved)).set(key, row);
   for (const item of items) {
     const { op } = item;
-    if (item.vault !== vaultID || item.state === "refused" || (item.deferred && isLive(item)))
+    if (item.vault !== vaultID || (item.rial_version ?? 0) !== bookVersion(vaultID) ||
+        item.state === "refused" || (item.deferred && isLive(item)))
       continue;
     if (op.action === "records") {
       if (op.feed !== feed) continue;
