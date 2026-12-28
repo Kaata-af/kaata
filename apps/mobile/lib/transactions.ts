@@ -7,6 +7,7 @@ import {
   getAccountIdSync,
   getActiveVaultIdSyncMaybe,
   isLimitedVault,
+  isSessionEnded,
   onAccountIdentityChanged,
   onLimitedAccessChanged,
 } from "./db-tx";
@@ -190,7 +191,7 @@ export function useTransactionAccess(vault: string | null) {
 
 export function useTransactions(includeInventory = false) {
   const gold = usePro();
-  const enabled = !includeInventory || !!gold.account;
+  const enabled = !includeInventory || !!gold.account || isSessionEnded();
   const inventoryGold = includeInventory && gold.active;
   // Never carry an open form across a change of account or active Kaata.
   const [scope] = useState(() => ({

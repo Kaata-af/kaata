@@ -118,8 +118,10 @@ export async function bookAccess(
   );
   const stockActions = inventoryLimits?.split(",") ?? [];
   const hasStockCapabilities = stockActions.includes("inventory.read");
+  // Sign-out clears the session but keeps the book's binding. Only its
+  // owner can read without a session. Writes still require active Gold.
   const canReadInventory =
-    !!session.accountId &&
+    (!!session.accountId || (!!bound && role === "owner")) &&
     grant !== "hidden" &&
     (grant !== "legacy" || paid) &&
     (await getAppMetaInTx(db, stockDeniedKey(vault, owner))) !== "1";

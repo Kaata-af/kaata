@@ -1596,6 +1596,17 @@ async function main() {
     edgeBlocked = null;
     gold = false;
     assert.equal(await onHand(), 10000, "Free owners retain the catalog and stock counts");
+    const signedIn = { ...session };
+    await common["./db-tx"].setAppMetaInTx(db, "account_id", session.accountId);
+    Object.assign(session, { accountId: null, jwt: null });
+    assert.equal(await onHand(), 10000, "the owner's local stock survives sign-out");
+    assert.equal((await store.readTransactions(session, vault, true)).canUseInventory, false);
+    role = "manager";
+    stockGrant = "view";
+    await assert.rejects(store.readTransactions(session, vault, true));
+    role = "owner";
+    Object.assign(session, signedIn);
+    sql.prepare("DELETE FROM app_meta WHERE key='account_id'").run();
     const freeOwner = await store.readTransactions(session, vault, true);
     assert.equal(freeOwner.inventoryRoleCanManage, true);
     assert.equal(freeOwner.canManageInventory, false);

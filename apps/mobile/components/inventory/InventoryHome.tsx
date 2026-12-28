@@ -18,6 +18,7 @@ import { outputInventoryReport } from "../../lib/inventory-output";
 import { inventoryPreview } from "../../lib/inventory-preview";
 import type { InventoryReportDocument, InventoryReportKind } from "../../lib/inventory-report";
 import { stockProblem } from "../../lib/inventory-view";
+import { isSessionEnded } from "../../lib/db-tx";
 import { usePro } from "../../lib/pro";
 import { bringProductBack } from "../../lib/product-list";
 import { productRights } from "../../lib/product-rights";
@@ -65,13 +66,14 @@ export function InventoryHome(props: PageProps) {
         <LoadingSkeleton variant="books" style={p.grow} />
       </View>
     );
-  // Signed-in Free owners can still open real inventory their team has saved.
-  return gold.account ? (
+  // Sign-out leaves the owner's book on this phone. Only a new local
+  // installation should go straight to the example shop.
+  return gold.account || isSessionEnded() ? (
     <LiveInventory
-      key={gold.account}
+      key={gold.account ?? "signed-out"}
       {...props}
       account={gold.account}
-      offerGold={!gold.active && (!gold.unavailable || !!gold.status)}
+      offerGold={!!gold.account && !gold.active && (!gold.unavailable || !!gold.status)}
     />
   ) : (
     <Book {...props} account={null} />

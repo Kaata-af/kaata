@@ -270,6 +270,15 @@ function membership(locale: LocaleCode) {
     roleCanManage: false,
     roleCanUse: false,
   });
+  world.ended = true;
+  world.gold.account = null;
+  const signedOut = stockPage(locale, world, inventory);
+  signedOut.tab();
+  assert.deepEqual(shown(signedOut), [tea.id], "signing out keeps the owner's stock visible");
+  assert.equal(signedOut.byId("inventory-add-product"), undefined);
+  signedOut.ui.unmount();
+  world.ended = false;
+  world.gold.account = "owner";
   const page = stockPage(locale, world, inventory);
   const add = () => page.byId("inventory-add-product");
   page.tab();
