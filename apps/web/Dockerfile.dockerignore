@@ -24,6 +24,7 @@
 !apps/mobile/lib/transaction-model.ts
 !apps/mobile/lib/inventory-model.ts
 !apps/mobile/lib/inventory-undo-types.ts
+!apps/mobile/lib/inventory-units.ts
 !apps/mobile/lib/transfer-model.ts
 !apps/mobile/lib/transfer-copy.ts
 !apps/mobile/lib/from-to.ts

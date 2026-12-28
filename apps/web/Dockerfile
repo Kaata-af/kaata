@@ -30,7 +30,7 @@ COPY apps/_shared/brand-palette.json /app/apps/_shared/brand-palette.json
 # Portable domain logic also used by the released mobile app; no native code.
 COPY apps/mobile/lib/currency-catalog.ts apps/mobile/lib/calculator.ts apps/mobile/lib/calculator-input.ts \
      apps/mobile/lib/vault-preferences-model.ts apps/mobile/lib/customer-list-preferences.ts \
-     apps/mobile/lib/live-link-model.ts apps/mobile/lib/inventory-undo-types.ts \
+     apps/mobile/lib/live-link-model.ts apps/mobile/lib/inventory-undo-types.ts apps/mobile/lib/inventory-units.ts \
      apps/mobile/lib/live-link-copy.ts apps/mobile/lib/live-link-view.ts \
      apps/mobile/lib/money.ts apps/mobile/lib/digits.ts apps/mobile/lib/bidi.ts apps/mobile/lib/transaction-model.ts apps/mobile/lib/inventory-model.ts \
      apps/mobile/lib/transfer-model.ts apps/mobile/lib/transfer-copy.ts apps/mobile/lib/from-to.ts \
