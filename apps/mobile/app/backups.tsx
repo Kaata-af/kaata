@@ -454,7 +454,7 @@ export default function BackupsScreen() {
   const asked = view?.asked ?? [];
   const seen = asked.map((id) => {
     const note = recallSafety(id);
-    return { note, view: view?.kaata ? safetyView(note, offline, now) : null };
+    return { id, note, view: view?.kaata ? safetyView(note, offline, now) : null };
   });
   const cloud = cloudPlace(seen, view?.kaata?.vaults ?? null, signedIn);
   const signedOut = seen.some(({ view }) => view?.kind === "signedOut");
@@ -467,7 +467,13 @@ export default function BackupsScreen() {
     }),
   }));
   const headline = view
-    ? backupHeadline(seen, [cloud, ...drives.map(({ place }) => place)], offline, now)
+    ? backupHeadline(
+        seen,
+        [cloud, ...drives.map(({ place }) => place)],
+        view.kaata?.vaults ?? null,
+        offline,
+        now,
+      )
     : null;
 
   // Its button unfolds the place it is about and starts there what its own
@@ -596,6 +602,7 @@ export default function BackupsScreen() {
                 <BackupHeadline
                   mark={headline.words.mark}
                   answer={headline.words.answer.text}
+                  who={headline.who}
                   places={headline.words.places.text}
                   when={
                     headline.at ? t("backups.lastBackup", { when: ago(headline.at) }) : undefined

@@ -18,6 +18,8 @@ const SHEET: Record<PlaceTone, { backgroundColor: string; borderColor: string }>
 export function BackupHeadline(props: {
   mark: PlaceMark;
   answer: string;
+  /** Which kaatas it is about, when there are several. */
+  who?: string;
   places: string;
   when?: string;
   isRTL: boolean;
@@ -31,6 +33,7 @@ export function BackupHeadline(props: {
         <SafetyMark mark={props.mark} size={44} />
         <View style={s.words}>
           <Text style={[s.answer, direction, { color: markInk(props.mark) }]}>{props.answer}</Text>
+          {props.who ? <Text style={[s.who, direction]}>{props.who}</Text> : null}
           <Text style={[s.where, direction]}>{props.places}</Text>
           {props.when ? <Text style={[s.last, direction]}>{props.when}</Text> : null}
         </View>
@@ -104,6 +107,7 @@ const s = StyleSheet.create({
   headline: { alignItems: "center", gap: space.md },
   words: { flex: 1, minWidth: 0 },
   answer: typography.heading,
+  who: { ...typography.label, color: colors.textEmphasis, marginTop: 2 },
   where: { ...typography.bodySm, color: colors.textDefault, marginTop: 2 },
   last: { ...typography.label, color: colors.textEmphasis, marginTop: 6 },
   place: {

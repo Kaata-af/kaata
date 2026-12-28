@@ -2,6 +2,7 @@
 // they are saved in. The states and words are those of the line on Home, so the
 // two never disagree.
 import type { KaataSafety, PersonalCopy } from "./backup-status";
+import { bidiIsolate } from "./direction";
 import type { SafetyNote, SafetyView } from "./home-safety";
 import { safetyWords, type SafetyMark, type SafetyWords } from "./home-safety-words";
 import { t } from "./i18n";
@@ -69,8 +70,8 @@ export function drivePlace(
 }
 
 /** One kaata as Home sees it. */
-export type SeenKaata = { note: SafetyNote | null; view: SafetyView | null };
-type CloudVault = { lastPushAt: number | null; pending: boolean };
+export type SeenKaata = { id?: string; note: SafetyNote | null; view: SafetyView | null };
+type CloudVault = { id: string; name: string; lastPushAt: number | null; pending: boolean };
 
 function severity({ view }: SeenKaata): number {
   if (!view || view.kind === "unknown") return 3;
@@ -86,7 +87,7 @@ export const worstOf = (seen: SeenKaata[]): SeenKaata | undefined =>
 
 const latest = (times: (number | null | undefined)[]) =>
   Math.max(0, ...times.map((at) => at ?? 0)) || undefined;
-const cloudTime = (seen: SeenKaata[], vaults: CloudVault[]) =>
+const cloudTime = (seen: SeenKaata[], vaults: Pick<CloudVault, "lastPushAt">[]) =>
   latest([
     ...vaults.map(({ lastPushAt }) => lastPushAt),
     ...seen.map(({ view }) => (view?.kind === "cloud" && view.phase === "safe" ? view.at : null)),
@@ -111,22 +112,55 @@ export function cloudPlace(
 }
 
 /** One kaata in the list below Kaata Cloud. */
-export function kaataMark({ pending, lastPushAt }: CloudVault, seen?: SeenKaata): PlaceMark {
+export function kaataMark(
+  { pending, lastPushAt }: Pick<CloudVault, "pending" | "lastPushAt">,
+  seen?: SeenKaata,
+): PlaceMark {
   if (!pending) return lastPushAt ? "tick" : "off";
   const phase = seen?.view?.kind === "cloud" ? seen.view.phase : null;
   return phase === "slow" ? "wait" : phase === "offline" ? "offline" : "up";
 }
 
+const nameOf = ({ name }: CloudVault) => t("backups.kaataName", { name: bidiIsolate(name) });
+function whose(unsent: CloudVault[], vaults: CloudVault[]): string | undefined {
+  if (!unsent.length || vaults.length < 2) return;
+  const [first, second] = unsent;
+  const names =
+    unsent.length === 1
+      ? nameOf(first)
+      : unsent.length === 2
+        ? t("home.safety.both", { first: nameOf(first), second: nameOf(second) })
+        : t("backups.unsent.more", { name: nameOf(first), count: String(unsent.length - 1) });
+  const others = vaults.filter((vault) => !unsent.includes(vault));
+  return t(
+    others.length && others.every(({ pending, lastPushAt }) => !pending && lastPushAt)
+      ? "backups.unsent.onlyIn"
+      : "backups.unsent.in",
+    { names },
+  );
+}
+
 const copiesOf = (answer: KaataSafety | null | undefined) =>
   (answer && "copies" in answer && answer.copies) || [];
 
-/** The answer for all kaatas, and when the last backup arrived anywhere. */
+/** The kaatas the answer is about, while something is still on its way. */
+function unsentAt({ view }: SeenKaata, seen: SeenKaata[], vaults: CloudVault[]): CloudVault[] {
+  if (view?.kind !== "cloud" || view.phase === "safe") return [];
+  return vaults.filter((vault) => {
+    const own = vault.pending ? seen.find(({ id }) => id === vault.id)?.view : null;
+    return own?.kind === "cloud" && own.phase === view.phase;
+  });
+}
+
+/** The answer for all kaatas, which of them it is about, and when the last backup
+ * arrived anywhere. */
 export function backupHeadline(
   seen: SeenKaata[],
   places: PlaceState[],
+  vaults: CloudVault[] | null,
   offline: boolean,
   now: number,
-): { words: SafetyWords; at?: number } | null {
+): { words: SafetyWords; at?: number; who?: string } | null {
   const worst = worstOf(seen);
   if (!worst) return null;
   return {
@@ -137,5 +171,6 @@ export function backupHeadline(
       now,
     ),
     at: latest(places.map(({ at }) => at)),
+    who: whose(unsentAt(worst, seen, vaults ?? []), vaults ?? []),
   };
 }

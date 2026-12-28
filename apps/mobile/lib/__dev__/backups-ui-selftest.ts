@@ -12,7 +12,11 @@ const words = compileUI("../home-safety-words", {
   "./format": { formatRelative },
   "./i18n": { t, getLocale: () => "en" },
 });
-const places = compileUI("../backup-places", { "./home-safety-words": words, "./i18n": { t } });
+const places = compileUI("../backup-places", {
+  "./home-safety-words": words,
+  "./i18n": { t },
+  "./direction": { bidiIsolate: (value: string) => value },
+});
 
 class PersonalBackupError extends Error {
   constructor(public code: string) {
@@ -381,6 +385,7 @@ async function main() {
     // The state is there without a tap, the explanations are behind one.
     assert.equal(f.headline().props.mark, "up");
     assert.equal(f.headline().props.answer, "home.safety.saving");
+    assert.equal(f.headline().props.who, undefined, "one kaata needs no name");
     assert.equal(f.headline().props.when, 'backups.lastBackup{"when":"ago:1000"}');
     assert.equal(
       f.row("backups.cloud"),
@@ -691,6 +696,12 @@ async function main() {
   await second.flush();
   assert.ok(second.asked.includes("vault-b"));
   assert.equal(second.headline().props.mark, "wait");
+  const named = (...names: string[]) => names.map((name) => `backups.kaataName{"name":"${name}"}`);
+  assert.equal(
+    second.headline().props.who,
+    "backups.unsent.onlyIn" + JSON.stringify({ names: named("Branch")[0] }),
+    "Home speaks about the open kaata, so the other one is named",
+  );
   assert.equal(
     second.row("backups.cloud"),
     'wait | home.safety.slow | backups.lastBackup{"when":"ago:1000"}',
@@ -703,7 +714,33 @@ async function main() {
   await second.flush();
   assert.equal(second.syncs, 1);
   assert.equal(second.headline().props.mark, "tick");
+  assert.equal(second.headline().props.who, undefined);
   assert.ok(second.text().includes("Branch"), "its place unfolds");
+  const [shop, branch] = named("Shop", "Branch");
+  for (const vault of second.status.vaults) vault.pending = true;
+  second.stuck.add("vault-a");
+  second.notify();
+  await second.flush();
+  assert.equal(
+    second.headline().props.who,
+    "backups.unsent.in" +
+      JSON.stringify({ names: "home.safety.both" + JSON.stringify({ first: shop, second: branch }) }),
+  );
+  second.status.vaults.push({ id: "vault-c", name: "Store", lastPushAt: 700, pending: true });
+  second.stuck.add("vault-c");
+  second.notify();
+  await second.flush();
+  assert.equal(
+    second.headline().props.who,
+    "backups.unsent.in" +
+      JSON.stringify({ names: "backups.unsent.more" + JSON.stringify({ name: shop, count: "2" }) }),
+  );
+  // One that is only on its way isn't named beside one that takes too long.
+  second.stuck.delete("vault-a");
+  second.stuck.delete("vault-c");
+  second.notify();
+  await second.flush();
+  assert.equal(second.headline().props.who, "backups.unsent.in" + JSON.stringify({ names: branch }));
   second.hooks.unmount();
 
   // What needs him is amber on its own row, and the headline leads to it.
