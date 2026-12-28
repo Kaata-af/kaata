@@ -3,6 +3,7 @@ import {
   BILL_ITEM_LIMIT,
   blankLine,
   calculateBill,
+  changeBillCurrency,
   startBill,
   type BillDraft,
   type DraftLine,
@@ -74,9 +75,7 @@ export function putOnBill(
   if (there) return stepLine(sale, there.key, 1);
   // A line that nobody filled in yet has not decided anything.
   const started = sale.items.some((line) => !line.amountOnly || line.price);
-  const from = started
-    ? sale
-    : { ...(sale.items.length ? sale : emptySale()), items: [], currency };
+  const from = started ? sale : changeBillCurrency({ ...sale, items: [] }, currency);
   return { ...from, items: addBillProduct(from, product, nextKey(from.items), "1", sizeId) };
 }
 

@@ -197,6 +197,14 @@ assert.deepEqual(
   [instead.items.length, instead.currency, instead.items[0].price],
   [1, "USD", "25"],
 );
+// An empty amount line may survive after every priced item was removed.
+const leftover = { ...amount.sale, rates: { PKR: "1/0.24" }, discount: "50", paid: "75" };
+const restarted = putOnBill(leftover, radio, undefined, "USD");
+assert.deepEqual([restarted.currency, restarted.rates, restarted.discount, restarted.paid],
+  ["USD", undefined, "", ""], "AFN amounts and exchange rates cannot become USD");
+const kept = putOnBill(leftover, oil, undefined, "AFN");
+assert.deepEqual([kept.rates, kept.discount, kept.paid], [leftover.rates, "50", "75"]);
+assert.equal(putOnBill({ ...leftover, percent: true }, radio, undefined, "USD").discount, "50");
 // A filled one stays, in its currency.
 const beside = putOnBill(writePrice(amount.sale, amount.key!, "250"), oil, undefined, "USD");
 assert.deepEqual([beside.items.length, beside.currency], [2, "AFN"]);
