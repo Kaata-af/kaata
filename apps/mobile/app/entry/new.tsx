@@ -57,7 +57,7 @@ import { SignInHere } from "../../components/SignInHere";
 import { LineAboveSave } from "../../components/TallyFormParts";
 import { ScreenLoading } from "../../components/ScreenLoading";
 import { ScreenHeader } from "../../components/SettingsScreen";
-import { queuePendingToast, useToast } from "../../components/Toast";
+import { queuePendingToast, ToastHost, useToast } from "../../components/Toast";
 import { colors } from "../../lib/colors";
 import { entryEditorStyles } from "../../lib/entry-editor-styles";
 import { captureCurrentSession, SessionChangedError } from "../../lib/auth";
@@ -1823,6 +1823,7 @@ export default function EntryFormScreen() {
               }}
             />
           </View>
+          {calculatorAttempt && !noteKeyboardShown && <ToastHost bottom={dockHeight + 8} />}
         </View>
       </KeyboardFrame>
       {choosingParty && scope.vaultId && allowParty && (

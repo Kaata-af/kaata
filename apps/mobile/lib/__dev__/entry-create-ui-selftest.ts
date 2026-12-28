@@ -447,6 +447,7 @@ function fixture({
       "../../components/ScreenLoading": { ScreenLoading: "ScreenLoading" },
       "../../components/SettingsScreen": { ScreenHeader: "ScreenHeader" },
       "../../components/Toast": {
+        ToastHost: "ToastHost",
         useToast: () => ({ push: (...args: any[]) => notices.push(args) }),
         queuePendingToast: (...args: any[]) => queued.push(args),
       },
@@ -2725,6 +2726,11 @@ async function main() {
       assert.equal(paddingBottom(), 16 + saveHeight + bottomInset);
       f.openCalculator();
       measureDock(saveHeight + calculatorHeight + bottomInset);
+      const toastHost = nodes(f.hooks.tree).find((node) => node.type === "ToastHost");
+      assert.ok(
+        toastHost && toastHost.props.bottom > saveHeight + calculatorHeight + bottomInset,
+        "A previous Saved message cannot cover the next keypad",
+      );
       assert.equal(
         paddingBottom(),
         16 + saveHeight + calculatorHeight + bottomInset,
