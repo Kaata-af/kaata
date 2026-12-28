@@ -71,6 +71,8 @@ func canonicalWebMoney(amount json.Number) (string, error) {
 // Browser writes still use signed events through Push, including its role and
 // credit admission checks. There is no second browser ledger or write authority.
 type WebLedger struct {
+	// Internal only. A limited response must not disclose the full cursor.
+	observedSeq              int64
 	CustomerNumbersSupported bool   `json:"customer_numbers_supported,omitempty"`
 	AutoCustomerNumbers      bool   `json:"auto_customer_numbers,omitempty"`
 	AutoNumbersHLC           *HLC   `json:"auto_customer_numbers_hlc,omitempty"`
@@ -215,6 +217,9 @@ func (h *Handler) Ledger(w http.ResponseWriter, r *http.Request) {
 			httpx.Error(w, http.StatusInternalServerError, "could not load kaata")
 		}
 		return
+	}
+	if view.Visibility != nil {
+		h.svc.noteRialPull(r, vaultID, claims.AccountID, claims.InstallID, view.observedSeq)
 	}
 	writeWebLedger(w, r, view)
 }
@@ -410,6 +415,7 @@ func populateLimitedLedger(view *WebLedger, p *Projection, events []LedgerEvent,
 	member := p.Members[accountID]
 	registered := member != nil && member.RemovedAt == nil
 	view.MemberRegistered = &registered
+	view.observedSeq = view.ServerSeq
 	view.ServerSeq = 0
 	view.ObservedLifecycle = false
 	visible := NewProjection()

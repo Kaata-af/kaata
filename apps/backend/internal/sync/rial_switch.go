@@ -488,7 +488,7 @@ func (s *Service) rialSwitch(ctx context.Context, v, account, device, from strin
 		return plan.Preview, nil
 	}
 	for _, phone := range plan.Preview.Phones {
-		if phone.Status == "unused" && ctx.Value(rialUnusedConfirmed{}) != true {
+		if (phone.Status == "unused" || phone.Status == "signed_out") && ctx.Value(rialUnusedConfirmed{}) != true {
 			return nil, errRialConflict
 		}
 	}

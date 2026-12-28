@@ -18,10 +18,10 @@ const words = {
     phone: "کاتا را در گوشی‌ها به‌روز یا همگام کنید.",
     warning: "بعد از تبدیل، این کاتا تا نسخهٔ تازهٔ برنامه فقط در وب باز می‌شود.",
     syncFirst: "پیش از تبدیل، کاتا را با اینترنت در همهٔ گوشی‌ها باز کنید تا همهٔ ثبت‌ها فرستاده شوند.",
-    before_switch: "گوشی هنوز واحد قبلی را دارد.",
+    signed_out: "از حساب خارج شده", before_switch: "گوشی هنوز واحد قبلی را دارد.",
     update: "کاتا را به نسخهٔ {version} یا تازه‌تر به‌روز کنید.", sync: "همگام‌سازی کنید و دوباره بررسی کنید.",
     ready: "آماده", unused: "بیش از 90 روز استفاده نشده", unknown: "نامعلوم", last: "آخرین همگام‌سازی",
-    retired: "تأیید می‌کنم که دیگر از گوشی‌های غیرفعال استفاده نمی‌شود.",
+    retired: "تأیید می‌کنم که دیگر از گوشی‌های غیرفعال یا خارج‌شده از حساب استفاده نمی‌شود.",
     closed: "تبدیل برای گوشی‌ها هنوز فعال نیست.",
     checkFailed: "بررسی نشد. دوباره کوشش کنید.", more: "مورد دیگر",
     shared: "حساب مشترک این مشتری مانع تبدیل کاتا می‌شود.",
@@ -45,10 +45,10 @@ const words = {
     blocked: "Review these items before converting.", phone: "Update or sync the listed phones.",
     warning: "After conversion, this kaata will open only on the web until the next app version.",
     syncFirst: "Before converting, open Kaata on every phone with internet and let all work sync.",
-    before_switch: "Still using the previous currency.",
+    signed_out: "Signed out", before_switch: "Still using the previous currency.",
     update: "Update Kaata to {version} or newer.", sync: "Sync and check again.", ready: "Ready",
     unused: "No activity for 90 days", unknown: "Unknown", last: "Last sync",
-    retired: "I confirm that the inactive phones are no longer used.",
+    retired: "I confirm that the inactive or signed-out phones are no longer used.",
     closed: "Conversion for phones is not available yet.",
     checkFailed: "Couldn't check. Try again.", more: "more",
     shared: "This customer's shared account prevents conversion.",
@@ -71,10 +71,10 @@ const words = {
     saved: "د پیسو واحد بدل شو.", wait: "کتل کېږي…", retry: "بیا وګورئ", failed: "پایله روښانه نه ده. بیا وګورئ.",
     warning: "له بدلولو وروسته دا کاتا د اپ تر نوې نسخې پورې یوازې په وېب کې خلاصېږي.",
     syncFirst: "تر بدلولو مخکې په ټولو موبایلونو کې کاتا له انټرنېټ سره پرانیزئ او ټول ثبتونه ولېږئ.",
-    before_switch: "موبایل لا پخوانی واحد کاروي.",
+    signed_out: "له حسابه وتلی", before_switch: "موبایل لا پخوانی واحد کاروي.",
     update: "کاتا {version} یا نوې نسخې ته تازه کړئ.", sync: "ثبتونه ولېږئ او بیا یې وګورئ.",
     ready: "چمتو", unused: "له 90 ورځو راهیسې نه دی کارول شوی", unknown: "ناڅرګند", last: "وروستۍ همغږي",
-    retired: "تاییدوم چې غیر فعال موبایلونه نور نه کارول کېږي.",
+    retired: "تاییدوم چې غیر فعال یا له حسابه وتلي موبایلونه نور نه کارول کېږي.",
     closed: "په موبایلونو کې بدلون لا فعال نه دی.",
     checkFailed: "کتنه ونه شوه. بیا هڅه وکړئ.", more: "نور",
     blocked: "دا توکي وګورئ.", phone: "په موبایلونو کې کاتا تازه یا همغږې کړئ.",
@@ -153,7 +153,7 @@ export function RialSettings({ ledger, online, refresh }: {
   const [retry, setRetry] = useState(false);
   const [saved, setSaved] = useState(false);
   const [unused, setUnused] = useState(false);
-  const needsAck = preview?.phones_enabled && preview.phones?.some(p => p.status === "unused");
+  const needsAck = preview?.phones_enabled && preview.phones?.some(p => p.status === "unused" || p.status === "signed_out");
   const [busy, setBusy] = useState(false);
   const from = ledger.rial_version && !ledger.enabled_currencies.includes("IRR") ? "IRT" : "IRR";
   useEffect(() => {

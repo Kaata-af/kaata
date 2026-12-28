@@ -135,9 +135,11 @@ async function request<T>(session: SessionSnapshot, path: string, body?: unknown
 }
 
 async function readLedger(session: SessionSnapshot, id: string): Promise<Ledger> {
+  const pending = await applyForCurrentSession(session,async () =>
+    !!await getAppMetaInTx(await getDb(), journalKey(session,id)));
   const ledger = await request<Ledger>(
     session,
-    "/v1/sync/ledger?vault_id=" + encodeURIComponent(id),
+    "/v1/sync/ledger?vault_id=" + encodeURIComponent(id) + "&rial_pending=" + (pending ? 1 : 0),
   );
   const visibility = ledger.visibility;
   // An old server, role change or stale response must never populate this view.

@@ -99,6 +99,7 @@ async function check() {
   assert.equal(await db.getActiveVaultId(), null);
   db.cacheLimitedState(restricted);
 
+  const readiness: (string|null)[]=[];
   let serial = 0;
   const projected = {
     ...row,
@@ -146,7 +147,10 @@ async function check() {
     {
       fetch: async (url: string, options: any) => {
         const ok = (body: unknown) => ({ ok: true, text: async () => JSON.stringify(body) });
-        if (url.endsWith("/v1/sync/ledger?vault_id=book")) return ok(projected);
+        if(url.includes("/v1/sync/ledger?vault_id=book")){
+          readiness.push(new URL(url).searchParams.get("rial_pending"));
+          return ok(projected);
+        }
         if (url.endsWith("/v1/devices/register-key")) {
           assert.equal(JSON.parse(options.body).ed25519_pubkey, "key");
           return ok({});
@@ -190,6 +194,7 @@ async function check() {
   assert.deepEqual(totals.get("USD"), { collect: 1, pay: 0 });
 
   const view = await ledger.loadLimitedBook("book");
+  assert.equal(readiness.at(-1),"0");
   assert.deepEqual(view.members, []);
   const input = {
     kind: "entry",
@@ -205,6 +210,7 @@ async function check() {
   await assert.rejects(ledger.saveLimitedChange(view, input), /timeout/);
   assert.equal(posted[0].payload.amount_afn, 123.45);
   const pending = await ledger.loadLimitedBook("book");
+  assert.equal(readiness.at(-1),"1");
   assert.equal(pending.pending, true);
   dropResponse = false;
   await ledger.saveLimitedChange(pending);

@@ -76,6 +76,9 @@ func rialPhones(ctx context.Context, tx pgx.Tx, vault string, seq int64) ([]rial
  ), phones AS (
  SELECT c.device_id, COALESCE(m.name,'') AS name, COALESCE(i.device_model,i.platform,'') AS model, COALESCE(i.app_version,'') AS version,
  r.seen_at,r.through_seq,r.pending,
+ c.device_id IS NOT NULL AND c.account_id IS NOT NULL AND NOT EXISTS(
+   SELECT 1 FROM auth_credentials live WHERE live.install_id=c.device_id AND live.account_id=c.account_id AND live.revoked_at IS NULL
+ ) AS signed_out,
  GREATEST(i.last_seen_at,r.seen_at,to_timestamp(d.added_at_ms/1000.0),
  (SELECT max(seen) FROM history e WHERE e.device_id=c.device_id)) AS last_seen
  FROM candidates c LEFT JOIN members m USING(account_id)
@@ -90,7 +93,7 @@ func rialPhones(ctx context.Context, tx pgx.Tx, vault string, seq int64) ([]rial
  )
  SELECT COALESCE(device_id::text,''),name,model,version,seen_at,COALESCE(last_seen<now()-interval '90 days',false),
  COALESCE(through_seq=$2 AND NOT pending AND seen_at>=now()-interval '15 minutes',false),
- COALESCE(through_seq=$2-1 AND seen_at>=now()-interval '15 minutes',false)
+ COALESCE(through_seq=$2-1 AND seen_at>=now()-interval '15 minutes',false),signed_out
  FROM phones ORDER BY device_id,name`, vault, seq)
 	if err != nil {
 		return nil, err
@@ -99,14 +102,16 @@ func rialPhones(ctx context.Context, tx pgx.Tx, vault string, seq int64) ([]rial
 	var result []rialPhone
 	for rows.Next() {
 		var p rialPhone
-		var dormant, ready bool
-		if err = rows.Scan(&p.device, &p.Name, &p.Model, &p.Version, &p.LastSync, &dormant, &ready, &p.beforeSwitch); err != nil {
+		var dormant, ready, signedOut bool
+		if err = rows.Scan(&p.device, &p.Name, &p.Model, &p.Version, &p.LastSync, &dormant, &ready, &p.beforeSwitch, &signedOut); err != nil {
 			return nil, err
 		}
 		if !rialVersionPattern.MatchString(p.Version) {
 			p.Version = ""
 		}
 		switch {
+		case signedOut:
+			p.Status = "signed_out"
 		case dormant:
 			p.Status = "unused"
 		case !supportsRialPhone(p.Version):
@@ -130,10 +135,10 @@ func (s *Service) noteRialPull(r *http.Request, vault, account, device string, s
 	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 	defer cancel()
 	var used bool
-	err := s.pool.QueryRow(ctx, `SELECT currency IN ('IRR','IRT') OR legacy_currency IN ('IRR','IRT')
+	err := s.pool.QueryRow(ctx, `SELECT COALESCE(currency IN ('IRR','IRT') OR legacy_currency IN ('IRR','IRT')
  OR default_entry_currency IN ('IRR','IRT') OR EXISTS(SELECT 1 FROM rial_switches WHERE vault_id=$1)
  OR EXISTS(SELECT 1 FROM events WHERE vault_id=$1 AND (payload->>'currency' IN ('IRR','IRT') OR payload->'changes'->>'currency' IN ('IRR','IRT')))
- OR (`+rialUsedSQL+`) OR (`+strings.ReplaceAll(rialUsedSQL, "IRR", "IRT")+`)
+ OR (`+rialUsedSQL+`) OR (`+strings.ReplaceAll(rialUsedSQL, "IRR", "IRT")+`),false)
  FROM vaults WHERE vault_id=$1`, vault).Scan(&used)
 	if err == nil && used {
 		err = s.observeRialPhone(ctx, vault, account, device, seq, r.URL.Query().Get("rial_pending") != "0")
