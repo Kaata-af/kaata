@@ -139,7 +139,8 @@ func shortLockMigration(name string) bool {
 	case "159_tab_corrections.sql", "160_shared_customer_list_preferences.sql",
 		"161_inventory_adjustment_undo.sql", "162_live_links.sql", "163_tab_direct_changes.sql",
 		"164_inventory_adjustment_undo_registry.sql", "165_bill_replacements.sql", "166_living_bill_replacements.sql",
-		"167_bill_replacement_refusals.sql", "168_private_invitation_entries.sql", "173_customer_numbers.sql":
+		"167_bill_replacement_refusals.sql", "168_private_invitation_entries.sql", "173_customer_numbers.sql",
+		"174_me2u_payments.sql":
 		return true
 	default:
 		return false

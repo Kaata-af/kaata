@@ -172,7 +172,9 @@ export function PaymentFields({
       <fieldset className="min-w-0" disabled={busy}>
         <legend className="mb-1.5 font-medium">Payment method</legend>
         <div className="flex flex-wrap gap-2">
-          {MANUAL_PAYMENT_METHODS.map((method) => (
+          {MANUAL_PAYMENT_METHODS.filter(
+            (method) => method !== "me2u" || status.me2u_available,
+          ).map((method) => (
             <label key={method} className={`${CHOICE} basis-auto`}>
               <input
                 type="radio"

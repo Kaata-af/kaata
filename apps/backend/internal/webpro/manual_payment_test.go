@@ -3,6 +3,8 @@ package webpro
 import (
 	"context"
 	"errors"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -281,5 +283,43 @@ func TestManualPaymentRollsBackReceiptIfSubscriptionUpdateFails(t *testing.T) {
 	}
 	if result, err := svc.RecordManualPayment(ctx, accountID, input); err != nil || result.Duplicate {
 		t.Fatalf("failed attempt consumed the receipt: %+v, %v", result, err)
+	}
+}
+
+// The Go list and the table's CHECK are two copies. Every method the page is
+// told about must be stored, reported as revenue and found again on a retry.
+func TestEveryManualPaymentMethodIsStoredAndReported(t *testing.T) {
+	pool := testutil.ConnectTestDB(t)
+	ctx := t.Context()
+	s := NewService(pool, testConfig())
+	now := time.Date(2027, 1, 7, 10, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return now }
+	accountID := seedAccount(t, pool)
+	view, err := s.AdminSubscription(ctx, accountID)
+	if err != nil || !slices.Contains(view.ManualPaymentMethods, "me2u") {
+		t.Fatalf("offered methods = %v, %v", view.ManualPaymentMethods, err)
+	}
+	for i, method := range view.ManualPaymentMethods {
+		input := ManualPaymentInput{"web_pro_monthly", method, "ref-" + strconv.Itoa(i)}
+		first, err := s.RecordManualPayment(ctx, accountID, input)
+		if err != nil || first.Duplicate || first.Payment.Method != method || first.Payment.AmountMinor != 20000 {
+			t.Fatalf("%s: %+v, %v", method, first, err)
+		}
+		again, err := s.RecordManualPayment(ctx, accountID, input)
+		if err != nil || !again.Duplicate || again.Payment.PaymentID != first.Payment.PaymentID {
+			t.Fatalf("%s again: %+v, %v", method, again, err)
+		}
+	}
+	report, err := s.AdminRevenue(ctx, 7)
+	if err != nil || len(report.Records) != len(view.ManualPaymentMethods) {
+		t.Fatalf("revenue: %+v, %v", report, err)
+	}
+	for _, method := range []string{"", "Me2U", "hesabpay", "card"} {
+		if _, err := s.RecordManualPayment(ctx, accountID, ManualPaymentInput{"web_pro_monthly", method, "ref-x"}); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("method %q: %v", method, err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `UPDATE web_pro_manual_payments SET method='card' WHERE account_id=$1::uuid`, accountID); err == nil {
+		t.Fatal("the table accepted an unknown method")
 	}
 }

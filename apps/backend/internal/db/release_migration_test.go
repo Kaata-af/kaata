@@ -18,6 +18,7 @@ func TestReleaseMigrationsUseShortLockWaitAndRetry(t *testing.T) {
 		"167_bill_replacement_refusals.sql",
 		"168_private_invitation_entries.sql",
 		"173_customer_numbers.sql",
+		"174_me2u_payments.sql",
 	}
 	const timeout = "SET LOCAL lock_timeout = '250ms';"
 	for _, file := range files {

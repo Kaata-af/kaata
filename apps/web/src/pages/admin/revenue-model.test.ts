@@ -51,6 +51,7 @@ test("daily Gold revenue reconciles sparse, unordered rows, both plans and all p
     { label: "Bank transfer", amount_minor: 40_001, payments: 2 },
     { label: "HesabPay transfer", amount_minor: 0, payments: 0 },
     { label: "Atoma Pay", amount_minor: 0, payments: 0 },
+    { label: "Me2U", amount_minor: 0, payments: 0 },
     { label: "Other", amount_minor: 0, payments: 0 },
   ]);
   assert.deepEqual(result.plans, [
@@ -60,17 +61,17 @@ test("daily Gold revenue reconciles sparse, unordered rows, both plans and all p
 });
 
 test("revenue distinguishes direct transfers from automated checkout", () => {
-  const records = ["hesabpay", "hesabpay_transfer", "atoma_pay"].map((method) => ({
+  const records = ["hesabpay", "hesabpay_transfer", "atoma_pay", "me2u"].map((method) => ({
     ...monthly,
     method,
   }));
   const result = revenueModel({ ...week, records }, 7);
   assert.deepEqual(
     result.methods.filter((item) => item.payments > 0).map((item) => item.label),
-    ["HesabPay checkout", "HesabPay transfer", "Atoma Pay"],
+    ["HesabPay checkout", "HesabPay transfer", "Atoma Pay", "Me2U"],
   );
-  assert.equal(result.payments, 6);
-  assert.equal(result.amount_minor, monthly.amount_minor * 3);
+  assert.equal(result.payments, 8);
+  assert.equal(result.amount_minor, monthly.amount_minor * 4);
 });
 
 test("a completed empty response has 30 zero-value days even across New Year", () => {

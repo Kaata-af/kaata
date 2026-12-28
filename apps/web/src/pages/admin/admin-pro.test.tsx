@@ -112,6 +112,18 @@ test("old servers keep offline payments available while the grant API rolls out"
   assert.equal(loaded.paid_expires_at, EXPIRY);
 });
 
+test("Me2U is offered only when the server says it accepts it", async () => {
+  for (const [methods, offered] of [
+    [undefined, undefined],
+    [["cash", "other"], undefined],
+    ["me2u", undefined],
+    [["cash", "me2u", "a_later_method"], true],
+  ]) {
+    globalThis.fetch = async () => Response.json({ ...status, manual_payment_methods: methods });
+    assert.equal((await getAdminProStatus(KEY, ACCOUNT)).me2u_available, offered);
+  }
+});
+
 test("Gold transfer instructions come from the authenticated status and require a valid recipient", async () => {
   const recipient = { name: "Example recipient", phone: "+12025550123" };
   globalThis.fetch = async () => Response.json({ ...status, gold_transfer_recipient: recipient });
@@ -161,7 +173,7 @@ test("manual payments require a supported receipt and an account UUID before mak
 });
 
 test("manual transfers send the chosen activation and verify the server echoed it", async () => {
-  for (const method of ["hesabpay_transfer", "atoma_pay"] as const) {
+  for (const method of ["hesabpay_transfer", "atoma_pay", "me2u"] as const) {
     const input = { ...payload, method, activation_grant_id: GRANT };
     const recorded = { ...payment, method, activation_grant_id: GRANT };
     globalThis.fetch = async (_url, init) => {

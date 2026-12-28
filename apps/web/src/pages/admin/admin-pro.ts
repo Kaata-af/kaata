@@ -10,6 +10,7 @@ import {
 export const MANUAL_PAYMENT_METHODS = [
   "hesabpay_transfer",
   "atoma_pay",
+  "me2u",
   "cash",
   "bank_transfer",
   "other",
@@ -36,6 +37,8 @@ export type AdminProStatus = {
   grants_available: boolean;
   gold_transfer_recipient?: { name: string; phone: string };
   billing_documents_available?: true;
+  // A server from before this method refuses it, so the page leaves it out.
+  me2u_available?: true;
   plans: WebProPlan[];
   pending_checkout: boolean;
   payments: AdminProPayment[];
@@ -256,6 +259,9 @@ export async function getAdminProStatus(
       ? {}
       : { gold_transfer_recipient: transferRecipient(value.gold_transfer_recipient) }),
     ...(value.billing_documents_available === true ? { billing_documents_available: true } : {}),
+    ...(Array.isArray(value.manual_payment_methods) && value.manual_payment_methods.includes("me2u")
+      ? { me2u_available: true }
+      : {}),
     plans,
     pending_checkout: value.pending_checkout,
     payments: value.payments.map(parseAdminProPayment),

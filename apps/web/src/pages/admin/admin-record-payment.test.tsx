@@ -89,6 +89,9 @@ test("payment shortcut shows server prices, verified method choices and any pend
   assert.match(html, /HesabPay transfer/);
   assert.match(html, /Atoma Pay/);
   assert.match(html, /Other/);
+  // An older server refuses Me2U, so it is offered only once the server lists it.
+  assert.doesNotMatch(html, /Me2U/);
+  assert.match(render(AdminRecordPayment, { ...status, me2u_available: true }), /value="me2u"[^>]*\/>Me2U/);
   assert.match(html, /A HesabPay payment is still unconfirmed/);
   assert.match(html, /Review payment/);
   assert.match(html, /Add transaction ID \(optional\)/);

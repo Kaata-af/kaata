@@ -60,6 +60,7 @@ export function revenueModel(data: unknown, days: RevenueDays): RevenueModel {
     ["hesabpay", empty("HesabPay checkout")],
     ["hesabpay_transfer", empty("HesabPay transfer")],
     ["atoma_pay", empty("Atoma Pay")],
+    ["me2u", empty("Me2U")],
     ["cash", empty("Cash")],
     ["bank_transfer", empty("Bank transfer")],
     ["other", empty("Other")],

@@ -91,6 +91,10 @@ HesabPay's published signature verifier accepts a signature and timestamp, witho
 
 See the official [checkout API](https://docs.hesab.com/api-reference/create-payment-session/), [payment-result guide](https://docs.hesab.com/quickstart/handle-result/), [webhook guide](https://docs.hesab.com/webhooks/overview/), and [signature verifier](https://docs.hesab.com/webhooks/verify-signatures/). The extra callback-token check is Kaata's defensive design, rather than an assertion that the provider signs every payload field.
 
+### Recording a payment by hand
+
+Under Gold & billing, **Record payment** and **Mark as paid** offer HesabPay transfer, Atoma Pay, Me2U (mobile credit), cash, bank transfer and other. The server lists what it accepts in `manual_payment_methods`, and the table has the same list in a CHECK (migration 174). A new method needs all three: the list in `internal/webpro/manual_payment.go`, a migration, and the names in `gold-slip.ts` and `revenue-model.ts`. The payment always records the plan's price, also when the customer paid the higher mobile credit price.
+
 ### Cancelling a payment
 
 In the admin, open the customer under Gold & billing and choose Cancel beside the payment. It works for HesabPay and for payments recorded by hand. Kaata first shows how the Gold period changes. Later payments move forward to fill the gap, a linked invoice is voided or opened again, and the payment leaves revenue, targets and link results. Nothing is deleted: the payment stays under Cancelled payments and can be put back. Kaata never sends money back, so a real refund still happens in HesabPay. The code is `internal/webpro/payment_cancel.go` (migration 149) and `AdminCancelPayment.tsx`.

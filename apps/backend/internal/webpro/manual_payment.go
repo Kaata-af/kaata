@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,7 +31,12 @@ type AdminSubscription struct {
 	Payments              []AdminPayment        `json:"payments"`
 	CancelledPayments     int                   `json:"cancelled_payments"`
 	GoldTransferRecipient GoldTransferRecipient `json:"gold_transfer_recipient"`
+	// The page offers only what this server accepts, whichever is deployed first.
+	ManualPaymentMethods []string `json:"manual_payment_methods"`
 }
+
+// Migration 174 holds the same list for the table.
+var manualPaymentMethods = []string{"cash", "bank_transfer", "hesabpay_transfer", "atoma_pay", "me2u", "other"}
 
 type AdminPayment struct {
 	PaymentID             string     `json:"payment_id"`
@@ -107,6 +113,7 @@ func (s *Service) AdminSubscription(ctx context.Context, accountID string) (Admi
 		BillingDocuments: true, Payments: []AdminPayment{}, Checkouts: []AdminCheckout{},
 		// The payment recipient is independent of the public WhatsApp contact.
 		GoldTransferRecipient: GoldTransferRecipient{Name: "Matiullah Safi", Phone: "+93781696644"},
+		ManualPaymentMethods:  manualPaymentMethods,
 	}
 	err = tx.QueryRow(ctx, `
 		SELECT a.id::text, GREATEST(s.valid_until, sc.valid_until),
@@ -195,12 +202,7 @@ func (d ManualPaymentDetails) valid() bool {
 			return false
 		}
 	}
-	switch d.Method {
-	case "cash", "bank_transfer", "hesabpay_transfer", "atoma_pay", "other":
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(manualPaymentMethods, d.Method)
 }
 
 func (s *Service) recordManualPayment(ctx context.Context, accountID string, input ManualPaymentInput, activationGrantID *string) (ManualPaymentResult, error) {
