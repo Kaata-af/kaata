@@ -6,7 +6,7 @@ import { forgetLedgerCopy } from "./web-copies";
 
 export type RialPreview = {
   phones?: { name: string; model?: string; version: string; last_sync: string | null;
-    status: "update" | "sync" | "ready" | "unused" }[];
+    status: "update" | "sync" | "ready" | "unused" | "before_switch" }[];
   phones_enabled?: boolean;
   phones_closed?: boolean;
   minimum_phone?: string;

@@ -127,7 +127,7 @@ func exerciseRialBook(t *testing.T, long bool) {
 	number.Payload = settingEvent(v, numberPrefix+rel, privateNumber, HLC{}).Payload
 	requireAccepted(t, f.push(t, f.signed(t, number, f.key)), 1)
 	entry := creditEntry(f.m1Fixture, rel, "debt", "125")
-	entry.Payload = json.RawMessage(`{"currency":"IRR","entry_id":"` + *entry.TargetID + `","relationship_id":"` + rel + `","type":"debt","amount_afn":125,"occurred_at_ms":1712345678000}`)
+	entry.Payload = json.RawMessage(`{"currency":"IRR","entry_id":"` + *entry.TargetID + `","relationship_id":"` + rel + `","type":"debt","amount_afn":125,"note":null,"occurred_at_ms":1712345678000}`)
 	requireAccepted(t, f.push(t, f.signed(t, entry, f.key)), 1)
 	settled := f.event(nil)
 	settled.EventType = EventEntrySettled
@@ -217,6 +217,27 @@ func exerciseRialBook(t *testing.T, long bool) {
 			t.Fatal("long snapshot", err)
 		}
 		captureRialPhone(t, f, "long-switched")
+		if err := f.svc.observeRialPhone(ctx, v, f.accountID, phone, cursor, true); err != nil {
+			t.Fatal(err)
+		}
+		u := preview(true)
+		if len(u.Blocks) > 0 || !u.CanUndo {
+			t.Fatalf("held phone blocked undo: %v", u.Blocks)
+		}
+		if err := f.svc.observeRialPhone(ctx, v, f.accountID, phone, cursor+1, true); err != nil {
+			t.Fatal(err)
+		}
+		if len(preview(true).Blocks) == 0 {
+			t.Fatal("already switched phone with work must block")
+		}
+
+		if err := f.svc.observeRialPhone(ctx, v, f.accountID, phone, cursor, true); err != nil {
+			t.Fatal(err)
+		}
+		undoEvent := sign(u)
+		if _, err := f.svc.rialSwitch(confirmed, v, f.accountID, f.deviceID, "IRR", true, 270, &undoEvent); err != nil {
+			t.Fatal("held undo confirmation", err)
+		}
 		// A phone with the old capability, even claiming a recent version,
 		// must never get a switched book through the web exception.
 		exec("UPDATE installs SET platform='android', app_version=$3 WHERE install_id=$2 AND EXISTS(SELECT 1 FROM vaults WHERE vault_id=$1)", f.deviceID, minimumRialPhone)

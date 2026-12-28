@@ -391,6 +391,11 @@ func (s *Service) LatestSnapshot(ctx context.Context, vaultID string) (*Snapshot
 		if err := s.pool.QueryRow(ctx, "SELECT COALESCE(MAX(seq),0) FROM rial_switches WHERE vault_id=$1 AND seq<$2", vaultID, r.Version).Scan(&r.Previous); err != nil {
 			return nil, err
 		}
+		if r.Undo {
+			if err := s.pool.QueryRow(ctx, "SELECT COALESCE(MAX(seq),0) FROM rial_switches WHERE vault_id=$1 AND seq<$2", vaultID, r.Previous).Scan(&r.UndoBase); err != nil {
+				return nil, err
+			}
+		}
 		for id, rel := range projection.Relationships {
 			r.People[id] = derefStr(rel.DefaultEntryCurrency)
 		}
@@ -401,6 +406,7 @@ func (s *Service) LatestSnapshot(ctx context.Context, vaultID string) (*Snapshot
 
 type rialSnapshot struct {
 	From     string            `json:"from"`
+	UndoBase int64             `json:"undo_base"`
 	Previous int64             `json:"previous"`
 	Undo     bool              `json:"undo"`
 	Version  int64             `json:"version"`

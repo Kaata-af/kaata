@@ -16,12 +16,13 @@ import (
 func (s *Service) EnableRialPhones(enabled bool) { s.rialPhones = enabled }
 
 type rialPhone struct {
-	Name     string     `json:"name"`
-	Model    string     `json:"model,omitempty"`
-	Version  string     `json:"version"`
-	LastSync *time.Time `json:"last_sync"`
-	Status   string     `json:"status"`
-	device   string
+	Name         string     `json:"name"`
+	Model        string     `json:"model,omitempty"`
+	Version      string     `json:"version"`
+	LastSync     *time.Time `json:"last_sync"`
+	Status       string     `json:"status"`
+	device       string
+	beforeSwitch bool
 }
 
 const minimumRialPhone = "3.3.3"
@@ -88,7 +89,8 @@ func rialPhones(ctx context.Context, tx pgx.Tx, vault string, seq int64) ([]rial
  WHERE live.install_id=a.install_id AND live.account_id=a.account_id AND live.revoked_at IS NULL))
  )
  SELECT COALESCE(device_id::text,''),name,model,version,seen_at,COALESCE(last_seen<now()-interval '90 days',false),
- COALESCE(through_seq=$2 AND NOT pending AND seen_at>=now()-interval '15 minutes',false)
+ COALESCE(through_seq=$2 AND NOT pending AND seen_at>=now()-interval '15 minutes',false),
+ COALESCE(through_seq=$2-1 AND seen_at>=now()-interval '15 minutes',false)
  FROM phones ORDER BY device_id,name`, vault, seq)
 	if err != nil {
 		return nil, err
@@ -98,7 +100,7 @@ func rialPhones(ctx context.Context, tx pgx.Tx, vault string, seq int64) ([]rial
 	for rows.Next() {
 		var p rialPhone
 		var dormant, ready bool
-		if err = rows.Scan(&p.device, &p.Name, &p.Model, &p.Version, &p.LastSync, &dormant, &ready); err != nil {
+		if err = rows.Scan(&p.device, &p.Name, &p.Model, &p.Version, &p.LastSync, &dormant, &ready, &p.beforeSwitch); err != nil {
 			return nil, err
 		}
 		if !rialVersionPattern.MatchString(p.Version) {

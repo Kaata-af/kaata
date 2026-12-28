@@ -132,7 +132,13 @@ func (s *Service) prepareRial(ctx context.Context, tx pgx.Tx, vault, from string
 	if preview.PhonesClosed {
 		w.block(vault, "phone")
 	}
-	for _, phone := range preview.Phones {
+	for i := range preview.Phones {
+		phone := &preview.Phones[i]
+		// Undo already requires the switch to be the last financial change.
+		// A current phone still exactly one event behind is in the restored unit.
+		if undo && phone.Status == "sync" && phone.beforeSwitch {
+			phone.Status = "before_switch"
+		}
 		reviewPhones = append(reviewPhones, phone.device, phone.Status)
 		if phone.Status == "update" || phone.Status == "sync" {
 			w.block(vault, "phone")
