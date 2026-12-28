@@ -1,11 +1,18 @@
 // The small pieces that every page of the new Inventory is made of.
+import { Minus, Plus } from "lucide-react";
 import { useLayoutEffect, useId, useRef, useState } from "react";
 import { useI18n } from "../../lib/i18n";
-import { metalUnitLabel, type Product, type RecordQuestion } from "../../lib/mobile-domain";
+import {
+  metalUnitLabel,
+  parseQuantity,
+  type Product,
+  type RecordQuestion,
+} from "../../lib/mobile-domain";
 import { balanceText, say, stockCopy, stockLevel, stockText } from "../../lib/mobile-stock";
-import { money } from "./model";
+import { asciiDigits, money } from "./model";
 import { QuestionStep } from "./QuestionStep";
 import { useTallyWords } from "./tally-words";
+import { Icon } from "./WorkspaceUI";
 import "./Inventory.css";
 import "./Stock.css";
 
@@ -63,6 +70,53 @@ export function PriceTag({ product }: { product: Product }) {
 export function Quantity({ product, milli }: { product: Product; milli: number }) {
   const { lang } = useStockWords();
   return <span>{stockText(lang, product, milli)}</span>;
+}
+
+/** What was typed into a number field, with the digits that every number here has. */
+export const numberText = (text: string) => asciiDigits(text).replaceAll("٫", ".");
+
+/** − 2 +, or a bin while only one is left. */
+export function Stepper({
+  value,
+  label,
+  invalid,
+  onStep,
+  onType,
+}: {
+  value: string;
+  label: string;
+  invalid?: boolean;
+  onStep: (by: 1 | -1) => void;
+  onType: (value: string) => void;
+}) {
+  const { c } = useStockWords();
+  const milli = parseQuantity(value);
+  const last = !milli || milli <= 1000;
+  return (
+    <div className="pos-stepper" role="group" aria-label={`${c.quantity} · ${label}`}>
+      <button
+        type="button"
+        aria-label={`${last ? c.removeLine : c.fewer} · ${label}`}
+        onClick={() => onStep(-1)}
+      >
+        {last ? <Icon name="trash" /> : <Minus aria-hidden="true" />}
+      </button>
+      <input
+        dir="ltr"
+        inputMode="decimal"
+        autoComplete="off"
+        maxLength={18}
+        aria-label={`${c.quantity} · ${label}`}
+        aria-invalid={invalid || !milli || undefined}
+        value={value}
+        onFocus={(event) => event.currentTarget.select()}
+        onChange={(event) => onType(numberText(event.currentTarget.value))}
+      />
+      <button type="button" aria-label={`${c.oneMore} · ${label}`} onClick={() => onStep(1)}>
+        <Plus aria-hidden="true" />
+      </button>
+    </div>
+  );
 }
 
 /** One question over the page. What went wrong is said in it, and it stays open. */

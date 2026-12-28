@@ -1,10 +1,9 @@
-import { Check, ChevronsUpDown, Minus, Plus, ShoppingCart, UserPlus } from "lucide-react";
+import { Check, ChevronsUpDown, Minus, Plus, ShoppingCart } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { SelectField } from "../../components/ui/select-field";
 import { useI18n, type Lang } from "../../lib/i18n";
-import { normalizeWebCustomerNumber, webCustomerNumbersAvailable } from "../../lib/web-customer-numbers";
-import { customerContact } from "./CustomerNumber";
-import { asciiDigits } from "./model";
+import { webCustomerNumbersAvailable } from "../../lib/web-customer-numbers";
+import { CustomerMenu } from "./CustomerMenu";
 import {
   BILL_ITEM_LIMIT,
   billBookCopy,
@@ -54,7 +53,7 @@ import {
   splitPOSDrafts,
 } from "./inventory-pos-model";
 import { SearchField } from "./ListToolbar";
-import { MenuSheet, usePanel } from "./MenuSheet";
+import { usePanel } from "./MenuSheet";
 import { localDateValue, money } from "./model";
 import { RateField } from "./RateField";
 import { ratesCopy } from "./rates-copy";
@@ -1142,7 +1141,6 @@ function CartSheet({
   );
 }
 
-// Everyone with a private account, plus walk-in customers and new ones.
 function CustomerChoice({
   people,
   showNumbers,
@@ -1160,41 +1158,19 @@ function CustomerChoice({
   onChange: (person: WebPerson | null) => void;
   onAdd?: (name: string) => void;
 }) {
-  const { lang } = useI18n();
-  const b = billBookCopy[lang];
-  const p = posCopy[lang];
+  const b = billBookCopy[useI18n().lang];
   const panel = usePanel();
-  const [query, setQuery] = useState("");
   const chosen = people.find((person) => person.user_id === value);
-  const term = query.trim().toLocaleLowerCase(lang);
-  const digits = asciiDigits(term).replace(/\D/g, "");
-  const number = showNumbers && normalizeWebCustomerNumber(term);
-  const exact = (person: WebPerson) => !!number && number === person.customer_number;
-  const matches = people.filter(
-    (person) =>
-      exact(person) ||
-      person.name.toLocaleLowerCase(lang).includes(term) ||
-      (digits.length > 2 && person.phone_e164?.includes(digits.replace(/^0+/, ""))),
-  );
-  if (number) matches.sort((a, b) => Number(exact(b)) - Number(exact(a)));
-  const choose = (person: WebPerson | null) => {
-    panel.dismiss();
-    onChange(person);
-  };
   return (
     <div className="pos-choice">
       <span>{b.customer}</span>
-      <MenuSheet
-        label={b.chooseAccount}
-        panel={{
-          ...panel,
-          change: (open) => {
-            if (open) setQuery("");
-            panel.change(open);
-          },
-        }}
-        align="start"
-        className="pos-customers"
+      <CustomerMenu
+        people={people}
+        showNumbers={showNumbers}
+        value={value}
+        panel={panel}
+        onChange={onChange}
+        onAdd={onAdd}
         trigger={
           <Popover.Trigger asChild>
             <button
@@ -1209,61 +1185,7 @@ function CustomerChoice({
             </button>
           </Popover.Trigger>
         }
-      >
-        <SearchField label={b.accountSearch} latinDigits={showNumbers} value={query} onChange={setQuery} />
-        <div className="pos-customer-list">
-          {!term && (
-            <button
-              type="button"
-              className="nav-menu-row"
-              aria-pressed={!chosen}
-              onClick={() => choose(null)}
-            >
-              <span className="nav-menu-text">{b.walkIn}</span>
-              {!chosen && <Check />}
-            </button>
-          )}
-          {matches.slice(0, 80).map((person) => (
-            <button
-              key={person.user_id}
-              type="button"
-              className="nav-menu-row"
-              aria-pressed={person.user_id === value}
-              onClick={() => choose(person)}
-            >
-              <span className="nav-menu-text">
-                <bdi>{person.name}</bdi>
-                {customerContact(person, showNumbers) && (
-                  <small>
-                    <bdi dir="ltr">{customerContact(person, showNumbers)}</bdi>
-                  </small>
-                )}
-              </span>
-              {person.user_id === value && <Check />}
-            </button>
-          ))}
-        </div>
-        {onAdd && (
-          <button
-            type="button"
-            className="nav-menu-row nav-create"
-            onClick={() => {
-              panel.dismiss();
-              onAdd(query.trim());
-            }}
-          >
-            <UserPlus />
-            <span className="nav-menu-text">
-              {p.newCustomer}
-              {query.trim() && (
-                <small>
-                  <bdi>{query.trim()}</bdi>
-                </small>
-              )}
-            </span>
-          </button>
-        )}
-      </MenuSheet>
+      />
     </div>
   );
 }

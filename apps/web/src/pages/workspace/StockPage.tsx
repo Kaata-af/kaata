@@ -1,7 +1,6 @@
 import { ArrowUpDown } from "lucide-react";
 import {
   useCallback,
-  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -29,14 +28,11 @@ import {
   type CatalogOrder,
   type ProductVerb,
 } from "../../lib/mobile-stock";
-import { useBrowserIdSet } from "../../lib/use-browser-id-set";
 import { getWebSession, isSameWebSession } from "../../lib/web-auth";
 import { inventoryChange } from "../../lib/web-inventory";
 import { undoInventoryAdjustment } from "../../lib/web-inventory-undo";
 import { saveStock } from "../../lib/web-record-saves";
 import { WEB_ROUTES, WORKSPACE_PATHS } from "../../lib/web-routes";
-import { bookToolAccess } from "../../lib/web-transactions";
-import { limitedWebBook } from "../../lib/web-visibility";
 import { useBackLayer } from "./back-stack";
 import { removeProductQuestion, undoAdjustQuestion } from "./book-questions";
 import { workspaceCopy } from "./copy";
@@ -44,28 +40,45 @@ import { Inventory } from "./Inventory";
 import { InventoryDialog, type ProductEditor } from "./InventoryDialog";
 import { inventoryCopy } from "./inventory-copy";
 import { ActionMenu, MenuChoices } from "./MenuSheet";
-import { ProductPhoto, useProductPhotos } from "./ProductPhoto";
 import { ReportLoading } from "./ReportControls";
 import { saveFailure } from "./stock-save";
 import { StockGoods } from "./StockGoods";
 import { StockQuestion } from "./StockParts";
 import { StockChanges, StockProduct } from "./StockProduct";
+import { StockSell } from "./StockSell";
 import { useTallyWords } from "./tally-words";
 import { unsentCopy } from "./unsent-copy";
-import { UnsentRows, useOutbox } from "./UnsentWork";
-import { InventoryTransactionAccess, useInventory } from "./use-inventory";
 import { SMALL_SCREEN, useMedia } from "./use-media";
+import { useStock, useStockPhotos } from "./use-stock";
 import { GoldLink, refreshWebProDisplays } from "./WebPro";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import { inventorySections } from "./workspace-navigation";
 import { Empty, Icon, Notice } from "./WorkspaceUI";
 
 type Props = ComponentProps<typeof Inventory>;
+/** What one page asks of the other: sell this product, open it, or add a new one. */
+export type Handed = { sell: string } | { open: string } | { add: true };
 
-/** The new Inventory. Selling still opens today's page. */
+/** The new Inventory: selling, and the shop's products. */
 export function StockPage(props: Props) {
-  return props.page === "pos" ? <Inventory {...props} /> : <Goods {...props} />;
+  const navigate = useNavigate();
+  const [handed, setHanded] = useState<Handed>();
+  const page = {
+    ...props,
+    handed,
+    onTaken: useCallback(() => setHanded(undefined), []),
+    onHand(next: Handed) {
+      setHanded(next);
+      navigate(WORKSPACE_PATHS["sell" in next ? "pos" : "inventory"]);
+    },
+  };
+  return props.page === "pos" ? <StockSell {...page} /> : <Goods {...page} />;
 }
+export type StockPageProps = Props & {
+  handed?: Handed;
+  onTaken: () => void;
+  onHand: (next: Handed) => void;
+};
 
 // One at a time: phones, small tablets, and laptops too narrow for the side list, the
 // products and an open one next to each other. The ledger changes at the same widths.
@@ -91,7 +104,10 @@ function Goods({
   canWrite,
   onOpenTally,
   onOpenTransaction,
-}: Props) {
+  handed,
+  onTaken,
+  onHand,
+}: StockPageProps) {
   const { lang } = useI18n();
   const c = stockCopy[lang];
   const w = workspaceCopy[lang];
@@ -103,26 +119,18 @@ function Goods({
   const small = useMedia(SMALL_SCREEN);
   const single = useMedia(ONE_PANE);
   const [order, setOrder] = useState<CatalogOrder>("nameAsc");
-  const [openID, setOpenID] = useState<string>();
+  const [openID, setOpenID] = useState(handed && "open" in handed ? handed.open : undefined);
   const [rows, setRows] = useState<string[]>([]);
-  const [editor, setEditor] = useState<ProductEditor | null>(null);
+  const [editor, setEditor] = useState<ProductEditor | null>(
+    handed && "add" in handed ? { action: "create", product: null } : null,
+  );
+  useEffect(onTaken, [onTaken]);
   const [question, setQuestion] = useState<Question>();
   const [undone, setUndone] = useState<ReadonlySet<string>>(new Set());
 
-  const allowed = ledger.archived_at_ms == null && !limitedWebBook(ledger);
-  // This browser can keep changes until the server gets them.
-  const connected = useOutbox().enabled || online;
-  const inventory = useInventory(vaultID, allowed && connected, online, refreshVersion);
+  const stock = useStock({ ledger, refreshVersion, online, canWrite });
+  const { inventory, pinScope, pins, setPinned, sales, canManage, canTrade, locked } = stock;
   const { session, view } = inventory;
-  const pinScope = allowed && inventory.access.read ? session : null;
-  const { ids: pins, setIncluded: setPinned } = useBrowserIdSet(
-    pinScope ? `kaata_inventory_pins:${pinScope.account_id}:${vaultID}` : null,
-  );
-  const writable = canWrite && connected && !inventory.failed;
-  const canManage = inventory.canManage && writable;
-  const hasBook = !!useContext(InventoryTransactionAccess);
-  const sales = bookToolAccess(ledger, inventory.permissions, hasBook);
-  const canTrade = sales.create && inventory.canUse && writable;
 
   const products = view?.products ?? [];
   const movements = view?.movements ?? [];
@@ -133,22 +141,8 @@ function Goods({
     () => movements.filter(({ product_id }) => product_id === openID),
     [movements, openID],
   );
-  const unsent = useContext(UnsentRows);
-  const photos = useProductPhotos(
-    vaultID,
-    allowed && online && inventory.access.read && view ? session : null,
-    rows.concat(openID ?? []).filter((id) => !unsent.has(id)),
-    refreshVersion,
-  );
-  const photo = (id: string, large = false) =>
-    session && (
-      <ProductPhoto
-        thumbnail={!large}
-        vaultID={vaultID}
-        session={session}
-        item={photos.rows?.get(id)?.items[0]}
-      />
-    );
+  const place = { ledger, refreshVersion, online };
+  const { photos, photo } = useStockPhotos(stock, place, rows.concat(openID ?? []));
 
   // On a small screen the product is a page of its own, and the list waits where it was.
   const alone = single && !!product;
@@ -251,8 +245,7 @@ function Goods({
               : words.edit("failed");
   }
 
-  if (!allowed || !inventory.access.read) return null;
-  const locked = { manage: inventory.manageRequiresGold, trade: inventory.useRequiresGold };
+  if (!stock.visible) return null;
   const gold = () => navigate(WEB_ROUTES.subscription);
   const manage = (run: () => void) => (locked.manage ? gold : run);
   const rights =
@@ -268,6 +261,7 @@ function Goods({
   function start(verb: ProductVerb) {
     if (verbLocked(verb)) return gold();
     if (verb === "correct") return setEditor({ action: "adjust", product: product! });
+    if (verb === "sell") return onHand({ sell: product!.id });
     navigate(WORKSPACE_PATHS.pos);
   }
   const asked = (): RecordQuestion => {

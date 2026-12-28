@@ -1,0 +1,28 @@
+import type { Lang } from "../../lib/i18n";
+
+// Words of the new Inventory that only the website needs. Everything that the phone says
+// too comes from the phone's own list (stock-copy.ts).
+const words = {
+  // dari, english, pashto
+  choose: ["انتخاب", "choose", "ټاکل"],
+  accountOneCurrency: [
+    "برای «به حساب مشتری» باید همهٔ بل به یک ارز باشد.",
+    "For “On account”, the whole bill has to be in one currency.",
+    "د «د پېرودونکي پر حساب» لپاره باید ټول بل په یوه اسعار وي.",
+  ],
+  tooMany: [
+    "مقدار این جنس در بل خیلی زیاد می‌شود.",
+    "That is too much of this product for one bill.",
+    "د دې توکي اندازه په بل کې ډېره زیاتېږي.",
+  ],
+} as const;
+
+type Copy = Record<keyof typeof words, string>;
+const language = (index: 0 | 1 | 2) =>
+  Object.fromEntries(Object.entries(words).map(([key, said]) => [key, said[index]])) as Copy;
+
+export const stockWebCopy: Record<Lang, Copy> = {
+  fa: language(0),
+  en: language(1),
+  ps: language(2),
+};

@@ -289,13 +289,7 @@ export function pendingPOSKey(account: string, vaultID: string) {
 function pendingPOSChange(value: unknown): TransactionChange {
   const change = value as TransactionChange;
   const row = transactionRecord({ ...change, revision: 0 }, true);
-  if (
-    change.base_revision !== 0 ||
-    row.deleted ||
-    row.kind !== "sale" ||
-    !row.bill ||
-    !row.stock?.length
-  )
+  if (change.base_revision !== 0 || row.deleted || row.kind !== "sale" || !row.bill)
     throw new Error("Invalid pending sale");
   if (row.bill.paid_minor < row.amount_minor !== !!row.bill.entry_id)
     throw new Error("Invalid pending bill link");
