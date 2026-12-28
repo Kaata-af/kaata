@@ -233,6 +233,7 @@ export function ReportSheet({
       visible
       animationType={reduced ? "none" : "slide"}
       onRequestClose={dismiss}
+      over={children}
     >
       <SheetSurface fullScreen style={p.page}>
         <ScreenHeader title={report.title} isRTL={rtl} onBack={dismiss} backDisabled={!!busy} />
@@ -297,7 +298,6 @@ export function ReportSheet({
             ))}
           </View>
         </EntrySaveBar>
-        {children}
       </SheetSurface>
     </ProtectedModal>
   );

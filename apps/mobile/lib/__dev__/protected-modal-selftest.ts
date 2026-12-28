@@ -2,13 +2,18 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
-import { compileUI, jsx, uiHooks } from "./ui-fixture";
+import { element, uiTree } from "./app-tree";
+import { compileUI, jsx, nodes, uiHooks } from "./ui-fixture";
 
+const contexts = {
+  createContext: (value: unknown) => ({ value, Provider: "Provider" }),
+  useContext: (context: { value: unknown }) => context.value,
+};
 let privateUIBlocked = false;
 let captureBlocked = false;
 const hooks = uiHooks();
 const { ProtectedModal } = compileUI("../../components/ProtectedModal", {
-  react: hooks.react,
+  react: { ...hooks.react, ...contexts },
   "react/jsx-runtime": { jsx, jsxs: jsx },
   "react-native": { Modal: "NativeModal", Platform: { OS: "android" } },
   "./PageSheet": { PageSheetFrame: "PageSheetFrame" },
@@ -126,7 +131,7 @@ function iosFixture(initialBlocked = false, platform = "ios") {
   const hooks = uiHooks();
   let blocked = initialBlocked;
   const { ProtectedModal } = compileUI("../../components/ProtectedModal", {
-    react: hooks.react,
+    react: { ...hooks.react, ...contexts },
     "react/jsx-runtime": { jsx, jsxs: jsx },
     "react-native": { Modal: "NativeModal", Platform: { OS: platform } },
     "./PageSheet": { PageSheetFrame: "PageSheetFrame" },
@@ -338,6 +343,107 @@ for (const platform of ["ios", "android"]) {
   ios.hooks.unmount();
 }
 
+// Buy, opened from the page of a product: what was typed there is still there after the
+// app lock, and until then neither window shows anything. Native windows are played as
+// they behave: Android draws nothing for a hidden one, iOS keeps what it presented and
+// only presents a second one from inside the first.
+for (const platform of ["android", "ios"]) {
+  const ui = uiTree();
+  let locked = false;
+  const { ProtectedModal: Modal } = compileUI("../../components/ProtectedModal", {
+    react: ui.react,
+    "react/jsx-runtime": { jsx: element, jsxs: element, Fragment: "Fragment" },
+    "react-native": {
+      Modal: (props: any) =>
+        platform === "android" && !props.visible ? null : element("Window", props),
+      Platform: { OS: platform },
+    },
+    "./PageSheet": { PageSheetFrame: "PageSheetFrame" },
+    "../lib/app-lock-privacy": {
+      useAppLockPrivacy: () => locked,
+      getAppLockPrivacy: () => locked,
+    },
+    "../lib/app-lock-screen-privacy": {
+      useAndroidCaptureBlocked: () => false,
+      getAndroidCaptureBlocked: () => false,
+    },
+  });
+  const window = (name: string, contents: unknown, over?: unknown) =>
+    element(Modal, {
+      sheet: "dismissible",
+      visible: true,
+      testID: name,
+      onRequestClose() {},
+      over,
+      children: contents,
+    });
+  function Buy({ children }: { children?: unknown }) {
+    const [quantity, setQuantity] = ui.react.useState("1");
+    return window(
+      "buy",
+      element("Quantity", { value: quantity, onChangeText: setQuantity }),
+      children,
+    );
+  }
+  const Photo = () => window("photo", element("Quantity", { value: "a photo" }));
+  let buying = false;
+  let picking = false;
+  const show = () =>
+    ui.render(() =>
+      window(
+        "page",
+        element("Secret", {}),
+        buying ? element(Buy, { children: picking && element(Photo, {}) }) : null,
+      ),
+    );
+  const all = (type: string) => nodes(ui.tree).filter((node) => node.type === type);
+  const windows = () =>
+    all("Window")
+      .filter((node) => node.props.visible)
+      .map((node) => node.props.testID);
+  /** The system says that a window stands there now. */
+  const stands = (name: string) => {
+    all("Window")
+      .find((node) => node.props.testID === name)!
+      .props.onShow({ nativeEvent: {} });
+    show();
+  };
+  show();
+  stands("page");
+  buying = true;
+  show();
+  stands("buy");
+  all("Quantity")[0].props.onChangeText("7");
+  picking = true;
+  show();
+  assert.deepEqual(windows(), ["page", "buy", "photo"], platform);
+  if (platform === "ios") {
+    const inside = nodes(all("Window")[0]).filter((node) => node.type === "Window");
+    assert.equal(inside.length, 3, "iOS presents each one from inside the one below it");
+  }
+
+  locked = true;
+  show();
+  assert.equal(all("Secret").length + all("Quantity").length, 0, "nothing private stays behind");
+  if (platform === "android") assert.deepEqual(windows(), []);
+  locked = false;
+  show();
+  if (platform === "android") {
+    // The last window that is shown lies on top, so they come back one after another.
+    assert.deepEqual(windows(), ["page"]);
+    stands("page");
+    assert.deepEqual(windows(), ["page", "buy"]);
+    stands("buy");
+  }
+  assert.deepEqual(windows(), ["page", "buy", "photo"], platform);
+  assert.equal(all("Quantity")[0].props.value, "7", "what was typed is still there: " + platform);
+  // The page closes with everything over it, and a late answer of the system is nothing.
+  const late = all("Window")[0].props.onShow;
+  ui.unmount();
+  late({ nativeEvent: {} });
+  assert.equal(ui.lateWrites, 0);
+}
+
 // New sensitive native modals must use the same privacy wrapper.
 const mobile = join(__dirname, "../..");
 const nativeHostExceptions = new Set(["components/ProtectedModal.tsx"]);
@@ -424,5 +530,5 @@ for (const host of [
   assert.ok(guardedConsumers.has(host), `${host} must keep private drafts behind App Lock`);
 }
 console.log(
-  "PASS protected modals: Android windows hidden, iOS presentations retained without private children, deferred native readiness replayed once after unlock, stale/unmount callbacks blocked, controlled drafts preserved and all sensitive modal imports audited",
+  "PASS protected modals: Android windows hidden, iOS presentations retained without private children, deferred native readiness replayed once after unlock, stale/unmount callbacks blocked, controlled drafts preserved, forms over a page kept with what was typed in window order, and all sensitive modal imports audited",
 );

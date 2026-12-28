@@ -267,6 +267,39 @@ export function HistorySheet({
       visible
       animationType={reduced ? "none" : "slide"}
       onRequestClose={close}
+      over={
+        <>
+          {inventory && transaction && (
+            <TransactionEditor
+              book={{
+                ...inventory.book,
+                // The line leaves the stock history, so a message says that it worked.
+                remove: async (tx: BookTransaction) => {
+                  const id = await inventory.book.remove(tx);
+                  const amount = amountText(tx.amount_minor, tx.currency);
+                  sayDeleted({ text: editText("deleted", { amount }) });
+                  return id;
+                },
+              }}
+              original={transaction}
+              currency={transaction.currency}
+              enabled={
+                (inventory.vaultId && seenCurrencies(inventory.vaultId)) || [transaction.currency]
+              }
+              close={() => setTransaction(null)}
+            />
+          )}
+          <RecordQuestion
+            question={question?.asked ?? null}
+            onKeep={() => setQuestion(null)}
+            onConfirm={() => {
+              setQuestion(null);
+              if (question) void undo(question.undo);
+            }}
+          />
+          {children}
+        </>
+      }
     >
       <SheetSurface fullScreen style={p.page}>
         <ScreenHeader title={c.history} isRTL={rtl} onBack={close} />
@@ -371,35 +404,6 @@ export function HistorySheet({
           {/* A message of the page behind would lie under this sheet. */}
           <ToastHost bottom={space.md} />
         </View>
-        {inventory && transaction && (
-          <TransactionEditor
-            book={{
-              ...inventory.book,
-              // The line leaves the stock history, so a message says that it worked.
-              remove: async (tx: BookTransaction) => {
-                const id = await inventory.book.remove(tx);
-                const amount = amountText(tx.amount_minor, tx.currency);
-                sayDeleted({ text: editText("deleted", { amount }) });
-                return id;
-              },
-            }}
-            original={transaction}
-            currency={transaction.currency}
-            enabled={
-              (inventory.vaultId && seenCurrencies(inventory.vaultId)) || [transaction.currency]
-            }
-            close={() => setTransaction(null)}
-          />
-        )}
-        <RecordQuestion
-          question={question?.asked ?? null}
-          onKeep={() => setQuestion(null)}
-          onConfirm={() => {
-            setQuestion(null);
-            if (question) void undo(question.undo);
-          }}
-        />
-        {children}
       </SheetSurface>
     </ProtectedModal>
   );

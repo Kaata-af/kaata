@@ -64,7 +64,7 @@ export function ProductSheet({
   onListed: (listed: boolean) => void;
   onReview: () => void;
   close: () => void;
-  /** What opens over this page. */
+  /** What opens over this page. It keeps what was typed while the app is locked. */
   children?: ReactNode;
 }) {
   const { locale } = useLocaleText();
@@ -81,6 +81,7 @@ export function ProductSheet({
       visible
       animationType={reduced ? "none" : "slide"}
       onRequestClose={close}
+      over={children}
     >
       <SheetSurface fullScreen style={p.page}>
         <View style={p.grow}>
@@ -147,7 +148,6 @@ export function ProductSheet({
           {/* A message of the page behind would lie under this sheet. */}
           <ToastHost bottom={space.md} />
         </View>
-        {children}
       </SheetSurface>
     </ProtectedModal>
   );
