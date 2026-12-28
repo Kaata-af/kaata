@@ -156,11 +156,14 @@ export function AdminProDocument({
   currentAccessUntil,
   activatedAt,
   recipient,
+  language = "fa",
   onMarkPaid,
   onClose,
 }: Omit<SlipContext, "now"> & {
   data: GoldDocument;
   accountPhone?: string;
+  // The customer's own language. A document starts in Dari when it is unknown.
+  language?: Lang;
   onMarkPaid?: () => void;
   onClose: () => void;
 }) {
@@ -168,7 +171,8 @@ export function AdminProDocument({
   const heading = useId();
   const hint = useId();
   const title = titles[data.kind];
-  const [lang, setLang] = useState<Lang>("en");
+  const [chosen, setLang] = useState<Lang>();
+  const lang = chosen ?? language;
   const [number, setNumber] = useState(() => {
     const phone = hawalaWhatsAppPhone(accountPhone);
     return phone ? "+" + phone : "";

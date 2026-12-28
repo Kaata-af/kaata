@@ -9,6 +9,7 @@ import { Ban, CheckCircle2, CircleDashed, FileText, Plus, ReceiptText } from "lu
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
+import type { Lang } from "../../lib/language";
 import { useAdminToken } from "./api";
 import { fmtDateTime, reportingDay } from "./dates";
 import {
@@ -212,6 +213,7 @@ export function AdminProInvoices({
   accountID,
   accountName,
   accountPhone,
+  language,
   billingStatus,
   view = "invoices",
   disabled = false,
@@ -221,6 +223,7 @@ export function AdminProInvoices({
   accountID: string;
   accountName: string;
   accountPhone?: string;
+  language?: Lang;
   billingStatus: AdminProStatus;
   view?: "invoices" | "payments";
   disabled?: boolean;
@@ -966,6 +969,7 @@ export function AdminProInvoices({
           key={accountPhone}
           data={previewDocument}
           accountPhone={accountPhone}
+          language={language}
           paidExpiresAt={documentPaidThrough(previewDocument, billingStatus)}
           currentAccessUntil={
             unpaid && billingStatus.status === "active"

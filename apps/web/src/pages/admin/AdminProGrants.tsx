@@ -13,6 +13,7 @@ import {
   type AdminProGrantAction,
 } from "./admin-pro-grants";
 import { fmtDateTime, reportingDay } from "./dates";
+import type { Lang } from "../../lib/language";
 
 const grantDurations = [
   { label: "+7 days", days: 7 },
@@ -62,7 +63,9 @@ export function grantEffect(review: AdminProGrantAction, paid: string | null, no
     : "The grant starts immediately and leaves any paid time unchanged.";
 }
 
-export function AdminProGrants(props: GoldEditorProps & { accountPhone?: string }) {
+export function AdminProGrants(
+  props: GoldEditorProps & { accountPhone?: string; language?: Lang },
+) {
   const { status, disabled, openEditor } = props;
   const active = status.manual_grant;
   const [sharing, setSharing] = useState<string>();
@@ -195,6 +198,7 @@ export function AdminProGrants(props: GoldEditorProps & { accountPhone?: string 
           key={props.accountPhone}
           data={grantSlip}
           accountPhone={props.accountPhone}
+          language={props.language}
           onClose={() => setSharing(undefined)}
         />
       )}

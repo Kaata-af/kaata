@@ -14,8 +14,9 @@ import {
 } from "./admin-pro";
 import type { BillingAction, BillingRow } from "./billing-directory";
 import { billingMethod } from "./gold-slip";
-import { customerURL } from "./customers";
+import { customerURL, useCustomer } from "./customers";
 import { fmtDateTimeParts } from "./dates";
+import { messageLang } from "./messages";
 import { ErrorCard, fmtDateTime, Skeleton } from "./ui";
 
 const sections = { payments: "Payments", invoices: "Invoices", grants: "Complimentary" };
@@ -52,6 +53,8 @@ export function AdminProPayments({
     retry: false,
     refetchOnMount: "always",
   });
+  // Invoices, receipts and grants start in the language this customer reads.
+  const language = messageLang(useCustomer(accountID).data?.person.locale ?? "");
   const [section, setSection] = useState<Section>(
     initialAction === "grant"
       ? "grants"
@@ -147,6 +150,7 @@ export function AdminProPayments({
               <AdminProGrants
                 {...account}
                 accountPhone={accountPhone}
+                language={language}
                 status={status}
                 disabled={stale}
                 openEditor={shortcut === "grant" && !status.manual_grant}
@@ -169,6 +173,7 @@ export function AdminProPayments({
                     accountID={accountID}
                     accountName={accountName}
                     accountPhone={accountPhone}
+                    language={language}
                     billingStatus={status}
                     view={section}
                     onBusyChange={setDocumentBusy}

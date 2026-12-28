@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
+import type { Lang } from "../../lib/language";
 import { AdminProDocument } from "./AdminProDocument";
 import { AdminProInvoices } from "./AdminProInvoices";
 import { adminProKey, type AdminProPayment } from "./admin-pro";
@@ -20,7 +21,7 @@ import {
 } from "./admin-pro-invoices";
 import { AdminTokenContext, AuthError } from "./api";
 import { billingDateLabel, goldSlip, SLIP_TONES } from "./gold-slip";
-import { messageAmount, messageDay } from "./messages";
+import { messageAmount, messageDay, messageLang } from "./messages";
 
 const ACCOUNT = "00000000-0000-4000-8000-000000000001";
 const REQUEST = "00000000-0000-4000-8000-000000000002";
@@ -399,9 +400,27 @@ test("a blocked retry is distinct from a confirmed conflict or authentication fa
   await assert.rejects(() => runBillingOperation(KEY, ACCOUNT, issue), AuthError);
 });
 
-function preview(data: BillingDocument) {
-  return renderToStaticMarkup(<AdminProDocument data={data} onClose={() => {}} />);
+function preview(data: BillingDocument, language: Lang | null = "en") {
+  return renderToStaticMarkup(
+    <AdminProDocument data={data} language={language ?? undefined} onClose={() => {}} />,
+  );
 }
+
+test("documents start in the customer's language, and in Dari when it is unknown", () => {
+  const data = { kind: "invoice", invoice: open } as const;
+  for (const [locale, lang] of [
+    ["ps-AF", "ps"],
+    ["en", "en"],
+    ["fa", "fa"],
+    ["", "fa"],
+    ["de-DE", "fa"],
+  ]) {
+    const html = preview(data, messageLang(locale));
+    assert.match(html, new RegExp(`<button[^>]*lang="${lang}"[^>]*aria-pressed="true"`));
+    assert.match(html, new RegExp(`<article[^>]*lang="${lang}"`));
+  }
+  assert.match(preview(data, null), /<article[^>]*lang="fa" dir="rtl"/);
+});
 
 function history(
   view: "invoices" | "payments",
@@ -500,6 +519,7 @@ test("only an open invoice offers Mark as paid in the operator toolbar, outside 
     const html = renderToStaticMarkup(
       <AdminProDocument
         data={{ kind: "invoice", invoice }}
+        language="en"
         onMarkPaid={() => {}}
         onClose={() => {}}
       />,
@@ -604,6 +624,7 @@ test("an open invoice shows existing Gold access separately from the money still
   const html = renderToStaticMarkup(
     <AdminProDocument
       data={{ kind: "invoice", invoice: open }}
+      language="en"
       currentAccessUntil="2099-01-01T19:29:59Z"
       recipient={recipient}
       onClose={() => {}}
