@@ -7,7 +7,7 @@ import { billBookCopy } from "../lib/bill-book-copy";
 import { colors } from "../lib/colors";
 import { getCurrencyLabel } from "../lib/currency";
 import { customerPickerMatches } from "../lib/customer-picker-search";
-import { customerReference } from "../lib/customer-reference";
+import { customerDetails } from "../lib/customer-reference";
 import { getActiveVaultIdSyncMaybe, getSessionAccountIdSync, isLimitedVault } from "../lib/db-tx";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { getLocale, t } from "../lib/i18n";
@@ -240,7 +240,7 @@ export function BillPicker(props: Picker) {
                   <Text style={[s.title, dir]}>{bidiIsolate(item.name)}</Text>
                   {"shared" in item ? (
                     <Text style={[s.hint, dir]}>
-                      {customerReference(item)}
+                      {customerDetails(item)}
                       {item.shared ? " · " + c.shared : ""}
                     </Text>
                   ) : (

@@ -4,7 +4,7 @@ import { FlatList, Platform, Pressable, StyleSheet, Text, View } from "react-nat
 import type { AllKaataScope, AllKaataSearchResult } from "../lib/all-kaata-search";
 import { colors } from "../lib/colors";
 import { usePrimary } from "../lib/primary-theme";
-import { customerReference } from "../lib/customer-reference";
+import { customerDetails, customerNumberLabel, customerReference } from "../lib/customer-reference";
 import { rowDir, textDir, useIsRTL } from "../lib/direction";
 import { getLocale, t } from "../lib/i18n";
 import { space, typography, TOUCH_MIN } from "../lib/tokens";
@@ -143,11 +143,11 @@ export function AllKaataResults({
         )
       }
       renderItem={({ item }) => {
-        const reference = customerReference({ id: item.personId, phone: item.phone });
+        const whom = { ...item, id: item.personId };
         return (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={[item.name, item.vaultName, reference].join(", ")}
+            accessibilityLabel={[item.name, item.vaultName, customerDetails(whom)].join(", ")}
             accessibilityHint={item.vaultId !== activeVaultId ? copy.hint : undefined}
             disabled={pending != null}
             onPress={() => void open(item)}
@@ -168,9 +168,16 @@ export function AllKaataResults({
                 </Text>
               </View>
             </View>
-            <Text numberOfLines={1} adjustsFontSizeToFit style={s.phone}>
-              {reference}
-            </Text>
+            <View style={s.reference}>
+              {item.phone && item.customer_number ? (
+                <Text numberOfLines={1} style={s.phone}>
+                  {customerNumberLabel(item.customer_number)}
+                </Text>
+              ) : null}
+              <Text numberOfLines={1} adjustsFontSizeToFit style={s.phone}>
+                {customerReference(whom)}
+              </Text>
+            </View>
             {pending === item.key ? (
               <LoadingIndicator size={16} />
             ) : (
@@ -221,5 +228,6 @@ const s = StyleSheet.create({
   name: { ...typography.labelBold, color: colors.textEmphasis },
   meta: { alignItems: "center", gap: space.xs },
   subtitle: { ...typography.bodySm, flexShrink: 1, color: colors.textSubtle },
-  phone: { ...typography.numMeta, color: colors.textSubtle, maxWidth: "39%" },
+  reference: { alignItems: "flex-end", maxWidth: "39%" },
+  phone: { ...typography.numMeta, color: colors.textSubtle },
 });

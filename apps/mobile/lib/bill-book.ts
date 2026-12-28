@@ -29,7 +29,7 @@ type BalanceRow = Partial<
 >;
 type CustomerRow = Pick<
   PersonWithBalance,
-  "id" | "name" | "phone" | "archived_at" | "tab_id" | "tab_closed_at"
+  "id" | "name" | "phone" | "customer_number" | "archived_at" | "tab_id" | "tab_closed_at"
 > &
   BalanceRow & {
     currency_balances?: readonly BalanceRow[];
@@ -62,6 +62,7 @@ export function billCustomers(people: readonly CustomerRow[]): BillCustomer[] {
       id: p.id,
       name: p.name,
       phone: p.phone,
+      ...(p.customer_number ? { customer_number: p.customer_number } : {}),
       shared: !!p.tab_id && p.tab_closed_at == null,
       balances: (p.currency_balances?.length ? p.currency_balances : [p]).flatMap(accountAmounts),
     }));

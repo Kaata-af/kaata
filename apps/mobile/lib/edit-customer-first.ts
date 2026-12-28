@@ -3,6 +3,7 @@
 import { isValidCurrencyCode } from "./currency-scope";
 import { parseEnabledCurrencies } from "./currency-settings";
 import { getFirstRowSync } from "./db-tx";
+import { customerNumberSql } from "./customer-numbers";
 import { firstPerson } from "./first-frame";
 import { storedGroupIds } from "./group-memberships";
 import { homePicture } from "./home-memory";
@@ -14,6 +15,7 @@ export type CustomerFirst = {
   relationshipId: string;
   name: string;
   phone: string | null;
+  number: string | null;
   note: string | null;
   defaultCurrency: string | null;
   /** null: this kaata never chose its currencies, and the list doesn't know them. */
@@ -46,6 +48,7 @@ function readCustomerFirst(vaultId: string, personId: string): CustomerFirst | n
     id: string;
     name: string;
     phone: string | null;
+    number: string | null;
     note: string | null;
     currency: string | null;
     group_id: string | null;
@@ -58,6 +61,7 @@ function readCustomerFirst(vaultId: string, personId: string): CustomerFirst | n
     setting_enabled: string | null;
   }>(
     `SELECT r.id, u.display_name AS name, u.phone_e164 AS phone, r.note, r.group_id, r.group_ids,
+       ${customerNumberSql("r")} AS number,
        r.default_entry_currency AS currency,
        (SELECT json_group_object(g.id, g.name) FROM customer_groups g
          WHERE g.vault_id=r.vault_id AND g.archived_at IS NULL) AS groups,
@@ -99,6 +103,7 @@ function readCustomerFirst(vaultId: string, personId: string): CustomerFirst | n
     relationshipId: row.id,
     name: row.name,
     phone: row.phone,
+    number: row.number,
     note: row.note,
     defaultCurrency: row.currency && isValidCurrencyCode(row.currency) ? row.currency : null,
     currencies,

@@ -19,7 +19,9 @@ const common = {
   "../lib/bill-book-copy": require("../bill-book-copy"),
   "../lib/colors": require("../colors"),
   "../lib/customer-picker-search": require("../customer-picker-search"),
-  "../lib/customer-reference": { customerReference: (item: BillCustomer) => item.phone || item.id },
+  "../lib/customer-reference": compileUI("../customer-reference", {
+    "./direction": { ltrIsolate: (s: string) => s },
+  }),
   "../lib/digits": require("../digits"),
   "../lib/direction": {
     useIsRTL: () => false,

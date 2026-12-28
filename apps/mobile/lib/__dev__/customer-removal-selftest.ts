@@ -125,6 +125,7 @@ async function main() {
     relationshipId: relationship(karim),
     name: "Karim",
     phone: "+93700000001",
+    number: null,
     note: "Pays on Fridays",
     defaultCurrency: null,
     currencies: first.currencies,

@@ -26,6 +26,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { LoadingIndicator } from "../../components/LoadingIndicator";
 import { Button } from "../../components/Button";
 import { CountryPickerSheet } from "../../components/CountryPickerSheet";
+import { CustomerNumberField } from "../../components/CustomerNumberField";
 import { EmptyState } from "../../components/EmptyState";
 import { ScreenHeader } from "../../components/SettingsScreen";
 import { useToast } from "../../components/Toast";
@@ -35,7 +36,8 @@ import { joinName, type DeviceContact } from "../../lib/contacts-sync";
 import { getCurrencyLabel, getCurrentCurrencySymbol } from "../../lib/currency";
 import { customerInvitationDeadlines, customerInvitationHint } from "../../lib/customer-list";
 import { CUSTOMER_NOTE_MAX_LENGTH, normalizeCustomerNote } from "../../lib/customer-note";
-import { customerReference } from "../../lib/customer-reference";
+import { numberText } from "../../lib/customer-number-copy";
+import { customerDetails } from "../../lib/customer-reference";
 import { createPerson, getActiveVaultArchivedState, listAllPeopleForSearch } from "../../lib/db";
 import {
   getActiveVaultIdSyncMaybe,
@@ -80,6 +82,7 @@ import { PublicPersonAvatar } from "../../components/PublicPersonAvatar";
 import { usePeopleSearch } from "../../lib/people-search";
 import { personSharedAccountStatus } from "../../lib/tabs/link-status";
 import { useInvitationTime } from "../../lib/tabs/use-invitation-time";
+import { useCustomerNumber } from "../../lib/use-customer-number";
 import { useDeviceContacts } from "../../lib/use-device-contacts";
 import { useActiveVaultWriteCaps } from "../../lib/use-vault-role";
 
@@ -190,6 +193,11 @@ export default function PersonAddOrFindScreen() {
   const [noteDraft, setNoteDraft] = useState({ vaultId: activeVaultId, value: "" });
   const note = noteDraft.vaultId === activeVaultId ? noteDraft.value : "";
   const [noteVisible, setNoteVisible] = useState(false);
+  const number = useCustomerNumber({
+    vaultId: activeVaultId,
+    first: draft?.customerNumber,
+    enabled: canCreate,
+  });
   // Initial country defaults to the user's preference (set in Preferences).
   const [countryCode, setCountryCode] = useState(() => {
     const fallback = getCurrentDefaultCountryCode();
@@ -259,6 +267,7 @@ export default function PersonAddOrFindScreen() {
     setPhone("");
     setNoteDraft({ vaultId: activeVaultId, value: "" });
     setNoteVisible(false);
+    number.reset();
     setFindQuery("");
     setPhoneError(null);
     setSaveError(null);
@@ -452,6 +461,8 @@ export default function PersonAddOrFindScreen() {
     phoneInput: string,
     cc: string,
     customerNote?: string,
+    // Left out for a phone contact: it gets the next number, if that is on.
+    customerNumber?: string | null,
   ) {
     if (!canCreateRef.current || !currentScreen() || savingRef.current || people === null || !currentAmounts(loadedPeople?.scope)) return;
     const fn = first.trim();
@@ -483,11 +494,18 @@ export default function PersonAddOrFindScreen() {
         setSaveError(t("entry.roleDenied"));
         return;
       }
-      const result = normalizedNote
-        ? await createPerson(fn, last?.trim() || null, phoneInput.trim() || null, cc, {
-            note: normalizedNote,
-          })
-        : await createPerson(fn, last?.trim() || null, phoneInput.trim() || null, cc);
+      const suggested = customerNumber === undefined ? number.suggested : null;
+      const extra = {
+        ...(normalizedNote ? { note: normalizedNote } : {}),
+        ...(customerNumber === undefined ? {} : { customerNumber }),
+      };
+      const result = await createPerson(
+        fn,
+        last?.trim() || null,
+        phoneInput.trim() || null,
+        cc,
+        ...(Object.keys(extra).length ? [extra] : []),
+      );
       if (!currentScreen()) return;
       if (!result.ok) {
         if (result.error === "phone_invalid") {
@@ -501,6 +519,12 @@ export default function PersonAddOrFindScreen() {
         }
         return;
       }
+      // Another phone or a second tap took the number that stood in the form.
+      if (suggested && result.customerNumber !== suggested)
+        toast.push(
+          result.customerNumber ? numberText("got", result.customerNumber) : numberText("full"),
+          "info",
+        );
       saveStage = "open_person";
       if (addOnly && params.returnTo === "transfer" && router.canGoBack()) {
         router.back();
@@ -535,9 +559,16 @@ export default function PersonAddOrFindScreen() {
     }
   }
 
-  function onAddPressed() {
-    if (duplicatePhone) return;
-    void runCreate(firstName, lastName, phone, countryCode, canWriteNote ? note : undefined);
+  async function onAddPressed() {
+    if (duplicatePhone || !firstName.trim() || !(await number.check())) return;
+    void runCreate(
+      firstName,
+      lastName,
+      phone,
+      countryCode,
+      canWriteNote ? note : undefined,
+      number.value,
+    );
   }
 
   // Tapping a phone contact creates it directly (its name + number) and opens
@@ -548,11 +579,13 @@ export default function PersonAddOrFindScreen() {
   }
 
   const addLabel =
-    matches?.kind === "name"
-      ? copy.another
-      : nameQuery.length > 0
-        ? t("personAdd.add", { name: nameQuery })
-        : t(addOnly ? "personAdd.new" : "personAdd.title");
+    number.holders.length > 0
+      ? numberText("addSame")
+      : matches?.kind === "name"
+        ? copy.another
+        : nameQuery.length > 0
+          ? t("personAdd.add", { name: nameQuery })
+          : t(addOnly ? "personAdd.new" : "personAdd.title");
   const canAdd = firstName.trim().length > 0 && !duplicatePhone && people !== null && listCurrent;
 
   function renderItem({ item }: { item: Row }) {
@@ -568,7 +601,7 @@ export default function PersonAddOrFindScreen() {
       const isFriend = peopleSearch.visible && peopleSearch.friendPersonIds?.has(p.id);
       const gold = peopleSearch.matches?.goldPersonIds.has(p.id);
       const phoneLabel = addOnly
-        ? customerReference(p)
+        ? customerDetails(p)
         : p.phone
           ? ltrIsolate(p.phone)
           : t("contacts.noPhone");
@@ -897,7 +930,7 @@ export default function PersonAddOrFindScreen() {
                     returnKeyType="done"
                     onSubmitEditing={() => {
                       // Use the explicit separate-customer action for same names.
-                      if (!matches) onAddPressed();
+                      if (!matches && !number.holders.length) void onAddPressed();
                     }}
                   />
                 </View>
@@ -910,6 +943,15 @@ export default function PersonAddOrFindScreen() {
                     {phoneError}
                   </Text>
                 ) : null}
+                <View style={styles.number}>
+                  <CustomerNumberField
+                    number={number}
+                    editable={!busy}
+                    onSubmit={() => {
+                      if (!matches && !number.holders.length) void onAddPressed();
+                    }}
+                  />
+                </View>
                 {canWriteNote ? (
                   <Pressable
                     testID="person-note-toggle"
@@ -997,7 +1039,12 @@ export default function PersonAddOrFindScreen() {
                     {saveError}
                   </Text>
                 ) : null}
-                <Button label={addLabel} onPress={onAddPressed} loading={busy} disabled={!canAdd} />
+                <Button
+                  label={addLabel}
+                  onPress={() => void onAddPressed()}
+                  loading={busy}
+                  disabled={!canAdd}
+                />
               </View>
             </>
           ) : null}
@@ -1111,6 +1158,7 @@ const styles = StyleSheet.create({
   nameLabels: { gap: 10 },
   nameLabel: { flex: 1 },
   nameRow: { flexDirection: "row", gap: 10, marginBottom: 10 },
+  number: { marginTop: 14, marginBottom: 4 },
   noteToggle: { minHeight: TOUCH_MIN, flexDirection: "row", alignItems: "center", gap: 6 },
   noteToggleLabel: {
     flex: 1,

@@ -64,6 +64,11 @@ const { membersCopy } = compileUI("../members-copy", {
   "./i18n": i18n,
 }) as typeof import("../members-copy");
 
+const { customerNumberCopy } = compileUI("../customer-number-copy", {
+  "./bidi": require("../bidi"),
+  "./i18n": i18n,
+}) as typeof import("../customer-number-copy");
+
 const source = ts.createSourceFile(
   "i18n.ts",
   readFileSync(require.resolve("../i18n"), "utf8"),
@@ -106,6 +111,7 @@ function check(name: string, copy: Record<LocaleCode, Record<string, string>>, r
 check("edit-copy", editCopy, [spelling, rejected]);
 check("live-link-copy", liveLinkCopy, [spelling, rejected]);
 check("members-copy", membersCopy, [spelling]);
+check("customer-number-copy", customerNumberCopy, [spelling, rejected]);
 check("bill-book-copy", billBookCopy, [spelling]);
 check("hawala-copy", hawalaCopy, [spelling]);
 check("i18n", appCopy, [spelling]);

@@ -7,7 +7,7 @@ import { FlatList, Platform, Pressable, StyleSheet, Text, TextInput, View } from
 import type { FlatListProps } from "react-native";
 import { colors } from "../lib/colors";
 import { customerPickerMatches } from "../lib/customer-picker-search";
-import { customerReference } from "../lib/customer-reference";
+import { customerDetails } from "../lib/customer-reference";
 import { bidiIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { amountText, editText } from "../lib/edit-text";
 import { getLocale, t } from "../lib/i18n";
@@ -18,6 +18,7 @@ export type ListedCustomer = {
   id: string;
   name: string;
   phone?: string | null;
+  customer_number?: string | null;
   /** Hundredths, positive when they owe me. null: not known on this phone. */
   balance: number | null;
   currency: string;
@@ -126,7 +127,7 @@ export const CustomerListRow = memo(function CustomerListRow({
   const isRTL = useIsRTL();
   const dir = textDir(isRTL);
   const { name, shared, balance } = customer;
-  const reference = customerReference(customer);
+  const reference = customerDetails(customer);
   const words = shared ? editText("pickShared") : customerBalance(customer);
   return (
     <Pressable

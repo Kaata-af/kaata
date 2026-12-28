@@ -982,6 +982,9 @@ Object.assign(mocks, {
     "@expo/vector-icons": mocks["@expo/vector-icons"],
     "../lib/bidi": { ltrIsolate: (value: string) => value },
     "../lib/colors": mocks["../../lib/colors"],
+    "../lib/customer-reference": compileUI("../customer-reference", {
+      "./direction": mocks["../../lib/direction"],
+    }),
     "../lib/direction": mocks["../../lib/direction"],
     "../lib/edit-text": editTexts,
     "../lib/phone": { formatPhoneForDisplay: (value: string) => value },

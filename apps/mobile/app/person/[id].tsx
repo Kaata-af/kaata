@@ -3951,6 +3951,7 @@ export default function PersonDetailScreen() {
                     {!selecting ? (
                       <CustomerLine
                         phone={person.phone}
+                        number={person.customer_number}
                         groups={personGroupNames}
                         shared={hasShared}
                         onEdit={canEditPerson ? editCustomer : undefined}

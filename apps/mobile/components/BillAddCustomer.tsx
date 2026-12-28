@@ -5,7 +5,8 @@ import type { BillCustomer } from "../lib/bill-book";
 import { billBookCopy } from "../lib/bill-book-copy";
 import { colors } from "../lib/colors";
 import { splitName } from "../lib/contacts-sync";
-import { customerReference } from "../lib/customer-reference";
+import { numberText } from "../lib/customer-number-copy";
+import { customerDetails, numberFromSearch } from "../lib/customer-reference";
 import { createPerson, getActiveVaultArchivedState } from "../lib/db";
 import {
   getActiveVaultIdSyncMaybe,
@@ -25,9 +26,11 @@ import {
   normalizePhone,
 } from "../lib/phone";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
+import { useCustomerNumber } from "../lib/use-customer-number";
 import { useActiveVaultWriteCaps } from "../lib/use-vault-role";
 import { Button } from "./Button";
 import { CountryPickerSheet } from "./CountryPickerSheet";
+import { CustomerNumberField } from "./CustomerNumberField";
 import { FormField, LTR_INPUT } from "./FormField";
 import { EntrySaveBar } from "./EntrySaveBar";
 import { SheetKeyboardAvoidingView, SheetScrollView } from "./PageSheet";
@@ -68,7 +71,10 @@ export function BillAddCustomer(props: Props) {
   const query = toAsciiDigits(props.query).trim();
   const phoneQuery = /^\+?[\d\s().-]+$/.test(query) && /\d/.test(query);
   const [name, setName] = useState(phoneQuery ? "" : props.query.trim());
-  const [phone, setPhone] = useState(phoneQuery ? query : "");
+  // Searched for 25 without a customer 25: that is the number of the one to add.
+  const [searched] = useState(() => numberFromSearch(query));
+  const [phone, setPhone] = useState(phoneQuery && !searched ? query : "");
+  const number = useCustomerNumber({ vaultId: props.vault, first: searched, enabled: props.allowed });
   const [country, setCountry] = useState(() =>
     /^\+|^00/.test(phone)
       ? inferCountryFromE164(phone.replace(/^00/, "+"))
@@ -136,6 +142,8 @@ export function BillAddCustomer(props: Props) {
     if (existing) return reuse(existing);
     if (!name.trim() || duplicate) return;
     if (phone.trim() && !normalized) return setError(t("personAdd.phone.invalid"));
+    if (!(await number.check())) return;
+    if (writing.current || !current()) return;
     Keyboard.dismiss();
     writing.current = true;
     setBusy(true);
@@ -149,7 +157,13 @@ export function BillAddCustomer(props: Props) {
           t(guard.state === "archived" ? "entry.vaultArchived" : "entry.noActiveVault"),
         );
       const { firstName, lastName } = splitName(name);
-      const result = await createPerson(firstName, lastName, phone.trim() || null, country);
+      const result = await createPerson(
+        firstName,
+        lastName,
+        phone.trim() || null,
+        country,
+        ...(number.value === undefined ? [] : [{ customerNumber: number.value }]),
+      );
       if (!current()) return;
       if (result.ok) {
         setCreatedId(result.id);
@@ -230,6 +244,9 @@ export function BillAddCustomer(props: Props) {
             />
           </View>
         </View>
+        <View style={s.number}>
+          <CustomerNumberField number={number} editable={!busy && props.allowed} />
+        </View>
         {matches && (
           <View style={s.matches}>
             <Text style={[s.hint, dir]}>{t("personAdd.section.existing")}</Text>
@@ -246,7 +263,7 @@ export function BillAddCustomer(props: Props) {
                   <View style={s.grow}>
                     <Text style={[s.label, dir]}>{bidiIsolate(customer.name)}</Text>
                     <Text style={[s.hint, dir]}>
-                      {customerReference(customer)}
+                      {customerDetails(customer)}
                       {customer.shared ? " · " + bill.shared : ""}
                     </Text>
                     {locked && <Text style={[s.hint, dir]}>{bill.sharedHint}</Text>}
@@ -270,7 +287,15 @@ export function BillAddCustomer(props: Props) {
       <EntrySaveBar>
         <Button
           fullWidth
-          label={duplicate ? t("peopleSearch.existingContact") : matches ? c.another : c.add}
+          label={
+            duplicate
+              ? t("peopleSearch.existingContact")
+              : number.holders.length > 0
+                ? numberText("addSame")
+                : matches
+                  ? c.another
+                  : c.add
+          }
           loading={busy}
           disabled={
             busy ||
@@ -311,6 +336,7 @@ const s = StyleSheet.create({
     borderColor: colors.borderDefault,
     marginBottom: space.xl,
   },
+  number: { marginBottom: space.lg },
   matches: { marginBottom: space.lg },
   match: {
     alignItems: "center",

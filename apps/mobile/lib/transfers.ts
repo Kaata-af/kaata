@@ -111,6 +111,7 @@ export async function readTransferAccounts(session: SessionSnapshot, vaultId: st
               relationshipId: row.id,
               name: person.name,
               phone: person.phone,
+              ...(person.customer_number ? { customer_number: person.customer_number } : {}),
               currency: row.currency,
               balances: {} as Record<string, number>,
             };

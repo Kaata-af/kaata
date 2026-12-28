@@ -5,6 +5,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { ltrIsolate } from "../lib/bidi";
 import { colors } from "../lib/colors";
+import { numberText } from "../lib/customer-number-copy";
+import { customerNumberLabel } from "../lib/customer-reference";
 import { bidiIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { editText } from "../lib/edit-text";
 import { formatPhoneForDisplay } from "../lib/phone";
@@ -13,11 +15,14 @@ import { icon, TOUCH_MIN } from "../lib/tokens";
 
 export function CustomerLine({
   phone,
+  number: ownNumber,
   groups,
   shared,
   onEdit,
 }: {
   phone: string | null | undefined;
+  /** The number this kaata gave them. */
+  number?: string | null;
   groups: readonly string[];
   /** A shared customer can be hidden, not taken off the list. */
   shared: boolean;
@@ -26,14 +31,18 @@ export function CustomerLine({
 }) {
   const isRTL = useIsRTL();
   const number = phone?.trim();
-  const about = [
+  const known = [
     number ? ltrIsolate(formatPhoneForDisplay(number)) : editText("noPhone"),
     ...groups.map(bidiIsolate),
-  ].join(" · ");
+  ];
+  const about = [customerNumberLabel(ownNumber), ...known].filter(Boolean).join(" · ");
+  const spoken = [ownNumber ? `${numberText("short")} ${ownNumber}` : "", ...known]
+    .filter(Boolean)
+    .join(" · ");
   const label = editText(shared ? "editOrHide" : "editOrRemove");
   return (
     <View testID="customer-line" style={[styles.line, rowDir(isRTL)]}>
-      <Text style={[styles.about, textDir(isRTL)]} numberOfLines={1} accessibilityLabel={about}>
+      <Text style={[styles.about, textDir(isRTL)]} numberOfLines={1} accessibilityLabel={spoken}>
         {about}
       </Text>
       {onEdit ? (

@@ -18,6 +18,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { EntrySaveBar } from "../../../components/EntrySaveBar";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { CountryPickerSheet } from "../../../components/CountryPickerSheet";
+import { CustomerNumberField } from "../../../components/CustomerNumberField";
 import { OptionSheet } from "../../../components/OptionSheet";
 import { RecordActions } from "../../../components/RecordActions";
 import { ScreenLoading } from "../../../components/ScreenLoading";
@@ -55,6 +56,8 @@ import {
   CustomerNoteChangedError,
   normalizeCustomerNote,
 } from "../../../lib/customer-note";
+import { numberText } from "../../../lib/customer-number-copy";
+import { setCustomerNumber } from "../../../lib/customer-numbers";
 import { getPersonNote } from "../../../lib/person-note";
 import { captureCurrentSession, SessionChangedError } from "../../../lib/auth";
 import {
@@ -75,6 +78,7 @@ import { usePrimary } from "../../../lib/primary-theme";
 import { icon, radius, space, TOUCH_MIN, typography } from "../../../lib/tokens";
 import { getAccountIdSync, getActiveVaultIdSyncMaybe, getInstallIdSync } from "../../../lib/db-tx";
 import { useCustomerGroups } from "../../../lib/use-customer-groups";
+import { useCustomerNumber } from "../../../lib/use-customer-number";
 import { useActiveVaultWriteCaps } from "../../../lib/use-vault-role";
 
 // presentation:"modal" screen: the loaded branch is a bare <SafeAreaView>,
@@ -158,6 +162,7 @@ export default function EditPersonScreen() {
   const seenPhone = useRef(first.customer?.phone ?? null);
   const [conflicts, setConflicts] = useState<CustomerConflict[]>([]);
   const [storedNote, setStoredNote] = useState(first.customer?.note ?? "");
+  const [storedNumber, setStoredNumber] = useState(first.customer?.number ?? null);
   // The whole customer, for the question and for what taking them off the list means.
   const [customer, setCustomer] = useState<PersonWithBalance | null>(
     first.customer?.person ?? null,
@@ -228,6 +233,14 @@ export default function EditPersonScreen() {
     !!attempt.vaultId &&
     capsRef.current.resolved &&
     capsRef.current.canEditPerson;
+  // An editor changes names and phones. The numbers belong to the settings of the kaata.
+  const canNumber = caps.resolved && caps.canEditPerson && caps.canChangeSettings;
+  const number = useCustomerNumber({
+    vaultId,
+    personId: id,
+    stored: storedNumber,
+    enabled: !!id && (canNumber || !!storedNumber),
+  });
   const canManageGroups = (attempt: EditAttempt) =>
     isCurrent(attempt) &&
     !!attempt.vaultId &&
@@ -302,6 +315,8 @@ export default function EditPersonScreen() {
             originalNote.current = customerNote;
             setNote(customerNote ?? "");
             setStoredNote(customerNote ?? "");
+            setStoredNumber(p.customer_number ?? null);
+            number.reset();
             setTwin(findTwin(attempt.vaultId, attempt.id, p.name, p.phone));
             setRelationshipId(
               readCustomerForEdit(attempt.vaultId, attempt.id)?.relationshipId ?? null,
@@ -378,7 +393,8 @@ export default function EditPersonScreen() {
       (countryCode !== stored.countryCode && !!phone.trim()) ||
       note !== storedNote ||
       defaultCurrency !== originalDefaultCurrency.current);
-  const changed = fieldsChanged || keepSettled !== storedKeep;
+  const numberChanged = canNumber && number.changed;
+  const changed = fieldsChanged || numberChanged || keepSettled !== storedKeep;
 
   // Off the list, or out of it for a shared customer. Undo is in the message.
   async function takeOff(asked: boolean) {
@@ -453,6 +469,8 @@ export default function EditPersonScreen() {
       const originalDefault = originalDefaultCurrency.current;
       const chosenNote = normalizeCustomerNote(note);
       if (!live || !stored || !relationshipId) return setSaveError(t("entry.saveFailed"));
+      if (numberChanged && !(await number.check())) return;
+      if (!canEdit(attempt)) return;
       if (keepSettled !== storedKeep) {
         const kept = await setKeepSettledCustomer(
           attempt.vaultId!,
@@ -466,6 +484,12 @@ export default function EditPersonScreen() {
           return;
         }
         setStoredKeep(keepSettled);
+      }
+      if (numberChanged) {
+        await setCustomerNumber(attempt.vaultId!, relationshipId, number.value ?? null);
+        if (!isCurrent(attempt)) return;
+        setStoredNumber(number.value ?? null);
+        number.reset();
       }
       if (fieldsChanged) {
         const result = await updatePerson(attempt.id, {
@@ -710,6 +734,18 @@ export default function EditPersonScreen() {
               </Text>
             ) : null}
           </View>
+          {number.active ? (
+            <View style={styles.field}>
+              <CustomerNumberField
+                number={number}
+                editable={editable}
+                readOnly={!canNumber}
+                onSubmit={() => {
+                  if (!number.holders.length) void onSave();
+                }}
+              />
+            </View>
+          ) : null}
           <View style={styles.field}>
             <Text style={[styles.label, textDir(isRTL)]}>{t("customerNote.label")}</Text>
             <TextInput
@@ -878,7 +914,10 @@ export default function EditPersonScreen() {
         </ScrollView>
         <EntrySaveBar
           action={{
-            label: editText("save"),
+            label:
+              numberChanged && number.holders.length > 0
+                ? numberText("saveSame")
+                : editText("save"),
             onPress: onSave,
             loading: busy,
             disabled: !editable || !changed || removing,

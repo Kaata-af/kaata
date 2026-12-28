@@ -6,6 +6,7 @@ export type TransferAccount = {
   id: string;
   name: string;
   phone?: string | null;
+  customer_number?: string | null;
   currency?: string | null;
   balances: Record<string, number>;
 };

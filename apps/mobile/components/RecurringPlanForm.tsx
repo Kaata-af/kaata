@@ -7,7 +7,7 @@ import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from "react-nat
 import { colors } from "../lib/colors";
 import { getCurrencyLabel, hasCurrencyChoice } from "../lib/currency";
 import { customerPickerMatches } from "../lib/customer-picker-search";
-import { customerReference } from "../lib/customer-reference";
+import { customerDetails } from "../lib/customer-reference";
 import { listAllPeopleForSearch } from "../lib/db";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { amountText, editText, sideText } from "../lib/edit-text";
@@ -614,7 +614,7 @@ function CustomerRow({
   const rtl = useIsRTL();
   const dir = textDir(rtl);
   const copy = transferCopy[getLocale()];
-  const reference = customerReference(item);
+  const reference = customerDetails(item);
   // A shared account that has not arrived yet has no balance to show.
   const known = item.tab_unsynced !== 1 && Number.isFinite(item.balance);
   const balance = !known

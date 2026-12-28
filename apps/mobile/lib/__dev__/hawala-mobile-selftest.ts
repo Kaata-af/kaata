@@ -571,7 +571,8 @@ function compileSheet(
       seenCurrencies: () => null,
       readCurrencies: currency.getEnabledCurrencies,
     },
-    "../lib/customer-reference": { customerReference: () => "" },
+    "../lib/customer-picker-search": require("../customer-picker-search"),
+    "../lib/customer-reference": { customerDetails: () => "", customerReference: () => "" },
     "../lib/digits": require("../digits"),
     "../lib/direction": {
       bidiIsolate: String,
@@ -593,7 +594,6 @@ function compileSheet(
     "../lib/i18n": { getLocale: () => lang },
     "../lib/money": require("../money"),
     "../lib/receipt-method": require("../receipt-method"),
-    "../lib/search": require("../search"),
     "../lib/sync": { syncActiveVaultNow: async () => onLedgerSync() },
     "../lib/tokens": { space: {}, radius: {}, typography: {} },
     "../lib/transaction-copy": require("../transaction-copy"),

@@ -10,7 +10,13 @@ import { standardPrimary } from "../primary-theme";
 import { sumAmounts } from "../money";
 import { canPerformAction } from "../vault-roles";
 import { homeListMocks } from "./home-list-mocks";
-import { mockLoadingComponent, mockNotificationDropdown, mockRates, uiHooks } from "./ui-fixture";
+import {
+  mockCustomerNumber,
+  mockLoadingComponent,
+  mockNotificationDropdown,
+  mockRates,
+  uiHooks,
+} from "./ui-fixture";
 
 type Node = { type: any; props: Record<string, any>; key?: string | number };
 type Effect = { deps?: unknown[]; cleanup?: () => void };
@@ -420,6 +426,8 @@ function compile(file: string, mocks: Record<string, any>) {
       if (loading) return loading;
       const rates = !(name in mocks) && mockRates(name);
       if (rates) return rates;
+      const number = mockCustomerNumber(name, mocks);
+      if (number) return number;
       assert.ok(name in mocks, `${file}: unexpected dependency ${name}`);
       return mocks[name];
     },
@@ -753,10 +761,9 @@ const libMocks: Record<string, any> = {
   "trust/backfill": { ensureChainBackfill: async () => {} },
   "vault-api": { retryPendingVaultMaterialize: async () => {} },
   "person-new-matches": require("../person-new-matches"),
-  "customer-reference": {
-    customerReference: (p: { id: string; phone?: string }) =>
-      p.phone || "#" + p.id.slice(-8).toUpperCase(),
-  },
+  "customer-reference": compile("../customer-reference", {
+    "./direction": { ltrIsolate: (value: string) => value },
+  }),
   "contacts-merge": merge,
   "contacts-sync": {
     joinName: (first: string, last: string) => [first, last].filter(Boolean).join(" ").trim(),
@@ -786,6 +793,7 @@ const drafts = compile("../person-draft", {
     "expo-contacts/legacy": {},
     "./phone-match": require("../phone-match"),
   }),
+  "./customer-reference": libMocks["customer-reference"],
   "./db-tx": libMocks["db-tx"],
   "./digits": { toAsciiDigits },
 });

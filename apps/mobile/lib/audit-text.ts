@@ -1,6 +1,9 @@
 // Activity is read by the whole team. Only display known fields of known events.
 import { getCurrencyLabel } from "./currency";
 import { isValidCurrencyCode } from "./currency-scope";
+import { numberText } from "./customer-number-copy";
+import { normalizeCustomerNumber } from "./customer-numbers";
+import { customerNumberLabel } from "./customer-reference";
 import { bidiIsolate, ltrIsolate } from "./direction";
 import { formatAmount } from "./format";
 import { getLocale, t } from "./i18n";
@@ -19,6 +22,12 @@ function roleName(role: unknown): string {
       return "";
   }
 }
+
+/** "#25", or nothing for a text that no kaata gives as a number. */
+const givenNumber = (value: unknown) =>
+  customerNumberLabel(typeof value === "string" ? normalizeCustomerNumber(value) : null);
+const isNumberKey = (key: unknown): boolean =>
+  typeof key === "string" && key.startsWith("customer_number:");
 
 export function humanizeKind(kind: string, payload: Record<string, unknown> | null): string {
   switch (kind) {
@@ -65,6 +74,8 @@ export function humanizeKind(kind: string, payload: Record<string, unknown> | nu
         return t(
           v === "false" ? "vaultSettings.billLinks.disabled" : "vaultSettings.billLinks.enabled",
         );
+      if (isNumberKey(k)) return numberText(v ? "given" : "cleared");
+      if (k === "auto_customer_numbers") return numberText(v === "true" ? "autoOn" : "autoOff");
       if (k === "bill_language") return t("settings.messageLang.changed");
       if (k.startsWith("bill_language:")) return t("vaultSettings.billCustomers.saved");
       if (k === "bill_message_en" || k === "bill_message_fa" || k === "bill_message_ps")
@@ -113,7 +124,12 @@ export function humanizeKind(kind: string, payload: Record<string, unknown> | nu
 export function activityDetail(kind: string, p: Record<string, unknown> | null): string {
   if (!p) return "";
   if (kind === "person_added" || kind === "person_renamed")
-    return typeof p.name === "string" ? bidiIsolate(p.name) : "";
+    return [
+      typeof p.name === "string" ? bidiIsolate(p.name) : "",
+      kind === "person_added" ? givenNumber(p.customer_number) : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
   if (kind === "entry_created" || kind === "entry_amended") {
     const fields = kind === "entry_created" ? p : p.changes;
     if (!fields || typeof fields !== "object") return "";
@@ -130,6 +146,7 @@ export function activityDetail(kind: string, p: Record<string, unknown> | null):
     }
   }
   if (kind !== "vault_setting_set" && kind !== "vault_settings_updated") return "";
+  if (isNumberKey(p.key)) return givenNumber(p.value);
   // A language identifies the edited template without showing the whole
   // message or an internal setting key in the collapsed activity list.
   if (

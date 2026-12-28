@@ -1,6 +1,7 @@
 import { randomUUID } from "expo-crypto";
 import { splitSearchQuery } from "./contacts-merge";
 import { splitName, type DeviceContact } from "./contacts-sync";
+import { numberFromSearch } from "./customer-reference";
 import {
   getAccountIdSync,
   getActiveVaultIdSyncMaybe,
@@ -9,7 +10,10 @@ import {
 } from "./db-tx";
 import { toAsciiDigits } from "./digits";
 
-type PersonDraft = Pick<DeviceContact, "firstName" | "lastName" | "phone" | "countryCode">;
+type PersonDraft = Pick<DeviceContact, "firstName" | "lastName" | "phone" | "countryCode"> & {
+  /** Searched for 25 and there is no customer 25 yet. */
+  customerNumber?: string;
+};
 
 // Only a short-lived random key goes into the router. Never persist a contact,
 // a typed name or a phone number in a deep link, navigation state or storage.
@@ -35,6 +39,8 @@ export function preparePersonDraft(value: DeviceContact | string): string | unde
     const text = value.trim();
     // New customer without a query opens the same focused form as a prefill.
     if (!text || splitSearchQuery(text).first) fields = { ...splitName(text), phone: null };
+    else if (numberFromSearch(toAsciiDigits(text)))
+      fields = { ...splitName(""), phone: null, customerNumber: toAsciiDigits(text) };
     else if (/\d/.test(toAsciiDigits(text))) fields = { ...splitName(""), phone: text };
     else return;
   } else {

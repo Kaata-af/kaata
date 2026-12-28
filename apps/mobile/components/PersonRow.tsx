@@ -6,7 +6,7 @@ import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-na
 import { colors } from "../lib/colors";
 import { getCurrentCurrencyCode, getCurrencyLabel } from "../lib/currency";
 import { ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
-import { customerReference } from "../lib/customer-reference";
+import { customerNumberLabel, customerReference } from "../lib/customer-reference";
 import { fonts } from "../lib/fonts";
 import { formatAmount, formatRelative } from "../lib/format";
 import { t } from "../lib/i18n";
@@ -77,7 +77,10 @@ export const PersonRow = memo(function PersonRow(props: {
   // NOT the same as a balance that merely sums to zero. Settled rows get a
   // check mark instead of "0 ؋"; zero-but-unsettled rows keep the muted 0.
   // Namesakes and search results need an identifier even with no entries.
-  const detail = props.showReference
+  // The number of the paper book stands in front of everything else in this line, so
+  // it is also seen where the line is cut. It is enough to know a customer by.
+  const number = customerNumberLabel(person.customer_number);
+  const detail = props.showReference && (person.phone || !number)
     ? customerReference(person)
     : !person.last_entry_at
       ? t("person.row.noEntries")
@@ -212,11 +215,19 @@ export const PersonRow = memo(function PersonRow(props: {
           style={[styles.sub, textDir(isRTL)]}
           numberOfLines={largeText ? undefined : props.showReference ? 2 : 1}
         >
-          {props.amountsKnown === false ? " " : props.isFriend
-            ? `${t("peopleSearch.friend")} · ${subtitle}`
-            : props.onKaata
-              ? `${t("peopleSearch.onKaata")} · ${subtitle}`
-              : subtitle}
+          {props.amountsKnown === false
+            ? number || " "
+            : [
+                number,
+                props.isFriend
+                  ? t("peopleSearch.friend")
+                  : props.onKaata
+                    ? t("peopleSearch.onKaata")
+                    : "",
+                subtitle,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
         </Text>
       </View>
       <View

@@ -105,6 +105,7 @@ function fixture(
       getEnabledCurrencies: async () => currencies,
       getCurrentCurrencyCode: () => "AFN",
     },
+    "../lib/customer-picker-search": require("../customer-picker-search"),
     "../lib/customer-reference": compileUI("../customer-reference", {
       "./direction": { ltrIsolate },
     }),
@@ -115,7 +116,6 @@ function fixture(
       onAccountIdentityChanged: () => () => {},
       onLimitedAccessChanged: () => () => {},
     },
-    "../lib/digits": require("../digits"),
     "../lib/direction": {
       bidiIsolate: String,
       ltrIsolate: String,
@@ -137,7 +137,6 @@ function fixture(
     "../lib/money": require("../money"),
     "../lib/pro": { usePro: () => ({ account: state.account }) },
     "../lib/receipt-method": require("../receipt-method"),
-    "../lib/search": require("../search"),
     "../lib/tokens": { space: {}, radius: {}, typography: {}, TOUCH_MIN: 44 },
     "../lib/from-to": require("../from-to"),
     "../lib/transfer-copy": { transferCopy },

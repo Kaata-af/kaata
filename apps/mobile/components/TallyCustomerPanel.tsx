@@ -111,6 +111,7 @@ export function TallyCustomerPanel({
           id: person.id,
           name: person.name,
           phone: person.phone,
+          customer_number: person.customer_number,
           balance: balanceIn(person, currency),
           currency,
           shared: !allowShared && person.id !== originalId && isShared(person),

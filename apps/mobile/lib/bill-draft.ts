@@ -33,6 +33,8 @@ export type BillCustomer = {
   id: string;
   name: string;
   phone: string | null;
+  /** Only to find and tell apart customers here. It never goes into a bill. */
+  customer_number?: string | null;
   shared: boolean;
   balances: { currency: string; minor: number }[];
 };

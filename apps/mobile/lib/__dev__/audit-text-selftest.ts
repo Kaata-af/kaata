@@ -11,9 +11,16 @@ const direction = {
   ...require("../bidi"),
   bidiIsolate: (value: string) => `\u2068${value}\u2069`,
 };
+const numbers = compileUI("../customer-number-copy", {
+  "./bidi": require("../bidi"),
+  "./i18n": language,
+}) as typeof import("../customer-number-copy");
 const { activityDetail, humanizeKind } = compileUI("../audit-text", {
   "./currency": { getCurrencyLabel: (code: string) => getCurrencyUnitForLocale(code, language.getLocale()) },
   "./currency-scope": require("../currency-scope"),
+  "./customer-numbers": require("../customer-numbers"),
+  "./customer-number-copy": numbers,
+  "./customer-reference": compileUI("../customer-reference", { "./direction": direction }),
   "./direction": direction,
   "./format": { formatAmount: formatMoneyAmount },
   "./i18n": language,
@@ -40,6 +47,21 @@ for (const locale of ["fa", "ps", "en"] as const) {
   assert.equal(activityDetail("entry_created", { ...fields, amount_afn: 0.001 }), language.t("export.col.gave"));
   assert.equal(activityDetail("person_added", { name: "Rahim Khan", relationship_context: "peer" }),
     direction.bidiIsolate("Rahim Khan"));
+  assert.equal(activityDetail("person_added", { name: "Rahim Khan", customer_number: "25" }),
+    direction.bidiIsolate("Rahim Khan") + " · " + direction.ltrIsolate("#25"));
+  for (const wrong of ["", "0", "+93700123456", "abc", 25, null])
+    assert.equal(activityDetail("person_added", { name: "Rahim Khan", customer_number: wrong }),
+      direction.bidiIsolate("Rahim Khan"));
+  const key = "customer_number:0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a";
+  const text = numbers.customerNumberCopy[locale];
+  assert.equal(humanizeKind("vault_setting_set", { key, value: "25" }), text.given);
+  assert.equal(activityDetail("vault_setting_set", { key, value: "25" }), direction.ltrIsolate("#25"));
+  assert.equal(humanizeKind("vault_setting_set", { key, value: "" }), text.cleared);
+  assert.equal(activityDetail("vault_setting_set", { key, value: "" }), "");
+  for (const [value, said] of [["true", text.autoOn], ["false", text.autoOff]] as const) {
+    assert.equal(humanizeKind("vault_setting_set", { key: "auto_customer_numbers", value }), said);
+    assert.equal(activityDetail("vault_setting_set", { key: "auto_customer_numbers", value }), "");
+  }
   assert.equal(activityDetail("person_note_set", fields), "");
   assert.equal(activityDetail("vault_setting_set", { key: "bill_message_fa", value: "private" }),
     language.t("settings.language.option.fa"));

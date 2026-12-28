@@ -403,13 +403,19 @@ function writeCaps(role: VaultRole, custom: CustomRole) {
     canEditPerson: allows("person.rename"),
     canManageGroups: allows("group.manage"),
     canConfigureCredit: allows("credit.configure"),
+    /** Settings of the kaata, and with them the numbers of customers who are there already. */
+    canChangeSettings: allows("vault.rename"),
     canAmendShared: allows("entry.amend"),
     canCreateShared: allows("entry.create"),
     role,
   };
 }
 
-const unresolvedCaps = { ...writeCaps("owner", null), canConfigureCredit: false };
+const unresolvedCaps = {
+  ...writeCaps("owner", null),
+  canConfigureCredit: false,
+  canChangeSettings: false,
+};
 
 // What was read last for this kaata and account. Every change of a role clears it
 // before anybody is told, so an answer from here is never an older right.

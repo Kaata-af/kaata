@@ -39,7 +39,8 @@ import {
   getEnabledCurrencies,
   hasCurrencyChoice,
 } from "../lib/currency";
-import { customerReference } from "../lib/customer-reference";
+import { customerPickerMatches } from "../lib/customer-picker-search";
+import { customerDetails, customerReference } from "../lib/customer-reference";
 import {
   getAccountIdSync,
   getActiveVaultIdSyncMaybe,
@@ -47,7 +48,6 @@ import {
   onAccountIdentityChanged,
   onLimitedAccessChanged,
 } from "../lib/db-tx";
-import { toAsciiDigits } from "../lib/digits";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { withEntryDay } from "../lib/entry-date";
 import { formatAmount, formatDate } from "../lib/format";
@@ -56,7 +56,6 @@ import { useLedgerRefresh } from "../lib/ledger-events";
 import { parseAmountInput, toMinorUnits } from "../lib/money";
 import { usePro } from "../lib/pro";
 import { isMetal } from "../lib/receipt-method";
-import { PHONE_SEARCH_MIN_DIGITS, searchContacts, searchPeople } from "../lib/search";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import { transferCopy } from "../lib/transfer-copy";
 import { readTransferFill, type FilledLeg, type TransferParams } from "../lib/transfer-fill";
@@ -276,11 +275,10 @@ function CustomerTransfer() {
   const choices = useMemo(() => {
     if (!picker || !book) return [];
     const omit = picker === "from" ? to.id : from.id;
-    const list = book.accounts.filter((a) => a.id !== omit);
-    const query = toAsciiDigits(search.trim());
-    return /^[+\d\s()-]+$/.test(query) && query.replace(/\D/g, "").length >= PHONE_SEARCH_MIN_DIGITS
-      ? searchContacts("", "", query, list)
-      : searchPeople(query, list);
+    return customerPickerMatches(
+      search,
+      book.accounts.filter((a) => a.id !== omit),
+    );
   }, [book, picker, from.id, to.id, search]);
 
   function changeCurrency(side: Side, currency: string) {
@@ -667,7 +665,7 @@ function CustomerTransfer() {
                   book.currencies.includes(item.currency)
                     ? item.currency
                     : leg.currency;
-                const reference = customerReference(item);
+                const reference = customerDetails(item);
                 const currentBalance = balance(item.balances[currency] ?? 0, currency);
                 return (
                   <Pressable

@@ -5,7 +5,8 @@ import { captureCurrentSession } from "../lib/auth";
 import { billBookCopy } from "../lib/bill-book-copy";
 import { colors } from "../lib/colors";
 import { getCurrentCurrencyCode } from "../lib/currency";
-import { customerReference } from "../lib/customer-reference";
+import { customerPickerMatches } from "../lib/customer-picker-search";
+import { customerDetails, customerReference } from "../lib/customer-reference";
 import { toAsciiDigits } from "../lib/digits";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { sayDeleted } from "../lib/deletions";
@@ -79,7 +80,6 @@ import { useLedgerRefresh } from "../lib/ledger-events";
 import { toMinorUnits } from "../lib/money";
 import { isMetal } from "../lib/receipt-method";
 import type { RecordQuestion as Question } from "../lib/record-view";
-import { PHONE_SEARCH_MIN_DIGITS, searchContacts, searchPeople } from "../lib/search";
 import { readCurrencies, seenCurrencies } from "../lib/seen-before";
 import { syncActiveVaultNow } from "../lib/sync";
 import { radius, space, TOUCH_MIN, typography } from "../lib/tokens";
@@ -363,11 +363,8 @@ export function HawalaSheet({
     if (!picking) return [];
     const other = draft[picking === "sender" ? "recipient" : "sender"].relationship_id;
     const list = (accounts ?? []).filter((a) => a.relationshipId !== other);
-    const search = toAsciiDigits(query.trim());
-    return /^[+\d\s()-]+$/.test(search) &&
-      search.replace(/\D/g, "").length >= PHONE_SEARCH_MIN_DIGITS
-      ? searchContacts("", "", search, list)
-      : searchPeople(search, list);
+    // The same search as everywhere else: 25 is customer 25 first.
+    return customerPickerMatches(query, list);
   }, [picking, accounts, draft, query]);
 
   function reset() {
@@ -944,7 +941,12 @@ export function HawalaSheet({
                   <CorrectionReview review={review} calendar={settings.calendar} />
                 ) : (
                   <>
-                    <HawalaDetails input={detail} review={review} calendar={settings.calendar} />
+                    <HawalaDetails
+                      input={detail}
+                      review={review}
+                      calendar={settings.calendar}
+                      accounts={accounts}
+                    />
                     {review.deltas.map(({ relationship_id: id, currency, name }) => {
                       const key = hawalaNoteKey(id, currency);
                       const note = notes[key] ?? review.drafts[key];
@@ -1154,7 +1156,7 @@ export function HawalaSheet({
                     }}
                   >
                     <Text style={[s.label, dir]}>{item.name}</Text>
-                    <Text style={[s.hint, dir]}>{customerReference(item)}</Text>
+                    <Text style={[s.hint, dir]}>{customerDetails(item)}</Text>
                   </Pressable>
                 )}
               />
@@ -1503,10 +1505,13 @@ function HawalaDetails({
   input,
   review,
   calendar,
+  accounts,
 }: {
   input: HawalaInput;
   review: HawalaReview | null;
   calendar: HawalaCalendar;
+  /** The customers of this kaata, for the number of one without a phone. */
+  accounts?: HawalaAccount[] | null;
 }) {
   const c = hawalaCopy[getLocale()],
     tr = transferCopy[getLocale()];
@@ -1567,7 +1572,13 @@ function HawalaDetails({
                 {party.relationship_id
                   ? c.savedAccount +
                     " · " +
-                    customerReference({ id: party.relationship_id, phone: account?.phone })
+                    customerReference({
+                      id: party.relationship_id,
+                      phone: account?.phone,
+                      customer_number: accounts?.find(
+                        (a) => a.relationshipId === party.relationship_id,
+                      )?.customer_number,
+                    })
                   : c.walkIn}
               </Text>
               <Text

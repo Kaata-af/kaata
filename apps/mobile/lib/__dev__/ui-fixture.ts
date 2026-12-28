@@ -44,6 +44,38 @@ const ratesParts: Record<string, () => unknown> = {
   currency: () => ({ getCurrencyLabel: (code: string) => code }),
 };
 export const mockRates = (name: string) => ratesParts[name.split("/").at(-1)!]?.();
+// The number of a customer: real words and real labels, and no number in the form. How
+// the field itself works is customer-number-ui-selftest.ts, on a real database.
+const noNumber = {
+  active: false,
+  text: "",
+  set() {},
+  reset() {},
+  number: null,
+  before: "",
+  invalid: false,
+  changed: false,
+  holders: [],
+  full: false,
+  suggested: null,
+  value: undefined,
+  check: async () => true,
+} satisfies import("../use-customer-number").CustomerNumberState;
+const numberParts: Record<string, (i18n: unknown) => unknown> = {
+  CustomerNumberField: () => ({ CustomerNumberField: "CustomerNumberField" }),
+  "use-customer-number": () => ({ useCustomerNumber: () => noNumber }),
+  "customer-number-copy": (i18n) =>
+    compileUI("../customer-number-copy", {
+      "./bidi": require("../bidi"),
+      "./i18n": i18n ?? { getLocale: () => "en" },
+    }),
+  "customer-number-words": () => require("../customer-number-words"),
+  "customer-numbers": () => require("../customer-numbers"),
+};
+export const mockCustomerNumber = (name: string, mocks: Record<string, any>) =>
+  name in mocks
+    ? undefined
+    : numberParts[name.split("/").at(-1)!]?.(mocks[name.replace(/[^/]+$/, "i18n")]);
 /** What a kaata with the market's prices has when a dollar costs this much. */
 export const dollarAt = (buy: string, sell: string) =>
   exchangeRates({
@@ -93,7 +125,8 @@ export function compileUI(
           !!scope && JSON.stringify(scope)===JSON.stringify(customerScope());
         return {customerScope,currentAmounts,belongsToOpenKaata:currentAmounts};
       }
-      if (name.endsWith("/customer-numbers") && !(name in mocks)) return require("../customer-numbers");
+      const number = mockCustomerNumber(name, mocks);
+      if (number) return number;
       if (name.endsWith("/rial-restore") && !(name in mocks)) return require("../rial-restore");
       if (name.endsWith("/currency-sync") && !(name in mocks)) return require("../currency-sync");
       // How a product's sizes are counted and said has no boundary to stand in for.

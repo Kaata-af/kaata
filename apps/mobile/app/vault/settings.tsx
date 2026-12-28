@@ -86,6 +86,8 @@ import {
   type CustomerBillLanguage,
 } from "../../lib/bill-link-settings";
 import type { BillLanguage } from "../../lib/bill-template";
+import { numberText } from "../../lib/customer-number-copy";
+import { nextCustomerNumber, setAutoCustomerNumbers } from "../../lib/customer-numbers";
 import {
   countArchivedPeople,
   getAppMeta,
@@ -111,7 +113,7 @@ import { readRemovedList } from "../../lib/removed-people";
 import { warmMembers } from "../../lib/members-store";
 import { icon } from "../../lib/tokens";
 import { useLeaveKaata } from "../../lib/use-leave-kaata";
-import { useVaultPermission, useVaultRole } from "../../lib/use-vault-role";
+import { readVaultAction, useVaultPermission, useVaultRole } from "../../lib/use-vault-role";
 import { SOLO_STORE_MODE } from "../../constants/env";
 import type { VaultRole } from "../../lib/events";
 import { SETTINGS_DISABLED_OPACITY } from "../../lib/design-tokens";
@@ -236,6 +238,10 @@ export default function VaultSettingsScreen() {
   const [savingBillLinks, setSavingBillLinks] = useState(false);
   const billLinksSaving = useRef(false);
   const billLinksOperation = useRef(0);
+  // null: not the open kaata, or not for this person. Then there is no switch.
+  const [autoNumbers, setAutoNumbers] = useState<boolean | null>(null);
+  const [savingAutoNumbers, setSavingAutoNumbers] = useState(false);
+  const autoNumbersSaving = useRef(false);
 
   const [archiveConfirm, setArchiveConfirm] = useState(false);
   const [busy, setBusy] = useState<"archive" | "leave" | "transfer" | "export" | null>(null);
@@ -258,6 +264,7 @@ export default function VaultSettingsScreen() {
   // Roles v2 review fix: consult the matrix, not a 'viewer' literal — a
   // clerk must not see the Activity row either (clerk: false in PERMISSIONS).
   const canViewAudit = useVaultPermission(vaultId, accountId, "vault.view_audit_log");
+  const showAutoNumbers = autoNumbers !== null && canRename && vault?.archived_at == null;
   const billLinksDisabled =
     !canRename ||
     vault?.archived_at != null ||
@@ -323,6 +330,8 @@ export default function VaultSettingsScreen() {
       billLinksOperation.current++;
       billLinksSaving.current = false;
       setSavingBillLinks(false);
+      autoNumbersSaving.current = false;
+      setSavingAutoNumbers(false);
       void (async () => {
         try {
           const session = await captureCurrentSession();
@@ -347,13 +356,24 @@ export default function VaultSettingsScreen() {
             router.back();
             return;
           }
-          const [defaultCode, enabled, accId, includeBillLinks, preferences] = await Promise.all([
-            getDefaultEntryCurrency(targetVaultId, row.currency || "AFN"),
-            getEnabledCurrencies(targetVaultId),
-            getAppMeta("account_id"),
-            getBillLinksEnabled(targetVaultId),
-            getBillPreferences(targetVaultId),
-          ]);
+          const [defaultCode, enabled, accId, includeBillLinks, preferences, automatic] =
+            await Promise.all([
+              getDefaultEntryCurrency(targetVaultId, row.currency || "AFN"),
+              getEnabledCurrencies(targetVaultId),
+              getAppMeta("account_id"),
+              getBillLinksEnabled(targetVaultId),
+              getBillPreferences(targetVaultId),
+              // Customers are numbered in the open kaata only, and never for a limited helper.
+              targetVaultId === getActiveVaultIdSyncMaybe()
+                ? nextCustomerNumber(targetVaultId).then(
+                    (next) => next !== undefined,
+                    () => null,
+                  )
+                : null,
+            ]);
+          // The switch must not show for a moment to somebody who may not use it.
+          const mayNumber =
+            automatic !== null && (await readVaultAction(targetVaultId, accId, "vault.rename"));
           if (
             cancelled ||
             scopeVersion !== currencyScopeVersion.current ||
@@ -376,6 +396,7 @@ export default function VaultSettingsScreen() {
           setBillPreferences(preferences);
           billLinksValue.current = includeBillLinks;
           setBillLinksEnabled(includeBillLinks);
+          setAutoNumbers(mayNumber ? automatic : null);
           setAccountId(accId);
 
           const count = await db.getFirstAsync<{ n: number }>(
@@ -575,6 +596,44 @@ export default function VaultSettingsScreen() {
       if (operation === billLinksOperation.current) {
         billLinksSaving.current = false;
         if (sameScope()) setSavingBillLinks(false);
+      }
+    }
+  }
+
+  async function commitAutoNumbers(next: boolean) {
+    const targetVaultId = vault?.id;
+    if (
+      !targetVaultId ||
+      !showAutoNumbers ||
+      busy !== null ||
+      autoNumbersSaving.current ||
+      next === autoNumbers ||
+      !currencyFocused.current ||
+      currencyLoadedVault.current !== targetVaultId ||
+      !canEditCurrencies.current
+    )
+      return;
+    const scopeVersion = currencyScopeVersion.current;
+    const sameScope = () =>
+      currencyFocused.current &&
+      scopeVersion === currencyScopeVersion.current &&
+      currencyLoadedVault.current === targetVaultId;
+    autoNumbersSaving.current = true;
+    setAutoNumbers(next);
+    setSavingAutoNumbers(true);
+    try {
+      await setAutoCustomerNumbers(targetVaultId, next);
+      if (sameScope()) toast.push(numberText(next ? "autoOn" : "autoOff"), "success");
+    } catch (err) {
+      console.warn("[vault/settings] customer numbers failed", err);
+      if (sameScope()) {
+        setAutoNumbers(!next);
+        toast.push(numberText("autoFailed"), "error");
+      }
+    } finally {
+      if (sameScope()) {
+        autoNumbersSaving.current = false;
+        setSavingAutoNumbers(false);
       }
     }
   }
@@ -984,7 +1043,7 @@ export default function VaultSettingsScreen() {
             onPress={() => void openCurrencyChoices()}
             disabled={!canRename || savingCurrency || busy !== null}
             isRTL={isRTL}
-            isLast={!rates}
+            isLast={!rates && !showAutoNumbers}
           />
           {/* Prices come through the server, so a phone without an account has none. */}
           {rates ? (
@@ -998,8 +1057,36 @@ export default function VaultSettingsScreen() {
               onPress={() => router.push("/vault/rates")}
               disabled={busy !== null}
               isRTL={isRTL}
-              isLast
+              isLast={!showAutoNumbers}
             />
+          ) : null}
+          {showAutoNumbers ? (
+            <View style={[styles.billSetting, styles.lastSetting, rowDir(isRTL)]}>
+              <Ionicons name="keypad-outline" size={icon.row} color={colors.textSubtle} />
+              <View style={styles.billSettingText}>
+                <Text style={[styles.billSettingLabel, textDir(isRTL)]}>
+                  {numberText("autoLabel")}
+                </Text>
+                <Text style={[styles.billSettingHint, textDir(isRTL)]}>
+                  {numberText("autoHint")}
+                </Text>
+              </View>
+              <Switch
+                testID="vault-auto-customer-numbers"
+                value={autoNumbers === true}
+                onValueChange={(next) => void commitAutoNumbers(next)}
+                disabled={savingAutoNumbers || busy !== null}
+                accessibilityRole="switch"
+                accessibilityLabel={numberText("autoLabel")}
+                accessibilityHint={numberText("autoHint")}
+                accessibilityState={{
+                  checked: autoNumbers === true,
+                  disabled: savingAutoNumbers || busy !== null,
+                  busy: savingAutoNumbers,
+                }}
+                hitSlop={8}
+              />
+            </View>
           ) : null}
           {currencyNeedsPrecisionHint(currency) ? (
             <View style={styles.formInset}>
@@ -1388,6 +1475,7 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.borderSubtle,
     gap: 12,
   },
+  lastSetting: { borderBottomWidth: 0 },
   billSettingText: { flex: 1, minWidth: 0 },
   disabledText: { color: colors.textMuted },
   disabledControl: { opacity: SETTINGS_DISABLED_OPACITY },

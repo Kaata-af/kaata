@@ -486,7 +486,7 @@ function formModule(
       customerPickerMatches: (search: string, people: { name: string }[]) =>
         people.filter((item) => item.name.toLowerCase().includes(search.toLowerCase())),
     },
-    "../lib/customer-reference": { customerReference: (item: { id: string }) => "#" + item.id },
+    "../lib/customer-reference": { customerDetails: (item: { id: string }) => "#" + item.id },
     "../lib/db": { listAllPeopleForSearch: async () => [] },
     "../lib/format": { formatAmount: String },
     "../lib/money": require("../money"),
