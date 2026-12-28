@@ -35,6 +35,7 @@ type Draft = {
   converted: number;
   version: number;
   answered: boolean;
+  skipped?: boolean;
 };
 type Source = {
   event_id: string;
@@ -77,7 +78,10 @@ export async function stageRialReview(db: SQLiteTx, s: Snapshot, previous: numbe
     v = s.vault.id,
     account = getSessionAccountIdSync();
   const held = await getAppMetaInTx(db, "rial_hold:" + v);
-  const skipped = r.undo === true && r.undo_base === previous && !!r.previous &&
+  const skipped =
+    r.undo === true &&
+    r.undo_base === previous &&
+    !!r.previous &&
     held === r.previous + ":" + otherUnit(r.from ?? "");
   if (
     !account ||
@@ -175,7 +179,8 @@ export async function stageRialReview(db: SQLiteTx, s: Snapshot, previous: numbe
         (e) =>
           e.event_type === "entry_settled" &&
           e.relationship_id === row.relationship_id &&
-          (r.periods?.[e.event_id] ?? e.payload.currency) === (convert ? otherUnit(p.currency) : p.currency) &&
+          (r.periods?.[e.event_id] ?? e.payload.currency) ===
+            (convert ? otherUnit(p.currency) : p.currency) &&
           Number(e.payload.settled_at_ms) >= p.recorded_at_ms,
       )
     )
@@ -384,79 +389,161 @@ export async function postRialReview(v: string, seen: Draft[]) {
   const session = await captureCurrentSession();
   const { appendEntryCreated } = await import("./event-log");
   const { hardLimitApplies } = await import("./credit-admission");
+  const failed: string[] = [];
   for (const draft of seen) {
     await applyForCurrentSession(session, async () => {
       check(v, session.accountId);
-      const key = prefix(v, session.accountId) + draft.id;
-      const raw = await getAppMetaInTx(await getDb(), key);
-      if (!raw) throw hold();
-      const stored: Draft = JSON.parse(raw);
-      if (stored.answered) return;
-      if (raw !== JSON.stringify(draft) || draft.converted !== scaleMinor(draft.from, draft.minor))
-        throw hold();
-      const currency = otherUnit(draft.from);
-      const guard = () => check(v, session.accountId);
-      await appendEntryCreated({
-        relationshipId: draft.relationship,
-        type: draft.direction,
-        note: draft.note,
-        currency,
-        amountAfn: fromMinorUnits(draft.converted),
-        occurredAtMs: draft.date,
-        guard,
-        preflight: async (tx) => {
-          guard();
-          const role = await readCurrentTallyNoteRole(tx, v, session.accountId);
-          if (
-            !role ||
-            role === "viewer" ||
-            (await hardLimitApplies(
-              tx,
-              v,
-              draft.relationship,
-              role,
-              session.accountId,
-              currency,
-            )) ||
-            (await getAppMetaInTx(tx, "vault_restore:" + v)) ||
-            (await getAppMetaInTx(tx, "rial_hold:" + v)) ||
-            (await getAppMetaInTx(tx, key)) !== raw ||
-            (await getAppMetaInTx(tx, "rial_version:" + v)) !== String(draft.version) ||
-            !(await tx.getFirstAsync(
-              `SELECT 1 FROM relationships WHERE id=? AND vault_id=? AND archived_at IS NULL
-              AND NOT EXISTS(SELECT 1 FROM settlements WHERE vault_id=? AND relationship_id=? AND currency=? AND settled_at_ms>=?)`,
-              draft.relationship,
-              v,
-              v,
-              draft.relationship,
-              currency,
-              draft.recorded,
-            ))
-          )
-            throw hold();
-        },
-        occurrence: {
-          ...replacement(draft.id),
-          target: "private",
-          onPosted: async (tx) => {
+      try {
+        const key = prefix(v, session.accountId) + draft.id;
+        const raw = await getAppMetaInTx(await getDb(), key);
+        if (!raw) throw hold();
+        const stored: Draft = JSON.parse(raw);
+        if (stored.answered) return;
+        if (
+          raw !== JSON.stringify(draft) ||
+          draft.converted !== scaleMinor(draft.from, draft.minor)
+        )
+          throw hold();
+        const currency = otherUnit(draft.from);
+        const guard = () => check(v, session.accountId);
+        await appendEntryCreated({
+          relationshipId: draft.relationship,
+          type: draft.direction,
+          note: draft.note,
+          currency,
+          amountAfn: fromMinorUnits(draft.converted),
+          occurredAtMs: draft.date,
+          guard,
+          preflight: async (tx) => {
             guard();
-            // The admission callback also runs for a pending credit request.
-            // Answer only when the replacement actually entered this ledger.
-            const next = replacement(draft.id);
+            const role = await readCurrentTallyNoteRole(tx, v, session.accountId);
             if (
-              !(await tx.getFirstAsync(
-                "SELECT 1 FROM entries WHERE vault_id=? AND id=? AND current_event_id=? AND currency=? AND is_deleted=0",
+              !role ||
+              role === "viewer" ||
+              (await hardLimitApplies(
+                tx,
                 v,
-                next.entryId,
-                next.eventId,
+                draft.relationship,
+                role,
+                session.accountId,
                 currency,
+              )) ||
+              (await getAppMetaInTx(tx, "vault_restore:" + v)) ||
+              (await getAppMetaInTx(tx, "portable_pull:" + v)) ||
+              (await tx.getFirstAsync(
+                "SELECT 1 FROM entries WHERE vault_id=? AND id=?",
+                v,
+                replacement(draft.id).entryId,
+              )) ||
+              (await getAppMetaInTx(tx, "rial_hold:" + v)) ||
+              (await getAppMetaInTx(tx, key)) !== raw ||
+              (await getAppMetaInTx(tx, "rial_version:" + v)) !== String(draft.version) ||
+              !(await tx.getFirstAsync(
+                `SELECT 1 FROM relationships WHERE id=? AND vault_id=? AND archived_at IS NULL
+              AND NOT EXISTS(SELECT 1 FROM settlements WHERE vault_id=? AND relationship_id=? AND currency=? AND settled_at_ms>=?)`,
+                draft.relationship,
+                v,
+                v,
+                draft.relationship,
+                currency,
+                draft.recorded,
               ))
             )
               throw hold();
-            await setAppMetaInTx(tx, key, JSON.stringify({ ...draft, answered: true }));
           },
-        },
-      });
+          occurrence: {
+            ...replacement(draft.id),
+            target: "private",
+            onPosted: async (tx) => {
+              guard();
+              // The admission callback also runs for a pending credit request.
+              // Answer only when the replacement actually entered this ledger.
+              const next = replacement(draft.id);
+              if (
+                !(await tx.getFirstAsync(
+                  "SELECT 1 FROM entries WHERE vault_id=? AND id=? AND current_event_id=? AND currency=? AND is_deleted=0",
+                  v,
+                  next.entryId,
+                  next.eventId,
+                  currency,
+                ))
+              )
+                throw hold();
+              await setAppMetaInTx(tx, key, JSON.stringify({ ...draft, answered: true }));
+            },
+          },
+        });
+      } catch (error) {
+        check(v, session.accountId);
+        if (error instanceof Error && error.name === "SessionChangedError") throw error;
+        failed.push(draft.id);
+      }
     });
+  }
+  if (failed.length) throw Object.assign(hold(), { failed });
+}
+
+// The explicit "do not record" answer never deletes or resends the signed row.
+export async function skipRialDraft(v: string, draft: Draft) {
+  const session = await captureCurrentSession();
+  await applyForCurrentSession(session, async () => {
+    const { applyEventMutex } = await import("./projection");
+    await applyEventMutex.runExclusive(async () => {
+      check(v, session.accountId);
+      const db = await getDb();
+      const key = prefix(v, session.accountId) + draft.id;
+      const result = await db.runAsync(
+        `UPDATE app_meta SET value=? WHERE key=? AND value=?
+         AND NOT EXISTS (SELECT 1 FROM app_meta WHERE key IN (?,?))`,
+        JSON.stringify({ ...draft, answered: true, skipped: true }),
+        key,
+        JSON.stringify(draft),
+        "portable_pull:" + v,
+        "vault_restore:" + v,
+      );
+      if (result.changes !== 1) throw hold();
+    });
+  });
+}
+
+// A portable copy can predate a successful tap on its original phone.
+// Only the deterministic replacement in this book answers the draft.
+export async function reconcileRialAnswers(db: SQLiteTx, s: Snapshot) {
+  const rows = await db.getAllAsync<{ key: string; value: string }>(
+    "SELECT key,value FROM app_meta WHERE key GLOB ?",
+    "rial_review:" + s.vault.id + ":*",
+  );
+  if (!rows.length) return;
+  const entries = new Map(s.entries.map((e) => [e.id, e]));
+  const tail = new Map(s.events.map((e) => [e.event_id, e]));
+  for (const row of rows) {
+    const d = readRecord(row.value);
+    if (
+      !d ||
+      d.answered !== false ||
+      typeof d.id !== "string" ||
+      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(d.id) ||
+      !Number.isSafeInteger(d.converted) ||
+      !row.key.endsWith(":" + d.id)
+    )
+      continue;
+    const next = replacement(d.id);
+    const entry = entries.get(next.entryId);
+    const event = tail.get(next.eventId);
+    const matched =
+      entry?.current_event_id === next.eventId &&
+      entry.relationship_id === d.relationship &&
+      entry.currency === otherUnit(d.from) &&
+      entry.type === d.direction &&
+      Number(entry.amount_afn) === fromMinorUnits(d.converted);
+    const sent =
+      event?.event_type === "entry_created" &&
+      event.target_id === next.entryId &&
+      event.relationship_id === d.relationship &&
+      event.payload.currency === otherUnit(d.from) &&
+      event.payload.type === d.direction &&
+      Number(event.payload.amount_afn) === fromMinorUnits(d.converted);
+    if (matched || sent)
+      await setAppMetaInTx(db, row.key, JSON.stringify({ ...d, answered: true }));
   }
 }

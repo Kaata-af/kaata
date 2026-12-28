@@ -78,9 +78,9 @@ export async function beginRialSeed(db: SQLiteTx, s: Snapshot): Promise<boolean>
     // A process death after seeding but before durable tail ingestion leaves
     // a downloading marker and the old cursor. Resume that seed only.
     const interrupted = await db.getFirstAsync(
-      `SELECT 1 FROM app_meta WHERE key=? AND value='downloading'
-       AND COALESCE((SELECT last_pulled_server_seq FROM sync_state WHERE vault_id=?),0)<?`,
-      "vault_restore:" + v, v, previous,
+      `SELECT 1 FROM app_meta WHERE ((key=? AND value='downloading')
+       OR (key=? AND value='1')) AND COALESCE((SELECT last_pulled_server_seq FROM sync_state WHERE vault_id=?),0)<?`,
+      "vault_restore:" + v, "portable_pull:" + v, v, previous,
     );
     if (!interrupted) return false;
   }
@@ -125,6 +125,8 @@ export async function finishRialSeed(db: SQLiteTx, s: Snapshot) {
   const r = s.rial;
   if (!r) return;
   const v = s.vault.id;
+  if (await hasWaitingReview(db,v))
+    await (await import("./rial-review")).reconcileRialAnswers(db,s);
   const choice = s.vault.default_entry_currency ?? s.vault.currency;
   await db.runAsync("DELETE FROM app_meta WHERE key=?", "rial_hold:" + v);
   if (r.from === "IRT" || r.from === "IRR")

@@ -793,6 +793,17 @@ async function seedSnapshot(snapshot: Snapshot, opts: RestoreOptions): Promise<b
       v.id,
     );
 
+    // An acknowledged local edit or deletion in the tail is newer than
+    // the base we just installed. A duplicate INSERT will not replay it.
+    if (!alreadyPopulated && snapshot.rial && snapshot.events.length) {
+      await db.runAsync(
+        `UPDATE event_log SET applied_at=NULL,quarantine_reason=NULL
+          WHERE vault_id=? AND origin='local' AND rejected_at IS NULL AND tombstone_reason IS NULL
+          AND event_id IN (SELECT value FROM json_each(?))`,
+        v.id, JSON.stringify(snapshot.events.map(event => event.event_id)),
+      );
+    }
+
     // 7. Seed app_meta. hlc_last is per-device
     //    global, so the MAX across restored vaults is what we want — merge
     //    rather than clobber so a later (smaller-frontier) vault doesn't

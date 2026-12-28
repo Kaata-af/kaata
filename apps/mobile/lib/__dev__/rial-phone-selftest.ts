@@ -55,6 +55,19 @@ async function legacyBoot(dir: string) {
   return { installId };
 }
 async function exercise() {
+  if (mode.startsWith("restored"))
+    phone.server = (_m, u) =>
+      u === "/v1/vaults"
+        ? {
+            vaults: [
+              {
+                vault_id: read("initial").web.vault_id,
+                role: "owner",
+                vault_trust_anchor_pubkey: null,
+              },
+            ],
+          }
+        : undefined;
   const { installId } =
     mode === "legacy" ? await legacyBoot(process.argv[3]) : await startApp(process.argv[3]);
   const prefix = mode === "long" ? "long-" : "";
@@ -95,6 +108,33 @@ async function exercise() {
       await paused;
       return old;
     }
+    if (p === "/v1/sync/push" && mode === "restoredUnsent") {
+      const batch = JSON.parse(String(init.body));
+      assert.equal(
+        new Headers(init.headers).get("X-Kaata-Book-Version"),
+        String(page.web.rial_version),
+      );
+      assert.equal(batch.events.length, 1);
+      assert.equal(batch.events[0].payload.amount_afn, 77);
+      assert.equal(batch.events[0].payload.currency, "IRT");
+      const seq = page.web.rial_version + 1;
+      const sent = batch.events[0];
+      const event = {
+        ...sent,
+        server_seq: seq,
+        device_id: sent.hlc.device_id,
+        hlc: { pms: sent.hlc.physical_ms, l: sent.hlc.logical, did: sent.hlc.device_id },
+      };
+      page["/v1/sync/snapshot"].events.push(event);
+      page["/v1/sync/pull"].events.push(event);
+      page["/v1/sync/pull"].next_after_server_seq = seq;
+      return {
+        accepted: [{ event_id: event.event_id, server_seq: seq }],
+        duplicates: [],
+        rejected: [],
+        vault_server_seq_high: seq,
+      };
+    }
     if (p === "/v1/sync/push") {
       assert.equal(new Headers(init.headers).get("X-Kaata-Book-Version"), null);
       start();
@@ -117,6 +157,50 @@ async function exercise() {
     if (p.endsWith("/hawala-settings")) return { revision: 0 };
     return page[p];
   };
+  const backup = path.join(process.argv[3], "..", "review.db");
+  const prior = path.join(process.argv[3], "..", "answer.json");
+  const review = lib("rial-review");
+  if (mode.startsWith("import")) {
+    phone.server = (_m, u) =>
+      u === "/v1/vaults"
+        ? { vaults: [{ vault_id: v, role: "owner", vault_trust_anchor_pubkey: null }] }
+        : undefined;
+    await lib("personal-backup-db").stagePersonalBackupRestore(
+      new Uint8Array(fs.readFileSync(backup)),
+      session,
+    );
+    return;
+  }
+  if (mode.startsWith("restored")) {
+    page = read("switched");
+    if (mode === "restoredUnsent") {
+      assert.equal(await tx.getAppMetaInTx(db, "rial_version:" + v), String(page.web.rial_version));
+      await assert.rejects(pull(), /rial_local_work_pending/);
+      assert.equal((await lib("sync/push").pushEvents(v)).pushed, 1);
+      await pull();
+      assert.equal(
+        one("SELECT count(*) n FROM entries WHERE amount_afn=77 AND currency='IRT'").n,
+        1,
+      );
+      assert.equal(await tx.getAppMetaInTx(db, "portable_pull:" + v), null);
+      return;
+    }
+    if (mode === "restoredAnswered") {
+      const s = page["/v1/sync/snapshot"];
+      s.entries.push({
+        ...s.entries.find((r: any) => !r.is_deleted),
+        ...JSON.parse(fs.readFileSync(prior, "utf8")),
+      });
+    }
+    await pull();
+    const data = await review.readRialReview(v);
+    assert.equal(data.version, String(page.web.rial_version));
+    assert.equal(data.waiting.length, mode === "restoredAnswered" ? 0 : 1);
+    if (data.waiting.length) await review.postRialReview(v, data.waiting);
+    assert.equal((await review.readRialReview(v)).answered.length, 1);
+    assert.equal(one("SELECT count(*) n FROM entries WHERE is_deleted=0").n, 2);
+    return;
+  }
   if (mode === "upgrade" || mode === "reopen") {
     assert.equal(tx.getActiveVaultIdSync(), v);
     assert.equal(current(), "IRR");
@@ -192,59 +276,208 @@ async function exercise() {
       .prepare("INSERT INTO customer_reminders VALUES(?,?,?,?,?,'{}',123,1,1,'UTC')")
       .run(randomUUID(), page.account, installId, v, person);
   }
-  if (mode === "refusedEdit" || mode === "refusedMove") {
-    const wire=page["/v1/sync/pull"].events.find((e:any)=>e.event_type==="entry_created" && e.event_sig_b64);
-    const ingest=lib("projection/ingest-row");
-    await ingest.ingestRowInTx(db,ingest.mapPulledWireToEvent(wire,v),Date.now(),Date.now());
-    await db.runAsync("UPDATE event_log SET applied_at=1 WHERE event_id=?",wire.event_id);
-    page=read("switched"); await pull();
-    const id=wire.target_id;
-    const value=()=>one("SELECT amount_afn,currency FROM entries WHERE id=?",id);
-    assert.deepEqual(value(),{amount_afn:12.5,currency:"IRT"});
-    if(mode==="refusedEdit"){
-      await lib("db").updateEntry(id,20,null);
-      const edit=one("SELECT event_id FROM event_log WHERE target_id=? AND event_type='entry_amended'",id);
-      assert.ok(await lib("credit-admission").revertRefusedClerkTally(db,edit.event_id,"credit_limit_exceeded",Date.now()));
-    }else{
-      await lib("db").createPerson("Destination",null,null);
-      sql.exec("UPDATE event_log SET server_acked_at=1 WHERE event_type='person_added'");
-      await lib("entry-corrections").moveEntryToPerson(id,one("SELECT id FROM users WHERE display_name='Destination'").id);
-      const move=one("SELECT event_id FROM event_log WHERE target_id=? AND event_type='entry_deleted'",id);
-      await lib("entry-move-pair").revertEntryMove(db,v,move.event_id,"entry_move_changed",Date.now());
-    }
-    assert.deepEqual(value(),{amount_afn:12.5,currency:"IRT"});
-    await lib("db").updateEntry(id,13,null);
-    assert.deepEqual(value(),{amount_afn:13,currency:"IRT"});
-    await lib("db").softDeleteEntry(id);
-    assert.deepEqual(value(),{amount_afn:13,currency:"IRT"});
+  if (mode === "exportUnsent") {
+    page = read("switched");
+    await pull();
+    await lib("db").createEntryDetailed(person, "debt", 77, null, {
+      session,
+      vaultId: v,
+      currency: "IRT",
+    });
+    const copy = await lib("personal-backup-db").createPersonalBackupSnapshot(false, {
+      requireData: true,
+      localOnly: true,
+      expectedSession: session,
+    });
+    fs.writeFileSync(backup, copy.file.bytesSync());
+    copy.dispose();
     return;
   }
-  if (["other","mixed","skippedUndo","absorbed"].includes(mode)) {
-    if(mode==="mixed") await form();
-    const currency=mode==="skippedUndo"?"IRR":mode==="other"?"IRT":"AFN";
-    const amount=mode==="skippedUndo"?1.23:500;
-    const saved=await lib("db").createEntryDetailed(person,"debt",amount,null,{session,vaultId:v,currency});
-    const source=()=>one("SELECT event_id,payload_json,event_sig_b64 FROM event_log WHERE target_id=? AND rejected_at IS NULL",saved.entry_id);
-    const original=source();
-    page=read("switched");
-    if (mode==="absorbed"){
-      const snapshot=page["/v1/sync/snapshot"];
-      const period=snapshot.settlement_events[0];
-      snapshot.rial.periods[period.event_id]=currency;
-      period.payload.settled_at_ms=Date.now()+100;
-      await assert.rejects(pull(),/rial_local_work_pending/);
+  if (mode === "exportReview") {
+    await form();
+    page = read("switched");
+    await pull();
+    const data = await review.readRialReview(v);
+    assert.equal(data.waiting.length, 1);
+    const copy = await lib("personal-backup-db").createPersonalBackupSnapshot(false, {
+      requireData: true,
+      localOnly: true,
+      expectedSession: session,
+    });
+    fs.writeFileSync(backup, copy.file.bytesSync());
+    copy.dispose();
+    await review.postRialReview(v, data.waiting);
+    fs.writeFileSync(
+      prior,
+      JSON.stringify(
+        one(
+          "SELECT id,relationship_id,current_event_id,type,amount_afn,currency,created_at,updated_at FROM entries WHERE current_event_id IN (SELECT event_id FROM event_log WHERE origin='local' AND rejected_at IS NULL)",
+        ),
+      ),
+    );
+    return;
+  }
+  if (mode === "partial") {
+    await form();
+    await new Promise((resolve) => setTimeout(resolve, 4));
+    await form();
+    page = read("switched");
+    await pull();
+    const data = await review.readRialReview(v);
+    // Settle only the earlier posting, keeping the later one valid.
+    const sorted = data.waiting.sort((a: any, b: any) => a.recorded - b.recorded);
+    assert.ok(sorted[0].recorded < sorted[1].recorded);
+    await db.runAsync(
+      "UPDATE settlements SET settled_at_ms=? WHERE vault_id=?",
+      sorted[0].recorded,
+      v,
+    );
+    await assert.rejects(review.postRialReview(v, sorted));
+    const remaining = await review.readRialReview(v);
+    assert.equal(remaining.waiting.length, 1);
+    assert.equal(remaining.waiting[0].id, sorted[0].id);
+    await review.skipRialDraft(v, remaining.waiting[0]);
+    await review.postRialReview(v, sorted);
+    assert.equal((await review.readRialReview(v)).waiting.length, 0);
+    assert.equal(one("SELECT count(*) n FROM entries WHERE is_deleted=0").n, 2);
+    return;
+  }
+  if (["tailEdit", "tailDelete", "late"].includes(mode)) {
+    page = read("switched");
+    await pull();
+    const row = one("SELECT id FROM entries WHERE is_deleted=0");
+    if (mode === "tailDelete") await lib("db").softDeleteEntry(row.id);
+    else if (mode === "late")
+      await lib("db").createEntryDetailed(person, "debt", 77, null, {
+        session,
+        vaultId: v,
+        currency: "IRT",
+      });
+    else await lib("db").updateEntry(row.id, 13, null);
+    const r = one(
+      "SELECT * FROM event_log WHERE origin='local' AND server_acked_at IS NULL AND rejected_at IS NULL",
+    );
+    const seq = page.web.rial_version + 1;
+    const event = {
+      ...r,
+      schema_version: r.payload_schema,
+      server_seq: seq,
+      payload: JSON.parse(r.payload_json),
+      hlc: { pms: r.hlc_physical_ms, l: r.hlc_logical, did: r.hlc_device_id },
+    };
+    page["/v1/sync/snapshot"].events.push(event);
+    page["/v1/sync/pull"].events.push(event);
+    page["/v1/sync/pull"].next_after_server_seq = seq;
+    if (mode !== "late") sql.exec("UPDATE event_log SET server_acked_at=1 WHERE origin='local'");
+    sql.exec("UPDATE sync_state SET last_pulled_server_seq=0");
+    await tx.setAppMetaInTx(db, "vault_restore:" + v, "downloading");
+    await pull();
+    assert.ok(
+      one("SELECT server_acked_at FROM event_log WHERE event_id=?", r.event_id).server_acked_at,
+    );
+    const actual = one(
+      "SELECT is_deleted,amount_afn,currency FROM entries WHERE id=?",
+      r.target_id,
+    );
+    assert.deepEqual(actual, {
+      is_deleted: Number(mode === "tailDelete"),
+      amount_afn: mode === "tailDelete" ? 12.5 : mode === "late" ? 77 : 13,
+      currency: "IRT",
+    });
+    return;
+  }
+  if (mode === "refusedEdit" || mode === "refusedMove") {
+    const wire = page["/v1/sync/pull"].events.find(
+      (e: any) => e.event_type === "entry_created" && e.event_sig_b64,
+    );
+    const ingest = lib("projection/ingest-row");
+    await ingest.ingestRowInTx(db, ingest.mapPulledWireToEvent(wire, v), Date.now(), Date.now());
+    await db.runAsync("UPDATE event_log SET applied_at=1 WHERE event_id=?", wire.event_id);
+    page = read("switched");
+    await pull();
+    const id = wire.target_id;
+    const value = () => one("SELECT amount_afn,currency FROM entries WHERE id=?", id);
+    assert.deepEqual(value(), { amount_afn: 12.5, currency: "IRT" });
+    if (mode === "refusedEdit") {
+      await lib("db").updateEntry(id, 20, null);
+      const edit = one(
+        "SELECT event_id FROM event_log WHERE target_id=? AND event_type='entry_amended'",
+        id,
+      );
+      assert.ok(
+        await lib("credit-admission").revertRefusedClerkTally(
+          db,
+          edit.event_id,
+          "credit_limit_exceeded",
+          Date.now(),
+        ),
+      );
+    } else {
+      await lib("db").createPerson("Destination", null, null);
+      sql.exec("UPDATE event_log SET server_acked_at=1 WHERE event_type='person_added'");
+      await lib("entry-corrections").moveEntryToPerson(
+        id,
+        one("SELECT id FROM users WHERE display_name='Destination'").id,
+      );
+      const move = one(
+        "SELECT event_id FROM event_log WHERE target_id=? AND event_type='entry_deleted'",
+        id,
+      );
+      await lib("entry-move-pair").revertEntryMove(
+        db,
+        v,
+        move.event_id,
+        "entry_move_changed",
+        Date.now(),
+      );
+    }
+    assert.deepEqual(value(), { amount_afn: 12.5, currency: "IRT" });
+    await lib("db").updateEntry(id, 13, null);
+    assert.deepEqual(value(), { amount_afn: 13, currency: "IRT" });
+    await lib("db").softDeleteEntry(id);
+    assert.deepEqual(value(), { amount_afn: 13, currency: "IRT" });
+    return;
+  }
+  if (["other", "mixed", "skippedUndo", "absorbed"].includes(mode)) {
+    if (mode === "mixed") await form();
+    const currency = mode === "skippedUndo" ? "IRR" : mode === "other" ? "IRT" : "AFN";
+    const amount = mode === "skippedUndo" ? 1.23 : 500;
+    const saved = await lib("db").createEntryDetailed(person, "debt", amount, null, {
+      session,
+      vaultId: v,
+      currency,
+    });
+    const source = () =>
+      one(
+        "SELECT event_id,payload_json,event_sig_b64 FROM event_log WHERE target_id=? AND rejected_at IS NULL",
+        saved.entry_id,
+      );
+    const original = source();
+    page = read("switched");
+    if (mode === "absorbed") {
+      const snapshot = page["/v1/sync/snapshot"];
+      const period = snapshot.settlement_events[0];
+      snapshot.rial.periods[period.event_id] = currency;
+      period.payload.settled_at_ms = Date.now() + 100;
+      await assert.rejects(pull(), /rial_local_work_pending/);
       return;
     }
-    if(mode==="skippedUndo"){
-      await assert.rejects(pull(),/rial_local_work_pending/);
-      page=read("undo");
+    if (mode === "skippedUndo") {
+      await assert.rejects(pull(), /rial_local_work_pending/);
+      page = read("undo");
     }
     await pull();
-    assert.deepEqual(source(),original);
-    assert.equal(current(),mode==="skippedUndo"?"IRR":"IRT");
-    assert.deepEqual(one("SELECT amount_afn,currency FROM entries WHERE id=?",saved.entry_id),{amount_afn:amount,currency});
-    assert.equal((await lib("rial-review").readRialReview(v)).waiting.length,mode==="mixed"?1:0);
-    assert.ok(await lib("rial-restore").hasRialWork(db,v));
+    assert.deepEqual(source(), original);
+    assert.equal(current(), mode === "skippedUndo" ? "IRR" : "IRT");
+    assert.deepEqual(one("SELECT amount_afn,currency FROM entries WHERE id=?", saved.entry_id), {
+      amount_afn: amount,
+      currency,
+    });
+    assert.equal(
+      (await lib("rial-review").readRialReview(v)).waiting.length,
+      mode === "mixed" ? 1 : 0,
+    );
+    assert.ok(await lib("rial-restore").hasRialWork(db, v));
     return;
   }
   if (mode === "reissue" || mode === "fraction" || mode === "twice" || mode === "damaged") {
@@ -601,7 +834,24 @@ function suite() {
       ...(released
         ? []
         : [
-            "refusedEdit","refusedMove","other","mixed","skippedUndo","absorbed",
+            "refusedEdit",
+            "refusedMove",
+            "other",
+            "mixed",
+            "skippedUndo",
+            "absorbed",
+            "exportReview",
+            "importReview",
+            "restoredReview",
+            "importAnswered",
+            "restoredAnswered",
+            "exportUnsent",
+            "importUnsent",
+            "restoredUnsent",
+            "partial",
+            "tailEdit",
+            "tailDelete",
+            "late",
             "receipt",
             "conflict",
             "reissue",
@@ -615,7 +865,8 @@ function suite() {
             "reopen",
           ]),
     ]) {
-      if(process.env.KAATA_RIAL_CASES && !process.env.KAATA_RIAL_CASES.split(",").includes(name)) continue;
+      if (process.env.KAATA_RIAL_CASES && !process.env.KAATA_RIAL_CASES.split(",").includes(name))
+        continue;
       const child = spawnSync(
         process.execPath,
         [
@@ -624,7 +875,13 @@ function suite() {
           name,
           path.join(
             base,
-            name === "resume" ? "kill" : ["upgrade", "reopen"].includes(name) ? "legacy" : name,
+            name.startsWith("restored")
+              ? name.replace("restored", "import")
+              : name === "resume"
+                ? "kill"
+                : ["upgrade", "reopen"].includes(name)
+                  ? "legacy"
+                  : name,
           ),
         ],
         { encoding: "utf8", timeout: 30000 },

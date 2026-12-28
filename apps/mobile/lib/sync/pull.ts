@@ -276,7 +276,7 @@ async function pullWithPriority(
           const db = await getDb();
           await db.withTransactionAsync(async () => {
             for (const e of batch.events) {
-              if (!e.event_sig_b64 || !e.signer_device_pubkey || e.server_seq >= barrier) continue;
+              if (!e.event_sig_b64 || !e.signer_device_pubkey) continue;
               await db.runAsync(
                 `UPDATE event_log SET server_acked_at=? WHERE vault_id=? AND event_id=?
                   AND device_id=? AND event_sig_b64=? AND signer_device_pubkey=?
