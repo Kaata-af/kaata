@@ -350,7 +350,7 @@ function fixture({
         "./transfer-model": require("../transfer-model"),
         "./transfer-copy": require("../transfer-copy"),
         "./format": { formatAmount: String },
-        "./customer-reference": { customerReference: (p: any) => p.id },
+        "./customer-reference": compileUI("../customer-reference", { "./direction": { ltrIsolate: String } }),
         "./direction": { bidiIsolate: String, ltrIsolate: String },
       }),
       "../../lib/metal-weight": require("../metal-weight"),

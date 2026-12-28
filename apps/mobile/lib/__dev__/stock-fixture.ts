@@ -201,6 +201,7 @@ export function stockApp(
       },
       "lib/deletions": { sayDeleted: (message: Said) => world.said.push(message) },
       "lib/edit-text": words,
+      "lib/search": require("../search"),
       "lib/exchange-rates-store": { useRates: () => ({ on: false, rates: null }) },
       "lib/format": { formatDate: String },
       "lib/gold-checkout-intent": { goldCheckoutRoute: () => "/pro" },

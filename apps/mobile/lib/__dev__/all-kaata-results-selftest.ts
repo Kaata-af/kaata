@@ -42,6 +42,7 @@ async function run() {
       "../lib/colors": require("../colors"),
       "../lib/tokens": { typography: {}, space: {}, TOUCH_MIN: 44 },
       "../lib/customer-reference": compileUI("../customer-reference", {
+        "./edit-text": require("./edit-words-fixture").editWords(locale),
         "./direction": { ltrIsolate: (value: string) => value },
       }),
       "../lib/direction": {
@@ -92,8 +93,10 @@ async function run() {
     const namesake = list.renderItem({
       item: { ...customers[0], personId: "second-12ab34cd", phone: null },
     });
-    assert.match(namesake.props.accessibilityLabel, /#12AB34CD/);
-    assert.ok(nodes(namesake).some((n) => n.props.children === "#12AB34CD"));
+    const missing = require("../edit-copy").editCopy[locale].noPhoneInList;
+    assert.ok(namesake.props.accessibilityLabel.includes(missing));
+    assert.ok(nodes(namesake).some((n) => n.props.children === missing));
+    assert.doesNotMatch(namesake.props.accessibilityLabel, /12AB34CD/);
     rows[1].props.onPress();
     rows[0].props.onPress();
     assert.equal(attempts, 1, "ignore additional taps while checking access");

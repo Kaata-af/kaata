@@ -397,19 +397,29 @@ async function exercise(folder: string) {
   const rows = await db.listAllPeopleForSearch(book, "AFN", { allCurrencies: true });
   const customer = rows.find((row: any) => row.id === karim);
   assert.equal(customer.customer_number, "25");
-  const { customerDetails, customerReference } = lib("customer-reference");
+  const { customerDetails, customerReference, namesakeCodes } = lib("customer-reference");
   const bare = (text: string) => text.replace(/[\u2066-\u2069]/g, "");
   assert.equal(bare(customerReference(customer)), "#25");
   assert.equal(bare(customerReference({ ...customer, phone: "+93700000001" })), "+93700000001");
   assert.equal(bare(customerDetails({ ...customer, phone: "+93700000001" })), "#25 · +93700000001");
-  assert.equal(
-    bare(customerReference({ ...customer, customer_number: null })),
-    "#" + karim.slice(-8).toUpperCase(),
-  );
+  const missing = { ...customer, phone: null, customer_number: null };
+  const other = { ...missing, id: "second-12ab34cd" };
+  const codes = namesakeCodes([missing, other]);
+  assert.equal(namesakeCodes([missing, { ...other, customer_number: "25" }]).size, 0);
+  assert.equal(namesakeCodes([missing, { ...other, phone: "+93700000001" }]).size, 0);
+  assert.equal(namesakeCodes([missing, missing]).size, 0);
+  assert.equal(bare(customerReference(other, codes)), "No phone number · 12AB34CD");
+  assert.equal(bare(customerDetails(missing)), "No phone number");
+  const description = lib("tally-transfer").transferDescription({
+    from: customer, to: { ...other, customer_number: "26" },
+    after: { from: 0, to: 0 }, warning: false,
+    draft: { locale: "en", fromCurrency: "AFN", fromAmount: 10 },
+  });
+  assert.doesNotMatch(description, /#25|#26/, "Keep private numbers out of transfer text");
   const { PersonRow } = page("components/PersonRow");
-  const inList = (over: object, showReference = false) => {
+  const inList = (over: object, showReference = false, codes?: ReadonlySet<string>) => {
     screen = show(PersonRow.type, {
-      person: { ...customer, ...over }, currency: "AFN", showReference, onPress() {},
+      person: { ...customer, ...over }, currency: "AFN", showReference, codes, onPress() {},
     });
     const lines = screen.all().map((n) => n.props?.children).filter((c) => typeof c === "string");
     screen.close();
@@ -418,11 +428,14 @@ async function exercise(folder: string) {
   const phoned = { phone: "+93700000001" };
   assert.ok(inList({}).some((line) => line.startsWith("#25 · ")), "Home: in front of the small line");
   assert.ok(inList(phoned, true).includes("#25 · +93700000001"), "Search: number and phone");
+  assert.ok(inList(other, true).includes("No phone number"));
+  assert.ok(inList(other, true, codes).includes("No phone number · 12AB34CD"));
   assert.ok(!inList({}, true).some((line) => line.includes(karim.slice(-8).toUpperCase())), "no code beside a number");
   assert.ok(!inList({ customer_number: null }).some((line) => line.includes("#")));
   const { CustomerLine } = page("components/CustomerLine");
   for (const language of ["en", "fa", "ps"]) {
     setLocale(language);
+    assert.match(customerReference(missing), language === "fa" ? /تلفون/ : language === "ps" ? /ټیلیفون/ : /No phone number/);
     screen = show(CustomerLine, { phone: "+93700000001", number: "25", groups: ["VIP"], shared: false });
     const line = screen.all().find((n) => n.props?.numberOfLines === 1)!.props;
     assert.match(bare(line.children), /^#25 · /, language);

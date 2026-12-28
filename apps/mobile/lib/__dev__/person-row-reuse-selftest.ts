@@ -89,7 +89,7 @@ let checks = 0;
 for (rowRTL of [false, true]) {
   props.showReference = true;
   reuse({ ...a, id: "customer-1234abcd" });
-  assert.ok(nodes(row!).some((node) => node.props.children === "#1234ABCD"));
+  assert.ok(nodes(row!).some((node) => node.props.children === "No phone number"));
   reuse({ ...a, phone: "+93701234567" });
   assert.ok(nodes(row!).some((node) => node.props.children === "+93701234567"));
   props.showReference = false;

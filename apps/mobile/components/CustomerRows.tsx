@@ -47,6 +47,7 @@ export type CustomerRowsProps = {
   goldPersonIds?: ReadonlySet<string>;
   onKaataPersonIds?: ReadonlySet<string>;
   namesakeIds?: ReadonlySet<string>;
+  codes?: ReadonlySet<string>;
   pinnedPersonIds?: ReadonlySet<string>;
   onPersonPress: (person: PersonWithBalance) => void;
   onPersonLongPress?: (person: PersonWithBalance) => void;
@@ -175,6 +176,7 @@ export function CustomerRows({
       props.goldPersonIds,
       props.onKaataPersonIds,
       props.namesakeIds,
+      props.codes,
       props.pinnedPersonIds,
       props.onPersonPress,
       props.onPersonLongPress,
@@ -220,6 +222,7 @@ export function CustomerRows({
             amountsKnown={props.amountsKnown}
             person={person}
             creditStatus={props.creditByPerson[person.id] ?? "none"}
+            codes={props.codes?.has(person.id) ? props.codes : undefined}
             sharedStatus={props.sharedStatusByPerson[person.id]}
             inviteHint={props.inviteHints?.get(person.id)}
             isFriend={props.friendPersonIds?.has(person.id) || undefined}

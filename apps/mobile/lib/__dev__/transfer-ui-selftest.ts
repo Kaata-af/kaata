@@ -108,6 +108,7 @@ function fixture(
     },
     "../lib/customer-picker-search": require("../customer-picker-search"),
     "../lib/customer-reference": compileUI("../customer-reference", {
+      "./edit-text": require("./edit-words-fixture").editWords(locale),
       "./direction": { ltrIsolate },
     }),
     "../lib/db-tx": {
@@ -774,7 +775,7 @@ async function main() {
     const f = fixture(locale);
     await f.ready();
     assert.equal(f.get("Currency").value, "USD");
-    assert.equal(f.id("transfer-from")!.accessibilityValue.text, "Ahmad · " + ltrIsolate("#A"));
+    assert.equal(f.id("transfer-from")!.accessibilityValue.text, "Ahmad · " + editCopy[locale].noPhoneInList);
     f.select();
     f.enter("10.001");
     await f.get("Button").onPress();
@@ -794,7 +795,7 @@ async function main() {
     f.get("Input", 1).onChangeText("  remittance  ");
     f.render();
     await f.review();
-    assert.ok(f.text().includes(ltrIsolate("#A")));
+    assert.ok(f.text().includes(editCopy[locale].noPhoneInList));
     assert.ok(f.text().includes(ltrIsolate("+93700123456")));
     assert.ok(f.text().includes("−1.75\u00a0USD"));
     assert.ok(f.text().includes("−2\u00a0USD"));
@@ -851,19 +852,20 @@ async function main() {
   namesakes.render();
   const list = namesakes.get("List");
   const options = list.data.map((item: TransferAccount) => list.renderItem({ item }).props);
-  for (const [i, reference] of ["#ABC12345", "#ABC12346"].entries()) {
-    assert.ok(options[i].accessibilityLabel.includes(ltrIsolate(reference)));
-    assert.ok(nodes(options[i].children).some((n) => n.props.children === ltrIsolate(reference)));
+  const label = (id: string) => editCopy.fa.noPhoneInList + " · " + ltrIsolate(id);
+  for (const [i, reference] of ["ABC12345", "ABC12346"].entries()) {
+    assert.ok(options[i].accessibilityLabel.includes(label(reference)));
+    assert.ok(nodes(options[i].children).some((n) => n.props.children === label(reference)));
   }
   options[1].onPress();
   namesakes.render();
-  const selected = ltrIsolate("#ABC12346");
+  const selected = label("ABC12346");
   assert.equal(namesakes.id("transfer-to")!.accessibilityValue.text, "Ali · " + selected);
   assert.ok(namesakes.text().includes(selected));
   namesakes.enter("10");
   await namesakes.review();
   assert.ok(namesakes.text().includes(selected));
-  assert.ok(!namesakes.text().includes("#ABC12345"));
+  assert.ok(!namesakes.text().includes("ABC12345"));
   namesakes.hooks.unmount();
   const fx = fixture();
   fx.state.accounts[1].currency = "AFN";

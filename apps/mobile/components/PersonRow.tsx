@@ -55,6 +55,7 @@ export const PersonRow = memo(function PersonRow(props: {
   gold?: boolean;
   onKaata?: boolean;
   showReference?: boolean;
+  codes?: ReadonlySet<string>;
   pinned?: boolean;
   showDirection?: boolean;
   selecting?: boolean;
@@ -81,7 +82,7 @@ export const PersonRow = memo(function PersonRow(props: {
   // it is also seen where the line is cut. It is enough to know a customer by.
   const number = customerNumberLabel(person.customer_number);
   const detail = props.showReference && (person.phone || !number)
-    ? customerReference(person)
+    ? customerReference(person, props.codes)
     : !person.last_entry_at
       ? t("person.row.noEntries")
       : (props.when ?? formatRelative(person.last_entry_at));

@@ -107,7 +107,7 @@ import { useAppMeta } from "../lib/app-meta-context";
 import { colors } from "../lib/colors";
 import { subscribeBackgroundCycle } from "../lib/background-cycle";
 import { splitSearchQuery } from "../lib/contacts-merge";
-import { customerReference } from "../lib/customer-reference";
+import { customerReference, namesakeCodes } from "../lib/customer-reference";
 import { getCurrentDefaultCountryCode, normalizePhone } from "../lib/phone";
 import { normalize, searchCustomerMatches } from "../lib/search";
 import {
@@ -1187,8 +1187,9 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
     }
     return ids;
   }, [customerDirectory]);
+  const codes = useMemo(() => namesakeCodes(customerDirectory), [customerDirectory]);
   const actionName = (person: PersonWithBalance) =>
-    namesakeIds.has(person.id) ? `${person.name} · ${customerReference(person)}` : person.name;
+    namesakeIds.has(person.id) ? `${person.name} · ${customerReference(person, codes)}` : person.name;
   // A saved balance/group filter can hide an empty account even on an exact
   // phone match. Keep an identity-only shortcut outside the filtered ledger.
   // Names can match more than one customer and never prevent a separate add.
@@ -3698,7 +3699,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                                       {[
                                         t("peopleSearch.existing"),
                                         inviteHints.get(person.id),
-                                        customerReference(person),
+                                        customerReference(person, codes),
                                       ]
                                         .filter(Boolean)
                                         .join(" · ")}
@@ -3749,6 +3750,7 @@ export default function HomeScreen({ searchPage = false }: { searchPage?: boolea
                           (searching && !listFiltered && (canCreate || !customerQuery.trim()))
                         }
                         namesakeIds={namesakeIds}
+                        codes={codes}
                         friendPersonIds={discoveryActive ? peopleSearch.friendPersonIds : undefined}
                         goldPersonIds={
                           discoveryActive ? peopleSearch.matches?.goldPersonIds : undefined

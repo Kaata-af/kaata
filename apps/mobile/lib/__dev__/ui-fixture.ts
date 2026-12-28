@@ -111,6 +111,10 @@ export function compileUI(
   compiled.set(path, code);
   new Function("require", "exports", ...Object.keys(globals), code)(
     (name: string) => {
+      if (file === "../customer-reference" && !(name in mocks)) {
+        if (name === "./search") return require("../search");
+        if (name === "./edit-text") return require("./edit-words-fixture").editWords("en");
+      }
       if (name === "./home-scope" && !(name in mocks) && mocks["./db-tx"]) {
         const tx=mocks["./db-tx"];
         let epoch=0;

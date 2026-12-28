@@ -518,6 +518,7 @@ const shared = {
   "../lib/colors": require("../colors"),
   "../lib/exchange-rate": require("../exchange-rate"),
   "../lib/customer-reference": compileUI("../customer-reference", {
+    "./edit-text": { editText: (key: "noPhoneInList") => editWords(locale).editText(key) },
     "./direction": { ltrIsolate },
   }),
   "../lib/direction": {
@@ -1368,12 +1369,12 @@ function pickerTest() {
   assert.equal(get("ProtectedModal").sheet, "dismissible");
   assert.deepEqual(amounts(0), []);
   for (const [i, reference] of [
-    person.phone,
-    duplicate.phone,
-    "#" + sharedPerson.id.slice(-8).toUpperCase(),
+    ltrIsolate(person.phone),
+    ltrIsolate(duplicate.phone),
+    editWords(locale).editText("noPhoneInList"),
   ].entries()) {
     assert.ok(
-      nodes(option(i).children).some((n) => n.props.children?.includes?.(ltrIsolate(reference))),
+      nodes(option(i).children).some((n) => n.props.children?.includes?.(reference)),
     );
   }
   render("customer", true, "USD");

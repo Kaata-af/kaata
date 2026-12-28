@@ -40,7 +40,7 @@ import {
   hasCurrencyChoice,
 } from "../lib/currency";
 import { customerPickerMatches } from "../lib/customer-picker-search";
-import { customerDetails, customerReference } from "../lib/customer-reference";
+import { customerDetails, customerReference, namesakeCodes } from "../lib/customer-reference";
 import {
   getAccountIdSync,
   getActiveVaultIdSyncMaybe,
@@ -261,6 +261,8 @@ function CustomerTransfer() {
 
   const source = book?.accounts.find((a) => a.id === from.id);
   const destination = book?.accounts.find((a) => a.id === to.id);
+  const pairCodes = source && destination ? namesakeCodes([source, destination]) : undefined;
+  const pickerCodes = useMemo(() => namesakeCodes(book?.accounts ?? []), [book]);
   const same = from.currency === to.currency;
   const open = moving && source && book ? book.currencies.filter((c) => source.balances[c]) : [];
   const sourceBalance = source?.balances[from.currency] ?? 0;
@@ -424,7 +426,7 @@ function CustomerTransfer() {
     // A debt that moves is saved as received from the first customer and given to the
     // other one. "From" and "To" would say the opposite of the two saved tallies.
     const word = moving && sourceIsPayment ? (outgoing ? copy.received : copy.gave) : copy[side];
-    const reference = customer && customerReference(customer);
+    const reference = customer && customerReference(customer, pairCodes);
     return (
       <View ref={fields.anchor(side)} style={[s.account, !stackFields && row,
         !!fields.field(side).error && { borderWidth: 1, borderColor: colors.danger }]}>
@@ -530,7 +532,9 @@ function CustomerTransfer() {
           {role ? `${role} · ` : ""}
           {bidiIsolate(customer.name)}
         </Text>
-        <Text style={[s.body, dir]}>{customerReference(customer)}</Text>
+        <Text style={[s.body, dir]}>
+          {customerReference(customer, namesakeCodes([data.from, data.to]))}
+        </Text>
         <View style={[row, s.line]}>
           <Ionicons
             name={outgoing ? "arrow-up-circle-outline" : "arrow-down-circle-outline"}
@@ -672,7 +676,7 @@ function CustomerTransfer() {
                   book.currencies.includes(item.currency)
                     ? item.currency
                     : leg.currency;
-                const reference = customerDetails(item);
+                const reference = customerDetails(item, pickerCodes);
                 const currentBalance = balance(item.balances[currency] ?? 0, currency);
                 return (
                   <Pressable

@@ -64,6 +64,7 @@ function fixture(locale: TransferDraft["locale"] = "en") {
     ...shared,
     "../lib/customer-picker-search": require("../customer-picker-search"),
     "../lib/customer-reference": compileUI("../customer-reference", {
+      "./edit-text": editWords(locale),
       "./direction": { ltrIsolate },
     }),
     "../lib/edit-text": editWords(locale),
@@ -295,9 +296,9 @@ async function main() {
     assert.equal(f.get("List")!.data.length, 3);
     f.search("ali");
     assert.equal(f.get("List")!.data.length, 2);
-    assert.match(f.row(0).accessibilityLabel, /#ABC12345/);
+    assert.ok(f.row(0).accessibilityLabel.includes(editWords(locale).editText("noPhoneInList")));
     assert.match(plain(f.row(0).accessibilityLabel), /123 AFN/);
-    assert.match(f.row(1).accessibilityLabel, /#ABC12346/);
+    assert.doesNotMatch(f.row(0).accessibilityLabel + f.row(1).accessibilityLabel, /ABC1234[56]/);
     assert.ok(f.row(1).accessibilityLabel.includes(transferCopy[locale].weOwe));
     assert.equal(f.row(1).accessibilityState.selected, true);
     assert.equal(f.row(0).accessibilityState.selected, false);

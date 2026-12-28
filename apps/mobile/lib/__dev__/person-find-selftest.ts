@@ -762,6 +762,8 @@ const libMocks: Record<string, any> = {
   "vault-api": { retryPendingVaultMaterialize: async () => {} },
   "person-new-matches": require("../person-new-matches"),
   "customer-reference": compile("../customer-reference", {
+    "./search": require("../search"),
+    "./edit-text": require("./edit-words-fixture").editWords("en"),
     "./direction": { ltrIsolate: (value: string) => value },
   }),
   "contacts-merge": merge,

@@ -419,10 +419,9 @@ const mocks: Record<string, any> = {
     "libphonenumber-js/core": require("libphonenumber-js/core"),
     "libphonenumber-js/metadata.min.json": require("libphonenumber-js/metadata.min.json"),
   }),
-  "../lib/customer-reference": {
-    customerReference: ({ id, phone }: { id: string; phone?: string | null }) =>
-      phone || "#" + id.slice(-8).toUpperCase(),
-  },
+  "../lib/customer-reference": compileUI("../customer-reference", {
+    "./direction": { ltrIsolate: String },
+  }),
   "../lib/search": {
     ...search,
     searchCustomerMatches: (...args: Parameters<typeof search.searchCustomerMatches>) => {
