@@ -140,10 +140,15 @@ async function main() {
   assert.equal(safe?.kind, "cloud");
   assert.ok(safe?.kind === "cloud" && safe.at > 30);
   db.exec(`INSERT INTO tab_failed_ops VALUES ('tab','joined','proposal','{"account_id":"me"}')`);
-  assert.equal((await status.readKaataSafety("joined"))?.kind, "waiting");
-  assert.equal((await status.readBackupStatus()).cloudUpToDate, false);
-  db.exec(`UPDATE tab_failed_ops SET payload=json_set(payload,'$._kaata_dismissed',1);
-           INSERT INTO tab_failed_ops VALUES ('tab','joined','append','{"_local":{"account_id":"previous-binding"}}')`);
+  assert.equal(
+    (await status.readKaataSafety("joined"))?.kind,
+    "cloud",
+    "A refused correction leaves nothing unsent",
+  );
+  assert.equal((await status.readBackupStatus()).cloudUpToDate, true);
+  db.exec(
+    `INSERT INTO tab_failed_ops VALUES ('tab','joined','append','{"_local":{"account_id":"previous-binding"}}')`,
+  );
   assert.equal((await status.readKaataSafety("joined"))?.kind, "cloud");
   assert.equal((await status.readBackupStatus()).cloudUpToDate, true);
   db.exec("INSERT INTO tab_outbox VALUES ('tab','joined')");

@@ -88,7 +88,9 @@ async function cloudVaults(
                            WHERE t.vault_id=v.id)
                OR EXISTS (SELECT 1 FROM tab_links t JOIN tab_failed_ops f ON f.tab_id=t.tab_id AND f.vault_id=t.vault_id
                            WHERE t.vault_id=v.id AND json_extract(f.payload,'$._kaata_dismissed') IS NULL
-                             AND (f.op NOT IN ('append','proposal') OR
+                             -- A refused correction was answered. The tally stays as it was, so
+                             -- nothing is unsent; the customer's page says what became of it.
+                             AND f.op<>'proposal' AND (f.op<>'append' OR
                                COALESCE(json_extract(f.payload,'$._local.account_id'),json_extract(f.payload,'$.account_id'))=?))
                OR EXISTS (SELECT 1 FROM customer_credit_limits c WHERE c.vault_id=v.id AND c.sync_pending<>0)
                OR EXISTS (SELECT 1 FROM credit_alert_policies p WHERE p.vault_id=v.id AND p.sync_pending<>0)
