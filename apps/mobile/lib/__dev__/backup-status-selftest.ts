@@ -194,9 +194,18 @@ async function main() {
   const waiting = await status.readBackupStatus();
   assert.equal(waiting.cloudUpToDate, false);
   assert.equal(waiting.vaults[0].pending, true);
-  assert.equal(waiting.vaults[1].pending, false);
-  await status.syncBackupNow();
+  assert.deepEqual(
+    [waiting.vaults[1].pending, waiting.vaults[1].why, waiting.vaults[1].canSend],
+    [true, "account", false],
+    "Another account's sale is on this phone alone",
+  );
+  // Only the account that wrote it may send it, so a sync isn't even started for it.
+  await assert.rejects(status.syncBackupNow(), { code: "incomplete" });
   assert.deepEqual(transactionCalls, ["joined"]);
+  assert.equal((await status.readKaataSafety("joined"))?.kind, "cloud");
+  assert.equal((await status.readKaataSafety("owned"))?.kind, "waiting");
+  assert.equal((await status.readSafetyAtBoot(["owned"])).get("owned")?.kind, "waiting");
+  db.exec("DELETE FROM book_transactions WHERE account_id='other'");
   assert.equal((await status.readBackupStatus()).cloudUpToDate, true);
   db.exec(`INSERT INTO book_transactions VALUES
     ('owned','','first sale',NULL), ('owned','me','edit','conflict'), ('owned','me','cost','blocked')`);
@@ -229,15 +238,29 @@ async function main() {
     ["tally_media_outbox", "'me',0", "waiting"],
     ["tally_media_outbox", "'',0", "waiting"],
     ["tally_media_outbox", "'me',1", "waiting"],
+    ["tally_media_outbox", "'other',0", "waiting"],
     ["hawala_outbox", "'other','waiting'", "waiting"],
+    ["book_transactions", "'other','sale',NULL", "waiting"],
+    ["book_transactions", "'other','sale','blocked'", "waiting"],
+    ["book_inventory", "'other','item',NULL", "waiting"],
+    ["book_cashbook", "'other','count',NULL,'day','today'", "waiting"],
   ]) {
     db.exec(`INSERT INTO ${table} VALUES ('owned',${row})`);
     assert.equal((await status.readKaataSafety("owned"))?.kind, kind, `${table}: ${row}`);
     assert.equal((await status.readBackupStatus()).cloudUpToDate, false);
     assert.equal((await status.readSafetyAtBoot(["owned"])).get("owned")?.kind, "waiting");
+    const asked: number = transactionCalls.length;
     await assert.rejects(status.syncBackupNow(), { code: "incomplete" });
+    assert.equal(transactionCalls.length, asked, `${table}: ${row}, nothing to send from here`);
     db.exec("DELETE FROM " + table);
   }
+  // Another account's cash mark waits for the answer of the other side like one's own.
+  db.exec(`INSERT INTO book_cashbook VALUES ('joined','other','out',NULL,'shared','tally');
+    UPDATE tab_entries SET status='pending', local_pending=0`);
+  assert.equal((await status.readKaataSafety("joined"))?.kind, "cloud");
+  db.exec("UPDATE tab_entries SET status='accepted'");
+  assert.equal((await status.readKaataSafety("joined"))?.kind, "waiting");
+  db.exec("DELETE FROM book_cashbook");
   // A hawala that was never sent, or that the server refused, isn't in the cloud.
   db.exec("INSERT INTO hawala_outbox VALUES ('owned','me','waiting'), ('owned','other','waiting')");
   assert.equal((await status.readBackupStatus()).cloudUpToDate, false);
@@ -274,6 +297,15 @@ async function main() {
     [["INSERT INTO book_inventory VALUES ('owned','me','item',NULL)"], "queued", true],
     [[media], "files", true],
     [["INSERT INTO tally_media_outbox VALUES ('owned','me',1)"], "files", false],
+    // Hidden from this account. A refused one isn't marked anywhere for it either.
+    [["INSERT INTO book_transactions VALUES ('owned','other','sale',NULL)"], "account", false],
+    [["INSERT INTO book_transactions VALUES ('owned','other','sale','blocked')"], "account", false],
+    [["INSERT INTO book_inventory VALUES ('owned','other','item','conflict')"], "account", false],
+    [["INSERT INTO book_cashbook VALUES ('owned','other','count',NULL,'day','today')"], "account", false],
+    [["INSERT INTO tally_media_outbox VALUES ('owned','other',0)"], "account", false],
+    [["INSERT INTO tally_media_outbox VALUES ('owned','other',0)", media], "account", true],
+    [["INSERT INTO book_transactions VALUES ('owned','other','sale',NULL)",
+      "INSERT INTO book_inventory VALUES ('owned','me','item',NULL)"], "queued", true],
     [[media, event("'me'", "actor_account_id")], "queued", true],
     [
       [event("'me'", "actor_account_id"), "INSERT INTO hawala_outbox VALUES ('owned','me','refused')"],
@@ -286,7 +318,7 @@ async function main() {
     const owned = vaults.find(({ id }: { id: string }) => id === "owned");
     assert.deepEqual([owned.pending, owned.why, owned.canSend], [true, why, canSend], rows.join());
     assert.ok(!("why" in vaults.find(({ id }: { id: string }) => id === "joined")));
-    for (const table of ["event_log", "hawala_outbox", "book_transactions", "book_inventory", "tally_media_outbox"])
+    for (const table of ["event_log", "hawala_outbox", "book_transactions", "book_inventory", "book_cashbook", "tally_media_outbox"])
       db.exec("DELETE FROM " + table);
   }
   // Only a fresh failure to get an answer says something about now.

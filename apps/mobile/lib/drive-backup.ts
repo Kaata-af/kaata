@@ -122,7 +122,11 @@ const TABLES = [
     columns: ["Kaata", "Product", "SKU", "Category", "Unit", "On hand", "Low at", "Currency", "Price", "Cost", "Archived", "Product ID", "Pricing unit", "Sizes"],
     sql: `WITH sources AS (${inventorySources}),
           items AS (
-            SELECT vault_id,kind,id,CASE WHEN held OR refused THEN COALESCE(json_extract(fallback,'$.pending'),confirmed) ELSE COALESCE(pending,confirmed) END AS data
+            SELECT vault_id,kind,id,CASE WHEN held OR refused THEN COALESCE(json_extract(fallback,'$.pending'),confirmed)
+              -- Until an edit in conflict is settled, the saved sizes count, as in countedCatalog.
+              WHEN kind='product' AND problem IS NOT NULL AND confirmed IS NOT NULL
+                THEN json_set(COALESCE(pending,confirmed),'$.sizes',json(json_extract(confirmed,'$.sizes')))
+              ELSE COALESCE(pending,confirmed) END AS data
             FROM sources WHERE NOT removed
           ),
           sales AS (SELECT vault_id, CASE WHEN problem IS NOT NULL OR json_extract(pending,'$.posting.deferred')=1

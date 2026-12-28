@@ -44,8 +44,8 @@ type CloudVaultRow = Pick<CloudVault, "id" | "name" | "lastPushAt"> & {
   lastPullAt: number | null;
   transactionsPending: number;
   cashPending: number;
-  /** Something a sync from here can't finish: a file on its way, or a hawala
-   *  that only another account may send. */
+  /** Something a sync from here can't finish: a file on its way, or work that
+   *  only another account on this phone may send. */
   onlyHere: number;
   /** Personal backups hold only the kaatas this account owns. */
   owned: number;
@@ -111,9 +111,12 @@ async function cloudVaults(
               EXISTS (SELECT 1 FROM book_cashbook m WHERE m.vault_id=v.id
                        AND m.account_id IN ('',?) AND m.pending IS NOT NULL
                        AND NOT ${unansweredCash}) AS cashPending,
-              (EXISTS (SELECT 1 FROM tally_media_outbox m WHERE m.vault_id=v.id
-                       AND m.account_id IN ('',?))
-               OR EXISTS (SELECT 1 FROM hawala_outbox h WHERE h.vault_id=v.id)) AS onlyHere,
+              (EXISTS (SELECT 1 FROM tally_media_outbox m WHERE m.vault_id=v.id)
+               OR EXISTS (SELECT 1 FROM hawala_outbox h WHERE h.vault_id=v.id)
+               OR EXISTS (SELECT 1 FROM book_transactions b WHERE b.vault_id=v.id AND b.pending IS NOT NULL)
+               OR EXISTS (SELECT 1 FROM book_inventory b WHERE b.vault_id=v.id AND b.pending IS NOT NULL)
+               OR EXISTS (SELECT 1 FROM book_cashbook m WHERE m.vault_id=v.id AND m.pending IS NOT NULL
+                           AND NOT ${unansweredCash})) AS onlyHere,
               COALESCE((SELECT m.role='owner' AND m.accepted_at IS NOT NULL AND m.revoked_at IS NULL
                           FROM vault_members_mirror m JOIN mine a ON a.account_id=m.account_id
                          WHERE m.vault_id=v.id ORDER BY m.account_id=? DESC LIMIT 1), 1) AS owned,
@@ -134,7 +137,6 @@ async function cloudVaults(
           AND (? IS NULL OR v.id=?)
         ORDER BY archived, v.name COLLATE NOCASE, v.id`,
       candidates,
-      session.accountId,
       session.accountId,
       session.accountId,
       session.accountId,
@@ -190,7 +192,15 @@ async function unsentReasons(
                 UNION ALL SELECT vault_id, problem FROM book_cashbook m
                  WHERE pending IS NOT NULL AND account_id IN ('',(SELECT id FROM me))
                    AND NOT ${unansweredCash}),
-       hawala AS (SELECT vault_id, status, account_id=(SELECT id FROM me) AS mine FROM hawala_outbox)
+       hawala AS (SELECT vault_id, status, account_id=(SELECT id FROM me) AS mine FROM hawala_outbox),
+       -- Hidden from this account, so nothing here may say more about it than that.
+       others AS (SELECT vault_id, account_id FROM book_transactions WHERE pending IS NOT NULL
+                  UNION ALL SELECT vault_id, account_id FROM book_inventory WHERE pending IS NOT NULL
+                  UNION ALL SELECT vault_id, account_id FROM book_cashbook m
+                   WHERE pending IS NOT NULL AND NOT ${unansweredCash}
+                  UNION ALL SELECT vault_id, account_id FROM tally_media_outbox),
+       files AS (SELECT vault_id, blocked FROM tally_media_outbox
+                  WHERE account_id IN ('',(SELECT id FROM me)))
        SELECT v.id,
               (${refusedTabOps}
                OR EXISTS (SELECT 1 FROM book b WHERE b.vault_id=v.id AND b.problem IS NOT NULL)
@@ -210,10 +220,12 @@ async function unsentReasons(
                OR EXISTS (SELECT 1 FROM customer_credit_limit_notifications n
                            WHERE n.vault_id=v.id AND n.sync_pending<>0)) AS open,
               (EXISTS (SELECT 1 FROM log l WHERE l.vault_id=v.id AND l.other AND l.rejected_at IS NULL)
-               OR EXISTS (SELECT 1 FROM hawala h WHERE h.vault_id=v.id AND NOT h.mine)) AS account,
+               OR EXISTS (SELECT 1 FROM hawala h WHERE h.vault_id=v.id AND NOT h.mine)
+               OR EXISTS (SELECT 1 FROM others o WHERE o.vault_id=v.id
+                           AND o.account_id NOT IN ('',(SELECT id FROM me)))) AS account,
               EXISTS (SELECT 1 FROM log l WHERE l.vault_id=v.id AND l.rejected_at IS NOT NULL) AS declined,
-              EXISTS (SELECT 1 FROM tally_media_outbox f WHERE f.vault_id=v.id) AS files,
-              EXISTS (SELECT 1 FROM tally_media_outbox f WHERE f.vault_id=v.id AND f.blocked=0) AS filesOpen
+              EXISTS (SELECT 1 FROM files f WHERE f.vault_id=v.id) AS files,
+              EXISTS (SELECT 1 FROM files f WHERE f.vault_id=v.id AND f.blocked=0) AS filesOpen
          FROM v`,
       session.accountId,
       JSON.stringify(ids),
