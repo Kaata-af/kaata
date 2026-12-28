@@ -92,6 +92,8 @@ func TestPurgeLeavesNoRecordsBehind(t *testing.T) {
 		 VALUES($1,$2,gen_random_uuid(),gen_random_uuid())`, f.account, f.vault)
 	}
 	// These tables postdate migration 142. Only the live purge can encounter them.
+	exec(`INSERT INTO rial_switches(vault_id,seq,request_id,signature,period_units,before_rows,after_hash)
+	 VALUES($1,1,gen_random_uuid(),'signature','{}','{"amount_minor":12345}','hash')`, f.vault)
 	seedReleaseVaultRecords(t, f, f.vault, f.account)
 	seed()
 	for _, table := range purgedTables {
