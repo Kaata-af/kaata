@@ -13,7 +13,7 @@
 
 import { getBackendUrl } from "../api";
 import { currencyRequestHeaders } from "../currency-sync";
-import { assertRialSnapshot, switchSequence } from "../rial-restore";
+import { assertRialSnapshot, hasRialWork, switchSequence } from "../rial-restore";
 import { needsHawalaRecovery, recoverHawalaTallies } from "../hawala-recovery";
 import { syncCustomerNumbersHistory, syncPersonNotesHistory, syncTallyNotesHistory } from "../person-note-sync";
 import { applyForCurrentSession, captureCurrentSession, type SessionSnapshot } from "../auth";
@@ -349,6 +349,9 @@ async function fetchOnePage(
   requestHawalaBaselines = false,
 ): Promise<PullResponse> {
   const currencyHeaders = await currencyRequestHeaders(await getDb(), vaultId);
+  // Never let a failed readiness check interfere with ordinary pulls.
+  const waiting = await applyEventMutex.runExclusive(async () =>
+    hasRialWork(await getDb(),vaultId)).catch(() => true);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PULL_TIMEOUT_MS);
 
@@ -356,7 +359,7 @@ async function fetchOnePage(
     `${baseUrl}/v1/sync/pull` +
     `?vault_id=${encodeURIComponent(vaultId)}` +
     `&after_server_seq=${afterServerSeq}` +
-    `&limit=${limit}` +
+    `&limit=${limit}&rial_pending=${waiting ? 1 : 0}` +
     (requestCurrencyBaselines ? "&entry_currency_baselines=1" : "") +
     (requestHawalaBaselines ? "&hawala_baselines=1" : "");
 

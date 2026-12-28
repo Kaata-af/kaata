@@ -34,6 +34,23 @@ export function assertRialSnapshot(s: Snapshot, minimum = 0) {
     if (!markers.has(id)) throw new Error("missing_rial_period");
 }
 
+export async function hasRialWork(db: SQLiteTx, v: string, through=Number.MAX_SAFE_INTEGER) {
+  const unsafe = await db.getFirstAsync(
+    `SELECT 1 FROM (SELECT ? AS book_id) WHERE EXISTS (SELECT 1 FROM sync_state WHERE vault_id=book_id AND last_pulled_server_seq>?)
+       OR EXISTS (SELECT 1 FROM event_log WHERE vault_id=book_id AND rejected_at IS NULL
+           AND tombstone_reason IS NULL AND (applied_at IS NULL OR server_acked_at IS NULL))
+       OR EXISTS (SELECT 1 FROM hawala_outbox WHERE vault_id=book_id)
+       OR EXISTS (SELECT 1 FROM book_transactions WHERE vault_id=book_id AND pending IS NOT NULL)
+       OR EXISTS (SELECT 1 FROM book_inventory WHERE vault_id=book_id AND pending IS NOT NULL)
+       OR EXISTS (SELECT 1 FROM book_cashbook WHERE vault_id=book_id AND pending IS NOT NULL)
+       OR EXISTS (SELECT 1 FROM credit_alert_policies WHERE vault_id=book_id AND sync_pending=1)
+       OR EXISTS (SELECT 1 FROM customer_credit_limits WHERE vault_id=book_id AND sync_pending=1)
+       OR EXISTS (SELECT 1 FROM customer_credit_limit_notifications WHERE vault_id=book_id AND sync_pending=1)`,
+    v, through,
+  );
+  return !!unsafe;
+}
+
 // Called inside the same SQLite transaction as the replacement projection.
 // Never attach the new version to an old outbox or delete a pending edit.
 export async function beginRialSeed(db: SQLiteTx, s: Snapshot): Promise<boolean> {
@@ -52,19 +69,7 @@ export async function beginRialSeed(db: SQLiteTx, s: Snapshot): Promise<boolean>
     );
     if (!interrupted) return false;
   }
-  const unsafe = await db.getFirstAsync(
-    `SELECT 1 FROM (SELECT ? AS book_id) WHERE EXISTS (SELECT 1 FROM sync_state WHERE vault_id=book_id AND last_pulled_server_seq>?)
-       OR EXISTS (SELECT 1 FROM event_log WHERE vault_id=book_id AND rejected_at IS NULL
-           AND (applied_at IS NULL OR server_acked_at IS NULL))
-       OR EXISTS (SELECT 1 FROM hawala_outbox WHERE vault_id=book_id)
-       OR EXISTS (SELECT 1 FROM book_transactions WHERE vault_id=book_id AND pending IS NOT NULL)
-       OR EXISTS (SELECT 1 FROM book_inventory WHERE vault_id=book_id AND pending IS NOT NULL)
-       OR EXISTS (SELECT 1 FROM book_cashbook WHERE vault_id=book_id AND pending IS NOT NULL)
-       OR EXISTS (SELECT 1 FROM credit_alert_policies WHERE vault_id=book_id AND sync_pending=1)
-       OR EXISTS (SELECT 1 FROM customer_credit_limits WHERE vault_id=book_id AND sync_pending=1)
-       OR EXISTS (SELECT 1 FROM customer_credit_limit_notifications WHERE vault_id=book_id AND sync_pending=1)`,
-    v, s.snapshot_server_seq,
-  );
+  const unsafe = await hasRialWork(db,v,s.snapshot_server_seq);
   if (unsafe) throw new Error("rial_local_work_pending");
   // Secondary stores pull independently. Their former keys (especially cash
   // days by currency) cannot coexist with the new full feeds.

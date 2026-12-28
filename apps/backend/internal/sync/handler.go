@@ -591,6 +591,12 @@ func (h *Handler) Pull(w http.ResponseWriter, r *http.Request) {
 	if !allowEntryCurrencyEvents(w, r, res.Events) {
 		return
 	}
+	if r.Header.Get("X-Kaata-Rial-Phone") == "2" {
+		if err := h.svc.observeRialPhone(r.Context(), vaultID, claims.AccountID, claims.InstallID, afterServerSeq, q.Get("rial_pending") != "0"); err != nil {
+			httpx.Error(w, 503, "could not verify phone sync")
+			return
+		}
+	}
 	if q.Get("hawala_baselines") == "1" {
 		if !requireHawalaJournalClient(w, r) {
 			return
