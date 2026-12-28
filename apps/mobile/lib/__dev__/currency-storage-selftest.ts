@@ -19,7 +19,7 @@ CREATE TABLE settlements(id TEXT PRIMARY KEY,vault_id TEXT,relationship_id TEXT,
 CREATE TABLE schema_migrations(name TEXT PRIMARY KEY,applied_at INTEGER);
 CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
 CREATE TABLE event_log(event_id TEXT PRIMARY KEY,vault_id TEXT,target_id TEXT,relationship_id TEXT,event_type TEXT,payload_json TEXT,applied_at INTEGER,rejected_at INTEGER,server_acked_at INTEGER,appended_at INTEGER,actor_account_id TEXT,quarantine_reason TEXT,origin TEXT);
-CREATE TABLE vault_settings(vault_id TEXT,key TEXT,value TEXT,hlc_physical_ms INTEGER,hlc_logical INTEGER,hlc_device_id TEXT,PRIMARY KEY(vault_id,key));
+CREATE TABLE vault_settings(vault_id TEXT,key TEXT,value TEXT,hlc_physical_ms INTEGER,hlc_logical INTEGER,hlc_device_id TEXT,customer_number_event_id TEXT,PRIMARY KEY(vault_id,key));
 CREATE TABLE customer_credit_limits(vault_id TEXT,relationship_id TEXT,max_collect_minor INTEGER,max_pay_minor INTEGER,mode TEXT,sync_pending INTEGER DEFAULT 0,updated_at_ms INTEGER,restrict_editors INTEGER DEFAULT 0,PRIMARY KEY(vault_id,relationship_id));
 CREATE TABLE kaata_credit_defaults(vault_id TEXT PRIMARY KEY,max_collect_minor INTEGER,max_pay_minor INTEGER,mode TEXT,updated_at_ms INTEGER,restrict_editors INTEGER DEFAULT 0);
 CREATE TABLE credit_admission_intents(event_id TEXT PRIMARY KEY,vault_id TEXT,relationship_id TEXT,status TEXT,reason TEXT);
@@ -161,6 +161,7 @@ const db = compile("../db", (name) => {
   if (name === "expo-crypto") return { randomUUID };
   if (name === "./db-tx") return dbTx;
   if (name === "./tabs/db") return tabDb;
+  if (name === "./customer-numbers") return require("../customer-numbers");
   if (name === "./projection") return { applyEventMutex: new (require("../util/mutex").Mutex)() };
   if (
     [

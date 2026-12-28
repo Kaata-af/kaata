@@ -527,7 +527,10 @@ function selectCustomerRows<T extends PersonWithBalance>(
           })()),
     )
     .sort((a, b) => {
-      const relevance = (relevanceById?.get(b.id) ?? 0) - (relevanceById?.get(a.id) ?? 0);
+      const rankA = relevanceById?.get(a.id) ?? 0;
+      const rankB = relevanceById?.get(b.id) ?? 0;
+      const relevance = rankB - rankA;
+      if (relevance && (rankA === 4 || rankB === 4)) return relevance;
       if (sort === "amount_asc" || sort === "amount_desc")
         return byAmount(a, b, sort === "amount_asc" ? 1 : -1) || relevance || byName(a, b);
       if (relevance) return relevance;

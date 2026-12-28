@@ -1,4 +1,4 @@
-// One real SQLite file across four released migration chains and today's boot.
+// One real SQLite file across six released migration chains and today's boot.
 // Only native services and HTTP are replaced. No checkout or production data.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -15,6 +15,8 @@ const versions = [
   ["d6153bdb", "2.3.6", 55],
   ["08fd8f44", "3.0.1", 64],
   ["db0bfcb3", "3.1.1", 68],
+  ["9c37abbf", "3.2.0", 72],
+  ["fbc0f0c7", "3.2.1", 72],
 ] as const;
 const account = "11111111-1111-4111-8111-111111111111";
 const jwtKey = "kaata.session.jwt";
@@ -42,7 +44,7 @@ async function historicalBoot() {
   require.extensions[".ts"] = (module, file) => {
     const name = path.relative(path.resolve(__dirname, "../.."), file).replaceAll("\\", "/");
     if (
-      !/^lib\/(db|db-tx|shared-tab-bindings-migration|customer-reminders|hawala-recovery)\.ts$/.test(
+      !/^lib\/(db|db-tx|event-log|shared-tab-bindings-migration|customer-reminders|hawala-recovery)\.ts$/.test(
         name,
       )
     )
@@ -122,6 +124,8 @@ async function currentBoot() {
   const vault = tx.getActiveVaultIdSync();
   const shared = scalar("SELECT id FROM users WHERE display_name='Shared'") as string;
   const other = scalar("SELECT id FROM users WHERE display_name='Private'") as string;
+  assert.equal((await db.getPerson(shared, "AFN")).customer_number, null);
+  assert.equal((await db.getPerson(other, "AFN")).customer_number, null);
   const current = () => lib("tabs/db").getTabLinkForPerson(shared, "AFN");
   const book = await current();
   assert.equal(book.group_id, null);

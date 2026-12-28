@@ -114,6 +114,7 @@ export type Snapshot = {
   person_currency_events?: LedgerEvent[];
   // Internal relationship notes, including signed clears before the cursor.
   person_note_events?: LedgerEvent[];
+  customer_number_events?: LedgerEvent[];
   // Original signed staff notes and their removals, independent of cursor.
   tally_note_events?: LedgerEvent[];
   // Settle-up (2026-07-27): every entry_settled chapter marker, cursor-
@@ -265,7 +266,7 @@ function checkedSnapshot(value: unknown, vault: string): Snapshot {
     id(event.device_id) && clock(event.hlc) && event.payload !== undefined &&
     (event.vault_id == null || event.vault_id === vault);
   for (const list of [s.membership_events, s.settlement_events, s.enabled_currency_events,
-    s.bill_link_events, s.person_currency_events, s.person_note_events, s.tally_note_events]) {
+    s.bill_link_events, s.person_currency_events, s.person_note_events, s.customer_number_events, s.tally_note_events]) {
     if (list != null && !rows(list, envelope)) throw new Error("invalid_snapshot_history");
   }
   let previous = s.snapshot_server_seq;
@@ -872,6 +873,11 @@ async function restoreFromSnapshotInner(
   await ingestPulledEvents(billSettingEvents, now);
   await ingestPulledEvents(personCurrencyEvents, now);
   await ingestPulledEvents(personNoteEvents, now);
+  if (snapshot.customer_number_events?.length) {
+    const numbers = snapshot.customer_number_events.map((ev) =>
+      mapPulledWireToEvent(ev as unknown as PulledWireEvent, snapshot.vault.id));
+    await ingestPulledEvents(numbers, now, "customer_numbers");
+  }
   await ingestPulledEvents(tallyNoteEvents, now);
   await ingestPulledEvents(settlementEvents, now);
   const ingestedEvents = await ingestPulledEvents(tailEvents, now);

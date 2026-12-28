@@ -9,7 +9,8 @@ async function run() {
   sql.exec(`
     CREATE TABLE vaults(id TEXT PRIMARY KEY,name TEXT,account_id TEXT,registered_with_server_at INTEGER,archived_at INTEGER);
     CREATE TABLE vault_members_mirror(vault_id TEXT,account_id TEXT,role TEXT,accepted_at INTEGER,revoked_at INTEGER);
-    CREATE TABLE relationships(vault_id TEXT,user_b_id TEXT,archived_at INTEGER);
+    CREATE TABLE relationships(vault_id TEXT,user_b_id TEXT,archived_at INTEGER,id TEXT AS (user_b_id));
+    CREATE TABLE vault_settings(vault_id TEXT,key TEXT,value TEXT,customer_number_event_id TEXT);
     CREATE TABLE users(id TEXT,display_name TEXT,phone_e164 TEXT,archived_at INTEGER,is_local_self INTEGER);
   `);
   const account = randomUUID();
@@ -80,6 +81,10 @@ async function run() {
     sql
       .prepare("INSERT INTO relationships VALUES(?,?,?)")
       .run(home, id, id === "removed" ? 1 : null);
+  const number = sql.prepare("INSERT INTO vault_settings VALUES(?,?,?,?)");
+  number.run(home, "customer_number:one", "25", "added");
+  number.run(second, "customer_number:one", "42", "changed");
+  number.run(home, "customer_number:two", "25", null); // Unverified old key.
   let gold = false,
     active = home,
     binding = 1;
@@ -226,6 +231,8 @@ async function run() {
     search("Ahmad").map((r) => r.vaultId),
     [local, home, second],
   );
+  assert.deepEqual(search("۰۲۵").map((r) => r.vaultId), [home]);
+  assert.deepEqual(search("42").map((r) => r.vaultId), [second]);
   assert.equal(new Set(search("ak").map((r) => r.key)).size, 2);
   assert.equal(search("احمد كريمي")[0].personId, "two");
   assert.equal(search("۰۷۰۰ ۱۲۳ ۴۵۶").length, 2);

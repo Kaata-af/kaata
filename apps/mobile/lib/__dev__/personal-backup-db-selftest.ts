@@ -131,7 +131,7 @@ CREATE INDEX idx_tab_failed_ops_scope ON tab_failed_ops(tab_id,vault_id);`
     : ""
 }
 CREATE TABLE customer_groups(id TEXT PRIMARY KEY,vault_id TEXT REFERENCES vaults(id));`;
-function fixture(name: string, account: string | null = null, schemaVersion = 73) {
+function fixture(name: string, account: string | null = null, schemaVersion = 74) {
   const dir = path.join(temporaryRoot, name);
   mkdirSync(dir);
   const dbPath = path.join(dir, "kaata.db");
@@ -140,6 +140,9 @@ function fixture(name: string, account: string | null = null, schemaVersion = 73
   if (schemaVersion < 66)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run("066_hawala_recovery");
   raw.exec(settingsSchema!);
+  if (schemaVersion < 74)
+    raw.prepare("DELETE FROM schema_migrations WHERE name=?").run("074_customer_numbers");
+  else raw.exec("ALTER TABLE vault_settings ADD COLUMN customer_number_event_id TEXT");
   if (schemaVersion < 64)
     raw.prepare("DELETE FROM schema_migrations WHERE name=?").run(productPhotoMigration);
   if (schemaVersion < 63)
@@ -830,7 +833,7 @@ async function main() {
     share_bill_links: "false",
   };
   for (const [key, value] of Object.entries(billSettings)) {
-    source.sql("INSERT INTO vault_settings VALUES(?,?,?,123,1,?,123)", VAULT, key, value, INSTALL);
+    source.sql("INSERT INTO vault_settings(vault_id,key,value,hlc_pms,hlc_l,hlc_did,updated_at) VALUES(?,?,?,123,1,?,123)", VAULT, key, value, INSTALL);
     source.sql(
       "INSERT INTO event_log VALUES(?,?,'vault_setting_set',?,NULL,NULL)",
       key,
@@ -1195,6 +1198,13 @@ async function main() {
     await exported(beforeHawalaCashAmounts),
   );
   ok(await restoredLegacyAmounts.boot(), "schema67 restores without cached commission amounts");
+  for (const version of [72, 73]) {
+    const old = fixture("before-numbers-" + version, null, version);
+    old.seed();
+    const restored = fixture("upgrade-" + version);
+    await restored.module.stagePersonalBackupRestore(await exported(old));
+    ok(await restored.boot(), "restore a book before customer numbers at " + version);
+  }
   const beforeOffline = fixture("before-hawala-offline", null, 68);
   beforeOffline.seed();
   const afterOffline = fixture("after-hawala-offline");
@@ -1680,6 +1690,8 @@ async function main() {
     "invalid",
   );
   for (const statement of [
+    "ALTER TABLE vault_settings DROP COLUMN customer_number_event_id",
+    "DELETE FROM schema_migrations WHERE name='074_customer_numbers'",
     "DELETE FROM schema_migrations WHERE name='067_cashbook_exchanges'",
     "DELETE FROM schema_migrations WHERE name='068_hawala_cash_amounts'",
     "DELETE FROM schema_migrations WHERE name='069_hawala_offline'",

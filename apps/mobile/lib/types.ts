@@ -116,6 +116,7 @@ export type Person = {
 // `balance` is signed: positive = they owe me, negative = I owe them, zero = no amount owed.
 // Consumers usually display `Math.abs(balance)` and infer direction from the sign.
 export type PersonWithBalance = Person & {
+  customer_number?: string | null;
   currency?: string;
   /** Independent denominations shown together; never add these balances. */
   currency_balances?: PersonWithBalance[];
@@ -187,7 +188,7 @@ export type PersonWithBalance = Person & {
 };
 
 export type CreatePersonResult =
-  | { ok: true; id: string }
+  | { ok: true; id: string; customerNumber?: string | null }
   | { ok: false; error: "phone_invalid" }
   // The entered number is the shopkeeper's own (the local-self). One phone =
   // one actor; you can't be your own counterparty. Distinct from phone_conflict

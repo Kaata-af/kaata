@@ -60,6 +60,7 @@ import { WAITING_RELATIONSHIPS_SQL } from "./projection/waiting";
 import { entryRecordedAtSql, isValidEntryDate } from "./entry-date";
 import { isMetal, receiptForTally, type ReceiptMethod } from "./receipt-method";
 import { normalizeCustomerNote } from "./customer-note";
+import { customerNumberSql } from "./customer-numbers";
 import {
   createVaultWithCurrencies,
   validateInitialVaultCurrencies,
@@ -181,6 +182,7 @@ const MIGRATION_070 = "070_hawala_notes";
 const MIGRATION_071 = "071_tab_proposals";
 const MIGRATION_072 = "072_check_pulled_history";
 const MIGRATION_073 = "073_inventory_sizes";
+const MIGRATION_074 = "074_customer_numbers";
 
 // Phase 5 mesh: app_meta keys used by the lib/mesh package. They are NOT
 // referenced from db.ts directly — the table itself is the generic key/value
@@ -681,6 +683,13 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
       await db.execAsync(`CREATE INDEX IF NOT EXISTS book_inventory_sizes ON book_inventory(vault_id)
         WHERE kind='product' AND json_type(confirmed,'$.sizes')='array'`);
       await db.runAsync("INSERT INTO schema_migrations(name, applied_at) VALUES (?, ?)", MIGRATION_073, Date.now());
+    });
+  }
+  if (!applied.has(MIGRATION_074)) {
+    await db.withTransactionAsync(async () => {
+      if (!(await columnExists(db, "vault_settings", "customer_number_event_id")))
+        await db.execAsync("ALTER TABLE vault_settings ADD COLUMN customer_number_event_id TEXT");
+      await db.runAsync("INSERT INTO schema_migrations(name, applied_at) VALUES (?, ?)", MIGRATION_074, Date.now());
     });
   }
   const { finalizeDeletionGroups } = await import("./deletion-undo-state");
@@ -5061,7 +5070,7 @@ export async function createPerson(
   lastName: string | null,
   phone: string | null,
   countryCode?: string,
-  options?: { note?: string | null },
+  options?: { note?: string | null; customerNumber?: string | null },
 ): Promise<CreatePersonResult> {
   const note = options?.note === undefined ? undefined : normalizeCustomerNote(options.note);
   // Capture the destination before the first await, even for a name-only save.
@@ -5104,6 +5113,7 @@ export async function createPerson(
   };
 
   const id = Crypto.randomUUID();
+  let customerNumber: string | null | undefined;
   try {
     // Fail fast before opening the signer. Even this read must wait for any
     // in-progress projection, since the shared connection can see rows that
@@ -5113,15 +5123,17 @@ export async function createPerson(
       await applyEventMutex.runExclusive(() => checkPhone(db));
     }
     assertScope();
-    await appendPersonAdded({
+    const saved = await appendPersonAdded({
       userId: id,
       relationshipId: Crypto.randomUUID(),
       name,
       phoneE164,
       vaultId,
       note,
+      customerNumber: options?.customerNumber,
       preflight: checkPhone,
     });
+    customerNumber = saved.customerNumber;
   } catch (error) {
     if (!(error instanceof PersonPhoneConflict)) throw error;
     assertScope();
@@ -5137,7 +5149,7 @@ export async function createPerson(
   void upsertPersonInPhoneBook(firstName, lastName, phoneE164).catch(() => {});
 
   await bumpUsageCounter("customers_added");
-  return { ok: true, id };
+  return customerNumber === undefined ? { ok: true, id } : { ok: true, id, customerNumber };
 }
 
 // ---- mutual-tab read-site integration (docs/mutual-tab-design.md §4.3) ----
@@ -5388,6 +5400,7 @@ async function selectAllPeopleRaw(
      SELECT u.id            AS id,
             u.display_name  AS name,
             u.phone_e164    AS phone,
+            ${customerNumberSql("r")} AS customer_number,
             u.created_at    AS created_at,
             r.archived_at   AS archived_at,
             ${currencySqlLiteral(currencyCode)} AS currency,
@@ -5565,6 +5578,7 @@ export async function getPerson(
     `SELECT u.id            AS id,
             u.display_name  AS name,
             u.phone_e164    AS phone,
+            ${customerNumberSql("r")} AS customer_number,
             u.created_at    AS created_at,
             r.archived_at   AS archived_at,
             ${PERSON_BALANCE_SQL},
@@ -5607,6 +5621,7 @@ export type ArchivedPersonRow = {
 // and a number. That needs no question, only a way to undo it.
 export const emptyRelationshipSql = (r: string) => `(
   COALESCE(TRIM(${r}.note), '') = ''
+  AND ${customerNumberSql(r)} IS NULL
   AND NOT EXISTS (SELECT 1 FROM entries ee WHERE ee.relationship_id = ${r}.id AND ee.deleted_at IS NULL)
   AND NOT EXISTS (SELECT 1 FROM tally_notes en WHERE en.relationship_id = ${r}.id AND en.removed_at IS NULL)
   AND NOT EXISTS (SELECT 1 FROM tab_links et WHERE et.relationship_id = ${r}.id)

@@ -93,6 +93,7 @@ export function compileUI(
           !!scope && JSON.stringify(scope)===JSON.stringify(customerScope());
         return {customerScope,currentAmounts,belongsToOpenKaata:currentAmounts};
       }
+      if (name.endsWith("/customer-numbers") && !(name in mocks)) return require("../customer-numbers");
       if (name.endsWith("/rial-restore") && !(name in mocks)) return require("../rial-restore");
       if (name.endsWith("/currency-sync") && !(name in mocks)) return require("../currency-sync");
       // How a product's sizes are counted and said has no boundary to stand in for.

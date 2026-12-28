@@ -125,6 +125,7 @@ export function splitSearchQuery(query: string): {
   last: string;
   phoneDigits: string;
   number: string;
+  formattedPhone?: true;
 } {
   const q = query.trim();
   const ascii = toAsciiDigits(q);
@@ -135,6 +136,7 @@ export function splitSearchQuery(query: string): {
       last: "",
       phoneDigits: digits.length >= PHONE_SEARCH_MIN_DIGITS ? digits : "",
       number: digits,
+      ...(ascii !== digits ? { formattedPhone: true as const } : {}),
     };
   }
   return { first: q, last: "", phoneDigits: "", number: "" };

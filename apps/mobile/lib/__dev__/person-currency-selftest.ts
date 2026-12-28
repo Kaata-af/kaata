@@ -48,7 +48,7 @@ export async function fixture() {
     INSERT INTO users VALUES('self',NULL,'Owner',1,NULL,NULL,1,1,NULL,NULL),('person',NULL,'Customer',0,NULL,NULL,1,1,NULL,NULL);
     CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
     CREATE TABLE vaults(id TEXT PRIMARY KEY,name TEXT,currency TEXT,legacy_currency TEXT,default_entry_currency TEXT,created_at INTEGER,updated_at INTEGER,archived_at INTEGER,is_default INTEGER,account_id TEXT,registered_with_server_at INTEGER,vault_epoch INTEGER,hlc_logical INTEGER,hlc_wall_ms INTEGER,vault_trust_anchor_pubkey TEXT);
-    CREATE TABLE vault_settings(vault_id TEXT,key TEXT,value TEXT,hlc_pms INTEGER,hlc_l INTEGER,hlc_did TEXT,updated_at INTEGER,PRIMARY KEY(vault_id,key));
+    CREATE TABLE vault_settings(vault_id TEXT,key TEXT,value TEXT,hlc_pms INTEGER,hlc_l INTEGER,hlc_did TEXT,updated_at INTEGER,customer_number_event_id TEXT,PRIMARY KEY(vault_id,key));
     CREATE TABLE relationships(id TEXT PRIMARY KEY,vault_id TEXT,user_a_id TEXT,user_b_id TEXT,context TEXT,created_at INTEGER,updated_at INTEGER,archived_at INTEGER,field_hlcs TEXT,default_entry_currency TEXT,group_id TEXT,group_ids TEXT,note TEXT);
     CREATE TABLE entries(id TEXT PRIMARY KEY,vault_id TEXT,relationship_id TEXT,type TEXT,amount_afn REAL,note TEXT,currency TEXT,created_at INTEGER,updated_at INTEGER,deleted_at INTEGER,proposed_by_user_id TEXT,current_event_id TEXT,is_deleted INTEGER,is_settled INTEGER,accepted_at INTEGER,disputed_at INTEGER,disputed_reason TEXT,settled_at INTEGER,field_hlcs TEXT,original_currency TEXT);
     CREATE TABLE tab_links(tab_id TEXT PRIMARY KEY,vault_id TEXT,relationship_id TEXT,currency TEXT,closed_at INTEGER,linked_at INTEGER,role TEXT DEFAULT 'a',other_joined_at INTEGER,unjoined_invitation INTEGER,invitation_declined_at INTEGER);
@@ -419,7 +419,7 @@ export async function fixture() {
         .run(randomUUID(), JSON.stringify({ account_id: "member", role }));
       sql
         .prepare(
-          "INSERT OR REPLACE INTO vault_settings VALUES('v2','enabled_currencies','[\"EUR\",\"USD\"]',1,0,'device',1)",
+          "INSERT OR REPLACE INTO vault_settings VALUES('v2','enabled_currencies','[\"EUR\",\"USD\"]',1,0,'device',1,NULL)",
         )
         .run();
     },
@@ -704,6 +704,11 @@ async function main() {
       );
       assert.equal(f.rows().length, before, "role refusal rolls back the signed batch");
     } else await f.personCurrency.changePersonDefaultCurrency("v2", "person", "USD");
+    const toggle = () => f.eventLog.appendVaultSettingSet({
+      targetVaultId: "v2", key: "auto_customer_numbers", value: "true",
+    });
+    if (role === "owner" || role === "manager") await toggle();
+    else await assert.rejects(toggle(), f.eventLog.RoleGateRejectionError);
     f.sql.close();
   }
   console.log(

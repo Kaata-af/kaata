@@ -9,6 +9,7 @@ import {
 } from "./db-tx";
 import { restrictedVisibility } from "./limited-access";
 import { normalize, searchCustomerMatches } from "./search";
+import { customerNumberSql } from "./customer-numbers";
 import { reportBookAccess, TransactionAccessError, withBookStore } from "./transaction-store";
 import { ApiError, listVaults } from "./vault-api";
 import { parseVaultRole } from "./vault-roles";
@@ -20,6 +21,7 @@ export type AllKaataSearchResult = {
   personId: string;
   name: string;
   phone: string | null;
+  customer_number?: string | null;
 };
 
 export type AllKaataScope = { accountId: string | null; activeVaultId: string | null };
@@ -44,7 +46,7 @@ export function allKaataQuery(text: string) {
 // A customer can have an independent relationship in several Kaatas. Use the
 // pair as the matcher's relevance key as well as the list's navigation key.
 type Candidate = AllKaataSearchResult & { id: string };
-type Customer = Pick<AllKaataSearchResult, "personId" | "name" | "phone">;
+type Customer = Pick<AllKaataSearchResult, "personId" | "name" | "phone" | "customer_number">;
 type Snapshot = { scope: AllKaataScope; binding: number; customers: Candidate[] };
 
 export function matchAllKaataCustomers(
@@ -169,10 +171,10 @@ export async function readAllKaataCustomers(
         if (error instanceof TransactionAccessError) continue;
         throw error;
       }
-      // Home uses the locally saved display name and phone. Read only those
-      // columns, once per relationship, without joining any currency ledgers.
+      // Read one private label per relationship without joining currency ledgers.
       const rows = await db.getAllAsync<Customer>(
-        `SELECT DISTINCT u.id AS personId, u.display_name AS name, u.phone_e164 AS phone
+        `SELECT DISTINCT u.id AS personId, u.display_name AS name, u.phone_e164 AS phone,
+                ${customerNumberSql("r")} AS customer_number
            FROM relationships r JOIN users u ON u.id=r.user_b_id
           WHERE r.vault_id=? AND r.archived_at IS NULL AND u.archived_at IS NULL
             AND u.is_local_self=0${target ? " AND u.id=?" : ""}`,

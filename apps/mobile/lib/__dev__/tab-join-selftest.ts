@@ -689,7 +689,8 @@ check("a name routes to the first-name axis only, trimmed", () => {
 
 check("a number below the digit floor is no filter, like person/new's phone field", () => {
   for (const q of ["07", "+9", "0", "+", "", "   "]) {
-    const { number, ...filters } = splitSearchQuery(q);
+    const { number, formattedPhone, ...filters } = splitSearchQuery(q);
+    assert.equal(!!formattedPhone, q.includes("+"), q);
     assert.deepEqual(filters, { first: "", last: "", phoneDigits: "" }, q);
     assert.equal(number, q.replace(/\D/g, ""), q);
   }

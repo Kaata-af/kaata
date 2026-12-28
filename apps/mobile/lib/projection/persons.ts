@@ -16,6 +16,7 @@ import type {
 import { MissingPrereqError } from "./errors";
 import { isValidCurrencyCode } from "../currency-scope";
 import { isValidCustomerNote } from "../customer-note";
+import { projectCustomerNumber } from "../customer-numbers";
 import { compareFieldHLC, parseFieldHLCs, serializeFieldHLCs, type FieldHLCMap } from "./field-hlc";
 
 export async function applyPersonAdded(tx: SQLiteTx, event: PersonAddedEvent): Promise<void> {
@@ -64,7 +65,7 @@ export async function applyPersonAdded(tx: SQLiteTx, event: PersonAddedEvent): P
   );
   const userAId = selfRow?.id ?? event.author_user_id_local_only;
 
-  await tx.runAsync(
+  const inserted = await tx.runAsync(
     `INSERT OR IGNORE INTO relationships (
        id, user_a_id, user_b_id, context, vault_id,
        created_at, updated_at, archived_at
@@ -76,6 +77,8 @@ export async function applyPersonAdded(tx: SQLiteTx, event: PersonAddedEvent): P
     ts,
     ts,
   );
+  if (event.origin === "local" && p.customer_number && inserted.changes)
+    await projectCustomerNumber(tx, event);
 }
 
 export async function applyPersonRenamed(tx: SQLiteTx, event: PersonRenamedEvent): Promise<void> {

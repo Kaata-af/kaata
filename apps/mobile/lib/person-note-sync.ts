@@ -2,6 +2,7 @@ import { getBackendUrl } from "./api";
 import { applyForCurrentSession, captureCurrentSession, type SessionSnapshot } from "./auth";
 import { currencyRequestHeaders } from "./currency-sync";
 import { isValidCustomerNote } from "./customer-note";
+import { validCustomerNumberEvent } from "./customer-numbers";
 import { getAppMetaInTx, getDb, setAppMetaInTx } from "./db-tx";
 import { verifyEventSignature } from "./event-sig";
 import { isTallyNoteEventType, type LedgerEvent } from "./events";
@@ -33,6 +34,17 @@ const CONTACT_NOTES: NoteHistory = {
     event.target_id === event.relationship_id &&
     isValidCustomerNote(event.payload.note),
 };
+const CUSTOMER_NUMBERS: NoteHistory = {
+  endpoint: "customer-numbers",
+  marker: "customer_numbers_history_v1",
+  matches: (type) => type === "person_added" || type === "vault_setting_set",
+  validate: validCustomerNumberEvent,
+};
+
+export function syncCustomerNumbersHistory(vaultId: string, expected?: SessionSnapshot) {
+  return syncNoteHistory(CUSTOMER_NUMBERS, vaultId, expected);
+}
+
 const TALLY_NOTES: NoteHistory = {
   endpoint: "tally-notes",
   marker: "tally_notes_history_v2",
@@ -115,6 +127,10 @@ async function recover(
     }
     const page = validatePage(history, body, vaultId, after);
     await apply(async () => {
+      if (history === CUSTOMER_NUMBERS) {
+        await ingestPulledEvents(page.events, Date.now(), "customer_numbers");
+        return;
+      }
       await ingestPulledEvents(page.events, Date.now());
       await sweepVaultNow(vaultId);
     });

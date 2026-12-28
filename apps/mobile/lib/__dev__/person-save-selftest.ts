@@ -189,6 +189,7 @@ function openFixture(): void {
   // lets the projection rollback test catch partial user/relationship writes.
   fixture.exec(`
     CREATE TABLE app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE vault_settings(vault_id TEXT,key TEXT,value TEXT,customer_number_event_id TEXT);
     CREATE TABLE vaults (id TEXT PRIMARY KEY,currency TEXT DEFAULT 'AFN',legacy_currency TEXT DEFAULT 'AFN',archived_at INTEGER);
     CREATE TABLE users (
       id TEXT PRIMARY KEY, phone_e164 TEXT, display_name TEXT NOT NULL,

@@ -24,7 +24,7 @@ ALTER TABLE entries ADD COLUMN hawala_id TEXT;
 ALTER TABLE entries ADD COLUMN transfer_side TEXT;
 ALTER TABLE entries ADD COLUMN receipt_method TEXT;
 CREATE TABLE settlements(id TEXT,vault_id TEXT,relationship_id TEXT,currency TEXT,settled_at_ms INTEGER);
-CREATE TABLE vault_settings(vault_id TEXT,key TEXT,value TEXT);
+CREATE TABLE vault_settings(vault_id TEXT,key TEXT,value TEXT,customer_number_event_id TEXT);
 CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
 CREATE TABLE credit_admission_intents(event_id TEXT,vault_id TEXT,relationship_id TEXT,status TEXT,reason TEXT);
 CREATE TABLE event_log(event_id TEXT PRIMARY KEY,vault_id TEXT,target_id TEXT,event_type TEXT,payload_json TEXT,appended_at INTEGER,server_acked_at INTEGER,
@@ -90,6 +90,7 @@ const tabDb = compile("../tabs/db", (name) =>
 );
 const mutex = new Mutex();
 const db = compile("../db", (name) => {
+  if (name === "./customer-numbers") return require("../customer-numbers");
   if (name === "./projection/waiting") return require("../projection/waiting");
   if (name === "./db-tx") return dbTx;
   if (name === "./tabs/db") return tabDb;

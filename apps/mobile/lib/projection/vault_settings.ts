@@ -16,6 +16,7 @@
 import type { SQLiteTx } from "../db-tx";
 import type { VaultSettingSetEvent } from "../events";
 import { compareHLC } from "../hlc";
+import { isCustomerNumberKey, projectCustomerNumber } from "../customer-numbers";
 
 // Reserved keys that mirror onto the vaults row. Any other key is stored
 // only in vault_settings.
@@ -32,6 +33,12 @@ export async function applyVaultSettingSet(
 ): Promise<void> {
   if (event.vault_id == null) {
     throw new Error(`vault_setting_set event ${event.event_id} missing envelope vault_id`);
+  }
+  if (isCustomerNumberKey(event.payload.key)) {
+    // Remote labels are admitted only at authenticated server ingest, even
+    // when a mesh copy or an old build has already applied this event.
+    if (event.origin === "local") await projectCustomerNumber(tx, event);
+    return;
   }
   if (event.payload.key === "enabled_currencies")
     (

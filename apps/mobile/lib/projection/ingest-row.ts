@@ -28,6 +28,7 @@
 // is shared so the mesh and pull paths can never silently diverge again.
 
 import type { LedgerEvent } from "../events";
+import { projectCustomerNumber } from "../customer-numbers";
 import { isKnownEventType } from "../events";
 import { getAppMetaInTx, getDb, getInstallIdSync, setAppMetaInTx, type SQLiteTx } from "../db-tx";
 import { deserializeHLC, serializeHLC, tickReceive, type HLC } from "../hlc";
@@ -146,6 +147,11 @@ export async function ingestRowInTx(
   // HLC frontier bump (same txn as the INSERT). Unconditional, matching the
   // mesh path: re-merging an already-seen HLC is idempotent under tickReceive
   // and keeps the frontier >= every event we've durably received.
+  await receiveClock(tx, event, serverAckedAt);
+  return (res?.changes ?? 0) > 0;
+}
+
+async function receiveClock(tx: SQLiteTx, event: LedgerEvent, serverAckedAt: number | null) {
   const prevRaw = await getAppMetaInTx(tx, HLC_LAST_KEY);
   const prev: HLC | null = prevRaw ? deserializeHLC(prevRaw) : null;
   // Local edits must sort after an accepted server event even on a slow
@@ -153,8 +159,6 @@ export async function ingestRowInTx(
   const now = serverAckedAt == null ? Date.now() : Math.max(Date.now(), event.hlc.pms);
   const merged = tickReceive(prev, event.hlc, now, getInstallIdSync());
   await setAppMetaInTx(tx, HLC_LAST_KEY, serializeHLC(merged));
-
-  return (res?.changes ?? 0) > 0;
 }
 
 // The wire shape of a server-pulled / snapshot-tail / membership-chain event.
@@ -164,6 +168,7 @@ export async function ingestRowInTx(
 // shared by BOTH pull and restore (restore.ts historically passed these raw to
 // applyEvent, silently dropping actor_account_id / payload_schema).
 export type PulledWireEvent = {
+  customer_number_verified?: boolean;
   event_id: string;
   event_type: string;
   hlc: { pms: number; l: number; did: string };
@@ -189,6 +194,7 @@ export type PulledWireEvent = {
 export function mapPulledWireToEvent(w: PulledWireEvent, vaultId: string): LedgerEvent {
   return {
     event_id: w.event_id,
+    ...(w.customer_number_verified === true ? { customer_number_verified: true } : {}),
     event_type: w.event_type,
     vault_id: vaultId,
     target_id: w.target_id ?? "",
@@ -231,7 +237,7 @@ export function mapPulledWireToEvent(w: PulledWireEvent, vaultId: string): Ledge
 export async function ingestPulledEvents(
   events: LedgerEvent[],
   ingestedAtMs: number,
-  historical = false,
+  historical: boolean | "customer_numbers" = false,
 ): Promise<number> {
   if (events.length === 0) return 0;
   const db = await getDb();
@@ -265,6 +271,13 @@ export async function ingestPulledEvents(
       if (!isIngestableEvent(ev)) throw new Error("invalid_pulled_event");
       let didInsert = false;
       await db.withTransactionAsync(async () => {
+        // This bit belongs to the authenticated pull, never to mesh or payload.
+        // Apply even for duplicate event IDs and restored relationships.
+        const numbered = ev.customer_number_verified === true && await projectCustomerNumber(db, ev);
+        if (historical === "customer_numbers") {
+          if (numbered) await receiveClock(db, ev, ingestedAtMs);
+          return; // Never replay a historical name, phone or account change.
+        }
         if (await stageRecurringTallyPull(db, ev, ingestedAtMs)) return;
         // A snapshot or a normal pull may have filled this hole while the
         // check was online. Never replay a create over an existing projection.

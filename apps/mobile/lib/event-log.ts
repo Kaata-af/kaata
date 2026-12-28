@@ -69,6 +69,7 @@ import { TabApiError, TabLinkedEntryError } from "./tabs/errors";
 import { unjoinedInvitationSql } from "./tabs/history";
 import { entryRecordedAtSql, isValidEntryDate } from "./entry-date";
 import { CustomerNoteChangedError, normalizeCustomerNote } from "./customer-note";
+import { numberForAdd } from "./customer-numbers";
 import {
   getLedgerCurrencyCode,
   requireCurrencyCode,
@@ -845,9 +846,11 @@ export async function appendPersonAdded(args: {
   phoneE164: string | null;
   vaultId: string;
   note?: string | null;
+  customerNumber?: string | null;
   shouldContinue?: () => boolean;
   preflight?: (tx: SQLiteTx) => Promise<void>;
-}): Promise<{ event_id: string }> {
+}): Promise<{ event_id: string; customerNumber?: string | null }> {
+  let customerNumber: string | null | undefined;
   const note = args.note === undefined ? null : normalizeCustomerNote(args.note);
   const eventId = Crypto.randomUUID();
   const installId = getInstallIdSync();
@@ -872,6 +875,8 @@ export async function appendPersonAdded(args: {
     );
     if (!active) throw new Error("Contact creation changed scope");
     await args.preflight?.(tx);
+    customerNumber = await numberForAdd(tx, args.vaultId, args.customerNumber);
+    if (customerNumber) event.payload.customer_number = customerNumber;
     guard();
   };
 
@@ -921,7 +926,7 @@ export async function appendPersonAdded(args: {
         throw new RoleGateRejectionError(error.result.role_gate);
       throw error;
     }
-    return { event_id: eventId };
+    return { event_id: eventId, customerNumber };
   }
   // Preserve the single-event role-denial audit trail while applying the
   // same identity checks as the batch path, under the projection mutex.
@@ -939,7 +944,7 @@ export async function appendPersonAdded(args: {
     }
     throw new Error(`person_added event_id collision: ${eventId}`);
   }
-  return { event_id: eventId };
+  return { event_id: eventId, customerNumber };
 }
 
 export async function appendPersonRenamed(args: {

@@ -17,7 +17,7 @@ sql.exec(`
     hlc_device_id TEXT);
   CREATE INDEX idx_event_log_quarantine ON event_log(vault_id,hlc_physical_ms,hlc_logical,hlc_device_id)
     WHERE applied_at IS NULL AND tombstone_reason IS NULL;
-  CREATE TABLE vault_settings(vault_id TEXT, key TEXT, value TEXT);
+  CREATE TABLE vault_settings(vault_id TEXT, key TEXT, value TEXT, customer_number_event_id TEXT);
   CREATE TABLE users(id TEXT PRIMARY KEY, display_name TEXT, phone_e164 TEXT, created_at INTEGER);
   CREATE TABLE relationships(id TEXT PRIMARY KEY, vault_id TEXT, user_b_id TEXT, archived_at INTEGER);
   CREATE INDEX relationships_vault ON relationships(vault_id);

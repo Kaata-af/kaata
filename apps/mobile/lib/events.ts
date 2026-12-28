@@ -21,6 +21,8 @@ export type VaultRole = "owner" | "manager" | "editor" | "clerk" | "viewer";
 // Common envelope around every payload. Kept separate so payload-only
 // changes don't need to re-spell the envelope.
 type EventEnvelope = {
+  /** Server admission metadata, outside the signed payload. Never sent by an author. */
+  customer_number_verified?: boolean;
   event_id: string; // UUIDv4 from Crypto.randomUUID
   vault_id: string | null; // null until Phase 2 backfill, then required
   target_id: string; // entry_id | users.id | account_id | vault_id (per event type)
@@ -168,6 +170,7 @@ export type PersonAddedEvent = EventEnvelope & {
     name: string;
     phone_e164: string | null;
     relationship_context: "peer";
+    customer_number?: string;
   };
 };
 

@@ -44,7 +44,8 @@ const steps: Record<string, () => Promise<void>> = {
     await db.createSelfProfile("Owner", "Shop", "+93700123456", "AFN", ["AFN"], "inventory");
     tx.setLocalSelfUserIdCache((await db.getLocalSelf()).user_id);
     const vault = tx.getActiveVaultIdSync();
-    const { id: person } = await db.createPerson("Ali", null, null);
+    const { id: person } = await db.createPerson("Ali", null, null, undefined, { customerNumber: "۲۵" });
+    assert.equal((await db.getPerson(person)).customer_number, "25");
     const id = await db.createEntry(person, "debt", 19.24, "before backup");
     database.prepare("UPDATE event_log SET server_acked_at=?").run(Date.now());
     const deletion = await lib("entry-corrections").deleteEntryWithUndo(id);
@@ -73,6 +74,7 @@ const steps: Record<string, () => Promise<void>> = {
     assert.equal((await startApp(file("portable-deletion-recipient"))).restored, true);
     const db = lib("db");
     assert.equal((await db.getPerson(person)).balance, 0);
+    assert.equal((await db.getPerson(person)).customer_number, "25");
     assert.ok(!database.prepare("SELECT 1 FROM app_meta WHERE key=?").get(`deletion_undo_ref:${event}`));
     assert.ok(database.prepare("SELECT 1 FROM credit_mutation_baselines WHERE event_id=?").get(event));
     phone.server = (_method, url, request) => {

@@ -160,18 +160,29 @@ export function searchContacts<T extends { name: string; phone?: string | null }
  * floor as the other contact pickers. Phone matching shares their trunk-zero
  * and Persian/Arabic-Indic digit handling. */
 export function searchCustomerMatches<
-  T extends { id: string; name: string; phone?: string | null },
+  T extends { id: string; name: string; phone?: string | null; customer_number?: string | null },
 >(
-  query: { first: string; last: string; phoneDigits: string; number?: string },
+  query: { first: string; last: string; phoneDigits: string; number?: string; formattedPhone?: true },
   people: T[],
 ): { people: T[]; relevanceById: Map<string, number> } {
   if (query.number) {
-    // "25" finds "Ahmad 25" first, then "Ahmad 125", then phone numbers.
+    // Exact paper labels precede whole and partial name digits and phones.
+    const label = !query.formattedPhone && query.number.length <= 6
+      ? query.number.replace(/^0+/, "") : "";
     const phones = new Set(
       query.phoneDigits ? searchContacts("", "", query.phoneDigits, people) : [],
     );
     const found = new Map<string, number>();
     const matches = people.filter((person) => {
+      if (label && person.customer_number === label) {
+        found.set(person.id, 4);
+        return true;
+      }
+      if (!/[0-9۰-۹٠-٩]/.test(person.name)) {
+        if (!phones.has(person)) return false;
+        found.set(person.id, 1);
+        return true;
+      }
       const numbers: string[] = toAsciiDigits(person.name).match(/\d+/g) ?? [];
       const relevance = numbers.includes(query.number!)
         ? 3
@@ -196,7 +207,11 @@ export function searchCustomerMatches<
   if (!q) return { people: candidates, relevanceById };
 
   const matches = candidates.filter((person) => {
-    const name = normalize(hasDigits ? toAsciiDigits(person.name) : person.name);
+    // Plain ASCII words need only case folding. Keep the full normalization
+    // for spacing, accents, keyboard variants and localized digits.
+    const name = /^[A-Za-z0-9]+(?: [A-Za-z0-9]+)*$/.test(person.name)
+      ? person.name.toLowerCase()
+      : normalize(hasDigits ? toAsciiDigits(person.name) : person.name);
     const relevance = name === q ? 3 : name.includes(q) ? 2 : isSubsequence(q, name) ? 1 : 0;
     if (!relevance) return false;
     relevanceById.set(person.id, relevance);

@@ -94,6 +94,7 @@ const db = compile<
   (name) => {
     if (name === "./db-tx") return dbTx;
     if (name === "./tabs/db") return tabDb;
+    if (name === "./customer-numbers") return require("../customer-numbers");
     if (name === "./projection/waiting") return require("../projection/waiting");
     if (name === "./projection") return { applyEventMutex: mutex };
     if (
@@ -200,7 +201,7 @@ async function reset(
     CREATE TABLE relationships(id TEXT PRIMARY KEY,vault_id TEXT,user_a_id TEXT,user_b_id TEXT,created_at INTEGER,archived_at INTEGER);
     CREATE TABLE entries(id TEXT PRIMARY KEY,vault_id TEXT,relationship_id TEXT,type TEXT,amount_afn NUMERIC,currency TEXT,note TEXT,created_at INTEGER,updated_at INTEGER,deleted_at INTEGER,field_hlcs TEXT,proposed_by_user_id TEXT,accepted_at INTEGER,disputed_at INTEGER,disputed_reason TEXT,settled_at INTEGER);
     CREATE TABLE settlements(id TEXT,vault_id TEXT,relationship_id TEXT,currency TEXT,settled_at_ms INTEGER);
-    CREATE TABLE vault_settings(vault_id TEXT,key TEXT,value TEXT);
+    CREATE TABLE vault_settings(vault_id TEXT,key TEXT,value TEXT,customer_number_event_id TEXT);
     CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT);
     CREATE TABLE event_log(vault_id,relationship_id,target_id,event_type,payload_json,
       server_acked_at,applied_at,rejected_at,tombstone_reason,quarantine_reason);

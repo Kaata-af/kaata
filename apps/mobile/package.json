@@ -164,7 +164,7 @@
     "selftest:notification-popup": "tsx lib/__dev__/notification-popup-selftest.ts && tsx lib/__dev__/notification-dropdown-shell-selftest.ts",
     "selftest:customer-groups": "tsx lib/__dev__/customer-groups-selftest.ts",
     "selftest:empty-customer-batch": "tsx lib/__dev__/empty-customer-batch-selftest.ts",
-    "selftest:customer-search": "tsx lib/__dev__/customer-search-selftest.ts",
+    "selftest:customer-search": "tsx lib/__dev__/customer-search-selftest.ts && tsx lib/__dev__/customer-numbers-selftest.ts",
     "selftest:hidden-shared": "tsx lib/__dev__/hidden-shared-selftest.ts",
     "selftest:customer-removal": "tsx lib/__dev__/customer-removal-selftest.ts && tsx lib/__dev__/customer-removal-ui-selftest.ts",
     "selftest:home-memory": "tsx lib/__dev__/home-memory-selftest.ts",

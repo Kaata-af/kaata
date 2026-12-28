@@ -15,7 +15,7 @@ import { getBackendUrl } from "../api";
 import { currencyRequestHeaders } from "../currency-sync";
 import { assertRialSnapshot, switchSequence } from "../rial-restore";
 import { needsHawalaRecovery, recoverHawalaTallies } from "../hawala-recovery";
-import { syncPersonNotesHistory, syncTallyNotesHistory } from "../person-note-sync";
+import { syncCustomerNumbersHistory, syncPersonNotesHistory, syncTallyNotesHistory } from "../person-note-sync";
 import { applyForCurrentSession, captureCurrentSession, type SessionSnapshot } from "../auth";
 import { healActiveVaultId } from "../db";
 import { getAccountIdSync, getDb } from "../db-tx";
@@ -327,7 +327,7 @@ async function pullWithPriority(
 
   // Additive recovery for clients whose older snapshots predated internal
   // notes. It never alters the regular pull cursor or prevents tally sync.
-  for (const recover of [syncPersonNotesHistory, syncTallyNotesHistory]) {
+  for (const recover of [syncPersonNotesHistory, syncTallyNotesHistory, syncCustomerNumbersHistory]) {
     try {
       await recover(vaultId, session);
     } catch {

@@ -74,6 +74,7 @@ const HAWALA_NOTES_SCHEMA = "070_hawala_notes";
 const TAB_PROPOSAL_SCHEMA = "071_tab_proposals";
 const PULLED_HISTORY_SCHEMA = "072_check_pulled_history";
 const INVENTORY_SIZES_SCHEMA = "073_inventory_sizes";
+const CUSTOMER_NUMBERS_SCHEMA = "074_customer_numbers";
 const tabProposalColumns = ["proposal_json", "replaces_entry_id", "replaced_by_entry_id"];
 const HAWALA_NOTE_TRIGGERS = ["immutable_hawala_note", "hawala_note_shown"];
 const TRANSFER_TRIGGER = "immutable_transfer_entry";
@@ -414,6 +415,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
   const hasHawalaNotes = migrations.some((row) => row.name === HAWALA_NOTES_SCHEMA);
   const hasTabProposals = migrations.some((row) => row.name === TAB_PROPOSAL_SCHEMA);
   const hasSizes = migrations.some((row) => row.name === INVENTORY_SIZES_SCHEMA);
+  const hasCustomerNumbers = migrations.some((row) => row.name === CUSTOMER_NUMBERS_SCHEMA);
   const hasPulledHistoryCheck = migrations.some((row) => row.name === PULLED_HISTORY_SCHEMA);
   const hawalaCashAmountColumns = ["cash_in_minor", "cash_out_minor"];
   const expectedMigrations =
@@ -441,6 +443,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       hasTabProposals,
       hasPulledHistoryCheck,
       hasSizes,
+      hasCustomerNumbers,
     ].filter(Boolean).length;
   if (
     migrations.length !== expectedMigrations ||
@@ -466,6 +469,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
     (hasTabProposals && !hasHawalaNotes) ||
     (hasPulledHistoryCheck && !hasTabProposals) ||
     (hasSizes && !hasPulledHistoryCheck) ||
+    (hasCustomerNumbers && !hasSizes) ||
     names.has("hawala_notes") !== hasHawalaNotes ||
     names.has("hawala_journal") !== hasHawalaOffline ||
     names.has("hawala_outbox") !== hasHawalaOffline ||
@@ -591,6 +595,7 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
           .filter((name) => hasHawalaNotes || name !== HAWALA_NOTES_SCHEMA)
           .filter((name) => hasTabProposals || name !== TAB_PROPOSAL_SCHEMA)
           .filter((name) => hasPulledHistoryCheck || name !== PULLED_HISTORY_SCHEMA)
+          .filter((name) => hasCustomerNumbers || name !== CUSTOMER_NUMBERS_SCHEMA)
           .filter((name) => hasSizes || name !== INVENTORY_SIZES_SCHEMA),
       )
     )
@@ -676,6 +681,8 @@ async function validateSchema(db: DB, trusted?: DB): Promise<void> {
       // Includes CHECK, FK, UNIQUE, STRICT and table options, not just columns.
       if (item.type === "table") {
         const omittedColumns: Array<{ name: string; definition: string }> = [];
+        if (item.name === "vault_settings" && !hasCustomerNumbers)
+          omittedColumns.push({ name: "customer_number_event_id", definition: "customer_number_event_id text" });
         if (item.name === "tab_entries" && !hasTabProposals)
           for (const name of tabProposalColumns)
             omittedColumns.push({ name, definition: name + " text" });

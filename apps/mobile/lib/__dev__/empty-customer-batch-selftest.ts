@@ -14,8 +14,9 @@ async function main() {
     const sql = source.match(/export const emptyRelationshipSql = [^\n]+`([\s\S]+?)`;/);
     assert.ok(sql);
     const emptyRelationshipSql = compile(
-      `export const emptyRelationshipSql = (r: string) => \`${sql[1]}\`;`,
-      () => ({}),
+      `import { customerNumberSql } from "./customer-numbers";
+       export const emptyRelationshipSql = (r: string) => \`${sql[1]}\`;`,
+      () => require("../customer-numbers"),
     ).emptyRelationshipSql;
     f.sql.exec(`CREATE TABLE tally_notes(relationship_id TEXT,removed_at INTEGER);
       CREATE TABLE customer_reminders(vault_id TEXT,person_id TEXT);

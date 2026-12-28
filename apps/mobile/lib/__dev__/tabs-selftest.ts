@@ -320,6 +320,7 @@ async function openFixture(): Promise<void> {
       quarantine_reason TEXT, tombstone_reason TEXT, UNIQUE(vault_id, device_id, author_seq)
     );
     ${VAULT_SETTINGS_DDL}
+    ALTER TABLE vault_settings ADD COLUMN customer_number_event_id TEXT;
     ${MIGRATION_028_DDL}
     ${MIGRATION_029_DDL}
     ${MIGRATION_030_DDL}
