@@ -14,7 +14,7 @@ const pages = new Map<() => Promise<unknown>, string>();
 const key = (personId: string, { accountId, vaultId }: Customer) =>
   JSON.stringify([accountId, vaultId, personId]);
 
-/** Hidden pages invalidate their snapshot. Visible edits can await their refresh. */
+/** Covered pages start reading right away. Visible edits can await their refresh. */
 export function onCustomerSaved(
   personId: string,
   scope: Customer,
@@ -38,7 +38,6 @@ export async function noteSavedEntry(
       await reload();
     } catch {
       // Already committed. A failed read must never turn Save into Retry.
-      // The ordinary focus read runs again when the form closes.
     }
   }
 }

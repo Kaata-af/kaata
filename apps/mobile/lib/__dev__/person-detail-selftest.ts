@@ -298,7 +298,11 @@ const focusEffects = new Set<{
   cleanup?: () => void;
   active: boolean;
 }>();
+let pageFocused = true;
+const ledgerListeners = new Set<(vault: string) => void>();
 function blur() {
+  pageFocused = false;
+  dirty = true;
   for (const effect of focusEffects) {
     effect.cleanup?.();
     effect.cleanup = undefined;
@@ -306,6 +310,8 @@ function blur() {
   }
 }
 function refocus() {
+  pageFocused = true;
+  dirty = true;
   for (const effect of focusEffects)
     if (!effect.active) {
       effect.cleanup = effect.start() || undefined;
@@ -503,7 +509,7 @@ const mocks: Record<string, any> = {
     },
   },
   "expo-router": {
-    useIsFocused: () => true,
+    useIsFocused: () => pageFocused,
     useLocalSearchParams: () => params,
     useRouter: () => router,
     useFocusEffect: (fn: () => void | (() => void)) =>
@@ -637,6 +643,10 @@ const mocks: Record<string, any> = {
   }),
   "../../lib/export/shared-record": require("../export/shared-record"),
   "../../lib/ledger-events": {
+    onLedgerApplied(fn: (vault: string) => void) {
+      ledgerListeners.add(fn);
+      return () => ledgerListeners.delete(fn);
+    },
     useLedgerRefresh(_: string, load: () => Promise<void>) {
       ledgerRefresh = load;
     },
@@ -1212,6 +1222,7 @@ const tally = (
   tab,
 });
 function fixture(shared = false) {
+  pageFocused = true;
   entryActionPreset = "default";
   staffNote = null;
   timelineNotes = [];
@@ -2071,34 +2082,106 @@ async function tallyButtonsTests() {
     entries = list;
   };
 
-  // A covered customer waits for focus. The stale rows must not be actionable.
-  fixture();
-  const written = entries.find((item) => item.id === "new-rice")!;
-  entries = [];
-  person = { ...person, balance: 0 };
-  await flush();
-  blur();
-  entries = [written];
-  person = { ...person, balance: written.amount_afn };
+  // Saving starts a single read before navigation. Back must retain the
+  // scroll view whether that read has finished yet or not.
   const recent = require("../recent-entry") as typeof import("../recent-entry");
-  await recent.noteSavedEntry(params.id, written.id, { accountId, vaultId: "another" });
-  await flush();
-  assert.equal(tallies().length, 0, "another kaata cannot refresh the page");
-  justSaved = written.id;
-  const beforeSave = entryReads.length;
-  recent.noteSavedEntry(params.id, written.id, { accountId, vaultId });
-  await flush();
-  assert.equal(entryReads.length, beforeSave, "no reload behind the form");
-  assert.equal(find("CustomerBalanceCarousel"), undefined);
-  assert.equal(byTestId("customer-actions"), undefined);
-  refocus();
-  await flush();
-  assert.equal(entryReads.length, beforeSave + 1);
-  assert.ok(row(written.id)?.props.openRequestKey, "open on refocus");
-  assert.equal(justSaved, null);
-  assert.equal(find("CustomerBalanceCarousel")!.props.saved.currency, "AFN");
-  unmount();
-  justSaved = null;
+  for (const when of ["early", "late", "failed", "failed-covered", "newer"] as const) {
+    fixture();
+    const written = entries.shift()!;
+    await flush();
+    const scroll = find("ScrollView")!.props.ref;
+    const scrolled: number[] = [];
+    scroll.current = { scrollTo: ({ y }: { y: number }) => scrolled.push(y) };
+    find("ScrollView")!.props.onLayout({ nativeEvent: { layout: { height: 400 } } });
+    find("ScrollView")!.props.onScroll({ nativeEvent: { contentOffset: { y: 500 } } });
+    const old = row("new-tea");
+    const add = nodes(tree).find((n) => n.type === "Pressable" && words(n) === "person.action.iGave")!;
+    blur();
+    await flush();
+    const before = entryReads.length;
+    await recent.noteSavedEntry(params.id, written.id, { accountId, vaultId: "another" });
+    await flush();
+    assert.equal(entryReads.length, before, "another kaata cannot refresh the page");
+
+    const gate = deferred<string | null>();
+    noteReadGate = gate.promise;
+    entries.unshift(written);
+    justSaved = written.id;
+    void recent.noteSavedEntry(params.id, written.id, { accountId, vaultId });
+    await flush();
+    assert.equal(entryReads.length, before + 1, "read starts behind the form");
+    assert.equal(find("ScrollView")!.props.ref, scroll);
+    assert.ok(row("new-tea") && !row(written.id), "keep the covered page in place");
+    if (when === "early" || when === "newer") {
+      gate.resolve(null);
+      await flush();
+      assert.ok(row(written.id)?.props.openRequestKey);
+      assert.equal(justSaved, written.id, "only a visible page takes the offer");
+      if (when === "early") {
+        // Android may deliver the only layout of this row while still covered.
+        byTestId("customer-tally-content")!.props.onLayout({ nativeEvent: { layout: { y: 200 } } });
+        historyRows("current")!.props.onLayout({ nativeEvent: { layout: { y: 100 } } });
+        byTestId("customer-tally-row-" + written.id)!.props.onLayout({
+          nativeEvent: { layout: { y: 0, height: 60 } },
+        });
+        runFrames();
+        assert.deepEqual(scrolled, [], "never scroll the covered page");
+      }
+      ledgerListeners.forEach((fn) => fn("other"));
+      if (when === "newer") {
+        entries.unshift(tally("remote", "later", 1, 500));
+        ledgerListeners.forEach((fn) => fn(vaultId));
+      }
+    }
+    if (when === "failed-covered") {
+      gate.reject(new Error("Synthetic covered refresh failure"));
+      await flush();
+    }
+    const body = () => byTestId("customer-ledger")!.props;
+    if (when === "early") onFrame = () => {
+      assert.equal(find("ScrollView")?.props.ref, scroll, "no blank frame on return");
+      assert.equal(body().pointerEvents, "auto", "already read, no dimmed frame on return");
+    };
+    refocus();
+    await flush();
+    onFrame = null;
+    runFrames();
+    if (when === "early") {
+      assert.equal(scrolled.length, 1);
+      assert.ok(scrolled[0] > 0 && scrolled[0] < 300, "reveal the new row without resetting to the top");
+    }
+    if (when === "late" || when === "failed") {
+      assert.equal(body().pointerEvents, "none");
+      assert.equal(body().collapsable, false);
+      assert.equal(body().importantForAccessibility, "no-hide-descendants");
+      assert.ok(flattenStyle(body().style).opacity < 1);
+      assert.equal(find("ScrollView")!.props.ref, scroll);
+      old.props.onAction(old.props.entry, { action: "edit" });
+      add.props.onPress();
+      assert.deepEqual(routes, [], "retained presses cannot act on the old snapshot");
+      if (when === "failed") gate.reject(new Error("Synthetic refresh failure"));
+      else gate.resolve(null);
+      await flush();
+    }
+    assert.equal(entryReads.length, before + (when === "newer" ? 2 : 1), "reuse the read unless newer work arrived");
+    if (when === "failed" || when === "failed-covered") {
+      assert.ok(words(tree).includes("home.loadFailed"));
+      assert.equal(find("CustomerBalanceCarousel"), undefined);
+      assert.equal(byTestId("customer-actions"), undefined);
+      assert.equal(justSaved, written.id, "a later successful read can still reveal it");
+      add.props.onPress();
+      assert.deepEqual(routes, [], "a failed refresh does not offer another entry");
+    } else {
+      assert.equal(body().pointerEvents, "auto");
+      assert.equal(find("ScrollView")!.props.ref, scroll);
+      assert.ok(row(written.id)?.props.openRequestKey);
+      assert.equal(justSaved, null);
+      assert.equal(find("CustomerBalanceCarousel")!.props.saved.currency, "AFN");
+      if (when === "newer") assert.ok(row("remote"), "a newer server write invalidates the read");
+    }
+    unmount();
+    justSaved = null;
+  }
 
   for (const os of ["android", "ios"] as const)
     for (const direction of [false, true]) {
@@ -6722,7 +6805,7 @@ async function main() {
     .noteSavedEntry(params.id, "rice", { accountId, vaultId });
   await flush();
   await pageReady;
-  assert.equal(find("CustomerBalanceCarousel"), undefined);
+  assert.equal(find("CustomerBalanceCarousel")!.props.saved.currency, "AFN");
   refocus();
   await flush();
   assert.equal(find("CustomerBalanceCarousel")!.props.saved.currency, "AFN");
@@ -7724,8 +7807,15 @@ async function main() {
       local_pending: true,
     }),
   ];
+  const beforeSharedSave = entryReads.length;
+  tabListeners.forEach((fn) => fn({ relationshipId: "relationship", origin: "local" }));
+  void (require("../recent-entry") as typeof import("../recent-entry")).noteSavedEntry(
+    params.id, "new-tea", { accountId, vaultId },
+  );
+  await flush();
   refocus();
   await flush();
+  assert.equal(entryReads.length, beforeSharedSave + 1, "one read for a shared save and its local event");
   assert.equal(dueOffer(), undefined);
   review("pending");
   await flush();

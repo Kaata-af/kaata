@@ -132,7 +132,7 @@ import {
   type ExportOptions,
 } from "../../lib/export";
 import { UnsentHawalaError } from "../../lib/hawala-queue";
-import { useLedgerRefresh } from "../../lib/ledger-events";
+import { onLedgerApplied, useLedgerRefresh } from "../../lib/ledger-events";
 import { exportFailureMessage } from "../../lib/export-feedback";
 import {
   getPersonNoteDetails,
@@ -825,6 +825,9 @@ export default function PersonDetailScreen() {
   const [self, setSelf] = useState<Self | null>(first.visit?.self ?? null);
   const [loaded, setLoaded] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [readingSave, setReadingSave] = useState(false);
+  const saveBlocked = useRef(false);
+  saveBlocked.current = readingSave || (loadFailed && !person);
   const [sheetFor, setSheetFor] = useState<Entry | null>(null);
   const [checkScope, setCheckScope] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
@@ -944,6 +947,8 @@ export default function PersonDetailScreen() {
   };
   const revealTally = useCallback(() => {
     if (
+      !pageFocused ||
+      readingSave ||
       !targetId ||
       highlightedRequest.current === targetKey ||
       (!target && !showFullHistory) ||
@@ -957,7 +962,7 @@ export default function PersonDetailScreen() {
     if (y != null)
       scrollRef.current?.scrollTo({ y, animated: (!target || target.show) && !getReducedMotion() });
     if (!target || target.show) setHighlight({ id: targetId, key: targetKey });
-  }, [target, targetId, targetKey, flowScope, showFullHistory, entries, actionsHeight]);
+  }, [pageFocused, readingSave, target, targetId, targetKey, flowScope, showFullHistory, entries, actionsHeight]);
   useEffect(() => {
     // Wait for history layout; onLayout/content-size handle cold loads.
     const frame = requestAnimationFrame(revealTally);
@@ -1087,7 +1092,7 @@ export default function PersonDetailScreen() {
       ? personSharedAccountStatus(person, invitationNow)
       : "none";
   // Edits and deletions on this page wait for the rows to commit together.
-  // A new entry on a separate route only invalidates the hidden page.
+  // A separate entry form can leave while its customer read is still running.
   const [commit, setCommit] = useState(0);
   const waitingForPage = useRef(new Map<number, () => void>());
   const nextCommit = useRef(0);
@@ -1200,6 +1205,7 @@ export default function PersonDetailScreen() {
     () =>
       loadMounted.current &&
       keyboardRouteFocused.current &&
+      !saveBlocked.current &&
       screenScope.current === flowScope &&
       `${getAccountIdSync() ?? "local"}:${getActiveVaultIdSyncMaybe() ?? "none"}:${id}:${getCurrentCurrencyCode()}` ===
         flowScope,
@@ -1930,6 +1936,9 @@ export default function PersonDetailScreen() {
     directionEnabled: tallyDirectionEnabled,
   };
   const filterIsCurrent = () => screenIsCurrent() && filterOwnership.current.epoch === filterEpoch;
+  // Native layout may run only once, while the form still covers the new row.
+  const layoutIsCurrent = () =>
+    filterOwnership.current.epoch === filterEpoch && layoutScope.current === flowScope;
   const changeTallyFilter = (next: TallyListFilter) => {
     if (!filterIsCurrent() || !tallyInteraction.current.enabled || selectionBusyRef.current) return;
     setTallyView({
@@ -2401,6 +2410,12 @@ export default function PersonDetailScreen() {
   const detailsRef = useRef(details);
   detailsRef.current = details;
   const { show: showNotes } = tallyNotes;
+  const focused = useRef(false);
+  const savedRead = useRef<{
+    scope: string;
+    reading: Promise<TabLink | null>;
+    present?: () => void;
+  } | null>(null);
 
   // Returns the contact's latest tab link — open OR closed — so the focus
   // effect and the pull listener can ask for a sync and mark the tab's
@@ -2621,8 +2636,9 @@ export default function PersonDetailScreen() {
         setOpened({ scope, id: saved, key: saved, show: false });
         setPingNudge(!written.tab);
       }
-      const savedId = focused.current ? takeSavedEntry(id, savedScope) : null;
-      if (savedId) {
+      const presentSave = () => {
+        const savedId = takeSavedEntry(id, savedScope);
+        if (!savedId) return;
         // Only an actual save can seed the offer. A slow first sync can
         // finish on this screen, but a later visit must not bring it back.
         const shared = savedSharedTally(savedId, list, periods);
@@ -2631,8 +2647,20 @@ export default function PersonDetailScreen() {
             ? { scope, entryId: savedId, link: shared, expires: Date.now() + 120_000 }
             : null,
         );
+      };
+      if (focused.current) presentSave();
+      else if (savedRead.current?.scope === scope) {
+        savedRead.current.present = () => {
+          presentSave();
+          reviewSnapshot.current = compareTallyReviews(null, list).snapshot;
+        };
       }
-      if (epoch === reviewEpoch.current && focused.current && AppState.currentState === "active") {
+      // A save read started under the form may finish in the next focus epoch.
+      if (
+        (epoch === reviewEpoch.current || saved) &&
+        focused.current &&
+        AppState.currentState === "active"
+      ) {
         const { snapshot, changes } = compareTallyReviews(reviewSnapshot.current, list);
         reviewSnapshot.current = snapshot;
         // A hidden search result or folded chapter must not produce feedback
@@ -2726,7 +2754,10 @@ export default function PersonDetailScreen() {
       setLoadFailed(true);
       return null;
     } finally {
-      if (current()) setLoaded(true);
+      if (current()) {
+        setLoaded(true);
+        setReadingSave(false);
+      }
     }
   }, [id, selectedCurrency, showNotes]);
 
@@ -2750,22 +2781,32 @@ export default function PersonDetailScreen() {
       setCommit(ticket);
     });
   }, [load]);
+  // A change after the covered read began must still be picked up on focus.
+  const invalidateSavedRead = useCallback(() => {
+    if (!savedRead.current) return;
+    savedRead.current = null;
+    loadGeneration.current++;
+    setReadingSave(true);
+  }, []);
   useEffect(() => {
     if (!id || !activeVaultId) return;
     const scope = { accountId: customerAccount, vaultId: activeVaultId };
-    return onCustomerSaved(id, scope, async () => {
+    const stop = onCustomerSaved(id, scope, async () => {
       if (focused.current) return loadLatest();
-      // Discard even a read that started before the commit. Until the focus
-      // read succeeds, show the loading state with no balance or row actions.
-      loadGeneration.current++;
-      setLoaded(false);
-      setLoadFailed(false);
-      setPerson(null);
-      setFlowHistory(null);
+      setReadingSave(true);
+      savedRead.current = {
+        scope: `${customerScope}:${getCurrentCurrencyCode()}`,
+        reading: load(),
+      };
     });
-  }, [id, activeVaultId, customerAccount, loadLatest]);
-
-  const focused = useRef(false);
+    const unsubscribe = onLedgerApplied((vault) => {
+      if (vault === activeVaultId) invalidateSavedRead();
+    });
+    return () => {
+      stop();
+      unsubscribe();
+    };
+  }, [id, activeVaultId, customerAccount, customerScope, load, loadLatest, invalidateSavedRead]);
   const dueReady =
     dueCandidate != null &&
     dueCandidate.scope === flowScope &&
@@ -2837,7 +2878,11 @@ export default function PersonDetailScreen() {
       // its 5 s backstop (other links wait for the minute sweep).
       let active = true;
       let stopWatch: (() => void)[] = [];
-      void load().then((tl) => {
+      const prepared = savedRead.current;
+      savedRead.current = null;
+      const reuse = prepared?.scope === screenScope.current && prepared.reading === latestRead.current;
+      if (reuse) prepared.present?.();
+      void (reuse ? prepared.reading : load()).then((tl) => {
         if (!tl && latestLinks.current.links.length === 0) return;
         if (latestLinks.current.scope !== screenScope.current) return;
         // A closed period may still receive final decisions on pending rows.
@@ -2926,6 +2971,7 @@ export default function PersonDetailScreen() {
     if (!linkRelationshipId) return;
     return onTabApplied((ev) => {
       if (!linkRelationshipId.split("|").includes(ev.relationshipId)) return;
+      if (!focused.current) return invalidateSavedRead();
       void load().then((tl) => {
         // A pull that lands while the user is LOOKING at the contact is seen
         // the moment its rows render: mark through the NEW rev (the focus +
@@ -2935,7 +2981,7 @@ export default function PersonDetailScreen() {
         if (ev.origin === "pull") seen(tl);
       });
     });
-  }, [linkRelationshipId, load, seen]);
+  }, [linkRelationshipId, load, seen, invalidateSavedRead]);
 
   // ---- Mutual tab flows -------------------------------------------------
   //
@@ -3385,8 +3431,7 @@ export default function PersonDetailScreen() {
         if (
           tallyRowActions.current.lease !== tallyRowsLease ||
           tallyRowActions.current.visible.size === 0 ||
-          !filterIsCurrent() ||
-          layoutScope.current !== flowScope
+          !layoutIsCurrent()
         )
           return;
         entriesCardY.current.set(`${flowScope}:current`, event.nativeEvent.layout.y);
@@ -3462,8 +3507,7 @@ export default function PersonDetailScreen() {
                 hidden ||
                 tallyRowActions.current.lease !== tallyRowsLease ||
                 !tallyRowActions.current.visible.has(entry.id) ||
-                !filterIsCurrent() ||
-                layoutScope.current !== flowScope
+                !layoutIsCurrent()
               )
                 return;
               const { y, height } = event.nativeEvent.layout;
@@ -3622,7 +3666,7 @@ export default function PersonDetailScreen() {
   };
   const recordTally = (type: "payment" | "debt") => {
     // An invitation that is being taken back must not get a tally any more.
-    if (unlinking.current) return;
+    if (unlinking.current || saveBlocked.current) return;
     const currency = balanceRows.find((row) => row.currency === cardCurrency.current)?.currency ??
       balanceRows[0]?.currency ?? selectedCurrency;
     router.push({ pathname: "/entry/new", params: { personId: person.id, type, currency } });
@@ -3650,6 +3694,12 @@ export default function PersonDetailScreen() {
   const offerMessage =
     pingNudge && !!person.phone && !link && entries.length > 0 && !pinging && !selecting;
   const headerSideWidth = selecting ? 40 : showHeaderWhatsApp ? TOUCH_MIN * 2 + 10 : TOUCH_MIN;
+  const waiting = pageFocused && readingSave;
+  const interaction = {
+    pointerEvents: waiting ? "none" : "auto",
+    accessibilityElementsHidden: waiting,
+    importantForAccessibility: waiting ? "no-hide-descendants" : "auto",
+  } as const;
   return (
     <SafeAreaView style={styles.container} edges={["top"]}>
       <View style={{ flex: 1 }}>
@@ -3694,6 +3744,8 @@ export default function PersonDetailScreen() {
           </View>
           <View
             testID="customer-header-actions"
+            collapsable={false}
+            {...interaction}
             style={[
               styles.headerSide,
               styles.headerActions,
@@ -3904,7 +3956,12 @@ export default function PersonDetailScreen() {
         <SearchKeyboardFrame style={{ flex: 1 }} avoidAndroidKeyboard>
           {/* The shared frame also handles Android hosts that overlay the IME
             instead of resizing the viewport. */}
-          <View style={{ flex: 1 }}>
+          <View
+            testID="customer-ledger"
+            collapsable={false}
+            {...interaction}
+            style={{ flex: 1, opacity: waiting ? 0.4 : 1 }}
+          >
             {selecting ? (
               <View
                 testID="customer-selection-controls"
@@ -4447,7 +4504,7 @@ export default function PersonDetailScreen() {
                   nativeGesture={nativeTallyScroll}
                   style={{ paddingBottom: actionsHeight + 24 }}
                   onLayout={(event) => {
-                    if (!filterIsCurrent()) return;
+                    if (!layoutIsCurrent()) return;
                     const y = event.nativeEvent.layout.y;
                     if (!Number.isFinite(y) || y < 0) return;
                     tallyContentY.current = y;
