@@ -69,11 +69,14 @@ const (
 	//   issueVMC: 60/hr per account. Well-behaved clients refresh once per
 	//   60-day VMC lifetime; bursts come from "joined N vaults" or recovery
 	//   after a key rotation. 60/hr absorbs that without inviting abuse.
-	//   registerKey: 5/hr per account. The legit path runs once per first
-	//   launch + occasional reinstall.
+	//   registerKey: 60/hr per account, like issueVMC. Every sign-in sends the
+	//   key several times (sign-in, check-in, before a witness), and all phones
+	//   and browsers of one account share this. At 5/hr a second sign-in within
+	//   the hour got 429, and nothing signed left that phone until it was over.
+	//   The write is one upsert of the caller's own install.
 	issueVMCLimit     = 60
 	issueVMCWindow    = time.Hour
-	registerKeyLimit  = 5
+	registerKeyLimit  = 60
 	registerKeyWindow = time.Hour
 	// shareCreate: a shopkeeper sharing ledgers via WhatsApp. Generous (one per
 	// ping) but capped per IP so the public POST can't be used to flood storage.
