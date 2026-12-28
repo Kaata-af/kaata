@@ -58,6 +58,23 @@ The handler in `apps/backend/internal/checkin/`:
    - `update` block ← present when `client.app_version < app_releases.version`; otherwise `null`.
 5. **Pick an announcement** — iterate active, unexpired announcements in published_at DESC order; pick the first one whose `min_app_version`/`max_app_version` window (where set) covers the client. At most one is returned.
 
+### Rolling sign-in sessions
+
+Shopkeepers sometimes return after months away. A credential on a stored
+Android or iOS install gets 365 days from sign-in or renewal. Browsers,
+unknown platforms and unclassified installs get 30 days. The server reads
+the credential's install before check-in can backfill its platform. The
+request body cannot extend that request's lifetime. Check-in renews after
+seven days and upgrades an existing, valid 30-day phone token on first
+contact, including on 3.0.1 and 3.1.1. Expired tokens require sign-in.
+The JWT expiry and `auth_credentials.expires_at` move together.
+
+A copied phone token can remain usable longer. Every authenticated request
+checks the live credential, account and session epoch, even across servers.
+Only refusals are cached. Sign-out, switching accounts, password reset,
+disabling and deletion block old sessions immediately. A password change
+keeps the session making the change and ends all other sessions.
+
 ### Installed mobile builds through 3.2.0
 
 On Android and iOS, when no update is due, the handler returns the installed

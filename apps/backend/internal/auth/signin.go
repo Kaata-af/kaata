@@ -198,16 +198,18 @@ func (s *Service) completeSignIn(ctx context.Context, tx pgx.Tx, t signInTail) (
 	// Browser onboarding/profile belongs to its account binding. Keep the
 	// completion latch for the same account, and clear it on a real switch.
 	// Native installation history is never rewritten by this web-only repair.
-	if _, err := tx.Exec(ctx, `UPDATE installs SET
+	var platform string
+	if err := tx.QueryRow(ctx, `UPDATE installs SET
 		has_onboarded=CASE WHEN platform='web' AND account_id IS DISTINCT FROM $2::uuid THEN FALSE ELSE has_onboarded END,
 		self_name=CASE WHEN platform='web' AND account_id IS DISTINCT FROM $2::uuid THEN NULL ELSE self_name END,
 		self_phone=CASE WHEN platform='web' AND account_id IS DISTINCT FROM $2::uuid THEN NULL ELSE self_phone END,
 		shop_name=CASE WHEN platform='web' AND account_id IS DISTINCT FROM $2::uuid THEN NULL ELSE shop_name END,
 		browser_key=CASE WHEN account_id IS DISTINCT FROM $2::uuid THEN NULL ELSE browser_key END,
-		account_id = $2::uuid WHERE install_id = $1`,
-		t.installID, t.accountID); err != nil {
+		account_id = $2::uuid WHERE install_id = $1 RETURNING COALESCE(platform,'')`,
+		t.installID, t.accountID).Scan(&platform); err != nil {
 		return GoogleSignInResult{}, tailAccount{}, fmt.Errorf("set install account_id: %w", err)
 	}
+	expires := time.Now().Add(sessionLifetime(platform)).Truncate(time.Second)
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO auth_credentials (
 			install_id, provider, provider_sub, account_id,
@@ -224,7 +226,7 @@ func (s *Service) completeSignIn(ctx context.Context, tx pgx.Tx, t signInTail) (
 		    session_epoch = EXCLUDED.session_epoch,
 		    expires_at    = EXCLUDED.expires_at
 	`, t.installID, t.provider, t.providerSub, t.accountID, t.credEmail, t.credName, t.credPicture, epoch,
-		time.Now().Add(SessionLifetime)); err != nil {
+		expires); err != nil {
 		return GoogleSignInResult{}, tailAccount{}, fmt.Errorf("upsert auth credential: %w", err)
 	}
 	var replaced []string
@@ -247,7 +249,7 @@ func (s *Service) completeSignIn(ctx context.Context, tx pgx.Tx, t signInTail) (
 	if err := tx.Commit(ctx); err != nil {
 		return GoogleSignInResult{}, tailAccount{}, fmt.Errorf("commit sign-in tx: %w", err)
 	}
-	sessionJWT, err := SignSessionEpoch(s.sessionSecret, t.accountID, t.installID, t.provider, t.providerSub, epoch)
+	sessionJWT, err := signSessionUntil(s.sessionSecret, t.accountID, t.installID, t.provider, t.providerSub, epoch, expires)
 	if err != nil {
 		return GoogleSignInResult{}, tailAccount{}, fmt.Errorf("sign session jwt: %w", err)
 	}

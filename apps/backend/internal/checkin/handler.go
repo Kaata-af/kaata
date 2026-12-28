@@ -88,22 +88,12 @@ func (h *Handler) CheckIn(w http.ResponseWriter, r *http.Request) {
 	h.applyMobileNotice(ctx, req, &resp, phone)
 	withdrawCachedUpdate(req, &resp)
 
-	// JWT refresh path. /v1/check-in is wrapped in OptionalMiddleware, so
-	// claims may or may not be present. When present AND the token is past
-	// RefreshIfOlderThan, mint a fresh one — that gives any regularly-active
-	// install an infinite rolling window.
-	if h.authSvc != nil {
-		if claims, ok := auth.ClaimsFromContext(r.Context()); ok && claims != nil {
-			if claims.InstallID == req.InstallID && claims.IssuedAtAge() > auth.RefreshIfOlderThan {
-				// Optional auth can carry a cached verdict from before account
-				// deletion/sign-out. Recheck the credential before renewal.
-				if revoked, err := h.authSvc.CheckCredentialRevoked(ctx, claims.InstallID, claims.Provider, claims.AccountID,
-					claims.Epoch); err == nil && !revoked {
-					if newJWT, err := h.authSvc.IssueRefreshJWT(ctx, claims); err == nil {
-						resp.SessionJWTRefresh = &newJWT
-					}
-				}
-			}
+	// OptionalMiddleware captured the stored platform before this check-in.
+	// Renewal rechecks the live credential atomically with moving its expiry.
+	if claims, ok := auth.ClaimsFromContext(ctx); h.authSvc != nil && ok && claims != nil &&
+		claims.InstallID == req.InstallID && claims.RefreshDue() {
+		if newJWT, err := h.authSvc.IssueRefreshJWT(ctx, claims); err == nil {
+			resp.SessionJWTRefresh = &newJWT
 		}
 	}
 

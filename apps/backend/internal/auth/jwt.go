@@ -8,14 +8,19 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// SessionLifetime is how long an issued session JWT stays valid.
-//
-// 30 days is the Phase 2 choice. Long enough that a normal shopkeeper
-// opening the app weekly never sees a re-prompt; short enough that a
-// stolen token has a bounded blast radius. We refresh on every check-in
-// past RefreshIfOlderThan, so an actively-used install effectively has
-// a rolling 30-day window forever.
+// Some shopkeepers go months between visits. Give a known phone a year
+// between check-ins while keeping browsers and unknown installs at 30 days.
+// This also lengthens the life of a copied token, so every authorization
+// must check the current credential, epoch and account in the database.
 const SessionLifetime = 30 * 24 * time.Hour
+const phoneSessionLifetime = 365 * 24 * time.Hour
+
+func sessionLifetime(platform string) time.Duration {
+	if platform == "android" || platform == "ios" {
+		return phoneSessionLifetime
+	}
+	return SessionLifetime
+}
 
 // RefreshIfOlderThan is the staleness threshold at which /v1/check-in
 // will return a refreshed session_jwt.
@@ -35,7 +40,7 @@ const RefreshIfOlderThan = 7 * 24 * time.Hour
 // claim. Tokens minted by older releases (or with extra claims) still
 // parse: encoding/json — and therefore golang-jwt — ignores unknown JSON
 // fields, so adding/removing denormalized claims never invalidates
-// in-flight 30-day sessions.
+// in-flight sessions.
 type SessionClaims struct {
 	AccountID   string `json:"account_id"`
 	InstallID   string `json:"install_id"`
@@ -47,7 +52,18 @@ type SessionClaims struct {
 	// Absent (0) in legacy tokens, which match legacy rows until the next
 	// sign-in. Kept below 2^53 so a JavaScript reader never rounds it.
 	Epoch int64 `json:"ep,omitempty"`
+	// From the credential lookup before check-in can backfill the install.
+	// Never serialized into the token or accepted from a caller.
+	checkedPlatform *string
 	jwt.RegisteredClaims
+}
+
+// RefreshDue also upgrades existing 30-day phone tokens on first contact,
+// including older builds that already persist session_jwt_refresh.
+func (c *SessionClaims) RefreshDue() bool {
+	return c.IssuedAtAge() > RefreshIfOlderThan ||
+		(c.checkedPlatform != nil && sessionLifetime(*c.checkedPlatform) == phoneSessionLifetime &&
+			c.IssuedAt != nil && c.ExpiresAt != nil && c.ExpiresAt.Sub(c.IssuedAt.Time) <= SessionLifetime)
 }
 
 // SignSession produces a session JWT signed with HS256. The secret must
@@ -59,6 +75,10 @@ func SignSession(secret, accountID, installID, provider, providerSub string) (st
 
 // SignSessionEpoch is SignSession for a credential with the given epoch.
 func SignSessionEpoch(secret, accountID, installID, provider, providerSub string, epoch int64) (string, error) {
+	return signSessionUntil(secret, accountID, installID, provider, providerSub, epoch, time.Now().Add(SessionLifetime))
+}
+
+func signSessionUntil(secret, accountID, installID, provider, providerSub string, epoch int64, expires time.Time) (string, error) {
 	if secret == "" {
 		return "", errors.New("session jwt secret is not configured")
 	}
@@ -77,7 +97,7 @@ func SignSessionEpoch(secret, accountID, installID, provider, providerSub string
 			Subject:   accountID,
 			IssuedAt:  jwt.NewNumericDate(now),
 			NotBefore: jwt.NewNumericDate(now),
-			ExpiresAt: jwt.NewNumericDate(now.Add(SessionLifetime)),
+			ExpiresAt: jwt.NewNumericDate(expires),
 		},
 	}
 	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)

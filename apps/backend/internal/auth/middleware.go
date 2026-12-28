@@ -20,10 +20,8 @@ type contextKey int
 
 const claimsContextKey contextKey = iota
 
-// revokedCacheTTL is the freshness window for the auth_credentials.revoked_at
-// lookup. 60s means a forced revocation lands within ~1 minute on every
-// install — fast enough for security, slow enough that we don't hammer
-// Postgres on every authed request.
+// Cache only missing credentials. Sign-out, disable and re-enable on another
+// server must take effect on the very next authenticated request.
 const revokedCacheTTL = 60 * time.Second
 
 type revokedEntry struct {
@@ -44,7 +42,7 @@ type SessionAuthenticator struct {
 }
 
 type credentialRevocationChecker interface {
-	CheckCredentialRevoked(ctx context.Context, installID, provider, accountID string, epoch int64) (bool, error)
+	checkCredential(ctx context.Context, claims *SessionClaims) (bool, error)
 }
 
 type accountDeletionReceiptChecker interface {
@@ -83,10 +81,8 @@ func (a *SessionAuthenticator) DeletionMiddleware() func(http.Handler) http.Hand
 				httpx.Error(w, http.StatusUnauthorized, "invalid session token")
 				return
 			}
-			// Destructive account actions always use a fresh credential verdict;
-			// a recently signed-out session must not pass via the shared LRU.
-			revoked, err := a.svc.CheckCredentialRevoked(r.Context(), claims.InstallID, claims.Provider, claims.AccountID,
-				claims.Epoch)
+			// Deletion checks both the current credential and any receipt.
+			revoked, err := a.svc.checkCredential(r.Context(), claims)
 			if err != nil {
 				httpx.Error(w, http.StatusServiceUnavailable, "session check unavailable")
 				return
@@ -202,21 +198,23 @@ func (a *SessionAuthenticator) isRevoked(ctx context.Context, claims *SessionCla
 	key := claims.InstallID + "|" + claims.Provider + "|" + strconv.FormatInt(claims.Epoch, 10) + "|" + claims.AccountID
 	now := time.Now()
 	if entry, ok := a.cache.Get(key); ok {
-		if now.Sub(entry.checkedAt) < revokedCacheTTL {
-			return entry.revoked, nil
+		if entry.revoked && now.Sub(entry.checkedAt) < revokedCacheTTL {
+			return true, nil
 		}
 	}
-	revoked, err := a.svc.CheckCredentialRevoked(ctx, claims.InstallID, claims.Provider, claims.AccountID, claims.Epoch)
+	revoked, err := a.svc.checkCredential(ctx, claims)
 	if err != nil {
 		return false, err
 	}
-	a.cache.Add(key, revokedEntry{checkedAt: now, revoked: revoked})
+	// Even an unknown platform is non-nil when the credential row exists.
+	if revoked && claims.checkedPlatform == nil {
+		a.cache.Add(key, revokedEntry{checkedAt: now, revoked: true})
+	}
 	return revoked, nil
 }
 
 // InvalidateInstall drops every cached verdict of one install, whatever the
-// provider, epoch or account, so a deleted credential row is honored at once
-// instead of after up to 60 s. Sign-in and sign-out replace or remove all of
+// provider, epoch or account. Sign-in and sign-out replace or remove all of
 // an install's credentials (one live credential per install).
 func (a *SessionAuthenticator) InvalidateInstall(installID string) {
 	a.cacheMu.Lock()

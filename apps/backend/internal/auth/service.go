@@ -231,7 +231,7 @@ func (p providerProof) profile() AccountProfile {
 //  3. Ensure installs row exists
 //  4. Upsert auth_credentials row keyed by (install_id, provider), bound to account_id
 //  5. Optionally register a pending vault as owned by this account
-//  6. Issue 30-day session JWT
+//  6. Issue a session JWT for the stored install platform
 func (s *Service) SignInWithGoogle(
 	ctx context.Context,
 	installID, idTokenStr string,
@@ -450,33 +450,41 @@ func (s *Service) SignOut(ctx context.Context, installID, provider string) error
 // (legacy row) uses the install's explicit owner. Missing both ownership
 // fields fails closed; a JWT cannot supply otherwise unknown attribution.
 //
-// It is bound to the JWT's epoch too: every sign-in on the install, a password
-// reset and a password change give the credential a fresh epoch, so an older
-// JWT of the same install, or a copy of it, stops authorizing.
+// Every sign-in and password reset gives the credential a fresh epoch.
+// A password change removes the other installs' credentials.
 func (s *Service) CheckCredentialRevoked(ctx context.Context, installID, provider, accountID string, epoch int64) (bool, error) {
+	return s.checkCredential(ctx, &SessionClaims{InstallID: installID, Provider: provider, AccountID: accountID, Epoch: epoch})
+}
+
+func (s *Service) checkCredential(ctx context.Context, claims *SessionClaims) (bool, error) {
 	var revokedAt *time.Time
 	var storedAccountID *string
 	var storedEpoch int64
-	var pendingDeletion bool
+	var inactive bool
+	var platform string
 	err := s.pool.QueryRow(ctx, `
-		SELECT c.revoked_at, COALESCE(c.account_id,i.account_id)::text, c.session_epoch, a.pending_delete_at IS NOT NULL
-		FROM auth_credentials c LEFT JOIN installs i ON i.install_id=c.install_id
-		LEFT JOIN accounts a ON a.id=COALESCE(c.account_id,i.account_id)
+		SELECT c.revoked_at, COALESCE(c.account_id,i.account_id)::text, c.session_epoch,
+		       a.pending_delete_at IS NOT NULL OR a.disabled_at IS NOT NULL OR i.account_deleted_at IS NOT NULL
+		       OR (i.account_id IS NOT NULL AND i.account_id <> a.id),
+		       COALESCE(i.platform,'')
+		FROM auth_credentials c JOIN installs i ON i.install_id=c.install_id
+		JOIN accounts a ON a.id=COALESCE(c.account_id,i.account_id)
 		WHERE c.install_id = $1 AND c.provider = $2
-	`, installID, provider).Scan(&revokedAt, &storedAccountID, &storedEpoch, &pendingDeletion)
+	`, claims.InstallID, claims.Provider).Scan(&revokedAt, &storedAccountID, &storedEpoch, &inactive, &platform)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return true, nil
 	case err != nil:
 		return false, fmt.Errorf("lookup auth credential: %w", err)
 	}
-	if storedAccountID == nil || (accountID != "" && *storedAccountID != accountID) {
+	claims.checkedPlatform = &platform
+	if storedAccountID == nil || (claims.AccountID != "" && *storedAccountID != claims.AccountID) {
 		return true, nil
 	}
-	if storedEpoch != epoch {
+	if storedEpoch != claims.Epoch {
 		return true, nil
 	}
-	return revokedAt != nil || pendingDeletion, nil
+	return revokedAt != nil || inactive, nil
 }
 
 // IssueRefreshJWT mints a new session JWT for an existing valid claim. The
@@ -486,20 +494,36 @@ func (s *Service) IssueRefreshJWT(ctx context.Context, claims *SessionClaims) (s
 	return s.renewSession(ctx, s.pool, claims)
 }
 
-// renewSession gives a live session another SessionLifetime.
+// Check the binding again in the write. A platform first reported during
+// this check-in cannot lengthen its own session.
 func (s *Service) renewSession(ctx context.Context, q execQuerier, claims *SessionClaims) (string, error) {
-	tag, err := q.Exec(ctx, `UPDATE auth_credentials SET expires_at=$5
-		WHERE install_id=$1 AND provider=$2 AND COALESCE(account_id,$3::uuid)=$3::uuid AND session_epoch=$4
-		  AND revoked_at IS NULL`,
-		claims.InstallID, claims.Provider, claims.AccountID, claims.Epoch, time.Now().Add(SessionLifetime))
+	now := time.Now().Truncate(time.Second)
+	if claims.ExpiresAt != nil && !claims.ExpiresAt.After(now) {
+		return "", ErrSessionRevoked
+	}
+	limit := phoneSessionLifetime
+	if claims.checkedPlatform != nil {
+		limit = sessionLifetime(*claims.checkedPlatform)
+	}
+	var expires time.Time
+	err := q.QueryRow(ctx, `UPDATE auth_credentials c
+		SET expires_at=CASE WHEN i.platform IN ('android','ios') THEN $5::timestamptz ELSE $6::timestamptz END
+		FROM installs i, accounts a
+		WHERE c.install_id=$1 AND c.provider=$2 AND c.session_epoch=$4 AND c.revoked_at IS NULL
+		  AND i.install_id=c.install_id AND i.account_deleted_at IS NULL
+		  AND a.id=COALESCE(c.account_id,i.account_id) AND a.id=$3::uuid
+		  AND (i.account_id IS NULL OR i.account_id=a.id)
+		  AND a.disabled_at IS NULL AND a.pending_delete_at IS NULL
+		RETURNING c.expires_at`, claims.InstallID, claims.Provider, claims.AccountID, claims.Epoch,
+		now.Add(limit), now.Add(SessionLifetime)).Scan(&expires)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrSessionRevoked
+	}
 	if err != nil {
 		return "", fmt.Errorf("renew session: %w", err)
 	}
-	if tag.RowsAffected() != 1 {
-		return "", ErrSessionRevoked
-	}
-	return SignSessionEpoch(s.sessionSecret, claims.AccountID, claims.InstallID, claims.Provider, claims.ProviderSub,
-		claims.Epoch)
+	return signSessionUntil(s.sessionSecret, claims.AccountID, claims.InstallID, claims.Provider, claims.ProviderSub,
+		claims.Epoch, expires)
 }
 
 // normalizeEmail mirrors Google's "dots and case don't matter" rule for

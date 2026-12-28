@@ -9,8 +9,8 @@ import (
 
 type revocationCheckFunc func(context.Context, string, string, string) (bool, error)
 
-func (f revocationCheckFunc) CheckCredentialRevoked(ctx context.Context, install, provider, account string, _ int64) (bool, error) {
-	return f(ctx, install, provider, account)
+func (f revocationCheckFunc) checkCredential(ctx context.Context, claims *SessionClaims) (bool, error) {
+	return f(ctx, claims.InstallID, claims.Provider, claims.AccountID)
 }
 
 func TestInvalidateAccountClearsAllInstallsAndProviders(t *testing.T) {
@@ -76,8 +76,8 @@ func TestRevocationCacheIsPerEpoch(t *testing.T) {
 
 type epochCheckFunc func(epoch int64) bool
 
-func (f epochCheckFunc) CheckCredentialRevoked(_ context.Context, _, _, _ string, epoch int64) (bool, error) {
-	return f(epoch), nil
+func (f epochCheckFunc) checkCredential(_ context.Context, claims *SessionClaims) (bool, error) {
+	return f(claims.Epoch), nil
 }
 
 func TestInvalidationCannotBeUndoneByPendingRevocationLookup(t *testing.T) {

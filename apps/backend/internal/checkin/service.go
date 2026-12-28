@@ -164,7 +164,7 @@ type Response struct {
 	// current setting alone.
 	MigrateToBackendURL *string `json:"migrate_to_backend_url,omitempty"`
 	// SessionJWTRefresh: a freshly-minted JWT for the same session, issued
-	// when the incoming token is older than auth.RefreshIfOlderThan. Mobile
+	// after auth.RefreshIfOlderThan or to upgrade a short phone token. Mobile
 	// persists it to SecureStore. Absent when the caller is anonymous or
 	// the token is still fresh.
 	SessionJWTRefresh *string `json:"session_jwt_refresh,omitempty"`
