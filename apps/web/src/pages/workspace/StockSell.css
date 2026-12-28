@@ -546,3 +546,18 @@
     transition: none;
   }
 }
+
+/* A phone held sideways has no room for lines between the heading and the buttons, so the
+   whole bill scrolls. */
+@media (max-height: 560px) {
+  .stock-bill-aside > .stock-bill,
+  .stock-bill-sheet.stock-bill-sheet {
+    overflow-y: auto;
+  }
+  .stock-bill .stock-bill-form,
+  .stock-bill .stock-bill-body,
+  .stock-bill-sheet > .stock-bill {
+    flex: none;
+    overflow: visible;
+  }
+}

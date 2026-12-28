@@ -745,7 +745,11 @@ export default function LedgerWorkspace({
 
   // "/app?offline=on" starts the trial in this browser, and "off" ends it.
   useEffect(() => {
-    const choice = new URLSearchParams(location.search).get("offline");
+    const asked = new URLSearchParams(location.search);
+    const choice = asked.get("offline");
+    // stock-switch.ts has read it. In the address it would switch again with Back, or in
+    // the browser of whoever gets the link.
+    if (asked.has("inventory")) navigate(pathname, { replace: true, state: location.state });
     if (choice !== "on" && choice !== "off") return;
     enableOutbox(choice === "on");
     if (choice === "off") void forgetCopies(signedIn);

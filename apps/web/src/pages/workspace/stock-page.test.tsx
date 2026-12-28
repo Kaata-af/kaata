@@ -12,8 +12,11 @@ import {
 } from "../../lib/mobile-domain";
 import { productRights, stockCopy } from "../../lib/mobile-stock";
 import { inventoryCopy } from "./inventory-copy";
+import { posCopy } from "./inventory-pos-copy";
 import { StockGoods } from "./StockGoods";
+import { Stepper } from "./StockParts";
 import { StockProduct } from "./StockProduct";
+import { waysToSell, WideRow } from "./StockSell";
 import { tallyMediaCopy } from "./tally-media-copy";
 import { tallyWords } from "./tally-words";
 import { goldLocks, noTradeReason } from "./use-stock";
@@ -179,6 +182,39 @@ test("the value line says what its sum leaves out, and leads on only where it ca
   const { products, movements } = stock([row("Lamp", { cost_minor: 0 })]);
   for (const lang of languages)
     assert.ok(read(goods(lang, { products, movements })).includes(stockCopy[lang].valueNone));
+});
+
+test("a size button says its price with the currency that it shows", () => {
+  const { products } = stock([row("Charger", { currency: "USD", price_minor: 1200 })]);
+  const button = (currency?: string) =>
+    show(
+      "en",
+      <WideRow
+        product={products[0] as Product}
+        ways={waysToSell(products[0] as Product)}
+        pinned={false}
+        picture={null}
+        disabled={false}
+        full={false}
+        quantityOf={() => undefined}
+        currency={currency}
+        onPress={nothing}
+      />,
+    );
+  assert.match(button("USD"), /aria-label="[^"]*Charger · piece · 12 USD"/);
+  assert.match(button(), /aria-label="[^"]*Charger · piece · 12"/);
+});
+
+test("the quantity field knows how long its number is", () => {
+  const field = (value: string) =>
+    show("en", <Stepper value={value} label="Flour" onStep={nothing} onType={nothing} />);
+  assert.match(field("12.125"), /<input[^>]*style="--digits:6"/);
+  assert.match(field("2"), /<input[^>]*style="--digits:1"/);
+});
+
+test("Kaata Gold and customers have one spelling", () => {
+  assert.doesNotMatch(JSON.stringify([inventoryCopy.fa, posCopy.fa]), /گلد/);
+  assert.doesNotMatch(JSON.stringify(posCopy.ps), /پېرېدونک/);
 });
 
 test("what came in and went out can be opened after the last product was removed", () => {

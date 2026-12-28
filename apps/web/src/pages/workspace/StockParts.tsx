@@ -10,7 +10,7 @@ import {
   type RecordQuestion,
 } from "../../lib/mobile-domain";
 import { balanceText, say, stockCopy, stockLevel, stockText } from "../../lib/mobile-stock";
-import { money, numberText } from "./model";
+import { fieldDigits, money, numberText } from "./model";
 import { QuestionStep } from "./QuestionStep";
 import { useTallyWords } from "./tally-words";
 import { Icon } from "./WorkspaceUI";
@@ -111,6 +111,7 @@ export function Stepper({
         maxLength={18}
         aria-label={`${c.quantity} · ${label}`}
         aria-invalid={invalid || (!form && !milli) || undefined}
+        style={fieldDigits(value)}
         value={value}
         onFocus={(event) => event.currentTarget.select()}
         onChange={(event) => onType(numberText(event.currentTarget.value))}
@@ -148,7 +149,11 @@ export function Chips({
       <span id={id}>{label}</span>
       <div>
         {options.map((option) => (
-          <label key={option} className="workspace-chip">
+          <label
+            key={option}
+            className="workspace-chip"
+            data-on={(!own && option === value) || undefined}
+          >
             <input
               type="radio"
               name={id}
@@ -159,7 +164,7 @@ export function Chips({
           </label>
         ))}
         {other && (
-          <label className="workspace-chip">
+          <label className="workspace-chip" data-on={own || undefined}>
             <input type="radio" name={id} checked={!!own} onChange={() => onChoose(null)} />
             {other}
           </label>

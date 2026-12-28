@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nProvider, type Lang } from "../../lib/i18n";
 import type { InventoryRecord, Movement, Product } from "../../lib/mobile-domain";
-import { stockCopy } from "../../lib/mobile-stock";
+import { catalogCopy, stockCopy } from "../../lib/mobile-stock";
 import { WebApiError, type WebSession } from "../../lib/web-auth";
 import type { WebLedger } from "../../lib/web-ledger";
 import { inventoryCopy } from "./inventory-copy";
+import { sameCode } from "./stock-draft";
 import { PhotoNotSaved, saveFailure } from "./stock-save";
 import { StockForm } from "./StockForm";
 import { StockSizes } from "./StockSizes";
@@ -113,6 +115,23 @@ test("a code that another product has is said before saving", () => {
   const html = form("en", { seed: { name: "Tea", sku: "101" } });
   assert.match(read(html), /already in use/);
   assert.equal(saves(html), false);
+});
+
+test("a code is the same one in Persian digits, also while it is typed", () => {
+  const used = { ...plain, sku: "5449000000996" };
+  const seed = { name: "Cola", sku: "۵۴۴۹۰۰۰۰۰۰۹۹۶" };
+  assert.ok(read(form("en", { products: [used], seed })).includes(catalogCopy.en.duplicate));
+  assert.ok(sameCode("۰۳۶۰۰۰۲۹۱۴۵۲", "036000291452"));
+  assert.ok(!sameCode("5449000000996", "5449000000997"));
+});
+
+test("a chosen word is marked without help from newer browsers", () => {
+  const html = form("en");
+  const [chosen] = html.match(/<label[^>]*data-on="true"[^>]*><input[^>]*>/g) ?? [];
+  assert.match(chosen ?? "", /checked=""/);
+  assert.equal(html.match(/data-on="true"/g)?.length, 1);
+  const css = readFileSync(new URL("./StockMove.css", import.meta.url), "utf8");
+  assert.match(css, /\.workspace-chip\[data-on\] \{/);
 });
 
 test("the unit and the first count of a saved product stay as they were", () => {

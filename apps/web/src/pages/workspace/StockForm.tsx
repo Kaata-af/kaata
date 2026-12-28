@@ -7,7 +7,6 @@ import {
   formatQuantity,
   metalUnitLabel,
   parseQuantity,
-  sameProductCode,
   type InventoryRecord,
   type Product,
 } from "../../lib/mobile-domain";
@@ -28,8 +27,8 @@ import { workspaceCopy } from "./copy";
 import { inventoryCopy } from "./inventory-copy";
 import { priceText } from "./inventory-list";
 import { ProductPhoto } from "./ProductPhoto";
-import { keptSizes } from "./stock-draft";
-import { numberText } from "./model";
+import { keptSizes, sameCode } from "./stock-draft";
+import { asciiDigits, numberText } from "./model";
 import { Chips, useStockWords } from "./StockParts";
 import { PhotoNotSaved } from "./stock-save";
 import { arrivedStock, productForPhoto } from "./stock-sending";
@@ -142,7 +141,7 @@ export function StockForm({
   const dirty = !!photo || JSON.stringify(form) !== JSON.stringify(first);
   const duplicate =
     !!form.sku.trim() &&
-    products.some((product) => product.id !== id && sameProductCode(product.sku, form.sku));
+    products.some((product) => product.id !== id && sameCode(product.sku, form.sku));
 
   useEffect(() => {
     // At a real keyboard the first empty field can be written in at once.
@@ -445,6 +444,7 @@ export function StockForm({
             <input
               {...text("sku", 50)}
               dir="ltr"
+              onChange={(event) => write("sku", asciiDigits(event.currentTarget.value))}
               aria-invalid={duplicate || wrong === "sku" || undefined}
               onKeyDown={(event) => {
                 // A scanner presses Enter after the code. That is not "Save".

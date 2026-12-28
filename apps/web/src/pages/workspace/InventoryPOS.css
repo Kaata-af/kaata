@@ -337,8 +337,9 @@
   width: 15px;
   height: 15px;
 }
+/* It grows with a longer number, so that its end is never cut off. */
 .pos-stepper > input {
-  width: 44px;
+  width: max(44px, calc(var(--digits, 1) * 0.6em + 6px));
   min-width: 0;
   padding: 0;
   color: var(--neutral-900);

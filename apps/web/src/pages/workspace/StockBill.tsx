@@ -836,6 +836,12 @@ export function StockBillSheet({
         if (back) back.click();
         else onClose();
       }}
+      // A second Back or Escape in a row closes it without asking.
+      onClose={() => {
+        if (dialog.current?.open) return;
+        if (busy) dialog.current?.showModal();
+        else onClose();
+      }}
     >
       {children}
     </dialog>

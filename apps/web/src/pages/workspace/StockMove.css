@@ -59,7 +59,7 @@
   color: var(--neutral-300);
 }
 .stock-move-count .pos-stepper > input {
-  width: 72px;
+  width: max(72px, calc(var(--digits, 1) * 0.6em + 6px));
   font-size: 15px;
 }
 .stock-move-counts {
@@ -111,7 +111,7 @@
   opacity: 0;
   cursor: inherit;
 }
-.word-chips label.workspace-chip:has(:checked) {
+.word-chips label.workspace-chip[data-on] {
   border-color: var(--neutral-900);
   color: var(--neutral-900);
   box-shadow: inset 0 0 0 1px var(--neutral-900);

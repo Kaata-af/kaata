@@ -4,6 +4,7 @@ import {
   type WebLedger,
   type WebPerson,
 } from "../../lib/web-ledger";
+import type { CSSProperties } from "react";
 import { minorUnits, type PersonBalanceMap } from "../../lib/web-balances";
 import { formatBillDate, localDigits } from "../../lib/customer-dates";
 import { missingHawalaDescription } from "../../lib/web-hawala-notes";
@@ -36,6 +37,9 @@ export function asciiDigits(value: string): string {
 
 /** A number while somebody types it, also with the digits and the point of a Persian keyboard. */
 export const numberText = (text: string) => asciiDigits(text).replaceAll("٫", ".");
+
+/** Tells the stylesheet how long a number is, for a field that grows with it. */
+export const fieldDigits = (value: string) => ({ "--digits": value.length }) as CSSProperties;
 
 export function amountInput(value: string): string | null {
   let normalized = asciiDigits(value).replace(/٫/g, ".").trim();

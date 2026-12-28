@@ -9,11 +9,16 @@ import {
   catalogPriceMinor,
   parseQuantity,
   projectedStock,
+  sameProductCode,
   stockTotal,
   type Product,
   type StockLine,
 } from "../../lib/mobile-domain";
 import { priceText, unitPrice } from "./inventory-list";
+import { asciiDigits } from "./model";
+
+/** The same code, whichever digits it was typed with. */
+export const sameCode = (a: string, b: string) => sameProductCode(asciiDigits(a), asciiDigits(b));
 
 // Forms keep raw decimal text until save so an intermediate decimal point
 // and an invalid quantity cannot turn into a different, valid stock change.

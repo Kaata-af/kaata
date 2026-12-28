@@ -56,7 +56,7 @@ import {
 } from "./inventory-pos-model";
 import { SearchField } from "./ListToolbar";
 import { usePanel } from "./MenuSheet";
-import { localDateValue, money } from "./model";
+import { fieldDigits, localDateValue, money } from "./model";
 import { RateField } from "./RateField";
 import { ratesCopy } from "./rates-copy";
 import { saleBoard } from "./rates-model";
@@ -532,6 +532,7 @@ export function InventoryPOS({
               inputMode="decimal"
               maxLength={18}
               aria-label={b.quantity + " · " + item.name}
+              style={fieldDigits(item.quantity)}
               value={item.quantity}
               aria-invalid={!quantity || !wholePieces(product, item.quantity, item.size_id)}
               onChange={(event) => revise(id, { quantity: event.currentTarget.value })}
@@ -1134,6 +1135,12 @@ function CartSheet({
       onCancel={(event) => {
         event.preventDefault();
         if (!busy) onClose();
+      }}
+      // A second Back or Escape in a row closes it without asking.
+      onClose={() => {
+        if (dialog.current?.open) return;
+        if (busy) dialog.current?.showModal();
+        else onClose();
       }}
     >
       <div className="workspace-dialog-heading">

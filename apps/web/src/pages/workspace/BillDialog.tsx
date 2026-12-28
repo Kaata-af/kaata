@@ -50,7 +50,7 @@ import { DateField } from "./DateField";
 import { posCopy } from "./inventory-pos-copy";
 import { inventoryCopy } from "./inventory-copy";
 import { filterStock } from "./inventory-list";
-import { asciiDigits, money } from "./model";
+import { asciiDigits, fieldDigits, money } from "./model";
 import { ReceiptMethodPicker } from "./ReceiptMethodPicker";
 import { TallyDialog } from "./TallyFields";
 import { useTallyWords } from "./tally-words";
@@ -468,6 +468,7 @@ function BillLine({
             autoComplete="off"
             maxLength={18}
             aria-label={`${b.quantity} · ${name}`}
+            style={fieldDigits(line.quantity)}
             value={line.quantity}
             aria-invalid={!quantity || (!!line.size_id && quantity % 1000 !== 0)}
             disabled={locked}

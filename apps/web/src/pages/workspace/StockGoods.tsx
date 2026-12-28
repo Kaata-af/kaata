@@ -1,11 +1,6 @@
 import { ChevronLeft, ChevronRight, Pin } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import {
-  productSearch,
-  sameProductCode,
-  type Movement,
-  type Product,
-} from "../../lib/mobile-domain";
+import { productSearch, type Movement, type Product } from "../../lib/mobile-domain";
 import {
   countDigits,
   orderCatalog,
@@ -18,6 +13,7 @@ import {
 } from "../../lib/mobile-stock";
 import { ListFooter, SearchField } from "./ListToolbar";
 import { PriceTag, StockLeft, StockMoney, useStockWords } from "./StockParts";
+import { sameCode } from "./stock-draft";
 import { UnsentMark } from "./UnsentWork";
 import { Empty, Icon } from "./WorkspaceUI";
 
@@ -88,7 +84,7 @@ export function StockGoods({
     const code = query.trim();
     const match =
       products.find(({ sku }) => sku && sku === code) ??
-      products.find(({ sku }) => sameProductCode(sku, code)) ??
+      products.find(({ sku }) => sameCode(sku, code)) ??
       (matches.length === 1 ? matches[0] : undefined);
     if (!code || !match) return;
     if (match.archived !== (filter === "removed")) choose(match.archived ? "removed" : "all");

@@ -19,9 +19,9 @@ import {
 import { Link, useNavigate } from "react-router-dom";
 import { useToast } from "../../components/Toast";
 import {
+  metalUnitLabel,
   parseQuantity,
   productSearch,
-  sameProductCode,
   soughtProduct,
   stockProblem,
   suggestPriceMinor,
@@ -38,6 +38,7 @@ import { posCopy } from "./inventory-pos-copy";
 import { ListFooter, SearchField } from "./ListToolbar";
 import { money, numberText } from "./model";
 import { ReportLoading } from "./ReportControls";
+import { sameCode } from "./stock-draft";
 import { addToSale, sellAmount, typeQuantity, type WebSale } from "./stock-sale";
 import { stockWebCopy } from "./stock-web-copy";
 import { StockBill, StockBillSheet, type LineShown } from "./StockBill";
@@ -62,7 +63,7 @@ const PAGE = 60;
 const NARROW = "(max-width: 759px)";
 
 /** Largest first, as somebody would name them. A product without sizes is sold in its unit. */
-const waysToSell = (product: Product) => {
+export const waysToSell = (product: Product) => {
   const sizes = (product.sizes ?? []).filter((size) => !size.retired).reverse();
   return sizes.length > 1
     ? sizes.map(({ id, name }) => ({ id, name, price: suggestPriceMinor(product, id) }))
@@ -336,7 +337,7 @@ function Selling({
     const known = [...matches, ...goods, ...products];
     const product =
       known.find(({ sku }) => sku && sku === code) ??
-      known.find(({ sku }) => sameProductCode(sku, code)) ??
+      known.find(({ sku }) => sameCode(sku, code)) ??
       (matches.length === 1 ? matches[0] : undefined);
     if (!product) return;
     if (!onBill(product)) {
@@ -434,6 +435,10 @@ function Selling({
     />
   );
   const waiting = count > 0 || !!sale.pending || !!sale.receipt;
+  // An emptied bill closes. The next + must not open it over the list again.
+  useEffect(() => {
+    if (!waiting) setSheet(false);
+  }, [waiting]);
   const [only] = sale.bills;
   const Forward = rtl ? ChevronLeft : ChevronRight;
   const row = (product: Product) => {
@@ -736,7 +741,7 @@ function RowName({ product, pinned }: Pick<RowParts, "product" | "pinned">) {
 }
 
 /** Every size is a button with its price. One press puts one on the bill. */
-function WideRow({
+export function WideRow({
   product,
   ways,
   pinned,
@@ -765,7 +770,11 @@ function WideRow({
           const said = [
             `${c.add} · ${product.name}`,
             way.name,
-            way.price ? money(BigInt(way.price)) : c.noPrice,
+            way.price
+              ? [money(BigInt(way.price)), currency && metalUnitLabel(currency, lang)]
+                  .filter(Boolean)
+                  .join(" ")
+              : c.noPrice,
             quantity && say(lang, "inBill", { count: quantity }),
           ];
           return (
