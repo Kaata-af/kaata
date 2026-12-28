@@ -367,11 +367,7 @@ export default function BackupsScreen() {
         failure instanceof PersonalBackupError || failure instanceof PersonalCloudProviderError
           ? failure.code
           : undefined;
-      showNotice(
-        backupError(code, destination),
-        true,
-        kind === "saveFile" ? "phone" : destination,
-      );
+      showNotice(backupError(code, destination), true, kind === "saveFile" ? "phone" : destination);
     } finally {
       operation.current = false;
       if (mounted.current) {

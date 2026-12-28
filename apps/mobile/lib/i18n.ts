@@ -15,18 +15,18 @@ const en = {
   "backups.menuHint": "Kaata Cloud and your personal copies",
   "backups.cloud": "Kaata Cloud",
   "backups.cloudHint":
-    "Your signed-in Kaatas sync automatically. Each date below shows the last confirmed sync from this phone.",
+    "Kaata sends your accounts to Kaata Cloud by itself. Below you see when this phone last sent each Kaata.",
   "backups.cloudSignedOut":
     "In Ninja mode, your data stays on this phone unless you turn on a personal backup below. Sign in to use Kaata Cloud.",
-  "backups.lastUpload": "Last confirmed sync: {when}",
-  "backups.neverUploaded": "No confirmed sync from this phone yet",
+  "backups.lastUpload": "Last sent: {when}",
+  "backups.neverUploaded": "Nothing sent from this phone yet",
   "backups.kaataName": "“{name}”",
   "backups.unsent.in": "In {names}",
   "backups.unsent.onlyIn": "In {names}. Your other Kaatas are safe.",
   "backups.unsent.more": "{name} and {count} more",
   "backups.noKaatas": "No Kaatas to back up yet.",
-  "backups.syncNow": "Sync now",
-  "backups.cloudUpToDate": "Synced to Kaata Cloud",
+  "backups.syncNow": "Send now",
+  "backups.cloudUpToDate": "Sent to Kaata Cloud",
   "backups.why.sending": "On the way to Kaata Cloud",
   "backups.why.queued": "The entries are saved on this phone. Kaata keeps trying while it is open.",
   "backups.why.later":
@@ -49,7 +49,7 @@ const en = {
   "backups.sync.unchecked": "Nothing is left to send. Kaata couldn't check every Kaata just now.",
   "backups.syncFailed": "Kaata tried just now. Some entries are still not sent.",
   "backups.restoreCloud": "Restore from Kaata Cloud",
-  "backups.offline": "Connect to the internet to sync or restore from Kaata Cloud.",
+  "backups.offline": "Connect to the internet to send, or to restore from Kaata Cloud.",
   "backups.readFailed": "Could not read backup status. Try again.",
   "backups.personal": "Personal backups",
   "backups.setup.title": "Set up automatic backup",
@@ -3247,18 +3247,18 @@ const fa: Partial<Record<Key, string>> = {
   "backups.menuHint": "فضای ابری کاتا و کاپی‌های شخصی شما",
   "backups.cloud": "فضای ابری کاتا",
   "backups.cloudHint":
-    "کاتاهای حساب شما خودکار همگام می‌شوند. هر تاریخ زیر، آخرین همگام‌سازی تأییدشده از این گوشی را نشان می‌دهد.",
+    "کاتا حساب‌های شما را خودش به فضای ابری کاتا می‌فرستد. در پایین می‌بینید هر کاتا بار آخر چه وقت از این تلفون فرستاده شده است.",
   "backups.cloudSignedOut":
-    "در حالت نینجا، اطلاعات در همین گوشی می‌ماند، مگر این‌که پشتیبان‌گیری شخصی را در پایین روشن کنید. برای استفاده از فضای ابری کاتا وارد حساب شوید.",
-  "backups.lastUpload": "آخرین همگام‌سازی تأییدشده: {when}",
-  "backups.neverUploaded": "هنوز همگام‌سازی از این گوشی تأیید نشده است",
+    "در حالت نینجا، اطلاعات در همین تلفون می‌ماند، مگر این‌که پشتیبان‌گیری شخصی را در پایین روشن کنید. برای استفاده از فضای ابری کاتا وارد حساب شوید.",
+  "backups.lastUpload": "بار آخر: {when}",
+  "backups.neverUploaded": "هنوز چیزی از این تلفون فرستاده نشده",
   "backups.kaataName": "«{name}»",
   "backups.unsent.in": "در {names}",
   "backups.unsent.onlyIn": "در {names}. کاتاهای دیگر محفوظ است.",
   "backups.unsent.more": "{name} و {count} کاتای دیگر",
   "backups.noKaatas": "هنوز کاتایی برای پشتیبان‌گیری نیست.",
-  "backups.syncNow": "همگام‌سازی اکنون",
-  "backups.cloudUpToDate": "با فضای ابری کاتا همگام شد",
+  "backups.syncNow": "حالا بفرستید",
+  "backups.cloudUpToDate": "به فضای ابری کاتا فرستاده شد",
   "backups.why.sending": "به فضای ابری کاتا فرستاده می‌شود",
   "backups.why.queued":
     "ثبت‌ها روی همین تلفون محفوظ است. تا وقتی کاتا باز باشد، خودش دوباره می‌فرستد.",
@@ -3283,7 +3283,7 @@ const fa: Partial<Record<Key, string>> = {
     "چیزی برای فرستادن نمانده. ولی کاتا فعلاً نتوانست همهٔ کاتاها را بررسی کند.",
   "backups.syncFailed": "کاتا همین حالا کوشش کرد. بعضی ثبت‌ها هنوز فرستاده نشده.",
   "backups.restoreCloud": "بازیابی از فضای ابری کاتا",
-  "backups.offline": "برای همگام‌سازی یا بازیابی از فضای ابری کاتا به انترنت وصل شوید.",
+  "backups.offline": "برای فرستادن یا بازیابی از فضای ابری کاتا به انترنت وصل شوید.",
   "backups.readFailed": "وضعیت نسخه‌های پشتیبان خوانده نشد. دوباره تلاش کنید.",
   "backups.personal": "نسخه‌های پشتیبان شخصی",
   "backups.setup.title": "پشتیبان‌گیری خودکار را تنظیم کنید",
@@ -3320,13 +3320,13 @@ const fa: Partial<Record<Key, string>> = {
   "backups.coverage": "کاتاها در این نسخه: {included} شامل شد، {skipped} کنار گذاشته شد",
   "backups.skippedPending":
     "هنگام ساخت این نسخه، تغییرات کاتاهای کنار گذاشته‌شده هنوز همگام نشده بود.",
-  "backups.noOwnedVaults": "در این گوشی کاتایی که مالک آن باشید برای پشتیبان‌گیری وجود ندارد.",
+  "backups.noOwnedVaults": "در این تلفون کاتایی که مالک آن باشید برای پشتیبان‌گیری وجود ندارد.",
   "backups.turnOff": "خاموش کردن پشتیبان‌گیری خودکار",
   "backups.restoreLatest": "بازیابی آخرین نسخۀ پشتیبان",
   "backups.restoreLatestTitle": "از {destination} بازیابی شود؟",
   "backups.restoreLatestBody":
     "کاتا آخرین نسخۀ پشتیبان شخصی را در {destination} پیدا می‌کند و پس از بازیابی دوباره باز می‌شود. برای بازیابی، نصب برنامه باید خالی باشد.",
-  "backups.saveFile": "ذخیرۀ نسخۀ پشتیبان در گوشی",
+  "backups.saveFile": "ذخیرۀ نسخۀ پشتیبان در تلفون",
   "backups.saveFileHint": "بدون انترنت هم می‌شود. فایل را خصوصی نگه دارید.",
   "backups.savedFile": "نسخۀ پشتیبان با نام {name} ذخیره شد.",
   "backups.restoreFile": "بازیابی از فایل",
@@ -3345,13 +3345,13 @@ const fa: Partial<Record<Key, string>> = {
     "بازیابی شخصی به نصب خالی نیاز دارد. نسخۀ حساب‌دار به همان حساب کاتا و انترنت نیاز دارد. نسخۀ نینجا را می‌توان بدون انترنت در حالت نینجا بازیابی کرد.",
   "backups.restoring": "نسخۀ پشتیبان آمادۀ بازیابی است. کاتا دوباره باز می‌شود…",
   "backups.restored": "نسخۀ پشتیبان بازیابی شد",
-  "backups.onDevice": "در این گوشی",
+  "backups.onDevice": "در این تلفون",
   "backups.localSaved": "کاپی بازیابی: {when}",
-  "backups.localNone": "هنوز کاپی بازیابی در این گوشی نیست",
+  "backups.localNone": "هنوز کاپی بازیابی در این تلفون نیست",
   "backups.localHint":
-    "کاتا یک کاپی بازیابی در همین گوشی نگه می‌دارد. این کاپی در برابر گم‌شدن یا بازنشانی گوشی محافظت نمی‌کند.",
+    "کاتا یک کاپی بازیابی در همین تلفون نگه می‌دارد. این کاپی در برابر گم‌شدن یا بازنشانی تلفون محافظت نمی‌کند.",
   "backups.error.ownership":
-    "این گوشی اطلاعاتی دارد که نمی‌توان در نسخۀ پشتیبان شخصی این حساب گنجاند.",
+    "این تلفون اطلاعاتی دارد که نمی‌توان در نسخۀ پشتیبان شخصی این حساب گنجاند.",
   "backups.error.ownershipUnavailable":
     "فضای ابری کاتا نتوانست مالکیت را تأیید کند. کمی بعد دوباره امتحان کنید.",
   "backups.error.differentAccount":
@@ -3363,8 +3363,8 @@ const fa: Partial<Record<Key, string>> = {
   "backups.error.unsupported":
     "نسخۀ پشتیبان شخصی در این نسخۀ برنامه در دسترس نیست. کاتا را به‌روز کرده دوباره تلاش کنید.",
   "backups.error.saveUnavailable":
-    "ذخیرۀ نسخۀ پشتیبان در گوشی در برنامۀ نصب‌شدۀ کاتا در دسترس است.",
-  "backups.error.tooLarge": "این نسخه برای ذخیره یا بازیابی در این گوشی بیش از حد بزرگ است.",
+    "ذخیرۀ نسخۀ پشتیبان در تلفون در برنامۀ نصب‌شدۀ کاتا در دسترس است.",
+  "backups.error.tooLarge": "این نسخه برای ذخیره یا بازیابی در این تلفون بیش از حد بزرگ است.",
   "backups.error.sessionChanged":
     "حساب شما تغییر کرد. پیش از ادامه، صفحۀ نسخه‌های پشتیبان را دوباره باز کنید.",
   "backups.error.busy": "یک کار پشتیبان‌گیری دیگر در جریان است. کمی بعد دوباره تلاش کنید.",
@@ -4311,7 +4311,7 @@ const fa: Partial<Record<Key, string>> = {
     "شمارهٔ تلفون کشور انتخاب‌شده را وارد کنید، یا شماره را با + و کد کشور بنویسید.",
   "personAdd.phone.conflict": "این شماره قبلاً برای {name} ثبت شده",
   "personAdd.phone.isSelf": "این شماره خود شماست — نمی‌توانید خودتان را اضافه کنید.",
-  "personAdd.save.storageFull": "حافظهٔ گوشی شما پر است. کمی فضا خالی کنید و دوباره امتحان کنید.",
+  "personAdd.save.storageFull": "حافظهٔ تلفون شما پر است. کمی فضا خالی کنید و دوباره امتحان کنید.",
   "personAdd.save.storageBusy":
     "کاتا در حال ذخیرهٔ تغییرات است. کمی صبر کنید و دوباره امتحان کنید.",
   "personAdd.save.failed":
@@ -4487,7 +4487,7 @@ const fa: Partial<Record<Key, string>> = {
   "promotion.rejected": "پیشنهاد پذیرفته نشد. لطفاً معلومات را بررسی کنید و دوباره کوشش کنید.",
   "promotion.receiptSaveFailed": "پیشنهاد دریافت شد، اما تأیید آن در این تلفون ذخیره نشد.",
   "backupNag.title": "از دکان خود پشتیبان بگیرید",
-  "backupNag.body": "وارد شوید تا سوابق کارمندان‌تان با گم‌شدن گوشی از بین نرود.",
+  "backupNag.body": "وارد شوید تا سوابق کارمندان‌تان با گم‌شدن تلفون از بین نرود.",
   "backupNag.cta": "برای پشتیبان‌گیری وارد شوید",
   "backupNag.dismiss": "بستن",
 
@@ -5302,7 +5302,7 @@ const fa: Partial<Record<Key, string>> = {
   "vaultPair.codeExpired": "کود منقضی شد",
   "vaultPair.generating": "در حال ساخت…",
   "vaultPair.issueFailed": "کود جفت‌سازی ساخته نشد. اتصال خود را بررسی کنید و دوباره امتحان کنید.",
-  "vaultPair.toast.paired": "یک گوشی وصل شد — از طریق بلوتوث همگام شد",
+  "vaultPair.toast.paired": "یک تلفون وصل شد — از طریق بلوتوث همگام شد",
   "vaultPair.expiresIn": "انقضا در {time}",
   "vaultPair.generateNew": "کود جدید بسازید",
   "vaultPair.sendLink": "به جای آن لینک بفرستید",
@@ -6207,18 +6207,18 @@ const ps: Record<Key, string> = {
   "backups.menuHint": "د کاتا کلاوډ او ستاسو شخصي کاپۍ",
   "backups.cloud": "د کاتا کلاوډ",
   "backups.cloudHint":
-    "ستاسو د حساب کاتې په اوتومات ډول همغږې کېږي. هره لاندې نېټه له دې موبایل څخه وروستۍ تایید شوې همغږي ښيي.",
+    "کاتا ستاسو حسابونه پخپله د کاتا کلاوډ ته لېږي. لاندې وینئ چې هره کاتا وروستی ځل له دې ټیلیفون څخه کله لېږل شوې ده.",
   "backups.cloudSignedOut":
-    "په نینجا حالت کې معلومات په همدې موبایل کې پاتې کېږي، مګر که لاندې شخصي شاتړ چالان کړئ. د کاتا کلاوډ لپاره حساب ته ننوځئ.",
-  "backups.lastUpload": "وروستۍ تایید شوې همغږي: {when}",
-  "backups.neverUploaded": "له دې موبایل څخه لا کومه همغږي نه ده تایید شوې",
+    "په نینجا حالت کې معلومات په همدې ټیلیفون کې پاتې کېږي، مګر که لاندې شخصي شاتړ چالان کړئ. د کاتا کلاوډ لپاره حساب ته ننوځئ.",
+  "backups.lastUpload": "وروستی ځل: {when}",
+  "backups.neverUploaded": "له دې ټیلیفون څخه لا څه نه دي لېږل شوي",
   "backups.kaataName": "«{name}»",
   "backups.unsent.in": "په {names} کې",
   "backups.unsent.onlyIn": "په {names} کې. نورې کاتې خوندي دي.",
   "backups.unsent.more": "{name} او {count} نورو کاتو",
   "backups.noKaatas": "لا د شاتړ لپاره کاتا نشته.",
-  "backups.syncNow": "اوس همغږي کول",
-  "backups.cloudUpToDate": "د کاتا له کلاوډ سره همغږی شو",
+  "backups.syncNow": "اوس یې ولېږئ",
+  "backups.cloudUpToDate": "د کاتا کلاوډ ته ولېږل شو",
   "backups.why.sending": "د کاتا کلاوډ ته لېږل کېږي",
   "backups.why.queued": "ثبتونه په همدې ټیلیفون کې خوندي دي. چې کاتا خلاصه وي، پخپله یې بیا لېږي.",
   "backups.why.later":
@@ -6240,7 +6240,7 @@ const ps: Record<Key, string> = {
   "backups.sync.unchecked": "د لېږلو لپاره څه نه دي پاتې. خو کاتا اوس ټولې کاتې ونه شوې کتلای.",
   "backups.syncFailed": "کاتا همدا اوس هڅه وکړه. ځینې ثبتونه لا نه دي لېږل شوي.",
   "backups.restoreCloud": "د کاتا له کلاوډ څخه بېرته راوستل",
-  "backups.offline": "د کاتا له کلاوډ سره د همغږۍ یا بېرته راوستلو لپاره انټرنېټ سره وصل شئ.",
+  "backups.offline": "د لېږلو یا د کاتا له کلاوډ څخه د بېرته راوستلو لپاره انټرنېټ سره وصل شئ.",
   "backups.readFailed": "د شاتړ حالت ونه لوستل شو. بیا هڅه وکړئ.",
   "backups.personal": "شخصي شاتړونه",
   "backups.setup.title": "اوتومات شاتړ تنظیم کړئ",
@@ -6276,13 +6276,13 @@ const ps: Record<Key, string> = {
     "شخصي شاتړ هغه کاتې رانغاړي چې تاسو یې مالک یاست. د نورو کاتې تر هغه د کاتا له کلاوډ سره همغږي کېږي چې لاسرسی ورته لرئ. عکسونه، د PDF فایلونه او غږیز یادښتونه جلا همغږي کېږي. نالېږل شوې ضمیمې په همدې ټیلیفون کې پاتې کېږي.",
   "backups.coverage": "په دې شاتړ کې: {included} کاتې شاملې دي، {skipped} پرېښودل شوې دي",
   "backups.skippedPending": "د دې شاتړ پر وخت د پرېښودل شوو کاتو بدلونونه لا نه وو همغږي شوي.",
-  "backups.noOwnedVaults": "په دې موبایل کې د شاتړ لپاره ستاسو په ملکیت کې کومه کاتا نشته.",
+  "backups.noOwnedVaults": "په دې ټیلیفون کې د شاتړ لپاره ستاسو په ملکیت کې کومه کاتا نشته.",
   "backups.turnOff": "اوتومات شاتړ بندول",
   "backups.restoreLatest": "وروستی شاتړ بېرته راوستل",
   "backups.restoreLatestTitle": "له {destination} څخه شاتړ بېرته راوړئ؟",
   "backups.restoreLatestBody":
     "کاتا به په {destination} کې ستاسو وروستی شخصي شاتړ ولټوي او له بېرته راوستلو وروسته به بیا چالان شي. دا کار تش نصب ته اړتیا لري.",
-  "backups.saveFile": "شاتړ په موبایل کې خوندي کړئ",
+  "backups.saveFile": "شاتړ په ټیلیفون کې خوندي کړئ",
   "backups.saveFileHint": "له انټرنېټ پرته هم کېږي. فایل شخصي وساتئ.",
   "backups.savedFile": "شاتړ د {name} په نوم خوندي شو.",
   "backups.restoreFile": "له فایل څخه شاتړ بېرته راوستل",
@@ -6299,13 +6299,13 @@ const ps: Record<Key, string> = {
     "د شخصي شاتړ بېرته راوستل تش نصب ته اړتیا لري. د حساب شاتړ هماغه کاتا حساب او انټرنېټ ته اړتیا لري. د نینجا شاتړ له انټرنېټ پرته په نینجا حالت کې بېرته راوستل کېدای شي.",
   "backups.restoring": "شاتړ بېرته راوستلو ته چمتو دی. کاتا بیا چالانېږي…",
   "backups.restored": "شاتړ بېرته راوستل شو",
-  "backups.onDevice": "په دې موبایل کې",
+  "backups.onDevice": "په دې ټیلیفون کې",
   "backups.localSaved": "د بېرته راوستلو کاپي: {when}",
-  "backups.localNone": "په دې موبایل کې لا د بېرته راوستلو کاپي نشته",
+  "backups.localNone": "په دې ټیلیفون کې لا د بېرته راوستلو کاپي نشته",
   "backups.localHint":
-    "کاتا په همدې موبایل کې د بېرته راوستلو کاپي ساتي. دا کاپي د موبایل د ورکېدو یا بیا تنظیمېدو پر وړاندې ساتنه نه کوي.",
+    "کاتا په همدې ټیلیفون کې د بېرته راوستلو کاپي ساتي. دا کاپي د ټیلیفون د ورکېدو یا بیا تنظیمېدو پر وړاندې ساتنه نه کوي.",
   "backups.error.ownership":
-    "په دې موبایل کې داسې معلومات شته چې د دې حساب په شخصي شاتړ کې نه شي شاملېدای.",
+    "په دې ټیلیفون کې داسې معلومات شته چې د دې حساب په شخصي شاتړ کې نه شي شاملېدای.",
   "backups.error.ownershipUnavailable":
     "د کاتا کلاوډ مالکیت تایید نه کړای شو. لږ وروسته بیا هڅه وکړئ.",
   "backups.error.differentAccount":
@@ -6315,8 +6315,8 @@ const ps: Record<Key, string> = {
   "backups.error.invalid": "دا فایل د کاتا معتبر شاتړ نه دی، یا خراب شوی دی.",
   "backups.error.empty": "لا د شاتړ لپاره معلومات نشته.",
   "backups.error.unsupported": "د اپ په دې نسخه کې شخصي شاتړ نشته. کاتا تازه کړئ او بیا هڅه وکړئ.",
-  "backups.error.saveUnavailable": "په موبایل کې د شاتړ خوندي کول په نصب شوي کاتا اپ کې شوني دي.",
-  "backups.error.tooLarge": "دا شاتړ په دې موبایل کې د ساتلو یا بېرته راوستلو لپاره ډېر لوی دی.",
+  "backups.error.saveUnavailable": "په ټیلیفون کې د شاتړ خوندي کول په نصب شوي کاتا اپ کې شوني دي.",
+  "backups.error.tooLarge": "دا شاتړ په دې ټیلیفون کې د ساتلو یا بېرته راوستلو لپاره ډېر لوی دی.",
   "backups.error.sessionChanged": "ستاسو حساب بدل شو. له دوام مخکې د شاتړونو پاڼه بیا خلاصه کړئ.",
   "backups.error.busy": "د شاتړ بل کار روان دی. لږ وروسته بیا هڅه وکړئ.",
   "backups.error.generic": "د شاتړ کار بشپړ نه شو. د فایل ځای وګورئ او بیا هڅه وکړئ.",
@@ -8869,7 +8869,7 @@ const ps: Record<Key, string> = {
   "share.media.permanent":
     "هر څوک چې لینک لري، ثبتونه، یادښتونه او انځورونه لیدلی شي او غږیز پیغامونه اورېدلی شي. که فایلونه وروسته ړنګ هم کړئ، په دې بل کې پاتې کېږي.",
   "share.media.pending":
-    "ځینې فایلونه لا هم په دې موبایل کې دي. همغږي وکړئ او بیا هڅه وکړئ یا ضمیمې بندې کړئ چې بل له فایلونو پرته ولېږئ.",
+    "ځینې فایلونه لا هم په دې ټیلیفون کې دي. همغږي وکړئ او بیا هڅه وکړئ یا ضمیمې بندې کړئ چې بل له فایلونو پرته ولېږئ.",
   "share.media.failed":
     "فایلونه ونه کتل شول. بیا هڅه وکړئ یا ضمیمې بندې کړئ چې بل له فایلونو پرته ولېږئ.",
   "share.media.sendFailed":
