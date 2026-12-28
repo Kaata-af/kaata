@@ -22,7 +22,7 @@ Get-ScheduledTaskInfo -TaskName 'Kaata Encrypted Backup Pull'
 wsl.exe -d Ubuntu-24.04 --exec bash -c 'cd ~/.local/share/kaata-recovery && cat last-pull last-restore'
 ```
 
-The task checks at login and at 03:00, 09:00, 15:00 and 21:00 local time while signed in. It downloads the newest completed dump over SSH, verifies the checksum and decryption, and keeps three recent copies. A failed task, source age over 36 hours, or an old `last-pull` needs attention. The laptop can miss days when asleep or offline. The task refuses files over 1 GiB or downloads leaving under 3 GiB free on C. A drill runs on the next successful pull when the last one is over 30 days old. These checks record failures locally. They do not send external alerts.
+The task checks at login and at 03:00, 09:00, 15:00 and 21:00 local time while signed in. It downloads the newest completed dump over SSH, verifies the checksum and decryption, and keeps three recent copies, clearing any download that was cut off. A failed task, source age over 36 hours, or an old `last-pull` needs attention. The laptop can miss days when asleep or offline. The task refuses files over 1 GiB or downloads leaving under 3 GiB free on C. A drill runs on the next successful pull when the last one is over 30 days old. These checks record failures locally. They do not send external alerts.
 
 ## Protect the recovery key
 
