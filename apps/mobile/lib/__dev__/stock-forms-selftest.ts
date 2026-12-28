@@ -752,6 +752,19 @@ async function openBill() {
   sale.set({ discount: "100" });
   ui.render();
   assert.ok(discount()!.error, "All of it is no discount");
+  sale.set({ discount: "" });
+  const line = sale.sale.items[0];
+  for (const [price, expected] of [
+    ["1,200", say("en", "withoutComma", { number: "1200" })],
+    ["0", say("en", "writePrice", { name: line.name })],
+  ] as const) {
+    sale.price(line.key, price);
+    ui.render();
+    assert.equal(await sale.save("cash"), undefined);
+    ui.render();
+    assert.equal(sale.problem?.text, expected, "Ask for the bad price, not a valid quantity");
+    assert.equal(sale.problem?.line, line.key);
+  }
   ui.unmount();
 }
 

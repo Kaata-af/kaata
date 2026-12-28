@@ -11,6 +11,7 @@ import { useRates } from "./exchange-rates-store";
 import { getLocale, t } from "./i18n";
 import { inventoryCopy } from "./inventory-copy";
 import { parseQuantity, type Product } from "./inventory-model";
+import { parsePrice } from "./inventory-view";
 import { ratesCopy } from "./rates-copy";
 import { saleBoard } from "./rates-model";
 import { isMetal } from "./receipt-method";
@@ -145,8 +146,8 @@ export function useSale(inventory?: Inventory, account: string | null = null) {
     if (unfinished)
       return void stop({
         text:
-          commaText(locale, unfinished.quantity) ??
-          say(locale, unfinished.price.trim() ? "writeQuantity" : "writePrice", {
+          commaText(locale, unfinished.quantity, unfinished.price) ??
+          say(locale, parsePrice(unfinished.price) ? "writeQuantity" : "writePrice", {
             name: unfinished.name,
           }),
         line: unfinished.key,
