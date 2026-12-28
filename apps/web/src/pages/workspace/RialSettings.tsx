@@ -210,9 +210,9 @@ export function RialSettings({ ledger, online, refresh }: {
           onClick={() => {setOpen(!open);setUndo(false);setSaved(false);}}>{open ? c.close : c.open}</button>
         {open && error && <button className="workspace-button" type="button" disabled={!online || busy}
           onClick={() => retry ? void confirm() : (setUndo(false),setReload(x=>x+1))}>{c.retry}</button>}
-        {open && preview?.can_undo && !undo && ledger.role === "owner" &&
+        {open && preview?.can_undo && !preview.phones_closed && !undo && ledger.role === "owner" &&
           <button type="button" className="workspace-button" disabled={busy} onClick={() => setUndo(true)}>{c.undo}</button>}
-        {open && preview && !blocks.length && ledger.role === "owner" &&
+        {open && preview && !preview.phones_closed && !blocks.length && ledger.role === "owner" &&
           <button type="button" className="workspace-button primary" disabled={busy || !online || (!!needsAck && !unused)} onClick={() => void confirm()}>
             {busy ? c.wait : undo ? c.undo : preview.change.from === "IRR" ? c.convert : c.back}
           </button>}
