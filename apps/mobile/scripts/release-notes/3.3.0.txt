@@ -1,8 +1,9 @@
+• Kaata no longer closes after you save an entry.
 • A new, simpler Inventory: products, buying, selling and correcting the stock.
 • Buy by the carton, sell by the piece. The stock counts both.
 • Give each customer a number, and find them by it.
-• Move a balance from one customer to another on Home.
+• Move a balance to another customer.
 • Turn old Rial entries into Toman, and back.
-• A clearer Backup page, and Home shows when everything is saved.
 • Statements list tallies by date.
-• Kaata starts reliably during a backup, and “start fresh” warns before it deletes unsent entries.
+• A clearer Backup page, and Kaata starts reliably during a backup.
+• “Start fresh” warns before it deletes unsent entries.
