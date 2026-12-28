@@ -266,8 +266,10 @@ const shared = {
   const hooks = uiHooks(),
     native = nativeMotion();
   let reduced = true;
+  const keyed = (type: any, props: any, key?: string) => ({ ...jsx(type, props), key });
   const { RestoreProgress } = compileUI("../../components/RestoreProgress", {
     ...shared,
+    "react/jsx-runtime": { jsx: keyed, jsxs: keyed },
     react: hooks.react,
     "react-native": {
       Animated: native.Animated,
@@ -288,6 +290,9 @@ const shared = {
     .props.onLayout({ nativeEvent: { layout: { width: 200 } } });
   render();
   assert.equal(native.motions.length, 0);
+  // One view for both bars would keep the shift of the loading one (seen on a phone).
+  const bar = () => (nodes(hooks.tree).find((n) => n.props.onLayout)!.props.children as any).key;
+  const loading = bar();
   assert.equal(
     native.values[1].value,
     0.5,
@@ -296,6 +301,7 @@ const shared = {
   fraction = 0.25;
   render();
   assert.equal(native.values[0].value, 0.25);
+  assert.ok(loading && bar() && bar() !== loading);
   assert.deepEqual(hooks.tree.props.accessibilityValue, { min: 0, max: 100, now: 25 });
   fraction = undefined;
   reduced = false;

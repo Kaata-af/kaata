@@ -183,8 +183,11 @@ export function RestoreProgress({
         style={[styles.track, { backgroundColor: palette.track }, isRTL && styles.mirror]}
         onLayout={(e) => setTrackWidth(e.nativeEvent.layout.width)}
       >
+        {/* Two keys, so that the loading bar goes away for good. One reused view keeps the
+          place its native animation had, and the real progress would start there. */}
         {determinate ? (
           <Animated.View
+            key="progress"
             style={[
               styles.fill,
               {
@@ -195,6 +198,7 @@ export function RestoreProgress({
           />
         ) : (
           <Animated.View
+            key="loading"
             style={[
               styles.fill,
               styles.segment,
