@@ -1,13 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { setBillRate, stockKey, type Product } from "../../lib/mobile-domain";
+import { stockKey, type Product } from "../../lib/mobile-domain";
 import { addAmount, emptySale, writePrice } from "../../lib/mobile-sale";
+import { say } from "../../lib/mobile-stock";
 import type { WebPerson } from "../../lib/web-ledger";
+import { exchangeRates } from "../../lib/web-rates";
 import type { Transaction } from "../../lib/web-transactions";
 import { quotedRate } from "./exchange-quote";
-import { newPOSDraft, addPOSProduct, readPendingPOSCheckout } from "./inventory-pos-model";
+import {
+  addPOSProduct,
+  newPOSDraft,
+  pricedPOSDraft,
+  readPendingPOSCheckout,
+} from "./inventory-pos-model";
 import {
   addToSale,
+  changeSaleCurrency,
   currentSale,
   joinSale,
   nameLine,
@@ -16,7 +24,10 @@ import {
   readSale,
   saleParts,
   sellAmount,
+  tapRate,
+  typePrice,
   typeQuantity,
+  typeRate,
   writeSplitPrice,
   type Paid,
   type WebSale,
@@ -127,7 +138,7 @@ test("a thousand written with a comma is asked about, never sold as one and a qu
 });
 
 test("a rate that was written for the last bill counts for the next one too", () => {
-  const last = setBillRate(bill([flour], [charger]), "USD", quotedRate("AFN", "USD", "70"));
+  const last = typeRate(bill([flour], [charger]), "USD", quotedRate("AFN", "USD", "70"));
   assert.equal(add(add(emptySale(), flour, undefined, "1", last), charger).items[1].price, "840");
   // Without one the price stays open. Nothing is converted by itself.
   assert.equal(bill([flour], [charger]).items[1].price, "");
@@ -305,19 +316,107 @@ test("a bill with products needs the right to sell them, an amount alone doesn't
   assert.equal(save(writePrice(amount.sale, amount.key, "250"), "cash", {}, given).length, 1);
 });
 
-test("nothing is converted any more once exchange rates are switched off", () => {
-  const rated = setBillRate(bill([flour], [charger]), "USD", quotedRate("AFN", "USD", "70"));
-  assert.equal(now(rated, products, true), rated);
-  assert.equal(rated.items[1].price, "840");
-  const off = now(rated);
+const seventy = quotedRate("AFN", "USD", "70");
+const prices = (sale: WebSale) => sale.items.map(({ price }) => price);
+
+test("a tapped rate ends when exchange rates are switched off, a typed one stays", () => {
+  const mixed = bill([flour], [charger]);
+  const tapped = tapRate(mixed, "USD", seventy);
+  assert.equal(now(tapped, products, true), tapped);
+  assert.deepEqual(prices(tapped), ["650", "840"]);
+  const off = now(tapped);
   assert.equal(off.rates, undefined);
-  assert.deepEqual(
-    off.items.map(({ price }) => price),
-    ["650", ""],
-  );
+  assert.deepEqual(prices(off), ["650", ""]);
   assert.match(stopped(off).text, /price of .?Charger/);
   // What somebody wrote in the bill's own currency was never converted.
-  assert.equal(now(writePrice(rated, rated.items[1].key, "900")).items[1].price, "900");
+  assert.deepEqual(prices(now(typePrice(tapped, tapped.items[1].key, "900"))), ["650", "900"]);
+
+  // Typing one is a choice for this bill, also when exchange rates were never on.
+  for (const typed of [typeRate(mixed, "USD", seventy), typeRate(tapped, "USD", seventy)]) {
+    assert.equal(now(typed), typed);
+    assert.deepEqual(prices(typed), ["650", "840"]);
+    assert.equal(save(now(typed))[0].amount_minor, 149_000);
+  }
+});
+
+test("a tapped rate is still a tapped one in another currency and on the next bill", () => {
+  const tapped = tapRate(bill([flour], [charger]), "USD", seventy);
+  const turned = changeSaleCurrency(tapped, "USD");
+  assert.equal(turned.currency, "USD");
+  assert.ok(turned.rates?.AFN);
+  assert.equal(now(turned).rates, undefined);
+  assert.equal(prices(now(turned))[0], "");
+  const typed = changeSaleCurrency(typeRate(tapped, "USD", seventy), "USD");
+  assert.deepEqual(now(typed).rates, turned.rates);
+
+  const next = add(add(emptySale(), flour, undefined, "1", tapped), charger);
+  assert.deepEqual(prices(next), ["650", "840"]);
+  assert.equal(now(next).rates, undefined);
+});
+
+test("an emptied price stays empty while the next one is typed", () => {
+  const at = Date.now();
+  const board = exchangeRates({
+    settings: { revision: 1, source: "sarai-shahzada", currency: "AFN", total: false, own: {} },
+    market: { checked_at: at, prices: { "USD/AFN": { buy: "64", sell: "66", at } } },
+  });
+  const mixed = bill([flour], [charger]);
+  const { key } = mixed.items[1];
+  const shown = (sale: WebSale) => pricedPOSDraft(now(sale, products, true), board).items[1].price;
+  assert.equal(shown(mixed), "780");
+  // Today's price must not come back between two keys. It would stand before what is typed.
+  const empty = typePrice(mixed, key, "");
+  assert.equal(shown(empty), "");
+  assert.equal(shown(typePrice(empty, key, "7")), "7");
+  const { text } = stopped(pricedPOSDraft(empty, board));
+  assert.match(text, /price of .?Charger/);
+  // Nor does another rate write over it.
+  assert.equal(shown(typeRate(empty, "USD", seventy)), "");
+});
+
+test("the price that was written last counts when a bill is split again", () => {
+  const joined = joinSale(splitBill());
+  assert.deepEqual(prices(joined), ["80", ""]);
+  // It is split, written, joined, and then written once more in its own currency.
+  let sale: WebSale = writeSplitPrice(
+    { ...joined, splitPayment: true },
+    joined.items[0],
+    "90",
+    "AFN",
+  );
+  sale = { ...sale, splitPayment: undefined };
+  sale = typePrice(sale, sale.items[0].key, "75");
+  assert.deepEqual(paid({ ...sale, splitPayment: true }), [
+    ["AFN", 7_500],
+    ["USD", 1_000],
+  ]);
+  // Afghani for the charger say nothing about its price in dollars.
+  sale = typePrice(sale, sale.items[1].key, "700");
+  assert.deepEqual(paid({ ...sale, splitPayment: true })[1], ["USD", 1_000]);
+});
+
+test("a price in a split bill follows a product that got sizes meanwhile", () => {
+  const each = { id: id(), name: "each", factor: 1 };
+  const box = { id: id(), name: "box", factor: 10 };
+  const sized = { ...charger, unit: "each", sizes: [each, box] };
+  const sale = now(splitBill(), [eggs, flour, sized]);
+  assert.equal(sale.items[1].size_id, each.id);
+  assert.deepEqual(paid(sale, { ...book, products: [eggs, flour, sized] }), [
+    ["AFN", 8_000],
+    ["USD", 1_000],
+  ]);
+});
+
+test("a price that isn't one is asked for as a price", () => {
+  for (const lang of ["en", "fa", "ps"] as const)
+    for (const price of ["", "0", "abc"]) {
+      const sale = bill([flour, undefined, "2"]);
+      const given = { ...book, lang };
+      const { text } = stopped(typePrice(sale, sale.items[0].key, price), "cash", given);
+      assert.equal(text, say(lang, "writePrice", { name: "Flour" }), price);
+      const none = stopped(typeQuantity(sale, sale.items[0].key, "0"), "cash", given);
+      assert.equal(none.text, say(lang, "writeQuantity", { name: "Flour" }));
+    }
 });
 
 test("a cart that the old page left in this tab goes on here", () => {

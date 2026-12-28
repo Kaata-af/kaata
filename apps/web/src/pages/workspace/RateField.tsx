@@ -16,6 +16,7 @@ export function RateField({
   autoFocus,
   disabled,
   onChange,
+  onTap = onChange,
 }: {
   currency: string;
   code: string;
@@ -25,6 +26,8 @@ export function RateField({
   autoFocus?: boolean;
   disabled?: boolean;
   onChange: (rate: string) => void;
+  /** One of today's prices was tapped, where that isn't the same as writing it. */
+  onTap?: (rate: string) => void;
 }) {
   const { lang } = useI18n();
   const r = ratesCopy[lang];
@@ -72,7 +75,7 @@ export function RateField({
         <RateSuggestion
           from={code}
           to={currency}
-          onPick={(offer, side) => onChange(quotedRate(currency, code, String(offer[side])))}
+          onPick={(offer, side) => onTap(quotedRate(currency, code, String(offer[side])))}
         />
       )}
     </div>

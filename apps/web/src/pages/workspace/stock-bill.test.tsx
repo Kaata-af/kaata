@@ -6,7 +6,7 @@ import { calculateBill, type Product } from "../../lib/mobile-domain";
 import { addAmount, emptySale, saleTotals } from "../../lib/mobile-sale";
 import { stockCopy } from "../../lib/mobile-stock";
 import type { WebLedger } from "../../lib/web-ledger";
-import { addToSale, prepareSale, saleParts, type WebSale } from "./stock-sale";
+import { addToSale, prepareSale, saleParts, typeRate, type WebSale } from "./stock-sale";
 import { stockWebCopy } from "./stock-web-copy";
 import { StockBill } from "./StockBill";
 import type { Sale } from "./use-sale";
@@ -152,6 +152,22 @@ test("a product in another currency asks for its price and offers both payments"
   );
   // An ordinary bill has no such question.
   assert.ok(!show("en", sale(bill([flour]))).includes("pos-split"));
+});
+
+test("a rate can always be written, and is never written by Kaata when rates are off", () => {
+  const mixed = bill([flour], [charger]);
+  const field = (of: WebSale) => {
+    const html = show("en", sale(of));
+    assert.equal(html.match(/class="rate-field"/g)?.length, 1);
+    assert.ok(!html.includes("rate-suggestion"));
+    return /class="rate-field"[\s\S]*?<input[^>]* value="([^"]*)"/.exec(html)?.[1];
+  };
+  assert.equal(field(mixed), "");
+  assert.equal(field(typeRate(mixed, "USD", "70")), "70");
+  // Where every product is paid in its own currency, nothing has to be converted.
+  const split = show("en", sale({ ...mixed, splitPayment: true }));
+  assert.ok(!split.includes("rate-field"));
+  assert.ok(!show("en", sale(bill([flour]))).includes("rate-field"));
 });
 
 test("an amount without a product has a place for its name", () => {

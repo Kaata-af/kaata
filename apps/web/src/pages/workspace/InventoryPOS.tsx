@@ -533,7 +533,14 @@ export function InventoryPOS({
                 if (split) {
                   setSplitPrices((current) => new Map(current).set(id, value));
                   setError("");
-                } else revise(id, { price: value, priceOverride: true });
+                } else {
+                  revise(id, { price: value, priceOverride: true });
+                  // The last price in the product's own currency counts in a split bill too.
+                  if (item.catalog?.currency === currency)
+                    setSplitPrices(
+                      (current) => new Map([...current].filter(([line]) => line !== id)),
+                    );
+                }
               }}
             />
             <span dir="ltr">{currency}</span>

@@ -17,7 +17,6 @@ import {
   calculateBill,
   metalUnitLabel,
   nextBillNumber,
-  setBillRate,
   transactionTime,
   type Product,
 } from "../../lib/mobile-domain";
@@ -30,7 +29,6 @@ import {
   settleSale,
   stepLine,
   wrongDiscount,
-  writePrice,
 } from "../../lib/mobile-sale";
 import { catalogCopy, say, stockText } from "../../lib/mobile-stock";
 import { webCustomerNumbersAvailable } from "../../lib/web-customer-numbers";
@@ -42,15 +40,18 @@ import { CustomerMenu } from "./CustomerMenu";
 import { DateButton } from "./DateField";
 import { HawalaAccountDialog, type HawalaAccountSeed } from "./HawalaAccountDialog";
 import { posCopy } from "./inventory-pos-copy";
-import { changePOSCurrency } from "./inventory-pos-model";
 import { ActionMenu, MenuChoices, usePanel } from "./MenuSheet";
 import { localDateValue, money, numberText } from "./model";
 import { RateField } from "./RateField";
 import { SaleSummary } from "./SaleSummary";
 import {
+  changeSaleCurrency,
   joinSale,
   nameLine,
+  tapRate,
+  typePrice,
   typeQuantity,
+  typeRate,
   writeSplitPrice,
   type Paid,
   type WebSale,
@@ -511,7 +512,7 @@ export function StockBill({
                       sale.update(
                         split
                           ? writeSplitPrice(bill, item, price, part.currency)
-                          : writePrice(bill, key, price),
+                          : typePrice(bill, key, price),
                       );
                     }}
                   />
@@ -610,7 +611,7 @@ export function StockBill({
                     onChange={(code) => {
                       done();
                       if (code === bill.currency) return;
-                      sale.update(changePOSCurrency(bill, code));
+                      sale.update(changeSaleCurrency(bill, code));
                       setReviewed(false);
                     }}
                   />
@@ -644,18 +645,19 @@ export function StockBill({
             </div>
           )}
           {lines}
-          {sale.ratesOn &&
-            foreign.map((code) => (
-              <RateField
-                key={code}
-                currency={priced.currency}
-                code={code}
-                rate={priced.rates?.[code]}
-                defaulted={priced.rates?.[code] !== bill.rates?.[code]}
-                hint={catalogCopy[lang].exchangeRateHint}
-                onChange={(rate) => sale.update(setBillRate(bill, code, rate))}
-              />
-            ))}
+          {/* Also with exchange rates off. Then it stays empty until somebody writes one. */}
+          {foreign.map((code) => (
+            <RateField
+              key={code}
+              currency={priced.currency}
+              code={code}
+              rate={priced.rates?.[code]}
+              defaulted={priced.rates?.[code] !== bill.rates?.[code]}
+              hint={catalogCopy[lang].exchangeRateHint}
+              onChange={(rate) => sale.update(typeRate(bill, code, rate))}
+              onTap={(rate) => sale.update(tapRate(bill, code, rate))}
+            />
+          ))}
           <div className="stock-chips">
             {!split && !saleFull(bill) && chip(<Calculator />, c.amountLine, onAmount)}
             {chip(<Tag />, c.discount, () => toggle("discount"), open === "discount")}

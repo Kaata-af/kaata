@@ -24,12 +24,13 @@ import {
   settleSale,
   type SaleBill,
 } from "../../lib/mobile-sale";
-import { catalogCopy, commaText, say } from "../../lib/mobile-stock";
+import { catalogCopy, commaText, parsePrice, say } from "../../lib/mobile-stock";
 import type { WebPerson } from "../../lib/web-ledger";
 import type { Transaction, TransactionChange } from "../../lib/web-transactions";
 import { badRate } from "./exchange-quote";
 import { posCopy } from "./inventory-pos-copy";
 import {
+  changePOSCurrency,
   currencyParts,
   posSaleChange,
   prepareSplitPOS,
@@ -48,6 +49,9 @@ export type WebSale = SaleBill & {
   /** Prices that were written in such a bill, by product and size. Each one only counts in
    *  the currency it was written in. */
   splitPrices?: Record<string, { price: string; currency: string }>;
+  /** Rates that were tapped from today's prices. They end when exchange rates are switched
+   *  off. One that somebody typed stays. */
+  tappedRates?: Record<string, string>;
 };
 /** What stops the sale, and the place where it can be put right. */
 export type SaleProblem = {
@@ -67,7 +71,7 @@ export function addToSale(
   sizeId: string | undefined,
   quantity: string,
   currencies: readonly string[],
-  last?: SaleBill,
+  last?: WebSale,
 ): { sale: WebSale } | { problem: "invalidQuantity" | "wholeOnly" | "tooMany" | "limit" } {
   const more = parseQuantity(quantity);
   if (!more) return { problem: "invalidQuantity" };
@@ -77,9 +81,11 @@ export function addToSale(
   // What can't be read is asked about. It is never replaced by what comes on top.
   if (there && unreadableQuantity(there.quantity)) return { problem: "invalidQuantity" };
   let next: WebSale = putOnBill(sale, product, sizeId, currency);
-  if (!sale.items.length && last?.currency === next.currency)
+  if (!sale.items.length && last?.currency === next.currency) {
     for (const [code, rate] of Object.entries(last.rates ?? {}))
       next = setBillRate(next, code, rate);
+    next = { ...next, tappedRates: last.tappedRates };
+  }
   const line = lineOf(next, product, sizeId);
   if (!line) return { problem: "limit" };
   if (line.size_id && more % 1000) return { problem: "wholeOnly" };
@@ -93,6 +99,39 @@ export const typeQuantity = (sale: WebSale, key: number, quantity: string): WebS
   ...sale,
   items: sale.items.map((line) => (line.key === key ? { ...line, quantity } : line)),
 });
+
+/** What stands in the price field. An emptied one stays empty and asks for its price. The
+ *  last price in the product's own currency also counts when the bill is split again. */
+export function typePrice(sale: WebSale, key: number, price: string): WebSale {
+  const line = sale.items.find((item) => item.key === key);
+  if (!line) return sale;
+  const { [lineKey(line)]: older, ...others } = sale.splitPrices ?? {};
+  return {
+    ...sale,
+    items: sale.items.map((item) =>
+      item === line ? { ...line, price, ...(line.catalog && { priceOverride: true }) } : item,
+    ),
+    ...(older && line.catalog?.currency === sale.currency && { splitPrices: others }),
+  };
+}
+
+/** A rate that somebody typed. */
+export function typeRate(sale: WebSale, code: string, rate: string): WebSale {
+  const { [code]: _, ...tappedRates } = sale.tappedRates ?? {};
+  return { ...setBillRate(sale, code, rate), tappedRates };
+}
+/** One of today's prices, chosen with a tap. */
+export const tapRate = (sale: WebSale, code: string, rate: string): WebSale => ({
+  ...setBillRate(sale, code, rate),
+  tappedRates: { ...sale.tappedRates, [code]: rate },
+});
+/** The same bill in another currency. A rate between the two is turned around. */
+export function changeSaleCurrency(sale: WebSale, currency: string): WebSale {
+  if (currency === sale.currency) return sale;
+  const next = changePOSCurrency(sale, currency);
+  const turned = sale.tappedRates?.[currency] && next.rates?.[sale.currency];
+  return { ...next, tappedRates: turned ? { [sale.currency]: turned } : undefined };
+}
 
 /** Without a name the line reads "Amount", as on the phone. */
 export const nameLine = (sale: WebSale, key: number, name: string, lang: Lang): WebSale => ({
@@ -173,22 +212,47 @@ function settleSplit(sale: WebSale, currencies: readonly string[]): WebSale {
     currency,
     items,
     rates: same ? sale.rates : undefined,
+    tappedRates: same ? sale.tappedRates : undefined,
     paid: same ? sale.paid : null,
     splitPayment: undefined,
     splitPrices: undefined,
   };
 }
 
-/** Nothing is converted while exchange rates are off. A rate from before goes, and what it
- *  had priced asks for a price. */
-function withoutRates(sale: WebSale): WebSale {
-  if (!sale.rates) return sale;
+/** Once exchange rates are off, a rate that came from them goes, and what it had priced asks
+ *  for a price. One that somebody typed is their own choice for this bill. */
+function withoutTapped(sale: WebSale): WebSale {
+  const tapped = Object.keys(sale.tappedRates ?? {});
+  if (!tapped.length) return sale;
+  const typed = Object.entries(sale.rates ?? {}).filter(([code]) => !tapped.includes(code));
   const items = sale.items.map((line) =>
-    line.catalog && line.catalog.currency !== sale.currency && !line.priceOverride && line.price
+    line.catalog &&
+    line.catalog.currency !== sale.currency &&
+    tapped.includes(line.catalog.currency) &&
+    !line.priceOverride
       ? { ...line, price: "" }
       : line,
   );
-  return { ...sale, items, rates: undefined };
+  return {
+    ...sale,
+    items,
+    rates: typed.length ? Object.fromEntries(typed) : undefined,
+    tappedRates: undefined,
+  };
+}
+
+/** A price that was written in a split bill follows its line, also when the product got or
+ *  lost its sizes meanwhile. */
+function movePrices(before: WebSale, after: WebSale, products: readonly Product[]): WebSale {
+  const written = before.splitPrices;
+  if (after === before || !written) return after;
+  const splitPrices: NonNullable<WebSale["splitPrices"]> = {};
+  for (const line of before.items) {
+    const price = written[lineKey(line)];
+    const [now] = settleSale({ ...before, items: [line] }, products).sale.items;
+    if (price) splitPrices[lineKey(now)] ??= price;
+  }
+  return { ...after, splitPrices };
 }
 
 /** The bill as the products, the currencies and the rates of the kaata are now. Without a
@@ -199,8 +263,9 @@ export function currentSale(
   currencies: readonly string[],
   ratesOn: boolean,
 ) {
-  const now = settleSale(ratesOn ? sale : withoutRates(sale), products);
-  return { ...now, sale: settleSplit(now.sale, currencies) };
+  const before = ratesOn ? sale : withoutTapped(sale);
+  const now = settleSale(before, products);
+  return { ...now, sale: settleSplit(movePrices(before, now.sale, products), currencies) };
 }
 
 type Keys = { bill: string; pending: string };
@@ -291,8 +356,8 @@ function unfinished(draft: BillDraft, lang: Lang): SaleProblem | undefined {
   return (
     line && {
       text:
-        commaText(lang, line.quantity) ??
-        say(lang, line.price.trim() ? "writeQuantity" : "writePrice", { name: line.name }),
+        commaText(lang, line.quantity, line.price) ??
+        say(lang, parsePrice(line.price) ? "writeQuantity" : "writePrice", { name: line.name }),
       line: line.key,
     }
   );
