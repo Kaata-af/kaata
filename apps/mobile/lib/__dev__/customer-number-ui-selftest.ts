@@ -344,6 +344,8 @@ async function exercise(folder: string) {
   screen = await edit(karim);
   await screen.until("read only", () => screen.number()?.editable === false);
   assert.equal(screen.text("customer-number").includes("(optional)"), false);
+  assert.ok(screen.text("customer-number").includes(lib("members-copy").membersText("staffOnly")),
+    "A helper knows who can correct the number");
   screen.close();
   screen = await edit(jamal);
   await rest(30);

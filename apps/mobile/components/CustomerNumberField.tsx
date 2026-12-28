@@ -5,6 +5,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { colors } from "../lib/colors";
 import { numberText } from "../lib/customer-number-copy";
+import { membersText } from "../lib/members-copy";
 import { bidiIsolate, ltrIsolate, rowDir, textDir, useIsRTL } from "../lib/direction";
 import { icon, radius, space, TOUCH_MIN, typography } from "../lib/tokens";
 import type { CustomerNumberState } from "../lib/use-customer-number";
@@ -34,9 +35,9 @@ export function CustomerNumberField({
       <View style={[styles.line, largeText ? styles.stacked : rowDir(isRTL)]}>
         <View style={largeText ? undefined : styles.words}>
           <Text style={[styles.label, dir]}>{numberText(readOnly ? "short" : "label")}</Text>
-          {readOnly ? null : (
-            <Text style={[styles.hint, dir]}>{numberText(number.full ? "full" : "hint")}</Text>
-          )}
+          <Text style={[styles.hint, dir]}>
+            {readOnly ? membersText("staffOnly") : numberText(number.full ? "full" : "hint")}
+          </Text>
         </View>
         <TextInput
           testID="customer-number-input"
