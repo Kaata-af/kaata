@@ -1,6 +1,7 @@
 import {
   countedCatalog,
   countedMilli,
+  originalFactor,
   readSizeFields,
   stockKey,
   validateSizes,
@@ -381,6 +382,23 @@ export function inventoryView(
           note: "",
           status: r.status,
         });
+    }
+  }
+  // New offline purchases are listed newest first. Preview the oldest eligible
+  // one until sync publishes the product revision under the book's write lock.
+  if (!transactionStockMilli) {
+    for (let i = transactions.length - 1; i >= 0; i--) {
+      const row = transactions[i];
+      if (row.status !== "pending" || row.revision || row.kind !== "purchase" ||
+          row.deleted || row.posting?.deferred) continue;
+      for (const line of row.stock ?? []) {
+        const product = catalog.get(line.product_id);
+        if (!product || product.cost_minor || product.currency !== row.currency) continue;
+        const factor = BigInt(originalFactor(product));
+        const size = line.size_factor ? BigInt(line.size_factor) : factor;
+        const cost = Number((BigInt(line.unit_minor) * factor + size / 2n) / size);
+        if (money(cost)) product.cost_minor = cost;
+      }
     }
   }
   for (const row of transactionStockMilli ? [] : transactions) {

@@ -93,6 +93,18 @@ const sale: BookTransaction = {
     paid_minor: 188,
   },
 };
+const purchase: BookTransaction = {
+  ...sale, kind: "purchase", revision: 0, status: "pending", bill: undefined,
+};
+const emptyCost = { ...tea, cost_minor: 0 };
+const cost = (...rows: BookTransaction[]) => inventoryView([emptyCost], rows).products[0].cost_minor;
+assert.equal(cost(purchase), line.unit_minor);
+assert.equal(cost({ ...purchase, currency: "USD" }), 0);
+assert.equal(cost({ ...purchase, deleted: true }), 0);
+assert.equal(cost({ ...purchase, status: "blocked" }), 0);
+assert.equal(cost({ ...purchase, revision: 2 }), 0);
+assert.equal(inventoryView([tea], [purchase]).products[0].cost_minor, 75);
+assert.equal(cost({ ...purchase, stock: [{...line, unit_minor: 99}] }, purchase), line.unit_minor);
 const view = (transaction: BookTransaction) => inventoryView([tea], [transaction]);
 assert.equal(view(sale).movements.find((m) => m.kind === "sale")?.bill, true);
 assert.deepEqual(stockMovementSource(view(sale).movements[0]), {

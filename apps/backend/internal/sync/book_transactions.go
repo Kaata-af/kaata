@@ -576,13 +576,16 @@ func saveTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, 
 			return bookTransaction{}, false, err
 		}
 	}
+	var products map[string]inventoryProduct
 	if !input.Deleted {
 		retained := current.Stock
 		if current.Kind != input.Kind {
 			retained = nil
 		}
 		// prepareTransaction looked for this mutation before it let the save come here.
-		if err := checkStockProducts(ctx, tx, vault, input.Stock, retained); err != nil {
+		var err error
+		products, err = validatedStockProducts(ctx, tx, vault, input.Stock, retained)
+		if err != nil {
 			return bookTransaction{}, false, notSaved(err)
 		}
 	}
@@ -602,6 +605,9 @@ func saveTransaction(ctx context.Context, tx pgx.Tx, vault, account, id string, 
 		input.Category, input.Note, input.Deleted, input.Stock, input.PaymentMethod, input.Bill).Scan(&saved.Revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return bookTransaction{}, false, errTransactionConflict
+	}
+	if err == nil && current.Revision == 0 && !input.Deleted && input.Kind == "purchase" {
+		err = fillPurchaseCosts(ctx, tx, vault, account, input, products)
 	}
 	return saved, err == nil, err
 }

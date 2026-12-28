@@ -363,6 +363,7 @@ async function exchange(vault: string, includeCash: boolean, includeInventory: b
     if (inventoryFailure) throw inventoryFailure;
     return;
   }
+  let purchased = false;
   const delayed: string[] = [];
   for (let count = 0; count < 100; count++) {
     const next = await nextTransaction(
@@ -404,6 +405,7 @@ async function exchange(vault: string, includeCash: boolean, includeInventory: b
       if (saved.id !== id || saved.mutation_id !== next.mutation_id || saved.revision <= revision)
         throw new Error("Invalid transaction acknowledgment");
       await receiveTransactions(session, vault, [saved], null);
+      if (!revision && saved.kind === "purchase" && saved.stock?.length) purchased = true;
     } catch (err) {
       // Timeouts, ambiguous errors and lost responses keep the same request
       // intact. The next pull can acknowledge it even if PUT never returned.
@@ -425,6 +427,14 @@ async function exchange(vault: string, includeCash: boolean, includeInventory: b
         throw err;
       await rejectTransaction(session, vault, next, err.status === 409, err.code, err.replacementId, err.sourceId);
       if (err.status === 409 || err.status === 403) await pull(session, vault);
+    }
+  }
+  // The first purchase may also have filled an empty product cost.
+  if (purchased) {
+    try {
+      await pullInventory(session, vault);
+    } catch (err) {
+      inventoryFailure ??= err;
     }
   }
   // Every pass brings the journal along, so it also opens without internet.
