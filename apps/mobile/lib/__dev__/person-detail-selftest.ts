@@ -2186,6 +2186,31 @@ async function tallyButtonsTests() {
     justSaved = null;
   }
 
+  for (const sharedChange of [true, false]) {
+    fixture(sharedChange);
+    await flush();
+    blur();
+    await flush();
+    const before = entryReads.length;
+    const gate = deferred<string | null>();
+    noteReadGate = gate.promise;
+    entries = entries.map((entry) => entry.id === "new-tea" ? { ...entry, amount_afn: 9 } : entry);
+    if (sharedChange)
+      tabListeners.forEach((fn) => fn({ relationshipId: "relationship", origin: "pull" }));
+    else ledgerListeners.forEach((fn) => fn(vaultId));
+    await flush();
+    assert.equal(entryReads.length, before);
+    refocus();
+    await flush();
+    assert.equal(byTestId("customer-ledger")!.props.pointerEvents, "none", "a covered change blocks stale actions");
+    gate.resolve(null);
+    await flush();
+    assert.equal(row("new-tea").props.entry.amount_afn, 9);
+    assert.equal(byTestId("customer-ledger")!.props.pointerEvents, "auto");
+    assert.equal(entryReads.length, before + 1);
+    unmount();
+  }
+
   for (const covered of [true, false]) {
     fixture();
     await flush();

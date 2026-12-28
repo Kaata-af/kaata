@@ -2790,9 +2790,9 @@ export default function PersonDetailScreen() {
       setCommit(ticket);
     });
   }, [load]);
-  // A change after the covered read began must still be picked up on focus.
+  // Even a cancelled form can uncover stale rows after a sync.
   const invalidateSavedRead = useCallback(() => {
-    if (!savedRead.current) return;
+    if (focused.current) return;
     savedRead.current = null;
     loadGeneration.current++;
     setReadingSave(true);
