@@ -167,6 +167,38 @@ async function exercise(folder: string) {
   await ingest.ingestPulledEvents(history.map(map).reverse(), Date.now(), "customer_numbers");
   assert.equal(await read(first.id), null, "stale restore cannot undo a clear");
   assert.equal(await read(second.id), "25");
+
+  // A refused invitation to a shared account takes its new customer back, with the number.
+  const session = await lib("auth").captureCurrentSession();
+  const refusal = new (lib("tabs/errors").TabApiError)(409, "same_account", "refused");
+  const refuse = async (name: string, number?: string | null) => {
+    const made = await add(name, number);
+    await lib("tabs/link").joinFailure(refusal, made.id, "AFN", { id: randomUUID(), currency: "AFN" },
+      false, { session, vaultId: book });
+    assert.ok(database.prepare("SELECT archived_at FROM relationships WHERE user_b_id=?").pluck().get(made.id));
+    return made.customerNumber;
+  };
+  const removed = async () => (await db.listArchivedPeople(book)).map((p: any) => p.name);
+  const kept = await removed();
+  assert.equal(await next(), "26");
+  assert.equal(await refuse("Refused once"), "26");
+  assert.equal(await refuse("Refused twice"), "26", "a second try gets the same number");
+  assert.equal(await next(), "26");
+  const numberEvents = () => database.prepare(
+    "SELECT count(*) FROM event_log WHERE event_type='vault_setting_set'").pluck().get();
+  const steps = numberEvents();
+  assert.equal(await refuse("No number", ""), null);
+  assert.equal(numberEvents(), steps, "no number to take back");
+  assert.deepEqual(await removed(), kept, "nobody new under Removed customers");
+  // An editor may join, but not change a number. The customer goes all the same.
+  const member = database.prepare(
+    "INSERT OR REPLACE INTO vault_members_mirror(vault_id,account_id,role,accepted_at) VALUES(?,?,?,1)");
+  member.run(book, account, "editor");
+  assert.equal(await refuse("Refused editor"), "26");
+  assert.equal(await next(), "27");
+  assert.deepEqual((await removed()).filter((name: string) => !kept.includes(name)), ["Refused editor"]);
+  member.run(book, account, "owner");
+
   await assert.rejects(labels.nextCustomerNumber(randomUUID()));
   tx.cacheLimitedState({ books: [{ id: book, owner: randomUUID(), name: "Limited", currency: "AFN", active: true }], noMesh: [] });
   await assert.rejects(labels.nextCustomerNumber(book));

@@ -166,6 +166,8 @@ const flows = compile<typeof import("../tabs/link")>("../tabs/link", (name) => {
   if (name === "../credit-admission") return { hardLimitApplies: async () => false };
   if (name === "../receipt-method") return require("../receipt-method");
   if (name === "../entry-date") return require("../entry-date");
+  // On a real database it is checked in customer-numbers-selftest.ts.
+  if (name === "../undo-new-customer") return { freeNewCustomer: async () => {} };
   if (name === "../currency-scope") return require("../currency-scope");
   if (name === "../money" || name === "../types" || name === "../vault-roles")
     return require("../" + name.slice(3));

@@ -123,6 +123,8 @@ const flows = compile<typeof import("../tabs/link")>("../tabs/link", (name) => {
   if (name === "../money") return require("../money");
   if (name === "../types") return require("../types");
   if (name === "../entry-date") return require("../entry-date");
+  // On a real database it is checked in customer-numbers-selftest.ts.
+  if (name === "../undo-new-customer") return { freeNewCustomer: async () => {} };
   if (name === "../currency-scope") return require("../currency-scope");
   if (name === "../vault-roles") return require("../vault-roles");
   if (

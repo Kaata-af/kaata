@@ -53,6 +53,7 @@ import { isValidEntryDate } from "../entry-date";
 import { parseAmountInput, toMinorUnits } from "../money";
 import { pushEvents } from "../sync/push";
 import { ENTRY_NOTE_MAX_LENGTH, type EntryType } from "../types";
+import { freeNewCustomer } from "../undo-new-customer";
 import { customRoleAllowsAction, readCachedCustomRole } from "../vault-custom-role-policy";
 import { readVaultRole } from "../use-vault-role";
 import { canPerformAction, type VaultAction } from "../vault-roles";
@@ -476,6 +477,12 @@ export async function joinFailure(
     try {
       await applyForCurrentSession(scope.session, async () => {
         if (getActiveVaultIdSyncMaybe() !== scope.vaultId) return;
+        await freeNewCustomer(createdPersonId, scope.vaultId, () =>
+          assertVaultAction(scope.vaultId, "vault.rename").then(
+            () => true,
+            () => false,
+          ),
+        );
         await archivePerson(createdPersonId, {
           vaultId: scope.vaultId,
           accountId: scope.session.accountId,
