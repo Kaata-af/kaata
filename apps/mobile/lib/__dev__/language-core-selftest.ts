@@ -134,6 +134,7 @@ async function main() {
       assert.ok(bootText(locale, key).trim());
     }
   }
+  assert.match(bootText("ps", "reportSent"), /^کاټې راپور ترلاسه کړ/);
   assert.match(
     bootText("en", "accountRestoreAvailable"),
     /clears the damaged data.*keeps local backups.*sign in again/,
