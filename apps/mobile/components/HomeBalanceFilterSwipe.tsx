@@ -22,6 +22,7 @@ import { useSheetMotionPreference } from "./SheetBackdrop";
  * vertical scrolling until release; the summary keeps its own currency scroller. */
 export function HomeBalanceFilterSwipe(props: {
   enabled: boolean;
+  blocked?: boolean;
   contextKey: string;
   currencyKey?: string;
   direction: CustomerBalanceFilter;
@@ -370,6 +371,9 @@ export function HomeBalanceFilterSwipe(props: {
       <Animated.View
         testID={props.testID ?? "home-balance-filter-swipe"}
         collapsable={false}
+        pointerEvents={props.blocked ? "none" : "auto"}
+        accessibilityElementsHidden={props.blocked}
+        importantForAccessibility={props.blocked ? "no-hide-descendants" : "auto"}
         onLayout={props.onLayout}
         style={[styles.content, props.style, animatedStyle]}
       >

@@ -578,6 +578,10 @@ const mocks: Record<string, any> = {
     ],
   },
   "../../lib/db": {
+    customerLedgerRead: (id: string) => ({
+      allCurrencies: true,
+      latestLink: (code: string) => mocks["../../lib/tabs/db"].getLatestTabLinkForPerson(id, code),
+    }),
     getActiveRelationshipIdForPerson: async () => "relationship",
     getAppMeta: async () => null,
     getPerson: async (...args: any[]) => {
@@ -2166,6 +2170,7 @@ async function tallyButtonsTests() {
     }
     if (when === "late" || when === "failed") {
       assert.equal(body().pointerEvents, "none");
+      assert.equal(byTestId("customer-tally-content")!.props.blocked, true);
       assert.equal(body().collapsable, false);
       assert.equal(body().importantForAccessibility, "no-hide-descendants");
       const ledger = byTestId("customer-ledger")!.props;
@@ -2549,6 +2554,9 @@ async function tallyButtonsTests() {
   person = { ...person, balance: 0 };
   await flush();
   const empty = find("EmptyCustomer")!;
+  const content = byTestId("customer-tally-content")!;
+  assert.ok(kids(find("ScrollView")).includes(content), "empty tallies must grow into the remaining viewport");
+  assert.ok(nodes(content).includes(empty), "the empty state stays in the growing tally area");
   assert.equal(empty.props.removable, true);
   assert.equal(find("TallyHint"), undefined, "nothing to tap yet");
   empty.props.onEdit();
@@ -5197,6 +5205,14 @@ async function settledTallyHistoryTests() {
     (node) => node.props.onLayout && kids(node).includes(highlighted),
   )!;
   assert.ok(nodes(highlightedRow).some((node) => node.type === "TallyHighlight"));
+  assert.equal(kids(find("ScrollView"))[1], byTestId("customer-tally-content"), "measure tallies in scroll content space");
+  highlighted.props.onOpened(highlighted.props.entry);
+  highlightedRow.props.onLayout({ nativeEvent: { layout: { y: 90, height: 125 } } });
+  assert.equal(
+    scrolled.at(-1).y,
+    openedScrollTarget({ top: 1402, height: 125, offset: 0, viewport: 400, bottomInset: 100 }),
+    "an opened row uses the same offsets as a notification jump",
+  );
   const oldCardLayout = historyRows("current")!.props.onLayout;
   const oldRowLayout = targetRow.props.onLayout;
   const oldContentLayout = byTestId("customer-tally-content")!.props.onLayout;

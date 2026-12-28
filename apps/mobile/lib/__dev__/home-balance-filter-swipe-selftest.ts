@@ -67,6 +67,7 @@ function fixture() {
   const nativeGesture = { native: "vertical-scroll" };
   let props = {
     enabled: true,
+    blocked: false,
     contextKey: "account:kaata:request-1",
     currencyKey: "[]",
     direction: "all" as CustomerBalanceFilter,
@@ -360,6 +361,12 @@ for (const direction of ["all", "collect", "pay"] as const) {
   const styled = nodes(f.hooks.tree).find((node) => node.type === "Animated.View")!;
   assert.equal(styled.props.testID, "home-customer-content");
   assert.equal(flattenStyle(styled.props.style).paddingTop, 12);
+  assert.equal(flattenStyle(styled.props.style).flexGrow, 1);
+  f.update({ blocked: true, enabled: false });
+  const waiting = nodes(f.hooks.tree).find((node) => node.type === "Animated.View")!;
+  assert.equal(waiting.props.pointerEvents, "none");
+  assert.equal(waiting.props.importantForAccessibility, "no-hide-descendants");
+  assert.equal(waiting.props.children, f.child);
 }
 
 for (const sign of [-1, 1]) {

@@ -102,6 +102,7 @@ import {
 } from "../../lib/currency";
 import { currencyLine } from "../../lib/currency-lines";
 import {
+  customerLedgerRead,
   getActiveRelationshipIdForPerson,
   getAppMeta,
   getLocalSelf,
@@ -187,7 +188,6 @@ import {
 import {
   getTabLink,
   getFinancialTabLinkForPerson,
-  getLatestTabLinkForPerson,
   listOpenTabLinksForPerson,
   listPreLinkEntries,
   listFailedTabEntries,
@@ -2481,9 +2481,10 @@ export default function PersonDetailScreen() {
         hiddenSettled,
         enabled,
       } = await applyEventMutex.runExclusive(async () => {
+        const read = customerLedgerRead(id);
         const [allPerson, list, s, enabledCurrencies, openLinks, note, hiddenRaw] = await Promise.all([
-          getPerson(id, currency, { allCurrencies: true }),
-          listEntries(id, currency, { allCurrencies: true }),
+          getPerson(id, currency, read),
+          listEntries(id, currency, read),
           getLocalSelf(),
           vault ? getPersonEnabledCurrencies(vault, id) : Promise.resolve([]),
           listOpenTabLinksForPerson(id),
@@ -2501,7 +2502,7 @@ export default function PersonDetailScreen() {
             const [settlement, boundaries, tab, financialTab] = await Promise.all([
               getSettlementSummary(id, code),
               listSettlementBoundaries(id, code),
-              getLatestTabLinkForPerson(id, code),
+              read.latestLink(code),
               getFinancialTabLinkForPerson(id, code),
             ]);
             const ledgerTab = financialTab === undefined ? tab : financialTab;
@@ -2513,7 +2514,7 @@ export default function PersonDetailScreen() {
                     currency: code,
                   }),
                   ledgerTab ? listTabSettlements(ledgerTab.tab_id) : Promise.resolve([]),
-                  listArchivedSharedPeriodsForExport(id, code),
+                  listArchivedSharedPeriodsForExport(id, code, { latestLink: read.latestLink }),
                   listScopedTabSettlements(tab.tab_id),
                 ])
               : [[], [], [], [], []];
@@ -4499,6 +4500,7 @@ export default function PersonDetailScreen() {
                       />
                     ) : null}
                   </View>
+                </View>
 
                 {!ready ? (
                   loadFailed ? (
@@ -4512,7 +4514,8 @@ export default function PersonDetailScreen() {
                 <HomeBalanceFilterSwipe
                   key={layoutKey}
                   testID="customer-tally-content"
-                  enabled={tallyDirectionEnabled && !compactDock}
+                  blocked={waiting}
+                  enabled={!waiting && tallyDirectionEnabled && !compactDock}
                   contextKey={JSON.stringify([
                     filterIntent,
                     filterEpoch,
@@ -4907,7 +4910,6 @@ export default function PersonDetailScreen() {
                   ) : null}
                 </HomeBalanceFilterSwipe>
                 )}
-                </View>
               </ScrollView>
             </GestureDetector>
 

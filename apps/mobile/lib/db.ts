@@ -5590,16 +5590,40 @@ export async function listCustomerBalances(vaultId: string, currency: string) {
   );
 }
 
+type CustomerReadOptions = {
+  allCurrencies?: boolean;
+  currencies?: (vaultId: string) => Promise<string[]>;
+  latestLink?: (code: string) => Promise<TabLink | null>;
+};
+
+/** Create inside one locked customer read. Never retain across reads or writes. */
+export function customerLedgerRead(personId: string) {
+  let currencies: Promise<string[]> | undefined;
+  const links = new Map<string, Promise<TabLink | null>>();
+  return {
+    allCurrencies: true,
+    currencies: (vaultId: string) => (currencies ??= listLedgerCurrencies(vaultId)),
+    latestLink(code: string) {
+      let link = links.get(code);
+      if (!link) {
+        link = getLatestTabLinkForPerson(personId, code);
+        links.set(code, link);
+      }
+      return link;
+    },
+  };
+}
+
 export async function getPerson(
   id: string,
   currencyCode = getLedgerCurrencyCode(),
-  options?: { allCurrencies?: boolean },
+  options?: CustomerReadOptions,
 ): Promise<PersonWithBalance | null> {
   const db = await getDb();
   const vaultId = getActiveVaultIdSyncMaybe();
   if (!vaultId) return null;
   if (options?.allCurrencies) {
-    const currencies = await listLedgerCurrencies(vaultId);
+    const currencies = await (options.currencies ?? listLedgerCurrencies)(vaultId);
     const rows = (await Promise.all(currencies.map((code) => getPerson(id, code)))).filter(
       (row): row is PersonWithBalance => row !== null,
     );
@@ -5969,14 +5993,16 @@ export async function listSettlementBoundaries(
 export async function listEntries(
   personId: string,
   currencyCode = getLedgerCurrencyCode(),
-  options?: { allCurrencies?: boolean },
+  options?: CustomerReadOptions,
 ): Promise<Entry[]> {
   const db = await getDb();
   const vaultId = getActiveVaultIdSyncMaybe();
   if (!vaultId) return [];
   if (options?.allCurrencies) {
-    const currencies = await listLedgerCurrencies(vaultId);
-    const lists = await Promise.all(currencies.map((code) => listEntries(personId, code)));
+    const currencies = await (options.currencies ?? listLedgerCurrencies)(vaultId);
+    const lists = await Promise.all(
+      currencies.map((code) => listEntries(personId, code, { latestLink: options.latestLink })),
+    );
     return [...new Map(lists.flat().map((entry) => [entry.id, entry])).values()].sort(
       (a, b) => b.created_at - a.created_at || b.id.localeCompare(a.id),
     );
@@ -5988,7 +6014,7 @@ export async function listEntries(
   // tallies are ordinary local rows again and belong on the same list. The
   // frozen pre-link rows are NOT here; the person screen folds them away
   // separately via listPreLinkEntries.
-  const link = await getLatestTabLinkForPerson(personId, currencyCode);
+  const link = await (options?.latestLink?.(currencyCode) ?? getLatestTabLinkForPerson(personId, currencyCode));
   if (link) {
     const [tabRows, afterLink] = await Promise.all([
       listEffectiveSharedEntries(link),
@@ -6037,9 +6063,9 @@ export async function listEntries(
 export async function listArchivedSharedPeriodsForExport(
   personId: string,
   currencyCode = getLedgerCurrencyCode(),
-  options?: { requireComplete?: boolean },
+  options?: { requireComplete?: boolean; latestLink?: CustomerReadOptions["latestLink"] },
 ): Promise<Array<{ link: TabLink; entries: Entry[] }>> {
-  const current = await getLatestTabLinkForPerson(personId, currencyCode);
+  const current = await (options?.latestLink?.(currencyCode) ?? getLatestTabLinkForPerson(personId, currencyCode));
   if (!current) return [];
   const db = await getDb();
   const links = await db.getAllAsync<TabLink>(

@@ -13,7 +13,14 @@ import {
   selectedPeopleByCurrency,
 } from "../multi-currency-view";
 
-const store = new Database(":memory:");
+let currencyReads = 0;
+let latestLinkReads = 0;
+const store = new Database(":memory:", {
+  verbose(sql) {
+    if (/WITH codes AS/i.test(String(sql))) currencyReads++;
+    if (/SELECT tl\.\*\s+FROM tab_links tl\s+INNER JOIN relationships/i.test(String(sql))) latestLinkReads++;
+  },
+});
 store.exec(`CREATE TABLE vaults(id TEXT PRIMARY KEY,currency TEXT,legacy_currency TEXT,default_entry_currency TEXT);
 CREATE TABLE users(id TEXT PRIMARY KEY,display_name TEXT,phone_e164 TEXT,created_at INTEGER);
 CREATE TABLE relationships(id TEXT PRIMARY KEY,vault_id TEXT,user_a_id TEXT,user_b_id TEXT,created_at INTEGER,archived_at INTEGER);
@@ -312,6 +319,29 @@ async function main() {
     "old-usd",
     "retained evidence keeps original shared identity",
   );
+  // A single customer read shares currency discovery and each latest link,
+  // including a missing link. It must keep the same mixed and relinked history.
+  const before = await db.getPerson("shared", "AFN", { allCurrencies: true });
+  const codes = await db.listLedgerCurrencies("v");
+  currencyReads = latestLinkReads = 0;
+  const shared = db.customerLedgerRead("shared");
+  const [personAgain, historyAgain] = await Promise.all([
+    db.getPerson("shared", "AFN", shared),
+    db.listEntries("shared", "AFN", shared),
+  ]);
+  assert.deepEqual(personAgain, before);
+  assert.deepEqual(historyAgain, history);
+  assert.equal(currencyReads, 1, "balance and entries share one currency list");
+  assert.equal(latestLinkReads, codes.length);
+  for (const code of codes) {
+    const expected = await tabDb.getLatestTabLinkForPerson("shared", code);
+    assert.deepEqual(await shared.latestLink(code), expected);
+    assert.deepEqual(
+      await db.listArchivedSharedPeriodsForExport("shared", code, { latestLink: shared.latestLink }),
+      await db.listArchivedSharedPeriodsForExport("shared", code),
+    );
+  }
+  assert.equal(latestLinkReads, codes.length * 3, "only the two independent reference reads add queries");
   const mixedEntries = [
     ...(await db.listEntries("mixed", "AFN", { allCurrencies: true })),
     ...(await db.listEntries("decimal", "AFN", { allCurrencies: true })),
