@@ -127,7 +127,7 @@ export function StockHistory({
         // One tally or sale can move two sizes of the same product.
         const key = m.kind + ":" + m.id + (m.size_id ? ":" + m.size_id : "");
         const name = m.kind === "sale" || m.kind === "purchase" ? tc[m.kind] : t[m.kind];
-        const change = changeText(product, m);
+        const change = changeText(product, m, lang);
         const date = m.date && words.date(transactionTime(m.date));
         return (
           <BookLine

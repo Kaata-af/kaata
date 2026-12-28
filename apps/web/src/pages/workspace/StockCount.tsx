@@ -16,21 +16,25 @@ type Goods = Pick<Product, "unit" | "sizes">;
 const pair = (milli: number, unit: string) =>
   sentenceValue(`${formatQuantity(Math.abs(milli))}\u00a0${unit}`);
 
+/** Reads like its language wherever it stands. */
+const line = (text: string, lang: Lang) =>
+  lang === "en" ? `\u2066${text}\u2069` : `\u2067${text}\u2069`;
+
 /** "2 carton, 1 tray" for a product with sizes. `milli` counts the smallest one. */
 export function countText(product: Goods, milli: number, lang: Lang): string {
   if (!product.sizes) return `${formatQuantity(milli)} ${product.unit}`;
   const parts = splitQuantity(product, milli)
     .map(({ name, qty_milli }) => pair(qty_milli, name))
     .join(lang === "en" ? ", " : "، ");
-  const text = milli < 0 ? `${inventoryCopy[lang].belowZero} ${parts}` : parts;
-  return lang === "en" ? `\u2066${text}\u2069` : `\u2067${text}\u2069`;
+  return line(milli < 0 ? `${inventoryCopy[lang].belowZero} ${parts}` : parts, lang);
 }
 
 /** What one change moved, in the size it was written in: "+ 2 tray". */
-export function changeText(product: Goods, movement: Movement): string {
+export function changeText(product: Goods, movement: Movement, lang: Lang): string {
   const { delta_milli, source_milli = delta_milli, size = product.unit } = movement;
   if (!product.sizes) return (delta_milli > 0 ? "+" : "") + formatQuantity(delta_milli);
-  return `\u2066${delta_milli > 0 ? "+" : "−"}\u2069 ${pair(source_milli, size)}`;
+  // The sign is a part of the count: alone it could end up on the other side.
+  return line(`${delta_milli > 0 ? "+" : "−"}\u00a0${pair(source_milli, size)}`, lang);
 }
 
 export function StockCount({ product, milli }: { product: Goods; milli: number }) {

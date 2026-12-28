@@ -293,7 +293,7 @@ export function InventoryDialog({
           titleId="inventory-question"
           words={words}
           question={undo ? undoAdjustQuestion(
-            product.sizes ? changeText(product, undo.m)
+            product.sizes ? changeText(product, undo.m, lang)
               : formatQuantity(undo.m.delta_milli) + " " + product.unit,
             countText(product, undo.after, lang), undo.m.date, undo.m.note,
           ) : removeProductQuestion(product)}

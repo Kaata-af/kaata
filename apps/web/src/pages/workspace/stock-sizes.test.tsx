@@ -215,7 +215,12 @@ test("a correction counts in the unit that its form names, and its undo too", ()
   assert.equal(change.kind === "adjustment" && change.size, "carton");
   const broken = shown([recorded(change)]);
   assert.equal(onHand(broken.item), "0 piece");
-  assert.equal(plain(changeText(broken.item, broken.movements[0])), "− 1 carton");
+  assert.equal(plain(changeText(broken.item, broken.movements[0], "en")), "− 1 carton");
+  // One piece in the reader's direction, so the sign and the number stay beside each other.
+  assert.equal(
+    changeText(broken.item, broken.movements[0], "fa"),
+    "\u2067−\u00a0\u20681\u00a0carton\u2069\u2069",
+  );
   // Undoing it on the phone or here sends no quantity, and the server turns it round.
   const undo = recorded(
     {
