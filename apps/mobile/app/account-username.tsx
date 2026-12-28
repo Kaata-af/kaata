@@ -4,7 +4,7 @@ import type { TextInputInstance } from "react-native";
 // An optional handle for account discovery. With a password it can also stand
 // in for the email at sign-in. Validation is mirrored for instant feedback.
 
-import { useRouter } from "expo-router";
+import { useNavigation, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
@@ -48,6 +48,7 @@ const FOCUS_DELAY_MS = 280;
 
 export default function AccountUsernameScreen() {
   const router = useRouter();
+  const navigation = useNavigation();
   const toast = useToast();
   const isRTL = useIsRTL();
   const { scrollProps, focusInput, blurInput } = useOnboardingKeyboardScroll();
@@ -103,7 +104,8 @@ export default function AccountUsernameScreen() {
       await setUsername(value, account.session);
       await applyForCurrentSession(account.session, async () => {
         toast.push(done, "success");
-        router.back();
+        // Android's own Back may have left already; a second one closes the page behind.
+        if (navigation.isFocused()) router.back();
       });
     } catch (err) {
       const refusal = accountRefusal(err);
