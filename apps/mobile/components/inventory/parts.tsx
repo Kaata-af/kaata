@@ -1,0 +1,476 @@
+// The small pieces every Inventory screen shares: a product's picture, what is left
+// of it, its price, the stepper and the three verbs. One look for one thing.
+import { Ionicons } from "@expo/vector-icons";
+import type { ComponentProps, ReactNode } from "react";
+import {
+  Image,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
+import { colors } from "../../lib/colors";
+import { getCurrencyLabel } from "../../lib/currency";
+import { rowDir, textDir, useIsRTL } from "../../lib/direction";
+import { getLocale } from "../../lib/i18n";
+import type { Product } from "../../lib/inventory-model";
+import { stockLevel } from "../../lib/inventory-view";
+import { usePrimary } from "../../lib/primary-theme";
+import { stockCopy } from "../../lib/stock-copy";
+import { moneyText, say, stockText } from "../../lib/stock-text";
+import { radius, space, TOUCH_MIN, typography } from "../../lib/tokens";
+import { CalculatorTextInput } from "../CalculatorTextInput";
+import { LTR_INPUT } from "../FormField";
+
+export type IconName = ComponentProps<typeof Ionicons>["name"];
+/** A picture already on this phone. Loading it stays with ProductPhoto. */
+export type PictureOf = (product: Product) => string | undefined;
+/** From here on, words and amounts no longer fit beside each other. */
+export const LARGE_TEXT = 1.3;
+const STEP_VALUE = 44;
+
+/** Number fields always start at the left. In this font every digit is equally wide, so
+ *  the space before the first one puts a short number in the middle of its box. */
+export function middle(value: string, least: number, fontScale: number) {
+  const digits = Math.max(1, value.length) * typography.numRow.fontSize * 0.6 * fontScale;
+  const width = Math.max(least, digits + 12);
+  return { width, paddingLeft: (width - 2 - digits) / 2 };
+}
+
+export const useLocaleText = () => {
+  const rtl = useIsRTL();
+  const locale = getLocale();
+  return { rtl, locale, c: stockCopy[locale], row: rowDir(rtl), dir: textDir(rtl) };
+};
+
+/** Without a photo the first letter stands there: a column of equal boxes helps nobody.
+ *  The pin sits on the corner, where a long name can't push it away. */
+export function ProductPicture({
+  pinned,
+  ...picture
+}: {
+  product: Pick<Product, "name">;
+  uri?: string;
+  size?: number;
+  pinned?: boolean;
+}) {
+  const { rtl } = useLocaleText();
+  if (!pinned) return <Picture {...picture} />;
+  return (
+    <View>
+      <Picture {...picture} />
+      <View style={[p.pin, rtl ? { right: -6 } : { left: -6 }]}>
+        <Ionicons name="pin" size={12} color={colors.textEmphasis} accessible={false} />
+      </View>
+    </View>
+  );
+}
+
+function Picture({
+  product,
+  uri,
+  size = 52,
+}: {
+  product: Pick<Product, "name">;
+  uri?: string;
+  size?: number;
+}) {
+  const shape = { width: size, height: size, borderRadius: size > 60 ? radius.lg : radius.md };
+  if (uri)
+    return (
+      <Image
+        source={{ uri }}
+        accessible={false}
+        accessibilityIgnoresInvertColors
+        style={[p.picture, shape]}
+      />
+    );
+  return (
+    <View style={[p.picture, shape]} accessible={false}>
+      <Text allowFontScaling={false} style={[p.letter, size > 60 && p.largeLetter]}>
+        {Array.from(product.name.trim())[0]?.toUpperCase()}
+      </Text>
+    </View>
+  );
+}
+
+/** Low is an outline, sold out is filled, so the two differ without the color too. */
+export function StockMark({ product }: { product: Product }) {
+  const { c } = useLocaleText();
+  const level = stockLevel(product);
+  if (level === "onHand") return null;
+  const label =
+    level === "low" ? c.low : level === "out" ? c.out : level === "below" ? c.belowZero : c.removed;
+  const filled = level === "out" || level === "below";
+  return (
+    <View style={[p.mark, filled && p.markFilled, level === "archived" && p.markQuiet]}>
+      <Text
+        style={[
+          p.markText,
+          filled && p.markTextFilled,
+          level === "archived" && { color: colors.textSubtle },
+        ]}
+      >
+        {label}
+      </Text>
+    </View>
+  );
+}
+
+/** «۲ کارتن، ۱ پتنوس، ۵ دانه», with its mark when somebody has to act. */
+export function StockLeft({ product, quiet }: { product: Product; quiet?: boolean }) {
+  const { locale, row, dir } = useLocaleText();
+  const level = stockLevel(product);
+  return (
+    <View style={[p.left, row]}>
+      <StockMark product={product} />
+      {level !== "out" && (
+        <Text style={[quiet ? p.hint : p.leftText, dir, level === "low" && p.lowText]}>
+          {stockText(locale, product, product.on_hand_milli)}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+/** The amount, then what it is for. Always the product's own currency. */
+export function PriceTag({
+  minor,
+  currency,
+  unit,
+  inline,
+}: {
+  minor: number;
+  currency: string;
+  unit: string;
+  inline?: boolean;
+}) {
+  const { rtl, locale, c } = useLocaleText();
+  // It stands at the far edge, but reads in the reader's own direction.
+  const side = [textDir(rtl), !inline && ({ textAlign: rtl ? "left" : "right" } as const)];
+  const per = say(locale, "per", { unit });
+  if (!minor) return <Text style={[p.hint, side]}>{c.noPrice}</Text>;
+  if (inline)
+    return (
+      <Text style={[p.hint, side]}>
+        <Text style={p.inlinePrice}>{moneyText(minor, getCurrencyLabel(currency))}</Text>
+        {"  " + per}
+      </Text>
+    );
+  return (
+    <View style={p.price}>
+      <Text style={[p.amount, side]}>{moneyText(minor)}</Text>
+      <Text style={[p.small, side]}>{moneyLabel(currency) + " " + per}</Text>
+    </View>
+  );
+}
+const moneyLabel = (currency: string) => `\u2066${getCurrencyLabel(currency)}\u2069`;
+
+/** Plus stands at the outer edge, exactly where the lone plus stood before the
+ *  first tap, so a second tap adds one more. */
+export function Stepper({
+  value,
+  label,
+  onChange,
+  onStep,
+}: {
+  value?: string;
+  /** What is counted, for a screen reader: "Eggs, carton". */
+  label: string;
+  onChange: (value: string) => void;
+  onStep: (by: 1 | -1) => void;
+}) {
+  const { c, row } = useLocaleText();
+  const { fontScale } = useWindowDimensions();
+  const primary = usePrimary();
+  const button = (by: 1 | -1) => (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${by > 0 ? (value ? c.oneMore : c.add) : c.fewer} · ${label}`}
+      onPress={() => onStep(by)}
+      hitSlop={{ top: 4, bottom: 4 }}
+      style={({ pressed }) => [
+        p.step,
+        by > 0 && (value ? primary.fill : p.lonePlus),
+        pressed && p.pressed,
+      ]}
+    >
+      <Ionicons
+        name={by > 0 ? "add" : "remove"}
+        size={22}
+        color={by > 0 && value ? colors.textInverted : colors.textEmphasis}
+      />
+    </Pressable>
+  );
+  if (!value) return button(1);
+  return (
+    <View style={[p.stepper, row]}>
+      {button(-1)}
+      <CalculatorTextInput
+        value={value}
+        onChangeText={onChange}
+        accessibilityLabel={`${c.quantity} · ${label}`}
+        keyboardType="decimal-pad"
+        calculatorPrecision={3}
+        selectTextOnFocus
+        style={[LTR_INPUT, p.stepValue, middle(value, STEP_VALUE, fontScale)]}
+      />
+      {button(1)}
+    </View>
+  );
+}
+
+export function SearchBar({
+  value,
+  onChange,
+  scanner,
+}: {
+  value: string;
+  onChange: (text: string) => void;
+  scanner?: ReactNode;
+}) {
+  const { c, row, dir } = useLocaleText();
+  return (
+    <View style={[p.search, row]}>
+      <Ionicons name="search-outline" size={20} color={colors.textSubtle} />
+      <TextInput
+        style={[p.searchText, dir]}
+        value={value}
+        onChangeText={onChange}
+        placeholder={c.search}
+        accessibilityLabel={c.search}
+        placeholderTextColor={colors.textSubtle}
+        autoCorrect={false}
+        returnKeyType="search"
+      />
+      {!!value && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={c.clear}
+          onPress={() => onChange("")}
+          style={p.icon}
+        >
+          <Ionicons name="close-circle" size={20} color={colors.textSubtle} />
+        </Pressable>
+      )}
+      {scanner}
+    </View>
+  );
+}
+
+export type Verb = "sell" | "buy" | "correct";
+const verbIcon: Record<Verb, IconName> = {
+  sell: "receipt-outline",
+  buy: "cube-outline",
+  correct: "clipboard-outline",
+};
+
+/** Sell, buy and correct stand together everywhere, in this order. Stock has no
+ *  money direction, so none of them is red or green. */
+export function VerbTiles({
+  verbs,
+  onPress,
+}: {
+  verbs: readonly Verb[];
+  onPress: (verb: Verb) => void;
+}) {
+  const { c, row } = useLocaleText();
+  const primary = usePrimary();
+  const { fontScale } = useWindowDimensions();
+  const stacked = fontScale > 1.6;
+  return (
+    <View style={[p.verbs, stacked ? p.column : row]}>
+      {verbs.map((verb) => {
+        const main = verb === "sell";
+        const ink = main ? colors.textInverted : colors.textEmphasis;
+        return (
+          <Pressable
+            key={verb}
+            testID={`product-${verb}`}
+            accessibilityRole="button"
+            onPress={() => onPress(verb)}
+            style={({ pressed }) => [
+              p.verb,
+              stacked ? row : p.grow,
+              main && primary.solid,
+              pressed && p.pressed,
+            ]}
+          >
+            <Ionicons name={verbIcon[verb]} size={22} color={ink} />
+            <Text style={[p.verbText, { color: ink }]}>{c[verb]}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+export function IconButton({
+  name,
+  label,
+  onPress,
+  selected,
+  color = colors.textEmphasis,
+}: {
+  name: IconName;
+  label: string;
+  onPress: () => void;
+  selected?: boolean;
+  color?: string;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={selected === undefined ? undefined : { selected }}
+      onPress={onPress}
+      style={({ pressed }) => [p.icon, pressed && p.pressed]}
+    >
+      <Ionicons name={name} size={22} color={color} />
+    </Pressable>
+  );
+}
+
+export function Heading({
+  title,
+  trailing,
+  style,
+}: {
+  title: string;
+  trailing?: ReactNode;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const { row, dir } = useLocaleText();
+  return (
+    <View style={[p.heading, row, style]}>
+      <Text accessibilityRole="header" style={[p.headingText, p.grow, dir]}>
+        {title}
+      </Text>
+      {trailing}
+    </View>
+  );
+}
+
+export const p = StyleSheet.create({
+  page: { flex: 1, backgroundColor: colors.bgDefault },
+  grow: { flex: 1, minWidth: 0 },
+  column: { flexDirection: "column" },
+  pressed: { opacity: 0.55 },
+  title: { ...typography.labelBold, color: colors.textEmphasis },
+  body: { ...typography.body, color: colors.textDefault },
+  hint: { ...typography.bodySm, color: colors.textSubtle },
+  small: { ...typography.hint, color: colors.textSubtle },
+  attention: { ...typography.bodySm, color: colors.needsYouText },
+  amount: { ...typography.numRow, color: colors.textEmphasis },
+  icon: {
+    width: TOUCH_MIN,
+    height: TOUCH_MIN,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  picture: {
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+    backgroundColor: colors.bgMuted,
+  },
+  pin: {
+    position: "absolute",
+    top: -6,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.bgDefault,
+    borderWidth: 1,
+    borderColor: colors.borderDefault,
+  },
+  letter: { ...typography.heading, color: colors.textMuted },
+  largeLetter: { ...typography.display, color: colors.textMuted },
+  left: { alignItems: "center", flexWrap: "wrap", columnGap: 6, rowGap: 2 },
+  leftText: { ...typography.body, color: colors.textDefault, flexShrink: 1 },
+  lowText: { color: colors.needsYouText },
+  mark: {
+    paddingHorizontal: 7,
+    paddingVertical: 1,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.needsYouEdge,
+    backgroundColor: colors.needsYouPaper,
+  },
+  markFilled: { backgroundColor: colors.needsYou, borderColor: colors.needsYou },
+  markQuiet: { backgroundColor: colors.bgMuted, borderColor: colors.borderDefault },
+  markText: { ...typography.caption, color: colors.needsYouText },
+  markTextFilled: { color: colors.textInverted },
+  price: { flexShrink: 0, maxWidth: "42%" },
+  inlinePrice: {
+    ...typography.bodySm,
+    fontFamily: typography.numRow.fontFamily,
+    color: colors.textEmphasis,
+  },
+  stepper: {
+    alignItems: "center",
+    borderRadius: radius.pill,
+    backgroundColor: colors.bgMuted,
+    borderWidth: 1,
+    borderColor: colors.borderDefault,
+  },
+  step: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  lonePlus: { backgroundColor: colors.bgSubtle },
+  stepValue: {
+    ...typography.numRow,
+    color: colors.textEmphasis,
+    height: 40,
+    padding: 0,
+  },
+  search: {
+    minHeight: TOUCH_MIN,
+    alignItems: "center",
+    gap: space.sm,
+    paddingHorizontal: space.md,
+    backgroundColor: colors.bgMuted,
+    borderRadius: radius.md,
+  },
+  searchText: {
+    ...typography.body,
+    color: colors.textDefault,
+    flex: 1,
+    minWidth: 0,
+    minHeight: TOUCH_MIN,
+  },
+  verbs: { gap: space.sm },
+  verb: {
+    minHeight: 64,
+    paddingHorizontal: space.sm,
+    paddingVertical: space.sm,
+    gap: 4,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.borderDefault,
+    backgroundColor: colors.bgDefault,
+  },
+  verbText: {
+    ...typography.bodySm,
+    fontFamily: typography.labelBold.fontFamily,
+    textAlign: "center",
+  },
+  heading: { alignItems: "center", minHeight: 36, gap: space.sm },
+  headingText: {
+    ...typography.bodySm,
+    fontFamily: typography.labelBold.fontFamily,
+    color: colors.textSubtle,
+  },
+});
