@@ -2,6 +2,7 @@
 // at their boundaries; the production backup/restore implementation executes.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { MIGRATION_001 } from "../db-health";
 import {
   mkdtempSync,
   mkdirSync,
@@ -89,6 +90,7 @@ const preBillMediaSchema = billMediaSchema
 const migrationNames = [...dbSource.matchAll(/const MIGRATION_\d+ = "([^"]+)"/g)].map(
   (match) => match[1],
 );
+migrationNames.unshift(MIGRATION_001);
 let checks = 0;
 function ok(condition: unknown, message: string) {
   checks++;

@@ -24,6 +24,32 @@
 //     LEDGER be read? Only that answer is allowed to stop the app.
 import type { SQLiteDatabase } from "expo-sqlite";
 
+export const MIGRATION_001 = "001_v0_to_users_relationships";
+export class IncompleteSchemaError extends Error {}
+
+// A competing transaction could roll back all four CREATEs but let the
+// migration markers commit afterwards. A restored file has the same shape,
+// regardless of its install or sign-in. No repair for a partial ledger.
+export async function interruptedBootstrap(db: SQLiteDatabase): Promise<boolean> {
+  const schema = await db.getFirstAsync<{ core: number }>(
+    `SELECT (SELECT count(*) FROM sqlite_master WHERE type='table' AND
+        name IN ('users','shop_profile','relationships','entries')) AS core
+       FROM sqlite_master WHERE type='table' AND name='schema_migrations'`,
+  );
+  if (!schema || schema.core === 4) return false;
+  const marker = await db.getFirstAsync("SELECT 1 FROM schema_migrations WHERE name=?", MIGRATION_001);
+  if (!marker) return false;
+  const unsafe = new IncompleteSchemaError("Initial migration is recorded but ledger tables are missing");
+  if (schema.core !== 0) throw unsafe;
+  const tables = await db.getAllAsync<{ name: string }>(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('app_meta','schema_migrations')",
+  );
+  for (const { name } of tables) {
+    if (await db.getFirstAsync(`SELECT 1 FROM "${name.replace(/"/g, '""')}" LIMIT 1`)) throw unsafe;
+  }
+  return true;
+}
+
 /** Thrown when the database is damaged badly enough that the ledger can't be
  *  read. Distinct from a migration failure so the boot flow can offer recovery
  *  instead of "restart the app", which can never fix a broken file. */

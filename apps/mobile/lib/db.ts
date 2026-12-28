@@ -5,7 +5,7 @@ import { migrateSharedTabBindings } from "./shared-tab-bindings-migration";
 import {
   _resetAccountIdCacheForReset,
   _resetActiveVaultIdCacheForReset,
-  _resetDbHandleForReset,
+  changeDatabaseSchema,
   clearActiveVaultId,
   getAccountIdSync,
   getActiveVaultId,
@@ -21,6 +21,8 @@ import {
   setActiveVaultId,
   setActiveVaultIdCache,
   setAppMetaInTx,
+  setInstallIdCache,
+  setLocalSelfUserIdCache,
 } from "./db-tx";
 import {
   appendEntryAmended,
@@ -39,7 +41,7 @@ import {
   type OccurrencePosting,
 } from "./event-log";
 import { requestImmediateCheckIn } from "./checkin-trigger";
-import { assertLedgerReadable } from "./db-health";
+import { assertLedgerReadable, interruptedBootstrap, MIGRATION_001 } from "./db-health";
 import { deleteLocalBackups } from "./db-backup";
 import { resolveAccountIdCandidates } from "./effective-account";
 import { normalizePhone } from "./phone";
@@ -109,7 +111,6 @@ export { TabLinkedEntryError };
 // to break the circular import between db.ts and event-log.ts.
 export const getDb = getDbFromTx;
 
-const MIGRATION_001 = "001_v0_to_users_relationships";
 const MIGRATION_002 = "002_add_updated_at";
 const MIGRATION_003 = "003_unify_relationships_to_peer";
 const MIGRATION_004 = "004_onboarding_state_keys";
@@ -273,8 +274,13 @@ async function integrityCheckDue(db: SQLite.SQLiteDatabase): Promise<boolean> {
   return true;
 }
 
-export async function initDb(opts: { installId?: string } = {}): Promise<void> {
-  const db = await getDb();
+export function initDb(opts: { installId?: string } = {}): Promise<void> {
+  return changeDatabaseSchema((db) => migrateDatabase(db, opts));
+}
+
+// Every migration and helper must use this connection. Calling getDb() from
+// here would wait for our own schema barrier.
+async function migrateDatabase(db: SQLite.SQLiteDatabase, opts: { installId?: string }) {
   // Connection PRAGMAs now live in getDb() so EVERY handle gets them, not just
   // the foreground boot's (see db-tx.ts CONNECTION_PRAGMAS).
   //
@@ -291,8 +297,10 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
   // safe because it is not the only detector: _layout.tsx reclassifies any
   // DB-stage boot failure that SQLite calls corruption into the same recovery
   // screen, so real damage still surfaces on the query that trips over it.
-  const integrityChecked = await integrityCheckDue(db);
+  const interrupted = await interruptedBootstrap(db);
+  const integrityChecked = interrupted || await integrityCheckDue(db);
   const integrityWarning = integrityChecked ? await assertLedgerReadable(db) : null;
+  if (interrupted && integrityWarning) throw new Error("Database integrity check failed before rebuild");
   if (integrityWarning) {
     console.warn("[init] database reports damage but the ledger reads:", integrityWarning);
     void import("./crash-report")
@@ -305,6 +313,13 @@ export async function initDb(opts: { installId?: string } = {}): Promise<void> {
         }),
       )
       .catch(() => {});
+  }
+  if (interrupted) {
+    // Recheck inside the transaction. A competing writer either wins before
+    // the check, or makes this transaction fail rather than erase its work.
+    await db.withTransactionAsync(async () => {
+      if (await interruptedBootstrap(db)) await db.runAsync("DELETE FROM schema_migrations");
+    });
   }
   await db.execAsync(`
     CREATE TABLE IF NOT EXISTS app_meta (
@@ -4469,18 +4484,24 @@ export async function getActiveRelationshipIdForPerson(personId: string): Promis
   return findRelationshipIdForPerson(db, personId);
 }
 
-// Dev-only: drops every kaata table so the next initDb() rebuilds them
-// fresh. Used by the Settings "Reset all data" button to simulate a clean
-// install without wiping all of Expo Go's storage. Reseting dbPromise to
-// null closes the cached handle — next initDb() opens a fresh one.
-//
+// Drops every kaata table and rebuilds them before releasing other callers.
 // Lists both v0 (customers/shopkeeper) and v1 (users/relationships/etc)
 // table names so the reset works against any historical schema state.
-export async function resetAllLocalData(opts: { keepLocalBackups?: boolean } = {}): Promise<void> {
-  const { clearDeletionUndoTimers } = await import("./deletion-undo");
-  clearDeletionUndoTimers();
-  const db = await getDb();
-  await db.execAsync(`
+export function resetAllLocalData(opts: { keepLocalBackups?: boolean; freshInstallId?: string } = {}): Promise<void> {
+  return changeDatabaseSchema(async (db) => {
+    const { clearDeletionUndoTimers } = await import("./deletion-undo");
+    clearDeletionUndoTimers();
+    await dropLocalTables(db, opts.keepLocalBackups);
+    setLocalSelfUserIdCache(null);
+    const { ensureInstallIdOn } = await import("./install-id");
+    const installId = await ensureInstallIdOn(db, opts.freshInstallId);
+    setInstallIdCache(installId);
+    await migrateDatabase(db, { installId });
+  }, true);
+}
+
+async function dropLocalTables(db: SQLite.SQLiteDatabase, keepLocalBackups?: boolean) {
+  await db.withTransactionAsync(() => db.execAsync(`
     DROP TABLE IF EXISTS vault_device_registry;
     DROP TABLE IF EXISTS sync_state;
     DROP TABLE IF EXISTS projection_conflicts;
@@ -4544,9 +4565,7 @@ export async function resetAllLocalData(opts: { keepLocalBackups?: boolean } = {
     -- (2026-07-27), so a wipe kept the previous identity's ruled-off chapter
     -- markers and re-attached them to any relationship id that matched.
     DROP TABLE IF EXISTS settlements;
-  `);
-  await db.closeAsync();
-  _resetDbHandleForReset();
+  `));
   _resetActiveVaultIdCacheForReset();
   _resetAccountIdCacheForReset();
   // The rolling local backup is a complete copy of the ledger, in plaintext.
@@ -4560,7 +4579,7 @@ export async function resetAllLocalData(opts: { keepLocalBackups?: boolean } = {
   // backup is still the user's fallback if the server turns out to have
   // nothing, so deleting it would spend their last option to perform a
   // recovery that hasn't succeeded yet.
-  if (!opts.keepLocalBackups) deleteLocalBackups();
+  if (!keepLocalBackups) deleteLocalBackups();
   const { clearProductPhotoCache } =
     require("./product-photo-cache") as typeof import("./product-photo-cache");
   clearProductPhotoCache();

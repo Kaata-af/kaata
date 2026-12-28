@@ -1,6 +1,8 @@
 import * as Crypto from "expo-crypto";
+import type { SQLiteDatabase } from "expo-sqlite";
 import { getAppMeta } from "./db";
 import { getDb } from "./db-tx";
+import { interruptedBootstrap } from "./db-health";
 
 // On a brand-new install the first time the app cold-starts, we mint the
 // install_id AND record the wall-clock install timestamp from the device.
@@ -22,7 +24,14 @@ export function newInstallId(): string {
 }
 
 export async function ensureInstallId(preallocatedId?: string): Promise<string> {
-  const db = await getDb();
+  return ensureInstallIdOn(await getDb(), preallocatedId);
+}
+
+// During a reset the schema owner already holds the migration connection.
+export async function ensureInstallIdOn(db: SQLiteDatabase, preallocatedId?: string): Promise<string> {
+  // This runs before initDb, including on a system-restored file with no
+  // install ID. Refuse a partial, populated ledger before even writing metadata.
+  await interruptedBootstrap(db);
   await db.execAsync(`
     CREATE TABLE IF NOT EXISTS app_meta (
       key TEXT PRIMARY KEY,

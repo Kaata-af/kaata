@@ -26,6 +26,7 @@
 // length and never attach a stack.
 
 import * as Application from "expo-application";
+import { Platform } from "react-native";
 
 import { getDb } from "./db-tx";
 import { getAppMeta, setAppMeta } from "./db";
@@ -41,6 +42,39 @@ export type CrashKind = "boot" | "mesh" | "sync" | "exit" | "memsample" | "js" |
 const MESSAGE_CAP = 500;
 const FLUSH_BATCH = 50;
 const FLUSH_TIMEOUT_MS = 5_000;
+
+// The crash outbox may itself be missing, or belong to a file that must
+// stay untouched. Send only a fixed reason and an optional migration number.
+export async function reportDatabaseStartFailure(installId: string | null, error: unknown) {
+  if (!installId) return;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FLUSH_TIMEOUT_MS);
+  try {
+    const step = error instanceof Error && /^runMigration(\d{3}) failed/.exec(error.message);
+    await fetch(`${await getBackendUrl()}/v1/crash-reports`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({
+        install_id: installId,
+        app_version: APP_VERSION,
+        platform: Platform.OS,
+        reports: [{
+          kind: "boot",
+          stage: "init_db",
+          name: "DatabaseInitializationError",
+          message: step ? `Migration ${step[1]} failed` : "Database initialization failed",
+          created_at_unix_ms: Date.now(),
+        }],
+      }),
+    });
+  } catch {
+    // Offline or unreadable. No retry writes to a database that failed to start.
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Ring-cap the outbox. queueCrashReport is fed by every failed boot step, every
 // unexpected sync-scheduler tick, and 20 memsample rows per abnormal exit, while
 // the DELETE only prunes rows that have flushed — so on a device where

@@ -2,19 +2,20 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import Database from "better-sqlite3";
-import { assertLedgerReadable } from "../db-health";
+import * as health from "../db-health";
 import { compile } from "./person-currency-selftest";
 
 // Drive the real startup dispatcher against two different databases in one
 // runtime. A later marker must never hide a missing upgrade in the middle.
 const source = readFileSync(require.resolve("../db"), "utf8");
 const names = Array.from(source.matchAll(/^const MIGRATION_\d+ = "([^"]+)";/gm), (m) => m[1]);
+names.unshift(health.MIGRATION_001);
 const note = "048_customer_notes";
 assert.ok(names.includes(note) && names.at(-1) !== note);
 let connection: unknown;
 const { initDb } = compile(source, (name) => {
-  if (name === "./db-tx") return { getDb: async () => connection };
-  if (name === "./db-health") return { assertLedgerReadable };
+  if (name === "./db-tx") return { changeDatabaseSchema: (work: (db: unknown) => Promise<void>) => work(connection) };
+  if (name === "./db-health") return health;
   if (name === "./deletion-undo-state") return require("../deletion-undo-state");
   if (name === "./tabs/history") return require("../tabs/history");
   if (name === "./tabs/direction") return require("../tabs/direction");
@@ -32,6 +33,8 @@ async function main() {
     });
     try {
       sql.exec(`CREATE TABLE schema_migrations(name TEXT PRIMARY KEY,applied_at INTEGER);
+        CREATE TABLE users(id TEXT PRIMARY KEY);
+        CREATE TABLE shop_profile(id INTEGER PRIMARY KEY);
         CREATE TABLE relationships(id TEXT PRIMARY KEY,field_hlcs TEXT${alreadyHasColumn ? ",note TEXT" : ""});
         CREATE TABLE sync_state(vault_id TEXT,last_pulled_server_seq INTEGER);
         CREATE TABLE entries(id TEXT,amount_afn INTEGER,created_at INTEGER);

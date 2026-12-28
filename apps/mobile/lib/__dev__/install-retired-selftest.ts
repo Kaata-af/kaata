@@ -193,6 +193,7 @@ const reactNative = { Platform: { OS: "android" } };
 // --- the real modules ----------------------------------------------------------
 
 const installId = load<InstallId>("../install-id", {
+  "./db-health": require("../db-health"),
   "expo-crypto": {
     randomUUID: () => {
       trace.push("randomUUID");
@@ -251,15 +252,14 @@ const auth = load<Auth>("../auth", {
     },
   },
   "./db": {
-    initDb: async (opts: { installId: string }) => {
-      trace.push(`initDb:${opts.installId}`);
-    },
-    resetAllLocalData: async () => {
+    resetAllLocalData: async (opts: { freshInstallId?: string }) => {
       trace.push("resetAllLocalData");
       onResetStarted?.();
       if (resetGate) await resetGate;
       // What the real wipe does to app_meta: every table is dropped.
       fixture.exec("DROP TABLE IF EXISTS app_meta");
+      const id = await installId.ensureInstallId(opts.freshInstallId);
+      trace.push(`resetComplete:${id}`);
     },
   },
   "./effective-account": {},
@@ -957,10 +957,8 @@ test("resetRetiredInstall: the local wipe in order, offline, under a fresh id", 
     "clearDeviceKey",
     "setAccountIdCache:null",
     "resetAllLocalData",
-    "setLocalSelfUserIdCache:null",
     "randomUUID",
-    `setInstallIdCache:${fresh}`,
-    `initDb:${fresh}`,
+    `resetComplete:${fresh}`,
     `secure.delete:${USER_KEY}`,
     `secure.delete:${SESSION_KEY}`,
     `secure.delete:${CONFIRMATION_KEY}`,
@@ -1077,7 +1075,7 @@ test("resetRetiredInstall keeps the Apple name stash, written into the fresh db"
   assert.equal(metaGet("account_id"), null, "nothing else in app_meta does");
   assert.equal(metaGet("install_retired"), null);
   const written = trace.indexOf(`meta.set:${APPLE_NAME_KEY}`);
-  assert.ok(written > trace.indexOf(`initDb:${fresh}`), "re-written after the db is rebuilt");
+  assert.ok(written > trace.indexOf(`resetComplete:${fresh}`), "re-written after the db is rebuilt");
   assert.equal(trace.lastIndexOf(`meta.set:${APPLE_NAME_KEY}`), written, "exactly once");
   // A spent (empty) stash is not resurrected.
   phone("retired-install");

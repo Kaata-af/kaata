@@ -255,6 +255,7 @@ function signedIn(jwt = "jwt.current"): void {
 // --- the real modules ----------------------------------------------------------
 
 const installId = load<typeof import("../install-id")>("../install-id", {
+  "./db-health": require("../db-health"),
   "expo-crypto": { randomUUID },
   "./db": {
     getAppMeta: async (key: string) => metaGet(key),
@@ -311,13 +312,12 @@ const authMocks = {
   },
   "./db": {
     // What the real wipe does: every table goes, then an empty schema.
-    resetAllLocalData: async () => {
+    resetAllLocalData: async (opts: { freshInstallId?: string }) => {
       trace.push("resetAllLocalData");
       fixture.exec(`DROP TABLE IF EXISTS app_meta; DROP TABLE IF EXISTS users;
         DROP TABLE IF EXISTS vaults; DROP TABLE IF EXISTS vault_members_mirror;
         DROP TABLE IF EXISTS event_log;`);
-    },
-    initDb: async () => {
+      await installId.ensureInstallId(opts.freshInstallId);
       trace.push("initDb");
       fixture.exec(LEDGER);
     },

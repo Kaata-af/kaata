@@ -13,10 +13,8 @@ import {
   SESSION_ENDED_KEY,
   setSessionEndedSync,
   setAppMetaInTx,
-  setInstallIdCache,
-  setLocalSelfUserIdCache,
 } from "./db-tx";
-import { initDb, resetAllLocalData } from "./db";
+import { resetAllLocalData } from "./db";
 import { resolveAccountIdCandidates } from "./effective-account";
 import { appendAccountBound } from "./event-log";
 import {
@@ -3475,11 +3473,8 @@ async function wipeLocalPhone(opts: {
       advanceSessionBinding();
       setAccountIdCache(null);
       await resetAllLocalData();
-      setLocalSelfUserIdCache(null);
       databaseReset = true;
     });
-    // Migrations can acquire applyEventMutex themselves: rebuild only AFTER
-    // dropping/closing the handle and releasing the financial writer lock.
   } else advanceSessionBinding();
   let appleNameStash: string | null = null;
   if (opts.keepAppleName) {
@@ -3522,15 +3517,8 @@ async function wipeLocalPhone(opts: {
     /* mesh module not available — fine */
   }
   setAccountIdCache(null);
-  // resetAllLocalData drops EVERY table (schema_migrations included) and closes
-  // the handle; without re-running migrations every later DB access hits "no
-  // such table" until the next cold launch. Fresh install id first (migration
-  // 006 requires it), then rebuild the schema.
-  if (!databaseReset) await resetAllLocalData();
-  setLocalSelfUserIdCache(null);
-  const id = await ensureInstallId(opts.freshInstallId);
-  setInstallIdCache(id);
-  await initDb({ installId: id });
+  // Reset installs the reserved ID and rebuilds before unblocking readers.
+  if (!databaseReset) await resetAllLocalData({ freshInstallId: opts.freshInstallId });
   if (appleNameStash) {
     try {
       // A fresh getDb(): the wipe closed the old handle, and initDb has

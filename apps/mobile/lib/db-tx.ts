@@ -20,9 +20,11 @@ export const DB_NAME = "kaata.db";
 
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 let openedDb: SQLite.SQLiteDatabase | null = null;
+let schemaChange: Promise<void> | null = null;
 
 /** One indexed preference read after boot, without opening another connection. */
 export function getAppMetaSync(key: string): string | null {
+  if (schemaChange) return null;
   try {
     return openedDb?.getFirstSync<{ value: string }>(
       "SELECT value FROM app_meta WHERE key=?", key,
@@ -35,6 +37,7 @@ export function getAppMetaSync(key: string): string | null {
 
 /** One indexed row for the first frame of a page. null: not there, or not readable. */
 export function getFirstRowSync<Row>(sql: string, ...args: SQLite.SQLiteBindValue[]): Row | null {
+  if (schemaChange) return null;
   try {
     return openedDb?.getFirstSync<Row>(sql, ...args) ?? null;
   } catch {
@@ -67,6 +70,42 @@ const CONNECTION_PRAGMAS = `
 `;
 
 export function getDb(): Promise<SQLite.SQLiteDatabase> {
+  return schemaChange ? schemaChange.then(getDb) : sharedDatabase();
+}
+
+// Install the barrier before any await. A failed boot rejects its waiters,
+// then releases the barrier so an explicit retry can start from disk.
+// An already-issued handle (or another JS runtime) must never be able to
+// roll back a migration through expo-sqlite's shared native connection.
+export function changeDatabaseSchema(
+  work: (db: SQLite.SQLiteDatabase) => Promise<void>,
+  reset = false,
+): Promise<void> {
+  const previous = schemaChange;
+  const change = (async () => {
+    await previous?.catch(() => {});
+    const shared = await sharedDatabase();
+    if (reset) {
+      await shared.closeAsync();
+      _resetDbHandleForReset();
+    }
+    const db = await SQLite.openDatabaseAsync(DB_NAME, { useNewConnection: true });
+    try {
+      await db.execAsync(CONNECTION_PRAGMAS);
+      await work(db);
+    } finally {
+      await db.closeAsync();
+    }
+  })();
+  schemaChange = change;
+  const release = () => {
+    if (schemaChange === change) schemaChange = null;
+  };
+  void change.then(release, release);
+  return change;
+}
+
+function sharedDatabase(): Promise<SQLite.SQLiteDatabase> {
   if (!dbPromise) {
     // Cache the promise, not the handle, so concurrent callers share ONE open
     // and all of them await the PRAGMAs. Caching after the await would let a
@@ -124,6 +163,7 @@ export function getDb(): Promise<SQLite.SQLiteDatabase> {
 /** Call with the ledger writer mutex held. Reads on the app's shared handle
  * keep seeing the last committed projection while a correction is in flight. */
 export async function withIsolatedLedgerWrite(work: (tx: SQLiteTx) => Promise<void>): Promise<void> {
+  while (schemaChange) await schemaChange;
   const tx = await SQLite.openDatabaseAsync(DB_NAME, { useNewConnection: true });
   try {
     await tx.execAsync(CONNECTION_PRAGMAS);
@@ -133,7 +173,7 @@ export async function withIsolatedLedgerWrite(work: (tx: SQLiteTx) => Promise<vo
   }
 }
 
-// Used by resetAllLocalData() in db.ts to drop the cached handle after closing.
+// Invalidate the cached handle after closing it for a reset or restore.
 export function _resetDbHandleForReset(): void {
   openedDb = null;
   dbPromise = null;

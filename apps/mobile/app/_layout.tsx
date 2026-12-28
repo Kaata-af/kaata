@@ -97,6 +97,7 @@ import {
 } from "../lib/db";
 import { MESH_PARKED, SOLO_STORE_MODE } from "../constants/env";
 import {
+  getAppMetaSync,
   primeActiveVaultId,
   refreshAccountIdCache,
   setInstallIdCache,
@@ -123,7 +124,7 @@ import { bootText, formatBackupAge, type BootKey } from "../lib/boot-copy";
 import { ensureInstallId, getInstalledAtUnixMs } from "../lib/install-id";
 import { sweepAllQuarantinedVaults } from "../lib/projection/sweep";
 import { type BootError, type BootErrorStage, forceRestart, toBootError } from "../lib/boot-error";
-import { asCorruptionError, DatabaseCorruptError } from "../lib/db-health";
+import { asCorruptionError, DatabaseCorruptError, IncompleteSchemaError } from "../lib/db-health";
 
 const currentVersion = Application.nativeApplicationVersion || "0.1.0";
 
@@ -402,6 +403,15 @@ function RootLayoutContent() {
             );
             return undefined;
           }
+          if (stage === "install_id" && err instanceof IncompleteSchemaError) {
+            setDbReady(false);
+            aborted = true;
+            const id = getAppMetaSync("install_id");
+            void import("../lib/crash-report")
+              .then((cr) => cr.reportDatabaseStartFailure(id, err))
+              .catch(() => {});
+            return undefined;
+          }
           const be = toBootError(stage, err);
           setBootError(be);
           aborted = true;
@@ -489,6 +499,10 @@ function RootLayoutContent() {
               message: corrupt.details.slice(0, 500),
             }),
           );
+        } else {
+          void import("../lib/crash-report")
+            .then((cr) => cr.reportDatabaseStartFailure(id, err))
+            .catch(() => {});
         }
         // CRITICAL: do NOT flip dbReady=true. Migrations are append-only
         // and atomic per-migration (each runs inside withTransactionAsync),
@@ -1508,6 +1522,8 @@ function DbCorruptPrompt({ details, onRecovered }: { details: string; onRecovere
         // if it comes back empty that backup is the only ledger left.
         await resetAllLocalData({ keepLocalBackups: true });
       } catch (err) {
+        // A transient failure rebuilding the schema must never delete the file.
+        if (!asCorruptionError(err)) throw err;
         // resetAllLocalData works by DROPping tables, which needs a readable
         // database — exactly what we don't have. Delete the files instead.
         // Note this closes the handle FIRST: expo-sqlite's
@@ -1535,17 +1551,16 @@ function DbCorruptPrompt({ details, onRecovered }: { details: string; onRecovere
         _resetAccountIdCacheForReset();
         const { deleteLiveDatabaseFiles } = await import("../lib/db-backup");
         deleteLiveDatabaseFiles();
+        const freshId = await ensureInstallId();
+        setInstallIdCache(freshId);
+        await initDb({ installId: freshId });
       }
 
-      // Rebuild an empty database and mark the onboarding step as 'auth'.
+      // The empty database is ready. Mark the onboarding step as 'auth'.
       // Without this the next launch sees no app_meta at all and starts at the
       // language picker — a signed-in user looking for their ledger back would
       // have been walked through a fresh install instead. Signing in again
       // repopulates account_id and lands them on the restore probe.
-      const { ensureInstallId } = await import("../lib/install-id");
-      const { initDb, setAppMeta } = await import("../lib/db");
-      const freshId = await ensureInstallId();
-      await initDb({ installId: freshId });
       await setAppMeta("onboarding_step", "auth");
       onRecovered();
     } catch (err) {

@@ -78,9 +78,6 @@ function authDeletionFixture() {
         resets++;
         events.push("reset");
       },
-      initDb: async () => {
-        assert.equal(financialLock, false, "schema rebuild never reenters the held writer mutex");
-      },
     },
     "./effective-account": {},
     "./sign-in-destination": require("../sign-in-destination"),

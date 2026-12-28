@@ -228,9 +228,6 @@ loader._load = function (request: string, parent: any) {
   if (native[request]) return native[request];
   if (isNative.test(request)) return nothing;
   if (/(^|\/)modules\/kaata-/.test(request)) return nothing;
-  // It checks the file with a second native connection, which nothing here needs.
-  if (/(^|\/)db-health$/.test(request))
-    return partly({ assertLedgerReadable: () => {}, asCorruptionError: () => null });
   return load.apply(this, arguments);
 };
 
