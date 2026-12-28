@@ -15,8 +15,12 @@ const words = {
     backHint: "همهٔ مبلغ‌های تومان، از جمله ثبت‌های تازه، به ریال تبدیل می‌شوند.",
     saved: "واحد پول تغییر کرد.", wait: "در حال بررسی…", retry: "بررسی دوباره",
     failed: "نتیجه روشن نیست. دوباره بررسی کنید.", blocked: "پیش از تبدیل این موارد را بررسی کنید.",
-    phone: "این کاتا در گوشی هم استفاده می‌شود. تبدیل آن با نسخهٔ تازهٔ برنامه ممکن می‌شود.",
-    webOnly: "بعد از تبدیل، این کاتا تا نسخهٔ تازهٔ برنامه فقط در وب باز می‌شود.",
+    phone: "گوشی‌های زیر را بررسی کنید.",
+    webOnly: "پیش از تبدیل، کاتا را با اینترنت در همهٔ گوشی‌ها باز کنید تا همهٔ ثبت‌ها فرستاده شوند.",
+    update: "کاتا را به نسخهٔ 3.3.2 یا تازه‌تر به‌روز کنید.", sync: "همگام‌سازی کنید و دوباره بررسی کنید.",
+    ready: "آماده", unused: "بیش از 90 روز استفاده نشده", unknown: "نامعلوم", last: "آخرین همگام‌سازی",
+    retired: "تأیید می‌کنم که دیگر از گوشی‌های غیرفعال استفاده نمی‌شود.",
+    closed: "تبدیل برای گوشی‌ها هنوز فعال نیست.",
     checkFailed: "بررسی نشد. دوباره کوشش کنید.", more: "مورد دیگر",
     shared: "حساب مشترک این مشتری مانع تبدیل کاتا می‌شود.",
     fraction: "این مبلغ به بیشتر از دو رقم اعشار نیاز دارد. مبلغ را بررسی کنید.",
@@ -36,8 +40,12 @@ const words = {
     back: "Convert all to Rial", undo: "Undo conversion", undoHint: "Undo is available until the next financial or settings change.",
     backHint: "All Toman amounts will change to Rial, including new entries.",
     saved: "Currency changed.", wait: "Checking…", retry: "Check again", failed: "The result is uncertain. Check again.",
-    blocked: "Review these items before converting.", phone: "This kaata is also used on a phone. You can convert it with the next app version.",
-    webOnly: "After conversion, this kaata will open only on the web until the next app version.",
+    blocked: "Review these items before converting.", phone: "Check the phones below.",
+    webOnly: "Before converting, open Kaata on every phone with internet and let all work sync.",
+    update: "Update Kaata to 3.3.2 or newer.", sync: "Sync and check again.", ready: "Ready",
+    unused: "No activity for 90 days", unknown: "Unknown", last: "Last sync",
+    retired: "I confirm that the inactive phones are no longer used.",
+    closed: "Conversion for phones is not available yet.",
     checkFailed: "Couldn't check. Try again.", more: "more",
     shared: "This customer's shared account prevents conversion.",
     fraction: "This amount needs more than two decimal places. Check the record.",
@@ -57,14 +65,18 @@ const words = {
     back: "ټول په ریال بدل کړئ", undo: "بدلون بېرته واخلئ", undoHint: "تر بل مالي ثبت یا د امستنو تر بدلون پورې دا بدلون بېرته اخیستلای شئ.",
     backHint: "ټول تومان، د نویو ثبتونو په ګډون، په ریال بدلېږي.",
     saved: "د پیسو واحد بدل شو.", wait: "کتل کېږي…", retry: "بیا وګورئ", failed: "پایله روښانه نه ده. بیا وګورئ.",
-    webOnly: "له بدلولو وروسته دا کاتا د اپ تر نوې نسخې پورې یوازې په وېب کې خلاصېږي.",
+    webOnly: "تر بدلولو مخکې په ټولو موبایلونو کې کاتا له انټرنېټ سره پرانیزئ او ټول ثبتونه ولېږئ.",
+    update: "کاتا 3.3.2 یا نوې نسخې ته تازه کړئ.", sync: "ثبتونه ولېږئ او بیا یې وګورئ.",
+    ready: "چمتو", unused: "له 90 ورځو راهیسې نه دی کارول شوی", unknown: "ناڅرګند", last: "وروستۍ همغږي",
+    retired: "تاییدوم چې غیر فعال موبایلونه نور نه کارول کېږي.",
+    closed: "په موبایلونو کې بدلون لا فعال نه دی.",
     checkFailed: "کتنه ونه شوه. بیا هڅه وکړئ.", more: "نور",
-    blocked: "دا توکي وګورئ.", phone: "د موبایل نوې نسخې ته انتظار وکړئ.",
-    shared: "دا پېرودونکی ګډ حساب لري. ټوله کاټه نشي بدلېدای.", fraction: "دا اندازه له دوو ډېرو اعشاري ځایونو ته اړتیا لري.",
+    blocked: "دا توکي وګورئ.", phone: "لاندې موبایلونه وګورئ.",
+    shared: "دا پېرودونکی ګډ حساب لري. ټوله کاتا نشي بدلېدای.", fraction: "دا اندازه له دوو ډېرو اعشاري ځایونو ته اړتیا لري.",
     opposite: "د دې پېرودونکي حساب دواړو خواوو ته بیلانس لري.", exchange: "دواړه خواوې یو واحد کېږي.",
     policy: "د پور حد او خبرتیاوې وګورئ.", collision: "د نغدو پیسو شمېر یا د پور حد وګورئ.", stock: "بیه او شمېر وګورئ.",
     link: "اړوند ثبت وګورئ.", bill: "د بل ټول مبلغ سم نه دی.", range: "مبلغ له حده اوړي.", settled: "تصفیه شوې دوره بدلېږي.",
-    proof: "مبلغونه برابر نه دي.", owner: "یوازې د کاټې خاوند یې تاییدولای شي.", empty: "د بدلولو لپاره مبلغ نشته.",
+    proof: "مبلغونه برابر نه دي.", owner: "یوازې د کاتا خاوند یې تاییدولای شي.", empty: "د بدلولو لپاره مبلغ نشته.",
     pending: "لومړی نالېږل شوي ثبتونه ولېږئ.",
   },
 };
@@ -99,6 +111,15 @@ export function RialPreviewDetails({ lang, preview, blocks, vault, undo }: {
         <strong dir="ltr"><bdi dir="ltr">{money(value, source)} {c[source]}</bdi> = <bdi dir="ltr">{money(value, target)} {c[target]}</bdi></strong>
       </div>;
     })}
+    <p>{c.webOnly}</p>
+    {preview.phones_closed && <p role="status">{c.closed}</p>}
+    {!!preview.phones?.length && <ul>{preview.phones.map((phone,i) => (
+      <li key={i}>
+        <bdi>{phone.name || c.unknown}</bdi> · <bdi>{phone.model || c.unknown}</bdi> · <bdi dir="ltr">{phone.version || c.unknown}</bdi>
+        <br />{c.last} · <bdi dir="ltr">{phone.last_sync ? new Date(phone.last_sync).toLocaleString("en-GB", {dateStyle:"short",timeStyle:"short"}) : c.unknown}</bdi>
+        <br />{c[phone.status]}
+      </li>
+    ))}</ul>}
     {blocks.length > 0 ? <div role="alert">
       <p>{c.blocked}</p>
       <ul>{blocks.slice(0, blockerLimit).map(({id, reason}, i) => {
@@ -109,7 +130,6 @@ export function RialPreviewDetails({ lang, preview, blocks, vault, undo }: {
       {blocks.length > blockerLimit && <p>{(blocks.length - blockerLimit).toLocaleString(lang)} {c.more}</p>}
     </div> : <>
       <p>{source === "IRT" && !undo ? c.backHint : c.undoHint}</p>
-      {!undo && <p>{c.webOnly}</p>}
     </>}
   </>;
 }
@@ -126,12 +146,15 @@ export function RialSettings({ ledger, online, refresh }: {
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [unused, setUnused] = useState(false);
+  const needsAck = preview?.phones?.some(p => p.status === "unused");
   const [busy, setBusy] = useState(false);
   const from = ledger.rial_version && !ledger.enabled_currencies.includes("IRR") ? "IRT" : "IRR";
   useEffect(() => {
     if (!open) return;
     const abort = new AbortController();
     setPreview(null);
+    setUnused(false);
     setError(false);
     try {
       if (pendingSwitch(ledger)) { setRetry(true); setError(true); return; }
@@ -147,7 +170,7 @@ export function RialSettings({ ledger, online, refresh }: {
     if (busy) return;
     setBusy(true);
     try {
-      await saveRial(ledger, preview);
+      await saveRial(ledger, preview, unused);
       setSaved(true);
       setRetry(false);
       setUndo(false);
@@ -170,8 +193,13 @@ export function RialSettings({ ledger, online, refresh }: {
         {saved && <p role="status">{c.saved}</p>}
         {open && (error ? <p role="alert">{retry ? c.failed : c.checkFailed}</p> : !preview ? <p role="status">{c.wait}</p> :
           <RialPreviewDetails lang={lang} preview={preview} blocks={blocks} vault={ledger.vault_id} undo={undo} />)}
+        {open && needsAck && !blocks.length && <label>
+          <input type="checkbox" checked={unused} disabled={busy} onChange={e => setUnused(e.target.checked)} /> {c.retired}
+        </label>}
       </div>
       <div className="settings-card-footer">
+        {open && !error && preview && <button className="workspace-button" type="button" disabled={busy || !online}
+          onClick={() => setReload(x => x + 1)}>{c.retry}</button>}
         <button className="workspace-button" type="button" disabled={busy || (!online && !open)}
           onClick={() => {setOpen(!open);setUndo(false);setSaved(false);}}>{open ? c.close : c.open}</button>
         {open && error && <button className="workspace-button" type="button" disabled={!online || busy}
@@ -179,7 +207,7 @@ export function RialSettings({ ledger, online, refresh }: {
         {open && preview?.can_undo && !undo && ledger.role === "owner" &&
           <button type="button" className="workspace-button" disabled={busy} onClick={() => setUndo(true)}>{c.undo}</button>}
         {open && preview && !blocks.length && ledger.role === "owner" &&
-          <button type="button" className="workspace-button primary" disabled={busy || !online} onClick={() => void confirm()}>
+          <button type="button" className="workspace-button primary" disabled={busy || !online || (!!needsAck && !unused)} onClick={() => void confirm()}>
             {busy ? c.wait : undo ? c.undo : preview.change.from === "IRR" ? c.convert : c.back}
           </button>}
       </div>
